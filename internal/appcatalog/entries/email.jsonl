@@ -1,0 +1,2 @@
+{"app":"brevo","name":"Brevo","category":"email","aliases":["sendinblue"],"hosts":["api.brevo.com"],"inject":{"kind":"header","name":"api-key","format":"{value}"},"key_url":"https://app.brevo.com/settings/keys/api","source":"https://developers.brevo.com/docs/api-key-authentication","verified":true}
+{"app":"resend","name":"Resend","category":"email","hosts":["api.resend.com"],"inject":{"kind":"header","name":"Authorization","format":"Bearer {value}"},"key_url":"https://resend.com/api-keys","source":"https://resend.com/docs/api-reference/introduction","verified":true}

@@ -1,0 +1,1 @@
+{"app":"pagerduty","name":"PagerDuty","category":"observability","aliases":["pager-duty"],"hosts":["api.pagerduty.com"],"inject":{"kind":"header","name":"Authorization","format":"Token token={value}"},"key_url":"https://docs.pagerduty.com/account-admin/api-access-keys","source":"https://docs.pagerduty.com/developer/authentication","verified":true}

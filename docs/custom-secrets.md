@@ -92,6 +92,65 @@ Custom secrets allow no commands by default; pass `--allow <command>` to
 
 Restart the gateway after adding or removing a secret; it reads the rules at start.
 
+## App catalog
+
+The binary carries a catalog of popular API-key apps, so the hosts and the injection
+rule need not be written by hand. An entry is only a preset for `secret add`:
+
+```bash
+keylatch search groq                      # find the id
+keylatch connect groq                     # prompts for the key, or reads it from stdin
+keylatch connect groq --ref op://Private/groq/key
+```
+
+`connect` stores the app as a custom secret named after its id, with the entry's hosts,
+rule and base-URL env var. Storage, host enforcement, redirects, scrubbing, agent
+sessions and approval are exactly those of any custom secret described here; the
+catalog adds no trust. The hosts and rule are printed before the key is read. An
+entry marked unverified has not been checked against the vendor's documentation, so
+`connect` asks for a `y` on a terminal, or `--accept-unverified` without one; neither
+replaces approval. A catalog id never shadows a provider template id: `connect <id>` uses
+the template when both exist.
+
+The gateway forwards `/sdk/<name>/v1/<path>` to `https://<host>/<path>`. When an API
+keeps its endpoints under a prefix (for example `/v1` or `/api`), an SDK whose base URL
+is the gateway URL must include that prefix in the path it requests: set the base URL
+to `http://<gateway>/sdk/<name>/v1/<prefix>` or add the prefix to each request.
+
+### Entry files
+
+Entries live in `internal/appcatalog/entries/<category>.jsonl`, one JSON object per
+line; the file name (without `.jsonl`) is the category and every entry in it must
+name that category. They are compiled into the binary.
+
+```json
+{"app":"groq","name":"Groq","category":"ai","aliases":["groqcloud"],"hosts":["api.groq.com"],"inject":{"kind":"header","name":"Authorization","format":"Bearer {value}"},"base_url_env":"GROQ_BASE_URL","key_url":"https://console.groq.com/keys","source":"https://console.groq.com/docs/api-reference","verified":true}
+```
+
+| Field | Rule |
+|-------|------|
+| `app` | The id and the custom secret name: lowercase kebab-case, unique, and not a provider template id. |
+| `name` | Display name, 1 to 64 characters. |
+| `category` | Lowercase letters, digits and hyphens; equals the file name. |
+| `aliases` | Optional, at most 8, lowercase, unique across the catalog and never another entry's id. |
+| `hosts` | Exact lowercase DNS names, as for `--host`: no wildcard, IP literal, port or scheme. The first receives base-URL traffic. |
+| `inject` | `kind` is `header` (with `name` and a `format` holding `{value}` once), `query` or `basic` (each with `name`). |
+| `base_url_env` | Optional env var that `keylatch run` sets to the gateway URL; same rule as `--base-url-env`. |
+| `key_url` | HTTPS page where the key is created. |
+| `source` | HTTPS vendor documentation or machine-readable spec the entry was taken from. Required. |
+| `verified` | `true` only when the hosts and the auth header were checked against `source`. |
+
+Unknown fields are rejected. Check files with:
+
+```bash
+keylatch catalog validate                      # the entries built into this binary
+keylatch catalog validate ./entries ./ai.jsonl # files, or directories of .jsonl files
+```
+
+Every problem is printed as `file:line: message`, and any problem exits non-zero. The
+check also fails an id that is a provider template id. Continuous integration runs it
+without arguments.
+
 ## Storage
 
 The value (or reference) is stored in the configured backend at

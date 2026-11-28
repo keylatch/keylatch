@@ -1,0 +1,1 @@
+{"app":"pinecone","name":"Pinecone","category":"data","hosts":["api.pinecone.io"],"inject":{"kind":"header","name":"Api-Key","format":"{value}"},"key_url":"https://app.pinecone.io/organizations/-/projects/-/keys","source":"https://docs.pinecone.io/reference/api/authentication","verified":true}

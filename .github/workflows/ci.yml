@@ -169,6 +169,14 @@ jobs:
       # Guard against insecure secret-in-argv examples in docs.
       - name: lint-docs-no-secrets
         run: bash scripts/lint-docs-no-secrets.sh
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: needs.changes.outputs.go == 'true'
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: catalog validate
+        if: needs.changes.outputs.go == 'true'
+        run: go run ./cmd/keylatch catalog validate
       # Fails if the audit salt file exists with permissions other than
       # 0600 (file) and 0700 (directory).
       - name: lint-audit-perms
@@ -185,11 +193,6 @@ jobs:
         run: bash packaging/ci/lint-notification-fields.sh
       - name: desktop secret-in-storage
         run: bash packaging/ci/scan-no-secret-in-storage.sh
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        if: needs.changes.outputs.go == 'true'
-        with:
-          go-version-file: go.mod
-          cache: true
       - name: go mod tidy drift
         if: needs.changes.outputs.go == 'true'
         run: |

@@ -92,9 +92,14 @@ func looksLikeSensitive(value string) bool {
 // newConnectCmd returns the `connect` subcommand group.
 func newConnectCmd() *cobra.Command {
 	connectCmd := &cobra.Command{
-		Use:   "connect <provider>",
-		Short: "Connect a credential provider",
-		Args:  cobra.ExactArgs(1),
+		Use:   "connect [provider]",
+		Short: "Connect a credential provider or catalog app",
+		Long: `Connect a provider template or an app from the catalog by id.
+
+Without an id on a terminal, an interactive search picks one. Find ids with
+'keylatch search <query>'. A catalog app is stored as a custom secret that may
+only be sent to the app's own API host; see 'keylatch secret add --help'.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
 			cfg := loadCLIConfig(c)
@@ -115,12 +120,21 @@ func newConnectCmd() *cobra.Command {
 			providerRefFlags, _ := c.Flags().GetStringArray("provider-ref")
 
 			// Look up the provider template so we can display helpful errors.
+			// A custom secret is registered like a template; one that came from the
+			// catalog is connected again through the catalog so the error is the same.
 			tmpl, tmplErr := registry.Get(provider)
-			if tmplErr != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: provider %q not found in registry.\n", provider)
-				fmt.Fprintln(c.ErrOrStderr(), "\n  Run 'keylatch registry list' to see available providers.")
-				os.Exit(exitcode.UserError)
-				return nil
+			if tmplErr != nil || tmpl.Custom != nil {
+				if entry, ok := catalogEntry(provider); ok {
+					return connectCatalog(c, entry)
+				}
+				if tmplErr != nil {
+					return unknownProviderError(provider)
+				}
+			}
+			for _, name := range []string{"ref", "accept-unverified"} {
+				if c.Flags().Changed(name) {
+					return NewUsageError("--%s applies to catalog apps only; %s is a provider template (use --provider-ref to read a field from an external store)", name, provider)
+				}
 			}
 
 			// Build the fields map from the various input sources.
@@ -395,6 +409,11 @@ func newConnectCmd() *cobra.Command {
 		"resolve a field from an external store URI: --provider-ref field=op://vault/item/field\n"+
 			"  Supported: op://vault/item/field  aws-sm://region/secret[#key]  hashivault://mount/path[#field]  bw://<org-or-personal>/<collection>/<item>/<field>")
 
+	connectCmd.Flags().String("ref", "",
+		"catalog apps: take the key from an external store reference (op://..., aws-sm://..., hashivault://...) instead of prompting")
+	connectCmd.Flags().Bool("accept-unverified", false,
+		"catalog apps: connect an unverified entry without the terminal confirmation (approval is still required)")
+
 	addCustomConnectFlags(connectCmd)
 
 	// Subcommand: connect custom — interactive flow for non-registry providers.
@@ -502,6 +521,13 @@ func newConnectCmd() *cobra.Command {
 	// A connection written or updated is recorded once, by name.
 	audited := func(run func(*cobra.Command, []string) error) func(*cobra.Command, []string) error {
 		return func(c *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				id, err := chooseProvider(c)
+				if err != nil {
+					return err
+				}
+				args = []string{id}
+			}
 			err := run(c, args)
 			if len(args) > 0 {
 				recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err)

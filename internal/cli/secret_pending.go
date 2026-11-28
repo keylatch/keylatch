@@ -30,6 +30,8 @@ type secretAddInput struct {
 	hosts, paths, methods            []string
 	header, query, basic, baseURLEnv string
 	replace                          bool
+	// injection replaces the header, query and basic flags for a preset rule.
+	injection *customsecret.Injection
 }
 
 // lookupSecret finds an entry under the lock. Only "not found" means absent;
@@ -76,8 +78,13 @@ func runSecretAdd(c *cobra.Command, in secretAddInput) error {
 	if in.valueStdin && in.ref != "" || (!in.replace && !in.valueStdin && in.ref == "") {
 		return NewUsageError("exactly one of --value-stdin or --ref is required (with --replace, neither keeps the stored value)")
 	}
-	injection, err := injectionFromFlags(in.header, in.query, in.basic)
-	if err != nil {
+	var (
+		injection customsecret.Injection
+		err       error
+	)
+	if in.injection != nil {
+		injection = *in.injection
+	} else if injection, err = injectionFromFlags(in.header, in.query, in.basic); err != nil {
 		return err
 	}
 	sec := customsecret.Secret{
