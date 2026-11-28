@@ -24,7 +24,9 @@ check_runs() {
   if [[ -n "${CHECK_RUNS_DIR:-}" ]]; then
     cat "${CHECK_RUNS_DIR}/$1.json"
   else
-    gh api --paginate "repos/${repo}/commits/${sha}/check-runs?check_name=$1&per_page=100" \
+    # Fields on a GET are URL-encoded by gh; check names contain spaces and parentheses.
+    gh api --paginate --method GET "repos/${repo}/commits/${sha}/check-runs" \
+      -f "check_name=$1" -F per_page=100 \
       --jq '.check_runs[]' | jq -s '{check_runs: .}'
   fi
 }
