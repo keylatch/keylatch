@@ -197,12 +197,16 @@ func syntheticFiles(tb testing.TB, n int) []File {
 
 func TestLargeCatalogLoadsAndSearchesQuickly(t *testing.T) {
 	files := syntheticFiles(t, 3000)
+	// Wall-clock budgets flake on shared CI runners under -race; -short keeps the correctness checks only.
+	timed := !testing.Short()
 
 	start := time.Now()
 	entries, err := Load(files, nil)
 	require.NoError(t, err)
 	require.Len(t, entries, 3000)
-	assert.Less(t, time.Since(start), 10*time.Second, "loading 3000 entries")
+	if timed {
+		assert.Less(t, time.Since(start), 10*time.Second, "loading 3000 entries")
+	}
 
 	ix := NewIndex(Items(entries))
 	start = time.Now()
@@ -211,7 +215,9 @@ func TestLargeCatalogLoadsAndSearchesQuickly(t *testing.T) {
 		assert.LessOrEqual(t, len(hits), 10)
 		assert.GreaterOrEqual(t, total, len(hits))
 	}
-	assert.Less(t, time.Since(start), 5*time.Second, "six searches over 3000 entries")
+	if timed {
+		assert.Less(t, time.Since(start), 5*time.Second, "six searches over 3000 entries")
+	}
 
 	hits, _ := ix.Search(Query{Text: "app1234", Limit: 3})
 	require.NotEmpty(t, hits)
