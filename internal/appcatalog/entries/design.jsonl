@@ -1,0 +1,1 @@
+{"app":"figma","name":"Figma","category":"design","hosts":["api.figma.com"],"inject":{"kind":"header","name":"X-Figma-Token","format":"{value}"},"key_url":"https://developers.figma.com/docs/rest-api/personal-access-tokens/","source":"https://developers.figma.com/docs/rest-api/personal-access-tokens/","verified":true}
