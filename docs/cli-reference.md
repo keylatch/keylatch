@@ -283,11 +283,17 @@ See [Host guards and keylatch explain](integration/host-guards.md) for the schem
 Register a new credential connection.
 
 ```
+keylatch connect                                     # on a terminal: search and pick a provider or app
 keylatch connect <provider>                          # interactive prompt
 keylatch connect <provider> -f api_key=@-            # read from stdin (CI-safe)
 keylatch connect <provider> -f api_key=@prompt       # interactive secure prompt
 keylatch connect <provider> --provider-ref api_key=<uri>  # resolve from external store
+keylatch connect <app> [--ref <uri>] [--accept-unverified]  # catalog app
 ```
+
+**Picker.** With no id, `connect` on a terminal asks for a search (a name, an id, or `category:<name>`), lists the ten best matches numbered and unverified apps marked, and connects the number you type. For a catalog app it also offers to use an existing vault item: the reference you type is passed as `--ref`. Without a terminal, with `--json`, or in an agent session, `connect` with no id fails and points to `keylatch search`.
+
+**Catalog apps.** An id that is not a provider template but is in the app catalog is stored as a custom secret with the app's hosts and injection rule (see [custom-secrets.md](./custom-secrets.md#app-catalog)). The hosts and rule are printed to stderr, and on a terminal the page where the key is created. The key is read as `secret add --value-stdin` reads it, or `--ref <uri>` takes an `op://`, `aws-sm://` or `hashivault://` reference with the same checks as `secret add --ref`. An unverified entry has hosts and a rule that were not checked against the vendor's documentation: on a terminal `connect` asks `y/N` first; without one it needs `--accept-unverified`, which skips only that question and never the approval below. Approval is the same as for `secret add`: from a terminal with the approver passphrase the secret is live at once, otherwise (an agent session, piped stdin) it stays pending until `keylatch secret approve`. A provider template id always wins over a catalog id. `-f`, `--stdin-field`, `--from-env`, `--local-only`, `--provider-ref`, `--host`, `--slot`, `--env`, `--account`, `--class`, `--namespace` and `--json` do not apply to a catalog app and are refused; `--ref` and `--accept-unverified` are refused for a provider template. An unknown id lists the five closest matches.
 
 **Examples**
 
@@ -346,6 +352,18 @@ keylatch local-only set <provider> <field> <ephemeral|operation|contained|none>
 | `--local-only <field>=<mode>` | Set a field's mode (repeatable). |
 
 On a `dev` or `test` connection, fields named `*_SECRET`, `*_SIGNING_KEY`, `*_ENCRYPTION_KEY` or `SECRET_KEY_BASE` are suggested for `ephemeral`. The suggestion is applied only when a human confirms the prompt; agent callers and non-interactive runs get a hint. Changing a field toward weaker delivery (for example `ephemeral` to `contained`, or `none`) is human-only. `status` and `describe` show each field's mode.
+
+---
+
+### `keylatch search`
+
+Find provider templates and catalog apps to connect: `keylatch search [query] [--category <name>] [--limit <n>] [--json]`. See [search](./cli/search.md).
+
+---
+
+### `keylatch catalog`
+
+`keylatch catalog validate [file-or-dir...]` checks catalog entry files, or the entries built into the binary when none is given. See [custom-secrets.md](./custom-secrets.md#app-catalog).
 
 ---
 
