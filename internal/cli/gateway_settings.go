@@ -222,6 +222,11 @@ func (f *gatewaySettingsFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&f.sources, "allow-source", nil, "CIDR callers must come from, repeatable; written to the operator config (required for a non-loopback listen)")
 	cmd.Flags().BoolVar(&f.anySource, "allow-any-source", false, "accept a non-loopback listen without allow-source")
 	cmd.Flags().StringVar(&f.githubMint, "github-mint", "", "github-app connection to serve POST /mint/github from; written to the operator config")
+	// The settings belong in the desired-state file; the flags keep working
+	// for existing scripts but are no longer the documented path.
+	for _, n := range []string{"listen", "allow-source", "allow-any-source", "github-mint"} {
+		_ = cmd.Flags().MarkDeprecated(n, "set it in the file for `keylatch gateway apply -f FILE` instead (docs/gateway-apply.md)")
+	}
 }
 
 func (f *gatewaySettingsFlags) changed(c *cobra.Command) bool {

@@ -992,6 +992,33 @@ audit log is required. The reply is `{"token","expires_at","repository","permiss
 with `Cache-Control: no-store`. A token with `pull_requests=write` can merge a
 pull request, so branch protection on the repository remains the merge gate.
 
+#### `gateway apply`
+
+```
+keylatch gateway apply -f FILE [--dry-run] [--no-restart]
+```
+
+Makes the gateway's settings (listen, allowed sources, `github_mint`, each listed connection's
+mint policy and proxy listeners) match a versioned desired-state file exactly, prints the
+difference, and restarts `keylatch-gateway.service` when it is running and something changed. A
+second run with the same file changes nothing. `-f -` reads stdin. Schema and ownership rules:
+[gateway desired state](gateway-apply.md).
+
+```bash
+keylatch gateway config export > gateway.json
+keylatch gateway apply -f gateway.json --dry-run
+keylatch gateway apply -f gateway.json
+```
+
+#### `gateway config export`
+
+```
+keylatch gateway config export
+```
+
+Prints the current gateway settings as an apply file (`schema_version` 1); applying it changes
+nothing.
+
 #### `gateway down`
 
 ```

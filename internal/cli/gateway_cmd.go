@@ -51,6 +51,7 @@ func newGatewayCmd() *cobra.Command {
 	cmd.AddCommand(newGatewayInstallCmd())
 	cmd.AddCommand(newGatewaySystemdCmd())
 	cmd.AddCommand(newGatewayConfigCmd())
+	cmd.AddCommand(newGatewayApplyCmd())
 	return cmd
 }
 

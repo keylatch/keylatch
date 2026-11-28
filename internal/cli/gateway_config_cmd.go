@@ -24,7 +24,7 @@ func newGatewayConfigCmd() *cobra.Command {
 connections.<name>.proxy.github (one entry per proxy listener). 'gateway up' flags
 override them for ad-hoc runs. Changing a setting needs a service restart, not a reinstall.`,
 	}
-	cmd.AddCommand(newGatewayConfigGetCmd(), newGatewayConfigSetCmd(), newGatewayConfigAddProxyCmd(), newGatewayConfigRemoveProxyCmd(), newGatewayConfigSetMintPolicyCmd())
+	cmd.AddCommand(newGatewayConfigGetCmd(), newGatewayConfigSetCmd(), newGatewayConfigAddProxyCmd(), newGatewayConfigRemoveProxyCmd(), newGatewayConfigSetMintPolicyCmd(), newGatewayConfigExportCmd())
 	return cmd
 }
 

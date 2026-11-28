@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `keylatch gateway apply -f FILE` makes the gateway's settings match one versioned desired-state file (`schemas/gateway-apply.schema.json`, `schema_version` 1): listen address and sources, the `POST /mint/github` connection and its mint policy, and the proxy listeners with exactly the installations, repositories and permissions listed. It prints the difference, is idempotent, and restarts the running systemd unit when something changed. `keylatch gateway config export` prints the current settings in that form. `gateway systemd install` then needs only `--backend-credential`; its settings flags still work and are deprecated.
+
 - `keylatch gateway token create --out FILE` writes the token alone, atomically, with mode 0600, creating a missing parent directory with 0700 and refusing a symlink or non-regular file. `--save` also stores it in the configured backend at `default/gateway/ACTOR/token`; revoke removes that entry. A token whose file or backend write fails is revoked at once.
 
 ## [0.9.10] - 2026-11-28

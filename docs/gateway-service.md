@@ -45,13 +45,25 @@ shred -u "$XDG_RUNTIME_DIR/kek"
 ## Configure
 
 Settings are in `~/.config/keylatch/config.json` (the operator config; nothing else is read for
-them). Edit them with `keylatch gateway config`:
+them). Describe them in one file and apply it; see [gateway desired state](gateway-apply.md) for
+the schema:
 
 ```bash
-keylatch gateway config set --listen 10.0.2.2:7878 --allow-source 10.0.2.0/24 --github-mint github-app
-keylatch gateway config get          # effective settings; --json for machines
-keylatch gateway status --json       # same, plus nothing secret
+cat > gateway.json <<'JSON'
+{
+  "schema_version": 1,
+  "listen": "10.0.2.2:7878",
+  "allow_source": ["10.0.2.0/24"],
+  "github_mint": "github-app",
+  "connections": { "github-app": { "mint_policy": { "allow_repos": ["octo/app"] } } }
+}
+JSON
+keylatch gateway apply -f gateway.json   # prints the difference, restarts the unit if it runs
+keylatch gateway config get              # effective settings; --json for machines
+keylatch gateway status --json           # same, plus nothing secret
 ```
+
+The file becomes:
 
 ```json
 {
@@ -71,19 +83,22 @@ keylatch gateway status --json       # same, plus nothing secret
 - `github_mint` serves `POST /mint/github` for that `github-app` connection and its
   `mint.github_app` policy.
 - `gateway up --listen/--allow-source/--github-mint/--proxy-listen` override the config for one run.
+- The imperative verbs still work: `keylatch gateway config set --listen 10.0.2.2:7878
+  --allow-source 10.0.2.0/24 --github-mint github-app` writes the same settings.
+  `keylatch gateway config export` prints the current settings as an apply file.
 
 ## Install
 
 ```bash
 loginctl enable-linger "$USER"        # start the user manager at boot
-keylatch gateway systemd install      # writes the unit; reads settings from the config
+keylatch gateway systemd install      # writes the unit; settings come from `gateway apply`
 systemctl --user enable --now keylatch-gateway.service
 keylatch gateway systemd status
 ```
 
-`install` may also take `--listen`, `--allow-source`, `--allow-any-source` and `--github-mint`
-once: they are validated and written to the config (a convenience for `gateway config set`),
-never into the unit. The unit's `ExecStart` is `keylatch gateway up` plus the
+`install` needs only `--backend-credential` (below); everything else comes from
+`gateway apply`. Its `--listen`, `--allow-source`, `--allow-any-source` and `--github-mint` flags
+still work, validated and written to the config (never into the unit), but are deprecated. The unit's `ExecStart` is `keylatch gateway up` plus the
 `--backend-credential` wiring below. `systemctl --user restart keylatch-gateway.service` applies
 a config change. `keylatch gateway systemd print` shows the unit without writing anything,
 `status` reports the unit, its state, the credentials and whether lingering is on, and
@@ -210,7 +225,8 @@ it runs in the same process and unit.
 }
 ```
 
-or with the CLI (an empty `mint.github_app` policy is created when missing):
+in an apply file under `connections.github-app.proxies` ([schema](gateway-apply.md)), or with the
+CLI (an empty `mint.github_app` policy is created when missing):
 
 ```bash
 keylatch gateway config add-proxy --connection github-app --listen 10.0.2.2:7879 \
@@ -238,8 +254,8 @@ keylatch gateway config remove-proxy --listen 10.0.2.2:7879 --owner otherorg   #
 
 ### Mint policy
 
-`POST /mint/github` and `keylatch mint` apply the connection's `mint.github_app` policy. Edit it
-with:
+`POST /mint/github` and `keylatch mint` apply the connection's `mint.github_app` policy. Set it as
+`connections.NAME.mint_policy` in an apply file, or edit it with:
 
 ```bash
 keylatch gateway config set-mint-policy --connection github-app \
@@ -304,10 +320,9 @@ created it.
 ```bash
 loginctl enable-linger "$USER"
 # 1. Vault key and backend credential: see the sections above.
-# 2. Settings.
-keylatch gateway config set --listen 10.0.2.2:7878 --allow-source 10.0.2.0/24 --github-mint github-app
-keylatch gateway config add-proxy --connection github-app --listen 10.0.2.2:7879 --owner octo --repo app
-# 3. Install and start.
+# 2. Settings: one file, see docs/gateway-apply.md.
+keylatch gateway apply -f gateway.json
+# 3. Install and start; only the backend credential is a flag.
 keylatch gateway systemd install --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
 systemctl --user enable --now keylatch-gateway.service
 # 4. Verify.
@@ -316,6 +331,9 @@ keylatch gateway status --json | head
 ss -ltn | grep -E '7878|7879'
 keylatch proxy ca print | openssl x509 -noout -subject -ext nameConstraints
 ```
+
+A later repository or installation change is an edit of `gateway.json` and another
+`keylatch gateway apply -f gateway.json`, which restarts the running unit.
 
 State files in the gateway directory: `proxy-ca.pem` (public), `proxy-ca.key` (0600),
 `proxy-token` (0600, `keylatch proxy token print`). Delete them and restart to rotate; guests must
