@@ -16,16 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops` are supported backends and open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. Each passes a live compliance suite in CI against a Vault dev server, a Secrets Manager emulator and files written by the `sops` tool. `docs/backends.md` lists what supported requires and why each other backend is not supported yet.
+- `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops` are supported backends and open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. Each passes a live compliance suite in CI against a Vault dev server, a Secrets Manager emulator and files written by the `sops` tool. `docs/backends.md` lists what supported requires and why each other backend is not supported.
 - `op-connect` opens with `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=op-connect` instead of being refused. `Set` updates the existing item, a title shared by several items is an error, and only the password field is returned. No live suite has passed yet; a nightly job runs against a Connect server.
 - `backends.<id>.ambient_credentials` lets `aws-sm`, `gcp-sm` and `azure-kv` use their SDK's default credential chain (instance role, workload identity, SSO, a profile). `KEYLATCH_AWS_SM_ENDPOINT` points `aws-sm` at a VPC endpoint or emulator.
 - `keylatch gateway token create --out FILE` writes the token alone, atomically, with mode 0600, creating a missing parent directory with 0700 and refusing a symlink or non-regular file. `--save` also stores it in the configured backend at `default/gateway/ACTOR/token`; revoke removes that entry. A token whose file or backend write fails is revoked at once.
 - The GitHub CONNECT proxy accepts the guest's gateway session token as its credential: a token with the new `github.proxy` capability, as the Proxy-Authorization password (owner as the user name, which still picks the installation) or Bearer. A guest needs one expiring, renewable, revocable credential for the gateway and the proxy. `GET /info` reports `proxy_caller_auth`.
 - Self-renewing gateway tokens: `keylatch gateway token create --renewable-for DURATION` (at most 8760h) lets the holder exchange the token for a successor with the same actor, capabilities and caller kind through `POST /token/renew`, and `keylatch gateway token renew --file FILE` does that and rewrites the file atomically, for a timer. Renewal never adds a capability or passes the signed `renew_until` deadline; each token renews once; the old token keeps working for a short overlap (default 5m, at most 15m); revoking any token of a renewal chain revokes the chain.
 - `keylatch gateway apply -f FILE` makes the gateway's settings match one versioned desired-state file (`schemas/gateway-apply.schema.json`, `schema_version` 1): listen address and sources, the `POST /mint/github` connection and its mint policy, and the proxy listeners with exactly the installations, repositories and permissions listed. It prints the difference, is idempotent, and restarts the running systemd unit when something changed. `keylatch gateway config export` prints the current settings in that form. `gateway systemd install` then needs only `--backend-credential`; its settings flags still work and are deprecated.
-- **Breaking:** `vault`, `aws-sm`, `doppler`, `infisical`, `op-connect` and `azure-kv` refuse plain `http` to a host that is not loopback, and no backend follows an HTTP redirect with its token.
-- **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
-- **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.
 - `infisical` `Set` updates an existing secret instead of failing, reports 403 and 429 as their own errors, and wipes its cached access token on `Close` and on refresh; request-scoped copies of the token remain until garbage collection.
 - `azure-kv` `Set` after `Delete` recovers the soft-deleted secret and writes a new version on top (its old versions come back); a failure after the recovery leaves the old value restored, refuses a name outside `[0-9a-zA-Z-]` before any request, and treats only the 404 status as not found.
 - `vault` refuses a multi-field secret with no `value` field instead of returning a field chosen by map order, maps not-found by response status, validates paths and walks sub-folders in `List`.
@@ -33,17 +30,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sops` reports a missing file as a configuration error and wipes its age identity on close.
 - `bws` reports an authentication or network failure as such instead of as a missing secret, treats only the server's `[404 Not Found]` as a missing secret, and removes its access token from CLI error text.
 - `doppler` lists names from the names endpoint (no values are fetched) in sorted order and deletes through the single-secret endpoint.
-- **Breaking:** `gcp-sm` refuses a secret name outside letters, digits, `-` and `_`, up to 255 characters; a name with `/` built an invalid resource path before. A `Set` that loses a create race adds its value as a new version.
 - `doppler`, `gcp-sm` and `bws` have live suites (`go test -run Live` with `KEYLATCH_E2E_<ID>_*` settings) and nightly jobs in `security.yml`. They stay opt-in until a nightly run has passed.
 - Networked backends cap response bodies at 4 MiB.
 
 ### Changed
 
+- **Breaking:** `vault`, `aws-sm`, `doppler`, `infisical`, `op-connect` and `azure-kv` refuse plain `http` to a host that is not loopback, and no backend follows an HTTP redirect with its token.
+- **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
+- **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.
+- **Breaking:** `gcp-sm` refuses a secret name outside letters, digits, `-` and `_`, up to 255 characters; a name with `/` built an invalid resource path before. A `Set` that loses a create race adds its value as a new version.
 - The static proxy token is deprecated and controlled by `gateway.service.proxy_static_token`: unset, it is accepted only while its `proxy-token` file exists (hosts set up before this release keep working, with a warning at start); `true` keeps it; `false` turns it off. A new host no longer creates the file, and `keylatch proxy token print` refuses unless the static token is in use.
 - `keylatch run --tier D5` refuses a connection that declares no host bindings before it asks for an approval, so a refused run no longer spends one.
 - `keylatch gateway token create --ttl` refuses a lifetime above 1h instead of silently shortening it, so a script asking for `--ttl 720h` fails loudly rather than getting a token that dies after an hour.
 - `keylatch gateway token create --quiet` prints only the token, on one line.
 - `keylatch gateway token revoke` accepts a full accessor and the accessor prefix `token list` prints (both said `token: not found` before), and an actor name: several matches are listed and refused unless `--all` or `--keep-newest` is given.
+
+### Removed
+
+- `keylatch get`. It never printed a value: it refused in an agent session and otherwise exited 5. Use `keylatch run` or `keylatch call`, which keep the value out of the calling process.
 
 ## [0.9.10] - 2026-11-28
 
@@ -372,11 +376,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.4] - 2026-06-24
 
-First MVP-scoped release: ships the self-contained CLI (macOS/Windows/Linux), the Docker image, and the Linux desktop app (AppImage/.deb). macOS and Windows desktop apps are deferred to a post-MVP release — use the CLI on those platforms (`keylatch ui` provides the browser GUI).
+Ships the self-contained CLI (macOS/Windows/Linux), the Docker image, and the Linux desktop app (AppImage/.deb). macOS and Windows desktop apps are not built — use the CLI on those platforms (`keylatch ui` provides the browser GUI).
 
 ### Changed
 
-- **MVP distribution scope.** Release builds ship the **Linux desktop bundle (AppImage/.deb) only**; the macOS `.dmg` and Windows `.exe` desktop apps are deferred to a post-MVP release to avoid code-signing certificate costs. The Tauri code stays in the repo — re-enable macOS/Windows desktop builds by setting the `DESKTOP_OS_MATRIX` repo variable (no code change). On macOS/Windows, use the self-contained CLI; `keylatch ui` provides the same browser GUI.
+- **Distribution scope.** Release builds ship the **Linux desktop bundle (AppImage/.deb) only**; the macOS `.dmg` and Windows `.exe` desktop apps are not built, which avoids code-signing certificate costs. The Tauri code stays in the repo — re-enable macOS/Windows desktop builds by setting the `DESKTOP_OS_MATRIX` repo variable (no code change). On macOS/Windows, use the self-contained CLI; `keylatch ui` provides the same browser GUI.
 
 ### Added
 
@@ -403,7 +407,7 @@ Maintenance release on the 0.9.x public-alpha line. No behavioural changes to th
 
 *Originally drafted as 1.0.0; re-versioned — 1.0.0 ships after the alpha cycle.*
 
-> **Note on code-signing (0.9.2):** Desktop binaries are not code-signed in this release. On macOS, run `xattr -dr com.apple.quarantine keylatch.app` if Gatekeeper blocks the app. On Windows, dismiss the SmartScreen prompt. Code-signing will be added in a future release.
+> **Note on code-signing (0.9.2):** Desktop binaries are not code-signed in this release. On macOS, run `xattr -dr com.apple.quarantine keylatch.app` if Gatekeeper blocks the app. On Windows, dismiss the SmartScreen prompt.
 
 ### Zero-trust credential vault
 
