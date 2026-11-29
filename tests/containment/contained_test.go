@@ -218,8 +218,11 @@ func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
 	if !strings.Contains(out, "has-placeholder") || !strings.Contains(out, "not-the-value") {
 		t.Errorf("the sandboxed command did not receive a placeholder: %q", out)
 	}
-	if strings.Contains(out, "[REDACTED]") {
-		t.Error("the relay had a real value to redact, so the child held it")
+	// The decoy is meant to be in the environment and the relay redacts it; any other redaction means a real value was there.
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "[REDACTED]") && !strings.HasPrefix(line, "KEYLATCH_CANARY_") {
+			t.Errorf("the relay had a real value to redact, so the child held it: %q", line)
+		}
 	}
 	if strings.Contains(out, canary) || strings.Contains(errOut, canary) {
 		t.Fatal("the value came back in the relayed output")
