@@ -1,0 +1,107 @@
+---
+// Icons are inline SVG strokes in the current text color; no icon font or CDN.
+const benefits = [
+  {
+    title: 'Keys stay in your vault',
+    text: 'Keep using 1Password or Bitwarden. keylatch stores vault references, not copies of your keys.',
+    icon: 'vault',
+  },
+  {
+    title: 'Session tokens, not keys',
+    text: 'Agents and the processes they run get short-lived tokens through a gateway on your machine.',
+    icon: 'token',
+  },
+  {
+    title: 'Policy, audit and a guard',
+    text: 'Each credential use is checked and logged without the value, and a Claude Code hook blocks direct reads.',
+    icon: 'shield',
+  },
+  {
+    title: 'Open source',
+    text: 'Read the code, run it yourself, and follow the work on GitHub.',
+    icon: 'code',
+  },
+];
+---
+
+<section id="benefits" class="benefits" aria-labelledby="benefits-title">
+  <div class="section-head">
+    <h2 id="benefits-title">Built for the way agents work</h2>
+  </div>
+  <div class="grid">
+    {
+      benefits.map((b) => (
+        <div class="item">
+          <span class="icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              {b.icon === 'vault' && (
+                <>
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <circle cx="12" cy="12" r="3.5" />
+                  <path d="M12 8.5V7M12 17v-1.5M15.5 12H17M7 12h1.5M6 20v1.5M18 20v1.5" />
+                </>
+              )}
+              {b.icon === 'token' && (
+                <>
+                  <circle cx="8" cy="12" r="4" />
+                  <path d="M12 12h9M18 12v3M21 12v2" />
+                </>
+              )}
+              {b.icon === 'shield' && (
+                <>
+                  <path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z" />
+                  <path d="M8.5 12l2.5 2.5 4.5-5" />
+                </>
+              )}
+              {b.icon === 'code' && (
+                <>
+                  <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14" />
+                </>
+              )}
+            </svg>
+          </span>
+          <h3>{b.title}</h3>
+          <p>{b.text}</p>
+        </div>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2rem 1.5rem;
+    margin-top: 2rem;
+  }
+  @media (max-width: 64rem) {
+    .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 36rem) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-bottom: 1rem;
+    border-radius: var(--radius);
+    background: var(--muted);
+    color: var(--primary);
+  }
+  h3 {
+    margin: 0 0 0.4rem;
+    font-size: 1.15rem;
+  }
+  p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+</style>

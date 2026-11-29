@@ -1,0 +1,55 @@
+---
+import { links } from '../../links.mjs';
+---
+
+<section class="cta" aria-labelledby="cta-title">
+  <div class="band">
+    <h2 id="cta-title">Keep your keys in your vault</h2>
+    <p>Give your agents session tokens instead. It takes one install.</p>
+    <div class="buttons">
+      <a class="button primary" href={links.releases}>Download</a>
+      <a class="button secondary" href={links.repo}>View on GitHub</a>
+    </div>
+  </div>
+</section>
+
+<style>
+  .band {
+    padding: 4rem 2rem;
+    border-radius: var(--radius-xl);
+    background: #0e415a;
+    color: #f8fafc;
+    text-align: center;
+  }
+  h2 {
+    font-size: clamp(1.75rem, 4vw, 2.5rem);
+  }
+  p {
+    margin: 0 auto 2rem;
+    max-width: 36rem;
+    color: #cbd5e1;
+    font-size: 1.15rem;
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+  }
+  .button.primary {
+    background: #f8fafc;
+    color: #0e415a;
+  }
+  .button.primary:hover {
+    background: #e2e8f0;
+    color: #0e415a;
+  }
+  .button.secondary {
+    border: 1px solid #5eb8b8;
+    color: #f8fafc;
+  }
+  .button.secondary:hover {
+    background: rgb(255 255 255 / 0.08);
+    color: #f8fafc;
+  }
+</style>

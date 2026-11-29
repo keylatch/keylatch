@@ -1,0 +1,63 @@
+---
+const problems = [
+  {
+    title: 'Keys sit in the environment',
+    text: 'An API key exported for one command is readable by every tool the agent starts, and can end up in its context.',
+  },
+  {
+    title: 'Keys sit in files',
+    text: '.env files, shell history and config files hold plaintext keys that an agent running as you can open.',
+  },
+  {
+    title: 'No record of who used what',
+    text: 'When a key leaks, there is no log of which agent or command used it, or when.',
+  },
+];
+---
+
+<section id="problem" class="problem" aria-labelledby="problem-title">
+  <div class="section-head">
+    <h2 id="problem-title">Your agent can read what you can read</h2>
+    <p class="lede">Coding agents run commands as you. Any key your shell can see, they can see too.</p>
+  </div>
+  <div class="grid">
+    {
+      problems.map((p, i) => (
+        <div class="item">
+          <span class="num" aria-hidden="true">0{i + 1}</span>
+          <h3>{p.title}</h3>
+          <p>{p.text}</p>
+        </div>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+    gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  .item {
+    padding: 1.75rem;
+    border-radius: var(--radius-xl);
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .num {
+    display: block;
+    margin-bottom: 1rem;
+    font-weight: 700;
+    color: var(--primary);
+  }
+  h3 {
+    margin: 0 0 0.4rem;
+    font-size: 1.2rem;
+  }
+  p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+</style>

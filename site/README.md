@@ -16,29 +16,36 @@ bun run build          # writes static files to site/dist
 bun run check:origins  # fails if dist references any origin except the docs and GitHub
 ```
 
-`bun run dev` serves the site locally with live reload. Set `ASTRO_TELEMETRY_DISABLED=1` to turn off Astro's telemetry; CI does.
+`bun run dev` serves the site locally with live reload and the [Agentation](https://www.npmjs.com/package/agentation) annotation toolbar, which posts notes to `http://localhost:4747`. Builds never include the toolbar or React. Set `ASTRO_TELEMETRY_DISABLED=1` to turn off Astro's telemetry; CI does.
 
 ## Layout
 
 | Path | What it is |
 |------|------------|
-| `src/pages/index.astro` | The page: hero, demo, install paths, quickstart |
+| `src/pages/index.astro` | The page and its section order |
 | `src/components/DemoVideo.astro` | The demo video slot (`DEMO-VIDEO-SLOT`) |
 | `src/components/Logo.astro` | The keylatch logo (same SVG as the product UI) |
 | `src/components/InstallPaths.astro` | The three install cards: Container + CLI, CLI only, App |
-| `src/content/quickstart.md` | The quickstart, one short path per install option |
+| `src/components/LogoStrip.astro` | Provider logo ticker (logos copied from `web/public/logos`) |
+| `src/components/Problem.astro`, `HowItWorks.astro` | The problem and the vault → gateway → agent flow |
+| `src/components/Features.astro` | Feature tiles that stack while scrolling (CSS `position: sticky`) |
+| `src/components/Benefits.astro` | The four benefits, with inline SVG icons |
+| `src/components/Boundary.astro`, `Faq.astro`, `CtaBand.astro`, `SiteFooter.astro` | Security note, FAQ (native `<details>`), closing call to action, footer |
+| `src/dev/agentation.ts` | Dev-only annotation toolbar (loaded only by `astro dev`) |
 | `links.mjs` | Every outbound link, and the origins the origin check allows |
 | `public/poster.svg` | Poster shown before the video plays, or instead of it |
 | `public/video/` | The video file slot |
 
-To point the docs links at a docs domain, change `DOCS_BASE` in `links.mjs`. The origin check picks up the new origin from the same file. Links inside `src/content/quickstart.md` are plain Markdown and need the same change.
+To point the docs links at a docs domain, change `DOCS_BASE` in `links.mjs`. The origin check picks up the new origin from the same file. 
 
 ## Demo video
 
 `DemoVideo.astro` checks at build time whether `public/video/demo.mp4` exists:
 
 - **Present:** the page plays it in a native `<video>` element served from this site, with `public/poster.svg` as the poster.
-- **Missing:** the page shows the poster with a link to the quickstart.
+- **Missing:** the page shows the poster.
+
+The video plays muted and looping, with no controls. The frame sits flat at the top of the page and tilts back as the page scrolls, using CSS scroll-driven animation; browsers without it, and visitors who prefer reduced motion, see it flat.
 
 The build passes either way, so the video can land after the site.
 

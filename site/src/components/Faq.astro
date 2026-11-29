@@ -1,0 +1,88 @@
+---
+// Native <details> elements: the answers open without any JavaScript.
+const faqs = [
+  {
+    q: 'Does keylatch store my keys?',
+    a: 'Not when you use 1Password or Bitwarden. keylatch keeps a reference to each key and resolves it from your vault when a request needs it.',
+  },
+  {
+    q: 'Which vaults does it support?',
+    a: '1Password and Bitwarden today. The docs list every backend and its status, and more are added as they reach the same level of testing.',
+  },
+  {
+    q: 'Which agents does it work with?',
+    a: 'Any command you start with keylatch run. The guard hook ships for Claude Code, and keylatch recognises sessions from Codex CLI, Cursor, Gemini CLI, OpenCode, Aider and GitHub Copilot CLI.',
+  },
+  {
+    q: 'Do I need Docker?',
+    a: 'No. The gateway runs in the Docker image, directly on your machine with the CLI, or behind the app. All three use the same core.',
+  },
+  {
+    q: 'Is it free?',
+    a: 'Yes. keylatch is open source under the Apache 2.0 license.',
+  },
+];
+---
+
+<section id="faq" class="faq" aria-labelledby="faq-title">
+  <div class="section-head">
+    <h2 id="faq-title">Questions, answered</h2>
+  </div>
+  <div class="list">
+    {
+      faqs.map((f) => (
+        <details>
+          <summary>{f.q}</summary>
+          <p>{f.a}</p>
+        </details>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .faq {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 3rem;
+    align-items: start;
+  }
+  @media (max-width: 56rem) {
+    .faq {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.5rem;
+    }
+  }
+  .list {
+    border-top: 1px solid var(--border);
+  }
+  details {
+    border-bottom: 1px solid var(--border);
+  }
+  summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.25rem 0;
+    font-size: 1.1rem;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::after {
+    content: '+';
+    color: var(--primary);
+    font-size: 1.4rem;
+    line-height: 1;
+  }
+  details[open] summary::after {
+    content: '\2212';
+  }
+  p {
+    margin: 0 0 1.25rem;
+    color: var(--muted-foreground);
+  }
+</style>

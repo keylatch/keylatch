@@ -1,0 +1,115 @@
+---
+import Logo from './Logo.astro';
+import { links } from '../../links.mjs';
+
+const columns = [
+  {
+    title: 'Product',
+    items: [
+      ['How it works', '#how'],
+      ['Install', '#install'],
+      ['Why keylatch', '#benefits'],
+      ['Download', links.releases],
+    ],
+  },
+  {
+    title: 'Docs',
+    items: [
+      ['Documentation', links.docsHome],
+      ['CLI quickstart', links.cliQuickstart],
+      ['Container guide', links.docker],
+      ['App guide', links.desktopApp],
+    ],
+  },
+  {
+    title: 'Security',
+    items: [
+      ['When is it safe?', links.whenSafe],
+      ['Security policy', `${links.repo}/blob/main/SECURITY.md`],
+      ['Verify a release', `${links.repo}/blob/main/docs/verifying-releases.md`],
+    ],
+  },
+  {
+    title: 'Community',
+    items: [
+      ['GitHub', links.repo],
+      ['Releases', links.releases],
+      ['Issues', `${links.repo}/issues`],
+    ],
+  },
+];
+---
+
+<footer class="site-footer">
+  <div class="brand-col">
+    <Logo />
+    <p>Session tokens for agents. Your keys stay in your vault.</p>
+  </div>
+  {
+    columns.map((c) => (
+      <nav aria-label={c.title}>
+        <h2>{c.title}</h2>
+        <ul>
+          {c.items.map(([label, href]) => (
+            <li>
+              <a href={href}>{label}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    ))
+  }
+  <p class="legal">Open source under the Apache 2.0 license.</p>
+</footer>
+
+<style>
+  .site-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr));
+    gap: 2rem;
+    max-width: var(--container);
+    margin: 0 auto;
+    padding: 3rem 1.5rem;
+    border-top: 1px solid var(--border);
+  }
+  @media (max-width: 56rem) {
+    .site-footer {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .brand-col {
+      grid-column: 1 / -1;
+    }
+  }
+  .brand-col p {
+    margin: 1rem 0 0;
+    max-width: 18rem;
+    color: var(--muted-foreground);
+  }
+  h2 {
+    margin: 0 0 0.75rem;
+    font-size: 0.9rem;
+    color: var(--foreground);
+  }
+  ul {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  a {
+    color: var(--muted-foreground);
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--foreground);
+  }
+  .legal {
+    grid-column: 1 / -1;
+    margin: 1rem 0 0;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+  }
+</style>

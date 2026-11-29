@@ -1,0 +1,85 @@
+---
+const steps = [
+  {
+    label: 'Your vault',
+    title: 'Keys stay where they are',
+    text: '1Password or Bitwarden keeps the real values. keylatch stores a reference to each one.',
+  },
+  {
+    label: 'keylatch gateway',
+    title: 'The gateway resolves them',
+    text: 'A local gateway holds the vault connection, checks your policy and adds the key to each request.',
+  },
+  {
+    label: 'Your agent',
+    title: 'The agent gets a token',
+    text: 'The agent and the processes it starts get a short-lived session token and the gateway URL.',
+  },
+];
+---
+
+<section id="how" class="how" aria-labelledby="how-title">
+  <div class="section-head">
+    <h2 id="how-title">The key never reaches the agent</h2>
+    <p class="lede">keylatch sits between your vault and your agent, so the agent only ever holds a token.</p>
+  </div>
+  <ol class="flow">
+    {
+      steps.map((s) => (
+        <li class="step">
+          <span class="label">{s.label}</span>
+          <h3>{s.title}</h3>
+          <p>{s.text}</p>
+        </li>
+      ))
+    }
+  </ol>
+</section>
+
+<style>
+  .how {
+    margin-top: 5rem;
+    padding: 4rem 3rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  @media (max-width: 56rem) {
+    .how {
+      padding: 2.5rem 1.5rem;
+    }
+  }
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2.5rem;
+    margin: 2.5rem 0 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+  }
+  @media (max-width: 56rem) {
+    .flow {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .step {
+    position: relative;
+  }
+  .label {
+    display: inline-block;
+    padding: 0.4rem 0.9rem;
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--primary);
+    font-weight: 700;
+    font-size: 0.9rem;
+  }
+  h3 {
+    margin: 1rem 0 0.4rem;
+    font-size: 1.2rem;
+  }
+  p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+</style>

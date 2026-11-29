@@ -1,0 +1,116 @@
+---
+import { links } from '../../links.mjs';
+
+const features = [
+  {
+    eyebrow: 'Agent guard',
+    title: 'Block agents from reading keys directly',
+    text: 'One command adds a hook to Claude Code that stops credential-access patterns before they run. keylatch also recognises sessions from Codex CLI, Cursor, Gemini CLI and OpenCode.',
+    terminal: ['$ keylatch install-guard claude-code', '$ keylatch doctor'],
+    link: { href: `${links.repo}/blob/main/docs/integrations/claude-code.md`, label: 'Claude Code guide' },
+  },
+  {
+    eyebrow: 'Providers',
+    title: 'Connect an API once, use it everywhere',
+    text: 'Provider templates know how each API expects its key. Connect it once and every command you run through keylatch gets it injected.',
+    terminal: ['$ keylatch connect openrouter', '$ keylatch run openrouter -- my-agent'],
+    link: { href: `${links.repo}/blob/main/docs/providers/index.md`, label: 'Provider catalog' },
+  },
+  {
+    eyebrow: 'Audit',
+    title: 'Know which command used which key',
+    text: 'Every credential use is written to a hash-chained audit log that never contains the value. Verify the chain at any time to spot a log that was cut or edited.',
+    terminal: ['$ keylatch audit head --json > anchor.json', '$ keylatch audit verify --anchor anchor.json'],
+    link: { href: `${links.repo}/blob/main/docs/cli-reference.md`, label: 'Audit commands' },
+  },
+];
+---
+
+<section id="features" class="features" aria-label="Features">
+  {
+    features.map((f, i) => (
+      <div class:list={['row', { flip: i % 2 === 1 }]} style={`--i: ${i}`}>
+        <div class="copy">
+          <h2>{f.title}</h2>
+          <p class="lede">{f.text}</p>
+          <a class="more" href={f.link.href}>
+            {f.link.label} &rarr;
+          </a>
+        </div>
+        <div class="terminal" aria-label={`${f.eyebrow} example`}>
+          <div class="dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <pre><code>{f.terminal.join('\n')}</code></pre>
+        </div>
+      </div>
+    ))
+  }
+</section>
+
+<style>
+  /* Each tile sticks a little lower than the one before, so they stack while scrolling. */
+  .features {
+    display: grid;
+    gap: 2rem;
+  }
+  .row {
+    position: sticky;
+    top: calc(2rem + var(--i) * 1.5rem);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 3rem;
+    min-height: 26rem;
+    padding: 3rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--card);
+  }
+  .row.flip .copy {
+    order: 2;
+  }
+  @media (max-width: 56rem) {
+    .row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1.5rem;
+      min-height: 0;
+      padding: 2rem 1.5rem;
+    }
+    .row.flip .copy {
+      order: 0;
+    }
+  }
+  .more {
+    display: inline-block;
+    margin-top: 1rem;
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .terminal {
+    border-radius: var(--radius-xl);
+    background: #0f172a;
+    padding: 1.25rem 1.5rem 1.75rem;
+  }
+  .dots {
+    display: flex;
+    gap: 0.4rem;
+    margin-bottom: 1.25rem;
+  }
+  .dots span {
+    width: 0.7rem;
+    height: 0.7rem;
+    border-radius: 50%;
+    background: #475569;
+  }
+  pre {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: #5eb8b8;
+    font-size: 0.95rem;
+    line-height: 1.9;
+  }
+</style>

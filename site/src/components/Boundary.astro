@@ -1,0 +1,58 @@
+---
+import { links } from '../../links.mjs';
+---
+
+<section id="security" class="boundary" aria-labelledby="boundary-title">
+  <div class="panel">
+    <div class="copy">
+      <h2 id="boundary-title">Clear about what it protects</h2>
+      <p class="lede">
+        Run as your own user, keylatch raises the cost of leaking a key: detection, the guard and your policy stop the common
+        paths. A determined agent running as you can still read what you can read.
+      </p>
+      <p class="lede">
+        On Linux, the broker moves keys under a separate OS user, so agents get capabilities and never keys.
+      </p>
+    </div>
+    <ul class="links">
+      <li><a href={links.whenSafe}>When is it safe? &rarr;</a></li>
+      <li><a href={`${links.repo}/blob/main/docs/guides/broker-linux.md`}>The Linux broker &rarr;</a></li>
+      <li><a href={`${links.repo}/blob/main/SECURITY.md`}>Security policy &rarr;</a></li>
+      <li><a href={`${links.repo}/blob/main/docs/verifying-releases.md`}>Verify a release &rarr;</a></li>
+    </ul>
+  </div>
+</section>
+
+<style>
+  .panel {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 3rem;
+    align-items: center;
+    padding: 3rem;
+    border-radius: var(--radius-xl);
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  @media (max-width: 56rem) {
+    .panel {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 2rem 1.5rem;
+      gap: 1.5rem;
+    }
+  }
+  .lede + .lede {
+    margin-top: 1rem;
+  }
+  .links {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .links a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+</style>

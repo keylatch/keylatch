@@ -1,31 +1,41 @@
 ---
-// DEMO-VIDEO-SLOT: drop the recording at public/video/demo.mp4 (see README.md).
-// With the file present at build time the page plays it from this site; without
-// it the page shows the poster and a link to the quickstart. No third-party player.
+// DEMO-VIDEO-SLOT: drop the animation at public/video/demo.mp4 (see README.md).
+// With the file present at build time the page plays it from this site, muted
+// and looping; without it the page shows the poster. No third-party player.
+// The frame sits flat at the top of the page and tilts back as the page scrolls
+// (CSS scroll-driven animation; browsers without it, or with reduced motion, keep it flat).
 const hasVideo = __HAS_DEMO_VIDEO__;
 const poster = '/poster.svg';
+const alt = 'keylatch demo: an agent run through the local gateway';
 ---
 
 <section class="demo" aria-labelledby="demo-title">
   <h2 id="demo-title" class="visually-hidden">Demo</h2>
-  {
-    hasVideo ? (
-      <video controls preload="metadata" playsinline poster={poster} width="1280" height="720">
-        <source src="/video/demo.mp4" type="video/mp4" />
-        Your browser cannot play this video. <a href="#quickstart">Read the quickstart instead.</a>
-      </video>
-    ) : (
-      <a class="poster-link" href="#quickstart">
-        <img src={poster} alt="keylatch demo: an agent run through the local gateway" width="1280" height="720" />
-        <span class="poster-cta">Read the quickstart</span>
-      </a>
-    )
-  }
+  <div class="stage">
+    <div class="frame">
+      {
+        hasVideo ? (
+          <video autoplay muted loop playsinline preload="metadata" poster={poster} width="1280" height="720" aria-label={alt}>
+            <source src="/video/demo.mp4" type="video/mp4" />
+          </video>
+        ) : (
+          <img src={poster} alt={alt} width="1280" height="720" />
+        )
+      }
+    </div>
+  </div>
 </section>
 
 <style>
   .demo {
-    margin: 2.5rem 0 0;
+    margin: 3.5rem 0 0;
+    padding: 0;
+  }
+  .stage {
+    perspective: 1600px;
+  }
+  .frame {
+    transform-origin: 50% 0%;
   }
   video,
   img {
@@ -36,25 +46,21 @@ const poster = '/poster.svg';
     border: 1px solid var(--border);
     background: #0f172a;
   }
-  .poster-link {
-    position: relative;
-    display: block;
-    text-decoration: none;
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .frame {
+        animation: tilt linear both;
+        animation-timeline: scroll(root);
+        animation-range: 0 70vh;
+      }
+    }
   }
-  .poster-cta {
-    position: absolute;
-    left: 50%;
-    bottom: 1.25rem;
-    transform: translateX(-50%);
-    padding: 0.5rem 1rem;
-    border-radius: 999px;
-    background: var(--primary);
-    color: var(--primary-foreground);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .poster-link:hover .poster-cta,
-  .poster-link:focus-visible .poster-cta {
-    background: var(--primary-hover);
+  @keyframes tilt {
+    from {
+      transform: none;
+    }
+    to {
+      transform: rotateX(22deg) skewY(-2deg) scale(0.94);
+    }
   }
 </style>

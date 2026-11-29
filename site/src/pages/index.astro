@@ -1,13 +1,19 @@
 ---
 import '@fontsource-variable/space-grotesk';
+import Benefits from '../components/Benefits.astro';
+import Boundary from '../components/Boundary.astro';
+import CtaBand from '../components/CtaBand.astro';
 import DemoVideo from '../components/DemoVideo.astro';
-import Logo from '../components/Logo.astro';
+import Faq from '../components/Faq.astro';
+import Features from '../components/Features.astro';
+import HowItWorks from '../components/HowItWorks.astro';
 import InstallPaths from '../components/InstallPaths.astro';
-import { Content as Quickstart } from '../content/quickstart.md';
+import Logo from '../components/Logo.astro';
+import LogoStrip from '../components/LogoStrip.astro';
+import Problem from '../components/Problem.astro';
+import SiteFooter from '../components/SiteFooter.astro';
 import { links } from '../../links.mjs';
 
-const pitch =
-  'Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys.';
 const description = 'keylatch keeps your keys in your vault and gives your agents short-lived session tokens.';
 ---
 
@@ -17,16 +23,17 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
-    <meta name="color-scheme" content="light dark" />
-    <title>keylatch: session tokens for agents, keys stay in your vault</title>
+    <meta name="color-scheme" content="light" />
+    <title>keylatch: give your agents access, not your keys</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>
   <body>
     <header class="top">
       <a class="brand" href="/" aria-label="keylatch home"><Logo /></a>
       <nav aria-label="Primary">
+        <a href="#how">How it works</a>
         <a href="#install">Install</a>
-        <a href="#quickstart">Quickstart</a>
+        <a href="#faq">FAQ</a>
         <a href={links.docsHome}>Docs</a>
         <a href={links.repo}>GitHub</a>
       </nav>
@@ -34,40 +41,35 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
 
     <main>
       <section class="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">Agents get session tokens, never your keys</h1>
-        <p class="pitch">{pitch}</p>
-        <ul class="values">
-          <li><strong>No new secret store.</strong> Keys stay in 1Password or Bitwarden; keylatch keeps vault references.</li>
-          <li><strong>Short-lived tokens.</strong> Agents and the processes they run get session tokens that expire.</li>
-          <li><strong>One gateway, three ways to run it.</strong> Container, CLI or App, on the same core.</li>
-        </ul>
+        <h1 id="hero-title">Give your agents access, not your keys</h1>
+        <p class="pitch">
+          Keys stay in 1Password or Bitwarden. Agents get short-lived session tokens through keylatch's local gateway.
+        </p>
         <div class="actions">
-          <a class="button primary" href="#install">Get started</a>
-          <a class="button" href={links.whichSetup}>Which setup do I need?</a>
-          <a class="button" href={links.whenSafe}>When is it safe?</a>
+          <a class="button primary" href={links.releases}>Download</a>
+          <a class="button secondary" href={links.repo}>View on GitHub</a>
         </div>
         <DemoVideo />
       </section>
 
+      <LogoStrip />
+      <Problem />
+      <HowItWorks />
       <InstallPaths />
-
-      <section id="quickstart" class="quickstart prose">
-        <Quickstart />
-      </section>
+      <Features />
+      <Benefits />
+      <Boundary />
+      <Faq />
+      <CtaBand />
     </main>
 
-    <footer>
-      <a href={links.repo}>GitHub</a>
-      <a href={links.docsHome}>Docs</a>
-      <a href={links.whichSetup}>Which setup do I need?</a>
-      <a href={links.whenSafe}>When is it safe?</a>
-      <a href={links.releases}>Releases</a>
-    </footer>
+    <SiteFooter />
+    {import.meta.env.DEV && <script is:inline type="module" src="/src/dev/agentation.ts"></script>}
   </body>
 </html>
 
 <style is:global>
-  /* Tokens follow the product UI (web/src/styles/index.css): teal primary on slate. */
+  /* White page with slate text and the teal primary from the product UI (web/src/styles/index.css). */
   :root {
     --background: #ffffff;
     --foreground: #0f172a;
@@ -82,26 +84,8 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     --radius-sm: 0.375rem;
     --radius: 0.5rem;
     --radius-xl: 0.75rem;
-    color-scheme: light dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --background: #0f172a;
-      --foreground: #f8fafc;
-      --card: #1e293b;
-      --muted: #1e293b;
-      --muted-foreground: #94a3b8;
-      --border: #334155;
-      --primary: oklch(0.65 0.11 195);
-      --primary-hover: oklch(0.76 0.08 195);
-      --primary-foreground: #0f172a;
-      --ring: oklch(0.65 0.11 195);
-    }
-    .astro-code,
-    .astro-code span {
-      color: var(--shiki-dark) !important;
-      background-color: var(--shiki-dark-bg) !important;
-    }
+    --container: 80rem;
+    color-scheme: light;
   }
   * {
     box-sizing: border-box;
@@ -127,11 +111,13 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     line-height: 1.6;
   }
   main,
-  .top,
-  footer {
-    max-width: 68rem;
+  .top {
+    max-width: var(--container);
     margin: 0 auto;
-    padding: 0 1rem;
+    padding: 0 1.5rem;
+  }
+  main {
+    padding-bottom: 5rem;
   }
   a {
     color: var(--primary);
@@ -144,25 +130,27 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.875rem;
   }
-  pre {
-    margin: 0.5rem 0 0;
-    border: 1px solid var(--border);
-    padding: 0.6rem 0.75rem;
-    overflow-x: auto;
-    border-radius: var(--radius);
-    background: var(--muted);
-  }
-  :not(pre) > code {
-    padding: 0.1rem 0.3rem;
-    border-radius: var(--radius-sm);
-    background: var(--muted);
-  }
   section {
-    padding: 3rem 0;
+    padding: 5rem 0 0;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
   }
   h2 {
-    font-size: 1.75rem;
-    margin: 0 0 0.5rem;
+    font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+    line-height: 1.15;
+    margin: 0 0 0.75rem;
+  }
+  .lede {
+    color: var(--muted-foreground);
+    margin: 0;
+    max-width: 40rem;
+    font-size: 1.1rem;
+  }
+  .section-head {
+    max-width: 44rem;
   }
   .visually-hidden {
     position: absolute;
@@ -177,8 +165,8 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding-top: 1rem;
-    padding-bottom: 1rem;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
   }
   .brand {
     display: inline-flex;
@@ -187,7 +175,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
   .top nav {
     display: flex;
     flex-wrap: wrap;
-    gap: 1rem;
+    gap: 1.25rem;
   }
   .top nav a {
     color: var(--muted-foreground);
@@ -197,69 +185,48 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     color: var(--foreground);
   }
   .hero {
-    padding-top: 2rem;
-  }
-  h1,
-  h2,
-  h3 {
-    letter-spacing: -0.01em;
+    padding-top: 3rem;
+    text-align: center;
   }
   .hero h1 {
-    font-size: clamp(2rem, 5vw, 3.25rem);
-    line-height: 1.15;
-    margin: 0 0 1rem;
+    font-size: clamp(2.25rem, 6vw, 4rem);
+    line-height: 1.1;
+    margin: 0 auto 1rem;
+    max-width: 52rem;
   }
   .pitch {
-    font-size: 1.2rem;
-    max-width: 48rem;
-    margin: 0 0 1.5rem;
-  }
-  .values {
-    margin: 0 0 1.75rem;
-    padding-left: 1.25rem;
-    max-width: 48rem;
-  }
-  .values li + li {
-    margin-top: 0.4rem;
+    font-size: 1.25rem;
+    color: var(--muted-foreground);
+    max-width: 40rem;
+    margin: 0 auto 2rem;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
+    justify-content: center;
     gap: 0.75rem;
   }
   .button {
     display: inline-block;
-    padding: 0.6rem 1.1rem;
-    border: 1px solid var(--border);
+    padding: 0.7rem 1.5rem;
     border-radius: var(--radius);
     font-weight: 600;
     text-decoration: none;
-    color: var(--foreground);
   }
   .button.primary {
     background: var(--primary);
-    border-color: var(--primary);
     color: var(--primary-foreground);
   }
   .button.primary:hover {
     background: var(--primary-hover);
     color: var(--primary-foreground);
   }
-  .prose {
-    max-width: 48rem;
+  .button.secondary {
+    border: 1px solid var(--border);
+    color: var(--foreground);
   }
-  .prose h3 {
-    margin: 1.75rem 0 0.5rem;
-  }
-  footer {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 1.25rem;
-    padding-top: 2rem;
-    padding-bottom: 3rem;
-    border-top: 1px solid var(--border);
-  }
-  footer a {
-    color: var(--muted-foreground);
+  .button.secondary:hover {
+    background: var(--muted);
+    color: var(--foreground);
   }
 </style>
