@@ -1,0 +1,250 @@
+#!/usr/bin/env bash
+# docker-smoke.sh — end-to-end smoke test of the gateway container image.
+#
+# Starts the compose recipe in examples/docker with the fake bw from
+# tests/fakes/bw and canary values only, sets the container up through
+# `docker compose run` and `docker compose exec`, issues a session token, and
+# calls a stub provider through the gateway from a second container. It
+# checks that:
+#   - the stub received the canary key (it answers 200 only for that key);
+#   - neither the response nor any container log contains a canary;
+#   - a caller outside the allowlist is refused;
+#   - the state volume contains no canary value and no bw session.
+#
+# Usage: bash scripts/ci/docker-smoke.sh
+#   KEYLATCH_IMAGE  image under test (default keylatch:dev; build it first
+#                   with `docker build -t keylatch:dev .`)
+#   KEEP_SMOKE=1    leave the containers, volume and temp dir for debugging
+#
+# Needs docker with compose, go, openssl and python3. No real secret is used
+# and nothing is published to the host.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export KEYLATCH_IMAGE="${KEYLATCH_IMAGE:-keylatch:dev}"
+# The recipe requires a release tag; the overlay replaces the image anyway.
+export KEYLATCH_VERSION="smoke"
+PROJECT="keylatch-smoke"
+HELPER_IMAGE="docker.io/library/busybox:1.37"
+CLIENT_IMAGE="docker.io/curlimages/curl:8.11.1"
+
+log() { printf '==> %s\n' "$*"; }
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  exit 1
+}
+
+for tool in docker go openssl python3; do
+  command -v "$tool" >/dev/null || fail "$tool is required"
+done
+docker compose version >/dev/null 2>&1 || fail "docker compose is required"
+docker image inspect "$KEYLATCH_IMAGE" >/dev/null 2>&1 ||
+  fail "image $KEYLATCH_IMAGE not found; build it with: docker build -t keylatch:dev ."
+
+SMOKE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/keylatch-smoke.XXXXXX")"
+export SMOKE_DIR
+
+dc() {
+  docker compose -p "$PROJECT" \
+    -f "$REPO_ROOT/examples/docker/compose.yaml" \
+    -f "$REPO_ROOT/tests/fakes/bw/compose.smoke.yaml" "$@"
+}
+
+cleanup() {
+  local status=$?
+  if [[ "${KEEP_SMOKE:-}" == 1 ]]; then
+    log "KEEP_SMOKE=1: leaving project $PROJECT and $SMOKE_DIR"
+    exit "$status"
+  fi
+  if [[ $status -ne 0 ]]; then
+    # Logs only ever hold canaries; print them to help a failed run.
+    dc logs --no-color 2>/dev/null | tail -n 60 || true
+  fi
+  dc down -v --remove-orphans >/dev/null 2>&1 || true
+  # Files chowned to the container user may need the container to remove.
+  docker run --rm -v "$SMOKE_DIR:/s:z" "$HELPER_IMAGE" rm -rf /s/secrets /s/fakebw >/dev/null 2>&1 || true
+  rm -rf "$SMOKE_DIR"
+  exit "$status"
+}
+trap cleanup EXIT
+
+# --- canaries --------------------------------------------------------------
+rand() { openssl rand -hex 12; }
+CANARY_API_KEY="KEYLATCH_CANARY_SMOKE_API_KEY_$(rand)"
+CANARY_CLIENT_ID="user.keylatch-canary-$(rand)"
+CANARY_CLIENT_SECRET="KEYLATCH_CANARY_SMOKE_CLIENT_SECRET_$(rand)"
+CANARY_PASSWORD="KEYLATCH_CANARY_SMOKE_MASTER_PW_$(rand)"
+CANARIES=("$CANARY_API_KEY" "$CANARY_CLIENT_ID" "$CANARY_CLIENT_SECRET" "$CANARY_PASSWORD")
+
+# --- fixtures --------------------------------------------------------------
+log "building the fake bw"
+(cd "$REPO_ROOT" && CGO_ENABLED=0 go build -trimpath -o "$SMOKE_DIR/bw" ./tests/fakes/bw)
+
+mkdir -p "$SMOKE_DIR/public" "$SMOKE_DIR/stub/tls" "$SMOKE_DIR/secrets" "$SMOKE_DIR/fakebw"
+
+cat >"$SMOKE_DIR/public/seed.json" <<EOF
+{"client_id":"$CANARY_CLIENT_ID","client_secret":"$CANARY_CLIENT_SECRET","password":"$CANARY_PASSWORD","items":[]}
+EOF
+
+log "creating a throwaway CA and a certificate for the stub"
+tls="$SMOKE_DIR/stub/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=keylatch smoke CA" \
+  -keyout "$tls/ca.key" -out "$tls/ca.pem" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes -subj "/CN=openrouter.ai" \
+  -keyout "$tls/leaf.key" -out "$tls/leaf.csr" >/dev/null 2>&1
+printf 'subjectAltName=DNS:openrouter.ai\nextendedKeyUsage=serverAuth\n' >"$tls/ext.cnf"
+openssl x509 -req -in "$tls/leaf.csr" -CA "$tls/ca.pem" -CAkey "$tls/ca.key" -CAcreateserial \
+  -days 1 -extfile "$tls/ext.cnf" -out "$tls/leaf.pem" >/dev/null 2>&1
+cp "$tls/ca.pem" "$SMOKE_DIR/public/ca.pem"
+rm -f "$tls/ca.key" "$tls/leaf.csr"
+
+# The stub answers 200 only when it receives the canary key, and never
+# echoes the key back.
+cat >"$SMOKE_DIR/stub/nginx.conf" <<EOF
+events {}
+http {
+  access_log /dev/stdout;
+  server {
+    listen 443 ssl;
+    server_name openrouter.ai;
+    ssl_certificate /etc/nginx/tls/leaf.pem;
+    ssl_certificate_key /etc/nginx/tls/leaf.key;
+    location = /api/v1/models {
+      default_type application/json;
+      if (\$http_authorization = "Bearer $CANARY_API_KEY") {
+        return 200 '{"data":[],"stub":"received-the-expected-key"}';
+      }
+      return 401 '{"error":"stub: wrong or missing key"}';
+    }
+    location / { return 404; }
+  }
+}
+EOF
+
+head -c 32 /dev/urandom >"$SMOKE_DIR/secrets/keylatch_age_identity"
+printf '%s' "$CANARY_CLIENT_ID" >"$SMOKE_DIR/secrets/bw_clientid"
+printf '%s' "$CANARY_CLIENT_SECRET" >"$SMOKE_DIR/secrets/bw_clientsecret"
+printf '%s' "$CANARY_PASSWORD" >"$SMOKE_DIR/secrets/bw_password"
+
+# Container user 65532 must own its secrets (mode 0400) and be able to read
+# the rest, as docs/docker.md tells users to set up.
+chmod 0755 "$SMOKE_DIR" "$SMOKE_DIR/public" "$SMOKE_DIR/stub" "$SMOKE_DIR/stub/tls"
+chmod 0644 "$SMOKE_DIR/public/"* "$SMOKE_DIR/stub/nginx.conf" "$tls/"*
+chmod 0755 "$SMOKE_DIR/bw"
+docker run --rm -v "$SMOKE_DIR/secrets:/s:z" -v "$SMOKE_DIR/fakebw:/f:z" "$HELPER_IMAGE" \
+  sh -c 'chown 65532:65532 /s /s/* /f && chmod 0400 /s/* && chmod 0500 /s && chmod 0700 /f'
+
+# pty helper: presence needs a terminal and a typed "yes". This stands in
+# for the person at `docker compose exec -it`; it is used by this test only.
+cat >"$SMOKE_DIR/pty_yes.py" <<'EOF'
+import os, pty, select, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+out = b""
+sent = False
+while True:
+    r, _, _ = select.select([fd], [], [], 60)
+    if not r:
+        break
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    out += data
+    if not sent and b'Type "yes"' in out:
+        os.write(fd, b"yes\n")
+        sent = True
+_, status = os.waitpid(pid, 0)
+sys.stdout.buffer.write(out)
+sys.exit(os.waitstatus_to_exitcode(status))
+EOF
+
+# --- setup through the CLI in the container --------------------------------
+log "setting up keylatch in the container (bootstrap, keyring, gateway signing key)"
+dc run --rm --no-deps keylatch bootstrap --backend bw >/dev/null
+dc run --rm --no-deps keylatch keyring init --kek age-env >/dev/null
+dc run --rm --no-deps keylatch gateway init >/dev/null
+
+log "starting the gateway and the stub provider"
+dc up -d stub keylatch >/dev/null
+for _ in $(seq 1 60); do
+  if dc logs keylatch 2>/dev/null | grep -q 'gateway: listening on 172.30.0.2:7878'; then
+    break
+  fi
+  sleep 1
+done
+dc logs keylatch 2>/dev/null | grep -q 'gateway: listening on 172.30.0.2:7878' ||
+  fail "the gateway did not start"
+
+log "connecting openrouter through docker exec (value from stdin into the fake vault)"
+printf '%s' "$CANARY_API_KEY" | dc exec -T keylatch /keylatch connect openrouter -f api_key=@- >/dev/null ||
+  fail "connect failed"
+
+log "restarting the gateway so it serves the new connection"
+dc restart keylatch >/dev/null
+for _ in $(seq 1 60); do
+  if [[ "$(dc logs keylatch 2>/dev/null | grep -c 'gateway: listening on 172.30.0.2:7878')" -ge 2 ]]; then
+    break
+  fi
+  sleep 1
+done
+
+log "issuing a session token through docker exec -it"
+token_out="$(python3 "$SMOKE_DIR/pty_yes.py" docker compose -p "$PROJECT" \
+  -f "$REPO_ROOT/examples/docker/compose.yaml" -f "$REPO_ROOT/tests/fakes/bw/compose.smoke.yaml" \
+  exec keylatch /keylatch gateway token create smoke-agent \
+  --allow openrouter.models.list --ttl 10m --max-uses 5 2>&1)" || fail "token create failed"
+TOKEN="$(printf '%s\n' "$token_out" | tr -d '\r' | sed -n 's/^token: //p')"
+[[ -n "$TOKEN" ]] || fail "no session token in the token create output"
+
+NET="${PROJECT}_agents"
+call() { # call <ip> <args...>: one request from a container on the agents network
+  local ip=$1
+  shift
+  docker run --rm --network "$NET" --ip "$ip" "$CLIENT_IMAGE" -sS -o /dev/stdout -w '\nHTTP %{http_code}\n' "$@"
+}
+
+log "calling the stub through the gateway from a second container"
+# The gateway's substitution guard accepts only a loopback Host header or the
+# upstream host, so a caller on a container network names the upstream host.
+# See docs/docker.md, "Known limitation".
+resp="$(call 172.30.0.20 -X POST -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
+  -H "Content-Type: application/json" -d '{}' http://172.30.0.2:7878/sdk/openrouter/v1/models.list)"
+grep -q '^HTTP 200$' <<<"$resp" || fail "gateway call did not return 200: $(tail -n 3 <<<"$resp")"
+grep -q 'received-the-expected-key' <<<"$resp" || fail "the stub did not receive the canary key"
+log "  stub received the canary key: yes"
+
+log "calling without a token is refused"
+resp_noauth="$(call 172.30.0.21 -X POST -H "Host: openrouter.ai" -d '{}' \
+  http://172.30.0.2:7878/sdk/openrouter/v1/models.list)"
+grep -q '^HTTP 401$' <<<"$resp_noauth" || fail "a call without a token was not refused: $(tail -n 1 <<<"$resp_noauth")"
+
+log "calling from outside the source allowlist is refused"
+resp_out="$(call 172.30.0.100 -H "Authorization: Bearer $TOKEN" http://172.30.0.2:7878/health)"
+grep -q '^HTTP 403$' <<<"$resp_out" || fail "a caller outside the allowlist was not refused: $(tail -n 1 <<<"$resp_out")"
+
+log "checking responses and logs for canaries"
+# shellcheck disable=SC2034 # read through ${!name} below
+logs="$(dc logs --no-color 2>&1)"
+for c in "${CANARIES[@]}"; do
+  for name in resp resp_noauth resp_out token_out logs; do
+    if grep -qF -- "$c" <<<"${!name}"; then
+      fail "a canary value appears in $name"
+    fi
+  done
+done
+
+log "checking the state volume holds no canary and no bw session"
+volume="${PROJECT}_keylatch-state"
+for c in "${CANARIES[@]}" "fake-session-"; do
+  if docker run --rm -v "$volume:/v:ro" "$HELPER_IMAGE" grep -rqF -- "$c" /v; then
+    fail "the state volume contains a canary or a bw session"
+  fi
+done
+listing="$(docker run --rm -v "$volume:/v:ro" "$HELPER_IMAGE" find /v -type f)"
+printf '%s\n' "$listing" | sed 's/^/    /'
+
+log "PASS: gateway image smoke test"

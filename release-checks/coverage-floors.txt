@@ -38,4 +38,5 @@ cmd/keylatch-relay exempt main package
 # Test helpers: fakes imported only by other packages' tests.
 internal/ci/citest exempt test helper
 internal/mintsession/mintsessiontest exempt test helper
+tests/fakes/bw exempt fake bw executable for the backend and container tests
 internal/presence/presencetest exempt test helper
