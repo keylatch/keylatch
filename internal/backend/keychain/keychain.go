@@ -51,7 +51,6 @@ type KeychainBackend struct {
 	opts        Options
 	mu          sync.Mutex // protects unlocked; flock handles cross-process serialization
 	unlocked    bool
-	initACLOnce sync.Once //nolint:unused // planned: deferred ACL initialization gate
 }
 
 // Open validates options and returns an initialized KeychainBackend.
@@ -564,59 +563,3 @@ func (k *KeychainBackend) rowFieldToPath(row ManifestRow, field string) string {
 	return "default/" + row.Connection + "/" + field
 }
 
-// loadStore is DEPRECATED for single-key path.
-// RETAINED ONLY for Import/Export bulk operations that explicitly need every value.
-// Use getOneValue for Get; loadManifest for List/GetMeta.
-//
-// Steps: flock → unlock-password → unlock-keychain → manifest → per-item reads
-//
-//	→ lock-keychain → flock release.
-func (k *KeychainBackend) loadStore(ctx context.Context) (*backend.Store, error) { //nolint:unused // planned: batch-load path for manifest reads
-	release, err := acquireFlock(k.opts.LockPath)
-	if err != nil {
-		return nil, fmt.Errorf("keychain loadStore: flock: %w", err)
-	}
-	defer release()
-
-	pw, err := k.readUnlockPassword(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := k.unlockKeychain(ctx, pw); err != nil {
-		return nil, err
-	}
-	k.mu.Lock()
-	k.unlocked = true
-	k.mu.Unlock()
-	// Lock-keychain deferred immediately; runs on all paths.
-	defer func() {
-		_ = k.lockKeychain(context.Background())
-		k.mu.Lock()
-		k.unlocked = false
-		k.mu.Unlock()
-	}()
-
-	manifest, err := k.loadManifest(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	store := &backend.Store{
-		Backend: "keychain",
-		Entries: make(map[string][]byte),
-	}
-
-	for _, row := range manifest.Items {
-		for _, field := range row.Fields {
-			value, err := k.getOneValue(ctx, row, field)
-			if err != nil {
-				return nil, err
-			}
-			path := k.rowFieldToPath(row, field)
-			store.Entries[path] = value
-		}
-	}
-
-	return store, nil
-}

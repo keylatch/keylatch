@@ -36,8 +36,6 @@ type EnrollOptions struct {
 type Adapter struct {
 	opts     EnrollOptions
 	id       string
-	credID   []byte   //nolint:unused // planned: used by FIDO2 assertion in hardware integration
-	hmacSalt [32]byte //nolint:unused // planned: used by HMAC-secret extension in FIDO2 operations
 	// HMACFunc computes an HMAC of its argument under the keyring's HMAC key.
 	// When non-nil, it is used to HMAC the raw adapter ID before embedding it
 	// in PresenceProof.RootID (root IDs must be HMAC'd at emission).

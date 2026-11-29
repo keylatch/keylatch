@@ -256,20 +256,3 @@ func homeDir() string {
 	}
 	return home
 }
-
-// zeroizeBytes zeroes a byte slice's contents in place (best-effort; unsafe
-// but useful for scrubbing password/secret buffers before they go out of scope).
-//
-//nolint:unused // planned: called during keychain shutdown when session cleanup is added
-func zeroizeBytes(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
-}
-
-// trimNewline trims a trailing newline from a byte slice.
-//
-//nolint:unused // planned: used when parsing security binary output
-func trimNewline(b []byte) string {
-	return strings.TrimRight(string(b), "\n")
-}

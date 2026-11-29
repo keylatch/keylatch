@@ -45,24 +45,6 @@ func Generate(shell Shell, root *cobra.Command) (string, error) {
 	}
 }
 
-// commandTree returns a depth-first ordered slice of all commands (including root).
-//
-//nolint:unused // planned: used for shell completion generation
-func commandTree(root *cobra.Command) []*cobra.Command {
-	var result []*cobra.Command
-	var walk func(cmd *cobra.Command)
-	walk = func(cmd *cobra.Command) {
-		result = append(result, cmd)
-		for _, sub := range cmd.Commands() {
-			if !sub.Hidden {
-				walk(sub)
-			}
-		}
-	}
-	walk(root)
-	return result
-}
-
 // subcommandNames returns the direct non-hidden subcommand Use names (first word).
 func subcommandNames(cmd *cobra.Command) []string {
 	var names []string

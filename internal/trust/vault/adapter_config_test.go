@@ -255,11 +255,6 @@ func TestReadersDeliverAndZero(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-
-	got, err = io.ReadAll(stringReader("plain"))
-	if err != nil || string(got) != "plain" {
-		t.Fatalf("stringReader read %q, %v", got, err)
-	}
 }
 
 func trWriteClientCert(t *testing.T) (certPath, keyPath string, cert *x509.Certificate) {

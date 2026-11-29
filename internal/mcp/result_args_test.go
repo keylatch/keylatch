@@ -33,14 +33,6 @@ func TestNewToolResultErrorf(t *testing.T) {
 	assert.Equal(t, "error 42: oops", tc.Text)
 }
 
-func TestNewTextContent(t *testing.T) {
-	c := newTextContent("hello world")
-	require.NotNil(t, c)
-	tc, ok := c.(*sdkmcp.TextContent)
-	require.True(t, ok)
-	assert.Equal(t, "hello world", tc.Text)
-}
-
 func TestNewToolResultText(t *testing.T) {
 	r := newToolResultText("ok")
 	require.NotNil(t, r)

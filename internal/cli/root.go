@@ -1198,58 +1198,6 @@ func loadConnectionBackend(ctx context.Context, connectionName string) (backend.
 	return b, tmpl, storagePath, nil
 }
 
-// newCallCmdStub returns the `call` subcommand with runtime guards.
-// NOT value-bearing.
-//
-//nolint:unused // planned: wired to root command when call/describe/validate are promoted
-func newCallCmdStub() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "call <connection> <endpoint>",
-		Short: "Call an endpoint via a credential connection",
-		RunE: func(c *cobra.Command, args []string) error {
-			mode := runtime.RuntimeMode(c.Flag("runtime").Value.String())
-			approvalJWT := c.Flag("approval-jwt").Value.String()
-			if block, code := GuardRuntime(mode, approvalJWT, llmcontext.DefaultLookup, nil); block {
-				WriteGuardRuntimeError(c.ErrOrStderr(), mode)
-				os.Exit(code)
-			}
-			os.Exit(exitcode.OperationFailed)
-			return nil
-		},
-	}
-	cmd.Flags().String("runtime", string(runtime.RuntimeGatewayTyped), "runtime mode")
-	cmd.Flags().String("approval-jwt", "", "approval JWT for runtime modes that require approval")
-	return cmd
-}
-
-// newDescribeCmdStub returns the `describe` subcommand — NOT guarded.
-// describe is a safe path.
-//
-//nolint:unused // planned: wired to root command when call/describe/validate are promoted
-func newDescribeCmdStub() *cobra.Command {
-	return &cobra.Command{
-		Use:   "describe <service>",
-		Short: "Describe a credential (no values)",
-		RunE:  notImplementedRunE(exitcode.OperationFailed),
-	}
-}
-
-// newValidateCmdStub returns the `validate` subcommand — NOT guarded.
-// validate is a safe path.
-//
-//nolint:unused // planned: wired to root command when call/describe/validate are promoted
-func newValidateCmdStub() *cobra.Command {
-	return &cobra.Command{
-		Use:   "validate <service>",
-		Short: "Validate a credential without returning its value",
-		RunE:  notImplementedRunE(exitcode.OperationFailed),
-	}
-}
-
-// newListCmd is replaced by newListCmdImpl in list_cmd.go.
-// Kept as a reference for original behavior: the original stub exited with
-// exitcode.OperationFailed.
-
 // newConnectionsCmd returns the `connections` subcommand — NOT guarded.
 // connections is a safe path.
 // Delegates to the same list implementation used by `keylatch list` so that
@@ -1270,14 +1218,6 @@ func newConnectionsCmd() *cobra.Command {
 	listSub.Short = "List credential connections"
 	cmd.AddCommand(listSub)
 	return cmd
-}
-
-//nolint:unused // used by newDescribeCmd and newValidateCmd (stubs)
-func notImplementedRunE(code int) func(*cobra.Command, []string) error {
-	return func(_ *cobra.Command, _ []string) error {
-		os.Exit(code)
-		return nil // unreachable
-	}
 }
 
 func handlerArgsFromCmd(c *cobra.Command, positional []string) HandlerArgs {

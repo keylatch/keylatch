@@ -6,4 +6,4 @@ package exec
 // MustResolve panics at package init if the binary is absent — this is
 // intentional: if /usr/bin/security is missing, the keychain backend cannot
 // function and we fail fast.
-var securityBin = MustResolve("/usr/bin/security") //nolint:unused // planned: used by keychain KEK operations to replace inline command strings
+var securityBin = MustResolve("/usr/bin/security") //nolint:unused // evaluated for its startup check; the keychain code runs the binary by name

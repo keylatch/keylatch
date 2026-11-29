@@ -93,16 +93,3 @@ func HashActor(key []byte, actor string) string {
 	h.Write([]byte(actor))
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
-
-// captureResponseWriter wraps http.ResponseWriter to capture the status code.
-//
-//nolint:unused // planned: used by budget audit middleware for response size accounting
-type captureResponseWriter struct {
-	http.ResponseWriter
-	statusCode int
-}
-
-func (crw *captureResponseWriter) WriteHeader(code int) { //nolint:unused // planned: used by captureResponseWriter
-	crw.statusCode = code
-	crw.ResponseWriter.WriteHeader(code)
-}

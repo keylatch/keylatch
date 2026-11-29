@@ -102,46 +102,6 @@ func TestCCValidate_ReportsOverbroadScopeWarnings(t *testing.T) {
 	}
 }
 
-func TestCCListCmd_ColumnsAndJSON(t *testing.T) {
-	ccProvider(t, "cclist")
-	secret := ccSecret("list")
-	ccConnectNoTest(t, "cclist", secret)
-
-	run := func(args ...string) string {
-		t.Helper()
-		cmd := newListCmd()
-		cmd.Flags().String("namespace", "default", "")
-		cmd.Flags().Bool("json", false, "")
-		c, out, _ := ccCmdBuffers()
-		c.AddCommand(cmd)
-		c.SetArgs(append([]string{"list"}, args...))
-		if err := c.Execute(); err != nil {
-			t.Fatalf("list %v: %v", args, err)
-		}
-		ccAssertNoLeak(t, secret, out.String())
-		return out.String()
-	}
-
-	table := run()
-	if !strings.Contains(table, "PROVIDER") || !strings.Contains(table, "NAMESPACE") {
-		t.Fatalf("missing header: %q", table)
-	}
-	if !strings.Contains(table, "cclist") || !strings.Contains(table, "gateway_typed") {
-		t.Fatalf("missing row: %q", table)
-	}
-
-	var statuses []map[string]any
-	if err := json.Unmarshal([]byte(run("--json")), &statuses); err != nil {
-		t.Fatalf("json: %v", err)
-	}
-	if len(statuses) != 1 {
-		t.Fatalf("statuses = %v", statuses)
-	}
-
-	if other := run("--namespace", "elsewhere"); strings.Contains(other, "cclist") {
-		t.Fatalf("namespace filter ignored: %q", other)
-	}
-}
 
 func TestCCPrintConnectActionableError(t *testing.T) {
 	cases := []struct {

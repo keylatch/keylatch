@@ -360,16 +360,6 @@ func TestConnectionsCmdDelegatesToList(t *testing.T) {
 	}
 }
 
-func TestUnwiredStubCommandsShape(t *testing.T) {
-	call := newCallCmdStub()
-	assert.Equal(t, "call <connection> <endpoint>", call.Use)
-	assert.Equal(t, string(runtime.RuntimeGatewayTyped), call.Flag("runtime").DefValue)
-	assert.NotNil(t, call.Flag("approval-jwt"))
-	assert.Equal(t, "describe <service>", newDescribeCmdStub().Use)
-	assert.Equal(t, "validate <service>", newValidateCmdStub().Use)
-	assert.NotNil(t, notImplementedRunE(1))
-}
-
 func TestRunHelpersAndAdapters(t *testing.T) {
 	c := &cobra.Command{}
 	in := strings.NewReader("in")

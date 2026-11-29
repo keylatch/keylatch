@@ -565,47 +565,6 @@ func printConnectActionableError(c *cobra.Command, provider string, sf registry.
 	}
 }
 
-// newListCmd returns the `list` command (provider/account/namespace columns).
-//
-//nolint:unused // planned: wired into connect command during a future promotion
-func newListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List connections (provider/account/namespace, no values)",
-		RunE: func(c *cobra.Command, args []string) error {
-			ctx := c.Context()
-			cfg := loadCLIConfig(c)
-			store := newDispatchedStore(cfg, llmcontext.DefaultLookup)
-			namespace, _ := c.Flags().GetString("namespace")
-
-			statuses, err := connections.Status(ctx, connections.StatusOptions{Namespace: namespace}, store)
-			if err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-			}
-
-			useJSON, _ := c.Flags().GetBool("json")
-			if useJSON {
-				data, _ := json.Marshal(statuses)
-				fmt.Fprintln(c.OutOrStdout(), string(data))
-				return nil
-			}
-
-			fmt.Fprintf(c.OutOrStdout(), "%-20s %-15s %-12s %-20s\n",
-				"PROVIDER", "ACCOUNT", "NAMESPACE", "RUNTIME")
-			for _, s := range statuses {
-				fmt.Fprintf(c.OutOrStdout(), "%-20s %-15s %-12s %-20s\n",
-					s.Connection.Provider,
-					s.Connection.Account,
-					s.Connection.Namespace,
-					string(s.Connection.Runtime),
-				)
-			}
-			return nil
-		},
-	}
-}
-
 // bwCanonicalizeRef rewrites a bw:// reference to its ID-based form by looking
 // the item up in Bitwarden. Tests replace it.
 var bwCanonicalizeRef = func(ctx context.Context, ref store.BWRef) (store.BWRef, error) {
