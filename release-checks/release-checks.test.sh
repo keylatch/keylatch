@@ -115,7 +115,23 @@ make_release
 echo '{}' >"$rel/Keylatch_1.2.3_amd64.AppImage"
 expect fail "unsigned desktop bundle" assets
 touch "$rel/Keylatch_1.2.3_amd64.AppImage.sig" "$rel/Keylatch_1.2.3_amd64.AppImage.pem"
+expect fail "desktop bundle without desktop checksums" assets
+(cd "$rel" && sha256sum Keylatch_1.2.3_amd64.AppImage >keylatch-desktop-1.2.3_checksums.txt)
+touch "$rel/keylatch-desktop-1.2.3_checksums.txt.sig" "$rel/keylatch-desktop-1.2.3_checksums.txt.pem"
 expect pass "signed desktop bundle" assets
+desktop_assets() { bash "$here/verify-release-assets.sh" --presence-only --require-desktop "$rel" "$tag"; }
+expect fail "required desktop installers incomplete" desktop_assets
+for i in Keylatch_1.2.3_universal.dmg Keylatch_1.2.3_x64-setup.exe Keylatch_1.2.3_amd64.deb Keylatch-1.2.3-1.x86_64.rpm; do
+  echo "$i" >"$rel/$i"
+  touch "$rel/$i.sig" "$rel/$i.pem"
+done
+expect fail "installers missing from desktop checksums" desktop_assets
+(cd "$rel" && sha256sum Keylatch* >keylatch-desktop-1.2.3_checksums.txt)
+expect pass "every desktop installer signed and checksummed" desktop_assets
+echo tampered >>"$rel/Keylatch-1.2.3-1.x86_64.rpm"
+expect fail "installer does not match desktop checksums" desktop_assets
+make_release
+expect fail "required desktop installers absent" desktop_assets
 echo '{}' >"$rel/keylatch-${tag}.json"
 touch "$rel/keylatch-${tag}.json.sig"
 expect fail "release manifest without certificate" assets
