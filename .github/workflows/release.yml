@@ -236,7 +236,7 @@ jobs:
           echo "updater pubkey check passed (active=$ACTIVE)"
 
   provenance:
-    needs: build-cli
+    needs: provenance-subjects
     permissions:
       id-token: write
       contents: write
@@ -244,7 +244,7 @@ jobs:
     # Must stay on a release tag: the SLSA verifier rejects a builder ref that is not a tag.
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
     with:
-      base64-subjects: "${{ needs.build-cli.outputs.hashes }}"
+      base64-subjects: "${{ needs.provenance-subjects.outputs.hashes }}"
       provenance-name: keylatch-${{ github.ref_name }}-provenance.intoto.jsonl
       upload-assets: false
 
@@ -315,7 +315,7 @@ jobs:
         id: image
         run: |
           # goreleaser's {{ .Version }} template strips the leading 'v' —
-          # mirror that here (same pattern used by desktop-bundles job above).
+          # mirror that here.
           version="${GITHUB_REF_NAME#v}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           # Pre-releases do not move :latest (docker_manifests skip_push: auto).
@@ -467,319 +467,87 @@ jobs:
           name: manifest
           path: dist/release-manifest/
 
-  desktop-bundles:
-    needs: [build-cli]
-    strategy:
-      fail-fast: false
-      matrix:
-        # MVP ships the Linux desktop bundle only (AppImage/.deb — no paid
-        # signing certificate required). The macOS .dmg and Windows .exe desktop
-        # apps are deferred to keep release costs down; their Tauri build code
-        # stays in the repo. To re-enable them post-MVP, set the repo variable
-        # DESKTOP_OS_MATRIX to '["macos-14","ubuntu-latest","windows-latest"]'
-        # in repo settings — no code change required.
-        os: ${{ fromJSON(vars.DESKTOP_OS_MATRIX || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    # Deliberately NOT job-level `outputs:` — GitHub Actions matrix job
-    # outputs are last-writer-wins across legs. With multiple OS legs (the
-    # supported post-MVP DESKTOP_OS_MATRIX expansion, see the comment above),
-    # a leg that never runs the signing steps (e.g. ubuntu-latest) can finish
-    # after the macOS/Windows leg and silently overwrite a real "unsigned"
-    # value with an empty string — a false green, exactly what this check exists to
-    # prevent. Each leg instead uploads its own signing-status-<os> artifact
-    # (see "compute per-leg signing status" below); the signing-status and
-    # publish jobs download and aggregate all of them.
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.3.14'
-          cache: true
-          cache-dependency-path: web/bun.lock
-      - name: build web
-        run: cd web && bun install && bun run build
-      - name: install rust toolchain
-        uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable (resolved 2026-07-05)
-      - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-        with:
-          workspaces: src-tauri
-          cache-directories: ~/.cargo/bin
-      - name: install cargo-binstall
-        uses: cargo-bins/cargo-binstall@44018a4d9c280bea4bd3f908fabe5a0909f89f92 # main (resolved 2026-07-05)
-      - name: install tauri-cli
-        run: cargo binstall tauri-cli --version "^2" --no-confirm --locked
+  # Installers are built for every tag. They are published only when the
+  # owner sets the repository variable DESKTOP_ARTIFACTS_PUBLISH to "true"
+  # and the tag is a final release (rpm and macOS bundle versions cannot carry
+  # a prerelease suffix). When published, signing is required: a missing
+  # certificate or a failed notarization fails the run, and nothing unsigned
+  # ships. Otherwise the installers are a CI signal and never block the CLI.
+  desktop:
+    needs: test
+    permissions:
+      contents: read
+      id-token: write # Windows signing logs in to Azure Artifact Signing over OIDC
+    uses: ./.github/workflows/desktop-installers.yml
+    with:
+      version: ${{ github.ref_name }}
+      require-signing: ${{ vars.DESKTOP_ARTIFACTS_PUBLISH == 'true' && !contains(github.ref_name, '-') }}
 
-      - name: stamp desktop bundle version from release tag
-        shell: bash
-        run: |
-          # The git tag is the only version source; the manifests carry a
-          # placeholder that would otherwise mislabel every installer.
-          bash scripts/set-version.sh "${GITHUB_REF_NAME}"
-          echo "tauri.conf.json version is now: $(jq -r '.version' src-tauri/tauri.conf.json)"
-
-      - name: prepare keylatchd sidecar (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          GOOS=darwin GOARCH=arm64 go build -o src-tauri/binaries/keylatchd-aarch64-apple-darwin ./cmd/keylatchd
-          GOOS=darwin GOARCH=amd64 go build -o src-tauri/binaries/keylatchd-x86_64-apple-darwin ./cmd/keylatchd
-      - name: prepare keylatchd sidecar (Linux amd64)
-        if: runner.os == 'Linux'
-        run: go build -o src-tauri/binaries/keylatchd-x86_64-unknown-linux-gnu ./cmd/keylatchd
-      - name: prepare keylatchd sidecar (Windows amd64)
-        if: runner.os == 'Windows'
-        run: go build -o src-tauri/binaries/keylatchd-x86_64-pc-windows-msvc.exe ./cmd/keylatchd
-
-      # ---------------------------------------------------------------------
-      # SIGNING SECRETS REQUIRED FOR SIGNED/NOTARIZED DESKTOP RELEASES
-      #
-      # None of the secrets below are provisioned yet, so the steps that
-      # consume them (continue-on-error: true) currently produce UNSIGNED
-      # artifacts. The `signing-status` job (see end of this file) turns red
-      # — without blocking `publish` — whenever that happens, and unsigned
-      # artifacts are renamed with an `-UNSIGNED` suffix + called out in the
-      # release notes. To ship signed/notarized builds, provision:
-      #
-      #   macOS (Apple Developer ID signing + notarization):
-      #     APPLE_CERTIFICATE                — base64 .p12 Developer ID Application cert
-      #     APPLE_CERTIFICATE_PASSWORD       — password for the .p12
-      #     APPLE_ID                         — Apple ID used for notarization
-      #     APPLE_PASSWORD                   — app-specific password for that Apple ID
-      #     APPLE_TEAM_ID                    — Apple Developer Team ID
-      #
-      #   Windows (Authenticode signing):
-      #     WINDOWS_CERTIFICATE              — base64 code-signing cert (.pfx)
-      #     WINDOWS_CERTIFICATE_PASSWORD     — password for the .pfx
-      #     WINDOWS_CERTIFICATE_THUMBPRINT   — thumbprint of the imported cert
-      #
-      #   Both platforms (Tauri updater signature, independent of OS code-signing):
-      #     TAURI_SIGNING_PRIVATE_KEY          — Tauri updater signing key
-      #     TAURI_SIGNING_PRIVATE_KEY_PASSWORD — password for that key
-      # ---------------------------------------------------------------------
-      - name: build Tauri bundle (macOS — signed)
-        id: build_macos
-        if: runner.os == 'macOS'
-        run: |
-          # Unset signing env vars when the cert is not provisioned so that
-          # Tauri skips `security import` entirely rather than failing on an
-          # empty value — this still produces an unsigned .dmg.
-          if [ -z "$APPLE_CERTIFICATE" ]; then
-            unset APPLE_CERTIFICATE
-            unset APPLE_CERTIFICATE_PASSWORD
-          fi
-          cd src-tauri && cargo tauri build
-        continue-on-error: true  # non-fatal until APPLE_CERTIFICATE is provisioned
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
-      - name: warn if macOS build skipped
-        if: ${{ runner.os == 'macOS' && (steps.build_macos.outcome == 'failure' || steps.build_macos.outcome == 'skipped') }}
-        run: echo "::warning::macOS bundle build failed — APPLE_CERTIFICATE secrets may not be provisioned yet"
-
-      - name: notarize macOS .dmg
-        id: notarize
-        if: runner.os == 'macOS'
-        run: |
-          DMG=$(find src-tauri/target/release/bundle/dmg -name "*.dmg" | head -1)
-          [ -n "$DMG" ] || exit 0
-          xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
-            --wait
-          xcrun stapler staple "$DMG"
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        continue-on-error: true  # non-fatal until certs are provisioned
-
-      - name: warn if notarization skipped
-        if: ${{ steps.notarize.outcome == 'failure' || steps.notarize.outcome == 'skipped' }}
-        run: echo "::warning::Notarization skipped or failed — APPLE_ID secrets may not be provisioned yet"
-
-      - name: build Tauri bundle (Windows — unsigned for 1.0.0)
-        id: build_windows
-        if: runner.os == 'Windows'
-        run: cd src-tauri && cargo tauri build
-        continue-on-error: true  # unsigned; EV cert deferred to 1.1.0
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
-      - name: warn if Windows build skipped
-        if: ${{ runner.os == 'Windows' && (steps.build_windows.outcome == 'failure' || steps.build_windows.outcome == 'skipped') }}
-        run: echo "::warning::Windows bundle build failed — WINDOWS_CERTIFICATE secrets may not be provisioned yet"
-
-      - name: compute per-leg signing status
-        id: signing_status
-        if: always()
-        shell: bash
-        run: |
-          set -uo pipefail
-          UNSIGNED=false
-          REASON="not applicable — ${{ runner.os }} does not require a paid signing cert for this MVP"
-          case "${{ runner.os }}" in
-            macOS)
-              if [ "${{ steps.build_macos.outcome }}" = "failure" ] || [ "${{ steps.build_macos.outcome }}" = "skipped" ] || [ "${{ steps.notarize.outcome }}" = "failure" ] || [ "${{ steps.notarize.outcome }}" = "skipped" ]; then
-                UNSIGNED=true
-                REASON="macOS bundle build or notarization failed/skipped — APPLE_CERTIFICATE/APPLE_ID secrets not provisioned"
-              else
-                REASON="macOS bundle signed and notarized"
-              fi
-              ;;
-            Windows)
-              if [ "${{ steps.build_windows.outcome }}" = "failure" ] || [ "${{ steps.build_windows.outcome }}" = "skipped" ]; then
-                UNSIGNED=true
-                REASON="Windows bundle build failed/skipped — WINDOWS_CERTIFICATE secrets not provisioned"
-              else
-                REASON="Windows bundle built (unsigned by design; EV cert deferred to 1.1.0)"
-              fi
-              ;;
-          esac
-          printf '{"matrix_os":"%s","runner_os":"%s","unsigned":%s,"reason":"%s"}\n' \
-            "${{ matrix.os }}" "${{ runner.os }}" "$UNSIGNED" "$REASON" > "signing-status-${{ matrix.os }}.json"
-          cat "signing-status-${{ matrix.os }}.json"
-
-      # One artifact per matrix leg (filename/artifact name both suffixed
-      # with matrix.os, so they never collide once downloaded with
-      # merge-multiple: true elsewhere in this workflow).
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: signing-status-${{ matrix.os }}
-          path: signing-status-${{ matrix.os }}.json
-          if-no-files-found: error
-
-      - name: install Linux system dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf
-
-      - name: build Tauri bundle (Linux)
-        if: runner.os == 'Linux'
-        run: cd src-tauri && cargo tauri build
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: desktop-${{ matrix.os }}
-          path: src-tauri/target/release/bundle/
-          if-no-files-found: warn
-      - name: upload macOS .dmg artifact
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: desktop-dmg-${{ github.ref_name }}
-          path: src-tauri/target/release/bundle/dmg/*.dmg
-          if-no-files-found: warn
-
-  # Non-blocking signal job: never gates `publish` (deliberately absent from
-  # publish's `needs`), so an unprovisioned signing cert can never hold up a
-  # release. Its only purpose is to make the Actions run page show red on
-  # this specific job whenever a desktop artifact ships unsigned, instead of
-  # every job reporting green while Gatekeeper/SmartScreen silently blocks
-  # the artifact for end users.
-  signing-status:
-    needs: [desktop-bundles]
-    if: always()
+  # SLSA subjects: the CLI archives and checksums, plus the installers when
+  # they are published.
+  provenance-subjects:
+    needs: [build-cli, desktop]
+    if: ${{ always() && !cancelled() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    outputs:
+      hashes: ${{ steps.merge.outputs.hashes }}
+      desktop: ${{ steps.merge.outputs.desktop }}
     steps:
-      - name: download per-leg signing-status artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: signing-status-*
-          path: signing-status/
-          merge-multiple: true
-      - name: check macOS/Windows signing status
+      - name: require the installers when they are published
+        if: ${{ vars.DESKTOP_ARTIFACTS_PUBLISH == 'true' && !contains(github.ref_name, '-') && needs.desktop.result != 'success' }}
         run: |
-          set -uo pipefail
-          UNSIGNED=0
-
-          {
-            echo "## Desktop signing status"
-            echo
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          shopt -s nullglob
-          found=0
-          for f in signing-status/*.json; do
-            found=1
-            unsigned=$(jq -r '.unsigned' "$f")
-            reason=$(jq -r '.reason' "$f")
-            matrix_os=$(jq -r '.matrix_os' "$f")
-            runner_os=$(jq -r '.runner_os' "$f")
-            if [ "$unsigned" = "true" ]; then
-              echo "::error::${runner_os} (${matrix_os}) desktop bundle is UNSIGNED — ${reason}"
-              echo "- ⚠ **${runner_os}** (${matrix_os}) — UNSIGNED. ${reason}" >> "$GITHUB_STEP_SUMMARY"
-              UNSIGNED=1
-            else
-              echo "- ✅ ${runner_os} (${matrix_os}) — ${reason}" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
-
-          if [ "$found" = "0" ]; then
-            echo "::warning::no signing-status-*.json artifacts found — desktop-bundles may not have run any legs"
-            echo "- ⚠ no signing-status artifacts found from desktop-bundles" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-          if [ "$UNSIGNED" = "0" ]; then
-            echo "All built desktop bundles are signed/notarized."
-            exit 0
-          fi
-
-          echo "This job intentionally fails (non-blocking — publish does not depend on it) so the run page flags unsigned artifacts. See job summary for details."
+          echo "::error::desktop installers are published for this tag but the desktop build did not succeed (${{ needs.desktop.result }})"
           exit 1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ vars.DESKTOP_ARTIFACTS_PUBLISH == 'true' && !contains(github.ref_name, '-') }}
+        with:
+          pattern: desktop-installers-*
+          merge-multiple: true
+          path: installers/
+      - name: merge subjects
+        id: merge
+        env:
+          CLI_HASHES: ${{ needs.build-cli.outputs.hashes }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$CLI_HASHES" | base64 -d >subjects.txt
+          desktop=false
+          if [[ -d installers ]]; then
+            (cd installers && sha256sum -- *.dmg *-setup.exe *.AppImage *.deb *.rpm) >>subjects.txt
+            desktop=true
+          fi
+          cat subjects.txt
+          echo "hashes=$(base64 -w0 subjects.txt)" >>"$GITHUB_OUTPUT"
+          echo "desktop=${desktop}" >>"$GITHUB_OUTPUT"
 
   publish:
-    needs: [build-cli, sbom, release-checks, cosign-sign, manifest, desktop-bundles, provenance, container-supply-chain]
+    needs: [build-cli, sbom, release-checks, cosign-sign, manifest, desktop, provenance-subjects, provenance, container-supply-chain]
+    # always(): a desktop failure must not block the CLI release when the
+    # installers are not published. Every other need must still succeed, and
+    # provenance-subjects fails when published installers are missing.
+    if: >-
+      ${{ always() && !cancelled()
+      && needs.build-cli.result == 'success' && needs.sbom.result == 'success'
+      && needs.release-checks.result == 'success' && needs.cosign-sign.result == 'success'
+      && needs.manifest.result == 'success' && needs.provenance-subjects.result == 'success'
+      && needs.provenance.result == 'success' && needs.container-supply-chain.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write # uploads assets and publishes the draft release
       id-token: write # keyless OIDC signing via Fulcio
+    env:
+      PUBLISH_DESKTOP: ${{ needs.provenance-subjects.outputs.desktop }}
     steps:
-      - name: assert at least one desktop bundle succeeded
-        if: always()
-        run: |
-          DESKTOP="${{ needs.desktop-bundles.result }}"
-          if [[ "$DESKTOP" == "failure" ]]; then
-            echo "::error::All desktop bundle builds failed - release blocked"
-            exit 1
-          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
           path: all-artifacts/
       - name: collect release artifacts
-        # Desktop installers (.dmg/.exe/.AppImage/.deb) are excluded from the
-        # public release by default: the Tauri IPC/bootstrap contract
-        # and the shared broker socket's process-global umask handling
-        # are unresolved, and the manifest marks tauri_desktop Unavailable.
-        # desktop-bundles still builds them (as a CI check on the Tauri/Go
-        # code), it just doesn't get published. Set the repo variable
-        # DESKTOP_ARTIFACTS_PUBLISH to "true" once both are fixed and this
-        # cohort is re-certified — no other code change required.
         run: |
+          set -euo pipefail
           mkdir -p release-files
           find all-artifacts -type f \( \
             -name "keylatch_*.tar.gz" \
@@ -790,109 +558,40 @@ jobs:
             -o -name "*.intoto.jsonl" \
             -o -name "keylatch-*.json" \
           \) -exec cp {} release-files/ \;
-          if [ "${{ vars.DESKTOP_ARTIFACTS_PUBLISH }}" = "true" ]; then
+          # Installers come only from the desktop job, and only when
+          # provenance-subjects put them in the SLSA subjects.
+          if [[ "$PUBLISH_DESKTOP" == "true" ]]; then
             find all-artifacts -type f \( \
-              -name "*.dmg" \
-              -o -name "*-setup.exe" \
-              -o -name "*.AppImage" -o -name "*.deb" \
+              -name "*.dmg" -o -name "*-setup.exe" \
+              -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \
             \) -exec cp {} release-files/ \;
+            (cd release-files && sha256sum -- *.dmg *-setup.exe *.AppImage *.deb *.rpm \
+              >"keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt")
           fi
           echo "--- collected ---" && ls -1 release-files/
-      - name: mark unsigned desktop artifacts
-        # Unsigned/unnotarized desktop artifacts must not look identical to
-        # signed ones in the release download list — rename with a visible
-        # -UNSIGNED suffix and build a release-notes addendum flagging it.
-        # Reads the per-leg signing-status-<os>.json artifacts written by
-        # desktop-bundles (already downloaded into all-artifacts/ above)
-        # rather than desktop-bundles job outputs — matrix job outputs are
-        # last-writer-wins across legs and would go silently stale the
-        # moment DESKTOP_OS_MATRIX grows past a single leg.
-        # (See the signing-status job for the non-blocking CI-red signal.)
-        run: |
-          set -euo pipefail
-          MACOS_FAILED=false
-          WINDOWS_FAILED=false
-          shopt -s nullglob
-          for f in all-artifacts/signing-status-*.json; do
-            unsigned=$(jq -r '.unsigned' "$f")
-            runner_os=$(jq -r '.runner_os' "$f")
-            [ "$unsigned" = "true" ] || continue
-            case "$runner_os" in
-              macOS) MACOS_FAILED=true ;;
-              Windows) WINDOWS_FAILED=true ;;
-            esac
-          done
-
-          mark_unsigned() {
-            local pattern="$1"
-            shopt -s nullglob
-            for f in release-files/$pattern; do
-              base="${f%.*}"
-              ext="${f##*.}"
-              mv "$f" "${base}-UNSIGNED.${ext}"
-              echo "Renamed unsigned artifact: $(basename "${base}-UNSIGNED.${ext}")"
-            done
-          }
-
-          : > release-notes-addendum.md
-
-          if [ "$MACOS_FAILED" = "true" ]; then
-            mark_unsigned "*.dmg"
-            {
-              echo
-              echo "## ⚠ UNSIGNED BUILD — macOS"
-              echo
-              echo "The macOS \`.dmg\` in this release (files suffixed \`-UNSIGNED\`) is **not code-signed or notarized**. Gatekeeper will block it on user machines (\"app is damaged\" / \"cannot be opened\"). Verifiable via Sigstore cosign only, not Apple notarization. See the **signing-status** job on this run for the secrets still needed."
-            } >> release-notes-addendum.md
-          fi
-          if [ "$WINDOWS_FAILED" = "true" ]; then
-            mark_unsigned "*-setup.exe"
-            {
-              echo
-              echo "## ⚠ UNSIGNED BUILD — Windows"
-              echo
-              echo "The Windows installer in this release (files suffixed \`-UNSIGNED\`) is **not code-signed**. SmartScreen will warn users on first run. See the **signing-status** job on this run for the secrets still needed."
-            } >> release-notes-addendum.md
-          fi
-
-          echo "--- release-notes-addendum.md ---"
-          cat release-notes-addendum.md
-          echo "--- release-files (post-rename) ---" && ls -1 release-files/
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - name: cosign-sign desktop installers
-        # The CLI archives are cosigned in the cosign-sign job, but the desktop
-        # bundles are built in a separate job and never pass through it. Sign
-        # them here — keyless OIDC, no secrets — so every shipped artifact has a
-        # verifiable Sigstore signature. (Native code-signing still pending certs.)
+        # Signed here, in release.yml, so the Sigstore certificate carries the
+        # same workflow identity as the CLI archives (release-checks/lib.sh).
+        if: env.PUBLISH_DESKTOP == 'true'
         run: |
-          shopt -s nullglob
-          signed=0
-          for f in release-files/*.dmg release-files/*-setup.exe release-files/*.AppImage release-files/*.deb; do
-            [ -e "$f" ] || continue
-            echo "Signing $f"
-            cosign sign-blob --yes \
-              --output-signature "${f}.sig" \
-              --output-certificate "${f}.pem" \
-              "$f"
-            signed=$((signed + 1))
+          set -euo pipefail
+          for f in release-files/*.dmg release-files/*-setup.exe release-files/*.AppImage \
+            release-files/*.deb release-files/*.rpm "release-files/keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt"; do
+            cosign sign-blob --yes --output-signature "${f}.sig" --output-certificate "${f}.pem" "$f"
           done
-          echo "Cosigned $signed desktop installer(s)."
       - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
       - name: require every signature, SBOM and provenance
-        run: bash release-checks/verify-release-assets.sh release-files "$GITHUB_REF_NAME"
+        run: |
+          flags=()
+          [[ "$PUBLISH_DESKTOP" == "true" ]] && flags+=(--require-desktop)
+          bash release-checks/verify-release-assets.sh "${flags[@]}" release-files "$GITHUB_REF_NAME"
       - name: attach artifacts and publish the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           gh release upload "$GITHUB_REF_NAME" release-files/* --clobber
-          # release-notes-addendum.md is empty when every built artifact is signed.
-          if [ -s release-notes-addendum.md ]; then
-            gh release view "$GITHUB_REF_NAME" --json body --jq .body > release-notes.md
-            printf '\n' >> release-notes.md
-            cat release-notes-addendum.md >> release-notes.md
-            gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md
-          fi
           # Hyphenated tags (alpha/beta/rc) are prereleases and must not become
           # the "Latest" download.
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
@@ -900,19 +599,6 @@ jobs:
           else
             gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
           fi
-      - name: windows bundle status
-        # Reads the same per-leg signing-status-<os>.json artifacts as "mark
-        # unsigned desktop artifacts" above (not a job-level output — see
-        # that step's comment for why).
-        run: |
-          shopt -s nullglob
-          for f in all-artifacts/signing-status-*.json; do
-            unsigned=$(jq -r '.unsigned' "$f")
-            runner_os=$(jq -r '.runner_os' "$f")
-            if [ "$runner_os" = "Windows" ] && [ "$unsigned" = "true" ]; then
-              echo "::warning::Windows bundle build failed — Windows artifacts not included in this release"
-            fi
-          done
 
   package-managers:
     needs: publish

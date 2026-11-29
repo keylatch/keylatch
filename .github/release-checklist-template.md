@@ -1,7 +1,7 @@
 ## Release checklist - {{VERSION}}
 
-- [ ] macOS notarisation: check `desktop-bundles (macos-14)` step `notarize` outcome in the release workflow
-- [ ] Windows EV signing: check `desktop-bundles (windows-latest)` step `win_sign` outcome
+- [ ] Desktop installers (when `DESKTOP_ARTIFACTS_PUBLISH` is `true`): `desktop / macos` passed "verify the signatures and notarization", `desktop / windows` passed "verify the Authenticode signatures", and the release lists the .dmg, -setup.exe, .AppImage, .deb, .rpm and the `keylatch-desktop-<version>_checksums.txt` file, each with `.sig` and `.pem`
+- [ ] Desktop installers open on a clean macOS host (no Gatekeeper prompt beyond the download notice) and a clean Windows host (signed publisher shown)
 - [ ] Homebrew formula updated - `brew tap keylatch/tap && brew install keylatch && keylatch --version`
 - [ ] Scoop manifest updated - `scoop install keylatch && keylatch --version`
 - [ ] cosign signatures verified on all CLI artifacts - `keylatch verify --self`
