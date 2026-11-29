@@ -74,7 +74,7 @@ func (a *admin) decideApproval(ctx context.Context, peer control.Peer, res calle
 	if err := req.Validate(); err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
-	if res.Kind == callerkind.Agent {
+	if !res.MayAskPresence() {
 		return presenceFailure(ErrAgentPresence)
 	}
 	if err := a.approvalPeer(ctx, peer, res); err != nil {

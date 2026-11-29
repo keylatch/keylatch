@@ -36,7 +36,9 @@ const (
 	Machine Kind = "machine"
 )
 
-// Constrained reports whether the kind may not receive secret values.
+// Constrained reports whether the kind gets agent rules: it may not receive
+// secret values or widen policy. Only Human is unconstrained, so a kind that is
+// new, empty or unknown is constrained too (not proven human = agent).
 func (k Kind) Constrained() bool { return k != Human }
 
 // Result is a classification and the evidence behind it. Reasons, Harness and
@@ -48,6 +50,15 @@ type Result struct {
 	Unit    string
 	Reasons []string
 }
+
+// MayAskPresence is the one rule for a human-only action (approval, policy
+// change, admin or setup scope, key operation, service enrolment, presence
+// helper). A caller with evidence against it (agent, service, machine, or an
+// empty or unknown kind) is refused without a prompt. Host and Human may ask
+// the person for presence, and the action then needs a valid proof either way:
+// no classification, Human included, replaces it. A broker classifier never
+// returns Human (NoHuman), so there the proof is what makes a human.
+func (r Result) MayAskPresence() bool { return r.Kind == Host || r.Kind == Human }
 
 // Evidence is what the daemon knows about a socket peer.
 type Evidence struct {

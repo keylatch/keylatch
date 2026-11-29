@@ -300,25 +300,25 @@ func (r Request) describeExtra(short string) (action, summary string, ok bool) {
 		}
 		return "sync.apply", fmt.Sprintf("Write deploy secrets: %s%s (request %s)", syncSummary(r.Sync, ""), extra, short), true
 	case OpSyncRotate:
-		return "sync.rotate", fmt.Sprintf("Rotate %s: %s (request %s)", r.Sync.Name, syncSummary(r.Sync, r.Sync.Name), short), true
+		return "sync.rotate", fmt.Sprintf("Rotate %+q: %s (request %s)", r.Sync.Name, syncSummary(r.Sync, r.Sync.Name), short), true
 	case OpServiceEnroll:
-		return "service.enroll", fmt.Sprintf("Let %s (%s scope) receive the credential %q (request %s)", strings.Join(r.Service.Units, ", "), r.Service.Scope, r.Service.Connection, short), true
+		return "service.enroll", fmt.Sprintf("Let %s (%+q scope) receive the credential %+q (request %s)", quoteAll(r.Service.Units), r.Service.Scope, r.Service.Connection, short), true
 	case OpServiceRevoke:
 		who := "every unit"
 		if r.Service.Unit != "" {
-			who = r.Service.Unit
+			who = fmt.Sprintf("%+q", r.Service.Unit)
 		}
-		return "service.revoke", fmt.Sprintf("Stop %s receiving the credential %q (request %s)", who, r.Service.Connection, short), true
+		return "service.revoke", fmt.Sprintf("Stop %s receiving the credential %+q (request %s)", who, r.Service.Connection, short), true
 	case OpMachineIssue:
-		return "machine.issue", fmt.Sprintf("Issue machine credential %q for domain %q with %s, valid %ds (request %s)", r.Machine.Name, r.Machine.Domain, strings.Join(r.Machine.Caps, ","), r.Machine.TTLSeconds, short), true
+		return "machine.issue", fmt.Sprintf("Issue machine credential %+q for domain %+q with %s, valid %ds (request %s)", r.Machine.Name, r.Machine.Domain, quoteAll(r.Machine.Caps), r.Machine.TTLSeconds, short), true
 	case OpMachineRevoke:
-		return "machine.revoke", fmt.Sprintf("Revoke machine credential %q (request %s)", r.Machine.Name, short), true
+		return "machine.revoke", fmt.Sprintf("Revoke machine credential %+q (request %s)", r.Machine.Name, short), true
 	case OpMachineListen:
 		wild := ""
 		if r.Machine.AllowWildcard {
 			wild = " on ALL interfaces if it names an unspecified host"
 		}
-		return "machine.listen", fmt.Sprintf("Let remote machines with a credential reach this broker at %s%s (request %s)", r.Machine.Listen, wild, short), true
+		return "machine.listen", fmt.Sprintf("Let remote machines with a credential reach this broker at %+q%s (request %s)", r.Machine.Listen, wild, short), true
 	}
 	return "", "", false
 }
@@ -328,4 +328,14 @@ func syncSummary(s *SyncRequest, only string) string {
 		return "an unreadable manifest"
 	}
 	return sync.Summarize(s.Manifest, only, s.Target)
+}
+
+// quoteAll renders each text quoted and escaped, so a value that carries a
+// newline cannot start a line of its own in what the human reads.
+func quoteAll(texts []string) string {
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		out[i] = fmt.Sprintf("%+q", t)
+	}
+	return strings.Join(out, ", ")
 }

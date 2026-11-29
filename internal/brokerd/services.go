@@ -304,6 +304,9 @@ func (s *Server) services() *serviceStore {
 // the capability to seal into their credential file. The capability is not a
 // secret value: it proves nothing outside the enrolled units.
 func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	sr := req.Service
 	if sr.Scope == "user" && a.p.uid == 0 {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, errors.New("a user scope needs a user account"))
@@ -382,6 +385,9 @@ func infosOf(e Enrollment, changed map[string]string) []brokerapi.ServiceInfo {
 }
 
 func (a *admin) revokeService(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	sr := req.Service
 	_, ok := a.s.services().get(a.p.uid, sr.Connection)
 	if !ok {

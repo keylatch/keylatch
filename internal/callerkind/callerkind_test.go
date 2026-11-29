@@ -227,3 +227,38 @@ func TestSharesNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestMayAskPresence(t *testing.T) {
+	for k, want := range map[Kind]bool{Human: true, Host: true, Agent: false, Service: false, Machine: false, "": false, "other": false} {
+		if got := (Result{Kind: k}).MayAskPresence(); got != want {
+			t.Errorf("%q.MayAskPresence() = %v, want %v", k, got, want)
+		}
+	}
+	// Every kind that may not ask is constrained, and so is every unknown one.
+	for _, k := range []Kind{Agent, Service, Machine, "", "other"} {
+		if !k.Constrained() {
+			t.Errorf("%q is not constrained", k)
+		}
+	}
+}
+
+// A broker classifier never answers Human, whatever evidence the peer shows:
+// a human is whoever holds a presence proof, never a classification.
+func TestNoHumanNeverYieldsHuman(t *testing.T) {
+	inScope := func(cg string) bool { return cg == "/user.slice/keylatch-agent-1.scope" }
+	for _, chain := range [][]llmcontext.Process{nil, {{PID: 1, Names: []string{"zsh"}}}, {{PID: 1, Names: []string{"claude"}}}, {{PID: 1, Names: []string{RelayExecutable}}}} {
+		for _, shares := range []bool{true, false} {
+			for _, cg := range []string{"", "/user.slice/other.scope", "/user.slice/keylatch-agent-1.scope"} {
+				for _, signals := range [][]string{nil, {"x"}} {
+					for _, ticket := range []bool{false, true} {
+						c := &Classifier{Chain: func(int) []llmcontext.Process { return chain }, NoHuman: true, AgentScope: inScope}
+						got := c.Peer(Evidence{PID: 1, SharesNamespaces: shares, Cgroup: cg, Signals: signals, TicketValid: ticket})
+						if got.Kind == Human || !got.Kind.Constrained() {
+							t.Fatalf("chain %v shares %v cgroup %q signals %v ticket %v = %+v", chain, shares, cg, signals, ticket, got)
+						}
+					}
+				}
+			}
+		}
+	}
+}

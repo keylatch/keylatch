@@ -162,7 +162,7 @@ func TestExtraDescriptionsNameCountsAndNames(t *testing.T) {
 		t.Fatalf("apply: %s / %s", action, summary)
 	}
 	action, summary = syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A" }).Describe()
-	if action != "sync.rotate" || !strings.Contains(summary, "Rotate A") {
+	if action != "sync.rotate" || !strings.Contains(summary, `Rotate "A"`) {
 		t.Fatalf("rotate: %s / %s", action, summary)
 	}
 	for op, want := range map[Op]string{
