@@ -25,16 +25,6 @@ export async function safeRelaunch(): Promise<void> {
 
 function mockInvoke<T>(command: string, payload?: MockPayload): T {
   switch (command) {
-    case 'bootstrap':
-      return { ok: true } as T
-    case 'connect_provider':
-      return { verified: Boolean(payload?.key) } as T
-    case 'run_agent':
-      return {
-        exit_code: 0,
-        stdout: 'keylatch: scoped credential injected\nagent command completed',
-        receipt_id: 'receipt-demo-run',
-      } as T
     case 'install_cli':
       return { ok: true } as T
     default:

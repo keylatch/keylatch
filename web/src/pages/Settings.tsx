@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api } from '../lib/api'
 import { ApiError } from '../lib/api'
-import { safeInvoke, safeRelaunch } from '../lib/tauri'
+import { errorMessage } from '../lib/errors'
+import { safeRelaunch } from '../lib/tauri'
 import { useSaveStatus } from '@/stores/saveStatus'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -170,19 +171,13 @@ export function Settings() {
     setBackendSwitching(true)
     setSaving()
     try {
-      const result = await safeInvoke<{ ok: boolean; error?: string }>('bootstrap', { backend: target })
-      if (!result.ok) {
-        setBackendError(result.error ?? 'Migration failed')
-        setError()
-        reset()
-        return
-      }
+      await api.put('/api/backend', { backend: target })
       setActiveBackend(target)
       setBackendDone(backends.find((b) => b.name === target)?.display_name ?? target)
       setSaved()
       await safeRelaunch()
     } catch (e) {
-      setBackendError(e instanceof Error ? e.message : 'Migration failed')
+      setBackendError(errorMessage(e, 'Could not switch the backend'))
       setError()
       reset()
     } finally {
