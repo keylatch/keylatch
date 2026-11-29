@@ -7,14 +7,35 @@ import { links } from '../../links.mjs';
 const doc = (path: string) => `${links.repo}/blob/main/${path}`;
 
 const agents = [
-  { name: 'Claude Code', how: 'Guard hook and session detection', file: 'claude-code' },
-  { name: 'Codex CLI', how: 'Session detection', file: 'codex' },
-  { name: 'Cursor', how: 'Session detection', file: 'cursor' },
-  { name: 'Gemini CLI', how: 'Session detection', file: 'gemini' },
-  { name: 'OpenCode', how: 'Session detection', file: 'opencode' },
-  { name: 'Aider', how: 'Start it with keylatch launch -- aider', file: 'aider' },
-  { name: 'GitHub Copilot CLI', how: 'Set CREDENTIALS_LLM_SESSION=copilot', file: 'copilot' },
-  { name: 'Antigravity', how: 'Setup guide', file: 'antigravity' },
+  { name: 'Claude Code', how: 'PreToolUse guard hook', cmd: 'keylatch install-guard claude-code', file: 'claude-code' },
+  { name: 'Codex CLI', how: 'PreToolUse guard hook', cmd: 'keylatch install-guard codex', file: 'codex' },
+  { name: 'Cursor', how: 'beforeShellExecution guard hook', cmd: 'keylatch install-guard cursor', file: 'cursor' },
+  { name: 'Gemini CLI', how: 'BeforeTool guard hook', cmd: 'keylatch install-guard gemini', file: 'gemini' },
+  { name: 'OpenCode', how: 'Plugin hook before each tool runs', cmd: 'keylatch install-guard opencode', file: 'opencode' },
+  { name: 'GitHub Copilot CLI', how: 'PreToolUse guard hook', cmd: 'keylatch install-guard copilot', file: 'copilot' },
+  { name: 'Antigravity', how: 'PreToolUse guard hook', cmd: 'keylatch install-guard antigravity', file: 'antigravity' },
+  { name: 'Aider', how: 'No hook API: start it under a session ticket', cmd: 'keylatch launch -- aider', file: 'aider' },
+];
+
+const signals = [
+  {
+    title: 'Environment variables',
+    text: 'The variables each harness sets in the shells it starts, such as CLAUDECODE, CODEX_SANDBOX, CURSOR_AGENT, GEMINI_CLI or OPENCODE.',
+  },
+  {
+    title: 'Process ancestry',
+    text: 'A process started below claude, codex, cursor-agent, gemini, opencode, aider or copilot counts as an agent session, even with its variables cleared.',
+  },
+  {
+    title: 'Session tickets',
+    text: 'keylatch launch starts a harness with a signed ticket bound to that process. A forged, expired or copied ticket is rejected and logged.',
+  },
+];
+
+const minted = [
+  { name: 'GitHub App', text: 'An installation token for one repository, with only the permissions the connection’s policy allows.' },
+  { name: 'AWS', text: 'STS credentials for one role, limited by a session policy and refreshed shortly before they expire.' },
+  { name: 'HashiCorp Vault', text: 'A dynamic-secret lease, such as database credentials, revoked when the command exits.' },
 ];
 
 const vaults = [
@@ -37,8 +58,9 @@ const providers = [
 ---
 
 <Base
-  title="keylatch integrations"
-  description="The agents keylatch recognises, the vaults it reads from and the provider APIs it has templates for."
+  title="keylatch integrations: agents, vaults and 35 provider APIs"
+  description="Guard hooks for Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode, Copilot CLI and Antigravity, keys from 1Password or Bitwarden, and 35 API templates."
+  crumb="Integrations"
 >
   <main>
     <PageHero
@@ -50,7 +72,8 @@ const providers = [
       <div class="section-head">
         <h2 id="agents-title">Agents</h2>
         <p class="lede">
-          Any command you start with <code>keylatch run</code> works. These agents also get detection or a guard.
+          Any command you start with <code>keylatch run</code> works. These agents also get a guard that blocks direct
+          reads of the vault before the command runs.
         </p>
       </div>
       <div class="agent-grid">
@@ -59,10 +82,37 @@ const providers = [
             <a class="agent" href={doc(`docs/integrations/${a.file}.md`)}>
               <h3>{a.name}</h3>
               <p>{a.how}</p>
-              <span class="go">Guide &rarr;</span>
+              <code class="cmd">{a.cmd}</code>
+              <span class="go">Setup guide &rarr;</span>
             </a>
           ))
         }
+      </div>
+    </section>
+
+    <section aria-labelledby="signals-title">
+      <div class="soft">
+        <div class="section-head">
+          <h2 id="signals-title">How keylatch knows an agent is asking</h2>
+          <p class="lede">
+            Before any operation that touches a value, keylatch looks for these signs. Each one can only make a decision
+            stricter.
+          </p>
+        </div>
+        <div class="signal-grid">
+          {
+            signals.map((s) => (
+              <div class="signal">
+                <h3>{s.title}</h3>
+                <p>{s.text}</p>
+              </div>
+            ))
+          }
+        </div>
+        <p class="more">
+          Detection is a label, not a boundary: an agent running as you can hide every sign. The{' '}
+          <a href="/security">security page</a> covers what that means.
+        </p>
       </div>
     </section>
 
@@ -105,6 +155,41 @@ const providers = [
         }
       </ul>
       <p class="more"><a href={doc('docs/providers/index.md')}>Full provider catalog &rarr;</a></p>
+    </section>
+
+    <section aria-labelledby="extra-title">
+      <h2 id="extra-title" class="visually-hidden">Minted credentials and custom APIs</h2>
+      <div class="extra-grid">
+        <div class="extra">
+          <h3>Minted credentials</h3>
+          <p>
+            For some providers keylatch creates a short-lived credential for one command and revokes it when the command
+            exits. The stored root credential never reaches the command.
+          </p>
+          <ul>
+            {
+              minted.map((m) => (
+                <li>
+                  <strong>{m.name}</strong> {m.text}
+                </li>
+              ))
+            }
+          </ul>
+          <a href={doc('docs/runtime-modes.md#minted-credentials')}>Minted credentials &rarr;</a>
+        </div>
+        <div class="extra">
+          <h3>Your own APIs</h3>
+          <p>
+            An internal API without a template gets a custom connection. You name the hosts the key may go to and where it
+            goes in the request: a header, a query parameter or basic auth.
+          </p>
+          <pre><code>$ keylatch connect billing --provider custom \
+    --host api.billing.internal:443 \
+    --slot "header:Authorization:Bearer"</code></pre>
+          <p>Adding a host or slot is refused inside an agent session, and every change is audited.</p>
+          <a href={doc('docs/provider-templates.md#custom-connections')}>Custom connections &rarr;</a>
+        </div>
+      </div>
     </section>
 
     <CtaBand />
@@ -151,6 +236,104 @@ const providers = [
     margin: 0 0 0.5rem;
     overflow-wrap: anywhere;
     color: var(--muted-foreground);
+  }
+  .agent .cmd {
+    align-self: flex-start;
+    max-width: 100%;
+    margin-bottom: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+  }
+  .soft {
+    padding: 4rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  @media (max-width: 40rem) {
+    .soft {
+      padding: 2.5rem 1.5rem;
+    }
+  }
+  .signal-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 56rem) {
+    .signal-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .signal {
+    padding: 1.75rem;
+    border: 1px solid var(--primary);
+    border-radius: var(--radius-xl);
+    background: #ffffff;
+  }
+  .signal h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1.15rem;
+  }
+  .signal p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .soft .more {
+    color: var(--muted-foreground);
+  }
+  .extra-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+  @media (max-width: 56rem) {
+    .extra-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .extra {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 2.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  .extra h3 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+  .extra p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .extra ul {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+    padding-left: 1.1rem;
+    color: var(--muted-foreground);
+  }
+  .extra strong {
+    color: var(--foreground);
+  }
+  .extra pre {
+    margin: 0;
+    padding: 1rem 1.25rem;
+    border-radius: var(--radius);
+    background: #0f172a;
+    color: #e2e8f0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .extra a {
+    margin-top: auto;
+    font-weight: 600;
+    text-decoration: none;
   }
   .go {
     margin-top: auto;

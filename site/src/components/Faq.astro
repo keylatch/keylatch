@@ -1,54 +1,32 @@
 ---
 import { links } from '../../links.mjs';
+import { basics, type FaqItem } from '../data/faq';
 
 interface Props {
   limit?: number;
   title?: string;
+  /** Section id; set it when a page has several FAQ sections. */
+  id?: string;
+  items?: FaqItem[];
+  /** Hide the link under the heading (the FAQ page links once at the end). */
+  bare?: boolean;
 }
-const { limit, title = 'Questions, answered' } = Astro.props;
+const { limit, title = 'Questions, answered', id = 'faq', items = basics, bare = false } = Astro.props;
+const titleId = `${id}-title`;
+const shown = limit ? items.slice(0, limit) : items;
 
 // Native <details> elements: the answers open without any JavaScript.
-const faqs = [
-  {
-    q: 'Does keylatch store my secrets?',
-    a: 'No. With 1Password or Bitwarden, the secret values stay in your vault and keylatch keeps vault references. It does keep the access credential it uses to reach your vault, and the docs list it.',
-  },
-  {
-    q: 'What does the agent actually get?',
-    a: 'A gateway URL and a short-lived session token. The gateway adds the real key to the outgoing request, so the key never enters the agent’s process.',
-  },
-  {
-    q: 'What happens when a token expires?',
-    a: 'The gateway refuses requests made with it. The agent needs a new token from keylatch; it cannot extend the old one itself.',
-  },
-  {
-    q: 'Which vaults work?',
-    a: '1Password and Bitwarden today. More are added as each one meets the support bar.',
-  },
-  {
-    q: 'Which agents does it work with?',
-    a: 'Any command you start with keylatch run. The guard hook ships for Claude Code, and keylatch recognises sessions from Codex CLI, Cursor, Gemini CLI, OpenCode, Aider and GitHub Copilot CLI.',
-  },
-  {
-    q: 'Do I have to use the CLI or Docker?',
-    a: 'No. Container + CLI, CLI only and the App all run the same gateway. Pick the one that fits how you work.',
-  },
-  {
-    q: 'Is it free?',
-    a: 'Yes. keylatch is open source under the Apache 2.0 license.',
-  },
-];
 ---
 
-<section id="faq" class="faq" aria-labelledby="faq-title">
+<section id={id} class="faq" aria-labelledby={titleId}>
   <div class="section-head">
-    <h2 id="faq-title">{title}</h2>
+    <h2 id={titleId}>{title}</h2>
     {
       limit ? (
         <a class="button secondary faq-all" href="/faq">
           All questions
         </a>
-      ) : (
+      ) : bare ? null : (
         <p class="more">
           More answers in the <a href={links.faq}>FAQ in the docs</a>.
         </p>
@@ -57,7 +35,7 @@ const faqs = [
   </div>
   <div class="list">
     {
-      (limit ? faqs.slice(0, limit) : faqs).map((f) => (
+      shown.map((f) => (
         <details>
           <summary>{f.q}</summary>
           <p>{f.a}</p>

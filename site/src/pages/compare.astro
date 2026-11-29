@@ -3,6 +3,37 @@ import Base from '../layouts/Base.astro';
 import Compare from '../components/Compare.astro';
 import CtaBand from '../components/CtaBand.astro';
 import PageHero from '../components/PageHero.astro';
+import { links } from '../../links.mjs';
+
+// What each setup does, question by question. Cells are plain words rather
+// than ticks, so "it depends" can say what it depends on.
+const columns = ['.env file', 'Vault CLI in the shell', 'MCP gateway', 'keylatch'];
+const matrix = [
+  {
+    q: 'Real key kept out of the agent’s environment',
+    cells: ['No', 'No, it is injected or printed', 'For MCP tool calls', 'Yes, it holds a token'],
+  },
+  {
+    q: 'Works with any CLI or SDK, not only MCP tools',
+    cells: ['Yes', 'Yes', 'No', 'Yes'],
+  },
+  {
+    q: 'Key sent only to the provider it belongs to',
+    cells: ['No', 'No', 'Depends on the gateway', 'Yes, by template host allowlist'],
+  },
+  {
+    q: 'What the agent holds expires',
+    cells: ['No', 'No', 'Depends on the gateway', 'Yes'],
+  },
+  {
+    q: 'Deny by default, per kind of caller',
+    cells: ['No', 'No', 'Depends on the gateway', 'Yes'],
+  },
+  {
+    q: 'Record of which command used which key, without values',
+    cells: ['No', 'Vault access only', 'Tool calls only', 'Yes, hash-chained'],
+  },
+];
 
 const fits = [
   {
@@ -11,13 +42,13 @@ const fits = [
       'You run coding agents on your own machine and want them to stop seeing real keys.',
       'Your keys already live in 1Password or Bitwarden.',
       'You want a record of which command used which key.',
-      'On Linux, you want keys held under a separate OS user.',
+      'You want a hard boundary on Linux: from v0.11.0 the broker holds keys under a separate OS user.',
     ],
   },
   {
     title: 'Not the right tool',
     items: [
-      'You need a hard boundary against an agent running as you on macOS or Windows. In-user mode raises the cost, but it is not a boundary.',
+      'You need a hard boundary against an agent running as you today. In-user mode raises the cost, but it is not a boundary until the broker arrives.',
       'Your keys live in a vault keylatch does not support yet.',
     ],
   },
@@ -25,8 +56,9 @@ const fits = [
 ---
 
 <Base
-  title="keylatch compared"
-  description="How keylatch compares with a .env file, a vault CLI in the agent's shell and an MCP gateway."
+  title="keylatch vs .env files, vault CLIs and MCP gateways"
+  description="How keylatch compares with a .env file, a 1Password or Bitwarden CLI in the agent's shell, and an MCP gateway, and how to move a key out of a .env file."
+  crumb="Compare"
 >
   <main>
     <PageHero
@@ -35,6 +67,61 @@ const fits = [
     />
 
     <Compare title="Next to what you use today" />
+
+    <section class="matrix" aria-labelledby="matrix-title">
+      <div class="section-head">
+        <h2 id="matrix-title">Question by question</h2>
+        <p class="lede">An MCP gateway varies by product, so its column says where the answer depends on the one you use.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col"><span class="visually-hidden">Question</span></th>
+              {columns.map((c, i) => <th scope="col" class:list={{ us: i === columns.length - 1 }}>{c}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {
+              matrix.map((row) => (
+                <tr>
+                  <th scope="row">{row.q}</th>
+                  {row.cells.map((cell, i) => (
+                    <td class:list={{ us: i === row.cells.length - 1, no: cell === 'No' }}>{cell}</td>
+                  ))}
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="move" aria-labelledby="move-title">
+      <div class="soft">
+        <div class="move-copy">
+          <h2 id="move-title">Moving a key out of a .env file</h2>
+          <p class="lede">
+            Connect the key once, start your agent through keylatch, then delete the line from the file. Nothing else in
+            your project changes.
+          </p>
+          <p class="more"><a href={links.cliQuickstart}>The quickstart &rarr;</a></p>
+        </div>
+        <div class="move-terms">
+          <div class="term">
+            <p class="term-label">Before</p>
+            <pre><code># .env
+OPENROUTER_API_KEY=sk-or-...
+$ my-agent</code></pre>
+          </div>
+          <div class="term good">
+            <p class="term-label">After</p>
+            <pre><code>$ keylatch connect openrouter
+$ keylatch run openrouter -- my-agent</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section class="fit" aria-labelledby="fit-title">
       <div class="section-head">
@@ -84,6 +171,99 @@ const fits = [
   .fit-card h3 {
     margin: 0 0 1rem;
     font-size: 1.4rem;
+  }
+  .table-wrap {
+    margin-top: 2.5rem;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  table {
+    width: 100%;
+    min-width: 48rem;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  thead th {
+    background: var(--card);
+    font-size: 0.9rem;
+  }
+  tbody th {
+    width: 30%;
+    font-weight: 600;
+  }
+  td {
+    color: var(--muted-foreground);
+  }
+  td.no {
+    color: #94a3b8;
+  }
+  .us {
+    background: oklch(0.97 0.012 195);
+    color: var(--foreground);
+    font-weight: 600;
+  }
+  thead th.us {
+    color: var(--primary);
+  }
+  .soft {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 3rem;
+    align-items: center;
+    padding: 4rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  @media (max-width: 56rem) {
+    .soft {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 2.5rem 1.5rem;
+    }
+  }
+  .move-copy h2 {
+    margin: 0 0 1rem;
+  }
+  .move-terms {
+    display: grid;
+    gap: 1rem;
+  }
+  .term {
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-xl);
+    background: #0f172a;
+  }
+  .term-label {
+    margin: 0 0 0.75rem;
+    color: #94a3b8;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .term pre {
+    margin: 0;
+    color: #e2e8f0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+  }
+  .term.good pre {
+    color: #5eb8b8;
+  }
+  .more {
+    margin: 1.5rem 0 0;
+  }
+  .more a {
+    font-weight: 600;
+    text-decoration: none;
   }
   ul {
     display: grid;

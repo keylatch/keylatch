@@ -35,10 +35,13 @@ bun run check:origins  # fails if dist references any origin except the docs and
 | `src/components/Compare.astro` | keylatch next to a .env file, a vault CLI and an MCP gateway |
 | `src/components/CopyCommand.astro` | An install command with a copy button (small inline script; the command stays selectable without it) |
 | `src/components/Features.astro` | Feature tiles that stack while scrolling (CSS `position: sticky`) |
-| `src/components/Benefits.astro` | The four benefits, with inline SVG icons |
+| `src/components/Benefits.astro` | The three benefits, with inline SVG icons |
 | `src/components/Boundary.astro`, `Faq.astro`, `CtaBand.astro`, `SiteFooter.astro` | Security note, FAQ (native `<details>`, animated with CSS), closing call to action, footer |
 | `src/dev/agentation.ts` | Dev-only annotation toolbar (loaded only by `astro dev`) |
-| `links.mjs` | Every outbound link, and the origins the origin check allows |
+| `src/pages/404.astro`, `robots.txt.ts` | Not-found page (not indexed) and `robots.txt` |
+| `src/data/faq.ts`, `software.ts` | FAQ answers shared by the FAQ sections and their structured data; the schema.org description of keylatch |
+| `links.mjs` | Every outbound link, the site's own address (`SITE_URL`) and the origins the origin check allows |
+| `public/og.png`, `public/apple-touch-icon.png` | Share image (1200×630) and home-screen icon |
 | `public/poster.svg` | Poster shown before the video plays, or instead of it |
 | `public/video/` | The video file slot |
 
@@ -69,6 +72,17 @@ The output is plain static files; any static host works.
 
 - **Build command:** `bun install --frozen-lockfile && bun run build` (run in `site/`)
 - **Output directory:** `site/dist`
-- **Host requirements:** serves `index.html` for `/`, serves `.mp4` with `Content-Type: video/mp4` and supports HTTP range requests (needed for seeking in the video). No server-side code, redirects or environment variables are needed.
+- **Host requirements:** serves `index.html` for `/` and `name.html` for `/name` (pages are built as `how-it-works.html` and linked without a trailing slash), serves `404.html` for unknown paths, serves `.mp4` with `Content-Type: video/mp4` and supports HTTP range requests (needed for seeking in the video). No server-side code or redirects are needed.
+
+### Search and sharing
+
+Every page has its own title, description, Open Graph and Twitter card tags, and the FAQ, home and download pages carry schema.org data. Canonical links, `og:url`, `og:image`, breadcrumbs, `sitemap.xml` and the sitemap line in `robots.txt` need absolute URLs, so they are built only when the site's address is known:
+
+```bash
+SITE_URL=https://keylatch.example bun run build
+SITE_URL=https://keylatch.example bun run check:origins
+```
+
+Set `SITE_URL` for both commands (the origin check allows that origin only when it sees the same value). Without it the build still works and leaves those tags out.
 
 The deploy target and domain are the maintainers' call and are not configured here.

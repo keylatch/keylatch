@@ -7,6 +7,43 @@ import InstallPaths from '../components/InstallPaths.astro';
 import PageHero from '../components/PageHero.astro';
 import { links } from '../../links.mjs';
 
+const doc = (path: string) => `${links.repo}/blob/main/${path}`;
+
+const steps = [
+  {
+    title: 'Point it at your vault',
+    text: 'Choose 1Password (op) or Bitwarden (bw). keylatch checks that the vault is reachable and creates its config directory.',
+    command: 'keylatch bootstrap --backend op',
+  },
+  {
+    title: 'Connect a provider once',
+    text: 'The prompt keeps the key out of your shell history. The provider template knows which fields the API needs and how it expects them.',
+    command: 'keylatch connect openrouter',
+  },
+  {
+    title: 'Start the gateway',
+    text: 'The gateway runs on your machine, on 127.0.0.1. It can also run as a service, so the vault opens without a login.',
+    command: 'keylatch gateway up --detach',
+  },
+  {
+    title: 'Run your agent through it',
+    text: 'The agent gets a session token and the gateway URL. Each request it makes goes through the gateway, which adds the key.',
+    command: 'keylatch run openrouter -- my-agent',
+  },
+  {
+    title: 'See what happened',
+    text: 'The audit log shows which command used which connection and when, without any value.',
+    command: 'keylatch audit',
+  },
+];
+
+const callers = [
+  { kind: 'agent', text: 'A harness signal, a valid session ticket, or an agent among the process’s ancestors.' },
+  { kind: 'service', text: 'A systemd service unit that systemd confirms has a unit file.' },
+  { kind: 'human', text: 'An interactive terminal, and none of the signs above.' },
+  { kind: 'host', text: 'Everything else. An agent that hides every signal lands here, never in human.' },
+];
+
 const modes = [
   {
     name: 'gateway_typed',
@@ -21,7 +58,7 @@ const modes = [
   {
     name: 'minted',
     status: 'Supported',
-    text: 'keylatch mints a scoped credential for one command, such as a GitHub App installation token or AWS STS credentials, and revokes it when the command exits.',
+    text: 'keylatch mints a credential for one command and revokes it when the command exits: a GitHub App token for one repository, AWS STS credentials or a HashiCorp Vault lease.',
   },
   {
     name: 'contained',
@@ -32,8 +69,9 @@ const modes = [
 ---
 
 <Base
-  title="How keylatch works"
-  description="A local gateway sits between your vault and your agent: the agent gets a session token, the gateway adds the real key."
+  title="How keylatch works: session tokens instead of API keys"
+  description="keylatch runs a local gateway between your vault and your AI agents. Agents get short-lived session tokens; the gateway adds the real key to each request."
+  crumb="How it works"
 >
   <main>
     <PageHero
@@ -42,6 +80,28 @@ const modes = [
     />
 
     <HowItWorks />
+
+    <section class="setup" aria-labelledby="setup-title">
+      <div class="section-head">
+        <h2 id="setup-title">From install to the first request</h2>
+        <p class="lede">Five commands. After the first three, every run is the last two.</p>
+      </div>
+      <ol class="steps">
+        {
+          steps.map((s, i) => (
+            <li>
+              <span class="num" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
+              <div class="step-copy">
+                <h3>{s.title}</h3>
+                <p>{s.text}</p>
+              </div>
+              <pre><code>$ {s.command}</code></pre>
+            </li>
+          ))
+        }
+      </ol>
+      <p class="more"><a href={links.cliQuickstart}>The full quickstart &rarr;</a></p>
+    </section>
 
     <section class="receives" aria-labelledby="receives-title">
       <div class="split">
@@ -52,8 +112,8 @@ const modes = [
             only to the provider it belongs to.
           </p>
           <p class="lede">
-            When keylatch detects an agent session, the gateway modes keep working, and <code>keylatch get</code>, which
-            prints a value for a human, is refused.
+            When keylatch detects an agent session, the gateway modes keep working, and the commands that print a value for
+            a human are refused.
           </p>
         </div>
         <div class="compare-cards">
@@ -68,6 +128,32 @@ $ my-agent</code></pre>
 # my-agent gets a session token and the gateway URL</code></pre>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="callers" aria-labelledby="callers-title">
+      <div class="soft">
+        <div class="section-head">
+          <h2 id="callers-title">Policy decides who may use a key</h2>
+          <p class="lede">
+            keylatch denies by default. Each connection’s policy names the kinds of process that may use it, and
+            <code>run</code>, <code>call</code> and the gateway ask the same check, so one request gets one answer.
+          </p>
+        </div>
+        <div class="caller-grid">
+          {
+            callers.map((c) => (
+              <div class="caller">
+                <code>{c.kind}</code>
+                <p>{c.text}</p>
+              </div>
+            ))
+          }
+        </div>
+        <p class="more">
+          Evidence only moves a caller away from <code>human</code>; environment variables cannot make an agent look like a
+          person. <a href={doc('docs/policy.md')}>How policy works &rarr;</a>
+        </p>
       </div>
     </section>
 
@@ -89,7 +175,7 @@ $ my-agent</code></pre>
           ))
         }
       </div>
-      <p class="more"><a href={`${links.repo}/blob/main/docs/runtime-modes.md`}>All run modes and their status &rarr;</a></p>
+      <p class="more"><a href={doc('docs/runtime-modes.md')}>All run modes and their status &rarr;</a></p>
     </section>
 
     <InstallPaths />
@@ -99,6 +185,53 @@ $ my-agent</code></pre>
 </Base>
 
 <style>
+  .steps {
+    display: grid;
+    gap: 0;
+    margin: 3rem 0 0;
+    padding: 0;
+    list-style: none;
+    border-top: 1px solid var(--border);
+  }
+  .steps li {
+    display: grid;
+    grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 1fr);
+    gap: 2rem;
+    align-items: center;
+    padding: 1.75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  @media (max-width: 56rem) {
+    .steps li {
+      grid-template-columns: 3rem minmax(0, 1fr);
+      gap: 1rem 1.25rem;
+    }
+    .steps pre {
+      grid-column: 2;
+    }
+  }
+  .steps .num {
+    color: var(--primary);
+    font-size: 1.5rem;
+    font-weight: 700;
+  }
+  .steps h3 {
+    margin: 0 0 0.35rem;
+    font-size: 1.2rem;
+  }
+  .steps p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .steps pre {
+    margin: 0;
+    padding: 0.9rem 1.1rem;
+    border-radius: var(--radius);
+    background: #0f172a;
+    color: #e2e8f0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -138,6 +271,49 @@ $ my-agent</code></pre>
   }
   .term.good pre {
     color: #5eb8b8;
+  }
+  .soft {
+    padding: 4rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  @media (max-width: 40rem) {
+    .soft {
+      padding: 2.5rem 1.5rem;
+    }
+  }
+  .caller-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 64rem) {
+    .caller-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 36rem) {
+    .caller-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .caller {
+    padding: 1.5rem;
+    border: 1px solid var(--primary);
+    border-radius: var(--radius-xl);
+    background: #ffffff;
+  }
+  .caller code {
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  .caller p {
+    margin: 0.5rem 0 0;
+    color: var(--muted-foreground);
+  }
+  .callers .more {
+    color: var(--muted-foreground);
   }
   .mode-grid {
     display: grid;
@@ -184,5 +360,9 @@ $ my-agent</code></pre>
     padding: 0.1rem 0.35rem;
     border-radius: var(--radius-sm);
     background: var(--muted);
+  }
+  .caller code {
+    background: none;
+    padding: 0;
   }
 </style>

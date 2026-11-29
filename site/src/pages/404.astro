@@ -1,0 +1,31 @@
+---
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="Page not found · keylatch" description="This page does not exist. Start from the keylatch home page or the docs." noindex>
+  <main>
+    <section class="not-found" aria-labelledby="nf-title">
+      <h1 id="nf-title">This page does not exist</h1>
+      <p class="pitch">The link may be old, or the page may have moved.</p>
+      <div class="actions">
+        <a class="button primary" href="/">Go to the home page</a>
+        <a class="button secondary" href="/faq">Read the FAQ</a>
+      </div>
+    </section>
+  </main>
+</Base>
+
+<style>
+  .not-found {
+    padding: 8rem 0 4rem;
+    text-align: center;
+  }
+  h1 {
+    margin: 0 0 1rem;
+    font-size: clamp(2.25rem, 6vw, 3.5rem);
+    line-height: 1.1;
+  }
+  .actions {
+    justify-content: center;
+  }
+</style>

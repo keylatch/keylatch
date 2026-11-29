@@ -3,15 +3,72 @@ import Base from '../layouts/Base.astro';
 import CtaBand from '../components/CtaBand.astro';
 import Faq from '../components/Faq.astro';
 import PageHero from '../components/PageHero.astro';
+import { allFaqs, basics, faqPageJsonLd, security, setup } from '../data/faq';
+import { links } from '../../links.mjs';
 ---
 
-<Base title="keylatch FAQ" description="Answers to common questions about keylatch: secrets, tokens, vaults, agents and setup.">
+<Base
+  title="keylatch FAQ: secrets, tokens, vaults and agents"
+  description="Answers about keylatch: what your agent receives, which vaults and agents work, what the audit log records, broker mode, CI and key rotation."
+  crumb="FAQ"
+  jsonLd={[faqPageJsonLd(allFaqs)]}
+>
   <main>
     <PageHero
       title="Frequently asked questions"
-      lede="What keylatch keeps, what your agent gets, and how to set it up."
-    />
-    <Faq title="The basics" />
+      lede="What keylatch keeps, what your agent gets, how far the protection goes, and how to set it up."
+    >
+      <nav class="jump" aria-label="FAQ sections">
+        <a href="#basics">The basics</a>
+        <a href="#security">Security</a>
+        <a href="#setup">Setup and daily use</a>
+      </nav>
+    </PageHero>
+    <Faq id="basics" title="The basics" items={basics} bare />
+    <Faq id="security" title="Security" items={security} bare />
+    <Faq id="setup" title="Setup and daily use" items={setup} bare />
+    <section class="still" aria-labelledby="still-title">
+      <h2 id="still-title">Still have a question?</h2>
+      <p class="lede">
+        The docs FAQ covers runtime modes, gateway crashes and where each backend stores values. If it is not answered there,
+        open an issue on GitHub.
+      </p>
+      <div class="actions">
+        <a class="button secondary" href={links.faq}>FAQ in the docs</a>
+        <a class="button secondary" href={`${links.repo}/issues`}>Open an issue</a>
+      </div>
+    </section>
     <CtaBand />
   </main>
 </Base>
+
+<style>
+  .jump {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    margin-top: 2rem;
+  }
+  .jump a {
+    padding: 0.45rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--foreground);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .jump a:hover {
+    border-color: var(--primary);
+  }
+  .still {
+    text-align: center;
+  }
+  .still .lede {
+    margin: 1rem auto 0;
+  }
+  .still .actions {
+    justify-content: center;
+    margin-top: 2rem;
+  }
+</style>

@@ -4,15 +4,15 @@ import { links } from '../../links.mjs';
 const modes = [
   {
     name: 'In-user mode',
-    where: 'Every platform',
+    where: 'Every platform, today',
     gives: 'Keeps keys out of model context and out of casual agent reach. The guard, agent-session detection and your policy stop the common paths.',
     limit: 'Not a hard boundary: an agent running as you can still read what you can read.',
     strong: false,
   },
   {
     name: 'Broker mode',
-    where: 'Linux with systemd',
-    gives: 'keylatchd runs as its own OS user and holds the keys, the policy and the audit log. An agent running as you cannot read them.',
+    where: 'Linux, from v0.11.0',
+    gives: 'keylatchd runs as its own OS user and holds the keys, the policy and the audit log. An agent running as you cannot read them. macOS and Windows follow in v0.12.0.',
     limit: 'A compromised daemon and root on the host stay out of scope.',
     strong: true,
   },
@@ -22,7 +22,7 @@ const modes = [
 <section id="security" class="boundary" aria-labelledby="boundary-title">
   <div class="head">
     <h2 id="boundary-title">Clear about what it protects</h2>
-    <p class="lede">Two modes, and keylatch doctor tells you which one you are in.</p>
+    <p class="lede">keylatch runs in in-user mode today. The broker daemon adds the boundary, and keylatch doctor tells you which one you are in.</p>
   </div>
   <div class="modes">
     {

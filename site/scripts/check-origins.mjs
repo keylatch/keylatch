@@ -10,10 +10,11 @@ import { allowedOrigins } from '../links.mjs';
 const root = process.argv[2] ?? 'dist';
 const TEXT = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.xml', '.txt', '.webmanifest']);
 
-// Absolute and protocol-relative URLs. XML namespace declarations are
-// identifiers, not requests, so they are skipped.
+// Absolute and protocol-relative URLs. XML namespace declarations and the
+// JSON-LD vocabulary are identifiers, not requests, so they are skipped.
 const URL_RE = /(?:https?:)?\/\/[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?/gi;
 const XMLNS_RE = /\bxmlns(?::\w+)?\s*=\s*(["'])[^"']*\1/g;
+const JSONLD_CONTEXT_RE = /"@context"\s*:\s*"https:\/\/schema\.org"/g;
 
 function* walk(dir) {
   for (const name of readdirSync(dir)) {
@@ -30,7 +31,7 @@ let scanned = 0;
 for (const file of walk(root)) {
   if (!TEXT.has(extname(file).toLowerCase())) continue;
   scanned += 1;
-  const text = readFileSync(file, 'utf8').replace(XMLNS_RE, '');
+  const text = readFileSync(file, 'utf8').replace(XMLNS_RE, '').replace(JSONLD_CONTEXT_RE, '');
   for (const match of text.matchAll(URL_RE)) {
     const raw = match[0];
     const origin = (raw.startsWith('//') ? `https:${raw}` : raw).toLowerCase();

@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import { softwareJsonLd } from '../data/software';
 import Benefits from '../components/Benefits.astro';
 import Boundary from '../components/Boundary.astro';
 import CopyCommand from '../components/CopyCommand.astro';
@@ -15,8 +16,9 @@ import { links } from '../../links.mjs';
 ---
 
 <Base
-  title="keylatch: give your agents access, not your keys"
-  description="keylatch keeps your keys in your vault and gives your agents short-lived session tokens."
+  title="keylatch: give your AI agents access, not your API keys"
+  description="keylatch keeps API keys in 1Password or Bitwarden and gives AI coding agents short-lived session tokens through a local gateway. Open source."
+  jsonLd={[softwareJsonLd]}
 >
     <main>
       <section class="hero" aria-labelledby="hero-title">

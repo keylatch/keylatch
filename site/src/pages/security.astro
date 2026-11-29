@@ -6,24 +6,83 @@ import { links } from '../../links.mjs';
 
 const doc = (path: string) => `${links.repo}/blob/main/${path}`;
 
+// From docs/security/threat-model.md, shortened.
+const threats = [
+  {
+    who: 'A prompt-injected agent with a shell',
+    inUser: 'Detected, denied by default policy and blocked by the guard on the common paths. A determined agent can still read your files.',
+    broker: 'Stopped: no key is readable by your user, and privileged actions need presence it cannot produce.',
+    inUserOk: false,
+  },
+  {
+    who: 'Malicious tool output (indirect injection)',
+    inUser: 'Same as above.',
+    broker: 'Stopped, as above.',
+    inUserOk: false,
+  },
+  {
+    who: 'Malware or a compromised dependency running as you',
+    inUser: 'Not stopped.',
+    broker: 'Stopped, as for the agent.',
+    inUserOk: false,
+  },
+  {
+    who: 'A stolen laptop, powered off',
+    inUser: 'Stopped when the vault key is in the OS keyring or under a passphrase.',
+    broker: 'Stopped, bound to the TPM where there is one.',
+    inUserOk: true,
+  },
+  {
+    who: 'A malicious provider template',
+    inUser: 'Stopped by schema validation, a fail-closed host allowlist and allowed command prefixes.',
+    broker: 'Same.',
+    inUserOk: true,
+  },
+  {
+    who: 'Root or an administrator on the host',
+    inUser: 'Not stopped.',
+    broker: 'Not stopped.',
+    inUserOk: false,
+  },
+];
+
+const gateway = [
+  {
+    title: 'Token before key',
+    text: 'The gateway checks the session token’s actor, capability and lifetime before it resolves a credential. An expired or copied token gets nothing.',
+  },
+  {
+    title: 'One policy decision',
+    text: '`run`, `call` and the gateway ask the same function, which denies when no policy names the caller. A dry run with `keylatch policy check` gives the real answer.',
+  },
+  {
+    title: 'No header tricks',
+    text: 'An agent cannot replace the Authorization header or redirect traffic with X-Forwarded-Host, X-Original-URL or X-Rewrite-URL. The gateway strips or blocks them.',
+  },
+  {
+    title: 'No detours',
+    text: 'Loopback, link-local and cloud metadata addresses are refused before any connection. The gateway connects only to the address it checked, so a changed DNS answer is not used.',
+  },
+];
+
 const controls = [
   {
     title: 'Audit log',
     text: 'Every read, write, injection and gateway call is appended to an HMAC-chained log that never contains a value. Edits break the chain.',
-    command: 'keylatch audit verify',
+    command: 'keylatch audit --verify-chain',
     href: doc('docs/security.md#audit-log'),
   },
   {
     title: 'Agent guard',
-    text: 'A Claude Code PreToolUse hook blocks commands that try to read the vault, the config directory or backend sessions directly. keylatch doctor checks it is installed and current.',
+    text: 'A hook in Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode, GitHub Copilot CLI or Antigravity blocks commands that read the vault, the config directory or backend sessions directly.',
     command: 'keylatch install-guard claude-code',
-    href: doc('docs/integrations/claude-code.md'),
+    href: '/integrations',
   },
   {
     title: 'Agent session detection',
-    text: 'keylatch recognises sessions from common agents and refuses keylatch get inside them. Detection is a label that changes behaviour, not a boundary.',
-    command: 'keylatch env',
-    href: doc('docs/runtime-modes.md#agent-sessions'),
+    text: 'Environment variables, process ancestry and signed session tickets mark agent sessions, and commands that print a value refuse inside them. Detection is a label that changes behaviour, not a boundary.',
+    command: 'keylatch launch -- aider',
+    href: doc('docs/security.md#security-model'),
   },
   {
     title: 'Signed releases',
@@ -44,11 +103,14 @@ const controls = [
     href: doc('docs/security.md#canary-leak-detection'),
   },
 ];
+
+const code = (text: string) => text.replace(/`([^`]+)`/g, '<code>$1</code>');
 ---
 
 <Base
-  title="keylatch security"
-  description="What keylatch protects, what it does not, and how to verify its releases."
+  title="keylatch security: threat model and protections"
+  description="What keylatch protects in in-user and broker mode, what it does not, how the gateway checks each request, and how to verify releases."
+  crumb="Security"
 >
   <main>
     <PageHero
@@ -59,12 +121,14 @@ const controls = [
     <section class="modes" aria-labelledby="modes-title">
       <div class="section-head">
         <h2 id="modes-title">Two modes, two levels of protection</h2>
-        <p class="lede"><code>keylatch doctor</code> tells you which one you are running.</p>
+        <p class="lede">
+          keylatch runs in in-user mode today. <code>keylatch doctor</code> tells you which mode you are running.
+        </p>
       </div>
       <div class="mode-grid">
         <div class="mode">
           <h3>In-user mode</h3>
-          <p class="tag">Every platform</p>
+          <p class="tag">Every platform, today</p>
           <p>
             Keeps keys out of model context and out of casual agent reach. The guard, the agent-session checks and your
             policy make direct access hard and visible.
@@ -76,13 +140,109 @@ const controls = [
         </div>
         <div class="mode strong">
           <h3>Broker mode</h3>
-          <p class="tag">Linux with systemd</p>
+          <p class="tag">Linux from v0.11.0, macOS and Windows from v0.12.0</p>
           <p>
             <code>keylatchd</code> runs under its own OS user and holds the keys, the policy and the audit log. Your account,
             and an agent running as you, cannot read them. Privileged changes need a proof of presence.
           </p>
           <p class="limit">A compromised daemon and root on the host are outside what it defends.</p>
-          <a href={doc('docs/guides/broker-linux.md')}>Set up the broker &rarr;</a>
+          <a href={doc('docs/guides/broker-linux.md')}>The Linux broker guide &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="threats" aria-labelledby="threats-title">
+      <div class="section-head">
+        <h2 id="threats-title">Who it stops</h2>
+        <p class="lede">The attackers keylatch plans for, and what each mode does about them.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Attacker</th>
+              <th scope="col">In-user mode</th>
+              <th scope="col">Broker mode</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              threats.map((t) => (
+                <tr>
+                  <th scope="row">{t.who}</th>
+                  <td class:list={{ weak: !t.inUserOk }}>{t.inUser}</td>
+                  <td>{t.broker}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="more">
+        Each claim in the <a href={doc('docs/security/threat-model.md')}>threat model</a> links to the test that backs it.
+      </p>
+    </section>
+
+    <section class="gateway" aria-labelledby="gateway-title">
+      <div class="soft">
+        <div class="section-head">
+          <h2 id="gateway-title">What the gateway checks on every request</h2>
+          <p class="lede">
+            The agent holds a session token. The real key is added only after these checks pass, and only for the
+            provider it belongs to.
+          </p>
+        </div>
+        <ol class="gate-list">
+          {
+            gateway.map((g, i) => (
+              <li>
+                <span class="step" aria-hidden="true">{i + 1}</span>
+                <h3>{g.title}</h3>
+                <p set:html={code(g.text)} />
+              </li>
+            ))
+          }
+        </ol>
+      </div>
+    </section>
+
+    <section class="pair" aria-label="Storage, approvals and telemetry">
+      <div class="pair-grid">
+        <div class="pair-card">
+          <h2>Keys at rest</h2>
+          <p>
+            With 1Password or Bitwarden, the values stay in your vault and keylatch stores references. The local file
+            backend encrypts with XChaCha20-Poly1305.
+          </p>
+          <p>
+            The vault key goes in the OS keyring or under a passphrase you type on a terminal. Setup fails rather than
+            write it as a plain file, and no flag or environment variable changes that.
+          </p>
+          <a href={doc('docs/security.md#encrypted-at-rest')}>Encryption at rest &rarr;</a>
+        </div>
+        <div class="pair-card">
+          <h2>People approve, agents do not</h2>
+          <p>
+            Sensitive requests can wait for a person. <code>keylatch approve</code> and <code>keylatch deny</code> refuse to
+            run inside agent sessions and ask for a presence check and the approver passphrase.
+          </p>
+          <p>
+            Each decision is signed with Ed25519. A request is valid for an hour at most, and an approval works once,
+            within 15 minutes.
+          </p>
+          <a href={doc('docs/approval.md')}>The approval system &rarr;</a>
+        </div>
+        <div class="pair-card">
+          <h2>No telemetry</h2>
+          <p>
+            keylatch reports nothing: no usage, errors or install identifiers, and no setting turns it on. The audit log
+            stays on your machine.
+          </p>
+          <p>
+            Its only network traffic is what you ask for: the gateway calling the provider, and your vault CLI talking to its
+            own servers.
+          </p>
+          <a href={doc('docs/telemetry.md')}>Telemetry &rarr;</a>
         </div>
       </div>
     </section>
@@ -118,10 +278,6 @@ const controls = [
           <a class="button secondary" href={doc('SECURITY.md')}>Security policy</a>
         </div>
       </div>
-      <p class="more">
-        Read the <a href={doc('docs/security/threat-model.md')}>threat model</a> for the protection each mode gives and the
-        risks that remain.
-      </p>
     </section>
 
     <CtaBand />
@@ -231,5 +387,119 @@ const controls = [
     padding: 0.1rem 0.35rem;
     border-radius: var(--radius-sm);
     background: var(--muted);
+  }
+  .table-wrap {
+    margin-top: 2.5rem;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  table {
+    width: 100%;
+    min-width: 44rem;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 1.1rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  thead th {
+    background: var(--card);
+    font-size: 0.9rem;
+  }
+  tbody th {
+    width: 28%;
+    font-weight: 600;
+  }
+  td {
+    color: var(--muted-foreground);
+  }
+  td.weak {
+    color: var(--foreground);
+  }
+  .soft {
+    padding: 4rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  @media (max-width: 40rem) {
+    .soft {
+      padding: 2.5rem 1.5rem;
+    }
+  }
+  .gate-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2rem;
+    margin: 3rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (max-width: 64rem) {
+    .gate-list {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 40rem) {
+    .gate-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--primary);
+    border-radius: 50%;
+    background: #ffffff;
+    color: var(--primary);
+    font-weight: 700;
+  }
+  .gate-list h3 {
+    margin: 1rem 0 0.5rem;
+    font-size: 1.2rem;
+  }
+  .gate-list p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .pair-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+  @media (max-width: 64rem) {
+    .pair-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .pair-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+    padding: 2.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  .pair-card h2 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+  .pair-card p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .pair-card a {
+    margin-top: auto;
+    font-weight: 600;
+    text-decoration: none;
   }
 </style>

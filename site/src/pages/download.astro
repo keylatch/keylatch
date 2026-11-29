@@ -2,6 +2,29 @@
 import Base from '../layouts/Base.astro';
 import CopyCommand from '../components/CopyCommand.astro';
 import { links } from '../../links.mjs';
+import { softwareJsonLd } from '../data/software';
+
+const needs = [
+  {
+    title: 'A vault CLI',
+    text: 'The 1Password CLI (op) version 2 or newer, or the Bitwarden CLI (bw), signed in on the same machine.',
+  },
+  {
+    title: 'For Docker',
+    text: 'The image does not include op or bw. Use a native install for 1Password and Bitwarden, and the container for the gateway alone.',
+  },
+  {
+    title: 'For broker mode',
+    text: 'Linux with systemd 250 or newer and polkit, from v0.11.0. macOS and Windows follow in v0.12.0.',
+  },
+];
+
+const next = [
+  { title: 'Set it up', text: 'The wizard picks your vault and writes the config.', command: 'keylatch setup' },
+  { title: 'Connect a provider', text: 'Store a key in your vault once.', command: 'keylatch connect openrouter' },
+  { title: 'Run your agent', text: 'It gets a session token, not the key.', command: 'keylatch run openrouter -- my-agent' },
+  { title: 'Check it', text: 'Gateway, vault, connections and guard.', command: 'keylatch doctor' },
+];
 
 const platforms = [
   {
@@ -38,8 +61,10 @@ const platforms = [
 ---
 
 <Base
-  title="Download keylatch"
-  description="Install keylatch on macOS, Windows, Linux or Docker. Your keys stay in your vault; your agents get session tokens."
+  title="Download keylatch for macOS, Windows, Linux and Docker"
+  description="Install keylatch with Homebrew, Scoop, the signed Linux install script or Docker. Your keys stay in your vault; your agents get session tokens."
+  crumb="Download"
+  jsonLd={[softwareJsonLd]}
 >
   <main class="download">
     <section class="dl-hero" aria-labelledby="dl-title">
@@ -76,6 +101,36 @@ const platforms = [
           </article>
         ))
       }
+    </section>
+
+    <section class="next" aria-labelledby="next-title">
+      <h2 id="next-title">After you install</h2>
+      <ol class="next-list">
+        {
+          next.map((n, i) => (
+            <li>
+              <span class="next-num" aria-hidden="true">{i + 1}</span>
+              <h3>{n.title}</h3>
+              <p>{n.text}</p>
+              <code>{n.command}</code>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <section class="needs" aria-labelledby="needs-title">
+      <h2 id="needs-title">What you need</h2>
+      <div class="needs-grid">
+        {
+          needs.map((n) => (
+            <div class="need">
+              <h3>{n.title}</h3>
+              <p>{n.text}</p>
+            </div>
+          ))
+        }
+      </div>
     </section>
 
     <section class="app" aria-labelledby="app-title">
@@ -208,5 +263,83 @@ const platforms = [
     padding: 0.1rem 0.35rem;
     border-radius: var(--radius-sm);
     background: var(--muted);
+  }
+  .next h2,
+  .needs h2 {
+    margin: 0 0 2rem;
+    text-align: center;
+  }
+  .next-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  @media (max-width: 64rem) {
+    .next-list {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 36rem) {
+    .next-list {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .next-list li {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+  .next-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--primary);
+    border-radius: 50%;
+    color: var(--primary);
+    font-weight: 700;
+  }
+  .next-list h3 {
+    margin: 0.5rem 0 0;
+    font-size: 1.2rem;
+  }
+  .next-list p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .next-list code {
+    margin-top: 0.25rem;
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .needs-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+  @media (max-width: 56rem) {
+    .needs-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .need {
+    padding: 2rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  .need h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1.2rem;
+  }
+  .need p {
+    margin: 0;
+    color: var(--muted-foreground);
   }
 </style>
