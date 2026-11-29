@@ -16,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/budget"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/gateway/redact"
+	"github.com/keylatch/keylatch/internal/gateway/route"
 	"github.com/keylatch/keylatch/internal/gateway/staticbroker"
 	"github.com/keylatch/keylatch/internal/gateway/substitution"
 	"github.com/keylatch/keylatch/internal/gateway/token"
@@ -98,6 +99,18 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Step 2b: a route whose auth placement the gateway cannot honour fails
+	// before the token is verified, so a bad template never spends a token use
+	// and no credential is read or exchanged.
+	if pre, matched := s.matchRoute(r); matched && !authPlacementSupported(pre.AuthPlacement.In) {
+		writeError(w, http.StatusInternalServerError, "auth_placement_unsupported", "provider auth placement is not supported")
+		s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeError, map[string]any{
+			"error":    "auth_placement_unsupported",
+			"provider": pre.Provider,
+		})
+		return
+	}
+
 	// Step 3: Verify JWT.
 	t, err := token.Verify(jwtStr, r, s.opts.SigningKey, s.opts.TokenStorePath)
 	if err != nil {
@@ -125,17 +138,6 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeError(w, http.StatusNotFound, "unsupported_by_keylatch_gateway", "no gateway route for this provider/action")
 		outcome = audit.OutcomeDenied
-		return
-	}
-
-	// Step 4a: a route whose auth placement the gateway cannot honour fails
-	// here, before any credential is read or exchanged.
-	if !authPlacementSupported(rt.AuthPlacement.In) {
-		writeError(w, http.StatusInternalServerError, "auth_placement_unsupported", "provider auth placement is not supported")
-		s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeError, map[string]any{
-			"error":    "auth_placement_unsupported",
-			"provider": rt.Provider,
-		})
 		return
 	}
 
@@ -608,4 +610,12 @@ func (s *Server) logAudit(ctx context.Context, action audit.Action, outcome audi
 		Extra:     extra,
 	}
 	_ = s.opts.AuditLogger.Log(ctx, ev)
+}
+
+// matchRoute is the router lookup for r, false when no router is configured.
+func (s *Server) matchRoute(r *http.Request) (*route.Route, bool) {
+	if s.router == nil {
+		return nil, false
+	}
+	return s.router.Match(r.Method, r.URL.Path)
 }

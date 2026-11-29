@@ -333,4 +333,17 @@ func TestSDKE2E_UnsupportedPlacementFailsBeforeUpstream(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
 	assert.Contains(t, string(body), "auth_placement_unsupported")
 	assert.Empty(t, up.requests())
+
+	// The refusal comes before token verification: even a token that would
+	// fail verification gets the placement error, so a verify (and a token use)
+	// is never spent on a route that cannot be served.
+	req, err = http.NewRequest(http.MethodGet, g.url+"/sdk/openai/v1/models", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer not-a-token")
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Contains(t, string(body), "auth_placement_unsupported")
 }
