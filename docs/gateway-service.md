@@ -335,6 +335,54 @@ keylatch proxy ca print | openssl x509 -noout -subject -ext nameConstraints
 A later repository or installation change is an edit of `gateway.json` and another
 `keylatch gateway apply -f gateway.json`, which restarts the running unit.
 
+### Tokens that renew themselves
+
+A host token file (for example the `github.mint` token a guest's tooling reads) does not need
+manual rotation. Create it once as renewable and renew it from a user timer; see
+[`gateway token renew`](cli-reference.md#gateway-token-renew) for what renewal can and cannot
+do.
+
+```bash
+keylatch gateway token create devbox-mint --allow github.mint --ttl 1h --renewable-for 720h \
+  --out ~/.config/devbox/mint-token
+```
+
+`~/.config/systemd/user/keylatch-token-renew.service`:
+
+```ini
+[Unit]
+Description=Renew keylatch gateway token files
+After=keylatch-gateway.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/keylatch gateway token renew --file %h/.config/devbox/mint-token --if-expiring-within 40m
+```
+
+`~/.config/systemd/user/keylatch-token-renew.timer`:
+
+```ini
+[Unit]
+Description=Renew keylatch gateway token files every 15 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=15min
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now keylatch-token-renew.timer
+```
+
+Adjust the `keylatch` path in `ExecStart` to the binary you run. One `ExecStart=` line per token
+file works (a oneshot service runs them in order). When `renew_until` comes, the renewal fails
+with `renew_window_closed`; create a new token then (`journalctl --user -u
+keylatch-token-renew` shows it).
+
 State files in the gateway directory: `proxy-ca.pem` (public), `proxy-ca.key` (0600),
 `proxy-token` (0600, `keylatch proxy token print`). Delete them and restart to rotate; guests must
 then trust the new CA. The CA key is a plain 0600 file because an unattended service has no
