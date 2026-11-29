@@ -144,3 +144,35 @@ func TestWriteReport(t *testing.T) {
 		t.Fatalf("report = %q, want %q", got, want)
 	}
 }
+
+// The skip file lists app ids ("acme"), not provider names ("acme.com").
+func TestGenerateSkipFileExcludesApp(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(swagger2Header))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	skip := filepath.Join(dir, "skip.txt")
+	if err := os.WriteFile(skip, []byte("unrelated\nacme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	o := Options{
+		Index:    writeIndex(t, dir, srv.URL+"/acme.json"),
+		Specs:    filepath.Join(dir, "specs"),
+		SkipFile: skip,
+		Out:      filepath.Join(dir, "out"),
+		Report:   filepath.Join(dir, "report.tsv"),
+		Client:   srv.Client(),
+	}
+	if err := Generate(context.Background(), o); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := filepath.Glob(filepath.Join(o.Out, "*.jsonl")); len(files) != 0 {
+		t.Fatalf("category files for a skipped app: %v", files)
+	}
+	rep, err := os.ReadFile(o.Report)
+	if err != nil || !strings.HasPrefix(string(rep), "acme.com\tskipped\talready-covered") {
+		t.Fatalf("report = %q, %v", rep, err)
+	}
+}

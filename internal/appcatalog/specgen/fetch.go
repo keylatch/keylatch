@@ -12,14 +12,23 @@ import (
 	"time"
 )
 
-const maxSpecBytes = 20 << 20
+const (
+	maxSpecBytes   = 20 << 20
+	defaultTimeout = 60 * time.Second
+)
+
+// orDefaultClient returns client, or a client with the default timeout when nil.
+func orDefaultClient(client *http.Client) *http.Client {
+	if client == nil {
+		return &http.Client{Timeout: defaultTimeout}
+	}
+	return client
+}
 
 // CachedFetcher serves specs from dir and downloads the ones it lacks. The
 // client's transport decides proxy use; the default honors HTTPS_PROXY.
 func CachedFetcher(dir string, client *http.Client) Fetcher {
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
+	client = orDefaultClient(client)
 	return func(ctx context.Context, key, specURL string) ([]byte, error) {
 		file := filepath.Join(dir, url.PathEscape(key)+".json")
 		if data, err := os.ReadFile(file); err == nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -25,7 +26,7 @@ type Options struct {
 // Generate writes one <category>.jsonl per category into Out plus the report.
 func Generate(ctx context.Context, o Options) error {
 	if o.Index == "" || o.Specs == "" || o.Out == "" || o.Report == "" {
-		return fmt.Errorf("index, specs, out and report are required")
+		return fmt.Errorf("-index, -specs, -out and -report are required")
 	}
 	data, err := os.ReadFile(o.Index)
 	if err != nil {
@@ -77,7 +78,13 @@ func Generate(ctx context.Context, o Options) error {
 	for _, e := range entries {
 		byCategory[e.Category] = append(byCategory[e.Category], e)
 	}
-	for cat, list := range byCategory {
+	cats := make([]string, 0, len(byCategory))
+	for cat := range byCategory {
+		cats = append(cats, cat)
+	}
+	sort.Strings(cats)
+	for _, cat := range cats {
+		list := byCategory[cat]
 		var buf bytes.Buffer
 		if err := WriteCategory(&buf, list); err != nil {
 			return err

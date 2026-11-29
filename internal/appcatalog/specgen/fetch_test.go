@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCachedFetcherDownloadsOnceThenServesCache(t *testing.T) {
@@ -38,8 +39,12 @@ func TestCachedFetcherDownloadsOnceThenServesCache(t *testing.T) {
 }
 
 func TestCachedFetcherDefaultClient(t *testing.T) {
-	if CachedFetcher(t.TempDir(), nil) == nil {
-		t.Fatal("nil fetcher")
+	if got := orDefaultClient(nil).Timeout; got != defaultTimeout {
+		t.Fatalf("default timeout = %v, want %v", got, defaultTimeout)
+	}
+	custom := &http.Client{Timeout: time.Second}
+	if orDefaultClient(custom) != custom {
+		t.Fatal("custom client replaced")
 	}
 }
 
@@ -71,6 +76,7 @@ func TestDownloadFailures(t *testing.T) {
 	closedURL := closed.URL
 	closed.Close()
 
+	client := &http.Client{Timeout: 5 * time.Second}
 	tests := []struct {
 		name, url, want string
 	}{
@@ -81,7 +87,7 @@ func TestDownloadFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := download(context.Background(), http.DefaultClient, tt.url)
+			_, err := download(context.Background(), client, tt.url)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tt.want)
 			}
@@ -114,8 +120,9 @@ func TestCachedFetcherRenameFailureRemovesTemp(t *testing.T) {
 		t.Fatal(err)
 	}
 	// ReadFile on a directory fails, so the fetcher falls through to download.
-	if _, err := CachedFetcher(dir, srv.Client())(context.Background(), "k", srv.URL); err == nil {
-		t.Fatal("expected a rename error")
+	_, err := CachedFetcher(dir, srv.Client())(context.Background(), "k", srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "rename") {
+		t.Fatalf("err = %v, want it to contain the rename error", err)
 	}
 	left, _ := filepath.Glob(filepath.Join(dir, ".spec-*"))
 	if len(left) != 0 {
