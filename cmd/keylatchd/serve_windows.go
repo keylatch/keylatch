@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/control"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/winpipe"
 )
 
@@ -35,3 +38,8 @@ func agentDefaults(ssh, gpg string) (string, string) {
 	}
 	return ssh, gpg
 }
+
+// containedStateDir puts each contained run's private directories under the
+// user's keylatch directory: the control socket is a named pipe, so it has no
+// directory of its own.
+func containedStateDir(string) string { return filepath.Join(paths.ConfigDir(os.Getenv), "runs") }

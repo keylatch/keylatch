@@ -15,12 +15,12 @@ var toolchainCaches = []string{".cache/pnpm", ".npm", "go/pkg/mod", ".cargo/regi
 
 // newContained wires tier D5: the daemon's own keylatch binary is the sandbox
 // helper, secret values come from the configured backend, and each run's
-// private directories live next to the control socket.
+// private directories live in the daemon's state directory.
 func newContained(socket, keylatchBin string, res vaultResolver) *control.ContainedConfig {
 	cc := &control.ContainedConfig{
 		Launcher: &contained.Native{Binary: keylatchBin, Cgroups: true},
 		Values:   res.value,
-		StateDir: filepath.Join(filepath.Dir(socket), "runs"),
+		StateDir: containedStateDir(socket),
 		Report:   contained.Probe,
 	}
 	if home, err := os.UserHomeDir(); err == nil {

@@ -52,3 +52,10 @@ func TestAgentSocketsDefaultOffOnWindows(t *testing.T) {
 		t.Fatalf("explicit sockets changed: %q, %q", ssh, gpg)
 	}
 }
+
+func TestContainedStateDirIsARealDirectory(t *testing.T) {
+	dir := containedStateDir(`\\.\pipe\keylatch-S-1-5-21-1-control`)
+	if strings.HasPrefix(dir, `\\.\pipe`) {
+		t.Fatalf("contained state dir %q is inside the pipe namespace", dir)
+	}
+}
