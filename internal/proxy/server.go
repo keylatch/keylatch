@@ -13,19 +13,20 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend"
-	"github.com/keylatch/keylatch/internal/registry"
 )
 
 // defaultProxyAddr is the default proxy listen address.
@@ -76,6 +77,10 @@ type Server struct {
 	AllowNonLoopback bool
 	// UpstreamTransport replaces the transport for GitHub upstream calls; tests only.
 	UpstreamTransport http.RoundTripper
+	// lookup replaces DNS resolution for the guarded dialer; tests only.
+	lookup func(ctx context.Context, network, host string) ([]netip.Addr, error)
+	// upstreamRoots replaces the system roots for upstream TLS; tests only.
+	upstreamRoots *x509.CertPool
 	// client is the shared HTTP client reused across requests (S1: avoids per-request allocation).
 	// Initialised lazily via clientOnce.
 	client     *http.Client
@@ -278,26 +283,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.routeHandler(w, r)
 }
 
-// routeHandler handles plain HTTP requests:
-//  1. Enforce host allowlist.
-//  2. Strip caller-supplied Authorization header.
-//  3. Fetch credential from vault.
-//  4. Forward to upstream; stream response back.
+// routeHandler handles one request, plain or from inside a tunnel:
+//  1. The destination (host and port) must be in the profile.
+//  2. The caller's Authorization and proxy credentials are dropped.
+//  3. The path must be clean and inside an allowed route.
+//  4. The credential is read from the vault for this request only and sent
+//     over TLS (cleartext only to a loopback address the profile names).
+//  5. The response comes back with the credential masked wherever the
+//     upstream echoed it, and with the route's masking level applied.
 func (s *Server) routeHandler(w http.ResponseWriter, r *http.Request) {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		host = h
+	scheme := r.URL.Scheme
+	if scheme == "" {
+		scheme = "http"
 	}
+	defPort := defaultHTTPPort
+	if scheme == "https" {
+		defPort = defaultTLSPort
+	}
+	host, port := splitAuthority(r.Host, defPort)
 
-	// Step 1: host allowlist check.
-	if !s.hostAllowed(host) {
+	// Step 1: destination allowlist, host and port.
+	if !s.destinationAllowed(host, port, defPort) {
 		s.auditDeny(r.Context(), "host_not_allowed", host)
 		http.Error(w, `{"error":"host_not_allowed"}`, http.StatusForbidden)
 		return
 	}
 
-	// Step 1b: SSRF re-resolution guard.
-	// Re-resolve the hostname on every request when the profile requires it.
+	// Step 1b: early resolution check when the profile asks for it. The
+	// guarded dialer checks the address it actually connects to either way.
 	if s.Profile.SSRF.ResolveAndVerifyEachRequest {
 		if err := s.ssrfCheck(host); err != nil {
 			s.auditDeny(r.Context(), "ssrf_denied", host)
@@ -327,7 +340,13 @@ func (s *Server) routeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fetch credential from vault for the matched route.
+	// Step 4: a credential never travels in cleartext off this machine.
+	if scheme != "https" && !s.cleartextAllowed(host) {
+		s.auditDeny(r.Context(), "cleartext_refused", host)
+		http.Error(w, `{"error":"cleartext_refused"}`, http.StatusForbidden)
+		return
+	}
+
 	var credValue []byte
 	if s.Vault != nil {
 		// Extract secret path from route's AuthInjection.Value ({{ secret.<path> }} syntax).
@@ -343,27 +362,24 @@ func (s *Server) routeHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Build upstream request.
-	upstreamURL := r.URL
-	if upstreamURL.Host == "" {
-		upstreamURL.Host = r.Host
-	}
-	if upstreamURL.Scheme == "" {
-		upstreamURL.Scheme = "http"
-	}
-
+	upstreamURL := *r.URL
+	upstreamURL.Scheme, upstreamURL.Host, upstreamURL.User = scheme, joinAuthority(host, port, defPort), nil
 	upstreamReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL.String(), r.Body)
 	if err != nil {
 		http.Error(w, `{"error":"upstream_build_error"}`, http.StatusInternalServerError)
 		return
 	}
+	upstreamReq.ContentLength = r.ContentLength
 
-	// Copy safe headers.
+	listed := connectionListed(r.Header)
 	for k, vv := range r.Header {
 		lower := strings.ToLower(k)
-		// proxy-authorization carries our own caller-auth bearer token
-		// (checked in ServeHTTP) and must never reach the upstream provider.
-		if lower == "authorization" || lower == "proxy-authorization" || strings.HasPrefix(lower, "x-keylatch-") {
+		// proxy-authorization carries our own caller credential and must
+		// never reach the upstream. accept-encoding is dropped so the
+		// transport negotiates compression itself and the body can be
+		// scrubbed in the clear.
+		if lower == "authorization" || lower == "proxy-authorization" || lower == "accept-encoding" ||
+			hopHeaders[lower] || listed[lower] || strings.HasPrefix(lower, "x-keylatch-") {
 			continue
 		}
 		for _, v := range vv {
@@ -371,60 +387,46 @@ func (s *Server) routeHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Inject credential via route's AuthInjection placement.
-	if len(credValue) > 0 && route != nil {
+	var echoes []string
+	if len(credValue) > 0 {
 		injectProxyCred(upstreamReq, route.AuthInjection, credValue)
+		echoes = append(echoes, string(credValue))
+		if route.AuthInjection.Placement == "basic" {
+			echoes = append(echoes, route.AuthInjection.Name+":"+string(credValue))
+		}
 	}
 
-	// Forward using the shared per-server HTTP client (S1: avoids per-request allocation).
-	resp, err := s.httpClient().Do(upstreamReq) //nolint:gosec
+	resp, err := s.httpClient().Do(upstreamReq) //nolint:gosec // destination checked above and by the guarded dialer
 	if err != nil {
+		if errors.Is(err, errDestinationRefused) {
+			s.auditDeny(r.Context(), "destination_refused", host)
+			http.Error(w, `{"error":"destination_refused"}`, http.StatusForbidden)
+			return
+		}
 		http.Error(w, `{"error":"upstream_error"}`, http.StatusServiceUnavailable)
 		return
 	}
 	defer resp.Body.Close()
 
-	// Copy response headers.
-	for k, vv := range resp.Header {
-		for _, v := range vv {
-			w.Header().Add(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	// Stream response body.
-	buf := make([]byte, 32*1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			w.Write(buf[:n]) //nolint:errcheck
-		}
-		if readErr != nil {
-			break
-		}
-	}
+	writeUpstreamResponse(w, resp, route.Masking, echoMatcher(echoes...))
 }
 
 // handleCONNECT handles HTTPS CONNECT tunneling:
-//  1. Enforce host allowlist.
-//  2. Hijack TCP connection.
-//  3. Send 200 Connection established.
-//  4. Mint per-host TLS cert via CA.
-//  5. Terminate TLS; replay decrypted request through routeHandler.
+//  1. The tunnel target (host and port) must be in the profile.
+//  2. Hijack the connection and acknowledge the CONNECT.
+//  3. Terminate TLS with a leaf for the target; the client's SNI must name
+//     the target.
+//  4. Serve each request on the tunnel through routeHandler, refusing any
+//     whose Host is not the tunnel's own authority.
 func (s *Server) handleCONNECT(w http.ResponseWriter, r *http.Request) {
-	host := r.Host
-	bareHost, _, err := net.SplitHostPort(host)
-	if err == nil {
-		host = bareHost
-	}
+	host, port := splitAuthority(r.Host, defaultTLSPort)
 
-	// Host allowlist check.
-	if !s.hostAllowed(host) {
+	if !s.destinationAllowed(host, port, defaultTLSPort) {
 		s.auditDeny(r.Context(), "host_not_allowed_connect", host)
 		http.Error(w, `{"error":"host_not_allowed"}`, http.StatusForbidden)
 		return
 	}
 
-	// SSRF re-resolution guard.
 	if s.Profile.SSRF.ResolveAndVerifyEachRequest {
 		if err := s.ssrfCheck(host); err != nil {
 			s.auditDeny(r.Context(), "ssrf_denied", host)
@@ -433,7 +435,24 @@ func (s *Server) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Hijack the TCP connection.
+	// Without a CA the proxy cannot see the requests, so it cannot hold the
+	// credential boundary: it refuses rather than relay an opaque tunnel.
+	if s.CA == nil {
+		s.auditDeny(r.Context(), "tunnel_without_ca", host)
+		jsonError(w, http.StatusServiceUnavailable, "tunnel_without_ca")
+		return
+	}
+	cert, certErr := s.CA.CertForHost(host)
+	if certErr != nil {
+		s.auditDeny(r.Context(), "leaf_unavailable", host)
+		jsonError(w, http.StatusServiceUnavailable, "leaf_unavailable")
+		return
+	}
+	tlsConfig := &tls.Config{
+		Certificates: []tls.Certificate{*cert},
+		MinVersion:   tls.VersionTLS12,
+	}
+
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		http.Error(w, `{"error":"hijack_not_supported"}`, http.StatusInternalServerError)
@@ -445,39 +464,7 @@ func (s *Server) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Acknowledge the CONNECT.
 	if _, err := fmt.Fprintf(conn, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
-		return
-	}
-
-	// Mint per-host certificate if CA is available.
-	var tlsConfig *tls.Config
-	if s.CA != nil {
-		cert, certErr := s.CA.CertForHost(host)
-		if certErr == nil {
-			tlsConfig = &tls.Config{
-				Certificates: []tls.Certificate{*cert},
-				MinVersion:   tls.VersionTLS12,
-			} //nolint:gosec // G402: MinVersion is TLS 1.2, not insecure
-		}
-	}
-
-	if tlsConfig == nil {
-		// No CA: cannot terminate TLS; forward raw TCP (transparent proxy).
-		upstream, dialErr := net.Dial("tcp", r.Host)
-		if dialErr != nil {
-			return
-		}
-		defer func() { _ = upstream.Close() }()
-		go func() {
-			if n := brw.Reader.Buffered(); n > 0 {
-				buf := make([]byte, n)
-				_, _ = brw.Read(buf)
-				_, _ = conn.Write(buf)
-			}
-			bridgeTCP(conn, upstream)
-		}()
-		bridgeTCP(upstream, conn)
 		return
 	}
 
@@ -492,15 +479,35 @@ func (s *Server) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = tlsConn.Close() }()
+	if sni := tlsConn.ConnectionState().ServerName; sni != "" {
+		if sniHost, _ := splitAuthority(sni, ""); sniHost != host {
+			s.auditDeny(r.Context(), "authority_mismatch", host)
+			return
+		}
+	}
 
 	// Serve every request on the tunnel (git makes several per operation,
 	// keep-alive, streamed bodies) through routeHandler.
-	target := r.Host
+	target := joinAuthority(host, port, defaultTLSPort)
 	selected := installationFrom(r.Context())
 	tunnel := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// A request inside the tunnel may only address the tunnel's own
+			// authority: its Host (and an absolute-form target) must name
+			// the CONNECT host and port.
+			if req.URL.IsAbs() || req.URL.Host != "" {
+				s.auditDeny(req.Context(), "absolute_target_in_tunnel", host)
+				jsonError(w, http.StatusBadRequest, "absolute_target_in_tunnel")
+				return
+			}
+			if h, p := splitAuthority(req.Host, defaultTLSPort); h != host || p != port {
+				s.auditDeny(req.Context(), "authority_mismatch", h)
+				jsonError(w, http.StatusMisdirectedRequest, "authority_mismatch")
+				return
+			}
 			req.URL.Scheme = "https"
 			req.URL.Host = target
+			req.Host = target
 			// The installation was chosen from the CONNECT's credentials;
 			// requests inside the tunnel carry none of their own.
 			s.routeHandler(w, req.WithContext(withInstallation(req.Context(), selected)))
@@ -511,33 +518,29 @@ func (s *Server) handleCONNECT(w http.ResponseWriter, r *http.Request) {
 	_ = tunnel.Serve(newOneConnListener(tlsConn))
 }
 
-// hostAllowed returns true if host is in the Profile's Hosts allowlist.
-// Comparison is performed on the bare hostname (without port) so that both
-// "example.com" and "example.com:443" in the Hosts list match an incoming
-// request with Host: "example.com:443".
+// hostAllowed returns true if host, on any port, is in the Profile's Hosts
+// allowlist. Requests are checked with destinationAllowed, which also
+// matches the port; this is kept for callers that only know a host.
 // An empty allowlist denies all (fail-closed).
 func (s *Server) hostAllowed(host string) bool {
-	// host is already bare (port stripped by caller).
+	host, _ = splitAuthority(host, "")
 	for _, allowed := range s.Profile.Hosts {
-		// Strip port from allowlist entry for normalised comparison.
-		bare := allowed
-		if h, _, err := net.SplitHostPort(allowed); err == nil {
-			bare = h
-		}
-		if bare == host || allowed == host {
+		if bare, _ := splitAuthority(allowed, ""); bare == host {
 			return true
 		}
 	}
 	return false
 }
 
-// matchRoute returns the first ProxyRoute matching the request path.
-// Returns nil when no route matches (fail-closed — 403 from caller).
+// matchRoute returns the first ProxyRoute matching the request method and
+// path. The path must be clean and fall under the route on a segment
+// boundary: /v1/chat matches /v1/chat and /v1/chat/x, never /v1/chatx or
+// /v1/chat/../admin. Returns nil when no route matches (fail-closed).
 func (s *Server) matchRoute(r *http.Request) *ProxyRoute {
 	for i := range s.Profile.Routes {
 		route := &s.Profile.Routes[i]
 		if (route.Method == "" || route.Method == r.Method) &&
-			strings.HasPrefix(r.URL.Path, route.Path) {
+			pathWithin(r.URL.Path, r.URL.RawPath, route.Path) {
 			return route
 		}
 	}
@@ -615,39 +618,30 @@ func bridgeTCP(dst net.Conn, src net.Conn) {
 
 // httpClient returns the shared HTTP client, initialising it lazily on first call.
 // Reusing a single client allows connection pooling across requests (S1).
+// It dials only through guardedDial, never through another proxy, and never
+// follows a redirect: the 3xx goes back to the caller so the next request
+// is checked against the profile like any other and no credential is
+// replayed to the redirect's target.
 func (s *Server) httpClient() *http.Client {
 	s.clientOnce.Do(func() {
 		s.client = &http.Client{
 			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: false}, //nolint:gosec // explicit false — not insecure
+				Proxy:                 nil,
+				DialContext:           s.guardedDial,
+				TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: s.upstreamRoots},
+				ForceAttemptHTTP2:     true,
+				ResponseHeaderTimeout: 60 * time.Second,
+				IdleConnTimeout:       90 * time.Second,
 			},
-			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	})
 	return s.client
 }
 
-// ssrfCheck resolves host to IPs and verifies none fall within denied private ranges.
-// Returns a non-nil error if any resolved IP is in a denied range.
+// ssrfCheck resolves host and refuses it when any answer is in a denied
+// range the profile does not name (see resolveVetted).
 func (s *Server) ssrfCheck(host string) error {
-	addrs, err := net.LookupHost(host)
-	if err != nil {
-		// Treat lookup failure as a deny — the host is unresolvable and therefore suspect.
-		return fmt.Errorf("ssrf_check: cannot resolve %q: %w", host, err)
-	}
-	if !s.Profile.SSRF.DenyPrivateRanges {
-		return nil
-	}
-	for _, addr := range addrs {
-		ip := net.ParseIP(addr)
-		if ip == nil {
-			continue
-		}
-		for _, network := range registry.SSRFDenyRanges {
-			if network.Contains(ip) {
-				return fmt.Errorf("ssrf_check: %q resolves to denied range %s", host, network)
-			}
-		}
-	}
-	return nil
+	_, err := s.resolveVetted(context.Background(), host)
+	return err
 }

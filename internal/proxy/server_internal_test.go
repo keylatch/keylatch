@@ -146,7 +146,9 @@ func TestHandleCONNECT_AllowedHost_SSRF_Returns403(t *testing.T) {
 // TestHandleCONNECT_AllowedHost_HijackFails_Returns500 verifies that when
 // hijacking fails (using ResponseRecorder), the server returns 500.
 func TestHandleCONNECT_AllowedHost_HijackFails_Returns500(t *testing.T) {
+	ca, _ := mxCA(t)
 	srv := &Server{
+		CA: ca,
 		Profile: ProxyProfile{
 			Hosts: []string{"api.example.com"},
 		},
@@ -233,20 +235,20 @@ func TestSSRFCheck_UnresolvableHost(t *testing.T) {
 	}
 }
 
-// TestSSRFCheck_NoDenyPrivateRanges_AllowsAny verifies that when DenyPrivateRanges
-// is false, ssrfCheck passes even for localhost.
-func TestSSRFCheck_NoDenyPrivateRanges_AllowsAny(t *testing.T) {
-	srv := &Server{
-		Profile: ProxyProfile{
-			SSRF: ProxySsrf{
-				DenyPrivateRanges: false,
-			},
-		},
+// TestSSRFCheck_LoopbackOnlyWhenNamed verifies that a loopback destination is
+// refused unless the profile names it, and that DenyPrivateRanges refuses it
+// even then.
+func TestSSRFCheck_LoopbackOnlyWhenNamed(t *testing.T) {
+	if err := (&Server{}).ssrfCheck("127.0.0.1"); err == nil {
+		t.Error("an unnamed loopback address must be refused")
 	}
-	// Even "localhost" passes when DenyPrivateRanges=false.
-	err := srv.ssrfCheck("localhost")
-	if err != nil {
-		t.Errorf("expected nil when DenyPrivateRanges=false, got: %v", err)
+	named := &Server{Profile: ProxyProfile{Hosts: []string{"127.0.0.1:8080"}}}
+	if err := named.ssrfCheck("127.0.0.1"); err != nil {
+		t.Errorf("a loopback literal the profile names must pass: %v", err)
+	}
+	named.Profile.SSRF.DenyPrivateRanges = true
+	if err := named.ssrfCheck("127.0.0.1"); err == nil {
+		t.Error("DenyPrivateRanges must refuse loopback even when named")
 	}
 }
 
