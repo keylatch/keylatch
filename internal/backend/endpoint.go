@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // ErrInsecureEndpoint marks a backend endpoint that would send a credential
@@ -38,6 +40,15 @@ func CheckEndpoint(raw string) error {
 		return fmt.Errorf("%w: %q (plain http is accepted only for a loopback host)", ErrInsecureEndpoint, shown)
 	}
 	return nil
+}
+
+// NewHTTPClient returns a client for a networked backend: it never follows a
+// redirect, so a bearer token is never re-sent to another URL.
+func NewHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // IsLoopbackHost reports whether host is "localhost" or a loopback IP.

@@ -237,19 +237,12 @@ func TestDopplerTransportErrors(t *testing.T) {
 }
 
 func TestDopplerInvalidBaseURLFailsBeforeSending(t *testing.T) {
-	b := bkdpOpen(t, "http://bad\x7fhost")
-	ctx := context.Background()
-
-	_, _, err := b.Get(ctx, "K")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
-	err = b.Set(ctx, "K", []byte("v"), backend.Meta{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
-	err = b.Delete(ctx, "K")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
-	_, err = b.List(ctx, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
+	// Open refuses an unparsable URL and plain http to a remote host, so
+	// the token is never sent.
+	for _, u := range []string{"http://bad\x7fhost", "http://api.doppler.example"} {
+		_, err := doppler.Open(doppler.Options{Token: bkdpToken(), Project: "p", Config: "c", BaseURL: u})
+		require.Error(t, err, u)
+		assert.Contains(t, err.Error(), "base_url")
+		bkdpNoToken(t, err)
+	}
 }

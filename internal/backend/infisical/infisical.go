@@ -59,9 +59,13 @@ func Open(opts Options) (*InfisicalBackend, error) {
 		opts.SecretPath = "/"
 	}
 
+	if err := backend.CheckEndpoint(opts.BaseURL); err != nil {
+		return nil, fmt.Errorf("infisical backend: base_url: %w", err)
+	}
+
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = backend.NewHTTPClient(30 * time.Second)
 	}
 
 	u, err := url.Parse(opts.BaseURL)
@@ -120,7 +124,7 @@ func (b *InfisicalBackend) login(ctx context.Context) error {
 		return fmt.Errorf("infisical login: HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return fmt.Errorf("infisical login: read response: %w", err)
 	}
@@ -236,7 +240,7 @@ func (b *InfisicalBackend) Get(ctx context.Context, name string) ([]byte, backen
 		return nil, backend.Meta{}, fmt.Errorf("infisical Get %q: HTTP %d", name, resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, backend.Meta{}, fmt.Errorf("infisical Get %q: read response: %w", name, err)
 	}
@@ -338,7 +342,7 @@ func (b *InfisicalBackend) List(ctx context.Context, prefix string) ([]backend.E
 		return nil, fmt.Errorf("infisical List: HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("infisical List: read response: %w", err)
 	}

@@ -79,7 +79,7 @@ func TestOPConnectFactory_BuildsFromSettings(t *testing.T) {
 	f, ok := backend.Default.Get("op-connect")
 	require.True(t, ok)
 	b, err := f(context.Background(), backend.BackendConfig{Name: "op-connect", Settings: map[string]interface{}{
-		"connect_url": "http://connect.example:8080",
+		"connect_url": "https://connect.example:8080",
 		"token":       bkocToken(),
 		"vault_id":    bkocVault,
 	}})
@@ -91,7 +91,7 @@ func TestOPConnectFactory_BuildsFromSettings(t *testing.T) {
 }
 
 func TestOPConnectOpen_IDAndRequiredSettings(t *testing.T) {
-	b, err := opconnect.Open(opconnect.Options{ConnectURL: "http://connect.example:8080", Token: bkocToken(), VaultID: bkocVault})
+	b, err := opconnect.Open(opconnect.Options{ConnectURL: "https://connect.example:8080", Token: bkocToken(), VaultID: bkocVault})
 	require.NoError(t, err)
 	assert.Equal(t, "op-connect:connect.example:8080/"+bkocVault, b.ID())
 
@@ -103,7 +103,7 @@ func TestOPConnectOpen_IDAndRequiredSettings(t *testing.T) {
 func TestOPConnectOpen_InvalidURL(t *testing.T) {
 	_, err := opconnect.Open(opconnect.Options{ConnectURL: "http://bad\x7fhost", Token: bkocToken(), VaultID: bkocVault})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "parse connect_url")
+	assert.Contains(t, err.Error(), "connect_url")
 	bkocNoToken(t, err)
 }
 

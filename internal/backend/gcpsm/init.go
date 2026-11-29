@@ -14,7 +14,8 @@ import (
 // GCPConfig holds the typed configuration for the GCP Secret Manager backend.
 type GCPConfig struct {
 	ProjectID   string `mapstructure:"project_id"`
-	Credentials string `mapstructure:"credentials_json"` // path to SA JSON; empty = ADC
+	Credentials string `mapstructure:"credentials_json"` // path to SA JSON
+	Ambient     string `mapstructure:"ambient_credentials"` // set from backends.gcpsm.ambient_credentials
 }
 
 func init() {
@@ -41,5 +42,6 @@ func gcpSMFactory(ctx context.Context, cfg backend.BackendConfig) (backend.Backe
 	return Open(ctx, Options{
 		ProjectID:       typed.ProjectID,
 		CredentialsFile: typed.Credentials,
+		Ambient:         typed.Ambient == "true",
 	})
 }

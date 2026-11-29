@@ -46,6 +46,10 @@ type Options struct {
 
 	// Client allows injecting a mock client for tests.
 	Client AzureSecretsClient
+	// Ambient lets DefaultAzureCredential (managed identity, workload
+	// identity, the Azure CLI) be used when no client secret is set.
+	// Without it and without a client secret Open refuses.
+	Ambient bool
 }
 
 // AzureKeyVaultBackend implements backend.Backend using Azure Key Vault.
@@ -88,6 +92,10 @@ func (p *sdkPagerWrapper) NextPage(ctx context.Context) (azsecrets.ListSecretPro
 	return p.inner.NextPage(ctx)
 }
 
+// ErrNoCredentials means neither a client secret nor ambient credentials
+// were configured.
+var ErrNoCredentials = errors.New("azure-kv backend: no credentials: set tenant_id and client_id and store the client secret with 'keylatch backend login azure-kv', or set backends.azurekv.ambient_credentials to true to use managed identity")
+
 // Open creates and configures an AzureKeyVaultBackend.
 func Open(opts Options) (*AzureKeyVaultBackend, error) {
 	if opts.VaultURL == "" {
@@ -103,10 +111,18 @@ func Open(opts Options) (*AzureKeyVaultBackend, error) {
 		}, nil
 	}
 
+	if err := backend.CheckEndpoint(opts.VaultURL); err != nil {
+		return nil, fmt.Errorf("azure-kv backend: vault_url: %w", err)
+	}
+	static := opts.TenantID != "" && opts.ClientID != "" && opts.ClientSecret != ""
+	if !static && !opts.Ambient {
+		return nil, ErrNoCredentials
+	}
+
 	var cred azcore.TokenCredential
 	var err error
 
-	if opts.TenantID != "" && opts.ClientID != "" && opts.ClientSecret != "" {
+	if static {
 		cred, err = azidentity.NewClientSecretCredential(opts.TenantID, opts.ClientID, opts.ClientSecret, nil)
 	} else {
 		cred, err = azidentity.NewDefaultAzureCredential(nil)
