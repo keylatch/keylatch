@@ -95,9 +95,9 @@ func invalidProxyEntries(cfg config.Config, info gatewayInfo) []string {
 
 func newGatewayConfigSetCmd() *cobra.Command {
 	var (
-		listen, githubMint string
-		sources            []string
-		anySource          bool
+		listen, githubMint, staticToken string
+		sources                         []string
+		anySource                       bool
 	)
 	cmd := &cobra.Command{
 		Use:   "set",
@@ -126,6 +126,17 @@ func newGatewayConfigSetCmd() *cobra.Command {
 			if c.Flags().Changed("github-mint") {
 				s.GitHubMint = githubMint
 			}
+			if c.Flags().Changed("proxy-static-token") {
+				switch staticToken {
+				case "true", "false":
+					v := staticToken == "true"
+					s.ProxyStaticToken = &v
+				case "auto", "":
+					s.ProxyStaticToken = nil
+				default:
+					return NewUsageError("gateway config set: --proxy-static-token is true, false or auto")
+				}
+			}
 			if err := storeGatewaySettings(&cfg, s); err != nil {
 				return NewUsageError("gateway config set: %v", err)
 			}
@@ -140,6 +151,7 @@ func newGatewayConfigSetCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&sources, "allow-source", nil, "CIDR callers must come from, repeatable; replaces the list (an empty value clears it)")
 	cmd.Flags().BoolVar(&anySource, "allow-any-source", false, "accept a non-loopback listen without allow-source")
 	cmd.Flags().StringVar(&githubMint, "github-mint", "", "github-app connection POST /mint/github is served from (empty clears it)")
+	cmd.Flags().StringVar(&staticToken, "proxy-static-token", "", "whether the GitHub proxy still accepts the static proxy-token file: true, false, or auto (only while the file exists)")
 	return cmd
 }
 
@@ -156,11 +168,11 @@ func storeGatewaySettings(cfg *config.Config, s gatewaySettings) error {
 	if cfg.Gateway == nil {
 		cfg.Gateway = &config.GatewayConfig{}
 	}
-	if s.Listen == "" && len(s.AllowSource) == 0 && !s.AllowAnySource && s.GitHubMint == "" {
+	if s.Listen == "" && len(s.AllowSource) == 0 && !s.AllowAnySource && s.GitHubMint == "" && s.ProxyStaticToken == nil {
 		cfg.Gateway.Service = nil
 		return nil
 	}
-	cfg.Gateway.Service = &config.GatewayServiceConfig{Listen: s.Listen, AllowSource: s.AllowSource, AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint}
+	cfg.Gateway.Service = &config.GatewayServiceConfig{Listen: s.Listen, AllowSource: s.AllowSource, AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint, ProxyStaticToken: clonePtr(s.ProxyStaticToken)}
 	return nil
 }
 

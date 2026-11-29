@@ -337,6 +337,11 @@ type GatewayServiceConfig struct {
 	AllowAnySource bool     `json:"allow_any_source,omitempty"`
 	// GitHubMint is the github-app connection POST /mint/github is served from.
 	GitHubMint string `json:"github_mint,omitempty"`
+	// ProxyStaticToken says whether the GitHub proxy still accepts the static
+	// proxy-token file as a caller credential, next to a gateway session token
+	// with the github.proxy capability. Unset: accepted only while the file
+	// exists (installs from before session tokens), with a warning at start.
+	ProxyStaticToken *bool `json:"proxy_static_token,omitempty"`
 }
 
 // OPConfig holds 1Password-specific settings.

@@ -28,6 +28,10 @@ const MintGitHubPath = "/mint/github"
 // MintGitHubCapability is the session-token capability the endpoint requires.
 const MintGitHubCapability = "github.mint"
 
+// ProxyGitHubCapability lets a gateway session token stand in for the static
+// proxy token as the GitHub proxy's caller credential.
+const ProxyGitHubCapability = "github.proxy"
+
 // maxMintBodyBytes bounds the request body; a mint request is a few hundred bytes.
 const maxMintBodyBytes = 4096
 

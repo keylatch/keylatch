@@ -245,9 +245,13 @@ func TestNewGitHubProxy_MintsOneMultiRepoTokenAndInjectsIt(t *testing.T) {
 	}
 	em := &proxyAudit{}
 	up := &recordingUpstream{}
+	// The static proxy token, explicitly kept (proxy_static_token true).
+	staticCfg := loopbackProxyConfig(proxyTestConfig([]string{"octo/a", "octo/b"}, nil))
+	keep := true
+	staticCfg.Gateway = &config.GatewayConfig{Service: &config.GatewayServiceConfig{ProxyStaticToken: &keep}}
 	srv, err := newGitHubProxy(gitHubProxyParams{
 		Connection: "github-app", Listen: "127.0.0.1:17879", Lookup: llmcontext.DefaultLookup,
-		Config: loopbackProxyConfig(proxyTestConfig([]string{"octo/a", "octo/b"}, nil)), Vault: vault, Audit: em,
+		Config: staticCfg, Vault: vault, Audit: em,
 		APIBase: gh.URL, Upstream: up,
 	})
 	require.NoError(t, err)
@@ -287,7 +291,8 @@ func TestNewGitHubProxy_MintsOneMultiRepoTokenAndInjectsIt(t *testing.T) {
 func TestNewGitHubProxy_RefusesOpenBindAndBadInput(t *testing.T) {
 	require.NoError(t, registry.InitFromConfig(context.Background(), os.Getenv), "the github-app template must be loaded")
 	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(t.TempDir(), "gw"))
-	base := gitHubProxyParams{Connection: "github-app", Listen: "10.0.2.2:7879", Lookup: llmcontext.DefaultLookup, Config: proxyTestConfig([]string{"octo/a"}, nil), Vault: proxyFakeVault{}, Audit: &proxyAudit{}}
+	base := gitHubProxyParams{Connection: "github-app", Listen: "10.0.2.2:7879", Lookup: llmcontext.DefaultLookup, Config: proxyTestConfig([]string{"octo/a"}, nil), Vault: proxyFakeVault{}, Audit: &proxyAudit{},
+		SigningKey: make([]byte, 32), TokenStorePath: filepath.Join(t.TempDir(), "tokens.json")}
 
 	_, err := newGitHubProxy(base)
 	require.Error(t, err, "bridge address without --allow-source")

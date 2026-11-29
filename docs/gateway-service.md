@@ -179,7 +179,9 @@ it runs in the same process and unit.
 - A listener serves one GitHub host (`github.com` by default, `SUBDOMAIN.ghe.com`, or a GitHub
   Enterprise Server hostname) and one or more installations (GitHub accounts) of the connection's
   App. The caller picks the installation with the **Proxy-Authorization user name**, the account
-  login; the password is the proxy token. Bearer auth selects the listener's only installation;
+  login; the password is the guest's gateway session token (a token with the `github.proxy`
+  capability) or, while it is enabled, the static proxy token. Bearer auth selects the listener's
+  only installation;
   with several it is refused with 407 `installation_required`. An unknown user name is refused
   with 407 `unknown_installation` and audited.
 - Each installation has its own repositories, permissions and in-memory token cache. The token is
@@ -301,6 +303,7 @@ no tokens, keys, secret file paths or vault references:
         { "owner": "octo", "repositories": ["octo/app"], "permissions": {"contents": "write", "pull_requests": "write", "metadata": "read"}, "allow_admin_permissions": false }
       ] }
   ],
+  "proxy_caller_auth": ["session"],
   "ca": { "sha256": "<hex>", "pem": "-----BEGIN CERTIFICATE-----\n..." }
 }
 ```
@@ -308,7 +311,9 @@ no tokens, keys, secret file paths or vault references:
 `github_mint_policy` is the effective `mint.github_app` policy of the `github_mint` connection (`null`
 when there is no such connection or policy): the lists are as configured, `permission_ceiling` and
 `callers` show the defaults when the policy sets none, `max_ttl` is in seconds. It was added to
-`schema: 1` as a new field; existing readers that ignore unknown fields are unaffected.
+`schema: 1` as a new field; existing readers that ignore unknown fields are unaffected. `proxy_caller_auth` (also additive) lists
+the proxy credentials accepted: `session` always when proxies are configured, plus `static` while
+the static proxy token is enabled; `[]` without proxies.
 
 `/info` sits behind the source allowlist like every route and also needs a valid gateway session
 token (any capability): the reply names repositories and permissions, and every legitimate caller
@@ -383,9 +388,49 @@ file works (a oneshot service runs them in order). When `renew_until` comes, the
 with `renew_window_closed`; create a new token then (`journalctl --user -u
 keylatch-token-renew` shows it).
 
-State files in the gateway directory: `proxy-ca.pem` (public), `proxy-ca.key` (0600),
-`proxy-token` (0600, `keylatch proxy token print`). Delete them and restart to rotate; guests must
-then trust the new CA. The CA key is a plain 0600 file because an unattended service has no
+### One credential per guest: the session token is the proxy credential
+
+The proxy accepts a gateway session token as its credential: any token with the `github.proxy`
+capability, presented as the Proxy-Authorization password (Basic, with the owner as the user
+name) or as Bearer. It is checked like every gateway token (signature, expiry, revocation,
+record integrity; a use-limited token spends one use per CONNECT), and the installation is
+still picked by the owner in the user name. The guest then needs one credential for both the
+gateway and the proxy, it expires, it renews itself ([renewal](cli-reference.md#gateway-token-renew)),
+and revoking it cuts the guest off from both.
+
+```bash
+keylatch gateway token create devbox --allow github.proxy --allow github.mint \
+  --ttl 1h --renewable-for 720h --out ~/.config/devbox/gateway-token
+```
+
+In the guest, use that token wherever the proxy token went: `http://octo:$TOKEN@10.0.2.2:7879`.
+
+The static `proxy-token` file (a never-expiring 64-hex secret) is controlled by
+`proxy_static_token` (in the [apply file](gateway-apply.md) or `keylatch gateway config set
+--proxy-static-token true|false|auto`):
+
+| `proxy_static_token` | Static token accepted | Session token accepted |
+|---|---|---|
+| unset (`auto`) | only while `proxy-token` exists, that is on hosts set up before this release; `gateway up` logs a deprecation warning | yes |
+| `true` | yes; the file is created when missing | yes |
+| `false` | no, even if the file exists | yes |
+
+A new host never creates the file, and `keylatch proxy token print` refuses unless the static
+token is in use, so printing it cannot switch it back on. `GET /info` and `gateway status --json`
+list what is accepted in `proxy_caller_auth` (`["session"]` or `["session", "static"]`).
+
+Migrating a guest from the static token:
+
+1. `keylatch gateway token create GUEST --allow github.proxy ...` (add the capabilities the guest
+   already uses, for example `github.mint`), with `--out` and `--renewable-for` as above.
+2. Put that token in the guest where the proxy token was (git `http.<url>.proxy`, `HTTPS_PROXY`).
+   Both credentials work during the move.
+3. When every guest uses a session token, set `"proxy_static_token": false` and apply, then
+   delete `proxy-token` from the gateway directory.
+
+State files in the gateway directory: `proxy-ca.pem` (public), `proxy-ca.key` (0600), and on
+hosts that still use it `proxy-token` (0600, `keylatch proxy token print`). Delete them and restart
+to rotate; guests must then trust the new CA. The CA key is a plain 0600 file because an unattended service has no
 keyring; the name constraints limit what a stolen key could vouch for.
 
 ### Sandbox / VM guest contract
@@ -393,7 +438,7 @@ keyring; the name constraints limit what a stolen key could vouch for.
 | Item | Value |
 |---|---|
 | Proxy | `http://<listen>` of the listener (for example `http://10.0.2.2:7879`): plain HTTP to the proxy, CONNECT for HTTPS. |
-| Proxy auth | `Proxy-Authorization: Basic base64("<owner>:<token>")`, that is `http://<owner>:<token>@10.0.2.2:7879`: the user name is the GitHub account login, the password is `keylatch proxy token print` from the host (kept in a 0600 file in the guest). Bearer `<token>` selects the only installation when there is exactly one. |
+| Proxy auth | `Proxy-Authorization: Basic base64("<owner>:<token>")`, that is `http://<owner>:<token>@10.0.2.2:7879`: the user name is the GitHub account login, the password is the guest's gateway session token with `github.proxy` (kept in a 0600 file in the guest), or the deprecated static token from `keylatch proxy token print`. Bearer `<token>` selects the only installation when there is exactly one. |
 | CA | `keylatch proxy ca print` on the host (PEM, no key), or the `ca.pem` of `GET /info` (check `ca.sha256`). Install it in the guest trust store (for example `/usr/local/share/ca-certificates/keylatch-proxy.crt`, then `update-ca-certificates`) or point git at it with `http.sslCAInfo`. |
 | Through the proxy | Every host of the listener (`github.com`, `api.github.com`, `uploads.github.com`, or the Enterprise equivalents); everything else goes direct. |
 | git | `https://<host>/<owner>/<repo>.git` with no credential helper. Per owner: `git config --global http.https://github.com/<owner>/.proxy http://<owner>:<token>@<proxy>`. Any placeholder credential is replaced. |
@@ -407,7 +452,7 @@ gives real `git` and `gh` binaries; it clones, commits, pushes a branch (includi
 against a fake GitHub, and checks that upstream never sees the placeholder or the proxy token:
 
 ```bash
-# one proxy user per owner; PROXY is the listener address, TOKEN is `keylatch proxy token print`
+# one proxy user per owner; PROXY is the listener address, TOKEN is the guest's gateway token (github.proxy)
 git config --global http.sslCAInfo /etc/keylatch/proxy-ca.pem
 git config --global http.https://github.com/octo/.proxy "http://octo:$TOKEN@$PROXY"
 git config --global http.https://github.com/otherorg/.proxy "http://otherorg:$TOKEN@$PROXY"
@@ -439,7 +484,10 @@ mismatch (one owner's proxy user asking for another owner's repository) is `owne
   mint, git and API calls answer 503 `credential_unavailable` until it recovers (not retried for
   5 seconds). A bind failure on any address stops the process and the service manager restarts it.
 - A token lives in memory for up to an hour and can do whatever its permissions allow on its
-  repositories. Anyone who can reach a listener and knows the proxy token can use it: keep the
-  token file 0600 and `allow_source` tight. Branch protection stays the merge gate.
+  repositories. Anyone who can reach a listener and holds a `github.proxy` session token (or, while
+  enabled, the static proxy token) can use it: keep token files 0600 and `allow_source` tight.
+  A session token expires and can be revoked; the static token does neither, which is why it is
+  deprecated. A CONNECT tunnel authenticated just before revocation or expiry stays open until
+  the client closes it (the proxy's idle timeout is 60 seconds). Branch protection stays the merge gate.
 - The CA key is a 0600 file on the host, constrained to the configured hosts.
 - Exercised with real `git` and `gh` against a local fake GitHub (HTTP/2 upstream, TLS signed by a test CA). Not exercised against real GitHub, GitHub Enterprise Server, GHE.com or TPM2.
