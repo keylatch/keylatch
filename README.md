@@ -17,9 +17,9 @@ Encrypted store (1Password / Bitwarden / file)
 keylatch install-guard claude-code
 ```
 
-This wires a `PreToolUse` hook into Claude Code that blocks credential-access patterns before they run. See [docs/integrations/claude-code.md](docs/integrations/claude-code.md). The guard ships for Claude Code in v0.10.0; guards for the other agents arrive in v0.13.0.
+This wires a `PreToolUse` hook into Claude Code that blocks credential-access patterns before they run. See [docs/integrations/agents/claude-code.md](docs/integrations/agents/claude-code.md). The guard ships for Claude Code in v0.10.0; guards for the other agents arrive in v0.13.0.
 
-Never add `keylatch` to Claude Code's `sandbox.excludedCommands`: an excluded `keylatch run` starts the command after `--`, and everything it executes, outside the sandbox. `keylatch doctor` fails when it finds such an entry and prints the settings change to make. See [Never exclude keylatch from the sandbox](docs/integration/agents/claude-code.md#never-exclude-keylatch-from-the-sandbox).
+Never add `keylatch` to Claude Code's `sandbox.excludedCommands`: an excluded `keylatch run` starts the command after `--`, and everything it executes, outside the sandbox. `keylatch doctor` fails when it finds such an entry and prints the settings change to make. See [Never exclude keylatch from the sandbox](docs/integrations/agents/claude-code.md#never-exclude-keylatch-from-the-sandbox).
 
 ## Install
 
@@ -131,7 +131,7 @@ Keylatch recognises these agent harnesses:
 
 | Harness | Detected by |
 |---------|-------------|
-| [Claude Code](docs/integrations/claude-code.md) | `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` |
+| [Claude Code](docs/integrations/agents/claude-code.md) | `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` |
 | Codex CLI | `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` |
 | Cursor | `CURSOR_AGENT`, `CURSOR_TRACE_ID` |
 | Gemini CLI | `GEMINI_CLI` |
@@ -221,7 +221,7 @@ backend credentials) from the environment of every command it runs.
 | `KEYLATCH_BW_SERVER` | Vaultwarden server URL (`https://` only) |
 | `KEYLATCH_BW_BIN` | Path to the `bw` binary |
 
-More in [docs/backends/index.md](docs/backends/index.md) and [docs/integration/ci.md](docs/integration/ci.md).
+More in [docs/backends/index.md](docs/backends/index.md) and [docs/integrations/ci.md](docs/integrations/ci.md).
 
 ## External store references (`--provider-ref`)
 
@@ -292,7 +292,7 @@ Features that are not finished compile only with the `experimental` build tag; s
 - [Operating modes](docs/operating-modes.md), [Runtime modes](docs/runtime-modes.md), [Proxy](docs/proxy.md), [Call](docs/call.md)
 - [Security](docs/security.md), [Threat model](docs/security/threat-model.md), [Verifying releases](docs/verifying-releases.md)
 - [Secure agent setup guide](docs/guides/secure-agent-setup.md), [The Linux broker](docs/guides/broker-linux.md), [The macOS and Windows broker](docs/guides/broker-macos-windows.md), [CI workload identity](docs/guides/ci-workload-identity.md), [Import secrets and rehearse recovery](docs/guides/restore-drill.md), [Sync deploy secrets](docs/guides/sync-deploy-secrets.md), [Service credentials for systemd units](docs/guides/service-credentials-systemd.md), [Machine credentials for remote guests](docs/guides/machine-credentials.md)
-- [Integration guides](docs/integration/README.md) and [per-agent guard guides](docs/integrations/)
+- [Integration guides](docs/integrations/index.md) and [per-agent guard guides](docs/integrations/agents/)
 - [Desktop app](docs/desktop-app.md), [Desktop parity](docs/desktop-parity.md), [Telemetry](docs/telemetry.md), [Experimental features](docs/experimental.md)
 
 ## Contributing

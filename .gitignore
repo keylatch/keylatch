@@ -5,10 +5,8 @@ release-manifest
 *.test
 *.out
 
-# Node / VitePress
+# Node
 node_modules/
-docs/.vitepress/dist/
-docs/.vitepress/cache/
 
 # macOS
 .DS_Store
@@ -47,3 +45,6 @@ coverage/
 /CLAUDE.md
 /AGENTS.md
 .agent-handoff.json
+
+# Python bytecode (from the integration example checks)
+__pycache__/

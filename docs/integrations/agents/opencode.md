@@ -1,3 +1,7 @@
+---
+title: OpenCode
+---
+
 # Keylatch Integration — OpenCode
 
 Blocks credential-exfiltration patterns in OpenCode sessions via the `tool.execute.before` plugin hook.
@@ -27,3 +31,5 @@ keylatch doctor
 ```
 
 See also: `contrib/agent-guards/opencode/README.md`
+
+Installer reference: the [OpenCode harness page](../../harnesses/opencode.md). Integration guide index: [Integration guides](../index.md).

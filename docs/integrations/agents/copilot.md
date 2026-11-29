@@ -1,3 +1,7 @@
+---
+title: GitHub Copilot CLI
+---
+
 # Keylatch Integration — GitHub Copilot CLI
 
 Blocks credential-exfiltration patterns in GitHub Copilot CLI sessions through a `PreToolUse` hook.
@@ -48,3 +52,5 @@ keylatch doctor
 Status: the hook schemas and deny contracts above follow the vendors' published documentation and are exercised by fixture tests with real payload shapes. None of it has been run inside the real applications.
 
 See also: `contrib/agent-guards/copilot/README.md`
+
+Installer reference: the [Copilot CLI harness page](../../harnesses/copilot-cli.md). Integration guide index: [Integration guides](../index.md).

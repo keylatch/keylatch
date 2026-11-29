@@ -68,6 +68,6 @@ run_with_credentials:
 
 ## Related
 
-- [docs/integration/README.md](README.md) — integration guide index
+- [docs/integrations/index.md](index.md) — integration guide index
 - [docs/cli/environment.md](../cli/environment.md) — all KEYLATCH_* env vars
 - [docs/scripting.md](../scripting.md) — scripting patterns

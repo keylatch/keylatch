@@ -135,7 +135,7 @@ agent: %s
 providers:
   - <your-provider>  # e.g. openrouter, openai, anthropic
 
-# Integration guide: https://keylatch.dev/docs/integration/agents/%s.md
+# Integration guide: https://keylatch.dev/docs/integrations/agents/%s.md
 `
 
 // writeIntegrationConfig writes .keylatch/integration.yml.
@@ -331,6 +331,6 @@ func printIntegrationNextSteps(c *cobra.Command, agent string, lang projectLang)
 	fmt.Fprintf(w, "Next steps:\n")
 	fmt.Fprintf(w, "  1. Edit .keylatch/integration.yml — replace <your-provider> with your provider name\n")
 	fmt.Fprintf(w, "  2. Run: %s\n", scriptCmd)
-	fmt.Fprintf(w, "  3. Integration guide: https://keylatch.dev/docs/integration/agents/%s.md\n", docSlug)
+	fmt.Fprintf(w, "  3. Integration guide: https://keylatch.dev/docs/integrations/agents/%s.md\n", docSlug)
 	fmt.Fprintln(w)
 }

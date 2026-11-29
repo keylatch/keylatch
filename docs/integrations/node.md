@@ -234,12 +234,12 @@ For new projects, skip `dotenv` entirely and use `keylatch run` as the process l
 
 ## Reference implementation
 
-See [docs/integration/examples/node/fetchData.ts](examples/node/fetchData.ts) for a complete, runnable TypeScript example.
+See [docs/integrations/examples/node/fetchData.ts](examples/node/fetchData.ts) for a complete, runnable TypeScript example.
 
 ---
 
 ## Related
 
-- [docs/integration/README.md](README.md) — integration guide index
+- [docs/integrations/index.md](index.md) — integration guide index
 - [docs/scripting.md](../scripting.md) — gateway scripting patterns
 - [docs/cli/environment.md](../cli/environment.md) — all injected env vars

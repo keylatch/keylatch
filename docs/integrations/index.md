@@ -71,6 +71,11 @@ keylatch call openrouter list-models
 | [Claude Code](agents/claude-code.md) | Claude Code | `CLAUDECODE` env var |
 | [Cursor](agents/cursor.md) | Cursor | `CURSOR_AGENT` env var |
 | [Gemini CLI](agents/gemini.md) | Gemini CLI | `GEMINI_CLI` env var |
+| [Codex CLI](agents/codex.md) | Codex CLI | `CODEX_SANDBOX` env var |
+| [GitHub Copilot CLI](agents/copilot.md) | GitHub Copilot CLI | `CREDENTIALS_LLM_SESSION` fallback |
+| [Antigravity](agents/antigravity.md) | Antigravity | guard hook only |
+| [OpenCode](agents/opencode.md) | OpenCode | `OPENCODE` env var |
+| [Aider](agents/aider.md) | Aider | none; start it with `keylatch launch -- aider` |
 | [Generic](agents/generic.md) | Any agent | `CREDENTIALS_LLM_SESSION` fallback |
 
 ---
@@ -100,4 +105,5 @@ keylatch call openrouter list-models
 - [docs/scripting.md](../scripting.md) — deeper scripting guide for Python, Bash, Node
 - [docs/cli/environment.md](../cli/environment.md) — all `KEYLATCH_*` env vars
 - [docs/cli-reference.md](../cli-reference.md) — full CLI reference
-- [docs/integrations/](../integrations/) — per-agent exfiltration guard guides
+- [Host guards and keylatch explain](host-guards.md) — machine-readable guard decisions
+- [docs/harnesses/](../harnesses/index.md) — `keylatch agent install` reference for every agent

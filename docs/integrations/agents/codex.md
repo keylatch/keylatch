@@ -1,20 +1,23 @@
-# Keylatch Integration — Antigravity
+---
+title: Codex CLI
+---
 
-Blocks credential-exfiltration patterns in Antigravity agent sessions through a `PreToolUse` hook.
+# Keylatch Integration — Codex CLI
+
+Blocks credential-exfiltration patterns in Codex CLI sessions through a `PreToolUse` hook.
 
 ## Hook Mechanism
 
-Antigravity reads `hooks.json` from `.agents/hooks.json` in the workspace and `~/.gemini/config/hooks.json` globally (the CLI also accepts hooks in `~/.gemini/antigravity-cli/settings.json`). The installer adds a named hook to the global file:
+Codex reads hooks from `~/.codex/hooks.json`, `<repo>/.codex/hooks.json` or a `[hooks]` table in `config.toml`. The installer merges a `PreToolUse` matcher group for `Bash` into `~/.codex/hooks.json`:
 
 ```json
 {
-  "keylatch-guard": {
-    "enabled": true,
+  "hooks": {
     "PreToolUse": [
       {
-        "matcher": "run_command|view_file",
+        "matcher": "Bash",
         "hooks": [
-          { "type": "command", "command": "~/.keylatch/hooks/block-keylatch-exfiltration.sh --harness antigravity", "timeout": 10 }
+          { "type": "command", "command": "~/.keylatch/hooks/block-keylatch-exfiltration.sh --harness codex", "timeout": 30 }
         ]
       }
     ]
@@ -22,14 +25,12 @@ Antigravity reads `hooks.json` from `.agents/hooks.json` in the workspace and `~
 }
 ```
 
-The hook receives `{"toolCall": {"name": "run_command", "args": {"CommandLine": "..."}}}` for shell commands and `{"toolCall": {"name": "view_file", "args": {"AbsolutePath": "..."}}}` for file reads on stdin. Antigravity documents decisions as JSON on stdout only and documents no exit codes, so the guard denies with **exit 0** and `{"decision":"deny","reason":"..."}`, and prints `{"decision":"allow"}` otherwise (an empty response is reportedly treated as a deny). Third-party reports say any crash or non-zero exit also blocks the tool (fail-closed, reason lost); that is not documented. File reads are denied for paths that are, are inside, or contain the credential locations listed under "What It Blocks".
-
-Reports differ on whether the IDE (as opposed to the CLI) runs `PreToolUse` hooks. Source: [Antigravity hooks](https://antigravity.google/docs/hooks/).
+Non-managed hooks must be reviewed and trusted with `/hooks` in Codex before they run. The hook receives `{"tool_name": "Bash", "tool_input": {"command": "..."}}` on stdin. To block, the guard prints `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` and exits 2.
 
 ## Install
 
 ```bash
-keylatch install-guard antigravity
+keylatch install-guard codex
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -52,4 +53,6 @@ keylatch doctor
 
 Status: the hook schemas and deny contracts above follow the vendors' published documentation and are exercised by fixture tests with real payload shapes. None of it has been run inside the real applications.
 
-See also: `contrib/agent-guards/antigravity/README.md`
+See also: `contrib/agent-guards/codex/README.md`
+
+Installer reference: the [Codex harness page](../../harnesses/codex.md). Integration guide index: [Integration guides](../index.md).

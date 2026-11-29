@@ -1,4 +1,9 @@
-# Keylatch Integration — Gemini CLI
+---
+title: Gemini CLI
+description: Using Keylatch with the Gemini CLI — the BeforeTool guard, GEMINI_CLI detection and Google credentials.
+---
+
+# Gemini CLI Integration
 
 Blocks credential-exfiltration patterns in Gemini CLI sessions through a `BeforeTool` hook.
 
@@ -49,4 +54,54 @@ keylatch doctor
 
 Status: the hook schemas and deny contracts above follow the vendors' published documentation and are exercised by fixture tests with real payload shapes. None of it has been run inside the real applications.
 
-See also: `contrib/agent-guards/gemini/README.md`
+## Detection: `GEMINI_CLI`
+
+Gemini CLI sets `GEMINI_CLI=1` in the commands its shell tool runs. Keylatch reads this and activates LLM-session mode automatically. The agent can unset these variables, so detection is a convenience, not a security boundary. In this mode:
+
+- `keylatch get` — blocked, exit code 2 (SecurityBlock)
+- `keylatch run` — allowed for all runtime modes
+- Raw credentials are never returned to the Gemini CLI process
+
+If your Gemini environment does not set `GEMINI_CLI` automatically, you can set the generic fallback:
+
+```bash
+export CREDENTIALS_LLM_SESSION=gemini
+```
+
+## Verifying detection
+
+```bash
+# Check that Keylatch can detect your Gemini session:
+GEMINI_CLI=1 keylatch doctor --category environment
+# Should show: [warn] llm.session: llm_session=true reasons=[GEMINI_CLI]
+```
+
+## Storing Gemini / Google AI Studio credentials
+
+Store your Google AI Studio API key with Keylatch:
+
+```bash
+# Connect the Google AI Studio provider (creates a 'google-ai' connection)
+keylatch connect google-ai
+# Or if using the openrouter provider with Google models:
+keylatch connect openrouter
+```
+
+## Running Gemini CLI with Keylatch
+
+Use `keylatch run` to wrap Gemini CLI invocations in scripts that need additional API calls:
+
+```bash
+# Inject credentials into the subprocess environment
+keylatch run --clean-env --runtime gateway_typed openrouter -- gemini-cli --model gemini-pro
+
+# Run a script that calls Google AI Studio inside keylatch run
+keylatch run --clean-env openrouter -- bash my-gemini-script.sh
+```
+
+## Related
+
+- [Gemini CLI harness page](../../harnesses/gemini-cli.md) — installer reference
+- [Generic agent guide](generic.md) — universal detection recipe
+- [Integration guides](../index.md) — integration guide index
+- `contrib/agent-guards/gemini/README.md` — the guard's own notes

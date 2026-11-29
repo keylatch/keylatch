@@ -101,7 +101,7 @@ print('Detail:', llm.get('detail', 'n/a'))
 
 ## Example detection script
 
-See [docs/integration/examples/agents/detect_session.sh](../examples/agents/detect_session.sh) for a complete example.
+See [docs/integrations/examples/agents/detect_session.sh](../examples/agents/detect_session.sh) for a complete example.
 
 ## Integrating any tool
 
@@ -125,7 +125,8 @@ keylatch run --clean-env --runtime gateway_typed <provider> -- my-ai-tool
 
 ## Related
 
-- [docs/integration/README.md](../README.md) — integration guide index
-- [docs/integration/agents/claude-code.md](claude-code.md) — Claude Code specifics
-- [docs/integration/agents/cursor.md](cursor.md) — Cursor specifics
-- [docs/integration/agents/gemini.md](gemini.md) — Gemini CLI specifics
+- [docs/integrations/index.md](../index.md) — integration guide index
+- [Harness installers](../../harnesses/index.md) — `keylatch agent install` reference for every agent
+- [docs/integrations/agents/claude-code.md](claude-code.md) — Claude Code specifics
+- [docs/integrations/agents/cursor.md](cursor.md) — Cursor specifics
+- [docs/integrations/agents/gemini.md](gemini.md) — Gemini CLI specifics

@@ -43,4 +43,4 @@ jobs:
             --clean-env \
             --runtime gateway_typed \
             openrouter \
-            -- python3 docs/integration/examples/python/fetch_data.py
+            -- python3 docs/integrations/examples/python/fetch_data.py
