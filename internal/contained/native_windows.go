@@ -92,7 +92,14 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err := writeHoney(home, spec.Honey); err != nil {
 		return nil, err
 	}
-	env := hostEnv(spec)
+	systemRoot := os.Getenv("SystemRoot")
+	if systemRoot == "" {
+		systemRoot = `C:\Windows`
+	}
+	env := windowsEnv(hostEnv(spec), home, tmp, systemRoot)
+	if spec.Dir == "" {
+		spec.Dir = spec.Project
+	}
 	target, err := lookPathIn(env, spec.Argv[0], []string{".exe", ".com"})
 	if err != nil {
 		return nil, err
@@ -210,13 +217,18 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 		return nil, err
 	}
 	block := envBlock(env)
-	psa, err := privateProcessSecurity(sid)
+	// For the process: wait and query the exit code. For the thread: wait only.
+	psa, err := privateProcessSecurity(sid, "0x101000")
+	if err != nil {
+		return nil, err
+	}
+	tsa, err := privateProcessSecurity(sid, "0x100000")
 	if err != nil {
 		return nil, err
 	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
-	if err := windows.CreateProcess(app, cmdline, psa, psa, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
+	if err := windows.CreateProcess(app, cmdline, psa, tsa, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
 		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
@@ -241,13 +253,12 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 // the user, who would otherwise keep the right to read and rewrite the
 // descriptor, so an owner-rights entry with no rights removes it. The
 // creator's own handle is not subject to this descriptor.
-func privateProcessSecurity(ac *windows.SID) (*windows.SecurityAttributes, error) {
+func privateProcessSecurity(ac *windows.SID, userRights string) (*windows.SecurityAttributes, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, fmt.Errorf("contained: read the user of the process: %w", err)
 	}
-	const synchronizeAndQueryLimited = "0x101000"
-	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + synchronizeAndQueryLimited + ";;;" + user.User.Sid.String() + ")"
+	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + userRights + ";;;" + user.User.Sid.String() + ")"
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return nil, fmt.Errorf("contained: build the process security descriptor: %w", err)

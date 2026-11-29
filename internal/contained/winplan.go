@@ -3,6 +3,7 @@ package contained
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf16"
@@ -99,6 +100,40 @@ func quoteWindowsArg(s string) string {
 
 // envBlock encodes env as a Windows environment block: UTF-16, sorted by name
 // without regard to case, each entry and the block ended by a NUL.
+// windowsEnv gives the child the variables Windows itself reads when it builds
+// an AppContainer process: the system directory, the shell and the profile and
+// temporary locations. The profile and temporary ones point at the private home
+// and temporary directory, so nothing of the user's own leaks in.
+func windowsEnv(env []string, home, tmp, systemRoot string) []string {
+	have := map[string]bool{}
+	for _, e := range env {
+		if k, _, ok := strings.Cut(e, "="); ok {
+			have[strings.ToUpper(k)] = true
+		}
+	}
+	out := append([]string{}, env...)
+	add := func(k, v string) {
+		if !have[strings.ToUpper(k)] {
+			out = append(out, k+"="+v)
+		}
+	}
+	add("SystemRoot", systemRoot)
+	add("windir", systemRoot)
+	add("ComSpec", systemRoot+`\System32\cmd.exe`)
+	add("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+	set := func(k, v string) {
+		out = slices.DeleteFunc(out, func(e string) bool { n, _, _ := strings.Cut(e, "="); return strings.EqualFold(n, k) })
+		out = append(out, k+"="+v)
+	}
+	for _, k := range []string{"USERPROFILE", "LOCALAPPDATA", "APPDATA"} {
+		set(k, home)
+	}
+	for _, k := range []string{"TEMP", "TMP"} {
+		set(k, tmp)
+	}
+	return out
+}
+
 func envBlock(env []string) []uint16 {
 	sorted := append([]string{}, env...)
 	sort.SliceStable(sorted, func(i, j int) bool {
