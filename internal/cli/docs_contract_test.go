@@ -222,12 +222,12 @@ func TestDocsLinksResolve(t *testing.T) {
 // document that mentions a removed command or flag.
 func TestDocsContractRejectsRemovedCommands(t *testing.T) {
 	tree := cli.NewRootCommand()
-	fixture := "Run `keylatch restore backup.enc` or:\n\n```bash\nkeylatch get svc key --masked\nkeylatch doctor --json\n```\n"
+	fixture := "Run `keylatch unseal backup.enc` or:\n\n```bash\nkeylatch get svc key --masked\nkeylatch doctor --json\n```\n"
 	var bad []string
 	for _, inv := range commandsIn(fixture) {
 		if checkCommand(tree, inv) != "" {
 			bad = append(bad, inv)
 		}
 	}
-	assert.Equal(t, []string{"keylatch get svc key --masked", "keylatch restore backup.enc"}, bad)
+	assert.Equal(t, []string{"keylatch get svc key --masked", "keylatch unseal backup.enc"}, bad)
 }
