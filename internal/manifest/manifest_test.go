@@ -146,10 +146,10 @@ func TestEntryString(t *testing.T) {
 	assert.Equal(t, "op: supported (example)", e.String())
 }
 
-// knownFailingBackends have a KNOWN-FAILING security test (op-connect: the
-// duplicate-creating upsert; keeper and proton-pass: the shared cache slice)
-// or are platform-gated (keychain); none may be opened by any opt-in.
-var knownFailingBackends = []string{"op-connect", "keeper", "proton-pass", "keychain"}
+// knownFailingBackends have a KNOWN-FAILING security test (keeper and
+// proton-pass: the shared cache slice) or are platform-gated (keychain); none
+// may be opened by any opt-in.
+var knownFailingBackends = []string{"keeper", "proton-pass", "keychain"}
 
 func TestCurrent_NoKnownFailingBackendCanBeOptedInto(t *testing.T) {
 	m := manifest.Current()

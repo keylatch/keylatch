@@ -32,23 +32,25 @@ A backend opens without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` only when all of th
 | `aws-sm` | supported | per PR, moto Secrets Manager emulator | Meets the bar above. |
 | `sops` | supported | per PR, files written by the `sops` tool | Meets the bar above; read-only. |
 | `gcp-sm` | opt-in | nightly, test project (not yet passed) | No live suite has passed yet. Google publishes no Secret Manager emulator, so the suite runs nightly against a test project and the first green run is still to come. A name outside letters, digits, `-` and `_` (including any `/`) is refused. |
-| `azure-kv` | opt-in | none | No official emulator. Set after Delete fails while the secret is soft-deleted, and names outside `[0-9a-zA-Z-]` are not checked. |
+| `azure-kv` | opt-in | nightly, test vault (not yet passed) | No live suite has passed yet. The community emulator (lowkey-vault) cannot reproduce Entra authentication, and its image was not pinned by digest, so no per-PR job runs; the suite runs nightly against a throwaway vault. Delete leaves the secret in soft-delete; setting the same name again recovers it and writes a new version on top, so old versions come back. A name outside `[0-9a-zA-Z-]` or longer than 127 characters is refused, and only the 404 status counts as not found. |
 | `doppler` | opt-in | nightly, test config (not yet passed) | No live suite has passed yet. Doppler is cloud only; the suite runs nightly against a throwaway config and the first green run is still to come. Until then Delete is checked only against a fake. |
-| `infisical` | opt-in | none | Set can create but not update a secret; no live suite against a self-hosted server yet. |
+| `infisical` | opt-in | none | No live suite has passed yet: it needs a self-hosted server with Postgres and Redis plus a bootstrap for the project and machine identity, and no job runs one. Set now updates an existing secret (PATCH, then create when it is missing), 403 and 429 are typed errors, and Close wipes the access token; these are checked only against a fake. |
 | `bws` | opt-in | nightly, test project (not yet passed) | No live suite has passed yet. Bitwarden Secrets Manager is cloud only (Vaultwarden does not implement it); the suite runs nightly against a throwaway project and the first green run is still to come. |
-| `op-connect` | refused | none | Set creates a duplicate item instead of updating (a known-failing security test), and a title shared by several items resolves to the first. Use `op`. |
+| `op-connect` | opt-in | nightly, test vault (not yet passed) | No live suite has passed yet; the nightly job needs a 1Password Connect server. Set updates the existing item in place, a title shared by several items is an error, ids are escaped in the URL and only the password field is returned. The `op` CLI stays the 1Password path. |
 | `file` | opt-in | — | Keylatch's own encrypted store, not a password manager: kept for existing installs and tests; recovery, integrity and migration are unproven. See [moving off the file backend](backends/moving-off-file.md). |
 | `lastpass` | opt-in, deprecated | — | The `lpass` CLI keeps its own session that an agent can call directly, so Keylatch cannot broker it. |
 | `keeper`, `proton-pass` | refused | — | Same vendor-CLI session problem, and their caches hand out a shared byte slice that a caller's wipe corrupts. |
 | `keychain` | refused | — | The macOS Keychain stays a key store for the `file` backend's vault identity, not a backend. |
 
-The nightly jobs (`integration-doppler`, `integration-gcp-sm`, `integration-bws` in `.github/workflows/security.yml`) run on a schedule and on demand, and set `KEYLATCH_E2E_<ID>_REQUIRED=1`, so a missing setting fails the job. They read these repository secrets, which belong to the GitHub Environment `backends-live`; the owner creates it with deployment branches limited to `main`, so no other branch can read them:
+The nightly jobs (`integration-doppler`, `integration-gcp-sm`, `integration-bws`, `integration-azure-kv`, `integration-op-connect` in `.github/workflows/security.yml`) run on a schedule and on demand, and set `KEYLATCH_E2E_<ID>_REQUIRED=1`, so a missing setting fails the job. They read these repository secrets, which belong to the GitHub Environment `backends-live`; the owner creates it with deployment branches limited to `main`, so no other branch can read them:
 
 | Backend | Secrets | Fixture |
 |---|---|---|
 | `doppler` | `DOPPLER_TEST_TOKEN`, `DOPPLER_TEST_PROJECT`, `DOPPLER_TEST_CONFIG` | A throwaway config; the token reads and writes that one config. |
 | `gcp-sm` | `GCP_SM_TEST_KEY` (service-account key JSON), `GCP_SM_TEST_PROJECT` | A test project; the account holds Secret Manager Admin on it only. |
 | `bws` | `BWS_TEST_ACCESS_TOKEN`, `BWS_TEST_PROJECT_ID` | A project holding one secret with key `keylatch-live-fixture` and value `keylatch-live-fixture-value`; the machine account reads it. |
+| `azure-kv` | `AZURE_KV_TEST_VAULT_URL`, `AZURE_KV_TEST_TENANT_ID`, `AZURE_KV_TEST_CLIENT_ID`, `AZURE_KV_TEST_CLIENT_SECRET` | A throwaway vault with soft-delete on; the service principal gets, sets, lists, deletes and recovers secrets. Test secrets stay in soft-delete until the vault's retention ends. |
+| `op-connect` | `OP_CONNECT_TEST_HOST`, `OP_CONNECT_TEST_TOKEN`, `OP_CONNECT_TEST_VAULT_ID` | A throwaway vault behind a Connect server; the token reads and writes that one vault. |
 
 To run one locally, set the matching `KEYLATCH_E2E_<ID>_*` variables named in each package's `live_test.go` and run `go test -run Live` on that package. A backend is flipped to supported in a follow-up change after its nightly job has passed once.
 

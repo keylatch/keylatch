@@ -30,6 +30,10 @@ func TestBackendListJSONMatchesTierPolicy(t *testing.T) {
 	for _, r := range rows {
 		tiers[r.ID] = r.Tier
 		assert.NotEmpty(t, r.Note, r.ID)
+		if r.ID == "op-connect" {
+			assert.Contains(t, r.Note, "no live suite has passed yet")
+			assert.NotContains(t, r.Note, "duplicate")
+		}
 	}
 	want := map[string]string{
 		"bw": "supported", "op": "supported", "file": "unavailable",

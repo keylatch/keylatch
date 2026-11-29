@@ -237,6 +237,49 @@ jobs:
           KEYLATCH_E2E_BWS_PROJECT_ID: ${{ secrets.BWS_TEST_PROJECT_ID }}
         run: go test -race -count=1 -timeout 10m ./internal/backend/bws/ -run '^TestLiveCompliance$' -v
 
+  integration-azure-kv:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Azure Key Vault live compliance suite
+        env:
+          KEYLATCH_E2E_AZURE_KV_REQUIRED: '1'
+          KEYLATCH_E2E_AZURE_KV_VAULT_URL: ${{ secrets.AZURE_KV_TEST_VAULT_URL }}
+          KEYLATCH_E2E_AZURE_KV_TENANT_ID: ${{ secrets.AZURE_KV_TEST_TENANT_ID }}
+          KEYLATCH_E2E_AZURE_KV_CLIENT_ID: ${{ secrets.AZURE_KV_TEST_CLIENT_ID }}
+          KEYLATCH_E2E_AZURE_KV_CLIENT_SECRET: ${{ secrets.AZURE_KV_TEST_CLIENT_SECRET }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/azurekv/ -run '^TestLiveCompliance$' -v
+
+  integration-op-connect:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: backends-live
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: 1Password Connect live compliance suite
+        env:
+          KEYLATCH_E2E_OP_CONNECT_REQUIRED: '1'
+          KEYLATCH_E2E_OP_CONNECT_URL: ${{ secrets.OP_CONNECT_TEST_HOST }}
+          KEYLATCH_E2E_OP_CONNECT_TOKEN: ${{ secrets.OP_CONNECT_TEST_TOKEN }}
+          KEYLATCH_E2E_OP_CONNECT_VAULT_ID: ${{ secrets.OP_CONNECT_TEST_VAULT_ID }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/opconnect/ -run '^TestLiveCompliance$' -v
+
   integration-backends:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/backends-live.yml
