@@ -1,0 +1,95 @@
+---
+import Base from '../layouts/Base.astro';
+import Compare from '../components/Compare.astro';
+import CtaBand from '../components/CtaBand.astro';
+import PageHero from '../components/PageHero.astro';
+
+const fits = [
+  {
+    title: 'A good fit',
+    items: [
+      'You run coding agents on your own machine and want them to stop seeing real keys.',
+      'Your keys already live in 1Password or Bitwarden.',
+      'You want a record of which command used which key.',
+      'On Linux, you want keys held under a separate OS user.',
+    ],
+  },
+  {
+    title: 'Not the right tool',
+    items: [
+      'You need a hard boundary against an agent running as you on macOS or Windows. In-user mode raises the cost, but it is not a boundary.',
+      'Your keys live in a vault keylatch does not support yet.',
+    ],
+  },
+];
+---
+
+<Base
+  title="keylatch compared"
+  description="How keylatch compares with a .env file, a vault CLI in the agent's shell and an MCP gateway."
+>
+  <main>
+    <PageHero
+      title="How keylatch compares"
+      lede="Most setups hand the agent the real key somewhere along the way. keylatch hands it a token instead."
+    />
+
+    <Compare title="Next to what you use today" />
+
+    <section class="fit" aria-labelledby="fit-title">
+      <div class="section-head">
+        <h2 id="fit-title">When to use it</h2>
+      </div>
+      <div class="fit-grid">
+        {
+          fits.map((f, i) => (
+            <div class:list={['fit-card', { yes: i === 0 }]}>
+              <h3>{f.title}</h3>
+              <ul>
+                {f.items.map((item) => (
+                  <li>{item}</li>
+                ))}
+              </ul>
+            </div>
+          ))
+        }
+      </div>
+    </section>
+
+    <CtaBand />
+  </main>
+</Base>
+
+<style>
+  .fit-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 56rem) {
+    .fit-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .fit-card {
+    padding: 2.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  .fit-card.yes {
+    border-color: transparent;
+    background: oklch(0.97 0.012 195);
+  }
+  .fit-card h3 {
+    margin: 0 0 1rem;
+    font-size: 1.4rem;
+  }
+  ul {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding-left: 1.25rem;
+    color: var(--muted-foreground);
+  }
+</style>

@@ -1,0 +1,17 @@
+---
+import Base from '../layouts/Base.astro';
+import CtaBand from '../components/CtaBand.astro';
+import Faq from '../components/Faq.astro';
+import PageHero from '../components/PageHero.astro';
+---
+
+<Base title="keylatch FAQ" description="Answers to common questions about keylatch: secrets, tokens, vaults, agents and setup.">
+  <main>
+    <PageHero
+      title="Frequently asked questions"
+      lede="What keylatch keeps, what your agent gets, and how to set it up."
+    />
+    <Faq title="The basics" />
+    <CtaBand />
+  </main>
+</Base>

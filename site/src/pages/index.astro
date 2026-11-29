@@ -2,7 +2,6 @@
 import Base from '../layouts/Base.astro';
 import Benefits from '../components/Benefits.astro';
 import Boundary from '../components/Boundary.astro';
-import Compare from '../components/Compare.astro';
 import CopyCommand from '../components/CopyCommand.astro';
 import CtaBand from '../components/CtaBand.astro';
 import DemoVideo from '../components/DemoVideo.astro';
@@ -37,13 +36,12 @@ import { links } from '../../links.mjs';
 
       <LogoStrip />
       <Problem />
-      <HowItWorks />
+      <HowItWorks more />
       <InstallPaths />
       <Features />
-      <Compare />
       <Benefits />
       <Boundary />
-      <Faq />
+      <Faq limit={4} />
       <CtaBand />
     </main>
 </Base>

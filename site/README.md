@@ -24,6 +24,8 @@ bun run check:origins  # fails if dist references any origin except the docs and
 |------|------------|
 | `src/layouts/Base.astro` | Shared head, header, footer and global styles |
 | `src/pages/index.astro` | The landing page and its section order |
+| `src/pages/how-it-works.astro`, `security.astro`, `integrations.astro`, `compare.astro`, `faq.astro` | Subpages; the home page links to each from a short teaser |
+| `src/components/PageHero.astro` | The title block at the top of each subpage |
 | `src/pages/download.astro` | The download page: one card per platform, the desktop app status, and how to verify a release |
 | `src/components/DemoVideo.astro` | The demo video slot (`DEMO-VIDEO-SLOT`) |
 | `src/components/Logo.astro` | The keylatch logo (same SVG as the product UI) |

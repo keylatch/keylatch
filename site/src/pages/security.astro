@@ -1,0 +1,235 @@
+---
+import Base from '../layouts/Base.astro';
+import CtaBand from '../components/CtaBand.astro';
+import PageHero from '../components/PageHero.astro';
+import { links } from '../../links.mjs';
+
+const doc = (path: string) => `${links.repo}/blob/main/${path}`;
+
+const controls = [
+  {
+    title: 'Audit log',
+    text: 'Every read, write, injection and gateway call is appended to an HMAC-chained log that never contains a value. Edits break the chain.',
+    command: 'keylatch audit verify',
+    href: doc('docs/security.md#audit-log'),
+  },
+  {
+    title: 'Agent guard',
+    text: 'A Claude Code PreToolUse hook blocks commands that try to read the vault, the config directory or backend sessions directly. keylatch doctor checks it is installed and current.',
+    command: 'keylatch install-guard claude-code',
+    href: doc('docs/integrations/claude-code.md'),
+  },
+  {
+    title: 'Agent session detection',
+    text: 'keylatch recognises sessions from common agents and refuses keylatch get inside them. Detection is a label that changes behaviour, not a boundary.',
+    command: 'keylatch env',
+    href: doc('docs/runtime-modes.md#agent-sessions'),
+  },
+  {
+    title: 'Signed releases',
+    text: 'Archives, checksums, SBOMs and the release manifest are signed with cosign through GitHub Actions, with SLSA provenance for every archive. No long-lived signing keys.',
+    command: 'cosign verify-blob ...',
+    href: doc('docs/verifying-releases.md'),
+  },
+  {
+    title: 'Signed provider templates',
+    text: 'Provider template bundles are signed with cosign, so the rules that decide where a key may go can be verified.',
+    command: null,
+    href: doc('docs/security.md#provider-template-signing'),
+  },
+  {
+    title: 'Canary leak tests',
+    text: 'Tests inject canary values on every path that handles a credential and fail if one shows up in logs, output or generated files.',
+    command: null,
+    href: doc('docs/security.md#canary-leak-detection'),
+  },
+];
+---
+
+<Base
+  title="keylatch security"
+  description="What keylatch protects, what it does not, and how to verify its releases."
+>
+  <main>
+    <PageHero
+      title="Security, stated plainly"
+      lede="What keylatch protects, what it does not, and how to check what you install."
+    />
+
+    <section class="modes" aria-labelledby="modes-title">
+      <div class="section-head">
+        <h2 id="modes-title">Two modes, two levels of protection</h2>
+        <p class="lede"><code>keylatch doctor</code> tells you which one you are running.</p>
+      </div>
+      <div class="mode-grid">
+        <div class="mode">
+          <h3>In-user mode</h3>
+          <p class="tag">Every platform</p>
+          <p>
+            Keeps keys out of model context and out of casual agent reach. The guard, the agent-session checks and your
+            policy make direct access hard and visible.
+          </p>
+          <p class="limit">
+            It is not a security boundary: an agent that runs as you can still read files you own and use what your shell
+            exports.
+          </p>
+        </div>
+        <div class="mode strong">
+          <h3>Broker mode</h3>
+          <p class="tag">Linux with systemd</p>
+          <p>
+            <code>keylatchd</code> runs under its own OS user and holds the keys, the policy and the audit log. Your account,
+            and an agent running as you, cannot read them. Privileged changes need a proof of presence.
+          </p>
+          <p class="limit">A compromised daemon and root on the host are outside what it defends.</p>
+          <a href={doc('docs/guides/broker-linux.md')}>Set up the broker &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="controls" aria-labelledby="controls-title">
+      <div class="section-head">
+        <h2 id="controls-title">What is in place</h2>
+      </div>
+      <div class="control-grid">
+        {
+          controls.map((c) => (
+            <div class="control">
+              <h3>{c.title}</h3>
+              <p>{c.text}</p>
+              {c.command && <code class="cmd">{c.command}</code>}
+              <a href={c.href}>Details &rarr;</a>
+            </div>
+          ))
+        }
+      </div>
+    </section>
+
+    <section class="report" aria-labelledby="report-title">
+      <div class="panel">
+        <div>
+          <h2 id="report-title">Found a vulnerability?</h2>
+          <p class="lede">
+            Report it privately, not in a public issue. Reports are acknowledged within two business days.
+          </p>
+        </div>
+        <div class="report-links">
+          <a class="button primary" href={`${links.repo}/security/advisories/new`}>Open a private advisory</a>
+          <a class="button secondary" href={doc('SECURITY.md')}>Security policy</a>
+        </div>
+      </div>
+      <p class="more">
+        Read the <a href={doc('docs/security/threat-model.md')}>threat model</a> for the protection each mode gives and the
+        risks that remain.
+      </p>
+    </section>
+
+    <CtaBand />
+  </main>
+</Base>
+
+<style>
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 56rem) {
+    .mode-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .mode {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 2.25rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  .mode.strong {
+    background: oklch(0.97 0.012 195);
+    border-color: transparent;
+  }
+  .mode h3 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+  .mode p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .mode .tag {
+    color: var(--primary);
+    font-weight: 700;
+  }
+  .mode .limit {
+    color: var(--foreground);
+  }
+  .mode a,
+  .control a,
+  .more a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .control-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3rem 2rem;
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 64rem) {
+    .control-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 40rem) {
+    .control-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .control {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    align-items: flex-start;
+  }
+  .control h3 {
+    margin: 0;
+    font-size: 1.2rem;
+  }
+  .control p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .cmd {
+    padding: 0.3rem 0.6rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+  }
+  .panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2rem;
+    padding: 3rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  .report-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .more {
+    margin: 1.5rem 0 0;
+    color: var(--muted-foreground);
+  }
+  :not(pre) > code:not(.cmd) {
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+  }
+</style>

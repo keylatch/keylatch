@@ -1,0 +1,27 @@
+---
+// The header block at the top of every subpage.
+interface Props {
+  title: string;
+  lede: string;
+}
+const { title, lede } = Astro.props;
+---
+
+<section class="page-hero" aria-labelledby="page-title">
+  <h1 id="page-title">{title}</h1>
+  <p class="pitch">{lede}</p>
+  <slot />
+</section>
+
+<style>
+  .page-hero {
+    padding-top: 5rem;
+    text-align: center;
+  }
+  h1 {
+    max-width: 52rem;
+    margin: 0 auto 1rem;
+    font-size: clamp(2.25rem, 6vw, 3.5rem);
+    line-height: 1.1;
+  }
+</style>

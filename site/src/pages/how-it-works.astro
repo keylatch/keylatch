@@ -1,0 +1,188 @@
+---
+import Base from '../layouts/Base.astro';
+import CtaBand from '../components/CtaBand.astro';
+import Features from '../components/Features.astro';
+import HowItWorks from '../components/HowItWorks.astro';
+import InstallPaths from '../components/InstallPaths.astro';
+import PageHero from '../components/PageHero.astro';
+import { links } from '../../links.mjs';
+
+const modes = [
+  {
+    name: 'gateway_typed',
+    status: 'Default',
+    text: 'The command gets a session token and the gateway URL. The gateway holds the real key and adds it to each request.',
+  },
+  {
+    name: 'gateway_sdk',
+    status: 'Supported',
+    text: 'The same exchange for SDKs that accept a custom base URL, through OpenAI-compatible routes.',
+  },
+  {
+    name: 'minted',
+    status: 'Supported',
+    text: 'keylatch mints a scoped credential for one command, such as a GitHub App installation token or AWS STS credentials, and revokes it when the command exits.',
+  },
+  {
+    name: 'contained',
+    status: 'Linux',
+    text: 'The daemon runs the command in a keylatch sandbox and gives it the real value inside that sandbox only.',
+  },
+];
+---
+
+<Base
+  title="How keylatch works"
+  description="A local gateway sits between your vault and your agent: the agent gets a session token, the gateway adds the real key."
+>
+  <main>
+    <PageHero
+      title="How keylatch works"
+      lede="A local gateway sits between your vault and your agent. The agent gets a token, and the gateway adds the real key to each request."
+    />
+
+    <HowItWorks />
+
+    <section class="receives" aria-labelledby="receives-title">
+      <div class="split">
+        <div>
+          <h2 id="receives-title">What your agent receives</h2>
+          <p class="lede">
+            A short-lived keylatch session token and the gateway URL. Never the provider key. The gateway sends that key
+            only to the provider it belongs to.
+          </p>
+          <p class="lede">
+            When keylatch detects an agent session, the gateway modes keep working, and <code>keylatch get</code>, which
+            prints a value for a human, is refused.
+          </p>
+        </div>
+        <div class="compare-cards">
+          <div class="term">
+            <p class="term-label">Without keylatch</p>
+            <pre><code>$ export OPENROUTER_API_KEY=sk-or-...
+$ my-agent</code></pre>
+          </div>
+          <div class="term good">
+            <p class="term-label">With keylatch</p>
+            <pre><code>$ keylatch run openrouter -- my-agent
+# my-agent gets a session token and the gateway URL</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="modes" aria-labelledby="modes-title">
+      <div class="section-head">
+        <h2 id="modes-title">Run modes</h2>
+        <p class="lede">Each connection uses the mode its provider template prefers. You can pick another with <code>--runtime</code>.</p>
+      </div>
+      <div class="mode-grid">
+        {
+          modes.map((m) => (
+            <div class="mode">
+              <div class="mode-head">
+                <code>{m.name}</code>
+                <span>{m.status}</span>
+              </div>
+              <p>{m.text}</p>
+            </div>
+          ))
+        }
+      </div>
+      <p class="more"><a href={`${links.repo}/blob/main/docs/runtime-modes.md`}>All run modes and their status &rarr;</a></p>
+    </section>
+
+    <InstallPaths />
+    <Features />
+    <CtaBand />
+  </main>
+</Base>
+
+<style>
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 4rem;
+    align-items: center;
+  }
+  @media (max-width: 56rem) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2rem;
+    }
+  }
+  .lede + .lede {
+    margin-top: 1rem;
+  }
+  .compare-cards {
+    display: grid;
+    gap: 1rem;
+  }
+  .term {
+    padding: 1.25rem 1.5rem;
+    border-radius: var(--radius-xl);
+    background: #0f172a;
+  }
+  .term-label {
+    margin: 0 0 0.75rem;
+    color: #94a3b8;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .term pre {
+    margin: 0;
+    color: #e2e8f0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+  }
+  .term.good pre {
+    color: #5eb8b8;
+  }
+  .mode-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  .mode {
+    padding: 1.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  .mode-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 0.75rem;
+  }
+  .mode-head code {
+    font-size: 1rem;
+    font-weight: 700;
+  }
+  .mode-head span {
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    background: var(--muted);
+    color: var(--primary);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+  .mode p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .more {
+    margin: 2rem 0 0;
+  }
+  .more a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+  :not(pre) > code {
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+  }
+</style>

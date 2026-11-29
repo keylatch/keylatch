@@ -1,0 +1,222 @@
+---
+import Base from '../layouts/Base.astro';
+import CtaBand from '../components/CtaBand.astro';
+import PageHero from '../components/PageHero.astro';
+import { links } from '../../links.mjs';
+
+const doc = (path: string) => `${links.repo}/blob/main/${path}`;
+
+const agents = [
+  { name: 'Claude Code', how: 'Guard hook and session detection', file: 'claude-code' },
+  { name: 'Codex CLI', how: 'Session detection', file: 'codex' },
+  { name: 'Cursor', how: 'Session detection', file: 'cursor' },
+  { name: 'Gemini CLI', how: 'Session detection', file: 'gemini' },
+  { name: 'OpenCode', how: 'Session detection', file: 'opencode' },
+  { name: 'Aider', how: 'Start it with keylatch launch -- aider', file: 'aider' },
+  { name: 'GitHub Copilot CLI', how: 'Set CREDENTIALS_LLM_SESSION=copilot', file: 'copilot' },
+  { name: 'Antigravity', how: 'Setup guide', file: 'antigravity' },
+];
+
+const vaults = [
+  { name: '1Password', text: 'Vault references like op://, resolved through the op CLI or a service account token.' },
+  { name: 'Bitwarden', text: 'Vault references resolved through the open-source bw CLI.' },
+];
+
+// Logos are the product UI's own files (web/public/logos).
+const providers = [
+  ['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['openrouter', 'OpenRouter'], ['google', 'Google'],
+  ['replicate', 'Replicate'], ['elevenlabs', 'ElevenLabs'], ['github', 'GitHub'], ['gitlab', 'GitLab'],
+  ['vercel', 'Vercel'], ['cloudflare', 'Cloudflare'], ['supabase', 'Supabase'], ['turso', 'Turso'],
+  ['stripe', 'Stripe'], ['twilio', 'Twilio'], ['sendgrid', 'SendGrid'], ['mailgun', 'Mailgun'],
+  ['mailchimp', 'Mailchimp'], ['slack', 'Slack'], ['linear', 'Linear'], ['notion', 'Notion'],
+  ['atlassian', 'Atlassian'], ['airtable', 'Airtable'], ['hubspot', 'HubSpot'], ['salesforce', 'Salesforce'],
+  ['intercom', 'Intercom'], ['zendesk', 'Zendesk'], ['sentry', 'Sentry'], ['datadog', 'Datadog'],
+  ['posthog', 'PostHog'], ['okta', 'Okta'], ['auth0', 'Auth0'], ['dropbox', 'Dropbox'],
+  ['zapier', 'Zapier'], ['make', 'Make'], ['n8n', 'n8n'],
+];
+---
+
+<Base
+  title="keylatch integrations"
+  description="The agents keylatch recognises, the vaults it reads from and the provider APIs it has templates for."
+>
+  <main>
+    <PageHero
+      title="Works with your agents, vaults and APIs"
+      lede="keylatch sits between the tools you already use. Here is what it recognises today."
+    />
+
+    <section aria-labelledby="agents-title">
+      <div class="section-head">
+        <h2 id="agents-title">Agents</h2>
+        <p class="lede">
+          Any command you start with <code>keylatch run</code> works. These agents also get detection or a guard.
+        </p>
+      </div>
+      <div class="agent-grid">
+        {
+          agents.map((a) => (
+            <a class="agent" href={doc(`docs/integrations/${a.file}.md`)}>
+              <h3>{a.name}</h3>
+              <p>{a.how}</p>
+              <span class="go">Guide &rarr;</span>
+            </a>
+          ))
+        }
+      </div>
+    </section>
+
+    <section aria-labelledby="vaults-title">
+      <div class="split">
+        <div class="section-head">
+          <h2 id="vaults-title">Vaults</h2>
+          <p class="lede">Your keys stay in the vault you already use. These are enabled today.</p>
+          <p class="more"><a href={doc('docs/backends.md')}>Every backend and its status &rarr;</a></p>
+        </div>
+        <div class="vault-list">
+          {
+            vaults.map((v) => (
+              <div class="vault">
+                <h3>{v.name}</h3>
+                <p>{v.text}</p>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="providers-title">
+      <div class="section-head">
+        <h2 id="providers-title">Provider templates</h2>
+        <p class="lede">
+          A template knows how an API expects its key. Connect it once with <code>keylatch connect</code> and every command
+          you run through keylatch gets it.
+        </p>
+      </div>
+      <ul class="provider-grid">
+        {
+          providers.map(([file, name]) => (
+            <li>
+              <img src={`/logos/${file}.svg`} alt="" width="24" height="24" loading="lazy" />
+              <span>{name}</span>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="more"><a href={doc('docs/providers/index.md')}>Full provider catalog &rarr;</a></p>
+    </section>
+
+    <CtaBand />
+  </main>
+</Base>
+
+<style>
+  .agent-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-top: 2.5rem;
+  }
+  @media (max-width: 64rem) {
+    .agent-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 36rem) {
+    .agent-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .agent {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 1.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    color: var(--foreground);
+    text-decoration: none;
+    transition: border-color 0.2s ease;
+  }
+  .agent:hover {
+    border-color: var(--primary);
+    color: var(--foreground);
+  }
+  .agent h3 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+  .agent p {
+    margin: 0 0 0.5rem;
+    overflow-wrap: anywhere;
+    color: var(--muted-foreground);
+  }
+  .go {
+    margin-top: auto;
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 3rem;
+    align-items: start;
+  }
+  @media (max-width: 56rem) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .vault-list {
+    display: grid;
+    gap: 1rem;
+  }
+  .vault {
+    padding: 1.75rem 2rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  .vault h3 {
+    margin: 0 0 0.3rem;
+    font-size: 1.3rem;
+  }
+  .vault p {
+    margin: 0;
+    color: var(--muted-foreground);
+  }
+  .provider-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.75rem;
+    margin: 2.5rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .provider-grid li {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-weight: 600;
+  }
+  .provider-grid img {
+    width: 1.4rem;
+    height: 1.4rem;
+    opacity: 0.75;
+  }
+  .more {
+    margin: 2rem 0 0;
+  }
+  .more a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+  :not(pre) > code {
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+  }
+</style>

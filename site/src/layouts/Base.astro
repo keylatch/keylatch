@@ -9,6 +9,7 @@ interface Props {
   description: string;
 }
 const { title, description } = Astro.props;
+const path = Astro.url.pathname.replace(/\/$/, '') || '/';
 ---
 
 <!doctype html>
@@ -25,11 +26,13 @@ const { title, description } = Astro.props;
     <header class="top">
       <a class="brand" href="/" aria-label="keylatch home"><Logo /></a>
       <nav aria-label="Primary">
-        <a href="/#how">How it works</a>
-        <a href="/#compare">Compare</a>
-        <a href="/#faq">FAQ</a>
+        <a href="/how-it-works" aria-current={path === '/how-it-works' ? 'page' : undefined}>How it works</a>
+        <a href="/integrations" aria-current={path === '/integrations' ? 'page' : undefined}>Integrations</a>
+        <a href="/security" aria-current={path === '/security' ? 'page' : undefined}>Security</a>
+        <a href="/compare" aria-current={path === '/compare' ? 'page' : undefined}>Compare</a>
+        <a href="/faq" aria-current={path === '/faq' ? 'page' : undefined}>FAQ</a>
         <a href={links.docsHome}>Docs</a>
-        <a href="/download">Download</a>
+        <a class="nav-cta" href="/download">Download</a>
       </nav>
     </header>
 
@@ -161,8 +164,32 @@ const { title, description } = Astro.props;
     color: var(--muted-foreground);
     text-decoration: none;
   }
-  .top nav a:hover {
+  .top nav {
+    align-items: center;
+  }
+  .top nav a:hover,
+  .top nav a[aria-current='page'] {
     color: var(--foreground);
+  }
+  .top nav a.nav-cta {
+    padding: 0.4rem 0.9rem;
+    border-radius: var(--radius);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-weight: 600;
+  }
+  .top nav a.nav-cta:hover {
+    background: var(--primary-hover);
+    color: var(--primary-foreground);
+  }
+  @media (max-width: 56rem) {
+    .top {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .top nav {
+      gap: 0.75rem 1rem;
+    }
   }
   .hero {
     padding-top: 5rem;

@@ -2,6 +2,11 @@
 // The request flow: agent -> gateway -> vault reference -> provider.
 // Plain HTML (an ordered list), so screen readers read it as steps, and it
 // stacks vertically on narrow screens. No images, no script.
+interface Props {
+  more?: boolean;
+}
+const { more = false } = Astro.props;
+
 const nodes = [
   {
     label: 'Your agent',
@@ -42,6 +47,13 @@ const nodes = [
       ))
     }
   </ol>
+  {
+    more && (
+      <p class="more">
+        <a href="/how-it-works">How it works in depth &rarr;</a>
+      </p>
+    )
+  }
 </section>
 
 <style>
@@ -83,6 +95,14 @@ const nodes = [
     height: 2px;
     background: var(--primary);
     opacity: 0.4;
+  }
+  .more {
+    margin: 3rem 0 0;
+    text-align: center;
+  }
+  .more a {
+    font-weight: 600;
+    text-decoration: none;
   }
   .step {
     position: relative;

@@ -1,6 +1,12 @@
 ---
 import { links } from '../../links.mjs';
 
+interface Props {
+  limit?: number;
+  title?: string;
+}
+const { limit, title = 'Questions, answered' } = Astro.props;
+
 // Native <details> elements: the answers open without any JavaScript.
 const faqs = [
   {
@@ -36,11 +42,11 @@ const faqs = [
 
 <section id="faq" class="faq" aria-labelledby="faq-title">
   <div class="section-head">
-    <h2 id="faq-title">Questions, answered</h2>
+    <h2 id="faq-title">{title}</h2>
   </div>
   <div class="list">
     {
-      faqs.map((f) => (
+      (limit ? faqs.slice(0, limit) : faqs).map((f) => (
         <details>
           <summary>{f.q}</summary>
           <p>{f.a}</p>
@@ -48,7 +54,17 @@ const faqs = [
       ))
     }
   </div>
-  <p class="more">More answers in the <a href={links.faq}>FAQ in the docs</a>.</p>
+  {
+    limit ? (
+      <p class="more">
+        <a href="/faq">All questions &rarr;</a>
+      </p>
+    ) : (
+      <p class="more">
+        More answers in the <a href={links.faq}>FAQ in the docs</a>.
+      </p>
+    )
+  }
 </section>
 
 <style>

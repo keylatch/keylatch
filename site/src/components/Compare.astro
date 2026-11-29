@@ -1,4 +1,9 @@
 ---
+interface Props {
+  title?: string;
+}
+const { title = 'Compared with what you use today' } = Astro.props;
+
 // Engineer-style comparison. Keep vault names to the ones enabled today.
 const compare = [
   {
@@ -21,7 +26,7 @@ const compare = [
 
 <section id="compare" class="compare" aria-labelledby="compare-title">
   <div class="section-head">
-    <h2 id="compare-title">Compared with what you use today</h2>
+    <h2 id="compare-title">{title}</h2>
   </div>
   <div class="table-wrap">
     <table>
