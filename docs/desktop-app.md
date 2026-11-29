@@ -114,11 +114,11 @@ The wizard and **Settings** list the backends this build enables, read from the 
 
 ### Gateway
 
-**Start gateway** runs `gateway up` from the sidecar's own executable, so no `keylatch` command has to be installed. It creates the default-deny policy when none exists and the gateway signing key when none exists, then waits for the gateway to answer. A start that fails shows the last lines the gateway logged. The gateway runs in its own session and keeps running when the app closes; **Stop gateway** ends it after checking that the process in the PID file is a Keylatch process. The page shows the listen address from `KEYLATCH_GATEWAY_LISTEN` or the operator config, `127.0.0.1:7878` by default.
+**Start gateway** runs `gateway up` from the sidecar's own executable, so no `keylatch` command has to be installed. It creates the default-deny policy when none exists and the gateway signing key when none exists, then waits for the gateway to answer. A start that fails shows the last lines the gateway logged. The gateway runs in its own session and keeps running when the app closes; **Stop gateway** ends it only after confirming that the process in the PID file is a Keylatch `gateway` command; otherwise it leaves the process and the PID file alone and says so. (On Windows the check covers the executable only.) The page shows the listen address from `KEYLATCH_GATEWAY_LISTEN` or the operator config, `127.0.0.1:7878` by default.
 
 ### Session tokens
 
-**Issue token** takes an agent name, the actions to allow, a lifetime of 10, 30 or 60 minutes and a use limit. The allowed actions are the gateway actions of the providers you have connected. Issuing needs approval on the system prompt (polkit on Linux, Touch ID on macOS, Windows Hello on Windows), shown with the agent, actions, lifetime and use limit, as the CLI shows them. Where a system has no such prompt, or the app was started from an agent's session, the app refuses; use `keylatch gateway token create` in a terminal there.
+**Issue token** takes an agent name, the actions to allow, a lifetime of 10, 30 or 60 minutes and a use limit. The allowed actions are the gateway actions of the providers you have connected. Issuing needs approval on the system prompt (polkit on Linux, Touch ID on macOS, Windows Hello on Windows), shown with the agent, actions, lifetime and use limit, as the CLI shows them. Where a system has no such prompt, or the app was started from an agent's session, the app refuses; use `keylatch gateway token create` in a terminal there. The desktop app's session has token-minting scope. In the browser, issuing needs a session opened with `keylatch ui --scope token-minting`; at admin scope the Tokens page lists and revokes tokens but reports that it cannot issue. Each approval, refusal, issue and revoke is written to the audit log.
 
 The token is shown once, as agent settings you can copy for a shell or PowerShell: `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`. The list of active tokens never contains the secret, and the provider key is never sent to the page. **Revoke** ends a token at once.
 
@@ -210,7 +210,7 @@ The **Approval policy** radio sets the default action when an agent requests cre
 | `POST` | `/api/gateway/stop` | Stop the gateway (admin scope) |
 | `GET` | `/api/gateway/capabilities` | Actions a token may allow, from connected providers (admin scope) |
 | `GET` | `/api/gateway/tokens` | List active tokens without secrets (admin scope) |
-| `POST` | `/api/gateway/tokens` | Issue a token after system approval; the secret is in this response only (admin scope) |
+| `POST` | `/api/gateway/tokens` | Issue a token after system approval; the secret is in this response only (token-minting scope; 404 below it) |
 | `DELETE` | `/api/gateway/tokens/:id` | Revoke a token (admin scope) |
 | `GET` | `/api/doctor` | Run health checks (optionally filtered by `connection=` and `verbose=true`) |
 | `GET` | `/diagnostics` | Diagnostics page — full doctor report with section grouping and quiet-mode toggle |

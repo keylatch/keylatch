@@ -4,8 +4,9 @@ Signed desktop installers for macOS, Windows and Linux are attached to final rel
 release pipeline publishes them; see [Desktop app](desktop-app.md#install). This page lists each CLI command and each desktop page and says whether a feature exists on both
 surfaces (`parity`), on the CLI only (`cli-only`) or on the desktop only (`desktop-only`). The
 browser UI that `keylatch ui` opens serves the same pages. The Gateway and Tokens pages need a session
-that may administer: open the browser UI with `keylatch ui --scope admin`. The default read scope
-serves status only.
+that may administer: open the browser UI with `keylatch ui --scope admin`, or with
+`keylatch ui --scope token-minting` to issue tokens as well. The default read scope serves status
+only. The desktop app has token-minting scope.
 
 Every step of the default path (choose and check a vault backend, connect a provider, start and
 stop the gateway, issue and revoke a session token, copy the agent settings) is `parity`. What
@@ -32,7 +33,7 @@ remains `cli-only` is labelled Advanced in its rationale or is a developer or sc
 | Approval policy default | `keylatch policy` | Settings, Approval policy | parity | |
 | Gateway up and down | `keylatch gateway up`, `keylatch gateway down` | Gateway (`/gateway`), Start and Stop; wizard step 4 | parity | Starting writes the default-deny policy when none exists. The gateway runs in its own session and keeps running when the app closes |
 | Gateway status | `keylatch gateway status` | Gateway (`/gateway`) | parity | Running state, listen address and active token count |
-| Issue a session token | `keylatch gateway token create` | Tokens (`/tokens`), Issue token | parity | A system approval prompt (polkit, Touch ID or Windows Hello) replaces the terminal prompt. Without one the app refuses and the CLI is the way |
+| Issue a session token | `keylatch gateway token create` | Tokens (`/tokens`), Issue token | parity | A system approval prompt (polkit, Touch ID or Windows Hello) replaces the terminal prompt; without one the app refuses and the CLI is the way. The browser UI needs token-minting scope |
 | List session tokens | `keylatch gateway token list` | Tokens (`/tokens`), Active tokens | parity | Never shows a token's secret |
 | Revoke a session token | `keylatch gateway token revoke` | Tokens (`/tokens`), Revoke | parity | |
 | Copy the agent settings | `keylatch gateway token create` | Tokens (`/tokens`), Copy settings | parity | The gateway URL and token as shell or PowerShell variables, shown once |

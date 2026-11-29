@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -70,9 +71,7 @@ type ServerOptions struct {
 	Gateway func(env llmcontext.Lookup, store connections.Store) GatewayControl
 }
 
-// GatewayControl serves the backend routes (setup sessions and above) and the
-// gateway and token routes (admin sessions and above). Both sit behind the
-// server's session and CSRF checks.
+// GatewayControl serves backend routes (setup scope up) and gateway and token routes (admin scope up), behind the server's session and CSRF checks.
 type GatewayControl interface {
 	BackendHandler() http.Handler
 	GatewayHandler() http.Handler
@@ -379,10 +378,21 @@ func (s *Server) registerGatewayRoutes() {
 	s.mux.HandleFunc("/api/backend", backendRoutes)
 	s.mux.HandleFunc("/api/backend/", backendRoutes)
 	if ScopeFilter(s.opts.Scope, ScopeAdmin) {
-		gatewayRoutes := guard(svc.GatewayHandler())
+		gatewayRoutes := guard(requireMinting(s.opts.Scope, svc.GatewayHandler()))
 		s.mux.HandleFunc("/api/gateway", gatewayRoutes)
 		s.mux.HandleFunc("/api/gateway/", gatewayRoutes)
 	}
+}
+
+// requireMinting answers 404 to token issue unless the session was opened with token-minting scope.
+func requireMinting(scope UISessionScope, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/api/gateway/tokens" && !ScopeFilter(scope, ScopeTokenMinting) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // handleBootstrap exchanges the one-time bootstrap token for a session cookie.

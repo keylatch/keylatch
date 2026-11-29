@@ -31,6 +31,9 @@ export interface IssuedToken extends TokenInfo {
   env: Record<string, string>
 }
 
+export const MINTING_SCOPE_HINT =
+  'This session cannot issue tokens. Open the browser UI with "keylatch ui --scope token-minting" and try again; the desktop app already can.'
+
 export interface UseTokensReturn {
   tokens: TokenInfo[]
   capabilities: string[]
@@ -77,7 +80,9 @@ export function useTokens(): UseTokensReturn {
       try {
         setIssued(await api.post<IssuedToken>('/api/gateway/tokens', req))
       } catch (err) {
-        setError(errorMessage(err, 'Could not issue the token'))
+        // The server answers 404 to a session that was not opened with token-minting scope.
+        const notAllowed = (err as { status?: number } | null)?.status === 404
+        setError(notAllowed ? MINTING_SCOPE_HINT : errorMessage(err, 'Could not issue the token'))
         return false
       } finally {
         setIssuing(false)

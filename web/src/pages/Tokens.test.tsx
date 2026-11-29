@@ -106,6 +106,16 @@ describe('Tokens page', () => {
     expect(screen.queryByRole('region', { name: 'New session token' })).not.toBeInTheDocument()
   })
 
+  it('tells the person how to open a session that may issue tokens', async () => {
+    serve([])
+    mockApi.post.mockRejectedValue(apiError(404, '404 page not found\n'))
+    renderPage()
+
+    await fillAndSubmit()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('keylatch ui --scope token-minting')
+  })
+
   it('revokes a token', async () => {
     serve([active])
     mockApi.delete.mockResolvedValue(undefined)

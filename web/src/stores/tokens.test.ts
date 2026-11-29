@@ -1,5 +1,5 @@
 import { renderHook, act } from '@testing-library/react'
-import { useTokens, shellSettings, powershellSettings } from './tokens'
+import { useTokens, shellSettings, powershellSettings, MINTING_SCOPE_HINT } from './tokens'
 
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -72,6 +72,18 @@ describe('useTokens', () => {
     expect(result.current.error).toBe('gateway.token.create was not approved')
     expect(result.current.issued).toBeNull()
     expect(result.current.issuing).toBe(false)
+  })
+
+  it('explains how to open a session that may issue tokens when the server answers 404', async () => {
+    mockApi.post.mockRejectedValue(apiError(404, '404 page not found\n'))
+    const { result } = renderHook(() => useTokens())
+
+    await act(async () => {
+      await result.current.issue(request)
+    })
+
+    expect(result.current.error).toBe(MINTING_SCOPE_HINT)
+    expect(result.current.error).toContain('--scope token-minting')
   })
 
   it('revokes a token and drops its secret from view', async () => {
