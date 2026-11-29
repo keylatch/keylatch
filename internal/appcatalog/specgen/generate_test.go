@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -74,8 +75,12 @@ func TestGenerateWritesCategoriesAndReport(t *testing.T) {
 		t.Fatalf("report = %q, %v", rep, err)
 	}
 	info, err := os.Stat(files[0])
-	if err != nil || info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("category file perms = %v, %v", info.Mode(), err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows does not report POSIX permission bits.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("category file perms = %v", info.Mode())
 	}
 }
 

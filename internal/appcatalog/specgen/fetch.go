@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -30,7 +31,7 @@ func orDefaultClient(client *http.Client) *http.Client {
 func CachedFetcher(dir string, client *http.Client) Fetcher {
 	client = orDefaultClient(client)
 	return func(ctx context.Context, key, specURL string) ([]byte, error) {
-		file := filepath.Join(dir, url.PathEscape(key)+".json")
+		file := filepath.Join(dir, cacheFileName(key))
 		if data, err := os.ReadFile(file); err == nil {
 			return data, nil
 		}
@@ -52,6 +53,23 @@ func CachedFetcher(dir string, client *http.Client) Fetcher {
 		}
 		return data, nil
 	}
+}
+
+// windowsReserved are the characters Windows rejects in file names. PathEscape
+// already encodes most of them; the rest are percent-encoded here so a key such
+// as "acme.com:v1" maps to the same file name on every platform.
+const windowsReserved = `<>:"/\|?*`
+
+func cacheFileName(key string) string {
+	var b strings.Builder
+	for _, r := range url.PathEscape(key) {
+		if strings.ContainsRune(windowsReserved, r) {
+			fmt.Fprintf(&b, "%%%02X", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String() + ".json"
 }
 
 func removeTemp(name string) error {

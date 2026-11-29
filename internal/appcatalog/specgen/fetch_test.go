@@ -38,6 +38,25 @@ func TestCachedFetcherDownloadsOnceThenServesCache(t *testing.T) {
 	}
 }
 
+func TestCacheFileName(t *testing.T) {
+	tests := []struct{ key, want string }{
+		{"acme.com", "acme.com.json"},
+		{"acme.com:v1", "acme.com%3Av1.json"},
+		{"a/b", "a%2Fb.json"},
+		{`a<b>c"d\e|f?g*h`, "a%3Cb%3Ec%22d%5Ce%7Cf%3Fg%2Ah.json"},
+		{"100%", "100%25.json"},
+		{"x@y+z=1", "x@y+z=1.json"},
+	}
+	for _, tt := range tests {
+		if got := cacheFileName(tt.key); got != tt.want {
+			t.Errorf("cacheFileName(%q) = %q, want %q", tt.key, got, tt.want)
+		}
+		if strings.ContainsAny(cacheFileName(tt.key), windowsReserved) {
+			t.Errorf("cacheFileName(%q) contains a Windows-reserved character", tt.key)
+		}
+	}
+}
+
 func TestCachedFetcherDefaultClient(t *testing.T) {
 	if got := orDefaultClient(nil).Timeout; got != defaultTimeout {
 		t.Fatalf("default timeout = %v, want %v", got, defaultTimeout)
