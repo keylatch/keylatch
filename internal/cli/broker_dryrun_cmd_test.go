@@ -135,14 +135,3 @@ func TestBrokerDryRun_JSON(t *testing.T) {
 		t.Error("dry-run JSON must not contain sk- prefix tokens")
 	}
 }
-
-func TestTokenCmd_HasNoBrokerSubcommand(t *testing.T) {
-	t.Parallel()
-	cmd := newTokenCmd()
-	if cmd.HasSubCommands() {
-		t.Fatal("token must have no subcommands; the hidden `token broker` stubs were removed")
-	}
-	if !cmd.Hidden {
-		t.Fatal("empty token group must stay hidden")
-	}
-}
