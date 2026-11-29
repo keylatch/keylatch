@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,8 @@ var (
 	kernel32            = windows.NewLazySystemDLL("kernel32.dll")
 	procClientSessionID = kernel32.NewProc("GetNamedPipeClientSessionId")
 	procWaitNamedPipe   = kernel32.NewProc("WaitNamedPipeW")
+	advapi32            = windows.NewLazySystemDLL("advapi32.dll")
+	procImpersonate     = advapi32.NewProc("ImpersonateNamedPipeClient")
 	errClosed           = net.ErrClosed
 )
 
@@ -81,6 +84,44 @@ func (c *Conn) ClientProcess() (pid, session uint32, err error) {
 		return 0, 0, e
 	}
 	return pid, session, nil
+}
+
+// ClientSID returns the account SID of the client's token, read by impersonating
+// the client at identification level on the calling thread and reverting before
+// it returns. Unlike a process lookup by pid it cannot name another process. The
+// server must have read from the pipe first, or Windows refuses to impersonate.
+func (c *Conn) ClientSID() (string, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed.Load() {
+		return "", errClosed
+	}
+	runtime.LockOSThread()
+	if r, _, e := procImpersonate.Call(uintptr(c.h)); r == 0 {
+		runtime.UnlockOSThread()
+		return "", e
+	}
+	defer func() {
+		// A thread that could not revert stays locked, so it ends with the
+		// goroutine instead of returning to the pool while impersonating.
+		if windows.RevertToSelf() == nil {
+			runtime.UnlockOSThread()
+		}
+	}()
+	th, err := windows.GetCurrentThread()
+	if err != nil {
+		return "", err
+	}
+	var tok windows.Token
+	if err := windows.OpenThreadToken(th, windows.TOKEN_QUERY, true, &tok); err != nil {
+		return "", err
+	}
+	defer func() { _ = tok.Close() }()
+	user, err := tok.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return user.User.Sid.String(), nil
 }
 
 // ServerProcess returns the process id of the server of a client-side connection.
