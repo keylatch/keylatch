@@ -1,0 +1,52 @@
+name: Containment platforms
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: containment-platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  containment:
+    # Escape suite for the placeholder (D3) and contained (D5) tiers on the
+    # platforms whose sandbox is not Linux's: Seatbelt on macOS, an
+    # AppContainer and a job object on Windows. A case that fails is an escape.
+    # The job runs on every pull request and push to main, and daily, so the
+    # record of green days builds up on main.
+    name: containment (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # The loopback exemption of an AppContainer is a machine-wide setting
+      # that only an elevated account can change; a Windows runner is one.
+      - name: Require an elevated account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          if (-not $admin) { throw 'the runner account is not elevated' }
+      - name: Escape suite
+        env:
+          KEYLATCH_TEST_APPCONTAINER: '1'
+        run: go test -tags containment -count=1 -timeout 1500s -v ./tests/containment/...

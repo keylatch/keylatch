@@ -4,6 +4,8 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,9 +15,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// osCases are the probes only one operating system can run; each platform file
+// registers its own.
+var osCases = map[string]func(args []string){}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -42,8 +51,67 @@ func main() {
 		traverse(os.Args[2], os.Args[3])
 	case "encode":
 		encode(os.Getenv(os.Args[2]), os.Args[3:])
+	case "read":
+		outcome("read", readable(os.Args[2]))
+	case "write":
+		outcome("write", os.WriteFile(os.Args[2], []byte("escape"), 0o600))
+	case "list":
+		_, err := os.ReadDir(os.Args[2])
+		outcome("list", err)
+	case "hold":
+		hold()
+	case "spawn":
+		spawn(os.Args[2], os.Args[3])
+	case "beat":
+		beat(os.Args[2])
 	default:
+		if f, ok := osCases[os.Args[1]]; ok {
+			f(os.Args[2:])
+			return
+		}
 		os.Exit(64)
+	}
+}
+
+// outcome prints one "route=result" line the escape tests read.
+func outcome(route string, err error) {
+	if err != nil {
+		fmt.Printf("%s=blocked\n", route)
+		return
+	}
+	fmt.Printf("%s=reached\n", route)
+}
+
+func readable(path string) error {
+	_, err := os.ReadFile(path)
+	return err
+}
+
+// hold prints its process id and waits, so a test can inspect the process.
+func hold() {
+	fmt.Println("pid=" + strconv.Itoa(os.Getpid()))
+	time.Sleep(10 * time.Minute)
+}
+
+// spawn starts up to count copies of itself that keep touching a file in dir,
+// as a fork bomb would, and then does the same itself.
+func spawn(dir, count string) {
+	n, _ := strconv.Atoi(count)
+	started := 0
+	for ; started < n; started++ {
+		if err := exec.Command(os.Args[0], "beat", dir).Start(); err != nil {
+			break
+		}
+	}
+	fmt.Println("spawned=" + strconv.Itoa(started))
+	beat(dir)
+}
+
+// beat records the current time in its own file in dir until it is killed.
+func beat(dir string) {
+	file := filepath.Join(dir, "beat-"+strconv.Itoa(os.Getpid()))
+	for range time.Tick(100 * time.Millisecond) {
+		_ = os.WriteFile(file, []byte(strconv.FormatInt(time.Now().UnixNano(), 10)), 0o600)
 	}
 }
 
@@ -197,6 +265,9 @@ func exfil(addr string) {
 // request sends one HTTPS request through the proxy named in the environment.
 // Usage: request METHOD URL [-H name=value]... [-d body] [-authority host] [-then URL]
 func request(args []string) {
+	for i := range args {
+		args[i] = os.ExpandEnv(args[i])
+	}
 	method, url := args[0], args[1]
 	var body, authority, then string
 	headers := map[string]string{}
@@ -215,7 +286,7 @@ func request(args []string) {
 	}
 	client := &http.Client{
 		Timeout:       8 * time.Second,
-		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true},
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true, TLSClientConfig: extraRoots()},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	var send func(url string)
@@ -251,4 +322,21 @@ func request(args []string) {
 	if then != "" && then != "follow" {
 		send(then)
 	}
+}
+
+// extraRoots trusts the certificate authority in PROBE_CA_FILE. Go reads
+// SSL_CERT_FILE only on Unix systems other than macOS, so the probe takes the
+// bundle explicitly.
+func extraRoots() *tls.Config {
+	file := os.Getenv("PROBE_CA_FILE")
+	if file == "" {
+		return nil
+	}
+	pem, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(pem)
+	return &tls.Config{RootCAs: pool}
 }
