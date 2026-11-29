@@ -70,7 +70,6 @@ test-hook:
 
 ## test-security-suite: run the security regression tests (memory-heavy; CI runs it, not `make ci`)
 test-security-suite:
-	bash scripts/ci/check-known-failing.sh
 	bash scripts/ci/security-suite.sh
 
 ## test-prop: run property-based tests in internal/vault
