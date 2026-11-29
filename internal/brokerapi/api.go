@@ -42,11 +42,8 @@ const (
 	OpSessionRegister Op = "session.register"
 	OpSessionEnd      Op = "session.end"
 	OpSessionVerify   Op = "session.verify"
-	// OpPresenceHelper turns the connection into the link to the user's
-	// presence helper: the daemon sends it challenges and reads signatures.
-	OpPresenceHelper Op = "presence.helper"
-	OpApprovalList   Op = "approval.list"
-	OpApprovalDecide Op = "approval.decide"
+	OpApprovalList    Op = "approval.list"
+	OpApprovalDecide  Op = "approval.decide"
 
 	OpSyncDiff   Op = "sync.diff"
 	OpSyncDrift  Op = "sync.drift"
@@ -67,7 +64,7 @@ const (
 var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
 	OpSecretSet, OpSecretDelete, OpSecretList, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
-	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify, OpPresenceHelper,
+	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
 	OpSyncDiff, OpSyncDrift, OpSyncApply, OpSyncRotate,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
@@ -86,6 +83,7 @@ const (
 // Bounds on what a client may send.
 const (
 	MaxValue    = 1 << 20
+	MaxAnswer   = 4 << 10
 	MaxItems    = 10000
 	MaxPathLen  = 512
 	MaxFiles    = 256
@@ -116,6 +114,12 @@ type Request struct {
 	Proof string `json:"proof,omitempty"`
 	// Target is the privileged request OpPresenceBegin asks the human to approve.
 	Target *Request `json:"target,omitempty"`
+	// Answer is the human's answer to the platform's presence prompt as it
+	// travels: the externalized macOS authorization, the password typed into
+	// the Windows secure prompt, or a Windows Hello signature. Only
+	// presence.begin takes one. The digest ignores it, and the daemon never
+	// logs or audits it and clears it after use.
+	Answer []byte `json:"answer,omitempty"`
 
 	Path  string `json:"path,omitempty"`
 	Value []byte `json:"value,omitempty"`
@@ -293,6 +297,12 @@ func (r Request) Validate() error {
 		if len(s) > 128 {
 			return errors.New("oversized signal")
 		}
+	}
+	if len(r.Answer) > 0 && r.Op != OpPresenceBegin {
+		return errors.New("only presence.begin takes an answer")
+	}
+	if len(r.Answer) > MaxAnswer {
+		return errors.New("oversized presence answer")
 	}
 	if r.Target != nil {
 		if r.Op != OpPresenceBegin {

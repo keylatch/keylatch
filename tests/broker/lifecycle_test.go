@@ -37,7 +37,7 @@ func TestPlatformsLifecycle(t *testing.T) {
 
 // TestPlatformsAdoptAndGateway is step 2 and the gateway part of step 3: adopt a
 // seeded in-user store, then run a gateway mode through the broker. Linux uses
-// a harness-only polkit rule for presence; macOS and Windows skip because no client can sign a presence challenge there.
+// a harness-only polkit rule for presence; macOS redefines the presence right with the allow rule; Windows skips because its password prompt has no one to answer it on a runner.
 func TestPlatformsAdoptAndGateway(t *testing.T) {
 	b := brokertest.Setup(t)
 	b.RequirePresence(t)
@@ -74,6 +74,9 @@ func TestPlatformsServiceCredentials(t *testing.T) {
 	t.Skip("needs WP24 (Windows) and WP50 (macOS): service enroll, release to the service identity, refusal for everyone else; Linux systemd unit identity")
 }
 
+// TestPlatformsNativePresence checks the unsigned broker's own presence method
+// and device root on macOS and Windows, and that installing over a running
+// broker keeps its root readable.
 func TestPlatformsNativePresence(t *testing.T) {
-	t.Skip("needs WP52: unsigned-broker presence and the file-sealed root on macOS, the service pipe and CNG ACL on Windows")
+	platformsNativePresence(t, brokertest.Setup(t))
 }

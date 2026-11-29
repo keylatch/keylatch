@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doppler`, `gcp-sm` and `bws` have live suites (`go test -run Live` with `KEYLATCH_E2E_<ID>_*` settings) and nightly jobs in `security.yml`. They stay opt-in until a nightly run has passed.
 - Networked backends cap response bodies at 4 MiB.
 
+- On macOS and Windows the broker no longer needs a presence helper in your login session, and nothing needs to be signed by Apple or Microsoft. macOS asks through the system's authorization dialog, evaluated by a root helper that launchd starts on demand; Windows asks for your account password in a prompt owned by an on-demand system helper service, shown on the secure desktop of your session, so no program running as you sees the password and a request that carries one is refused; once an administrator enrolls your Windows Hello key, only a Hello gesture is accepted. Blank-password and network-sign-in-barred accounts report presence as unavailable.
+- On macOS the device root is a file only the broker's account can read. `broker install` moves a root an earlier build kept in the System keychain into that file, and stops with the command that does it when the keychain will not hand it over.
+
 ### Removed
 
 - **Breaking:** the `keeper`, `lastpass` and `proton-pass` backends, their `KEYLATCH_KEEPER_*`, `KEYLATCH_LASTPASS_*` and `KEYLATCH_PROTON_PASS_*` settings and their doctor install checks. Their vendor CLI sessions can be called directly by an agent, so Keylatch cannot broker them. A config that names one now fails with an error that names the backend and lists the supported managers; see `docs/backends/moving-off-file.md`.

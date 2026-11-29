@@ -55,7 +55,7 @@ func TestBrokerKeyPolicyUsesPeerAndPartition(t *testing.T) {
 	if resp := controlKeyRequest(t, p, peerAs(1000, ""), allow); !resp.OK {
 		t.Fatalf("allow: %+v", resp)
 	}
-	if len(h.pres.subjects) != 1 || h.pres.subjects[0] != (Subject{UID: 1000, PID: 4242, Start: "9999"}) {
+	if len(h.pres.subjects) != 1 || h.pres.subjects[0].UID != 1000 || h.pres.subjects[0].PID != 4242 || h.pres.subjects[0].Start != "9999" {
 		t.Fatalf("wrong authenticated subject: %v", h.pres.subjects)
 	}
 	sign := control.Request{Op: control.OpKey, Key: &control.KeyRequest{Action: "sign", Connection: "app", Field: "SIGN", Alg: "HS256", Input: []byte("message")}}

@@ -29,9 +29,12 @@ func uninstallCommands() []step {
 	case "darwin":
 		return []step{
 			s(true, "launchctl", "bootout", "system/dev.keylatch.broker"),
-			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchAgents/dev.keylatch.presence.plist"),
+			s(true, "launchctl", "bootout", "system/dev.keylatch.authz"),
+			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist"),
+			s(true, "security", "authorizationdb", "remove", "dev.keylatch.presence"),
+			// The device root is a file under the state directory, which the _keylatch account owns.
 			s(false, "rm", "-rf", "/var/db/keylatch", "/usr/local/libexec/keylatch", "/usr/local/bin/keylatch"),
-			// The device root lives in the System keychain; the _keylatch account owns the service.
+			// A device root a signed build kept in the System keychain.
 			s(true, "security", "delete-generic-password", "-s", "dev.keylatch.broker.root", "/Library/Keychains/System.keychain"),
 			s(true, "dscl", ".", "-delete", "/Users/_keylatch"),
 			s(true, "dscl", ".", "-delete", "/Groups/_keylatch"),
@@ -46,8 +49,9 @@ func uninstallCommands() []step {
 		return []step{
 			s(true, "powershell", "-NoProfile", "-NonInteractive", "-Command",
 				`$s = Get-Service keylatch -ErrorAction SilentlyContinue; if ($s) { Stop-Service keylatch -Force; $s.WaitForStatus('Stopped','00:00:30') }`),
+			s(true, "sc.exe", "stop", "keylatch-prompt"),
+			s(true, "sc.exe", "delete", "keylatch-prompt"),
 			s(true, "sc.exe", "delete", "keylatch"),
-			s(true, "reg", "delete", `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`, "/v", "KeylatchPresence", "/f"),
 			s(true, "certutil", "-csp", "Microsoft Software Key Storage Provider", "-delkey", "KeylatchDeviceRoot"),
 			s(true, "certutil", "-csp", "Microsoft Platform Crypto Provider", "-delkey", "KeylatchDeviceRoot"),
 			rm(filepath.Join(pd, "keylatch")),

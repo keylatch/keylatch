@@ -7,6 +7,6 @@ func (o *Options) applyPlatform() error {
 	if err != nil {
 		return err
 	}
-	o.applyMac(self, &Codesign{Run: ExecRunner{}, Stat: statFile})
+	o.applyMac(self)
 	return nil
 }

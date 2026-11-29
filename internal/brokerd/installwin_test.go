@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
-	"github.com/keylatch/keylatch/internal/control"
 )
 
 type fakeWinHost struct {
@@ -26,6 +25,15 @@ type fakeWinHost struct {
 	failDir  error
 	failSvc  error
 	failRun  error
+	access   map[string]string
+}
+
+func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
+	if h.access == nil {
+		h.access = map[string]string{}
+	}
+	h.access[name] = sddl
+	return nil
 }
 
 func (h *fakeWinHost) Elevated() bool { return h.elevated }
@@ -81,22 +89,34 @@ func TestWindowsInstallFreshHost(t *testing.T) {
 	if presence == "" || !strings.HasSuffix(presence, WindowsAdminDirName) {
 		t.Fatalf("presence directory = %q in %v", presence, host.dirs)
 	}
-	if len(host.created) != 1 || host.created[0].Account != `NT SERVICE\keylatch` || host.created[0].Exe != `C:\Program Files\Keylatch\keylatchd.exe` {
-		t.Fatalf("service = %+v", host.created)
+	if len(host.created) != 2 || host.created[0].Account != `NT SERVICE\keylatch` || host.created[0].Exe != `C:\Program Files\Keylatch\keylatchd.exe` {
+		t.Fatalf("services = %+v", host.created)
 	}
 	if got := strings.Join(host.created[0].Args, " "); !strings.Contains(got, "broker --service --state") {
 		t.Fatalf("service arguments = %s", got)
 	}
+	// The secure-prompt helper is an on-demand LocalSystem service that only the
+	// keylatch service may start.
+	helper := host.created[1]
+	if helper.Name != WindowsPromptServiceName || helper.Account != "LocalSystem" || !helper.OnDemand || strings.Join(helper.Args, " ") != PromptServiceArg {
+		t.Fatalf("prompt service = %+v", helper)
+	}
+	if got := host.access[WindowsPromptServiceName]; got != PromptServiceSDDL(svcSID) || !strings.Contains(got, svcSID) {
+		t.Fatalf("prompt service access = %q", got)
+	}
+	if host.created[0].OnDemand {
+		t.Fatal("the broker service is on demand")
+	}
 	if host.started != 1 || !res.RootCreated {
 		t.Fatalf("started %d, result %+v", host.started, res)
 	}
-	if !run.called(`reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v KeylatchPresence /t REG_SZ /d "C:\Program Files\Keylatch\keylatch-presence.exe" serve /f`) {
-		t.Fatalf("calls = %v", run.calls)
+	if len(run.calls) != 0 {
+		t.Fatalf("the installer ran commands (no presence helper is registered at logon): %v", run.calls)
 	}
 }
 
 func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
-	host := &fakeWinHost{elevated: true, exists: true, store: &fakeStore{exists: true}, missing: map[string]bool{"keylatch-presence.exe": true}}
+	host := &fakeWinHost{elevated: true, exists: true, store: &fakeStore{exists: true}}
 	run := &scriptRunner{}
 	res, err := (&WindowsInstaller{Host: host, Run: run}).Install(context.Background())
 	if err != nil {
@@ -128,10 +148,6 @@ func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
 	host = &fakeWinHost{elevated: true, store: &fakeStore{}, failSvc: errScript}
 	if _, err := (&WindowsInstaller{Host: host, Run: run}).Install(context.Background()); !errors.Is(err, errScript) {
 		t.Fatalf("a service failure = %v", err)
-	}
-	host = &fakeWinHost{elevated: true, store: &fakeStore{}}
-	if _, err := (&WindowsInstaller{Host: host, Run: &scriptRunner{fail: map[string]error{"reg": errScript}}}).Install(context.Background()); !errors.Is(err, errScript) {
-		t.Fatalf("a registry failure = %v", err)
 	}
 }
 
@@ -172,44 +188,5 @@ func TestEnrollWindows(t *testing.T) {
 	}
 	if err := (DirKeys{Dir: dir}).EnrollNamed(`..\evil`, pem); err == nil {
 		t.Fatal("a key name escaped the directory")
-	}
-}
-
-func TestWinHelperAdmit(t *testing.T) {
-	admit := winHelperAdmit(`C:\Program Files\Keylatch`)
-	ctx := context.Background()
-	if err := admit(ctx, control.Peer{Exe: `c:\program files\keylatch\Keylatch-Presence.exe`}); err != nil {
-		t.Fatalf("the installed helper = %v", err)
-	}
-	for _, exe := range []string{`C:\Users\alice\keylatch-presence.exe`, `C:\Program Files\Keylatch\keylatch.exe`, `C:\Program Files\Keylatch\..\Evil\keylatch-presence.exe`, ""} {
-		if admit(ctx, control.Peer{Exe: exe}) == nil {
-			t.Errorf("%q was admitted", exe)
-		}
-	}
-}
-
-func TestApplyWindowsFillsInWhatIsUnset(t *testing.T) {
-	o := Options{StateRoot: filepath.Join(t.TempDir(), "keylatch")}
-	called := false
-	err := o.applyWindows(&fakeStore{}, `C:\Program Files\Keylatch`, func(a *AccountMap) func(control.Conn) (*Identity, error) {
-		called = a != nil
-		return func(control.Conn) (*Identity, error) { return nil, ErrUnsupported }
-	})
-	if err != nil || !called {
-		t.Fatalf("apply = %v (identify built: %v)", err, called)
-	}
-	sp, ok := o.Presence.(*SignedPresence)
-	if o.Root == nil || o.Identify == nil || o.Helpers == nil || o.HelperAdmit == nil || !ok || sp.Name() != "windows-hello" {
-		t.Fatalf("options = %+v", o)
-	}
-	if dk := sp.Keys.(DirKeys); !strings.HasSuffix(filepath.ToSlash(dk.Dir), WindowsAdminDirName+"/presence") {
-		t.Fatalf("presence keys in %s", dk.Dir)
-	}
-	corrupt := Options{StateRoot: t.TempDir()}
-	if err := writeFileForTest(filepath.Join(corrupt.StateRoot, "accounts.json"), "{"); err != nil {
-		t.Fatal(err)
-	}
-	if err := corrupt.applyWindows(&fakeStore{}, "", nil); err == nil {
-		t.Fatal("a corrupt account map was accepted")
 	}
 }

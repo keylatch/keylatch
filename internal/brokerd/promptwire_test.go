@@ -1,0 +1,116 @@
+package brokerd
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/keylatch/keylatch/internal/winprompt"
+)
+
+type fakeAsker struct {
+	pw   string
+	err  error
+	got  winprompt.Request
+	asks int
+}
+
+func (f *fakeAsker) Ask(_ context.Context, req winprompt.Request) ([]byte, error) {
+	f.asks++
+	f.got = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []byte(f.pw), nil
+}
+
+const serviceSID = "S-1-5-80-1"
+
+// helperClient returns a PromptClient whose pipe is served by servePromptConn
+// for a peer with the given SID.
+func helperClient(t *testing.T, asker promptAsker, peer string) *PromptClient {
+	t.Helper()
+	return &PromptClient{Dial: func(ctx context.Context) (net.Conn, error) {
+		client, server := net.Pipe()
+		go servePromptConn(ctx, server, func() (string, error) { return peer, nil }, serviceSID, asker)
+		return client, nil
+	}}
+}
+
+func TestPromptClientReturnsThePasswordTheHelperCollected(t *testing.T) {
+	a := &fakeAsker{pw: "hunter2"}
+	c := helperClient(t, a, serviceSID)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pw, err := c.Ask(ctx, 3, `PC\alice`, "Requested by keylatch.exe: secret.delete")
+	if err != nil || string(pw) != "hunter2" {
+		t.Fatalf("Ask = %q, %v", pw, err)
+	}
+	if a.got.Session != 3 || a.got.Account != `PC\alice` || a.got.Text != "Requested by keylatch.exe: secret.delete" {
+		t.Fatalf("the helper was asked %+v", a.got)
+	}
+}
+
+func TestPromptClientRefusesWhenThereIsNoSessionOrNoAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	a := &fakeAsker{pw: "x"}
+	if _, err := helperClient(t, a, serviceSID).Ask(ctx, 0, "a", "t"); !errors.Is(err, ErrPresenceUnavailable) || a.asks != 0 {
+		t.Fatalf("session 0 = %v (helper asked %d times)", err, a.asks)
+	}
+	for name, tc := range map[string]struct {
+		err  error
+		want error
+	}{
+		"no secure desktop": {winprompt.ErrNoSession, ErrPresenceUnavailable},
+		"cancelled":         {winprompt.ErrCancelled, ErrPromptCancelled},
+		"timeout":           {winprompt.ErrTimeout, ErrPromptTimeout},
+		"other failure":     {errors.New("boom"), ErrPresenceUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := helperClient(t, &fakeAsker{err: tc.err}, serviceSID).Ask(ctx, 2, "a", "t"); !errors.Is(err, tc.want) {
+				t.Fatalf("Ask = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHelperIgnoresAnyoneButTheKeylatchService(t *testing.T) {
+	a := &fakeAsker{pw: "x"}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := helperClient(t, a, "S-1-5-21-1-2-3-1001").Ask(ctx, 2, "a", "t"); !errors.Is(err, ErrPresenceUnavailable) {
+		t.Fatalf("another account's connection = %v", err)
+	}
+	if a.asks != 0 {
+		t.Fatal("the helper showed a prompt for a client that is not the keylatch service")
+	}
+}
+
+func TestPromptClientStartsTheHelperWhenItIsNotRunning(t *testing.T) {
+	started, dials := 0, 0
+	a := &fakeAsker{pw: "pw"}
+	c := &PromptClient{
+		Start: func(context.Context) error { started++; return nil },
+		Dial: func(ctx context.Context) (net.Conn, error) {
+			dials++
+			if started == 0 {
+				return nil, errors.New("pipe not found")
+			}
+			client, server := net.Pipe()
+			go servePromptConn(ctx, server, func() (string, error) { return serviceSID, nil }, serviceSID, a)
+			return client, nil
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if pw, err := c.Ask(ctx, 2, "a", "t"); err != nil || string(pw) != "pw" {
+		t.Fatalf("Ask = %q, %v", pw, err)
+	}
+	if started != 1 || dials < 2 {
+		t.Fatalf("started %d times after %d dials", started, dials)
+	}
+}

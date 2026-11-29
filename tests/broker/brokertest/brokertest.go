@@ -488,12 +488,25 @@ const polkitRule = "/etc/polkit-1/rules.d/49-keylatch-test.rules"
 // human presence. It is harness-only: the rule exists only for the test's
 // duration, and no environment variable bypasses presence in the product.
 //
-// macOS and Windows: skips. `broker enroll-presence --key-file` registers a key,
-// but no client signs the challenge with a test key on these systems.
+// macOS: it redefines, as root, the dev.keylatch.presence right in
+// authorizationdb with the built-in allow rule (the documented administrator
+// path; a hosted runner has no one to answer the dialog) and restores the
+// installed definition when the test ends. The daemon still hands a fresh
+// authorization to its root helper, so this proves the plumbing, not human
+// presence.
+//
+// Windows: skips. The password is typed into a prompt on the secure desktop,
+// which a hosted runner has no one to answer, and the client has no seam that
+// would let a test answer for it; the password check itself is covered by the
+// service's own tests against a throwaway account.
 func (b *Broker) RequirePresence(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("no test presence path on this system: enroll-presence --key-file registers a key, but no client signs the challenge with a test key")
+	switch runtime.GOOS {
+	case "darwin":
+		b.requireMacPresence(t)
+		return
+	case "windows":
+		t.Skip("no test presence path on Windows: the password prompt runs on the secure desktop and has no one to answer it on a hosted runner")
 	}
 	if !HasPolkit() {
 		if inCI() {
@@ -522,6 +535,10 @@ func (b *Broker) RequirePresence(t *testing.T) {
 // the test ends. It does nothing where no rule is installed.
 func (b *Broker) DropPresence(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS == "darwin" {
+		b.dropMacPresence(t)
+		return
+	}
 	if runtime.GOOS != "linux" || !HasPolkit() {
 		return
 	}

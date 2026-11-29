@@ -14,6 +14,9 @@ on:
       - 'internal/brokerd/**'
       - 'internal/brokerapi/**'
       - 'internal/paths/**'
+      - 'internal/presence/**'
+      - 'internal/winprompt/**'
+      - 'internal/release/**'
       - 'internal/cli/broker_*.go'
       - 'packaging/linux/**'
       - 'packaging/macos/**'
@@ -63,18 +66,25 @@ jobs:
           cache: true
       # Unsigned builds: the broker must work without Apple or Microsoft
       # approval. macOS builds with cgo like release.yml's darwin job. The
-      # signed leg builds the same way.
+      # unsigned macOS leg is also a test presence build (the keylatch_ci_presence
+      # tag), because a hosted runner has no one to answer the authorization
+      # dialog; release builds never set that tag.
       - name: Build keylatch and keylatchd
         env:
           BIN_DIR: ${{ runner.temp }}/bin
+          SIGNED: ${{ matrix.signed }}
         run: |
           ext=""
           if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           cgo=0
-          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
+          tags=""
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cgo=1
+            if [ "$SIGNED" != "true" ]; then tags="keylatch_ci_presence"; fi
+          fi
           mkdir -p "$BIN_DIR"
           for bin in keylatch keylatchd; do
-            CGO_ENABLED=$cgo go build -o "$BIN_DIR/$bin$ext" "./cmd/$bin"
+            CGO_ENABLED=$cgo go build -tags "$tags" -o "$BIN_DIR/$bin$ext" "./cmd/$bin"
           done
       # Linux presence in the harness goes through polkit (a test-only rule the
       # suite writes and removes), so polkitd and pkcheck must be there.

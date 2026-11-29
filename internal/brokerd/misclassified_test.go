@@ -240,7 +240,6 @@ func brokerOps() map[brokerapi.Op]opCase {
 		// Not privileged: each says why that is safe for a caller that is not proven.
 		brokerapi.OpApprovalDecide:  {why: "presence inside the handler, checked in TestMisclassifiedApprovalDecide"},
 		brokerapi.OpPresenceBegin:   {why: "is the prompt itself: the human answers it, the proof is bound to the request"},
-		brokerapi.OpPresenceHelper:  {why: "a helper holds no authority: only a signature from the registered key is a proof"},
 		brokerapi.OpStatus:          {why: "version, key id, counts"},
 		brokerapi.OpSecretList:      {why: "paths and versions, never values"},
 		brokerapi.OpPolicyCheck:     {why: "verification state of the stored policy"},
@@ -544,28 +543,6 @@ func TestCallersWithEvidenceNeverPrompt(t *testing.T) {
 			}
 			if n := len(h.pres.subjects); n != 1 {
 				t.Errorf("%d prompts, want only the one the test used to obtain a proof", n)
-			}
-		})
-	}
-}
-
-func TestHelperRegistrationNeedsAnEligibleCaller(t *testing.T) {
-	for _, kind := range []callerkind.Kind{callerkind.Agent, callerkind.Service, callerkind.Machine, ""} {
-		t.Run(string(kind), func(t *testing.T) {
-			h := newHarness(t, func(c *Config) { c.Helpers = NewHelperHub() })
-			p, err := h.srv.partition(t.Context(), 1000)
-			if err != nil {
-				t.Fatal(err)
-			}
-			server, client := pair(t)
-			go (&admin{s: h.srv, p: p}).serveHelper(t.Context(), server, peerAs(1000, ""), callerkind.Result{Kind: kind})
-			var resp brokerapi.Response
-			_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
-			if err := json.NewDecoder(client).Decode(&resp); err != nil || resp.OK {
-				t.Fatalf("helper registration: %+v, %v", resp, err)
-			}
-			if h.srv.cfg.Helpers.Connected(1000) {
-				t.Fatal("the helper is registered")
 			}
 		})
 	}

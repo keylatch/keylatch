@@ -24,7 +24,6 @@ Keylatch classifies every caller of the broker and the control socket (human, ag
 | Key use (not human-only by design) | control `key`, `key_agent` | "Key operations" as a human-only action means changes to the allowlist. Use is bounded by the allowlist a human approved, with no per-call presence, and a host gets exactly what an agent gets (`TestKeyUseOfAHostEqualsAnAgent`: sign where allowed, no decrypt without `agent_decrypt`, the same ssh-agent key list). Constrained callers cannot decrypt unless the entry says `agent_decrypt`; `key_agent` is always constrained |
 | `raw` (D6) | control `run_session` with tier D6 | refused for everyone ("never served over the socket"); connection policy also rejects D6 for any non-human kind |
 | Value verbs | control `exec` of `get`, `export`, `backup`, `mint` | refused to constrained callers; a human is only told to run it locally |
-| Presence helper | `presence.helper` | `MayAskPresence`; then `HelperAdmit` (macOS pins the helper binary, Windows sets one in `winoptions.go`). Linux has no helper: its method is polkit |
 
 ## What a misclassified agent gains, per operation
 
@@ -50,12 +49,12 @@ Every human-only operation that has an observable effect is shown refused with n
 
 | Gap | Status |
 |---|---|
-| The checks `res.Kind == agent` let a service, machine or empty kind reach a presence prompt or the helper registration. | Fixed: `MayAskPresence` is an allow list (`host`, `human`); everything else is refused without a prompt. |
+| The checks `res.Kind == agent` let a service, machine or empty kind reach a presence prompt. | Fixed: `MayAskPresence` is an allow list (`host`, `human`); everything else is refused without a prompt. |
 | Human-only handlers relied only on `dispatch` having called `authorize`. | Fixed: each handler in `admin.go` and `services.go` refuses a context that did not pass `authorize` for its own operation. The sync and machine handlers sit in files outside this package's gates and rely on `dispatch` alone (tested through it). |
 | A new operation could be added without being placed in this audit. | Fixed: the completeness tests above. |
 | `session.end` from a process other than the launcher. | Not possible: a session can only be ended by its launcher, whose pid and start time are pinned at registration. |
 | `session.register` of an id that is already live. | Not possible: a live session id cannot be registered again. |
-| Presence helper registration. macOS and Windows admit a helper through `HelperAdmit`; a same-user process that passes it could replace the real helper. | Accepted. It cannot make a proof: a proof needs a signature from the key registered by root. The effect is denial of presence and seeing the prompt text. Linux has no helper (polkit). |
+| A same-user process answering a presence prompt itself. | macOS: the dialog is the system's, shown in the console session, and an authorization granted before it is refused. Windows: the password prompt is shown by a SYSTEM helper on the secure desktop and the password never passes through a process of the user; a request that carries a password is refused, so phishing the password gains nothing; Windows Hello is stronger and, once enrolled, required. Linux: polkit. |
 | The `sync.*` and `machine.*` handlers (`sync.go`, `machines.go`) do not repeat the proof check. | Current behaviour: they are reached only through `dispatch`, which the tests cover. |
 | The policy prompt did not say what a change widens, and request text (listen address, unit names, machine names) was shown unquoted, so a newline could start a forged line. | Fixed: the prompt lists files added, changed and removed against the policy in force and a `widens:` line for each caller allowed, tier added, approval weakened, host, egress or filesystem entry added and deny turned off. All request text is quoted. |
 | A prompt could be raised by an unexpected program and clicked through. | Reduced: the prompt names the kernel-resolved executable and its parent, and repeated declines lock that requester out. A human can still approve the wrong thing. |

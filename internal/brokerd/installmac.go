@@ -3,6 +3,7 @@ package brokerd
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -17,23 +18,55 @@ import (
 
 // Locations of the macOS broker, relative to the host root.
 const (
-	MacBrokerLabel   = "dev.keylatch.broker"
-	MacPresenceLabel = "dev.keylatch.presence"
+	MacBrokerLabel = "dev.keylatch.broker"
+	// MacAuthzLabel is the launchd job of the root helper that evaluates the
+	// presence right, and MacAuthzSocket the socket that job owns.
+	MacAuthzLabel  = "dev.keylatch.authz"
+	MacAuthzSocket = "/var/run/dev.keylatch.authz.sock"
+	// MacPresenceRight is the right the installer defines in authorizationdb.
+	MacPresenceRight = "dev.keylatch.presence"
 	// MacAccount is the service account the LaunchDaemon runs under.
 	MacAccount = "_keylatch"
 
-	macDaemonPlist   = "Library/LaunchDaemons/" + MacBrokerLabel + ".plist"
-	macPresencePlist = "Library/LaunchAgents/" + MacPresenceLabel + ".plist"
-	macLibexec       = "usr/local/libexec/keylatch"
-	macStateDir      = "var/db/keylatch"
-	macPresenceApp   = macLibexec + "/Keylatch Presence.app/Contents/MacOS/keylatch-presence"
-	macFirstSvcID    = 300
-	macLastSvcID     = 399
+	macDaemonPlist = "Library/LaunchDaemons/" + MacBrokerLabel + ".plist"
+	macAuthzPlist  = "Library/LaunchDaemons/" + MacAuthzLabel + ".plist"
+	macLibexec     = "usr/local/libexec/keylatch"
+	macStateDir    = "var/db/keylatch"
+	macFirstSvcID  = 300
+	macLastSvcID   = 399
 )
 
+// macPresenceRightPlist is the right of the presence check. The owner of the
+// console session authenticates with their password or Touch ID every time:
+// the credential is not shared with other requests and not remembered.
+const macPresenceRightPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>class</key>
+  <string>user</string>
+  <key>comment</key>
+  <string>Approve a privileged Keylatch operation.</string>
+  <key>authenticate-user</key>
+  <true/>
+  <key>group</key>
+  <string>everyone</string>
+  <key>session-owner</key>
+  <true/>
+  <key>allow-root</key>
+  <false/>
+  <key>shared</key>
+  <false/>
+  <key>timeout</key>
+  <integer>0</integer>
+</dict>
+</plist>
+`
+
 // MacInstaller puts the broker on a Mac: the _keylatch account, the state
-// directory it owns, the device root in the System keychain, and the
-// LaunchDaemon, then starts it. It never replaces an existing device root.
+// directory it owns, the device root (a file; an earlier install's System
+// keychain root is moved into it), the presence right and its root helper, and
+// the LaunchDaemon, then starts it. It never replaces an existing device root.
 type MacInstaller struct {
 	// Root is the filesystem root; "/" on a real host.
 	Root string
@@ -53,7 +86,9 @@ type MacInstaller struct {
 
 func (in *MacInstaller) path(rel string) string { return filepath.Join(in.Root, rel) }
 
-// Install runs the installation. It is safe to run again.
+// Install runs the installation. It is safe to run again. Presence needs no
+// helper in the user's session: it defines the dev.keylatch.presence right and
+// loads the root helper that evaluates it.
 func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	var res InstallResult
 	if in.Euid() != 0 {
@@ -81,6 +116,9 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 			}
 		}
 	}
+	if err := in.migrateKeychainRoot(state, run); err != nil {
+		return res, err
+	}
 	store := in.RootStore
 	if store == nil {
 		store = defaultRootStore
@@ -96,9 +134,12 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	} else {
 		res.Kept = append(res.Kept, "device root")
 	}
+	if err := in.reassertRootFile(state); err != nil {
+		return res, err
+	}
 	for _, p := range []struct{ src, dest string }{
 		{MacBrokerLabel + ".plist", macDaemonPlist},
-		{MacPresenceLabel + ".plist", macPresencePlist},
+		{MacAuthzLabel + ".plist", macAuthzPlist},
 	} {
 		body, err := fs.ReadFile(in.Files, p.src)
 		if err != nil {
@@ -107,6 +148,12 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 		if err := in.write(&res, p.dest, body); err != nil {
 			return res, err
 		}
+	}
+	if err := in.defineRight(ctx, &res); err != nil {
+		return res, err
+	}
+	if err := in.loadAuthzHelper(run); err != nil {
+		return res, err
 	}
 	if _, err := run("launchctl", "print", "system/"+MacBrokerLabel); err != nil {
 		if _, err := run("launchctl", "bootstrap", "system", in.path(macDaemonPlist)); err != nil {
@@ -202,32 +249,113 @@ func (in *MacInstaller) write(res *InstallResult, dest string, body []byte) erro
 	return nil
 }
 
-// EnrollPresence registers the Secure Enclave key of a user with the daemon.
-// It runs the presence helper inside the user's login session, which creates
-// the key if it does not exist and prints the public half; root writes that
-// key where the daemon reads it. Only root enrolls, so a client of the daemon
-// cannot register a key of its own.
-func EnrollPresence(ctx context.Context, run Runner, euid func() int, stateRoot string, uid uint32) (string, error) {
-	if euid() != 0 {
-		return "", ErrNotRoot
+const (
+	macKeychainRootService = "dev.keylatch.broker.root"
+	macSystemKeychain      = "/Library/Keychains/System.keychain"
+	macRootMinLen          = 32
+)
+
+func (in *MacInstaller) rootFile(state string) string {
+	return filepath.Join(state, "keys", "root.key")
+}
+
+// migrateKeychainRoot moves a device root that an earlier build kept in the
+// System keychain into the root file, before anything else could create a new
+// one. Every key is wrapped by the root, so a second root would orphan them.
+// When the item cannot be read here (its access list names only the earlier
+// binary), the install stops and prints the command that moves it.
+func (in *MacInstaller) migrateKeychainRoot(state string, run func(string, ...string) ([]byte, error)) error {
+	file := in.rootFile(state)
+	if _, err := os.Stat(file); err == nil {
+		return nil
 	}
-	helper := "/" + macPresenceApp
-	out, err := run.Run(ctx, nil, "launchctl", "asuser", uidString(uid), helper, "public-key")
-	if err != nil {
-		return "", fmt.Errorf("ask the presence helper for its key: %w", err)
+	if _, err := run("security", "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain); err != nil {
+		return nil
 	}
-	dk := DirKeys{Dir: filepath.Join(stateRoot, "presence")}
-	if err := dk.Enroll(uid, bytes.TrimSpace(out)); err != nil {
-		return "", err
+	out, err := run("security", "find-generic-password", "-w", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain)
+	root, derr := hex.DecodeString(strings.TrimSpace(string(out)))
+	defer clear(root)
+	if err != nil || derr != nil || len(root) < macRootMinLen {
+		return fmt.Errorf("the device root of an earlier install is in the System keychain and could not be read here, so no new root was created. "+
+			"Move it, then run this install again: sudo sh -c 'mkdir -p %[1]s && chmod 700 %[1]s && security find-generic-password -w -s %[2]s -a %[3]s %[4]s | xxd -r -p > %[5]s && chown %[6]s %[1]s %[5]s && chmod 400 %[5]s'",
+			filepath.Dir(file), macKeychainRootService, keys.CredentialName, macSystemKeychain, file, MacAccount)
 	}
-	return dk.Path(uid), nil
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, root, 0o400); err != nil {
+		return fmt.Errorf("write the device root file: %w", err)
+	}
+	if in.Own != nil {
+		for _, p := range []string{dir, file} {
+			if err := in.Own(p); err != nil {
+				return fmt.Errorf("give %s to %s: %w", p, MacAccount, err)
+			}
+		}
+	}
+	back, err := os.ReadFile(file) //nolint:gosec // G304: the installer's own path
+	defer clear(back)
+	if err != nil || !bytes.Equal(back, root) {
+		return errors.New("the migrated device root file does not read back as the keychain item")
+	}
+	return nil
+}
+
+// reassertRootFile puts the root file back to mode 0400 and the daemon's
+// ownership on every install, whatever it was left as.
+func (in *MacInstaller) reassertRootFile(state string) error {
+	file := in.rootFile(state)
+	info, err := os.Stat(file)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	if err := os.Chmod(file, 0o400); err != nil {
+		return err
+	}
+	if in.Own != nil {
+		if err := in.Own(file); err != nil {
+			return fmt.Errorf("give %s to %s: %w", file, MacAccount, err)
+		}
+	}
+	return nil
+}
+
+// defineRight writes the presence right into authorizationdb, replacing a
+// right of the same name that drifted.
+func (in *MacInstaller) defineRight(ctx context.Context, res *InstallResult) error {
+	_, readErr := in.Run.Run(ctx, nil, "security", "authorizationdb", "read", MacPresenceRight)
+	res.Commands = append(res.Commands, "security authorizationdb write "+MacPresenceRight)
+	if _, err := in.Run.Run(ctx, []byte(macPresenceRightPlist), "security", "authorizationdb", "write", MacPresenceRight); err != nil {
+		return fmt.Errorf("define the %s right: %w", MacPresenceRight, err)
+	}
+	if readErr == nil {
+		res.Kept = append(res.Kept, "authorization right "+MacPresenceRight)
+	} else {
+		res.Written = append(res.Written, "authorization right "+MacPresenceRight)
+	}
+	return nil
+}
+
+// loadAuthzHelper registers the helper's launchd job, which owns the socket
+// and starts the helper when the daemon connects. It is never kept running.
+func (in *MacInstaller) loadAuthzHelper(run func(string, ...string) ([]byte, error)) error {
+	if _, err := run("launchctl", "print", "system/"+MacAuthzLabel); err == nil {
+		return nil
+	}
+	if _, err := run("launchctl", "bootstrap", "system", in.path(macAuthzPlist)); err != nil {
+		return fmt.Errorf("load the presence helper: %w", err)
+	}
+	return nil
 }
 
 // MacUninstallCommands lists what removes the broker; the CLI prints them.
 func MacUninstallCommands() []string {
 	return []string{
 		"launchctl bootout system/" + MacBrokerLabel,
+		"launchctl bootout system/" + MacAuthzLabel,
+		"security authorizationdb remove " + MacPresenceRight,
 		"rm /" + macDaemonPlist,
-		"rm /" + macPresencePlist,
+		"rm /" + macAuthzPlist,
 	}
 }

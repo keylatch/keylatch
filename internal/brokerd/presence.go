@@ -58,6 +58,16 @@ type Subject struct {
 	// Cgroup is the control group of the peer; with the user it identifies the
 	// requester that declined prompts are counted against.
 	Cgroup string
+	// Answer is what the requester sent with presence.begin: its answer to the
+	// platform prompt. A method that needs one reads it and clears it; it is
+	// never logged or audited.
+	Answer []byte
+	// Digest is the digest of the request being approved, which an answer may
+	// be bound to.
+	Digest string
+	// Session is the Windows session of the peer, read from the verified pipe
+	// client and never from request content. 0 where there is none.
+	Session uint32
 }
 
 // lockKey names whose declined prompts count together: the user and the control
@@ -331,6 +341,15 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 		action, summary = target.DescribeAgainst(current)
 	}
 	digest := target.Digest()
+	s.Digest = digest
+	defer func() { clear(s.Answer) }()
+	// The kind of proof is recorded, never its content.
+	answerKind := "none"
+	if p != nil && p.Method != nil {
+		if k, ok := p.Method.(interface{ AnswerKind(Subject) string }); ok {
+			answerKind = k.AnswerKind(s)
+		}
+	}
 	record := func(result, reason string) {
 		if p == nil || p.Audit == nil {
 			return
@@ -339,7 +358,10 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 		if result != "approved" {
 			outcome = audit.OutcomeDenied
 		}
-		extra := map[string]any{"operation": action, "method": p.MethodName(), "result": result, "digest": digest, "caller_kind": string(res.Kind)}
+		extra := map[string]any{"operation": action, "method": p.MethodName(), "result": result, "digest": digest, "caller_kind": string(res.Kind), "answer_kind": answerKind}
+		if s.Exe != "" {
+			extra["requester_exe"] = s.Exe
+		}
 		if reason != "" {
 			extra["reason"] = reason
 		}

@@ -16,7 +16,7 @@ Without the broker, Keylatch runs in **in-user mode**, which raises the cost of 
 | Service | LaunchDaemon `dev.keylatch.broker` running as the hidden account `_keylatch` | Service `keylatch` running as `NT SERVICE\keylatch`, a virtual account with no password |
 | Endpoint | Unix socket `/var/db/keylatch/run/broker.sock` | Named pipe `\\.\pipe\keylatch-broker` |
 | State | `/var/db/keylatch` | `%ProgramData%\keylatch`, readable by the service and SYSTEM only |
-| Presence | Touch ID through a Secure Enclave key | Windows Hello |
+| Presence | The system's authorization dialog (password or Touch ID) | Your account password on the secure desktop, or Windows Hello |
 | Install rights | root | an elevated prompt |
 
 ## Install
@@ -31,7 +31,7 @@ sudo keylatch broker install        # macOS
 keylatch broker install             # Windows, elevated prompt
 ```
 
-On macOS it creates the `_keylatch` account in the service id range, the state directory, seals a fresh device root in the System keychain, writes the daemon and presence property lists and loads them with `launchctl`. On Windows it creates the state directory with a protected ACL, seals the device root with a CNG key whose ACL names only the service, registers and starts the service and adds the presence helper to the logon entries. Running it again keeps everything that exists. The command never replaces a device root, because every key is wrapped by it.
+On macOS it creates the `_keylatch` account in the service id range, the state directory, a fresh device root in a file only `_keylatch` can read, defines the `dev.keylatch.presence` right in `authorizationdb`, writes the daemon and presence-helper property lists and loads them with `launchctl`. On Windows it creates the state directory with a protected ACL, seals the device root with a CNG key whose ACL names only the service, registers and starts the service, and registers the on-demand `keylatch-prompt` helper service. Neither platform needs a helper in your login session, and neither needs Apple or Microsoft to have signed anything. Running it again keeps everything that exists. The command never replaces a device root, because every key is wrapped by it.
 
 Check the result:
 
@@ -40,17 +40,17 @@ keylatch broker status --json
 keylatch doctor
 ```
 
-## Enroll your presence key
+## How presence is checked
 
-Privileged changes (storing a secret, importing policy, adopting, rotating) need proof that a person is at the machine. The broker does not take your word for it: the presence helper, which runs in your login session, signs a challenge with a key that Touch ID or Windows Hello guards, and the broker checks the signature against the public key an administrator enrolled for your account. Only root or an administrator can enroll, so a program running as you cannot register a key of its own and approve itself.
+Privileged changes (storing a secret, importing policy, adopting, rotating) need proof that a person is at the machine. The broker does not take your word for it.
 
-```bash
-sudo keylatch broker enroll-presence --user alice     # macOS: asks the helper in alice's session for its key
-```
+- **macOS** shows the system's own authorization dialog, in your login session, naming the program that asked and the operation. It needs the password of the account at the console, or Touch ID, every time, and remembers nothing. A program running as you cannot answer it, and an authorization that was granted before the dialog is refused. Over SSH, with no login session to show the dialog, the request is refused.
+- **Windows** asks for your account password in a prompt that the system owns. The `keylatch` service starts a small on-demand helper service (`keylatch-prompt`, running as the system account, startable only by the `keylatch` service), which shows the prompt on the secure desktop of your session, like the consent prompt of User Account Control. The prompt names the program that asked and the operation. The typed password goes from the prompt to the helper and from the helper to the `keylatch` service over pipes only the system and that service can open, and the service checks it against your own account. No program running as you ever sees it, and a request that carries a password is not accepted, so a program that asks you for your password itself gets nothing the broker takes. With no interactive session, or no secure desktop, the request is refused after a timeout.
+- **Windows Hello** is stronger still, and required once an administrator has enrolled your Hello key: the gesture signs a challenge with a key that never leaves the machine, and the password is then not accepted for your account. The Hello dialog does not show the operation, and any program running as you can ask for a gesture, so approve a Hello prompt only when you started the operation yourself.
+- An account with a blank password, or one that may not sign in over the network, cannot be checked with a password on Windows: privileged operations report that presence is unavailable for it.
 
 ```powershell
-keylatch-presence.exe public-key > key.pem                                   # as the user
-keylatch broker enroll-presence --user DOMAIN\alice --key-file key.pem       # elevated prompt
+keylatch broker enroll-presence --user DOMAIN\alice --key-file key.pem       # elevated prompt, optional
 ```
 
 Each proof is bound to the digest of one request, is valid for 60 seconds and works once.
@@ -61,7 +61,7 @@ Each proof is bound to the digest of one request, is valid for 60 seconds and wo
 keylatch broker adopt
 ```
 
-Adopt moves your in-user secrets, policy and audit position into the broker exactly as on Linux, and asks for presence through Touch ID or Windows Hello. Every upstream key that sat in your account is listed afterwards and stays marked **rotate recommended** in `keylatch doctor`.
+Adopt moves your in-user secrets, policy and audit position into the broker exactly as on Linux, and asks for presence the way the section above describes. Every upstream key that sat in your account is listed afterwards and stays marked **rotate recommended** in `keylatch doctor`.
 
 ## How it protects
 
@@ -70,8 +70,8 @@ Adopt moves your in-user secrets, policy and audit position into the broker exac
 | Peer identity | The daemon reads the connecting process from the socket (`LOCAL_PEERPID`, the audit token with its PID version) and its start time, so a recycled PID is refused. The code identity and parent are recorded. | The daemon reads the pipe client's process id, the SID of its token and its session. Only user SIDs are served: SYSTEM, service accounts and built-in groups are refused. |
 | Endpoint trust | The client refuses a socket owned by any account except you, root or `_keylatch`. | The client refuses a pipe that another account serves; the server must run as `NT SERVICE\keylatch`. |
 | Per-user partitions | One partition per user id | One partition per account SID |
-| Device root | System keychain, readable by the daemon's code identity | CNG key whose ACL names the service |
-| Presence | Signed challenge from the Secure Enclave key | Signed challenge from the Windows Hello key |
+| Device root | A file only `_keylatch` can read, mode 0400 (the System keychain in a signed build) | CNG key whose ACL names the service |
+| Presence | The system's authorization dialog, evaluated by a root helper | Your account password typed into a system-owned secure-desktop prompt and checked by the service, or a signature from your Windows Hello key |
 
 Policy signing, the key hierarchy, the secret store and the audit log are shared code with the Linux broker.
 
@@ -98,5 +98,6 @@ Tier D5 (`keylatch run --tier D5 <connection> -- <command>`) runs a command in a
 - On Linux the secret reaches the sandbox over an inherited pipe. On macOS and Windows there is no helper process to hand it to, so it is placed directly in the command's environment block by the daemon.
 - The macOS sandbox profile allows only the mach services a command-line tool needs. A tool that needs another system service fails inside the sandbox.
 - Windows loopback exemption for an AppContainer is a machine-wide setting that only an elevated account can change; the daemon removes the entry when the run ends.
-- The user's Windows Hello key and Secure Enclave key cannot be exported or used by another account. Replacing a Mac or reinstalling Windows means enrolling a new key.
+- A Windows Hello key cannot be exported or used by another account. Reinstalling Windows means enrolling a new key.
+- A broker installed by an earlier build kept its device root in the System keychain. `keylatch broker install` moves it into the root file; when the keychain refuses to hand it over, install stops, prints the command that moves it, and never creates a second root.
 - Root on the host and a compromised daemon are outside the model: the daemon is the trusted computing base.

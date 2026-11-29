@@ -121,13 +121,13 @@ func brokerChecks(env llmcontext.Lookup, runner kexec.CommandRunner, probe func(
 			return st
 		})
 	}
-	return []namedCheck{
+	return append([]namedCheck{
 		plain("environment", func(ctx context.Context) Status { return modeRow(state(ctx)) }),
 		row("broker.version", versionRow),
 		row("broker.tpm", tpmRow),
 		row("broker.leftovers", leftoversRow),
 		row("broker.adopted", adoptedRow),
-	}
+	}, smartAppControlChecks()...)
 }
 
 // modeRow reports which mode is active. The daemon mode passes; the in-user
