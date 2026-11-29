@@ -166,28 +166,79 @@ func TestDopplerList_ErrorMapping(t *testing.T) {
 }
 
 func TestDopplerList_ReturnsNamesOnly(t *testing.T) {
-	srv := bkdpServe(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"secrets":{"APP_KEY":{"raw":"hidden-1"},"DB_URL":{"raw":"hidden-2"}}}`))
+	srv := bkdpServe(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v3/configs/config/secrets/names", r.URL.Path)
+		assert.Equal(t, "proj one", r.URL.Query().Get("project"))
+		_, _ = w.Write([]byte(`{"names":["DB_URL","APP_KEY"]}`))
 	})
 	entries, err := bkdpOpen(t, srv.URL).List(context.Background(), "")
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
+	assert.Equal(t, "APP_KEY", entries[0].Path)
+	assert.Equal(t, "DB_URL", entries[1].Path)
 	for _, e := range entries {
 		assert.True(t, e.Exists)
-		assert.NotContains(t, e.Path, "hidden")
 	}
+}
+
+// A 401 or 403 is an access problem, never a missing secret.
+func TestDopplerAccessDeniedIsNotNotFound(t *testing.T) {
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		srv := bkdpServe(t, bkdpStatus(code))
+		b := bkdpOpen(t, srv.URL)
+		ctx := context.Background()
+
+		_, _, err := b.Get(ctx, "K")
+		bkdpNoToken(t, err)
+		assert.NotErrorIs(t, err, backend.ErrNotFound, "Get %d", code)
+		_, err = b.List(ctx, "")
+		bkdpNoToken(t, err)
+		assert.NotErrorIs(t, err, backend.ErrNotFound, "List %d", code)
+		err = b.Delete(ctx, "K")
+		bkdpNoToken(t, err)
+		assert.NotErrorIs(t, err, backend.ErrNotFound, "Delete %d", code)
+		err = b.Set(ctx, "K", []byte("v"), backend.Meta{})
+		bkdpNoToken(t, err)
+		assert.NotErrorIs(t, err, backend.ErrNotFound, "Set %d", code)
+	}
+}
+
+// Error text never carries the token or the response body, even when the
+// service echoes both.
+func TestDopplerErrorsDoNotEchoBodyOrToken(t *testing.T) {
+	echo := func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"messages":["bad token ` + strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") + ` echoed-body-canary"]}`))
+	}
+	b := bkdpOpen(t, bkdpServe(t, echo).URL)
+	ctx := context.Background()
+	_, _, getErr := b.Get(ctx, "K")
+	_, listErr := b.List(ctx, "")
+	delErr := b.Delete(ctx, "K")
+	setErr := b.Set(ctx, "K", []byte("v"), backend.Meta{})
+	for _, err := range []error{getErr, listErr, delErr, setErr} {
+		bkdpNoToken(t, err)
+		assert.NotContains(t, err.Error(), "echoed-body-canary")
+	}
+}
+
+func TestDopplerDeleteUsesTheSingleSecretEndpoint(t *testing.T) {
+	var gotMethod, gotPath, gotName, gotProject, gotConfig string
+	srv := bkdpServe(t, func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		gotName, gotProject, gotConfig = r.URL.Query().Get("name"), r.URL.Query().Get("project"), r.URL.Query().Get("config")
+		w.WriteHeader(http.StatusOK)
+	})
+	require.NoError(t, bkdpOpen(t, srv.URL).Delete(context.Background(), "A&B"))
+	assert.Equal(t, http.MethodDelete, gotMethod)
+	assert.Equal(t, "/v3/configs/config/secret", gotPath)
+	assert.Equal(t, []string{"A&B", "proj one", "dev&x"}, []string{gotName, gotProject, gotConfig})
 }
 
 func TestDopplerDelete_ErrorMapping(t *testing.T) {
 	srv := bkdpServe(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodDelete, r.Method)
-		var body struct {
-			Project string   `json:"project"`
-			Config  string   `json:"config"`
-			Secrets []string `json:"secrets"`
-		}
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-		assert.Equal(t, []string{"K"}, body.Secrets)
+		assert.Equal(t, "K", r.URL.Query().Get("name"))
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 	err := bkdpOpen(t, srv.URL).Delete(context.Background(), "K")

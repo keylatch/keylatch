@@ -34,6 +34,8 @@ type LiveConfig struct {
 	PathPrefix string
 	// Sep joins path segments; "/" when empty.
 	Sep string
+	// Upper upper-cases every path, for services that only accept upper-case names.
+	Upper bool
 }
 
 // RequiredEnvName is the variable that turns a skip into a failure for id.
@@ -59,7 +61,13 @@ func RunLiveCompliance(t *testing.T, cfg LiveConfig) {
 		sep = "/"
 	}
 	run := cfg.PathPrefix + "kltest" + randomHex(t, 6)
-	path := func(parts ...string) string { return run + sep + strings.Join(parts, sep) }
+	path := func(parts ...string) string {
+		p := run + sep + strings.Join(parts, sep)
+		if cfg.Upper {
+			p = strings.ToUpper(p)
+		}
+		return p
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	t.Cleanup(cancel)
 
