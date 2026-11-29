@@ -42,8 +42,8 @@ func TestIsAzureNotFound_Classification(t *testing.T) {
 	assert.False(t, isAzureNotFound(nil))
 	assert.True(t, isAzureNotFound(fmt.Errorf("wrapped: %w", &azcore.ResponseError{StatusCode: 404})))
 	assert.False(t, isAzureNotFound(&azcore.ResponseError{StatusCode: 403}))
-	assert.True(t, isAzureNotFound(errors.New("SecretNotFound: gone")))
-	assert.True(t, isAzureNotFound(errors.New("status 404")))
+	assert.False(t, isAzureNotFound(errors.New("SecretNotFound: gone")), "only the typed status counts")
+	assert.False(t, isAzureNotFound(errors.New("status 404")), "only the typed status counts")
 	assert.False(t, isAzureNotFound(errors.New("connection refused")))
 }
 

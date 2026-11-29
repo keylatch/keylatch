@@ -46,10 +46,19 @@ func newInfisicalTestServer(secrets map[string]string) *httptest.Server {
 			}
 			_ = json.NewEncoder(w).Encode(resp)
 
-		case http.MethodPost:
+		case http.MethodPost, http.MethodPatch:
 			var payload map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_, exists := secrets[name]
+			switch {
+			case r.Method == http.MethodPost && exists:
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			case r.Method == http.MethodPatch && !exists:
+				w.WriteHeader(http.StatusNotFound)
 				return
 			}
 			secrets[name] = payload["secretValue"]

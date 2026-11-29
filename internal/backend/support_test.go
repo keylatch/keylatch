@@ -18,7 +18,7 @@ func TestCheckSupported_EnabledManagersNeedNoOptIn(t *testing.T) {
 
 func TestCheckSupported_RefusesWithoutOptIn(t *testing.T) {
 	t.Setenv(AllowUnsupportedEnv, "")
-	for _, id := range []string{"file", "doppler", "lastpass"} {
+	for _, id := range []string{"file", "doppler", "lastpass", "op-connect"} {
 		err := CheckSupported(id)
 		if !errors.Is(err, ErrUnsupportedBackend) {
 			t.Fatalf("CheckSupported(%q) = %v, want ErrUnsupportedBackend", id, err)
@@ -31,8 +31,8 @@ func TestCheckSupported_RefusesWithoutOptIn(t *testing.T) {
 }
 
 func TestCheckSupported_UnmarkedBackendsIgnoreTheOptIn(t *testing.T) {
-	t.Setenv(AllowUnsupportedEnv, "keeper,proton-pass,op-connect,keychain")
-	for _, id := range []string{"keeper", "proton-pass", "op-connect", "keychain"} {
+	t.Setenv(AllowUnsupportedEnv, "keeper,proton-pass,keychain")
+	for _, id := range []string{"keeper", "proton-pass", "keychain"} {
 		err := CheckSupported(id)
 		if !errors.Is(err, ErrUnsupportedBackend) {
 			t.Fatalf("CheckSupported(%q) = %v, want ErrUnsupportedBackend", id, err)
@@ -77,6 +77,7 @@ func TestUnsupportedError_NamesTheBackendAndItsDoc(t *testing.T) {
 	}{
 		{"file", "docs/backends/moving-off-file.md", AllowUnsupportedEnv + "=file", true},
 		{"doppler", "docs/backends/moving-off-file.md#other-opt-in-backends", AllowUnsupportedEnv + "=doppler", true},
+		{"op-connect", "docs/backends/moving-off-file.md#other-opt-in-backends", AllowUnsupportedEnv + "=op-connect", true},
 		{"keychain", "docs/backends/moving-off-file.md#backends-that-cannot-be-enabled", "", false},
 	}
 	for _, c := range cases {

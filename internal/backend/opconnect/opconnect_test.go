@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,13 +30,22 @@ type opField struct {
 	Value   string `json:"value,omitempty"`
 }
 
+// titleFilter returns the title a `filter=title eq "..."` query asks for, or "".
+func titleFilter(r *http.Request) string {
+	f := r.URL.Query().Get("filter")
+	if !strings.HasPrefix(f, `title eq "`) || !strings.HasSuffix(f, `"`) {
+		return ""
+	}
+	return strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(f[len(`title eq "`) : len(f)-1])
+}
+
 func newTestServer(vaultID string, items []opItem) *httptest.Server {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
-			title := r.URL.Query().Get("title")
+			title := titleFilter(r)
 			var result []opItem
 			for _, it := range items {
 				if title == "" || it.Title == title {

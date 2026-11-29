@@ -219,11 +219,11 @@ func TestSelect_KeychainIsNeverOpened(t *testing.T) {
 }
 
 func TestSelect_OptInCannotEnableUnmarkedBackends(t *testing.T) {
-	for _, id := range []string{"keeper", "proton-pass", "op-connect", "keychain"} {
+	for _, id := range []string{"keeper", "proton-pass", "keychain"} {
 		t.Run(id, func(t *testing.T) {
 			dispatch.ClearCached()
 			defer dispatch.ClearCached()
-			t.Setenv(backend.AllowUnsupportedEnv, "keeper,proton-pass,op-connect,keychain,"+id)
+			t.Setenv(backend.AllowUnsupportedEnv, "keeper,proton-pass,keychain,"+id)
 
 			cfg := tempDirConfig(t)
 			cfg.Backend = id
