@@ -35,7 +35,7 @@ const alt = 'keylatch demo: an agent run through the local gateway';
     perspective: 1600px;
   }
   .frame {
-    transform-origin: 50% 0%;
+    transform-origin: 50% 30%;
   }
   video,
   img {
@@ -50,6 +50,10 @@ const alt = 'keylatch demo: an agent run through the local gateway';
     @media (prefers-reduced-motion: no-preference) {
       .frame {
         animation: tilt linear both;
+      }
+      /* A separate rule keeps the minifier from folding the timeline into the
+         animation shorthand, which browsers do not read there yet. */
+      .stage .frame {
         animation-timeline: scroll(root);
         animation-range: 0 70vh;
       }
@@ -60,7 +64,7 @@ const alt = 'keylatch demo: an agent run through the local gateway';
       transform: none;
     }
     to {
-      transform: rotateX(22deg) skewY(-2deg) scale(0.94);
+      transform: rotateX(16deg) rotateY(-12deg) rotateZ(3deg) scale(0.94);
     }
   }
 </style>

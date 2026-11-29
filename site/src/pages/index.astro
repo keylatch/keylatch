@@ -117,7 +117,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     padding: 0 1.5rem;
   }
   main {
-    padding-bottom: 5rem;
+    padding-bottom: var(--section-gap);
   }
   a {
     color: var(--primary);
@@ -130,8 +130,16 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.875rem;
   }
+  :root {
+    --section-gap: 8rem;
+  }
+  @media (max-width: 56rem) {
+    :root {
+      --section-gap: 5rem;
+    }
+  }
   section {
-    padding: 5rem 0 0;
+    padding: var(--section-gap) 0 0;
   }
   h1,
   h2,
@@ -185,7 +193,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     color: var(--foreground);
   }
   .hero {
-    padding-top: 3rem;
+    padding-top: 5rem;
     text-align: center;
   }
   .hero h1 {
