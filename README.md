@@ -23,7 +23,11 @@ Never add `keylatch` to Claude Code's `sandbox.excludedCommands`: an excluded `k
 
 ## Install
 
-Keylatch ships as a **CLI** (macOS, Windows, Linux) and a **Docker image**. `keylatch ui` opens the browser GUI. No desktop installer is shipped.
+Keylatch ships as a **CLI** (macOS, Windows, Linux), a **Docker image** and a **desktop app**. `keylatch ui` opens the same GUI in your browser.
+
+### Desktop app
+
+Final releases that include the desktop app attach a notarized universal `.dmg` for macOS, a signed `-setup.exe` for Windows, and an `.AppImage`, `.deb` and `.rpm` for Linux. Each one is cosign-signed, listed in `keylatch-desktop-<version>_checksums.txt` and covered by the release's SLSA provenance. See [Desktop app](docs/desktop-app.md#install) for install steps and [Verifying releases](docs/verifying-releases.md#step-5-verify-a-desktop-installer) for the checks. The desktop app does not update itself.
 
 ### Homebrew (macOS / Linux)
 

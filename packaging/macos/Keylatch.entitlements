@@ -1,31 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- macOS Hardened Runtime entitlements for Keylatch.app
-     Required for Apple notarisation. Follows the security policy: no keychain
-     access, no user-selected file access. Only network client is needed for
-     the loopback API and update manifest fetch. -->
+<!-- Hardened Runtime entitlements for Keylatch.app (Developer ID distribution).
+
+     Notarization requires the Hardened Runtime, which codesign enables with
+     the runtime option; this file grants none of its exceptions.
+
+     The App Sandbox is deliberately off. It is a Mac App Store requirement,
+     not a Developer ID one, and the bundled keylatchd sidecar inherits it: a
+     sandboxed sidecar cannot reach ~/.config/keylatch, its Unix sockets or the
+     password-manager CLIs (op, bw) it calls. No keychain-access-groups or file
+     entitlements are granted. -->
 <plist version="1.0">
 <dict>
-  <!-- Hardened Runtime — required for notarisation. -->
   <key>com.apple.security.cs.allow-jit</key>
   <false/>
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <false/>
   <key>com.apple.security.cs.disable-library-validation</key>
   <false/>
-
-  <!-- App Sandbox — enables the macOS security sandbox. -->
-  <key>com.apple.security.app-sandbox</key>
-  <true/>
-
-  <!-- Network client — required for loopback API and update fetch. -->
-  <key>com.apple.security.network.client</key>
-  <true/>
-
-  <!-- NO filesystem entitlements — the shell does not read/write
-       user files or the Keychain. -->
-  <!-- com.apple.security.files.user-selected.read-write: absent (intentional) -->
-  <!-- com.apple.security.keychain-access-groups: absent (intentional) -->
+  <key>com.apple.security.cs.allow-dyld-environment-variables</key>
+  <false/>
 </dict>
 </plist>
