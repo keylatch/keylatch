@@ -18,9 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops` are supported backends and open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. Each passes a live compliance suite in CI against a Vault dev server, a Secrets Manager emulator and files written by the `sops` tool. `docs/backends.md` lists what supported requires and why each other backend is not supported yet.
 - `backends.<id>.ambient_credentials` lets `aws-sm`, `gcp-sm` and `azure-kv` use their SDK's default credential chain (instance role, workload identity, SSO, a profile). `KEYLATCH_AWS_SM_ENDPOINT` points `aws-sm` at a VPC endpoint or emulator.
+- `keylatch gateway token create --out FILE` writes the token alone, atomically, with mode 0600, creating a missing parent directory with 0700 and refusing a symlink or non-regular file. `--save` also stores it in the configured backend at `default/gateway/ACTOR/token`; revoke removes that entry. A token whose file or backend write fails is revoked at once.
 
 ### Changed
 
+- `keylatch gateway token create --ttl` refuses a lifetime above 1h instead of silently shortening it, so a script asking for `--ttl 720h` fails loudly rather than getting a token that dies after an hour.
+- `keylatch gateway token create --quiet` prints only the token, on one line.
+- `keylatch gateway token revoke` accepts a full accessor and the accessor prefix `token list` prints (both said `token: not found` before), and an actor name: several matches are listed and refused unless `--all` or `--keep-newest` is given.
 - **Breaking:** `vault`, `aws-sm`, `doppler`, `infisical`, `op-connect` and `azure-kv` refuse plain `http` to a host that is not loopback, and no backend follows an HTTP redirect with its token.
 - **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
 - **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.

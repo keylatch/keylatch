@@ -45,8 +45,11 @@ const (
 	ActionMigrateImport Action = "migrate.import"
 	ActionBrokerExport  Action = "broker.export"
 
-	// ActionBackupExport records a backup written.
-	ActionBackupExport Action = "backup.export"
+	// ActionConfigBackup records a configuration backup written, and
+	// ActionConfigRestore one put back. Both carry file counts, never paths
+	// or content.
+	ActionConfigBackup  Action = "config.backup"
+	ActionConfigRestore Action = "config.restore"
 
 	// ActionRunDecided records the daemon's decision on a socket request that
 	// runs something: tier, where the child runs, caller kind and harness,
