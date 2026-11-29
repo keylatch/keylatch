@@ -53,45 +53,19 @@ and provenance checks.
 
 ## Docker
 
-The `keylatch` CLI is available as a minimal image. **It ships only the CLI —
-there is no `keylatchd` sidecar binary or desktop shell in the container.**
+The image runs the keylatch gateway against the Bitwarden or 1Password vault you already use,
+with no secret store of its own. Agents in other containers or VMs get short-lived session
+tokens from it. It bundles the Bitwarden CLI; 1Password users add `op` with a two-line
+Dockerfile.
 
 ```bash
 docker pull ghcr.io/keylatch/keylatch:latest
 ```
 
-The image runs as the `nonroot` user (UID 65532, distroless), so credential
-and config paths must live under that user's home directory, not `/root`.
-Point `KEYLATCH_CONFIG_DIR` at a persisted volume:
-
-```bash
-docker run --rm \
-  -e KEYLATCH_CONFIG_DIR=/home/nonroot/.keylatch \
-  -v keylatch-data:/home/nonroot/.keylatch \
-  ghcr.io/keylatch/keylatch:latest doctor --json
-```
-
-To use the browser UI, opt in to a non-loopback listen address explicitly and
-publish the port — the entrypoint requires a subcommand (running the image
-with no subcommand just prints `--help` and exits):
-
-```bash
-docker run --rm \
-  -e KEYLATCH_CONFIG_DIR=/home/nonroot/.keylatch \
-  -v keylatch-data:/home/nonroot/.keylatch \
-  -e KEYLATCH_UI_LISTEN=0.0.0.0:7890 \
-  -p 7890:7890 \
-  ghcr.io/keylatch/keylatch:latest ui
-```
-
-`KEYLATCH_UI_LISTEN` refuses to bind a non-loopback address automatically
-when an LLM session is detected inside the container.
-
-**What works in-container:** cloud backends reachable over plain HTTPS
-(`aws-sm`, `vault`; opt-in only, see [moving off the file backend](backends/moving-off-file.md)).
-**What does not work:** any CLI-driven backend the distroless image does not
-ship a binary for, including the supported `op` and `bw`. Use a native install
-for those.
+The image runs as UID 65532 (distroless, no shell), keeps configuration and keylatch's own keys
+on a volume at `/home/nonroot/.keylatch`, and starts `gateway up` by default. Pin a release tag
+rather than `latest`. The compose recipe, setup through `docker compose exec`, token issuance,
+tags and upgrades are in [Container + CLI](docker.md).
 
 ## Verify the installation
 
