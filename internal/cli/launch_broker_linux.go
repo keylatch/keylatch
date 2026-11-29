@@ -1,9 +1,10 @@
+//go:build linux
+
 package cli
 
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -112,21 +113,4 @@ func confirmScope(pid int, want string) error {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return fmt.Errorf("launch: the harness runs in %q, not in its registered scope %q; stopping it", got, want)
-}
-
-// verifyBrokerTicket asks the daemon whether raw is a ticket it issued to this
-// user, and reports the launcher process the ticket is bound to.
-func verifyBrokerTicket(env llmcontext.Lookup, raw string) (llmcontext.Ticket, error) {
-	bc, err := dialRawBroker(env)
-	if err != nil {
-		return llmcontext.Ticket{}, err
-	}
-	resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpSessionVerify, Ticket: raw})
-	if err != nil {
-		return llmcontext.Ticket{}, err
-	}
-	if !resp.OK || resp.Session == nil {
-		return llmcontext.Ticket{}, errors.Join(llmcontext.ErrTicketInvalid, errors.New(resp.Error))
-	}
-	return llmcontext.Ticket{PID: resp.Session.PID, ProcessStart: resp.Session.Start}, nil
 }

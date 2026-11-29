@@ -67,6 +67,10 @@ Every human-only operation that has an observable effect is shown refused with n
 
 A process that an agent does not spawn itself is not traced back to the agent. If an agent asks `systemd-run --user`, D-Bus activation, cron, `at` or `ssh localhost` to start a process, that process lives in another cgroup, descends from the user manager, sshd or cron instead of the launcher, and carries no ticket, so the broker classifies it as host, not agent. A host peer still cannot perform human-only actions: those need a presence proof that only the person at the machine can approve. If the daemon cannot read other users' processes in /proc (a hidepid mount without the daemon's group), it cannot prove ancestry. It logs this at start, and every process of a user with a launched agent session then counts as an agent. Mounting /proc with gid= set to a group the daemon belongs to restores ancestry checks.
 
+### Windows
+
+On Windows a launched agent is a process in the job object the broker created for the session, and a process cannot leave it. A process the harness gets started outside the job (through Task Scheduler, WMI, DCOM or service activation) is not in the job, so the broker classifies it as host, not agent. A host peer still needs a presence proof for every human-only action. While the user has a session job, a peer whose job membership cannot be read counts as an agent.
+
 ## What only a real install proves
 
 The in-process tests prove the gates and the real classifier and presence-proof code. They do not prove the peer identity (`SO_PEERCRED`, the macOS audit token, the Windows pipe), the cgroup of a process that moved itself, or the platform presence method (polkit, Touch ID, Windows Hello). `tests/broker/misclassified_test.go` runs the CLI against an installed broker with no presence rule and checks that nothing changes.

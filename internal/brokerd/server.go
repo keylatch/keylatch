@@ -90,6 +90,8 @@ type Server struct {
 	presence *Presence
 	sessions *Sessions
 	callers  *callerkind.Classifier
+	// sessionExt lets the platform serve session operations; see bindSessions.
+	sessionExt func(control.Extension) control.Extension
 
 	mu    sync.Mutex
 	parts map[uint32]*partition
@@ -156,10 +158,12 @@ func New(cfg Config) (*Server, error) {
 	}
 	proofs := NewProofs(cfg.Now)
 	sessions := NewSessions(ticketKey, cfg.Now)
+	sessionExt := bindSessions(&cfg, sessions)
 	s := &Server{
 		cfg:            cfg,
 		proofs:         proofs,
 		sessions:       sessions,
+		sessionExt:     sessionExt,
 		presence:       &Presence{Method: cfg.Presence, Proofs: proofs, Audit: cfg.Audit},
 		callers:        &callerkind.Classifier{NoHuman: true, AgentScope: sessions.InAgentScope},
 		parts:          map[uint32]*partition{},
@@ -313,7 +317,7 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 		Decide:          enforce.New(env.lookup).Decide,
 		Gate:            pol.Gate,
 		Ticket:          s.sessions.VerifyTicket,
-		Extension:       &admin{s: s, p: p},
+		Extension:       s.sessionExt(&admin{s: s, p: p}),
 		Keys:            keyService,
 		KeyAdmin:        keyAdmin,
 		KeyPeerPresence: s.keyPresence(uid),

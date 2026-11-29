@@ -231,6 +231,9 @@ type SessionInfo struct {
 	Ticket string `json:"ticket,omitempty"`
 	PID    int    `json:"pid,omitempty"`
 	Start  uint64 `json:"start,omitempty"`
+	// Job names the job object the Windows broker created for the session. The
+	// launcher assigns the harness to it before the harness runs.
+	Job string `json:"job,omitempty"`
 }
 
 var (
