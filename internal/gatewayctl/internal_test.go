@@ -3,6 +3,10 @@ package gatewayctl
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -78,5 +82,30 @@ func TestClipBoundsAndFlattensAnError(t *testing.T) {
 	}
 	if n := len([]rune(got)); n > maxErrorLen+1 {
 		t.Errorf("clip kept %d runes", n)
+	}
+}
+
+func TestLogSinceKeepsTheLastLinesWithinTheCaps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.log")
+	var b strings.Builder
+	b.WriteString("old line\n")
+	for i := 0; i < 50; i++ {
+		fmt.Fprintf(&b, "line %02d\n", i)
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := logSince(path, int64(len("old line\n")))
+	lines := strings.Split(got, "\n")
+	if len(lines) != maxLogLines || lines[len(lines)-1] != "line 49" || strings.Contains(got, "old line") {
+		t.Errorf("logSince kept %d lines, last %q", len(lines), lines[len(lines)-1])
+	}
+}
+
+func TestAFailedStartKeepsTheGatewayLogLines(t *testing.T) {
+	rec := httptest.NewRecorder()
+	fail(rec, &StartError{Reason: "the gateway stopped while starting", Log: "first problem\nsecond problem"})
+	if !strings.Contains(rec.Body.String(), `first problem\nsecond problem`) {
+		t.Errorf("body = %s", rec.Body)
 	}
 }

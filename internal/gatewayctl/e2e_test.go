@@ -85,7 +85,7 @@ func (g *inProcessGateway) Launch(_ context.Context, _ string) (<-chan error, fu
 	return exited, cancel, gateway.WritePID(paths.GatewayPID(g.env), idle.Process.Pid)
 }
 
-func (g *inProcessGateway) Terminate(pidPath string) error {
+func (g *inProcessGateway) Terminate(int) error {
 	g.mu.Lock()
 	cancel, done, idle := g.cancel, g.done, g.idle
 	g.mu.Unlock()
@@ -93,7 +93,7 @@ func (g *inProcessGateway) Terminate(pidPath string) error {
 	<-done
 	_ = idle.Process.Kill()
 	_, _ = idle.Process.Wait()
-	return gateway.RemovePID(pidPath)
+	return nil
 }
 
 // recordingTransport keeps every response body the UI server sends, so the

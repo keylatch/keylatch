@@ -159,6 +159,8 @@ func fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	var unsupported *backend.UnsupportedError
 	switch {
+	case errors.Is(err, ErrAuditUnavailable):
+		status = http.StatusServiceUnavailable
 	case errors.Is(err, token.ErrTokenNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnknownBackend):
@@ -172,5 +174,10 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		status = http.StatusGatewayTimeout
 	}
-	reply(w, status, map[string]string{"error": clip(err.Error())})
+	msg := clip(err.Error())
+	var start *StartError
+	if errors.As(err, &start) {
+		msg = clip(start.Reason) + "\n" + start.Log
+	}
+	reply(w, status, map[string]string{"error": msg})
 }

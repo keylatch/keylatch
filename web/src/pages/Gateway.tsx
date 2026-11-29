@@ -54,9 +54,9 @@ export function Gateway() {
             <p role="status" className="text-sm text-emerald-600">The backend opened and answered.</p>
           )}
           {backend.check && !backend.check.ok && (
-            <p role="alert" className="text-sm text-destructive">{backend.check.error ?? 'The backend did not answer.'}</p>
+            <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{backend.check.error ?? 'The backend did not answer.'}</p>
           )}
-          {backend.error && <p role="alert" className="text-sm text-destructive">{backend.error}</p>}
+          {backend.error && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{backend.error}</p>}
         </CardContent>
       </Card>
 
@@ -94,7 +94,7 @@ export function Gateway() {
               {gateway.status.active_tokens} active {gateway.status.active_tokens === 1 ? 'token' : 'tokens'}
             </p>
           )}
-          {gateway.error && <p role="alert" className="text-sm text-destructive">{gateway.error}</p>}
+          {gateway.error && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{gateway.error}</p>}
         </CardContent>
       </Card>
     </div>

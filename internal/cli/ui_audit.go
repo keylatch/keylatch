@@ -6,5 +6,12 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 )
 
-// RecordAuditEvent writes an event to the audit log for the UI server, which acts for a person at a window; a log that cannot be opened loses the event.
-func RecordAuditEvent(ctx context.Context, ev audit.Event) { recordEvent(ctx, ev) }
+// RecordAuditEvent writes an event to the audit log for the UI server and reports a log that cannot be opened or written.
+func RecordAuditEvent(ctx context.Context, ev audit.Event) error {
+	l, cleanup, err := openAuditLoggerFn()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return l.Log(ctx, ev)
+}

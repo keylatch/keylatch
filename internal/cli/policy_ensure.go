@@ -24,7 +24,7 @@ func EnsureDefaultPolicy(env llmcontext.Lookup) error {
 			return err
 		}
 	}
-	// The rules file goes last: its presence marks the policy as complete, and a failed install is removed.
+	// The rules file goes last, as its presence marks the policy complete; a failed install is removed.
 	examples := filepath.Join(filepath.Dir(policyPath), "policy.examples")
 	_, examplesErr := os.Lstat(examples)
 	rollback := func() {

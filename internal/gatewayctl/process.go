@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 )
 
@@ -14,11 +13,11 @@ import (
 type Process interface {
 	// Launch starts the gateway with output appended to logPath; exited reports an early exit and abort kills a stalled start.
 	Launch(ctx context.Context, logPath string) (exited <-chan error, abort func(), err error)
-	// Terminate asks the gateway recorded in the PID file to exit.
-	Terminate(pidPath string) error
+	// Terminate asks the verified gateway process pid to exit.
+	Terminate(pid int) error
 }
 
-// childEnvKeys are the settings the gateway child must see as the service does, since a lookup cannot be enumerated.
+// childEnvKeys are the settings the child must see as the service does, since a lookup cannot be listed.
 var childEnvKeys = []string{
 	"XDG_CONFIG_HOME", "KEYLATCH_BACKEND", "KEYLATCH_CONFIG_DIR", "KEYLATCH_CONFIG", "KEYLATCH_VAULT_PATH",
 	"KEYLATCH_AUDIT_PATH", "KEYLATCH_AUDIT_SALT_PATH", "KEYLATCH_AUDIT_KEY_PATH", "KEYLATCH_POLICY_PATH",
@@ -77,4 +76,4 @@ func (p execProcess) childEnv() []string {
 	return env
 }
 
-func (execProcess) Terminate(pidPath string) error { return gateway.SendTerm(pidPath) }
+func (execProcess) Terminate(pid int) error { return terminateProcess(pid) }

@@ -48,10 +48,17 @@ func runHelperGateway() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	go func() { _ = http.Serve(ln, mux) }()
+	mode := os.Getenv(helperEnv)
+	if mode == "stubborn" {
+		signal.Ignore(syscall.SIGTERM)
+		select {}
+	}
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	<-term
-	_ = os.Remove(pidPath)
+	if mode != "leaky" {
+		_ = os.Remove(pidPath)
+	}
 }
 
 func useHelperGateway(t *testing.T, mode string) *gatewayctl.Service {
@@ -163,35 +170,50 @@ func TestStopRefusesItsOwnAndItsParentProcess(t *testing.T) {
 	}
 }
 
-func TestStopReportsAGatewayThatWillNotExit(t *testing.T) {
-	svc := useHelperGateway(t, "serve")
+func TestStopRemovesThePidFileOnlyOnceTheGatewayIsGone(t *testing.T) {
+	svc := useHelperGateway(t, "leaky")
+	if _, err := svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.Stop(context.Background())
+	if err != nil || st.Running {
+		t.Fatalf("Stop = %+v, %v", st, err)
+	}
+	if _, err := os.Stat(paths.GatewayPID(os.Getenv)); !os.IsNotExist(err) {
+		t.Errorf("the PID file of a stopped gateway must be removed, stat err = %v", err)
+	}
+}
+
+func TestStopKeepsThePidFileWhenTheGatewayIgnoresTheSignal(t *testing.T) {
+	t.Setenv(helperEnv, "stubborn")
+	t.Setenv("KEYLATCH_CONFIG_DIR", t.TempDir())
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", freeAddr(t))
+	exe, _ := os.Executable()
+	svc := gatewayctl.New(gatewayctl.Options{
+		Env: os.Getenv, SigningKey: fixedKey(t), Exe: exe, StopTimeout: 400 * time.Millisecond,
+		Verify: func(context.Context, int) (bool, bool) { return true, true },
+	})
 	if _, err := svc.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	pid, _ := gateway.IsRunning(paths.GatewayPID(os.Getenv))
 	t.Cleanup(func() {
 		if p, err := os.FindProcess(pid); err == nil {
-			_ = p.Signal(syscall.SIGTERM)
+			_ = p.Kill()
 		}
 	})
-	stubborn := gatewayctl.New(gatewayctl.Options{
-		Env: os.Getenv, SigningKey: fixedKey(t),
-		Process: noTerminate{}, Verify: func(context.Context, int) (bool, bool) { return true, true },
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
-	defer cancel()
-	if _, err := stubborn.Stop(ctx); err == nil {
-		t.Fatal("Stop must not report success while the gateway still runs")
+
+	st, err := svc.Stop(context.Background())
+	if !errors.Is(err, gatewayctl.ErrStillRunning) {
+		t.Fatalf("Stop error = %v, want ErrStillRunning", err)
+	}
+	if !st.Running {
+		t.Error("a gateway that is still running must be reported as running")
+	}
+	if _, err := os.Stat(paths.GatewayPID(os.Getenv)); err != nil {
+		t.Errorf("the PID file of a running gateway must stay: %v", err)
 	}
 }
-
-// noTerminate is a Process whose gateway ignores the request to stop.
-type noTerminate struct{}
-
-func (noTerminate) Launch(context.Context, string) (<-chan error, func(), error) {
-	return nil, nil, errors.New("not used")
-}
-func (noTerminate) Terminate(string) error { return nil }
 
 func TestTheGatewayChildGetsTheServicesSettings(t *testing.T) {
 	// The process environment names no config dir; only the service's lookup does.

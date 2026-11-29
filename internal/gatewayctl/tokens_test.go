@@ -163,6 +163,30 @@ func TestARefusedApprovalIsAudited(t *testing.T) {
 	}
 }
 
+func TestNoTokenIsIssuedWhenTheAuditLogCannotBeWritten(t *testing.T) {
+	a := &approver{recordErr: errors.New("disk full")}
+	svc := newTokenService(t, a)
+	if _, err := svc.Issue(context.Background(), validRequest()); !errors.Is(err, gatewayctl.ErrAuditUnavailable) {
+		t.Fatalf("Issue error = %v, want ErrAuditUnavailable", err)
+	}
+	if toks, _ := svc.Tokens(); len(toks) != 0 {
+		t.Errorf("a token was issued without an audit trail: %v", toks)
+	}
+}
+
+func TestADenialAfterATimeoutIsStillAudited(t *testing.T) {
+	a := &approver{err: context.DeadlineExceeded}
+	svc := newTokenService(t, a)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.Issue(ctx, validRequest()); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	if len(a.events) != 1 || a.ctxErrs[0] != nil {
+		t.Errorf("the denial must be written with a live context: events=%d ctxErrs=%v", len(a.events), a.ctxErrs)
+	}
+}
+
 func TestRevokeEndsTheToken(t *testing.T) {
 	svc := newTokenService(t, &approver{})
 	issued, err := svc.Issue(context.Background(), validRequest())

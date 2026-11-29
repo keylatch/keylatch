@@ -126,13 +126,20 @@ type approver struct {
 	err       error
 	summaries []string
 	events    []audit.Event
+	recordErr error
+	ctxErrs   []error
 }
 
 // record keeps the audit events a service writes.
-func (a *approver) record(_ context.Context, ev audit.Event) {
+func (a *approver) record(ctx context.Context, ev audit.Event) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.recordErr != nil {
+		return a.recordErr
+	}
+	a.ctxErrs = append(a.ctxErrs, ctx.Err())
 	a.events = append(a.events, ev)
+	return nil
 }
 
 func (a *approver) approve(_ context.Context, _ presence.Action, summary string) error {

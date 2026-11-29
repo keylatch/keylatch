@@ -36,6 +36,8 @@ var (
 	ErrAlreadyRunning = errors.New("the gateway is already running")
 	// ErrNotVerified is returned by Stop when the PID file's process is not confirmed as the gateway.
 	ErrNotVerified = errors.New("the process in the gateway PID file could not be confirmed as the Keylatch gateway; it was not stopped and its PID file was left in place")
+	// ErrAuditUnavailable is returned by Issue when the audit log cannot record the decision.
+	ErrAuditUnavailable = errors.New("the audit log cannot be written, so no token was issued")
 	// ErrStillRunning is returned by Stop when the gateway ignores the request to exit.
 	ErrStillRunning = errors.New("the gateway did not exit when asked to stop")
 	// ErrPresenceUnavailable means no platform prompt exists to approve a token.
@@ -64,8 +66,10 @@ type Options struct {
 	Backends BackendOps
 	// Verify reports whether pid is a running `gateway` command of Keylatch; nil selects the platform probe.
 	Verify func(ctx context.Context, pid int) (matched, checked bool)
-	// Record writes an audit event; nil drops them.
-	Record func(ctx context.Context, ev audit.Event)
+	// StopTimeout bounds how long Stop waits for the gateway to exit; zero means five seconds.
+	StopTimeout time.Duration
+	// Record writes an audit event; nil drops them. A token is not issued when its events cannot be written.
+	Record func(ctx context.Context, ev audit.Event) error
 }
 
 // Service holds the gateway lifecycle and token operations.
@@ -78,6 +82,9 @@ type Service struct {
 func New(opts Options) *Service {
 	if opts.Backends == nil {
 		opts.Backends = LocalBackends{Env: opts.Env}
+	}
+	if opts.StopTimeout == 0 {
+		opts.StopTimeout = 5 * time.Second
 	}
 	if opts.Process == nil {
 		opts.Process = execProcess{exe: opts.Exe, env: opts.Env}
@@ -218,10 +225,10 @@ func (s *Service) Start(ctx context.Context) (GatewayStatus, error) {
 	for {
 		select {
 		case err := <-exited:
-			return s.Status(), fmt.Errorf("the gateway stopped while starting (%v): %s", err, logSince(logPath, size))
+			return s.Status(), &StartError{Reason: fmt.Sprintf("the gateway stopped while starting (%v)", err), Log: logSince(logPath, size)}
 		case <-deadline:
 			abort()
-			return s.Status(), fmt.Errorf("the gateway did not answer in time: %s", logSince(logPath, size))
+			return s.Status(), &StartError{Reason: "the gateway did not answer in time", Log: logSince(logPath, size)}
 		case <-ctx.Done():
 			return s.Status(), ctx.Err()
 		case <-tick.C:
@@ -242,21 +249,37 @@ func healthy(base string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
-// logSince returns what the gateway wrote to its log after offset, trimmed to
-// the last few lines.
+// StartError is a failed start with the gateway's own log output kept as lines.
+type StartError struct {
+	Reason string
+	Log    string
+}
+
+func (e *StartError) Error() string { return e.Reason + ": " + e.Log }
+
+const (
+	maxLogLines = 20
+	maxLogBytes = 4096
+)
+
+// logSince returns the last lines the gateway wrote to its log after offset, capped in lines and bytes.
 func logSince(path string, offset int64) string {
 	data, err := os.ReadFile(path)
 	if err != nil || int64(len(data)) <= offset {
 		return "no output"
 	}
-	text := strings.TrimSpace(string(data[offset:]))
-	if len(text) > 800 {
-		text = text[len(text)-800:]
+	lines := strings.Split(strings.TrimSpace(string(data[offset:])), "\n")
+	if len(lines) > maxLogLines {
+		lines = lines[len(lines)-maxLogLines:]
+	}
+	text := strings.Join(lines, "\n")
+	if len(text) > maxLogBytes {
+		text = text[len(text)-maxLogBytes:]
 	}
 	return text
 }
 
-// Stop ends the gateway once the PID file's process is confirmed as a Keylatch `gateway` command. It reports success only when the process is gone.
+// Stop signals the one PID it confirmed as a Keylatch `gateway` command and removes the PID file only once that process is gone.
 func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -271,11 +294,15 @@ func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 	if matched, checked := s.opts.Verify(ctx, pid); !checked || !matched {
 		return s.Status(), ErrNotVerified
 	}
-	if err := s.opts.Process.Terminate(pidPath); err != nil {
+	if err := s.opts.Process.Terminate(pid); err != nil {
 		return s.Status(), err
 	}
-	for range 50 {
-		if _, still := gateway.IsRunning(pidPath); !still {
+	deadline := time.Now().Add(s.opts.StopTimeout)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			if err := gateway.RemovePID(pidPath); err != nil {
+				return s.Status(), err
+			}
 			return s.Status(), nil
 		}
 		select {
@@ -294,10 +321,12 @@ func (s *Service) ChooseBackend(ctx context.Context, name string) error {
 	return s.opts.Backends.Choose(ctx, name)
 }
 
-func (s *Service) record(ctx context.Context, ev audit.Event) {
-	if s.opts.Record != nil {
-		s.opts.Record(ctx, ev)
+// record writes ev detached from ctx's cancellation, so a refusal caused by a timeout is still logged.
+func (s *Service) record(ctx context.Context, ev audit.Event) error {
+	if s.opts.Record == nil {
+		return nil
 	}
+	return s.opts.Record(context.WithoutCancel(ctx), ev)
 }
 
 // TokenInfo is a token record without its secret.
@@ -399,10 +428,12 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 	ttl := time.Duration(req.TTLMinutes) * time.Minute
 	summary := fmt.Sprintf("Allow gateway token for %q: %s, ttl %s, max uses %d", req.Actor, strings.Join(req.Capabilities, ", "), ttl, req.MaxUses)
 	if err := s.opts.Approve(ctx, presence.ActionGatewayToken, summary); err != nil {
-		s.record(ctx, presenceEvent(summary, err))
+		_ = s.record(ctx, presenceEvent(summary, err))
 		return IssuedToken{}, err
 	}
-	s.record(ctx, presenceEvent(summary, nil))
+	if err := s.record(ctx, presenceEvent(summary, nil)); err != nil {
+		return IssuedToken{}, fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
+	}
 	key, err := s.opts.SigningKey(false)
 	if err != nil {
 		return IssuedToken{}, fmt.Errorf("gateway signing key: %w", err)
@@ -420,9 +451,12 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 	if err != nil {
 		return IssuedToken{}, err
 	}
-	s.record(ctx, audit.Event{Action: audit.ActionTokenIssue, Outcome: audit.OutcomeOK, Extra: map[string]any{
+	if err := s.record(ctx, audit.Event{Action: audit.ActionTokenIssue, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"actor": req.Actor, "capabilities": req.Capabilities, "token_id": t.ID, "accessor": t.Accessor, "caller_kind": string(callerkind.Human),
-	}})
+	}}); err != nil {
+		_ = token.Revoke(t.ID, paths.GatewayTokens(s.opts.Env), key)
+		return IssuedToken{}, fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
+	}
 	return IssuedToken{
 		TokenInfo: info(*t),
 		Token:     jwt,
@@ -456,7 +490,7 @@ func (s *Service) Revoke(ctx context.Context, id string) error {
 	if err := token.Revoke(id, paths.GatewayTokens(s.opts.Env), key); err != nil {
 		return err
 	}
-	s.record(ctx, audit.Event{Action: audit.ActionTokenRevoke, Outcome: audit.OutcomeOK, Extra: map[string]any{
+	_ = s.record(ctx, audit.Event{Action: audit.ActionTokenRevoke, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"token_id": id, "caller_kind": string(callerkind.Human),
 	}})
 	return nil
