@@ -60,6 +60,9 @@ type Options struct {
 type AzureKeyVaultBackend struct {
 	vaultName string
 	client    AzureSecretsClient
+
+	// pollEvery and pollTimeout bound the wait for a recovered secret; tests shorten them.
+	pollEvery, pollTimeout time.Duration
 }
 
 // sdkClientWrapper wraps the Azure SDK client to satisfy AzureSecretsClient.
@@ -104,6 +107,11 @@ func (p *sdkPagerWrapper) NextPage(ctx context.Context) (azsecrets.ListSecretPro
 // were configured.
 var ErrNoCredentials = errors.New("azure-kv backend: no credentials: set tenant_id and client_id and store the client secret with 'keylatch backend login azure-kv', or set backends.azurekv.ambient_credentials to true to use managed identity")
 
+const (
+	defaultPollEvery   = 500 * time.Millisecond
+	defaultPollTimeout = 90 * time.Second
+)
+
 // ErrInvalidName means the secret name is not one Key Vault accepts: 1 to 127
 // letters, digits or '-'.
 var ErrInvalidName = errors.New("azure-kv: invalid secret name (use 1-127 letters, digits or '-')")
@@ -127,8 +135,10 @@ func Open(opts Options) (*AzureKeyVaultBackend, error) {
 
 	if opts.Client != nil {
 		return &AzureKeyVaultBackend{
-			vaultName: vaultName,
-			client:    opts.Client,
+			vaultName:   vaultName,
+			client:      opts.Client,
+			pollEvery:   defaultPollEvery,
+			pollTimeout: defaultPollTimeout,
 		}, nil
 	}
 
@@ -158,8 +168,10 @@ func Open(opts Options) (*AzureKeyVaultBackend, error) {
 	}
 
 	return &AzureKeyVaultBackend{
-		vaultName: vaultName,
-		client:    &sdkClientWrapper{inner: inner},
+		vaultName:   vaultName,
+		client:      &sdkClientWrapper{inner: inner},
+		pollEvery:   defaultPollEvery,
+		pollTimeout: defaultPollTimeout,
 	}, nil
 }
 
@@ -215,47 +227,54 @@ func (b *AzureKeyVaultBackend) Set(ctx context.Context, name string, value []byt
 	strVal := string(value)
 	params := azsecrets.SetSecretParameters{Value: &strVal}
 	_, err := b.client.SetSecret(ctx, name, params, nil)
-	if isStatus(err, http.StatusConflict) {
-		recovered, rerr := b.recover(ctx, name)
+	if !isStatus(err, http.StatusConflict) {
+		if err != nil {
+			return fmt.Errorf("azure-kv Set %q: %w", name, err)
+		}
+		return nil
+	}
+
+	recovered, rerr := b.recover(ctx, name)
+	if !recovered {
 		if rerr != nil {
 			return fmt.Errorf("azure-kv Set %q: recover deleted secret: %w", name, rerr)
 		}
-		if recovered {
-			_, err = b.client.SetSecret(ctx, name, params, nil)
-		}
-	}
-	if err != nil {
 		return fmt.Errorf("azure-kv Set %q: %w", name, err)
+	}
+	if rerr == nil {
+		_, rerr = b.client.SetSecret(ctx, name, params, nil)
+	}
+	if rerr != nil {
+		return fmt.Errorf("azure-kv Set %q: the deleted secret was recovered with its old value restored, but the new value was not written: %w", name, rerr)
 	}
 	return nil
 }
 
-// recover waits for a recovered secret by polling, as the vault finishes recovery asynchronously.
-const (
-	recoverPoll    = 500 * time.Millisecond
-	recoverTimeout = 90 * time.Second
-)
-
 // recover restores a soft-deleted secret and waits until it can be written.
-// It reports false when there is no deleted secret by that name.
-func (b *AzureKeyVaultBackend) recover(ctx context.Context, name string) (bool, error) {
+// recovered is false when no deleted secret by that name could be recovered;
+// when it is true and err is not nil, the old value is back but not yet usable.
+// The vault finishes recovery asynchronously, so it polls.
+func (b *AzureKeyVaultBackend) recover(ctx context.Context, name string) (recovered bool, err error) {
 	if _, err := b.client.RecoverDeletedSecret(ctx, name, nil); err != nil {
 		if isAzureNotFound(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, recoverTimeout)
+	ctx, cancel := context.WithTimeout(ctx, b.pollTimeout)
 	defer cancel()
 	for {
 		_, err := b.client.GetSecret(ctx, name, "", nil)
-		if err == nil || !isAzureNotFound(err) {
+		if err == nil {
+			return true, nil
+		}
+		if !isAzureNotFound(err) {
 			return true, err
 		}
 		select {
 		case <-ctx.Done():
-			return false, fmt.Errorf("recovery did not finish: %w", ctx.Err())
-		case <-time.After(recoverPoll):
+			return true, fmt.Errorf("recovery did not finish: %w", ctx.Err())
+		case <-time.After(b.pollEvery):
 		}
 	}
 }
