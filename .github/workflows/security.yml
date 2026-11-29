@@ -162,6 +162,72 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/vaultwarden.yml
 
+  # The three cloud-only backends have no emulator, so each runs its live suite
+  # against a throwaway account. Until the owner adds the secrets the jobs fail
+  # on purpose: REQUIRED=1 turns a missing setting into a failure, not a skip.
+  integration-doppler:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Doppler live compliance suite
+        env:
+          KEYLATCH_E2E_DOPPLER_REQUIRED: '1'
+          KEYLATCH_E2E_DOPPLER_TOKEN: ${{ secrets.DOPPLER_TEST_TOKEN }}
+          KEYLATCH_E2E_DOPPLER_PROJECT: ${{ secrets.DOPPLER_TEST_PROJECT }}
+          KEYLATCH_E2E_DOPPLER_CONFIG: ${{ secrets.DOPPLER_TEST_CONFIG }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/doppler/ -run '^TestLiveCompliance$' -v
+
+  integration-gcp-sm:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Write the service-account key outside the workspace
+        env:
+          GCP_SM_TEST_KEY: ${{ secrets.GCP_SM_TEST_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$GCP_SM_TEST_KEY" > "$RUNNER_TEMP/gcp-sm-key.json"
+          echo "KEYLATCH_E2E_GCP_SM_CREDENTIALS_FILE=$RUNNER_TEMP/gcp-sm-key.json" >> "$GITHUB_ENV"
+      - name: GCP Secret Manager live compliance suite
+        env:
+          KEYLATCH_E2E_GCP_SM_REQUIRED: '1'
+          KEYLATCH_E2E_GCP_SM_PROJECT: ${{ secrets.GCP_SM_TEST_PROJECT }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/gcpsm/ -run '^TestLiveCompliance$' -v
+
+  integration-bws:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the pinned bws CLI
+        # Built from the crates.io release with its lockfile, so no unchecked binary is downloaded.
+        run: |
+          cargo install bws --version 1.0.0 --locked --root "$RUNNER_TEMP/bws"
+          echo "$RUNNER_TEMP/bws/bin" >> "$GITHUB_PATH"
+      - name: Bitwarden Secrets Manager live compliance suite
+        env:
+          KEYLATCH_E2E_BWS_REQUIRED: '1'
+          KEYLATCH_E2E_BWS_ACCESS_TOKEN: ${{ secrets.BWS_TEST_ACCESS_TOKEN }}
+          KEYLATCH_E2E_BWS_PROJECT_ID: ${{ secrets.BWS_TEST_PROJECT_ID }}
+        run: go test -race -count=1 -timeout 10m ./internal/backend/bws/ -run '^TestLiveCompliance$' -v
+
   integration-backends:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/backends-live.yml
