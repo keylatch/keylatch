@@ -2,6 +2,7 @@ package azurekv_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -111,6 +112,10 @@ func (m *nilValueAzureClient) SetSecret(_ context.Context, name string, params a
 func (m *nilValueAzureClient) DeleteSecret(_ context.Context, _ string, _ *azsecrets.DeleteSecretOptions) (azsecrets.DeleteSecretResponse, error) {
 	return azsecrets.DeleteSecretResponse{}, nil
 }
+func (m *nilValueAzureClient) RecoverDeletedSecret(_ context.Context, _ string, _ *azsecrets.RecoverDeletedSecretOptions) (azsecrets.RecoverDeletedSecretResponse, error) {
+	return azsecrets.RecoverDeletedSecretResponse{}, errors.New("not used")
+}
+
 func (m *nilValueAzureClient) NewListSecretPropertiesPager(_ *azsecrets.ListSecretPropertiesOptions) azurekv.AzurePager {
 	return &emptyPager{}
 }
@@ -146,6 +151,10 @@ func (m *errAzureClient) SetSecret(_ context.Context, _ string, _ azsecrets.SetS
 func (m *errAzureClient) DeleteSecret(_ context.Context, _ string, _ *azsecrets.DeleteSecretOptions) (azsecrets.DeleteSecretResponse, error) {
 	return azsecrets.DeleteSecretResponse{}, fmt.Errorf("delete error")
 }
+func (m *errAzureClient) RecoverDeletedSecret(_ context.Context, _ string, _ *azsecrets.RecoverDeletedSecretOptions) (azsecrets.RecoverDeletedSecretResponse, error) {
+	return azsecrets.RecoverDeletedSecretResponse{}, errors.New("not used")
+}
+
 func (m *errAzureClient) NewListSecretPropertiesPager(_ *azsecrets.ListSecretPropertiesOptions) azurekv.AzurePager {
 	return &errPager{}
 }
@@ -296,6 +305,10 @@ func (m *nilPropAzureClient) SetSecret(_ context.Context, _ string, _ azsecrets.
 func (m *nilPropAzureClient) DeleteSecret(_ context.Context, _ string, _ *azsecrets.DeleteSecretOptions) (azsecrets.DeleteSecretResponse, error) {
 	return azsecrets.DeleteSecretResponse{}, nil
 }
+func (m *nilPropAzureClient) RecoverDeletedSecret(_ context.Context, _ string, _ *azsecrets.RecoverDeletedSecretOptions) (azsecrets.RecoverDeletedSecretResponse, error) {
+	return azsecrets.RecoverDeletedSecretResponse{}, errors.New("not used")
+}
+
 func (m *nilPropAzureClient) NewListSecretPropertiesPager(_ *azsecrets.ListSecretPropertiesOptions) azurekv.AzurePager {
 	return &nilPropPager{}
 }
