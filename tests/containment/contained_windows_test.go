@@ -68,6 +68,11 @@ func TestContainedSecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	hosttest.SecondRunOnTheProxyPortIsRefused(t)
 }
 
+func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
+	requireAppContainer(t)
+	hosttest.EnvironmentHoldsOnlyAPlaceholder(t)
+}
+
 func TestContainedEnvironmentIsPrivate(t *testing.T) {
 	requireAppContainer(t)
 	hosttest.EnvironmentIsPrivate(t, processEnvironment)

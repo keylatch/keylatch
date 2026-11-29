@@ -155,9 +155,18 @@ func seatbeltParams(spec Spec, resolve func(string) string) SeatbeltParams {
 }
 
 // hostEnv points the child's HOME and temporary directory at the private ones.
+// A value under DefaultHome names a file the caller placed in the home, which
+// here lives under the run's own directory.
 func hostEnv(spec Spec) []string {
 	home, tmp := hostDirs(spec)
-	return replaceEnv(replaceEnv(spec.Env, "HOME", home), "TMPDIR", tmp)
+	env := make([]string, len(spec.Env))
+	for i, e := range spec.Env {
+		if name, v, ok := strings.Cut(e, "="); ok && strings.HasPrefix(v, DefaultHome+"/") {
+			e = name + "=" + filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(v, DefaultHome)))
+		}
+		env[i] = e
+	}
+	return replaceEnv(replaceEnv(env, "HOME", home), "TMPDIR", tmp)
 }
 
 // sandboxExecArgs is the sandbox-exec command line that runs argv under profile.

@@ -80,6 +80,12 @@ func TestHostEnvPointsHomeAndTmpAtThePrivateDirs(t *testing.T) {
 	assert.ElementsMatch(t, []string{"A=b", "HOME=" + filepath.Join("/run/r", "home"), "TMPDIR=" + filepath.Join("/run/r", "tmp")}, env)
 }
 
+func TestHostEnvMovesPathsUnderTheDefaultHomeIntoThePrivateHome(t *testing.T) {
+	env := hostEnv(Spec{RootDir: "/run/r", Env: []string{"SSL_CERT_FILE=" + DefaultHome + "/.keylatch/ca.pem", "OTHER=/home/keylatchy/x"}})
+	assert.Contains(t, env, "SSL_CERT_FILE="+filepath.Join("/run/r", "home", ".keylatch", "ca.pem"))
+	assert.Contains(t, env, "OTHER=/home/keylatchy/x")
+}
+
 func TestSandboxExecArgsKeepTheProfileOffTheTarget(t *testing.T) {
 	assert.Equal(t, []string{"-p", "(version 1)", "--", "/usr/bin/make", "test"}, sandboxExecArgs("(version 1)", "/usr/bin/make", []string{"make", "test"}))
 }

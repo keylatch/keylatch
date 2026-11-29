@@ -1,17 +1,18 @@
 # Contained runtime (tier D5)
 
-Tier D5 hands a command the real secret value, and it is the only tier that does so for an agent.
-The daemon, not the caller's client, starts the command inside a Keylatch sandbox. The client relays
-the terminal or the standard streams over the control socket; it never sees the value.
+Tier D5 runs a command inside a Keylatch sandbox that holds a placeholder for the secret, never the
+value. The daemon's egress side swaps the real value in, only toward the hosts and in the request
+positions the connection binds it to. The daemon, not the caller's client, starts the command. The
+client relays the terminal or the standard streams over the control socket; it never sees the value.
 
 ```bash
 keylatch run --tier D5 stripe -- pnpm test
 keylatch doctor --sandbox
 ```
 
-Use D5 when a tool needs the value as a raw environment variable and sends it to a host the proxy
-cannot substitute for: proprietary protocols, files a tool reads, signing. Prefer D3 whenever the
-template declares host bindings; the secret then never enters the child at all.
+Use D5 when the command must not reach the network, the host's files or other processes except as the
+sandbox allows. A connection with no host bindings cannot be run in D5, because there is nothing to
+substitute the value into.
 
 ## What the sandbox is
 
@@ -28,8 +29,9 @@ required.
 | cgroup v2 | One leaf per run for kill-all and, when the host delegates the controllers, memory, process and CPU limits. |
 | network | The namespace has only `lo`. A forwarder on `127.0.0.1:3128` connects each connection to the daemon's egress proxy over a Unix socket. |
 
-The value travels to the sandbox over an inherited pipe and appears only in the command's
-environment block. Nothing is on argv and the daemon's own environment never holds it.
+The command's environment holds the placeholder and a CA bundle in its private home that adds the
+run's CA to the system roots; the variables TLS clients read point at it. The real value stays in the
+daemon.
 
 ## Egress
 

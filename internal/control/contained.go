@@ -2,12 +2,15 @@ package control
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -24,9 +27,11 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/harness"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
 	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
+	"github.com/keylatch/keylatch/internal/runner"
 )
 
 // containedRuntime is the runtime name reported for tier D5.
@@ -36,8 +41,9 @@ const containedRuntime = "contained"
 const containedMaxRun = 30 * time.Minute
 
 // ContainedConfig serves tier D5: the daemon starts the child in a Keylatch
-// sandbox, hands it the real value and relays its output through a redactor.
-// Without it D5 is refused.
+// sandbox, hands it a placeholder for the credential and relays its output
+// through a redactor. The egress side swaps the real value in, only toward the
+// hosts and slots the connection binds. Without it D5 is refused.
 type ContainedConfig struct {
 	Launcher contained.Launcher
 	// Values returns the stored value of a connection's field. The caller wipes it.
@@ -56,6 +62,9 @@ type ContainedConfig struct {
 	// Resolver and Dial replace DNS and the network for the egress proxy.
 	Resolver egress.Resolver
 	Dial     func(ctx context.Context, network, addr string) (net.Conn, error)
+	// UpstreamRoots replaces the system roots when verifying the provider
+	// certificates of substituted connections.
+	UpstreamRoots *x509.CertPool
 	// Report describes what the host allows; it is quoted in refusals.
 	Report func() contained.Report
 }
@@ -255,17 +264,16 @@ func (s *Server) readOnlyPaths(cc *ContainedConfig, policyRead, policyDeny []str
 	return slices.Compact(out), nil
 }
 
-// environment builds the child's whole environment. Nothing of the caller's
-// carries over except terminal settings and names it asked for.
-func containedEnv(rr *RunRequest, secrets map[string][]byte, home string) []string {
+// caBundlePath is where the run's CA bundle sits inside the child's home.
+const caBundlePath = ".keylatch/ca-bundle.pem"
+
+// containedEnv builds the child's whole environment. Nothing of the caller's
+// carries over except terminal settings and names it asked for. The session's
+// changes replace every credential variable by its placeholder and point
+// traffic at the forwarder and the CA variables at the bundle in the home.
+func containedEnv(rr *RunRequest, sess runner.SessionEnv, home string) []string {
 	set := map[string]string{
 		"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": home, "TMPDIR": "/tmp",
-		"NODE_USE_ENV_PROXY": "1", "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
-		"KEYLATCH_RUNTIME": containedRuntime,
-	}
-	proxy := fmt.Sprintf("http://127.0.0.1:%d", contained.DefaultProxyPort)
-	for _, n := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
-		set[n] = proxy
 	}
 	offered := map[string]string{}
 	for _, e := range rr.Env {
@@ -278,15 +286,36 @@ func containedEnv(rr *RunRequest, secrets map[string][]byte, home string) []stri
 			set[name] = value
 		}
 	}
-	for name, value := range secrets {
-		set[name] = string(value)
+	for _, name := range sess.Strip {
+		delete(set, name)
 	}
+	for _, a := range sess.Set {
+		set[a.Name] = a.Value
+	}
+	bundle := path.Join(home, caBundlePath)
+	for _, name := range runner.CABundleVars {
+		set[name] = bundle
+	}
+	set["KEYLATCH_RUNTIME"] = containedRuntime
 	env := make([]string, 0, len(set))
 	for name, value := range set {
 		env = append(env, name+"="+value)
 	}
 	slices.Sort(env)
 	return env
+}
+
+// caBundle is the system roots followed by the session CA, so tools still trust
+// the hosts the egress proxy tunnels untouched.
+func (s *Server) caBundle(sessionPEM []byte) []byte {
+	roots, _ := systemRoots(s.cfg.Env)
+	return append(append(bytes.TrimRight(roots, "\n"), '\n'), sessionPEM...)
+}
+
+type valuesResolver func(ctx context.Context, connection, field string) ([]byte, error)
+
+func (f valuesResolver) Resolve(ctx context.Context, connection, field string) ([]byte, error) {
+	return f(ctx, connection, field)
 }
 
 // planDigest identifies the sandbox a run was given without exposing its
@@ -345,20 +374,18 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		return
 	}
 
-	secrets := map[string][]byte{}
+	var values [][]byte
 	defer func() {
-		for _, v := range secrets {
+		for _, v := range values {
 			clear(v)
 		}
 	}()
-	var values [][]byte
 	for _, rule := range plan.tmpl.InjectionRules {
 		v, err := s.cfg.Contained.Values(ctx, rr.Connection, rule.Source)
 		if err != nil {
 			refuse(refusal{CodeUnavailable, exitcode.OperationFailed, fmt.Sprintf("could not read %s.%s from the store", rr.Connection, rule.Source)})
 			return
 		}
-		secrets[rule.EnvVar] = v
 		values = append(values, v)
 	}
 	decoys, err := canary.NewSet(rr.Connection)
@@ -369,6 +396,7 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	for _, v := range decoys.Values {
 		values = append(values, []byte(v))
 	}
+	// The child never holds these values; the matcher is for what it prints.
 	matcher := redactor.NewMatcher(values...)
 	decoyed := redactor.NewMatcher(stringBytes(decoys.Values)...)
 
@@ -394,6 +422,24 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 
 	runCtx, cancel := context.WithTimeout(ctx, plan.maxRun)
 	defer cancel()
+	mgr, err := placeholder.NewManager(placeholder.Config{
+		Resolver: valuesResolver(s.cfg.Contained.Values), Audit: s.cfg.Audit, TTL: plan.maxRun,
+		Upstream: placeholder.Upstream{Roots: s.cfg.Contained.UpstreamRoots, Dial: s.cfg.Contained.Dial},
+	})
+	if err != nil {
+		refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not prepare the placeholder session: " + err.Error()})
+		return
+	}
+	defer mgr.Close()
+	sess, err := mgr.Open(placeholder.OpenRequest{Template: plan.tmpl})
+	if err != nil {
+		if errors.Is(err, placeholder.ErrNoBinding) {
+			refuse(refusal{CodeRefused, exitcode.PolicyDeny, fmt.Sprintf("connection %q declares no host bindings, so tier D5 cannot hand the child a placeholder for it", rr.Connection)})
+			return
+		}
+		refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not open a placeholder session: " + err.Error()})
+		return
+	}
 	var tripped atomic.Bool
 	proxy := &egress.Proxy{
 		Policy:   egress.Policy{Allow: plan.hosts},
@@ -413,6 +459,7 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 			}
 		},
 	}
+	router := contained.Router{Proxy: proxy, Session: sess}
 	listen := s.cfg.Contained.Listen
 	if listen == nil {
 		listen = func(path string) (net.Listener, error) { return net.Listen("unix", path) }
@@ -430,12 +477,14 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 			if err != nil {
 				return
 			}
-			go proxy.ServeConn(c)
+			go router.ServeConn(c)
 		}
 	}()
 
 	spec := plan.spec
-	spec.Env = containedEnv(rr, secrets, contained.DefaultHome)
+	sessEnv := runner.PlaceholderSessionEnv(plan.tmpl, sess.Placeholders(), fmt.Sprintf("http://127.0.0.1:%d", contained.DefaultProxyPort))
+	spec.Env = containedEnv(rr, sessEnv, contained.DefaultHome)
+	spec.Honey = append(spec.Honey, contained.HoneyFile{Path: caBundlePath, Content: string(s.caBundle(sess.CAPEM()))})
 	for name, v := range decoys.Env {
 		spec.Env = append(spec.Env, name+"="+v)
 	}
@@ -637,7 +686,7 @@ func (s *Server) approveContained(ctx context.Context, kind Kind, rr *RunRequest
 	req := ApprovalRequest{
 		Connection: rr.Connection, Tier: TierContained, Argv: rr.Command, Hosts: plan.hosts, TTL: plan.maxRun, Caller: kind,
 		Project: plan.project, Notify: notify,
-		Plan: fmt.Sprintf("run %s with the real %s value in a sandbox\n  project: %s (read-write)\n  network: %s\n  lifetime: %s",
+		Plan: fmt.Sprintf("run %s in a sandbox with a placeholder for the %s credential, which the real value replaces only toward its bound hosts\n  project: %s (read-write)\n  network: %s\n  lifetime: %s",
 			strings.Join(rr.Command, " "), rr.Connection, plan.project, hostList(plan.hosts), plan.maxRun),
 	}
 	d.approvalID = "pending"

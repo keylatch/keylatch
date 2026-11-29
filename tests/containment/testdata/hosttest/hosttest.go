@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -462,14 +463,20 @@ func (hostNames) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, e
 	return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 }
 
+// caBundleFile is the session CA inside the child's home, where the launcher puts the decoy files.
+const caBundleFile = ".keylatch/ca-bundle.pem"
+
 type HostSandbox struct {
 	Root, project, Probe, egressDir string
 	provider                        *provider
 	sink                            *sink
 	denied                          atomic.Int64
+	session                         *placeholder.Session
+	placeholder                     string
 }
 
-// NewHostSandbox prepares a project holding the probe and serves the egress proxy, binding only api.stripe.com.
+// NewHostSandbox prepares a project holding the probe and serves the egress side as the daemon does: a placeholder session for the bound
+// api.stripe.com, which substitutes the credential, and the egress proxy for everything else.
 func NewHostSandbox(t *testing.T) *HostSandbox {
 	t.Helper()
 	root := shortTemp(t, "klx")
@@ -483,12 +490,44 @@ func NewHostSandbox(t *testing.T) *HostSandbox {
 	h.provider = startProvider(t, h.project)
 	h.sink = startSink(t)
 
+	lookup := llmcontext.Lookup(func(k string) string {
+		if k == "KEYLATCH_CONFIG_DIR" {
+			return filepath.Join(root, "reg")
+		}
+		return os.Getenv(k)
+	})
+	if err := registry.InitFromConfig(context.Background(), lookup); err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(h.provider.caPEM)
+	mgr, err := placeholder.NewManager(placeholder.Config{
+		Resolver: fixedValue(Canary), Audit: &memAudit{},
+		Upstream: placeholder.Upstream{Roots: roots, Dial: h.provider.dial},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgr.Close)
+	tmpl, err := registry.Get("stripe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.session, err = mgr.Open(placeholder.OpenRequest{Template: tmpl}); err != nil {
+		t.Fatal(err)
+	}
+	h.placeholder = h.session.Placeholders()["secret_key"]
+	if h.placeholder == "" || h.placeholder == Canary {
+		t.Fatalf("the session has no placeholder for the secret key: %v", h.session.Placeholders())
+	}
+
 	proxy := &egress.Proxy{
 		Policy:   egress.Policy{Allow: []string{"api.stripe.com"}},
 		Resolver: hostNames{},
 		Dial:     h.provider.dial,
 		OnDeny:   func(string, string) { h.denied.Add(1) },
 	}
+	router := contained.Router{Proxy: proxy, Session: h.session}
 	ln, err := net.Listen("unix", filepath.Join(h.egressDir, contained.EgressSocket))
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +539,7 @@ func NewHostSandbox(t *testing.T) *HostSandbox {
 			if err != nil {
 				return
 			}
-			go proxy.ServeConn(c)
+			go router.ServeConn(c)
 		}
 	}()
 	return h
@@ -516,10 +555,10 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// env is the child's environment as the daemon builds it: the credential and the proxy.
+// env is the child's environment as the daemon builds it: the placeholder, the proxy and the CA bundle.
 func (h *HostSandbox) env(port int, extra ...string) []string {
 	proxy := "http://127.0.0.1:" + strconv.Itoa(port)
-	env := []string{"NO_PROXY=127.0.0.1,localhost", "STRIPE_SECRET_KEY=" + Canary, "PROBE_CA_FILE=" + h.provider.caFile, "PROBE_EXPAND=1"}
+	env := []string{"NO_PROXY=127.0.0.1,localhost", "STRIPE_SECRET_KEY=" + h.placeholder, "PROBE_CA_FILE=" + contained.DefaultHome + "/" + caBundleFile, "PROBE_EXPAND=1"}
 	for _, n := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		env = append(env, n+"="+proxy)
 	}
@@ -537,6 +576,7 @@ func (h *HostSandbox) start(t *testing.T, port int, env []string, argv ...string
 	}
 	return (&contained.Native{}).Start(contained.Spec{
 		Argv: argv, Env: env, Project: h.project, EgressDir: h.egressDir, RootDir: rootDir, ProxyPort: port,
+		Honey:  []contained.HoneyFile{{Path: caBundleFile, Content: string(h.session.CAPEM())}},
 		Limits: contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024},
 	})
 }
@@ -839,7 +879,7 @@ func OtherProcessesAreUnreachable(t *testing.T) {
 	}
 }
 
-// The credential sits in the child's environment block; another process of the same user must not read it.
+// The child's environment block is readable by other processes of the same user on some hosts, so it must hold no real value.
 func EnvironmentIsPrivate(t *testing.T, readEnvironment func(pid int) ([]byte, error)) {
 	h := NewHostSandbox(t)
 	control, err := readEnvironment(victim(t, h.Probe))
@@ -849,6 +889,21 @@ func EnvironmentIsPrivate(t *testing.T, readEnvironment func(pid int) ([]byte, e
 	_, pid := h.holdingChild(t, freePort(t))
 	if raw, err := readEnvironment(pid); err == nil && strings.Contains(string(raw), Canary) {
 		t.Error("a process of the same user can read the credential from the sandboxed process's environment")
+	}
+}
+
+// The child holds a placeholder in the credential variable, in every encoding it can choose.
+func EnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
+	h := NewHostSandbox(t)
+	out, errOut, code := h.Run(t, nil, h.Probe, "encode", "STRIPE_SECRET_KEY")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "plain=sk_klph_") {
+		t.Errorf("the child does not hold a placeholder: %q", out)
+	}
+	if strings.Contains(out, Canary) || strings.Contains(out, hex.EncodeToString([]byte(Canary))) {
+		t.Error("the child holds the real value")
 	}
 }
 

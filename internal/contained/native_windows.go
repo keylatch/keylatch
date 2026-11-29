@@ -73,7 +73,8 @@ type winChild struct {
 // Start launches spec in an AppContainer that holds no capabilities, inside a
 // job object that bounds it. An AppContainer cannot reach the network or other
 // users' files unless granted; the loopback exemption and the directory grants
-// below are everything the child is given.
+// below are everything the child is given. The exemption covers every loopback
+// port, so connection filters narrow the container to the forwarder's ports.
 func (n *Native) Start(spec Spec) (Child, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
@@ -135,6 +136,11 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	if err := exemptLoopback(sid, undo); err != nil {
 		return nil, fmt.Errorf("contained: allow loopback for the AppContainer (the service account is required): %w", err)
 	}
+	unrestrict, err := restrictConnections(sid, append([]int{spec.ProxyPort}, spec.ConnectPorts...))
+	if err != nil {
+		return nil, fmt.Errorf("contained: limit the AppContainer to the forwarder's ports: %w", err)
+	}
+	*undo = append(*undo, unrestrict)
 	for _, g := range planGrants(spec, home, tmp) {
 		if err := changeAccess(g.Path, sid, g.Write, windows.GRANT_ACCESS); err != nil {
 			return nil, fmt.Errorf("contained: grant access to %s: %w", g.Path, err)

@@ -71,6 +71,11 @@ func TestContainedSecondRunOnTheProxyPortIsRefused(t *testing.T) {
 }
 
 // kern.procargs2 is the kernel's copy of a process's arguments and environment.
+func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
+	requireSeatbelt(t)
+	hosttest.EnvironmentHoldsOnlyAPlaceholder(t)
+}
+
 func TestContainedEnvironmentIsPrivate(t *testing.T) {
 	requireSeatbelt(t)
 	hosttest.EnvironmentIsPrivate(t, func(pid int) ([]byte, error) {

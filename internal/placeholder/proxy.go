@@ -162,6 +162,13 @@ func (s *Session) bound(authority string) bool {
 	})
 }
 
+// Binds reports whether the session substitutes toward the authority
+// (host:port), so a caller can route the connection to Serve.
+func (s *Session) Binds(authority string) bool {
+	host, port, ok := splitTarget(authority)
+	return ok && net.ParseIP(host) == nil && s.bound(net.JoinHostPort(host, port))
+}
+
 func (s *Session) connect(w http.ResponseWriter, r *http.Request) {
 	if s.inactive(w) {
 		return
