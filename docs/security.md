@@ -1,8 +1,7 @@
 # Security
 
-Until v0.11.0, Keylatch keeps keys out of model context and out of casual agent reach. The broker
-daemon that makes keys unreachable arrives in v0.11.0. Today everything runs in **in-user mode**:
-the vault, its key-encryption key and the audit log belong to your own user account, so the
+Keylatch keeps keys out of model context and out of casual agent reach. Without the broker daemon
+everything runs in **in-user mode**: the vault, its key-encryption key and the audit log belong to your own user account, so the
 protections below make access by an agent hard and visible but are not a boundary against an agent
 running as you. See the [threat model](security/threat-model.md) for what each mode protects and
 what remains open.
@@ -108,8 +107,8 @@ that catches a canary string leaking outside `internal/canary/` into production 
 ## Agent exfiltration guard
 
 `keylatch install-guard claude-code` writes a `PreToolUse` hook that blocks agent commands which
-try to read the vault, the config directory or backend sessions directly. In v0.10.0 the guard
-supports Claude Code only. The other harnesses are detected but get their guard in v0.13.0. The
+try to read the vault, the config directory or backend sessions directly. The guard supports
+Claude Code only. The other harnesses are detected but have no guard. The
 hook is tested on Ubuntu and macOS runners in CI, and `keylatch doctor` reports whether it is
 installed, current and covers every tool.
 

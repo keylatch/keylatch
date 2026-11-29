@@ -17,7 +17,7 @@ Encrypted store (1Password / Bitwarden / Vault / AWS Secrets Manager / SOPS)
 keylatch install-guard claude-code
 ```
 
-This wires a `PreToolUse` hook into Claude Code that blocks credential-access patterns before they run. See [docs/integrations/agents/claude-code.md](docs/integrations/agents/claude-code.md). The guard ships for Claude Code in v0.10.0; guards for the other agents arrive in v0.13.0.
+This wires a `PreToolUse` hook into Claude Code that blocks credential-access patterns before they run. See [docs/integrations/agents/claude-code.md](docs/integrations/agents/claude-code.md). The guard supports Claude Code only; other agents are detected but have no guard.
 
 Never add `keylatch` to Claude Code's `sandbox.excludedCommands`: an excluded `keylatch run` starts the command after `--`, and everything it executes, outside the sandbox. `keylatch doctor` fails when it finds such an entry and prints the settings change to make. See [Never exclude keylatch from the sandbox](docs/integrations/agents/claude-code.md#never-exclude-keylatch-from-the-sandbox).
 
@@ -142,7 +142,7 @@ Keylatch recognises these agent harnesses:
 
 Any tool that sets `CREDENTIALS_LLM_SESSION` to a non-empty value is treated as an agent session. Run `keylatch env` for the full list of variables.
 
-> **Detection is a convenience, not a security boundary.** These variables live in the agent's own environment: an agent can unset them, and editor terminals can carry them for a human, in which case Keylatch errs toward restricting. Human-only commands (`approve`, `deny`) additionally need an interactive terminal on stdin. A boundary that holds against a same-user agent needs a broker running outside the agent's account plus proof of human presence; that arrives from v0.11.0.
+> **Detection is a convenience, not a security boundary.** These variables live in the agent's own environment: an agent can unset them, and editor terminals can carry them for a human, in which case Keylatch errs toward restricting. Human-only commands (`approve`, `deny`) additionally need an interactive terminal on stdin. A boundary that holds against a same-user agent needs a broker running outside the agent's account plus proof of human presence; the broker provides that (see [the broker guide](docs/guides/broker-linux.md)).
 
 When a session is detected, no command prints a raw credential value, `keylatch run` is allowed for the available modes, `keylatch ui` is limited to read-only status, and `keylatch gateway token create` rejects unlimited tokens.
 

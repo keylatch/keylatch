@@ -45,7 +45,7 @@ The default policy denies everything. Allow only what a run needs, then review i
 keylatch install-guard claude-code
 ```
 
-The hook blocks the common ways an agent reads credentials. Other agents get guards in v0.13.0.
+The hook blocks the common ways an agent reads credentials. Other agents are detected but have no guard.
 
 ## 6. Launch the agent
 

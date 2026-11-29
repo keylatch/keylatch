@@ -21,7 +21,7 @@ or secret-manager contents. It can use secrets only through brokered actions
 
 What that promise means depends on the mode:
 
-| | In-user mode (this release) | Broker daemon (v0.11.0 on Linux, v0.12.0 on macOS and Windows) |
+| | In-user mode (this release) | Broker daemon (Linux, macOS and Windows) |
 |---|---|---|
 | Where the keys live | the OS keyring, or under a passphrase; never a plaintext file unless the operator's config allows it | a separate OS user; nothing readable by yours |
 | Who may use a connection | the caller kind its policy names; no policy means no access | the same, decided by the daemon |

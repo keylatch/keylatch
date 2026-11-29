@@ -15,7 +15,7 @@ Keylatch enforces five user-facing security properties at runtime:
 | Mode | Statement |
 |------|-----------|
 | In-user (this release) | Brokered actions never hand an agent the credential, and policy denies by default. An agent running as your own user can still read files your account can read or run a modified binary, so this is defense in depth, not a boundary. See [`threat-model.md`](threat-model.md). |
-| Broker daemon (v0.11.0 and later) | Every key lives under a separate OS user. An agent reaches only connections whose policy allows its caller kind, and privileged changes need a presence proof the daemon verifies. |
+| Broker daemon | Every key lives under a separate OS user. An agent reaches only connections whose policy allows its caller kind, and privileged changes need a presence proof the daemon verifies. |
 
 ## Cross-reference: internal IDs
 
