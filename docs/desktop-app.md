@@ -2,13 +2,41 @@
 
 The Keylatch desktop app (Tauri) bundles the Go backend and a React SPA into a single native window. All API routes are served locally on `127.0.0.1:7890`.
 
-> **Availability:** No desktop installer is shipped in a release. The desktop shell can be built from the `src-tauri` directory. Everywhere else use the CLI; `keylatch ui` serves the same UI in your browser.
+> **Availability:** Release installers are attached to a final release once the release pipeline publishes them (the repository variable `DESKTOP_ARTIFACTS_PUBLISH`). Until a release lists them, build the shell from `src-tauri` or use the CLI; `keylatch ui` serves the same UI in your browser. Auto-update is off: install a new version by downloading its installer.
+
+## Install
+
+Download the installer for your platform from the [releases page](https://github.com/keylatch/keylatch/releases), then verify it against the signed `keylatch-desktop-<version>_checksums.txt` as described in [Verifying releases](verifying-releases.md#step-5-verify-a-desktop-installer).
+
+| Platform | Installer | Signature |
+|----------|-----------|-----------|
+| macOS 12 or later (Apple silicon and Intel) | `Keylatch_<version>_universal.dmg` | Developer ID signed, notarized and stapled; the app and the bundled `keylatchd` use the Hardened Runtime |
+| Windows 10 or later (x64) | `Keylatch_<version>_x64-setup.exe` (per-user install, no administrator rights) | Authenticode signed and timestamped |
+| Linux x64 | `Keylatch_<version>_amd64.AppImage`, `Keylatch_<version>_amd64.deb`, `Keylatch-<version>-1.x86_64.rpm` | cosign signature and SLSA provenance (no OS signature) |
+
+Every installer also has a keyless cosign signature (`.sig`, `.pem`) and is covered by the release's SLSA provenance and SBOM, like the CLI archives.
+
+- **macOS:** open the `.dmg` and drag Keylatch to Applications. Gatekeeper accepts it without `xattr` workarounds.
+- **Windows:** run the setup program. SmartScreen can still warn about a newly signed publisher until it builds reputation; check that the publisher shown is the Keylatch signer before you continue.
+- **Debian, Ubuntu:** `sudo apt install ./Keylatch_<version>_amd64.deb`. **Fedora, RHEL:** `sudo dnf install ./Keylatch-<version>-1.x86_64.rpm`. **AppImage:** `chmod +x Keylatch_<version>_amd64.AppImage` and run it; it needs WebKitGTK 4.1 on the host.
+
+The desktop app and the CLI share the same configuration and vault. Installing the app does not install the `keylatch` command; install the CLI separately (see the [README](../README.md#install)).
+
+### Build from source
+
+```bash
+bash scripts/sync-embedded-ui.sh
+bash scripts/build-desktop-sidecar.sh <rust-target-triple>   # e.g. x86_64-unknown-linux-gnu
+cd src-tauri && cargo tauri build
+```
+
+The sidecar must be built with the embedded UI, as the script does, or the window shows the "UI unavailable" page. Local builds are unsigned.
 
 ## Desktop sign-in
 
 The shell first loads a credential-free `/__bootstrap` page from the sidecar's exact HTTP loopback origin. After that page finishes loading, it requests a single-use token over authenticated local IPC and posts the token in a JSON body. The server sets the HttpOnly session cookie and returns HTTP 204; the WebView then opens `/`. Tokens are absent from the navigation URL and sidecar ready message.
 
-Both platforms use an AF_UNIX socket for IPC. The shell sends the IPC authentication key through an inherited pipe: a dedicated file descriptor on Unix and child stdin on Windows. The Windows key is never passed through an environment variable. Native installed-host verification remains required before shipping an installer.
+Both platforms use an AF_UNIX socket for IPC. The shell sends the IPC authentication key through an inherited pipe: a dedicated file descriptor on Unix and child stdin on Windows. The Windows key is never passed through an environment variable.
 
 The sidecar announces readiness after both IPC and HTTP listeners bind. Native approval notifications use a separate IPC-issued bootstrap token and an in-memory session cookie. Polling follows no redirects, bypasses environment proxies, and limits response size and request duration. Only pending, unexpired requests produce notifications; polling errors set the tray error state. Shutdown stops polling and joins its worker before stopping the sidecar.
 
