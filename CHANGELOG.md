@@ -59,7 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - `keylatch get`. It never printed a value: it refused in an agent session and otherwise exited 5. Use `keylatch run` or `keylatch call`, which keep the value out of the calling process.
-- The hidden `keylatch token` commands.
+- The hidden `keylatch token` commands are removed; use `keylatch gateway token`.
 
 ## [0.9.10] - 2026-11-28
 
