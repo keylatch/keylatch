@@ -34,6 +34,13 @@ const problems = [
 </section>
 
 <style>
+  .section-head {
+    margin: 0 auto;
+    text-align: center;
+  }
+  .section-head .lede {
+    margin: 0 auto;
+  }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
@@ -48,9 +55,16 @@ const problems = [
   }
   .num {
     display: block;
-    margin-bottom: 1rem;
+    margin-bottom: 0.75rem;
+    font-size: 5rem;
     font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.04em;
     color: var(--primary);
+    background: linear-gradient(180deg, var(--primary) 0%, #ffffff 95%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
   }
   h3 {
     margin: 0 0 0.4rem;

@@ -1,58 +1,178 @@
 ---
 import { links } from '../../links.mjs';
+
+const modes = [
+  {
+    name: 'In-user mode',
+    where: 'Every platform',
+    gives: 'Keeps keys out of model context and out of casual agent reach. The guard, agent-session detection and your policy stop the common paths.',
+    limit: 'Not a hard boundary: an agent running as you can still read what you can read.',
+    strong: false,
+  },
+  {
+    name: 'Broker mode',
+    where: 'Linux with systemd',
+    gives: 'keylatchd runs as its own OS user and holds the keys, the policy and the audit log. An agent running as you cannot read them.',
+    limit: 'A compromised daemon and root on the host stay out of scope.',
+    strong: true,
+  },
+];
 ---
 
 <section id="security" class="boundary" aria-labelledby="boundary-title">
-  <div class="panel">
-    <div class="copy">
-      <h2 id="boundary-title">Clear about what it protects</h2>
-      <p class="lede">
-        Run as your own user, keylatch raises the cost of leaking a key: detection, the guard and your policy stop the common
-        paths. A determined agent running as you can still read what you can read.
-      </p>
-      <p class="lede">
-        On Linux, the broker moves keys under a separate OS user, so agents get capabilities and never keys.
-      </p>
-    </div>
-    <ul class="links">
-      <li><a href="/security">How keylatch handles security &rarr;</a></li>
-      <li><a href={links.whenSafe}>When is it safe? &rarr;</a></li>
-      <li><a href={`${links.repo}/blob/main/docs/guides/broker-linux.md`}>The Linux broker &rarr;</a></li>
-      <li><a href={`${links.repo}/blob/main/SECURITY.md`}>Security policy &rarr;</a></li>
-      <li><a href={`${links.repo}/blob/main/docs/verifying-releases.md`}>Verify a release &rarr;</a></li>
-    </ul>
+  <div class="head">
+    <h2 id="boundary-title">Clear about what it protects</h2>
+    <p class="lede">Two modes, and keylatch doctor tells you which one you are in.</p>
+  </div>
+  <div class="modes">
+    {
+      modes.map((m) => (
+        <div class:list={['mode', { strong: m.strong }]}>
+          <div class="mode-head">
+            <span class="icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                {m.strong ? (
+                  <>
+                    <path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6l8-3z" />
+                    <path d="M8.5 12l2.5 2.5 4.5-5" />
+                  </>
+                ) : (
+                  <>
+                    <circle cx="12" cy="8" r="4" />
+                    <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
+                  </>
+                )}
+              </svg>
+            </span>
+            <div>
+              <h3>{m.name}</h3>
+              <p class="where">{m.where}</p>
+            </div>
+          </div>
+          <p class="gives">{m.gives}</p>
+          <p class="limit">
+            <span aria-hidden="true">!</span>
+            {m.limit}
+          </p>
+        </div>
+      ))
+    }
+  </div>
+  <div class="actions-row">
+    <a class="button secondary" href="/security">How keylatch handles security</a>
+    <a class="text-link" href={links.whenSafe}>When is it safe? &rarr;</a>
   </div>
 </section>
 
 <style>
-  .panel {
+  .head {
+    max-width: 44rem;
+    margin: 0 auto;
+    text-align: center;
+  }
+  .head .lede {
+    margin: 0 auto;
+  }
+  .modes {
     display: grid;
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    gap: 3rem;
-    align-items: center;
-    padding: 3rem;
-    border-radius: var(--radius-xl);
-    background: var(--card);
-    border: 1px solid var(--border);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    margin-top: 3.5rem;
   }
   @media (max-width: 56rem) {
-    .panel {
+    .modes {
       grid-template-columns: minmax(0, 1fr);
-      padding: 2rem 1.5rem;
-      gap: 1.5rem;
     }
   }
-  .lede + .lede {
-    margin-top: 1rem;
+  .mode {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding: 2.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: #ffffff;
   }
-  .links {
-    display: grid;
-    gap: 0.75rem;
+  .mode.strong {
+    border-color: transparent;
+    background: #0e415a;
+    color: #f8fafc;
+  }
+  .mode-head {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+  }
+  .icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: var(--radius);
+    background: var(--muted);
+    color: var(--primary);
+  }
+  .strong .icon {
+    background: rgb(255 255 255 / 0.1);
+    color: #5eb8b8;
+  }
+  h3 {
     margin: 0;
-    padding: 0;
-    list-style: none;
+    font-size: 1.5rem;
   }
-  .links a {
+  .where {
+    margin: 0;
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .strong .where {
+    color: #5eb8b8;
+  }
+  .gives {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 1.05rem;
+  }
+  .strong .gives {
+    color: #cbd5e1;
+  }
+  .limit {
+    display: flex;
+    gap: 0.6rem;
+    margin: auto 0 0;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+  .strong .limit {
+    border-top-color: rgb(255 255 255 / 0.15);
+  }
+  .limit span {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.4rem;
+    height: 1.4rem;
+    border-radius: 50%;
+    background: var(--muted);
+    color: var(--foreground);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+  .strong .limit span {
+    background: rgb(255 255 255 / 0.15);
+    color: #f8fafc;
+  }
+  .actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+  .text-link {
     font-weight: 600;
     text-decoration: none;
   }
