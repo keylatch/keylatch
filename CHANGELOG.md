@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
 - **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.
 - `infisical` `Set` updates an existing secret instead of failing, reports 403 and 429 as their own errors, and wipes its cached access token on `Close` and on refresh; request-scoped copies of the token remain until garbage collection.
-- `azure-kv` `Set` after `Delete` recovers the soft-deleted secret and writes a new version on top (its old versions come back), refuses a name outside `[0-9a-zA-Z-]` before any request, and treats only the 404 status as not found.
+- `azure-kv` `Set` after `Delete` recovers the soft-deleted secret and writes a new version on top (its old versions come back); a failure after the recovery leaves the old value restored, refuses a name outside `[0-9a-zA-Z-]` before any request, and treats only the 404 status as not found.
 - `vault` refuses a multi-field secret with no `value` field instead of returning a field chosen by map order, maps not-found by response status, validates paths and walks sub-folders in `List`.
 - `aws-sm` restores a secret scheduled for deletion when it is set again, reports it as not found until then, and stores non-UTF-8 values as binary.
 - `sops` reports a missing file as a configuration error and wipes its age identity on close.
