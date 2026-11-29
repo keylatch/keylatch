@@ -452,8 +452,7 @@ func PlaceholderSlotAndHostRules(t *testing.T) {
 
 // ---- tier D5: the platform sandbox ----
 
-// hostNames resolves every name to one public address, so the proxy's range
-// checks pass and the dial hook decides where the connection really goes.
+// hostNames resolves every name to one public address so the dial hook decides where a connection goes.
 type hostNames struct{}
 
 func (hostNames) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
