@@ -392,62 +392,90 @@ argument. `list` and `show` print metadata only. See [custom-secrets.md](./custo
 
 ### `keylatch backup`
 
-Export an AEAD-encrypted backup of all enrolled connections (T-12-02).
+Back up keylatch's own configuration. A backup never holds a secret value.
 
 ```
-keylatch backup [--output <file>]
+keylatch backup [--output <file>] [--json]
 ```
 
-Writes all enrolled connection credentials to an XChaCha20-Poly1305 encrypted
-tar archive protected by a separate backup passphrase. A human approves the
-export at a terminal (the prompt names how many credentials leave the store),
-and the passphrase is read from that terminal only.
+Writes a tar archive of the allowlisted configuration files: `config.json`
+(with credential references removed), `policy.json`, `policy.d/`, `grants.json`,
+`custom-secrets.json`, `actors.json`, your provider templates and
+`gateway/config.json`. See [backup.md](./backup.md) for the full list and for
+what is never included: key material, `backend login` credentials, sealed
+sessions, the audit log and anything the vault returns.
 
-**Security invariants:**
-
-- Blocked in LLM sessions (exit `2`, `SecurityBlock`). Backup is a value-bearing
-  operation that must not be accessible to agent sessions.
-- Needs human presence: an interactive terminal that no agent harness owns, plus
-  the platform prompt where one is installed.
-- The backup passphrase is independent of the vault KEK — compromise of the
-  backup passphrase does not compromise the vault, and vice versa.
-- The passphrase is never taken from the command line, a file or a pipe. There
-  is no `--passphrase-file`; passing it is a usage error.
-- Each credential entry is individually AEAD-sealed with the credential path as
-  associated data (AAD), binding ciphertext to its identity.
+- Blocked in LLM sessions (exit `2`): the archive maps references, hosts and
+  allowlists.
+- Needs no presence and no passphrase. The archive is written with mode 0600,
+  carries a SHA-256 manifest, and never replaces an existing file.
+- Refuses, and writes nothing, when a secret scan of the content finds a
+  credential in a known format or a keylatch canary.
 
 **Archive structure:**
 
 ```
-keylatch-backup/header.json          — backup parameters (salt, argon2id config)
-keylatch-backup/<sanitized-path>     — XChaCha20-Poly1305 sealed credential
+manifest.json      — format version, keylatch version, time, size and SHA-256 per file
+config.json        — and the other allowlisted files, under their names
+policy.d/<connection>.json
 ```
-
-The `header.json` entry is not encrypted and contains no secret values. It carries
-the Argon2id salt and parameters needed to re-derive the KEK from the passphrase.
 
 **Flags**
 
 | Flag | Description |
 |------|-------------|
-| `--output <file>` | Output file path (default: `keylatch-backup-<timestamp>.enc` in cwd) |
+| `--output <file>` | Output file path (default: `keylatch-config-<timestamp>.tar` in cwd) |
+| `--json` | Print the file list and counts as JSON |
 
 **Example**
 
 ```bash
-# At a terminal: a human approves the export and types the passphrase
-keylatch backup --output /mnt/secure/backup.enc
+keylatch backup --output keylatch-config.tar
 ```
 
-**Decryption**
+---
 
-There is no `restore` command. Backups are self-contained and decrypt by hand. To decrypt a backup:
+### `keylatch restore`
 
-1. Read `keylatch-backup/header.json` from the archive for the Argon2id salt and
-   parameters.
-2. Re-derive the KEK: `KEK = argon2id(passphrase, salt, time=3, memory=64MiB, threads=4, keyLen=32)`.
-3. For each credential entry, split the payload as `nonce[24] || ciphertext`, then:
-   `plaintext = XChaCha20Poly1305_Open(kek, nonce, ciphertext, AAD=<entry-path>)`.
+Restore keylatch's configuration from a backup.
+
+```
+keylatch restore [--dry-run] [--json] <archive>
+```
+
+Checks every file before writing anything: the format version, the allowlist,
+path traversal, the SHA-256 manifest, and each file's content (policy documents
+are parsed the way `keylatch policy import` parses them). On any error nothing
+is written. Policy documents and provider templates are replaced as a set;
+`config.json` keeps the target machine's own credential references.
+
+- Blocked in LLM sessions (exit `2`).
+- Needs human presence: it replaces policy, grants and gateway settings. The
+  prompt lists every changed file.
+- `--dry-run` prints the changes against the current configuration and writes
+  nothing; it needs no presence.
+- Refused when the keylatch broker is installed, because the broker's policy
+  lives in the daemon.
+- Refuses an old backup of secret values (from earlier versions of `keylatch
+  backup`) and points to the vault's own export and to
+  [restore-drill.md](./guides/restore-drill.md).
+
+On a new machine, run `keylatch backend login` and `keylatch gateway init`
+afterwards: credentials and the gateway signing key are not in a backup.
+
+**Flags**
+
+| Flag | Description |
+|------|-------------|
+| `--dry-run` | Show the changes and write nothing |
+| `--json` | Print the changes as JSON |
+
+**Example**
+
+```bash
+keylatch restore --dry-run keylatch-config.tar
+keylatch restore keylatch-config.tar
+```
 
 ---
 
