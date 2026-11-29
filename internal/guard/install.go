@@ -79,6 +79,9 @@ type InstallOpts struct {
 	Sandbox bool
 	// SocketPaths are the daemon sockets the sandbox must allow.
 	SocketPaths []string
+	// NoDenyState skips the state read denies (sandbox.filesystem.denyRead and
+	// permissions.deny Read rules) that an install otherwise adds.
+	NoDenyState bool
 	// HookOff leaves the guard hook of Claude Code's settings alone, for a run
 	// that touches only the sandbox settings.
 	HookOff bool

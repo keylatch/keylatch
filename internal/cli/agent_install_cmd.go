@@ -20,10 +20,10 @@ import (
 
 // installFlags are the options every harness install shares.
 type installFlags struct {
-	project, dryRun, upgrade, all bool
-	configDirs                    []string
-	parts                         installer.Parts
-	mcpProxies                    []string
+	project, dryRun, upgrade, all, noDenyState bool
+	configDirs                                 []string
+	parts                                      installer.Parts
+	mcpProxies                                 []string
 }
 
 // sandboxSockets are the daemon sockets a harness sandbox has to allow. Windows
@@ -52,7 +52,7 @@ func (f installFlags) proxies() ([]installer.Proxy, error) {
 }
 
 func (f installFlags) opts() guard.InstallOpts {
-	o := guard.InstallOpts{Upgrade: f.upgrade, DryRun: f.dryRun, ConfigDirs: f.configDirs, SocketPaths: sandboxSockets()}
+	o := guard.InstallOpts{Upgrade: f.upgrade, DryRun: f.dryRun, ConfigDirs: f.configDirs, NoDenyState: f.noDenyState, SocketPaths: sandboxSockets()}
 	if f.project {
 		o.ProjectDir = "."
 	}
@@ -80,11 +80,21 @@ comment, selected components into a harness's own configuration:
   --mcp     the Keylatch MCP server ('keylatch mcp --stdio')
   --rules   a block in the harness's rules file telling the agent to use
             'keylatch run' and never to ask for keys
-  --sandbox Claude Code sandbox settings, state read denies and socket access;
+  --sandbox Claude Code sandbox settings and socket access; turns the sandbox on.
             Linux permits all Unix socket creation, macOS permits named sockets
 
 With none of the three named, all of them are installed. Every file is saved as
 <name>.keylatch.bak before it changes; --dry-run prints the diff instead.
+Installing the guard into Claude Code also adds read denies for Keylatch's state
+(sandbox.filesystem.denyRead and permissions.deny Read rules) without turning the
+sandbox on. Without --sandbox they stop only Claude's Read, Glob and Grep tools:
+a Bash command such as cat can still read the state. --no-deny-state skips them
+(claude-code only; the other harnesses get no state read denies). With --project
+only home-relative (~/...) entries are written, because a project file can be
+committed. Uninstall removes exactly the entries added, which are recorded in
+<settings>.keylatch.denies.json; --upgrade also claims identical entries already
+in the file (for example from an earlier --sandbox install), so an uninstall
+removes those too.
 Sandbox settings require --sandbox and are never part of the default install.
 --mcp-proxy <connection>=<url> registers a remote server beside Keylatch's MCP
 server without writing its token into the harness configuration.
@@ -106,6 +116,7 @@ Example:
 	cmd.Flags().BoolVar(&f.parts.MCP, "mcp", false, "register the MCP server")
 	cmd.Flags().BoolVar(&f.parts.Rules, "rules", false, "write the rules block")
 	cmd.Flags().BoolVar(&f.parts.Sandbox, "sandbox", false, "merge Keylatch's sandbox settings into Claude Code's settings (never part of the default set)")
+	cmd.Flags().BoolVar(&f.noDenyState, "no-deny-state", false, "do not add the state read denies to Claude Code's settings (claude-code only)")
 	cmd.Flags().StringArrayVar(&f.mcpProxies, "mcp-proxy", nil, "also register a remote MCP server behind 'keylatch mcp proxy', as <connection>=<url>; repeatable")
 	return cmd
 }
@@ -231,6 +242,7 @@ func runHarnessInstall(cmd *cobra.Command, args []string, f installFlags) error 
 			fmt.Fprintf(w, "== %s\n", d.Name)
 		}
 		printInstall(w, res, f.dryRun)
+		printDenyNote(w, d, f)
 		if d.ID == "cursor" && f.parts.Resolve().Guard && !f.dryRun {
 			printCursorIgnore(w)
 		}
@@ -239,6 +251,28 @@ func runHarnessInstall(cmd *cobra.Command, args []string, f installFlags) error 
 		fmt.Fprintln(w, "\nTo verify: keylatch doctor --agents")
 	}
 	return nil
+}
+
+// printDenyNote says what the state read denies cover for d.
+func printDenyNote(w io.Writer, d harness.Descriptor, f installFlags) {
+	if f.noDenyState || f.dryRun {
+		return
+	}
+	parts := f.parts.Resolve()
+	if d.ID != string(guard.AgentClaudeCode) {
+		if parts.Guard {
+			fmt.Fprintf(w, "State read denies: not supported for %s\n", d.ID)
+		}
+		return
+	}
+	if !parts.Guard && !parts.Sandbox {
+		return
+	}
+	fmt.Fprintln(w, "State read denies added to Claude Code's settings. Without --sandbox they stop only")
+	fmt.Fprintln(w, "Claude's Read, Glob and Grep tools; a Bash command such as cat can still read the state.")
+	if f.project {
+		fmt.Fprintln(w, "Project scope: only home-relative (~/...) entries were written.")
+	}
 }
 
 func printCursorIgnore(w io.Writer) {
