@@ -1,35 +1,43 @@
 ---
-const steps = [
+// The request flow: agent -> gateway -> vault reference -> provider.
+// Plain HTML (an ordered list), so screen readers read it as steps, and it
+// stacks vertically on narrow screens. No images, no script.
+const nodes = [
   {
-    label: 'Your vault',
-    title: 'Keys stay where they are',
-    text: '1Password or Bitwarden keeps the real values. keylatch stores a reference to each one.',
+    label: 'Your agent',
+    title: 'Holds a session token',
+    text: 'It calls the gateway with a short-lived token instead of a key.',
   },
   {
     label: 'keylatch gateway',
-    title: 'The gateway resolves them',
-    text: 'A local gateway holds the vault connection, checks your policy and adds the key to each request.',
+    title: 'Checks the token',
+    text: 'Runs locally, checks the token and your policy, then resolves the vault reference.',
   },
   {
-    label: 'Your agent',
-    title: 'The agent gets a token',
-    text: 'The agent and the processes it starts get a short-lived session token and the gateway URL.',
+    label: 'Vault reference',
+    title: '1Password or Bitwarden',
+    text: 'Your vault hands the real key to the gateway, and only to the gateway.',
+  },
+  {
+    label: 'Provider API',
+    title: 'Gets the real key',
+    text: 'The provider answers. The agent gets the response, never the key.',
   },
 ];
 ---
 
 <section id="how" class="how" aria-labelledby="how-title">
-  <div class="section-head">
+  <div class="head">
     <h2 id="how-title">The key never reaches the agent</h2>
-    <p class="lede">keylatch sits between your vault and your agent, so the agent only ever holds a token.</p>
+    <p class="lede">The key only travels between the gateway and the provider. Your agent never holds it.</p>
   </div>
-  <ol class="flow">
+  <ol class="flow" aria-label="Request path">
     {
-      steps.map((s) => (
+      nodes.map((n) => (
         <li class="step">
-          <span class="label">{s.label}</span>
-          <h3>{s.title}</h3>
-          <p>{s.text}</p>
+          <span class:list={['label', { primary: n.label === 'keylatch gateway' }]}>{n.label}</span>
+          <h3>{n.title}</h3>
+          <p>{n.text}</p>
         </li>
       ))
     }
@@ -45,41 +53,74 @@ const steps = [
   }
   @media (max-width: 56rem) {
     .how {
-      padding: 2.5rem 1.5rem;
+      padding: 3rem 1.5rem;
     }
+  }
+  .head {
+    max-width: 44rem;
+    margin: 0 auto;
+    text-align: center;
+  }
+  .head .lede {
+    margin: 0 auto;
   }
   .flow {
+    position: relative;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 2.5rem;
-    margin: 2.5rem 0 0;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4rem;
+    margin: 4rem 0 0;
     padding: 0;
     list-style: none;
-    counter-reset: step;
   }
-  @media (max-width: 56rem) {
-    .flow {
-      grid-template-columns: minmax(0, 1fr);
-    }
+  /* One line through the labels, from the first label's centre to the last. */
+  .flow::before {
+    content: '';
+    position: absolute;
+    top: 1.05rem;
+    left: 12.5%;
+    right: 12.5%;
+    height: 2px;
+    background: var(--primary);
+    opacity: 0.4;
   }
   .step {
     position: relative;
+    text-align: center;
   }
   .label {
+    position: relative;
     display: inline-block;
-    padding: 0.4rem 0.9rem;
+    padding: 0.4rem 1rem;
+    border: 1px solid var(--border);
     border-radius: 999px;
     background: #ffffff;
     color: var(--primary);
     font-weight: 700;
     font-size: 0.9rem;
+    white-space: nowrap;
+  }
+  .label.primary {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-foreground);
   }
   h3 {
-    margin: 1rem 0 0.4rem;
-    font-size: 1.2rem;
+    margin: 1.25rem 0 0.4rem;
+    font-size: 1.15rem;
   }
-  p {
-    margin: 0;
+  .step p {
+    margin: 0 auto;
+    max-width: 16rem;
     color: var(--muted-foreground);
+  }
+  @media (max-width: 56rem) {
+    .flow {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2.5rem;
+    }
+    .flow::before {
+      display: none;
+    }
   }
 </style>

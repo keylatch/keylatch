@@ -1,0 +1,221 @@
+---
+import '@fontsource-variable/space-grotesk';
+import Logo from '../components/Logo.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import { links } from '../../links.mjs';
+
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light" />
+    <title>{title}</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/" aria-label="keylatch home"><Logo /></a>
+      <nav aria-label="Primary">
+        <a href="/#how">How it works</a>
+        <a href="/#compare">Compare</a>
+        <a href="/#faq">FAQ</a>
+        <a href={links.docsHome}>Docs</a>
+        <a href="/download">Download</a>
+      </nav>
+    </header>
+
+    <slot />
+
+    <SiteFooter />
+    {import.meta.env.DEV && <script is:inline type="module" src="/src/dev/agentation.ts"></script>}
+  </body>
+</html>
+
+<style is:global>
+  /* White page with slate text and the teal primary from the product UI (web/src/styles/index.css). */
+  :root {
+    --background: #ffffff;
+    --foreground: #0f172a;
+    --card: #f8fafc;
+    --muted: #f1f5f9;
+    --muted-foreground: #64748b;
+    --border: #e2e8f0;
+    --primary: oklch(0.46 0.12 195);
+    --primary-hover: oklch(0.38 0.1 195);
+    --primary-foreground: #f0fdfb;
+    --ring: oklch(0.46 0.12 195);
+    --radius-sm: 0.375rem;
+    --radius: 0.5rem;
+    --radius-xl: 0.75rem;
+    --container: 80rem;
+    color-scheme: light;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: 'Space Grotesk Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.6;
+  }
+  main,
+  .top {
+    max-width: var(--container);
+    margin: 0 auto;
+    padding: 0 1.5rem;
+  }
+  main {
+    padding-bottom: var(--section-gap);
+  }
+  a {
+    color: var(--primary);
+  }
+  a:hover {
+    color: var(--primary-hover);
+  }
+  pre,
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.875rem;
+  }
+  :root {
+    --section-gap: 8rem;
+  }
+  @media (max-width: 56rem) {
+    :root {
+      --section-gap: 5rem;
+    }
+  }
+  section {
+    padding: var(--section-gap) 0 0;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
+  }
+  h2 {
+    font-size: clamp(1.75rem, 3.5vw, 2.5rem);
+    line-height: 1.15;
+    margin: 0 0 0.75rem;
+  }
+  .lede {
+    color: var(--muted-foreground);
+    margin: 0;
+    max-width: 40rem;
+    font-size: 1.1rem;
+  }
+  .section-head {
+    max-width: 44rem;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
+  }
+  .brand {
+    display: inline-flex;
+    text-decoration: none;
+  }
+  .top nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+  }
+  .top nav a {
+    color: var(--muted-foreground);
+    text-decoration: none;
+  }
+  .top nav a:hover {
+    color: var(--foreground);
+  }
+  .hero {
+    padding-top: 5rem;
+    text-align: center;
+  }
+  .hero h1 {
+    font-size: clamp(2.25rem, 6vw, 4rem);
+    line-height: 1.1;
+    margin: 0 auto 1rem;
+    max-width: 52rem;
+  }
+  .pitch {
+    font-size: 1.25rem;
+    color: var(--muted-foreground);
+    max-width: 40rem;
+    margin: 0 auto 2rem;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+  }
+  .hero-install {
+    display: flex;
+    justify-content: center;
+    margin-top: 1.5rem;
+    text-align: left;
+  }
+  .hero-install .copy-command {
+    margin: 0;
+  }
+  .button {
+    display: inline-block;
+    padding: 0.7rem 1.5rem;
+    border-radius: var(--radius);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .button.primary {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .button.primary:hover {
+    background: var(--primary-hover);
+    color: var(--primary-foreground);
+  }
+  .button.secondary {
+    border: 1px solid var(--border);
+    color: var(--foreground);
+  }
+  .button.secondary:hover {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+</style>

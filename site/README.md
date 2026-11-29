@@ -1,6 +1,6 @@
 # keylatch landing site
 
-A small static site built with [Astro](https://astro.build). It is separate from `web/` (the product UI) and from the docs in `docs/`. It loads no third-party scripts, fonts, players or analytics.
+A small static site built with [Astro](https://astro.build). It is separate from `web/` (the product UI) and from the docs in `docs/`. It loads no third-party scripts, fonts, players or analytics. The only JavaScript is two small inline first-party scripts: the copy buttons and the download page's platform highlight.
 
 The look follows the product UI in `web/`: the teal primary on slate from `web/src/styles/index.css`, the logo from `web/src/components/KeylatchLogo.tsx`, and Space Grotesk. The font is bundled from the `@fontsource-variable/space-grotesk` package and served from this site, not from a font CDN.
 
@@ -22,15 +22,19 @@ bun run check:origins  # fails if dist references any origin except the docs and
 
 | Path | What it is |
 |------|------------|
-| `src/pages/index.astro` | The page and its section order |
+| `src/layouts/Base.astro` | Shared head, header, footer and global styles |
+| `src/pages/index.astro` | The landing page and its section order |
+| `src/pages/download.astro` | The download page: one card per platform, the desktop app status, and how to verify a release |
 | `src/components/DemoVideo.astro` | The demo video slot (`DEMO-VIDEO-SLOT`) |
 | `src/components/Logo.astro` | The keylatch logo (same SVG as the product UI) |
 | `src/components/InstallPaths.astro` | The three install cards: Container + CLI, CLI only, App |
 | `src/components/LogoStrip.astro` | Provider logo ticker (logos copied from `web/public/logos`) |
-| `src/components/Problem.astro`, `HowItWorks.astro` | The problem and the vault → gateway → agent flow |
+| `src/components/Problem.astro`, `HowItWorks.astro` | The problem and the agent → gateway → vault reference → provider flow |
+| `src/components/Compare.astro` | keylatch next to a .env file, a vault CLI and an MCP gateway |
+| `src/components/CopyCommand.astro` | An install command with a copy button (small inline script; the command stays selectable without it) |
 | `src/components/Features.astro` | Feature tiles that stack while scrolling (CSS `position: sticky`) |
 | `src/components/Benefits.astro` | The four benefits, with inline SVG icons |
-| `src/components/Boundary.astro`, `Faq.astro`, `CtaBand.astro`, `SiteFooter.astro` | Security note, FAQ (native `<details>`), closing call to action, footer |
+| `src/components/Boundary.astro`, `Faq.astro`, `CtaBand.astro`, `SiteFooter.astro` | Security note, FAQ (native `<details>`, animated with CSS), closing call to action, footer |
 | `src/dev/agentation.ts` | Dev-only annotation toolbar (loaded only by `astro dev`) |
 | `links.mjs` | Every outbound link, and the origins the origin check allows |
 | `public/poster.svg` | Poster shown before the video plays, or instead of it |

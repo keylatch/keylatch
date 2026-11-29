@@ -1,21 +1,31 @@
 ---
+import { links } from '../../links.mjs';
+
 // Native <details> elements: the answers open without any JavaScript.
 const faqs = [
   {
-    q: 'Does keylatch store my keys?',
-    a: 'Not when you use 1Password or Bitwarden. keylatch keeps a reference to each key and resolves it from your vault when a request needs it.',
+    q: 'Does keylatch store my secrets?',
+    a: 'No. With 1Password or Bitwarden, the secret values stay in your vault and keylatch keeps vault references. It does keep the access credential it uses to reach your vault, and the docs list it.',
   },
   {
-    q: 'Which vaults does it support?',
-    a: '1Password and Bitwarden today. The docs list every backend and its status, and more are added as they reach the same level of testing.',
+    q: 'What does the agent actually get?',
+    a: 'A gateway URL and a short-lived session token. The gateway adds the real key to the outgoing request, so the key never enters the agent’s process.',
+  },
+  {
+    q: 'What happens when a token expires?',
+    a: 'The gateway refuses requests made with it. The agent needs a new token from keylatch; it cannot extend the old one itself.',
+  },
+  {
+    q: 'Which vaults work?',
+    a: '1Password and Bitwarden today. More are added as each one meets the support bar.',
   },
   {
     q: 'Which agents does it work with?',
     a: 'Any command you start with keylatch run. The guard hook ships for Claude Code, and keylatch recognises sessions from Codex CLI, Cursor, Gemini CLI, OpenCode, Aider and GitHub Copilot CLI.',
   },
   {
-    q: 'Do I need Docker?',
-    a: 'No. The gateway runs in the Docker image, directly on your machine with the CLI, or behind the app. All three use the same core.',
+    q: 'Do I have to use the CLI or Docker?',
+    a: 'No. Container + CLI, CLI only and the App all run the same gateway. Pick the one that fits how you work.',
   },
   {
     q: 'Is it free?',
@@ -38,6 +48,7 @@ const faqs = [
       ))
     }
   </div>
+  <p class="more">More answers in the <a href={links.faq}>FAQ in the docs</a>.</p>
 </section>
 
 <style>
@@ -74,14 +85,49 @@ const faqs = [
   }
   summary::after {
     content: '+';
+    flex: none;
     color: var(--primary);
-    font-size: 1.4rem;
+    font-size: 1.5rem;
+    font-weight: 400;
     line-height: 1;
+    transition: transform 0.3s ease;
   }
   details[open] summary::after {
-    content: '\2212';
+    transform: rotate(45deg);
   }
-  p {
+  /* Smooth open and close where the browser can animate to auto height. */
+  details {
+    interpolate-size: allow-keywords;
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: hidden;
+    opacity: 0;
+    transition:
+      block-size 0.35s ease,
+      opacity 0.35s ease,
+      content-visibility 0.35s allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    summary::after,
+    details::details-content {
+      transition: none;
+    }
+  }
+  .more {
+    grid-column: 2;
+    margin: 0;
+  }
+  @media (max-width: 56rem) {
+    .more {
+      grid-column: 1;
+    }
+  }
+  details p {
     margin: 0 0 1.25rem;
     color: var(--muted-foreground);
   }

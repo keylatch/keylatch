@@ -1,0 +1,83 @@
+---
+// Engineer-style comparison. Keep vault names to the ones enabled today.
+const compare = [
+  {
+    with: 'A plain .env file',
+    them: 'The real key sits on disk. The agent, and every process it starts, can read it and paste it anywhere.',
+    us: 'The key stays in your vault. The agent’s environment holds a session token that expires.',
+  },
+  {
+    with: 'A vault CLI in the agent’s shell',
+    them: 'The agent can read any item the CLI is signed in to, and the values land in its context.',
+    us: 'The gateway resolves only the vault references you connected, and the agent gets a token, not the value.',
+  },
+  {
+    with: 'An MCP gateway',
+    them: 'Covers tool calls made over MCP.',
+    us: 'Sits in front of provider APIs, so it covers the processes your agent runs, whether or not they speak MCP.',
+  },
+];
+---
+
+<section id="compare" class="compare" aria-labelledby="compare-title">
+  <div class="section-head">
+    <h2 id="compare-title">Compared with what you use today</h2>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Instead of</th>
+          <th scope="col">What happens there</th>
+          <th scope="col">With keylatch</th>
+        </tr>
+      </thead>
+      <tbody>
+        {
+          compare.map((c) => (
+            <tr>
+              <th scope="row">{c.with}</th>
+              <td>{c.them}</td>
+              <td>{c.us}</td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<style>
+  .table-wrap {
+    overflow-x: auto;
+    margin-top: 2.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+  }
+  table {
+    width: 100%;
+    min-width: 36rem;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    text-align: left;
+    vertical-align: top;
+    padding: 1.1rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+  tbody tr:last-child > * {
+    border-bottom: 0;
+  }
+  thead th {
+    background: var(--muted);
+    font-size: 0.9rem;
+  }
+  td {
+    color: var(--muted-foreground);
+  }
+  td:last-child {
+    color: var(--foreground);
+    font-weight: 500;
+  }
+</style>

@@ -29,7 +29,7 @@ const features = [
 <section id="features" class="features" aria-label="Features">
   {
     features.map((f, i) => (
-      <div class:list={['row', { flip: i % 2 === 1 }]} style={`--i: ${i}`}>
+      <div class:list={['row', { flip: i % 2 === 1 }]} style={`--i: ${i}; --end-scale: ${1 - (features.length - 1 - i) * 0.05}`}>
         <div class="copy">
           <h2>{f.title}</h2>
           <p class="lede">{f.text}</p>
@@ -71,6 +71,28 @@ const features = [
   }
   .row.flip .copy {
     order: 2;
+  }
+  /* Tiles shrink a little as the ones after them stack on top; the last stays full size. */
+  .features {
+    view-timeline-name: --stack;
+  }
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .row {
+        transform-origin: 50% 0%;
+        animation: shrink linear both;
+      }
+      /* Kept in its own rule so the minifier cannot fold it into the shorthand. */
+      .features .row {
+        animation-timeline: --stack;
+        animation-range: contain calc(var(--i) * 30%) contain 100%;
+      }
+    }
+  }
+  @keyframes shrink {
+    to {
+      transform: scale(var(--end-scale));
+    }
   }
   @media (max-width: 56rem) {
     .row {

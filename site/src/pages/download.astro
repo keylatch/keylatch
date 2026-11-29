@@ -1,0 +1,212 @@
+---
+import Base from '../layouts/Base.astro';
+import CopyCommand from '../components/CopyCommand.astro';
+import { links } from '../../links.mjs';
+
+const platforms = [
+  {
+    id: 'mac',
+    name: 'macOS',
+    note: 'Apple silicon and Intel',
+    primary: { label: 'Install with Homebrew', command: 'brew install keylatch/tap/keylatch' },
+    alt: 'Or download the darwin archive for your architecture from the release page.',
+  },
+  {
+    id: 'windows',
+    name: 'Windows',
+    note: 'x64 and ARM64',
+    primary: { label: 'Install with Scoop', command: 'scoop bucket add keylatch https://github.com/keylatch/scoop && scoop install keylatch' },
+    alt: 'Or download the .zip for your architecture from the release page.',
+  },
+  {
+    id: 'linux',
+    name: 'Linux',
+    note: 'x86-64 and ARM64',
+    primary: { label: 'Install with Homebrew', command: 'brew install keylatch/tap/keylatch' },
+    alt: 'Or use the release install script, which checks the checksum and the signature before installing.',
+    altLink: { href: `${links.repo}/blob/main/docs/installation.md#linux--install-from-a-release`, label: 'Install script' },
+  },
+  {
+    id: 'docker',
+    name: 'Docker',
+    note: 'The gateway in a container',
+    primary: { label: 'Pull the image', command: 'docker pull ghcr.io/keylatch/keylatch' },
+    alt: 'Drive it from the CLI on your host.',
+    altLink: { href: links.docker, label: 'Container guide' },
+  },
+];
+---
+
+<Base
+  title="Download keylatch"
+  description="Install keylatch on macOS, Windows, Linux or Docker. Your keys stay in your vault; your agents get session tokens."
+>
+  <main class="download">
+    <section class="dl-hero" aria-labelledby="dl-title">
+      <h1 id="dl-title">Download keylatch</h1>
+      <p class="pitch">
+        One install gives you the CLI, the local gateway and <code>keylatch ui</code>, the same interface the app uses.
+      </p>
+      <div class="actions">
+        <a class="button primary" href={links.releases}>Latest release on GitHub</a>
+      </div>
+    </section>
+
+    <section class="platforms" aria-label="Platforms">
+      {
+        platforms.map((p) => (
+          <article class="platform" data-platform={p.id}>
+            <div class="platform-head">
+              <h2>{p.name}</h2>
+              <span class="detected" hidden>
+                Your system
+              </span>
+            </div>
+            <p class="note">{p.note}</p>
+            <h3>{p.primary.label}</h3>
+            <CopyCommand command={p.primary.command} label={`${p.name}: ${p.primary.label}`} />
+            <p class="alt">
+              {p.alt}{' '}
+              {p.altLink ? (
+                <a href={p.altLink.href}>{p.altLink.label} &rarr;</a>
+              ) : (
+                <a href={links.releases}>Release page &rarr;</a>
+              )}
+            </p>
+          </article>
+        ))
+      }
+    </section>
+
+    <section class="app" aria-labelledby="app-title">
+      <div class="app-copy">
+        <h2 id="app-title">Desktop app</h2>
+        <p class="lede">
+          The desktop installers are not published yet. Until they are, run <code>keylatch ui</code> after installing the
+          CLI: it opens the same interface in your browser.
+        </p>
+      </div>
+      <a class="button secondary" href={links.desktopApp}>About the app</a>
+    </section>
+
+    <section class="verify" aria-labelledby="verify-title">
+      <h2 id="verify-title">Verify what you download</h2>
+      <p class="lede">
+        Every release ships a checksums file signed with cosign through GitHub Actions, plus build provenance. Check them
+        before you run a binary you downloaded by hand.
+      </p>
+      <a class="more" href={`${links.repo}/blob/main/docs/verifying-releases.md`}>How to verify a release &rarr;</a>
+    </section>
+  </main>
+</Base>
+
+<script is:inline>
+  // Highlights the card for the visitor's system. Without JavaScript every card looks the same.
+  (() => {
+    const ua = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+    const id = /mac/i.test(ua) ? 'mac' : /win/i.test(ua) ? 'windows' : /linux|x11/i.test(ua) ? 'linux' : null;
+    const card = id && document.querySelector(`[data-platform="${id}"]`);
+    if (!card) return;
+    card.classList.add('is-detected');
+    card.querySelector('.detected').hidden = false;
+    card.parentElement.prepend(card);
+  })();
+</script>
+
+<style>
+  .dl-hero {
+    padding-top: 5rem;
+    text-align: center;
+  }
+  .dl-hero h1 {
+    font-size: clamp(2.25rem, 6vw, 3.5rem);
+    line-height: 1.1;
+    margin: 0 0 1rem;
+  }
+  .platforms {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+  @media (max-width: 56rem) {
+    .platforms {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .platform {
+    display: flex;
+    flex-direction: column;
+    padding: 2rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: #ffffff;
+  }
+  .platform.is-detected {
+    border-color: var(--primary);
+  }
+  .platform-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .platform h2 {
+    margin: 0;
+    font-size: 1.6rem;
+  }
+  .detected {
+    padding: 0.25rem 0.75rem;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+  .note {
+    margin: 0.25rem 0 1.5rem;
+    color: var(--muted-foreground);
+  }
+  .platform h3 {
+    margin: 0 0 0.6rem;
+    font-size: 1rem;
+  }
+  .platform :global(.copy-command) {
+    max-width: none;
+    margin-bottom: 1rem;
+  }
+  .alt {
+    margin: auto 0 0;
+    color: var(--muted-foreground);
+  }
+  .alt a,
+  .more {
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .app {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    margin-top: 5rem;
+    padding: 3rem;
+    border-radius: var(--radius-xl);
+    background: oklch(0.97 0.012 195);
+  }
+  .app-copy {
+    max-width: 44rem;
+  }
+  .app .button.secondary {
+    background: #ffffff;
+  }
+  .verify .more {
+    display: inline-block;
+    margin-top: 1rem;
+  }
+  :not(pre) > code {
+    padding: 0.1rem 0.35rem;
+    border-radius: var(--radius-sm);
+    background: var(--muted);
+  }
+</style>

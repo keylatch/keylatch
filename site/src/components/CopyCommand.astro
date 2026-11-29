@@ -1,0 +1,81 @@
+---
+// A one-line install command with a copy button. The button is hidden until
+// the inline script runs, so the command stays readable and selectable
+// without JavaScript. The script is first-party and inlined at build time.
+interface Props {
+  command: string;
+  label: string;
+}
+const { command, label } = Astro.props;
+---
+
+<div class="copy-command">
+  <span class="prompt" aria-hidden="true">$</span>
+  <code>{command}</code>
+  <button type="button" class="copy" data-copy={command} hidden aria-label={`Copy: ${label}`}>Copy</button>
+  <span class="visually-hidden" role="status" aria-live="polite"></span>
+</div>
+
+<script is:inline>
+  (() => {
+    if (!navigator.clipboard) return;
+    for (const button of document.querySelectorAll('button[data-copy]')) {
+      button.hidden = false;
+      const status = button.nextElementSibling;
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(button.dataset.copy);
+          button.textContent = 'Copied';
+          if (status) status.textContent = 'Copied to clipboard';
+        } catch {
+          button.textContent = 'Select and copy';
+        }
+        setTimeout(() => {
+          button.textContent = 'Copy';
+          if (status) status.textContent = '';
+        }, 2000);
+      });
+    }
+  })();
+</script>
+
+<style>
+  .copy-command {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    max-width: 34rem;
+    margin: 0 0 1.5rem;
+    padding: 0.5rem 0.5rem 0.5rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--muted);
+  }
+  .prompt {
+    color: var(--muted-foreground);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  code {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    background: none;
+    padding: 0;
+    user-select: all;
+  }
+  .copy {
+    flex: none;
+    padding: 0.35rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--background);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .copy:hover {
+    border-color: var(--primary);
+  }
+</style>
