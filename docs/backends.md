@@ -31,16 +31,26 @@ A backend opens without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` only when all of th
 | `vault` | supported | per PR, Vault dev server (KV v1, KV v2, AppRole) | Meets the bar above. |
 | `aws-sm` | supported | per PR, moto Secrets Manager emulator | Meets the bar above. |
 | `sops` | supported | per PR, files written by the `sops` tool | Meets the bar above; read-only. |
-| `gcp-sm` | opt-in | none | Google publishes no Secret Manager emulator, so there is no live suite until a test project runs one nightly. A path with `/` does not map to a valid secret name. |
+| `gcp-sm` | opt-in | nightly, test project (not yet passed) | No live suite has passed yet. Google publishes no Secret Manager emulator, so the suite runs nightly against a test project and the first green run is still to come. A name outside letters, digits, `-` and `_` (including any `/`) is refused. |
 | `azure-kv` | opt-in | none | No official emulator. Set after Delete fails while the secret is soft-deleted, and names outside `[0-9a-zA-Z-]` are not checked. |
-| `doppler` | opt-in | none | Cloud only. Delete and List have been checked against a fake only; no live suite until a test workplace runs one nightly. |
+| `doppler` | opt-in | nightly, test config (not yet passed) | No live suite has passed yet. Doppler is cloud only; the suite runs nightly against a throwaway config and the first green run is still to come. Until then Delete is checked only against a fake. |
 | `infisical` | opt-in | none | Set can create but not update a secret; no live suite against a self-hosted server yet. |
-| `bws` | opt-in | none | Bitwarden Secrets Manager is cloud only (Vaultwarden does not implement it); no live suite until a test organization runs one nightly. |
+| `bws` | opt-in | nightly, test project (not yet passed) | No live suite has passed yet. Bitwarden Secrets Manager is cloud only (Vaultwarden does not implement it); the suite runs nightly against a throwaway project and the first green run is still to come. |
 | `op-connect` | refused | none | Set creates a duplicate item instead of updating (a known-failing security test), and a title shared by several items resolves to the first. Use `op`. |
 | `file` | opt-in | — | Keylatch's own encrypted store, not a password manager: kept for existing installs and tests; recovery, integrity and migration are unproven. See [moving off the file backend](backends/moving-off-file.md). |
 | `lastpass` | opt-in, deprecated | — | The `lpass` CLI keeps its own session that an agent can call directly, so Keylatch cannot broker it. |
 | `keeper`, `proton-pass` | refused | — | Same vendor-CLI session problem, and their caches hand out a shared byte slice that a caller's wipe corrupts. |
 | `keychain` | refused | — | The macOS Keychain stays a key store for the `file` backend's vault identity, not a backend. |
+
+The nightly jobs (`integration-doppler`, `integration-gcp-sm`, `integration-bws` in `.github/workflows/security.yml`) run on a schedule and on demand, and set `KEYLATCH_E2E_<ID>_REQUIRED=1`, so a missing setting fails the job. They read these repository secrets, which should belong to a GitHub Environment with branch rules:
+
+| Backend | Secrets | Fixture |
+|---|---|---|
+| `doppler` | `DOPPLER_TEST_TOKEN`, `DOPPLER_TEST_PROJECT`, `DOPPLER_TEST_CONFIG` | A throwaway config; the token reads and writes that one config. |
+| `gcp-sm` | `GCP_SM_TEST_KEY` (service-account key JSON), `GCP_SM_TEST_PROJECT` | A test project; the account holds Secret Manager Admin on it only. |
+| `bws` | `BWS_TEST_ACCESS_TOKEN`, `BWS_TEST_PROJECT_ID` | A project holding one secret with key `keylatch-live-fixture` and value `keylatch-live-fixture-value`; the machine account reads it. |
+
+To run one locally, set the matching `KEYLATCH_E2E_<ID>_*` variables named in each package's `live_test.go` and run `go test -run Live` on that package. A backend is flipped to supported in a follow-up change after its nightly job has passed once.
 
 An opt-in backend opens only while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names it; see [moving off the file backend](backends/moving-off-file.md#other-opt-in-backends). To keep a secret in one of them without making it the backend, store a reference with `--provider-ref` ([external references](backends/external-references.md)).
 
@@ -50,4 +60,5 @@ An opt-in backend opens only while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names it
 - `vault` no longer reads `VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE` or `VAULT_SKIP_VERIFY` through the Vault SDK. Store the token with `keylatch backend login vault`, or allow environment credentials (`KEYLATCH_VAULT_TOKEN`, `VAULT_TOKEN`) with `backends.vault.allow_env_credentials`.
 - `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential need `backends.<id>.ambient_credentials: true` to use an instance role, workload identity, SSO or a profile. `AWS_ENDPOINT_URL` no longer redirects `aws-sm`; use `KEYLATCH_AWS_SM_ENDPOINT`.
 - A `vault` secret with several fields and no `value` field is refused instead of returning an arbitrary field.
+- `gcp-sm` refuses a secret name that is not 1-255 letters, digits, `-` or `_`; a `/` was never a valid part of a name.
 - A missing `sops` file is reported as a configuration error, not a missing secret.
