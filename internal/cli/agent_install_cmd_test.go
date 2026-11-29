@@ -283,7 +283,7 @@ func TestAgentInstallStateDeniesAreUnconditionalForClaudeOnly(t *testing.T) {
 }
 
 func TestAgentInstallProjectWritesOnlyHomeRelativeDenies(t *testing.T) {
-	isolatedHome(t)
+	home := isolatedHome(t)
 	proj := t.TempDir()
 	t.Chdir(proj)
 	_, errOut, code := runCLI(t, "", "agent", "install", "claude-code", "--project")
@@ -292,5 +292,6 @@ func TestAgentInstallProjectWritesOnlyHomeRelativeDenies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "~/.keylatch")
 	assert.NotContains(t, string(data), "//home", "no absolute home path in a committable file")
-	assert.NotContains(t, string(data), os.Getenv("HOME"))
+	require.NotEmpty(t, home)
+	assert.NotContains(t, string(data), home)
 }
