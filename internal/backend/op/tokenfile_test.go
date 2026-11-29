@@ -83,6 +83,7 @@ func TestTokenFile_RefusesGroupOrOtherWritable(t *testing.T) {
 			_, err := op.Open(op.Options{Bin: fakeOpBin, Runner: getItemRunner(t), Env: envWith(nil), TokenFile: p})
 			require.ErrorIs(t, err, op.ErrTokenFile)
 			assert.NotContains(t, err.Error(), tokenFileCanary)
+			assert.NotContains(t, err.Error(), p, "errors name the variable, not the path")
 		})
 	}
 }

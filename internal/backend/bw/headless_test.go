@@ -243,6 +243,7 @@ func TestHeadless_RefusesGroupWritableSecretFile(t *testing.T) {
 			require.ErrorIs(t, err, bw.ErrHeadlessConfig)
 			assert.Contains(t, err.Error(), bw.EnvClientSecretFile)
 			assert.NotContains(t, err.Error(), headlessCanaryClientSecret)
+			assert.NotContains(t, err.Error(), f.files.ClientSecretFile, "errors name the variable, not the path")
 		})
 	}
 }

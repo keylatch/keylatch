@@ -107,12 +107,12 @@ func readSecretFile(path string) ([]byte, error) {
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // G304: operator-named secret file, checked above
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, errors.New("the file cannot be read")
 	}
 	trimmed := []byte(strings.TrimSpace(string(data)))
 	clear(data)
 	if len(trimmed) == 0 {
-		return nil, fmt.Errorf("%s is empty", path)
+		return nil, errors.New("the file is empty")
 	}
 	return trimmed, nil
 }

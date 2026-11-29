@@ -49,12 +49,12 @@ func readTokenFile(path string) (string, error) {
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // G304: operator-named secret file, checked above
 	if err != nil {
-		return "", fmt.Errorf("%w: %s: read: %v", ErrTokenFile, EnvTokenFile, err)
+		return "", fmt.Errorf("%w: %s: the file cannot be read", ErrTokenFile, EnvTokenFile)
 	}
 	tok := strings.TrimSpace(string(data))
 	clear(data)
 	if tok == "" {
-		return "", fmt.Errorf("%w: %s: %s is empty", ErrTokenFile, EnvTokenFile, path)
+		return "", fmt.Errorf("%w: %s: the file is empty", ErrTokenFile, EnvTokenFile)
 	}
 	return tok, nil
 }
