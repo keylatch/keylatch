@@ -37,7 +37,9 @@ func Find(ref, storePath string) ([]Token, error) {
 		switch {
 		case t.ID == ref, t.Accessor == lower, isPrefix && strings.HasPrefix(t.Accessor, lower):
 			byKey = append(byKey, t)
-		case t.Actor == ref:
+		case t.Actor == ref && t.RenewedTo == "":
+			// A renewed token in its overlap is not counted for its actor:
+			// revoking the successor ends it too.
 			byActor = append(byActor, t)
 		}
 	}

@@ -30,6 +30,8 @@ type gatewaySettings struct {
 	AllowSource    []string
 	AllowAnySource bool
 	GitHubMint     string
+	// ProxyStaticToken is gateway.service.proxy_static_token (nil: unset).
+	ProxyStaticToken *bool
 }
 
 func settingsFromConfig(cfg config.Config) gatewaySettings {
@@ -37,7 +39,15 @@ func settingsFromConfig(cfg config.Config) gatewaySettings {
 		return gatewaySettings{}
 	}
 	s := cfg.Gateway.Service
-	return gatewaySettings{Listen: s.Listen, AllowSource: slices.Clone(s.AllowSource), AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint}
+	return gatewaySettings{Listen: s.Listen, AllowSource: slices.Clone(s.AllowSource), AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint, ProxyStaticToken: clonePtr(s.ProxyStaticToken)}
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // validate refuses settings that would expose the gateway or that no service
@@ -127,7 +137,12 @@ type gatewayInfo struct {
 	// to schema 1.
 	GitHubMintPolicy *mintPolicyInfo `json:"github_mint_policy"`
 	Proxies          []proxyInfo     `json:"proxies"`
-	CA               *caInfo         `json:"ca,omitempty"`
+	// ProxyCallerAuth lists the credentials the GitHub proxy accepts:
+	// "session" (a gateway token with github.proxy) and, while enabled,
+	// "static" (the proxy-token file). Empty without proxies. Additive to
+	// schema 1.
+	ProxyCallerAuth []string `json:"proxy_caller_auth"`
+	CA              *caInfo  `json:"ca,omitempty"`
 }
 
 // mintPolicyInfo lists the effective limits of POST /mint/github: the default
@@ -179,7 +194,7 @@ func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcon
 		Schema: 1, Version: version.Version,
 		Listen: settings.Listen, AllowSource: append([]string{}, settings.AllowSource...),
 		AllowAnySource: settings.AllowAnySource, GitHubMint: settings.GitHubMint,
-		Proxies: []proxyInfo{},
+		Proxies: []proxyInfo{}, ProxyCallerAuth: []string{},
 	}
 	info.GitHubMintPolicy = mintPolicyInfoFor(cfg, settings.GitHubMint)
 	for _, pl := range proxyListenersFromConfig(cfg) {
@@ -192,6 +207,12 @@ func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcon
 			pi.Installations = append(pi.Installations, installationInfo{Owner: in.Owner, Repositories: in.Repos, Permissions: maps.Clone(in.Perms), AllowAdminPermissions: in.Admin})
 		}
 		info.Proxies = append(info.Proxies, pi)
+	}
+	if len(info.Proxies) > 0 {
+		info.ProxyCallerAuth = append(info.ProxyCallerAuth, "session")
+		if static, _ := proxyStaticTokenEnabled(settingsFromConfig(cfg), lookup); static {
+			info.ProxyCallerAuth = append(info.ProxyCallerAuth, "static")
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(paths.GatewayDir(lookup), filepath.Base(proxyCACertPath(lookup)))); err == nil {
 		if block, _ := pem.Decode(data); block != nil && block.Type == "CERTIFICATE" {
@@ -222,6 +243,11 @@ func (f *gatewaySettingsFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&f.sources, "allow-source", nil, "CIDR callers must come from, repeatable; written to the operator config (required for a non-loopback listen)")
 	cmd.Flags().BoolVar(&f.anySource, "allow-any-source", false, "accept a non-loopback listen without allow-source")
 	cmd.Flags().StringVar(&f.githubMint, "github-mint", "", "github-app connection to serve POST /mint/github from; written to the operator config")
+	// The settings belong in the desired-state file; the flags keep working
+	// for existing scripts but are no longer the documented path.
+	for _, n := range []string{"listen", "allow-source", "allow-any-source", "github-mint"} {
+		_ = cmd.Flags().MarkDeprecated(n, "set it in the file for `keylatch gateway apply -f FILE` instead (docs/gateway-apply.md)")
+	}
 }
 
 func (f *gatewaySettingsFlags) changed(c *cobra.Command) bool {

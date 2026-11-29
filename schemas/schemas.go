@@ -23,3 +23,9 @@ var MigrateMap []byte
 //
 //go:embed migrate-plan.schema.json
 var MigratePlan []byte
+
+// GatewayApply is the JSON Schema of the desired-state file 'keylatch gateway
+// apply' reads and 'keylatch gateway config export' writes.
+//
+//go:embed gateway-apply.schema.json
+var GatewayApply []byte

@@ -64,6 +64,15 @@ type Server struct {
 	// (see internal/ui/api receipts handler); intended for tests only, since
 	// Serve() always ensures a token is set for any real listener.
 	Token string
+	// SessionAuth, when set, accepts a caller whose presented credential (the
+	// Bearer value or the Basic password) it approves: the gateway uses it to
+	// accept a gateway session token carrying the proxy capability. It sees
+	// the CONNECT (or plain) request the credential came with.
+	SessionAuth func(r *http.Request, presented string) bool
+	// DisableStaticToken refuses Token as a credential, so only SessionAuth
+	// can admit a caller. Serve then mints no static token, and refuses to
+	// start without SessionAuth rather than run open.
+	DisableStaticToken bool
 	// GitHub, when set, serves the GitHub hosts from the injector: it checks
 	// the route and repository, strips the caller's credentials and injects
 	// the minted installation token. Profile.Hosts must list its hosts, and
@@ -139,10 +148,24 @@ func callerUser(r *http.Request) string {
 // no client auth, so any same-user process could drive credential
 // injection). Returns true if the request is authorized.
 func (s *Server) checkCallerAuth(r *http.Request) bool {
-	if s.Token == "" {
+	if s.Token == "" && s.SessionAuth == nil && !s.DisableStaticToken {
 		// Auth disabled — test/demo mode only (see Token doc comment).
 		return true
 	}
+	presented, ok := presentedCredential(r)
+	if !ok || presented == "" {
+		return false
+	}
+	if s.Token != "" && !s.DisableStaticToken && subtle.ConstantTimeCompare([]byte(presented), []byte(s.Token)) == 1 {
+		return true
+	}
+	return s.SessionAuth != nil && s.SessionAuth(r, presented)
+}
+
+// presentedCredential returns the Bearer value, or the password of Basic
+// credentials (curl and git send a proxy URL's credentials as Basic; the
+// user name selects the installation and is not part of the credential).
+func presentedCredential(r *http.Request) (string, bool) {
 	got := r.Header.Get(proxyAuthHeader)
 	presented, ok := strings.CutPrefix(got, "Bearer ")
 	if !ok {
@@ -150,18 +173,18 @@ func (s *Server) checkCallerAuth(r *http.Request) bool {
 		// the password and the user name is ignored.
 		enc, isBasic := strings.CutPrefix(got, "Basic ")
 		if !isBasic {
-			return false
+			return "", false
 		}
 		raw, err := base64.StdEncoding.DecodeString(enc)
 		if err != nil {
-			return false
+			return "", false
 		}
 		_, presented, ok = strings.Cut(string(raw), ":")
 		if !ok {
-			return false
+			return "", false
 		}
 	}
-	return subtle.ConstantTimeCompare([]byte(presented), []byte(s.Token)) == 1
+	return presented, true
 }
 
 // isLoopbackAddr returns true if addr's host resolves to loopback. Mirrors
@@ -210,7 +233,11 @@ func (s *Server) Serve(ctx context.Context) error {
 
 	// Mint the per-session caller-auth bearer token before accepting any
 	// connections. See checkCallerAuth.
-	if _, err := s.EnsureToken(); err != nil {
+	if s.DisableStaticToken {
+		if s.SessionAuth == nil {
+			return errors.New("proxy: the static caller token is disabled and no session authentication is configured")
+		}
+	} else if _, err := s.EnsureToken(); err != nil {
 		return fmt.Errorf("proxy: %w", err)
 	}
 

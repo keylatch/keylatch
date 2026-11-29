@@ -16,11 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The static proxy token is deprecated and controlled by `gateway.service.proxy_static_token`: unset, it is accepted only while its `proxy-token` file exists (hosts set up before this release keep working, with a warning at start); `true` keeps it; `false` turns it off. A new host no longer creates the file, and `keylatch proxy token print` refuses unless the static token is in use.
+
 - `keylatch gateway token create --ttl` refuses a lifetime above 1h instead of silently shortening it, so a script asking for `--ttl 720h` fails loudly rather than getting a token that dies after an hour.
 - `keylatch gateway token create --quiet` prints only the token, on one line.
 - `keylatch gateway token revoke` accepts a full accessor and the accessor prefix `token list` prints (both said `token: not found` before), and an actor name: several matches are listed and refused unless `--all` or `--keep-newest` is given.
 
 ### Added
+
+- The GitHub CONNECT proxy accepts the guest's gateway session token as its credential: a token with the new `github.proxy` capability, as the Proxy-Authorization password (owner as the user name, which still picks the installation) or Bearer. A guest needs one expiring, renewable, revocable credential for the gateway and the proxy. `GET /info` reports `proxy_caller_auth`.
+
+- Self-renewing gateway tokens: `keylatch gateway token create --renewable-for DURATION` (at most 8760h) lets the holder exchange the token for a successor with the same actor, capabilities and caller kind through `POST /token/renew`, and `keylatch gateway token renew --file FILE` does that and rewrites the file atomically, for a timer. Renewal never adds a capability or passes the signed `renew_until` deadline; each token renews once; the old token keeps working for a short overlap (default 5m, at most 15m); revoking any token of a renewal chain revokes the chain.
+
+- `keylatch gateway apply -f FILE` makes the gateway's settings match one versioned desired-state file (`schemas/gateway-apply.schema.json`, `schema_version` 1): listen address and sources, the `POST /mint/github` connection and its mint policy, and the proxy listeners with exactly the installations, repositories and permissions listed. It prints the difference, is idempotent, and restarts the running systemd unit when something changed. `keylatch gateway config export` prints the current settings in that form. `gateway systemd install` then needs only `--backend-credential`; its settings flags still work and are deprecated.
 
 - `keylatch gateway token create --out FILE` writes the token alone, atomically, with mode 0600, creating a missing parent directory with 0700 and refusing a symlink or non-regular file. `--save` also stores it in the configured backend at `default/gateway/ACTOR/token`; revoke removes that entry. A token whose file or backend write fails is revoked at once.
 

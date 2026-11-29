@@ -1020,6 +1020,80 @@ audit log is required. The reply is `{"token","expires_at","repository","permiss
 with `Cache-Control: no-store`. A token with `pull_requests=write` can merge a
 pull request, so branch protection on the repository remains the merge gate.
 
+#### `gateway token renew`
+
+```
+keylatch gateway token renew --file FILE [--gateway ADDR] [--overlap DURATION] [--if-expiring-within DURATION]
+```
+
+```bash
+# once: a 1h token its holder may keep renewing for 30 days
+keylatch gateway token create devbox-mint --allow github.mint --ttl 1h --renewable-for 720h --out ~/.config/devbox/mint-token
+# from a timer, every 20 minutes
+keylatch gateway token renew --file ~/.config/devbox/mint-token
+```
+
+Reads the token in `FILE` (one line, mode `0600`, not a symlink), sends it to the gateway's
+`POST /token/renew` (`--gateway` is `host:port` or `http://host:port`; default the configured
+`listen`, else `127.0.0.1:7878`; never through `HTTP(S)_PROXY`), and replaces `FILE`
+atomically with the successor. Before asking the gateway it creates the temporary file next
+to `FILE`, so a successor is never issued that cannot be stored; on any failure `FILE` is
+left as it was. `--if-expiring-within 30m` renews only when the token expires within 30
+minutes, so a frequent timer does not renew every run.
+
+**What renewal can and cannot do** (the security model):
+
+- Only a token created with `--renewable-for` renews, and only until that deadline
+  (`renew_until`, a signed claim, at most 8760h after `create`). After it, create a new token.
+- The successor has exactly the predecessor's signed claims: actor, capabilities, caller
+  kind, LLM-session flag and parent. The request carries nothing that could change them (an
+  unknown body field is refused), so renewal never gains a capability. Its lifetime equals the
+  predecessor's and is cut at `renew_until`, so renewal never extends past the deadline.
+- A revoked, expired or tampered token cannot renew. Each token renews **once**: a second
+  renewal of the same token answers `409 already_renewed`, so a stolen copy of a token that its
+  holder already renewed cannot fork the chain, and whichever party renews first locks the
+  other out, which shows up as a failed timer.
+- The predecessor keeps working for `--overlap` (default 5m, at most 15m; `0` revokes it at
+  once), so a copy still in use elsewhere (a guest) can be replaced.
+- `gateway token revoke` ends the whole chain: revoking any token also revokes what was renewed
+  from it and a predecessor still in its overlap. `revoke ACTOR` counts the chain as one token.
+- Tokens with `--max-uses` are not renewable (renewal would reset the count). Neither are
+  command-bound, nonce-bound or approval tokens.
+- `POST /token/renew` sits behind `allow_source` like every route, needs no capability (the
+  caller proves it holds the token) and is audited as `token_issue` with `via: renew`.
+- A token saved with `--save` is not updated in the backend by renewal; renewal is for tokens
+  kept in files.
+
+Errors: `401 token_invalid` (bad, expired or revoked), `403 not_renewable`,
+`403 renew_window_closed`, `409 already_renewed`, `400 invalid_request`.
+
+#### `gateway apply`
+
+```
+keylatch gateway apply -f FILE [--dry-run] [--no-restart]
+```
+
+Makes the gateway's settings (listen, allowed sources, `github_mint`, each listed connection's
+mint policy and proxy listeners) match a versioned desired-state file exactly, prints the
+difference, and restarts `keylatch-gateway.service` when it is running and something changed. A
+second run with the same file changes nothing. `-f -` reads stdin. Schema and ownership rules:
+[gateway desired state](gateway-apply.md).
+
+```bash
+keylatch gateway config export > gateway.json
+keylatch gateway apply -f gateway.json --dry-run
+keylatch gateway apply -f gateway.json
+```
+
+#### `gateway config export`
+
+```
+keylatch gateway config export
+```
+
+Prints the current gateway settings as an apply file (`schema_version` 1); applying it changes
+nothing.
+
 #### `gateway down`
 
 ```
@@ -1090,6 +1164,7 @@ unlock, which an unattended `create` cannot answer, and a host that reads tokens
 | `--max-uses` | `0` (unlimited) | Maximum uses. LLM sessions cannot create unlimited tokens. |
 | `--out` | | Write the token alone to this file (atomic, `0600`) |
 | `--save` | `false` | Also store the token in the backend at `default/gateway/ACTOR/token` |
+| `--renewable-for` | | Let the holder renew the token with `gateway token renew` until this long from now (at most `8760h`) |
 
 #### `gateway token list`
 
