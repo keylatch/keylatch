@@ -2,26 +2,13 @@ package cli
 
 import "github.com/spf13/cobra"
 
-// newTokenCmd returns the `token` command group.
+// newTokenCmd returns the `token` command group. It has no subcommands: the
+// former hidden `token broker` stubs duplicated `keylatch broker` and were
+// removed. Gateway tokens live under `keylatch gateway token`.
 func newTokenCmd() *cobra.Command {
-	token := &cobra.Command{
-		Use:   "token",
-		Short: "Manage session tokens and the token broker",
-	}
-	token.AddCommand(newTokenBrokerCmd())
-	return token
-}
-
-// newTokenBrokerCmd returns the `token broker` subcommand group.
-// Broker subcommands are stubs — hide the whole group from help.
-func newTokenBrokerCmd() *cobra.Command {
-	broker := &cobra.Command{
-		Use:    "broker",
-		Short:  "Token broker management commands",
+	return &cobra.Command{
+		Use:    "token",
+		Short:  "Reserved; use 'keylatch gateway token' to manage gateway tokens",
 		Hidden: true,
 	}
-	broker.AddCommand(newBrokerStatusCmd())
-	broker.AddCommand(newBrokerDryRunCmd())
-	broker.AddCommand(newBrokerRevokeCmd())
-	return broker
 }

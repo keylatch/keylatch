@@ -112,8 +112,9 @@ in-process broker.
 
 1. Verifies the provider has a registered strategy.
 2. Derives scopes from the `command` string (first binary name → `provider.binary`).
-3. Reports a policy decision of `allow`. The policy engine is not consulted, so
-   the decision does not reflect your policy files.
+3. Reports a policy decision of `not_evaluated` (`PolicyNotEvaluated`) with the
+   reason `policy not evaluated`. The policy engine is not consulted, so the
+   report never claims `allow` and does not reflect your policy files.
 4. Emits a `broker.dry_run_requested` audit event.
 5. Returns a `DryRunResult` — no cache mutation, no provider call.
 

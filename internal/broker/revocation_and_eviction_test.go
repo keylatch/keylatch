@@ -286,7 +286,7 @@ func TestDryRun_AuditAndScopeDerivation(t *testing.T) {
 		if len(res.ScopesRequested) != 1 || res.ScopesRequested[0] != want {
 			t.Errorf("DryRunExchange(%q) scopes = %v, want %s", cmd, res.ScopesRequested, want)
 		}
-		if res.PolicyDecision != "allow" || res.ScopedTokenTTL != time.Hour {
+		if res.PolicyDecision != PolicyNotEvaluated || res.ScopedTokenTTL != time.Hour {
 			t.Errorf("result = %+v", res)
 		}
 	}

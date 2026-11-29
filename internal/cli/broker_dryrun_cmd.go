@@ -37,6 +37,9 @@ func newBrokerDryRunCmd() *cobra.Command {
 Does NOT call the provider token endpoint, does NOT issue a token, and does
 NOT mutate the broker cache. Emits a BrokerDryRunRequested audit event.
 
+The policy engine is not consulted: policy_decision is "not_evaluated" and the
+reason reads "policy not evaluated". A dry run never reports "allow".
+
 Output columns: Provider | Scopes-Requested | Scoped-Token-TTL | Policy-Decision | Reason
 
 The report previews the request only. The policy engine is not consulted, so

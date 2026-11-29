@@ -1366,9 +1366,10 @@ The report is a preview of the request, not a policy check:
   blank command.
 - `scoped_token_ttl` is a fixed `1h0m0s`; it is not read from the provider
   template.
-- `policy_decision` is always `allow` with the reason `no policy restrictions
-  configured`. The command does not evaluate your policy files, so an allow here
-  does not mean `keylatch run` or `keylatch call` would be allowed.
+- `policy_decision` is always `not_evaluated` with the reason `policy not
+  evaluated`. The command does not consult your policy engine, so the report
+  never says `allow`, and `not_evaluated` does not mean `keylatch run` or
+  `keylatch call` would be allowed or denied.
 
 | Argument | Description |
 |----------|-------------|
