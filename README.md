@@ -127,7 +127,7 @@ Set the backend with `keylatch config set backend <name>`; there is no default. 
 | `gateway_sdk` | `--runtime gateway_sdk` | Same exchange for SDKs that accept a custom base URL. |
 | `minted` | `--runtime minted` | A credential limited to one scope, minted for the command and revoked when it exits (GitHub App installation tokens, AWS STS sessions). |
 
-`gateway_proxy` (CONNECT interception, `keylatch proxy up`) is experimental and not a run mode you can rely on yet. See [docs/runtime-modes.md](docs/runtime-modes.md).
+`gateway_proxy` (a generic CONNECT proxy) is not available in this release. For tools that only honour `HTTPS_PROXY`, use a connection with host bindings (tier D3, [placeholder substitution](docs/placeholder-substitution.md)); for git and `gh`, use the GitHub App proxy under `keylatch gateway up --proxy-listen` ([docs/proxy.md](docs/proxy.md)). See [docs/runtime-modes.md](docs/runtime-modes.md).
 
 ### LLM session guard
 

@@ -36,9 +36,9 @@ The `--runtime` flag is used with `keylatch run`.
 | `gateway_typed` | Allowed | Default. Credential injected via local typed gateway with schema validation. |
 | `gateway_sdk` | Allowed | SDK-compatible credential exchange through the gateway. |
 | `minted` | Allowed; the mint policy refuses agents | A scoped credential minted for the command and revoked on exit. |
-| `gateway_proxy` | Allowed | Credential proxy through the local gateway. |
+| `gateway_proxy` | Unavailable | Not in this release; `--runtime gateway_proxy` refuses. Use tier D3 or the GitHub App proxy ([Proxy](proxy.md)). |
 
-All four modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. `keylatch get` is always blocked in LLM sessions (exit 2, SecurityBlock).
+The gateway modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. `keylatch get` is always blocked in LLM sessions (exit 2, SecurityBlock).
 
 ---
 

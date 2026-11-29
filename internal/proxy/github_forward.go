@@ -90,9 +90,11 @@ func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host stri
 			// Keep the caller's framing: a known length stays known upstream.
 			req.ContentLength = r.ContentLength
 		}
+		listed := connectionListed(r.Header)
 		for k, vv := range r.Header {
 			lower := strings.ToLower(k)
-			if lower == "authorization" || lower == "proxy-authorization" || hopHeaders[lower] || strings.HasPrefix(lower, "x-keylatch-") {
+			if lower == "authorization" || lower == "proxy-authorization" || lower == "accept-encoding" ||
+				hopHeaders[lower] || listed[lower] || strings.HasPrefix(lower, "x-keylatch-") {
 				continue
 			}
 			for _, v := range vv {
@@ -103,10 +105,12 @@ func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host stri
 		return s.githubClient().Do(req) //nolint:gosec // host is one of the three allowlisted GitHub hosts
 	}
 
+	used := tok
 	resp, err := do(tok)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && canReplay {
 		if fresh, rerr := inj.Refresh(ctx, tok); rerr == nil {
 			resp.Body.Close() //nolint:errcheck,gosec // replaced by the retry
+			used = fresh
 			resp, err = do(fresh)
 		}
 	}
@@ -119,29 +123,7 @@ func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host stri
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	for k, vv := range resp.Header {
-		if hopHeaders[strings.ToLower(k)] {
-			continue
-		}
-		for _, v := range vv {
-			w.Header().Add(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	fl, _ := w.(http.Flusher)
-	buf := make([]byte, 32*1024)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				return
-			}
-			if fl != nil {
-				fl.Flush()
-			}
-		}
-		if rerr != nil {
-			return
-		}
-	}
+	// The minted token is masked wherever GitHub echoes it, as on every
+	// other proxied route.
+	writeUpstreamResponse(w, resp, MaskingLevelBasic, echoMatcher(used, HeaderValue(scheme, used)))
 }

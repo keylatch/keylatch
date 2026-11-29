@@ -154,7 +154,7 @@ func TestCONNECT_TLSInterceptionInjectsVaultCredential(t *testing.T) {
 		CA:    ca,
 		Vault: mxVault{"providers/key": []byte(cred)},
 		Profile: ProxyProfile{
-			Hosts:  []string{"localhost"},
+			Hosts:  []string{"localhost:" + port},
 			Routes: []ProxyRoute{{Path: "/v1/", AuthInjection: AuthInjection{Placement: "header", Name: "Authorization", Value: "{{ secret.providers/key }}"}}},
 		},
 	}
@@ -210,21 +210,20 @@ func mxConnect(t *testing.T, proxyAddr, target, token string) net.Conn {
 	return conn
 }
 
-func TestCONNECT_WithoutCATunnelsRawTCP(t *testing.T) {
+func TestCONNECT_WithoutCARefusesAndNeverDials(t *testing.T) {
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer echo.Close()
+	dialed := make(chan struct{}, 1)
 	go func() {
-		c, aerr := echo.Accept()
-		if aerr != nil {
-			return
+		if c, aerr := echo.Accept(); aerr == nil {
+			dialed <- struct{}{}
+			_ = c.Close()
 		}
-		defer c.Close()
-		_, _ = io.Copy(c, c)
 	}()
 	_, port, _ := net.SplitHostPort(echo.Addr().String())
 
-	srv := &Server{Token: "tok", Profile: ProxyProfile{Hosts: []string{"localhost"}}}
+	srv := &Server{Token: "tok", Profile: ProxyProfile{Hosts: []string{"localhost:" + port}}}
 	front := httptest.NewServer(srv)
 	defer front.Close()
 
@@ -234,18 +233,14 @@ func TestCONNECT_WithoutCATunnelsRawTCP(t *testing.T) {
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	_, err = io.WriteString(conn, "CONNECT localhost:"+port+" HTTP/1.1\r\nHost: localhost:"+port+"\r\nProxy-Authorization: Bearer tok\r\n\r\n")
 	require.NoError(t, err)
-	br := bufio.NewReader(conn)
-	line, err := br.ReadString('\n')
+	line, err := bufio.NewReader(conn).ReadString('\n')
 	require.NoError(t, err)
-	assert.Contains(t, line, "200 Connection established")
-	_, err = br.ReadString('\n')
-	require.NoError(t, err)
-
-	_, err = io.WriteString(conn, "ping\n")
-	require.NoError(t, err)
-	reply, err := br.ReadString('\n')
-	require.NoError(t, err)
-	assert.Equal(t, "ping\n", reply)
+	assert.Contains(t, line, "503")
+	select {
+	case <-dialed:
+		t.Fatal("the proxy dialed the target without a CA")
+	case <-time.After(100 * time.Millisecond):
+	}
 }
 
 func TestCONNECT_UnreachableUpstreamAndBadHandshake(t *testing.T) {
@@ -256,8 +251,7 @@ func TestCONNECT_UnreachableUpstreamAndBadHandshake(t *testing.T) {
 
 	ca, _ := mxCA(t)
 	for name, s := range map[string]*Server{
-		"raw tunnel": {Token: "tok", Profile: ProxyProfile{Hosts: []string{"localhost"}}},
-		"tls":        {Token: "tok", CA: ca, Profile: ProxyProfile{Hosts: []string{"localhost"}}},
+		"tls": {Token: "tok", CA: ca, Profile: ProxyProfile{Hosts: []string{"localhost:" + deadPort}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			front := httptest.NewServer(s)

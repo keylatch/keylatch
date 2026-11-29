@@ -494,7 +494,7 @@ func TestProxyServer_VaultError_503(t *testing.T) {
 	// errVaultStub always returns an error from Get.
 	errVault := &errVaultStub{}
 
-	upstreamHost := "api.vaulterror.example.com"
+	upstreamHost := "127.0.0.1:9" // loopback literal: cleartext is allowed, the vault read fails first
 	profile := proxy.ProxyProfile{
 		ID:    "vault-error-test",
 		Mode:  "gateway_proxy",

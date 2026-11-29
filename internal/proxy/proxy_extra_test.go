@@ -161,10 +161,10 @@ func TestValidateSSRFSafeHost_PrivateIPRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "denied IP range")
 }
 
-// TestProxyServer_CONNECT_AllowedHost_HijackNotSupported verifies that a CONNECT
-// request to an allowed host fails with 500 when hijacking is not supported
-// (httptest.ResponseRecorder). This exercises the CONNECT path.
-func TestProxyServer_CONNECT_AllowedHost_HijackNotSupported(t *testing.T) {
+// TestProxyServer_CONNECT_AllowedHost_NoCA_Returns503 verifies that a CONNECT
+// request to an allowed host is refused with 503 before any hijack when the
+// proxy has no CA: an opaque tunnel cannot hold the credential boundary.
+func TestProxyServer_CONNECT_AllowedHost_NoCA_Returns503(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "connect-test",
 		Mode:  "gateway_proxy",
@@ -177,9 +177,8 @@ func TestProxyServer_CONNECT_AllowedHost_HijackNotSupported(t *testing.T) {
 	req.Host = "api.example.com:443"
 
 	srv.ServeHTTP(rec, req)
-	// 500 is expected because ResponseRecorder doesn't support hijacking.
-	assert.Equal(t, http.StatusInternalServerError, rec.Code,
-		"CONNECT with non-hijackable writer must return 500")
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Contains(t, rec.Body.String(), "tunnel_without_ca")
 }
 
 // TestProxyServer_CONNECT_DeniedHost_Returns403 verifies that CONNECT to a

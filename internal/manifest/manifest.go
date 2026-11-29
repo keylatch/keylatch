@@ -88,19 +88,20 @@ func Current() Manifest {
 			// Runtimes — internal/runtime, internal/runner driver mode names.
 			{ID: "gateway_typed", Category: CategoryRuntime, Status: Supported, Note: "typed gateway actions; certified provider contract"},
 			{ID: "gateway_sdk", Category: CategoryRuntime, Status: Supported, Note: "certified provider SDK routes only"},
-			{ID: "placeholder", Category: CategoryRuntime, Status: Supported, Note: "tier D3 placeholder substitution; Linux only, proven by the containment tests"},
-			{ID: "contained", Category: CategoryRuntime, Status: Supported, Note: "tier D5 raw value in the Keylatch sandbox: user, mount, PID and network namespaces, Landlock, seccomp, cgroup v2 and proxy-only egress; Linux only, proven by the containment tests"},
+			{ID: "placeholder", Category: CategoryRuntime, Status: Supported, Note: "tier D3 placeholder substitution; Supported on Linux, proven by the containment tests; runs on macOS and Windows but no escape suite proves it there"},
+			{ID: "contained", Category: CategoryRuntime, Status: Supported, Note: "tier D5 raw value in the Keylatch sandbox: user, mount, PID and network namespaces, Landlock, seccomp, cgroup v2 and proxy-only egress; Supported on Linux, proven by the containment tests; the macOS (Seatbelt) and Windows (AppContainer) sandboxes run but no escape suite proves them"},
 			{ID: "adapter", Category: CategoryRuntime, Status: Supported, Note: "tier D4 Postgres, MySQL (caching_sha2_password), and Redis/Valkey authenticate upstream over TLS; npm, PyPI and Cargo use host-bound D3 registry slots"},
-			{ID: "gateway_proxy", Category: CategoryRuntime, Status: Unavailable, Note: "excluded pending redirect, authority and credential-boundary fixes"},
+			{ID: "gateway_proxy", Category: CategoryRuntime, Status: Unavailable, Note: "generic HTTPS_PROXY injection is served by tier D3 placeholder substitution; the GitHub App proxy runs under gateway up --proxy-listen"},
 			{ID: "minted", Category: CategoryRuntime, Status: Supported, Note: "scoped credentials for one command: GitHub App tokens and Vault leases are revoked on exit; AWS STS, GCP, Azure and OAuth tokens expire at their policy-bounded lifetime; GCP/Azure SDK metadata endpoints are session-bound and audited; provider issuance verified with stub servers, live-cloud proof outstanding"},
 
 			// Platforms.
 			{ID: "linux", Category: CategoryPlatform, Status: Supported, Note: "Linux broker plus isolated agent environment"},
-			{ID: "macos", Category: CategoryPlatform, Status: Preview, Note: "in-user mode only; no broker daemon yet"},
-			{ID: "windows", Category: CategoryPlatform, Status: Preview, Note: "in-user mode only; no broker daemon yet"},
+			{ID: "macos", Category: CategoryPlatform, Status: Preview, Note: "broker daemon available; contained and placeholder tiers unproven on this OS"},
+			{ID: "windows", Category: CategoryPlatform, Status: Preview, Note: "broker daemon available; contained and placeholder tiers unproven on this OS"},
 			{ID: "tauri_desktop", Category: CategoryPlatform, Status: Unavailable, Note: "packaged desktop excluded"},
 
 			// Cross-cutting features — explicit exclusions list.
+			{ID: "github_app_proxy", Category: CategoryFeature, Status: Supported, Note: "HTTPS_PROXY for git and gh under gateway up --proxy-listen: minted installation tokens, redirects returned to the caller, authority and port pinned to the tunnel, resolved-address egress guard, echoed tokens masked; Linux, macOS and Windows"},
 			{ID: "mcp_proxy", Category: CategoryFeature, Status: Preview, Note: "bound bearer and OAuth injection for remote MCP servers; local protocol tests, live harness verification pending"},
 			{ID: "mcp_explain", Category: CategoryFeature, Status: Supported, Note: "policy-only run explanation for MCP callers, always evaluated as an agent"},
 			{ID: "agent_sandbox_install", Category: CategoryFeature, Status: Preview, Note: "explicit Claude Code sandbox settings merge; runtime isolation and socket reachability need host verification"},

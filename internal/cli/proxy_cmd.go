@@ -2,20 +2,16 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
-	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/llmcontext"
-	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/spf13/cobra"
 )
@@ -23,7 +19,11 @@ import (
 // ErrProxyUnsupported is returned by `proxy up` when gateway_proxy is excluded
 // from the current build's manifest. It binds no listener and writes no PID
 // file in that case — no fake-healthy state is published.
-var ErrProxyUnsupported = errors.New("proxy: gateway_proxy is not supported in this release")
+var ErrProxyUnsupported = errors.New("proxy: gateway_proxy is not supported in this release; " + proxyAlternatives)
+
+// proxyAlternatives names what serves the gateway_proxy use cases today.
+const proxyAlternatives = "for tools that only honour HTTPS_PROXY use a connection with host bindings (tier D3 placeholder substitution), " +
+	"and for GitHub App connections use `keylatch gateway up --proxy-listen`"
 
 // proxyPIDPath returns the proxy PID file path.
 func proxyPIDPath(env llmcontext.Lookup) string {
@@ -125,7 +125,11 @@ have independent lifecycles. Stop the proxy explicitly with 'keylatch proxy down
 	return cmd
 }
 
-// newProxyUpCmd returns the `proxy up` subcommand.
+// newProxyUpCmd returns the `proxy up` subcommand. The generic CONNECT
+// proxy is not part of this release (see the support manifest), so it
+// refuses before any listener or PID file exists and names what to use
+// instead. The flags are kept so existing scripts get this message rather
+// than a flag error.
 func newProxyUpCmd() *cobra.Command {
 	var (
 		port   int
@@ -133,118 +137,9 @@ func newProxyUpCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "up",
-		Short: "Start the CONNECT proxy listener",
-		RunE: func(c *cobra.Command, _ []string) error {
-			// gateway_proxy is unavailable — refuse
-			// before any listener/PID-file side effect so no caller can
-			// observe a fake-healthy proxy.
-			if !manifest.Current().Enabled("gateway_proxy") {
-				return NewRuntimeNotAvailable("%v", ErrProxyUnsupported)
-			}
-
-			env := llmcontext.DefaultLookup
-			pidPath := proxyPIDPath(env)
-			statePath := proxyStatePath(env)
-
-			// W4: single read-then-decide — avoids double ReadPID and silent error.
-			storedPID, err := gateway.ReadPID(pidPath)
-			if err != nil {
-				return fmt.Errorf("proxy up: read PID: %w", err)
-			}
-			if storedPID != 0 {
-				if _, running := gateway.IsRunning(pidPath); running {
-					return NewUsageError("proxy is already running (pid: %d) — use `keylatch proxy down` to stop it", storedPID)
-				}
-				// Stale PID file — process is dead.
-				fmt.Fprintln(c.OutOrStdout(), "proxy: removing stale PID file")
-				_ = gateway.RemovePID(pidPath)
-				_ = removeProxyState(statePath)
-			}
-
-			if detach {
-				// Detach: relaunch without --detach.
-				childArgs := []string{"proxy", "up", fmt.Sprintf("--port=%d", port)}
-				if err := startDetached(childArgs, pidPath); err != nil {
-					return err
-				}
-				// Poll for PID file.
-				deadline := time.Now().Add(3 * time.Second)
-				for time.Now().Before(deadline) {
-					if data, err := os.ReadFile(pidPath); err == nil {
-						fmt.Fprintf(c.OutOrStdout(), "proxy: started in background (pid: %s)\n", string(data))
-						return nil
-					}
-					time.Sleep(50 * time.Millisecond)
-				}
-				fmt.Fprintln(c.OutOrStdout(), "proxy: started in background")
-				return nil
-			}
-
-			// Foreground: start listener.
-			addr := fmt.Sprintf("127.0.0.1:%d", port)
-			ln, err := net.Listen("tcp", addr)
-			if err != nil {
-				return fmt.Errorf("proxy up: listen %s: %w", addr, err)
-			}
-			defer ln.Close() //nolint:errcheck
-
-			// Register signal handler before writing the PID file so that a SIGINT
-			// delivered immediately after PID file creation is always caught.
-			// If the handler is registered after the write, the test (or any caller)
-			// that polls for the PID file and then sends SIGINT can race the
-			// registration window and kill the process instead of cancelling ctx.
-			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
-
-			// Write PID file and state file (store port alongside PID).
-			if err := gateway.WritePID(pidPath, os.Getpid()); err != nil {
-				return fmt.Errorf("proxy up: write PID: %w", err)
-			}
-			if err := writeProxyState(statePath, proxyState{PID: os.Getpid(), Port: port}); err != nil {
-				_ = gateway.RemovePID(pidPath)
-				return fmt.Errorf("proxy up: write state: %w", err)
-			}
-			defer func() {
-				_ = gateway.RemovePID(pidPath)
-				_ = removeProxyState(statePath)
-			}()
-
-			// Emit audit event.
-			if em := audit.EmitterFromCtx(c.Context()); em != nil {
-				_ = em.Emit(c.Context(), audit.Event{
-					Action:  "proxy.started",
-					Outcome: audit.OutcomeOK,
-					Extra: map[string]any{
-						"port": port,
-						"pid":  os.Getpid(),
-					},
-				})
-			}
-
-			fmt.Fprintf(c.OutOrStdout(), "proxy: listening on %s\n", addr)
-			fmt.Fprintln(c.OutOrStdout(), "proxy: press Ctrl+C to stop")
-
-			// Accept connections until context cancelled.
-			go func() {
-				for {
-					conn, err := ln.Accept()
-					if err != nil {
-						select {
-						case <-ctx.Done():
-							return
-						default:
-							fmt.Fprintf(c.ErrOrStderr(), "proxy: accept error: %v\n", err)
-						}
-						return
-					}
-					// Close immediately — full proxy logic is out of scope here.
-					conn.Close() //nolint:errcheck
-				}
-			}()
-
-			<-ctx.Done()
-			fmt.Fprintln(c.OutOrStdout(), "proxy: shutting down")
-			return nil
+		Short: "Start the CONNECT proxy listener (not available in this release)",
+		RunE: func(*cobra.Command, []string) error {
+			return NewRuntimeNotAvailable("%v", ErrProxyUnsupported)
 		},
 	}
 	cmd.Flags().IntVar(&port, "port", 8888, "port for the CONNECT proxy listener")

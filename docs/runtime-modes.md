@@ -11,8 +11,22 @@ Keylatch has these runtime modes, which decide how a credential reaches a subpro
 | `gateway_typed` | Supported | Routes execution through the local Keylatch gateway. The default. Requires `keylatch gateway up`. |
 | `gateway_sdk` | Supported | Routes execution through the gateway using the OpenAI-compatible SDK routes. Requires `keylatch gateway up`. |
 | `minted` | Supported | Runs the command with a credential Keylatch mints for it and revokes when it exits: a GitHub App installation token for one repository, or an endpoint for AWS STS credentials limited by a session policy. See [Minted credentials](#minted-credentials). |
+| `placeholder` | Supported (Linux) | Tier D3. The child gets a worthless placeholder and `HTTPS_PROXY`; the daemon's session proxy swaps in the real value only toward the hosts the template binds; see [placeholder-substitution.md](placeholder-substitution.md). Chosen automatically when the template declares host bindings. |
 | `contained` | Supported (Linux) | Tier D5. The daemon runs the command in a Keylatch sandbox and gives it the real value; see [contained-runtime.md](contained-runtime.md). Selected with `--tier D5`, not `--runtime`. |
-| `gateway_proxy` | Unavailable | Routes HTTPS traffic through a local proxy that rewrites `Authorization` headers. Excluded from this release until its redirect, authority and credential-boundary fixes land. |
+| `gateway_proxy` | Unavailable | A generic CONNECT proxy that injects credentials for any profile host. Not in this release: tier D3 already serves tools that only honour `HTTPS_PROXY`, with a per-session CA and host-bound slots, and the GitHub App proxy covers git and `gh`. `--runtime gateway_proxy` and `keylatch proxy up` refuse and say so. |
+
+`gateway_typed`, `gateway_sdk` and `minted` are portable and supported on Linux, macOS and Windows.
+`placeholder` (D3) and `contained` (D5) are supported on Linux, where the containment suite proves
+them. On macOS (Seatbelt) and Windows (AppContainer and a job object) they run, but no escape suite
+proves them on those hosts yet, so they are not listed as supported there; see the limits in
+[the macOS and Windows broker guide](guides/broker-macos-windows.md#limits-of-this-release).
+
+### GitHub App proxy
+
+`keylatch gateway up --proxy-listen` (or `connections.<name>.proxy.github[]` in the config) serves
+git and `gh` through an intercepting CONNECT proxy that injects a minted GitHub App installation
+token. It is supported on Linux, macOS and Windows and listed in `keylatch scope` as the feature
+`github_app_proxy`. See [proxy.md](proxy.md).
 
 `direct_brokered` is now `minted`; `--runtime direct_brokered` exits 5 and names the new mode. The
 `direct_classic_sandboxed` mode was removed; it is not a mode and no alias remains.
