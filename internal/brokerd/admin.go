@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"runtime"
 	"slices"
 	"time"
 
@@ -177,9 +179,21 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	return fail(brokerapi.CodeBadRequest, exitcode.UserError, errors.New("unknown operation"))
 }
 
+// agentSessionHint tells a user refused as an agent what to do. On macOS a
+// process whose lineage to the user's terminal cannot be proven counts as an
+// agent while a session is live, so the user's own process can be refused.
+func agentSessionHint() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	return "; while an agent session is live, run human-only commands from the terminal that launched it"
+}
+
 func presenceFailure(err error) brokerapi.Response {
 	switch {
-	case errors.Is(err, ErrAgentPresence), errors.Is(err, ErrPresenceLocked):
+	case errors.Is(err, ErrAgentPresence):
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, fmt.Errorf("%w%s", err, agentSessionHint()))
+	case errors.Is(err, ErrPresenceLocked):
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 	case errors.Is(err, ErrPresenceUnavailable):
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -209,7 +223,7 @@ func (a *admin) authorize(ctx context.Context, peer control.Peer, res callerkind
 		_ = a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": string(req.Op), "signals": res.Reasons, "caller_kind": string(res.Kind),
 		}})
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests")), false
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests"+agentSessionHint())), false
 	}
 	if err := a.s.presence.Require(peer.UID, req); err != nil {
 		reason := err.Error()
