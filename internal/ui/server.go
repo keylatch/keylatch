@@ -64,6 +64,18 @@ type ServerOptions struct {
 
 	// ApprovalBroker supplies authenticated per-user approvals; nil selects the local broker.
 	ApprovalBroker api.ApprovalBroker
+
+	// Gateway builds the backend, gateway and session-token routes from the
+	// server's environment and connection store; nil leaves them unmounted.
+	Gateway func(env llmcontext.Lookup, store connections.Store) GatewayControl
+}
+
+// GatewayControl serves the backend routes (setup sessions and above) and the
+// gateway and token routes (admin sessions and above). Both sit behind the
+// server's session and CSRF checks.
+type GatewayControl interface {
+	BackendHandler() http.Handler
+	GatewayHandler() http.Handler
 }
 
 // Server is the local UI HTTP server.
@@ -342,6 +354,8 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/approvals", s.requireSession(v1ApprovalsHandler))
 		s.mux.HandleFunc("/v1/approvals/", s.requireSession(csrf.Middleware(v1ApprovalsHandler).ServeHTTP))
 
+		s.registerGatewayRoutes()
+
 		// SPA fallback: everything else serves the embedded SPA.
 		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
 	} else {
@@ -350,6 +364,24 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/api/", http.NotFound)
 		// SPA fallback for non-API routes.
 		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
+	}
+}
+
+// registerGatewayRoutes mounts the backend routes for setup sessions and the
+// gateway and token routes for sessions that may administer.
+func (s *Server) registerGatewayRoutes() {
+	if s.opts.Gateway == nil || s.opts.Demo {
+		return
+	}
+	svc := s.opts.Gateway(s.opts.Env, s.opts.Store)
+	guard := func(h http.Handler) http.HandlerFunc { return s.requireSession(csrf.Middleware(h).ServeHTTP) }
+	backendRoutes := guard(svc.BackendHandler())
+	s.mux.HandleFunc("/api/backend", backendRoutes)
+	s.mux.HandleFunc("/api/backend/", backendRoutes)
+	if ScopeFilter(s.opts.Scope, ScopeAdmin) {
+		gatewayRoutes := guard(svc.GatewayHandler())
+		s.mux.HandleFunc("/api/gateway", gatewayRoutes)
+		s.mux.HandleFunc("/api/gateway/", gatewayRoutes)
 	}
 }
 

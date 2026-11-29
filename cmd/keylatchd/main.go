@@ -35,8 +35,10 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/daemon"
+	"github.com/keylatch/keylatch/internal/gatewayctl"
 	"github.com/keylatch/keylatch/internal/keyops"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -159,6 +161,11 @@ When run without --from-desktop-shell, behaviour is identical to
 				Demo:       demo,
 				Env:        env,
 				IPCSecret:  ipcSecret,
+				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
+					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
+						SigningKey:   func(create bool) ([]byte, error) { return cli.LoadGatewaySigningKey(env, create) },
+						EnsurePolicy: func() error { return cli.EnsureDefaultPolicy(env) }})
+				},
 			}
 			srv, err := ui.New(opts)
 			if err != nil {
@@ -237,6 +244,7 @@ When run without --from-desktop-shell, behaviour is identical to
 	cmd.Flags().BoolVar(&demo, "demo", false, "Run in demo mode with stub data")
 	cmd.AddCommand(newServeCmd())
 	cmd.AddCommand(newBrokerCmd())
+	cmd.AddCommand(newGatewayCmd())
 	cmd.PersistentFlags().StringVar(&logLevel, "log-level", "warn", "log verbosity: debug|info|warn|error")
 
 	return cmd

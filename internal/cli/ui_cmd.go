@@ -11,7 +11,9 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/gatewayctl"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/ui"
@@ -135,6 +137,11 @@ Security notes:
 				AllowExternalBind: unsafeBindAll,
 				Env:               env,
 				IPCSecret:         ipcSecret,
+				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
+					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
+						SigningKey:   func(create bool) ([]byte, error) { return LoadGatewaySigningKey(env, create) },
+						EnsurePolicy: func() error { return EnsureDefaultPolicy(env) }})
+				},
 			}
 
 			srv, err := ui.New(opts)
