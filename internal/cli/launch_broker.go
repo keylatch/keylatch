@@ -28,11 +28,23 @@ var agentScopePath = func(uid int, id string) string {
 	return fmt.Sprintf("/user.slice/user-%d.slice/user@%d.service/app.slice/keylatch-agent-%s.scope", uid, uid, id)
 }
 
+// becomeSubreaper makes the launcher the parent of every orphan below it, so a
+// double-forked descendant stays in the launcher's ancestry instead of
+// reparenting to init. Linux sets it; elsewhere it does nothing.
+var becomeSubreaper = func() {}
+
+// reapOrphans starts collecting the exited orphans the launcher adopted, except
+// the harness process main, and returns the function that stops it. Linux sets
+// it; elsewhere it does nothing.
+var reapOrphans = func(main int) func() { return func() {} }
+
 // launchThroughBroker registers a new agent session with the daemon, then
 // starts the harness in a transient scope of the user's systemd manager. The
-// daemon classifies every process in that scope as an agent from its control
-// group alone, so clearing the environment does not hide it. The ticket the
-// daemon signs rides in the environment as a second signal.
+// daemon pins this launcher process (pid and start time) at registration and
+// classifies a peer as an agent when it is in that scope, descends from the
+// launcher, or presents the ticket, so neither clearing the environment nor
+// moving to another cgroup the user manager delegates hides it. The ticket the
+// daemon signs rides in the environment as a further signal.
 func launchThroughBroker(c *cobra.Command, env llmcontext.Lookup, args []string) error {
 	run := ""
 	for _, p := range systemdRunPaths {
@@ -48,6 +60,7 @@ func launchThroughBroker(c *cobra.Command, env llmcontext.Lookup, args []string)
 	if err != nil {
 		return err
 	}
+	becomeSubreaper()
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return NewInternalError("launch: %v", err)
@@ -73,7 +86,14 @@ func launchThroughBroker(c *cobra.Command, env llmcontext.Lookup, args []string)
 	child.Stdin = c.InOrStdin()
 	child.Stdout = c.OutOrStdout()
 	child.Stderr = c.ErrOrStderr()
-	return launchCommandError(superviseLaunch(child, func(p *exec.Cmd) error { return confirmScope(p.Process.Pid, scope) }))
+	stopReaper := func() {}
+	defer func() { stopReaper() }()
+	return launchCommandError(superviseLaunch(child,
+		func(p *exec.Cmd) error { return confirmScope(p.Process.Pid, scope) },
+		func(p *exec.Cmd) error {
+			stopReaper = reapOrphans(p.Process.Pid)
+			return nil
+		}))
 }
 
 // confirmScope checks that the started harness sits in the scope that was

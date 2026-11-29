@@ -133,7 +133,7 @@ func TestSessionRegistrationRules(t *testing.T) {
 	if _, err := s.Register(1000, agentID, agentScope); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Register(1001, agentID, strings.ReplaceAll(agentScope, "1000", "1001")); !errors.Is(err, ErrBadScope) {
+	if _, err := s.Register(1001, agentID, strings.ReplaceAll(agentScope, "1000", "1001")); !errors.Is(err, ErrSessionExists) {
 		t.Fatalf("taking over another user's session id = %v", err)
 	}
 	// End by another user does nothing.
@@ -166,9 +166,9 @@ func TestSessionLimitsAndTicketForgery(t *testing.T) {
 	if _, err := s.Register(1000, "agent-overflow", "/user.slice/user-1000.slice/keylatch-agent-agent-overflow.scope"); err == nil {
 		t.Fatal("the per-user session cap must hold")
 	}
-	// Re-registering an existing session is not growth.
-	if _, err := s.Register(1000, "agent-"+strings.Repeat("a", 4)+"aa000", "/user.slice/user-1000.slice/keylatch-agent-agent-"+strings.Repeat("a", 4)+"aa000.scope"); err != nil {
-		t.Fatalf("re-register: %v", err)
+	// Re-registering a live session is refused: it would repoint that session's scope.
+	if _, err := s.Register(1000, "agent-"+strings.Repeat("a", 4)+"aa000", "/user.slice/user-1000.slice/keylatch-agent-agent-"+strings.Repeat("a", 4)+"aa000.scope"); !errors.Is(err, ErrSessionExists) {
+		t.Fatalf("re-register = %v, want ErrSessionExists", err)
 	}
 	// A ticket with a tampered expiry or id fails.
 	parts := strings.Split(ticket, ".")
