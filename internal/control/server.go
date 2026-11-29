@@ -76,6 +76,11 @@ type Config struct {
 	Binary string
 	// Placeholders serves tier D3. Without it D3 is unavailable.
 	Placeholders *placeholder.Manager
+	// IgnoreUpstreamProxy drops the proxy a caller reports from its own
+	// environment. A daemon that dials from another account sets it: the
+	// reported address is chosen by the caller and would be reached with the
+	// daemon's network position.
+	IgnoreUpstreamProxy bool
 	// Mint opens the credential behind a template whose fields Keylatch mints
 	// at use time. Without it such templates cannot be served.
 	Mint MintFunc
@@ -495,7 +500,7 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 			return mintRefusal(resp, err)
 		}
 	}
-	sess, err := s.cfg.Placeholders.Open(placeholder.OpenRequest{Template: tmpl, UpstreamProxy: rr.UpstreamProxy, Credential: cred})
+	sess, err := s.cfg.Placeholders.Open(placeholder.OpenRequest{Template: tmpl, UpstreamProxy: s.upstreamProxy(rr), Credential: cred})
 	if err != nil {
 		if cred != nil {
 			cred.Close()
@@ -523,6 +528,15 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		CAPEM:      string(sess.CAPEM()),
 		CAVars:     runner.CABundleVars,
 	}}
+}
+
+// upstreamProxy is the proxy the session chains to: the caller's own unless
+// the daemon is configured to ignore it.
+func (s *Server) upstreamProxy(rr *RunRequest) string {
+	if s.cfg.IgnoreUpstreamProxy {
+		return ""
+	}
+	return rr.UpstreamProxy
 }
 
 // mintRefusal maps a failure to open a minted credential to a response. The

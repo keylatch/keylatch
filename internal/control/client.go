@@ -3,6 +3,10 @@ package control
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +14,7 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -260,16 +265,73 @@ func (c *Client) KeyPolicy(kp KeyPolicyRequest) (Response, error) {
 // relays each connection to the gateway through the daemon. The returned
 // address is where a sandboxed child reaches the gateway.
 func (c *Client) Forward() (addr string, stop func(), err error) {
-	return c.forward(Request{Op: OpGateway})
+	return c.forward(Request{Op: OpGateway}, "")
 }
 
 // ForwardProxy is Forward for a placeholder session: each connection becomes a
 // client connection of the session's proxy.
 func (c *Client) ForwardProxy(id string) (addr string, stop func(), err error) {
-	return c.forward(Request{Op: OpProxy, Proxy: id})
+	return c.forward(Request{Op: OpProxy, Proxy: id}, "")
 }
 
-func (c *Client) forward(req Request) (addr string, stop func(), err error) {
+// ProxyUser is the user name of the credentials a run's HTTP proxy asks for.
+const ProxyUser = "keylatch"
+
+// ForwardHTTPProxy is ForwardProxy for a session the child reaches through
+// HTTPS_PROXY. The listener serves a connection only when its first request
+// carries the returned credentials as Proxy-Authorization, so another process
+// that finds the loopback port cannot ride the session. The credentials are
+// random per call; put them in the proxy URL the child receives and nowhere
+// else.
+func (c *Client) ForwardHTTPProxy(id string) (addr, userinfo string, stop func(), err error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", "", nil, fmt.Errorf("control: forwarder: %w", err)
+	}
+	nonce := hex.EncodeToString(raw[:])
+	addr, stop, err = c.forward(Request{Op: OpProxy, Proxy: id}, nonce)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return addr, ProxyUser + ":" + nonce, stop, nil
+}
+
+const maxProxyHead = 16 << 10
+
+// authorizeProxy reads the first request head from a proxy client and checks
+// its Proxy-Authorization against nonce. It returns the head without that
+// header and whatever followed it, to forward to the daemon, or answers 407
+// and reports false.
+func authorizeProxy(local net.Conn, nonce string) ([]byte, bool) {
+	_ = local.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = local.SetReadDeadline(time.Time{}) }()
+	r := bufio.NewReaderSize(local, maxProxyHead)
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(ProxyUser+":"+nonce))
+	var head []byte
+	authorized := false
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil || len(head)+len(line) > maxProxyHead {
+			break
+		}
+		if name, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "Proxy-Authorization") {
+			authorized = subtle.ConstantTimeCompare([]byte(strings.TrimSpace(value)), []byte(want)) == 1
+			continue
+		}
+		head = append(head, line...)
+		if line == "\r\n" || line == "\n" {
+			if authorized {
+				rest, _ := r.Peek(r.Buffered())
+				return append(head, rest...), true
+			}
+			break
+		}
+	}
+	_, _ = io.WriteString(local, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"keylatch\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	return nil, false
+}
+
+func (c *Client) forward(req Request, nonce string) (addr string, stop func(), err error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, fmt.Errorf("control: forwarder: %w", err)
@@ -303,7 +365,14 @@ func (c *Client) forward(req Request) (addr string, stop func(), err error) {
 					mu.Unlock()
 					_ = conn.Close()
 				}()
-				c.relay(conn, req)
+				var first []byte
+				if nonce != "" {
+					var ok bool
+					if first, ok = authorizeProxy(conn, nonce); !ok {
+						return
+					}
+				}
+				c.relay(conn, req, first)
 			}()
 		}
 	}()
@@ -319,7 +388,7 @@ func (c *Client) forward(req Request) (addr string, stop func(), err error) {
 	}, nil
 }
 
-func (c *Client) relay(local net.Conn, req Request) {
+func (c *Client) relay(local net.Conn, req Request, first []byte) {
 	up, err := c.dial()
 	if err != nil {
 		return
@@ -332,6 +401,11 @@ func (c *Client) relay(local net.Conn, req Request) {
 	var ack Response
 	if err := readFrame(r, &ack, maxFrame); err != nil || !ack.OK {
 		return
+	}
+	if len(first) > 0 {
+		if _, err := up.Write(first); err != nil {
+			return
+		}
 	}
 	done := make(chan struct{}, 2)
 	go func() {

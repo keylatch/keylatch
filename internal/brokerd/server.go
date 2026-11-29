@@ -2,6 +2,7 @@ package brokerd
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/runner"
 )
@@ -94,6 +96,11 @@ type Server struct {
 
 	denials denyLimiter
 
+	// upstream and dbTLS are test seams for the swap proxy and the database
+	// adapters; production leaves them zero (guarded dial, system roots).
+	upstream placeholder.Upstream
+	dbTLS    *tls.Config
+
 	svcOnce sync.Once
 	svc     *serviceStore
 
@@ -110,6 +117,7 @@ type partition struct {
 	store      *brokerstore.Store
 	policy     *PolicyStore
 	ctl        *control.Server
+	sessions   *partitionSessions
 	approvalMu sync.Mutex
 
 	syncOnce sync.Once
@@ -191,7 +199,7 @@ func (s *Server) Serve(ctx context.Context, ln Listener) error {
 		_ = ln.Close()
 	}()
 	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait(); <-workerDone }()
+	defer func() { cancel(); wg.Wait(); <-workerDone; s.closeSessions() }()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -293,7 +301,8 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 	if err != nil {
 		return nil, err
 	}
-	p.ctl = control.NewServer(control.Config{
+	p.sessions = s.newPartitionSessions(uid, store)
+	ctlCfg := control.Config{
 		Env:             env.lookup,
 		Binary:          s.cfg.Binary,
 		Audit:           s.cfg.Audit,
@@ -309,9 +318,20 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 		KeyAdmin:        keyAdmin,
 		KeyPeerPresence: s.keyPresence(uid),
 		Approve:         s.approver(p),
-	})
+	}
+	p.sessions.apply(&ctlCfg, store)
+	p.ctl = control.NewServer(ctlCfg)
 	s.parts[uid] = p
 	return p, nil
+}
+
+// closeSessions ends every partition's placeholder and adapter sessions.
+func (s *Server) closeSessions() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.parts {
+		p.sessions.close()
+	}
 }
 
 // partitions lists the users that have a partition on disk.

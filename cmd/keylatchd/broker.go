@@ -13,6 +13,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/proc"
+	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/version"
 )
 
@@ -42,6 +43,11 @@ Windows), so run it through the service manager, not from a shell.
 					return err
 				}
 				binary = resolved
+			}
+			// The partitions serve placeholder and adapter sessions from the
+			// provider templates, so the broker loads the registry first.
+			if err := registry.InitFromConfig(cmd.Context(), os.Getenv); err != nil {
+				return fmt.Errorf("keylatchd: registry: %w", err)
 			}
 			opts := brokerd.Options{
 				Version:     version.Version,

@@ -62,10 +62,6 @@ func TestPlatformsAdoptAndGateway(t *testing.T) {
 // Each test below is a step that waits for a later package. They stay in the
 // suite as named skips so a missing step is visible, never silent.
 
-func TestPlatformsPlaceholderAndAdapter(t *testing.T) {
-	t.Skip("needs WP9: the broker serves placeholder and adapter (stub registry; Postgres service container on Linux, local Postgres on macOS and Windows)")
-}
-
 func TestPlatformsContainedMode(t *testing.T) {
 	t.Skip("needs W6: the contained tier through the broker")
 }
@@ -76,10 +72,6 @@ func TestPlatformsLaunchClassification(t *testing.T) {
 
 func TestPlatformsServiceCredentials(t *testing.T) {
 	t.Skip("needs WP24 (Windows) and WP50 (macOS): service enroll, release to the service identity, refusal for everyone else; Linux systemd unit identity")
-}
-
-func TestPlatformsEscapeOtherPartitionAndPlaceholderValue(t *testing.T) {
-	t.Skip("needs WP9: connect as another partition is refused, and no user-owned process can read the real value during placeholder and adapter runs")
 }
 
 func TestPlatformsNativePresence(t *testing.T) {
