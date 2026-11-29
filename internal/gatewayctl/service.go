@@ -454,7 +454,9 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 	if err := s.record(ctx, audit.Event{Action: audit.ActionTokenIssue, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"actor": req.Actor, "capabilities": req.Capabilities, "token_id": t.ID, "accessor": t.Accessor, "caller_kind": string(callerkind.Human),
 	}}); err != nil {
-		_ = token.Revoke(t.ID, paths.GatewayTokens(s.opts.Env), key)
+		if rerr := token.Revoke(t.ID, paths.GatewayTokens(s.opts.Env), key); rerr != nil {
+			return IssuedToken{}, fmt.Errorf("%w: %v; token %s could not be revoked, revoke it from the token list: %v", ErrAuditUnavailable, err, t.ID, rerr)
+		}
 		return IssuedToken{}, fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
 	}
 	return IssuedToken{
