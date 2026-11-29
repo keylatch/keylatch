@@ -96,7 +96,7 @@ func slotFor(name string) (slot, bool) {
 }
 
 func validDirEntry(base string, exts []string) bool {
-	if base == "" || strings.HasPrefix(base, ".") || strings.ContainsAny(base, `/\`) {
+	if base == "" || strings.HasPrefix(base, ".") || strings.Contains(base, "..") || strings.ContainsAny(base, `/\`) {
 		return false
 	}
 	for _, e := range exts {
@@ -147,7 +147,16 @@ func (l Layout) diskPath(name string) (string, error) {
 	if s.Kind == slotFile {
 		return root, nil
 	}
-	return filepath.Join(root, path.Base(name)), nil
+	base := path.Base(name)
+	if strings.Contains(base, "..") || !validDirEntry(base, s.Exts) {
+		return "", formatErr("entry %q is not a clean relative path", name)
+	}
+	target := filepath.Join(root, base)
+	// The target must stay a direct child of the slot directory.
+	if rel, err := filepath.Rel(root, target); err != nil || rel != base {
+		return "", formatErr("entry %q resolves outside %s", name, s.Name)
+	}
+	return target, nil
 }
 
 // SlotInfo describes one allowlisted slot.

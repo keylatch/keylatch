@@ -376,6 +376,7 @@ func TestDecodeRefuses(t *testing.T) {
 		"traversal in dir":       {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "policy.d/../../x.json", data: actors.Data}), want: ErrFormat, msg: "clean relative path"},
 		"absolute":               {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "/etc/actors.json", data: actors.Data}), want: ErrFormat, msg: "clean relative path"},
 		"outside allowlist":      {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "keyring/keyring.json", data: actors.Data}), want: ErrFormat, msg: "may hold"},
+		"dot-dot in a file name": {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "templates/providers/a..yaml", data: actors.Data}), want: ErrFormat, msg: "clean relative path"},
 		"nested in dir slot":     {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "policy.d/sub/x.json", data: actors.Data}), want: ErrFormat, msg: "may hold"},
 		"symlink":                {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "actors.json", typeflag: tar.TypeSymlink, link: "/etc/passwd"}), want: ErrFormat, msg: "regular file"},
 		"duplicate":              {archive: rawTar(t, rawEntry{name: ManifestName, data: good}, rawEntry{name: "actors.json", data: actors.Data}, rawEntry{name: "actors.json", data: actors.Data}), want: ErrFormat, msg: "duplicate"},
@@ -537,6 +538,23 @@ func TestApplyStagingFailureWritesNothing(t *testing.T) {
 	before := snapshot(t, fi.dir)
 	require.Error(t, plan.Apply())
 	assert.Equal(t, before, snapshot(t, fi.dir))
+}
+
+func TestDiskPathStaysInsideItsSlot(t *testing.T) {
+	root := t.TempDir()
+	l := Layout{Paths: map[string]string{SlotTemplatesDir: filepath.Join(root, "templates", "providers"), SlotActors: filepath.Join(root, "actors.json")}}
+	got, err := l.diskPath("templates/providers/acme.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "templates", "providers", "acme.yaml"), got)
+	got, err = l.diskPath("actors.json")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(root, "actors.json"), got)
+	for _, bad := range []string{"templates/providers/..", "templates/providers/a..yaml", "templates/providers/../x.yaml", "templates/providers/.x.yaml"} {
+		_, err := l.diskPath(bad)
+		assert.ErrorIs(t, err, ErrFormat, bad)
+	}
+	assert.False(t, validDirEntry("a..yaml", []string{".yaml"}))
+	assert.Error(t, checkName("actors..json"))
 }
 
 func TestAllowlistDescribesEverySlot(t *testing.T) {

@@ -156,7 +156,7 @@ func WriteFile(outputPath string, archive []byte) error {
 // checkName refuses an entry name that is not a clean, relative, allowlisted
 // configuration path.
 func checkName(name string) error {
-	if name == "" || strings.ContainsRune(name, '\\') || strings.ContainsRune(name, 0) ||
+	if name == "" || strings.Contains(name, "..") || strings.ContainsRune(name, '\\') || strings.ContainsRune(name, 0) ||
 		path.IsAbs(name) || path.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") {
 		return formatErr("entry %q is not a clean relative path", name)
 	}
@@ -188,6 +188,11 @@ func Decode(r io.Reader) (*Archive, error) {
 		}
 		if h.Name == legacyHeader || strings.HasPrefix(h.Name, "keylatch-backup/") {
 			return nil, ErrValueArchive
+		}
+		// No allowlisted name holds "..", so any entry that does is refused
+		// before its name is used for anything else.
+		if strings.Contains(h.Name, "..") {
+			return nil, formatErr("entry %q is not a clean relative path", h.Name)
 		}
 		if h.Typeflag != tar.TypeReg {
 			return nil, formatErr("entry %q is not a regular file", h.Name)
