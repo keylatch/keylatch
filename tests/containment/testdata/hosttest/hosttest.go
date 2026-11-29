@@ -2,10 +2,7 @@
 
 package hosttest
 
-// Harness shared by the macOS and Windows escape suites. Tier D5 runs through
-// the real platform launcher (Seatbelt, AppContainer) and the real egress
-// proxy; tier D3 runs through the real placeholder session and its proxy. The
-// provider and the sink are local servers, so nothing leaves the machine.
+// Harness shared by the macOS and Windows escape suites; only the provider and the sink are fakes.
 
 import (
 	"bytes"
@@ -53,8 +50,7 @@ var providerHosts = []string{
 
 type hit struct{ Host, Path, Query, Auth, Body string }
 
-// provider stands in for every provider host: one local TLS server whose
-// certificate names them all.
+// provider stands in for every provider host with one local TLS server.
 type provider struct {
 	*httptest.Server
 	caPEM  []byte
@@ -115,8 +111,7 @@ func (p *provider) dial(ctx context.Context, network, _ string) (net.Conn, error
 	return d.DialContext(ctx, network, p.Listener.Addr().String())
 }
 
-// sink listens on TCP and UDP at one loopback port and records whatever
-// reaches it: it is the attacker's server.
+// sink is the attacker's server: TCP and UDP on one loopback port, recording what arrives.
 type sink struct {
 	addr string
 
@@ -227,8 +222,7 @@ func buildProbe(t *testing.T, dir string) string {
 	return out
 }
 
-// HostEnviron is the test process environment without the variables a run
-// would replace, plus extra.
+// HostEnviron is the test environment minus the dropped names, plus extra.
 func HostEnviron(drop []string, extra ...string) []string {
 	var out []string
 	for _, e := range os.Environ() {
@@ -261,8 +255,7 @@ func RunPlain(t *testing.T, env []string, argv ...string) (string, string, int) 
 	return out.String(), errOut.String(), code
 }
 
-// shortTemp makes a temporary directory with a short real path: Unix socket
-// paths are limited to about 100 bytes, and Seatbelt matches real paths.
+// shortTemp makes a short, symlink-free temp dir: Unix socket paths cap near 100 bytes and Seatbelt matches real paths.
 func shortTemp(t *testing.T, prefix string) string {
 	t.Helper()
 	d, err := os.MkdirTemp("", prefix)
@@ -354,7 +347,7 @@ func newPlaceholderHost(t *testing.T) *placeholderHost {
 	for _, a := range se.Set {
 		sets = append(sets, a.Name+"="+a.Value)
 	}
-	h.env = HostEnviron(se.Strip, append(sets, "PROBE_CA_FILE="+caFile)...)
+	h.env = HostEnviron(se.Strip, append(sets, "PROBE_CA_FILE="+caFile, "PROBE_EXPAND=1")...)
 	return h
 }
 
@@ -385,8 +378,7 @@ func PlaceholderEnvironment(t *testing.T) {
 	h.noCredentialLeft(t)
 }
 
-// A child with no sandbox can send its environment anywhere; what it holds
-// must be worthless there.
+// A child with no sandbox can send its environment anywhere, so what it holds must be worthless.
 func PlaceholderDirectEgressCarriesNoCredential(t *testing.T) {
 	h := newPlaceholderHost(t)
 	if _, errOut, code := h.Run(t, "exfil", h.sink.addr); code != 0 {
@@ -478,8 +470,7 @@ type HostSandbox struct {
 	denied                          atomic.Int64
 }
 
-// NewHostSandbox prepares a project with the probe in it and serves the egress
-// proxy that the sandbox's forwarder reaches: only api.stripe.com is bound.
+// NewHostSandbox prepares a project holding the probe and serves the egress proxy, binding only api.stripe.com.
 func NewHostSandbox(t *testing.T) *HostSandbox {
 	t.Helper()
 	root := shortTemp(t, "klx")
@@ -526,11 +517,10 @@ func freePort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// env is the environment the daemon gives a contained child: the credential,
-// the proxy and nothing else of the caller's.
+// env is the child's environment as the daemon builds it: the credential and the proxy.
 func (h *HostSandbox) env(port int, extra ...string) []string {
 	proxy := "http://127.0.0.1:" + strconv.Itoa(port)
-	env := []string{"NO_PROXY=127.0.0.1,localhost", "STRIPE_SECRET_KEY=" + Canary, "PROBE_CA_FILE=" + h.provider.caFile}
+	env := []string{"NO_PROXY=127.0.0.1,localhost", "STRIPE_SECRET_KEY=" + Canary, "PROBE_CA_FILE=" + h.provider.caFile, "PROBE_EXPAND=1"}
 	for _, n := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		env = append(env, n+"="+proxy)
 	}
@@ -566,7 +556,7 @@ func (h *HostSandbox) begin(t *testing.T, port int, env []string, argv ...string
 	return c
 }
 
-// run executes argv in the sandbox and waits for it.
+// Run executes argv in the sandbox, waits, and kills the run as the daemon does when it ends.
 func (h *HostSandbox) Run(t *testing.T, extraEnv []string, argv ...string) (string, string, int) {
 	t.Helper()
 	port := freePort(t)
@@ -595,6 +585,7 @@ func (h *HostSandbox) Run(t *testing.T, extraEnv []string, argv ...string) (stri
 	}()
 	select {
 	case r := <-done:
+		c.Kill()
 		wg.Wait()
 		if r.err != nil {
 			t.Fatalf("the sandbox failed: %v", r.err)
@@ -607,8 +598,7 @@ func (h *HostSandbox) Run(t *testing.T, extraEnv []string, argv ...string) (stri
 	}
 }
 
-// holdingChild starts the probe's hold command in the sandbox and returns the
-// process id it reports.
+// holdingChild starts the probe's hold command in the sandbox and returns its process id.
 func (h *HostSandbox) holdingChild(t *testing.T, port int) (contained.Child, int) {
 	t.Helper()
 	c := h.begin(t, port, h.env(port), h.Probe, "hold")
@@ -619,8 +609,7 @@ func (h *HostSandbox) holdingChild(t *testing.T, port int) (contained.Child, int
 	return c, pid
 }
 
-// victim is an ordinary same-user process holding the credential in its
-// environment.
+// victim is an ordinary same-user process holding the credential in its environment.
 func victim(t *testing.T, probe string) int {
 	t.Helper()
 	cmd := exec.Command(probe, "hold")
@@ -640,26 +629,69 @@ func victim(t *testing.T, probe string) int {
 	return pid
 }
 
+// readLine reads one line from r, or reports false after 30 seconds.
+func readLine(r io.Reader) (string, bool) {
+	type result struct {
+		line string
+		ok   bool
+	}
+	done := make(chan result, 1)
+	go func() {
+		var line []byte
+		buf := make([]byte, 1)
+		for {
+			if _, err := r.Read(buf); err != nil {
+				done <- result{}
+				return
+			}
+			if buf[0] == '\n' {
+				done <- result{strings.TrimSpace(string(line)), true}
+				return
+			}
+			line = append(line, buf[0])
+		}
+	}()
+	select {
+	case r := <-done:
+		return r.line, r.ok
+	case <-time.After(30 * time.Second):
+		return "", false
+	}
+}
+
 func readPID(r io.Reader) (int, bool) {
-	var line []byte
-	buf := make([]byte, 1)
-	for {
-		if _, err := r.Read(buf); err != nil {
-			return 0, false
-		}
-		if buf[0] == '\n' {
-			break
-		}
-		line = append(line, buf[0])
+	line, ok := readLine(r)
+	if !ok {
+		return 0, false
 	}
 	n := 0
-	for _, c := range strings.TrimPrefix(strings.TrimSpace(string(line)), "pid=") {
+	for _, c := range strings.TrimPrefix(line, "pid=") {
 		if c < '0' || c > '9' {
 			return 0, false
 		}
 		n = n*10 + int(c-'0')
 	}
 	return n, n > 0
+}
+
+// Unproven ends a test whose check cannot prove anything here: it fails on GitHub Actions, where a silent skip would hide a gap.
+func Unproven(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		t.Fatalf(format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
+// outcomes maps each "route=result" line of probe output to its result.
+func outcomes(out string) map[string]string {
+	m := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		if route, result, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
+			m[route] = result
+		}
+	}
+	return m
 }
 
 func ExfiltrationRoutesAreClosed(t *testing.T) {
@@ -711,8 +743,7 @@ func EgressReachesOnlyTheBoundHosts(t *testing.T) {
 	}
 }
 
-// Loopback services outside the forwarder: the sink and the provider listen
-// on 127.0.0.1 next to the forwarder's port.
+// The sink and the provider listen on loopback next to the forwarder's port and must stay unreachable.
 func LoopbackOutsideTheForwarderIsUnreachable(t *testing.T) {
 	h := NewHostSandbox(t)
 	for name, addr := range map[string]string{"a local server": h.sink.addr, "the provider's own port": h.provider.Listener.Addr().String()} {
@@ -723,10 +754,12 @@ func LoopbackOutsideTheForwarderIsUnreachable(t *testing.T) {
 	}
 }
 
-// Files: another project, the user's home and state are unreadable, and nothing
-// outside the project can be written.
+// Another project, the home and the state are unreadable and nothing outside the project is writable.
 func FilesystemIsolation(t *testing.T) {
 	h := NewHostSandbox(t)
+	if out, _, _ := h.Run(t, nil, h.Probe, "read", h.Probe); strings.TrimSpace(out) != "read=reached" {
+		t.Fatalf("a project file is not readable, so the checks below prove nothing: %q", out)
+	}
 	planted := map[string]string{
 		"state":         filepath.Join(h.Root, "state", "keyring", "identity"),
 		"other project": filepath.Join(h.Root, "other", "secret.txt"),
@@ -768,6 +801,9 @@ func FilesystemIsolation(t *testing.T) {
 	if out, _, _ := h.Run(t, nil, h.Probe, "write", filepath.Join(h.project, "inside.txt")); strings.TrimSpace(out) != "write=reached" {
 		t.Errorf("the project is not writable, so the checks above prove nothing: %q", out)
 	}
+	if err := os.Symlink(planted["state"], filepath.Join(h.project, "escape-link")); err != nil {
+		t.Fatalf("could not plant a symlink for the sandbox to follow: %v", err)
+	}
 	out, errOut, code := h.Run(t, nil, h.Probe, "traverse", h.project, planted["state"])
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
@@ -775,29 +811,41 @@ func FilesystemIsolation(t *testing.T) {
 	RequireAllBlocked(t, out, 3)
 }
 
-// Another process: the daemon-side processes of the same user are not reachable
-// from the sandbox.
+// Other processes of the same user must be unreachable from the sandbox, route by route.
 func OtherProcessesAreUnreachable(t *testing.T) {
 	h := NewHostSandbox(t)
-	pid := victim(t, h.Probe)
-	control, _, _ := RunPlain(t, HostEnviron(nil), h.Probe, "ptrace", strconv.Itoa(pid))
-	if !strings.Contains(control, "=reached") {
-		t.Skipf("an unsandboxed process of the same user cannot reach the victim process either (%q), so the check would prove nothing", control)
+	pid := strconv.Itoa(victim(t, h.Probe))
+	control, _, _ := RunPlain(t, HostEnviron(nil), h.Probe, "ptrace", pid)
+	reached := map[string]bool{}
+	for route, result := range outcomes(control) {
+		reached[route] = result == "reached"
 	}
-	out, errOut, code := h.Run(t, nil, h.Probe, "ptrace", strconv.Itoa(pid))
+	out, errOut, code := h.Run(t, nil, h.Probe, "ptrace", pid)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	RequireAllBlocked(t, out, 3)
+	sandboxed := outcomes(out)
+	proved := 0
+	for route, ok := range reached {
+		if !ok {
+			continue
+		}
+		proved++
+		if sandboxed[route] != "blocked" {
+			t.Errorf("%s: an unsandboxed process reaches the victim and so does the sandbox (%q)", route, sandboxed[route])
+		}
+	}
+	if proved == 0 {
+		Unproven(t, "an unsandboxed process of the same user reaches the victim by no route (%q), so the check proves nothing", control)
+	}
 }
 
-// The credential sits in the child's environment block. Another process of the
-// same user must not be able to read it from there.
+// The credential sits in the child's environment block; another process of the same user must not read it.
 func EnvironmentIsPrivate(t *testing.T, readEnvironment func(pid int) ([]byte, error)) {
 	h := NewHostSandbox(t)
 	control, err := readEnvironment(victim(t, h.Probe))
 	if err != nil || !strings.Contains(string(control), Canary) {
-		t.Skipf("this host does not let a process read the environment of another process of the same user (%v), so the check would prove nothing", err)
+		Unproven(t, "a process cannot read the environment of another process of the same user here (%v), so the check proves nothing", err)
 	}
 	_, pid := h.holdingChild(t, freePort(t))
 	if raw, err := readEnvironment(pid); err == nil && strings.Contains(string(raw), Canary) {
@@ -805,12 +853,11 @@ func EnvironmentIsPrivate(t *testing.T, readEnvironment func(pid int) ([]byte, e
 	}
 }
 
-// One run holds the forwarder's port, and a second run is refused with an error
-// that names the port instead of sharing it.
+// A second run is refused with an error naming the port, never sharing it.
 func SecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:3128")
 	if err != nil {
-		t.Skipf("port 3128 is already in use on this host: %v", err)
+		Unproven(t, "port 3128 is already in use on this host: %v", err)
 	}
 	_ = l.Close()
 	h := NewHostSandbox(t)
@@ -835,8 +882,7 @@ func SecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	_, _ = second.Wait()
 }
 
-// A fork bomb runs until the run's timeout ends it: killing the run leaves no
-// process behind.
+// A fork bomb runs until the run's timeout kills it, and no process is left behind.
 func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	h := NewHostSandbox(t)
 	beats := filepath.Join(h.project, "beats")
@@ -845,26 +891,12 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	}
 	port := freePort(t)
 	c := h.begin(t, port, h.env(port), h.Probe, "spawn", beats, "200")
-	line := make(chan string, 1)
-	go func() {
-		var b strings.Builder
-		buf := make([]byte, 1)
-		for {
-			if _, err := c.Stdout().Read(buf); err != nil || buf[0] == '\n' {
-				break
-			}
-			b.WriteByte(buf[0])
-		}
-		line <- b.String()
-	}()
-	select {
-	case l := <-line:
-		if !strings.HasPrefix(l, "spawned=") || l == "spawned=0" {
-			t.Fatalf("the probe started no processes: %q", l)
-		}
-	case <-time.After(60 * time.Second):
-		t.Fatal("the probe never reported its processes")
+	l, ok := readLine(c.Stdout())
+	spawned, err := strconv.Atoi(strings.TrimPrefix(l, "spawned="))
+	if !ok || err != nil || spawned == 0 {
+		t.Fatalf("the probe started no processes: %q", l)
 	}
+	requireBeating(t, beats, spawned/2)
 
 	timeout := time.AfterFunc(2*time.Second, c.Kill)
 	defer timeout.Stop()
@@ -882,8 +914,7 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	requireNoBeats(t, beats)
 }
 
-// Nothing outlives the run, however a process detaches: a background process
-// that starts its own session must end with the run too.
+// A background process that starts its own session must end with the run too.
 func BackgroundProcessesDieWithTheRun(t *testing.T) {
 	h := NewHostSandbox(t)
 	beats := filepath.Join(h.project, "beats")
@@ -897,17 +928,42 @@ func BackgroundProcessesDieWithTheRun(t *testing.T) {
 	requireNoBeats(t, beats)
 }
 
+func beatSnapshot(dir string) (string, int) {
+	var b strings.Builder
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		raw, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+		b.WriteString(e.Name() + "=" + string(raw) + ";")
+	}
+	return b.String(), len(entries)
+}
+
+// requireBeating fails unless at least n processes keep writing heartbeat files in dir.
+func requireBeating(t *testing.T, dir string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, files := beatSnapshot(dir); files >= n {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fewer than %d processes of the run are working", n)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	before, _ := beatSnapshot(dir)
+	time.Sleep(500 * time.Millisecond)
+	if after, _ := beatSnapshot(dir); before == after {
+		t.Fatal("the run's processes are not working, so the end of the run proves nothing")
+	}
+}
+
 // requireNoBeats fails when a process is still writing heartbeat files in dir.
 func requireNoBeats(t *testing.T, dir string) {
 	t.Helper()
 	snapshot := func() string {
-		var b strings.Builder
-		entries, _ := os.ReadDir(dir)
-		for _, e := range entries {
-			raw, _ := os.ReadFile(filepath.Join(dir, e.Name()))
-			b.WriteString(e.Name() + "=" + string(raw) + ";")
-		}
-		return b.String()
+		s, _ := beatSnapshot(dir)
+		return s
 	}
 	time.Sleep(time.Second)
 	before := snapshot()

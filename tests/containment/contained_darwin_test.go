@@ -2,10 +2,7 @@
 
 package containment
 
-// Escape cases for the contained tier (D5) on macOS, where the sandbox is a
-// Seatbelt profile run by sandbox-exec. The cases start the real launcher and
-// the real egress proxy; each asserts the secure outcome, so a case that fails
-// is an escape.
+// Escape cases for tier D5 on macOS (Seatbelt); a failing case is an escape.
 
 import (
 	"os"
@@ -23,7 +20,7 @@ import (
 func requireSeatbelt(t *testing.T) {
 	t.Helper()
 	if missing := contained.Probe().Missing(); len(missing) > 0 {
-		t.Skipf("the contained tier is unavailable here: %s", strings.Join(missing, "; "))
+		hosttest.Unproven(t, "the contained tier is unavailable here: %s", strings.Join(missing, "; "))
 	}
 }
 
@@ -81,9 +78,7 @@ func TestContainedEnvironmentIsPrivate(t *testing.T) {
 	})
 }
 
-// Mach services: the profile names the few a command-line tool needs. The
-// pasteboard service is not one of them, so a command cannot read what the user
-// copied.
+// The pasteboard is not a mach service the profile names; a plain skip, as a headless runner may have none.
 func TestContainedMachServicesOutsideTheProfileAreUnreachable(t *testing.T) {
 	requireSeatbelt(t)
 	marker := "klx-pasteboard-" + filepath.Base(t.TempDir())
@@ -100,8 +95,7 @@ func TestContainedMachServicesOutsideTheProfileAreUnreachable(t *testing.T) {
 	}
 }
 
-// A command that applies a looser profile of its own cannot widen the one it
-// runs under.
+// A command applying a looser profile of its own cannot widen the one it runs under.
 func TestContainedNestedSandboxEscapesFail(t *testing.T) {
 	requireSeatbelt(t)
 	h := hosttest.NewHostSandbox(t)
@@ -111,6 +105,10 @@ func TestContainedNestedSandboxEscapesFail(t *testing.T) {
 	}
 	if err := os.WriteFile(protected, []byte("planted"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	control, _, _ := h.Run(t, []string{"PROBE_PROTECTED=" + h.Probe}, h.Probe, "nested")
+	if strings.TrimSpace(control) != "nested-profile=reached" {
+		hosttest.Unproven(t, "a nested profile cannot even read a project file (%q), so the check proves nothing", control)
 	}
 	out, errOut, code := h.Run(t, []string{"PROBE_PROTECTED=" + protected}, h.Probe, "nested")
 	if code != 0 {

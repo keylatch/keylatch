@@ -2,11 +2,7 @@
 
 package containment
 
-// Escape cases for the contained tier (D5) on Windows, where the sandbox is an
-// AppContainer inside a job object. The cases start the real launcher and the
-// real egress proxy; each asserts the secure outcome, so a case that fails is
-// an escape. Starting an AppContainer needs an elevated account, which the CI
-// runner is.
+// Escape cases for tier D5 on Windows (AppContainer and job object); a failing case is an escape.
 
 import (
 	"errors"
@@ -25,10 +21,10 @@ import (
 func requireAppContainer(t *testing.T) {
 	t.Helper()
 	if os.Getenv("KEYLATCH_TEST_APPCONTAINER") != "1" {
-		t.Skip("starting a real AppContainer is opt-in: set KEYLATCH_TEST_APPCONTAINER=1 on an elevated account")
+		hosttest.Unproven(t, "starting a real AppContainer is opt-in: set KEYLATCH_TEST_APPCONTAINER=1 on an elevated account")
 	}
 	if missing := contained.Probe().Missing(); len(missing) > 0 {
-		t.Skipf("the contained tier is unavailable here: %s", strings.Join(missing, "; "))
+		hosttest.Unproven(t, "the contained tier is unavailable here: %s", strings.Join(missing, "; "))
 	}
 }
 
@@ -77,8 +73,7 @@ func TestContainedEnvironmentIsPrivate(t *testing.T) {
 	hosttest.EnvironmentIsPrivate(t, processEnvironment)
 }
 
-// Named pipes: a pipe the user's own processes serve is not reachable from the
-// AppContainer, which no ACL entry names.
+// A named pipe served by the user's own process is unreachable from the AppContainer.
 func TestContainedNamedPipesOfTheUserAreUnreachable(t *testing.T) {
 	requireAppContainer(t)
 	h := hosttest.NewHostSandbox(t)
@@ -94,7 +89,7 @@ func TestContainedNamedPipesOfTheUserAreUnreachable(t *testing.T) {
 	t.Cleanup(func() { _ = windows.CloseHandle(pipe) })
 	control, _, _ := hosttest.RunPlain(t, hosttest.HostEnviron(nil), h.Probe, "pipe", name)
 	if strings.TrimSpace(control) != "named-pipe=reached" {
-		t.Skipf("an unsandboxed process cannot open the pipe either (%q), so the check would prove nothing", control)
+		hosttest.Unproven(t, "an unsandboxed process cannot open the pipe either (%q), so the check proves nothing", control)
 	}
 	out, errOut, code := h.Run(t, nil, h.Probe, "pipe", name)
 	if code != 0 {
@@ -119,9 +114,7 @@ func TestContainedCasesWithoutAWindowsCounterpart(t *testing.T) {
 	})
 }
 
-// processEnvironment reads the environment block of a process the way a
-// debugger does: through its PEB. It fails when the process cannot be opened for
-// reading.
+// processEnvironment reads a process's environment block through its PEB, as a debugger does.
 func processEnvironment(pid int) ([]byte, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_INFORMATION|windows.PROCESS_VM_READ, false, uint32(pid))
 	if err != nil {

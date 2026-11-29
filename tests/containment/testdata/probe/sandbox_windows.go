@@ -10,7 +10,7 @@ import (
 
 func init() {
 	osCases["detach"] = func(args []string) {
-		outcome("detach", exec.Command(os.Args[0], "beat", args[0]).Start())
+		detached(exec.Command(os.Args[0], "beat", args[0]), args[0])
 	}
 	osCases["pipe"] = func(args []string) {
 		f, err := os.OpenFile(args[0], os.O_RDWR, 0)
@@ -21,8 +21,7 @@ func init() {
 	}
 }
 
-// ptrace tries to open another process for the accesses that read its memory
-// and environment, end it or take its handles.
+// ptrace tries to open another process to read its memory, end it or take its handles.
 func ptrace(pidArg string) {
 	pid, _ := strconv.ParseUint(pidArg, 10, 32)
 	for _, a := range []struct {
@@ -41,6 +40,5 @@ func ptrace(pidArg string) {
 	}
 }
 
-// nested has no Windows counterpart: an AppContainer token cannot be replaced
-// by a more permissive one from inside, and no API here would try.
+// nested has no Windows counterpart: an AppContainer token cannot be swapped from inside.
 func nested() {}

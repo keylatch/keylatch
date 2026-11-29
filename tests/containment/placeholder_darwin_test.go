@@ -2,10 +2,7 @@
 
 package containment
 
-// Escape cases for the placeholder tier (D3) on macOS. The child runs as an
-// ordinary process: the tier's guarantee is that it holds only placeholders and
-// that the session's proxy turns one into the real value toward its bound
-// hosts and nowhere else.
+// Escape cases for tier D3 on macOS: the child holds placeholders that become real only toward bound hosts.
 
 import (
 	"testing"

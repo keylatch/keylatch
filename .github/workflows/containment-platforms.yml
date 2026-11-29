@@ -10,18 +10,14 @@ on:
 
 concurrency:
   group: containment-platforms-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   containment:
-    # Escape suite for the placeholder (D3) and contained (D5) tiers on the
-    # platforms whose sandbox is not Linux's: Seatbelt on macOS, an
-    # AppContainer and a job object on Windows. A case that fails is an escape.
-    # The job runs on every pull request and push to main, and daily, so the
-    # record of green days builds up on main.
+    # Escape suite for D3 and D5 on macOS and Windows; a failing case is an escape.
     name: containment (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -34,12 +30,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
           cache: true
-      # The loopback exemption of an AppContainer is a machine-wide setting
-      # that only an elevated account can change; a Windows runner is one.
+      # The AppContainer loopback exemption needs an elevated account.
       - name: Require an elevated account
         if: runner.os == 'Windows'
         shell: pwsh
