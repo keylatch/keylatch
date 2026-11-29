@@ -3,8 +3,9 @@
 //
 // Security invariants:
 //   - Never log plaintext secret values; use HMAC of path for audit.
-//   - Access token is cached in a zeroable buffer, refreshed on 401 and
-//     wiped on Close.
+//   - The cached access token is held in a zeroable buffer, refreshed on 401
+//     and wiped on Close. Request-scoped copies (the Authorization header)
+//     remain until garbage collection.
 package infisical
 
 import (
@@ -153,15 +154,19 @@ func (b *InfisicalBackend) login(ctx context.Context) error {
 		return fmt.Errorf("infisical login: read response: %w", err)
 	}
 
+	defer wipe(raw)
 	var result struct {
-		AccessToken string `json:"accessToken"`
+		AccessToken json.RawMessage `json:"accessToken"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return fmt.Errorf("infisical login: decode response: %w", err)
 	}
-	if result.AccessToken == "" {
+	// A token is plain text in quotes; one with escapes is not a token we can hold as raw bytes.
+	tok := result.AccessToken
+	if len(tok) < 3 || tok[0] != '"' || tok[len(tok)-1] != '"' || bytes.IndexByte(tok, '\\') >= 0 {
 		return fmt.Errorf("infisical login: no access token in response")
 	}
+	fresh := append([]byte(nil), tok[1:len(tok)-1]...)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -169,7 +174,7 @@ func (b *InfisicalBackend) login(ctx context.Context) error {
 		return ErrClosed
 	}
 	wipe(b.accessToken)
-	b.accessToken = []byte(result.AccessToken)
+	b.accessToken = fresh
 	return nil
 }
 
@@ -187,34 +192,51 @@ func (b *InfisicalBackend) dropToken() {
 	b.mu.Unlock()
 }
 
-// token returns the cached access token, logging in if needed.
-func (b *InfisicalBackend) token(ctx context.Context) (string, error) {
-	cached := func() (string, bool, bool) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return string(b.accessToken), len(b.accessToken) > 0, b.closed
-	}
-	tok, ok, closed := cached()
+// ensureToken logs in when no token is cached.
+func (b *InfisicalBackend) ensureToken(ctx context.Context) error {
+	b.mu.Lock()
+	has, closed := len(b.accessToken) > 0, b.closed
+	b.mu.Unlock()
 	if closed {
-		return "", ErrClosed
+		return ErrClosed
 	}
-	if ok {
-		return tok, nil
+	if has {
+		return nil
 	}
-	if err := b.login(ctx); err != nil {
-		return "", err
+	return b.login(ctx)
+}
+
+// authorize sets the Authorization header from the cached bytes. The header
+// string is a request-scoped copy.
+func (b *InfisicalBackend) authorize(req *http.Request) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || len(b.accessToken) == 0 {
+		return ErrClosed
 	}
-	tok, _, _ = cached()
-	return tok, nil
+	req.Header.Set("Authorization", "Bearer "+string(b.accessToken))
+	return nil
 }
 
 // doRequest performs an authenticated HTTP request, refreshing the token on 401.
 func (b *InfisicalBackend) doRequest(ctx context.Context, method, endpoint string, body []byte) (*http.Response, error) {
-	tok, err := b.token(ctx)
-	if err != nil {
+	if err := b.ensureToken(ctx); err != nil {
 		return nil, err
 	}
+	resp, err := b.send(ctx, method, endpoint, body)
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		return resp, err
+	}
 
+	resp.Body.Close() //nolint:errcheck
+	b.dropToken()
+	if err := b.login(ctx); err != nil {
+		return nil, fmt.Errorf("token refresh: %w", err)
+	}
+	return b.send(ctx, method, endpoint, body)
+}
+
+func (b *InfisicalBackend) send(ctx context.Context, method, endpoint string, body []byte) (*http.Response, error) {
 	var reqBody io.Reader
 	if body != nil {
 		reqBody = bytes.NewReader(body)
@@ -223,43 +245,13 @@ func (b *InfisicalBackend) doRequest(ctx context.Context, method, endpoint strin
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+tok)
+	if err := b.authorize(req); err != nil {
+		return nil, err
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-
-	resp, err := b.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-
-	// Refresh token and retry on 401.
-	if resp.StatusCode == http.StatusUnauthorized {
-		resp.Body.Close() //nolint:errcheck
-		b.dropToken()
-		if err := b.login(ctx); err != nil {
-			return nil, fmt.Errorf("token refresh: %w", err)
-		}
-		if tok, err = b.token(ctx); err != nil {
-			return nil, fmt.Errorf("token refresh: %w", err)
-		}
-
-		var reqBody2 io.Reader
-		if body != nil {
-			reqBody2 = bytes.NewReader(body)
-		}
-		req2, err := http.NewRequestWithContext(ctx, method, endpoint, reqBody2)
-		if err != nil {
-			return nil, fmt.Errorf("create retry request: %w", err)
-		}
-		req2.Header.Set("Authorization", "Bearer "+tok)
-		if body != nil {
-			req2.Header.Set("Content-Type", "application/json")
-		}
-		return b.httpClient.Do(req2)
-	}
-
-	return resp, nil
+	return b.httpClient.Do(req)
 }
 
 // Get retrieves a secret from Infisical.
@@ -326,17 +318,14 @@ func (b *InfisicalBackend) Set(ctx context.Context, name string, value []byte, _
 	endpoint := fmt.Sprintf("%s/api/v3/secrets/raw/%s",
 		b.opts.BaseURL, url.PathEscape(name))
 
-	for _, method := range []string{http.MethodPatch, http.MethodPost} {
-		status, err := b.write(ctx, method, endpoint, body)
-		if err != nil {
-			return fmt.Errorf("infisical Set %q: %w", name, err)
-		}
-		switch {
-		case status == http.StatusOK || status == http.StatusCreated:
-			return nil
-		case status == http.StatusNotFound && method == http.MethodPatch:
-			continue
-		}
+	status, err := b.write(ctx, http.MethodPatch, endpoint, body)
+	if err == nil && status == http.StatusNotFound {
+		status, err = b.write(ctx, http.MethodPost, endpoint, body)
+	}
+	if err != nil {
+		return fmt.Errorf("infisical Set %q: %w", name, err)
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
 		return fmt.Errorf("infisical Set %q: %w", name, statusErr(status))
 	}
 	return nil
