@@ -183,7 +183,9 @@ func SetDefault(r *Requirer) (restore func()) {
 // Actions the CLI gates.
 const (
 	ActionBackendLogin Action = "backend.login"
-	ActionBackupExport Action = "backup.export"
+	// ActionConfigRestore approves replacing keylatch's configuration with a
+	// backup, bound to the list of changed files the human was shown.
+	ActionConfigRestore Action = "config.restore"
 	// ActionBindingChange approves creating or widening a connection's binding,
 	// bound to the exact host sets before and after.
 	ActionBindingChange Action = "binding.change"

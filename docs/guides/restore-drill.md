@@ -9,6 +9,8 @@ A backup you have never restored is a hope. This guide moves the secrets that si
 
 Nothing in the inventory, the plan, the manifest or the drill report contains a value.
 
+Secret values live in the backend, so this drill is how you prove they can be recovered: through the backend's own export, history or recovery, checked against the manifest. `keylatch backup` covers only keylatch's own configuration and never a value; see [Back up and restore keylatch's configuration](../backup.md). An old value backup from earlier versions of `keylatch backup` cannot be restored: recover those values from the backend and run this drill.
+
 ## 1. Inventory
 
 Write a map of where to look:
