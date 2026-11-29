@@ -242,7 +242,6 @@ func Register(root *cobra.Command) {
 	addCmd(root, newKeyringCmd(), "advanced")
 	addCmd(root, newKeysCmd(), "advanced")
 	addCmd(root, newMCPCmd(), "advanced")
-	addCmd(root, newTokenCmd(), "advanced")
 
 	// Keychain lifecycle commands (advanced).
 	RegisterKeychainCommands(root)

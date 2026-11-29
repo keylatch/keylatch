@@ -407,7 +407,7 @@ func TestRegister_KeyCommands(t *testing.T) {
 		"list", "status", "run",
 		"gateway", "policy", "grant", "actors", "audit",
 		"registry", "rollback", "set",
-		"versions", "mcp", "token",
+		"versions", "mcp",
 	}
 	for _, name := range expectedCmds {
 		cmd, _, err := root.Find([]string{name})
