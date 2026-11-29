@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `keylatch gateway token create --quiet` prints only the token, on one line.
 - `keylatch gateway token revoke` accepts a full accessor and the accessor prefix `token list` prints (both said `token: not found` before), and an actor name: several matches are listed and refused unless `--all` or `--keep-newest` is given.
 - `keylatch broker dry-run` reports `policy_decision: "not_evaluated"` instead of `"allow"`.
-- `keylatch agent install` denies Claude Code reads of keylatch state without enabling the sandbox; `--no-deny-state` opts out.
+- `keylatch agent install` adds the Claude Code read denies for keylatch state with the guard, and `--sandbox` no longer adds them: it only enables the sandbox.
 
 ### Fixed
 

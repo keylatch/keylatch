@@ -20,10 +20,10 @@ import (
 
 // installFlags are the options every harness install shares.
 type installFlags struct {
-	project, dryRun, upgrade, all, noDenyState bool
-	configDirs                                 []string
-	parts                                      installer.Parts
-	mcpProxies                                 []string
+	project, dryRun, upgrade, all bool
+	configDirs                    []string
+	parts                         installer.Parts
+	mcpProxies                    []string
 }
 
 // sandboxSockets are the daemon sockets a harness sandbox has to allow. Windows
@@ -52,7 +52,7 @@ func (f installFlags) proxies() ([]installer.Proxy, error) {
 }
 
 func (f installFlags) opts() guard.InstallOpts {
-	o := guard.InstallOpts{Upgrade: f.upgrade, DryRun: f.dryRun, ConfigDirs: f.configDirs, NoDenyState: f.noDenyState, SocketPaths: sandboxSockets()}
+	o := guard.InstallOpts{Upgrade: f.upgrade, DryRun: f.dryRun, ConfigDirs: f.configDirs, SocketPaths: sandboxSockets()}
 	if f.project {
 		o.ProjectDir = "."
 	}
@@ -88,8 +88,8 @@ With none of the three named, all of them are installed. Every file is saved as
 Installing the guard into Claude Code also adds read denies for Keylatch's state
 (sandbox.filesystem.denyRead and permissions.deny Read rules) without turning the
 sandbox on. Without --sandbox they stop only Claude's Read, Glob and Grep tools:
-a Bash command such as cat can still read the state. --no-deny-state skips them
-(claude-code only; the other harnesses get no state read denies). With --project
+a Bash command such as cat can still read the state. Only Claude Code gets state
+read denies; the other harnesses get none. With --project
 only home-relative (~/...) entries are written, because a project file can be
 committed. Uninstall removes exactly the entries added, which are recorded in
 <settings>.keylatch.denies.json; --upgrade also claims identical entries already
@@ -116,7 +116,6 @@ Example:
 	cmd.Flags().BoolVar(&f.parts.MCP, "mcp", false, "register the MCP server")
 	cmd.Flags().BoolVar(&f.parts.Rules, "rules", false, "write the rules block")
 	cmd.Flags().BoolVar(&f.parts.Sandbox, "sandbox", false, "merge Keylatch's sandbox settings into Claude Code's settings (never part of the default set)")
-	cmd.Flags().BoolVar(&f.noDenyState, "no-deny-state", false, "do not add the state read denies to Claude Code's settings (claude-code only)")
 	cmd.Flags().StringArrayVar(&f.mcpProxies, "mcp-proxy", nil, "also register a remote MCP server behind 'keylatch mcp proxy', as <connection>=<url>; repeatable")
 	return cmd
 }
@@ -255,7 +254,7 @@ func runHarnessInstall(cmd *cobra.Command, args []string, f installFlags) error 
 
 // printDenyNote says what the state read denies cover for d.
 func printDenyNote(w io.Writer, d harness.Descriptor, f installFlags) {
-	if f.noDenyState || f.dryRun {
+	if f.dryRun {
 		return
 	}
 	parts := f.parts.Resolve()

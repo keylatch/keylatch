@@ -51,7 +51,7 @@ func TestClaudeInstallMergesExistingHooks(t *testing.T) {
 	settings := filepath.Join(home, ".claude", "settings.json")
 	writeFile(t, settings, userSettings)
 
-	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, NoDenyState: true})
+	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin})
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.True(t, changes[0].Changed)
@@ -63,7 +63,10 @@ func TestClaudeInstallMergesExistingHooks(t *testing.T) {
 
 	got := readJSON(t, settings)
 	assert.Equal(t, "dark", got["theme"])
-	assert.JSONEq(t, `{"allow": ["Bash(go test:*)"], "deny": ["Read(./secrets/**)"]}`, string(mustMarshal(t, got["permissions"])))
+	perms := got["permissions"].(map[string]any)
+	assert.Equal(t, []any{"Bash(go test:*)"}, perms["allow"])
+	assert.Contains(t, perms["deny"], "Read(./secrets/**)", "what the user had stays")
+	assert.Contains(t, perms["deny"], "Read(~/.keylatch/**)")
 	hooks := got["hooks"].(map[string]any)
 	assert.JSONEq(t, `[{"matcher": "Edit", "hooks": [{"type": "command", "command": "/usr/local/bin/format.sh"}]}]`, string(mustMarshal(t, hooks["PostToolUse"])))
 	pre := hooks["PreToolUse"].([]any)
@@ -133,18 +136,6 @@ func TestClaudeDefaultInstallDeniesStateWithoutSandbox(t *testing.T) {
 	got = readJSON(t, settings)
 	assert.Equal(t, []any{"~/.ssh", "~/.keylatch"}, got["sandbox"].(map[string]any)["filesystem"].(map[string]any)["denyRead"], "what the user had stays")
 	assert.Equal(t, []any{"Read(~/.keylatch/**)"}, got["permissions"].(map[string]any)["deny"])
-}
-
-func TestClaudeNoDenyStateSkipsDenies(t *testing.T) {
-	home, bin := claudeHome(t)
-	settings := filepath.Join(home, ".claude", "settings.json")
-	d, _ := harness.Lookup("claude-code")
-	_, err := guard.InstallHarness(d, installer.Options{Parts: installer.Parts{Guard: true}}, guard.InstallOpts{KeylatchPath: bin, NoDenyState: true})
-	require.NoError(t, err)
-	got := readJSON(t, settings)
-	assert.NotContains(t, got, "sandbox")
-	assert.NotContains(t, got, "permissions")
-	assert.NoFileExists(t, settings+".keylatch.denies.json")
 }
 
 func TestClaudeUninstallWithoutOrWithCorruptRecordRemovesNothing(t *testing.T) {
@@ -240,11 +231,12 @@ func TestClaudeUpgradeRefreshesBinaryPathMatcherAndTimeout(t *testing.T) {
  {"matcher":"Bash","hooks":[{"type":"command","command":"\"/old/place/keylatch\" guard hook --harness claude-code","timeout":2}]}
 ]}}`)
 
-	changes, err := guard.InstallClaudeCode(guard.InstallOpts{NoDenyState: true, KeylatchPath: bin})
+	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin})
 	require.NoError(t, err)
-	assert.False(t, changes[0].Changed, "without --upgrade an installed entry is left as it is")
+	require.NoError(t, err)
+	assert.Contains(t, string(mustMarshal(t, readJSON(t, settings)["hooks"])), "/old/place/keylatch", "without --upgrade an installed entry is left as it is")
 
-	changes, err = guard.InstallClaudeCode(guard.InstallOpts{NoDenyState: true, KeylatchPath: bin, Upgrade: true})
+	changes, err = guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
 	require.NoError(t, err)
 	assert.True(t, changes[0].Changed)
 	pre := readJSON(t, settings)["hooks"].(map[string]any)["PreToolUse"].([]any)
@@ -255,7 +247,7 @@ func TestClaudeUpgradeRefreshesBinaryPathMatcherAndTimeout(t *testing.T) {
 	assert.Equal(t, guardCommand(bin), hook["command"])
 	assert.EqualValues(t, 10, hook["timeout"])
 
-	changes, err = guard.InstallClaudeCode(guard.InstallOpts{NoDenyState: true, KeylatchPath: bin, Upgrade: true})
+	changes, err = guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
 	require.NoError(t, err)
 	assert.False(t, changes[0].Changed, "upgrading twice changes nothing")
 }

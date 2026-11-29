@@ -127,14 +127,11 @@ func installClaudeFile(path, command string, opts InstallOpts) (ClaudeChange, er
 		}
 		changed = changed || hardened
 	}
-	var added sandbox.StateDenies
-	if !opts.NoDenyState {
-		var denied bool
-		if added, denied, err = denyState(path, settings, opts); err != nil {
-			return change, err
-		}
-		changed = changed || denied
+	added, denied, err := denyState(path, settings, opts)
+	if err != nil {
+		return change, err
 	}
+	changed = changed || denied
 	if !opts.DryRun {
 		if err := recordStateDenies(path, added); err != nil {
 			return change, err

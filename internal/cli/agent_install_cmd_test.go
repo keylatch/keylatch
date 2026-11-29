@@ -266,14 +266,16 @@ func TestAgentInstallDeniesStateAndUninstallRemovesIt(t *testing.T) {
 	assert.NoFileExists(t, settings+".keylatch.denies.json")
 }
 
-func TestAgentInstallNoDenyStateAndUnsupportedHarness(t *testing.T) {
+func TestAgentInstallStateDeniesAreUnconditionalForClaudeOnly(t *testing.T) {
 	home := isolatedHome(t)
-	out, errOut, code := runCLI(t, "", "agent", "install", "claude-code", "--no-deny-state")
+	out, errOut, code := runCLI(t, "", "agent", "install", "claude-code")
 	require.Equal(t, 0, code, errOut)
-	assert.NotContains(t, out, "State read denies")
+	assert.Contains(t, out, "State read denies added")
 	got := claudeSettings(t, filepath.Join(home, ".claude", "settings.json"))
-	assert.NotContains(t, got, "sandbox")
-	assert.NotContains(t, got, "permissions")
+	assert.Contains(t, got["permissions"].(map[string]any)["deny"], "Read(~/.keylatch/**)")
+
+	_, _, code = runCLI(t, "", "agent", "install", "claude-code", "--no-deny-state")
+	assert.NotEqual(t, 0, code, "the opt-out flag does not exist")
 
 	out, errOut, code = runCLI(t, "", "agent", "install", "codex")
 	require.Equal(t, 0, code, errOut)
