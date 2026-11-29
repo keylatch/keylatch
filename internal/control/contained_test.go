@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -177,7 +179,7 @@ type containedWorld struct {
 
 func newContainedWorld(t *testing.T) *containedWorld {
 	t.Helper()
-	base, err := os.MkdirTemp("/tmp", "klcw")
+	base, err := os.MkdirTemp("", "klcw")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	state := filepath.Join(base, "state")
@@ -1057,4 +1059,132 @@ func TestExpandPaths(t *testing.T) {
 		want = append(want, filepath.Join(home, "x"))
 	}
 	assert.ElementsMatch(t, want, got)
+}
+
+// beginRun starts a run whose child does nothing and returns the frames reader and the egress listener.
+func (w *containedWorld) beginRun(t *testing.T) (*bufio.Reader, net.Listener) {
+	t.Helper()
+	w.launcher.script = func(contained.Spec, *fakeChild) {}
+	conn := w.connect(context.Background())
+	require.NoError(t, writeFrame(conn, w.request()))
+	r := bufio.NewReader(conn)
+	var first Response
+	require.NoError(t, readFrame(r, &first, maxFrame))
+	require.True(t, first.More, first.Error)
+	select {
+	case l := <-w.egress:
+		return r, l
+	case <-time.After(5 * time.Second):
+		t.Fatal("the egress socket was never opened")
+		return nil, nil
+	}
+}
+
+// boundTLS connects to the run's egress socket as the child does and speaks TLS to the bound host through the session's CA.
+func (w *containedWorld) boundTLS(t *testing.T, l net.Listener) *tls.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	_, err = fmt.Fprintf(c, "CONNECT api.stripe.com:443 HTTP/1.1\r\nHost: api.stripe.com:443\r\n\r\n")
+	require.NoError(t, err)
+	br := bufio.NewReader(c)
+	status, err := br.ReadString('\n')
+	require.NoError(t, err)
+	require.Contains(t, status, "200")
+	_, err = br.ReadString('\n')
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	for _, h := range w.launcher.spec().Honey {
+		if h.Path == caBundlePath {
+			require.True(t, roots.AppendCertsFromPEM([]byte(h.Content)))
+		}
+	}
+	tc := tls.Client(c, &tls.Config{RootCAs: roots, ServerName: "api.stripe.com", MinVersion: tls.VersionTLS12})
+	require.NoError(t, tc.Handshake())
+	return tc
+}
+
+func (w *containedWorld) envValue(name string) string {
+	for _, e := range w.launcher.spec().Env {
+		if v, ok := strings.CutPrefix(e, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func TestContainedRunEndsWhenARunDecoyReachesABoundHost(t *testing.T) {
+	w := newContainedWorld(t)
+	r, l := w.beginRun(t)
+	decoy := w.envValue("KEYLATCH_CANARY_STRIPE")
+	require.NotEmpty(t, decoy)
+	tc := w.boundTLS(t, l)
+	_, err := fmt.Fprintf(tc, "GET /v1/charges HTTP/1.1\r\nHost: api.stripe.com\r\nAuthorization: Bearer %s\r\n\r\n", decoy)
+	require.NoError(t, err)
+	reply, _ := bufio.NewReader(tc).ReadString('\n')
+	assert.Contains(t, reply, "403")
+
+	select {
+	case <-w.launcher.last.killed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run kept going after a decoy reached a bound host")
+	}
+	var final Response
+	for {
+		require.NoError(t, readFrame(r, &final, maxFrame))
+		if !final.More {
+			break
+		}
+	}
+	assert.Equal(t, exitcode.SecurityBlock, final.ExitCode)
+	tripped := w.events(audit.ActionCanaryTripped)
+	require.NotEmpty(t, tripped)
+	assert.NotContains(t, fmt.Sprint(tripped), decoy)
+}
+
+func TestContainedSubstitutionRefusesABoundHostThatResolvesToAnInternalAddress(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Contained.Resolver = fakeNames{"api.stripe.com": {"169.254.169.254"}}
+	dialed := make(chan string, 1)
+	w.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed <- addr
+		return nil, errors.New("must not be dialed")
+	}
+	_, l := w.beginRun(t)
+	placeholderValue := w.envValue("STRIPE_SECRET_KEY")
+	require.NotEmpty(t, placeholderValue)
+	tc := w.boundTLS(t, l)
+	_, err := fmt.Fprintf(tc, "GET /v1/charges HTTP/1.1\r\nHost: api.stripe.com\r\nAuthorization: Bearer %s\r\n\r\n", placeholderValue)
+	require.NoError(t, err)
+	reply, _ := bufio.NewReader(tc).ReadString('\n')
+	assert.NotContains(t, reply, " 200 ")
+	assert.Empty(t, dialed, "the metadata address was never dialed")
+
+	denied := w.events(audit.ActionEgressDenied)
+	require.NotEmpty(t, denied)
+	assert.Equal(t, "api.stripe.com", denied[0].Extra["host"])
+	assert.Equal(t, "blocked_range", denied[0].Extra["reason"])
+}
+
+func TestContainedRunRefusesAConnectionWithoutHostBindingsBeforeApproval(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Custom = func(context.Context, string) (registry.ConnectionTemplate, error) {
+		return registry.ConnectionTemplate{
+			Provider: "unbound", Hosts: []string{"api.unbound.example:443"},
+			InjectionRules: []registry.InjectionRule{{EnvVar: "UNBOUND_KEY", Source: "token"}},
+		}, nil
+	}
+	w.decide = func(enforce.Request) enforce.Decision { return enforce.Decision{Allow: true} }
+	w.approve = func(ApprovalRequest) (string, error) { return "apr-unbound", nil }
+	req := agentRequest(w.request())
+	req.Run.Connection = "unbound"
+	res := w.runRaw(req, nil)
+	assert.False(t, res.final.OK)
+	assert.Equal(t, CodeRefused, res.final.Code)
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+	assert.Contains(t, res.final.Error, "no host bindings")
+	assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
+	assert.Zero(t, w.launcher.started())
 }

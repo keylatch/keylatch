@@ -107,6 +107,7 @@ type refusal struct {
 
 type containedPlan struct {
 	tmpl     registry.ConnectionTemplate
+	roots    []byte
 	hosts    []string
 	project  string
 	spec     contained.Spec
@@ -182,6 +183,13 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	if len(tmpl.MintedFields) > 0 {
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q mints its credential, which only tier D3 delivers", rr.Connection)
 	}
+	if b, ok := tmpl.Binding(); !ok || len(b.Slots) == 0 {
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so tier D5 cannot hand the child a placeholder for it", rr.Connection)
+	}
+	roots, err := systemRoots(s.cfg.Env)
+	if err != nil {
+		return deny(CodeUnavailable, exitcode.OperationFailed, "tier D5 needs the system root certificates for the child's CA bundle: %v", err)
+	}
 	dec, f := s.gateTier(ctx, kind, rr, TierContained, true)
 	if f != nil {
 		return nil, f
@@ -232,7 +240,7 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 		maxRun = min(maxRun, dec.MaxTTL)
 	}
 	return &containedPlan{
-		tmpl: tmpl, hosts: hosts, project: project, maxRun: maxRun, approval: dec.Approval,
+		tmpl: tmpl, roots: roots, hosts: hosts, project: project, maxRun: maxRun, approval: dec.Approval,
 		spec: contained.Spec{
 			Argv: rr.Command, Project: project, ReadOnly: readOnly,
 			Limits: contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024},
@@ -307,8 +315,7 @@ func containedEnv(rr *RunRequest, sess runner.SessionEnv, home string) []string 
 
 // caBundle is the system roots followed by the session CA, so tools still trust
 // the hosts the egress proxy tunnels untouched.
-func (s *Server) caBundle(sessionPEM []byte) []byte {
-	roots, _ := systemRoots(s.cfg.Env)
+func caBundle(roots, sessionPEM []byte) []byte {
 	return append(append(bytes.TrimRight(roots, "\n"), '\n'), sessionPEM...)
 }
 
@@ -422,25 +429,16 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 
 	runCtx, cancel := context.WithTimeout(ctx, plan.maxRun)
 	defer cancel()
-	mgr, err := placeholder.NewManager(placeholder.Config{
-		Resolver: valuesResolver(s.cfg.Contained.Values), Audit: s.cfg.Audit, TTL: plan.maxRun,
-		Upstream: placeholder.Upstream{Roots: s.cfg.Contained.UpstreamRoots, Dial: s.cfg.Contained.Dial},
-	})
-	if err != nil {
-		refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not prepare the placeholder session: " + err.Error()})
-		return
-	}
-	defer mgr.Close()
-	sess, err := mgr.Open(placeholder.OpenRequest{Template: plan.tmpl})
-	if err != nil {
-		if errors.Is(err, placeholder.ErrNoBinding) {
-			refuse(refusal{CodeRefused, exitcode.PolicyDeny, fmt.Sprintf("connection %q declares no host bindings, so tier D5 cannot hand the child a placeholder for it", rr.Connection)})
-			return
-		}
-		refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not open a placeholder session: " + err.Error()})
-		return
-	}
 	var tripped atomic.Bool
+	// The first request that carries a decoy ends the run: nothing legitimate
+	// holds one, so everything after it is suspect.
+	onCanary := func(host, where string) {
+		if tripped.CompareAndSwap(false, true) {
+			// The decoy may be the host name itself; it is never logged.
+			s.emitCanaryTripped(ctx, d, string(decoyed.Redact([]byte(host))), where)
+			cancel()
+		}
+	}
 	proxy := &egress.Proxy{
 		Policy:   egress.Policy{Allow: plan.hosts},
 		Resolver: s.cfg.Contained.Resolver,
@@ -448,16 +446,22 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		OnDeny: func(host, reason string) {
 			s.emitEgressDenied(ctx, rr.Connection, host, reason)
 		},
-		Canary: decoyed.Contains,
-		OnCanary: func(host, where string) {
-			// The first request that carries a decoy ends the run: nothing
-			// legitimate holds one, so everything after it is suspect.
-			if tripped.CompareAndSwap(false, true) {
-				// The decoy may be the host name itself; it is never logged.
-				s.emitCanaryTripped(ctx, d, string(decoyed.Redact([]byte(host))), where)
-				cancel()
-			}
-		},
+		Canary:   decoyed.Contains,
+		OnCanary: onCanary,
+	}
+	mgr, err := placeholder.NewManager(placeholder.Config{
+		Resolver: valuesResolver(s.cfg.Contained.Values), Audit: s.cfg.Audit, TTL: plan.maxRun,
+		Upstream: placeholder.Upstream{Roots: s.cfg.Contained.UpstreamRoots, Dial: proxy.DialContext},
+	})
+	if err != nil {
+		refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not prepare the placeholder session: " + err.Error()})
+		return
+	}
+	defer mgr.Close()
+	sess, err := mgr.Open(placeholder.OpenRequest{Template: plan.tmpl, Decoys: &decoys, OnCanary: onCanary})
+	if err != nil {
+		refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not open a placeholder session: " + err.Error()})
+		return
 	}
 	router := contained.Router{Proxy: proxy, Session: sess}
 	listen := s.cfg.Contained.Listen
@@ -484,7 +488,7 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	spec := plan.spec
 	sessEnv := runner.PlaceholderSessionEnv(plan.tmpl, sess.Placeholders(), fmt.Sprintf("http://127.0.0.1:%d", contained.DefaultProxyPort))
 	spec.Env = containedEnv(rr, sessEnv, contained.DefaultHome)
-	spec.Honey = append(spec.Honey, contained.HoneyFile{Path: caBundlePath, Content: string(s.caBundle(sess.CAPEM()))})
+	spec.Honey = append(spec.Honey, contained.HoneyFile{Path: caBundlePath, Content: string(caBundle(plan.roots, sess.CAPEM()))})
 	for name, v := range decoys.Env {
 		spec.Env = append(spec.Env, name+"="+v)
 	}
