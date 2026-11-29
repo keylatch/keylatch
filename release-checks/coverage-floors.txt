@@ -34,6 +34,7 @@ cmd/keylatchd exempt main package
 packaging/release-manifest exempt main package
 cmd/docker-credential-keylatch exempt main package
 cmd/keylatch-relay exempt main package
+scripts/catalog-specgen exempt main package
 
 # Test helpers: fakes imported only by other packages' tests.
 internal/ci/citest exempt test helper

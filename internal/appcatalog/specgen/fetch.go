@@ -36,15 +36,20 @@ func CachedFetcher(dir string, client *http.Client) Fetcher {
 		_, werr := tmp.Write(data)
 		cerr := tmp.Close()
 		if err := errors.Join(werr, cerr); err != nil {
-			os.Remove(tmp.Name())
-			return nil, err
+			return nil, errors.Join(err, removeTemp(tmp.Name()))
 		}
 		if err := os.Rename(tmp.Name(), file); err != nil {
-			os.Remove(tmp.Name())
-			return nil, err
+			return nil, errors.Join(err, removeTemp(tmp.Name()))
 		}
 		return data, nil
 	}
+}
+
+func removeTemp(name string) error {
+	if err := os.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func download(ctx context.Context, client *http.Client, specURL string) ([]byte, error) {
