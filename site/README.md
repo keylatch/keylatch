@@ -1,0 +1,58 @@
+# keylatch landing site
+
+A small static site built with [Astro](https://astro.build). It is separate from `web/` (the product UI) and from the docs in `docs/`. It loads no third-party scripts, fonts, players or analytics.
+
+## Build
+
+Requires Bun (the version in `packageManager`) and Node.js 22.23 or newer.
+
+```bash
+cd site
+bun install --frozen-lockfile
+bun run check          # astro check
+bun run build          # writes static files to site/dist
+bun run check:origins  # fails if dist references any origin except the docs and GitHub
+```
+
+`bun run dev` serves the site locally with live reload. Set `ASTRO_TELEMETRY_DISABLED=1` to turn off Astro's telemetry; CI does.
+
+## Layout
+
+| Path | What it is |
+|------|------------|
+| `src/pages/index.astro` | The page: hero, demo, install paths, quickstart |
+| `src/components/DemoVideo.astro` | The demo video slot (`DEMO-VIDEO-SLOT`) |
+| `src/components/InstallPaths.astro` | The three install cards: Container + CLI, CLI only, App |
+| `src/content/quickstart.md` | The quickstart, one short path per install option |
+| `links.mjs` | Every outbound link, and the origins the origin check allows |
+| `public/poster.svg` | Poster shown before the video plays, or instead of it |
+| `public/video/` | The video file slot |
+
+To point the docs links at a docs domain, change `DOCS_BASE` in `links.mjs`. The origin check picks up the new origin from the same file. Links inside `src/content/quickstart.md` are plain Markdown and need the same change.
+
+## Demo video
+
+`DemoVideo.astro` checks at build time whether `public/video/demo.mp4` exists:
+
+- **Present:** the page plays it in a native `<video>` element served from this site, with `public/poster.svg` as the poster.
+- **Missing:** the page shows the poster with a link to the quickstart.
+
+The build passes either way, so the video can land after the site.
+
+To add it:
+
+1. Export an H.264/AAC MP4, 1280×720, at most **25 MB** (aim for under 10 MB; most static hosts cap single files around 25 MB, and a smaller file starts faster). Run it through `ffmpeg -movflags +faststart` so playback starts before the download finishes.
+2. Save it as `site/public/video/demo.mp4`. Replace `public/poster.svg` with a frame from the video if you like (a `poster.jpg` works too; update the path in `DemoVideo.astro`).
+3. Commit it. `.gitignore` ignores `public/video/*` so nothing lands by accident; add it with `git add -f site/public/video/demo.mp4`.
+
+**Git LFS:** not needed for a single file under 25 MB. If the video grows past that, or gets replaced often, track it with Git LFS (`git lfs track "site/public/video/*.mp4"`) and make sure the deploy host fetches LFS objects during the build.
+
+## Deploy
+
+The output is plain static files; any static host works.
+
+- **Build command:** `bun install --frozen-lockfile && bun run build` (run in `site/`)
+- **Output directory:** `site/dist`
+- **Host requirements:** serves `index.html` for `/`, serves `.mp4` with `Content-Type: video/mp4` and supports HTTP range requests (needed for seeking in the video). No server-side code, redirects or environment variables are needed.
+
+The deploy target and domain are the maintainers' call and are not configured here.

@@ -1,0 +1,236 @@
+---
+import DemoVideo from '../components/DemoVideo.astro';
+import InstallPaths from '../components/InstallPaths.astro';
+import { Content as Quickstart } from '../content/quickstart.md';
+import { links } from '../../links.mjs';
+
+const pitch =
+  'Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys.';
+const description = 'keylatch keeps your keys in your vault and gives your agents short-lived session tokens.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <title>keylatch: session tokens for agents, keys stay in your vault</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/">keylatch</a>
+      <nav aria-label="Primary">
+        <a href="#install">Install</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href={links.docsHome}>Docs</a>
+        <a href={links.repo}>GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <h1 id="hero-title">Agents get session tokens, never your keys.</h1>
+        <p class="pitch">{pitch}</p>
+        <ul class="values">
+          <li><strong>No new secret store.</strong> Keys stay in 1Password or Bitwarden; keylatch keeps vault references.</li>
+          <li><strong>Short-lived tokens.</strong> Agents and the processes they run get session tokens that expire.</li>
+          <li><strong>One gateway, three ways to run it.</strong> Container, CLI or App, on the same core.</li>
+        </ul>
+        <div class="actions">
+          <a class="button primary" href="#install">Get started</a>
+          <a class="button" href={links.whichSetup}>Which setup do I need?</a>
+          <a class="button" href={links.whenSafe}>When is it safe?</a>
+        </div>
+        <DemoVideo />
+      </section>
+
+      <InstallPaths />
+
+      <section id="quickstart" class="quickstart prose">
+        <Quickstart />
+      </section>
+    </main>
+
+    <footer>
+      <a href={links.repo}>GitHub</a>
+      <a href={links.docsHome}>Docs</a>
+      <a href={links.whichSetup}>Which setup do I need?</a>
+      <a href={links.whenSafe}>When is it safe?</a>
+      <a href={links.releases}>Releases</a>
+    </footer>
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    --bg: #ffffff;
+    --surface: #f9fafb;
+    --text: #111827;
+    --muted: #4b5563;
+    --border: #e5e7eb;
+    --accent: #4f46e5;
+    --accent-strong: #4338ca;
+    --code-bg: #f3f4f6;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f19;
+      --surface: #111827;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --border: #1f2937;
+      --accent: #6366f1;
+      --accent-strong: #818cf8;
+      --code-bg: #1f2937;
+    }
+  }
+  * {
+    box-sizing: border-box;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    line-height: 1.6;
+  }
+  main,
+  .top,
+  footer {
+    max-width: 68rem;
+    margin: 0 auto;
+    padding: 0 1rem;
+  }
+  a {
+    color: var(--accent);
+  }
+  a:hover {
+    color: var(--accent-strong);
+  }
+  pre,
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.875rem;
+  }
+  pre {
+    margin: 0.5rem 0 0;
+    padding: 0.6rem 0.75rem;
+    overflow-x: auto;
+    border-radius: 8px;
+    background: var(--code-bg);
+  }
+  :not(pre) > code {
+    padding: 0.1rem 0.3rem;
+    border-radius: 4px;
+    background: var(--code-bg);
+  }
+  section {
+    padding: 3rem 0;
+  }
+  h2 {
+    font-size: 1.75rem;
+    margin: 0 0 0.5rem;
+  }
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-top: 1rem;
+    padding-bottom: 1rem;
+  }
+  .brand {
+    font-weight: 700;
+    font-size: 1.25rem;
+    color: var(--text);
+    text-decoration: none;
+  }
+  .top nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .top nav a {
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .top nav a:hover {
+    color: var(--text);
+  }
+  .hero {
+    padding-top: 2rem;
+  }
+  .hero h1 {
+    font-size: clamp(2rem, 5vw, 3.25rem);
+    line-height: 1.15;
+    margin: 0 0 1rem;
+  }
+  .pitch {
+    font-size: 1.2rem;
+    max-width: 48rem;
+    margin: 0 0 1.5rem;
+  }
+  .values {
+    margin: 0 0 1.75rem;
+    padding-left: 1.25rem;
+    max-width: 48rem;
+  }
+  .values li + li {
+    margin-top: 0.4rem;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .button {
+    display: inline-block;
+    padding: 0.6rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-weight: 600;
+    text-decoration: none;
+    color: var(--text);
+  }
+  .button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .button.primary:hover {
+    background: var(--accent-strong);
+    color: #fff;
+  }
+  .prose {
+    max-width: 48rem;
+  }
+  .prose h3 {
+    margin: 1.75rem 0 0.5rem;
+  }
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+    border-top: 1px solid var(--border);
+  }
+  footer a {
+    color: var(--muted);
+  }
+</style>

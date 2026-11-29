@@ -1,0 +1,60 @@
+---
+// DEMO-VIDEO-SLOT: drop the recording at public/video/demo.mp4 (see README.md).
+// With the file present at build time the page plays it from this site; without
+// it the page shows the poster and a link to the quickstart. No third-party player.
+const hasVideo = __HAS_DEMO_VIDEO__;
+const poster = '/poster.svg';
+---
+
+<section class="demo" aria-labelledby="demo-title">
+  <h2 id="demo-title" class="visually-hidden">Demo</h2>
+  {
+    hasVideo ? (
+      <video controls preload="metadata" playsinline poster={poster} width="1280" height="720">
+        <source src="/video/demo.mp4" type="video/mp4" />
+        Your browser cannot play this video. <a href="#quickstart">Read the quickstart instead.</a>
+      </video>
+    ) : (
+      <a class="poster-link" href="#quickstart">
+        <img src={poster} alt="keylatch demo: an agent run through the local gateway" width="1280" height="720" />
+        <span class="poster-cta">Read the quickstart</span>
+      </a>
+    )
+  }
+</section>
+
+<style>
+  .demo {
+    margin: 2.5rem 0 0;
+  }
+  video,
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #111827;
+  }
+  .poster-link {
+    position: relative;
+    display: block;
+    text-decoration: none;
+  }
+  .poster-cta {
+    position: absolute;
+    left: 50%;
+    bottom: 1.25rem;
+    transform: translateX(-50%);
+    padding: 0.5rem 1rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .poster-link:hover .poster-cta,
+  .poster-link:focus-visible .poster-cta {
+    background: var(--accent-strong);
+  }
+</style>

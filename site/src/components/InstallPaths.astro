@@ -1,0 +1,116 @@
+---
+import { links } from '../../links.mjs';
+
+const sharedLine = 'the gateway holds the vault connection, your agent gets a session token';
+
+const paths = [
+  {
+    id: 'container',
+    title: 'Container + CLI',
+    blurb: 'The gateway runs in the keylatch Docker image; the CLI drives it.',
+    steps: [
+      { text: 'Pull the image:', code: 'docker pull ghcr.io/keylatch/keylatch:latest' },
+      { text: 'Start the gateway with your vault access credential passed in as a Docker secret.' },
+      { text: 'Point the keylatch CLI on your host at it and run your agent.' },
+    ],
+    docs: { href: links.docker, label: 'Container guide' },
+  },
+  {
+    id: 'cli',
+    title: 'CLI only',
+    blurb: 'The gateway runs locally on your machine.',
+    steps: [
+      { text: 'Install:', code: 'brew install keylatch/tap/keylatch' },
+      { text: 'Connect your vault:', code: 'keylatch setup' },
+      { text: 'Run your agent through the gateway:', code: 'keylatch run <provider> -- <agent>' },
+    ],
+    docs: { href: links.cliQuickstart, label: 'CLI quickstart' },
+  },
+  {
+    id: 'app',
+    title: 'App',
+    blurb: 'The desktop app, or the same web UI in a browser, for people who prefer a UI.',
+    steps: [
+      { text: 'Open the desktop app, or start the web UI:', code: 'keylatch ui' },
+      { text: 'Connect your vault and add a provider from the Connections page.' },
+    ],
+    docs: { href: links.desktopApp, label: 'App guide' },
+  },
+];
+---
+
+<section id="install" class="install" aria-labelledby="install-title">
+  <h2 id="install-title">Three ways to run it, one core</h2>
+  <p class="lede">Pick the one that fits. Each uses the same gateway and the same vault connection.</p>
+  <div class="cards">
+    {
+      paths.map((p) => (
+        <article class="card" id={`install-${p.id}`} data-install-path={p.id}>
+          <h3>{p.title}</h3>
+          <p class="blurb">{p.blurb}</p>
+          <ol>
+            {p.steps.map((s) => (
+              <li>
+                {s.text}
+                {s.code && (
+                  <pre>
+                    <code>{s.code}</code>
+                  </pre>
+                )}
+              </li>
+            ))}
+          </ol>
+          <p class="shared">{sharedLine}</p>
+          <a class="docs-link" href={p.docs.href}>
+            {p.docs.label} &rarr;
+          </a>
+        </article>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  .lede {
+    color: var(--muted);
+    margin-top: 0;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+    margin-top: 1.5rem;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    padding: 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  h3 {
+    margin: 0 0 0.25rem;
+  }
+  .blurb {
+    margin: 0 0 1rem;
+    color: var(--muted);
+  }
+  ol {
+    margin: 0 0 1rem;
+    padding-left: 1.25rem;
+  }
+  li + li {
+    margin-top: 0.5rem;
+  }
+  .shared {
+    margin: auto 0 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  .docs-link {
+    font-weight: 600;
+  }
+</style>
