@@ -18,17 +18,3 @@ internal/registry/ssrf_and_bundle_paths_test.go:TODO # fixtures for the placehol
 
 # The release naming scan tests itself against a list of banned work labels.
 release-checks/naming-scan.sh:stage 2 rollout # banned-label fixture for the scan's own test
-
-# Removed by the known-failing defect fixes.
-internal/backend/securitysuite/manager_cache_test.go:. # removed by the known-failing defect fixes
-internal/connections/connect_read_failure_security_test.go:. # removed by the known-failing defect fixes
-internal/registry/community_signature_security_test.go:. # removed by the known-failing defect fixes
-internal/team/oidc/oidc_authentication_security_test.go:. # removed by the known-failing defect fixes
-internal/team/sharedsecret/presence_proof_security_test.go:. # removed by the known-failing defect fixes
-internal/trust/attest/forged_attestation_security_test.go:. # removed by the known-failing defect fixes
-internal/manifest/manifest_test.go:KNOWN-FAILING # removed by the known-failing defect fixes
-scripts/ci/check-known-failing.sh:KNOWN-FAILING # removed by the known-failing defect fixes
-internal/backend/lastpass/lastpass_test.go:. # removed by the known-failing defect fixes
-
-# The team package belongs to the known-failing defect fixes.
-internal/team/scim/scim.go:not yet implemented # the 501 body of the unsupported SCIM Groups endpoint
