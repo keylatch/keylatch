@@ -99,6 +99,8 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			// Sync destination identifiers and approved-request digest, never values.
 			"target": "web", "environment": "production", "name": "DATABASE_URL",
 			"presence": "0123456789abcdef", "retirement_scope": "backend",
+			// Gateway token issue: capability names and the HMAC'd token accessor.
+			"capabilities": "chat", "accessor": "0123456789abcdef0123456789abcdef",
 		}
 		salt := []byte("allowlist-discovery")
 		out := fields.Redact(salt, action, testExtra)

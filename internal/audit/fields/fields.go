@@ -37,7 +37,10 @@ var safeLogFields = map[string][]string{
 	"audit_read":   {},
 	// forward-compat
 	"policy_check": {"policy_id", "result"},
-	"token_issue":  {"token_type", "ttl"},
+	// capabilities: names of the granted capabilities. accessor: HMAC of the
+	// token id under the signing key, a lookup handle that cannot be used as a
+	// credential (the signed token is the credential and is never logged).
+	"token_issue":  {"token_type", "ttl", "capabilities", "accessor"},
 	"token_revoke": {"token_type"},
 	// forward-compat
 	"share":    {"recipient_hmac"},
