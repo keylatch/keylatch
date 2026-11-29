@@ -8,7 +8,7 @@ type MockPayload = Record<string, unknown> | undefined
 
 export async function safeInvoke<T>(command: string, payload?: MockPayload): Promise<T> {
   if (USE_MOCKS || !('__TAURI_INTERNALS__' in window)) {
-    return mockInvoke<T>(command, payload)
+    return mockInvoke<T>(command)
   }
 
   return invoke<T>(command, payload)
@@ -23,7 +23,7 @@ export async function safeRelaunch(): Promise<void> {
   await relaunch()
 }
 
-function mockInvoke<T>(command: string, payload?: MockPayload): T {
+function mockInvoke<T>(command: string): T {
   switch (command) {
     case 'install_cli':
       return { ok: true } as T
