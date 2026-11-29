@@ -102,7 +102,6 @@ func TestCCValidate_ReportsOverbroadScopeWarnings(t *testing.T) {
 	}
 }
 
-
 func TestCCPrintConnectActionableError(t *testing.T) {
 	cases := []struct {
 		name    string

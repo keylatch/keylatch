@@ -71,7 +71,6 @@ func TestBuildSettings_BWConfigAndEnvMerge(t *testing.T) {
 	assertSetting(t, s, "bin", "/env/bw")
 }
 
-
 func TestBuildSettings_SecondaryEnvNamesUsedWhenPrimaryUnset(t *testing.T) {
 	env := bkMapEnv(map[string]string{
 		"VAULT_ADDR":         "https://vault.secondary",

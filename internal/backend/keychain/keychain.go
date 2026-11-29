@@ -48,9 +48,9 @@ type Options struct {
 
 // KeychainBackend implements backend.Backend using a dedicated macOS keychain.
 type KeychainBackend struct {
-	opts        Options
-	mu          sync.Mutex // protects unlocked; flock handles cross-process serialization
-	unlocked    bool
+	opts     Options
+	mu       sync.Mutex // protects unlocked; flock handles cross-process serialization
+	unlocked bool
 }
 
 // Open validates options and returns an initialized KeychainBackend.
@@ -562,4 +562,3 @@ func (k *KeychainBackend) parsePathToConnField(path string) (conn, field string)
 func (k *KeychainBackend) rowFieldToPath(row ManifestRow, field string) string {
 	return "default/" + row.Connection + "/" + field
 }
-
