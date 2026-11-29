@@ -78,7 +78,6 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: security suite
-        continue-on-error: true
         run: bash scripts/ci/security-suite.sh
 
   docs-leak-scan:
