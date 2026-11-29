@@ -29,6 +29,8 @@ EXCLUDED_PATHS=(
   ':!CHANGELOG.md'
   ':!docs/release-notes/'
   ':!release-checks/naming-scan.sh'
+  ':!scripts/ci/check-product-language.sh'
+  ':!scripts/ci/product-language-allow.txt'
   ':!go.sum'
   ':!*.lock'
   ':!*package-lock.json'

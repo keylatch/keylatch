@@ -15,6 +15,3 @@ internal/registry/verify.go:TODO # bundle verification rejects scaffold placehol
 internal/registry/template_governance_test.go:TODO # asserts no shipped template contains a scaffold placeholder
 internal/registry/template_fuzz_test.go:TODO # fuzz seed for the placeholder rejection
 internal/registry/ssrf_and_bundle_paths_test.go:TODO # fixtures for the placeholder rejection
-
-# The release naming scan tests itself against a list of banned work labels.
-release-checks/naming-scan.sh:stage 2 rollout # banned-label fixture for the scan's own test

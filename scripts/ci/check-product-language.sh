@@ -13,6 +13,8 @@ set -euo pipefail
 
 ALLOW_REL="scripts/ci/product-language-allow.txt"
 SELF_REL="scripts/ci/check-product-language.sh"
+# The naming scan carries banned work labels as its own test fixtures.
+NAMING_SCAN_REL="release-checks/naming-scan.sh"
 
 # name|case-insensitive(0/1)|applies-to-changelog(0/1)|regex
 RULES=(
@@ -63,7 +65,7 @@ scan_all() {
     IFS='|' read -r name icase changelog re <<<"$rule"
     flags=(-nIE)
     [[ "$icase" == 1 ]] && flags+=(-i)
-    pathspec=(. ":(exclude)$ALLOW_REL" ":(exclude)$SELF_REL")
+    pathspec=(. ":(exclude)$ALLOW_REL" ":(exclude)$SELF_REL" ":(exclude)$NAMING_SCAN_REL")
     [[ "$changelog" == 0 ]] && pathspec+=(":(exclude)CHANGELOG.md")
     while IFS= read -r hit; do
       [[ -n "$hit" ]] || continue
