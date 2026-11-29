@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -48,19 +47,6 @@ func recordEvent(ctx context.Context, ev audit.Event) {
 	}
 	defer cleanup()
 	_ = l.Log(ctx, ev)
-}
-
-// recordBackupExport writes the audit event for a finished backup.
-func recordBackupExport(ctx context.Context, connections int) {
-	recordEvent(ctx, audit.Event{
-		Action:  audit.ActionBackupExport,
-		Outcome: audit.OutcomeOK,
-		Extra: map[string]any{
-			"destination_kind": "file",
-			"caller_kind":      callerKindOfProcess(),
-			"reason":           fmt.Sprintf("%d connections", connections),
-		},
-	})
 }
 
 // recordPresenceDecision writes the outcome of one human-presence check.

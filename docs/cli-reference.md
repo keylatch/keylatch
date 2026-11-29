@@ -392,62 +392,90 @@ argument. `list` and `show` print metadata only. See [custom-secrets.md](./custo
 
 ### `keylatch backup`
 
-Export an AEAD-encrypted backup of all enrolled connections (T-12-02).
+Back up keylatch's own configuration. A backup never holds a secret value.
 
 ```
-keylatch backup [--output <file>]
+keylatch backup [--output <file>] [--json]
 ```
 
-Writes all enrolled connection credentials to an XChaCha20-Poly1305 encrypted
-tar archive protected by a separate backup passphrase. A human approves the
-export at a terminal (the prompt names how many credentials leave the store),
-and the passphrase is read from that terminal only.
+Writes a tar archive of the allowlisted configuration files: `config.json`
+(with credential references removed), `policy.json`, `policy.d/`, `grants.json`,
+`custom-secrets.json`, `actors.json`, your provider templates and
+`gateway/config.json`. See [backup.md](./backup.md) for the full list and for
+what is never included: key material, `backend login` credentials, sealed
+sessions, the audit log and anything the vault returns.
 
-**Security invariants:**
-
-- Blocked in LLM sessions (exit `2`, `SecurityBlock`). Backup is a value-bearing
-  operation that must not be accessible to agent sessions.
-- Needs human presence: an interactive terminal that no agent harness owns, plus
-  the platform prompt where one is installed.
-- The backup passphrase is independent of the vault KEK — compromise of the
-  backup passphrase does not compromise the vault, and vice versa.
-- The passphrase is never taken from the command line, a file or a pipe. There
-  is no `--passphrase-file`; passing it is a usage error.
-- Each credential entry is individually AEAD-sealed with the credential path as
-  associated data (AAD), binding ciphertext to its identity.
+- Blocked in LLM sessions (exit `2`): the archive maps references, hosts and
+  allowlists.
+- Needs no presence and no passphrase. The archive is written with mode 0600,
+  carries a SHA-256 manifest, and never replaces an existing file.
+- Refuses, and writes nothing, when a secret scan of the content finds a
+  credential in a known format or a keylatch canary.
 
 **Archive structure:**
 
 ```
-keylatch-backup/header.json          — backup parameters (salt, argon2id config)
-keylatch-backup/<sanitized-path>     — XChaCha20-Poly1305 sealed credential
+manifest.json      — format version, keylatch version, time, size and SHA-256 per file
+config.json        — and the other allowlisted files, under their names
+policy.d/<connection>.json
 ```
-
-The `header.json` entry is not encrypted and contains no secret values. It carries
-the Argon2id salt and parameters needed to re-derive the KEK from the passphrase.
 
 **Flags**
 
 | Flag | Description |
 |------|-------------|
-| `--output <file>` | Output file path (default: `keylatch-backup-<timestamp>.enc` in cwd) |
+| `--output <file>` | Output file path (default: `keylatch-config-<timestamp>.tar` in cwd) |
+| `--json` | Print the file list and counts as JSON |
 
 **Example**
 
 ```bash
-# At a terminal: a human approves the export and types the passphrase
-keylatch backup --output /mnt/secure/backup.enc
+keylatch backup --output keylatch-config.tar
 ```
 
-**Decryption**
+---
 
-There is no `restore` command. Backups are self-contained and decrypt by hand. To decrypt a backup:
+### `keylatch restore`
 
-1. Read `keylatch-backup/header.json` from the archive for the Argon2id salt and
-   parameters.
-2. Re-derive the KEK: `KEK = argon2id(passphrase, salt, time=3, memory=64MiB, threads=4, keyLen=32)`.
-3. For each credential entry, split the payload as `nonce[24] || ciphertext`, then:
-   `plaintext = XChaCha20Poly1305_Open(kek, nonce, ciphertext, AAD=<entry-path>)`.
+Restore keylatch's configuration from a backup.
+
+```
+keylatch restore [--dry-run] [--json] <archive>
+```
+
+Checks every file before writing anything: the format version, the allowlist,
+path traversal, the SHA-256 manifest, and each file's content (policy documents
+are parsed the way `keylatch policy import` parses them). On any error nothing
+is written. Policy documents and provider templates are replaced as a set;
+`config.json` keeps the target machine's own credential references.
+
+- Blocked in LLM sessions (exit `2`).
+- Needs human presence: it replaces policy, grants and gateway settings. The
+  prompt lists every changed file.
+- `--dry-run` prints the changes against the current configuration and writes
+  nothing; it needs no presence.
+- Refused when the keylatch broker is installed, because the broker's policy
+  lives in the daemon.
+- Refuses an old backup of secret values (from earlier versions of `keylatch
+  backup`) and points to the vault's own export and to
+  [restore-drill.md](./guides/restore-drill.md).
+
+On a new machine, run `keylatch backend login` and `keylatch gateway init`
+afterwards: credentials and the gateway signing key are not in a backup.
+
+**Flags**
+
+| Flag | Description |
+|------|-------------|
+| `--dry-run` | Show the changes and write nothing |
+| `--json` | Print the changes as JSON |
+
+**Example**
+
+```bash
+keylatch restore --dry-run keylatch-config.tar
+keylatch restore keylatch-config.tar
+```
 
 ---
 
@@ -1011,24 +1039,57 @@ Reports running state and active token count. No credential values.
 #### `gateway token create`
 
 ```
-keylatch gateway token create <actor> [--allow <capability>] [--ttl <duration>] [--max-uses <n>]
+keylatch gateway token create ACTOR [--allow CAPABILITY]... [--ttl DURATION] [--max-uses N] [--quiet | --out FILE] [--save]
 ```
 
-Mints a new gateway token (`KEYLATCH_GATEWAY_TOKEN`). The JWT is printed once — it is never stored in plaintext. Set `KEYLATCH_GATEWAY_TOKEN=<jwt>` in your agent environment.
+Mints a gateway token (`KEYLATCH_GATEWAY_TOKEN`) for `ACTOR`. The gateway keeps only a record
+of it (id, accessor, actor, capabilities, expiry), never the token itself.
+
+```bash
+# print the token, its id, accessor and expiry
+keylatch gateway token create claude-code --allow openrouter.chat --ttl 1h
+# only the token, on one line, for a pipe or $(...)
+keylatch gateway token create ci --allow github.mint --ttl 30m --quiet
+# write it to a file nobody else can read; stdout shows only the id, accessor and expiry
+keylatch gateway token create devbox-mint --allow github.mint --out ~/.config/devbox/mint-token
+# also keep it in the configured backend (1Password, keychain, ...)
+keylatch gateway token create devbox --allow github.mint --save
+```
+
+Where the token goes:
+
+- default: printed as `token: ...` with `id:`, `accessor:` and `expires:` lines;
+- `--quiet` (the global flag): only the token and a newline;
+- `--out FILE`: the token alone, written atomically (a temporary file in the same directory,
+  then a rename) with mode `0600`. A missing parent directory is created with mode `0700`; a
+  symlink or anything but a regular file at `FILE` is refused. The token is not printed;
+- `--save`: also stored in the configured backend at `default/gateway/ACTOR/token`, replacing
+  that actor's previously saved token (the previous token stays valid until it expires or is
+  revoked). `ACTOR` must then use letters, digits, `.`, `_` and `-`. Refused in an LLM session.
+
+With `--out` or `--save` the token is not printed, and `--quiet` prints nothing. If writing the
+file or saving fails, the new token is revoked at once, so no half-delivered token stays valid.
+
+`--save` is opt-in rather than the default: a backend such as 1Password may need an interactive
+unlock, which an unattended `create` cannot answer, and a host that reads tokens from files
+(`--out`) gains nothing from a second copy.
 
 **Token security properties:**
 
-- **TTL** (`--ttl`): The token expires after the declared duration. Expired tokens return `401 token_expired`.
-- **Scope** (`--allow`): Each token is scoped to one or more capabilities (`<provider>.<action>`). Requests outside scope return `403 capability_mismatch`.
+- **TTL** (`--ttl`): from 1s to 1h. A longer value is refused (earlier versions silently
+  shortened it to 1h). Expired tokens return `401 token_expired`.
+- **Scope** (`--allow`): Each token is scoped to one or more capabilities (`<provider>.<action>`). Requests outside scope return `403 capability_mismatch`. Any capability needs your approval.
 - **Audience isolation**: The capability format `<provider>.<action>` prevents cross-provider use.
 - **Replay protection** (`--max-uses`): Tokens with `--max-uses N` are accepted at most N times. Replay returns `401 token_exhausted`.
-- **Revocation**: Use `gateway token revoke <accessor>` to end a session. Revoked tokens return `401 token_revoked`.
+- **Revocation**: `gateway token revoke` ends a token. Revoked tokens return `401 token_revoked`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--allow` | | Capability to allow (e.g. `openrouter.chat.completion`). Repeatable. |
-| `--ttl` | `10m` | Token TTL (e.g. `10m`, `1h`); never more than 1 hour |
+| `--allow` | | Capability to allow (e.g. `openrouter.chat`, `github.mint`). Repeatable. |
+| `--ttl` | `10m` | Token lifetime, 1s to 1h (e.g. `10m`, `1h`) |
 | `--max-uses` | `0` (unlimited) | Maximum uses. LLM sessions cannot create unlimited tokens. |
+| `--out` | | Write the token alone to this file (atomic, `0600`) |
+| `--save` | `false` | Also store the token in the backend at `default/gateway/ACTOR/token` |
 
 #### `gateway token list`
 
@@ -1036,13 +1097,30 @@ Mints a new gateway token (`KEYLATCH_GATEWAY_TOKEN`). The JWT is printed once �
 keylatch gateway token list [--json]
 ```
 
-Lists active tokens without JWT values.
+Lists active tokens without token values. `ACCESSOR` shows the first 8 characters of the
+accessor followed by `...`; `revoke` accepts it as printed.
 
 #### `gateway token revoke`
 
 ```
-keylatch gateway token revoke <accessor-id>
+keylatch gateway token revoke ID|ACCESSOR|ACTOR [--all | --keep-newest]
 ```
+
+```bash
+keylatch gateway token revoke devbox-mint                 # the actor's only active token
+keylatch gateway token revoke devbox-mint --keep-newest   # all but its most recent token
+keylatch gateway token revoke 3f9c2a1b...                 # by the accessor prefix `list` prints
+```
+
+Revokes a token and the tokens derived from it. The argument is a token id, a full accessor,
+an accessor prefix of at least 8 characters (with or without the `...` that `list` prints), or
+an actor name; an id or accessor wins over an actor of the same spelling. When several active
+tokens match, they are listed on stderr and nothing is revoked unless `--all` (revoke every
+match) or `--keep-newest` (keep the most recently issued) is given.
+
+A token stored with `create --save` also loses its backend entry, unless a newer saved token of
+the same actor holds it. A failure to delete the entry is reported but does not undo the
+revocation.
 
 #### `gateway logs`
 
