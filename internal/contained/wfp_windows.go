@@ -18,6 +18,8 @@ var (
 	fwpmEngineOpen  = fwpuclnt.NewProc("FwpmEngineOpen0")
 	fwpmEngineClose = fwpuclnt.NewProc("FwpmEngineClose0")
 	fwpmFilterAdd   = fwpuclnt.NewProc("FwpmFilterAdd0")
+	fwpmFilterByID  = fwpuclnt.NewProc("FwpmFilterGetById0")
+	fwpmFreeMemory  = fwpuclnt.NewProc("FwpmFreeMemory0")
 	layerConnectV4  = windows.GUID{Data1: 0xc38d57d1, Data2: 0x05a7, Data3: 0x4c33, Data4: [8]byte{0x90, 0x4f, 0x7f, 0xbc, 0xee, 0xe6, 0x0e, 0x82}}
 	layerConnectV6  = windows.GUID{Data1: 0x4a72393b, Data2: 0x319f, Data3: 0x44bc, Data4: [8]byte{0x84, 0xc3, 0xba, 0x54, 0xdc, 0xb3, 0xb6, 0xb4}}
 	condPackageID   = windows.GUID{Data1: 0x71bc78fa, Data2: 0xf17c, Data3: 0x4997, Data4: [8]byte{0xa6, 0x02, 0x6a, 0xbb, 0x26, 0x1f, 0x35, 0x1c}}
@@ -135,7 +137,7 @@ func restrictConnections(sid *windows.SID, ports []int) (func(), error) {
 		if r != 0 {
 			return fmt.Errorf("FwpmFilterAdd0: error %#x", r)
 		}
-		return nil
+		return verifyFilter(engine, id, f, conds, sid)
 	}
 	pkg := func() fwpmCondition {
 		return fwpmCondition{Field: condPackageID, Match: matchEqual, Condition: fwpValue{Type: dataSID, Value: uint64(uintptr(unsafe.Pointer(sid)))}}
@@ -156,4 +158,59 @@ func restrictConnections(sid *windows.SID, ports []int) (func(), error) {
 		}
 	}
 	return closeEngine, nil
+}
+
+// verifyFilter reads a filter back from the engine and compares it with what
+// was asked for. A struct layout that the engine reads differently would
+// otherwise leave loopback open without any error.
+func verifyFilter(engine windows.Handle, id uint64, want *fwpmFilter, conds []fwpmCondition, sid *windows.SID) error {
+	got := new(*fwpmFilter)
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(got)
+	if r, _, _ := fwpmFilterByID.Call(uintptr(engine), uintptr(id), uintptr(unsafe.Pointer(got))); r != 0 {
+		return fmt.Errorf("FwpmFilterGetById0: error %#x", r)
+	}
+	defer fwpmFreeMemory.Call(uintptr(unsafe.Pointer(got))) //nolint:errcheck
+	g := *got
+	if g == nil {
+		return fmt.Errorf("the filter engine returned no filter %d", id)
+	}
+	if g.Layer != want.Layer || g.ActionType != want.ActionType || g.ConditionCount != want.ConditionCount {
+		return fmt.Errorf("the filter engine stored filter %d differently from the request: layer %v action %#x conditions %d", id, g.Layer, g.ActionType, g.ConditionCount)
+	}
+	if g.ConditionCount == 0 {
+		return nil
+	}
+	for i, c := range unsafe.Slice(g.Conditions, g.ConditionCount) {
+		w := conds[i]
+		if c.Field != w.Field || c.Match != w.Match || c.Condition.Type != w.Condition.Type {
+			return fmt.Errorf("the filter engine stored condition %d of filter %d differently from the request", i, id)
+		}
+		if c.Condition.Type == dataSID {
+			// The engine keeps its own copy of the SID, so the value is compared, not the address.
+			stored := *(**windows.SID)(unsafe.Pointer(&c.Condition.Value))
+			if stored == nil || !stored.Equals(sid) {
+				return fmt.Errorf("the filter engine stored another package for filter %d", id)
+			}
+			continue
+		}
+		if c.Condition.Value&conditionMask(c.Condition.Type) != w.Condition.Value {
+			return fmt.Errorf("the filter engine stored condition %d of filter %d with value %#x, want %#x", i, id, c.Condition.Value, w.Condition.Value)
+		}
+	}
+	return nil
+}
+
+// conditionMask keeps the bytes of the union that its type uses; the rest is not defined.
+func conditionMask(dataType uint32) uint64 {
+	switch dataType {
+	case dataUint8:
+		return 0xff
+	case dataUint16:
+		return 0xffff
+	case dataUint32:
+		return 0xffffffff
+	}
+	return ^uint64(0)
 }

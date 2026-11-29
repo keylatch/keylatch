@@ -43,8 +43,15 @@ jobs:
         run: |
           $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
           if (-not $admin) { throw 'the runner account is not elevated' }
-      - name: Crash diagnostics
+      # A native fault ends the test binary without output, so each launcher
+      # stage runs in a process of its own and the parent names the one that fell.
+      - name: Launcher stages
         if: runner.os == 'Windows'
+        env:
+          KEYLATCH_TEST_APPCONTAINER: '1'
+        run: go test -count=1 -timeout 600s -v -run 'TestAppContainerStages' ./internal/contained/
+      - name: Crash diagnostics
+        if: runner.os == 'Windows' && always()
         shell: pwsh
         continue-on-error: true
         env:
@@ -55,14 +62,18 @@ jobs:
           Push-Location tests/containment
           go test -c -tags containment -o $exe .
           $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\containment.test.exe'
-          New-Item -Path $key -Force | Out-Null
-          Set-ItemProperty -Path $key -Name GlobalFlag -Value 0x02000000 -Type DWord
-          Set-ItemProperty -Path $key -Name PageHeapFlags -Value 0x3 -Type DWord
-          & $exe -test.v -test.run TestContainedExfiltrationRoutesAreClosed -test.timeout 120s 2>&1 | Out-String -Width 300
-          Write-Host ('exit code: {0:x}' -f $LASTEXITCODE)
-          Remove-Item -Path $key -Recurse -Force
+          try {
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name GlobalFlag -Value 0x02000000 -Type DWord
+            Set-ItemProperty -Path $key -Name PageHeapFlags -Value 0x3 -Type DWord
+            & $exe '-test.v' '-test.run=TestContainedExfiltrationRoutesAreClosed' '-test.timeout=120s' 2>&1 | Out-String -Width 300
+            Write-Host ('exit code: {0:x}' -f $LASTEXITCODE)
+          } finally {
+            Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue
+          }
           Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 3 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
       - name: Escape suite
+        if: ${{ !cancelled() }}
         env:
           KEYLATCH_TEST_APPCONTAINER: '1'
         run: go test -tags containment -count=1 -timeout 1500s -v ./tests/containment/...

@@ -1,12 +1,18 @@
 package contained
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,4 +56,96 @@ func TestAppContainerRunsACommand(t *testing.T) {
 func TestAppContainerRefusesATerminalRun(t *testing.T) {
 	_, err := (&Native{}).Start(Spec{Argv: []string{"x"}, Project: `C:\p`, EgressDir: `C:\e`, RootDir: `C:\r`, TTY: &Winsize{}})
 	assert.ErrorContains(t, err, "terminal")
+}
+
+const stageEnv = "KEYLATCH_STAGE_HELPER"
+
+var launcherStages = []string{"profile", "loopback", "connections", "grants", "job", "start"}
+
+// A native fault ends the whole test process without a word, so each launcher
+// stage runs in a process of its own and the parent reports the stage and the
+// exit status of the one that fell.
+func TestAppContainerStagesRunInTheirOwnProcess(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_APPCONTAINER") != "1" {
+		t.Skip("set KEYLATCH_TEST_APPCONTAINER=1 to start a real AppContainer")
+	}
+	for _, stage := range launcherStages {
+		t.Run(stage, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestAppContainerStageHelper$", "-test.v", "-test.timeout=90s")
+			cmd.Env = append(os.Environ(), stageEnv+"="+stage)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				code := -1
+				var ee *exec.ExitError
+				if errors.As(err, &ee) {
+					code = ee.ExitCode()
+				}
+				t.Fatalf("stage %s ended with exit status %#x (%v):\n%s", stage, uint32(code), err, out) //nolint:gosec // G115: the status is a DWORD
+			}
+			t.Logf("%s", out)
+		})
+	}
+}
+
+func TestAppContainerStageHelper(t *testing.T) {
+	stage := os.Getenv(stageEnv)
+	if stage == "" {
+		t.Skip("runs as a child of TestAppContainerStagesRunInTheirOwnProcess")
+	}
+	step := func(what string) { fmt.Fprintf(os.Stderr, "stage %s: %s\n", stage, what) }
+	var undo []func()
+	defer func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+	}()
+	root, project := t.TempDir(), t.TempDir()
+	if stage == "start" {
+		step("start the whole launcher")
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		port := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+		c, err := (&Native{}).Start(Spec{
+			Argv: []string{`C:\Windows\System32\cmd.exe`, "/c", "exit 0"}, Env: []string{`SystemRoot=C:\Windows`},
+			Project: project, EgressDir: t.TempDir(), RootDir: root, ProxyPort: port, Limits: Limits{PIDs: 16, MemoryBytes: 512 << 20},
+		})
+		require.NoError(t, err)
+		code, err := c.Wait()
+		require.NoError(t, err)
+		assert.Equal(t, 0, code)
+		step("done")
+		return
+	}
+	step("create the profile")
+	name := appContainerName(root) + ".stage"
+	sid, err := createAppContainer(name)
+	require.NoError(t, err)
+	undo = append(undo, func() { dropAppContainer(name) })
+	step("profile created")
+	if stage == "profile" {
+		return
+	}
+	switch stage {
+	case "loopback":
+		step("exempt loopback")
+		require.NoError(t, exemptLoopback(sid, &undo))
+	case "connections":
+		step("install the connection filters")
+		unrestrict, err := restrictConnections(sid, []int{3128})
+		require.NoError(t, err)
+		undo = append(undo, unrestrict)
+	case "grants":
+		step("grant and revoke directory access")
+		require.NoError(t, changeAccess(project, sid, true, windows.GRANT_ACCESS))
+		require.NoError(t, changeAccess(project, sid, true, windows.REVOKE_ACCESS))
+	case "job":
+		step("create the job")
+		job, err := newJob(planJob(Limits{PIDs: 16, MemoryBytes: 512 << 20}, runtime.NumCPU()))
+		require.NoError(t, err)
+		require.NoError(t, windows.CloseHandle(job))
+	default:
+		t.Fatalf("unknown stage %q", stage)
+	}
+	step("done")
 }
