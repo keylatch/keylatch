@@ -14,10 +14,6 @@ import (
 // (klc-canary-<provider>-<16 hex>); the same pattern `keylatch scan` uses.
 var canaryMarker = regexp.MustCompile(`klc-canary-[a-z0-9_]+-[0-9a-f]{16}`)
 
-// sentinelMarker matches the fixed sentinels the leak tests plant
-// (KEYLATCH_CANARY_<AREA>_0xDEADBEEF).
-var sentinelMarker = regexp.MustCompile(`KEYLATCH_CANARY_[A-Z]+_0x[0-9A-F]+`)
-
 // minKnownValueLen is the shortest value read back from a backend that the
 // scan looks for. Shorter values (a "1", a "true") would match ordinary
 // configuration text and refuse every backup.
@@ -45,7 +41,7 @@ func (e *ScanError) Error() string {
 }
 
 // Scan looks for credentials in files: a credential in a known format, a
-// keylatch canary or test sentinel, or any of known (values read back from
+// keylatch canary, or any of known (values read back from
 // the backend). It returns a *ScanError naming every finding, or nil.
 func Scan(files []File, known [][]byte) error {
 	var findings []Finding
@@ -65,7 +61,7 @@ func scanFile(f File, known [][]byte) []Finding {
 	for n := 1; sc.Scan(); n++ {
 		line := sc.Bytes()
 		switch {
-		case canaryMarker.Match(line) || sentinelMarker.Match(line):
+		case canaryMarker.Match(line):
 			out = append(out, Finding{f.Name, n, "canary"})
 		case masking.RedactForLog(string(line)) != string(line):
 			out = append(out, Finding{f.Name, n, "credential"})

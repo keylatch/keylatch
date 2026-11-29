@@ -254,7 +254,6 @@ func TestScanRefusesSecrets(t *testing.T) {
 		"credential format": {data: "line one\n{\"note\": \"sk-" + strings.Repeat("a", 24) + "\"}\n", kind: "credential"},
 		"github token":      {data: "ghp_" + strings.Repeat("b", 30), kind: "credential"},
 		"canary":            {data: `{"x":"klc-canary-openai-0123456789abcdef"}`, kind: "canary"},
-		"test sentinel":     {data: `KEYLATCH_CANARY_CORE_0xDEADBEEF`, kind: "canary"},
 		"backend value":     {data: "a\nb\nprefix-VALUE-READ-BACK-suffix", known: [][]byte{[]byte("VALUE-READ-BACK")}, kind: "backend value"},
 	}
 	for name, tc := range cases {
