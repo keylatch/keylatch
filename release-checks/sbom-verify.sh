@@ -45,6 +45,19 @@ if [[ "$missing" -gt 0 ]]; then
 fi
 echo "  OK: all direct modules present in SBOM"
 
+# The desktop installers share this SBOM: it must also catalog the Tauri
+# shell's Rust crates from src-tauri/Cargo.lock.
+if [[ -f src-tauri/Cargo.lock ]]; then
+  echo "==> Checking desktop shell coverage"
+  for crate in tauri tauri-plugin-updater ureq; do
+    if ! grep -q "pkg:cargo/${crate}@" "$sbom_file"; then
+      echo "  MISSING from SBOM: Rust crate $crate (src-tauri/Cargo.lock)" >&2
+      exit 1
+    fi
+  done
+  echo "  OK: desktop shell crates present in SBOM"
+fi
+
 echo "==> Running CVE scan"
 if command -v grype &>/dev/null; then
   grype "sbom:$sbom_file" --fail-on critical
