@@ -293,8 +293,9 @@ func Register(root *cobra.Command) {
 	addCmd(root, newPathsCmd(), "advanced")
 	addCmd(root, newEnvCmd(), "advanced")
 
-	// Backup command.
+	// Configuration backup and restore.
 	addCmd(root, newBackupCmd(), "advanced")
+	addCmd(root, newRestoreCmd(), "advanced")
 
 	// runtime group is now implemented.
 	addCmd(root, newRuntimeCmd(), "advanced")
