@@ -119,12 +119,12 @@ sudo install -m 0644 keylatch-proxy-ca.pem /etc/pki/ca-trust/source/anchors/keyl
 sudo update-ca-trust
 ```
 
-On another system, skip the system store: `git config --global http.sslCAInfo "$PWD/keylatch-proxy-ca.pem"` for git and `SSL_CERT_FILE` for `gh` (set in the wrapper below), with the file kept somewhere permanent.
+On another system, skip the system store. Keep the PEM somewhere permanent, for example `~/.config/keylatch/proxy-ca.pem`, run `git config --global http.sslCAInfo "$HOME/.config/keylatch/proxy-ca.pem"` for git, and add `export SSL_CERT_FILE="$HOME/.config/keylatch/proxy-ca.pem"` to the `gh` wrapper in step 3 for `gh`.
 
 The CA is name-constrained to the configured GitHub hosts, so trusting it does not let the proxy vouch for any other site. Before relying on it, check that the SHA-256 of the certificate you installed is the one the host reports. In the VM:
 
 ```bash
-openssl x509 -in keylatch-proxy-ca.pem -noout -fingerprint -sha256 | tr -d ':' | tr 'A-F' 'a-f'
+openssl x509 -in keylatch-proxy-ca.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f'
 ```
 
 On the host, `keylatch gateway status --json` prints the same digest as `ca.sha256` (lowercase hex, no colons). They must match.
