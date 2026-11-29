@@ -28,9 +28,10 @@ layers work toward that:
    pseudo-terminal can still defeat that check. The durable fix is a broker that runs outside the
    agent's user account and requires proof of human presence for privileged operations.
 
-2. **Runtime mode guard.** `keylatch run` has three modes: `gateway_typed` and `gateway_sdk` are
-   supported, and `gateway_proxy` is not available in this release. See
-   [Runtime modes](runtime-modes.md).
+2. **Runtime mode guard.** `keylatch run` refuses a mode the support manifest does not enable;
+   `keylatch scope` lists them. `gateway_typed`, `gateway_sdk` and `minted` are supported, tiers
+   D3 (`placeholder`) and D5 (`contained`) are supported on Linux, and `gateway_proxy` is not
+   available in this release. See [Runtime modes](runtime-modes.md).
 
 3. **Gateway isolation.** In every gateway mode, agent processes receive only a short-lived
    Keylatch session token and a gateway URL. The gateway validates actor, capability and TTL before

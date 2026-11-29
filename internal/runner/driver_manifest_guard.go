@@ -35,7 +35,16 @@ func (g *manifestGuardDriver) Run(ctx context.Context, req ExecRequest, tmpl reg
 		return RuntimeReceipt{
 			Runtime:        req.Runtime,
 			PolicyDecision: "manifest_unavailable",
-		}, fmt.Errorf("%s: %w", g.id, ErrModeUnavailable)
+		}, unavailableError(g.m, g.id)
 	}
 	return g.inner.Run(ctx, req, tmpl)
+}
+
+// unavailableError names the mode and, when the manifest says what to use
+// instead, that note.
+func unavailableError(m manifest.Manifest, id string) error {
+	if e, ok := m.Lookup(id); ok && e.Note != "" {
+		return fmt.Errorf("%s: %w (%s)", id, ErrModeUnavailable, e.Note)
+	}
+	return fmt.Errorf("%s: %w", id, ErrModeUnavailable)
 }

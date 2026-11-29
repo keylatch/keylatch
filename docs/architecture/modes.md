@@ -7,7 +7,7 @@ since: 1.0.0
 
 ## 1. Overview
 
-Keylatch supports three runtime modes (plus the experimental `gateway_proxy`) that control how credentials travel from the encrypted vault to the subprocess that needs them. Multiple modes exist because different contexts have different threat models: a local development script, an LLM agent session, and a CI pipeline each require different guarantees.
+Keylatch supports three `--runtime` modes, plus the D3 (`placeholder`) and D5 (`contained`) tiers, that control how credentials travel from the encrypted vault to the subprocess that needs them. Multiple modes exist because different contexts have different threat models: a local development script, an LLM agent session, and a CI pipeline each require different guarantees.
 
 The trust hierarchy from highest to lowest isolation:
 
@@ -15,7 +15,6 @@ The trust hierarchy from highest to lowest isolation:
 gateway_typed       (strongest isolation — gateway mediates all access)
 gateway_sdk         (SDK-compatible proxy via gateway)
 minted              (scoped credential minted per command — no gateway required)
-gateway_proxy       (MITM proxy rewriting Authorization headers)
 ```
 
 The gateway modes are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. Raw stored credential values are never returned to the agent process in any mode. `keylatch get` is always blocked in LLM sessions (exit 2, SecurityBlock).
@@ -56,7 +55,7 @@ The gateway modes are permitted in LLM sessions. `minted` hands the command a re
 
 **What it does:** Routes execution through the gateway using an OpenAI-compatible SDK proxy. The subprocess points its SDK base URL at the gateway; the gateway rewrites outbound requests with the real credential. Compatible with any SDK that accepts a configurable `baseURL`.
 
-**When to use:** LLM agent workflows that use an OpenAI-compatible SDK (e.g. `openai` npm package, LangChain). Preferred over `gateway_proxy` for SDK clients because it does not require local CA installation.
+**When to use:** LLM agent workflows that use an OpenAI-compatible SDK (e.g. `openai` npm package, LangChain). It does not need a local CA, unlike the proxy tiers.
 
 **Required:** Gateway must be running.
 
@@ -92,28 +91,13 @@ The gateway modes are permitted in LLM sessions. `minted` hands the command a re
 
 ---
 
-### `gateway_proxy`
+### `gateway_proxy` (unavailable)
 
-**What it does:** Starts a local MITM proxy that intercepts HTTPS traffic and rewrites `Authorization` headers with the real credential before forwarding. The subprocess's HTTP client is pointed at the proxy via `HTTPS_PROXY`.
-
-**When to use:** Processes that cannot accept a custom base URL (e.g. binary tools that hard-code the API endpoint). Requires local CA trust installation so the proxy can decrypt TLS.
-
-**Required:** Gateway running; local CA trusted in the system store.
-
-**Security invariants:**
-- Raw credential value is not in subprocess environment.
-- `SSRFGate` blocks non-allowlisted upstream destinations.
-- CA private key is local-only, never transmitted.
-
-**Receipt shape:**
-```json
-{
-  "mode": "gateway_proxy",
-  "provider": "openrouter",
-  "proxy_addr": "127.0.0.1:7879",
-  "exit_code": 0
-}
-```
+Not in this release. A generic CONNECT proxy that injects credentials would duplicate tier D3,
+which already serves tools that only honour `HTTPS_PROXY` with a per-session CA and host-bound
+slots. `--runtime gateway_proxy` and `keylatch proxy up` refuse and name the alternatives. git and
+`gh` go through the GitHub App proxy (`keylatch gateway up --proxy-listen`); see
+[the proxy guide](../proxy.md).
 
 ---
 
@@ -126,12 +110,12 @@ When Keylatch detects an active LLM session (via `CLAUDECODE`, `CLAUDE_CODE_ENTR
 | `gateway_typed` | allowed | allowed |
 | `gateway_sdk` | allowed | allowed |
 | `minted` | allowed | refused by the mint policy |
-| `gateway_proxy` | allowed | allowed |
+| `gateway_proxy` | unavailable | unavailable |
 
 **What gets blocked vs allowed:**
 
 - `keylatch get` — always blocked in LLM sessions (exit 2, SecurityBlock), regardless of mode
-- `keylatch run` — allowed for all four modes in LLM sessions
+- `keylatch run` — allowed for the gateway modes in LLM sessions; `minted` follows the mint policy
 - `keylatch ui` — scope locked to `status-only` (read-only); cannot approve/deny from UI in session
 - `keylatch gateway token create --max-uses=0` — rejected; unlimited tokens are blocked in sessions
 
@@ -174,4 +158,4 @@ Quick reference:
 | Best isolation for AI agent | `gateway_typed` |
 | OpenAI SDK compatibility | `gateway_sdk` |
 | A real provider credential, limited to one scope and revoked on exit | `minted` |
-| Binary tool that hard-codes endpoint | `gateway_proxy` |
+| Binary tool that hard-codes the endpoint but honours `HTTPS_PROXY` | tier D3 (a template with host bindings) |

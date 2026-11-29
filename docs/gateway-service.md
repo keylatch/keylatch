@@ -184,7 +184,9 @@ it runs in the same process and unit.
   `repository_not_allowed`; an unsupported route 403 `route_not_allowed`; all before anything is
   sent upstream. GraphQL and uploads use the selected installation's token. `/app`,
   `/installation` and `/applications` are refused, as are encoded or non-canonical paths.
-- Redirects from GitHub go back to the caller; the proxy never replays the token elsewhere.
+- Redirects from GitHub go back to the caller; the proxy never replays the token elsewhere. A
+  request inside a tunnel whose `Host` names another host is refused with 421, and a token that
+  GitHub echoes in a header or body is masked. See [the proxy guarantees](proxy.md#what-the-proxy-guarantees).
 - Callers must come from `allow_source` (checked before authentication) and present the proxy
   token. A non-loopback listener is refused without `allow_source`.
 - Every mint is audited (`mint`, `via: proxy`, owner and host) and every denial too. The token is
