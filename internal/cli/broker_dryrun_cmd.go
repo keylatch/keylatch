@@ -39,6 +39,9 @@ NOT mutate the broker cache. Emits a BrokerDryRunRequested audit event.
 
 Output columns: Provider | Scopes-Requested | Scoped-Token-TTL | Policy-Decision | Reason
 
+The report previews the request only. The policy engine is not consulted, so
+the policy decision is always allow.
+
 Requires the broker to be running in-process.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {

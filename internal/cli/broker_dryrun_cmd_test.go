@@ -54,12 +54,11 @@ func TestBrokerDryRun_Allow(t *testing.T) {
 	}
 }
 
-// TestBrokerDryRun_Deny is reserved for when the policy engine is wired up.
-// Currently the broker always returns "allow"; this test documents the
-// expected future behaviour.
-func TestBrokerDryRun_Deny(t *testing.T) {
+// TestBrokerDryRun_ReportsPolicyDecision verifies that every report carries a
+// policy decision and reason, even for a command a policy might refuse: the
+// dry run does not consult the policy engine.
+func TestBrokerDryRun_ReportsPolicyDecision(t *testing.T) {
 	t.Parallel()
-	// TODO: wire policy engine so that deny is tested here.
 	b := newTestBrokerForDryRun(t)
 	handle := broker.NewBrokerHandle(b)
 

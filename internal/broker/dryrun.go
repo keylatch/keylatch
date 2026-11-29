@@ -20,8 +20,7 @@ var ErrProviderNoBrokerConfig = errors.New("broker: provider has no broker confi
 // It:
 //  1. Looks up the registered strategy for provider.
 //  2. Derives scopes from the command string using simple prefix heuristics.
-//  3. Runs a policy check (always "allow" in the current implementation;
-//     future phases will consult the policy engine).
+//  3. Reports a policy decision of "allow"; the policy engine is not consulted.
 //  4. Emits a BrokerDryRunRequested audit event.
 //  5. Returns a DryRunResult.
 //
@@ -33,8 +32,7 @@ func dryRunExchange(b *BrokerImpl, provider, command string) (*DryRunResult, err
 
 	scopes := deriveScopesFromCommand(provider, command)
 
-	// Policy check — current implementation always allows.
-	// Future phases will consult the policy engine.
+	// The policy engine is not consulted: the decision is always allow.
 	decision := "allow"
 	reason := "no policy restrictions configured"
 
@@ -56,7 +54,7 @@ func dryRunExchange(b *BrokerImpl, provider, command string) (*DryRunResult, err
 	return &DryRunResult{
 		Provider:        provider,
 		ScopesRequested: scopes,
-		ScopedTokenTTL:  time.Hour, // default TTL; provider templates will refine in future phases
+		ScopedTokenTTL:  time.Hour, // fixed report value, not read from the provider template
 		PolicyDecision:  decision,
 		Reason:          reason,
 	}, nil
