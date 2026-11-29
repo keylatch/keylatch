@@ -72,9 +72,10 @@ func RunService(ctx context.Context, r ServiceRun) (int, error) {
 		return exitcode.UserError, errors.New("service: a command is required")
 	}
 	capability := make([]byte, 32)
-	if runtime.GOOS != "windows" {
-		// A Windows service is identified by its token, so it holds no
-		// capability; the request carries a placeholder of the right length.
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		// A Windows service is identified by its token and a macOS service by
+		// its own account, so neither holds a capability; the request carries
+		// a placeholder of the right length.
 		if r.CredentialsDir == "" {
 			return exitcode.UserError, errors.New("service: CREDENTIALS_DIRECTORY is not set; this command must run inside a unit that loads the credential with LoadCredentialEncrypted")
 		}

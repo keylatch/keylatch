@@ -14,4 +14,7 @@ func (o *Options) applyMac(self string) {
 	if o.Presence == nil {
 		o.Presence = &AuthzPresence{}
 	}
+	if o.Allow == nil {
+		o.Allow = macUserUID
+	}
 }

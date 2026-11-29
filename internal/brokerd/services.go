@@ -36,9 +36,20 @@ type UnitInfo struct {
 	BinaryPath string
 	// BinarySHA256 is the digest of that executable's content.
 	BinarySHA256 string
+	// Account and AccountUID are the hidden account a macOS service runs as.
+	// ScriptPath and ScriptSHA256 name the script and its digest when the
+	// service is a script run by an interpreter (BinaryPath is then the
+	// interpreter), and CodeRequirement is the code-signing requirement the
+	// running executable has to satisfy.
+	Account         string
+	AccountUID      uint32
+	ScriptPath      string
+	ScriptSHA256    string
+	CodeRequirement string
 	// SHA256 is the digest over the unit file and its drop-ins, path and
 	// content of each, in the order systemd applies them; on Windows, over the
-	// service name, SID, account and command line.
+	// service name, SID, account and command line; on macOS, over the account,
+	// the LaunchDaemon property list and the programs it starts.
 	SHA256 string
 }
 
@@ -133,6 +144,13 @@ type unitRecord struct {
 	BinaryPath string `json:"binary_path,omitempty"`
 	// BinarySHA256 is the digest of the executable's content.
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	// The hidden account of a macOS service, the script it runs when an
+	// interpreter starts one, and the code requirement of its executable.
+	Account         string `json:"account,omitempty"`
+	AccountUID      uint32 `json:"account_uid,omitempty"`
+	ScriptPath      string `json:"script_path,omitempty"`
+	ScriptSHA256    string `json:"script_sha256,omitempty"`
+	CodeRequirement string `json:"code_requirement,omitempty"`
 }
 
 // Enrollment lets a set of units receive one connection. CapHash is the keyed
@@ -364,7 +382,10 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 		if a.s.services().heldByOther(a.p.uid, sr.Connection, info.SID) {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s is already enrolled for %q by another account; that enrollment has to be revoked first", u, sr.Connection))
 		}
-		records = append(records, unitRecord{Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart, SID: info.SID, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256})
+		records = append(records, unitRecord{
+			Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart, SID: info.SID, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256,
+			Account: info.Account, AccountUID: info.AccountUID, ScriptPath: info.ScriptPath, ScriptSHA256: info.ScriptSHA256, CodeRequirement: info.CodeRequirement,
+		})
 	}
 	capability := make([]byte, 32)
 	if _, err := rand.Read(capability); err != nil {

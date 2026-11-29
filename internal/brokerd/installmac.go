@@ -357,5 +357,6 @@ func MacUninstallCommands() []string {
 		"security authorizationdb remove " + MacPresenceRight,
 		"rm /" + macDaemonPlist,
 		"rm /" + macAuthzPlist,
+		macServicesUninstall,
 	}
 }

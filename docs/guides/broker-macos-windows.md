@@ -67,13 +67,51 @@ Adopt moves your in-user secrets, policy and audit position into the broker exac
 
 | Piece | macOS | Windows |
 |---|---|---|
-| Peer identity | The daemon reads the connecting process from the socket (`LOCAL_PEERPID`, the audit token with its PID version) and its start time, so a recycled PID is refused. The code identity and parent are recorded. | The daemon reads the pipe client's process id, the SID of its token and its session. Only user SIDs are served: SYSTEM, service accounts and built-in groups are refused. |
+| Peer identity | The daemon reads the connecting process from the socket (`LOCAL_PEERPID`, the audit token with its PID version) and its start time, so a recycled PID is refused. The code identity and parent are recorded. Accounts in the service id range (300 to 399) are served the release of a service credential and nothing else. | The daemon reads the pipe client's process id, the SID of its token and its session. Only user SIDs are served: SYSTEM, service accounts and built-in groups are refused. |
 | Endpoint trust | The client refuses a socket owned by any account except you, root or `_keylatch`. | The client refuses a pipe that another account serves; the server must run as `NT SERVICE\keylatch`. |
 | Per-user partitions | One partition per user id | One partition per account SID |
 | Device root | A file only `_keylatch` can read, mode 0400 (the System keychain in a signed build) | CNG key whose ACL names the service |
 | Presence | The system's authorization dialog, evaluated by a root helper | Your account password typed into a system-owned secure-desktop prompt and checked by the service, or a signature from your Windows Hello key |
 
 Policy signing, the key hierarchy, the secret store and the audit log are shared code with the Linux broker.
+
+## Service credentials on macOS
+
+A background service gets its connection from the broker without a person in the loop, and without a file that holds the key. On macOS the service is a hidden account of its own, and the broker releases the connection to the processes that run as that account.
+
+```bash
+keylatch service enroll github --unit worker.service -- \
+  /usr/local/bin/keylatch run github --runtime service -- /usr/local/libexec/worker --serve
+```
+
+Enrolling needs your presence, the way every change to who may receive a credential does, and `sudo` for the two system changes it makes. It creates:
+
+- the account `_kl_svc_worker`, in the service id range (300 to 399), with no login shell, no home directory and no password, hidden from the login window;
+- a root-owned property list, `/Library/LaunchDaemons/dev.keylatch.svc.worker.plist`, that runs the program after `--` as that account. The broker accepts only the property list the command writes, so another key (a second program, a different account, a watched path) makes it refuse.
+
+The service is loaded after the broker has accepted the enrollment, so it never runs before it is enrolled, and everything the command created is removed again if the broker refuses. The name is `<name>.service`, 1 to 23 lowercase letters, digits or underscores; one `--unit` is one account and one program. Enrolling a name again replaces its program, and an account that is not one of yours is not touched.
+
+The broker reads who is asking from the kernel, not from anything the process says: the user id of the socket peer and its audit token. It releases the connection only when
+
+- the peer runs as the enrolled account, so your own processes, another service's account and every other account are refused, as is any account in the service range that was not enrolled for the connection;
+- the process is the program the property list starts (the process that asks for the release is that program, which is why `keylatch run` is the program in the example, and the command it runs is a child of it);
+- the service is still what was enrolled: the account and its id, the property list, and the SHA-256 of the program and of every script it runs, checked on every release, so any change stops it and `keylatch service list` reports it as changed;
+- the running code satisfies the code requirement recorded at enrollment, which the Security framework checks against the live process (`SecCodeCopyGuestWithAttributes` for the audit token, then `SecCodeCheckValidity`). A re-signed or modified binary fails it.
+
+The requirement is read from the program's signature, so no flag is needed. A program signed with a certificate is pinned to its identifier and team, which survives a rebuild. A program that is only ad-hoc signed, as every Go build is, is pinned to that build's code directory hash (`cdhash`), which changes with every rebuild and with `brew upgrade`: after one, the service is refused until it is enrolled again, and the command says so when it pins a `cdhash`. A program with no signature at all is pinned by its SHA-256. A script is pinned by the SHA-256 of the script and of its interpreter, whether it runs through its `#!` line or after an interpreter named in the property list (an interpreter found through `/usr/bin/env`, a module run by name and a script named by a relative path cannot be pinned and are refused).
+
+The program, and every directory above it, must belong to root and be writable by root alone (or by the `wheel` group). Anyone who could replace the program, or add a file next to it that it loads, would be handed the connection, so a program in your home directory, or in a Homebrew prefix owned by your account, is refused when you enroll it. Install it with `sudo install` into a directory such as `/usr/local/libexec`. The command refuses a program that fails this before it creates anything, and a program argument that holds a control character.
+
+Limits of this check:
+
+- It reads owners and permission bits. An extended access control list (`ls -le`) that lets another account write is not read, so do not grant one on the program or its directories.
+- Service accounts are created from the ids 300 to 399, which macOS leaves to the system and to services, and the broker serves exactly that range as services. It assumes nothing else on the machine uses those ids; the broker refuses a service account whose id another account also holds, and creating accounts takes a lock so that two enrollments cannot be given one id. A hundred accounts, the broker's own included, is the most a machine can have.
+- A service must be started by `launchd` (its parent process is launchd). A process that another process of the account starts is refused.
+- People's accounts are served from id 501 up to 60000. An account with a higher id is not served by the broker at all.
+- The uninstall commands for macOS include the command that removes every `_kl_svc_*` account, property list and job.
+- Release builds of the broker must be built with cgo. A build without it checks the code requirement through the `codesign` tool and logs a warning each time, which is weaker.
+
+`keylatch service revoke <connection>` unloads the job, deletes the property list and deletes the account once no other connection is enrolled for it. `keylatch service list` shows every service you enrolled and whether it still matches.
 
 ## Contained commands
 
@@ -90,7 +128,7 @@ Tier D5 (`keylatch run --tier D5 <connection> -- <command>`) runs a command in a
 
 ## Limits of this release
 
-- Service credentials (`keylatch service`): on Windows the broker releases a connection to a service that runs as its own virtual account, `NT SERVICE\<name>`, and only to the executable the service control manager starts for it. Enrol it as `<name>.service` with `keylatch service enroll`; the broker records the service's SID, command line and the SHA-256 of its executable, and refuses a release once any of them has changed. It refuses to enrol a service that runs as another account, one whose executable or directory an account other than SYSTEM, Administrators and TrustedInstaller can write to, or one another account has already enrolled for the same connection. Inside the service, `keylatch run <connection> --runtime service -- <command>` asks for the release; there is no credential file to seal. The macOS broker refuses every release. Remote machine credentials and `keylatch sync` work on both, except that `sync` cannot rewrite env files through descriptors on Windows.
+- Service credentials (`keylatch service`): on Windows the broker releases a connection to a service that runs as its own virtual account, `NT SERVICE\<name>`, and only to the executable the service control manager starts for it. Enrol it as `<name>.service` with `keylatch service enroll`; the broker records the service's SID, command line and the SHA-256 of its executable, and refuses a release once any of them has changed. It refuses to enrol a service that runs as another account, one whose executable or directory an account other than SYSTEM, Administrators and TrustedInstaller can write to, or one another account has already enrolled for the same connection. Inside the service, `keylatch run <connection> --runtime service -- <command>` asks for the release; there is no credential file to seal. On macOS a service has a hidden account of its own, described above. Remote machine credentials and `keylatch sync` work on both, except that `sync` cannot rewrite env files through descriptors on Windows.
 - On Windows the broker cannot hand its store to a served command such as `call` or `mint`, because a Windows child cannot inherit the descriptor; it refuses with a message that points to `keylatch run`. macOS serves them as Linux does.
 - Socket activation is a systemd feature. The macOS daemon and the Windows service open their own endpoint.
 - Terminal (PTY) runs are not available in the contained tier on macOS and Windows. Run the command without a terminal.

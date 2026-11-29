@@ -86,8 +86,8 @@ func TestServiceRunInjectsAndRedacts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, code, "the command saw the value, no KEYLATCH_* variable and KEYLATCH_RUNTIME=service")
 	assert.Equal(t, "app-db", rel.conn)
-	if runtime.GOOS == "windows" {
-		assert.Equal(t, make([]byte, 32), rel.got[0], "a Windows service holds no capability")
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		assert.Equal(t, make([]byte, 32), rel.got[0], "a Windows or macOS service holds no capability")
 	} else {
 		assert.Equal(t, bytes.Repeat([]byte{7}, 32), rel.got[0], "the capability is the credential file's content")
 	}
@@ -133,8 +133,8 @@ func TestServiceRunRefusesBadSetups(t *testing.T) {
 			r.CredentialsDir = dir
 		},
 	} {
-		if runtime.GOOS == "windows" && (name == "no credentials directory" || name == "no credential file" || name == "wrong length") {
-			continue // a Windows service has no credential file
+		if (runtime.GOOS == "windows" || runtime.GOOS == "darwin") && (name == "no credentials directory" || name == "no credential file" || name == "wrong length") {
+			continue // a Windows or macOS service has no credential file
 		}
 		code, _, err := serviceRun(t, "check", rel, mutate)
 		assert.Error(t, err, name)

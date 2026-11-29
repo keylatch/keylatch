@@ -32,8 +32,13 @@ type serviceCaller struct {
 	Cgroup string
 	// ServiceSIDs are the per-service SIDs in the process token (Windows).
 	ServiceSIDs []string
-	// Exe is the process's image path (Windows).
+	// Exe is the process's image path (Windows, macOS).
 	Exe string
+	// Audit is the audit token the kernel attached to the connection's peer
+	// (macOS).
+	Audit []byte
+	// ParentPID is the process's parent (macOS: launchd starts a service).
+	ParentPID int
 }
 
 // peer names the caller for the refusal limiter: its service SIDs when it has
