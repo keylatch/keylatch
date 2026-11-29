@@ -511,12 +511,23 @@ func newGatewayUpCmd() *cobra.Command {
 				psrv, perr := newGitHubProxy(gitHubProxyParams{
 					Connection: pl.Connection, Listen: pl.Addr, AllowSources: sourcePrefixes, Lookup: env,
 					Config: opCfg, Vault: vaultReader, Audit: audit.AsEmitter(auditLogger),
+					SigningKey: signingKey, TokenStorePath: paths.GatewayTokens(env),
 				})
 				if perr != nil {
 					return perr
 				}
 				servers = append(servers, psrv)
 				fmt.Fprintf(c.OutOrStdout(), "gateway: GitHub proxy for %s listening on %s\n", pl.Connection, pl.Addr)
+			}
+			if len(proxyLs) > 0 {
+				switch static, auto := proxyStaticTokenEnabled(cfgSettings, env); {
+				case static && auto:
+					fmt.Fprintln(c.ErrOrStderr(), "gateway: the GitHub proxy accepts the static proxy-token file because it exists (deprecated); give guests a gateway token with --allow github.proxy, then set proxy_static_token false (docs/gateway-service.md)")
+				case static:
+					fmt.Fprintln(c.ErrOrStderr(), "gateway: the GitHub proxy accepts gateway tokens with github.proxy and the static proxy-token file")
+				default:
+					fmt.Fprintln(c.ErrOrStderr(), "gateway: the GitHub proxy accepts gateway tokens with github.proxy only")
+				}
 			}
 			effective := cfgSettings
 			effective.Listen, effective.AllowSource, effective.GitHubMint = listenAddr, allowSources, githubMint

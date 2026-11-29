@@ -31,6 +31,10 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
     },
+    "proxy_static_token": {
+      "description": "Whether the GitHub proxy still accepts the static proxy-token file as a caller credential, next to a gateway session token with the github.proxy capability. Omitted: accepted only while the file exists (installs from before session tokens). Set false once every guest presents a session token.",
+      "type": "boolean"
+    },
     "connections": {
       "description": "github-app connections, by name. Each listed connection's mint.github_app policy and proxy listeners become exactly what is given here; proxy listeners of connections not listed are removed.",
       "type": "object",

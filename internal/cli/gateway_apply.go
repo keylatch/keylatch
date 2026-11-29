@@ -30,12 +30,14 @@ const applySchemaVersion = 1
 // It mirrors the operator config, flattened: gateway.service becomes the top
 // level, and each github-app connection holds its mint policy and proxies.
 type gatewayApplyFile struct {
-	SchemaVersion  int                        `json:"schema_version"`
-	Listen         string                     `json:"listen,omitempty"`
-	AllowSource    []string                   `json:"allow_source,omitempty"`
-	AllowAnySource bool                       `json:"allow_any_source,omitempty"`
-	GitHubMint     string                     `json:"github_mint,omitempty"`
-	Connections    map[string]applyConnection `json:"connections,omitempty"`
+	SchemaVersion  int      `json:"schema_version"`
+	Listen         string   `json:"listen,omitempty"`
+	AllowSource    []string `json:"allow_source,omitempty"`
+	AllowAnySource bool     `json:"allow_any_source,omitempty"`
+	GitHubMint     string   `json:"github_mint,omitempty"`
+	// ProxyStaticToken: see config.GatewayServiceConfig.ProxyStaticToken.
+	ProxyStaticToken *bool                      `json:"proxy_static_token,omitempty"`
+	Connections      map[string]applyConnection `json:"connections,omitempty"`
 }
 
 type applyConnection struct {
@@ -123,7 +125,7 @@ func applyToConfig(cfg config.Config, f gatewayApplyFile) (config.Config, error)
 		g := *cfg.Gateway
 		out.Gateway = &g
 	}
-	if err := storeGatewaySettings(&out, gatewaySettings{Listen: f.Listen, AllowSource: slices.Clone(f.AllowSource), AllowAnySource: f.AllowAnySource, GitHubMint: f.GitHubMint}); err != nil {
+	if err := storeGatewaySettings(&out, gatewaySettings{Listen: f.Listen, AllowSource: slices.Clone(f.AllowSource), AllowAnySource: f.AllowAnySource, GitHubMint: f.GitHubMint, ProxyStaticToken: clonePtr(f.ProxyStaticToken)}); err != nil {
 		return cfg, err
 	}
 	if out.Gateway != nil && *out.Gateway == (config.GatewayConfig{}) && cfg.Gateway == nil {
@@ -224,7 +226,7 @@ func (p *applyMintPolicy) toConfig() (*config.GitHubAppMintPolicy, error) {
 // what `gateway apply` would leave in place unchanged.
 func exportApplyFile(cfg config.Config) gatewayApplyFile {
 	s := settingsFromConfig(cfg)
-	f := gatewayApplyFile{SchemaVersion: applySchemaVersion, Listen: s.Listen, AllowSource: s.AllowSource, AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint}
+	f := gatewayApplyFile{SchemaVersion: applySchemaVersion, Listen: s.Listen, AllowSource: s.AllowSource, AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint, ProxyStaticToken: s.ProxyStaticToken}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Connections)) {
 		cp := cfg.Connections[name]
 		hasProxy := cp.Proxy != nil && len(cp.Proxy.GitHub) > 0
@@ -283,6 +285,9 @@ func managedLines(cfg config.Config) []string {
 	}
 	if f.GitHubMint != "" {
 		add("github_mint", f.GitHubMint)
+	}
+	if f.ProxyStaticToken != nil {
+		add("proxy_static_token", *f.ProxyStaticToken)
 	}
 	for _, name := range slices.Sorted(maps.Keys(f.Connections)) {
 		ac := f.Connections[name]
