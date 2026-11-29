@@ -20,7 +20,8 @@ var ErrProviderNoBrokerConfig = errors.New("broker: provider has no broker confi
 // It:
 //  1. Looks up the registered strategy for provider.
 //  2. Derives scopes from the command string using simple prefix heuristics.
-//  3. Reports a policy decision of "allow"; the policy engine is not consulted.
+//  3. Reports the policy decision as PolicyNotEvaluated: dry-run does not
+//     consult the policy engine, so it never claims "allow".
 //  4. Emits a BrokerDryRunRequested audit event.
 //  5. Returns a DryRunResult.
 //
@@ -32,9 +33,9 @@ func dryRunExchange(b *BrokerImpl, provider, command string) (*DryRunResult, err
 
 	scopes := deriveScopesFromCommand(provider, command)
 
-	// The policy engine is not consulted: the decision is always allow.
-	decision := "allow"
-	reason := "no policy restrictions configured"
+	// The policy engine is not consulted, so the decision is not evaluated.
+	decision := PolicyNotEvaluated
+	reason := "policy not evaluated"
 
 	// Emit audit event.
 	if b.auditEmitter != nil {
@@ -84,6 +85,10 @@ func deriveScopesFromCommand(provider, command string) []string {
 
 	return []string{fmt.Sprintf("%s.%s", provider, action)}
 }
+
+// PolicyNotEvaluated is the PolicyDecision a dry run reports: the policy
+// engine was not consulted, so the result is neither "allow" nor "deny".
+const PolicyNotEvaluated = "not_evaluated"
 
 // Audit event action names for dry-run operations.
 const (

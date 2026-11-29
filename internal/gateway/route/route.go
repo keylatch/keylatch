@@ -38,7 +38,7 @@ type Route struct {
 	Provider               string
 	Method                 string // HTTP method for this route (e.g. "GET", "POST"); defaults to "POST" when empty
 	PathTemplate           string // "/api/<provider>/<action.Name>"
-	SDKPath                string // "/sdk/<provider>/v1/<sdk_path>" (if any)
+	SDKPath                string // "/sdk/<provider>" + the SDK path (if any)
 	UpstreamHost           string
 	UpstreamPath           string
 	AuthPlacement          registry.AuthPlacement
@@ -88,7 +88,7 @@ type Router struct {
 //
 //	For each GatewayAction:
 //	  - path = "/api/<provider>/<action.Name>"
-//	  - SDK path = "/sdk/<provider>/v1/<sdk_path>" (only for gateway_sdk templates)
+//	  - SDK path = "/sdk/<provider>" + sdk_path (only for gateway_sdk templates)
 //	  - Method = action.Method (default "POST")
 //	  - UpstreamHost = from template's TestStrategy endpoint URL host
 //	  - UpstreamPath = from template's TestStrategy endpoint URL path
@@ -189,10 +189,12 @@ func Compile(templates []registry.ConnectionTemplate) (*Router, error) {
 
 			// SDK path for gateway_sdk templates.
 			if pref == registry.RuntimeGatewaySDK || isSDKSupported(tmpl) {
+				// The SDK appends its own path to the provider mount point.
 				sdkPath := action.SDKPath
 				if sdkPath == "" {
-					sdkPath = "/sdk/" + tmpl.Provider + "/v1/" + action.Name
+					sdkPath = "/v1/" + action.Name
 				}
+				sdkPath = "/sdk/" + tmpl.Provider + sdkPath
 				route2 := *route
 				route2.SDKPath = sdkPath
 				route2.PathTemplate = sdkPath

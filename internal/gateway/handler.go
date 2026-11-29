@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/budget"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/gateway/redact"
+	"github.com/keylatch/keylatch/internal/gateway/route"
 	"github.com/keylatch/keylatch/internal/gateway/staticbroker"
 	"github.com/keylatch/keylatch/internal/gateway/substitution"
 	"github.com/keylatch/keylatch/internal/gateway/token"
@@ -85,14 +87,27 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Step 1: Parse Authorization: Bearer <jwt>.
-	authHeader := r.Header.Get("Authorization")
-	jwtStr := ""
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		jwtStr = strings.TrimPrefix(authHeader, "Bearer ")
+	// SDKs send their key as Authorization: Bearer (openai) or x-api-key
+	// (anthropic); the session token is accepted from either.
+	jwtStr, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || jwtStr == "" {
+		jwtStr = r.Header.Get("X-Api-Key")
 	}
 	if jwtStr == "" {
 		writeError(w, http.StatusUnauthorized, "missing_token", "authorization token required")
 		outcome = audit.OutcomeDenied
+		return
+	}
+
+	// Step 2b: a route whose auth placement the gateway cannot honour fails
+	// before the token is verified, so a bad template never spends a token use
+	// and no credential is read or exchanged.
+	if pre, matched := s.matchRoute(r); matched && !authPlacementSupported(pre.AuthPlacement.In) {
+		writeError(w, http.StatusInternalServerError, "auth_placement_unsupported", "provider auth placement is not supported")
+		s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeError, map[string]any{
+			"error":    "auth_placement_unsupported",
+			"provider": pre.Provider,
+		})
 		return
 	}
 
@@ -290,6 +305,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// provider API key substitution attempt. The JWT has already been verified
 	// and consumed above; it must not be forwarded to the upstream.
 	r.Header.Del("Authorization")
+	r.Header.Del("X-Api-Key")
 
 	// Step 6a: Substitution prevention.
 	if kind, subErr := substitution.CheckRequest(r, rt.UpstreamHost, rt.AllowedParams, false); subErr != nil {
@@ -422,7 +438,10 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	copyForwardedHeaders(upstreamReq.Header, r.Header, rt.ForwardHeaders)
 
 	// Inject auth per AuthPlacement.
-	injectAuth(upstreamReq, rt.AuthPlacement, accessToken.Value)
+	if err := injectAuth(upstreamReq, rt.AuthPlacement, accessToken.Value); err != nil {
+		writeError(w, http.StatusInternalServerError, "auth_placement_unsupported", "provider auth placement is not supported")
+		return
+	}
 
 	// Step 10: Execute upstream request using the pre-built per-provider client.
 	// Lookup by provider to reuse TLS sessions and connection pool (gap P1).
@@ -518,10 +537,24 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(redactedBody) //nolint:gosec // G705: body is run through redact.Body which strips secrets; this is an API gateway, not an HTML context
 }
 
+// authPlacementSupported reports whether injectAuth can place a credential
+// for in. Empty means the default Bearer header.
+func authPlacementSupported(in string) bool {
+	switch in {
+	case "header", "query", "basic", "":
+		return true
+	}
+	return false
+}
+
 // injectAuth injects the access token into the upstream request per AuthPlacement.
-func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes []byte) {
+// Placements the gateway cannot honour are an error, never a silent fallback.
+func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes []byte) error {
+	if !authPlacementSupported(placement.In) {
+		return fmt.Errorf("gateway: unsupported auth placement %q", placement.In)
+	}
 	if len(tokenBytes) == 0 {
-		return
+		return nil
 	}
 	tokenStr := string(tokenBytes)
 
@@ -540,13 +573,11 @@ func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes 
 		req.URL.RawQuery = q.Encode()
 	case "basic":
 		req.SetBasicAuth(placement.Name, tokenStr)
-	case "body":
-		// Body placement is unsupported; the credential goes in the Authorization header.
-		req.Header.Set("Authorization", "Bearer "+tokenStr)
 	default:
-		// Default: Bearer header.
+		// No placement given: Bearer header.
 		req.Header.Set("Authorization", "Bearer "+tokenStr)
 	}
+	return nil
 }
 
 // isErr checks errors with errors.Is semantics.
@@ -579,4 +610,12 @@ func (s *Server) logAudit(ctx context.Context, action audit.Action, outcome audi
 		Extra:     extra,
 	}
 	_ = s.opts.AuditLogger.Log(ctx, ev)
+}
+
+// matchRoute is the router lookup for r, false when no router is configured.
+func (s *Server) matchRoute(r *http.Request) (*route.Route, bool) {
+	if s.router == nil {
+		return nil, false
+	}
+	return s.router.Match(r.Method, r.URL.Path)
 }

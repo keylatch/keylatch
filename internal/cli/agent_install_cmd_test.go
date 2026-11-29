@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,4 +231,67 @@ func TestInstallGuardListNamesEveryHarness(t *testing.T) {
 	_, errOut, code := runCLI(t, "", "install-guard", "aider")
 	assert.NotEqual(t, 0, code)
 	assert.Contains(t, errOut, "no hook API")
+}
+
+func claudeSettings(t *testing.T, path string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(data, &m))
+	return m
+}
+
+func TestAgentInstallDeniesStateAndUninstallRemovesIt(t *testing.T) {
+	home := isolatedHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
+	require.NoError(t, os.WriteFile(settings, []byte(`{"sandbox":{"filesystem":{"denyRead":["~/.ssh"]}}}`), 0o600))
+
+	out, errOut, code := runCLI(t, "", "agent", "install", "claude-code")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "cat can still read the state")
+	got := claudeSettings(t, settings)
+	box := got["sandbox"].(map[string]any)
+	assert.NotContains(t, box, "enabled")
+	assert.Contains(t, box["filesystem"].(map[string]any)["denyRead"], "~/.keylatch")
+	assert.Contains(t, got["permissions"].(map[string]any)["deny"], "Read(~/.keylatch/**)")
+	assert.FileExists(t, settings+".keylatch.denies.json")
+
+	_, errOut, code = runCLI(t, "", "agent", "uninstall", "claude-code")
+	require.Equal(t, 0, code, errOut)
+	got = claudeSettings(t, settings)
+	assert.Equal(t, []any{"~/.ssh"}, got["sandbox"].(map[string]any)["filesystem"].(map[string]any)["denyRead"])
+	assert.NotContains(t, got, "permissions")
+	assert.NoFileExists(t, settings+".keylatch.denies.json")
+}
+
+func TestAgentInstallStateDeniesAreUnconditionalForClaudeOnly(t *testing.T) {
+	home := isolatedHome(t)
+	out, errOut, code := runCLI(t, "", "agent", "install", "claude-code")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "State read denies added")
+	got := claudeSettings(t, filepath.Join(home, ".claude", "settings.json"))
+	assert.Contains(t, got["permissions"].(map[string]any)["deny"], "Read(~/.keylatch/**)")
+
+	_, _, code = runCLI(t, "", "agent", "install", "claude-code", "--no-deny-state")
+	assert.NotEqual(t, 0, code, "the opt-out flag does not exist")
+
+	out, errOut, code = runCLI(t, "", "agent", "install", "codex")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "State read denies: not supported for codex")
+}
+
+func TestAgentInstallProjectWritesOnlyHomeRelativeDenies(t *testing.T) {
+	home := isolatedHome(t)
+	proj := t.TempDir()
+	t.Chdir(proj)
+	_, errOut, code := runCLI(t, "", "agent", "install", "claude-code", "--project")
+	require.Equal(t, 0, code, errOut)
+	data, err := os.ReadFile(filepath.Join(proj, ".claude", "settings.json"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "~/.keylatch")
+	assert.NotContains(t, string(data), "//home", "no absolute home path in a committable file")
+	require.NotEmpty(t, home)
+	assert.NotContains(t, string(data), home)
 }

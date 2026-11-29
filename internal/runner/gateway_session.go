@@ -25,8 +25,15 @@ type EnvAssign struct {
 
 // GatewaySessionEnv returns the child environment changes for a gateway_typed
 // or gateway_sdk run. The provider key variables declared by the template are
-// stripped; only the gateway URL or SDK base URL, the session token and the
-// runtime name are set.
+// stripped; the gateway URL or SDK base URL, the session token and the runtime
+// name are set.
+//
+// In SDK mode the provider key variables carry the session token instead,
+// because the SDK refuses to start without a key and sends it as its credential
+// header, which the gateway swaps for the real one. The session token is then
+// in OPENAI_API_KEY and the like as well as KEYLATCH_GATEWAY_TOKEN, so a tool
+// that echoes *_API_KEY prints the short-lived session token; the child output
+// guard redacts it from stdout and stderr.
 func GatewaySessionEnv(mode runtime.RuntimeMode, tmpl registry.ConnectionTemplate, gatewayURL, jwtStr string) SessionEnv {
 	env := SessionEnv{}
 	for _, rule := range tmpl.InjectionRules {
@@ -34,6 +41,9 @@ func GatewaySessionEnv(mode runtime.RuntimeMode, tmpl registry.ConnectionTemplat
 	}
 	if mode == runtime.RuntimeGatewaySDK {
 		env.Set = append(env.Set, EnvAssign{sdkBaseURLVar(tmpl), gatewayURL})
+		for _, rule := range tmpl.InjectionRules {
+			env.Set = append(env.Set, EnvAssign{rule.EnvVar, jwtStr})
+		}
 	} else {
 		env.Set = append(env.Set, EnvAssign{"KEYLATCH_GATEWAY_URL", gatewayURL})
 	}

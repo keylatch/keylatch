@@ -44,7 +44,9 @@ type DryRunResult struct {
 	ScopesRequested []string
 	// ScopedTokenTTL is the TTL the exchange would request from the provider.
 	ScopedTokenTTL time.Duration
-	// PolicyDecision is "allow" or "deny".
+	// PolicyDecision is "allow", "deny" or "not_evaluated". A dry run does not
+	// consult the policy engine and reports "not_evaluated"; callers must
+	// treat only "allow" as allowed.
 	PolicyDecision string
 	// Reason is a human-readable explanation of the policy decision.
 	Reason string
@@ -62,7 +64,8 @@ type BrokerHandle interface {
 	// DryRunExchange simulates a token exchange for the given provider and
 	// command without calling the provider endpoint or mutating the cache.
 	// It reads the provider template, derives scopes from the command string,
-	// runs the policy check, and returns a DryRunResult.
+	// and returns a DryRunResult whose PolicyDecision is "not_evaluated": the
+	// policy engine is not consulted.
 	DryRunExchange(provider, command string) (*DryRunResult, error)
 
 	// Revoke marks the token identified by tokenID as revoked, evicts it from

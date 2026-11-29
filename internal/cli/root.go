@@ -242,7 +242,6 @@ func Register(root *cobra.Command) {
 	addCmd(root, newKeyringCmd(), "advanced")
 	addCmd(root, newKeysCmd(), "advanced")
 	addCmd(root, newMCPCmd(), "advanced")
-	addCmd(root, newTokenCmd(), "advanced")
 
 	// Keychain lifecycle commands (advanced).
 	RegisterKeychainCommands(root)
@@ -566,10 +565,11 @@ func newRunCmd() *cobra.Command {
 					connCtx := c.Context()
 					connBackend, connTmpl, connPath, connErr := loadConnectionBackend(connCtx, connName)
 					if connErr == nil {
-						// Backend loaded: check whether the credential actually exists.
-						_, _, getErr := connBackend.Get(connCtx, connPath)
-						_ = connBackend.Close()
-						if errors.Is(getErr, backend.ErrNotFound) {
+						// Backend loaded: check existence without decrypting (see
+						// connectionAbsent). The backend is not closed here: dispatch
+						// caches it for the run path, which still reads this
+						// connection record once (connections.Load); that is accepted.
+						if connectionAbsent(connCtx, connBackend, connName, connPath) {
 							cliErr := NewSecretNotFound("no connection for provider %q — run: keylatch setup %s", connName, connName)
 							fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
 							os.Exit(exitCodeSecretNotFound)

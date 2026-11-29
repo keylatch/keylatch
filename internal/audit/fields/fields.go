@@ -127,7 +127,7 @@ var safeLogFields = map[string][]string{
 
 	// broker dry-run action.
 	// command: the binary/subcommand name requested (no credential content).
-	// policy_decision: "allow" or "deny" string — no secret content.
+	// policy_decision: "allow", "deny" or "not_evaluated" (dry-run does not consult the policy engine) — no secret content.
 	"broker.dry_run_requested": {
 		"provider", "command", "scopes_count", "policy_decision",
 	},

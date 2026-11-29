@@ -39,6 +39,18 @@ capabilities:
   - name: models.list
     description: List available models
 
+gateway_actions:
+  - name: chat.completion
+    description: Chat completions
+    sdk_path: /api/v1/chat/completions
+    method: POST
+    upstream_path: /api/v1/chat/completions
+  - name: models.list
+    description: List available models
+    sdk_path: /api/v1/models
+    method: GET
+    upstream_path: /api/v1/models
+
 actions:
   list-models:
     method: GET

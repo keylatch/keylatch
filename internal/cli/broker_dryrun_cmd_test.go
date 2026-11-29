@@ -33,30 +33,10 @@ func TestBrokerDryRun_OutOfProcess(t *testing.T) {
 	noTokenLeakage(t, errBuf.String())
 }
 
-// TestBrokerDryRun_Allow verifies that dry-run returns allow for a known provider.
-func TestBrokerDryRun_Allow(t *testing.T) {
-	t.Parallel()
-	b := newTestBrokerForDryRun(t)
-	handle := broker.NewBrokerHandle(b)
-
-	result, err := handle.DryRunExchange("openrouter", "node main.js")
-	if err != nil {
-		t.Fatalf("DryRunExchange: %v", err)
-	}
-	if result.PolicyDecision != "allow" {
-		t.Errorf("PolicyDecision = %q, want allow", result.PolicyDecision)
-	}
-	if len(result.ScopesRequested) == 0 {
-		t.Error("ScopesRequested must not be empty")
-	}
-	if result.ScopedTokenTTL <= 0 {
-		t.Error("ScopedTokenTTL must be positive")
-	}
-}
-
-// TestBrokerDryRun_ReportsPolicyDecision verifies that every report carries a
-// policy decision and reason, even for a command a policy might refuse: the
-// dry run does not consult the policy engine.
+// TestBrokerDryRun_ReportsPolicyDecision verifies that every dry-run report
+// carries PolicyNotEvaluated and a reason, even for a command a policy might
+// refuse: the dry run does not consult the policy engine, so it never reports
+// "allow".
 func TestBrokerDryRun_ReportsPolicyDecision(t *testing.T) {
 	t.Parallel()
 	b := newTestBrokerForDryRun(t)
@@ -66,11 +46,17 @@ func TestBrokerDryRun_ReportsPolicyDecision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DryRunExchange: %v", err)
 	}
-	if result.PolicyDecision == "" {
-		t.Error("PolicyDecision must not be empty")
+	if result.PolicyDecision != broker.PolicyNotEvaluated {
+		t.Errorf("PolicyDecision = %q, want %q", result.PolicyDecision, broker.PolicyNotEvaluated)
 	}
-	if result.Reason == "" {
-		t.Error("Reason must not be empty")
+	if result.Reason != "policy not evaluated" {
+		t.Errorf("Reason = %q, want %q", result.Reason, "policy not evaluated")
+	}
+	if len(result.ScopesRequested) == 0 {
+		t.Error("ScopesRequested must not be empty")
+	}
+	if result.ScopedTokenTTL <= 0 {
+		t.Error("ScopedTokenTTL must be positive")
 	}
 }
 

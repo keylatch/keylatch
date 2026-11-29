@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 )
 
 // HardenClaudeSettings merges what Keylatch needs from Claude Code's sandbox
@@ -17,7 +18,7 @@ import (
 //     binding is allowed, which the in-sandbox forwarder to the daemon needs.
 //
 // Everything else in the document is left as the user wrote it.
-func HardenClaudeSettings(settings map[string]any, sockets []string, denyRead ...string) (bool, error) {
+func HardenClaudeSettings(settings map[string]any, sockets []string) (bool, error) {
 	box, err := object(settings, "sandbox")
 	if err != nil {
 		return false, err
@@ -31,25 +32,6 @@ func HardenClaudeSettings(settings map[string]any, sockets []string, denyRead ..
 	}
 	if box["enabled"] != true {
 		box["enabled"], changed = true, true
-	}
-	if len(denyRead) > 0 {
-		filesystem, err := object(box, "filesystem")
-		if err != nil {
-			return false, err
-		}
-		if filesystem["disabled"] != false {
-			filesystem["disabled"], changed = false, true
-		}
-		denied, err := stringList(filesystem, "denyRead")
-		if err != nil {
-			return false, err
-		}
-		for _, path := range denyRead {
-			if !slices.Contains(denied, path) {
-				denied, changed = append(denied, path), true
-			}
-		}
-		filesystem["denyRead"] = toAny(denied)
 	}
 	if len(sockets) == 0 {
 		return changed, nil
@@ -171,4 +153,147 @@ func toAny(ss []string) []any {
 		out[i] = s
 	}
 	return out
+}
+
+// StateDenies is what DenyStateRead added to a settings document.
+type StateDenies struct {
+	DenyRead []string `json:"denyRead,omitempty"`
+	Deny     []string `json:"deny,omitempty"`
+	// Adopted counts the denyRead entries in DenyRead that were already present
+	// and claimed; it is not recorded.
+	Adopted int `json:"-"`
+}
+
+// Empty reports whether nothing was added.
+func (d StateDenies) Empty() bool { return len(d.DenyRead) == 0 && len(d.Deny) == 0 }
+
+// ReadDenyRules turns state paths into Claude Code permission rules, a file rule
+// and a directory rule for each. "~/x" stays home-relative, an absolute POSIX
+// path gets the "//" prefix, and on Windows "C:\a\b" becomes "//c/a/b".
+func ReadDenyRules(denyRead []string, goos string) []string {
+	var out []string
+	for _, p := range denyRead {
+		base := strings.TrimRight(claudePath(p, goos), "/")
+		if base == "" {
+			continue
+		}
+		for _, rule := range []string{"Read(" + base + ")", "Read(" + base + "/**)"} {
+			if !slices.Contains(out, rule) {
+				out = append(out, rule)
+			}
+		}
+	}
+	return out
+}
+
+func claudePath(p, goos string) string {
+	if goos == "windows" {
+		p = strings.ReplaceAll(p, "\\", "/")
+		if len(p) >= 2 && p[1] == ':' {
+			return "//" + strings.ToLower(p[:1]) + p[2:]
+		}
+	}
+	if strings.HasPrefix(p, "/") {
+		return "/" + p
+	}
+	return p
+}
+
+// DenyStateRead merges Keylatch's state paths into sandbox.filesystem.denyRead
+// and the matching Read rules into permissions.deny, without turning the
+// sandbox on. It reports only the entries it added, so they can be removed
+// again without touching entries the user wrote. With claim, denyRead entries
+// that are already present are reported as added too when the sandbox is on (an
+// upgrade adopting what an older --sandbox install wrote); the document is
+// unchanged by them. Permission rules are never claimed. changed is true when
+// the document was modified.
+func DenyStateRead(settings map[string]any, denyRead []string, goos string, claim bool) (added StateDenies, changed bool, err error) {
+	box, err := object(settings, "sandbox")
+	if err != nil {
+		return added, false, err
+	}
+	filesystem, err := object(box, "filesystem")
+	if err != nil {
+		return added, false, err
+	}
+	denied, err := stringList(filesystem, "denyRead")
+	if err != nil {
+		return added, false, err
+	}
+	perms, err := object(settings, "permissions")
+	if err != nil {
+		return added, false, err
+	}
+	rules, err := stringList(perms, "deny")
+	if err != nil {
+		return added, false, err
+	}
+	for _, p := range denyRead {
+		switch {
+		case !slices.Contains(denied, p):
+			denied, added.DenyRead, changed = append(denied, p), append(added.DenyRead, p), true
+		case claim && box["enabled"] == true && !slices.Contains(added.DenyRead, p):
+			added.DenyRead, added.Adopted = append(added.DenyRead, p), added.Adopted+1
+		}
+	}
+	for _, r := range ReadDenyRules(denyRead, goos) {
+		switch {
+		case !slices.Contains(rules, r):
+			rules, added.Deny, changed = append(rules, r), append(added.Deny, r), true
+		}
+	}
+	if !changed {
+		return added, false, nil
+	}
+	// filesystem.disabled is pre-existing behaviour of --sandbox; its presence in
+	// Claude Code's schema is not confirmed here.
+	if box["enabled"] == true && filesystem["disabled"] != false {
+		filesystem["disabled"] = false
+	}
+	filesystem["denyRead"] = toAny(denied)
+	perms["deny"] = toAny(rules)
+	return added, true, nil
+}
+
+// RemoveStateDenies takes exactly the entries in d out of a settings document
+// and reports whether it changed. Objects left empty by the removal are dropped.
+func RemoveStateDenies(settings map[string]any, d StateDenies) (bool, error) {
+	changed := false
+	for _, t := range []struct {
+		parent []string
+		key    string
+		drop   []string
+	}{{[]string{"sandbox", "filesystem"}, "denyRead", d.DenyRead}, {[]string{"permissions"}, "deny", d.Deny}} {
+		chain := []map[string]any{settings}
+		for _, k := range t.parent {
+			next, ok := chain[len(chain)-1][k].(map[string]any)
+			if !ok {
+				chain = nil
+				break
+			}
+			chain = append(chain, next)
+		}
+		if chain == nil || len(t.drop) == 0 {
+			continue
+		}
+		node := chain[len(chain)-1]
+		list, err := stringList(node, t.key)
+		if err != nil {
+			return false, err
+		}
+		kept := slices.DeleteFunc(slices.Clone(list), func(s string) bool { return slices.Contains(t.drop, s) })
+		if len(kept) == len(list) {
+			continue
+		}
+		changed = true
+		if len(kept) > 0 {
+			node[t.key] = toAny(kept)
+			continue
+		}
+		delete(node, t.key)
+		for i := len(chain) - 1; i > 0 && len(chain[i]) == 0; i-- {
+			delete(chain[i-1], t.parent[i-1])
+		}
+	}
+	return changed, nil
 }

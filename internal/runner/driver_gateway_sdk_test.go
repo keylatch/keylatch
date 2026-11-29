@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/stretchr/testify/assert"
@@ -146,12 +147,14 @@ func TestGatewaySDKDriver_ProviderAPIKeyAbsent(t *testing.T) {
 	require.NoError(t, err)
 
 	output := outBuf.String()
-	// The SDK driver must strip provider API keys declared in InjectionRules.
-	// OPENAI_API_KEY is declared in sdkTmpl() InjectionRules, so it must be absent.
-	assert.NotContains(t, output, "OPENAI_API_KEY",
-		"provider API key env var name must not appear in child environment")
+	// The SDK needs a key to start, so the key variable is set, but to the
+	// session token and never to the provider key.
 	assert.NotContains(t, output, fakeKey,
 		"provider API key value must not appear in child environment")
+	env := mxEnvOf(output)
+	assert.NotEmpty(t, env["KEYLATCH_GATEWAY_TOKEN"])
+	assert.Equal(t, env["KEYLATCH_GATEWAY_TOKEN"], env["OPENAI_API_KEY"],
+		"the SDK key variable carries the session token")
 }
 
 // TestGatewaySDKDriver_RuntimeEnvVar verifies KEYLATCH_RUNTIME is set to gateway_sdk.
@@ -191,4 +194,36 @@ func TestGatewaySDKDriver_ReceiptFields(t *testing.T) {
 	assert.Equal(t, "gateway_sdk", receipt.Runtime)
 	assert.Equal(t, "allowed", receipt.PolicyDecision)
 	assert.Equal(t, "openai", receipt.Provider)
+}
+
+// TestGatewaySDKDriver_SessionTokenInKeyVarsIsRedactedFromOutput verifies the
+// child output guard redacts the session token from every SDK key variable, so
+// a tool that echoes OPENAI_API_KEY or ANTHROPIC_API_KEY does not print it.
+func TestGatewaySDKDriver_SessionTokenInKeyVarsIsRedactedFromOutput(t *testing.T) {
+	d := newSDKDriverForTest(t)
+	tmpl := sdkTmpl()
+	tmpl.InjectionRules = []registry.InjectionRule{
+		{EnvVar: "OPENAI_API_KEY", Source: "api_key"},
+		{EnvVar: "ANTHROPIC_API_KEY", Source: "api_key"},
+		{EnvVar: "OPENROUTER_API_KEY", Source: "api_key"},
+	}
+
+	var outBuf, errBuf strings.Builder
+	req := runner.ExecRequest{
+		ConnectionSlug: "openai",
+		Capability:     "chat_completion",
+		Command: []string{"sh", "-c",
+			"echo OPENAI=$OPENAI_API_KEY ANTHROPIC=$ANTHROPIC_API_KEY OPENROUTER=$OPENROUTER_API_KEY TOKEN=$KEYLATCH_GATEWAY_TOKEN; " +
+				"echo $OPENAI_API_KEY >&2"},
+		Stdout: &outBuf,
+		Stderr: &errBuf,
+	}
+	_, err := d.Run(context.Background(), req, tmpl)
+	require.NoError(t, err)
+
+	for _, out := range []string{outBuf.String(), errBuf.String()} {
+		assert.NotContains(t, out, "eyJ", "a session token must not reach the output")
+		assert.Contains(t, out, redactor.Marker)
+	}
+	assert.Equal(t, 4, strings.Count(outBuf.String(), redactor.Marker), "every key variable and the gateway token are redacted")
 }

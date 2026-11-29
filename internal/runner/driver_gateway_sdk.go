@@ -103,11 +103,7 @@ func (d *gatewaySdkDriver) Run(ctx context.Context, req ExecRequest, tmpl regist
 	defer revoke()
 
 	// Step 2: Build child env: base URL + session token. No provider key.
-	baseURL := "http://" + d.server.Addr()
-	if tmpl.Custom != nil {
-		// Custom services are reached under their own gateway prefix.
-		baseURL += "/sdk/" + tmpl.Provider + "/v1"
-	}
+	baseURL := SDKBaseURL(tmpl, d.server.Addr())
 	childEnv := GatewaySessionEnv(runtime.RuntimeGatewaySDK, tmpl, baseURL, jwtStr).
 		Apply(os.Environ(), req.CleanEnv, req.ExtraEnvVars)
 	childEnv = mergeEnvPairs(childEnv, req.LocalEnv)
@@ -177,6 +173,21 @@ func (d *gatewaySdkDriver) Run(ctx context.Context, req ExecRequest, tmpl regist
 
 	receipt.PolicyDecision = "allowed"
 	return receipt, nil
+}
+
+// SDKBaseURL is the base URL an SDK is pointed at: the provider's mount point
+// on the gateway, ending where the SDK's own request paths begin. The openai
+// SDK appends "/chat/completions" to its base URL, so its base ends in /v1;
+// the anthropic SDK appends "/v1/messages", so its base does not.
+func SDKBaseURL(tmpl registry.ConnectionTemplate, addr string) string {
+	base := "http://" + addr + "/sdk/" + tmpl.Provider
+	switch {
+	case tmpl.Custom != nil, tmpl.Provider == "openai":
+		base += "/v1"
+	case tmpl.Provider == "openrouter":
+		base += "/api/v1"
+	}
+	return base
 }
 
 // sdkBaseURLVar returns the SDK-specific environment variable name for the

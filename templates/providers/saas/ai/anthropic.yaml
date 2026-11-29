@@ -37,6 +37,13 @@ capabilities:
   - name: models.list
     description: List available Claude models
 
+gateway_actions:
+  - name: messages
+    description: Claude Messages API
+    method: POST
+    sdk_path: /v1/messages
+    upstream_path: /v1/messages
+
 actions:
   list-models:
     method: GET
