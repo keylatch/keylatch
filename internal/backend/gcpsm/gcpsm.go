@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
@@ -119,6 +120,18 @@ func (b *GCPSecretManagerBackend) secretParent() string {
 	return fmt.Sprintf("projects/%s", b.projectID)
 }
 
+// validName is the Secret Manager secret ID alphabet and length.
+var validName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
+
+// checkName refuses a path that is not a valid secret ID, so a "/" cannot
+// reach into another resource path.
+func checkName(path string) error {
+	if !validName.MatchString(path) {
+		return fmt.Errorf("gcp-sm backend: invalid secret name: use 1-255 letters, digits, '-' or '_' (no '/')")
+	}
+	return nil
+}
+
 // secretName returns the full GCP secret resource name.
 func (b *GCPSecretManagerBackend) secretName(name string) string {
 	return fmt.Sprintf("projects/%s/secrets/%s", b.projectID, name)
@@ -131,6 +144,9 @@ func (b *GCPSecretManagerBackend) versionName(name string) string {
 
 // Get retrieves the latest version of a secret from GCP Secret Manager.
 func (b *GCPSecretManagerBackend) Get(ctx context.Context, path string) ([]byte, backend.Meta, error) {
+	if err := checkName(path); err != nil {
+		return nil, backend.Meta{}, err
+	}
 	result, err := b.client.AccessSecretVersion(ctx, &secretmanagerpb.AccessSecretVersionRequest{
 		Name: b.versionName(path),
 	})
@@ -155,6 +171,9 @@ func (b *GCPSecretManagerBackend) Get(ctx context.Context, path string) ([]byte,
 
 // Set creates or updates a secret in GCP Secret Manager.
 func (b *GCPSecretManagerBackend) Set(ctx context.Context, path string, value []byte, _ backend.Meta) error {
+	if err := checkName(path); err != nil {
+		return err
+	}
 	// Try adding a version to an existing secret first.
 	_, err := b.client.AddSecretVersion(ctx, &secretmanagerpb.AddSecretVersionRequest{
 		Parent:  b.secretName(path),
@@ -177,7 +196,9 @@ func (b *GCPSecretManagerBackend) Set(ctx context.Context, path string, value []
 				},
 			},
 		})
-		if createErr != nil {
+		// A concurrent writer may have created the secret since the first try;
+		// the value is then added as a new version of theirs.
+		if createErr != nil && status.Code(createErr) != codes.AlreadyExists {
 			return fmt.Errorf("gcp-sm Set %q (create): %w", path, createErr)
 		}
 		_, addErr := b.client.AddSecretVersion(ctx, &secretmanagerpb.AddSecretVersionRequest{
@@ -195,6 +216,9 @@ func (b *GCPSecretManagerBackend) Set(ctx context.Context, path string, value []
 
 // Delete removes a secret from GCP Secret Manager.
 func (b *GCPSecretManagerBackend) Delete(ctx context.Context, path string) error {
+	if err := checkName(path); err != nil {
+		return err
+	}
 	err := b.client.DeleteSecret(ctx, &secretmanagerpb.DeleteSecretRequest{
 		Name: b.secretName(path),
 	})
