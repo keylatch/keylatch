@@ -44,6 +44,12 @@ type Options struct {
 
 	// Env is the environment lookup function. Defaults to llmcontext.DefaultLookup.
 	Env llmcontext.Lookup
+
+	// TokenFile names a file holding the service account token, such as a
+	// Docker secret (see tokenfile.go). Empty means
+	// KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE, then the
+	// OP_SERVICE_ACCOUNT_TOKEN variable.
+	TokenFile string
 }
 
 // cacheEntry holds a cached opItem and its expiry.
@@ -82,6 +88,9 @@ func Open(opts Options) (*OnePasswordBackend, error) {
 	}
 	if opts.Env == nil {
 		opts.Env = llmcontext.DefaultLookup
+	}
+	if err := resolveTokenFile(&opts); err != nil {
+		return nil, err
 	}
 
 	return &OnePasswordBackend{
@@ -433,7 +442,13 @@ func (b *OnePasswordBackend) fetchItemJSON(ctx context.Context, connection strin
 // newOPSigninCmd's Long help for why op deliberately has no cache).
 func (b *OnePasswordBackend) runWithEnv(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, int, error) {
 	var extraEnv []string
-	if tok := b.opts.Env("OP_SERVICE_ACCOUNT_TOKEN"); tok != "" {
+	if b.opts.TokenFile != "" {
+		tok, err := readTokenFile(b.opts.TokenFile)
+		if err != nil {
+			return nil, nil, -1, err
+		}
+		extraEnv = append(extraEnv, "OP_SERVICE_ACCOUNT_TOKEN="+tok)
+	} else if tok := b.opts.Env("OP_SERVICE_ACCOUNT_TOKEN"); tok != "" {
 		extraEnv = append(extraEnv, "OP_SERVICE_ACCOUNT_TOKEN="+tok)
 	}
 	return b.opts.Runner.RunEnv(ctx, b.bin, args, stdin, extraEnv)

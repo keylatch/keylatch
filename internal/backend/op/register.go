@@ -20,6 +20,11 @@ type OPConfig struct {
 
 	// Bin is the explicit path to the `op` binary. Optional.
 	Bin string `mapstructure:"bin"`
+
+	// ServiceAccountTokenFile names a file holding the service account token
+	// (a Docker secret). Optional; KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE
+	// fills it when unset.
+	ServiceAccountTokenFile string `mapstructure:"service_account_token_file"`
 }
 
 func init() {
@@ -55,9 +60,10 @@ func opFactory(_ context.Context, cfg backend.BackendConfig) (backend.Backend, e
 	}
 
 	return Open(Options{
-		Vault:  typed.Vault,
-		Bin:    typed.Bin,
-		Runner: kexec.DefaultRunner,
-		Env:    envFn,
+		Vault:     typed.Vault,
+		Bin:       typed.Bin,
+		Runner:    kexec.DefaultRunner,
+		Env:       envFn,
+		TokenFile: typed.ServiceAccountTokenFile,
 	})
 }
