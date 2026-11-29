@@ -140,8 +140,12 @@ func runSDK(t *testing.T, g *sdkGateway, provider, jwtStr string, argv ...string
 	t.Helper()
 	tmpl, err := registry.Get(provider)
 	require.NoError(t, err)
+	// The child gets PATH and a throwaway HOME, not the developer's or CI's
+	// environment: the SDK reaches the gateway over plain loopback HTTP, so it
+	// needs no CA bundle (the TLS stand-in is the gateway's upstream).
+	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
 	env := runner.GatewaySessionEnv(runtime.RuntimeGatewaySDK, tmpl, runner.SDKBaseURL(tmpl, g.addr), jwtStr).
-		Apply(os.Environ(), true, nil)
+		Apply(base, true, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
