@@ -193,13 +193,20 @@ func (s *Server) Serve(ctx context.Context, ln Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() { defer close(workerDone); s.runRetirements(ctx) }()
+	backgroundDone := make(chan struct{})
+	go func() {
+		defer close(backgroundDone)
+		if s.sessions.background != nil {
+			s.sessions.background(ctx)
+		}
+	}()
 	s.StartMachineListener(ctx)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
 	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait(); <-workerDone; s.closeSessions() }()
+	defer func() { cancel(); wg.Wait(); <-workerDone; <-backgroundDone; s.closeSessions() }()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {

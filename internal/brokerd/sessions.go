@@ -1,6 +1,7 @@
 package brokerd
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -83,6 +84,9 @@ type Sessions struct {
 	// blind is set when the daemon cannot read other users' processes (hidepid),
 	// so no ancestry can be proven.
 	blind bool
+	// background is work the platform runs for as long as the server serves
+	// (set by bindSessions); it returns when ctx is done.
+	background func(ctx context.Context)
 
 	mu     sync.Mutex
 	scopes map[string]registeredScope

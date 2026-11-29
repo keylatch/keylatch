@@ -53,7 +53,7 @@ const sweepEvery = 30 * time.Second
 func bindSessions(cfg *Config, s *Sessions) func(control.Extension) control.Extension {
 	j := &winJobs{s: s, handles: map[string]agentJob{}}
 	s.stat = winStat
-	go j.sweepLoop()
+	s.background = j.sweepLoop
 	inner := cfg.Identify
 	cfg.Identify = func(c control.Conn) (*Identity, error) {
 		id, err := inner(c)
@@ -216,13 +216,21 @@ func (j *winJobs) sweepLocked() {
 	}
 }
 
-// sweepLoop reaps the jobs of dead launchers for as long as the daemon runs, so
-// a harness that outlived its launcher is stopped once the session lapses.
-func (j *winJobs) sweepLoop() {
-	for range time.Tick(sweepEvery) {
-		j.mu.Lock()
-		j.sweepLocked()
-		j.mu.Unlock()
+// sweepLoop reaps the jobs of dead launchers until ctx is done, which is the
+// server's lifetime, so a harness that outlived its launcher is stopped once
+// the session lapses.
+func (j *winJobs) sweepLoop(ctx context.Context) {
+	t := time.NewTicker(sweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			j.mu.Lock()
+			j.sweepLocked()
+			j.mu.Unlock()
+		}
 	}
 }
 
