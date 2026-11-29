@@ -68,6 +68,7 @@ ignored.
 | `allow_source` | CIDRs callers must come from, stored masked (`10.0.2.9/24` becomes `10.0.2.0/24`). Required for a non-loopback `listen` and for any non-loopback proxy listener. |
 | `allow_any_source` | `true` accepts any caller that can reach a non-loopback `listen`; cannot be combined with `allow_source`. |
 | `github_mint` | The connection `POST /mint/github` is served from; it must be listed under `connections`. Omitted, the endpoint is off. |
+| `proxy_static_token` | Whether the GitHub proxy still accepts the static `proxy-token` file next to session tokens with `github.proxy`. Omitted: only while the file exists. See [one credential per guest](gateway-service.md#one-credential-per-guest-the-session-token-is-the-proxy-credential). |
 | `connections.NAME.mint_policy` | That connection's `mint.github_app` policy. Omitted or `{}` means the defaults: callers `service` and `host`, ceiling `contents:write`, `pull_requests:write`, `metadata:read`, `max_ttl` 1h. `max_ttl` is a duration in whole seconds from `1s` to `1h`. Also accepted: `allow_owners`, `deny_owners`, `placeholder_callers`. |
 | `connections.NAME.proxies[]` | One proxy listener: `listen` (IP literal, distinct from the gateway's and every other listener), `host` (`github.com` by default, `SUBDOMAIN.ghe.com`, or a GitHub Enterprise Server hostname), `installations`. |
 | `installations[]` | `owner` (the account login the caller names as its proxy user), `repositories` (`owner/name`, all of that owner), optional `permissions` (default `contents:write`, `pull_requests:write`, `metadata:read`) and `allow_admin_permissions` (needed for `administration`, other organization-level administrative permissions and any `admin` level). |
@@ -79,7 +80,8 @@ before anything is written: a refused file changes nothing.
 
 `apply` replaces:
 
-- `gateway.service`: `listen`, `allow_source`, `allow_any_source` and `github_mint`. A key
+- `gateway.service`: `listen`, `allow_source`, `allow_any_source`, `github_mint` and
+  `proxy_static_token`. A key
   missing from the file is cleared;
 - for every connection in the file: its `mint.github_app` policy and its `proxy.github`
   listeners, with exactly the installations listed. An installation or listener that is not in
