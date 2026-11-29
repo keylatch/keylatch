@@ -66,7 +66,9 @@ func bindSessions(cfg *Config, s *Sessions) func(control.Extension) control.Exte
 	return func(next control.Extension) control.Extension { return &winSessionExt{j: j, next: next} }
 }
 
-// winStat is Sessions.stat for Windows: the parent and creation time of pid.
+// winStat is Sessions.stat for Windows: the parent and creation time of pid. A
+// process that has exited but is still held open by another handle does not
+// exist.
 func winStat(pid int) (int, uint64, error) {
 	p, err := winpeer.Open(pid)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
@@ -76,6 +78,9 @@ func winStat(pid int) (int, uint64, error) {
 		return 0, 0, err
 	}
 	defer p.Close()
+	if !p.Alive() {
+		return 0, 0, fs.ErrNotExist
+	}
 	start, err := p.Start()
 	if err != nil {
 		return 0, 0, err

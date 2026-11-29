@@ -262,3 +262,36 @@ func TestNoHumanNeverYieldsHuman(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentPeerClassifiesWhereverTheCgroupIs(t *testing.T) {
+	var asked []int
+	c := &Classifier{Chain: chainOf("zsh"), NoHuman: true, AgentPeer: func(pid int, cgroup string) bool {
+		asked = append(asked, pid)
+		return pid == 7 && cgroup == "/user.slice/moved.scope"
+	}}
+	ev := Evidence{PID: 7, Cgroup: "/user.slice/moved.scope", SharesNamespaces: true}
+	if got := c.Peer(ev); got.Kind != Agent || !slices.Contains(got.Reasons, "agent-lineage") {
+		t.Fatalf("a peer of a session that left its scope = %+v, want agent", got)
+	}
+	// A peer whose cgroup could not be read is still asked.
+	ev.Cgroup = ""
+	if got := c.Peer(ev); got.Kind != Host {
+		t.Fatalf("a peer the hook does not claim = %+v, want host", got)
+	}
+	if len(asked) != 2 {
+		t.Fatalf("the hook was asked %d times, want 2", len(asked))
+	}
+	// A peer without a pid is not asked.
+	ev.PID = 0
+	c.Peer(ev)
+	if len(asked) != 2 {
+		t.Fatal("the hook was asked about a peer with no pid")
+	}
+	// The scope path still wins first.
+	both := &Classifier{NoHuman: true,
+		AgentScope: func(string) bool { return true },
+		AgentPeer:  func(int, string) bool { t.Fatal("asked after the scope matched"); return false }}
+	if got := both.Peer(Evidence{PID: 7, Cgroup: "/x"}); !slices.Contains(got.Reasons, "agent-scope") {
+		t.Fatalf("scope match = %+v", got)
+	}
+}

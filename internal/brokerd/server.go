@@ -165,7 +165,7 @@ func New(cfg Config) (*Server, error) {
 		sessions:       sessions,
 		sessionExt:     sessionExt,
 		presence:       &Presence{Method: cfg.Presence, Proofs: proofs, Audit: cfg.Audit},
-		callers:        &callerkind.Classifier{NoHuman: true, AgentScope: sessions.InAgentScope},
+		callers:        &callerkind.Classifier{NoHuman: true, AgentScope: sessions.InAgentScope, AgentPeer: sessions.AgentPeer},
 		parts:          map[uint32]*partition{},
 		retirementWake: make(chan struct{}, 1),
 	}

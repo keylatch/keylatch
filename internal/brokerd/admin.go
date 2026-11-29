@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -160,16 +159,15 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	case brokerapi.OpRotateKeys:
 		return a.rotate(ctx, res, req)
 	case brokerapi.OpSessionRegister:
-		ticket, err := a.s.sessions.Register(peer.UID, req.Session.ID, req.Session.Cgroup)
+		ticket, l, err := a.s.sessions.RegisterFor(peer, req.Session.ID, req.Session.Cgroup)
 		if err != nil {
 			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 		}
-		start, _ := strconv.ParseUint(peer.Start, 10, 64)
-		l := Launcher{PID: peer.PID, Start: start}
-		a.s.sessions.Bind(peer.UID, req.Session.ID, l)
 		return brokerapi.Response{OK: true, Session: &brokerapi.SessionInfo{ID: req.Session.ID, Ticket: ticket, PID: l.PID, Start: l.Start}}
 	case brokerapi.OpSessionEnd:
-		a.s.sessions.End(peer.UID, req.Session.ID)
+		if !a.s.sessions.EndBy(peer, req.Session.ID) {
+			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("only the launcher that registered the session can end it"))
+		}
 		return brokerapi.Response{OK: true}
 	case brokerapi.OpSyncDiff, brokerapi.OpSyncDrift, brokerapi.OpSyncApply, brokerapi.OpSyncRotate:
 		return a.syncOp(ctx, peer, res, req)

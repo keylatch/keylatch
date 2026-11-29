@@ -103,16 +103,12 @@ func NewSessions(key []byte, now func() time.Time) *Sessions {
 	return s
 }
 
-// Register records the transient scope keylatch-agent-<id>.scope for uid and
-// returns the daemon-signed ticket the harness carries. The scope must live in
-// the caller's own user slice, so a user can only claim their own processes.
-func (s *Sessions) Register(uid uint32, id, cgroup string) (string, error) {
-	return s.register(uid, id, cgroup, Launcher{})
-}
-
-// RegisterFor is Register for the process p, which becomes the session's pinned
-// launcher in the same step. It refuses a peer without a usable pid and start
-// time: such a session could never be ended or traced.
+// RegisterFor records the transient scope keylatch-agent-<id>.scope for p's user
+// and returns the daemon-signed ticket the harness carries. The scope must live
+// in the caller's own user slice, so a user can only claim their own processes.
+// The process p becomes the session's pinned launcher in the same step. A peer
+// without a usable pid and start time is refused: such a session could never be
+// ended or traced.
 func (s *Sessions) RegisterFor(p control.Peer, id, cgroup string) (string, Launcher, error) {
 	start, err := strconv.ParseUint(p.Start, 10, 64)
 	if err != nil || start == 0 || p.PID <= 0 {
@@ -151,17 +147,6 @@ func (s *Sessions) register(uid uint32, id, cgroup string, l Launcher) (string, 
 	return s.ticket(id, uid, exp), nil
 }
 
-// Bind records which launcher process registered the scope id. The first
-// binding wins.
-func (s *Sessions) Bind(uid uint32, id string, l Launcher) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sc, ok := s.scopes[id]; ok && sc.uid == uid && sc.pid == 0 {
-		sc.pid, sc.start = l.PID, l.Start
-		s.scopes[id] = sc
-	}
-}
-
 // EndBy forgets scope id when p is the launcher that registered it, matched by
 // pid and start time. Any other same-user process, an agent in the scope
 // included, is refused.
@@ -178,17 +163,6 @@ func (s *Sessions) EndBy(p control.Peer, id string) bool {
 	}
 	delete(s.scopes, id)
 	return true
-}
-
-// End forgets a scope the same user registered, whoever asks.
-//
-// Deprecated: use EndBy; End lets an agent end its own scope.
-func (s *Sessions) End(uid uint32, id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sc, ok := s.scopes[id]; ok && sc.uid == uid {
-		delete(s.scopes, id)
-	}
 }
 
 // InAgentScope reports whether cgroup is a live registered agent scope or below
@@ -257,6 +231,9 @@ func (s *Sessions) live(sc registeredScope) bool {
 //
 // A process proven to descend from no launcher is not an agent here.
 func (s *Sessions) AgentPeer(pid int, cgroup string) bool {
+	if runtime.GOOS == "windows" {
+		return false // Windows sessions classify by job membership
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var live []registeredScope

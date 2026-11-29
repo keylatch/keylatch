@@ -4,6 +4,8 @@ package brokerd
 
 import (
 	"os"
+	"os/exec"
+	"strconv"
 	"testing"
 	"time"
 
@@ -164,6 +166,54 @@ func TestHarnessStaysAnAgentAfterItsLauncherDies(t *testing.T) {
 	}
 	if len(j.handles) != 0 {
 		t.Fatalf("the sweep kept %d jobs", len(j.handles))
+	}
+}
+
+// launcherSession registers a session whose launcher is a separate process.
+func launcherSession(t *testing.T, j *winJobs, peer control.Peer, id string) (*exec.Cmd, control.Peer) {
+	t.Helper()
+	launcher := sleeper(t)
+	p, err := winpeer.Open(launcher.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	peer.PID = launcher.Process.Pid
+	peer.Start, _ = p.Start()
+	register(t, j, peer, id)
+	return launcher, peer
+}
+
+func TestSessionPastItsTTLStaysLiveWhileTheLauncherRuns(t *testing.T) {
+	j, peer, now := newClockedJobs(t)
+	_, _ = launcherSession(t, j, peer, "session-one")
+	*now = now.Add(SessionTTL + time.Hour)
+	if !j.s.registered("session-one") || !j.s.InAgentScope(jobScope(testUID, "session-one")) {
+		t.Fatal("a session lapsed under its running launcher")
+	}
+	j.mu.Lock()
+	j.sweepLocked()
+	j.mu.Unlock()
+	if len(j.handles) != 1 {
+		t.Fatal("the sweep closed the job of a session whose launcher runs")
+	}
+}
+
+func TestSessionPastItsTTLLapsesWhenTheLauncherIsGone(t *testing.T) {
+	j, peer, now := newClockedJobs(t)
+	launcher, _ := launcherSession(t, j, peer, "session-one")
+	_ = launcher.Process.Kill()
+	_ = launcher.Wait()
+	*now = now.Add(SessionTTL + time.Hour)
+	if j.s.registered("session-one") || j.s.InAgentScope(jobScope(testUID, "session-one")) {
+		t.Fatal("a session outlived its launcher and its TTL")
+	}
+}
+
+func TestPeerStartIsADecimalString(t *testing.T) {
+	_, peer := newTestJobs(t)
+	if n, err := strconv.ParseUint(peer.Start, 10, 64); err != nil || n == 0 {
+		t.Fatalf("peer start %q is not a nonzero decimal", peer.Start)
 	}
 }
 
