@@ -4,7 +4,6 @@ package brokertest
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -38,7 +37,7 @@ func uninstallCommands() []step {
 			s(true, "dscl", ".", "-delete", "/Groups/_keylatch"),
 		}
 	case "windows":
-		pd := os.Getenv("ProgramData")
+		pd := winRoot("ProgramData")
 		rm := func(dir string) step {
 			// The state directory's DACL excludes administrators: take it back first.
 			ps := fmt.Sprintf(`if (Test-Path '%[1]s') { takeown /f '%[1]s' /r /d y | Out-Null; icacls '%[1]s' /grant 'Administrators:F' /t | Out-Null; Remove-Item -Recurse -Force '%[1]s' }`, dir)

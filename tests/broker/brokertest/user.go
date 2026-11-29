@@ -33,6 +33,9 @@ func newPassword() string {
 // createUser makes a standard (non-admin) account.
 func createUser(name string) (*User, error) {
 	u := &User{Name: name, Password: newPassword()}
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		fmt.Printf("::add-mask::%s\n", u.Password)
+	}
 	var cmds [][]string
 	switch runtime.GOOS {
 	case "windows":
@@ -129,11 +132,11 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 		quoted = append(quoted, `"`+strings.ReplaceAll(a, `"`, `""`)+`"`)
 	}
 	line := strings.Join(set, "&& ") + "&& " + strings.Join(quoted, " ")
-	ps := fmt.Sprintf(`$s = ConvertTo-SecureString '%s' -AsPlainText -Force
+	ps := fmt.Sprintf(`$s = ConvertTo-SecureString $env:KLPW -AsPlainText -Force
 $c = New-Object System.Management.Automation.PSCredential('%s', $s)
 $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', '%s' -Credential $c -Wait -PassThru -WorkingDirectory '%s' -RedirectStandardOutput '%s' -RedirectStandardError '%s'
-exit $p.ExitCode`, u.Password, u.Name, strings.ReplaceAll(line, "'", "''"), dir, outF, errF)
-	res, err := execCmd(os.Environ(), "", "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
+exit $p.ExitCode`, u.Name, strings.ReplaceAll(line, "'", "''"), dir, outF, errF)
+	res, err := execCmd(append(os.Environ(), "KLPW="+u.Password), "", "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
 	if err != nil {
 		return res, err
 	}

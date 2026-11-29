@@ -37,12 +37,13 @@ func TestPlatformsLifecycle(t *testing.T) {
 
 // TestPlatformsAdoptAndGateway is step 2 and the gateway part of step 3: adopt a
 // seeded in-user store, then run a gateway mode through the broker. Linux uses
-// a harness-only polkit rule for presence; macOS and Windows skip until WP52.
+// a harness-only polkit rule for presence; macOS and Windows skip because no client can sign a presence challenge there.
 func TestPlatformsAdoptAndGateway(t *testing.T) {
 	b := brokertest.Setup(t)
 	b.RequirePresence(t)
 	const value = "sk-brokertest-adopt-value"
 	b.SeedUserStore(t, "acmeadopt", value, "api.acme.example", "ACME_BASE_URL")
+	b.WritePolicy(t, "acmeadopt", `{"schema_version":2,"connection":"acmeadopt","default":"deny","callers":{"host":{"allow":true,"tiers":["D2"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())
 	}

@@ -113,6 +113,13 @@ func Setup(t *testing.T) *Broker {
 		}
 		t.Skip("needs passwordless sudo (Linux, macOS) or an elevated prompt (Windows)")
 	}
+	if runtime.GOOS == "windows" {
+		for _, k := range []string{"ProgramData", "ProgramFiles"} {
+			if !filepath.IsAbs(os.Getenv(k)) {
+				t.Fatalf("%s is not an absolute path", k)
+			}
+		}
+	}
 	shared.once.Do(func() { shared.err = installShared(t) })
 	if shared.err != nil {
 		if errors.Is(shared.err, errExisting) {
@@ -168,7 +175,7 @@ func existingBrokerPath() string {
 	case "darwin":
 		paths = []string{"/Library/LaunchDaemons/dev.keylatch.broker.plist", "/var/db/keylatch", "/usr/local/libexec/keylatch/keylatchd", "/usr/local/bin/keylatch"}
 	case "windows":
-		paths = []string{StateDir(), filepath.Join(os.Getenv("ProgramData"), "keylatch-admin"), windowsInstallDir()}
+		paths = []string{StateDir(), filepath.Join(winRoot("ProgramData"), "keylatch-admin"), windowsInstallDir()}
 		if res, err := execCmd(os.Environ(), "", "sc.exe", "query", "keylatch"); err == nil && res.Code == 0 {
 			return "service keylatch"
 		}
@@ -190,7 +197,7 @@ func StateDir() string {
 	case "darwin":
 		return "/var/db/keylatch"
 	case "windows":
-		return filepath.Join(os.Getenv("ProgramData"), "keylatch")
+		return filepath.Join(winRoot("ProgramData"), "keylatch")
 	}
 	return "/var/lib/keylatch"
 }
@@ -205,7 +212,18 @@ func installedKeylatch() string {
 	return "/usr/bin/keylatch"
 }
 
-func windowsInstallDir() string { return filepath.Join(os.Getenv("ProgramFiles"), "Keylatch") }
+func windowsInstallDir() string { return filepath.Join(winRoot("ProgramFiles"), "Keylatch") }
+
+// winRoot returns a Windows system directory from the environment and refuses a
+// relative or empty one, which would turn a removal into one relative to the
+// working directory.
+func winRoot(name string) string {
+	v := os.Getenv(name)
+	if !filepath.IsAbs(v) {
+		panic("brokertest: " + name + " is not an absolute path: " + v)
+	}
+	return v
+}
 
 func placeBinaries() error {
 	type pair struct{ src, dst string }
@@ -248,7 +266,7 @@ func placeBinaries() error {
 func teardown() error {
 	var failed []string
 	if shared.polkit {
-		if res, err := priv("rm", "-f", polkitRule); err != nil || res.Code != 0 {
+		if res, err := priv("rm", "-f", polkitRule, polkitRule+".off"); err != nil || res.Code != 0 {
 			failed = append(failed, "remove polkit rule")
 		}
 	}
@@ -335,6 +353,25 @@ func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv strin
 	}
 }
 
+// WritePolicy initializes the user's policy and writes the connection policy
+// document the broker adopts. Under the broker the classifier never answers
+// human and the default policy denies host callers, so a run needs a document
+// that allows the caller class and tier it uses. Call it before Adopt.
+func (b *Broker) WritePolicy(t *testing.T, connection, document string) {
+	t.Helper()
+	if res := b.AsUser(t, installedKeylatch(), "policy", "init"); res.Code != 0 {
+		t.Fatalf("policy init exited %d:\n%s", res.Code, res.Output())
+	}
+	path := filepath.Join(b.cfgDir, "policy.d", connection+".json")
+	res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", document, path)
+	if runtime.GOOS == "windows" {
+		res = b.AsUser(t, "powershell", "-NoProfile", "-Command", "New-Item -ItemType Directory -Force (Split-Path $args[1]) | Out-Null; Set-Content -Path $args[1] -Value $args[0]", document, path)
+	}
+	if res.Code != 0 {
+		t.Fatalf("write %s: %s", path, res.Output())
+	}
+}
+
 // Adopt runs `keylatch broker adopt` as the user. It needs a presence proof, so
 // call RequirePresence first.
 func (b *Broker) Adopt(t *testing.T) Result {
@@ -342,13 +379,13 @@ func (b *Broker) Adopt(t *testing.T) Result {
 	return b.AsUser(t, installedKeylatch(), "broker", "adopt", "--json")
 }
 
-// RunMode runs `keylatch run --mode <mode> <provider> -- <argv...>` as the user
+// RunMode runs `keylatch run --runtime <mode> <provider> -- <argv...>` as the user
 // through the installed broker. Use the current runtime mode names. Print one
 // variable with `printenv NAME`, never `env`, so a failure message cannot leak
 // the runner environment.
 func (b *Broker) RunMode(t *testing.T, mode, provider string, argv ...string) Result {
 	t.Helper()
-	args := append([]string{"run", "--mode", mode, provider, "--"}, argv...)
+	args := append([]string{"run", "--runtime", mode, provider, "--"}, argv...)
 	return b.AsUser(t, installedKeylatch(), args...)
 }
 
@@ -364,8 +401,8 @@ func (b *Broker) AsUser(t *testing.T, name string, args ...string) Result {
 }
 
 // AsOther runs a command as a second standard user, created on first use: the
-// "another caller" of the partition (WP9) and service-credential (WP50, WP24)
-// checks.
+// "another caller" in checks that a request from a different account is refused
+// (partitions, service credentials).
 func (b *Broker) AsOther(t *testing.T, name string, args ...string) Result {
 	t.Helper()
 	shared.userMu.Lock()
@@ -441,46 +478,76 @@ done`
 
 const polkitRule = "/etc/polkit-1/rules.d/49-keylatch-test.rules"
 
-// RequirePresence makes privileged requests approvable in CI, or skips.
+// RequirePresence makes privileged requests approvable for the calling test, or
+// skips.
 //
 // Linux: it installs, as root, a polkit rule that answers YES for the single
-// action dev.keylatch.privileged and only for the user the suite runs as. The
-// daemon still runs pkcheck for the peer process, so this proves the plumbing
-// (proof begin, verify, single use), not human presence. It is harness-only: it
-// is written here, removed at teardown, and no environment variable bypasses
-// presence in the product.
+// action dev.keylatch.privileged and only for the user the suite runs as, and
+// removes it when the test ends. The daemon still runs pkcheck for the peer
+// process, so this proves the plumbing (proof begin, verify, single use), not
+// human presence. It is harness-only: the rule exists only for the test's
+// duration, and no environment variable bypasses presence in the product.
 //
-// macOS and Windows: skips. `broker enroll-presence --key-file` exists, but
-// nothing yet signs a challenge with a test key.
+// macOS and Windows: skips. `broker enroll-presence --key-file` registers a key,
+// but no client signs the challenge with a test key on these systems.
 func (b *Broker) RequirePresence(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("needs WP52: enroll-presence --key-file registers a key, but no client signs the challenge with a test key yet")
+		t.Skip("no test presence path on this system: enroll-presence --key-file registers a key, but no client signs the challenge with a test key")
 	}
-	if _, err := os.Stat("/usr/bin/pkcheck"); err != nil {
+	if !HasPolkit() {
 		if inCI() {
 			t.Fatal("pkcheck is not installed: the workflow must install polkitd")
 		}
 		t.Skip("pkcheck is not installed")
-	}
-	if shared.polkit {
-		return
 	}
 	rule := fmt.Sprintf(`polkit.addRule(function(action, subject) {
   if (action.id == "dev.keylatch.privileged" && subject.user == %q) { return polkit.Result.YES; }
 });
 `, b.User.Name)
 	shared.polkit = true
-	for _, c := range [][]string{{"mkdir", "-p", filepath.Dir(polkitRule)}} {
-		if res, err := priv(c[0], c[1:]...); err != nil || res.Code != 0 {
-			t.Fatalf("create the polkit rules directory: %v %s", err, firstLine(res.Output()))
-		}
+	t.Cleanup(func() { _, _ = priv("rm", "-f", polkitRule, polkitRule+".off") })
+	if res, err := priv("mkdir", "-p", filepath.Dir(polkitRule)); err != nil || res.Code != 0 {
+		t.Fatalf("create the polkit rules directory: %v %s", err, firstLine(res.Output()))
 	}
 	res, err := execCmd(os.Environ(), rule, "sudo", "-n", "tee", polkitRule)
 	if err != nil || res.Code != 0 {
 		t.Fatalf("write the polkit rule: %v %s", err, firstLine(res.Output()))
 	}
-	time.Sleep(2 * time.Second) // polkitd reloads rules on change
+	b.waitPresence(t, true)
+}
+
+// DropPresence removes the test rule for the rest of the calling test, so a
+// request that must need human presence is refused. The rule is restored when
+// the test ends. It does nothing where no rule is installed.
+func (b *Broker) DropPresence(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" || !HasPolkit() {
+		return
+	}
+	if res, err := priv("test", "-f", polkitRule); err != nil || res.Code != 0 {
+		return
+	}
+	// mv keeps the mode and owner.
+	if res, err := priv("mv", polkitRule, polkitRule+".off"); err != nil || res.Code != 0 {
+		t.Fatalf("drop the polkit rule: %v %s", err, firstLine(res.Output()))
+	}
+	t.Cleanup(func() { _, _ = priv("mv", polkitRule+".off", polkitRule) })
+	b.waitPresence(t, false)
+}
+
+// waitPresence polls pkcheck as the user until the action is (or is no longer)
+// authorized without interaction.
+func (b *Broker) waitPresence(t *testing.T, want bool) {
+	t.Helper()
+	for i := 0; i < 40; i++ {
+		res := b.AsUser(t, "sh", "-c", "pkcheck --action-id dev.keylatch.privileged --process $$")
+		if (res.Code == 0) == want {
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	t.Fatalf("polkit did not settle to authorized=%v", want)
 }
 
 // HasPolkit reports whether pkcheck exists (Linux presence method).

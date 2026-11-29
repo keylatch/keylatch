@@ -2,8 +2,8 @@ name: Broker platforms
 
 # Installs the real system broker on Linux (systemd), macOS and Windows runners
 # and checks it end to end with unsigned builds (the 0.1.0 configuration). The
-# suite is tests/broker (build tag "broker"); each mode is added as its package
-# lands, and steps that wait for one are named skips there.
+# suite is tests/broker (build tag "broker"); a mode is added as its feature
+# is added, and steps that wait for one are named skips there.
 on:
   push:
     branches: [main]
@@ -63,7 +63,7 @@ jobs:
           cache: true
       # Unsigned builds: the broker must work without Apple or Microsoft
       # approval. macOS builds with cgo like release.yml's darwin job. The
-      # signed leg builds the same way until the signing switch exists.
+      # signed leg builds the same way.
       - name: Build keylatch and keylatchd
         env:
           BIN_DIR: ${{ runner.temp }}/bin
