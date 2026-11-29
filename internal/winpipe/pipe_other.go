@@ -28,6 +28,9 @@ type Listener struct{}
 // Listen reports ErrUnsupported.
 func Listen(string, string) (*Listener, error) { return nil, ErrUnsupported }
 
+// ListenMax reports ErrUnsupported.
+func ListenMax(string, string, uint32) (*Listener, error) { return nil, ErrUnsupported }
+
 // Accept reports ErrUnsupported.
 func (*Listener) Accept() (*Conn, error) { return nil, ErrUnsupported }
 

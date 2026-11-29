@@ -198,7 +198,7 @@ func (a *admin) syncOp(ctx context.Context, peer control.Peer, res callerkind.Re
 		src = a.p.syncStore
 	}
 	store := storeSecrets{src}
-	files, cleanup, ferr := a.receiveEnvFiles(ctx, sr)
+	files, cleanup, ferr := a.receiveEnvFiles(ctx, peer, sr)
 	if ferr != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, ferr)
 	}

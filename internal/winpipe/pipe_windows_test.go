@@ -242,3 +242,29 @@ func TestCloseWriteEndsTheStream(t *testing.T) {
 		t.Fatalf("stream = %q, %v", b, err)
 	}
 }
+
+func TestSingleInstanceListenerIsBusyOnceConnected(t *testing.T) {
+	name := pipeName(t)
+	l, err := ListenMax(name, openToEveryone, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c, err := Dial(name, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if other, err := Dial(name, 200*time.Millisecond); err == nil {
+		_ = other.Close()
+		t.Fatal("a second client reached a single-instance pipe")
+	}
+	if _, err := l.Accept(); err == nil {
+		t.Fatal("a single-instance listener accepted twice")
+	}
+}

@@ -24,7 +24,7 @@ func TestInheritedDescriptorIsMarkedCloseOnExec(t *testing.T) {
 	if flags, _ := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); flags&unix.FD_CLOEXEC != 0 {
 		t.Fatal("setup: the flag is set")
 	}
-	markCloseOnExec(fd)
+	markPrivate(fd)
 	if flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil || flags&unix.FD_CLOEXEC == 0 {
 		t.Fatalf("the descriptor can still be inherited: flags %d, %v", flags, err)
 	}
