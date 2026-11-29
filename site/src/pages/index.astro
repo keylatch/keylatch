@@ -3,6 +3,9 @@ import '@fontsource-variable/space-grotesk';
 import DemoVideo from '../components/DemoVideo.astro';
 import Logo from '../components/Logo.astro';
 import InstallPaths from '../components/InstallPaths.astro';
+import FlowDiagram from '../components/FlowDiagram.astro';
+import CopyCommand from '../components/CopyCommand.astro';
+import CompareFaq from '../components/CompareFaq.astro';
 import { Content as Quickstart } from '../content/quickstart.md';
 import { links } from '../../links.mjs';
 
@@ -27,6 +30,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
       <nav aria-label="Primary">
         <a href="#install">Install</a>
         <a href="#quickstart">Quickstart</a>
+        <a href="#compare">Compare</a>
         <a href={links.docsHome}>Docs</a>
         <a href={links.repo}>GitHub</a>
       </nav>
@@ -34,8 +38,10 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
 
     <main>
       <section class="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">Agents get session tokens, never your keys</h1>
+        <h1 id="hero-title">Your agents get session tokens. Your keys stay in your vault.</h1>
         <p class="pitch">{pitch}</p>
+        <CopyCommand command="brew install keylatch/tap/keylatch" label="install keylatch with Homebrew" />
+        <FlowDiagram />
         <ul class="values">
           <li><strong>No new secret store.</strong> Keys stay in 1Password or Bitwarden; keylatch keeps vault references.</li>
           <li><strong>Short-lived tokens.</strong> Agents and the processes they run get session tokens that expire.</li>
@@ -50,6 +56,8 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
       </section>
 
       <InstallPaths />
+
+      <CompareFaq />
 
       <section id="quickstart" class="quickstart prose">
         <Quickstart />
@@ -215,7 +223,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     margin: 0 0 1.5rem;
   }
   .values {
-    margin: 0 0 1.75rem;
+    margin: 2rem 0 1.75rem;
     padding-left: 1.25rem;
     max-width: 48rem;
   }

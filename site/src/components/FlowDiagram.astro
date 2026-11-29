@@ -1,0 +1,100 @@
+---
+// The three-step request flow: agent -> gateway -> vault reference -> provider.
+// Plain HTML (an ordered list), so screen readers read it as steps and it
+// stacks vertically on narrow screens. No images, no script.
+const nodes = [
+  { id: 'agent', title: 'Your agent', detail: 'holds a session token' },
+  { id: 'gateway', title: 'keylatch gateway', detail: 'local, checks the token' },
+  { id: 'vault', title: 'Vault reference', detail: '1Password or Bitwarden' },
+  { id: 'provider', title: 'Provider API', detail: 'gets the real key' },
+];
+const steps = [
+  'Your agent calls the gateway with a short-lived session token.',
+  'The gateway resolves the vault reference and adds the real key to the request.',
+  'The provider answers. The agent gets the response, never the key.',
+];
+---
+
+<section class="flow" aria-labelledby="flow-title">
+  <h2 id="flow-title" class="visually-hidden">How a request flows</h2>
+  <ol class="nodes" aria-label="Request path">
+    {
+      nodes.map((n) => (
+        <li class:list={['node', `node-${n.id}`]}>
+          <strong>{n.title}</strong>
+          <span>{n.detail}</span>
+        </li>
+      ))
+    }
+  </ol>
+  <ol class="steps">
+    {steps.map((s) => <li>{s}</li>)}
+  </ol>
+  <p class="boundary">The key only travels between the gateway and the provider. The agent never holds it.</p>
+</section>
+
+<style>
+  .flow {
+    padding: 1.5rem 0 0;
+  }
+  .nodes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2rem;
+  }
+  .node {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--card);
+  }
+  .node span {
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+  }
+  .node-gateway {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px var(--primary);
+  }
+  /* Arrow between nodes, drawn in CSS so it flips with the layout. */
+  .node + .node::before {
+    content: '→';
+    position: absolute;
+    left: -1.55rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--primary);
+    font-weight: 700;
+  }
+  .steps {
+    margin: 1.25rem 0 0;
+    padding-left: 1.25rem;
+    max-width: 48rem;
+  }
+  .steps li + li {
+    margin-top: 0.3rem;
+  }
+  .boundary {
+    margin: 0.75rem 0 0;
+    font-weight: 600;
+  }
+  @media (max-width: 52rem) {
+    .nodes {
+      grid-template-columns: 1fr;
+      gap: 1.75rem;
+    }
+    .node + .node::before {
+      content: '↓';
+      left: 1.25rem;
+      top: -1.5rem;
+      transform: none;
+    }
+  }
+</style>

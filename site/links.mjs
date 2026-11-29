@@ -14,6 +14,7 @@ export const links = {
   docker: `${DOCS_BASE}/docker.md`,
   cliQuickstart: `${DOCS_BASE}/quickstart.md`,
   desktopApp: `${DOCS_BASE}/desktop-app.md`,
+  faq: `${DOCS_BASE}/faq.md`,
 };
 
 export const allowedOrigins = [...new Set([new URL(REPO_URL).origin, new URL(DOCS_BASE).origin])];
