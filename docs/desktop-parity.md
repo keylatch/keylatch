@@ -1,7 +1,7 @@
 # Desktop and CLI parity
 
-The desktop shell is built from source; **no desktop installer is shipped in a release**. This
-page lists each CLI command and each desktop page and says whether a feature exists on both
+Signed desktop installers for macOS, Windows and Linux are attached to final releases once the
+release pipeline publishes them; see [Desktop app](desktop-app.md#install). This page lists each CLI command and each desktop page and says whether a feature exists on both
 surfaces (`parity`), on the CLI only (`cli-only`) or on the desktop only (`desktop-only`). The
 browser UI that `keylatch ui` opens serves the same pages.
 
