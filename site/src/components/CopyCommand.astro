@@ -12,26 +12,37 @@ const { command, label } = Astro.props;
 <div class="copy-command">
   <span class="prompt" aria-hidden="true">$</span>
   <code>{command}</code>
-  <button type="button" class="copy" data-copy={command} hidden aria-label={`Copy: ${label}`}>Copy</button>
+  <button type="button" class="copy" data-copy={command} hidden aria-label={`Copy: ${label}`} title="Copy">
+    <svg class="i-copy" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+    </svg>
+    <svg class="i-check" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 12.5l4.5 4.5L19 7" />
+    </svg>
+  </button>
   <span class="visually-hidden" role="status" aria-live="polite"></span>
 </div>
 
 <script is:inline>
+  // This component can appear several times on a page and each copy of the
+  // script runs, so a button is wired only once.
   (() => {
     if (!navigator.clipboard) return;
-    for (const button of document.querySelectorAll('button[data-copy]')) {
+    for (const button of document.querySelectorAll('button[data-copy]:not([data-bound])')) {
+      button.dataset.bound = '';
       button.hidden = false;
       const status = button.nextElementSibling;
       button.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(button.dataset.copy);
-          button.textContent = 'Copied';
+          button.dataset.state = 'copied';
           if (status) status.textContent = 'Copied to clipboard';
         } catch {
-          button.textContent = 'Select and copy';
+          if (status) status.textContent = 'Copy failed; select the command and copy it';
         }
         setTimeout(() => {
-          button.textContent = 'Copy';
+          delete button.dataset.state;
           if (status) status.textContent = '';
         }, 2000);
       });
@@ -65,17 +76,31 @@ const { command, label } = Astro.props;
   }
   .copy {
     flex: none;
-    padding: 0.35rem 0.75rem;
-    border: 1px solid var(--border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid transparent;
     border-radius: var(--radius-sm);
-    background: var(--background);
-    color: var(--foreground);
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 600;
+    background: transparent;
+    color: var(--muted-foreground);
     cursor: pointer;
+    transition:
+      color 0.15s ease,
+      background 0.15s ease;
   }
   .copy:hover {
-    border-color: var(--primary);
+    background: var(--background);
+    color: var(--foreground);
+  }
+  .copy .i-check,
+  .copy[data-state='copied'] .i-copy {
+    display: none;
+  }
+  .copy[data-state='copied'] .i-check {
+    display: block;
+    color: var(--primary);
   }
 </style>
