@@ -64,7 +64,8 @@ type BrokerHandle interface {
 	// DryRunExchange simulates a token exchange for the given provider and
 	// command without calling the provider endpoint or mutating the cache.
 	// It reads the provider template, derives scopes from the command string,
-	// runs the policy check, and returns a DryRunResult.
+	// and returns a DryRunResult whose PolicyDecision is "not_evaluated": the
+	// policy engine is not consulted.
 	DryRunExchange(provider, command string) (*DryRunResult, error)
 
 	// Revoke marks the token identified by tokenID as revoked, evicts it from
