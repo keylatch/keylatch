@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Self-renewing gateway tokens: `keylatch gateway token create --renewable-for DURATION` (at most 8760h) lets the holder exchange the token for a successor with the same actor, capabilities and caller kind through `POST /token/renew`, and `keylatch gateway token renew --file FILE` does that and rewrites the file atomically, for a timer. Renewal never adds a capability or passes the signed `renew_until` deadline; each token renews once; the old token keeps working for a short overlap (default 5m, at most 15m); revoking any token of a renewal chain revokes the chain.
+
 - `keylatch gateway apply -f FILE` makes the gateway's settings match one versioned desired-state file (`schemas/gateway-apply.schema.json`, `schema_version` 1): listen address and sources, the `POST /mint/github` connection and its mint policy, and the proxy listeners with exactly the installations, repositories and permissions listed. It prints the difference, is idempotent, and restarts the running systemd unit when something changed. `keylatch gateway config export` prints the current settings in that form. `gateway systemd install` then needs only `--backend-credential`; its settings flags still work and are deprecated.
 
 - `keylatch gateway token create --out FILE` writes the token alone, atomically, with mode 0600, creating a missing parent directory with 0700 and refusing a symlink or non-regular file. `--save` also stores it in the configured backend at `default/gateway/ACTOR/token`; revoke removes that entry. A token whose file or backend write fails is revoked at once.

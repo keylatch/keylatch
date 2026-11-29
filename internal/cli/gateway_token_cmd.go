@@ -52,16 +52,18 @@ capabilities given with --allow, nothing else; the gateway checks it on every re
 	cmd.AddCommand(newGatewayTokenCreateCmd())
 	cmd.AddCommand(newGatewayTokenListCmd())
 	cmd.AddCommand(newGatewayTokenRevokeCmd())
+	cmd.AddCommand(newGatewayTokenRenewCmd())
 	return cmd
 }
 
 func newGatewayTokenCreateCmd() *cobra.Command {
 	var (
-		allow   []string
-		ttlStr  string
-		maxUses int
-		outPath string
-		save    bool
+		allow    []string
+		ttlStr   string
+		maxUses  int
+		outPath  string
+		save     bool
+		renewFor string
 	)
 	cmd := &cobra.Command{
 		Use:   "create ACTOR",
@@ -77,10 +79,14 @@ Where the token goes:
   --save      also stored in the configured backend at default/gateway/ACTOR/token, replacing
               that actor's previous saved token; revoke removes it again
 
+--renewable-for DURATION lets the holder exchange the token for a successor with the same
+actor and capabilities ('keylatch gateway token renew --file FILE') until DURATION from now.
+
 With --out or --save the token is not printed. Any capability needs your approval.`,
 		Example: `  keylatch gateway token create devbox-mint --allow github.mint --out ~/.config/devbox/mint-token
   keylatch gateway token create ci --allow github.mint --ttl 30m --quiet
-  keylatch gateway token create devbox --allow github.proxy --save`,
+  keylatch gateway token create devbox --allow github.proxy --save
+  keylatch gateway token create devbox-mint --allow github.mint --ttl 1h --renewable-for 720h --out ~/.config/devbox/mint-token`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			env := llmcontext.DefaultLookup
@@ -105,6 +111,17 @@ With --out or --save the token is not printed. Any capability needs your approva
 			// word, so a token meant to last a month died after an hour.
 			if ttl <= 0 || ttl > token.MaxTTL {
 				return NewUsageError("gateway token create: --ttl %s: a token lives from 1s to %s", ttl, token.MaxTTL)
+			}
+			var renewUntil time.Time
+			if renewFor != "" {
+				d, err := time.ParseDuration(renewFor)
+				if err != nil || d <= 0 || d > token.MaxRenewWindow {
+					return NewUsageError("gateway token create: --renewable-for %q must be a duration up to %s, for example 720h", renewFor, token.MaxRenewWindow)
+				}
+				if maxUses > 0 {
+					return NewUsageError("gateway token create: --renewable-for cannot be combined with --max-uses: renewing would reset the use count")
+				}
+				renewUntil = time.Now().Add(d)
 			}
 			if save && !connectionNameRE.MatchString(actor) {
 				return NewUsageError("gateway token create: --save needs an actor name of letters, digits, '.', '_' and '-'")
@@ -138,6 +155,7 @@ With --out or --save the token is not printed. Any capability needs your approva
 				Caller:       callerkind.Local(env, interactiveStdin()).Kind,
 				StorePath:    storePath,
 				SigningKey:   signingKey,
+				RenewUntil:   renewUntil,
 			}
 			if save {
 				spec.SavedTo = savedTokenPath(actor)
@@ -185,6 +203,9 @@ With --out or --save the token is not printed. Any capability needs your approva
 			fmt.Fprintf(w, "id: %s\n", t.ID)
 			fmt.Fprintf(w, "accessor: %s\n", t.Accessor)
 			fmt.Fprintf(w, "expires: %s\n", t.ExpiresAt.Format(time.RFC3339))
+			if t.RenewUntil != nil {
+				fmt.Fprintf(w, "renew_until: %s\n", t.RenewUntil.Format(time.RFC3339))
+			}
 			return nil
 		},
 	}
@@ -193,6 +214,7 @@ With --out or --save the token is not printed. Any capability needs your approva
 	cmd.Flags().IntVar(&maxUses, "max-uses", 0, "maximum uses (0=unlimited)")
 	cmd.Flags().StringVar(&outPath, "out", "", "write the token alone to this file (atomic, mode 0600) instead of printing it")
 	cmd.Flags().BoolVar(&save, "save", false, "also store the token in the configured backend at default/gateway/ACTOR/token")
+	cmd.Flags().StringVar(&renewFor, "renewable-for", "", "let the holder renew the token (`gateway token renew`) for this long from now, at most 8760h; each renewal keeps the same actor and capabilities")
 	return cmd
 }
 

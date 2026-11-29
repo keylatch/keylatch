@@ -376,6 +376,9 @@ func New(opts ServerOptions) (*Server, error) {
 	if opts.Info != nil {
 		mux.HandleFunc("GET "+InfoPath, s.infoHandler)
 	}
+	if opts.TokenStorePath != "" {
+		mux.HandleFunc("POST "+RenewPath, s.renewHandler)
+	}
 
 	s.httpSrv = &http.Server{
 		Addr:              opts.Bind,
