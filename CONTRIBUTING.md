@@ -37,7 +37,8 @@ Thank you for your interest in contributing to Keylatch.
 
 - **Go** at the version in `go.mod` ([go.dev/doc/install](https://go.dev/doc/install)).
 - **Bun 1.3 or newer** for `web/` and `site/` ([bun.sh](https://bun.sh)).
-- **Rust** (stable) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, only to work on the desktop app.
+- **Rust** (stable) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform, only to work on the desktop app. The Debian and Ubuntu
+  packages are listed in the `linux` job of `.github/workflows/desktop-installers.yml`.
 - **cosign** for provider bundle signing ([docs.sigstore.dev](https://docs.sigstore.dev/cosign/overview/)).
 - **yq** for YAML validation in release gates.
 
@@ -81,9 +82,9 @@ request.
 | Area | Command |
 |---|---|
 | Go | `go test ./internal/cli -run '^TestDocsLinksResolve$' -count=1` |
-| Web UI | `bun install --cwd web`, then `bun --cwd web run test src/components/RiskLabel.test.tsx` |
+| Web UI | `bun install --cwd web`, then `bun run --cwd web test src/components/RiskLabel.test.tsx` |
 | Desktop app | `cargo test --manifest-path src-tauri/Cargo.toml --lib test_redact_sk_prefix` |
-| Landing site | `bun install --cwd site`, then `bun --cwd site run check` |
+| Landing site | `bun install --cwd site`, then `bun run --cwd site check` |
 
 For Go, `-run` takes a regular expression; anchor it with `^` and `$` so it
 matches one test. For the web UI, the path after `run test` is a file filter.
