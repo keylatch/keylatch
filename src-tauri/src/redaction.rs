@@ -96,7 +96,7 @@ mod tests {
     #[ignore = "requires compiled binary; run as part of CI integration suite"]
     fn test_panic_hook_redacts_canary() {
         // This test is marked #[ignore] because it requires the compiled binary.
-        // The CI integration test (E13-T1) runs this via the actual binary.
+        // The CI integration suite runs this via the actual binary.
         // The logic is tested above via test_redact_sk_prefix which uses the
         // same redact() function that the panic hook calls.
     }

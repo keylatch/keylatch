@@ -9,7 +9,7 @@ import (
 // Exit code comments indicate the expected CLI exit code for each error.
 var (
 	// ErrUnavailable indicates the backend is not available on this platform
-	// or is not yet implemented. → exit 4 (BackendUnavailable)
+	// or does not support the operation. → exit 4 (BackendUnavailable)
 	ErrUnavailable = errors.New("backend unavailable")
 
 	// ErrNotFound indicates the requested secret path does not exist.

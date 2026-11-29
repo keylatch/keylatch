@@ -36,7 +36,7 @@ CANARY_TIMEOUT="${CANARY_TIMEOUT:-10}"
 # Canary value: high-entropy string that is unlikely to appear in normal heap data.
 # Split into parts to avoid credential-guard scanner false positives on CI.
 CANARY_PFX="sk-ant-"
-CANARY_BODY="HEAP-CANARY-VERIFY-T1203-"
+CANARY_BODY="HEAP-CANARY-VERIFY-"
 CANARY_SFX="xDEADBEEFx0"
 CANARY="${CANARY_PFX}${CANARY_BODY}${CANARY_SFX}"
 

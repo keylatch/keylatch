@@ -1,7 +1,7 @@
 package runner_test
 
 // dispatch_driver_test.go holds the per-mode DispatchRunner driver-wiring tests
-// (TestDispatch_<Mode>) referenced by T01–T04.
+// (TestDispatch_<Mode>).
 // These use stub implementations and don't require external processes.
 
 import (
@@ -54,7 +54,7 @@ func gatewayTypedTmpl(provider string) registry.ConnectionTemplate {
 	}
 }
 
-// ---- T01: TestDispatch_GatewayTyped ----------------------------------------
+// ---- TestDispatch_GatewayTyped ----------------------------------------
 
 // TestDispatch_GatewayTyped_DriverRegistered verifies that the gateway_typed
 // driver is registered and reachable via DispatchRunner (no ErrUnknownRuntime).
@@ -221,7 +221,7 @@ func TestDispatch_GatewayTyped_StaleTokenReplaced(t *testing.T) {
 		"KEYLATCH_GATEWAY_TOKEN in child must be a newly minted JWT (header.payload.sig)")
 }
 
-// ---- T02: TestDispatch_GatewaySdk ------------------------------------------
+// ---- TestDispatch_GatewaySdk ------------------------------------------
 
 // TestDispatch_GatewaySdk_DriverRegistered verifies the gateway_sdk driver
 // is registered and does not return ErrUnknownRuntime.
@@ -365,7 +365,7 @@ func TestDispatch_Minted_UnsupportedRuntime(t *testing.T) {
 		"a template without a mint strategy must return ErrUnsupportedRuntime before the opener is used")
 }
 
-// ---- T04: TestDispatch_GatewayProxy ----------------------------------------
+// ---- TestDispatch_GatewayProxy ----------------------------------------
 
 // TestDispatch_GatewayProxy_DriverRegistered verifies the gateway_proxy driver
 // is registered and does not return ErrUnknownRuntime.

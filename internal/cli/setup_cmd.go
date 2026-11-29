@@ -49,8 +49,6 @@ var (
 
 // storeNewResolver returns a store.Resolver backed by the real exec runner.
 // Declared as a var so tests can stub it without binary substitution.
-//
-// W5: converted from a plain function to an injectable var.
 var storeNewResolver = func() *store.Resolver {
 	return store.NewResolver(kexec.DefaultRunner)
 }
@@ -59,7 +57,7 @@ var storeNewResolver = func() *store.Resolver {
 // Only alphanumeric characters, underscores, hyphens, and dots are permitted.
 // Forward-slashes are NOT allowed here — each segment is validated individually.
 //
-// W6: used to sanitize op:// (and other scheme) path segments before exec.
+// It sanitizes op:// (and other scheme) path segments before exec.
 var validURISegment = regexp.MustCompile(`^[A-Za-z0-9_\-\.]+$`)
 
 // setupHeadlessResult is written to stderr as JSON when --headless is used.
@@ -1283,7 +1281,7 @@ func setupRunReferenceBranch(c *cobra.Command, ctx context.Context) error {
 		return nil
 	}
 
-	// W6: validate each path segment of the URI to prevent injection via shell exec.
+	// Validate each path segment of the URI to prevent injection via shell exec.
 	// Strip the scheme prefix (e.g. "op://") and split the remainder on "/".
 	// Fragments (#) are treated as a separate segment.
 	if segErr := validateURISegments(uri); segErr != nil {
@@ -1347,7 +1345,7 @@ func setupRunReferenceBranch(c *cobra.Command, ctx context.Context) error {
 // matches validURISegment. This prevents injection when the URI is later used
 // in a shell exec (e.g. `op read op://vault/item/field`).
 //
-// W6: called by setupRunReferenceBranch before persistence or exec.
+// It is called by setupRunReferenceBranch before persistence or exec.
 func validateURISegments(uri string) error {
 	// Strip scheme (everything up to and including "://").
 	idx := strings.Index(uri, "://")

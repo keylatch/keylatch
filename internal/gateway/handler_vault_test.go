@@ -363,7 +363,7 @@ func TestGatewayVault_CredentialReachesUpstream(t *testing.T) {
 
 // TestGatewayAuth_KeylatchJWTNotInUpstreamRequest verifies that the Authorization
 // header carrying the Keylatch JWT is removed before the request is forwarded
-// upstream (T02 regression test).
+// upstream.
 func TestGatewayAuth_KeylatchJWTNotInUpstreamRequest(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
@@ -442,7 +442,7 @@ func TestGatewayAuth_KeylatchJWTNotInUpstreamRequest(t *testing.T) {
 	resp.Body.Close()
 
 	if upstreamGotJWT {
-		t.Error("Keylatch JWT was forwarded to upstream — must be stripped before forwarding (T02)")
+		t.Error("Keylatch JWT was forwarded to upstream — must be stripped before forwarding")
 	}
 }
 

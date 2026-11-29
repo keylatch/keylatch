@@ -127,9 +127,9 @@ func RunBackendComplianceTests(t *testing.T, factory func() backend.Backend) {
 			return
 		}
 		if err != nil {
-			// Backends without metadata support return a "not yet implemented"
-			// error; skip rather than fail.
-			t.Skipf("GetMeta not yet implemented on %s backend: %v", b.Name(), err)
+			// Backends without metadata support return an error; skip rather
+			// than fail.
+			t.Skipf("GetMeta is unsupported on %s backend: %v", b.Name(), err)
 			return
 		}
 

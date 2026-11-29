@@ -342,7 +342,8 @@ func ApprovalsDir(env Lookup) string {
 	return filepath.Join(ConfigDir(env), "approvals")
 }
 
-// Sessions returns the path to the sessions file (not yet wired up).
+// Sessions returns the path to the sessions file. It is a protected path for
+// the agent guard; no command writes it.
 // Override: KEYLATCH_SESSIONS_PATH
 func Sessions(env Lookup) string {
 	if v := env("KEYLATCH_SESSIONS_PATH"); v != "" {

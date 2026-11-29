@@ -113,13 +113,9 @@ func (fb *FileBackend) migrateIfFlat(ctx context.Context, canonical string) erro
 		return fmt.Errorf("migrate: SetMeta: %w", err)
 	}
 
-	// Remove the old flat file. If this fails, log a warning but return nil —
-	// the migration is effectively complete (idempotent: next call will skip
-	// because valuePath/1 now exists).
-	if err := os.Remove(flatPath); err != nil && !os.IsNotExist(err) {
-		// Non-fatal: log and continue.
-		_ = err // production code would log here; structured logging is not yet wired up
-	}
+	// Remove the old flat file. A failure is ignored: the migration is complete
+	// (idempotent: the next call skips because valuePath/1 now exists).
+	_ = os.Remove(flatPath)
 
 	return nil
 }

@@ -43,7 +43,7 @@ type proxyDriver struct {
 // Key lifecycle: the caller owns signingKey and is responsible for zeroing it
 // after the driver is no longer needed. The driver retains a reference to the
 // slice but does NOT zero it — zeroing in Run would corrupt the shared backing
-// array and break any subsequent Run calls (W1).
+// array and break any subsequent Run calls.
 func NewProxyDriver(s *proxy.Server, signingKey []byte, storePath, caPath string) Driver {
 	return &proxyDriver{
 		server:     s,

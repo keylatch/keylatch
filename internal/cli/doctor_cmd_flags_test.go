@@ -102,7 +102,7 @@ func TestModes_JSONAndFixColumn(t *testing.T) {
 
 // TestDoctorCmd_RegisteredFlags verifies that the doctor command's flags are registered:
 // --category, --quiet, --json, --verbose, --repair, --yes.
-// Note: --connection was removed (TODO: add when gateway scoping is complete).
+// There is no --connection flag.
 func TestDoctorCmd_RegisteredFlags(t *testing.T) {
 	t.Parallel()
 

@@ -799,7 +799,7 @@ func (c *captureAuditEmitter) Emit(_ context.Context, _ audit.Event) error {
 
 // TestProxyServer_SSRFRejected verifies that a request whose host resolves to a
 // private/loopback IP is rejected with 403 "ssrf_denied" when
-// ResolveAndVerifyEachRequest is enabled (W2).
+// ResolveAndVerifyEachRequest is enabled.
 //
 // The test uses "localhost" as the resolved-to-private-address stand-in since
 // localhost reliably resolves to 127.0.0.1 (loopback), which is in SSRFDenyRanges.

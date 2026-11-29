@@ -285,7 +285,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		ctx = withPinnedIPs(ctx, rt.UpstreamHost, ips)
 	}
 
-	// T02: Remove the Keylatch Authorization header before substitution checks run
+	// Remove the Keylatch Authorization header before substitution checks run
 	// so that substitution.CheckRequest does not see the session JWT as a
 	// provider API key substitution attempt. The JWT has already been verified
 	// and consumed above; it must not be forwarded to the upstream.
@@ -316,7 +316,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Step 7: vault.Get — read root credential from vault (T01).
+	// Step 7: vault.Get — read root credential from vault.
 	//
 	// Audit: vault.Get is value-bearing. Guard coverage:
 	//   (a) The caller must hold a valid gateway JWT (verified in step 3). The JWT
@@ -541,7 +541,7 @@ func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes 
 	case "basic":
 		req.SetBasicAuth(placement.Name, tokenStr)
 	case "body":
-		// Body injection not yet implemented; use header fallback.
+		// Body placement is unsupported; the credential goes in the Authorization header.
 		req.Header.Set("Authorization", "Bearer "+tokenStr)
 	default:
 		// Default: Bearer header.

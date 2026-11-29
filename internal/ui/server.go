@@ -303,7 +303,7 @@ func (s *Server) registerRoutes() {
 		// Experimental feature flag endpoint — value-free, reads env var only.
 		s.mux.HandleFunc("/v1/config/experimental", s.handleExperimental)
 
-		// New wizard and readiness endpoints (T02).
+		// New wizard and readiness endpoints.
 		wizardHandlers := s.opts.WizardHandlers
 		if wizardHandlers == nil {
 			wizardHandlers = &api.WizardHandlers{}

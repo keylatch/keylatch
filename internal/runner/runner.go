@@ -25,7 +25,7 @@ var ErrUnknownRuntime = errors.New("runner: no driver registered for runtime mod
 var ErrGuardDenied = errors.New("runner: guard denied execution")
 
 // ErrModeNotAvailable is returned by a placeholder Driver registered for a mode
-// that is declared but not yet implemented in this release.
+// that is declared but unavailable in this release.
 var ErrModeNotAvailable = errors.New("runner: runtime mode not available in this release")
 
 // Connection describes a named credential connection and the commands

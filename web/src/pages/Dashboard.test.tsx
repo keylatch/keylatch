@@ -351,7 +351,7 @@ describe('Dashboard_NeverRendersCredential', () => {
   })
 })
 
-describe('Dashboard — polling (T03)', () => {
+describe('Dashboard — polling', () => {
   beforeEach(() => {
     MockEventSource.instances = []
     vi.stubGlobal('EventSource', MockEventSource)

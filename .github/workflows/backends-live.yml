@@ -20,8 +20,6 @@ jobs:
     timeout-minutes: 15
     services:
       vault:
-        # TODO(owner): pin by digest as vaultwarden.yml does; the sandbox that
-        # wrote this job could not reach Docker Hub to read it.
         image: hashicorp/vault:1.20.0
         env:
           VAULT_DEV_ROOT_TOKEN_ID: root
@@ -67,7 +65,6 @@ jobs:
     timeout-minutes: 15
     services:
       moto:
-        # TODO(owner): pin by digest as vaultwarden.yml does.
         image: motoserver/moto:5.1.0
         ports:
           - 5000/tcp

@@ -120,13 +120,13 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	// Gather all checks in order.
 	allChecks := gatherChecks(env, probe, runner)
 
-	// Normalise requested categories to lowercase (W8).
+	// Normalise requested categories to lowercase.
 	var normCategories []string
 	for _, c := range opts.Categories {
 		normCategories = append(normCategories, strings.ToLower(strings.TrimSpace(c)))
 	}
 
-	// Validate that every requested category matches at least one known check (W8).
+	// Validate that every requested category matches at least one known check.
 	// Return an error early rather than silently producing an empty report.
 	if len(normCategories) > 0 {
 		matched := false
@@ -142,7 +142,7 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 	}
 
 	// Build full list of check results for OverallOK computation.
-	// Apply category filter before executing each check (W5): skip checks whose
+	// Apply category filter before executing each check: skip checks whose
 	// declared section does not match the requested categories.
 	var allStatuses []Status
 	failedCauses := map[string]bool{}
