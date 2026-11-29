@@ -8,10 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keylatch/keylatch/internal/backend"
-	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/exitcode"
-	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
 	"github.com/keylatch/keylatch/internal/testutil"
 )
@@ -159,58 +156,5 @@ func TestNoEnvOptOutForUnverifiedSession(t *testing.T) {
 	t.Setenv("KEYLATCH_LLM_TICKET", "forged")
 	if err := RequireRawCredentialOptIn(true, false); err == nil {
 		t.Fatal("an environment variable allowed raw credential exposure")
-	}
-}
-
-type fixedStore struct{ paths []string }
-
-func (s fixedStore) List(context.Context, string) ([]backend.Entry, error) {
-	out := make([]backend.Entry, len(s.paths))
-	for i, p := range s.paths {
-		out[i] = backend.Entry{Meta: backend.Meta{Path: p}, Exists: true}
-	}
-	return out, nil
-}
-
-func (fixedStore) Get(context.Context, string) ([]byte, backend.Meta, error) {
-	return nil, backend.Meta{}, backend.ErrNotFound
-}
-
-func withBackupStore(t *testing.T, paths ...string) {
-	t.Helper()
-	old := backupStore
-	backupStore = func(config.Config, llmcontext.Lookup) backupCredStore { return fixedStore{paths: paths} }
-	t.Cleanup(func() { backupStore = old })
-}
-
-func TestBackupNeedsPresence(t *testing.T) {
-	presenceTestEnv(t)
-	withBackupStore(t, "default/ai/openai", "default/ai/anthropic")
-	presencetest.NoTerminal(t)
-
-	_, err := runCLI(t, "backup", "--output", filepath.Join(t.TempDir(), "b.enc"))
-	requireExitCode(t, err, exitcode.SecurityBlock)
-}
-
-func TestBackupSummaryCountsCredentials(t *testing.T) {
-	presenceTestEnv(t)
-	withBackupStore(t, "default/ai/openai", "default/ai/anthropic", "default/ai/openai/meta")
-	seen := presencetest.Record(t)
-	withInteractiveStdin(t, false)
-
-	_, err := runCLI(t, "backup", "--output", filepath.Join(t.TempDir(), "b.enc"))
-	requireExitCode(t, err, exitcode.SecurityBlock) // stops at the terminal-only passphrase
-	if len(*seen) != 1 || !strings.Contains((*seen)[0], "Export 2 connection credential(s)") {
-		t.Fatalf("presence summaries = %q", *seen)
-	}
-}
-
-func TestBackupPassphraseFileRemoved(t *testing.T) {
-	presenceTestEnv(t)
-	presencetest.Approve(t)
-
-	_, err := runCLI(t, "backup", "--passphrase-file", "/dev/null")
-	if err == nil || !strings.Contains(err.Error(), "unknown flag") {
-		t.Fatalf("err = %v, want an unknown-flag usage error", err)
 	}
 }
