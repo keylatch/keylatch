@@ -8,6 +8,7 @@
 package bws
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,9 +56,10 @@ func (ExecRunner) Run(ctx context.Context, env []string, name string, args ...st
 		return nil, err
 	}
 	if code != 0 {
-		// The CLI's own message is useful; it does not echo the token. It is
-		// cut short so a verbose CLI cannot flood an error or a log.
-		return nil, &cliError{code: code, msg: boundedStderr(stderr)}
+		// The CLI's own message is useful. The token is removed before the
+		// cut, so a CLI that echoes it cannot leak it or leave half of it at the
+		// cut, and the cut stops a verbose CLI flooding an error or a log.
+		return nil, &cliError{code: code, msg: boundedStderr(redactToken(stderr, env))}
 	}
 	return out, nil
 }
@@ -72,6 +74,16 @@ func (e *cliError) Error() string { return fmt.Sprintf("exit status %d: %s", e.c
 
 const maxStderr = 512
 
+// redactToken replaces the access token held in env by a marker.
+func redactToken(b []byte, env []string) []byte {
+	for _, e := range env {
+		if tok, ok := strings.CutPrefix(e, "BWS_ACCESS_TOKEN="); ok && tok != "" {
+			b = bytes.ReplaceAll(b, []byte(tok), []byte("[redacted]"))
+		}
+	}
+	return b
+}
+
 func boundedStderr(b []byte) string {
 	s := strings.TrimSpace(string(b))
 	if len(s) > maxStderr {
@@ -82,13 +94,14 @@ func boundedStderr(b []byte) string {
 
 // isNotFound reports whether a CLI failure says the secret does not exist,
 // as opposed to an authentication, network or timeout failure. The bws CLI
-// relays the server's 404 ("[404 Not Found] ... Resource not found").
+// relays the server's 404 as "[404 Not Found]"; a bare "404" elsewhere in the
+// text (a port, an ID) is not one.
 func isNotFound(err error) bool {
-	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	var ce *cliError
+	if !errors.As(err, &ce) {
 		return false
 	}
-	m := strings.ToLower(err.Error())
-	return strings.Contains(m, "404") || strings.Contains(m, "resource not found")
+	return strings.Contains(strings.ToLower(ce.msg), "[404 not found]")
 }
 
 // Options configures a Backend.
