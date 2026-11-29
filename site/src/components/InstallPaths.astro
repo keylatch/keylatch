@@ -69,7 +69,7 @@ const paths = [
 
 <style>
   .lede {
-    color: var(--muted);
+    color: var(--muted-foreground);
     margin-top: 0;
   }
   .cards {
@@ -83,15 +83,15 @@ const paths = [
     flex-direction: column;
     padding: 1.25rem;
     border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface);
+    border-radius: var(--radius-xl);
+    background: var(--card);
   }
   h3 {
     margin: 0 0 0.25rem;
   }
   .blurb {
     margin: 0 0 1rem;
-    color: var(--muted);
+    color: var(--muted-foreground);
   }
   ol {
     margin: 0 0 1rem;
@@ -101,6 +101,8 @@ const paths = [
     margin-top: 0.5rem;
   }
   pre {
+    background: var(--background);
+    border: 1px solid var(--border);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -109,7 +111,7 @@ const paths = [
     padding-top: 0.75rem;
     border-top: 1px solid var(--border);
     font-size: 0.9rem;
-    color: var(--muted);
+    color: var(--muted-foreground);
   }
   .docs-link {
     font-weight: 600;

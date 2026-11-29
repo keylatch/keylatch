@@ -2,6 +2,8 @@
 
 A small static site built with [Astro](https://astro.build). It is separate from `web/` (the product UI) and from the docs in `docs/`. It loads no third-party scripts, fonts, players or analytics.
 
+The look follows the product UI in `web/`: the teal primary on slate from `web/src/styles/index.css`, the logo from `web/src/components/KeylatchLogo.tsx`, and Space Grotesk. The font is bundled from the `@fontsource-variable/space-grotesk` package and served from this site, not from a font CDN.
+
 ## Build
 
 Requires Bun (the version in `packageManager`) and Node.js 22.23 or newer.
@@ -22,6 +24,7 @@ bun run check:origins  # fails if dist references any origin except the docs and
 |------|------------|
 | `src/pages/index.astro` | The page: hero, demo, install paths, quickstart |
 | `src/components/DemoVideo.astro` | The demo video slot (`DEMO-VIDEO-SLOT`) |
+| `src/components/Logo.astro` | The keylatch logo (same SVG as the product UI) |
 | `src/components/InstallPaths.astro` | The three install cards: Container + CLI, CLI only, App |
 | `src/content/quickstart.md` | The quickstart, one short path per install option |
 | `links.mjs` | Every outbound link, and the origins the origin check allows |

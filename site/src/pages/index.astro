@@ -1,5 +1,7 @@
 ---
+import '@fontsource-variable/space-grotesk';
 import DemoVideo from '../components/DemoVideo.astro';
+import Logo from '../components/Logo.astro';
 import InstallPaths from '../components/InstallPaths.astro';
 import { Content as Quickstart } from '../content/quickstart.md';
 import { links } from '../../links.mjs';
@@ -21,7 +23,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
   </head>
   <body>
     <header class="top">
-      <a class="brand" href="/">keylatch</a>
+      <a class="brand" href="/" aria-label="keylatch home"><Logo /></a>
       <nav aria-label="Primary">
         <a href="#install">Install</a>
         <a href="#quickstart">Quickstart</a>
@@ -32,7 +34,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
 
     <main>
       <section class="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">Agents get session tokens, never your keys.</h1>
+        <h1 id="hero-title">Agents get session tokens, never your keys</h1>
         <p class="pitch">{pitch}</p>
         <ul class="values">
           <li><strong>No new secret store.</strong> Keys stay in 1Password or Bitwarden; keylatch keeps vault references.</li>
@@ -65,27 +67,40 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
 </html>
 
 <style is:global>
+  /* Tokens follow the product UI (web/src/styles/index.css): teal primary on slate. */
   :root {
-    --bg: #ffffff;
-    --surface: #f9fafb;
-    --text: #111827;
-    --muted: #4b5563;
-    --border: #e5e7eb;
-    --accent: #4f46e5;
-    --accent-strong: #4338ca;
-    --code-bg: #f3f4f6;
+    --background: #ffffff;
+    --foreground: #0f172a;
+    --card: #f8fafc;
+    --muted: #f1f5f9;
+    --muted-foreground: #64748b;
+    --border: #e2e8f0;
+    --primary: oklch(0.46 0.12 195);
+    --primary-hover: oklch(0.38 0.1 195);
+    --primary-foreground: #f0fdfb;
+    --ring: oklch(0.46 0.12 195);
+    --radius-sm: 0.375rem;
+    --radius: 0.5rem;
+    --radius-xl: 0.75rem;
     color-scheme: light dark;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0b0f19;
-      --surface: #111827;
-      --text: #f3f4f6;
-      --muted: #9ca3af;
-      --border: #1f2937;
-      --accent: #6366f1;
-      --accent-strong: #818cf8;
-      --code-bg: #1f2937;
+      --background: #0f172a;
+      --foreground: #f8fafc;
+      --card: #1e293b;
+      --muted: #1e293b;
+      --muted-foreground: #94a3b8;
+      --border: #334155;
+      --primary: oklch(0.65 0.11 195);
+      --primary-hover: oklch(0.76 0.08 195);
+      --primary-foreground: #0f172a;
+      --ring: oklch(0.65 0.11 195);
+    }
+    .astro-code,
+    .astro-code span {
+      color: var(--shiki-dark) !important;
+      background-color: var(--shiki-dark-bg) !important;
     }
   }
   * {
@@ -94,11 +109,21 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
   html {
     scroll-behavior: smooth;
   }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
   body {
     margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: 'Space Grotesk Variable', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
     line-height: 1.6;
   }
   main,
@@ -109,10 +134,10 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     padding: 0 1rem;
   }
   a {
-    color: var(--accent);
+    color: var(--primary);
   }
   a:hover {
-    color: var(--accent-strong);
+    color: var(--primary-hover);
   }
   pre,
   code {
@@ -121,15 +146,16 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
   }
   pre {
     margin: 0.5rem 0 0;
+    border: 1px solid var(--border);
     padding: 0.6rem 0.75rem;
     overflow-x: auto;
-    border-radius: 8px;
-    background: var(--code-bg);
+    border-radius: var(--radius);
+    background: var(--muted);
   }
   :not(pre) > code {
     padding: 0.1rem 0.3rem;
-    border-radius: 4px;
-    background: var(--code-bg);
+    border-radius: var(--radius-sm);
+    background: var(--muted);
   }
   section {
     padding: 3rem 0;
@@ -155,9 +181,7 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     padding-bottom: 1rem;
   }
   .brand {
-    font-weight: 700;
-    font-size: 1.25rem;
-    color: var(--text);
+    display: inline-flex;
     text-decoration: none;
   }
   .top nav {
@@ -166,14 +190,19 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     gap: 1rem;
   }
   .top nav a {
-    color: var(--muted);
+    color: var(--muted-foreground);
     text-decoration: none;
   }
   .top nav a:hover {
-    color: var(--text);
+    color: var(--foreground);
   }
   .hero {
     padding-top: 2rem;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
   }
   .hero h1 {
     font-size: clamp(2rem, 5vw, 3.25rem);
@@ -202,19 +231,19 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     display: inline-block;
     padding: 0.6rem 1.1rem;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--radius);
     font-weight: 600;
     text-decoration: none;
-    color: var(--text);
+    color: var(--foreground);
   }
   .button.primary {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #fff;
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
   }
   .button.primary:hover {
-    background: var(--accent-strong);
-    color: #fff;
+    background: var(--primary-hover);
+    color: var(--primary-foreground);
   }
   .prose {
     max-width: 48rem;
@@ -231,6 +260,6 @@ const description = 'keylatch keeps your keys in your vault and gives your agent
     border-top: 1px solid var(--border);
   }
   footer a {
-    color: var(--muted);
+    color: var(--muted-foreground);
   }
 </style>

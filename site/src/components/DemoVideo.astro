@@ -32,9 +32,9 @@ const poster = '/poster.svg';
     display: block;
     width: 100%;
     height: auto;
-    border-radius: 12px;
+    border-radius: var(--radius-xl);
     border: 1px solid var(--border);
-    background: #111827;
+    background: #0f172a;
   }
   .poster-link {
     position: relative;
@@ -48,13 +48,13 @@ const poster = '/poster.svg';
     transform: translateX(-50%);
     padding: 0.5rem 1rem;
     border-radius: 999px;
-    background: var(--accent);
-    color: #fff;
+    background: var(--primary);
+    color: var(--primary-foreground);
     font-weight: 600;
     white-space: nowrap;
   }
   .poster-link:hover .poster-cta,
   .poster-link:focus-visible .poster-cta {
-    background: var(--accent-strong);
+    background: var(--primary-hover);
   }
 </style>

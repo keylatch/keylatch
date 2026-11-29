@@ -11,6 +11,7 @@
     "check:origins": "node scripts/check-origins.mjs dist"
   },
   "dependencies": {
+    "@fontsource-variable/space-grotesk": "^5.3.0",
     "astro": "^7.4.13"
   },
   "devDependencies": {

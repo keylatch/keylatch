@@ -11,6 +11,12 @@ export default defineConfig({
   build: {
     inlineStylesheets: 'always',
   },
+  markdown: {
+    // Code blocks follow the color scheme; highlighting is done at build time.
+    shikiConfig: {
+      themes: { light: 'github-light', dark: 'github-dark' },
+    },
+  },
   devToolbar: {
     enabled: false,
   },
