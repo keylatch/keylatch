@@ -231,8 +231,8 @@ func (s *Sessions) live(sc registeredScope) bool {
 //
 // A process proven to descend from no launcher is not an agent here.
 func (s *Sessions) AgentPeer(pid int, cgroup string) bool {
-	if runtime.GOOS == "windows" {
-		return false // Windows sessions classify by job membership
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return false // these sessions classify by the scope stamped on the peer
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
