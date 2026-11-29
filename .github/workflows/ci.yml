@@ -52,7 +52,6 @@ jobs:
               - '!web/**'
               - '!src-tauri/**'
               - '!services/**'
-              - '!site/**'
               - '!Formula/**'
               - '!.husky/**'
               - '!LICENSE'
