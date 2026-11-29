@@ -8,6 +8,8 @@ import {
   Bot,
   Settings,
   Activity,
+  Server,
+  KeyRound,
   Menu,
   X,
 } from 'lucide-react'
@@ -36,6 +38,8 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
   {
     label: 'Configure',
     items: [
+      { to: '/gateway', label: 'Gateway', icon: Server },
+      { to: '/tokens', label: 'Tokens', icon: KeyRound },
       { to: '/agent', label: 'Agent Setup', icon: Bot },
       { to: '/settings', label: 'Settings', icon: Settings },
       { to: '/diagnostics', label: 'Diagnostics', icon: Activity },

@@ -8,6 +8,8 @@ import { AgentSetup } from './pages/AgentSetup'
 import { Settings } from './pages/Settings'
 import { Connections } from './pages/Connections'
 import { Diagnostics } from './pages/Diagnostics'
+import { Gateway } from './pages/Gateway'
+import { Tokens } from './pages/Tokens'
 import { api, DEV_MOCK } from './lib/api'
 
 /**
@@ -77,6 +79,8 @@ export default function App() {
                   <Route index element={<Dashboard />} />
                   <Route path="connections" element={<Connections />} />
                   <Route path="approvals" element={<ApprovalInbox />} />
+                  <Route path="gateway" element={<Gateway />} />
+                  <Route path="tokens" element={<Tokens />} />
                   <Route path="agent" element={<AgentSetup />} />
                   <Route path="settings" element={<Settings />} />
                   <Route path="diagnostics" element={<Diagnostics />} />

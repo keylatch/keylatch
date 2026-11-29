@@ -104,6 +104,24 @@ Each `ProviderCard` shows a coloured status dot in the top-right corner:
 
 The dot polls `GET /api/doctor?connection=<provider>&json=true` on mount and every 60 seconds. Polls are debounced: a new request is never started while one is in flight. Clicking the dot expands an inline table of check results with fix hints.
 
+## Gateway and session tokens
+
+The **Gateway** page (`/gateway`) and the **Tokens** page (`/tokens`) run the default gateway story without a terminal. The first-run wizard walks the same steps: choose a vault backend, connect a provider, start the gateway.
+
+### Vault backend
+
+The wizard and **Settings** list the backends this build enables, read from the server. Choosing one prepares it, saves it as the configured backend and checks it by opening it and reading from it. **Gateway > Check backend** repeats the check later. A backend that needs a terminal to set up (the local file backend on a machine with no OS keyring and no plaintext-identity opt-in asks for a passphrase) reports that and leaves the CLI as the way.
+
+### Gateway
+
+**Start gateway** runs `gateway up` from the sidecar's own executable, so no `keylatch` command has to be installed. It creates the default-deny policy when none exists and the gateway signing key when none exists, then waits for the gateway to answer. A start that fails shows the last lines the gateway logged. The gateway runs in its own session and keeps running when the app closes; **Stop gateway** ends it only after confirming that the process in the PID file is a Keylatch `gateway` command; otherwise it leaves the process and the PID file alone and says so. (On Windows the check covers the executable only.) The page shows the listen address from `KEYLATCH_GATEWAY_LISTEN` or the operator config, `127.0.0.1:7878` by default.
+
+### Session tokens
+
+**Issue token** takes an agent name, the actions to allow, a lifetime of 10, 30 or 60 minutes and a use limit. The allowed actions are the gateway actions of the providers you have connected. Issuing needs approval on the system prompt (polkit on Linux, Touch ID on macOS, Windows Hello on Windows), shown with the agent, actions, lifetime and use limit, as the CLI shows them. Where a system has no such prompt, or the app was started from an agent's session, the app refuses; use `keylatch gateway token create` in a terminal there. The desktop app's session has token-minting scope. In the browser, issuing needs a session opened with `keylatch ui --scope token-minting`; at admin scope the Tokens page lists and revokes tokens but reports that it cannot issue. Each approval, refusal, issue and revoke is written to the audit log.
+
+The token is shown once, as agent settings you can copy for a shell or PowerShell: `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`. The list of active tokens never contains the secret, and the provider key is never sent to the page. **Revoke** ends a token at once.
+
 ## Approval inbox
 
 The **Approval Inbox** page (`/approvals`) lists pending agent approval requests. Each request shows:
@@ -183,5 +201,16 @@ The **Approval policy** radio sets the default action when an agent requests cre
 | `GET` | `/api/pm-browse?pm=op\|aws_sm\|hashivault` | List items from a PM CLI |
 | `GET` | `/api/settings` | Load current settings |
 | `PUT` | `/api/settings` | Update settings (`approval_ttl_seconds`, `advanced_mode`, `operating_mode`, `experimental`, `approval_policy`) |
+| `GET` | `/v1/backends` | List the vault backends this build enables |
+| `GET` | `/api/backend` | The configured backend |
+| `PUT` | `/api/backend` | Prepare, choose and save a backend (`{"backend": "<name>"}`) |
+| `POST` | `/api/backend/check` | Open the configured backend and read from it |
+| `GET` | `/api/gateway` | Gateway state: running, address, URL, active token count (admin scope) |
+| `POST` | `/api/gateway/start` | Start the gateway (admin scope) |
+| `POST` | `/api/gateway/stop` | Stop the gateway (admin scope) |
+| `GET` | `/api/gateway/capabilities` | Actions a token may allow, from connected providers (admin scope) |
+| `GET` | `/api/gateway/tokens` | List active tokens without secrets (admin scope) |
+| `POST` | `/api/gateway/tokens` | Issue a token after system approval; the secret is in this response only (token-minting scope; 404 below it) |
+| `DELETE` | `/api/gateway/tokens/:id` | Revoke a token (admin scope) |
 | `GET` | `/api/doctor` | Run health checks (optionally filtered by `connection=` and `verbose=true`) |
 | `GET` | `/diagnostics` | Diagnostics page — full doctor report with section grouping and quiet-mode toggle |

@@ -180,12 +180,7 @@ pub fn run() {
             log::info!("keylatch-app: startup complete, URL={localhost_url}");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            wizard::bootstrap,
-            wizard::connect_provider,
-            wizard::run_agent,
-            wizard::install_cli,
-        ])
+        .invoke_handler(tauri::generate_handler![wizard::install_cli])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 

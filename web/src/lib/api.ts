@@ -75,9 +75,10 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: R
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
-    message: string
+    /** The response body as sent, so callers can read a server-supplied reason. */
+    public readonly body: string
   ) {
-    super(`API ${status}: ${message}`)
+    super(`API ${status}: ${body}`)
     this.name = 'ApiError'
   }
 }

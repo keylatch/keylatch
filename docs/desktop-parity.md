@@ -3,15 +3,24 @@
 Signed desktop installers for macOS, Windows and Linux are attached to final releases once the
 release pipeline publishes them; see [Desktop app](desktop-app.md#install). This page lists each CLI command and each desktop page and says whether a feature exists on both
 surfaces (`parity`), on the CLI only (`cli-only`) or on the desktop only (`desktop-only`). The
-browser UI that `keylatch ui` opens serves the same pages.
+browser UI that `keylatch ui` opens serves the same pages. The Gateway and Tokens pages need a session
+that may administer: open the browser UI with `keylatch ui --scope admin`, or with
+`keylatch ui --scope token-minting` to issue tokens as well. The default read scope serves status
+only. The desktop app has token-minting scope.
+
+Every step of the default path (choose and check a vault backend, connect a provider, start and
+stop the gateway, issue and revoke a session token, copy the agent settings) is `parity`. What
+remains `cli-only` is labelled Advanced in its rationale or is a developer or scripting tool.
 
 ## Feature matrix
 
 | Feature | CLI command | Desktop page or panel | Status | Rationale |
 |---------|------------|-----------------------|--------|-----------|
 | Doctor and diagnostics | `keylatch doctor` | Diagnostics (`/diagnostics`) | parity | |
-| Setup wizard | `keylatch setup` | First-run wizard (`/first-run`) | parity | Both offer backend selection (external reference or local encrypted storage) and provider connect |
-| Connect a provider | `keylatch connect` | Connections, Add Provider | parity | |
+| Setup wizard | `keylatch setup` | First-run wizard (`/first-run`) | parity | Backend choice and check, provider connect and gateway start in one flow; the backend list comes from the server, so a backend appears when this build enables it |
+| Choose a vault backend | `keylatch bootstrap --backend <name>` | Wizard step 2, Settings, Credential backend | parity | The app sets the backend up, saves it and then checks it. The local `file` backend still needs a terminal when this machine has no OS keyring and no plaintext-identity opt-in, because a passphrase is typed at a prompt |
+| Check the vault backend | `keylatch doctor` | Gateway (`/gateway`), Check backend | parity | The app opens the backend and reads from it; the full doctor report stays on Diagnostics |
+| Connect a provider | `keylatch connect` | Connections, Add Provider; wizard step 3 | parity | |
 | List connections | `keylatch list` | Connections (`/connections`) | parity | |
 | Approval inbox | `keylatch approve list` | Approval Inbox (`/approvals`) | parity | The visual inbox is preferred on the desktop |
 | Approve a request | `keylatch approve <id>` | Approval Inbox, Approve | parity | |
@@ -22,7 +31,16 @@ browser UI that `keylatch ui` opens serves the same pages.
 | Advanced mode toggle | none | Settings, Advanced mode | desktop-only | A visual affordance; power settings are individually addressable by flag and variable on the CLI |
 | Experimental opt-in | `KEYLATCH_EXPERIMENTAL=1` | Settings, Experimental | parity | |
 | Approval policy default | `keylatch policy` | Settings, Approval policy | parity | |
-| Gateway up and down | `keylatch gateway up`, `keylatch gateway down` | none | cli-only | An infrastructure operation suited to the terminal; the desktop shows gateway status |
+| Gateway up and down | `keylatch gateway up`, `keylatch gateway down` | Gateway (`/gateway`), Start and Stop; wizard step 4 | parity | Starting writes the default-deny policy when none exists. The gateway runs in its own session and keeps running when the app closes |
+| Gateway status | `keylatch gateway status` | Gateway (`/gateway`) | parity | Running state, listen address and active token count |
+| Issue a session token | `keylatch gateway token create` | Tokens (`/tokens`), Issue token | parity | A system approval prompt (polkit, Touch ID or Windows Hello) replaces the terminal prompt; without one the app refuses and the CLI is the way. The browser UI needs token-minting scope |
+| List session tokens | `keylatch gateway token list` | Tokens (`/tokens`), Active tokens | parity | Never shows a token's secret |
+| Revoke a session token | `keylatch gateway token revoke` | Tokens (`/tokens`), Revoke | parity | |
+| Copy the agent settings | `keylatch gateway token create` | Tokens (`/tokens`), Copy settings | parity | The gateway URL and token as shell or PowerShell variables, shown once |
+| Gateway logs | `keylatch gateway logs` | none | cli-only | Advanced: log inspection; a start that fails shows the gateway's last lines in the app |
+| Gateway as a service | `keylatch gateway install`, `keylatch gateway systemd` | none | cli-only | Advanced: unattended and boot-time operation is a host administration task |
+| Gateway listen and source settings | `keylatch gateway config` | none | cli-only | Advanced: the app uses the configured address and shows it; changing it can widen exposure and needs a terminal |
+| Policy | `keylatch policy init` | none | cli-only | Advanced: the app creates the default-deny policy when none exists; editing or replacing a policy needs presence in a terminal |
 | Proxy | `keylatch proxy` | none | cli-only | Low-level plumbing |
 | Call | `keylatch call` | none | cli-only | A scripting primitive |
 | Broker | `keylatch broker` | none | cli-only | A background service operation |
@@ -42,7 +60,7 @@ browser UI that `keylatch ui` opens serves the same pages.
 | Migrate | `keylatch migrate` | none | cli-only | A one-time operation |
 | Rollback | `keylatch rollback` | none | cli-only | A CLI and CI operation |
 | Backup | `keylatch backup` | none | cli-only | A CLI or scheduled operation |
-| Token | `keylatch token` | none | cli-only | Token lifecycle for scripts |
+| Token broker | `keylatch token` | none | cli-only | Advanced: broker token lifecycle for scripts |
 | MCP | `keylatch mcp` | none | cli-only | A developer feature |
 | Paths | `keylatch paths` | none | cli-only | Terminal-native |
 | Env | `keylatch env` | none | cli-only | Terminal-native |
@@ -54,7 +72,7 @@ browser UI that `keylatch ui` opens serves the same pages.
 | Versions | `keylatch versions` | none | cli-only | Version management for pinned credentials |
 | Destroy version | `keylatch destroy-version` | none | cli-only | Destructive; CLI only for safety |
 | Check expiry | `keylatch check-expiry` | none | cli-only | An automation use case |
-| Backend | `keylatch backend list` | Wizard step 2 | parity | |
+| Backend | `keylatch backend list` | Wizard step 2, Settings | parity | |
 | Set | `keylatch set` | Settings | parity | |
 | Validate | `keylatch validate` | none | cli-only | Template validation |
 | 1Password commands | `keylatch op-list` | Connections, reference browser | parity | The reference browser gives the same discovery |

@@ -1,6 +1,6 @@
 // StepConnect — provider picker + API key input + inline verification.
 import { useState, useEffect } from "react";
-import { safeInvoke as invoke } from "@/lib/tauri";
+import { errorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,20 +35,23 @@ export function StepConnect({ backend, onSuccess }: StepConnectProps) {
     setStatus("verifying");
     setError("");
     try {
-      const result = await invoke<{ verified: boolean; error?: string }>(
-        "connect_provider",
-        { provider: selected.slug, key, backend }
-      );
-      if (result.verified) {
+      const result = await api.post<{ ok: boolean; error?: string }>("/v1/connect", {
+        provider: selected.slug,
+        api_key: key,
+        backend,
+      });
+      // The key has left the page; do not keep it in state.
+      setKey("");
+      if (result.ok) {
         setStatus("ok");
         onSuccess(selected.slug);
       } else {
         setStatus("error");
-        setError(result.error ?? "Verification failed");
+        setError(result.error ?? "Could not store the key");
       }
     } catch (e) {
       setStatus("error");
-      setError(String(e));
+      setError(errorMessage(e, "Could not store the key"));
     }
   };
 

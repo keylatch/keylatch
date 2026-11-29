@@ -174,7 +174,54 @@ const mockSettingsState = {
   active_backend: 'keychain',
 }
 
+const mockGatewayState = { running: false, pid: 4242, address: '127.0.0.1:7878', url: 'http://127.0.0.1:7878' }
+const mockTokens: Array<{
+  id: string
+  accessor: string
+  actor: string
+  capabilities: string[]
+  issued_at: string
+  expires_at: string
+}> = []
+
+function mockGatewayStatus() {
+  const { running, pid, address, url } = mockGatewayState
+  return { running, ...(running ? { pid } : {}), address, url, active_tokens: mockTokens.length }
+}
+
+/** Handles the gateway, backend and token writes in dev-mock mode. The token is a fixed placeholder, not a credential. */
+function mockGatewayWrite(path: string, body: unknown): unknown | undefined {
+  if (path === '/api/gateway/start' || path === '/api/gateway/stop') {
+    mockGatewayState.running = path.endsWith('start')
+    return mockGatewayStatus()
+  }
+  if (path === '/api/backend') return { ok: true, backend: (body as { backend?: string } | undefined)?.backend }
+  if (path === '/api/backend/check') return { ok: true, backend: mockSettingsState.active_backend }
+  if (path === '/api/gateway/tokens' && body !== null && typeof body === 'object') {
+    const req = body as { actor: string; capabilities: string[]; ttl_minutes: number }
+    const entry = {
+      id: `mock-token-${mockTokens.length + 1}`,
+      accessor: `mock-accessor-${mockTokens.length + 1}`,
+      actor: req.actor,
+      capabilities: req.capabilities,
+      issued_at: addMinutes(0),
+      expires_at: addMinutes(req.ttl_minutes),
+    }
+    mockTokens.push(entry)
+    const token = 'mock-session-token'
+    return { ...entry, token, env: { KEYLATCH_GATEWAY_URL: mockGatewayState.url, KEYLATCH_GATEWAY_TOKEN: token } }
+  }
+  if (path.startsWith('/api/gateway/tokens/')) {
+    const at = mockTokens.findIndex((t) => t.id === path.replace('/api/gateway/tokens/', ''))
+    if (at >= 0) mockTokens.splice(at, 1)
+    return {}
+  }
+  return undefined
+}
+
 export function mockPatch(path: string, body: unknown): unknown | undefined {
+  const gateway = mockGatewayWrite(path, body)
+  if (gateway !== undefined) return gateway
   if (path.startsWith('/api/settings') && body !== null && typeof body === 'object') {
     Object.assign(mockSettingsState, body)
     return { ...mockSettingsState }
@@ -197,6 +244,13 @@ export function mockGet(path: string): unknown | undefined {
 
   if (path.startsWith('/api/settings')) {
     return { ...mockSettingsState }
+  }
+
+  if (path === '/api/backend') return { backend: mockSettingsState.active_backend }
+  if (path === '/api/gateway') return mockGatewayStatus()
+  if (path === '/api/gateway/tokens') return { tokens: [...mockTokens] }
+  if (path === '/api/gateway/capabilities') {
+    return { capabilities: ['anthropic.messages', 'openai.chat.completion', 'openrouter.chat.completion'] }
   }
 
   if (path.startsWith('/api/doctor')) {

@@ -8,7 +8,7 @@ type MockPayload = Record<string, unknown> | undefined
 
 export async function safeInvoke<T>(command: string, payload?: MockPayload): Promise<T> {
   if (USE_MOCKS || !('__TAURI_INTERNALS__' in window)) {
-    return mockInvoke<T>(command, payload)
+    return mockInvoke<T>(command)
   }
 
   return invoke<T>(command, payload)
@@ -23,18 +23,8 @@ export async function safeRelaunch(): Promise<void> {
   await relaunch()
 }
 
-function mockInvoke<T>(command: string, payload?: MockPayload): T {
+function mockInvoke<T>(command: string): T {
   switch (command) {
-    case 'bootstrap':
-      return { ok: true } as T
-    case 'connect_provider':
-      return { verified: Boolean(payload?.key) } as T
-    case 'run_agent':
-      return {
-        exit_code: 0,
-        stdout: 'keylatch: scoped credential injected\nagent command completed',
-        receipt_id: 'receipt-demo-run',
-      } as T
     case 'install_cli':
       return { ok: true } as T
     default:
