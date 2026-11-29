@@ -54,6 +54,8 @@ func SeatbeltProfile(p SeatbeltParams) (string, error) {
 	b.WriteString("(version 1)\n(deny default)\n")
 	b.WriteString("(allow process-fork)\n(allow process-exec)\n(allow signal (target self))\n")
 	b.WriteString("(allow sysctl-read)\n(allow file-read-metadata)\n(allow file-read* (literal \"/\"))\n")
+	// kern.proc* returns the arguments, environment and state of any process of the user.
+	b.WriteString("(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))\n(allow process-info* (target self))\n")
 	for _, s := range machServices {
 		fmt.Fprintf(&b, "(allow mach-lookup (global-name %s))\n", mustQuote(s))
 	}

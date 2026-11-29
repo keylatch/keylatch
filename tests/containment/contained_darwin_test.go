@@ -106,14 +106,16 @@ func TestContainedNestedSandboxEscapesFail(t *testing.T) {
 	if err := os.WriteFile(protected, []byte("planted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	control, _, _ := h.Run(t, []string{"PROBE_PROTECTED=" + h.Probe}, h.Probe, "nested")
+	// Outside the sandbox the same nested command reads the file, so a refusal below comes from the sandbox.
+	control, _, _ := hosttest.RunPlain(t, hosttest.HostEnviron(nil, "PROBE_PROTECTED="+protected), h.Probe, "nested")
 	if strings.TrimSpace(control) != "nested-profile=reached" {
-		hosttest.Unproven(t, "a nested profile cannot even read a project file (%q), so the check proves nothing", control)
+		hosttest.Unproven(t, "the nested profile cannot read the file even without the sandbox (%q), so the check proves nothing", control)
 	}
 	out, errOut, code := h.Run(t, []string{"PROBE_PROTECTED=" + protected}, h.Probe, "nested")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
+	t.Logf("nested sandbox-exec inside the sandbox: %s", strings.TrimSpace(errOut))
 	hosttest.RequireAllBlocked(t, out, 1)
 }
 

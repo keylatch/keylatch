@@ -203,9 +203,13 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 		return nil, err
 	}
 	block := envBlock(env)
+	psa, err := privateProcessSecurity(sid)
+	if err != nil {
+		return nil, err
+	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
-	if err := windows.CreateProcess(app, cmdline, nil, nil, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
+	if err := windows.CreateProcess(app, cmdline, psa, nil, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
 		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
@@ -221,6 +225,25 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 		return nil, err
 	}
 	return c, nil
+}
+
+// privateProcessSecurity is the security of the child's process object. The
+// environment block sits in the process's memory, and the default descriptor
+// lets any process of the same user read it; here the user keeps only the
+// right to wait for the process and query its exit code. The creator's own
+// handle is not subject to this descriptor.
+func privateProcessSecurity(ac *windows.SID) (*windows.SecurityAttributes, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("contained: read the user of the process: %w", err)
+	}
+	const synchronizeAndQueryLimited = "0x101000"
+	sddl := "D:P(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + synchronizeAndQueryLimited + ";;;" + user.User.Sid.String() + ")"
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, fmt.Errorf("contained: build the process security descriptor: %w", err)
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
 }
 
 // pipeEnds makes a pipe whose child end is inheritable; parentReads says which

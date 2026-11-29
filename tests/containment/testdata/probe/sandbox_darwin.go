@@ -31,5 +31,6 @@ func ptrace(pidArg string) {
 // nested reads the file named in PROBE_PROTECTED through a permissive profile of its own.
 func nested() {
 	cmd := exec.Command("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/bin/cat", os.Getenv("PROBE_PROTECTED"))
+	cmd.Stderr = os.Stderr
 	outcome("nested-profile", cmd.Run())
 }
