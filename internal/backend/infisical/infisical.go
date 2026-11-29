@@ -3,13 +3,15 @@
 //
 // Security invariants:
 //   - Never log plaintext secret values; use HMAC of path for audit.
-//   - Access token is cached and refreshed on 401.
+//   - Access token is cached in a zeroable buffer, refreshed on 401 and
+//     wiped on Close.
 package infisical
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +28,27 @@ import (
 var _ backend.Backend = (*InfisicalBackend)(nil)
 
 const defaultBaseURL = "https://app.infisical.com"
+
+// ErrForbidden means Infisical refused the identity access to the secret or
+// project (HTTP 403). It is not "secret not found".
+var ErrForbidden = errors.New("infisical: access denied")
+
+// ErrRateLimited means Infisical throttled the request (HTTP 429).
+var ErrRateLimited = errors.New("infisical: rate limited")
+
+// ErrClosed is returned by a backend used after Close.
+var ErrClosed = errors.New("infisical: backend closed")
+
+// statusErr maps a failed response to an error that names only the status.
+func statusErr(code int) error {
+	switch code {
+	case http.StatusForbidden:
+		return fmt.Errorf("%w: HTTP %d", ErrForbidden, code)
+	case http.StatusTooManyRequests:
+		return fmt.Errorf("%w: HTTP %d", ErrRateLimited, code)
+	}
+	return fmt.Errorf("HTTP %d", code)
+}
 
 // Options configures an InfisicalBackend.
 type Options struct {
@@ -47,7 +70,8 @@ type InfisicalBackend struct {
 	host       string
 
 	mu          sync.Mutex
-	accessToken string
+	accessToken []byte
+	closed      bool
 }
 
 // Open creates and configures an InfisicalBackend.
@@ -140,25 +164,47 @@ func (b *InfisicalBackend) login(ctx context.Context) error {
 	}
 
 	b.mu.Lock()
-	b.accessToken = result.AccessToken
-	b.mu.Unlock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return ErrClosed
+	}
+	wipe(b.accessToken)
+	b.accessToken = []byte(result.AccessToken)
 	return nil
+}
+
+func wipe(p []byte) {
+	for i := range p {
+		p[i] = 0
+	}
+}
+
+// dropToken wipes the cached access token.
+func (b *InfisicalBackend) dropToken() {
+	b.mu.Lock()
+	wipe(b.accessToken)
+	b.accessToken = nil
+	b.mu.Unlock()
 }
 
 // token returns the cached access token, logging in if needed.
 func (b *InfisicalBackend) token(ctx context.Context) (string, error) {
-	b.mu.Lock()
-	tok := b.accessToken
-	b.mu.Unlock()
-	if tok != "" {
+	cached := func() (string, bool, bool) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return string(b.accessToken), len(b.accessToken) > 0, b.closed
+	}
+	tok, ok, closed := cached()
+	if closed {
+		return "", ErrClosed
+	}
+	if ok {
 		return tok, nil
 	}
 	if err := b.login(ctx); err != nil {
 		return "", err
 	}
-	b.mu.Lock()
-	tok = b.accessToken
-	b.mu.Unlock()
+	tok, _, _ = cached()
 	return tok, nil
 }
 
@@ -190,13 +236,13 @@ func (b *InfisicalBackend) doRequest(ctx context.Context, method, endpoint strin
 	// Refresh token and retry on 401.
 	if resp.StatusCode == http.StatusUnauthorized {
 		resp.Body.Close() //nolint:errcheck
-		b.mu.Lock()
-		b.accessToken = ""
-		b.mu.Unlock()
+		b.dropToken()
 		if err := b.login(ctx); err != nil {
 			return nil, fmt.Errorf("token refresh: %w", err)
 		}
-		tok, _ = b.token(ctx)
+		if tok, err = b.token(ctx); err != nil {
+			return nil, fmt.Errorf("token refresh: %w", err)
+		}
 
 		var reqBody2 io.Reader
 		if body != nil {
@@ -237,7 +283,7 @@ func (b *InfisicalBackend) Get(ctx context.Context, name string) ([]byte, backen
 		return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, name)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, backend.Meta{}, fmt.Errorf("infisical Get %q: HTTP %d", name, resp.StatusCode)
+		return nil, backend.Meta{}, fmt.Errorf("infisical Get %q: %w", name, statusErr(resp.StatusCode))
 	}
 
 	raw, err := backend.ReadLimited(resp.Body)
@@ -262,8 +308,9 @@ func (b *InfisicalBackend) Get(ctx context.Context, name string) ([]byte, backen
 	return []byte(result.Secret.SecretValue), m, nil
 }
 
-// Set creates or updates a secret in Infisical.
-// POST /api/v3/secrets/raw/<name>
+// Set creates or updates a secret in Infisical: it PATCHes the existing secret
+// and creates it with a POST when Infisical reports it missing.
+// PATCH|POST /api/v3/secrets/raw/<name>
 func (b *InfisicalBackend) Set(ctx context.Context, name string, value []byte, _ backend.Meta) error {
 	payload := map[string]string{
 		"workspaceId": b.opts.WorkspaceID,
@@ -279,16 +326,30 @@ func (b *InfisicalBackend) Set(ctx context.Context, name string, value []byte, _
 	endpoint := fmt.Sprintf("%s/api/v3/secrets/raw/%s",
 		b.opts.BaseURL, url.PathEscape(name))
 
-	resp, err := b.doRequest(ctx, http.MethodPost, endpoint, body)
-	if err != nil {
-		return fmt.Errorf("infisical Set %q: %w", name, err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return fmt.Errorf("infisical Set %q: HTTP %d", name, resp.StatusCode)
+	for _, method := range []string{http.MethodPatch, http.MethodPost} {
+		status, err := b.write(ctx, method, endpoint, body)
+		if err != nil {
+			return fmt.Errorf("infisical Set %q: %w", name, err)
+		}
+		switch {
+		case status == http.StatusOK || status == http.StatusCreated:
+			return nil
+		case status == http.StatusNotFound && method == http.MethodPatch:
+			continue
+		}
+		return fmt.Errorf("infisical Set %q: %w", name, statusErr(status))
 	}
 	return nil
+}
+
+// write sends one authenticated write and returns the status.
+func (b *InfisicalBackend) write(ctx context.Context, method, endpoint string, body []byte) (int, error) {
+	resp, err := b.doRequest(ctx, method, endpoint, body)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	return resp.StatusCode, nil
 }
 
 // Delete removes a secret from Infisical.
@@ -317,7 +378,7 @@ func (b *InfisicalBackend) Delete(ctx context.Context, name string) error {
 		return fmt.Errorf("%w: %s", backend.ErrNotFound, name)
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("infisical Delete %q: HTTP %d", name, resp.StatusCode)
+		return fmt.Errorf("infisical Delete %q: %w", name, statusErr(resp.StatusCode))
 	}
 	return nil
 }
@@ -339,7 +400,7 @@ func (b *InfisicalBackend) List(ctx context.Context, prefix string) ([]backend.E
 	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("infisical List: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("infisical List: %w", statusErr(resp.StatusCode))
 	}
 
 	raw, err := backend.ReadLimited(resp.Body)
@@ -403,5 +464,12 @@ func (b *InfisicalBackend) DeleteVersioned(_ context.Context, _ string, _ int) e
 	return backend.ErrNotSupported
 }
 
-// Close is a no-op for the infisical backend.
-func (b *InfisicalBackend) Close() error { return nil }
+// Close wipes the cached access token. Later calls fail with ErrClosed.
+func (b *InfisicalBackend) Close() error {
+	b.mu.Lock()
+	b.closed = true
+	wipe(b.accessToken)
+	b.accessToken = nil
+	b.mu.Unlock()
+	return nil
+}
