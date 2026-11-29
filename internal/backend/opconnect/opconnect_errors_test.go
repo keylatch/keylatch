@@ -149,7 +149,6 @@ func TestOPConnectGet_ItemFetchFailures(t *testing.T) {
 		{"server error", "it1", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }, "HTTP 502", false},
 		{"bad json", "it1", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }, "decode response", false},
 		{"truncated body", "it1", func(w http.ResponseWriter, _ *http.Request) { bkocTruncated(w) }, "read response", false},
-		{"invalid item id", "bad\x7fid", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }, "create request", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -204,28 +203,29 @@ func TestOPConnectTransportErrors(t *testing.T) {
 	assert.Contains(t, err.Error(), "op-connect List")
 }
 
-func TestOPConnectInvalidVaultIDRejectedBeforeSending(t *testing.T) {
-	var hits int
-	srv := bkocServe(t, func(w http.ResponseWriter, _ *http.Request) {
-		hits++
-		w.WriteHeader(http.StatusOK)
+func TestOPConnectEscapesVaultAndItemIDs(t *testing.T) {
+	var paths []string
+	srv := bkocServe(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		if r.URL.Path == "/v1/vaults/v/../x/items" {
+			_, _ = w.Write([]byte(`[{"id":"a/../b","title":"k"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"a/../b","title":"k","fields":[{"purpose":"PASSWORD","value":"v"}]}`))
 	})
-	b := bkocOpen(t, srv.URL, "v\x7f")
-	ctx := context.Background()
-
-	err := b.Set(ctx, "a", []byte("v"), backend.Meta{})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
-
-	_, err = b.List(ctx, "")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "create request")
-	assert.Zero(t, hits)
+	b := bkocOpen(t, srv.URL, "v/../x")
+	_, _, err := b.Get(context.Background(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/v1/vaults/v%2F..%2Fx/items", "/v1/vaults/v%2F..%2Fx/items/a%2F..%2Fb"}, paths)
 }
 
 func TestOPConnectSet_SendsConcealedPassword(t *testing.T) {
 	secret := "pw-" + strings.Repeat("z", 12)
 	srv := bkocServe(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 		w.WriteHeader(http.StatusCreated)
@@ -248,7 +248,6 @@ func TestOPConnectDelete_Failures(t *testing.T) {
 		want   string
 	}{
 		{"server error", "it1", http.StatusInternalServerError, "HTTP 500"},
-		{"invalid item id", "bad\x7fid", http.StatusOK, "create request"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

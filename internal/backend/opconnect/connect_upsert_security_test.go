@@ -19,16 +19,31 @@ type stubRoundTripper func(*http.Request) (*http.Response, error)
 
 func (f stubRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// KNOWN-FAILING: Set always issues a create request for a given
-// canonical path instead of looking up an existing item first, so setting
-// the same path twice creates a duplicate item rather than upserting.
+// Setting the same canonical path twice must update the one item, not create
+// a duplicate.
 func TestSecurityRegression_ConnectUpsert(t *testing.T) {
-	creates := 0
+	creates, updates := 0, 0
+	stored := ""
 	c := &http.Client{Transport: stubRoundTripper(func(r *http.Request) (*http.Response, error) {
-		if r.Method == "POST" {
-			creates++
+		reply := func(code int, body string) (*http.Response, error) {
+			return &http.Response{StatusCode: code, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 		}
-		return &http.Response{StatusCode: 201, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+		switch {
+		case r.Method == "POST":
+			creates++
+			stored = "first"
+			return reply(201, "{}")
+		case r.Method == "PUT":
+			updates++
+			return reply(200, "{}")
+		case r.URL.Path == "/v1/vaults/audit/items":
+			if stored == "" {
+				return reply(200, "[]")
+			}
+			return reply(200, `[{"id":"i1","title":"default/ai/test/api_key"}]`)
+		default:
+			return reply(200, `{"id":"i1","title":"default/ai/test/api_key","fields":[{"purpose":"PASSWORD","value":"first"}]}`)
+		}
 	})}
 	b, e := Open(Options{ConnectURL: "https://connect.invalid", Token: "synthetic", VaultID: "audit", HTTPClient: c})
 	if e != nil {
@@ -39,7 +54,7 @@ func TestSecurityRegression_ConnectUpsert(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if creates == 2 {
-		t.Fatal("setting same canonical path twice issued two create requests without lookup or update")
+	if creates != 1 || updates != 1 {
+		t.Fatalf("setting same canonical path twice: %d creates, %d updates; want 1 create then 1 update", creates, updates)
 	}
 }
