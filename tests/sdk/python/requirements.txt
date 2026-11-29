@@ -1,0 +1,2 @@
+# Input for: uv pip compile --generate-hashes --python-version 3.15 requirements.txt -o requirements.lock
+openai==3.60.0

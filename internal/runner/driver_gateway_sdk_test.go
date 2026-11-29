@@ -146,12 +146,14 @@ func TestGatewaySDKDriver_ProviderAPIKeyAbsent(t *testing.T) {
 	require.NoError(t, err)
 
 	output := outBuf.String()
-	// The SDK driver must strip provider API keys declared in InjectionRules.
-	// OPENAI_API_KEY is declared in sdkTmpl() InjectionRules, so it must be absent.
-	assert.NotContains(t, output, "OPENAI_API_KEY",
-		"provider API key env var name must not appear in child environment")
+	// The SDK needs a key to start, so the key variable is set, but to the
+	// session token and never to the provider key.
 	assert.NotContains(t, output, fakeKey,
 		"provider API key value must not appear in child environment")
+	env := mxEnvOf(output)
+	assert.NotEmpty(t, env["KEYLATCH_GATEWAY_TOKEN"])
+	assert.Equal(t, env["KEYLATCH_GATEWAY_TOKEN"], env["OPENAI_API_KEY"],
+		"the SDK key variable carries the session token")
 }
 
 // TestGatewaySDKDriver_RuntimeEnvVar verifies KEYLATCH_RUNTIME is set to gateway_sdk.

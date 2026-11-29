@@ -214,6 +214,7 @@ func TestGatewaySDKDriver_BaseURLVarPerProvider(t *testing.T) {
 		"openrouter": "OPENROUTER_BASE_URL",
 		"my-llm":     "MY_LLM_BASE_URL",
 	}
+	suffix := map[string]string{"openrouter": "/api/v1"}
 	for provider, want := range cases {
 		d := runner.NewGatewaySDKDriver(&mockGatewayServer{addr: "127.0.0.1:18001", running: true}, mxKey(t), filepath.Join(t.TempDir(), "tok.json"))
 		var out bytes.Buffer
@@ -224,7 +225,7 @@ func TestGatewaySDKDriver_BaseURLVarPerProvider(t *testing.T) {
 			Stdin:   strings.NewReader(""),
 		}, registry.ConnectionTemplate{Provider: provider})
 		require.NoError(t, err)
-		assert.Equal(t, "http://127.0.0.1:18001", mxEnvOf(out.String())[want], provider)
+		assert.Equal(t, "http://127.0.0.1:18001/sdk/"+provider+suffix[provider], mxEnvOf(out.String())[want], provider)
 	}
 }
 

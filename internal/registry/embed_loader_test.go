@@ -102,3 +102,14 @@ custom:
 	_, err := loader.LoadAll(context.Background())
 	require.Error(t, err)
 }
+
+func TestValidateTemplateBytes_RejectsUnsupportedAuthPlacement(t *testing.T) {
+	require.NoError(t, registry.ValidateTemplateBytes([]byte(validMinimalTemplate)))
+	for _, in := range []string{"body", "cookie"} {
+		tmpl := validMinimalTemplate + "\nauth_placement:\n  in: " + in + "\n  name: k\n"
+		require.Error(t, registry.ValidateTemplateBytes([]byte(tmpl)), in)
+		loader := &registry.EmbedLoader{FS: fstest.MapFS{"t.yaml": {Data: []byte(tmpl)}}, Tier: registry.TierCore}
+		_, err := loader.LoadAll(context.Background())
+		require.Error(t, err, in)
+	}
+}

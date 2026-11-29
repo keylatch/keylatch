@@ -224,12 +224,12 @@ func TestCompile_UsesSDKPath(t *testing.T) {
 	}
 
 	// SDK route must use the declared sdk_path, not the synthesised fallback.
-	rt, ok := router.Match("POST", "/v1/chat/completions")
+	rt, ok := router.Match("POST", "/sdk/openai/v1/chat/completions")
 	if !ok {
-		t.Error("expected SDK route at /v1/chat/completions (from sdk_path)")
+		t.Error("expected SDK route at /sdk/openai/v1/chat/completions (from sdk_path)")
 	}
-	if ok && rt.SDKPath != "/v1/chat/completions" {
-		t.Errorf("expected SDKPath=/v1/chat/completions, got %q", rt.SDKPath)
+	if ok && rt.SDKPath != "/sdk/openai/v1/chat/completions" {
+		t.Errorf("expected SDKPath=/sdk/openai/v1/chat/completions, got %q", rt.SDKPath)
 	}
 
 	// Synthesised path must NOT be registered when sdk_path is explicitly set.
@@ -367,13 +367,14 @@ func TestSDKDriver_OpenAIChatCompletions_Routes(t *testing.T) {
 		{"GET", "/v1/models", "model_listing"},
 	}
 	for _, tc := range cases {
-		rt, ok := router.Match(tc.method, tc.sdkPath)
+		mounted := "/sdk/openai" + tc.sdkPath
+		rt, ok := router.Match(tc.method, mounted)
 		if !ok {
 			t.Errorf("expected SDK route %s %s (GatewayAction %q)", tc.method, tc.sdkPath, tc.action)
 			continue
 		}
-		if rt.SDKPath != tc.sdkPath {
-			t.Errorf("route %s %s: SDKPath=%q, want %q", tc.method, tc.sdkPath, rt.SDKPath, tc.sdkPath)
+		if rt.SDKPath != mounted {
+			t.Errorf("route %s %s: SDKPath=%q, want %q", tc.method, mounted, rt.SDKPath, mounted)
 		}
 		if rt.Provider != "openai" {
 			t.Errorf("route %s %s: Provider=%q, want openai", tc.method, tc.sdkPath, rt.Provider)
