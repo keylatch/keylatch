@@ -5,9 +5,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newGatewayCmd runs the keylatch gateway commands from this binary. The
-// desktop app bundles only keylatchd, and the UI starts the gateway by running
-// this executable, so the sidecar must be able to serve it.
+// newGatewayCmd runs the keylatch gateway commands from this binary, since the desktop app bundles only keylatchd and starts the gateway by re-running it.
 func newGatewayCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:                "gateway",

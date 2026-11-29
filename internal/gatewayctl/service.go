@@ -12,16 +12,15 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
-	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -32,16 +31,13 @@ import (
 
 const defaultGatewayPort = 7878
 
-// verifyUnsupported is true where the ps probe does not exist; the CLI's
-// `gateway down` signals unverified there too.
-var verifyUnsupported = runtime.GOOS == "windows"
-
 var (
 	// ErrAlreadyRunning is returned by Start when a gateway is up.
 	ErrAlreadyRunning = errors.New("the gateway is already running")
-	// ErrNotVerified is returned by Stop when the process in the PID file
-	// cannot be confirmed as a Keylatch process.
-	ErrNotVerified = errors.New("the process in the gateway PID file could not be confirmed as Keylatch; it was not stopped")
+	// ErrNotVerified is returned by Stop when the PID file's process is not confirmed as the gateway.
+	ErrNotVerified = errors.New("the process in the gateway PID file could not be confirmed as the Keylatch gateway; it was not stopped and its PID file was left in place")
+	// ErrStillRunning is returned by Stop when the gateway ignores the request to exit.
+	ErrStillRunning = errors.New("the gateway did not exit when asked to stop")
 	// ErrPresenceUnavailable means no platform prompt exists to approve a token.
 	ErrPresenceUnavailable = errors.New("this system has no platform approval prompt; issue the token with `keylatch gateway token create` in a terminal")
 
@@ -66,8 +62,10 @@ type Options struct {
 	Exe     string
 	// Backends chooses and checks the vault backend; nil selects the local one.
 	Backends BackendOps
-	// Verify reports whether pid is a Keylatch process; nil selects the ps probe.
+	// Verify reports whether pid is a running `gateway` command of Keylatch; nil selects the platform probe.
 	Verify func(ctx context.Context, pid int) (matched, checked bool)
+	// Record writes an audit event; nil drops them.
+	Record func(ctx context.Context, ev audit.Event)
 }
 
 // Service holds the gateway lifecycle and token operations.
@@ -82,45 +80,52 @@ func New(opts Options) *Service {
 		opts.Backends = LocalBackends{Env: opts.Env}
 	}
 	if opts.Process == nil {
-		opts.Process = execProcess{exe: opts.Exe}
+		opts.Process = execProcess{exe: opts.Exe, env: opts.Env}
 	}
 	if opts.Approve == nil {
-		opts.Approve = platformApprove
+		opts.Approve = func(ctx context.Context, action presence.Action, summary string) error {
+			return platformApprover(presence.New().Platform, func() []llmcontext.Process { return llmcontext.ChainOf(os.Getpid()) })(ctx, action, summary)
+		}
 	}
 	if opts.Verify == nil {
-		opts.Verify = func(ctx context.Context, pid int) (bool, bool) {
-			return gateway.VerifyProcessIdentity(ctx, kexec.DefaultRunner, kexec.Resolve("ps"), pid)
-		}
+		opts.Verify = verifyProcess
 	}
 	return &Service{opts: opts}
 }
 
-// platformApprove accepts only the platform prompt (polkit, Touch ID, Windows
-// Hello) as proof of presence: a window has no terminal to type into. Without
-// that prompt the action is refused, and the harness ancestry check still applies.
-func platformApprove(ctx context.Context, action presence.Action, summary string) error {
-	base := presence.New()
-	if base.Platform == nil {
-		return ErrPresenceUnavailable
+// platformApprover accepts only the platform prompt as approval, since a window has no terminal to type into.
+func platformApprover(platform presence.Method, ancestry func() []llmcontext.Process) func(context.Context, presence.Action, string) error {
+	return func(ctx context.Context, action presence.Action, summary string) error {
+		if platform == nil {
+			return ErrPresenceUnavailable
+		}
+		wrapped := &unavailableIsRefusal{Method: platform}
+		r := &presence.Requirer{
+			Terminal: func() bool { return true },
+			Ancestry: ancestry,
+			Ask:      func(presence.Action, string) (bool, error) { return true, nil },
+			Platform: wrapped,
+			Now:      time.Now,
+		}
+		_, err := r.Require(ctx, action, summary)
+		if err != nil && wrapped.unavailable {
+			return ErrPresenceUnavailable
+		}
+		return err
 	}
-	r := &presence.Requirer{
-		Terminal: func() bool { return true },
-		Ancestry: func() []llmcontext.Process { return llmcontext.ChainOf(os.Getpid()) },
-		Ask:      func(presence.Action, string) (bool, error) { return true, nil },
-		Platform: unavailableIsRefusal{base.Platform},
-		Now:      time.Now,
-	}
-	_, err := r.Require(ctx, action, summary)
-	return err
 }
 
-// unavailableIsRefusal turns "method cannot run here" into a refusal, because
-// with no terminal step the platform prompt is the only check.
-type unavailableIsRefusal struct{ presence.Method }
+// unavailableIsRefusal turns "method cannot run here" into a refusal, as the prompt is the only check.
+type unavailableIsRefusal struct {
+	presence.Method
+	unavailable bool
+}
 
-func (u unavailableIsRefusal) Confirm(ctx context.Context, action presence.Action, summary string) error {
+func (u *unavailableIsRefusal) Confirm(ctx context.Context, action presence.Action, summary string) error {
 	err := u.Method.Confirm(ctx, action, summary)
 	if errors.Is(err, presence.ErrUnavailable) {
+		// Returned as a refusal: Require skips a method that reports itself unavailable.
+		u.unavailable = true
 		return ErrPresenceUnavailable
 	}
 	return err
@@ -251,8 +256,7 @@ func logSince(path string, offset int64) string {
 	return text
 }
 
-// Stop terminates the gateway after confirming the PID file names a Keylatch
-// process. A stale PID file is removed. Stopping a stopped gateway succeeds.
+// Stop ends the gateway once the PID file's process is confirmed as a Keylatch `gateway` command. It reports success only when the process is gone.
 func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -261,11 +265,10 @@ func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 	if !running {
 		return s.Status(), gateway.RemovePID(pidPath)
 	}
-	matched, checked := s.opts.Verify(ctx, pid)
-	switch {
-	case checked && !matched:
-		return s.Status(), gateway.RemovePID(pidPath)
-	case !checked && !verifyUnsupported:
+	if pid == os.Getpid() || pid == os.Getppid() {
+		return s.Status(), ErrNotVerified
+	}
+	if matched, checked := s.opts.Verify(ctx, pid); !checked || !matched {
 		return s.Status(), ErrNotVerified
 	}
 	if err := s.opts.Process.Terminate(pidPath); err != nil {
@@ -273,7 +276,7 @@ func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 	}
 	for range 50 {
 		if _, still := gateway.IsRunning(pidPath); !still {
-			break
+			return s.Status(), nil
 		}
 		select {
 		case <-ctx.Done():
@@ -281,7 +284,20 @@ func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return s.Status(), nil
+	return s.Status(), ErrStillRunning
+}
+
+// ChooseBackend prepares and selects a backend; it shares the lifecycle lock so it cannot interleave with a start.
+func (s *Service) ChooseBackend(ctx context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opts.Backends.Choose(ctx, name)
+}
+
+func (s *Service) record(ctx context.Context, ev audit.Event) {
+	if s.opts.Record != nil {
+		s.opts.Record(ctx, ev)
+	}
 }
 
 // TokenInfo is a token record without its secret.
@@ -381,10 +397,12 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 		}
 	}
 	ttl := time.Duration(req.TTLMinutes) * time.Minute
-	if err := s.opts.Approve(ctx, presence.ActionGatewayToken,
-		fmt.Sprintf("Allow gateway token for %q: %s, ttl %s, max uses %d", req.Actor, strings.Join(req.Capabilities, ", "), ttl, req.MaxUses)); err != nil {
+	summary := fmt.Sprintf("Allow gateway token for %q: %s, ttl %s, max uses %d", req.Actor, strings.Join(req.Capabilities, ", "), ttl, req.MaxUses)
+	if err := s.opts.Approve(ctx, presence.ActionGatewayToken, summary); err != nil {
+		s.record(ctx, presenceEvent(summary, err))
 		return IssuedToken{}, err
 	}
+	s.record(ctx, presenceEvent(summary, nil))
 	key, err := s.opts.SigningKey(false)
 	if err != nil {
 		return IssuedToken{}, fmt.Errorf("gateway signing key: %w", err)
@@ -402,6 +420,9 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 	if err != nil {
 		return IssuedToken{}, err
 	}
+	s.record(ctx, audit.Event{Action: audit.ActionTokenIssue, Outcome: audit.OutcomeOK, Extra: map[string]any{
+		"actor": req.Actor, "capabilities": req.Capabilities, "token_id": t.ID, "accessor": t.Accessor, "caller_kind": string(callerkind.Human),
+	}})
 	return IssuedToken{
 		TokenInfo: info(*t),
 		Token:     jwt,
@@ -412,12 +433,31 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 	}, nil
 }
 
-// Revoke ends a token by id.
-func (s *Service) Revoke(id string) error {
+// presenceEvent is the audit record of one approval attempt, shaped like the CLI's.
+func presenceEvent(summary string, err error) audit.Event {
+	ev := audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeOK, Extra: map[string]any{
+		"operation": string(presence.ActionGatewayToken), "method": "platform", "result": "approved",
+		"digest": presence.Digest(presence.ActionGatewayToken, summary), "caller_kind": string(callerkind.Human),
+	}}
+	if err != nil {
+		ev.Outcome = audit.OutcomeDenied
+		ev.Extra["result"], ev.Extra["reason"] = "denied", err.Error()
+	}
+	return ev
+}
+
+// Revoke ends a token by id. An unknown id returns token.ErrTokenNotFound.
+func (s *Service) Revoke(ctx context.Context, id string) error {
 	key, err := s.opts.SigningKey(false)
 	if err != nil {
 		return fmt.Errorf("gateway signing key: %w", err)
 	}
 	defer clear(key)
-	return token.Revoke(id, paths.GatewayTokens(s.opts.Env), key)
+	if err := token.Revoke(id, paths.GatewayTokens(s.opts.Env), key); err != nil {
+		return err
+	}
+	s.record(ctx, audit.Event{Action: audit.ActionTokenRevoke, Outcome: audit.OutcomeOK, Extra: map[string]any{
+		"token_id": id, "caller_kind": string(callerkind.Human),
+	}})
+	return nil
 }

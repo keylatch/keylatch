@@ -9,6 +9,8 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +44,7 @@ type inProcessGateway struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
+	idle   *exec.Cmd
 }
 
 func (g *inProcessGateway) Launch(_ context.Context, _ string) (<-chan error, func(), error) {
@@ -69,15 +72,27 @@ func (g *inProcessGateway) Launch(_ context.Context, _ string) (<-chan error, fu
 		exited <- srv.Serve(ctx)
 		close(done)
 	}()
-	return exited, cancel, gateway.WritePID(paths.GatewayPID(g.env), selfPID())
+	// The PID file names a separate idle process, as Stop refuses to signal the test itself.
+	idle := exec.Command(os.Args[0])
+	idle.Env = append(os.Environ(), helperEnv+"=sleep")
+	if err := idle.Start(); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	g.mu.Lock()
+	g.idle = idle
+	g.mu.Unlock()
+	return exited, cancel, gateway.WritePID(paths.GatewayPID(g.env), idle.Process.Pid)
 }
 
 func (g *inProcessGateway) Terminate(pidPath string) error {
 	g.mu.Lock()
-	cancel, done := g.cancel, g.done
+	cancel, done, idle := g.cancel, g.done, g.idle
 	g.mu.Unlock()
 	cancel()
 	<-done
+	_ = idle.Process.Kill()
+	_, _ = idle.Process.Wait()
 	return gateway.RemovePID(pidPath)
 }
 
@@ -184,7 +199,7 @@ func TestUIDrivesTheGatewayStoryEndToEnd(t *testing.T) {
 	srv, err := ui.New(ui.ServerOptions{
 		Bind:       "127.0.0.1:0",
 		SigningKey: bytes.Repeat([]byte{7}, 32),
-		Scope:      ui.ScopeAdmin,
+		Scope:      ui.ScopeTokenMinting,
 		Env:        env,
 		Store:      connections.Store(vault),
 		Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {

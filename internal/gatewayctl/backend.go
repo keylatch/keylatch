@@ -60,6 +60,7 @@ func (l LocalBackends) Choose(ctx context.Context, name string) error {
 	if _, err := bootstrap.Run(ctx, bootstrap.Options{Backend: canonical, Env: l.Env, InsecureFileKEK: insecure}); err != nil {
 		return err
 	}
+	// bootstrap only writes a config that does not exist yet, so an existing one still needs the new backend saved.
 	cfg, err := config.Load(paths.Config(l.Env))
 	if err != nil {
 		return err

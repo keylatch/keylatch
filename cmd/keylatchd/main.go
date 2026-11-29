@@ -157,14 +157,16 @@ When run without --from-desktop-shell, behaviour is identical to
 			opts := ui.ServerOptions{
 				Bind:       fmt.Sprintf("127.0.0.1:%d", port),
 				SigningKey: signingKey,
-				Scope:      ui.ScopeAdmin,
-				Demo:       demo,
-				Env:        env,
-				IPCSecret:  ipcSecret,
+				// The sidecar serves the signed-in desktop window; each token still needs the platform prompt.
+				Scope:     ui.ScopeTokenMinting,
+				Demo:      demo,
+				Env:       env,
+				IPCSecret: ipcSecret,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return cli.LoadGatewaySigningKey(env, create) },
-						EnsurePolicy: func() error { return cli.EnsureDefaultPolicy(env) }})
+						EnsurePolicy: func() error { return cli.EnsureDefaultPolicy(env) },
+						Record:       cli.RecordAuditEvent})
 				},
 			}
 			srv, err := ui.New(opts)

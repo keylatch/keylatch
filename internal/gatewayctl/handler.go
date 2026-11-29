@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/presence"
 )
 
@@ -34,7 +35,7 @@ func (s *Service) BackendHandler() http.Handler {
 			if !decode(w, r, &req) {
 				return
 			}
-			if err := s.opts.Backends.Choose(r.Context(), req.Backend); err != nil {
+			if err := s.ChooseBackend(r.Context(), req.Backend); err != nil {
 				fail(w, err)
 				return
 			}
@@ -42,7 +43,7 @@ func (s *Service) BackendHandler() http.Handler {
 		case r.URL.Path == "/api/backend/check" && r.Method == http.MethodPost:
 			name, _ := s.opts.Backends.Current(r.Context())
 			if err := s.opts.Backends.Check(r.Context()); err != nil {
-				reply(w, http.StatusOK, map[string]any{"ok": false, "backend": name, "error": err.Error()})
+				reply(w, http.StatusOK, map[string]any{"ok": false, "backend": name, "error": clip(err.Error())})
 				return
 			}
 			reply(w, http.StatusOK, map[string]any{"ok": true, "backend": name})
@@ -99,7 +100,7 @@ func (s *Service) GatewayHandler() http.Handler {
 				http.NotFound(w, r)
 				return
 			}
-			if err := s.Revoke(id); err != nil {
+			if err := s.Revoke(r.Context(), id); err != nil {
 				fail(w, err)
 				return
 			}
@@ -136,12 +137,30 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// fail maps a service error to a status. Messages are value-free by
-// construction: none of these errors carries a credential.
+const maxErrorLen = 400
+
+// clip turns an error text into one bounded line, so raw multi-line output from a backend or the gateway log never reaches the page whole.
+func clip(msg string) string {
+	var lines []string
+	for _, l := range strings.Split(msg, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	out := strings.Join(lines, " / ")
+	if r := []rune(out); len(r) > maxErrorLen {
+		out = string(r[:maxErrorLen]) + "…"
+	}
+	return out
+}
+
+// fail maps a service error to a status and a clipped message.
 func fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	var unsupported *backend.UnsupportedError
 	switch {
+	case errors.Is(err, token.ErrTokenNotFound):
+		status = http.StatusNotFound
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnknownBackend):
 		status = http.StatusBadRequest
 	case errors.As(err, &unsupported):
@@ -153,5 +172,5 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		status = http.StatusGatewayTimeout
 	}
-	reply(w, status, map[string]string{"error": err.Error()})
+	reply(w, status, map[string]string{"error": clip(err.Error())})
 }

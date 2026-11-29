@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/memory"
 	"github.com/keylatch/keylatch/internal/connections"
@@ -124,6 +125,14 @@ type approver struct {
 	mu        sync.Mutex
 	err       error
 	summaries []string
+	events    []audit.Event
+}
+
+// record keeps the audit events a service writes.
+func (a *approver) record(_ context.Context, ev audit.Event) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.events = append(a.events, ev)
 }
 
 func (a *approver) approve(_ context.Context, _ presence.Action, summary string) error {

@@ -3,9 +3,12 @@ package gatewayctl_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/gatewayctl"
 	"github.com/keylatch/keylatch/internal/presence"
 )
@@ -17,6 +20,7 @@ func newTokenService(t *testing.T, a *approver) *gatewayctl.Service {
 		Store:      connectedStore(t, "openrouter"),
 		SigningKey: fixedKey(t),
 		Approve:    a.approve,
+		Record:     a.record,
 	})
 }
 
@@ -114,13 +118,58 @@ func TestCapabilitiesComeFromConnectedProviders(t *testing.T) {
 	}
 }
 
+func TestRevokeOfAnUnknownTokenIsNotFound(t *testing.T) {
+	svc := newTokenService(t, &approver{})
+	if _, err := svc.Issue(context.Background(), validRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Revoke(context.Background(), "no-such-token"); !errors.Is(err, token.ErrTokenNotFound) {
+		t.Fatalf("Revoke error = %v, want ErrTokenNotFound", err)
+	}
+}
+
+func TestIssueAndRevokeAreAudited(t *testing.T) {
+	a := &approver{}
+	svc := newTokenService(t, a)
+	issued, err := svc.Issue(context.Background(), validRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Revoke(context.Background(), issued.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := map[audit.Action]audit.Outcome{}
+	for _, ev := range a.events {
+		got[ev.Action] = ev.Outcome
+		if strings.Contains(fmt.Sprint(ev.Extra), issued.Token) {
+			t.Errorf("audit event %s carries the token secret", ev.Action)
+		}
+	}
+	for _, want := range []audit.Action{audit.ActionPresenceDecision, audit.ActionTokenIssue, audit.ActionTokenRevoke} {
+		if got[want] != audit.OutcomeOK {
+			t.Errorf("no ok %s event recorded: %v", want, got)
+		}
+	}
+}
+
+func TestARefusedApprovalIsAudited(t *testing.T) {
+	a := &approver{err: presence.ErrDenied}
+	svc := newTokenService(t, a)
+	if _, err := svc.Issue(context.Background(), validRequest()); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	if len(a.events) != 1 || a.events[0].Action != audit.ActionPresenceDecision || a.events[0].Outcome != audit.OutcomeDenied {
+		t.Errorf("events = %+v, want one denied presence decision", a.events)
+	}
+}
+
 func TestRevokeEndsTheToken(t *testing.T) {
 	svc := newTokenService(t, &approver{})
 	issued, err := svc.Issue(context.Background(), validRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.Revoke(issued.ID); err != nil {
+	if err := svc.Revoke(context.Background(), issued.ID); err != nil {
 		t.Fatalf("Revoke: %v", err)
 	}
 	if toks, _ := svc.Tokens(); len(toks) != 0 {

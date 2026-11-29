@@ -109,6 +109,9 @@ func TestTokenRoutes(t *testing.T) {
 	if rec := do(h, http.MethodDelete, "/api/gateway/tokens/a/b", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("nested id = %d, want 404", rec.Code)
 	}
+	if rec := do(h, http.MethodDelete, "/api/gateway/tokens/no-such-token", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown id = %d, want 404", rec.Code)
+	}
 }
 
 func TestIssueFailuresMapToStatuses(t *testing.T) {

@@ -140,7 +140,8 @@ Security notes:
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return LoadGatewaySigningKey(env, create) },
-						EnsurePolicy: func() error { return EnsureDefaultPolicy(env) }})
+						EnsurePolicy: func() error { return EnsureDefaultPolicy(env) },
+						Record:       RecordAuditEvent})
 				},
 			}
 

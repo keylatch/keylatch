@@ -9,12 +9,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/gatewayctl"
@@ -25,6 +28,9 @@ import (
 // /health on the configured address and leaves when told to terminate. In
 // "fail" mode it prints an error and exits, as a gateway without a usable vault does.
 func runHelperGateway() {
+	if os.Getenv(helperEnv) == "sleep" {
+		select {}
+	}
 	if os.Getenv(helperEnv) == "fail" {
 		fmt.Fprintln(os.Stderr, "gateway up: the backend is locked")
 		os.Exit(1)
@@ -131,14 +137,130 @@ func TestStopLeavesAProcessItCannotConfirm(t *testing.T) {
 		SigningKey: fixedKey(t),
 		Verify:     func(context.Context, int) (bool, bool) { return false, true },
 	})
-	if _, err := foreign.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop of a stale PID file: %v", err)
+	if _, err := foreign.Stop(context.Background()); !errors.Is(err, gatewayctl.ErrNotVerified) {
+		t.Fatalf("Stop of another program's PID error = %v, want ErrNotVerified", err)
 	}
-	if _, err := os.Stat(paths.GatewayPID(os.Getenv)); !os.IsNotExist(err) {
-		t.Errorf("the stale PID file must be removed, stat err = %v", err)
+	if _, err := os.Stat(paths.GatewayPID(os.Getenv)); err != nil {
+		t.Errorf("the PID file of a live process must stay: %v", err)
 	}
 	if p, err := os.FindProcess(pid); err != nil || p.Signal(syscall.Signal(0)) != nil {
 		t.Error("a process that is not Keylatch must not be signalled")
+	}
+}
+
+func TestStopRefusesItsOwnAndItsParentProcess(t *testing.T) {
+	svc := useHelperGateway(t, "serve")
+	for name, pid := range map[string]int{"itself": os.Getpid(), "its parent": os.Getppid()} {
+		if err := os.MkdirAll(filepath.Dir(paths.GatewayPID(os.Getenv)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(paths.GatewayPID(os.Getenv), []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Stop(context.Background()); !errors.Is(err, gatewayctl.ErrNotVerified) {
+			t.Errorf("Stop with the PID of %s = %v, want ErrNotVerified", name, err)
+		}
+	}
+}
+
+func TestStopReportsAGatewayThatWillNotExit(t *testing.T) {
+	svc := useHelperGateway(t, "serve")
+	if _, err := svc.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := gateway.IsRunning(paths.GatewayPID(os.Getenv))
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(pid); err == nil {
+			_ = p.Signal(syscall.SIGTERM)
+		}
+	})
+	stubborn := gatewayctl.New(gatewayctl.Options{
+		Env: os.Getenv, SigningKey: fixedKey(t),
+		Process: noTerminate{}, Verify: func(context.Context, int) (bool, bool) { return true, true },
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+	defer cancel()
+	if _, err := stubborn.Stop(ctx); err == nil {
+		t.Fatal("Stop must not report success while the gateway still runs")
+	}
+}
+
+// noTerminate is a Process whose gateway ignores the request to stop.
+type noTerminate struct{}
+
+func (noTerminate) Launch(context.Context, string) (<-chan error, func(), error) {
+	return nil, nil, errors.New("not used")
+}
+func (noTerminate) Terminate(string) error { return nil }
+
+func TestTheGatewayChildGetsTheServicesSettings(t *testing.T) {
+	// The process environment names no config dir; only the service's lookup does.
+	dir := t.TempDir()
+	addr := freeAddr(t)
+	t.Setenv(helperEnv, "serve")
+	t.Setenv("KEYLATCH_CONFIG_DIR", "")
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", "")
+	vars := map[string]string{"KEYLATCH_CONFIG_DIR": dir, "KEYLATCH_GATEWAY_LISTEN": addr}
+	env := func(k string) string { return vars[k] }
+	exe, _ := os.Executable()
+	svc := gatewayctl.New(gatewayctl.Options{
+		Env: env, SigningKey: fixedKey(t), Exe: exe,
+		Verify: func(context.Context, int) (bool, bool) { return true, true },
+	})
+	if _, err := svc.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _, _ = svc.Stop(context.Background()) })
+	if _, err := os.Stat(paths.GatewayPID(env)); err != nil {
+		t.Errorf("the child did not use the service's config dir: %v", err)
+	}
+}
+
+func TestTheProcessProbeFollowsPathsWithSpaces(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("no process probe tests for this system")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "Key Latch")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(dir, "keylatchd")
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copied, data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(helperEnv, "serve")
+	t.Setenv("KEYLATCH_CONFIG_DIR", t.TempDir())
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", freeAddr(t))
+	if err := os.MkdirAll(paths.GatewayDir(os.Getenv), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	start := func(mode string, args ...string) *exec.Cmd {
+		cmd := exec.Command(copied, args...)
+		cmd.Env = append(os.Environ(), helperEnv+"="+mode)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+		return cmd
+	}
+	gw := start("serve", "gateway", "up")
+	other := start("sleep", "ui")
+	time.Sleep(300 * time.Millisecond)
+
+	if matched, checked := gatewayctl.VerifyProcess(context.Background(), gw.Process.Pid); !checked || !matched {
+		t.Errorf("the gateway under a path with a space: matched=%v checked=%v", matched, checked)
+	}
+	if matched, checked := gatewayctl.VerifyProcess(context.Background(), other.Process.Pid); !checked || matched {
+		t.Errorf("a Keylatch process that is not the gateway: matched=%v checked=%v", matched, checked)
 	}
 }
 
