@@ -112,6 +112,12 @@ jobs:
         # this step fails when the configuration is invalid.
         run: |
           set -uo pipefail
-          out=$(goreleaser check 2>&1)
+          # The step shell is `bash -e`; keep the exit status so the output
+          # is printed before deciding.
+          status=0
+          out=$(goreleaser check 2>&1) || status=$?
           printf '%s\n' "$out"
-          grep -q 'configuration is valid' <<<"$out"
+          echo "goreleaser check exit status: $status"
+          if grep -q 'configuration is invalid' <<<"$out" || ! grep -q 'configuration is valid' <<<"$out"; then
+            exit 1
+          fi
