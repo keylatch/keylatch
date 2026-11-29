@@ -59,21 +59,6 @@ func TestPlatformsAdoptAndGateway(t *testing.T) {
 	}
 }
 
-// Each test below is a step that waits for a later package. They stay in the
-// suite as named skips so a missing step is visible, never silent.
-
-func TestPlatformsContainedMode(t *testing.T) {
-	t.Skip("needs W6: the contained tier through the broker")
-}
-
-func TestPlatformsLaunchClassification(t *testing.T) {
-	t.Skip("needs WP19 (Linux), WP20 (macOS), WP21 (Windows): launch with a fake harness classified as agent, and a lost-lineage child counted as agent; WP49 for the fail-closed invariant")
-}
-
-func TestPlatformsServiceCredentials(t *testing.T) {
-	t.Skip("needs WP24 (Windows) and WP50 (macOS): service enroll, release to the service identity, refusal for everyone else; Linux systemd unit identity")
-}
-
 // TestPlatformsNativePresence checks the unsigned broker's own presence method
 // and device root on macOS and Windows, and that installing over a running
 // broker keeps its root readable.
