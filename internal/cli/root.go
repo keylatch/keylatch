@@ -565,27 +565,11 @@ func newRunCmd() *cobra.Command {
 					connCtx := c.Context()
 					connBackend, connTmpl, connPath, connErr := loadConnectionBackend(connCtx, connName)
 					if connErr == nil {
-						// Backend loaded: check existence without decrypting. List is
-						// metadata-only. GetMeta is not used because it reports
-						// ErrNotFound for secrets created without a meta sidecar.
-						// List the parent prefix and match the leaf exactly: LIST on a
-						// leaf is not an existence check on every backend (Vault
-						// answers 404), and siblings like ".../meta2" must not count.
-						// Exit not-found only on a successful List without the exact
-						// path; a List error falls through to the run path. The
-						// backend is not closed here: dispatch caches it for the run
-						// path. The run path still reads this connection record once
-						// (connections.Load); that is accepted.
-						parent := connPath[:strings.LastIndex(connPath, "/")]
-						entries, listErr := connBackend.List(connCtx, parent)
-						found := false
-						for _, e := range entries {
-							if e.Meta.Path == connPath {
-								found = true
-								break
-							}
-						}
-						if listErr == nil && !found {
+						// Backend loaded: check existence without decrypting (see
+						// connectionAbsent). The backend is not closed here: dispatch
+						// caches it for the run path, which still reads this
+						// connection record once (connections.Load); that is accepted.
+						if connectionAbsent(connCtx, connBackend, connName, connPath) {
 							cliErr := NewSecretNotFound("no connection for provider %q — run: keylatch setup %s", connName, connName)
 							fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
 							os.Exit(exitCodeSecretNotFound)

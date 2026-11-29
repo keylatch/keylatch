@@ -137,6 +137,7 @@ func TestRunPreflightMissingConnectionNeverDecrypts(t *testing.T) {
 			assert.Equal(t, exitCodeSecretNotFound, code, stderr)
 			assert.Contains(t, stderr, `no connection for provider "openrouter" — run: keylatch setup openrouter`)
 			assert.Contains(t, calls, "List "+preflightParent)
+			assert.Contains(t, calls, "List default/openrouter")
 			for _, c := range calls {
 				assert.False(t, strings.HasPrefix(c, "Get "), "preflight decrypted: %v", calls)
 			}
@@ -185,12 +186,46 @@ func TestRunPreflightListErrorFallsThrough(t *testing.T) {
 	assert.NotContains(t, stderr, "no connection for provider")
 }
 
-// Siblings sharing the leaf name as a prefix do not count as the connection.
-func TestRunPreflightSiblingPathsDoNotCount(t *testing.T) {
-	f := caNewVault(t, envelope.XChaCha20Poly1305)
-	for _, p := range []string{preflightMetaPath + "2", preflightMetaPath + "data"} {
-		require.NoError(t, newDispatchedStore(f.cfg, f.env).Set(context.Background(), p, []byte(`{}`), backend.Meta{}))
+// fakeLister answers List from a map of prefix -> paths, as a backend with its
+// own listing shape would.
+type fakeLister struct {
+	backend.Backend
+	byPrefix map[string][]string
+	err      error
+}
+
+func (f fakeLister) List(_ context.Context, prefix string) ([]backend.Entry, error) {
+	if f.err != nil {
+		return nil, f.err
 	}
-	code, stderr, _ := preflightRun(t, "run", "openrouter", "--runtime", "gateway_typed", "--no-daemon-start", "--", "true")
-	assert.Equal(t, exitCodeSecretNotFound, code, stderr)
+	var out []backend.Entry
+	for _, p := range f.byPrefix[prefix] {
+		out = append(out, backend.Entry{Meta: backend.Meta{Path: p}, Exists: true})
+	}
+	return out, nil
+}
+
+func TestConnectionAbsentListingShapes(t *testing.T) {
+	ctx := context.Background()
+	const leaf = preflightMetaPath
+	tests := []struct {
+		name   string
+		b      fakeLister
+		path   string
+		absent bool
+	}{
+		{"file shape: full path under the connection directory", fakeLister{byPrefix: map[string][]string{preflightParent: {leaf}}}, leaf, false},
+		{"keychain shape: default/<conn>/<field>, no category, no meta", fakeLister{byPrefix: map[string][]string{"default/openrouter": {"default/openrouter/api_key"}}}, leaf, false},
+		{"vault shape: parent lists the key, leaf LIST is empty", fakeLister{byPrefix: map[string][]string{preflightParent: {preflightParent + "/meta"}}}, leaf, false},
+		{"another connection with a similar name does not count", fakeLister{byPrefix: map[string][]string{preflightParent: {"default/ai/openrouter2/meta"}, "default/openrouter": {"default/openrouter2/api_key"}}}, leaf, true},
+		{"empty listings are a definite absence", fakeLister{}, leaf, true},
+		{"a List error is never an absence", fakeLister{err: errors.New("boom")}, leaf, false},
+		{"a path without a slash does not panic", fakeLister{byPrefix: map[string][]string{"default/openrouter": {"default/openrouter/k"}}}, "meta", false},
+		{"a path without a slash and no entries is absent", fakeLister{}, "meta", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.absent, connectionAbsent(ctx, tc.b, "openrouter", tc.path))
+		})
+	}
 }
