@@ -50,11 +50,6 @@ func TestCredentialScrubberCoversEveryEncoding(t *testing.T) {
 	}
 	forms := map[string]string{
 		"raw":             cred,
-		"base64 std":      base64.StdEncoding.EncodeToString([]byte(cred)),
-		"base64 url":      base64.URLEncoding.EncodeToString([]byte(cred)),
-		"base64 raw url":  base64.RawURLEncoding.EncodeToString([]byte(cred)),
-		"basic std":       base64.StdEncoding.EncodeToString([]byte("svc:" + cred)),
-		"basic raw url":   base64.RawURLEncoding.EncodeToString([]byte("svc:" + cred)),
 		"basic plain":     "svc:" + cred,
 		"query upper hex": url.QueryEscape(cred),
 		"path upper hex":  url.PathEscape(cred),
@@ -75,6 +70,26 @@ func TestCredentialScrubberCoversEveryEncoding(t *testing.T) {
 		assert.Equal(t, "before "+redactor.Marker+" after", got, name)
 	}
 	assert.Equal(t, "nothing here", string(s.bytes([]byte("nothing here"))))
+}
+
+func TestCredentialScrubberCoversBothBase64Alphabets(t *testing.T) {
+	// The bytes encode to '+' and '/' in the std alphabet, so std and URL forms differ.
+	const cred = "k>>>?>?>?z>>?"
+	s := newCredentialScrubber(registry.AuthPlacement{In: "basic", Name: "svc"}, []byte(cred))
+	for _, input := range []string{cred, "svc:" + cred} {
+		std := base64.StdEncoding.EncodeToString([]byte(input))
+		require.NotEqual(t, std, base64.URLEncoding.EncodeToString([]byte(input)), input)
+		forms := map[string]string{
+			"std":     std,
+			"raw std": base64.RawStdEncoding.EncodeToString([]byte(input)),
+			"url":     base64.URLEncoding.EncodeToString([]byte(input)),
+			"raw url": base64.RawURLEncoding.EncodeToString([]byte(input)),
+		}
+		for name, form := range forms {
+			got := string(s.bytes([]byte("a " + form + " b")))
+			assert.Equal(t, "a "+redactor.Marker+" b", got, input+" "+name)
+		}
+	}
 }
 
 func TestCredentialScrubberHeaders(t *testing.T) {
