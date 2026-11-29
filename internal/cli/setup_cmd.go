@@ -491,7 +491,7 @@ func setupStep1DetectPlatform(c *cobra.Command, advanced bool) (string, error) {
 
 	recommended, recDesc := recommendedBackend(exec.LookPath)
 	if recommended == "" {
-		fmt.Fprintf(c.OutOrStdout(), "  No supported password manager CLI found (%s).\n", strings.Join(backend.SupportedManagers(), ", "))
+		fmt.Fprintf(c.OutOrStdout(), "  No 1Password or Bitwarden CLI found. Supported managers: %s (pass --backend).\n", strings.Join(backend.SupportedManagers(), ", "))
 	} else {
 		fmt.Fprintf(c.OutOrStdout(), "  Recommended backend: %s (%s)\n", recommended, recDesc)
 	}

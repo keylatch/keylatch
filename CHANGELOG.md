@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops` are supported backends and open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. Each passes a live compliance suite in CI against a Vault dev server, a Secrets Manager emulator and files written by the `sops` tool. `docs/backends.md` lists what supported requires and why each other backend is not supported yet.
+- `backends.<id>.ambient_credentials` lets `aws-sm`, `gcp-sm` and `azure-kv` use their SDK's default credential chain (instance role, workload identity, SSO, a profile). `KEYLATCH_AWS_SM_ENDPOINT` points `aws-sm` at a VPC endpoint or emulator.
+
+### Changed
+
+- **Breaking:** `vault`, `aws-sm`, `doppler`, `infisical`, `op-connect` and `azure-kv` refuse plain `http` to a host that is not loopback, and no backend follows an HTTP redirect with its token.
+- **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
+- **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.
+- `vault` refuses a multi-field secret with no `value` field instead of returning a field chosen by map order, maps not-found by response status, validates paths and walks sub-folders in `List`.
+- `aws-sm` restores a secret scheduled for deletion when it is set again, reports it as not found until then, and stores non-UTF-8 values as binary.
+- `sops` reports a missing file as a configuration error and wipes its age identity on close.
+- `bws` reports an authentication or network failure as such instead of as a missing secret.
+- Networked backends cap response bodies at 4 MiB.
+
 ## [0.9.10] - 2026-11-28
 
 ### Added

@@ -352,4 +352,6 @@ func TestBoundedStderr(t *testing.T) {
 
 type errRunner struct{ err error }
 
-func (r errRunner) Run(context.Context, []string, string, ...string) ([]byte, error) { return nil, r.err }
+func (r errRunner) Run(context.Context, []string, string, ...string) ([]byte, error) {
+	return nil, r.err
+}

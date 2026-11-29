@@ -5,12 +5,12 @@ since: 1.0.0
 
 # Moving off the file backend
 
-Keylatch sits between a password manager and an agent. It is not a password manager, so its own encrypted `file` store is not a supported backend. Only `op` (1Password CLI) and `bw` (Bitwarden CLI, including Vaultwarden) are.
+Keylatch sits between a password manager and an agent. It is not a password manager, so its own encrypted `file` store is not a supported backend. The supported backends are `op` (1Password CLI), `bw` (Bitwarden CLI, including Vaultwarden), `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops`.
 
 If your `config.json` already says `backend: file` (or another unsupported backend), commands now stop with:
 
 ```
-backend "file" is not supported (unavailable). Supported managers: bw, op. To keep using it for now, set KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file; to move off it, see docs/backends/moving-off-file.md
+backend "file" is not supported (unavailable). Supported managers: bw, op, vault, aws-sm, sops. To keep using it for now, set KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file; to move off it, see docs/backends/moving-off-file.md
 ```
 
 Nothing is deleted. Your vault stays where it is. The message names the backend and says whether the opt-in applies to it; `keychain`, `op-connect`, `keeper` and `proton-pass` say they cannot be enabled and link to [backends that cannot be enabled](#backends-that-cannot-be-enabled).
@@ -23,7 +23,7 @@ Name the backend in the opt-in variable in the environment of every Keylatch pro
 export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
 ```
 
-The value is a comma-separated list of backend names. It works only for backends the manifest marks as opt-in (`file`, `lastpass`, `vault`, `aws-sm`, `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `bws`, `sops`); `keychain`, `proton-pass`, `keeper` and `op-connect` stay refused whatever the environment says. `keylatch gateway systemd install|print` and `keylatch gateway install` copy the opt-in from the environment they run in into the unit (`Environment=`) or the LaunchAgent (`EnvironmentVariables`), so the gateway service keeps opening the backend after an upgrade. Set the variable when you run them, and reinstall the service on an existing install. The keylatchd LaunchAgent that `keylatch gateway install` writes without flags does the same. Each process prints one notice to stderr saying what is unproven. `keylatch doctor` reports the backend as a warning while the opt-in is on and as a failure without it. Agent sessions never inherit the variable (`KEYLATCH_*` variables are stripped from child environments).
+The value is a comma-separated list of backend names. It works only for backends the manifest marks as opt-in (`file`, `lastpass`, `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `bws`); `keychain`, `proton-pass`, `keeper` and `op-connect` stay refused whatever the environment says. `keylatch gateway systemd install|print` and `keylatch gateway install` copy the opt-in from the environment they run in into the unit (`Environment=`) or the LaunchAgent (`EnvironmentVariables`), so the gateway service keeps opening the backend after an upgrade. Set the variable when you run them, and reinstall the service on an existing install. The keylatchd LaunchAgent that `keylatch gateway install` writes without flags does the same. Each process prints one notice to stderr saying what is unproven. `keylatch doctor` reports the backend as a warning while the opt-in is on and as a failure without it. Agent sessions never inherit the variable (`KEYLATCH_*` variables are stripped from child environments).
 
 ## Move to `op` or `bw`
 
@@ -65,7 +65,7 @@ No command copies values out of the file vault: `keylatch get` does not print ra
 
 ## Other opt-in backends
 
-`vault`, `aws-sm`, `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `bws`, `sops` and `lastpass` are not password managers Keylatch supports. They keep working as a configured backend while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names them, as described above. To move off one, connect the provider again against `op` or `bw` (steps above). To keep the secret where it is, store only a reference: `keylatch connect <provider> --provider-ref <field>=aws-sm://...` or `hashivault://...` resolves it at use time without making that store the backend; see [external references](external-references.md).
+`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `bws` and `lastpass` are not yet supported; [backends.md](../backends.md#support-status) gives the reason for each. They keep working as a configured backend while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names them, as described above. To move off one, connect the provider again against a supported backend (steps above). To keep the secret where it is, store only a reference: `keylatch connect <provider> --provider-ref <field>=aws-sm://...` or `hashivault://...` resolves it at use time without making that store the backend; see [external references](external-references.md).
 
 ## Backends that cannot be enabled
 

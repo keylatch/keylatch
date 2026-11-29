@@ -121,6 +121,7 @@ var backendMeta = map[string]struct{ display, hint string }{
 	"bw":         {"Bitwarden CLI", "Install: brew install bitwarden-cli"},
 	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch backend vault` (root-of-trust key-wrapping)"},
 	"aws-sm":     {"AWS Secrets Manager", ""},
+	"sops":       {"SOPS (age)", "Decrypted in memory; no sops binary needed"},
 	"op-connect": {"1Password Connect", ""},
 	"gcp-sm":     {"GCP Secret Manager", ""},
 	"azure-kv":   {"Azure Key Vault", ""},
@@ -201,6 +202,8 @@ func isBackendAvailable(name, hint string) bool {
 	// Networked backends — no local binary required.
 	switch name {
 	case "vault", "aws-sm", "op-connect", "gcp-sm", "azure-kv", "doppler", "infisical":
+		return true
+	case "sops": // decrypted in process; no binary
 		return true
 	case "file", "keychain", "memory":
 		return true

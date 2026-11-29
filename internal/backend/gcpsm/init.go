@@ -14,7 +14,7 @@ import (
 // GCPConfig holds the typed configuration for the GCP Secret Manager backend.
 type GCPConfig struct {
 	ProjectID   string `mapstructure:"project_id"`
-	Credentials string `mapstructure:"credentials_json"` // path to SA JSON
+	Credentials string `mapstructure:"credentials_json"`    // path to SA JSON
 	Ambient     string `mapstructure:"ambient_credentials"` // set from backends.gcpsm.ambient_credentials
 }
 

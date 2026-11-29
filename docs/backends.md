@@ -5,12 +5,49 @@ since: 0.1.0
 
 # Backends
 
-> The full backend quick-reference is now at:
-> **[docs/backends/index.md](backends/index.md)**
+Setup for each backend is in **[docs/backends/index.md](backends/index.md)**. This page says which backends are supported, what "supported" means, and why each other backend is not.
 
-The index covers:
+`keylatch backend list` prints the same tiers; they come from the support manifest (`internal/manifest/manifest.go`).
 
-- Capabilities matrix for all backends (encrypted, biometric, team sharing, offline, required binary)
-- Full setup snippets for `op` and `bw`
-- One-liner references with docs links for the other backends
-- Diagnostics and backend switching instructions
+## What a supported backend has passed
+
+A backend opens without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` only when all of these hold:
+
+| | Requirement |
+|---|---|
+| Compliance | `internal/backendtest` compliance suites pass against a hermetic fake in `go test ./...`, and the live suite (`backendtest.RunLiveCompliance`) passes against the real tool or a disposable copy of the service in CI. The live suite checks not-found, round trip, an overwrite read by a second instance (no stale cache), delete then re-create, metadata-only listing, and that errors never carry a stored value. |
+| Credentials | The credential comes only from `keylatch backend login` (`credential_ref`, wrapped by the KEK) or, when the config allows it, the environment. A vendor SDK may not pick one up by itself: Vault SDK variables are ignored, and the AWS, Google and Azure default chains are used only with `backends.<id>.ambient_credentials`. |
+| Transport | `https` is required except to a loopback host; redirects are not followed with a token; response bodies are capped at 4 MiB. |
+| Errors | Not-found is decided from the service's status code or error type, never confused with permission denied. Error text names paths, never values or tokens. |
+| Storage | No value or token is written to disk; values are read live on every `Get`. |
+| Docs | A setup section, the tier here and in the README, and the security notes. |
+
+## Support status
+
+| Backend | Tier | Live suite in CI | Why it has this tier |
+|---|---|---|---|
+| `op` | supported | nightly, real account | 1Password CLI. |
+| `bw` | supported | per PR, disposable Vaultwarden | Bitwarden CLI, including Vaultwarden. |
+| `vault` | supported | per PR, Vault dev server (KV v1, KV v2, AppRole) | Meets the bar above. |
+| `aws-sm` | supported | per PR, moto Secrets Manager emulator | Meets the bar above. |
+| `sops` | supported | per PR, files written by the `sops` tool | Meets the bar above; read-only. |
+| `gcp-sm` | opt-in | none | Google publishes no Secret Manager emulator, so there is no live suite until a test project runs one nightly. A path with `/` does not map to a valid secret name. |
+| `azure-kv` | opt-in | none | No official emulator. Set after Delete fails while the secret is soft-deleted, and names outside `[0-9a-zA-Z-]` are not checked. |
+| `doppler` | opt-in | none | Cloud only. Delete and List have been checked against a fake only; no live suite until a test workplace runs one nightly. |
+| `infisical` | opt-in | none | Set can create but not update a secret; no live suite against a self-hosted server yet. |
+| `bws` | opt-in | none | Bitwarden Secrets Manager is cloud only (Vaultwarden does not implement it); no live suite until a test organization runs one nightly. |
+| `op-connect` | refused | none | Set creates a duplicate item instead of updating (a known-failing security test), and a title shared by several items resolves to the first. Use `op`. |
+| `file` | opt-in | — | Keylatch's own encrypted store, not a password manager: kept for existing installs and tests; recovery, integrity and migration are unproven. See [moving off the file backend](backends/moving-off-file.md). |
+| `lastpass` | opt-in, deprecated | — | The `lpass` CLI keeps its own session that an agent can call directly, so Keylatch cannot broker it. |
+| `keeper`, `proton-pass` | refused | — | Same vendor-CLI session problem, and their caches hand out a shared byte slice that a caller's wipe corrupts. |
+| `keychain` | refused | — | The macOS Keychain stays a key store for the `file` backend's vault identity, not a backend. |
+
+An opt-in backend opens only while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names it; see [moving off the file backend](backends/moving-off-file.md#other-opt-in-backends). To keep a secret in one of them without making it the backend, store a reference with `--provider-ref` ([external references](backends/external-references.md)).
+
+## Changes in this release that may need action
+
+- `vault`, `doppler`, `infisical`, `op-connect` and `aws-sm` endpoints must use `https` unless the host is loopback.
+- `vault` no longer reads `VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE` or `VAULT_SKIP_VERIFY` through the Vault SDK. Store the token with `keylatch backend login vault`, or allow environment credentials (`KEYLATCH_VAULT_TOKEN`, `VAULT_TOKEN`) with `backends.vault.allow_env_credentials`.
+- `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential need `backends.<id>.ambient_credentials: true` to use an instance role, workload identity, SSO or a profile. `AWS_ENDPOINT_URL` no longer redirects `aws-sm`; use `KEYLATCH_AWS_SM_ENDPOINT`.
+- A `vault` secret with several fields and no `value` field is refused instead of returning an arbitrary field.
+- A missing `sops` file is reported as a configuration error, not a missing secret.

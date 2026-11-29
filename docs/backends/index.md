@@ -5,7 +5,7 @@ since: 0.1.0
 
 # Backends
 
-Keylatch supports 14 credential store backends. Choose the one that fits your environment.
+Keylatch has 16 credential store backends. Five are supported: `op`, `bw`, `vault`, `aws-sm` and `sops`. The others open only with `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` or not at all; [backends.md](../backends.md) gives the reason for each and what "supported" requires.
 
 Set the active backend:
 
@@ -40,7 +40,7 @@ keylatch config set backend <name>
 
 ---
 
-## Setup — top 4 backends
+## Setup
 
 ### `file` — Encrypted file (unsupported, opt-in)
 
@@ -143,30 +143,66 @@ A path `work/deploy/api_key` is then created with the organization ID and the ID
 
 ---
 
-## Setup — remaining 10 backends
+### `vault` — HashiCorp Vault KV
 
-For the remaining backends, set `KEYLATCH_BACKEND=<key>` and consult the provider's own documentation for authentication setup.
+Reads and writes a KV v2 mount (default `secret`) or a KV v1 mount. Every `Get` reads Vault; nothing is cached. A secret is stored under the field `value`; a secret with one string field is read as that field, and one with several fields and no `value` is refused rather than guessed.
+
+```bash
+keylatch backend login vault                     # token, or AppRole role_id + secret_id
+keylatch config set backends.vault.credential_ref vault
+export KEYLATCH_VAULT_ADDR=https://vault.example.com:8200
+keylatch config set backend vault
+```
+
+| Env var | Purpose |
+|---------|---------|
+| `KEYLATCH_VAULT_ADDR` (`VAULT_ADDR`) | Server URL; `https` unless loopback. Default `http://127.0.0.1:8200` |
+| `KEYLATCH_VAULT_MOUNT` | KV mount (default `secret`) |
+| `KEYLATCH_VAULT_KV_VERSION` | `1` or `2` (default `2`) |
+| `KEYLATCH_VAULT_NAMESPACE` (`VAULT_NAMESPACE`) | Vault Enterprise namespace |
+
+The Vault SDK's own variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_SKIP_VERIFY`, `VAULT_CACERT`, ...) are ignored, so a token in the environment is used only through `backends.vault.allow_env_credentials`. An AppRole token is revoked when the backend closes. Delete on KV v2 soft-deletes the latest version, which Vault can undelete. `List` walks sub-folders and returns at most 10,000 paths.
+
+### `aws-sm` — AWS Secrets Manager
+
+```bash
+keylatch backend login aws-sm                    # access_key_id + secret_access_key
+keylatch config set backends.awssm.credential_ref aws-sm
+export KEYLATCH_AWS_SM_REGION=eu-west-1
+keylatch config set backend aws-sm
+```
+
+On EC2, ECS, EKS or with SSO, skip the login and let the AWS SDK chain supply credentials by setting `"backends": {"awssm": {"ambient_credentials": true}}` in `config.json`. Without a stored key pair and without that setting the backend refuses to open. With a stored key pair no profile, SSO cache or `AWS_*` variable is read.
+
+| Env var | Purpose |
+|---------|---------|
+| `KEYLATCH_AWS_SM_REGION` (`AWS_REGION`) | Region (required) |
+| `KEYLATCH_AWS_SM_ENDPOINT` | Endpoint override (VPC endpoint, emulator); `https` unless loopback. `AWS_ENDPOINT_URL` is ignored |
+| `KEYLATCH_AWS_SM_FORCE_DELETE` | `true` deletes without the recovery window |
+
+A secret name uses letters, digits and `/_+=.@-`. Delete keeps the AWS recovery window by default; setting the same name again restores the secret first. A value that is not UTF-8 is stored as `SecretBinary`.
+
+### Opt-in and refused backends
+
+These need `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<key>` (or cannot be enabled at all); see [backends.md](../backends.md#support-status) for why. `gcp-sm` and `azure-kv` use their SDK's default credential chain only with `backends.<id>.ambient_credentials: true`.
 
 | Backend | Config key | Docs |
 |---------|-----------|------|
 | ProtonPass | `proton-pass` | [proton.me/pass](https://proton.me/pass) |
 | Keeper | `keeper` | [docs.keeper.io](https://docs.keeper.io/developer-and-api-documentation) |
 | LastPass | `lastpass` | [support.lastpass.com](https://support.lastpass.com/s/article/lastpass-command-line-application) |
-| HashiCorp Vault | `vault` | [vaultproject.io](https://developer.hashicorp.com/vault/docs) |
-| AWS Secrets Manager | `aws-sm` | [AWS docs](https://docs.aws.amazon.com/secretsmanager/latest/userguide/) |
 | 1Password Connect | `op-connect` | [1Password Connect docs](https://developer.1password.com/docs/connect/) |
 | GCP Secret Manager | `gcp-sm` | [GCP docs](https://cloud.google.com/secret-manager/docs) |
 | Azure Key Vault | `azure-kv` | [Azure docs](https://learn.microsoft.com/en-us/azure/key-vault/) |
 | Doppler | `doppler` | [doppler.com/docs](https://docs.doppler.com) |
 | Infisical | `infisical` | [infisical.com/docs](https://infisical.com/docs) |
 | Bitwarden Secrets Manager | `bws` | [bitwarden.com/help/secrets-manager-cli](https://bitwarden.com/help/secrets-manager-cli/) |
-| SOPS | `sops` | [getsops.io](https://getsops.io/docs/) |
 
 ---
 
 ## Read-only backends for machine secrets
 
-Two backends read secrets that a team already keeps elsewhere. Both are read-only: Keylatch never writes to them, and a `keylatch set` against them is refused.
+Two backends read secrets that a team already keeps elsewhere: `sops` (supported) and `bws` (opt-in). Both are read-only: Keylatch never writes to them, and a `keylatch set` against them is refused.
 
 ### `bws` — Bitwarden Secrets Manager
 
@@ -184,7 +220,7 @@ Writes are refused because `bws secret create` takes the value as an argument, w
 
 ### `sops` — SOPS files encrypted to age
 
-The daemon decrypts a SOPS file in memory with an age identity it holds, returns the one value asked for and wipes the rest. The plaintext is never written to disk and no `sops` or `age` binary is run. JSON, YAML and dotenv files are read.
+The daemon decrypts a SOPS file in memory with an age identity it holds, returns the one value asked for and wipes the rest; the identity is wiped when the backend closes. The plaintext is never written to disk and no `sops` or `age` binary is run. JSON, YAML and dotenv files are read.
 
 ```bash
 keylatch backend login sops                      # stores the age identity (AGE-SECRET-KEY-1...)
@@ -193,7 +229,7 @@ export KEYLATCH_SOPS_FILE=/srv/app/secrets.enc.yaml
 
 A path is the key path in the file: `db/password` for nested files, `API_KEY` for dotenv, `hosts/0` for a list element. `list` shows the key paths without decrypting anything.
 
-Limits: only age recipients are read (not KMS, PGP, passphrase or plugin recipients). The whole-file MAC is verified, so a value that was removed, added or reordered after SOPS wrote the file is refused; files written with `sops --mac-only-encrypted` cannot be verified here and are refused unless `verify_mac` is set to `false`. Encrypted comments are accepted.
+A missing file is reported as a configuration error, not as a missing secret. A key whose name contains `/` cannot be addressed by a path and is not listed. Limits: only age recipients are read (not KMS, PGP, passphrase or plugin recipients). The whole-file MAC is verified, so a value that was removed, added or reordered after SOPS wrote the file is refused; files written with `sops --mac-only-encrypted` cannot be verified here and are refused unless `verify_mac` is set to `false`. Encrypted comments are accepted.
 
 ---
 
