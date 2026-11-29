@@ -144,7 +144,7 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 		}
 		return brokerapi.Response{OK: true, Bundle: &b}
 	case brokerapi.OpPolicyAccept:
-		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.Accept(req.Files, req.Digest()) })
+		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.AcceptBase(req.Files, req.Digest(), req.Base) })
 	case brokerapi.OpPolicyImport:
 		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.Import(*req.Bundle, req.Digest()) })
 	case brokerapi.OpAuditHead:

@@ -179,7 +179,7 @@ process of your account could have read it.`,
 			if err != nil {
 				return err
 			}
-			src := newUserSource(c, env)
+			src := &adoptRecorder{userSource: newUserSource(c, env)}
 			res, err := brokerd.Adopt(c.Context(), src, bc, nil)
 			if err != nil {
 				if errors.Is(err, brokerd.ErrVerify) {
@@ -199,6 +199,12 @@ process of your account could have read it.`,
 			}
 			for _, p := range res.RotateUpstream {
 				fmt.Fprintf(c.OutOrStdout(), "rotate recommended: %s\n", p)
+			}
+			if cmds := src.hostAllowCommands(); len(cmds) > 0 {
+				fmt.Fprintln(c.OutOrStdout(), "the default policy denies a process outside any agent scope (a host caller); run these only for connections you use from your own shell:")
+				for _, cmd := range cmds {
+					fmt.Fprintf(c.OutOrStdout(), "  %s\n", cmd)
+				}
 			}
 			return nil
 		},

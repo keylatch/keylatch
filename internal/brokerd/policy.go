@@ -98,9 +98,20 @@ func keyIDOf(pub ed25519.PublicKey) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// ErrPolicyChanged means an accept was made against a policy that is no longer
+// the one in force.
+var ErrPolicyChanged = errors.New("the policy changed since it was read; run the command again")
+
 // Accept stores files as the partition's policy and signs them. presenceDigest
 // is the digest of the proof that approved the change.
 func (p *PolicyStore) Accept(files map[string][]byte, presenceDigest string) error {
+	return p.AcceptBase(files, presenceDigest, "")
+}
+
+// AcceptBase is Accept for a change made against the policy that
+// brokerapi.PolicyBase(files) names; it refuses with ErrPolicyChanged when the
+// policy in force differs. An empty base accepts whatever is in force.
+func (p *PolicyStore) AcceptBase(files map[string][]byte, presenceDigest, base string) error {
 	if err := brokerValidate(files); err != nil {
 		return err
 	}
@@ -112,20 +123,17 @@ func (p *PolicyStore) Accept(files map[string][]byte, presenceDigest string) err
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err := os.RemoveAll(filepath.Join(p.Dir, policyDir)); err != nil {
-		return fmt.Errorf("brokerd: %w", err)
-	}
-	if err := os.Remove(filepath.Join(p.Dir, sigFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("brokerd: %w", err)
-	}
-	for name, body := range files {
-		dst := filepath.Join(p.Dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	if base != "" {
+		current, err := p.onDisk()
+		if err != nil {
 			return fmt.Errorf("brokerd: %w", err)
 		}
-		if err := os.WriteFile(dst, body, 0o600); err != nil {
-			return fmt.Errorf("brokerd: %w", err)
+		if brokerapi.PolicyBase(current) != base {
+			return ErrPolicyChanged
 		}
+	}
+	if err := p.replaceFiles(files); err != nil {
+		return err
 	}
 	hashes := hashFiles(files)
 	sig := policySig{
@@ -144,6 +152,52 @@ func (p *PolicyStore) Accept(files map[string][]byte, presenceDigest string) err
 		return fmt.Errorf("brokerd: %w", err)
 	}
 	p.reported = ""
+	return nil
+}
+
+// replaceFiles writes the new policy into a staging directory and swaps it in,
+// so a failure while writing leaves the policy in force as it was. The previous
+// policy.d is renamed aside, not deleted, until the new one is in place.
+func (p *PolicyStore) replaceFiles(files map[string][]byte) error {
+	stage := filepath.Join(p.Dir, ".policy.stage")
+	aside := filepath.Join(p.Dir, ".policy.old")
+	for _, d := range []string{stage, aside} {
+		if err := os.RemoveAll(d); err != nil {
+			return fmt.Errorf("brokerd: %w", err)
+		}
+	}
+	defer func() { _ = os.RemoveAll(stage); _ = os.RemoveAll(aside) }()
+	if err := os.MkdirAll(filepath.Join(stage, policyDir), 0o700); err != nil {
+		return fmt.Errorf("brokerd: %w", err)
+	}
+	for name, body := range files {
+		dst := filepath.Join(stage, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return fmt.Errorf("brokerd: %w", err)
+		}
+		if err := os.WriteFile(dst, body, 0o600); err != nil {
+			return fmt.Errorf("brokerd: %w", err)
+		}
+	}
+	live := filepath.Join(p.Dir, policyDir)
+	moved := false
+	if err := os.Rename(live, aside); err == nil {
+		moved = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("brokerd: %w", err)
+	}
+	if err := os.Rename(filepath.Join(stage, policyDir), live); err != nil {
+		if moved {
+			_ = os.Rename(aside, live)
+		}
+		return fmt.Errorf("brokerd: %w", err)
+	}
+	if err := os.Rename(filepath.Join(stage, policyFile), filepath.Join(p.Dir, policyFile)); err != nil {
+		return fmt.Errorf("brokerd: %w", err)
+	}
+	if err := os.Remove(filepath.Join(p.Dir, sigFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("brokerd: %w", err)
+	}
 	return nil
 }
 

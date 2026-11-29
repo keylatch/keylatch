@@ -122,6 +122,11 @@ type Request struct {
 	// Files is the policy a policy.accept or a bundle carries: relative name to
 	// file content.
 	Files map[string][]byte `json:"files,omitempty"`
+	// Base, on a policy.accept, is PolicyBase of the policy the change was made
+	// against. The daemon refuses the accept when the policy in force is no
+	// longer that one, so a change made from a stale read cannot undo another.
+	// Empty accepts whatever is in force.
+	Base string `json:"base,omitempty"`
 	// Bundle is the signed policy a policy.import carries.
 	Bundle *Bundle `json:"bundle,omitempty"`
 	// Items and Nonce carry a migration; the daemon answers with a keyed hash
@@ -317,6 +322,9 @@ func (r Request) Validate() error {
 	case OpSecretDelete:
 		return validPath(r.Path)
 	case OpPolicyAccept:
+		if len(r.Base) > 64 {
+			return errors.New("malformed policy base")
+		}
 		return validFiles(r.Files)
 	case OpPolicyImport:
 		if r.Bundle == nil {
@@ -426,6 +434,10 @@ func (r Request) Digest() string {
 	sum := sha256.Sum256(r.Value)
 	field(sum[:])
 	digestFiles(field, r.Files)
+	if r.Base != "" {
+		field([]byte("base"))
+		field([]byte(r.Base))
+	}
 	if r.Bundle != nil {
 		digestFiles(field, r.Bundle.Files)
 	}
@@ -442,6 +454,19 @@ func (r Request) Digest() string {
 	field(r.Nonce)
 	field([]byte(r.OldAuditHead))
 	r.digestExtra(field)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// PolicyBase names a set of policy files (relative name to content): the hex
+// SHA-256 over the sorted names and the hashes of their contents.
+func PolicyBase(files map[string][]byte) string {
+	h := sha256.New()
+	digestFiles(func(b []byte) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		h.Write(n[:])
+		h.Write(b)
+	}, files)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

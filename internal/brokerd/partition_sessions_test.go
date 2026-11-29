@@ -29,10 +29,12 @@ import (
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy"
+	"github.com/keylatch/keylatch/internal/policy/connpolicy"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 )
@@ -84,16 +86,22 @@ func newSessWorld(t *testing.T, mutate func(*Server)) *sessWorld {
 // at the placeholder and adapter tiers.
 func (w *sessWorld) allowHost(t *testing.T, connections ...string) {
 	t.Helper()
+	files := map[string][]byte{"policy.json": defaultRules(t)}
+	for _, c := range connections {
+		files["policy.d/"+c+".json"] = []byte(`{"schema_version":2,"connection":"` + c + `","default":"deny","callers":{"host":{"allow":true,"tiers":["D3","D4"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	}
+	require.NoError(t, w.p.policy.Accept(files, "test"))
+}
+
+// defaultRules is the rules file `keylatch policy init` writes.
+func defaultRules(t *testing.T) []byte {
+	t.Helper()
 	rules := filepath.Join(t.TempDir(), "policy.json")
 	now := time.Unix(1_800_000_000, 0).UTC()
 	require.NoError(t, policy.Save(rules, policy.Policy{SchemaVersion: 1, Mode: policy.ModeEnforcing, DefaultDeny: true, Rules: []policy.Rule{}, CreatedAt: now, UpdatedAt: now}))
 	body, err := os.ReadFile(rules)
 	require.NoError(t, err)
-	files := map[string][]byte{"policy.json": body}
-	for _, c := range connections {
-		files["policy.d/"+c+".json"] = []byte(`{"schema_version":2,"connection":"` + c + `","default":"deny","callers":{"host":{"allow":true,"tiers":["D3","D4"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
-	}
-	require.NoError(t, w.p.policy.Accept(files, "test"))
+	return body
 }
 
 func (w *sessWorld) seed(t *testing.T, connection, field, value string) {
@@ -480,4 +488,30 @@ func TestPartitionIgnoresTheCallersUpstreamProxy(t *testing.T) {
 		t.Fatal("the broker connected to the proxy address the client reported")
 	case <-time.After(500 * time.Millisecond):
 	}
+}
+
+// TestHostRunIsRefusedUntilPolicyAllowIsApplied walks the path a user takes: the
+// default policy refuses a host caller and names the command that fixes it, and
+// the document that command writes lets the run through.
+func TestHostRunIsRefusedUntilPolicyAllowIsApplied(t *testing.T) {
+	w := newSessWorld(t, nil)
+	w.seed(t, "stripe", "secret_key", realStripeKey)
+	fallback := []byte(`{"schema_version":2,"connection":"*","default":"deny","callers":{"human":{"allow":true},"agent":"deny","host":"deny","service":"deny"}}`)
+	require.NoError(t, w.p.policy.Accept(map[string][]byte{"policy.json": defaultRules(t), "policy.d/_default.json": fallback}, "test"))
+	run := control.Request{Op: control.OpRunSession, Run: &control.RunRequest{Connection: "stripe", Command: []string{"true"}}}
+
+	resp, _, _ := w.call(t, run)
+	require.False(t, resp.OK)
+	assert.Contains(t, resp.Error, "keylatch policy allow stripe --as host --tier D3")
+
+	// The document `keylatch policy allow stripe --as host --tier D3` writes.
+	doc, err := connpolicy.Marshal(connpolicy.Document{
+		SchemaVersion: connpolicy.SchemaVersion, Connection: "stripe", Default: "deny",
+		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {Allow: true, Tiers: []string{"D3"}}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, w.p.policy.Accept(map[string][]byte{"policy.json": defaultRules(t), "policy.d/_default.json": fallback, "policy.d/stripe.json": doc}, "test"))
+	resp, _, _ = w.call(t, run)
+	require.True(t, resp.OK, resp.Error)
+	assert.Equal(t, control.TierPlaceholder, resp.Session.Tier)
 }

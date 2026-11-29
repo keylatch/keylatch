@@ -1268,6 +1268,7 @@ keylatch policy import <dir>
 keylatch policy export <dir> [--force]
 keylatch policy check <connection> --as agent|host|service|human [--runtime <r>] [--action <a>] [--json]
 keylatch policy check <actor> <connection> [-- <cmd...>] [--capability <cap>] [--json]
+keylatch policy allow <connection> --as agent|host|service|human [--tier D3[,D4]] [--runtime <r>] [--ttl <duration>]
 keylatch policy allow <actor> <connection> [--capability <cap>] [--command <cmd>] [--ttl <duration>]
 keylatch policy deny <connection> --as agent|host|service|human
 keylatch policy list [--json]
@@ -1280,6 +1281,21 @@ policy allows them. A rules file (`policy.json`) that omits `default_deny`
 denies whatever no rule allows; only an explicit `"default_deny": false`
 allows. A connection policy document names the caller kinds that may use a
 connection; a kind it does not name is denied.
+
+`allow <connection> --as <kind>` sets the connection's document to allow that
+caller kind, creating the document if there is none. `--tier` adds delivery
+tiers (D1 to D6) to the ones the kind already has, which are its defaults when
+the entry names none; `--runtime` adds a runtime and `--ttl` sets the session
+cap. Whatever the flags do not set (executables, units, approval, request cap)
+stays as it is, and the command prints what it kept. It is how a host caller, a
+process outside any agent scope that the default policy denies, gets access:
+`keylatch policy allow npm --as host --tier D3`. With the system broker
+installed the change is made to the broker's signed policy, against the policy
+it was read from (a change accepted in between makes the command stop and ask
+you to run it again), and the presence prompt lists what it widens; `deny` does
+the same. `allow <actor> <connection>` appends a rule to the rules file instead,
+and `allow host prod` (an actor named like a caller kind) is refused with a
+pointer to `--as`.
 
 `init` (with `--force` over an existing policy), `import`, `allow`, `deny` and
 `remove` need a human at a terminal (see [`docs/policy.md`](policy.md)); `check`
