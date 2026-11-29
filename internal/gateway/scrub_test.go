@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/customsecret"
+	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,24 +28,112 @@ func (o oneByteReader) Read(p []byte) (int, error) {
 	return o.r.Read(p[:1])
 }
 
-func TestCredentialScrubberCoversTheInjectedForms(t *testing.T) {
-	const cred = "tok/en+with=special&chars"
-	s := newCredentialScrubber(registry.AuthPlacement{In: "basic", Name: "svc"}, []byte(cred))
-
-	forms := []string{
-		cred,
-		url.QueryEscape(cred),
-		url.PathEscape(cred),
-		base64.StdEncoding.EncodeToString([]byte("svc:" + cred)),
-		base64.RawURLEncoding.EncodeToString([]byte("svc:" + cred)),
-		base64.StdEncoding.EncodeToString([]byte(cred)),
+func TestCredentialScrubberCoversEveryEncoding(t *testing.T) {
+	const cred = `ab/c+d&e<f>g"h'i=j k`
+	jsonOf := func(escapeHTML bool) string {
+		var buf bytes.Buffer
+		e := json.NewEncoder(&buf)
+		e.SetEscapeHTML(escapeHTML)
+		require.NoError(t, e.Encode(cred))
+		out := strings.TrimSuffix(buf.String(), "\n")
+		return out[1 : len(out)-1]
 	}
-	for _, f := range forms {
-		got := string(s.bytes([]byte("before " + f + " after")))
-		assert.Equal(t, "before **** after", got, f)
+	lower := func(s string) string {
+		b := []byte(s)
+		for i := 0; i+2 < len(b); i++ {
+			if b[i] == '%' {
+				b[i+1], b[i+2] = byte(strings.ToLower(string(b[i+1]))[0]), byte(strings.ToLower(string(b[i+2]))[0])
+				i += 2
+			}
+		}
+		return string(b)
+	}
+	forms := map[string]string{
+		"raw":             cred,
+		"basic plain":     "svc:" + cred,
+		"query upper hex": url.QueryEscape(cred),
+		"path upper hex":  url.PathEscape(cred),
+		"query lower hex": lower(url.QueryEscape(cred)),
+		"path lower hex":  lower(url.PathEscape(cred)),
+		"json":            jsonOf(false),
+		"json html":       jsonOf(true),
+		"json slash":      strings.ReplaceAll(jsonOf(false), "/", `\/`),
+		"json html slash": strings.ReplaceAll(jsonOf(true), "/", `\/`),
+		"html":            html.EscapeString(cred),
+	}
+	s := newCredentialScrubber(registry.AuthPlacement{In: "basic", Name: "svc"}, []byte(cred))
+	for name, form := range forms {
+		if name != "raw" {
+			require.NotEqual(t, cred, form, name+": the form must differ from the raw value to test anything")
+		}
+		got := string(s.bytes([]byte("before " + form + " after")))
+		assert.Equal(t, "before "+redactor.Marker+" after", got, name)
 	}
 	assert.Equal(t, "nothing here", string(s.bytes([]byte("nothing here"))))
+}
+
+func TestCredentialScrubberCoversBothBase64Alphabets(t *testing.T) {
+	// The bytes encode to '+' and '/' in the std alphabet, so std and URL forms differ.
+	const cred = "k>>>?>?>?z>>?"
+	s := newCredentialScrubber(registry.AuthPlacement{In: "basic", Name: "svc"}, []byte(cred))
+	for _, input := range []string{cred, "svc:" + cred} {
+		std := base64.StdEncoding.EncodeToString([]byte(input))
+		require.NotEqual(t, std, base64.URLEncoding.EncodeToString([]byte(input)), input)
+		forms := map[string]string{
+			"std":     std,
+			"raw std": base64.RawStdEncoding.EncodeToString([]byte(input)),
+			"url":     base64.URLEncoding.EncodeToString([]byte(input)),
+			"raw url": base64.RawURLEncoding.EncodeToString([]byte(input)),
+		}
+		for name, form := range forms {
+			got := string(s.bytes([]byte("a " + form + " b")))
+			assert.Equal(t, "a "+redactor.Marker+" b", got, input+" "+name)
+		}
+	}
+}
+
+func TestCredentialScrubberHeaders(t *testing.T) {
+	const cred = "tok/en+with=special&chars"
+	s := newCredentialScrubber(registry.AuthPlacement{In: "header"}, []byte(cred))
+	h := http.Header{
+		"Location": {"https://other.example/cb?token=" + url.QueryEscape(cred)},
+		"X-Echo":   {"Bearer " + cred, "keep"},
+	}
+	s.headers(h)
+	assert.Equal(t, "https://other.example/cb?token="+redactor.Marker, h.Get("Location"))
+	assert.Equal(t, []string{"Bearer " + redactor.Marker, "keep"}, h["X-Echo"])
+}
+
+func TestCredentialScrubberEmptyAndShortCredentials(t *testing.T) {
 	assert.Equal(t, "x", string(newCredentialScrubber(registry.AuthPlacement{}, nil).bytes([]byte("x"))), "an empty credential masks nothing")
+	// The shared redactor ignores secrets under four bytes, so these are not masked.
+	assert.Equal(t, "a abc a", string(newCredentialScrubber(registry.AuthPlacement{}, []byte("abc")).bytes([]byte("a abc a"))))
+}
+
+// chunkedBody delivers each piece as its own read, like a handler flushing between writes.
+func chunkedBody(pieces ...string) io.ReadCloser {
+	pr, pw := io.Pipe()
+	go func() {
+		for _, p := range pieces {
+			if _, err := pw.Write([]byte(p)); err != nil {
+				return
+			}
+		}
+		pw.Close()
+	}()
+	return pr
+}
+
+func TestCustomSecret_CredentialSplitAcrossUpstreamWritesIsScrubbed(t *testing.T) {
+	h := customHarness(t, nil)
+	h.respond = func(*http.Request) (*http.Response, error) {
+		mid := len(customValue) / 2
+		return &http.Response{StatusCode: 200, Header: http.Header{},
+			Body: chunkedBody(`{"key":"`, customValue[:3], customValue[3:mid], customValue[mid:], `"}`)}, nil
+	}
+	rr := h.customDo(t, h.customToken(t, nil), http.MethodGet, "/sdk/acme/v1/v1/x", "", nil)
+	require.Equal(t, http.StatusOK, rr.Code)
+	assert.Equal(t, `{"key":"`+redactor.Marker+`"}`, rr.Body.String())
 }
 
 func TestCustomSecret_EchoedCredentialIsScrubbed(t *testing.T) {
@@ -66,13 +155,13 @@ func TestCustomSecret_EchoedCredentialIsScrubbed(t *testing.T) {
 
 	require.Equal(t, http.StatusFound, rr.Code)
 	assert.NotContains(t, rr.Body.String(), customValue)
-	assert.Contains(t, rr.Body.String(), "****")
+	assert.Contains(t, rr.Body.String(), redactor.Marker)
 	for k, vv := range rr.Header() {
 		for _, v := range vv {
 			assert.NotContains(t, v, customValue, k)
 		}
 	}
-	assert.Equal(t, "https://other.example/cb?token=****", rr.Header().Get("Location"))
+	assert.Equal(t, "https://other.example/cb?token="+redactor.Marker, rr.Header().Get("Location"))
 }
 
 func TestCustomSecret_QueryAndBasicEchoScrubbed(t *testing.T) {
@@ -91,7 +180,7 @@ func TestCustomSecret_QueryAndBasicEchoScrubbed(t *testing.T) {
 		require.Equal(t, http.StatusOK, rr.Code, name)
 		assert.NotContains(t, rr.Body.String(), customValue, name)
 		assert.NotContains(t, rr.Body.String(), base64.StdEncoding.EncodeToString([]byte("svc:"+customValue)), name)
-		assert.Contains(t, rr.Body.String(), "****", name)
+		assert.Contains(t, rr.Body.String(), redactor.Marker, name)
 	}
 }
 
@@ -112,29 +201,6 @@ func TestCustomSecret_TraceAndConnectNeverReachUpstream(t *testing.T) {
 	assert.Len(t, h.upstream, n, "TRACE and CONNECT are never forwarded")
 }
 
-func TestCredentialScrubberCoversJSONHTMLAndLowercaseHexForms(t *testing.T) {
-	const cred = `ab/c+d&e<f>g"h'i=j k`
-	s := newCredentialScrubber(registry.AuthPlacement{In: "header"}, []byte(cred))
-
-	jsonHTML, _ := jsonEscaped(cred, true)
-	jsonPlain, _ := jsonEscaped(cred, false)
-	forms := map[string]string{
-		"json":            jsonPlain,
-		"json html":       jsonHTML,
-		"json slash":      strings.ReplaceAll(jsonPlain, "/", `\/`),
-		"html":            html.EscapeString(cred),
-		"query lower hex": lowerPercentHex(url.QueryEscape(cred)),
-		"path lower hex":  lowerPercentHex(url.PathEscape(cred)),
-		"query upper hex": url.QueryEscape(cred),
-	}
-	for name, form := range forms {
-		require.NotEqual(t, cred, form, name+": the form must differ from the raw value to test anything")
-		got := string(s.bytes([]byte("x " + form + " y")))
-		assert.Equal(t, "x **** y", got, name)
-	}
-	assert.Contains(t, lowerPercentHex("%2F%3A"), "%2f%3a")
-}
-
 func TestCustomSecret_KeyEchoedInAJSONErrorIsScrubbed(t *testing.T) {
 	h := customHarness(t, nil)
 	h.respond = func(*http.Request) (*http.Response, error) {
@@ -144,14 +210,14 @@ func TestCustomSecret_KeyEchoedInAJSONErrorIsScrubbed(t *testing.T) {
 	}
 	rr := h.customDo(t, h.customToken(t, nil), http.MethodGet, "/sdk/acme/v1/v1/x", "", nil)
 	assert.NotContains(t, rr.Body.String(), customValue)
-	assert.Contains(t, rr.Body.String(), "****")
+	assert.Contains(t, rr.Body.String(), redactor.Marker)
 }
 
 func jsonValue(t *testing.T, v string) string {
 	t.Helper()
-	out, ok := jsonEscaped(v, true)
-	require.True(t, ok)
-	return out
+	out, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(out[1 : len(out)-1])
 }
 
 func TestCustomSecret_JSONEscapedKeyIsScrubbed(t *testing.T) {
@@ -167,7 +233,7 @@ func TestCustomSecret_JSONEscapedKeyIsScrubbed(t *testing.T) {
 	require.Equal(t, 401, rr.Code)
 	assert.NotContains(t, rr.Body.String(), strings.ReplaceAll(key, `"`, `\"`))
 	assert.NotContains(t, rr.Body.String(), "odd")
-	assert.Contains(t, rr.Body.String(), "bad key ****")
+	assert.Contains(t, rr.Body.String(), "bad key "+redactor.Marker)
 }
 
 type zeroReader struct{}
