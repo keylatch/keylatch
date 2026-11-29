@@ -116,7 +116,7 @@ func TestOPDelete_Success(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {
@@ -159,7 +159,7 @@ func TestOPDelete_ItemNotFoundHTTP(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {
@@ -198,7 +198,7 @@ func TestOPGet_LabelFallback(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {
@@ -256,7 +256,7 @@ func TestOPGet_NoFields(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {

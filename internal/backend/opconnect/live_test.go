@@ -17,10 +17,18 @@ import (
 //
 // Only KEYLATCH_E2E_* variables are read. With KEYLATCH_E2E_OP_CONNECT_REQUIRED=1
 // a missing setting fails the run instead of skipping it.
-func TestLiveCompliance(t *testing.T) {
+func TestLiveCompliance(t *testing.T) { runLive(t, "") }
+
+// TestLiveComplianceQuotedTitle runs the same suite with a quote and a
+// backslash in every title, which the list filter must escape.
+func TestLiveComplianceQuotedTitle(t *testing.T) { runLive(t, `q"uo\te/`) }
+
+func runLive(t *testing.T, prefix string) {
+	t.Helper()
 	backendtest.RunLiveCompliance(t, backendtest.LiveConfig{
-		ID:  "op-connect",
-		Env: []string{"KEYLATCH_E2E_OP_CONNECT_URL", "KEYLATCH_E2E_OP_CONNECT_TOKEN", "KEYLATCH_E2E_OP_CONNECT_VAULT_ID"},
+		ID:         "op-connect",
+		PathPrefix: prefix,
+		Env:        []string{"KEYLATCH_E2E_OP_CONNECT_URL", "KEYLATCH_E2E_OP_CONNECT_TOKEN", "KEYLATCH_E2E_OP_CONNECT_VAULT_ID"},
 		Open: func(t *testing.T) backend.Backend {
 			b, err := opconnect.Open(opconnect.Options{
 				ConnectURL: os.Getenv("KEYLATCH_E2E_OP_CONNECT_URL"),

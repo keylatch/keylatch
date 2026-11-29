@@ -28,8 +28,8 @@ func TestOPConnectSet_UpdatesExistingItemAndKeepsOtherKeys(t *testing.T) {
 		case r.URL.Path == "/v1/vaults/"+bkocVault+"/items":
 			_, _ = w.Write([]byte(`[{"id":"it1","title":"db/password"}]`))
 		default:
-			_, _ = w.Write([]byte(`{"id":"it1","title":"db/password","tags":["keep"],"fields":[` +
-				`{"id":"u","purpose":"USERNAME","value":"admin"},` +
+			_, _ = w.Write([]byte(`{"id":"it1","title":"db/password","tags":["keep"],"urls":[{"href":"https://x"}],"vault":{"id":"v1"},"fields":[` +
+				`{"id":"u","purpose":"USERNAME","value":"admin","extra":{"k":1}},` +
 				`{"id":"p","purpose":"PASSWORD","value":"old","section":{"id":"s"}}]}`))
 		}
 	})
@@ -37,9 +37,12 @@ func TestOPConnectSet_UpdatesExistingItemAndKeepsOtherKeys(t *testing.T) {
 
 	assert.Zero(t, creates)
 	assert.Equal(t, []any{"keep"}, put["tags"])
+	assert.Equal(t, []any{map[string]any{"href": "https://x"}}, put["urls"])
+	assert.Equal(t, map[string]any{"id": "v1"}, put["vault"])
 	fields := put["fields"].([]any)
 	require.Len(t, fields, 2)
 	assert.Equal(t, "admin", fields[0].(map[string]any)["value"])
+	assert.Equal(t, map[string]any{"k": float64(1)}, fields[0].(map[string]any)["extra"])
 	pw := fields[1].(map[string]any)
 	assert.Equal(t, "new", pw["value"])
 	assert.Equal(t, map[string]any{"id": "s"}, pw["section"])
@@ -99,4 +102,42 @@ func TestOPConnectOpen_RefusesPlainHTTPToARemoteHost(t *testing.T) {
 	_, err := opconnect.Open(opconnect.Options{ConnectURL: "http://connect.example:8080", Token: bkocToken(), VaultID: bkocVault})
 	require.ErrorIs(t, err, backend.ErrInsecureEndpoint)
 	bkocNoToken(t, err)
+}
+
+func TestOPConnect_TitleWithQuoteAndBackslashIsFilteredAndMatched(t *testing.T) {
+	const title = `we"ird\name`
+	var filters []string
+	srv := bkocServe(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/vaults/"+bkocVault+"/items" {
+			filters = append(filters, r.URL.Query().Get("filter"))
+			assert.Equal(t, title, titleFilter(r))
+			_, _ = w.Write([]byte(`[{"id":"it1","title":"we\"ird\\name"},{"id":"it2","title":"other"}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"it1","title":"x","fields":[{"purpose":"PASSWORD","value":"v"}]}`))
+	})
+	got, _, err := bkocOpen(t, srv.URL, bkocVault).Get(context.Background(), title)
+	require.NoError(t, err)
+	assert.Equal(t, "v", string(got))
+	assert.Equal(t, []string{`title eq "we\"ird\\name"`}, filters)
+}
+
+func TestOPConnectSet_LabelFallbackSkipsTheUsernameField(t *testing.T) {
+	var put struct{ Fields []map[string]any }
+	srv := bkocServe(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPut:
+			body, _ := io.ReadAll(r.Body)
+			require.NoError(t, json.Unmarshal(body, &put))
+		case r.URL.Path == "/v1/vaults/"+bkocVault+"/items":
+			_, _ = w.Write([]byte(`[{"id":"it1","title":"k"}]`))
+		default:
+			_, _ = w.Write([]byte(`{"id":"it1","title":"k","fields":[{"purpose":"USERNAME","label":"k","value":"admin"}]}`))
+		}
+	})
+	require.NoError(t, bkocOpen(t, srv.URL, bkocVault).Set(context.Background(), "k", []byte("secret"), backend.Meta{}))
+	require.Len(t, put.Fields, 2)
+	assert.Equal(t, "admin", put.Fields[0]["value"])
+	assert.Equal(t, "PASSWORD", put.Fields[1]["purpose"])
+	assert.Equal(t, "secret", put.Fields[1]["value"])
 }

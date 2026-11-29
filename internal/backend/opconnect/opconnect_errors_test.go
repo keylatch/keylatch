@@ -154,7 +154,7 @@ func TestOPConnectGet_ItemFetchFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := bkocServe(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/vaults/"+bkocVault+"/items" {
-					assert.Equal(t, "db/password", r.URL.Query().Get("title"))
+					assert.Equal(t, `title eq "db/password"`, r.URL.Query().Get("filter"))
 					_, _ = w.Write([]byte(`[{"id":` + bkocJSONStr(tc.itemID) + `,"title":"db/password"}]`))
 					return
 				}
@@ -295,7 +295,7 @@ func TestOPConnectList_EmptyVaultOn404(t *testing.T) {
 
 func TestOPConnectList_PrefixFiltersShortTitles(t *testing.T) {
 	srv := bkocServe(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Empty(t, r.URL.Query().Get("title"))
+		assert.Empty(t, r.URL.Query().Get("filter"))
 		_, _ = w.Write([]byte(`[{"id":"1","title":"ab"},{"id":"2","title":"abc/x"},{"id":"3","title":"zzz/x"}]`))
 	})
 	entries, err := bkocOpen(t, srv.URL, bkocVault).List(context.Background(), "abc/")

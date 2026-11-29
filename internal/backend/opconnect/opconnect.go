@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
@@ -216,7 +217,7 @@ func (b *OPConnectBackend) updateItem(ctx context.Context, path, id string, valu
 	}
 	if target < 0 {
 		for i, f := range fields {
-			if jsonString(f["label"]) == path {
+			if jsonString(f["label"]) == path && jsonString(f["purpose"]) != "USERNAME" {
 				target = i
 				break
 			}
@@ -366,11 +367,13 @@ func (b *OPConnectBackend) DeleteVersioned(_ context.Context, _ string, _ int) e
 // Close is a no-op for the op-connect backend.
 func (b *OPConnectBackend) Close() error { return nil }
 
+var filterEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
+
 // listItems fetches items from the Connect vault, optionally filtered by title.
 func (b *OPConnectBackend) listItems(ctx context.Context, title string) ([]opItem, error) {
 	endpoint := b.itemsURL()
 	if title != "" {
-		endpoint += "?title=" + url.QueryEscape(title)
+		endpoint += "?filter=" + url.QueryEscape(`title eq "`+filterEscaper.Replace(title)+`"`)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
