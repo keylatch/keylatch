@@ -34,4 +34,4 @@ The image is published to the GitHub Container Registry on each tagged release.
 
 ## deb / rpm
 
-Native `.deb` and `.rpm` packages are planned for post-v1.0. Track progress in the issue tracker.
+Native `.deb` and `.rpm` packages are not published. Install from the release archive or the install script.

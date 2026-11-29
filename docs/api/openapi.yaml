@@ -1088,9 +1088,9 @@ paths:
     x-stability: internal
     get:
       operationId: getMetrics
-      summary: Prometheus metrics (stub)
+      summary: Prometheus metrics
       description: |
-        Returns a Prometheus text-format exposition. The current implementation returns a stub with a single `keylatch_ui_up` gauge always set to 1. Full OpenTelemetry integration is planned for a future release.
+        Returns a Prometheus text-format exposition with a single `keylatch_ui_up` gauge, always set to 1.
 
         No authentication required. Suitable for Prometheus scrape jobs configured against the UI server.
 

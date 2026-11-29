@@ -16,8 +16,7 @@ see [Verifying releases](../verifying-releases.md).
 > The **Tauri auto-updater** also has a signing key (`TAURI_SIGNING_PRIVATE_KEY`, minisign),
 > used to sign in-app update payloads. It is currently **dormant**: `updater.active` is
 > `false` and no updater artifacts are generated. It is unrelated to the three systems
-> above and produces nothing in today's releases. It will be enabled with the auto-updater
-> in a future release.
+> above and produces nothing in today's releases.
 
 ## Why cosign keyless needs no secrets
 

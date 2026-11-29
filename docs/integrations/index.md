@@ -59,7 +59,7 @@ keylatch call openrouter list-models
 | Guide | Description |
 |-------|-------------|
 | [Shell (Bash/sh)](shell.md) | Three patterns: `keylatch run` wrapper, inline capture, `.env` generation |
-| [Python](python.md) | `subprocess.run`, context manager, SDK roadmap (v1.1.0) |
+| [Python](python.md) | `subprocess.run`, context manager |
 | [Node.js / TypeScript](node.md) | `execSync`, async `child_process.exec`, TypeScript types, `dotenv` interop |
 
 ---

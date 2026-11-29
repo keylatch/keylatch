@@ -52,7 +52,7 @@ The nightly jobs (`integration-doppler`, `integration-gcp-sm`, `integration-bws`
 | `azure-kv` | `AZURE_KV_TEST_VAULT_URL`, `AZURE_KV_TEST_TENANT_ID`, `AZURE_KV_TEST_CLIENT_ID`, `AZURE_KV_TEST_CLIENT_SECRET` | A throwaway vault with soft-delete on; the service principal gets, sets, lists, deletes and recovers secrets. Test secrets stay in soft-delete until the vault's retention ends. |
 | `op-connect` | `OP_CONNECT_TEST_HOST`, `OP_CONNECT_TEST_TOKEN`, `OP_CONNECT_TEST_VAULT_ID` | A throwaway vault behind a Connect server; the token reads and writes that one vault. |
 
-To run one locally, set the matching `KEYLATCH_E2E_<ID>_*` variables named in each package's `live_test.go` and run `go test -run Live` on that package. A backend is flipped to supported in a follow-up change after its nightly job has passed once.
+To run one locally, set the matching `KEYLATCH_E2E_<ID>_*` variables named in each package's `live_test.go` and run `go test -run Live` on that package. A backend is marked supported in the manifest only after its nightly job has passed.
 
 An opt-in backend opens only while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names it; see [moving off the file backend](backends/moving-off-file.md#other-opt-in-backends). To keep a secret in one of them without making it the backend, store a reference with `--provider-ref` ([external references](backends/external-references.md)).
 

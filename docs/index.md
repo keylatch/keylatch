@@ -87,7 +87,7 @@ How to integrate Keylatch with agents, languages, and CI systems. Start at the [
 |------|-------------|
 | [Integration Guides](./integrations/index.md) | Quick-start matrix, flow diagram, links to all guides |
 | [Shell (Bash/sh)](./integrations/shell.md) | `keylatch run` wrapper, inline capture, `.env` generation |
-| [Python](./integrations/python.md) | `subprocess.run`, context manager, SDK roadmap |
+| [Python](./integrations/python.md) | `subprocess.run`, context manager |
 | [Node.js / TypeScript](./integrations/node.md) | `execSync`, async exec, TypeScript types, `dotenv` interop |
 | [CI (GitHub Actions / GitLab)](./integrations/ci.md) | File backend in CI, vault secrets, log masking |
 | [Claude Code agent guide](./integrations/agents/claude-code.md) | Hooks, detection, `CREDENTIALS_LLM_SESSION` |
@@ -99,7 +99,7 @@ How to integrate Keylatch with agents, languages, and CI systems. Start at the [
 
 | Page | Description |
 |------|-------------|
-| [Desktop App](./desktop-app.md) | Desktop app (Tauri) — tray icon, approval inbox, first-run wizard. Ships for Linux; macOS/Windows deferred post-MVP (use the CLI's `keylatch ui`) |
+| [Desktop App](./desktop-app.md) | Desktop app (Tauri) — tray icon, approval inbox, first-run wizard. Ships for Linux; on macOS and Windows use the CLI's `keylatch ui` |
 | [Desktop Parity](./desktop-parity.md) | Feature parity matrix between CLI and desktop app |
 | [Telemetry](./telemetry.md) | Keylatch sends no telemetry |
 | [Experimental Features](./experimental.md) | Features behind the experimental gate |

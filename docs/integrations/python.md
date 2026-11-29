@@ -216,25 +216,6 @@ if __name__ == "__main__":
 
 ---
 
-## Pattern C — Python SDK (planned for v1.1.0)
-
-A native Python SDK is planned for Keylatch v1.1.0. It will provide:
-
-```python
-# Future API — not available yet
-from keylatch import Client
-
-client = Client(provider="openrouter")
-with client.session() as session:
-    response = session.post("/v1/chat/completions", json={...})
-```
-
-Until the SDK ships, use Pattern A (run inside `keylatch run`) or Pattern B (context manager) for all Python integration work.
-
-**SDK tracking issue**: [keylatch/keylatch#sdk-python](https://github.com/keylatch/keylatch/issues)
-
----
-
 ## Reference implementation
 
 See [docs/integrations/examples/python/fetch_data.py](examples/python/fetch_data.py) for a complete, runnable example.
