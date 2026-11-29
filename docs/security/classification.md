@@ -42,7 +42,7 @@ Every human-only operation that has an observable effect is shown refused with n
 | control `key`, `key_agent` | only what a human already put in the allowlist |
 | `status`, `secret.list`, `policy.check`, `policy.export`, `audit.head`, `approval.list`, `service.list`, `machine.list`, `session.verify` | metadata (names, versions, counts, state), never a value. An agent can already read most of it |
 | `sync.diff`, `sync.drift` | read-only; the engine sends a value only to the hosts of that connection's provider (`verifyAllowlist`) |
-| `service.release` | none without the capability and an enrolled systemd unit cgroup; the agent kind is refused |
+| `service.release` | none without the capability and an enrolled systemd unit cgroup (Linux), or the per-service SID in the peer's token and the enrolled executable (Windows); the agent kind is refused |
 | `presence.begin` | a prompt the human can decline; the sentence shown is built from the request, one prompt at a time per user |
 | default policy | `host` and `agent` get the same tiers (D1 to D4) and `auto_if_contained`. D5 needs an approval, and D6 is never granted to them. An operator who writes a more generous `host` rule widens what a misclassified agent gets; that rule is itself signed under presence |
 

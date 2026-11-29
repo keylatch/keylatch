@@ -30,8 +30,15 @@ type UnitInfo struct {
 	FragmentPath string
 	DropIns      []string
 	ExecStart    string
+	// SID is the per-service SID of a Windows service (S-1-5-80-...), and
+	// BinaryPath the executable the service control manager starts for it.
+	SID        string
+	BinaryPath string
+	// BinarySHA256 is the digest of that executable's content.
+	BinarySHA256 string
 	// SHA256 is the digest over the unit file and its drop-ins, path and
-	// content of each, in the order systemd applies them.
+	// content of each, in the order systemd applies them; on Windows, over the
+	// service name, SID, account and command line.
 	SHA256 string
 }
 
@@ -114,11 +121,18 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 	return info, nil
 }
 
-// unitRecord is what was true of one unit when it was enrolled.
+// unitRecord is what was true of one unit when it was enrolled. On Windows the
+// unit is the service name with a .service suffix, and the record binds the
+// release to the service's SID and to the executable the service control
+// manager starts.
 type unitRecord struct {
-	Unit      string `json:"unit"`
-	SHA256    string `json:"sha256"`
-	ExecStart string `json:"exec_start"`
+	Unit       string `json:"unit"`
+	SHA256     string `json:"sha256"`
+	ExecStart  string `json:"exec_start"`
+	SID        string `json:"sid,omitempty"`
+	BinaryPath string `json:"binary_path,omitempty"`
+	// BinarySHA256 is the digest of the executable's content.
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
 }
 
 // Enrollment lets a set of units receive one connection. CapHash is the keyed
@@ -270,6 +284,27 @@ func (s *serviceStore) named(connection string) []Enrollment {
 	return out
 }
 
+// heldByOther reports whether an account other than owner has enrolled the
+// service with this SID for the connection. A service has one SID whoever
+// enrols it, so two accounts enrolling it would leave the release without an
+// owner to name; the second is refused instead.
+func (s *serviceStore) heldByOther(owner uint32, connection, sid string) bool {
+	if sid == "" {
+		return false
+	}
+	for _, e := range s.named(connection) {
+		if e.Owner == owner {
+			continue
+		}
+		for _, r := range e.Units {
+			if strings.EqualFold(r.SID, sid) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *serviceStore) ownedBy(uid uint32) []Enrollment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -290,7 +325,7 @@ func (s *Server) units() UnitInspector {
 	if s.cfg.Units != nil {
 		return s.cfg.Units
 	}
-	return systemctlInspector{}
+	return platformUnits()
 }
 
 func (s *Server) services() *serviceStore {
@@ -323,10 +358,13 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 		if info.Transient && !sr.AllowTransient {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s is a transient unit; enroll it with --allow-transient or use a unit file", u))
 		}
-		if !info.Transient && info.FragmentPath == "" {
+		if !info.Transient && info.FragmentPath == "" && info.BinaryPath == "" {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s has no unit file", u))
 		}
-		records = append(records, unitRecord{Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart})
+		if a.s.services().heldByOther(a.p.uid, sr.Connection, info.SID) {
+			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s is already enrolled for %q by another account; that enrollment has to be revoked first", u, sr.Connection))
+		}
+		records = append(records, unitRecord{Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart, SID: info.SID, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256})
 	}
 	capability := make([]byte, 32)
 	if _, err := rand.Read(capability); err != nil {

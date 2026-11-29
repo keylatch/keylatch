@@ -19,6 +19,9 @@ func (*Conn) ClientProcess() (pid, session uint32, err error) { return 0, 0, Err
 // ClientSID is part of the connection contract.
 func (*Conn) ClientSID() (string, error) { return "", ErrUnsupported }
 
+// ClientToken is part of the connection contract.
+func (*Conn) ClientToken() (string, []string, error) { return "", nil, ErrUnsupported }
+
 // ServerProcess is part of the connection contract.
 func (*Conn) ServerProcess() (uint32, error) { return 0, ErrUnsupported }
 

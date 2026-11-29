@@ -1,6 +1,7 @@
 package brokerd
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/keylatch/keylatch/internal/control"
@@ -41,5 +42,16 @@ func (windowsSystem) Open(pid int) (winProc, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p, nil
+	return deniedProc{p}, nil
+}
+
+// deniedProc reports an unreadable token the way the identifier expects.
+type deniedProc struct{ *winpeer.Proc }
+
+func (p deniedProc) SID() (string, error) {
+	sid, err := p.Proc.SID()
+	if errors.Is(err, winpeer.ErrTokenDenied) {
+		return "", errTokenDenied
+	}
+	return sid, err
 }

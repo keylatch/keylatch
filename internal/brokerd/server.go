@@ -97,6 +97,8 @@ type Server struct {
 	parts map[uint32]*partition
 
 	denials denyLimiter
+	// serviceConns counts the service-only connections being served.
+	serviceConns connSlots
 
 	// upstream and dbTLS are test seams for the swap proxy and the database
 	// adapters; production leaves them zero (guarded dial, system roots).
@@ -233,7 +235,7 @@ func (s *Server) handle(ctx context.Context, conn control.Conn) {
 		return
 	}
 	defer id.Close()
-	if !s.cfg.Allow(id.UID) {
+	if id.ServiceOnly || !s.cfg.Allow(id.UID) {
 		s.serveServiceOnly(ctx, conn, id)
 		return
 	}

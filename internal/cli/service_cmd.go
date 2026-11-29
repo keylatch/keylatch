@@ -83,6 +83,10 @@ var sealCredential = func(ctx context.Context, scope, connection, dest string, c
 	return cmd.Run()
 }
 
+// platformEnroll finishes an enrollment on a system whose services hold no
+// sealed credential file; nil where systemd units do.
+var platformEnroll func(c *cobra.Command, connection string, units []string) error
+
 func requireHumanService(what string) error {
 	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 		return NewSecurityBlock("keylatch service %s changes which units receive a credential and needs a human. Ask the person at the machine to run it in a terminal.", what)
@@ -159,6 +163,9 @@ capability is useless outside the unit.`,
 			}
 			capability := resp.Service.Capability
 			defer clear(capability)
+			if platformEnroll != nil {
+				return platformEnroll(c, conn, units)
+			}
 			if err := sealCredential(c.Context(), scope, conn, dest, capability); err != nil {
 				return withExitCode(exitcode.OperationFailed, fmt.Errorf("service enroll: seal the credential: %w", err))
 			}

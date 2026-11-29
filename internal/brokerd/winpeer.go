@@ -3,6 +3,8 @@ package brokerd
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/keylatch/keylatch/internal/control"
 )
@@ -14,6 +16,8 @@ type winProc interface {
 	SID() (string, error)
 	// Start is the process creation time.
 	Start() (string, error)
+	// Groups are the SIDs of the enabled groups of the process token.
+	Groups() []string
 	Exe() string
 	ParentPID() int
 	// Alive reports whether the process is still running.
@@ -53,17 +57,25 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 	if pid <= 0 {
 		return nil, ErrNoPID
 	}
-	if session == 0 {
-		return nil, ErrNotInteractive
-	}
 	proc, err := w.Sys.Open(pid)
 	if err != nil {
 		return nil, errors.Join(ErrPeerGone, err)
 	}
 	sid, err := proc.SID()
-	if err != nil {
+	switch {
+	case errors.Is(err, errTokenDenied) && session == 0:
+		// A service's token is not readable by every account. The token of the
+		// connection, read once the request is in, names the account.
+		return w.identifyService(pid, "", proc)
+	case err != nil:
 		proc.Close()
 		return nil, fmt.Errorf("brokerd: read the peer's token: %w", err)
+	case session == 0 && len(serviceSIDs(sid, proc.Groups())) > 0:
+		return w.identifyService(pid, sid, proc)
+	}
+	if session == 0 {
+		proc.Close()
+		return nil, ErrNotInteractive
 	}
 	if !IsUserSID(sid) {
 		proc.Close()
@@ -85,6 +97,52 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 		return nil, err
 	}
 	return id, nil
+}
+
+// errTokenDenied is what a process reports when this account may not read its
+// token.
+var errTokenDenied = errors.New("brokerd: the process token cannot be read")
+
+// identifyService identifies a process in session 0, where services run, that
+// may be a service. It has no account of its own in the broker's partitions and
+// is marked service-only, so the daemon serves it the release of a credential
+// and nothing else. sid is empty when the process token could not be read; the
+// release then rests on the token of the connection alone.
+func (w WindowsIdentifier) identifyService(pid int, sid string, proc winProc) (*Identity, error) {
+	start, err := proc.Start()
+	if err != nil {
+		proc.Close()
+		return nil, errors.Join(ErrPeerGone, err)
+	}
+	id := &Identity{PID: pid, Start: start, SID: sid, ServiceOnly: true, Exe: proc.Exe(), ParentPID: proc.ParentPID(), pin: &winPin{proc: proc}}
+	if err := id.Verify(); err != nil {
+		id.Close()
+		return nil, err
+	}
+	return id, nil
+}
+
+// serviceSIDPrefix starts every per-service SID: the service authority 5-80.
+const serviceSIDPrefix = "S" + "-1-5-80-"
+
+// isServiceSID reports whether sid is a per-service SID: the service authority
+// (5-80) followed by the five sub-authorities of a name hash. The SID of the
+// group of all services (S-1-5-80-0) is not one.
+func isServiceSID(sid string) bool {
+	rest, ok := strings.CutPrefix(sid, serviceSIDPrefix)
+	return ok && len(strings.Split(rest, "-")) == 5
+}
+
+// serviceSIDs returns the per-service SIDs among the token's account SID and
+// its enabled groups, without repeats.
+func serviceSIDs(user string, groups []string) []string {
+	var out []string
+	for _, s := range append([]string{user}, groups...) {
+		if isServiceSID(s) && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 type winPin struct{ proc winProc }

@@ -48,6 +48,9 @@ type Identity struct {
 	Code string
 	// ParentPID is the peer's parent process, 0 when unknown.
 	ParentPID int
+	// ServiceOnly marks a peer that is not one of the broker's users and is
+	// served the release of a credential and nothing else (a Windows service).
+	ServiceOnly bool
 
 	pin pin
 }

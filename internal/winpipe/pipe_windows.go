@@ -91,15 +91,26 @@ func (c *Conn) ClientProcess() (pid, session uint32, err error) {
 // it returns. Unlike a process lookup by pid it cannot name another process. The
 // server must have read from the pipe first, or Windows refuses to impersonate.
 func (c *Conn) ClientSID() (string, error) {
+	sid, _, err := c.ClientToken()
+	return sid, err
+}
+
+// ErrDenyOnlyUser means the user SID of a token only denies access, as in a
+// restricted token, so it does not name the account.
+var ErrDenyOnlyUser = errors.New("winpipe: the token's user SID is for deny only")
+
+// ClientToken is ClientSID with the SIDs of the token's enabled groups as well.
+// A SID that only denies access, the user SID included, is not counted.
+func (c *Conn) ClientToken() (string, []string, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.closed.Load() {
-		return "", errClosed
+		return "", nil, errClosed
 	}
 	runtime.LockOSThread()
 	if r, _, e := procImpersonate.Call(uintptr(c.h)); r == 0 {
 		runtime.UnlockOSThread()
-		return "", e
+		return "", nil, e
 	}
 	defer func() {
 		// A thread that could not revert stays locked, so it ends with the
@@ -110,18 +121,31 @@ func (c *Conn) ClientSID() (string, error) {
 	}()
 	th, err := windows.GetCurrentThread()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var tok windows.Token
 	if err := windows.OpenThreadToken(th, windows.TOKEN_QUERY, true, &tok); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() { _ = tok.Close() }()
 	user, err := tok.GetTokenUser()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return user.User.Sid.String(), nil
+	if user.User.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY != 0 {
+		return "", nil, ErrDenyOnlyUser
+	}
+	g, err := tok.GetTokenGroups()
+	if err != nil {
+		return "", nil, err
+	}
+	var groups []string
+	for _, e := range g.AllGroups() {
+		if e.Attributes&windows.SE_GROUP_ENABLED != 0 && e.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY == 0 {
+			groups = append(groups, e.Sid.String())
+		}
+	}
+	return user.User.Sid.String(), groups, nil
 }
 
 // ServerProcess returns the process id of the server of a client-side connection.
