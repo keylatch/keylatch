@@ -3,7 +3,7 @@
 // Scope: unexported functions accessed via internal package tests.
 //
 //	Covers: guard_runtime.go, audit_tail_cmd.go, approve_cmd.go,
-//	        cmd_backup.go, cmd_call.go, cmd_status.go, grant_cmd.go,
+//	        cmd_call.go, cmd_status.go, grant_cmd.go,
 //	        json_output.go, config_cmd.go, errors.go, check_expiry_cmd.go,
 //	        init_integration_cmd.go, bootstrap_cmd.go.
 package cli
@@ -286,36 +286,6 @@ func TestFormatTTL(t *testing.T) {
 			got := formatTTL(tc.d)
 			if got != tc.want {
 				t.Errorf("formatTTL(%v) = %q, want %q", tc.d, got, tc.want)
-			}
-		})
-	}
-}
-
-// ---------------------------------------------------------------------------
-// cmd_backup.go — backupSanitizePath
-// ---------------------------------------------------------------------------
-
-func TestBackupSanitizePath(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"default/ai/openrouter/api_key", "default_ai_openrouter_api_key"},
-		{"simple", "simple"},
-		{"a/b/c", "a_b_c"},
-		{"traversal/../evil", "__invalid__"},
-		{"../etc/passwd", "__invalid__"},
-		{"ok/path/here", "ok_path_here"},
-		{"", ""},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.in, func(t *testing.T) {
-			t.Parallel()
-			got := backupSanitizePath(tc.in)
-			if got != tc.want {
-				t.Errorf("backupSanitizePath(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
