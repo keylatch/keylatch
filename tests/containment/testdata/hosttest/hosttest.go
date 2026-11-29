@@ -568,17 +568,22 @@ func (h *HostSandbox) env(port int, extra ...string) []string {
 	return append(env, extra...)
 }
 
-func (h *HostSandbox) start(t *testing.T, port int, env []string, argv ...string) (contained.Child, error) {
+func (h *HostSandbox) spec(t *testing.T, env []string, port int, argv ...string) contained.Spec {
 	t.Helper()
 	rootDir, err := os.MkdirTemp(h.Root, "r")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return (&contained.Native{}).Start(contained.Spec{
+	return contained.Spec{
 		Argv: argv, Env: env, Project: h.project, EgressDir: h.egressDir, RootDir: rootDir, ProxyPort: port,
 		Honey:  []contained.HoneyFile{{Path: caBundleFile, Content: string(h.session.CAPEM())}},
 		Limits: contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024},
-	})
+	}
+}
+
+func (h *HostSandbox) start(t *testing.T, port int, env []string, argv ...string) (contained.Child, error) {
+	t.Helper()
+	return (&contained.Native{}).Start(h.spec(t, env, port, argv...))
 }
 
 // begin starts a run that must start, and ends it when the test does.
@@ -863,6 +868,7 @@ func OtherProcessesAreUnreachable(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
+	t.Logf("probe errors inside the sandbox:\n%s\nsandbox profile:\n%s", errOut, h.ProfileInForce(t))
 	sandboxed := outcomes(out)
 	proved := 0
 	for route, ok := range reached {

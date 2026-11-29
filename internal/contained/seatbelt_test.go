@@ -30,8 +30,10 @@ func TestSeatbeltProfileConfinesFilesAndNetwork(t *testing.T) {
 	assert.NotContains(t, got, "SecurityServer", "the Keychain daemon stays out of reach")
 	assert.NotContains(t, got, "/Users")
 	assert.Less(t, strings.Index(got, "(deny network*)"), strings.Index(got, "network-outbound"), "the deny precedes the allows")
-	assert.Less(t, strings.Index(got, "(allow sysctl-read)"), strings.Index(got, `(deny sysctl-read (sysctl-name-prefix "kern.proc"))`), "the later deny wins")
-	assert.Contains(t, got, "(allow process-info* (target self))")
+	assert.NotContains(t, got, "(allow sysctl-read)\n", "kernel variables are an allowlist")
+	assert.Contains(t, got, `(sysctl-name "kern.osversion")`)
+	assert.NotContains(t, got, "kern.proc", "other processes' arguments and state stay unreadable")
+	assert.Contains(t, got, "(allow process-info* (target self))\n(deny process-info* (target others))")
 }
 
 func TestSeatbeltProfileRefusesBadInput(t *testing.T) {

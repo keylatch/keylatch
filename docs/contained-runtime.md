@@ -102,4 +102,9 @@ Key-operation allowlists are not yet presence-gated.
 - macOS runs D5 under a Seatbelt profile (`sandbox-exec`) and Windows in an AppContainer inside a job
   object; neither has namespaces or seccomp, and neither supports terminal runs. See
   [the macOS and Windows broker guide](guides/broker-macos-windows.md) for what each confines.
+- macOS has no cgroup or subreaper, so the end of a run finds its processes by parentage, process
+  group and an environment marker, scanning every 20 ms. A process that is forked, orphaned, leaves
+  its group and re-executes with a cleared environment inside one scan is not found; the rest of the
+  tree is killed. The profile lets a command read only an allowlist of kernel variables, none of
+  which returns another process's arguments or environment.
 - The optional `bwrap` backend and a degraded Landlock-only mode are not implemented.

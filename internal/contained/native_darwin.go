@@ -39,7 +39,7 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err := writeHoney(home, spec.Honey); err != nil {
 		return nil, err
 	}
-	profile, err := SeatbeltProfile(seatbeltParams(spec, realDir))
+	profile, err := SeatbeltProfileFor(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (n *Native) Start(spec Spec) (Child, error) {
 			_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
 			reaper.killAll()
 		},
-		started: func(p *os.Process) { reaper.begin(p.Pid) },
+		started: reaper.begin,
 		cleanup: func() {
 			reaper.close()
 			_ = l.Close()
@@ -83,6 +83,11 @@ func (n *Native) Start(spec Spec) (Child, error) {
 		return nil, err
 	}
 	return child, nil
+}
+
+// SeatbeltProfileFor is the profile Start applies to spec; the project, home and temporary directories must exist.
+func SeatbeltProfileFor(spec Spec) (string, error) {
+	return SeatbeltProfile(seatbeltParams(spec, realDir))
 }
 
 func realDir(p string) string {
