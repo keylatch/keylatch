@@ -104,12 +104,12 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 | `vault` | supported | HashiCorp Vault KV v1/v2, token or AppRole; live suite against a Vault dev server |
 | `aws-sm` | supported | AWS Secrets Manager; live suite against an emulator |
 | `sops` | supported | SOPS files encrypted to age, read-only; decrypted in memory by the daemon |
-| `gcp-sm` | community | Google Cloud Secret Manager; no emulator, no live suite yet |
+| `gcp-sm` | community | Google Cloud Secret Manager; no emulator; no live suite has passed yet |
 | `azure-kv` | community | Azure Key Vault; no live suite; soft-delete blocks Set |
-| `doppler` | community | Doppler; cloud only, no live suite yet |
+| `doppler` | community | Doppler; cloud only; no live suite has passed yet |
 | `infisical` | community | Infisical; Set cannot update an existing secret |
 | `op-connect` | community | 1Password Connect server; Set creates duplicates, cannot be enabled |
-| `bws` | community | Bitwarden Secrets Manager, read-only; cloud only, no live suite yet |
+| `bws` | community | Bitwarden Secrets Manager, read-only; cloud only; no live suite has passed yet |
 | `keychain` | deprecated | macOS Keychain secrets; reads the value from stdin; the Keychain stays a key store, not a backend |
 | `keeper` | deprecated | vendor CLI sessions are directly callable by an agent |
 | `lastpass` | deprecated | vendor CLI sessions are directly callable by an agent |

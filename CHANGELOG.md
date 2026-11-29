@@ -28,7 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `vault` refuses a multi-field secret with no `value` field instead of returning a field chosen by map order, maps not-found by response status, validates paths and walks sub-folders in `List`.
 - `aws-sm` restores a secret scheduled for deletion when it is set again, reports it as not found until then, and stores non-UTF-8 values as binary.
 - `sops` reports a missing file as a configuration error and wipes its age identity on close.
-- `bws` reports an authentication or network failure as such instead of as a missing secret.
+- `bws` reports an authentication or network failure as such instead of as a missing secret, treats only the server's `[404 Not Found]` as a missing secret, and removes its access token from CLI error text.
+- `doppler` lists names from the names endpoint (no values are fetched) in sorted order and deletes through the single-secret endpoint.
+- **Breaking:** `gcp-sm` refuses a secret name outside letters, digits, `-` and `_`, up to 255 characters; a name with `/` built an invalid resource path before. A `Set` that loses a create race adds its value as a new version.
+- `doppler`, `gcp-sm` and `bws` have live suites (`go test -run Live` with `KEYLATCH_E2E_<ID>_*` settings) and nightly jobs in `security.yml`. They stay opt-in until a nightly run has passed.
 - Networked backends cap response bodies at 4 MiB.
 
 ### Changed

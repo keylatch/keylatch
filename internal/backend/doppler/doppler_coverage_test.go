@@ -83,7 +83,7 @@ func TestDopplerDelete_NotFound(t *testing.T) {
 	// A 404 on delete should return ErrNotFound.
 	// Override server to return 404 for DELETE.
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v3/configs/config/secrets", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v3/configs/config/secret", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -146,12 +146,8 @@ func TestDopplerList_WithPrefix(t *testing.T) {
 
 func TestDopplerList_HTTPError(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v3/configs/config/secrets", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
+	mux.HandleFunc("/v3/configs/config/secrets/names", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

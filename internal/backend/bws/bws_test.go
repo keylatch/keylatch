@@ -123,7 +123,7 @@ func TestGetByUUIDStaysInsideTheProject(t *testing.T) {
 		case sec2:
 			return []byte(`{"id":"` + sec2 + `","projectId":"` + other + `","key":"k","value":"v2"}`), nil
 		}
-		return nil, errors.New("404")
+		return nil, &cliError{code: 1, msg: "[404 Not Found] Resource not found."}
 	})
 	if v, _, err := b.Get(context.Background(), sec1); err != nil || string(v) != "v1" {
 		t.Fatalf("in project = %q, %v", v, err)
@@ -333,6 +333,9 @@ func TestGetByUUIDFailureClassification(t *testing.T) {
 		{&cliError{code: 1, msg: `Error: Received error message from server: [404 Not Found] {"message":"Resource not found."}`}, true},
 		{&cliError{code: 1, msg: `Error: Received error message from server: [401 Unauthorized]`}, false},
 		{&cliError{code: 1, msg: `Error: error sending request: connection refused`}, false},
+		{&cliError{code: 1, msg: `Error: error sending request for url (https://vault.example.org:4040/api): timed out`}, false},
+		{&cliError{code: 1, msg: `Error: Received error message from server: [403 Forbidden] {"message":"Resource not found."}`}, false},
+		{&cliError{code: 1, msg: `Error: Received error message from server: [500 Internal Server Error] request 404fa1`}, false},
 		{context.DeadlineExceeded, false},
 		{errors.New("bws not found in PATH"), false},
 	} {
@@ -341,6 +344,87 @@ func TestGetByUUIDFailureClassification(t *testing.T) {
 		if got := errors.Is(err, backend.ErrNotFound); got != tc.notFound {
 			t.Errorf("%v: ErrNotFound = %v, want %v", tc.err, got, tc.notFound)
 		}
+	}
+}
+
+// fakeCLI writes a bws stand-in that runs body, and opens a Backend on it.
+func fakeCLI(t *testing.T, body string) *Backend {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake CLI is a shell script")
+	}
+	bin := filepath.Join(t.TempDir(), "bws")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil { //nolint:gosec // G306: a test script
+		t.Fatal(err)
+	}
+	b, err := Open(Options{AccessToken: token, ProjectID: project, Bin: bin, Env: func(k string) string {
+		if k == "PATH" {
+			return "/usr/bin:/bin"
+		}
+		return ""
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+
+// What the CLI prints and how it exits decides the error: only the server's
+// 404 reads as a missing secret.
+func TestCLIFailuresByExitAndOutput(t *testing.T) {
+	const id = "bbbbbbbb-0000-0000-0000-000000000042"
+	for _, tc := range []struct {
+		name     string
+		body     string
+		notFound bool
+		wantText string
+	}{
+		{"not found", `echo 'Error: Received error message from server: [404 Not Found] {"message":"Resource not found."}' >&2; exit 1`, true, ""},
+		{"unauthorized", `echo 'Error: Received error message from server: [401 Unauthorized]' >&2; exit 1`, false, "401"},
+		{"forbidden", `echo 'Error: Received error message from server: [403 Forbidden]' >&2; exit 1`, false, "403"},
+		{"network", `echo 'Error: error sending request: connection refused' >&2; exit 1`, false, "connection refused"},
+		{"crash", `exit 101`, false, "exit status 101"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := fakeCLI(t, tc.body)
+			_, _, err := b.Get(context.Background(), id)
+			if err == nil {
+				t.Fatal("a failing CLI returned no error")
+			}
+			if got := errors.Is(err, backend.ErrNotFound); got != tc.notFound {
+				t.Errorf("ErrNotFound = %v, want %v: %v", got, tc.notFound, err)
+			}
+			if !strings.Contains(err.Error(), tc.wantText) {
+				t.Errorf("error %q lacks %q", err, tc.wantText)
+			}
+		})
+	}
+}
+
+// A CLI that echoes the token on stderr, even right at the length cut, never
+// puts it into an error.
+func TestStderrTokenIsRedactedBeforeTheCut(t *testing.T) {
+	const id = "bbbbbbbb-0000-0000-0000-000000000042"
+	pad := strings.Repeat("x", maxStderr-len(token)/2)
+	for name, body := range map[string]string{
+		"echoed":        `echo "bad token $BWS_ACCESS_TOKEN" >&2; exit 1`,
+		"at the cut":    `printf '%s%s' '` + pad + `' "$BWS_ACCESS_TOKEN" >&2; exit 1`,
+		"long and tail": `printf '%s' "$BWS_ACCESS_TOKEN" >&2; head -c 4000 /dev/zero | tr '\0' y >&2; exit 1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := fakeCLI(t, body)
+			_, _, err := b.Get(context.Background(), id)
+			if err == nil {
+				t.Fatal("a failing CLI returned no error")
+			}
+			if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), token[:len(token)/2]) {
+				t.Fatalf("the token reached the error: %q", err)
+			}
+			if len(err.Error()) > maxStderr+256 {
+				t.Fatalf("the error is %d bytes", len(err.Error()))
+			}
+		})
 	}
 }
 

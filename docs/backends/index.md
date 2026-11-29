@@ -198,6 +198,8 @@ These need `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<key>` (or cannot be enabled at a
 | Infisical | `infisical` | [infisical.com/docs](https://infisical.com/docs) |
 | Bitwarden Secrets Manager | `bws` | [bitwarden.com/help/secrets-manager-cli](https://bitwarden.com/help/secrets-manager-cli/) |
 
+Doppler secret names are upper-case only (letters, digits and `_`), so use names such as `STRIPE_API_KEY`. `gcp-sm` names use letters, digits, `-` and `_` and no `/`.
+
 ---
 
 ## Read-only backends for machine secrets
