@@ -414,7 +414,7 @@ func parseProviderAction(s string) (provider, action string, ok bool) {
 }
 
 // callMeta is a value-free record of GatewayAction fields for stderr logging.
-// Forward-compat: all fields round-tripped; semantics deferred to a later release.
+// All fields are round-tripped as read from the registry action.
 type callMeta struct {
 	Action                 string                    `json:"action"`
 	ExchangeStrategy       registry.ExchangeStrategy `json:"exchange_strategy"`

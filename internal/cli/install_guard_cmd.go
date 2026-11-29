@@ -12,7 +12,7 @@ import (
 	"github.com/keylatch/keylatch/internal/harness"
 )
 
-const installGuardDeprecation = "keylatch install-guard is deprecated and will be removed in a later release; use keylatch agent install (and keylatch agent uninstall)."
+const installGuardDeprecation = "keylatch install-guard is deprecated; use keylatch agent install (and keylatch agent uninstall)."
 
 // newInstallGuardCmd returns the `keylatch install-guard` command. It does what
 // `agent install` does and prints a deprecation notice on standard error.

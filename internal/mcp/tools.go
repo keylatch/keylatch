@@ -312,8 +312,7 @@ func makeRunHandler(store connections.Store, dispatch runner.Dispatcher) sdkmcp.
 		result := map[string]interface{}{
 			"receipt": RuntimeReceipt{
 				Provider:   provider,
-				Connection: fmt.Sprintf("%s/%s/%s", namespace, provider, account), // HMAC'd in a future revision
-				Runtime:    receipt.Runtime,
+				Connection: fmt.Sprintf("%s/%s/%s", namespace, provider, account),				Runtime:    receipt.Runtime,
 				ExitCode:   receipt.ExitCode,
 			},
 			"stdout": applyRedaction(stdout.String(), tmpl.Redaction),
