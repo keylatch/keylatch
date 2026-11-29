@@ -23,6 +23,7 @@ type bkVaultReq struct {
 	path      string
 	token     string
 	namespace string
+	planted   string
 	body      string
 }
 
@@ -45,7 +46,7 @@ func (s *bkVaultServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method = "LIST"
 	}
 	s.mu.Lock()
-	s.reqs = append(s.reqs, bkVaultReq{method: method, path: r.URL.Path, token: r.Header.Get("X-Vault-Token"), namespace: r.Header.Get("X-Vault-Namespace"), body: string(raw)})
+	s.reqs = append(s.reqs, bkVaultReq{method: method, path: r.URL.Path, token: r.Header.Get("X-Vault-Token"), namespace: r.Header.Get("X-Vault-Namespace"), planted: r.Header.Get("X-Planted"), body: string(raw)})
 	rep, ok := s.replies[method+" "+r.URL.Path]
 	s.mu.Unlock()
 	if !ok {
@@ -171,6 +172,7 @@ func TestVault_NotFoundMapping(t *testing.T) {
 func TestVault_ListShapes(t *testing.T) {
 	_, ts := bkVaultStart(t, map[string]bkVaultReply{
 		"LIST /v1/kv1/app":            {status: 200, body: `{"data":{"keys":["db",7,"api/"]}}`},
+		"LIST /v1/kv1/app/api":        {status: 200, body: `{"data":{"keys":["token","../escape"]}}`},
 		"LIST /v1/kv1":                {status: 200, body: `{"data":{"keys":"not-a-list"}}`},
 		"LIST /v1/secret/metadata/nd": {status: 200, body: `{}`},
 	})
@@ -184,7 +186,11 @@ func TestVault_ListShapes(t *testing.T) {
 	for _, e := range entries {
 		paths = append(paths, e.Path)
 	}
-	assert.Equal(t, []string{"app/db", "app/api/"}, paths, "non-string keys are skipped")
+	assert.Equal(t, []string{"app/api/token", "app/db"}, paths, "folders are walked, non-string and traversal keys skipped, output sorted")
+
+	entries, err = v1.List(ctx, "app/")
+	require.NoError(t, err)
+	assert.Len(t, entries, 2, "a trailing slash on the prefix does not double the separator")
 
 	entries, err = v1.List(ctx, "")
 	require.NoError(t, err)
@@ -291,7 +297,7 @@ func TestVaultOpen_InvalidAddress(t *testing.T) {
 	bkVaultHermetic(t)
 	_, err := vault.Open(vault.Options{Address: "http://bad host:1"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "vault backend: create client")
+	assert.Contains(t, err.Error(), "vault backend: address")
 }
 
 func TestVaultFactory_DecodesSettings(t *testing.T) {
@@ -321,4 +327,64 @@ func TestVaultFactory_DecodesSettings(t *testing.T) {
 	_, err = f(context.Background(), backend.BackendConfig{Name: "vault", Settings: map[string]any{"tokn": "typo"}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid settings")
+}
+
+// The Vault SDK reads VAULT_TOKEN, VAULT_NAMESPACE and VAULT_HEADERS from the
+// process environment on its own. None of them may reach a request: the
+// dispatcher decides whether environment credentials are allowed.
+func TestVault_SDKEnvironmentIsIgnored(t *testing.T) {
+	s, ts := bkVaultStart(t, map[string]bkVaultReply{
+		"GET /v1/secret/data/k": {status: 200, body: `{"data":{"data":{"value":"v"},"metadata":{"version":4}}}`},
+	})
+	t.Setenv("VAULT_TOKEN", "env-token-must-not-be-sent")
+	t.Setenv("VAULT_NAMESPACE", "env-ns")
+	t.Setenv("VAULT_HEADERS", `{"X-Planted":"1"}`)
+	b, err := vault.Open(vault.Options{Address: ts.URL, KVVersion: 2, HTTPClient: ts.Client()})
+	require.NoError(t, err)
+	val, meta, err := b.Get(context.Background(), "k")
+	require.NoError(t, err)
+	assert.Equal(t, "v", string(val))
+	assert.Equal(t, 4, meta.Version)
+	reqs := s.requests()
+	require.Len(t, reqs, 1)
+	assert.Empty(t, reqs[0].token, "VAULT_TOKEN from the environment must not be sent")
+	assert.Empty(t, reqs[0].namespace)
+	assert.Empty(t, reqs[0].planted)
+}
+
+func TestVaultOpen_RefusesPlainHTTPToRemoteHost(t *testing.T) {
+	bkVaultHermetic(t)
+	for _, addr := range []string{"http://vault.example.com:8200", "http://10.0.0.5:8200", "https://user:pw@vault.example.com"} {
+		_, err := vault.Open(vault.Options{Address: addr, Token: "t"})
+		require.Error(t, err, addr)
+		assert.NotContains(t, err.Error(), "pw", "credentials in the URL never reach the error")
+	}
+	for _, addr := range []string{"http://127.0.0.1:8200", "http://localhost:8200", "https://vault.example.com"} {
+		_, err := vault.Open(vault.Options{Address: addr, Token: "t"})
+		require.NoError(t, err, addr)
+	}
+}
+
+func TestVault_PathValidation(t *testing.T) {
+	_, ts := bkVaultStart(t, nil)
+	b := bkVaultOpen(t, ts, 2)
+	ctx := context.Background()
+	for _, p := range []string{"", "/abs", "dir/", "a/../b", "a//b", "./a"} {
+		_, _, err := b.Get(ctx, p)
+		require.Error(t, err, p)
+		assert.NotErrorIs(t, err, backend.ErrNotFound, p)
+		require.Error(t, b.Set(ctx, p, []byte("x"), backend.Meta{}), p)
+		require.Error(t, b.Delete(ctx, p), p)
+	}
+}
+
+func TestVault_AmbiguousFieldsRefused(t *testing.T) {
+	_, ts := bkVaultStart(t, map[string]bkVaultReply{
+		"GET /v1/secret/data/multi": {status: 200, body: `{"data":{"data":{"user":"alice","password":"hunter2"},"metadata":{"version":1}}}`},
+	})
+	_, _, err := bkVaultOpen(t, ts, 2).Get(context.Background(), "multi")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"value"`)
+	assert.NotContains(t, err.Error(), "hunter2")
+	assert.NotContains(t, err.Error(), "alice")
 }
