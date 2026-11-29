@@ -162,6 +162,13 @@ func (s *Session) bound(authority string) bool {
 	})
 }
 
+// Binds reports whether the session substitutes toward the authority
+// (host:port), so a caller can route the connection to Serve.
+func (s *Session) Binds(authority string) bool {
+	host, port, ok := splitTarget(authority)
+	return ok && net.ParseIP(host) == nil && s.bound(net.JoinHostPort(host, port))
+}
+
 func (s *Session) connect(w http.ResponseWriter, r *http.Request) {
 	if s.inactive(w) {
 		return
@@ -453,6 +460,9 @@ func (s *Session) trip(w http.ResponseWriter, host, where string) {
 	s.suspend(w, audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"connection": s.connection, "host": host, "where": where, "session_id_hmac": s.id,
 	}}, "canary_tripped", "keylatch: a canary credential was sent; the session is suspended")
+	if s.onCanary != nil {
+		s.onCanary(host, where)
+	}
 }
 
 // canaryHead reports where a canary appears in the request head.

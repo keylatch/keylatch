@@ -30,6 +30,10 @@ func TestSeatbeltProfileConfinesFilesAndNetwork(t *testing.T) {
 	assert.NotContains(t, got, "SecurityServer", "the Keychain daemon stays out of reach")
 	assert.NotContains(t, got, "/Users")
 	assert.Less(t, strings.Index(got, "(deny network*)"), strings.Index(got, "network-outbound"), "the deny precedes the allows")
+	assert.NotContains(t, got, "(allow sysctl-read)\n", "kernel variables are an allowlist")
+	assert.Contains(t, got, `(sysctl-name "kern.osversion")`)
+	assert.NotContains(t, got, "kern.proc", "other processes' arguments and state stay unreadable")
+	assert.Contains(t, got, "(allow process-info* (target self))\n(deny process-info* (target others))")
 }
 
 func TestSeatbeltProfileRefusesBadInput(t *testing.T) {
@@ -76,6 +80,12 @@ func TestSeatbeltParamsSkipsMissingPaths(t *testing.T) {
 func TestHostEnvPointsHomeAndTmpAtThePrivateDirs(t *testing.T) {
 	env := hostEnv(Spec{RootDir: "/run/r", Env: []string{"HOME=/home/keylatch", "A=b", "TMPDIR=/tmp"}})
 	assert.ElementsMatch(t, []string{"A=b", "HOME=" + filepath.Join("/run/r", "home"), "TMPDIR=" + filepath.Join("/run/r", "tmp")}, env)
+}
+
+func TestHostEnvMovesPathsUnderTheDefaultHomeIntoThePrivateHome(t *testing.T) {
+	env := hostEnv(Spec{RootDir: "/run/r", Env: []string{"SSL_CERT_FILE=" + DefaultHome + "/.keylatch/ca.pem", "OTHER=/home/keylatchy/x"}})
+	assert.Contains(t, env, "SSL_CERT_FILE="+filepath.Join("/run/r", "home", ".keylatch", "ca.pem"))
+	assert.Contains(t, env, "OTHER=/home/keylatchy/x")
 }
 
 func TestSandboxExecArgsKeepTheProfileOffTheTarget(t *testing.T) {

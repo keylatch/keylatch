@@ -28,6 +28,12 @@ type OpenRequest struct {
 	// Resolver, for fields Keylatch produces at use time. The session closes it
 	// when it ends.
 	Credential Credential
+	// Decoys replaces the session's own canary set, so a decoy that belongs to
+	// the caller's run trips the session as well.
+	Decoys *canary.Set
+	// OnCanary runs once, with the redacted host, when a request carries a
+	// decoy; the session is suspended by then.
+	OnCanary func(host, where string)
 }
 
 // Credential supplies and later wipes the values of one session.
@@ -62,8 +68,9 @@ type Session struct {
 	onClose    func(*Session)
 	// decoys are the session's canary values. Seeing one in a request means
 	// the child sent a credential it was never given.
-	decoys  canary.Set
-	decoyed *redactor.Matcher
+	decoys   canary.Set
+	decoyed  *redactor.Matcher
+	onCanary func(host, where string)
 
 	mu        sync.Mutex
 	conns     map[net.Conn]struct{}
@@ -138,13 +145,16 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		values[i] = e.value
 	}
 
-	decoys, err := canary.NewSet(req.Template.Provider)
-	if err != nil {
+	var decoys canary.Set
+	if req.Decoys != nil {
+		decoys = *req.Decoys
+	} else if decoys, err = canary.NewSet(req.Template.Provider); err != nil {
 		return nil, err
 	}
 
 	s := &Session{
 		decoys:     decoys,
+		onCanary:   req.OnCanary,
 		decoyed:    redactor.NewMatcher(stringsToBytes(decoys.Values)...),
 		id:         id,
 		connection: req.Template.Provider,

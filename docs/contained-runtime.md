@@ -1,17 +1,18 @@
 # Contained runtime (tier D5)
 
-Tier D5 hands a command the real secret value, and it is the only tier that does so for an agent.
-The daemon, not the caller's client, starts the command inside a Keylatch sandbox. The client relays
-the terminal or the standard streams over the control socket; it never sees the value.
+Tier D5 runs a command inside a Keylatch sandbox that holds a placeholder for the secret, never the
+value. The daemon's egress side swaps the real value in, only toward the hosts and in the request
+positions the connection binds it to. The daemon, not the caller's client, starts the command. The
+client relays the terminal or the standard streams over the control socket; it never sees the value.
 
 ```bash
 keylatch run --tier D5 stripe -- pnpm test
 keylatch doctor --sandbox
 ```
 
-Use D5 when a tool needs the value as a raw environment variable and sends it to a host the proxy
-cannot substitute for: proprietary protocols, files a tool reads, signing. Prefer D3 whenever the
-template declares host bindings; the secret then never enters the child at all.
+Use D5 when the command must not reach the network, the host's files or other processes except as the
+sandbox allows. A connection with no host bindings cannot be run in D5, because there is nothing to
+substitute the value into.
 
 ## What the sandbox is
 
@@ -28,8 +29,9 @@ required.
 | cgroup v2 | One leaf per run for kill-all and, when the host delegates the controllers, memory, process and CPU limits. |
 | network | The namespace has only `lo`. A forwarder on `127.0.0.1:3128` connects each connection to the daemon's egress proxy over a Unix socket. |
 
-The value travels to the sandbox over an inherited pipe and appears only in the command's
-environment block. Nothing is on argv and the daemon's own environment never holds it.
+The command's environment holds the placeholder and a CA bundle in its private home that adds the
+run's CA to the system roots; the variables TLS clients read point at it. The real value stays in the
+daemon.
 
 ## Egress
 
@@ -100,4 +102,9 @@ Key-operation allowlists are not yet presence-gated.
 - macOS runs D5 under a Seatbelt profile (`sandbox-exec`) and Windows in an AppContainer inside a job
   object; neither has namespaces or seccomp, and neither supports terminal runs. See
   [the macOS and Windows broker guide](guides/broker-macos-windows.md) for what each confines.
+- macOS has no cgroup or subreaper, so the end of a run finds its processes by parentage, process
+  group and an environment marker, scanning every 20 ms. A process that is forked, orphaned, leaves
+  its group and re-executes with a cleared environment inside one scan is not found; the rest of the
+  tree is killed. The profile lets a command read only an allowlist of kernel variables, none of
+  which returns another process's arguments or environment.
 - The optional `bwrap` backend and a degraded Landlock-only mode are not implemented.

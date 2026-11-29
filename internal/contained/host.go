@@ -20,6 +20,9 @@ type hostHooks struct {
 	kill func(p *os.Process)
 	// cleanup runs once the run has ended.
 	cleanup func()
+	// started runs once the first process exists, before it can end. An error
+	// ends the run, which could not be kept contained.
+	started func(p *os.Process) error
 }
 
 // hostChild is a Child that is an ordinary host process the platform confined
@@ -60,6 +63,19 @@ func startHostCmd(cmd *exec.Cmd, hooks hostHooks) (Child, error) {
 		closeAll(inW, outR, errR)
 		c.finish()
 		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
+	}
+	if hooks.started != nil {
+		if err := hooks.started(cmd.Process); err != nil {
+			closeAll(inW, outR, errR)
+			if hooks.kill != nil {
+				hooks.kill(cmd.Process)
+			} else {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+			c.finish()
+			return nil, err
+		}
 	}
 	go func() {
 		c.exit, c.err = hostExitStatus(cmd.Wait())

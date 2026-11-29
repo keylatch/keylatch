@@ -36,7 +36,6 @@ var (
 	firewallapi     = windows.NewLazySystemDLL("firewallapi.dll")
 	netIsoGetConfig = firewallapi.NewProc("NetworkIsolationGetAppContainerConfig")
 	netIsoSetConfig = firewallapi.NewProc("NetworkIsolationSetAppContainerConfig")
-	netIsoFree      = firewallapi.NewProc("NetworkIsolationFreeAppContainers")
 	createJob       = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreateJobObjectW")
 )
 
@@ -68,12 +67,15 @@ type winChild struct {
 	err     error
 	cleanup func()
 	once    sync.Once
+	mu      sync.Mutex
+	over    bool
 }
 
 // Start launches spec in an AppContainer that holds no capabilities, inside a
 // job object that bounds it. An AppContainer cannot reach the network or other
 // users' files unless granted; the loopback exemption and the directory grants
-// below are everything the child is given.
+// below are everything the child is given. The exemption covers every loopback
+// port, so connection filters narrow the container to the forwarder's ports.
 func (n *Native) Start(spec Spec) (Child, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
@@ -135,6 +137,11 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	if err := exemptLoopback(sid, undo); err != nil {
 		return nil, fmt.Errorf("contained: allow loopback for the AppContainer (the service account is required): %w", err)
 	}
+	unrestrict, err := restrictConnections(sid, append([]int{spec.ProxyPort}, spec.ConnectPorts...))
+	if err != nil {
+		return nil, fmt.Errorf("contained: limit the AppContainer to the forwarder's ports: %w", err)
+	}
+	*undo = append(*undo, unrestrict)
 	for _, g := range planGrants(spec, home, tmp) {
 		if err := changeAccess(g.Path, sid, g.Write, windows.GRANT_ACCESS); err != nil {
 			return nil, fmt.Errorf("contained: grant access to %s: %w", g.Path, err)
@@ -203,9 +210,13 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 		return nil, err
 	}
 	block := envBlock(env)
+	psa, err := privateProcessSecurity(sid)
+	if err != nil {
+		return nil, err
+	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
-	if err := windows.CreateProcess(app, cmdline, nil, nil, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
+	if err := windows.CreateProcess(app, cmdline, psa, psa, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
 		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
@@ -221,6 +232,27 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 		return nil, err
 	}
 	return c, nil
+}
+
+// privateProcessSecurity is the security of the child's process and first
+// thread. The environment block sits in the process's memory, and the default
+// descriptor lets any process of the same user read it; here the user keeps
+// only the right to wait for the process and query its exit code. The owner is
+// the user, who would otherwise keep the right to read and rewrite the
+// descriptor, so an owner-rights entry with no rights removes it. The
+// creator's own handle is not subject to this descriptor.
+func privateProcessSecurity(ac *windows.SID) (*windows.SecurityAttributes, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("contained: read the user of the process: %w", err)
+	}
+	const synchronizeAndQueryLimited = "0x101000"
+	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + synchronizeAndQueryLimited + ";;;" + user.User.Sid.String() + ")"
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, fmt.Errorf("contained: build the process security descriptor: %w", err)
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
 }
 
 // pipeEnds makes a pipe whose child end is inheritable; parentReads says which
@@ -312,10 +344,9 @@ func loopbackExempt() ([]windows.SIDAndAttributes, error) {
 	if p == nil || n == 0 {
 		return nil, nil
 	}
-	defer netIsoFree.Call(uintptr(unsafe.Pointer(p))) //nolint:errcheck
-	// The system frees the whole buffer on return, and each entry's SID points
-	// into it: a shallow copy would hand a later Set call freed memory, so every
-	// SID is copied into Go memory.
+	// The buffer is left alone: NetworkIsolationFreeAppContainers frees arrays
+	// of another structure, and a wrong free corrupts the heap. Each entry's SID
+	// points into the buffer, so every SID is copied into Go memory.
 	src := unsafe.Slice(p, n)
 	out := make([]windows.SIDAndAttributes, 0, len(src)+1)
 	for _, e := range src {
@@ -430,6 +461,9 @@ func (c *winChild) wait() {
 	// A run that leaves processes behind does not outlive its job.
 	_ = windows.TerminateJobObject(c.job, uint32(code))
 	_ = windows.CloseHandle(c.process)
+	c.mu.Lock()
+	c.over = true
+	c.mu.Unlock()
 	c.once.Do(c.cleanup)
 	close(c.done)
 }
@@ -445,10 +479,21 @@ func (*winChild) Resize(uint16, uint16) error {
 // Signal ends the run: Windows has no signals, so any signal terminates the job
 // and the exit status is 128 plus its number, as for a signalled Unix process.
 func (c *winChild) Signal(sig int) error {
-	return windows.TerminateJobObject(c.job, uint32(128+sig)) //nolint:gosec // G115: a small signal number
+	return c.terminate(uint32(128 + sig)) //nolint:gosec // G115: a small signal number
 }
 
-func (c *winChild) Kill() { _ = windows.TerminateJobObject(c.job, 128+9) }
+func (c *winChild) Kill() { _ = c.terminate(128 + 9) }
+
+// terminate ends the job unless the run is over: its handle is closed by then
+// and the value may name another object.
+func (c *winChild) terminate(code uint32) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.over {
+		return nil
+	}
+	return windows.TerminateJobObject(c.job, code)
+}
 
 func (c *winChild) Wait() (int, error) {
 	<-c.done

@@ -166,6 +166,17 @@ func (p *Proxy) connect(ctx context.Context, host, port string) (net.Conn, error
 	return nil, lastErr
 }
 
+// DialContext connects to addr with the checks a tunnel gets: the policy, the
+// proxy's own resolution and the blocked ranges. A caller that terminates a
+// connection itself uses it to reach the same hosts and no others.
+func (p *Proxy) DialContext(ctx context.Context, _, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	return p.connect(ctx, host, port)
+}
+
 func (p *Proxy) privateAllowed(a netip.Addr) bool {
 	for _, pf := range p.privateNets {
 		if pf.Contains(a.Unmap()) {

@@ -1,0 +1,79 @@
+name: Containment platforms
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: containment-platforms-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  containment:
+    # Escape suite for D3 and D5 on macOS and Windows; a failing case is an escape.
+    name: containment (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # The AppContainer loopback exemption needs an elevated account.
+      - name: Require an elevated account
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+          if (-not $admin) { throw 'the runner account is not elevated' }
+      # A native fault ends the test binary without output, so each launcher
+      # stage runs in a process of its own and the parent names the one that fell.
+      - name: Launcher stages
+        if: runner.os == 'Windows'
+        env:
+          KEYLATCH_TEST_APPCONTAINER: '1'
+        run: go test -count=1 -timeout 600s -v -run 'TestAppContainerStages' ./internal/contained/
+      - name: Crash diagnostics
+        if: runner.os == 'Windows' && always()
+        shell: pwsh
+        continue-on-error: true
+        env:
+          KEYLATCH_TEST_APPCONTAINER: '1'
+          GOTRACEBACK: crash
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'containment.test.exe'
+          Push-Location tests/containment
+          go test -c -tags containment -o $exe .
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\containment.test.exe'
+          try {
+            New-Item -Path $key -Force | Out-Null
+            Set-ItemProperty -Path $key -Name GlobalFlag -Value 0x02000000 -Type DWord
+            Set-ItemProperty -Path $key -Name PageHeapFlags -Value 0x3 -Type DWord
+            & $exe '-test.v' '-test.run=TestContainedExfiltrationRoutesAreClosed' '-test.timeout=120s' 2>&1 | Out-String -Width 300
+            Write-Host ('exit code: {0:x}' -f $LASTEXITCODE)
+          } finally {
+            Remove-Item -Path $key -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 3 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
+      - name: Escape suite
+        if: ${{ !cancelled() }}
+        env:
+          KEYLATCH_TEST_APPCONTAINER: '1'
+        run: go test -tags containment -count=1 -timeout 1500s -v ./tests/containment/...

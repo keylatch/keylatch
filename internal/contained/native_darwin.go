@@ -1,6 +1,8 @@
 package contained
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -37,11 +39,16 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err := writeHoney(home, spec.Honey); err != nil {
 		return nil, err
 	}
-	profile, err := SeatbeltProfile(seatbeltParams(spec, realDir))
+	profile, err := SeatbeltProfileFor(spec)
 	if err != nil {
 		return nil, err
 	}
-	env := hostEnv(spec)
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, err
+	}
+	marker := hex.EncodeToString(nonce[:])
+	env := append(hostEnv(spec), runMarkerEnv+"="+marker)
 	target, err := lookPathIn(env, spec.Argv[0], nil)
 	if err != nil {
 		return nil, err
@@ -56,16 +63,31 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	cmd := exec.Command(sandboxExec, sandboxExecArgs(profile, target, spec.Argv)...) //nolint:gosec // G204: the sandbox binary is fixed, the target is the caller's command
 	cmd.Env, cmd.Dir = env, spec.Dir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	reaper := newRunReaper(marker)
 	child, err := startHostCmd(cmd, hostHooks{
-		signal:  func(p *os.Process, sig int) error { return syscall.Kill(-p.Pid, syscall.Signal(sig)) },
-		kill:    func(p *os.Process) { _ = syscall.Kill(-p.Pid, syscall.SIGKILL) },
-		cleanup: func() { _ = l.Close(); _ = os.RemoveAll(home); _ = os.RemoveAll(tmp) },
+		signal: func(p *os.Process, sig int) error { return syscall.Kill(-p.Pid, syscall.Signal(sig)) },
+		kill: func(p *os.Process) {
+			_ = syscall.Kill(-p.Pid, syscall.SIGKILL)
+			reaper.killAll()
+		},
+		started: reaper.begin,
+		cleanup: func() {
+			reaper.close()
+			_ = l.Close()
+			_ = os.RemoveAll(home)
+			_ = os.RemoveAll(tmp)
+		},
 	})
 	if err != nil {
 		_ = l.Close()
 		return nil, err
 	}
 	return child, nil
+}
+
+// SeatbeltProfileFor is the profile Start applies to spec; the project, home and temporary directories must exist.
+func SeatbeltProfileFor(spec Spec) (string, error) {
+	return SeatbeltProfile(seatbeltParams(spec, realDir))
 }
 
 func realDir(p string) string {

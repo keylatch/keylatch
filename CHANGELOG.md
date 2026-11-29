@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The static proxy token is deprecated and controlled by `gateway.service.proxy_static_token`: unset, it is accepted only while its `proxy-token` file exists (hosts set up before this release keep working, with a warning at start); `true` keeps it; `false` turns it off. A new host no longer creates the file, and `keylatch proxy token print` refuses unless the static token is in use.
-
+- `keylatch run --tier D5` refuses a connection that declares no host bindings before it asks for an approval, so a refused run no longer spends one.
 - `keylatch gateway token create --ttl` refuses a lifetime above 1h instead of silently shortening it, so a script asking for `--ttl 720h` fails loudly rather than getting a token that dies after an hour.
 - `keylatch gateway token create --quiet` prints only the token, on one line.
 - `keylatch gateway token revoke` accepts a full accessor and the accessor prefix `token list` prints (both said `token: not found` before), and an actor name: several matches are listed and refused unless `--all` or `--keep-newest` is given.

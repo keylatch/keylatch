@@ -43,6 +43,34 @@ var machServices = []string{
 	"com.apple.cfprefsd.daemon", "com.apple.trustd", "com.apple.trustd.agent",
 }
 
+// sysctlNames and sysctlPrefixes are the only kernel variables a command may
+// read. kern.proc, kern.procargs and kern.procargs2 return the arguments,
+// environment and state of any process of the user, so they are absent and no
+// prefix covers them.
+var (
+	sysctlNames = []string{
+		"kern.ostype", "kern.osrelease", "kern.osversion", "kern.osproductversion", "kern.osproductversioncompat",
+		"kern.osvariant_status", "kern.version", "kern.hostname", "kern.boottime", "kern.bootsessionuuid", "kern.uuid",
+		"kern.argmax", "kern.maxfiles", "kern.maxfilesperproc", "kern.maxproc", "kern.maxvnodes", "kern.clockrate",
+		"kern.usrstack", "kern.usrstack64", "kern.ngroups", "kern.posix1version", "kern.saved_ids", "kern.job_control",
+		"kern.safeboot", "kern.secure_kernel", "kern.monotonicclock", "kern.monotonicclock_usecs", "kern.waketime",
+		"kern.sleeptime", "kern.memorystatus_level", "kern.tcsm_available", "kern.nx", "kern.hv_support", "kern.hv_vmm_present",
+		"kern.ipc.somaxconn", "kern.ipc.maxsockbuf", "kern.ipc.nmbclusters", "kern.willshutdown", "kern.bootargs",
+	}
+	sysctlPrefixes = []string{"hw.", "vm.", "machdep.cpu.", "sysctl.", "net.inet.", "net.inet6.", "security.mac."}
+)
+
+func writeSysctlAllowlist(b *strings.Builder) {
+	b.WriteString("(allow sysctl-read")
+	for _, n := range sysctlNames {
+		fmt.Fprintf(b, " (sysctl-name %s)", mustQuote(n))
+	}
+	for _, p := range sysctlPrefixes {
+		fmt.Fprintf(b, " (sysctl-name-prefix %s)", mustQuote(p))
+	}
+	b.WriteString(")\n")
+}
+
 // SeatbeltProfile renders the sandbox-exec profile for one contained run: file
 // access limited to the listed directories, no network except the proxy
 // forwarder on loopback, and no other process or IPC reach.
@@ -53,7 +81,10 @@ func SeatbeltProfile(p SeatbeltParams) (string, error) {
 	var b strings.Builder
 	b.WriteString("(version 1)\n(deny default)\n")
 	b.WriteString("(allow process-fork)\n(allow process-exec)\n(allow signal (target self))\n")
-	b.WriteString("(allow sysctl-read)\n(allow file-read-metadata)\n(allow file-read* (literal \"/\"))\n")
+	b.WriteString("(allow file-read-metadata)\n(allow file-read* (literal \"/\"))\n")
+	writeSysctlAllowlist(&b)
+	// Without this a broader allow could reach another process's state through the process-info calls.
+	b.WriteString("(allow process-info* (target self))\n(deny process-info* (target others))\n")
 	for _, s := range machServices {
 		fmt.Fprintf(&b, "(allow mach-lookup (global-name %s))\n", mustQuote(s))
 	}
@@ -153,9 +184,18 @@ func seatbeltParams(spec Spec, resolve func(string) string) SeatbeltParams {
 }
 
 // hostEnv points the child's HOME and temporary directory at the private ones.
+// A value under DefaultHome names a file the caller placed in the home, which
+// here lives under the run's own directory.
 func hostEnv(spec Spec) []string {
 	home, tmp := hostDirs(spec)
-	return replaceEnv(replaceEnv(spec.Env, "HOME", home), "TMPDIR", tmp)
+	env := make([]string, len(spec.Env))
+	for i, e := range spec.Env {
+		if name, v, ok := strings.Cut(e, "="); ok && strings.HasPrefix(v, DefaultHome+"/") {
+			e = name + "=" + filepath.Join(home, filepath.FromSlash(strings.TrimPrefix(v, DefaultHome)))
+		}
+		env[i] = e
+	}
+	return replaceEnv(replaceEnv(env, "HOME", home), "TMPDIR", tmp)
 }
 
 // sandboxExecArgs is the sandbox-exec command line that runs argv under profile.
