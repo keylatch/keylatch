@@ -1039,24 +1039,57 @@ Reports running state and active token count. No credential values.
 #### `gateway token create`
 
 ```
-keylatch gateway token create <actor> [--allow <capability>] [--ttl <duration>] [--max-uses <n>]
+keylatch gateway token create ACTOR [--allow CAPABILITY]... [--ttl DURATION] [--max-uses N] [--quiet | --out FILE] [--save]
 ```
 
-Mints a new gateway token (`KEYLATCH_GATEWAY_TOKEN`). The JWT is printed once â€” it is never stored in plaintext. Set `KEYLATCH_GATEWAY_TOKEN=<jwt>` in your agent environment.
+Mints a gateway token (`KEYLATCH_GATEWAY_TOKEN`) for `ACTOR`. The gateway keeps only a record
+of it (id, accessor, actor, capabilities, expiry), never the token itself.
+
+```bash
+# print the token, its id, accessor and expiry
+keylatch gateway token create claude-code --allow openrouter.chat --ttl 1h
+# only the token, on one line, for a pipe or $(...)
+keylatch gateway token create ci --allow github.mint --ttl 30m --quiet
+# write it to a file nobody else can read; stdout shows only the id, accessor and expiry
+keylatch gateway token create devbox-mint --allow github.mint --out ~/.config/devbox/mint-token
+# also keep it in the configured backend (1Password, keychain, ...)
+keylatch gateway token create devbox --allow github.mint --save
+```
+
+Where the token goes:
+
+- default: printed as `token: ...` with `id:`, `accessor:` and `expires:` lines;
+- `--quiet` (the global flag): only the token and a newline;
+- `--out FILE`: the token alone, written atomically (a temporary file in the same directory,
+  then a rename) with mode `0600`. A missing parent directory is created with mode `0700`; a
+  symlink or anything but a regular file at `FILE` is refused. The token is not printed;
+- `--save`: also stored in the configured backend at `default/gateway/ACTOR/token`, replacing
+  that actor's previously saved token (the previous token stays valid until it expires or is
+  revoked). `ACTOR` must then use letters, digits, `.`, `_` and `-`. Refused in an LLM session.
+
+With `--out` or `--save` the token is not printed, and `--quiet` prints nothing. If writing the
+file or saving fails, the new token is revoked at once, so no half-delivered token stays valid.
+
+`--save` is opt-in rather than the default: a backend such as 1Password may need an interactive
+unlock, which an unattended `create` cannot answer, and a host that reads tokens from files
+(`--out`) gains nothing from a second copy.
 
 **Token security properties:**
 
-- **TTL** (`--ttl`): The token expires after the declared duration. Expired tokens return `401 token_expired`.
-- **Scope** (`--allow`): Each token is scoped to one or more capabilities (`<provider>.<action>`). Requests outside scope return `403 capability_mismatch`.
+- **TTL** (`--ttl`): from 1s to 1h. A longer value is refused (earlier versions silently
+  shortened it to 1h). Expired tokens return `401 token_expired`.
+- **Scope** (`--allow`): Each token is scoped to one or more capabilities (`<provider>.<action>`). Requests outside scope return `403 capability_mismatch`. Any capability needs your approval.
 - **Audience isolation**: The capability format `<provider>.<action>` prevents cross-provider use.
 - **Replay protection** (`--max-uses`): Tokens with `--max-uses N` are accepted at most N times. Replay returns `401 token_exhausted`.
-- **Revocation**: Use `gateway token revoke <accessor>` to end a session. Revoked tokens return `401 token_revoked`.
+- **Revocation**: `gateway token revoke` ends a token. Revoked tokens return `401 token_revoked`.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--allow` | | Capability to allow (e.g. `openrouter.chat.completion`). Repeatable. |
-| `--ttl` | `10m` | Token TTL (e.g. `10m`, `1h`); never more than 1 hour |
+| `--allow` | | Capability to allow (e.g. `openrouter.chat`, `github.mint`). Repeatable. |
+| `--ttl` | `10m` | Token lifetime, 1s to 1h (e.g. `10m`, `1h`) |
 | `--max-uses` | `0` (unlimited) | Maximum uses. LLM sessions cannot create unlimited tokens. |
+| `--out` | | Write the token alone to this file (atomic, `0600`) |
+| `--save` | `false` | Also store the token in the backend at `default/gateway/ACTOR/token` |
 
 #### `gateway token list`
 
@@ -1064,13 +1097,30 @@ Mints a new gateway token (`KEYLATCH_GATEWAY_TOKEN`). The JWT is printed once â€
 keylatch gateway token list [--json]
 ```
 
-Lists active tokens without JWT values.
+Lists active tokens without token values. `ACCESSOR` shows the first 8 characters of the
+accessor followed by `...`; `revoke` accepts it as printed.
 
 #### `gateway token revoke`
 
 ```
-keylatch gateway token revoke <accessor-id>
+keylatch gateway token revoke ID|ACCESSOR|ACTOR [--all | --keep-newest]
 ```
+
+```bash
+keylatch gateway token revoke devbox-mint                 # the actor's only active token
+keylatch gateway token revoke devbox-mint --keep-newest   # all but its most recent token
+keylatch gateway token revoke 3f9c2a1b...                 # by the accessor prefix `list` prints
+```
+
+Revokes a token and the tokens derived from it. The argument is a token id, a full accessor,
+an accessor prefix of at least 8 characters (with or without the `...` that `list` prints), or
+an actor name; an id or accessor wins over an actor of the same spelling. When several active
+tokens match, they are listed on stderr and nothing is revoked unless `--all` (revoke every
+match) or `--keep-newest` (keep the most recently issued) is given.
+
+A token stored with `create --save` also loses its backend entry, unless a newer saved token of
+the same actor holds it. A failure to delete the entry is reported but does not undo the
+revocation.
 
 #### `gateway logs`
 

@@ -100,6 +100,10 @@ type Token struct {
 	// MAC authenticates the record under a key derived from the signing key.
 	// A record whose MAC does not verify is never used.
 	MAC string `json:"mac,omitempty"`
+	// SavedTo is the backend path the CLI also stored the token at (create
+	// --save), so revoke can remove that entry without reading the backend.
+	// Metadata only: it is not a claim and grants nothing.
+	SavedTo string `json:"saved_to,omitempty"`
 
 	// Approval root claims.
 	// All root IDs are HMAC'd; never raw.
@@ -151,6 +155,10 @@ type TokenSpec struct {
 	TwoPerson bool
 	// ApprovalRootIDs are raw root spec IDs for two-person approvals; each HMAC'd.
 	ApprovalRootIDs []string
+
+	// SavedTo records the backend path the caller stores the token at; see
+	// Token.SavedTo.
+	SavedTo string
 }
 
 // ListOpts controls which tokens are returned by List.
@@ -286,6 +294,7 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 		Parent:        spec.Parent,
 		LLMSession:    spec.LLMSession,
 		CallerKind:    spec.Caller,
+		SavedTo:       spec.SavedTo,
 
 		// Approval root fields (HMAC'd).
 		ApprovalRootHMAC:   approvalRootHMAC,

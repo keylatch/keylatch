@@ -212,6 +212,6 @@ from inside the session (`keylatch run --allow` is refused in LLM sessions):
 - Run the agent under `keylatch run <name> --allow <agent command> -- <agent command>`
   outside an LLM session. The agent gets `--base-url-env` (or `<NAME>_BASE_URL`)
   pointing at `http://<gateway>/sdk/<name>/v1` and a session token granting `<name>.*`.
-- Mint a token yourself with `keylatch gateway token create --allow <name>.request`
-  and give it to the agent as its gateway token. A token created inside an LLM session
+- Mint a token yourself, for example `keylatch gateway token create my-agent --allow NAME.request`
+  with `NAME` the secret's name, and give it to the agent as its gateway token. A token created inside an LLM session
   is marked as one and is still accepted for custom secrets.
