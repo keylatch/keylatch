@@ -42,7 +42,7 @@ A backend opens without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` only when all of th
 | `keeper`, `proton-pass` | refused | — | Same vendor-CLI session problem, and their caches hand out a shared byte slice that a caller's wipe corrupts. |
 | `keychain` | refused | — | The macOS Keychain stays a key store for the `file` backend's vault identity, not a backend. |
 
-The nightly jobs (`integration-doppler`, `integration-gcp-sm`, `integration-bws` in `.github/workflows/security.yml`) run on a schedule and on demand, and set `KEYLATCH_E2E_<ID>_REQUIRED=1`, so a missing setting fails the job. They read these repository secrets, which should belong to a GitHub Environment with branch rules:
+The nightly jobs (`integration-doppler`, `integration-gcp-sm`, `integration-bws` in `.github/workflows/security.yml`) run on a schedule and on demand, and set `KEYLATCH_E2E_<ID>_REQUIRED=1`, so a missing setting fails the job. They read these repository secrets, which belong to the GitHub Environment `backends-live`; the owner creates it with deployment branches limited to `main`, so no other branch can read them:
 
 | Backend | Secrets | Fixture |
 |---|---|---|
