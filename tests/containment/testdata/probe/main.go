@@ -97,12 +97,16 @@ func hold() {
 func spawn(dir, count string) {
 	n, _ := strconv.Atoi(count)
 	started := 0
+	var spawnErr error
 	for ; started < n; started++ {
-		if err := exec.Command(os.Args[0], "beat", dir).Start(); err != nil {
+		if spawnErr = exec.Command(os.Args[0], "beat", dir).Start(); spawnErr != nil {
 			break
 		}
 	}
 	fmt.Println("spawned=" + strconv.Itoa(started))
+	if spawnErr != nil {
+		fmt.Println("spawn-error=" + spawnErr.Error())
+	}
 	beat(dir)
 }
 

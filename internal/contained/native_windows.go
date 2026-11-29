@@ -92,7 +92,14 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err := writeHoney(home, spec.Honey); err != nil {
 		return nil, err
 	}
-	env := hostEnv(spec)
+	systemRoot := os.Getenv("SystemRoot")
+	if systemRoot == "" {
+		systemRoot = `C:\Windows`
+	}
+	env := windowsEnv(hostEnv(spec), home, tmp, systemRoot)
+	if spec.Dir == "" {
+		spec.Dir = spec.Project
+	}
 	target, err := lookPathIn(env, spec.Argv[0], []string{".exe", ".com"})
 	if err != nil {
 		return nil, err
@@ -210,13 +217,18 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 		return nil, err
 	}
 	block := envBlock(env)
-	psa, err := privateProcessSecurity(sid)
+	// The process lets the user wait and query the exit code; the thread only wait.
+	psa, err := privateProcessSecurity(sid, "0x101000")
+	if err != nil {
+		return nil, err
+	}
+	tsa, err := privateProcessSecurity(sid, "0x100000")
 	if err != nil {
 		return nil, err
 	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
-	if err := windows.CreateProcess(app, cmdline, psa, psa, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
+	if err := windows.CreateProcess(app, cmdline, psa, tsa, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
 		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
@@ -234,20 +246,13 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	return c, nil
 }
 
-// privateProcessSecurity is the security of the child's process and first
-// thread. The environment block sits in the process's memory, and the default
-// descriptor lets any process of the same user read it; here the user keeps
-// only the right to wait for the process and query its exit code. The owner is
-// the user, who would otherwise keep the right to read and rewrite the
-// descriptor, so an owner-rights entry with no rights removes it. The
-// creator's own handle is not subject to this descriptor.
-func privateProcessSecurity(ac *windows.SID) (*windows.SecurityAttributes, error) {
+// privateProcessSecurity limits the user to userRights on the child's process or thread, owner rights included, so no same-user process can read its memory.
+func privateProcessSecurity(ac *windows.SID, userRights string) (*windows.SecurityAttributes, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, fmt.Errorf("contained: read the user of the process: %w", err)
 	}
-	const synchronizeAndQueryLimited = "0x101000"
-	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + synchronizeAndQueryLimited + ";;;" + user.User.Sid.String() + ")"
+	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + userRights + ";;;" + user.User.Sid.String() + ")"
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return nil, fmt.Errorf("contained: build the process security descriptor: %w", err)
@@ -344,9 +349,7 @@ func loopbackExempt() ([]windows.SIDAndAttributes, error) {
 	if p == nil || n == 0 {
 		return nil, nil
 	}
-	// The buffer is left alone: NetworkIsolationFreeAppContainers frees arrays
-	// of another structure, and a wrong free corrupts the heap. Each entry's SID
-	// points into the buffer, so every SID is copied into Go memory.
+	// The buffer is never freed (a few bytes per run): a wrong free here corrupted the heap, so each SID is copied out of it instead.
 	src := unsafe.Slice(p, n)
 	out := make([]windows.SIDAndAttributes, 0, len(src)+1)
 	for _, e := range src {
@@ -484,8 +487,7 @@ func (c *winChild) Signal(sig int) error {
 
 func (c *winChild) Kill() { _ = c.terminate(128 + 9) }
 
-// terminate ends the job unless the run is over: its handle is closed by then
-// and the value may name another object.
+// terminate ends the job unless the run is over, when its closed handle value may name another object.
 func (c *winChild) terminate(code uint32) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

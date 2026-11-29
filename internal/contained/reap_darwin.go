@@ -25,13 +25,7 @@ type procKey struct {
 	start unix.Timeval
 }
 
-// runReaper ends every process of a run. macOS has no subreaper and no
-// cgroup, and a process that leaves the process group or is orphaned is
-// adopted by launchd, so the run's processes are followed by parentage and by
-// process group while they are alive, and recognised by the marker in their
-// environment when orphaned. A process that is forked, loses its parent,
-// leaves the group and re-executes with a cleared environment between two
-// scans (20 ms) is not seen: the rest of the tree is.
+// runReaper ends every process of a run, found by parentage, process group and environment marker every 20 ms; a fork-orphan-regroup-clear-env sequence inside one scan escapes it.
 type runReaper struct {
 	marker   string
 	uid      uint32
@@ -46,8 +40,7 @@ type runReaper struct {
 	closed  sync.Once
 }
 
-// newRunReaper starts following the run; call it before the run's first
-// process is started so that no process predates the reaper.
+// newRunReaper starts following the run; call it before the first process starts.
 func newRunReaper(marker string) *runReaper {
 	now := time.Now()
 	r := &runReaper{
@@ -69,8 +62,7 @@ func newRunReaper(marker string) *runReaper {
 	return r
 }
 
-// begin records the run's first process. It fails when the process exists and
-// cannot be read, because the run could not be followed.
+// begin records the first process and fails when it exists but cannot be read.
 func (r *runReaper) begin(p *os.Process) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -90,9 +82,7 @@ func (r *runReaper) begin(p *os.Process) error {
 	return fmt.Errorf("contained: the sandbox process cannot be followed: %w", err)
 }
 
-// scan adds every live process that descends from, shares a process group
-// with, or is marked as part of the run, forgets the ones that have ended and
-// returns the live members. An error means the process table could not be read.
+// scan adds live descendants, group members and marked orphans, drops ended ones and returns the live members; an error means the process table was unreadable.
 func (r *runReaper) scan() ([]procKey, error) {
 	all, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
@@ -177,16 +167,13 @@ func (r *runReaper) marked(p unix.KinfoProc, k procKey) bool {
 	return err == nil && bytes.Contains(raw, []byte(runMarkerEnv+"="+r.marker+"\x00"))
 }
 
-// sameProcess reports whether pid still names the process k, so that a pid
-// reused since the scan is not killed.
+// sameProcess reports whether pid still names k, so a reused pid is not killed.
 func sameProcess(k procKey) bool {
 	p, err := unix.SysctlKinfoProc("kern.proc.pid", int(k.pid))
 	return err == nil && p.Proc.P_starttime == k.start
 }
 
-// killAll ends every process of the run, repeating until a pass finds none:
-// a dying process may have forked just before it was killed. When the process
-// table cannot be read the run's process group is killed and the pass retried.
+// killAll repeats until a pass finds no process, killing the process group and retrying when the table is unreadable.
 func (r *runReaper) killAll() {
 	for range 50 {
 		live, err := r.scan()

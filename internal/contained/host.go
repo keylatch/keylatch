@@ -20,8 +20,7 @@ type hostHooks struct {
 	kill func(p *os.Process)
 	// cleanup runs once the run has ended.
 	cleanup func()
-	// started runs once the first process exists, before it can end. An error
-	// ends the run, which could not be kept contained.
+	// started runs once the first process exists; an error ends the run, which cannot be kept contained.
 	started func(p *os.Process) error
 }
 

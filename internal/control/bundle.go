@@ -34,7 +34,7 @@ func systemRoots(lookup llmcontext.Lookup) ([]byte, error) {
 			return data, nil
 		}
 	}
-	return nil, errNoSystemRoots
+	return storeRoots()
 }
 
 // writeCABundle writes the system roots followed by the session CA to a

@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 // detached starts cmd in the background and reports reached once it writes its first heartbeat file in dir.
 func detached(cmd *exec.Cmd, dir string) {
 	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "detach:", err)
 		outcome("detach", err)
 		return
 	}

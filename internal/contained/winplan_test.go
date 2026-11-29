@@ -56,3 +56,11 @@ func TestAppContainerReport(t *testing.T) {
 	assert.Equal(t, []string{"appcontainer: userenv missing"}, r.Missing())
 	assert.Equal(t, []string{"job_object: no job"}, appContainerReport(nil, errors.New("no job")).Missing())
 }
+
+func TestWindowsEnvFillsWhatTheSystemReadsAndKeepsTheUsersProfileOut(t *testing.T) {
+	got := windowsEnv([]string{"Temp=C:\\Users\\u\\AppData", "USERPROFILE=C:\\Users\\u", "A=b", "systemroot=D:\\W"}, `C:\run\home`, `C:\run\tmp`, `C:\Windows`)
+	assert.ElementsMatch(t, []string{
+		"A=b", "systemroot=D:\\W", `windir=C:\Windows`, `ComSpec=C:\Windows\System32\cmd.exe`, "PATHEXT=.COM;.EXE;.BAT;.CMD",
+		`USERPROFILE=C:\run\home`, `LOCALAPPDATA=C:\run\home`, `APPDATA=C:\run\home`, `TEMP=C:\run\tmp`, `TMP=C:\run\tmp`,
+	}, got)
+}
