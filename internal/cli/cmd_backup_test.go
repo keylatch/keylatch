@@ -1,299 +1,189 @@
 package cli
 
 import (
-	"archive/tar"
-	"bytes"
-	"context"
+	"encoding/json"
 	"errors"
-	"github.com/keylatch/keylatch/internal/exitcode"
-	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/configbackup"
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
+	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/policy/connpolicy"
+	"github.com/keylatch/keylatch/internal/presence/presencetest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// mockBackupStore implements backupCredStore for backup tests.
-type mockBackupStore struct {
-	entries []backend.Entry
-	data    map[string][]byte
+// cbWrite writes a 0600 file, creating its directory.
+func cbWrite(t *testing.T, p, content string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+	require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
 }
 
-func (m *mockBackupStore) List(_ context.Context, prefix string) ([]backend.Entry, error) {
-	var out []backend.Entry
-	for _, e := range m.entries {
-		if strings.HasPrefix(e.Path, prefix) {
-			out = append(out, e)
-		}
-	}
-	return out, nil
+// cbSeedConfig writes a small configuration into the fixture: settings with
+// a backend login reference, an actor, a custom secret registration and a
+// gateway config.
+func cbSeedConfig(t *testing.T, f *caFixture) {
+	t.Helper()
+	cbWrite(t, filepath.Join(f.configDir, "config.json"), `{
+  "version": 1,
+  "backend": "file",
+  "data_dir": "`+filepath.ToSlash(f.vaultDir)+`",
+  "default_namespace": "default",
+  "backends": {"vault": {"credential_ref": "vault-login"}},
+  "connections": {"github": {"mint": {"github_app": {"callers": ["agent"], "max_ttl": "10m"}}}}
+}
+`)
+	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": [{"name": "ci-bot"}]}`+"\n")
+	cbWrite(t, filepath.Join(f.configDir, "custom-secrets.json"), `{"secrets": [{"name": "acme", "hosts": ["api.acme.test"], "paths": ["/"], "injection": {"kind": "header", "name": "X-Key", "format": "{value}"}, "created_at": "2026-01-01T00:00:00Z"}]}`+"\n")
+	cbWrite(t, filepath.Join(f.root, "gateway", "config.json"), `{"version": 1, "bind": "127.0.0.1:7878", "mode": "local"}`+"\n")
+	docs, err := exampleDocuments()
+	require.NoError(t, err)
+	require.NotEmpty(t, docs)
+	require.NoError(t, connpolicy.Store{Dir: filepath.Join(f.configDir, "policy.d")}.Replace(docs))
 }
 
-func (m *mockBackupStore) Get(_ context.Context, path string) ([]byte, backend.Meta, error) {
-	val, ok := m.data[path]
-	if !ok {
-		return nil, backend.Meta{}, backend.ErrNotFound
-	}
-	cp := make([]byte, len(val))
-	copy(cp, val)
-	return cp, backend.Meta{Path: path, Backend: "mock"}, nil
-}
-
-// TestBackupLLMSessionBlocked verifies that backup is blocked (returns error)
-// when run in an LLM session.
-func TestBackupLLMSessionBlocked(t *testing.T) {
-	t.Setenv("CLAUDE_CODE", "1")
-
-	root := NewRootCommand()
-	var out, errBuf bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&errBuf)
-	root.SetArgs([]string{"backup"})
-
-	err := root.Execute()
-	if err == nil {
-		t.Error("expected error from backup in LLM session, got nil")
-	}
+func TestBackupCmdBlockedInLLMSession(t *testing.T) {
+	caNewVault(t, envelope.XChaCha20Poly1305)
+	caSetLLMSession(t)
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	_, _, err := caRun(t, nil, "backup", "--output", archive)
 	var cliErr *CLIError
-	if !errors.As(err, &cliErr) || cliErr.Code != exitcode.SecurityBlock {
-		t.Fatalf("expected a SecurityBlock CLIError (exit %d), got: %v", exitcode.SecurityBlock, err)
-	}
-	if !strings.Contains(cliErr.Message, "blocked in LLM sessions") {
-		t.Errorf("expected LLM block message, got: %s", cliErr.Message)
+	require.True(t, errors.As(err, &cliErr), "err = %v", err)
+	assert.Equal(t, exitcode.SecurityBlock, cliErr.Code)
+	assert.Contains(t, cliErr.Message, "blocked in LLM sessions")
+	assert.Contains(t, cliErr.Message, "detected via: ")
+	assert.Equal(t, exitcode.SecurityBlock, caExitCode(err))
+	_, statErr := os.Stat(archive)
+	assert.True(t, os.IsNotExist(statErr))
+}
+
+func TestBackupCmdNeedsNoPresenceOrPassphrase(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	cbSeedConfig(t, f)
+	presencetest.NoTerminal(t)
+	withInteractiveStdin(t, false)
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	out, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, "backed up ")
+	assert.Contains(t, out, "(no secret values)")
+	info, err := os.Stat(archive)
+	require.NoError(t, err)
+	if os.PathSeparator == '/' {
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
 }
 
-// TestWriteBackupToFile_NonEmpty verifies that a mock backend with one credential
-// produces a non-empty .enc file containing the expected tar structure.
-func TestWriteBackupToFile_NonEmpty(t *testing.T) {
-	t.Parallel()
-
-	store := &mockBackupStore{
-		entries: []backend.Entry{
-			{Meta: backend.Meta{Path: "default/ai/openai/api_key"}, Exists: true},
-		},
-		data: map[string][]byte{
-			"default/ai/openai/api_key": []byte("sk-test-canary-value"),
-		},
+func TestBackupCmdJSONListsFilesAndCounts(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	cbSeedConfig(t, f)
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	out, errOut, err := caRun(t, nil, "backup", "--output", archive, "--json")
+	require.NoError(t, err, errOut)
+	var res backupResult
+	require.NoError(t, json.Unmarshal([]byte(out), &res))
+	assert.Equal(t, archive, res.Output)
+	var names []string
+	for _, fl := range res.Files {
+		names = append(names, fl.Name)
+		assert.Positive(t, fl.Size)
 	}
-
-	kek := make([]byte, 32)
-	for i := range kek {
-		kek[i] = byte(i + 1)
-	}
-	salt := make([]byte, 32)
-
-	outPath := t.TempDir() + "/backup.enc"
-	var warnBuf bytes.Buffer
-	n, err := writeBackupToFile(context.Background(), &warnBuf, store, outPath, kek, salt)
-	if err != nil {
-		t.Fatalf("writeBackupToFile: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("expected 1 credential backed up, got %d", n)
-	}
-
-	// Verify the output file is non-empty and is a valid tar archive.
-	info, err := os.Stat(outPath)
-	if err != nil {
-		t.Fatalf("stat output: %v", err)
-	}
-	if info.Size() == 0 {
-		t.Fatal("backup output file is empty")
-	}
-
-	f, err := os.Open(outPath)
-	if err != nil {
-		t.Fatalf("open output: %v", err)
-	}
-	defer f.Close()
-
-	tr := tar.NewReader(f)
-	hdr, err := tr.Next()
-	if err != nil {
-		t.Fatalf("read first tar entry: %v", err)
-	}
-	if hdr.Name != "keylatch-backup/header.json" {
-		t.Errorf("first entry name = %q; want keylatch-backup/header.json", hdr.Name)
-	}
-	headerData, _ := io.ReadAll(tr)
-	if !strings.Contains(string(headerData), "argon2id") {
-		t.Errorf("header.json missing argon2id field: %s", headerData)
-	}
-
-	// Second entry should be the encrypted credential.
-	hdr2, err := tr.Next()
-	if err != nil {
-		t.Fatalf("read second tar entry: %v", err)
-	}
-	if !strings.HasPrefix(hdr2.Name, "keylatch-backup/") {
-		t.Errorf("second entry name %q does not start with keylatch-backup/", hdr2.Name)
-	}
+	assert.Contains(t, names, "config.json")
+	assert.Contains(t, names, "actors.json")
+	assert.Contains(t, names, "custom-secrets.json")
+	assert.Contains(t, names, "gateway/config.json")
+	assert.Equal(t, len(res.Files), res.Counts["files"])
+	docs, err := exampleDocuments()
+	require.NoError(t, err)
+	assert.Equal(t, len(docs), res.Counts["policy.d"])
 }
 
-// TestBackup_HumanTerminal_Succeeds verifies that writeBackupToFile succeeds
-// for a human-terminal session with a passphrase-derived KEK and a mock store.
-// Uses --passphrase-file to bypass TTY requirement in non-interactive tests.
-func TestBackup_HumanTerminal_Succeeds(t *testing.T) {
-	t.Parallel()
+func TestBackupCmdDefaultOutputName(t *testing.T) {
+	caNewVault(t, envelope.XChaCha20Poly1305)
+	work := t.TempDir()
+	t.Chdir(work)
+	prev := backupNow
+	backupNow = func() time.Time { return time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { backupNow = prev })
 
-	// Build a mock store with one credential entry.
-	store := &mockBackupStore{
-		entries: []backend.Entry{
-			{Meta: backend.Meta{Path: "default/ai/anthropic/api_key"}, Exists: true},
-		},
-		data: map[string][]byte{
-			"default/ai/anthropic/api_key": []byte("sk-ant-canary-human-terminal"),
-		},
-	}
+	out, errOut, err := caRun(t, nil, "backup")
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, "backed up 0 configuration file(s) to keylatch-config-2026-11-29T10-00-00Z.tar")
+	a, err := configbackup.ReadFile(filepath.Join(work, "keylatch-config-2026-11-29T10-00-00Z.tar"))
+	require.NoError(t, err)
+	assert.Empty(t, a.Files)
 
-	// Use a fixed KEK and salt (simulates passphrase derivation output).
-	kek := make([]byte, 32)
-	for i := range kek {
-		kek[i] = byte(0xAB ^ i)
-	}
-	salt := make([]byte, 32)
-	for i := range salt {
-		salt[i] = byte(0xCD ^ i)
-	}
-
-	outPath := t.TempDir() + "/backup-human.enc"
-	var warnBuf bytes.Buffer
-	n, err := writeBackupToFile(context.Background(), &warnBuf, store, outPath, kek, salt)
-	if err != nil {
-		t.Fatalf("TestBackup_HumanTerminal_Succeeds: writeBackupToFile: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("TestBackup_HumanTerminal_Succeeds: expected 1 credential backed up, got %d", n)
-	}
-	info, err := os.Stat(outPath)
-	if err != nil {
-		t.Fatalf("TestBackup_HumanTerminal_Succeeds: stat output: %v", err)
-	}
-	if info.Size() == 0 {
-		t.Fatal("TestBackup_HumanTerminal_Succeeds: backup output file is empty")
-	}
+	// A second backup in the same second never overwrites the first.
+	_, _, err = caRun(t, nil, "backup")
+	var cliErr *CLIError
+	require.True(t, errors.As(err, &cliErr), "err = %v", err)
+	assert.Contains(t, cliErr.Message, "already exists")
 }
 
-// TestBackup_DecryptableWithPassphrase verifies the full backup round-trip:
-// write an encrypted archive, read the header, and decrypt the credential entry.
-func TestBackup_DecryptableWithPassphrase(t *testing.T) {
-	t.Parallel()
-
-	credential := []byte("sk-ant-api03-roundtrip-canary-abcdef1234")
-	credPath := "default/ai/anthropic/api_key"
-
-	store := &mockBackupStore{
-		entries: []backend.Entry{
-			{Meta: backend.Meta{Path: credPath}, Exists: true},
-		},
-		data: map[string][]byte{
-			credPath: append([]byte(nil), credential...),
-		},
-	}
-
-	kek := make([]byte, 32)
-	for i := range kek {
-		kek[i] = byte(i + 0x11)
-	}
-	salt := make([]byte, 32)
-	for i := range salt {
-		salt[i] = byte(i + 0x22)
-	}
-
-	outPath := t.TempDir() + "/backup-decrypt.enc"
-	var warnBuf bytes.Buffer
-	n, err := writeBackupToFile(context.Background(), &warnBuf, store, outPath, kek, salt)
-	if err != nil {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: writeBackupToFile: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("TestBackup_DecryptableWithPassphrase: expected 1 backup entry, got %d", n)
-	}
-
-	// Read the archive and decrypt the credential entry using the same KEK.
-	f, err := os.Open(outPath)
-	if err != nil {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: open: %v", err)
-	}
-	defer f.Close()
-
-	tr := tar.NewReader(f)
-	// Skip the header entry.
-	if _, err := tr.Next(); err != nil {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: read header entry: %v", err)
-	}
-	io.ReadAll(tr) //nolint:errcheck // consume header body
-
-	// Read the credential entry.
-	hdr, err := tr.Next()
-	if err != nil {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: read cred entry: %v", err)
-	}
-	sealed, err := io.ReadAll(tr)
-	if err != nil {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: read cred data: %v", err)
-	}
-
-	// Validate expected entry name format.
-	if !strings.HasPrefix(hdr.Name, "keylatch-backup/") {
-		t.Errorf("TestBackup_DecryptableWithPassphrase: unexpected entry name %q", hdr.Name)
-	}
-
-	// Decrypt: nonce is the first 24 bytes, ciphertext is the rest.
-	if len(sealed) < 24 {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: sealed data too short (%d bytes)", len(sealed))
-	}
-	nonce := sealed[:24]
-	ct := sealed[24:]
-
-	plaintext, err := envelope.Open(envelope.XChaCha20Poly1305, kek, ct, nonce, []byte(credPath))
-	if err != nil {
-		t.Fatalf("TestBackup_DecryptableWithPassphrase: decrypt failed: %v", err)
-	}
-	if !bytes.Equal(plaintext, credential) {
-		t.Errorf("TestBackup_DecryptableWithPassphrase: decrypted %q; want %q", plaintext, credential)
-	}
+func TestBackupCmdRefusesWhenTheScanFindsASecret(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	cbSeedConfig(t, f)
+	leaked := "ghp_" + strings.Repeat("Q", 32)
+	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": [{"name": "bot", "note": "`+leaked+`"}]}`+"\n")
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	out, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "actors.json:1 (credential)")
+	assert.NotContains(t, out+errOut+err.Error(), leaked)
+	_, statErr := os.Stat(archive)
+	assert.True(t, os.IsNotExist(statErr), "a refused backup writes no file")
 }
 
-// TestWriteBackupToFile_RandomNonce verifies that two backups of the same data
-// with the same passphrase produce different ciphertext (random nonce).
-func TestWriteBackupToFile_RandomNonce(t *testing.T) {
-	t.Parallel()
+func TestBackupCmdRefusesUnreadableConfig(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	cbWrite(t, filepath.Join(f.configDir, "custom-secrets.json"), "not json")
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	_, _, err := caRun(t, nil, "backup", "--output", archive)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nothing was written")
+	_, statErr := os.Stat(archive)
+	assert.True(t, os.IsNotExist(statErr))
+}
 
-	store := &mockBackupStore{
-		entries: []backend.Entry{
-			{Meta: backend.Meta{Path: "default/ai/openai/api_key"}, Exists: true},
-		},
-		data: map[string][]byte{
-			"default/ai/openai/api_key": []byte("sk-test-canary-value"),
-		},
-	}
+func TestBackupCmdUnwritableOutput(t *testing.T) {
+	caNewVault(t, envelope.XChaCha20Poly1305)
+	_, _, err := caRun(t, nil, "backup", "--output", filepath.Join(t.TempDir(), "missing", "out.tar"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "backup:")
+}
 
-	kek := make([]byte, 32)
-	for i := range kek {
-		kek[i] = 0x42
-	}
-	salt := make([]byte, 32)
+func TestBackupCmdPassphraseFlagsAreGone(t *testing.T) {
+	caNewVault(t, envelope.XChaCha20Poly1305)
+	_, _, err := caRun(t, nil, "backup", "--passphrase-file", "/dev/null")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown flag")
+}
 
-	dir := t.TempDir()
-	out1 := dir + "/backup1.enc"
-	out2 := dir + "/backup2.enc"
-
-	var w bytes.Buffer
-	if _, err := writeBackupToFile(context.Background(), &w, store, out1, kek, salt); err != nil {
-		t.Fatalf("first backup: %v", err)
-	}
-	if _, err := writeBackupToFile(context.Background(), &w, store, out2, kek, salt); err != nil {
-		t.Fatalf("second backup: %v", err)
-	}
-
-	data1, _ := os.ReadFile(out1)
-	data2, _ := os.ReadFile(out2)
-
-	if bytes.Equal(data1, data2) {
-		t.Error("two backups with the same passphrase produced identical ciphertext (nonce must be random)")
+func TestBackupAndRestoreAreAudited(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	cbSeedConfig(t, f)
+	events, _ := capturedAudit(t)
+	archive := filepath.Join(t.TempDir(), "out.tar")
+	_, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	require.NoError(t, err, errOut)
+	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": []}`+"\n")
+	presencetest.Approve(t)
+	_, errOut, err = caRun(t, nil, "restore", archive)
+	require.NoError(t, err, errOut)
+	got := actions(events())
+	assert.Contains(t, got, audit.ActionConfigBackup)
+	assert.Contains(t, got, audit.ActionConfigRestore)
+	for _, ev := range events() {
+		if ev.Action == audit.ActionConfigRestore {
+			assert.EqualValues(t, 1, ev.Extra["files"])
+			assert.Equal(t, "0 added, 1 updated, 0 removed", ev.Extra["change"])
+		}
 	}
 }

@@ -160,7 +160,9 @@ var safeLogFields = map[string][]string{
 	"presence.decision": {"operation", "method", "result", "digest", "caller_kind", "reason"},
 	"security.block":    {"command", "signals", "caller_kind"},
 	"guard.block":       {"command", "rule", "caller_kind", "reason"},
-	"backup.export":     {"destination_kind", "caller_kind", "reason"},
+	// configuration backup and restore: counts and the approved digest only.
+	"config.backup":  {"destination_kind", "files", "caller_kind"},
+	"config.restore": {"files", "change", "presence", "caller_kind"},
 	// broker migration: counts and the digest of the old chain head, never a value.
 	"broker.adopt":   {"count", "old_audit_head", "caller_kind"},
 	"migrate.import": {"count", "request_digest", "caller_kind"},
@@ -248,11 +250,11 @@ func AllActions() []string {
 		"adapter.connection",
 		"mint",
 		"run", "call", "release", "connect", "set", "policy.change",
-		"presence.decision", "security.block", "guard.block", "backup.export",
+		"presence.decision", "security.block", "guard.block", "config.backup", "config.restore",
 		"run.decided", "run.exited",
 		"contained.leak_suspected", "sandbox.degraded", "canary.tripped",
 		"approval.requested", "approval.granted", "approval.denied",
-		"presence.decision", "policy.change", "backup.export",
+		"presence.decision", "policy.change",
 		// binding change actions.
 		"binding.created", "binding.widened", "binding.narrowed", "binding.refused",
 		"broker.adopt", "broker.export", "migrate.import",
