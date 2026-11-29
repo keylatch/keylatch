@@ -11,10 +11,12 @@ This is the GitHub App proxy, a listener of the gateway process. It is not the g
 
 ## What you need
 
-- A host that runs the VM, with `keylatch` installed by any path in [installation](../installation.md). A container install works the same way; run the gateway where the vault is.
+- A Linux host that runs the VM, with `keylatch` installed by any path in [installation](../installation.md). The service steps use systemd user units; on another host run `keylatch gateway up` in a terminal instead.
 - A GitHub App installed on the account that owns the repositories, with its App ID, a private key (PEM) and the installation ID for each account.
 - A backend that holds the key, set up with `keylatch bootstrap` (see the [quickstart](../quickstart.md)).
-- A VM that reaches the host over a host-only bridge. The examples use `10.0.2.2` as the host's address on that bridge and `10.0.2.0/24` as the VM subnet; replace both.
+- A VM that reaches the host over a host-only bridge. The examples use `10.0.2.2` as the host's address on that bridge and `10.0.2.0/24` as the VM subnet.
+
+Replace these placeholders everywhere they appear: `octo` (the GitHub account that owns the repositories), `octo/app` and `octo/tools` (repositories), `123456` (App ID), `7654321` (installation ID), `devbox` (the guest's name), `10.0.2.2` and `10.0.2.0/24` (addresses), and the `op-sa` credential name and path.
 
 ## On the host
 
@@ -25,7 +27,7 @@ keylatch bootstrap --backend op   # or: bw
 keylatch connect github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < app.pem
 ```
 
-The private key is read from stdin and stored in the backend. Add one `-f installation_<owner>=<id>` per account the App is installed on. Delete `app.pem` afterwards.
+The private key is read from stdin and stored in the backend. Add one `-f installation_<owner>=<id>` per account the App is installed on. Keep `app.pem` in a private directory (not a synced folder, not world-readable) and remove it afterwards with `shred -u app.pem`.
 
 ### 2. Describe what the gateway serves
 
@@ -67,13 +69,16 @@ keylatch gateway apply -f gateway.json
 
 ### 3. Start the gateway
 
-For an unattended host, run it as a service so it starts at boot and opens the vault without a login session (the sealed credentials are covered in [the gateway service](../gateway-service.md#unattended-backend-access)):
+For an unattended host, run it as a service so it starts at boot and opens the vault without a login session. The backend's secret is sealed as a systemd credential first (the vault key credential and the details are in [the gateway service](../gateway-service.md#unattended-backend-access)). For 1Password, the secret is read from stdin so it stays out of argv and history (Ctrl-D twice to end):
 
 ```bash
+systemd-creds encrypt --user --name=op-sa --with-key=tpm2 - ~/.config/keylatch/gateway/op-sa.cred
 loginctl enable-linger "$USER"
 keylatch gateway systemd install --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
 systemctl --user enable --now keylatch-gateway.service
 ```
+
+For Bitwarden, seal the session instead (`--name=bw-session`, file `bw-session.cred`) and pass `--backend-credential bw-session=BW_SESSION:$HOME/.config/keylatch/gateway/bw-session.cred`. Use `--with-key=host` on a host without a TPM2.
 
 For a trial in a terminal, `keylatch gateway up` reads the same settings. `--proxy-listen 10.0.2.2:7879=github-app` starts that proxy listener for one run, if the config has a matching entry.
 
@@ -94,18 +99,35 @@ keylatch gateway token create devbox --allow github.proxy --allow github.mint \
 keylatch proxy ca print > ./keylatch-proxy-ca.pem
 ```
 
-`--out` writes only the token, atomically, mode 0600, and prints nothing secret. `github.proxy` lets the token authenticate to the proxy; `github.mint` is only needed if the guest also calls `POST /mint/github`. Copy `devbox-token` and `keylatch-proxy-ca.pem` into the VM by the means you already provision it with, then delete the host copies. The CA is public; the token is not.
+Creating a token with capabilities needs your approval at the host terminal; an agent session on the host cannot do it. `--out` writes only the token, atomically, mode 0600, and prints nothing secret. The token lives for at most an hour unless renewed, so deliver it and start renewal in the VM (below) before it expires. `github.proxy` lets the token authenticate to the proxy; `github.mint` is only needed if the guest also calls `POST /mint/github`. Copy `devbox-token` and `keylatch-proxy-ca.pem` into the VM by the means you already provision it with, then delete the host copies. The CA is public; the token is not.
 
 ## In the VM
 
 ### 1. Trust the proxy CA
+
+Debian and Ubuntu:
 
 ```bash
 sudo install -m 0644 keylatch-proxy-ca.pem /usr/local/share/ca-certificates/keylatch-proxy.crt
 sudo update-ca-certificates
 ```
 
-The CA is name-constrained to the configured GitHub hosts, so trusting it does not let the proxy vouch for any other site. Compare its fingerprint with the host's before you rely on it: `openssl x509 -in keylatch-proxy-ca.pem -noout -fingerprint -sha256` on both sides.
+Fedora and RHEL:
+
+```bash
+sudo install -m 0644 keylatch-proxy-ca.pem /etc/pki/ca-trust/source/anchors/keylatch-proxy.pem
+sudo update-ca-trust
+```
+
+On another system, skip the system store: `git config --global http.sslCAInfo "$PWD/keylatch-proxy-ca.pem"` for git and `SSL_CERT_FILE` for `gh` (set in the wrapper below), with the file kept somewhere permanent.
+
+The CA is name-constrained to the configured GitHub hosts, so trusting it does not let the proxy vouch for any other site. Before relying on it, check that the SHA-256 of the certificate you installed is the one the host reports. In the VM:
+
+```bash
+openssl x509 -in keylatch-proxy-ca.pem -noout -fingerprint -sha256 | tr -d ':' | tr 'A-F' 'a-f'
+```
+
+On the host, `keylatch gateway status --json` prints the same digest as `ca.sha256` (lowercase hex, no colons). They must match.
 
 ### 2. Keep the token in a private file
 
@@ -117,7 +139,7 @@ shred -u devbox-token
 
 ### 3. Point git and gh at the proxy
 
-The proxy user name is the GitHub account that owns the repository; the password is the session token. A token changes when it renews, so the credentials are read from the file when a command runs, not copied into shell startup files:
+The proxy user name is the GitHub account that owns the repository; the password is the session token. The token changes when it renews, so `gh` reads it from the file each time it runs:
 
 ```bash
 install -d ~/.local/bin
@@ -126,37 +148,47 @@ cat > ~/.local/bin/gh <<'SH'
 TOKEN=$(cat "$HOME/.config/keylatch/token")
 export HTTPS_PROXY="http://${GH_PROXY_OWNER:-octo}:${TOKEN}@10.0.2.2:7879"
 export GH_HOST=github.com GH_TOKEN=placeholder
-exec /usr/bin/gh "$@"
+exec "${GH_REAL:-/usr/bin/gh}" "$@"
 SH
 chmod +x ~/.local/bin/gh
 ```
 
-`GH_TOKEN` is any placeholder; the proxy replaces it. Put `~/.local/bin` first in `PATH`, and set `GH_PROXY_OWNER` for repositories of another owner. For git, a per-owner entry, rewritten whenever the token renews (next section), keeps `git` working without a wrapper and without a credential helper:
+`GH_TOKEN` is any placeholder; the proxy replaces it. Put `~/.local/bin` first in `PATH`. The wrapper runs the real `gh` at `/usr/bin/gh`; set `GH_REAL` in the environment if yours is elsewhere. Set `GH_PROXY_OWNER` for repositories of another owner.
+
+For git, the proxy setting lives in a private include file that the renewal script below rewrites, so the credential is never in `~/.gitconfig` (mode 0644 by default) or on a command line:
 
 ```bash
 git config --global credential.helper ''
-git config --global "http.https://github.com/octo/.proxy" "http://octo:$(cat ~/.config/keylatch/token)@10.0.2.2:7879"
+git config --global include.path "$HOME/.config/keylatch/git-proxy.conf"
 ```
+
+`git config -l` and `git config --show-origin -l` print included values, so do not paste their output anywhere.
 
 ### 4. Renew the token from the VM
 
-The token lives for an hour and renews until the `--renewable-for` deadline. Only the holder renews it, and each token renews once, so run renewal in the VM and nowhere else. It needs the `keylatch` binary in the VM, not a vault:
+The token lives for an hour and renews until the `--renewable-for` deadline. Only the holder renews it, and each token renews once, so run renewal in the VM and nowhere else. It needs the `keylatch` binary in the VM, not a vault. Set `KEYLATCH` to its absolute path:
 
 ```bash
 cat > ~/.local/bin/keylatch-renew <<'SH'
 #!/bin/sh
 set -eu
-keylatch gateway token renew --file "$HOME/.config/keylatch/token" --gateway 10.0.2.2:7878 --if-expiring-within 40m
-git config --global "http.https://github.com/octo/.proxy" "http://octo:$(cat "$HOME/.config/keylatch/token")@10.0.2.2:7879"
+umask 077
+KEYLATCH=${KEYLATCH:-/usr/local/bin/keylatch}
+DIR="$HOME/.config/keylatch"
+"$KEYLATCH" gateway token renew --file "$DIR/token" --gateway 10.0.2.2:7878 --if-expiring-within 40m
+printf '[http "https://github.com/octo/"]\n\tproxy = http://octo:%s@10.0.2.2:7879\n' "$(cat "$DIR/token")" > "$DIR/git-proxy.conf.new"
+mv "$DIR/git-proxy.conf.new" "$DIR/git-proxy.conf"
 SH
 chmod +x ~/.local/bin/keylatch-renew
+~/.local/bin/keylatch-renew
 ```
 
-Run it every 15 minutes from a timer. `~/.config/systemd/user/keylatch-renew.service`:
+The last line runs it once, which writes the git include file. Then run it every 15 minutes from a user timer. `~/.config/systemd/user/keylatch-renew.service`:
 
 ```ini
 [Service]
 Type=oneshot
+Environment=KEYLATCH=/usr/local/bin/keylatch
 ExecStart=%h/.local/bin/keylatch-renew
 ```
 
@@ -171,16 +203,19 @@ OnUnitActiveSec=15min
 WantedBy=timers.target
 ```
 
+A user timer runs only while the user manager does, so enable lingering for the VM user to keep it running when nobody is logged in:
+
 ```bash
+loginctl enable-linger "$USER"
 systemctl --user daemon-reload
 systemctl --user enable --now keylatch-renew.timer
 ```
 
-When `--renewable-for` ends, renewal fails with `renew_window_closed`; create a new token on the host. What renewal can and cannot do: [`gateway token renew`](../cli-reference.md#gateway-token-renew).
+An expired token cannot renew (`token_invalid`). If the VM was off for longer than the token's lifetime, or the timer did not run for an hour, create a new token on the host and deliver it again. When `--renewable-for` ends, renewal fails with `renew_window_closed`; do the same. What renewal can and cannot do: [`gateway token renew`](../cli-reference.md#gateway-token-renew).
 
 ## Verify
 
-In the VM, with no GitHub token anywhere (`env | grep -i -E 'gh_|github'` shows only the wrapper's placeholder):
+In the VM, with no GitHub token anywhere (`env | grep -i -E 'gh_|github|proxy'` prints nothing):
 
 ```bash
 git clone https://github.com/octo/app.git
@@ -191,14 +226,13 @@ git push -u origin vm-check
 gh pr create --draft --title "Check the proxy" --body "Opened from a VM with no GitHub token."
 ```
 
-Then confirm the guard rails hold. A repository outside the list, or another owner's, must fail:
+Then confirm a repository outside the list fails:
 
 ```bash
 git clone https://github.com/octo/not-listed.git      # 403 repository_not_allowed
-git clone https://github.com/otherorg/service.git     # 403 owner_mismatch
 ```
 
-On the host, `keylatch gateway logs` and the audit log show each mint (`via: proxy`) and each denial, never the token.
+On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, never the token. The service log is `journalctl --user -u keylatch-gateway`.
 
 ## What the VM can and cannot do
 
@@ -212,8 +246,8 @@ On the host, `keylatch gateway logs` and the audit log show each mint (`via: pro
 
 ## Rotate and revoke
 
-- **Tokens** renew themselves in the VM as above. Replace one by creating a new token with `--out`, copying it over and running `keylatch gateway token revoke devbox --keep-newest`.
-- **Cut a guest off by name.** `keylatch gateway token list` shows the active tokens; `keylatch gateway token revoke devbox` revokes every token of that actor and everything renewed from it, for the gateway and the proxy at once. New requests fail immediately.
+- **Tokens** renew themselves in the VM as above. Replace one by creating a new token with `--out`, copying it over and running `keylatch gateway token revoke devbox --keep-newest`; the older token and its renewal chain are revoked.
+- **Cut a guest off by name.** `keylatch gateway token list` shows the active tokens; `keylatch gateway token revoke devbox --all` revokes every active token of that actor, and revoking a token also revokes what was renewed from it. Without `--all`, the command lists the matches and revokes nothing when the actor has more than one active token. The proxy and the gateway both refuse the token at once.
 - **The GitHub App key.** Generate a new private key in the App's settings, store it, restart the gateway to drop the cached installation tokens, then delete the old key in GitHub:
 
   ```bash
@@ -235,7 +269,7 @@ On the host, `keylatch gateway logs` and the audit log show each mint (`via: pro
 | 403 `owner_mismatch`, `repository_not_allowed`, `route_not_allowed` | The path names another owner, a repository outside the list, or an unsupported route. Edit `gateway.json` and apply it. |
 | 403 `mint_denied` | The request exceeds the mint policy: a repository outside `allow_repos` or a permission above the ceiling. |
 | 503 `credential_unavailable` | The backend was unreachable at mint time. Check the unit and the backend credential: `keylatch gateway systemd status --check-backend`. |
-| `renew_window_closed`, `already_renewed`, `token_invalid` on renewal | The renewal deadline passed, a second copy renewed first, or the token was revoked. Create a new token on the host. |
+| `renew_window_closed`, `already_renewed`, `token_invalid` on renewal | The renewal deadline passed, a second copy renewed first, the token was revoked, or it expired because the VM was off or the timer stopped for over an hour. An expired token cannot renew: create a new token on the host. |
 
 ## Related
 
