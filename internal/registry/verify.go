@@ -217,7 +217,12 @@ func emitRegistryLoadAudit(accessor string, status SignatureStatus) {
 //
 // Uses the Keylatch bundle signing public key embedded from cosign.pub.
 func verifyCosignSignature(data, sigData []byte, _ string) error {
-	pub, err := cryptoutils.UnmarshalPEMToPublicKey(bundleVerifyKeyPEM)
+	return verifySignatureWithKey(bundleVerifyKeyPEM, data, sigData)
+}
+
+// verifySignatureWithKey verifies sigData over data against the PEM public key.
+func verifySignatureWithKey(keyPEM, data, sigData []byte) error {
+	pub, err := cryptoutils.UnmarshalPEMToPublicKey(keyPEM)
 	if err != nil {
 		return fmt.Errorf("registry: load bundle signing key: %w", err)
 	}

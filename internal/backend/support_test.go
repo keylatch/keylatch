@@ -18,7 +18,7 @@ func TestCheckSupported_EnabledManagersNeedNoOptIn(t *testing.T) {
 
 func TestCheckSupported_RefusesWithoutOptIn(t *testing.T) {
 	t.Setenv(AllowUnsupportedEnv, "")
-	for _, id := range []string{"file", "doppler", "lastpass", "op-connect"} {
+	for _, id := range []string{"file", "doppler", "op-connect"} {
 		err := CheckSupported(id)
 		if !errors.Is(err, ErrUnsupportedBackend) {
 			t.Fatalf("CheckSupported(%q) = %v, want ErrUnsupportedBackend", id, err)
@@ -31,8 +31,8 @@ func TestCheckSupported_RefusesWithoutOptIn(t *testing.T) {
 }
 
 func TestCheckSupported_UnmarkedBackendsIgnoreTheOptIn(t *testing.T) {
-	t.Setenv(AllowUnsupportedEnv, "keeper,proton-pass,keychain")
-	for _, id := range []string{"keeper", "proton-pass", "keychain"} {
+	t.Setenv(AllowUnsupportedEnv, "keychain")
+	for _, id := range []string{"keychain"} {
 		err := CheckSupported(id)
 		if !errors.Is(err, ErrUnsupportedBackend) {
 			t.Fatalf("CheckSupported(%q) = %v, want ErrUnsupportedBackend", id, err)
@@ -104,5 +104,35 @@ func TestOptInEnvValue_KeepsOnlyBackendsTheManifestOpensToOptIn(t *testing.T) {
 	t.Setenv(AllowUnsupportedEnv, "")
 	if got := OptInEnvValue(); got != "" {
 		t.Errorf("OptInEnvValue = %q, want empty", got)
+	}
+}
+
+func TestCheckSupported_RemovedBackendsNameTheBackendAndSuggestSupportedOnes(t *testing.T) {
+	t.Setenv(AllowUnsupportedEnv, "keeper,lastpass,proton-pass")
+	for _, name := range []string{"keeper", "lastpass", "proton-pass", "protonpass"} {
+		canonical, ok := CanonicalName(name)
+		if !ok {
+			t.Fatalf("CanonicalName(%q) must resolve so the gate can explain the removal", name)
+		}
+		err := CheckSupported(canonical)
+		var re *RemovedError
+		if !errors.As(err, &re) {
+			t.Fatalf("CheckSupported(%q) = %v, want RemovedError", canonical, err)
+		}
+		if !errors.Is(err, ErrUnsupportedBackend) || !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%q: removed backend must match the unsupported and unavailable sentinels", canonical)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, `"`+canonical+`"`) || !strings.Contains(msg, "was removed") || !strings.Contains(msg, "bw, op") {
+			t.Errorf("%q: message must name the backend and the supported managers: %s", canonical, msg)
+		}
+		if strings.Contains(msg, AllowUnsupportedEnv) {
+			t.Errorf("%q: message must not suggest the opt-in: %s", canonical, msg)
+		}
+	}
+	for _, name := range KnownCanonicalNames() {
+		if _, removed := removedBackends[name]; removed {
+			t.Errorf("KnownCanonicalNames lists removed backend %q", name)
+		}
 	}
 }

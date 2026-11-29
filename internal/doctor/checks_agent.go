@@ -299,6 +299,12 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 		if canonical, ok := backend.CanonicalName(name); ok {
 			name = canonical
 		}
+		if re := removedBackend(name); re != nil {
+			st.OK = false
+			st.Detail = re.Error()
+			st.Fix = "Move to " + strings.Join(re.Supported, " or ") + " (" + backend.MigrationDoc(name, false) + ")."
+			return st
+		}
 		entry, ok := manifest.Current().Lookup(name)
 		if !ok || entry.Category != manifest.CategoryManager {
 			st.OK = false
@@ -324,4 +330,13 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 		}
 		return st
 	}
+}
+
+// removedBackend returns the error for a configured backend Keylatch removed.
+func removedBackend(name string) *backend.RemovedError {
+	var re *backend.RemovedError
+	if errors.As(backend.CheckSupported(name), &re) {
+		return re
+	}
+	return nil
 }

@@ -84,6 +84,16 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend"},
 			}
 		}
+		if re := removedBackend(canonical); re != nil {
+			return Status{
+				Name:    "backend.selected",
+				Section: "backends",
+				OK:      false,
+				Detail:  re.Error(),
+				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(re.Supported, ", "),
+				Tags:    []string{"backend"},
+			}
+		}
 		if canonical == "keychain" && runtime.GOOS != "darwin" {
 			return Status{
 				Name:    "backend.selected",
@@ -440,122 +450,6 @@ func checkBackendBWSession(env llmcontext.Lookup, probe kexec.Probe) Check {
 			OK:      true,
 			Detail:  detail,
 			Tags:    []string{"backend", "bw", "session"},
-		}
-	}
-}
-
-// checkBackendProtonPass checks whether the `pass-cli` (Proton Pass) binary is available.
-// A missing binary is informational only (OK=true) — the backend is optional.
-func checkBackendProtonPass(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		p, ok, err := probe.Find(ctx, "pass-cli")
-		if err != nil {
-			return Status{
-				Name:    "backend.proton-pass.install",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("error probing pass-cli: %v", err),
-				Tags:    []string{"backend", "proton-pass"},
-			}
-		}
-		if !ok {
-			return Status{
-				Name:    "backend.proton-pass.install",
-				Section: "backends",
-				OK:      true,
-				Detail:  "pass-cli not found in PATH; Proton Pass backend unavailable",
-				Fix:     "Install Proton Pass CLI: https://proton.me/pass/download",
-				Tags:    []string{"backend", "proton-pass"},
-			}
-		}
-		return Status{
-			Name:    "backend.proton-pass.install",
-			Section: "backends",
-			OK:      true,
-			Detail:  "pass-cli found: " + p,
-			Tags:    []string{"backend", "proton-pass"},
-		}
-	}
-}
-
-// checkBackendKeeper checks whether the `keeper` or `ksm` binary is available.
-// A missing binary is informational only (OK=true) — the backend is optional.
-func checkBackendKeeper(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		p, ok, err := probe.Find(ctx, "keeper")
-		if err != nil {
-			return Status{
-				Name:    "backend.keeper.install",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("error probing keeper: %v", err),
-				Tags:    []string{"backend", "keeper"},
-			}
-		}
-		if !ok {
-			// Try ksm as fallback.
-			p, ok, err = probe.Find(ctx, "ksm")
-			if err != nil {
-				return Status{
-					Name:    "backend.keeper.install",
-					Section: "backends",
-					OK:      false,
-					Detail:  fmt.Sprintf("error probing ksm: %v", err),
-					Tags:    []string{"backend", "keeper"},
-				}
-			}
-		}
-		if !ok {
-			return Status{
-				Name:    "backend.keeper.install",
-				Section: "backends",
-				OK:      true,
-				Detail:  "keeper/ksm not found in PATH; Keeper backend unavailable",
-				Fix:     "Install Keeper Commander: pip install keepercommander",
-				Tags:    []string{"backend", "keeper"},
-			}
-		}
-		return Status{
-			Name:    "backend.keeper.install",
-			Section: "backends",
-			OK:      true,
-			Detail:  "keeper found: " + p,
-			Tags:    []string{"backend", "keeper"},
-		}
-	}
-}
-
-// checkBackendLastPass checks whether the `lpass` (LastPass) binary is available.
-// A missing binary is informational only (OK=true) — the backend is optional.
-// Note: LastPass has had significant breach history — this is surfaced in the status detail.
-func checkBackendLastPass(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		p, ok, err := probe.Find(ctx, "lpass")
-		if err != nil {
-			return Status{
-				Name:    "backend.lastpass.install",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("error probing lpass: %v", err),
-				Tags:    []string{"backend", "lastpass"},
-			}
-		}
-		if !ok {
-			return Status{
-				Name:    "backend.lastpass.install",
-				Section: "backends",
-				OK:      true,
-				Detail:  "lpass not found in PATH; LastPass backend unavailable. WARNING: LastPass has had significant breach history — consider migrating.",
-				Fix:     "Install: brew install lastpass-cli",
-				Tags:    []string{"backend", "lastpass"},
-			}
-		}
-		return Status{
-			Name:    "backend.lastpass.install",
-			Section: "backends",
-			OK:      true,
-			Detail:  "lpass found: " + p + " — NOTE: LastPass has had significant breach history.",
-			Tags:    []string{"backend", "lastpass"},
 		}
 	}
 }

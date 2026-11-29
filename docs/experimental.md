@@ -22,7 +22,7 @@ go build -tags experimental ./cmd/keylatch
 | `keylatch trust`, `keylatch shared-secret` | Root-of-trust enrolment and shared-secret commands. The enrolment ceremonies are not implemented and exit with code 10 (not implemented). |
 | `keylatch backend vault` | Vault Transit root-of-trust key wrapping (not the `vault` secret backend). |
 | Root-of-trust adapters | FIDO2, GnuPG smartcard, PKCS#11, Secure Enclave, SSH agent and Vault Transit adapters, registered at start-up. |
-| Team services | Approval workflows, SSO and OIDC identity, SCIM provisioning, break-glass access, CI identity, access reviews, org policy bundles and audit export. |
+| Team services | Approval workflows, SCIM provisioning, break-glass access, CI identity, access reviews, org policy bundles and audit export. |
 | Team admin UI routes | The admin route group and approval inbox stream. |
 
 Code that Keylatch's own commands share, such as the root-of-trust types used by the key ring and

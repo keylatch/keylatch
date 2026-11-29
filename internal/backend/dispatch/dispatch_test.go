@@ -219,11 +219,11 @@ func TestSelect_KeychainIsNeverOpened(t *testing.T) {
 }
 
 func TestSelect_OptInCannotEnableUnmarkedBackends(t *testing.T) {
-	for _, id := range []string{"keeper", "proton-pass", "keychain"} {
+	for _, id := range []string{"keychain"} {
 		t.Run(id, func(t *testing.T) {
 			dispatch.ClearCached()
 			defer dispatch.ClearCached()
-			t.Setenv(backend.AllowUnsupportedEnv, "keeper,proton-pass,keychain,"+id)
+			t.Setenv(backend.AllowUnsupportedEnv, "keychain,"+id)
 
 			cfg := tempDirConfig(t)
 			cfg.Backend = id
@@ -233,6 +233,27 @@ func TestSelect_OptInCannotEnableUnmarkedBackends(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), backend.AllowUnsupportedEnv) {
 				t.Errorf("error %q must not suggest the opt-in", err)
+			}
+		})
+	}
+}
+
+func TestSelect_RemovedBackendFailsWithAClearError(t *testing.T) {
+	for _, id := range []string{"keeper", "lastpass", "proton-pass", "protonpass"} {
+		t.Run(id, func(t *testing.T) {
+			dispatch.ClearCached()
+			defer dispatch.ClearCached()
+			t.Setenv(backend.AllowUnsupportedEnv, id)
+
+			cfg := tempDirConfig(t)
+			cfg.Backend = id
+			_, err := dispatch.Open(context.Background(), cfg, fakeEnv(nil))
+			var re *backend.RemovedError
+			if !errors.As(err, &re) {
+				t.Fatalf("%s: got %v, want RemovedError", id, err)
+			}
+			if !strings.Contains(err.Error(), "was removed") || !strings.Contains(err.Error(), "bw, op") {
+				t.Errorf("error %q must say the backend was removed and name supported managers", err)
 			}
 		})
 	}

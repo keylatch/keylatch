@@ -14,7 +14,6 @@ func TestCanonicalName_Aliases(t *testing.T) {
 		"azure-keyvault": "azure-kv",
 		"azurekv":        "azure-kv",
 		"opconnect":      "op-connect",
-		"protonpass":     "proton-pass",
 		"hashivault":     "vault",
 	}
 	for input, want := range cases {

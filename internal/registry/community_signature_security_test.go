@@ -14,9 +14,8 @@ import (
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
-// KNOWN-FAILING: RequireSig only checks that a .sig file exists next
-// to the template, not that its contents are a valid signature, so an
-// arbitrary .sig file is accepted.
+// RequireSig verifies the signature against the trusted key; a .sig with
+// arbitrary content must not load the template.
 func TestSecurityRegression_CommunitySignature(t *testing.T) {
 	d := t.TempDir()
 	os.WriteFile(filepath.Join(d, "test.yaml"), []byte(validMinimalTemplate), 0600)

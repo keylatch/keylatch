@@ -25,9 +25,6 @@ keylatch config set backend <name>
 | macOS Keychain | `keychain` | macOS | Yes (system) | Yes (Touch ID) | No | Yes | — |
 | 1Password | `op` | All | Yes | Yes | Yes | No | `op` v2+ |
 | Bitwarden | `bw` | All | Yes | No | Yes | Partial | `bw` |
-| ProtonPass | `proton-pass` | All | Yes | No | Yes | No | `proton-pass` |
-| Keeper | `keeper` | All | Yes | No | Yes | No | `keeper` |
-| LastPass | `lastpass` | All | Yes | No | Yes | No | `lpass` |
 | HashiCorp Vault | `vault` | All | Yes | No | Yes | No | `vault` |
 | AWS Secrets Manager | `aws-sm` | All | Yes (cloud) | No | Yes | No | — (AWS SDK) |
 | 1Password Connect | `op-connect` | All | Yes | No | Yes | No | — (HTTP) |
@@ -200,9 +197,6 @@ These need `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<key>` (or cannot be enabled at a
 
 | Backend | Config key | Docs |
 |---------|-----------|------|
-| ProtonPass | `proton-pass` | [proton.me/pass](https://proton.me/pass) |
-| Keeper | `keeper` | [docs.keeper.io](https://docs.keeper.io/developer-and-api-documentation) |
-| LastPass | `lastpass` | [support.lastpass.com](https://support.lastpass.com/s/article/lastpass-command-line-application) |
 | 1Password Connect | `op-connect` | [1Password Connect docs](https://developer.1password.com/docs/connect/) |
 | GCP Secret Manager | `gcp-sm` | [GCP docs](https://cloud.google.com/secret-manager/docs) |
 | Azure Key Vault | `azure-kv` | [Azure docs](https://learn.microsoft.com/en-us/azure/key-vault/) |

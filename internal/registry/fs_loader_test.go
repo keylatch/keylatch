@@ -2,6 +2,13 @@ package registry_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,17 +62,43 @@ func TestFSLoader_RequireSig_NoSigFile(t *testing.T) {
 	assert.Empty(t, loaded, "template without .sig should be skipped")
 }
 
-func TestFSLoader_RequireSig_WithSigFile(t *testing.T) {
-	dir := t.TempDir()
-	err := os.WriteFile(filepath.Join(dir, "test.yaml"), []byte(validMinimalTemplate), 0o600)
+func signedCommunityDir(t *testing.T) (dir string, keyPEM []byte) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	// Create a (dummy) sig file so the loader skips the sig-absent check.
-	err = os.WriteFile(filepath.Join(dir, "test.yaml.sig"), []byte("dummy"), 0o600)
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
 	require.NoError(t, err)
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 
-	loader := &registry.FSLoader{Dir: dir, Tier: registry.TierCommunity, RequireSig: true}
+	dir = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.yaml"), []byte(validMinimalTemplate), 0o600))
+	digest := sha256.Sum256([]byte(validMinimalTemplate))
+	sig, err := ecdsa.SignASN1(rand.Reader, priv, digest[:])
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "test.yaml.sig"), []byte(base64.StdEncoding.EncodeToString(sig)), 0o600))
+	return dir, keyPEM
+}
+
+func TestFSLoader_RequireSig_ValidSignature(t *testing.T) {
+	dir, key := signedCommunityDir(t)
+
+	loader := &registry.FSLoader{Dir: dir, Tier: registry.TierCommunity, RequireSig: true, TrustedKey: key}
 	loaded, err := loader.LoadAll(context.Background())
 	require.NoError(t, err)
-	require.Len(t, loaded, 1, "template with .sig file should be loaded")
+	require.Len(t, loaded, 1, "template signed by the trusted key should be loaded")
 	assert.Equal(t, registry.SourceCommunity, loaded[0].Source)
+}
+
+func TestFSLoader_RequireSig_UntrustedKeyAndTamperedTemplate(t *testing.T) {
+	dir, _ := signedCommunityDir(t)
+	other, otherKey := signedCommunityDir(t)
+
+	loaded, err := (&registry.FSLoader{Dir: dir, Tier: registry.TierCommunity, RequireSig: true, TrustedKey: otherKey}).LoadAll(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, loaded, "signature from another key must be rejected")
+
+	require.NoError(t, os.WriteFile(filepath.Join(other, "test.yaml"), []byte(validMinimalTemplate+"\n# tampered\n"), 0o600))
+	loaded, err = (&registry.FSLoader{Dir: other, Tier: registry.TierCommunity, RequireSig: true, TrustedKey: otherKey}).LoadAll(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, loaded, "template changed after signing must be rejected")
 }

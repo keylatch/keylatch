@@ -24,7 +24,7 @@ func TestBackendListJSONMatchesTierPolicy(t *testing.T) {
 		Note string `json:"note"`
 	}
 	require.NoError(t, json.Unmarshal(out.Bytes(), &rows))
-	require.Len(t, rows, 16)
+	require.Len(t, rows, 13)
 
 	tiers := map[string]string{}
 	for _, r := range rows {
@@ -40,7 +40,7 @@ func TestBackendListJSONMatchesTierPolicy(t *testing.T) {
 		"vault": "supported", "aws-sm": "supported", "sops": "supported",
 		"gcp-sm": "community", "azure-kv": "community",
 		"doppler": "community", "infisical": "community", "op-connect": "community", "bws": "community",
-		"keychain": "deprecated", "keeper": "deprecated", "lastpass": "deprecated", "proton-pass": "deprecated",
+		"keychain": "deprecated",
 	}
 	assert.Equal(t, want, tiers)
 }

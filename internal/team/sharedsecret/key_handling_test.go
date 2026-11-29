@@ -46,25 +46,25 @@ func TestRead_RecipientAndKeyErrors(t *testing.T) {
 	s, err := sharedsecret.Create(ctx, "team-1", "n", []byte("secret-bytes"), []team.Member{m})
 	require.NoError(t, err)
 
-	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-stranger", AgePublicKey: priv}, validProof())
+	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-stranger", AgePublicKey: priv}, validProof(), okVerifier{})
 	assert.ErrorIs(t, err, sharedsecret.ErrNoRecipientFound)
 
-	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-alice"}, validProof())
+	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-alice"}, validProof(), okVerifier{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no AGE public key")
 
-	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-alice", AgePublicKey: "zz"}, validProof())
+	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-alice", AgePublicKey: "zz"}, validProof(), okVerifier{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decode private key")
 
 	wrongPriv, _, err := sharedsecret.GenerateAGEKeyPair()
 	require.NoError(t, err)
-	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-alice", AgePublicKey: wrongPriv}, validProof())
+	_, err = sharedsecret.Read(ctx, s, team.Member{HMAC: "hmac-alice", AgePublicKey: wrongPriv}, validProof(), okVerifier{})
 	assert.ErrorIs(t, err, sharedsecret.ErrDecryptionFailed, "a different private key cannot decrypt")
 
 	short := *s
 	short.Recipients = []sharedsecret.RecipientEntry{{MemberIDHMAC: "hmac-alice", EncryptedPayload: []byte("tiny")}}
-	_, err = sharedsecret.Read(ctx, &short, team.Member{HMAC: "hmac-alice", AgePublicKey: priv}, validProof())
+	_, err = sharedsecret.Read(ctx, &short, team.Member{HMAC: "hmac-alice", AgePublicKey: priv}, validProof(), okVerifier{})
 	assert.ErrorIs(t, err, sharedsecret.ErrDecryptionFailed)
 }
 

@@ -19,9 +19,8 @@ import (
 // The first slug encountered wins on collision (embed > local > community).
 //
 // Local and community loaders are excluded entirely — provider
-// loading is restricted to the embedded certified cohort. Exact-byte
-// trusted-signer verification for RequireSig is expansion work for when
-// community loading re-enters scope.
+// loading is restricted to the embedded certified cohort. When community
+// loading is enabled, templates must verify against the bundle signing key.
 func InitFromConfig(ctx context.Context, env llmcontext.Lookup) error {
 	embed := &EmbedLoader{FS: providers.EmbeddedFS, Tier: TierCore}
 	loaders := []Loader{embed}

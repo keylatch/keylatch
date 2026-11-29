@@ -128,13 +128,6 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_BW_PASSWORD_FILE` | File holding the Bitwarden master password; `bw unlock` reads it with `--passwordfile`. The session stays in memory | Yes | Never | — |
 | `KEYLATCH_BW_SESSION_DIR` | Directory for the sealed Bitwarden session and its expiry metadata (default: `<config dir>/sessions`) | Yes | Never | — |
 | `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build (see [mint conformance](../mint-conformance.md)) | No | Never | — |
-| `KEYLATCH_PROTON_PASS_BIN` | Override path to the Proton Pass CLI binary | No | Never | — |
-| `KEYLATCH_PROTON_PASS_VAULT` | Proton Pass vault name | No | Never | — |
-| `KEYLATCH_PROTON_PASS_ITEM_PREFIX` | Prefix for Proton Pass item names | No | Never | — |
-| `KEYLATCH_KEEPER_BIN` | Override path to Keeper Commander | No | Never | — |
-| `KEYLATCH_KEEPER_ACCOUNT_UID` | Keeper account UID for disambiguation | No | Never | — |
-| `KEYLATCH_LASTPASS_BIN` | Override path to the `lpass` CLI binary | No | Never | — |
-| `KEYLATCH_LASTPASS_USERNAME` | LastPass account username for disambiguation | No | Never | — |
 | `KEYLATCH_VAULT_ADDR` | HashiCorp Vault address | No | Never | `VAULT_ADDR` |
 | `KEYLATCH_VAULT_TOKEN` | HashiCorp Vault token | Yes | Never | `VAULT_TOKEN` |
 | `KEYLATCH_VAULT_ROLE_ID` | HashiCorp Vault AppRole role ID | No | Never | — |

@@ -127,8 +127,6 @@ var backendMeta = map[string]struct{ display, hint string }{
 	"azure-kv":   {"Azure Key Vault", ""},
 	"doppler":    {"Doppler", ""},
 	"infisical":  {"Infisical", ""},
-	"lastpass":   {"LastPass (legacy)", ""},
-	"keeper":     {"Keeper Commander", "Install: pip install keepercommander"},
 }
 
 // BackendListItem is the JSON shape returned by GET /v1/backends.
@@ -207,9 +205,6 @@ func isBackendAvailable(name, hint string) bool {
 		return true
 	case "file", "keychain", "memory":
 		return true
-	// lastpass has no detectable CLI; always report unavailable.
-	case "lastpass":
-		return false
 	}
 	// For CLI-backed backends check the binary is in PATH.
 	// Derive the CLI name from the backend name or hint.
@@ -222,16 +217,13 @@ func isBackendAvailable(name, hint string) bool {
 }
 
 // cliForBackend returns the CLI binary name for a given backend, or "" if not
-// applicable. lastpass is handled before this call in isBackendAvailable and
-// will never reach this function.
+// applicable.
 func cliForBackend(name, _ string) string {
 	switch name {
 	case "op":
 		return "op"
 	case "bw":
 		return "bw"
-	case "keeper":
-		return "keeper"
 	}
 	return ""
 }

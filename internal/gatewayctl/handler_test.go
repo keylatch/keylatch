@@ -66,7 +66,7 @@ func TestBackendRoutes(t *testing.T) {
 
 func TestBackendUnsupportedIsAnUnprocessableRequest(t *testing.T) {
 	svc := gatewayctl.New(gatewayctl.Options{Env: isolatedEnv(t, nil), SigningKey: fixedKey(t)})
-	rec := do(svc.BackendHandler(), http.MethodPut, "/api/backend", `{"backend":"lastpass"}`)
+	rec := do(svc.BackendHandler(), http.MethodPut, "/api/backend", `{"backend":"doppler"}`)
 	if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusBadRequest {
 		t.Fatalf("a backend the build does not enable = %d %s", rec.Code, rec.Body)
 	}

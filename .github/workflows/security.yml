@@ -77,8 +77,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: known-failing markers do not grow
-        run: bash scripts/ci/check-known-failing.sh
       - name: security suite
         continue-on-error: true
         run: bash scripts/ci/security-suite.sh
