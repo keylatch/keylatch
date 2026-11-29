@@ -194,7 +194,7 @@ Note: `keylatch call` dispatches named actions from the provider's action catalo
 
 ## Related
 
-- [docs/integration/README.md](README.md) — integration guide index
+- [docs/integrations/index.md](index.md) — integration guide index
 - [docs/scripting.md](../scripting.md) — gateway scripting patterns in Python, Bash, Node
 - [docs/cli/environment.md](../cli/environment.md) — all injected and blocked env vars
 - [docs/cli-reference.md](../cli-reference.md) — full CLI reference

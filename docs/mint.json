@@ -18,14 +18,14 @@
   ],
   "anchors": [
     {
-      "name": "Getting Started",
+      "name": "Get started",
       "icon": "rocket",
       "url": "index"
     },
     {
-      "name": "Core Concepts",
-      "icon": "cube",
-      "url": "configuration"
+      "name": "Integrations",
+      "icon": "plug",
+      "url": "integrations/index"
     },
     {
       "name": "Security",
@@ -40,16 +40,53 @@
   ],
   "navigation": [
     {
-      "group": "Getting Started",
-      "pages": ["index", "installation", "quickstart", "guides/secure-agent-setup", "guides/broker-linux", "guides/broker-macos-windows"]
+      "group": "Get started",
+      "pages": [
+        "index",
+        "installation",
+        "quickstart",
+        "desktop-app"
+      ]
     },
     {
-      "group": "Core Concepts",
-      "pages": ["configuration", "backends", "architecture/modes"]
+      "group": "Integrations",
+      "pages": [
+        "integrations/index",
+        "integrations/shell",
+        "integrations/python",
+        "integrations/node",
+        "integrations/ci",
+        "integrations/host-guards",
+        {
+          "group": "Agents",
+          "pages": [
+            "integrations/agents/claude-code",
+            "integrations/agents/codex",
+            "integrations/agents/cursor",
+            "integrations/agents/gemini",
+            "integrations/agents/copilot",
+            "integrations/agents/opencode",
+            "integrations/agents/antigravity",
+            "integrations/agents/aider",
+            "integrations/agents/generic"
+          ]
+        }
+      ]
+    },
+    {
+      "group": "Advanced",
+      "pages": [
+        "guides/secure-agent-setup",
+        "guides/broker-linux",
+        "guides/broker-macos-windows",
+        "architecture/modes"
+      ]
     },
     {
       "group": "Reference",
       "pages": [
+        "configuration",
+        "backends",
         "providers/index",
         "faq",
         "troubleshooting",
@@ -59,11 +96,110 @@
     },
     {
       "group": "Security",
-      "pages": ["security/threat-model", "security/sandbox"]
+      "pages": [
+        "security/threat-model",
+        "security/sandbox"
+      ]
     },
     {
       "group": "Release Notes",
-      "pages": ["release-notes/0.9.2"]
+      "pages": [
+        "release-notes/0.9.2"
+      ]
+    }
+  ],
+  "redirects": [
+    {
+      "source": "/integration/README",
+      "destination": "/integrations/index"
+    },
+    {
+      "source": "/integration",
+      "destination": "/integrations/index"
+    },
+    {
+      "source": "/integration/shell",
+      "destination": "/integrations/shell"
+    },
+    {
+      "source": "/integration/python",
+      "destination": "/integrations/python"
+    },
+    {
+      "source": "/integration/node",
+      "destination": "/integrations/node"
+    },
+    {
+      "source": "/integration/ci",
+      "destination": "/integrations/ci"
+    },
+    {
+      "source": "/integration/host-guards",
+      "destination": "/integrations/host-guards"
+    },
+    {
+      "source": "/integration/agents/claude-code",
+      "destination": "/integrations/agents/claude-code"
+    },
+    {
+      "source": "/integration/agents/cursor",
+      "destination": "/integrations/agents/cursor"
+    },
+    {
+      "source": "/integration/agents/gemini",
+      "destination": "/integrations/agents/gemini"
+    },
+    {
+      "source": "/integration/agents/generic",
+      "destination": "/integrations/agents/generic"
+    },
+    {
+      "source": "/integrations/aider",
+      "destination": "/integrations/agents/aider"
+    },
+    {
+      "source": "/integrations/antigravity",
+      "destination": "/integrations/agents/antigravity"
+    },
+    {
+      "source": "/integrations/claude-code",
+      "destination": "/integrations/agents/claude-code"
+    },
+    {
+      "source": "/integrations/codex",
+      "destination": "/integrations/agents/codex"
+    },
+    {
+      "source": "/integrations/copilot",
+      "destination": "/integrations/agents/copilot"
+    },
+    {
+      "source": "/integrations/cursor",
+      "destination": "/integrations/agents/cursor"
+    },
+    {
+      "source": "/integrations/gemini",
+      "destination": "/integrations/agents/gemini"
+    },
+    {
+      "source": "/integrations/opencode",
+      "destination": "/integrations/agents/opencode"
+    },
+    {
+      "source": "/integration/agents/claude-code.md",
+      "destination": "/integrations/agents/claude-code"
+    },
+    {
+      "source": "/integration/agents/cursor.md",
+      "destination": "/integrations/agents/cursor"
+    },
+    {
+      "source": "/integration/agents/gemini.md",
+      "destination": "/integrations/agents/gemini"
+    },
+    {
+      "source": "/integration/agents/generic.md",
+      "destination": "/integrations/agents/generic"
     }
   ],
   "footerSocials": {

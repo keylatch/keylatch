@@ -237,12 +237,12 @@ Until the SDK ships, use Pattern A (run inside `keylatch run`) or Pattern B (con
 
 ## Reference implementation
 
-See [docs/integration/examples/python/fetch_data.py](examples/python/fetch_data.py) for a complete, runnable example.
+See [docs/integrations/examples/python/fetch_data.py](examples/python/fetch_data.py) for a complete, runnable example.
 
 ---
 
 ## Related
 
-- [docs/integration/README.md](README.md) — integration guide index
+- [docs/integrations/index.md](index.md) — integration guide index
 - [docs/scripting.md](../scripting.md) — gateway scripting patterns
 - [docs/cli/environment.md](../cli/environment.md) — all injected env vars

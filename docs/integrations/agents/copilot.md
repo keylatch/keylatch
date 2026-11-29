@@ -1,35 +1,35 @@
-# Keylatch Integration — Antigravity
+---
+title: GitHub Copilot CLI
+description: Using Keylatch with GitHub Copilot CLI.
+---
 
-Blocks credential-exfiltration patterns in Antigravity agent sessions through a `PreToolUse` hook.
+# Keylatch Integration — GitHub Copilot CLI
+
+Blocks credential-exfiltration patterns in GitHub Copilot CLI sessions through a `PreToolUse` hook.
 
 ## Hook Mechanism
 
-Antigravity reads `hooks.json` from `.agents/hooks.json` in the workspace and `~/.gemini/config/hooks.json` globally (the CLI also accepts hooks in `~/.gemini/antigravity-cli/settings.json`). The installer adds a named hook to the global file:
+Copilot loads hooks from `.github/hooks/*.json` (the cloud coding agent reads only this location), `~/.copilot/hooks/*.json` (or `$COPILOT_HOME/hooks/`) and the admin policy directory. The installer writes `~/.copilot/hooks/keylatch-guard.json`:
 
 ```json
 {
-  "keylatch-guard": {
-    "enabled": true,
+  "version": 1,
+  "hooks": {
     "PreToolUse": [
-      {
-        "matcher": "run_command|view_file",
-        "hooks": [
-          { "type": "command", "command": "~/.keylatch/hooks/block-keylatch-exfiltration.sh --harness antigravity", "timeout": 10 }
-        ]
-      }
+      { "type": "command", "bash": "~/.keylatch/hooks/block-keylatch-exfiltration.sh --harness copilot", "timeoutSec": 10 }
     ]
   }
 }
 ```
 
-The hook receives `{"toolCall": {"name": "run_command", "args": {"CommandLine": "..."}}}` for shell commands and `{"toolCall": {"name": "view_file", "args": {"AbsolutePath": "..."}}}` for file reads on stdin. Antigravity documents decisions as JSON on stdout only and documents no exit codes, so the guard denies with **exit 0** and `{"decision":"deny","reason":"..."}`, and prints `{"decision":"allow"}` otherwise (an empty response is reportedly treated as a deny). Third-party reports say any crash or non-zero exit also blocks the tool (fail-closed, reason lost); that is not documented. File reads are denied for paths that are, are inside, or contain the credential locations listed under "What It Blocks".
+The PascalCase `PreToolUse` event delivers `{"tool_name": "Bash", "tool_input": {...}}`; the guard also understands the camelCase `toolName` / `toolArgs` shape. To block, it prints `{"permissionDecision":"deny","permissionDecisionReason":"..."}` and exits 2, which denies the call even if the JSON were ignored. Other non-zero exits also deny, and a timeout fails open.
 
-Reports differ on whether the IDE (as opposed to the CLI) runs `PreToolUse` hooks. Source: [Antigravity hooks](https://antigravity.google/docs/hooks/).
+Copilot has no local OS sandbox, so this guard is the main host-side control for the CLI.
 
 ## Install
 
 ```bash
-keylatch install-guard antigravity
+keylatch install-guard copilot
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -52,4 +52,6 @@ keylatch doctor
 
 Status: the hook schemas and deny contracts above follow the vendors' published documentation and are exercised by fixture tests with real payload shapes. None of it has been run inside the real applications.
 
-See also: `contrib/agent-guards/antigravity/README.md`
+See also: `contrib/agent-guards/copilot/README.md`
+
+Harness reference: [GitHub Copilot CLI](../../harnesses/copilot-cli.md), the installer details for `keylatch agent install copilot-cli`.

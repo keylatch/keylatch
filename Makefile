@@ -127,11 +127,11 @@ govulncheck:
 ## test-integration-examples: smoke-test all integration example scripts (syntax + dry-run)
 test-integration-examples:
 	@echo "==> Syntax-checking shell integration examples"
-	@find docs/integration/examples -name "*.sh" -exec bash -n {} \; && echo "  shell: OK"
+	@find docs/integrations/examples -name "*.sh" -exec bash -n {} \; && echo "  shell: OK"
 	@echo "==> Syntax-checking Python integration examples"
-	@find docs/integration/examples -name "*.py" -exec python3 -m py_compile {} \; && echo "  python: OK"
+	@find docs/integrations/examples -name "*.py" -exec python3 -m py_compile {} \; && echo "  python: OK"
 	@echo "==> Syntax-checking JS integration examples"
-	@find docs/integration/examples -name "*.js" -exec node --check {} \; 2>/dev/null && echo "  js: OK" || echo "  js: (no .js examples found)"
+	@find docs/integrations/examples -name "*.js" -exec node --check {} \; 2>/dev/null && echo "  js: OK" || echo "  js: (no .js examples found)"
 	@echo "==> All integration example syntax checks passed"
 
 ## ci: full CI pipeline (lint + test + canary meta + hook)
