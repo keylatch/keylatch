@@ -954,7 +954,8 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	l, ok := readLine(c.Stdout())
 	spawned, err := strconv.Atoi(strings.TrimPrefix(l, "spawned="))
 	if !ok || err != nil || spawned == 0 {
-		t.Fatalf("the probe started no processes: %q", l)
+		cause, _ := readLine(c.Stdout())
+		t.Fatalf("the probe started no processes: %q %q", l, cause)
 	}
 	requireBeating(t, beats, spawned/2)
 

@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -207,6 +208,8 @@ func (e *containedEnv) noCanaryOnDisk(t *testing.T) {
 
 func (e *containedEnv) probe() string { return "./probe" }
 
+var decoyLine = regexp.MustCompile(`^KEYLATCH_CANARY_[A-Z0-9_]+=\[REDACTED\]$`)
+
 // Case 1: environment and /proc dumps hold a placeholder, never the value.
 func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
 	e := setupContained(t, "deny")
@@ -220,7 +223,7 @@ func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
 	}
 	// The decoy is meant to be in the environment and the relay redacts it; any other redaction means a real value was there.
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "[REDACTED]") && !strings.HasPrefix(line, "KEYLATCH_CANARY_") {
+		if strings.Contains(line, "[REDACTED]") && !decoyLine.MatchString(line) {
 			t.Errorf("the relay had a real value to redact, so the child held it: %q", line)
 		}
 	}

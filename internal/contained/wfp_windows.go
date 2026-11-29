@@ -160,9 +160,7 @@ func restrictConnections(sid *windows.SID, ports []int) (func(), error) {
 	return closeEngine, nil
 }
 
-// verifyFilter reads a filter back from the engine and compares it with what
-// was asked for. A struct layout that the engine reads differently would
-// otherwise leave loopback open without any error.
+// verifyFilter reads a filter back and compares it with the request, so a layout the engine reads differently cannot leave loopback open silently.
 func verifyFilter(engine windows.Handle, id uint64, want *fwpmFilter, conds []fwpmCondition, sid *windows.SID) error {
 	got := new(*fwpmFilter)
 	var pin runtime.Pinner

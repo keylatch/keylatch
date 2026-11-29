@@ -1140,7 +1140,7 @@ func TestContainedRunEndsWhenARunDecoyReachesABoundHost(t *testing.T) {
 	}
 	assert.Equal(t, exitcode.SecurityBlock, final.ExitCode)
 	tripped := w.events(audit.ActionCanaryTripped)
-	require.NotEmpty(t, tripped)
+	require.Len(t, tripped, 1)
 	assert.NotContains(t, fmt.Sprint(tripped), decoy)
 }
 

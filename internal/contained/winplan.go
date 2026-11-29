@@ -100,10 +100,7 @@ func quoteWindowsArg(s string) string {
 
 // envBlock encodes env as a Windows environment block: UTF-16, sorted by name
 // without regard to case, each entry and the block ended by a NUL.
-// windowsEnv gives the child the variables Windows itself reads when it builds
-// an AppContainer process: the system directory, the shell and the profile and
-// temporary locations. The profile and temporary ones point at the private home
-// and temporary directory, so nothing of the user's own leaks in.
+// windowsEnv adds the variables Windows reads when it builds an AppContainer process, with profile and temp locations in the private directories.
 func windowsEnv(env []string, home, tmp, systemRoot string) []string {
 	have := map[string]bool{}
 	for _, e := range env {

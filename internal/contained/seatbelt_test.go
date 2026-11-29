@@ -33,6 +33,8 @@ func TestSeatbeltProfileConfinesFilesAndNetwork(t *testing.T) {
 	assert.NotContains(t, got, "(allow sysctl-read)\n", "kernel variables are an allowlist")
 	assert.Contains(t, got, `(sysctl-name "kern.osversion")`)
 	assert.NotContains(t, got, "kern.proc", "other processes' arguments and state stay unreadable")
+	assert.NotContains(t, got, "pcblist", "other processes' sockets stay unreadable")
+	assert.NotContains(t, got, "net.inet", "the socket tables live under net.inet")
 	assert.Contains(t, got, "(allow process-info* (target self))\n(deny process-info* (target others))")
 }
 

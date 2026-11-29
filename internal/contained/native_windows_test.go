@@ -62,9 +62,7 @@ const stageEnv = "KEYLATCH_STAGE_HELPER"
 
 var launcherStages = []string{"profile", "loopback", "connections", "grants", "job", "start"}
 
-// A native fault ends the whole test process without a word, so each launcher
-// stage runs in a process of its own and the parent reports the stage and the
-// exit status of the one that fell.
+// Each launcher stage runs in its own process, so a native fault names the stage and its exit status.
 func TestAppContainerStagesRunInTheirOwnProcess(t *testing.T) {
 	if os.Getenv("KEYLATCH_TEST_APPCONTAINER") != "1" {
 		t.Skip("set KEYLATCH_TEST_APPCONTAINER=1 to start a real AppContainer")

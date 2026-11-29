@@ -457,9 +457,13 @@ func (s *Session) misuse(w http.ResponseWriter, host string, f finding) {
 // the session and records the event. The first such request is the last.
 func (s *Session) trip(w http.ResponseWriter, host, where string) {
 	host = string(s.decoyed.Redact([]byte(host))) // the decoy may be the host name itself
-	s.suspend(w, audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	ev := audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"connection": s.connection, "host": host, "where": where, "session_id_hmac": s.id,
-	}}, "canary_tripped", "keylatch: a canary credential was sent; the session is suspended")
+	}}
+	if s.onCanary != nil {
+		ev = audit.Event{} // the caller that took the trip audits it
+	}
+	s.suspend(w, ev, "canary_tripped", "keylatch: a canary credential was sent; the session is suspended")
 	if s.onCanary != nil {
 		s.onCanary(host, where)
 	}
@@ -513,7 +517,9 @@ func (s *Session) suspend(w http.ResponseWriter, ev audit.Event, code, msg strin
 	})
 	s.mu.Unlock()
 
-	_ = s.emit(ev)
+	if ev.Action != "" {
+		_ = s.emit(ev)
+	}
 	writeError(w, http.StatusForbidden, code, msg)
 	time.AfterFunc(250*time.Millisecond, func() {
 		for _, c := range conns {

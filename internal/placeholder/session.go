@@ -28,11 +28,9 @@ type OpenRequest struct {
 	// Resolver, for fields Keylatch produces at use time. The session closes it
 	// when it ends.
 	Credential Credential
-	// Decoys replaces the session's own canary set, so a decoy that belongs to
-	// the caller's run trips the session as well.
+	// Decoys replaces the session's own canary set, so a run's decoy trips the session too.
 	Decoys *canary.Set
-	// OnCanary runs once, with the redacted host, when a request carries a
-	// decoy; the session is suspended by then.
+	// OnCanary is told of a decoy trip after the session is suspended, and then owns its audit event.
 	OnCanary func(host, where string)
 }
 

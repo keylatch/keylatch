@@ -79,7 +79,10 @@ func (n *Native) Start(spec Spec) (Child, error) {
 		},
 	})
 	if err != nil {
+		reaper.close()
 		_ = l.Close()
+		_ = os.RemoveAll(home)
+		_ = os.RemoveAll(tmp)
 		return nil, err
 	}
 	return child, nil

@@ -43,10 +43,7 @@ var machServices = []string{
 	"com.apple.cfprefsd.daemon", "com.apple.trustd", "com.apple.trustd.agent",
 }
 
-// sysctlNames and sysctlPrefixes are the only kernel variables a command may
-// read. kern.proc, kern.procargs and kern.procargs2 return the arguments,
-// environment and state of any process of the user, so they are absent and no
-// prefix covers them.
+// sysctlNames and sysctlPrefixes are the only readable kernel variables; none covers kern.proc*, kern.procargs* or the socket lists.
 var (
 	sysctlNames = []string{
 		"kern.ostype", "kern.osrelease", "kern.osversion", "kern.osproductversion", "kern.osproductversioncompat",
@@ -55,9 +52,9 @@ var (
 		"kern.usrstack", "kern.usrstack64", "kern.ngroups", "kern.posix1version", "kern.saved_ids", "kern.job_control",
 		"kern.safeboot", "kern.secure_kernel", "kern.monotonicclock", "kern.monotonicclock_usecs", "kern.waketime",
 		"kern.sleeptime", "kern.memorystatus_level", "kern.tcsm_available", "kern.nx", "kern.hv_support", "kern.hv_vmm_present",
-		"kern.ipc.somaxconn", "kern.ipc.maxsockbuf", "kern.ipc.nmbclusters", "kern.willshutdown", "kern.bootargs",
+		"kern.ipc.somaxconn", "kern.ipc.maxsockbuf", "kern.ipc.nmbclusters", "kern.willshutdown",
 	}
-	sysctlPrefixes = []string{"hw.", "vm.", "machdep.cpu.", "sysctl.", "net.inet.", "net.inet6.", "security.mac."}
+	sysctlPrefixes = []string{"hw.", "vm.", "machdep.cpu.", "sysctl.", "security.mac."}
 )
 
 func writeSysctlAllowlist(b *strings.Builder) {
