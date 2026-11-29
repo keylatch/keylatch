@@ -101,6 +101,8 @@ keylatch connect openrouter api_key YOUR_KEY
 
 For CI, store the service account token with `keylatch backend login op` (see [Backend credentials](#backend-credentials)); an exported `OP_SERVICE_ACCOUNT_TOKEN` is refused unless `backends.op.allow_env_credentials` is `true`.
 
+**Headless, from a file.** `KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE` names a file that holds the service account token, such as a Docker secret. It must be a regular file that no group or other user can write, owned by the user keylatch runs as or by root. It is checked when the backend opens and read again for each `op` call, so a replaced file is picked up without a restart, and the token reaches `op` only in that process's environment. Setting it together with `OP_SERVICE_ACCOUNT_TOKEN` is refused. The container recipe uses it; see [Container + CLI](../docker.md#1password).
+
 ---
 
 ### `bw` — Bitwarden / Vaultwarden
@@ -138,6 +140,16 @@ which stores, in `config.json`:
 ```
 
 A path `work/deploy/api_key` is then created with the organization ID and the ID of the collection named `Work/infra` (resolved once per process with `bw list collections --organizationid <org-id>`), and is looked up only in that collection. A namespace with no entry — including `default` — is refused with `ErrNamespaceUnmapped` before any `bw` call. `bw.namespaces` needs `bw.organization_id` and replaces `bw.folder` and `bw.collection`.
+
+**Headless login.** For a gateway with nobody at a prompt (the container image), three files replace `keylatch bw unlock`:
+
+| Env var | File content |
+|---------|--------------|
+| `KEYLATCH_BW_CLIENTID_FILE` | API key `client_id` |
+| `KEYLATCH_BW_CLIENTSECRET_FILE` | API key `client_secret` |
+| `KEYLATCH_BW_PASSWORD_FILE` | Master password |
+
+The [personal API key](https://bitwarden.com/help/personal-api-key/) logs the CLI in, but the vault stays locked until the master password unlocks it, so all three are needed. When the CLI is not logged in, keylatch runs `bw login --apikey` with the client id and secret in that process's environment only, then `bw unlock --raw --passwordfile <file>`, so `bw` reads the password itself. The session is kept in memory: it is never sealed to `sessions/`, and neither `BW_SESSION` nor a sealed session is read in this mode. When `bw` reports the vault locked (the session expired), keylatch unlocks once more and retries. Each file must be a regular file that no group or other user can write, owned by the user keylatch runs as or by root; it is checked before every read. The container recipe holds them as Docker secrets; see [Container + CLI](../docker.md#bitwarden).
 
 **Session.** `keylatch bw unlock` seals the session token under the vault key (the same key that wraps the keyring) in `sessions/bw.session.enc`, keeps only its expiry beside it, and never writes it in plaintext. The session lasts 1 hour by default; `--ttl` or `bw.session_ttl` (a duration such as `30m`) sets it, up to 8 hours. The gateway holds the token in memory while it runs. `keylatch bw lock` deletes the sealed session and any `sessions/bw.session` plaintext file an earlier version left; `keylatch doctor` fails (`backend.bw_session_file`) while one is present.
 

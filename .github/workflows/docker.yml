@@ -1,0 +1,123 @@
+name: docker
+
+# Builds the gateway image from source and runs the container smoke test:
+# compose recipe, fake bw, canary values only, no registry push and no real
+# secret. Also builds the documented two-line Dockerfile that adds `op`, with
+# no token, and checks the goreleaser config that publishes the image.
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - Dockerfile.release
+      - .dockerignore
+      - .goreleaser.yml
+      - examples/docker/**
+      - tests/fakes/bw/**
+      - scripts/ci/docker-smoke.sh
+      - internal/backend/bw/**
+      - internal/backend/op/**
+      - internal/gateway/**
+      - internal/cli/gateway_*.go
+      - go.mod
+      - go.sum
+      - .github/workflows/docker.yml
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - Dockerfile.release
+      - .dockerignore
+      - .goreleaser.yml
+      - examples/docker/**
+      - tests/fakes/bw/**
+      - scripts/ci/docker-smoke.sh
+      - internal/backend/bw/**
+      - internal/backend/op/**
+      - internal/gateway/**
+      - internal/cli/gateway_*.go
+      - go.mod
+      - go.sum
+      - .github/workflows/docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: build the image
+        run: docker build -t keylatch:dev .
+
+      - name: image contents (bw, its license, health)
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint /usr/local/bin/bw keylatch:dev --version
+          id=$(docker create keylatch:dev)
+          docker cp "$id:/licenses" - | tar -t | tee licenses.txt
+          docker rm "$id" >/dev/null
+          grep -qx 'licenses/bitwarden-cli/LICENSE_GPL.txt' licenses.txt
+          grep -qx 'licenses/bitwarden-cli/SOURCE.txt' licenses.txt
+          grep -qx 'licenses/keylatch/LICENSE' licenses.txt
+          docker run --rm keylatch:dev health
+
+      - name: container smoke test
+        run: bash scripts/ci/docker-smoke.sh
+
+      - name: two-line op Dockerfile builds and runs op (no token)
+        run: |
+          set -euo pipefail
+          docker build -f examples/docker/Dockerfile.op \
+            --build-arg KEYLATCH_IMAGE=keylatch:dev -t keylatch-op:dev examples/docker
+          docker run --rm --entrypoint /usr/local/bin/op keylatch-op:dev --version
+
+      - name: compose recipes are valid
+        env:
+          KEYLATCH_VERSION: smoke
+        run: |
+          set -euo pipefail
+          mkdir -p examples/docker/secrets
+          for f in keylatch_age_identity bw_clientid bw_clientsecret bw_password op_service_account_token; do
+            : > "examples/docker/secrets/$f"
+          done
+          docker compose -f examples/docker/compose.yaml config --quiet
+          docker compose -f examples/docker/compose.1password.yaml config --quiet
+          rm -rf examples/docker/secrets
+
+  goreleaser-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          version: v2.18.2
+          install-only: true
+      - name: goreleaser check
+        # `check` also exits 1 for deprecated properties (builds.gobinary and
+        # dockers, which is moving to dockers_v2). Those are tracked apart;
+        # this step fails when the configuration is invalid.
+        run: |
+          set -uo pipefail
+          # The step shell is `bash -e`; keep the exit status so the output
+          # is printed before deciding.
+          status=0
+          out=$(goreleaser check 2>&1) || status=$?
+          printf '%s\n' "$out"
+          echo "goreleaser check exit status: $status"
+          if grep -q 'configuration is invalid' <<<"$out" || ! grep -q 'configuration is valid' <<<"$out"; then
+            exit 1
+          fi

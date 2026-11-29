@@ -118,10 +118,14 @@ field and the `KEYLATCH_*` var are empty.
 |----------|---------|-------------------|-----------|--------------------------|
 | `KEYLATCH_OP_BIN` | Override path to the `op` CLI binary | No | Never | — |
 | `KEYLATCH_OP_VAULT` | 1Password vault name | No | Never | — |
+| `KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE` | File holding the 1Password service account token (a Docker secret); read for each `op` call, refused together with `OP_SERVICE_ACCOUNT_TOKEN` | Yes | Never | — |
 | `KEYLATCH_BW_BIN` | Override path to the `bw` CLI binary | No | Never | — |
 | `KEYLATCH_BW_SERVER` | Bitwarden/Vaultwarden server URL | No | Never | — |
 | `KEYLATCH_BW_FOLDER` | Bitwarden folder filter | No | Never | — |
 | `KEYLATCH_BW_COLLECTION` | Bitwarden collection filter | No | Never | — |
+| `KEYLATCH_BW_CLIENTID_FILE` | File holding the Bitwarden API key `client_id`, for a headless login (set with the two below) | Yes | Never | — |
+| `KEYLATCH_BW_CLIENTSECRET_FILE` | File holding the Bitwarden API key `client_secret`, for a headless login | Yes | Never | — |
+| `KEYLATCH_BW_PASSWORD_FILE` | File holding the Bitwarden master password; `bw unlock` reads it with `--passwordfile`. The session stays in memory | Yes | Never | — |
 | `KEYLATCH_BW_SESSION_DIR` | Directory for the sealed Bitwarden session and its expiry metadata (default: `<config dir>/sessions`) | Yes | Never | — |
 | `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build (see [mint conformance](../mint-conformance.md)) | No | Never | — |
 | `KEYLATCH_PROTON_PASS_BIN` | Override path to the Proton Pass CLI binary | No | Never | — |
