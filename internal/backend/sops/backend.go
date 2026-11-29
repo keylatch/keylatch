@@ -5,6 +5,7 @@
 package sops
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -41,7 +42,17 @@ type Options struct {
 // Backend is a read-only view of one sops file.
 type Backend struct {
 	opts Options
+	// ageKey holds the identity text as bytes so Close can wipe it. The
+	// string in Options is cleared once copied. The copy the dispatcher's
+	// settings map keeps is a Go string and cannot be wiped; it lives as
+	// long as the backend's settings do.
+	ageKey []byte
 }
+
+// ErrFileMissing means the configured sops file does not exist. It is a
+// configuration error, not a missing secret, so it does not match
+// backend.ErrNotFound.
+var ErrFileMissing = fmt.Errorf("sops backend: the configured file does not exist; %w", backend.ErrUnavailable)
 
 // Open validates opts and returns a Backend. The identity is parsed on every
 // read, so a bad key surfaces at use time with the file it concerns.
@@ -60,7 +71,9 @@ func Open(opts Options) (*Backend, error) {
 	default:
 		return nil, fmt.Errorf("sops backend: unknown format %q", opts.Format)
 	}
-	return &Backend{opts: opts}, nil
+	b := &Backend{opts: opts, ageKey: []byte(opts.AgeKey)}
+	b.opts.AgeKey = ""
+	return b, nil
 }
 
 // Name implements backend.Backend.
@@ -76,7 +89,7 @@ func (b *Backend) read() ([]byte, error) {
 	f, err := os.Open(b.opts.File)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %s", backend.ErrNotFound, b.opts.File)
+			return nil, fmt.Errorf("%w: %s", ErrFileMissing, b.opts.File)
 		}
 		return nil, err
 	}
@@ -85,16 +98,18 @@ func (b *Backend) read() ([]byte, error) {
 }
 
 func (b *Backend) identities() ([]*Identity, error) {
-	text := b.opts.AgeKey
-	if text == "" {
-		raw, err := os.ReadFile(b.opts.AgeKeyFile)
-		if err != nil {
-			return nil, fmt.Errorf("sops backend: read the age identity: %w", err)
-		}
-		defer clear(raw)
-		text = string(raw)
+	if b.ageKey == nil && b.opts.AgeKeyFile == "" {
+		return nil, errors.New("sops backend: closed")
 	}
-	return ParseIdentities(strings.NewReader(text))
+	if len(b.ageKey) > 0 {
+		return ParseIdentities(bytes.NewReader(b.ageKey))
+	}
+	raw, err := os.ReadFile(b.opts.AgeKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("sops backend: read the age identity: %w", err)
+	}
+	defer clear(raw)
+	return ParseIdentities(bytes.NewReader(raw))
 }
 
 func (b *Backend) decrypt() (*Values, error) {
@@ -164,7 +179,9 @@ func collect(n *node, prefix string, out *[]string) {
 	switch n.kind {
 	case mapNode:
 		for i, k := range n.kids {
-			if k.kind == commentNode {
+			// A key that itself contains "/" cannot be addressed by a path,
+			// so it is not listed either.
+			if k.kind == commentNode || strings.Contains(n.keys[i], "/") {
 				continue
 			}
 			collect(k, join(prefix, n.keys[i]), out)
@@ -226,5 +243,10 @@ func (*Backend) DeleteVersioned(context.Context, string, int) error {
 	return backend.ErrNotSupported
 }
 
-// Close does nothing: no plaintext or key is kept between calls.
-func (*Backend) Close() error { return nil }
+// Close wipes the age identity the backend holds. No plaintext is kept
+// between calls.
+func (b *Backend) Close() error {
+	clear(b.ageKey)
+	b.ageKey = nil
+	return nil
+}
