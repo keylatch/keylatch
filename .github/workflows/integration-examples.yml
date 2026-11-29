@@ -8,7 +8,7 @@ on:
     paths:
       - '**'
       - '!docs/**'
-      - 'docs/integration/examples/**'
+      - 'docs/integrations/examples/**'
       - '!**/*.md'
       - '!web/**'
       - '!src-tauri/**'
@@ -17,7 +17,7 @@ on:
       - '!mise.toml'
 
 # This workflow verifies that every integration example script in
-# docs/integration/examples/ is syntactically valid and exits 0 in dry-run / mock mode.
+# docs/integrations/examples/ is syntactically valid and exits 0 in dry-run / mock mode.
 # It does NOT require a real Keylatch vault or network access.
 
 concurrency:
@@ -68,14 +68,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "Checking shell examples..."
-          find docs/integration/examples -name "*.sh" -exec bash -n {} \;
+          find docs/integrations/examples -name "*.sh" -exec bash -n {} \;
           echo "All shell scripts passed syntax check."
 
       - name: Smoke-test Python examples (syntax check)
         run: |
           set -euo pipefail
           echo "Checking Python examples..."
-          find docs/integration/examples -name "*.py" | while read -r script; do
+          find docs/integrations/examples -name "*.py" | while read -r script; do
             echo "  python3 -m py_compile ${script}"
             python3 -m py_compile "${script}"
           done
@@ -88,8 +88,8 @@ jobs:
         run: |
           tsc --noEmit --module node16 --moduleResolution node16 \
             --strict false --skipLibCheck true \
-            docs/integration/examples/node/node-process.d.ts \
-            docs/integration/examples/node/fetchData.ts
+            docs/integrations/examples/node/node-process.d.ts \
+            docs/integrations/examples/node/fetchData.ts
 
       - name: Smoke-test Python fetch_data.py (mock mode)
         run: |
@@ -97,7 +97,7 @@ jobs:
           import importlib.util, os
           os.environ['KEYLATCH_GATEWAY_URL'] = 'http://mock'
           os.environ['KEYLATCH_GATEWAY_TOKEN'] = 'mock-token'
-          spec = importlib.util.spec_from_file_location('fetch_data', 'docs/integration/examples/python/fetch_data.py')
+          spec = importlib.util.spec_from_file_location('fetch_data', 'docs/integrations/examples/python/fetch_data.py')
           mod = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(mod)
           url, token = mod.get_gateway_vars()

@@ -126,7 +126,7 @@ Detects the project language (Go: `go.mod`, Python: `pyproject.toml`/`requiremen
 ```bash
 keylatch init integration --agent claude-code
 # Writes: .keylatch/integration.yml, scripts/keylatch-setup.sh
-# Prints next steps and a link to docs/integration/agents/claude-code.md
+# Prints next steps and a link to docs/integrations/agents/claude-code.md
 ```
 
 After running, edit `.keylatch/integration.yml` to set your actual provider name, then run the generated setup script.
@@ -274,7 +274,7 @@ keylatch explain schema
 | `--cwd` | (`run`) Evaluate for this working directory |
 | `--tier` | (`run`) Ask about one delivery tier, D1 to D6 |
 
-See [Host guards and keylatch explain](integration/host-guards.md) for the schema and a guard hook example.
+See [Host guards and keylatch explain](integrations/host-guards.md) for the schema and a guard hook example.
 
 ---
 

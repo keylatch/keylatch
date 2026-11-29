@@ -1,30 +1,37 @@
-# Keylatch Integration — GitHub Copilot CLI
+---
+title: Codex CLI
+description: Using Keylatch with Codex CLI.
+---
 
-Blocks credential-exfiltration patterns in GitHub Copilot CLI sessions through a `PreToolUse` hook.
+# Keylatch Integration — Codex CLI
+
+Blocks credential-exfiltration patterns in Codex CLI sessions through a `PreToolUse` hook.
 
 ## Hook Mechanism
 
-Copilot loads hooks from `.github/hooks/*.json` (the cloud coding agent reads only this location), `~/.copilot/hooks/*.json` (or `$COPILOT_HOME/hooks/`) and the admin policy directory. The installer writes `~/.copilot/hooks/keylatch-guard.json`:
+Codex reads hooks from `~/.codex/hooks.json`, `<repo>/.codex/hooks.json` or a `[hooks]` table in `config.toml`. The installer merges a `PreToolUse` matcher group for `Bash` into `~/.codex/hooks.json`:
 
 ```json
 {
-  "version": 1,
   "hooks": {
     "PreToolUse": [
-      { "type": "command", "bash": "~/.keylatch/hooks/block-keylatch-exfiltration.sh --harness copilot", "timeoutSec": 10 }
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "~/.keylatch/hooks/block-keylatch-exfiltration.sh --harness codex", "timeout": 30 }
+        ]
+      }
     ]
   }
 }
 ```
 
-The PascalCase `PreToolUse` event delivers `{"tool_name": "Bash", "tool_input": {...}}`; the guard also understands the camelCase `toolName` / `toolArgs` shape. To block, it prints `{"permissionDecision":"deny","permissionDecisionReason":"..."}` and exits 2, which denies the call even if the JSON were ignored. Other non-zero exits also deny, and a timeout fails open.
-
-Copilot has no local OS sandbox, so this guard is the main host-side control for the CLI.
+Non-managed hooks must be reviewed and trusted with `/hooks` in Codex before they run. The hook receives `{"tool_name": "Bash", "tool_input": {"command": "..."}}` on stdin. To block, the guard prints `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"..."}}` and exits 2.
 
 ## Install
 
 ```bash
-keylatch install-guard copilot
+keylatch install-guard codex
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -47,4 +54,6 @@ keylatch doctor
 
 Status: the hook schemas and deny contracts above follow the vendors' published documentation and are exercised by fixture tests with real payload shapes. None of it has been run inside the real applications.
 
-See also: `contrib/agent-guards/copilot/README.md`
+See also: `contrib/agent-guards/codex/README.md`
+
+Harness reference: [Codex CLI](../../harnesses/codex.md), the installer details for `keylatch agent install codex`.

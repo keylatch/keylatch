@@ -81,19 +81,19 @@ keylatch run openrouter -- my-ai-tool
 
 ### Integration Guides
 
-How to integrate Keylatch with agents, languages, and CI systems. Start at the [Integration Guide index](./integration/README.md).
+How to integrate Keylatch with agents, languages, and CI systems. Start at the [Integration Guide index](./integrations/index.md).
 
 | Page | Description |
 |------|-------------|
-| [Integration Guides](./integration/README.md) | Quick-start matrix, flow diagram, links to all guides |
-| [Shell (Bash/sh)](./integration/shell.md) | `keylatch run` wrapper, inline capture, `.env` generation |
-| [Python](./integration/python.md) | `subprocess.run`, context manager, SDK roadmap |
-| [Node.js / TypeScript](./integration/node.md) | `execSync`, async exec, TypeScript types, `dotenv` interop |
-| [CI (GitHub Actions / GitLab)](./integration/ci.md) | File backend in CI, vault secrets, log masking |
-| [Claude Code agent guide](./integration/agents/claude-code.md) | Hooks, detection, `CREDENTIALS_LLM_SESSION` |
-| [Cursor agent guide](./integration/agents/cursor.md) | Auto-detection, PreToolUse hook |
-| [Gemini CLI agent guide](./integration/agents/gemini.md) | `GEMINI_CLI`, BeforeTool hook |
-| [Generic agent guide](./integration/agents/generic.md) | Universal recipe, detection heuristics |
+| [Integration Guides](./integrations/index.md) | Quick-start matrix, flow diagram, links to all guides |
+| [Shell (Bash/sh)](./integrations/shell.md) | `keylatch run` wrapper, inline capture, `.env` generation |
+| [Python](./integrations/python.md) | `subprocess.run`, context manager, SDK roadmap |
+| [Node.js / TypeScript](./integrations/node.md) | `execSync`, async exec, TypeScript types, `dotenv` interop |
+| [CI (GitHub Actions / GitLab)](./integrations/ci.md) | File backend in CI, vault secrets, log masking |
+| [Claude Code agent guide](./integrations/agents/claude-code.md) | Hooks, detection, `CREDENTIALS_LLM_SESSION` |
+| [Cursor agent guide](./integrations/agents/cursor.md) | Auto-detection, PreToolUse hook |
+| [Gemini CLI agent guide](./integrations/agents/gemini.md) | `GEMINI_CLI`, BeforeTool hook |
+| [Generic agent guide](./integrations/agents/generic.md) | Universal recipe, detection heuristics |
 
 ### Integrations (platform)
 

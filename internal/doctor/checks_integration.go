@@ -29,7 +29,7 @@ var agentMarkers = func() []agentMarker {
 	var out []agentMarker
 	for _, id := range []string{"claude-code", "cursor", "gemini-cli"} {
 		d, _ := harness.Lookup(id)
-		doc := "docs/integration/agents/" + strings.TrimSuffix(d.ID, "-cli") + ".md"
+		doc := "docs/integrations/agents/" + strings.TrimSuffix(d.ID, "-cli") + ".md"
 		project := d.Layout(harness.Env{Project: "."})
 		if id == "cursor" {
 			out = append(out, agentMarker{filepath.FromSlash(path.Dir(d.Rules.ProjectFile)), d.ID, doc})
@@ -43,7 +43,7 @@ var agentMarkers = func() []agentMarker {
 			out = append(out, agentMarker{filepath.Join(filepath.Dir(project.Hook), "config.yml"), d.ID, doc})
 		}
 	}
-	return append(out, agentMarker{"AGENTS.md", "generic", "docs/integration/agents/generic.md"})
+	return append(out, agentMarker{"AGENTS.md", "generic", "docs/integrations/agents/generic.md"})
 }()
 
 // checkIntegrationMarkers implements the I3: integration-markers doctor check.
