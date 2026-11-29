@@ -318,6 +318,11 @@ func (e *macSessionExt) register(conn control.Conn, peer control.Peer, res calle
 	if err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
+	// A launcher whose parent is launchd has no terminal to record as the user's
+	// side, so every process of the user would count as an agent.
+	if len(hosts) == 0 {
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errors.New("keylatch launch must run from a terminal session"))
+	}
 	ticket, l, err := e.s.RegisterFor(peerWithMicros(peer, launcher), id, macScope(peer.UID, id))
 	if err != nil {
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)

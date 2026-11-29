@@ -307,6 +307,20 @@ func TestMacRegisterPinsTheLauncherAndItsHosts(t *testing.T) {
 	}
 }
 
+func TestMacRegisterRefusesALauncherUnderLaunchd(t *testing.T) {
+	srv := newMacSessionServer(t)
+	// A launcher whose parent is launchd has no host side to record.
+	srv.f.table.add(400, 1, 1)
+	id := strings.Repeat("c3", 8)
+	r := srv.ext.register(nil, srv.peer(400), callerkind.Result{}, id, "")
+	if r.OK || r.Code != brokerapi.CodeUnavailable || r.Error != "keylatch launch must run from a terminal session" {
+		t.Fatalf("a launcher under launchd registered: %+v", r)
+	}
+	if srv.f.m.live(id) {
+		t.Error("the refused session is live")
+	}
+}
+
 func TestMacRegisterRefusals(t *testing.T) {
 	srv := newMacSessionServer(t)
 	id := strings.Repeat("b2", 8)
