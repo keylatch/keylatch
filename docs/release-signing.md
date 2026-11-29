@@ -54,7 +54,7 @@ branch.
 The Entra app authenticates with a federated credential. Entra matches the
 token subject exactly, and the subject of a tag push changes with every tag, so
 bind the credential to the `desktop-signing` environment (subject
-`environment:desktop-signing`) rather than to a tag.
+`repo:keylatch/keylatch:environment:desktop-signing`) rather than to a tag.
 
 ### Repository variable
 
