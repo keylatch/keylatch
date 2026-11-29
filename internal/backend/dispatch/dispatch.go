@@ -221,6 +221,7 @@ func buildSettings(name string, cfg config.Config, env llmcontext.Lookup) map[st
 		if env != nil {
 			setIfEnv(s, "region", env, "KEYLATCH_AWS_SM_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
 			setIfEnv(s, "force_delete", env, "KEYLATCH_AWS_SM_FORCE_DELETE")
+			setIfEnv(s, "endpoint", env, "KEYLATCH_AWS_SM_ENDPOINT")
 		}
 
 	case "gcp-sm":
