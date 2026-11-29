@@ -24,7 +24,6 @@ keylatch doctor
 
 Gemini CLI sets `GEMINI_CLI=1` in the commands its shell tool runs. Keylatch reads this and activates LLM-session mode automatically. The agent can unset these variables, so detection is a convenience, not a security boundary. In this mode:
 
-- `keylatch get` — blocked, exit code 2 (SecurityBlock)
 - `keylatch run` — allowed for all runtime modes
 - Raw credentials are never returned to the Gemini CLI process
 
@@ -88,7 +87,6 @@ The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh
 
 ## What it blocks
 
-- `keylatch get` without `--masked`
 - Secret-manager reads: `op read`, `op item get`, `bw get`, `bw list`, macOS `security find-generic-password` / `find-internet-password`
 - `cat` of `.env` files and of `~/.keylatch/` state
 - Environment dumps: `env`, `printenv`, including behind `bash -c`, `eval`, `sudo`, `xargs` and similar wrappers

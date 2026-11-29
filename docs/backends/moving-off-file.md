@@ -27,7 +27,7 @@ The value is a comma-separated list of backend names. It works only for backends
 
 ## Move to `op` or `bw`
 
-No command copies values out of the file vault: `keylatch get` does not print raw values, by design. Move connections by connecting them again against the manager.
+No command copies values out of the file vault, by design. Move connections by connecting them again against the manager.
 
 1. With the opt-in still set, list what you have:
 

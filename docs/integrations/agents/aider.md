@@ -11,7 +11,7 @@ Aider has no pre-tool hook API, so there is no guard to install. Keylatch protec
 keylatch launch -- aider
 ```
 
-Every process below the launcher is treated as an agent session, so `keylatch get` is blocked and values reach commands only through `keylatch run`.
+Every process below the launcher is treated as an agent session, so values reach commands only through `keylatch run`.
 
 Aider sets no environment variable of its own. When it is started some other way, set `CREDENTIALS_LLM_SESSION=aider` in the shell rc so the session guard applies.
 

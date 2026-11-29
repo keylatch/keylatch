@@ -160,8 +160,8 @@ provider.
 ## Agent sessions
 
 When Keylatch detects an agent session (`CLAUDECODE=1`, `CODEX_SANDBOX` set, a harness ancestor, a
-session ticket), the gateway modes stay available. `keylatch get` is always refused in an agent
-session (exit code 2). Detection is a label, not a security boundary; see
+session ticket), the gateway modes stay available. No command prints a raw credential value.
+Detection is a label, not a security boundary; see
 [Security](security.md).
 
 ## Credential storage path

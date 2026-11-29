@@ -21,7 +21,6 @@ import (
 //
 // | Call site                                          | File                      | Class | Reason                                                  |
 // |----------------------------------------------------|---------------------------|-------|---------------------------------------------------------|
-// | newGetCmd → AsValueBearing(notImpl)                | root.go:412               | A     | AsValueBearing wraps the handler; blocks exit 2         |
 // | newTestCmd → connections.Test → store.Get          | cmd_status.go:26          | B     | IsLLMSession guard added at cmd entry                    |
 // | newDescribeCmd → connections.Describe               | cmd_status.go:216         | A     | describe never calls store.Get for raw values (metadata only) |
 // | newListCmdImpl → backend.List (no Get)             | list_cmd.go:51            | A     | list only enumerates keys, never reads values           |
@@ -42,19 +41,17 @@ import (
 // GuardLLMSession wraps a Handler so it is unreachable inside an LLM session.
 // No credential bytes reach stdout when blocked.
 // There is no bypass path — the only way to construct a ValueBearingHandler is AsValueBearing.
-// GuardLLMSession is applied only to value-bearing commands (get, export, dump).
+// GuardLLMSession is applied only to value-bearing commands.
 func GuardLLMSession(inner Handler) Handler {
 	return func(ctx context.Context, args HandlerArgs) (Result, error) {
 		if llmcontext.IsLLMSession(args.Env) {
 			// exit SecurityBlocked, print to stderr only — never stdout.
 			reasons := llmcontext.Reasons(args.Env)
-			fmt.Fprintf(args.Stderr, "Error: Blocked in LLM session — 'get' would expose raw credential values.\n\n")
+			fmt.Fprintf(args.Stderr, "Error: Blocked in LLM session — this command would expose raw credential values.\n\n")
 			if len(reasons) > 0 {
 				fmt.Fprintf(args.Stderr, "  Detected via: %s\n\n", strings.Join(reasons, ", "))
 			}
-			fmt.Fprintf(args.Stderr, "  Use --masked to retrieve a redacted value (safe in AI sessions):\n")
-			fmt.Fprintf(args.Stderr, "    keylatch get --masked <service> <key>\n\n")
-			fmt.Fprintf(args.Stderr, "  Or use one of these safe alternatives:\n")
+			fmt.Fprintf(args.Stderr, "  Use one of these safe alternatives:\n")
 			fmt.Fprintf(args.Stderr, "    keylatch list           — list connections without values\n")
 			fmt.Fprintf(args.Stderr, "    keylatch describe       — show connection metadata\n")
 			fmt.Fprintf(args.Stderr, "    keylatch run <conn> --  — run a command with injected credentials\n")

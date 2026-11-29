@@ -38,7 +38,7 @@ The `--runtime` flag is used with `keylatch run`.
 | `minted` | Allowed; the mint policy refuses agents | A scoped credential minted for the command and revoked on exit. |
 | `gateway_proxy` | Unavailable | Not in this release; `--runtime gateway_proxy` refuses. Use tier D3 or the GitHub App proxy ([Proxy](proxy.md)). |
 
-The gateway modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. `keylatch get` is always blocked in LLM sessions (exit 2, SecurityBlock).
+The gateway modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. No command prints a stored credential value.
 
 ---
 
@@ -718,16 +718,6 @@ error[RuntimeNotAvailable]: openrouter + gateway_sdk: failed to mint session tok
 
 ---
 
-### `keylatch get`
-
-Retrieve a credential value. **Blocked in LLM sessions (exit 2).** Reading a raw value is not implemented: outside LLM sessions the command exits 5 (`OperationFailed`). Use `keylatch run` or `keylatch call` so the value never reaches the agent.
-
-```
-keylatch get <service> <key>
-```
-
----
-
 ### `keylatch set`
 
 Write a credential value.
@@ -1365,9 +1355,20 @@ keylatch broker status --json
 keylatch broker dry-run <provider> <command> [--json]
 ```
 
-Simulate a broker token exchange for a provider and command **without issuing a
-token**. Does not call the provider token endpoint and does not mutate the cache.
-Emits a `broker.dry_run_requested` audit event.
+Report what a broker token exchange for a provider and command would request
+**without issuing a token**. Does not call the provider token endpoint and does
+not mutate the cache. Emits a `broker.dry_run_requested` audit event.
+
+The report is a preview of the request, not a policy check:
+
+- `scopes_requested` is one scope, `<provider>.<first word of the command>`
+  (path and `.exe`/`.sh` suffix removed, lowercased), or `<provider>.*` for a
+  blank command.
+- `scoped_token_ttl` is a fixed `1h0m0s`; it is not read from the provider
+  template.
+- `policy_decision` is always `allow` with the reason `no policy restrictions
+  configured`. The command does not evaluate your policy files, so an allow here
+  does not mean `keylatch run` or `keylatch call` would be allowed.
 
 | Argument | Description |
 |----------|-------------|

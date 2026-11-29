@@ -14,8 +14,8 @@ import (
 var errRawCredentialExposure = errors.New(
 	"keylatch: this command exposes a raw credential value and raw credential access is disabled — refusing to proceed (fail closed); see the Keylatch security docs")
 
-// RequireRawCredentialOptIn gates the two entry points that expose a raw
-// provider credential: `keylatch get` and `keylatch run` in a raw-credential
+// RequireRawCredentialOptIn gates the entry point that exposes a raw
+// provider credential: `keylatch run` in a raw-credential
 // runtime mode (runtime.IsRawCredentialMode). Gateway and proxy modes pass
 // rawCredentialExposure=false and are never gated: their child receives only
 // a scoped session token.

@@ -197,13 +197,11 @@ func Register(root *cobra.Command) {
 	addHelpTopics(root)
 
 	// --- Daily Use ---
-	addCmd(root, newGetCmd(), "daily")
 	addCmd(root, newListCmdImpl(), "daily")
 	addCmd(root, newStatusCmd(), "daily")
 	addCmd(root, newRunCmd(), "daily")
 	addCmd(root, newAllowCmd(), "daily")
 	addCmd(root, newDisconnectCmd(), "daily")
-	// keylatch inject was removed in v1.0.0. Running it returns cobra's "unknown command" error.
 	addCmd(root, newTestCmd(), "daily")
 	addCmd(root, newDescribeCmd(), "daily")
 	addCmd(root, newLocalOnlyCmd(), "daily")
@@ -454,47 +452,6 @@ func buildRuntimeDoctorReport(env llmcontext.Lookup, provider string) runtimeDoc
 	}
 
 	return report
-}
-
-// newGetCmd returns the `get` subcommand wrapped with GuardLLMSession.
-// `get` is value-bearing — it IS guarded.
-// blocked in LLM session with exit code SecurityBlock.
-func newGetCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "get <service> <key>",
-		Short: "Retrieve a credential value",
-	}
-
-	// notImplementedGetHandler is value-bearing but not yet implemented.
-	// GuardLLMSession (applied by AsValueBearing, below) wraps this handler
-	// and runs FIRST: a detected LLM session (positive signals) is hard-
-	// blocked there with the "Blocked in LLM session" message (exit 2) and
-	// never reaches this inner handler at all — no escape hatch applies.
-	//
-	// Once GuardLLMSession has passed, the raw-credential gate still applies:
-	// `get` always returns a raw value. See RequireRawCredentialOptIn.
-	notImpl := Handler(func(_ context.Context, hArgs HandlerArgs) (Result, error) {
-		if verErr := RequireRawCredentialOptIn(true, configAllowsUnverifiedSession()); verErr != nil {
-			fmt.Fprintf(hArgs.Stderr, "%v\n", verErr)
-			return Result{ExitCode: exitcode.SecurityBlock}, nil
-		}
-		os.Exit(exitcode.OperationFailed)
-		return Result{}, nil // unreachable
-	})
-	vbh := AsValueBearing(notImpl)
-
-	cmd.RunE = func(c *cobra.Command, args []string) error {
-		hArgs := handlerArgsFromCmd(c, args)
-		res, err := vbh.Invoke(c.Context(), hArgs)
-		if err != nil {
-			return err
-		}
-		if res.ExitCode != 0 {
-			os.Exit(res.ExitCode)
-		}
-		return nil
-	}
-	return cmd
 }
 
 // newRunCmd returns the `run` subcommand with --runtime and --approval-jwt flags.

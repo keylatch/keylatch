@@ -21,13 +21,9 @@ func subcommand(parent *cobra.Command, name string) *cobra.Command {
 
 func TestRemovedCommandsAbsent(t *testing.T) {
 	root := cli.NewRootCommand()
-	for _, name := range []string{"get-masked", "share", "receipts", "rules", "sessions", "projects"} {
+	for _, name := range []string{"get", "get-masked", "share", "receipts", "rules", "sessions", "projects"} {
 		assert.Nil(t, subcommand(root, name), "command %q was removed and must not be registered", name)
 	}
-
-	get := subcommand(root, "get")
-	require.NotNil(t, get)
-	assert.Nil(t, get.Flags().Lookup("masked"), "get --masked was removed")
 
 	if sandbox := subcommand(root, "sandbox"); sandbox != nil {
 		assert.Nil(t, subcommand(sandbox, "run"), "sandbox run was removed")

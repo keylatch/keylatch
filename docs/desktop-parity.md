@@ -46,7 +46,6 @@ remains `cli-only` is labelled Advanced in its rationale or is a developer or sc
 | Broker | `keylatch broker` | none | cli-only | A background service operation |
 | Run | `keylatch run` | none | cli-only | Shell command wrapping |
 | Allow | `keylatch allow` | none | cli-only | Policy allowlist management |
-| Get a credential | `keylatch get` | none | cli-only | Would display secrets in a GUI |
 | Status | `keylatch status` | Dashboard (`/`) | parity | |
 | Agent setup | `keylatch agent` | Agent Setup (`/agent`) | parity | |
 | Registry | `keylatch registry` | none | cli-only | A developer workflow |
@@ -60,7 +59,7 @@ remains `cli-only` is labelled Advanced in its rationale or is a developer or sc
 | Migrate | `keylatch migrate` | none | cli-only | A one-time operation |
 | Rollback | `keylatch rollback` | none | cli-only | A CLI and CI operation |
 | Backup | `keylatch backup` | none | cli-only | A CLI or scheduled operation |
-| Token broker | `keylatch token` | none | cli-only | Advanced: broker token lifecycle for scripts |
+| Token broker | `keylatch gateway token` | none | cli-only | Advanced: broker token lifecycle for scripts |
 | MCP | `keylatch mcp` | none | cli-only | A developer feature |
 | Paths | `keylatch paths` | none | cli-only | Terminal-native |
 | Env | `keylatch env` | none | cli-only | Terminal-native |

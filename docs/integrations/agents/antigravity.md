@@ -41,7 +41,6 @@ The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh
 
 ## What It Blocks
 
-- `keylatch get` without `--masked`
 - Secret-manager reads: `op read`, `op item get`, `bw get`, `bw list`, macOS `security find-generic-password` / `find-internet-password`
 - `cat` of `.env` files and of `~/.keylatch/` state
 - Environment dumps: `env`, `printenv`, including behind `bash -c`, `eval`, `sudo`, `xargs` and similar wrappers

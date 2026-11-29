@@ -36,7 +36,7 @@ type Config struct {
 	Mode   string            `json:"mode,omitempty"`   // operating mode (standard/canary/custom)
 	Custom *CustomModeConfig `json:"custom,omitempty"` // custom mode feature overrides
 
-	// AllowUnverifiedSession lets `keylatch get` and `keylatch run` in
+	// AllowUnverifiedSession lets `keylatch run` in
 	// raw-credential runtime modes expose a raw provider credential. Gateway
 	// and proxy modes never do. Default: false (fail closed).
 	AllowUnverifiedSession bool `json:"allow_unverified_session,omitempty"`

@@ -169,7 +169,7 @@ func newHelpTopicSecurityCmd() *cobra.Command {
 		RunE: func(c *cobra.Command, _ []string) error {
 			fmt.Fprintln(c.OutOrStdout(), "Keylatch security model")
 			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "1. LLM session detection — blocks keylatch get (exit 2) and restricts the UI to")
+			fmt.Fprintln(c.OutOrStdout(), "1. LLM session detection — restricts the UI to")
 			fmt.Fprintln(c.OutOrStdout(), "   status-only scope when an LLM session signal is set (CLAUDECODE,")
 			fmt.Fprintln(c.OutOrStdout(), "   CODEX_SANDBOX, CURSOR_AGENT, GEMINI_CLI, OPENCODE, ...; see 'keylatch env').")
 			fmt.Fprintln(c.OutOrStdout(), "   These signals can be unset or forged by the process itself: a convenience")
@@ -274,7 +274,7 @@ func newHelpTopicTroubleshootingCmd() *cobra.Command {
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "3.  LLM session block (KL-0500–0599)")
 			fmt.Fprintln(out, "      Symptom: exit 2 (SecurityBlock); 'blocked in LLM session'.")
-			fmt.Fprintln(out, "      Fix:     use 'keylatch run' instead of 'keylatch get' or 'keylatch inject'.")
+			fmt.Fprintln(out, "      Fix:     use 'keylatch run' so the credential never reaches the agent.")
 			fmt.Fprintln(out, "               For direct_classic mode: provide --approval-jwt.")
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "4.  ApprovalJWT missing or invalid")

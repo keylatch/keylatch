@@ -51,11 +51,11 @@ keylatch doctor  # check which backend row fails
 ### 3. LLM session block (KL-0500–0599)
 
 **Symptom:** Exit code 2 (`SecurityBlock`). Error message:
-`keylatch get is not permitted in AI agent sessions`.
+`Blocked in LLM session`.
 
-**Fix:** Use `keylatch run <connection> -- <command>` instead of
-`keylatch get`. The `run` command never exposes raw credential values to the
-calling process.
+**Fix:** Use `keylatch run <connection> -- <command>` for commands that would
+expose a raw credential value. The `run` command never exposes raw credential
+values to the calling process.
 
 If you need to debug, run the command yourself from a terminal that is not
 inside an agent session. `keylatch doctor --category environment` lists the

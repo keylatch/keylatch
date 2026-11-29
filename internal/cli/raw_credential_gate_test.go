@@ -1,15 +1,11 @@
 package cli
 
 import (
-	"bytes"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/config"
-	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/testutil"
@@ -76,40 +72,4 @@ func TestRawCredentialGateIgnoresValidTicket(t *testing.T) {
 	require.ErrorIs(t,
 		RequireRawCredentialOptIn(true, configAllowsUnverifiedSession()),
 		errRawCredentialExposure, "a signed ticket marks an agent; it never opens a raw-credential path")
-}
-
-const rawGateHelperEnv = "KEYLATCH_RAW_GATE_TEST_HELPER"
-
-// TestRawGateHelperProcess runs `keylatch get` for TestGetRefusesWithSessionClaims;
-// the command exits the process.
-func TestRawGateHelperProcess(t *testing.T) {
-	if os.Getenv(rawGateHelperEnv) != "1" {
-		t.Skip("helper process for TestGetRefusesWithSessionClaims")
-	}
-	operatorHome = func() (string, error) { return os.Getenv("HOME"), nil }
-	root := NewRootCommand()
-	root.SetArgs([]string{"get", "openrouter", "api_key"})
-	_ = root.Execute()
-	os.Exit(0)
-}
-
-func TestGetRefusesWithSessionClaims(t *testing.T) {
-	if os.Getenv(rawGateHelperEnv) == "1" {
-		t.Skip("running as the helper")
-	}
-	isolatedGateEnv(t)
-	for k, v := range sessionClaimEnv(t) {
-		t.Setenv(k, v)
-	}
-	t.Setenv(rawGateHelperEnv, "1")
-
-	cmd := exec.Command(os.Args[0], "-test.run=^TestRawGateHelperProcess$")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-
-	var exitErr *exec.ExitError
-	require.True(t, errors.As(err, &exitErr), "get must exit non-zero, got %v; stderr: %s", err, stderr.String())
-	require.Equal(t, exitcode.SecurityBlock, exitErr.ExitCode(), "stderr: %s", stderr.String())
-	require.Contains(t, stderr.String(), errRawCredentialExposure.Error())
 }

@@ -147,7 +147,7 @@ Any tool that sets `CREDENTIALS_LLM_SESSION` to a non-empty value is treated as 
 
 > **Detection is a convenience, not a security boundary.** These variables live in the agent's own environment: an agent can unset them, and editor terminals can carry them for a human, in which case Keylatch errs toward restricting. Human-only commands (`approve`, `deny`) additionally need an interactive terminal on stdin. A boundary that holds against a same-user agent needs a broker running outside the agent's account plus proof of human presence; that arrives from v0.11.0.
 
-When a session is detected, `keylatch get` is blocked (exit 2), `keylatch run` is allowed for the available modes, `keylatch ui` is limited to read-only status, and `keylatch gateway token create` rejects unlimited tokens.
+When a session is detected, no command prints a raw credential value, `keylatch run` is allowed for the available modes, `keylatch ui` is limited to read-only status, and `keylatch gateway token create` rejects unlimited tokens.
 
 ### Local gateway
 

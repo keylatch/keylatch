@@ -19,7 +19,6 @@ keylatch install-guard opencode
 
 ## What It Blocks
 
-- `keylatch get`
 - `security find-password` / `security find-generic-password`
 - `op read`, `bw get`
 - `cat ~/.keylatch/config.json`

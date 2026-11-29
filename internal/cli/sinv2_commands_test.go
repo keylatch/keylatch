@@ -7,17 +7,17 @@ package cli_test
 // behaviour without requiring a real backend or vault.
 //
 // Classification:
-//   - keylatch get          → SecurityBlock (exit 2) in LLM session
+//   - value-bearing handler → SecurityBlock (exit 2) in LLM session
 //   - keylatch describe     → allowed (no raw value exposed)
 //   - keylatch list         → allowed (no raw value exposed)
 //   - keylatch run          → allowed in gateway path (no raw value returned to agent)
 //   - keylatch inject       → command not found (removed in v1.0.0)
 //   - keylatch direct_classic → RuntimeNotAvailable (exit 5) for removed mode
 //
-// Note: commands that call os.Exit inside their RunE (like `get` without --masked)
-// cannot be exercised via root.Execute() in unit tests without intercepting the
-// exit. The get-block invariant is tested via GuardLLMSession directly (which is
-// the actual enforcement mechanism), mirroring the pattern in guard_test.go.
+// Commands that call os.Exit inside their RunE cannot be exercised via
+// root.Execute() in unit tests without intercepting the exit. The block
+// invariant is tested via GuardLLMSession directly (which is the actual
+// enforcement mechanism), mirroring the pattern in guard_test.go.
 
 import (
 	"bytes"
@@ -35,17 +35,14 @@ import (
 
 // TestSINV2_AllSixCommands covers the LLM-session guard call-site table in guard.go.
 func TestSINV2_AllSixCommands(t *testing.T) {
-	// keylatch get — blocked in LLM session via GuardLLMSession.
-	// The production code path (root.Execute → get RunE → vbh.Invoke) calls
-	// os.Exit(2) after GuardLLMSession returns, which cannot be intercepted in
-	// unit tests. We test the guard itself — this is the enforcement boundary.
-	t.Run("get_SecurityBlock_in_llm_session", func(t *testing.T) {
+	// A value-bearing handler is blocked in an LLM session via GuardLLMSession,
+	// which is the enforcement boundary.
+	t.Run("value_bearing_SecurityBlock_in_llm_session", func(t *testing.T) {
 		t.Parallel()
-		// Simulate the value-bearing handler that get wraps.
-		notImpl := cli.Handler(func(_ context.Context, _ cli.HandlerArgs) (cli.Result, error) {
+		inner := cli.Handler(func(_ context.Context, _ cli.HandlerArgs) (cli.Result, error) {
 			return cli.Result{ExitCode: exitcode.OK, Message: "raw-credential"}, nil
 		})
-		vbh := cli.AsValueBearing(notImpl)
+		vbh := cli.AsValueBearing(inner)
 
 		stdout := &bytes.Buffer{}
 		stderr := &bytes.Buffer{}
@@ -61,11 +58,11 @@ func TestSINV2_AllSixCommands(t *testing.T) {
 		res, err := vbh.Invoke(context.Background(), args)
 		require.NoError(t, err)
 		assert.Equal(t, exitcode.SecurityBlock, res.ExitCode,
-			"get must return SecurityBlock (exit 2) in LLM session")
+			"a value-bearing handler must return SecurityBlock (exit 2) in LLM session")
 		assert.Empty(t, stdout.String(),
-			"get must not write to stdout when blocked in LLM session")
+			"a value-bearing handler must not write to stdout when blocked in LLM session")
 		assert.Contains(t, stderr.String(), "Blocked in LLM session",
-			"get must write block message to stderr in LLM session")
+			"a value-bearing handler must write the block message to stderr in LLM session")
 	})
 
 	// keylatch describe — allowed (metadata only, no raw credential value).
@@ -167,9 +164,9 @@ func TestSINV2_AllSixCommands(t *testing.T) {
 	})
 }
 
-// TestSINV2_Get_StdoutEmpty verifies that no bytes reach stdout when get is
-// blocked in an LLM session.
-func TestSINV2_Get_StdoutEmpty(t *testing.T) {
+// TestSINV2_ValueBearing_StdoutEmpty verifies that no bytes reach stdout when a
+// value-bearing handler is blocked in an LLM session.
+func TestSINV2_ValueBearing_StdoutEmpty(t *testing.T) {
 	t.Parallel()
 	inner := cli.Handler(func(_ context.Context, _ cli.HandlerArgs) (cli.Result, error) {
 		return cli.Result{ExitCode: exitcode.OK, Message: "secret"}, nil
@@ -191,7 +188,7 @@ func TestSINV2_Get_StdoutEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, exitcode.SecurityBlock, res.ExitCode)
 	assert.Empty(t, stdout.String(),
-		"security invariant violated: stdout must be empty when get is blocked in LLM session")
+		"security invariant violated: stdout must be empty when a value-bearing handler is blocked in LLM session")
 }
 
 // TestSINV2_AllFourGatewayModesAllowed verifies that all four v1.0.0 runtime

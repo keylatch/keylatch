@@ -17,7 +17,7 @@ gateway_sdk         (SDK-compatible proxy via gateway)
 minted              (scoped credential minted per command — no gateway required)
 ```
 
-The gateway modes are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. Raw stored credential values are never returned to the agent process in any mode. `keylatch get` is always blocked in LLM sessions (exit 2, SecurityBlock).
+The gateway modes are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
 
 ---
 
@@ -114,7 +114,6 @@ When Keylatch detects an active LLM session (via `CLAUDECODE`, `CLAUDE_CODE_ENTR
 
 **What gets blocked vs allowed:**
 
-- `keylatch get` — always blocked in LLM sessions (exit 2, SecurityBlock), regardless of mode
 - `keylatch run` — allowed for the gateway modes in LLM sessions; `minted` follows the mint policy
 - `keylatch ui` — scope locked to `status-only` (read-only); cannot approve/deny from UI in session
 - `keylatch gateway token create --max-uses=0` — rejected; unlimited tokens are blocked in sessions

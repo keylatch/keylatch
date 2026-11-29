@@ -171,7 +171,7 @@ keylatch run openrouter -- node script.js
 
 Keylatch resolves the connection, injects the credential into the subprocess environment, and exits when the subprocess exits.
 
-**In an LLM session** (Claude Code, Codex, Cursor): the default `gateway_typed` mode is allowed. Direct extraction via `keylatch get` is blocked (exit code 2).
+**In an LLM session** (Claude Code, Codex, Cursor): the default `gateway_typed` mode is allowed. No command prints a raw credential value.
 
 ### Runtime modes
 

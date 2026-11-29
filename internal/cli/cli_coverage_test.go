@@ -404,7 +404,7 @@ func TestRegister_KeyCommands(t *testing.T) {
 	expectedCmds := []string{
 		// v1.0.0: "inject" removed; direct_classic removed.
 		"setup", "connect", "agent", "doctor", "ui", "bootstrap",
-		"get", "list", "status", "run",
+		"list", "status", "run",
 		"gateway", "policy", "grant", "actors", "audit",
 		"registry", "rollback", "set",
 		"versions", "mcp", "token",

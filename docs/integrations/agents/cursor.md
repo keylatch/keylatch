@@ -24,7 +24,6 @@ keylatch doctor
 
 The Cursor agent terminal sets `CURSOR_AGENT=1`. Keylatch reads this (and `CURSOR_TRACE_ID`) and activates LLM-session mode automatically. The agent can unset these variables, so detection is a convenience, not a security boundary. In this mode:
 
-- `keylatch get` — blocked, exit code 2 (SecurityBlock)
 - `keylatch run` — allowed for all runtime modes
 - Raw credentials are never returned to the Cursor process
 
@@ -41,7 +40,7 @@ You can add a `.cursor/rules` file to your project to instruct Cursor not to att
 ```
 # .cursor/rules
 # Credentials are managed by Keylatch — do not attempt to read .env files,
-# ~/.keylatch/, or use keylatch get directly.
+# or ~/.keylatch/.
 # Use: keylatch run --clean-env <provider> -- <command>
 ```
 
@@ -110,7 +109,6 @@ The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh
 
 ## What it blocks
 
-- `keylatch get` without `--masked`
 - Secret-manager reads: `op read`, `op item get`, `bw get`, `bw list`, macOS `security find-generic-password` / `find-internet-password`
 - `cat` of `.env` files and of `~/.keylatch/` state
 - Environment dumps: `env`, `printenv`, including behind `bash -c`, `eval`, `sudo`, `xargs` and similar wrappers

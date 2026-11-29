@@ -27,7 +27,6 @@ keylatch doctor
 
 Claude Code sets `CLAUDECODE=1` (and `CLAUDE_CODE_ENTRYPOINT`) in the shells it spawns. Keylatch reads these signals and activates LLM-session mode automatically. The agent can unset these variables, so detection is a convenience, not a security boundary. In this mode:
 
-- `keylatch get` — blocked, exit code 2 (SecurityBlock)
 - `keylatch run` — checked against the connection's caller and runtime policy
 - `keylatch ui` — scope locked to status-only
 - Raw credential values are never returned to the agent process
@@ -145,7 +144,7 @@ When Claude Code runs inside a Keylatch-managed session:
 
 1. **No raw keys in context**: Claude Code never sees the credential value. `keylatch run` injects the key into the subprocess environment directly; it never appears in model context, MCP outputs, or agent logs.
 
-2. **Agent guard blocks exfiltration attempts**: If Claude Code attempts to call `keylatch get`, read the Keychain directly, or dump `.env` files, the `PreToolUse` hook blocks the tool call before it executes.
+2. **Agent guard blocks exfiltration attempts**: If Claude Code attempts to call `keylatch mint`, read the Keychain directly, or dump `.env` files, the `PreToolUse` hook blocks the tool call before it executes.
 
 3. **Every access is logged**: The audit log records every secret access attempt. Run `keylatch audit tail` to watch live.
 

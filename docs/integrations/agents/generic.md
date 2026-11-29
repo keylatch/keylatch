@@ -17,7 +17,6 @@ export CREDENTIALS_LLM_SESSION=my-agent-name
 
 When this variable is non-empty, Keylatch activates LLM-session mode:
 
-- `keylatch get` — blocked, exit code 2 (SecurityBlock)
 - `keylatch run` — allowed for all runtime modes
 - `keylatch ui` — scope locked to status-only
 - Raw credentials are never returned to the process
