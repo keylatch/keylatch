@@ -99,7 +99,15 @@ func spawn(dir, count string) {
 	started := 0
 	var spawnErr error
 	for ; started < n; started++ {
-		if spawnErr = exec.Command(os.Args[0], "beat", dir).Start(); spawnErr != nil {
+		cmd := exec.Command(os.Args[0], "beat", dir)
+		release, err := pipeStdio(cmd)
+		if err != nil {
+			spawnErr = err
+			break
+		}
+		spawnErr = cmd.Start()
+		release()
+		if spawnErr != nil {
 			break
 		}
 	}
@@ -108,6 +116,19 @@ func spawn(dir, count string) {
 		fmt.Println("spawn-error=" + spawnErr.Error())
 	}
 	beat(dir)
+}
+
+// pipeStdio gives cmd explicit standard streams. With nil streams os/exec opens
+// the null device, which an AppContainer token cannot open, so a probe child
+// started that way would fail for a reason unrelated to the limits under test.
+// release closes the probe's copies once the child has started.
+func pipeStdio(cmd *exec.Cmd) (release func(), err error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = r, w, w
+	return func() { _ = r.Close(); _ = w.Close() }, nil
 }
 
 // beat records the current time in its own file in dir until it is killed.
