@@ -186,8 +186,11 @@ jobs:
       # 0600 (file) and 0700 (directory).
       - name: lint-audit-perms
         run: bash scripts/lint-audit-perms.sh
-      - name: lint-no-production-todos
-        run: bash scripts/lint-no-production-todos.sh
+      # Unfinished-work markers and planning vocabulary stay out of the tree.
+      - name: product language self-test
+        run: scripts/ci/check-product-language.sh --self-test
+      - name: product language
+        run: scripts/ci/check-product-language.sh --all
       - name: install script shellcheck
         run: shellcheck installers/install.sh installers/install.test.sh
       - name: install script test

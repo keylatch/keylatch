@@ -1,6 +1,6 @@
 # Keylatch Makefile
 
-.PHONY: build test lint security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
+.PHONY: build test lint product-language security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
 
 ## build: compile all packages
 build:
@@ -134,5 +134,10 @@ test-integration-examples:
 	@find docs/integrations/examples -name "*.js" -exec node --check {} \; 2>/dev/null && echo "  js: OK" || echo "  js: (no .js examples found)"
 	@echo "==> All integration example syntax checks passed"
 
-## ci: full CI pipeline (lint + test + canary meta + hook)
-ci: lint test test-canary-meta test-hook
+## product-language: no unfinished-work markers or planning vocabulary in tracked files
+product-language:
+	scripts/ci/check-product-language.sh --self-test
+	scripts/ci/check-product-language.sh --all
+
+## ci: full CI pipeline (lint + product language + test + canary meta + hook)
+ci: lint product-language test test-canary-meta test-hook
