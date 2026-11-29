@@ -52,11 +52,8 @@ const paths = [
             {p.steps.map((s) => (
               <li>
                 {s.text}
-                {s.code && (
-                  <pre>
-                    <code>{s.code}</code>
-                  </pre>
-                )}
+                {/* Keep <pre> on one line: whitespace inside it is rendered. */}
+                {s.code && <pre><code>{s.code}</code></pre>}
               </li>
             ))}
           </ol>
@@ -102,6 +99,10 @@ const paths = [
   }
   li + li {
     margin-top: 0.5rem;
+  }
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .shared {
     margin: auto 0 0.75rem;
