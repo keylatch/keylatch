@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -73,5 +74,9 @@ func TestPingKeylatchd_MalformedAddr(t *testing.T) {
 }
 
 func TestSendFirstLaunchNotification_NoPanic(t *testing.T) {
+	// A fake notifier first on PATH keeps CI from posting a real notification.
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "terminal-notifier"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	assert.NotPanics(t, daemon.SendFirstLaunchNotification)
 }
