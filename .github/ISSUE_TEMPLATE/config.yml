@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/keylatch/keylatch/security/policy
+    about: Do not open a public issue for a vulnerability. Follow SECURITY.md to report it privately.
+  - name: Troubleshooting guide
+    url: https://github.com/keylatch/keylatch/blob/main/docs/troubleshooting.md
+    about: Check the troubleshooting guide before filing a bug.
