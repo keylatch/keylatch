@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -56,10 +55,13 @@ func Open(opts Options) (*DopplerBackend, error) {
 	if opts.BaseURL == "" {
 		opts.BaseURL = defaultBaseURL
 	}
+	if err := backend.CheckEndpoint(opts.BaseURL); err != nil {
+		return nil, fmt.Errorf("doppler backend: base_url: %w", err)
+	}
 
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = backend.NewHTTPClient(30 * time.Second)
 	}
 
 	return &DopplerBackend{opts: opts, httpClient: httpClient}, nil
@@ -111,7 +113,7 @@ func (b *DopplerBackend) Get(ctx context.Context, name string) ([]byte, backend.
 		return nil, backend.Meta{}, fmt.Errorf("doppler Get %q: HTTP %d", name, resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, backend.Meta{}, fmt.Errorf("doppler Get %q: read response: %w", name, err)
 	}
@@ -228,7 +230,7 @@ func (b *DopplerBackend) List(ctx context.Context, prefix string) ([]backend.Ent
 		return nil, fmt.Errorf("doppler List: HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("doppler List: read response: %w", err)
 	}

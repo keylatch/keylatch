@@ -91,6 +91,11 @@ jobs:
     if: needs.changes.outputs.go == 'true'
     uses: ./.github/workflows/vaultwarden.yml
 
+  backends-live:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    uses: ./.github/workflows/backends-live.yml
+
   secret-service:
     needs: changes
     if: needs.changes.outputs.go == 'true'

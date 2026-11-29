@@ -277,7 +277,16 @@ type BackendCredentials struct {
 	// AllowEnvCredentials accepts credentials from environment variables
 	// when no credential_ref is set. doctor warns while it is on.
 	AllowEnvCredentials bool `json:"allow_env_credentials,omitempty"`
+	// AmbientCredentials lets a cloud backend (awssm, gcpsm, azurekv) use its
+	// SDK's own credential chain (instance or workload identity, SSO, a
+	// profile) when no static credential is configured. Off by default, so a
+	// credential Keylatch does not know about is never picked up silently.
+	// Only the config file sets it.
+	AmbientCredentials bool `json:"ambient_credentials,omitempty"`
 }
+
+// AmbientCredentialBackendIDs are the backends that accept AmbientCredentials.
+var AmbientCredentialBackendIDs = []string{"awssm", "gcpsm", "azurekv"}
 
 // RemoteBackendIDs are the backends that authenticate with a credential and so
 // take BackendCredentials.
@@ -292,6 +301,9 @@ func validateBackends(m map[string]BackendCredentials) error {
 	for id, b := range m {
 		if !slices.Contains(RemoteBackendIDs, id) {
 			return fmt.Errorf("backends.%s: not a backend that takes credentials (one of %s)", id, strings.Join(RemoteBackendIDs, ", "))
+		}
+		if b.AmbientCredentials && !slices.Contains(AmbientCredentialBackendIDs, id) {
+			return fmt.Errorf("backends.%s.ambient_credentials: only %s take it", id, strings.Join(AmbientCredentialBackendIDs, ", "))
 		}
 		if b.CredentialRef != "" && !ValidCredentialRef(b.CredentialRef) {
 			return fmt.Errorf("backends.%s.credential_ref %q: use 1-64 letters, digits, '.', '_' or '-'", id, b.CredentialRef)

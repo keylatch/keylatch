@@ -67,8 +67,11 @@ func TestBackendsHandler_AvailabilityFollowsPATH(t *testing.T) {
 	assert.True(t, got["bw"].Available, "bw is on PATH")
 	assert.False(t, got["op"].Available, "op is not on PATH")
 	assert.Equal(t, "Install: brew install 1password-cli", got["op"].InstallHint)
-	for _, hidden := range []string{"file", "vault", "keeper", "lastpass", "zz-custom"} {
+	for _, hidden := range []string{"file", "doppler", "keeper", "lastpass", "zz-custom"} {
 		assert.NotContains(t, got, hidden, "only supported managers are offered")
+	}
+	for _, offered := range []string{"vault", "aws-sm", "sops"} {
+		assert.True(t, got[offered].Available, "%s needs no local CLI", offered)
 	}
 }
 

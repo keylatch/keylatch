@@ -45,8 +45,11 @@ layers work toward that:
 | `file` | XChaCha20-Poly1305. The key-encryption key is held in the OS keyring when one is available; otherwise it is a plaintext file next to the vault (`keylatch doctor` reports this). |
 | `bw` | The `bw` CLI holds the secrets; Keylatch stores references. |
 | `op` | The `op` CLI holds the secrets; Keylatch stores references. |
+| `vault` | Vault holds the secrets. Keylatch reads them over `https` (plain http only to loopback) with the token from `credential_ref`; the Vault SDK's own environment variables are ignored. |
+| `aws-sm` | Secrets Manager holds the secrets, encrypted with KMS. Requests are signed with the stored key pair, or with the SDK chain only when `ambient_credentials` is set. |
+| `sops` | The file stays encrypted on disk. The daemon decrypts it in memory with the age identity from `credential_ref`, returns one value and wipes the rest. |
 
-Community and deprecated backends are listed by `keylatch backend list`. No credential value is
+Every supported backend passes the live compliance suite in CI and the bar in [backends.md](backends.md#what-a-supported-backend-has-passed): credentials only from `credential_ref` or an explicit opt-in, `https` except loopback, no redirect with a token, bounded responses, typed not-found, no value in errors or on disk. Community and deprecated backends are listed by `keylatch backend list`, with the reason each is not supported in [backends.md](backends.md#support-status). No credential value is
 written to disk in plaintext or base64 form by the `file` backend, and a CI scan
 (`packaging/ci/scan-no-secret-in-storage.sh`) checks that after every write.
 

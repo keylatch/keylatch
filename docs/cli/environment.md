@@ -142,6 +142,7 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_AWS_ACCESS_KEY_ID` | AWS access key ID for static credentials | Yes | Never | `AWS_ACCESS_KEY_ID` |
 | `KEYLATCH_AWS_SECRET_ACCESS_KEY` | AWS secret access key for static credentials | Yes | Never | `AWS_SECRET_ACCESS_KEY` |
 | `KEYLATCH_AWS_SM_FORCE_DELETE` | AWS Secrets Manager force-delete flag | No | Never | — |
+| `KEYLATCH_AWS_SM_ENDPOINT` | AWS Secrets Manager endpoint override (VPC endpoint, emulator); `https` unless loopback. `AWS_ENDPOINT_URL` is ignored | No | Never | — |
 | `KEYLATCH_GCP_PROJECT_ID` | GCP project ID for Secret Manager | No | Never | `GOOGLE_CLOUD_PROJECT`, then `GCLOUD_PROJECT` |
 | `KEYLATCH_GCP_CREDENTIALS_JSON` | Path to a GCP service-account JSON file | Yes | Never | `GOOGLE_APPLICATION_CREDENTIALS` |
 | `KEYLATCH_AZURE_KV_URL` | Azure Key Vault URL | No | Never | — |

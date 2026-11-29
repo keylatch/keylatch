@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -68,9 +67,13 @@ func Open(opts Options) (*OPConnectBackend, error) {
 		return nil, fmt.Errorf("op-connect backend: vault_id is required")
 	}
 
+	if err := backend.CheckEndpoint(opts.ConnectURL); err != nil {
+		return nil, fmt.Errorf("op-connect backend: connect_url: %w", err)
+	}
+
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = backend.NewHTTPClient(30 * time.Second)
 	}
 
 	u, err := url.Parse(opts.ConnectURL)
@@ -292,7 +295,7 @@ func (b *OPConnectBackend) listItems(ctx context.Context, title string) ([]opIte
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
@@ -327,7 +330,7 @@ func (b *OPConnectBackend) getItem(ctx context.Context, itemID string) (opItem, 
 		return opItem{}, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return opItem{}, fmt.Errorf("read response: %w", err)
 	}

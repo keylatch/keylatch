@@ -39,7 +39,7 @@ func TestOPName(t *testing.T) {
 
 func TestOPID(t *testing.T) {
 	b, err := opconnect.Open(opconnect.Options{
-		ConnectURL: "http://myserver:8080",
+		ConnectURL: "https://myserver:8080",
 		Token:      "tok",
 		VaultID:    "vault-123",
 	})

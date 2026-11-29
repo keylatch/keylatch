@@ -55,10 +55,40 @@ func (ExecRunner) Run(ctx context.Context, env []string, name string, args ...st
 		return nil, err
 	}
 	if code != 0 {
-		// The CLI's own message is useful; it does not echo the token.
-		return nil, fmt.Errorf("exit status %d: %s", code, strings.TrimSpace(string(stderr)))
+		// The CLI's own message is useful; it does not echo the token. It is
+		// cut short so a verbose CLI cannot flood an error or a log.
+		return nil, &cliError{code: code, msg: boundedStderr(stderr)}
 	}
 	return out, nil
+}
+
+// cliError is a non-zero exit of the bws CLI.
+type cliError struct {
+	code int
+	msg  string
+}
+
+func (e *cliError) Error() string { return fmt.Sprintf("exit status %d: %s", e.code, e.msg) }
+
+const maxStderr = 512
+
+func boundedStderr(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	if len(s) > maxStderr {
+		s = s[:maxStderr] + "…"
+	}
+	return s
+}
+
+// isNotFound reports whether a CLI failure says the secret does not exist,
+// as opposed to an authentication, network or timeout failure. The bws CLI
+// relays the server's 404 ("[404 Not Found] ... Resource not found").
+func isNotFound(err error) bool {
+	if err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	return strings.Contains(m, "404") || strings.Contains(m, "resource not found")
 }
 
 // Options configures a Backend.
@@ -197,12 +227,16 @@ func (b *Backend) Get(ctx context.Context, path string) ([]byte, backend.Meta, e
 	if uuid.MatchString(path) {
 		out, err := b.call(ctx, "secret", "get", path)
 		if err != nil {
-			return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, path)
+			if isNotFound(err) {
+				return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, path)
+			}
+			return nil, backend.Meta{}, fmt.Errorf("bws get %s: %w", path, err)
 		}
 		if err := json.Unmarshal(out, &s); err != nil {
 			return nil, backend.Meta{}, fmt.Errorf("bws get: decode: %w", err)
 		}
-		if s.ProjectID != "" && !strings.EqualFold(s.ProjectID, b.opts.ProjectID) {
+		// A secret whose project cannot be confirmed is treated as outside it.
+		if !strings.EqualFold(s.ProjectID, b.opts.ProjectID) {
 			return nil, backend.Meta{}, fmt.Errorf("%w: %s is outside the configured project", backend.ErrNotFound, path)
 		}
 	} else {

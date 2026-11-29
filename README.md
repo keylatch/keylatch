@@ -5,7 +5,7 @@
 > **In-user mode is not a security boundary.** Without the broker, Keylatch runs as the same user as your agent. Detection, the guard hook and the policy file raise the cost of leaking a key; a determined agent running as you can still read what you can read. On Linux, `sudo keylatch broker install` and `keylatch broker adopt` move the keys out of your account (see [the broker guide](docs/guides/broker-linux.md)). See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for what is and is not protected.
 
 ```
-Encrypted store (1Password / Bitwarden / file)
+Encrypted store (1Password / Bitwarden / Vault / AWS Secrets Manager / SOPS)
   -> Keylatch core (policy + audit)
     -> keylatch run injects scoped values into a subprocess
       -> (gateway modes) local gateway -> provider API
@@ -101,21 +101,21 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 | `bw` | supported | Bitwarden CLI, including Vaultwarden servers |
 | `op` | supported | 1Password CLI |
 | `file` | unavailable | Keylatch own encrypted store, not a password manager: a test fixture and an opt-in for existing installs; recovery, integrity and migration are unproven |
-| `vault` | community | HashiCorp Vault KV; Go SDK, no live suite yet |
-| `aws-sm` | community | AWS Secrets Manager; no live suite yet |
-| `gcp-sm` | community | Google Cloud Secret Manager; no live suite |
-| `azure-kv` | community | Azure Key Vault; no live suite |
-| `doppler` | community | Doppler; no live suite |
-| `infisical` | community | Infisical; no live suite |
-| `op-connect` | community | 1Password Connect server; no live suite |
-| `bws` | community | Bitwarden Secrets Manager, read-only; machine-account token held by Keylatch; no live suite |
-| `sops` | community | SOPS files encrypted to age, read-only; decrypted in memory by the daemon |
+| `vault` | supported | HashiCorp Vault KV v1/v2, token or AppRole; live suite against a Vault dev server |
+| `aws-sm` | supported | AWS Secrets Manager; live suite against an emulator |
+| `sops` | supported | SOPS files encrypted to age, read-only; decrypted in memory by the daemon |
+| `gcp-sm` | community | Google Cloud Secret Manager; no emulator, no live suite yet |
+| `azure-kv` | community | Azure Key Vault; no live suite; soft-delete blocks Set |
+| `doppler` | community | Doppler; cloud only, no live suite yet |
+| `infisical` | community | Infisical; Set cannot update an existing secret |
+| `op-connect` | community | 1Password Connect server; Set creates duplicates, cannot be enabled |
+| `bws` | community | Bitwarden Secrets Manager, read-only; cloud only, no live suite yet |
 | `keychain` | deprecated | macOS Keychain secrets; reads the value from stdin; the Keychain stays a key store, not a backend |
 | `keeper` | deprecated | vendor CLI sessions are directly callable by an agent |
 | `lastpass` | deprecated | vendor CLI sessions are directly callable by an agent |
 | `proton-pass` | deprecated | vendor CLI sessions are directly callable by an agent |
 
-Set the backend with `keylatch config set backend <name>`; there is no default. Only `op` and `bw` open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
+Set the backend with `keylatch config set backend <name>`; there is no default. Only the supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
 
 ### Runtime modes
 

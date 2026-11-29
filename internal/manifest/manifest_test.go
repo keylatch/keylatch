@@ -44,9 +44,9 @@ func TestCurrent_EveryEntryHasValidFields(t *testing.T) {
 func TestCurrent_BackendTiers(t *testing.T) {
 	m := manifest.Current()
 	tiers := map[manifest.Status][]string{
-		manifest.Supported:   {"bw", "op"},
+		manifest.Supported:   {"bw", "op", "vault", "aws-sm", "sops"},
 		manifest.Unavailable: {"file"},
-		manifest.Community:   {"vault", "aws-sm", "gcp-sm", "azure-kv", "doppler", "infisical", "op-connect", "bws", "sops"},
+		manifest.Community:   {"gcp-sm", "azure-kv", "doppler", "infisical", "op-connect", "bws"},
 		manifest.Deprecated:  {"keychain", "keeper", "lastpass", "proton-pass"},
 	}
 	total := 0
@@ -63,10 +63,10 @@ func TestCurrent_BackendTiers(t *testing.T) {
 // deprecated backends are listed but never enabled by the manifest.
 func TestCurrent_OnlySupportedAndPreviewAreEnabled(t *testing.T) {
 	m := manifest.Current()
-	for _, id := range []string{"op", "bw", "linux", "macos", "windows"} {
+	for _, id := range []string{"op", "bw", "vault", "aws-sm", "sops", "linux", "macos", "windows"} {
 		assert.True(t, m.Enabled(id), "%q must be enabled", id)
 	}
-	for _, id := range []string{"file", "op-connect", "keeper", "proton-pass", "lastpass", "keychain", "vault"} {
+	for _, id := range []string{"file", "op-connect", "keeper", "proton-pass", "lastpass", "keychain", "doppler"} {
 		assert.False(t, m.Enabled(id), "backend %q must not be enabled", id)
 	}
 	assert.Equal(t, manifest.Preview, m.Status("macos"))

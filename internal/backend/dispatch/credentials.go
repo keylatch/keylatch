@@ -66,6 +66,9 @@ func resolveSettings(name string, cfg config.Config, env llmcontext.Lookup) (map
 	}
 	id := config.BackendID(name)
 	bc := cfg.Backends[id]
+	if bc.AmbientCredentials {
+		s["ambient_credentials"] = "true"
+	}
 
 	switch {
 	case bc.CredentialRef != "":

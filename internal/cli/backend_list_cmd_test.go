@@ -33,8 +33,9 @@ func TestBackendListJSONMatchesTierPolicy(t *testing.T) {
 	}
 	want := map[string]string{
 		"bw": "supported", "op": "supported", "file": "unavailable",
-		"vault": "community", "aws-sm": "community", "gcp-sm": "community", "azure-kv": "community",
-		"doppler": "community", "infisical": "community", "op-connect": "community", "bws": "community", "sops": "community",
+		"vault": "supported", "aws-sm": "supported", "sops": "supported",
+		"gcp-sm": "community", "azure-kv": "community",
+		"doppler": "community", "infisical": "community", "op-connect": "community", "bws": "community",
 		"keychain": "deprecated", "keeper": "deprecated", "lastpass": "deprecated", "proton-pass": "deprecated",
 	}
 	assert.Equal(t, want, tiers)

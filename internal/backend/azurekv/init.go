@@ -17,6 +17,7 @@ type AzureConfig struct {
 	TenantID     string `mapstructure:"tenant_id"`
 	ClientID     string `mapstructure:"client_id"`
 	ClientSecret string `mapstructure:"client_secret"`
+	Ambient      string `mapstructure:"ambient_credentials"` // set from backends.azurekv.ambient_credentials
 }
 
 func init() {
@@ -45,5 +46,6 @@ func azureKVFactory(_ context.Context, cfg backend.BackendConfig) (backend.Backe
 		TenantID:     typed.TenantID,
 		ClientID:     typed.ClientID,
 		ClientSecret: typed.ClientSecret,
+		Ambient:      typed.Ambient == "true",
 	})
 }

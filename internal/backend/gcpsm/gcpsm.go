@@ -6,6 +6,7 @@ package gcpsm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -44,6 +45,10 @@ type Options struct {
 
 	// Client allows injecting a mock client for tests.
 	Client SecretManagerClient
+	// Ambient lets Application Default Credentials (workload identity, the
+	// metadata server, gcloud) be used when CredentialsFile is empty.
+	// Without it and without a credentials file Open refuses.
+	Ambient bool
 }
 
 // GCPSecretManagerBackend implements backend.Backend using GCP Secret Manager.
@@ -51,6 +56,10 @@ type GCPSecretManagerBackend struct {
 	projectID string
 	client    SecretManagerClient
 }
+
+// ErrNoCredentials means neither a service-account credentials file nor
+// ambient credentials were configured.
+var ErrNoCredentials = errors.New("gcp-sm backend: no credentials: store a service-account key with 'keylatch backend login gcp-sm', or set backends.gcpsm.ambient_credentials to true to use Application Default Credentials")
 
 // Open creates and configures a GCPSecretManagerBackend.
 func Open(ctx context.Context, opts Options) (*GCPSecretManagerBackend, error) {
@@ -63,6 +72,10 @@ func Open(ctx context.Context, opts Options) (*GCPSecretManagerBackend, error) {
 			projectID: opts.ProjectID,
 			client:    opts.Client,
 		}, nil
+	}
+
+	if opts.CredentialsFile == "" && !opts.Ambient && len(opts.ClientOptions) == 0 {
+		return nil, ErrNoCredentials
 	}
 
 	var clientOpts []option.ClientOption

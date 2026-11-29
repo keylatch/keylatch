@@ -321,3 +321,37 @@ func TestFactory(t *testing.T) {
 		}
 	}
 }
+
+// Only the CLI's not-found answer maps to ErrNotFound; an authentication,
+// network or timeout failure must not read as a missing secret.
+func TestGetByUUIDFailureClassification(t *testing.T) {
+	const id = "bbbbbbbb-0000-0000-0000-000000000042"
+	for _, tc := range []struct {
+		err      error
+		notFound bool
+	}{
+		{&cliError{code: 1, msg: `Error: Received error message from server: [404 Not Found] {"message":"Resource not found."}`}, true},
+		{&cliError{code: 1, msg: `Error: Received error message from server: [401 Unauthorized]`}, false},
+		{&cliError{code: 1, msg: `Error: error sending request: connection refused`}, false},
+		{context.DeadlineExceeded, false},
+		{errors.New("bws not found in PATH"), false},
+	} {
+		b := &Backend{opts: Options{AccessToken: "t", ProjectID: "aaaaaaaa-0000-0000-0000-000000000001"}, run: errRunner{tc.err}}
+		_, _, err := b.Get(context.Background(), id)
+		if got := errors.Is(err, backend.ErrNotFound); got != tc.notFound {
+			t.Errorf("%v: ErrNotFound = %v, want %v", tc.err, got, tc.notFound)
+		}
+	}
+}
+
+func TestBoundedStderr(t *testing.T) {
+	if got := boundedStderr([]byte(strings.Repeat("x", 4096))); len(got) > maxStderr+4 {
+		t.Errorf("stderr not bounded: %d bytes", len(got))
+	}
+}
+
+type errRunner struct{ err error }
+
+func (r errRunner) Run(context.Context, []string, string, ...string) ([]byte, error) {
+	return nil, r.err
+}
