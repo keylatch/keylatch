@@ -99,6 +99,9 @@ var (
 // says what is unproven. It reads the process environment, not an injected
 // lookup, so no caller can grant the opt-in on someone else's behalf.
 func CheckSupported(name string) error {
+	if err := checkRemoved(name); err != nil {
+		return err
+	}
 	m := manifest.Current()
 	if m.Enabled(name) {
 		return nil

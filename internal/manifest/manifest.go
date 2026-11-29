@@ -81,9 +81,6 @@ func Current() Manifest {
 			{ID: "op-connect", Category: CategoryManager, Status: Community, Note: "1Password Connect server; Set updates the existing item and an ambiguous title is an error, but no live suite has passed yet (the nightly job needs a Connect server); the op CLI stays the 1Password path", OptIn: true},
 			{ID: "bws", Category: CategoryManager, Status: Community, Note: "Bitwarden Secrets Manager, read-only, machine-account token held by Keylatch; cloud only, no live suite has passed yet (the nightly job needs a test project)", OptIn: true},
 			{ID: "keychain", Category: CategoryManager, Status: Deprecated, Note: "macOS Keychain secrets; the Keychain stays as a key store, not as a backend"},
-			{ID: "keeper", Category: CategoryManager, Status: Deprecated, Note: "vendor CLI sessions are directly callable by an agent, so it cannot be brokered"},
-			{ID: "lastpass", Category: CategoryManager, Status: Deprecated, Note: "vendor CLI sessions are directly callable by an agent, so it cannot be brokered", OptIn: true},
-			{ID: "proton-pass", Category: CategoryManager, Status: Deprecated, Note: "vendor CLI sessions are directly callable by an agent, so it cannot be brokered"},
 
 			// Runtimes — internal/runtime, internal/runner driver mode names.
 			{ID: "gateway_typed", Category: CategoryRuntime, Status: Supported, Note: "typed gateway actions; certified provider contract"},

@@ -62,7 +62,7 @@ describe('useBackend', () => {
 
     let ok = true
     await act(async () => {
-      ok = await result.current.choose('lastpass')
+      ok = await result.current.choose('doppler')
     })
 
     expect(ok).toBe(false)

@@ -111,9 +111,6 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 | `op-connect` | community | 1Password Connect server; no live suite has passed yet |
 | `bws` | community | Bitwarden Secrets Manager, read-only; cloud only; no live suite has passed yet |
 | `keychain` | deprecated | macOS Keychain secrets; reads the value from stdin; the Keychain stays a key store, not a backend |
-| `keeper` | deprecated | vendor CLI sessions are directly callable by an agent |
-| `lastpass` | deprecated | vendor CLI sessions are directly callable by an agent |
-| `proton-pass` | deprecated | vendor CLI sessions are directly callable by an agent |
 
 Set the backend with `keylatch config set backend <name>`; there is no default. Only the supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
 

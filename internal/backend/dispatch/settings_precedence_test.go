@@ -71,34 +71,6 @@ func TestBuildSettings_BWConfigAndEnvMerge(t *testing.T) {
 	assertSetting(t, s, "bin", "/env/bw")
 }
 
-func TestBuildSettings_CLIBackendsFromEnv(t *testing.T) {
-	env := bkMapEnv(map[string]string{
-		"KEYLATCH_PROTON_PASS_VAULT":       "pp-vault",
-		"KEYLATCH_PROTON_PASS_BIN":         "/bin/pass-cli",
-		"KEYLATCH_PROTON_PASS_ITEM_PREFIX": "kl-",
-		"KEYLATCH_KEEPER_BIN":              "/bin/keeper",
-		"KEYLATCH_KEEPER_ACCOUNT_UID":      "acct",
-		"KEYLATCH_LASTPASS_BIN":            "/bin/lpass",
-		"KEYLATCH_LASTPASS_USERNAME":       "user@example.test",
-	})
-	cfg := config.Default()
-
-	pp := buildSettings("proton-pass", cfg, env)
-	assertSetting(t, pp, "vault", "pp-vault")
-	assertSetting(t, pp, "bin", "/bin/pass-cli")
-	assertSetting(t, pp, "item_prefix", "kl-")
-	if pp["env"] == nil {
-		t.Fatal("proton-pass settings must carry the env lookup")
-	}
-
-	kp := buildSettings("keeper", cfg, env)
-	assertSetting(t, kp, "bin", "/bin/keeper")
-	assertSetting(t, kp, "account_uid", "acct")
-
-	lp := buildSettings("lastpass", cfg, env)
-	assertSetting(t, lp, "bin", "/bin/lpass")
-	assertSetting(t, lp, "username", "user@example.test")
-}
 
 func TestBuildSettings_SecondaryEnvNamesUsedWhenPrimaryUnset(t *testing.T) {
 	env := bkMapEnv(map[string]string{
@@ -122,7 +94,7 @@ func TestBuildSettings_SecondaryEnvNamesUsedWhenPrimaryUnset(t *testing.T) {
 
 func TestBuildSettings_NilEnvLeavesExternalSettingsEmpty(t *testing.T) {
 	cfg := config.Default()
-	for _, name := range []string{"keeper", "lastpass", "vault", "aws-sm", "gcp-sm", "azure-kv", "doppler", "infisical", "op-connect"} {
+	for _, name := range []string{"vault", "aws-sm", "gcp-sm", "azure-kv", "doppler", "infisical", "op-connect"} {
 		if s := buildSettings(name, cfg, nil); len(s) != 0 {
 			t.Errorf("%s with nil env: got %v, want empty settings", name, s)
 		}

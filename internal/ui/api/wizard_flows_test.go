@@ -29,7 +29,7 @@ func mxRegisterBackends() {
 		nop := func(context.Context, backend.BackendConfig) (backend.Backend, error) {
 			return nil, errors.New("not used")
 		}
-		for _, name := range []string{"file", "op", "bw", "keeper", "lastpass", "vault", "zz-custom"} {
+		for _, name := range []string{"file", "op", "bw", "vault", "zz-custom"} {
 			_ = backend.Default.Register(name, nop)
 		}
 	})
@@ -67,7 +67,7 @@ func TestBackendsHandler_AvailabilityFollowsPATH(t *testing.T) {
 	assert.True(t, got["bw"].Available, "bw is on PATH")
 	assert.False(t, got["op"].Available, "op is not on PATH")
 	assert.Equal(t, "Install: brew install 1password-cli", got["op"].InstallHint)
-	for _, hidden := range []string{"file", "doppler", "keeper", "lastpass", "zz-custom"} {
+	for _, hidden := range []string{"file", "doppler", "zz-custom"} {
 		assert.NotContains(t, got, hidden, "only supported managers are offered")
 	}
 	for _, offered := range []string{"vault", "aws-sm", "sops"} {

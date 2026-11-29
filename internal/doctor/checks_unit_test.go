@@ -194,16 +194,6 @@ func TestCheckBackendBWSession_NeverEchoesSession(t *testing.T) {
 
 func TestCheckOptionalBackends(t *testing.T) {
 	boom := errors.New("boom")
-	assert.False(t, checkBackendProtonPass(&mxProbe{findErr: map[string]error{"pass-cli": boom}})(context.Background()).OK)
-	assert.Contains(t, checkBackendProtonPass(&mxProbe{found: map[string]string{"pass-cli": "/bin/pass-cli"}})(context.Background()).Detail, "pass-cli found")
-
-	assert.False(t, checkBackendKeeper(&mxProbe{findErr: map[string]error{"keeper": boom}})(context.Background()).OK)
-	assert.False(t, checkBackendKeeper(&mxProbe{findErr: map[string]error{"ksm": boom}})(context.Background()).OK)
-	assert.Contains(t, checkBackendKeeper(&mxProbe{found: map[string]string{"ksm": "/bin/ksm"}})(context.Background()).Detail, "keeper found: /bin/ksm")
-	assert.Contains(t, checkBackendKeeper(&mxProbe{})(context.Background()).Detail, "not found")
-
-	assert.False(t, checkBackendLastPass(&mxProbe{findErr: map[string]error{"lpass": boom}})(context.Background()).OK)
-	assert.Contains(t, checkBackendLastPass(&mxProbe{found: map[string]string{"lpass": "/bin/lpass"}})(context.Background()).Detail, "breach history")
 
 	st := checkExternalSOPS(&mxProbe{findErr: map[string]error{"sops": boom}})(context.Background())
 	assert.True(t, st.OK && st.Warn, "sops is optional")

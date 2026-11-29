@@ -47,7 +47,7 @@ func TestCurrent_BackendTiers(t *testing.T) {
 		manifest.Supported:   {"bw", "op", "vault", "aws-sm", "sops"},
 		manifest.Unavailable: {"file"},
 		manifest.Community:   {"gcp-sm", "azure-kv", "doppler", "infisical", "op-connect", "bws"},
-		manifest.Deprecated:  {"keychain", "keeper", "lastpass", "proton-pass"},
+		manifest.Deprecated:  {"keychain"},
 	}
 	total := 0
 	for status, ids := range tiers {
@@ -66,7 +66,7 @@ func TestCurrent_OnlySupportedAndPreviewAreEnabled(t *testing.T) {
 	for _, id := range []string{"op", "bw", "vault", "aws-sm", "sops", "linux", "macos", "windows"} {
 		assert.True(t, m.Enabled(id), "%q must be enabled", id)
 	}
-	for _, id := range []string{"file", "op-connect", "keeper", "proton-pass", "lastpass", "keychain", "doppler"} {
+	for _, id := range []string{"file", "op-connect", "keychain", "doppler"} {
 		assert.False(t, m.Enabled(id), "backend %q must not be enabled", id)
 	}
 	assert.Equal(t, manifest.Preview, m.Status("macos"))
@@ -146,14 +146,12 @@ func TestEntryString(t *testing.T) {
 	assert.Equal(t, "op: supported (example)", e.String())
 }
 
-// knownFailingBackends have a KNOWN-FAILING security test (keeper and
-// proton-pass: the shared cache slice) or are platform-gated (keychain); none
-// may be opened by any opt-in.
-var knownFailingBackends = []string{"keeper", "proton-pass", "keychain"}
+// neverOptInBackends are platform-gated; none may be opened by any opt-in.
+var neverOptInBackends = []string{"keychain"}
 
-func TestCurrent_NoKnownFailingBackendCanBeOptedInto(t *testing.T) {
+func TestCurrent_PlatformGatedBackendCannotBeOptedInto(t *testing.T) {
 	m := manifest.Current()
-	for _, id := range knownFailingBackends {
+	for _, id := range neverOptInBackends {
 		e, ok := m.Lookup(id)
 		require.True(t, ok, id)
 		assert.False(t, e.OptIn, "%s must not carry the opt-in marker", id)

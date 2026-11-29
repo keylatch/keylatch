@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doppler`, `gcp-sm` and `bws` have live suites (`go test -run Live` with `KEYLATCH_E2E_<ID>_*` settings) and nightly jobs in `security.yml`. They stay opt-in until a nightly run has passed.
 - Networked backends cap response bodies at 4 MiB.
 
+### Removed
+
+- **Breaking:** the `keeper`, `lastpass` and `proton-pass` backends, their `KEYLATCH_KEEPER_*`, `KEYLATCH_LASTPASS_*` and `KEYLATCH_PROTON_PASS_*` settings and their doctor install checks. Their vendor CLI sessions can be called directly by an agent, so Keylatch cannot broker them. A config that names one now fails with an error that names the backend and lists the supported managers; see `docs/backends/moving-off-file.md`.
+
 ### Changed
 
 - The static proxy token is deprecated and controlled by `gateway.service.proxy_static_token`: unset, it is accepted only while its `proxy-token` file exists (hosts set up before this release keep working, with a warning at start); `true` keeps it; `false` turns it off. A new host no longer creates the file, and `keylatch proxy token print` refuses unless the static token is in use.

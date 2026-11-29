@@ -855,18 +855,15 @@ func setupPromptAdvancedBackend(c *cobra.Command, recommended string) string {
 	fmt.Fprintln(c.OutOrStdout(), "    2)  keychain        — macOS Keychain (macOS only)")
 	fmt.Fprintln(c.OutOrStdout(), "    3)  op              — 1Password CLI")
 	fmt.Fprintln(c.OutOrStdout(), "    4)  bw              — Bitwarden CLI")
-	fmt.Fprintln(c.OutOrStdout(), "    5)  proton-pass     — Proton Pass CLI")
-	fmt.Fprintln(c.OutOrStdout(), "    6)  keeper          — Keeper Commander CLI")
-	fmt.Fprintln(c.OutOrStdout(), "    7)  lastpass        — LastPass CLI")
-	fmt.Fprintln(c.OutOrStdout(), "    8)  vault           — HashiCorp Vault (credential storage — not `keylatch backend vault`, which is root-of-trust key-wrapping)")
-	fmt.Fprintln(c.OutOrStdout(), "    9)  aws-sm          — AWS Secrets Manager")
-	fmt.Fprintln(c.OutOrStdout(), "    10) gcp-sm          — GCP Secret Manager")
-	fmt.Fprintln(c.OutOrStdout(), "    11) azure-kv        — Azure Key Vault")
-	fmt.Fprintln(c.OutOrStdout(), "    12) doppler         — Doppler secrets manager")
-	fmt.Fprintln(c.OutOrStdout(), "    13) infisical       — Infisical")
-	fmt.Fprintln(c.OutOrStdout(), "    14) op-connect      — 1Password Connect")
-	fmt.Fprintln(c.OutOrStdout(), "    15) bws             — Bitwarden Secrets Manager (read-only)")
-	fmt.Fprintln(c.OutOrStdout(), "    16) sops            — SOPS file encrypted to age (read-only)")
+	fmt.Fprintln(c.OutOrStdout(), "    5)  vault           — HashiCorp Vault (credential storage — not `keylatch backend vault`, which is root-of-trust key-wrapping)")
+	fmt.Fprintln(c.OutOrStdout(), "    6)  aws-sm          — AWS Secrets Manager")
+	fmt.Fprintln(c.OutOrStdout(), "    7)  gcp-sm          — GCP Secret Manager")
+	fmt.Fprintln(c.OutOrStdout(), "    8)  azure-kv        — Azure Key Vault")
+	fmt.Fprintln(c.OutOrStdout(), "    9)  doppler         — Doppler secrets manager")
+	fmt.Fprintln(c.OutOrStdout(), "    10) infisical       — Infisical")
+	fmt.Fprintln(c.OutOrStdout(), "    11) op-connect      — 1Password Connect")
+	fmt.Fprintln(c.OutOrStdout(), "    12) bws             — Bitwarden Secrets Manager (read-only)")
+	fmt.Fprintln(c.OutOrStdout(), "    13) sops            — SOPS file encrypted to age (read-only)")
 	fmt.Fprintln(c.OutOrStdout())
 
 	// Advanced port, audit, and key configuration are owned by dedicated
@@ -874,10 +871,9 @@ func setupPromptAdvancedBackend(c *cobra.Command, recommended string) string {
 
 	advancedMap := map[string]string{
 		"2": "keychain", "3": "op", "4": "bw",
-		"5": "proton-pass", "6": "keeper", "7": "lastpass",
-		"8": "vault", "9": "aws-sm", "10": "gcp-sm",
-		"11": "azure-kv", "12": "doppler", "13": "infisical",
-		"14": "op-connect", "15": "bws", "16": "sops",
+		"5": "vault", "6": "aws-sm", "7": "gcp-sm",
+		"8": "azure-kv", "9": "doppler", "10": "infisical",
+		"11": "op-connect", "12": "bws", "13": "sops",
 	}
 	fmt.Fprintf(c.OutOrStdout(), "  Choose backend [recommended: %s, enter number]: ", recommended)
 	choice := strings.TrimSpace(readLine())

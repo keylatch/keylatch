@@ -189,26 +189,6 @@ func buildSettings(name string, cfg config.Config, env llmcontext.Lookup) map[st
 			setIfEnv(s, "bin", env, "KEYLATCH_BW_BIN")
 		}
 
-	case "proton-pass":
-		s["env"] = env
-		if env != nil {
-			setIfEnv(s, "vault", env, "KEYLATCH_PROTON_PASS_VAULT")
-			setIfEnv(s, "bin", env, "KEYLATCH_PROTON_PASS_BIN")
-			setIfEnv(s, "item_prefix", env, "KEYLATCH_PROTON_PASS_ITEM_PREFIX")
-		}
-
-	case "keeper":
-		if env != nil {
-			setIfEnv(s, "bin", env, "KEYLATCH_KEEPER_BIN")
-			setIfEnv(s, "account_uid", env, "KEYLATCH_KEEPER_ACCOUNT_UID")
-		}
-
-	case "lastpass":
-		if env != nil {
-			setIfEnv(s, "bin", env, "KEYLATCH_LASTPASS_BIN")
-			setIfEnv(s, "username", env, "KEYLATCH_LASTPASS_USERNAME")
-		}
-
 	case "vault":
 		if env != nil {
 			setIfEnv(s, "address", env, "KEYLATCH_VAULT_ADDR", "VAULT_ADDR")
