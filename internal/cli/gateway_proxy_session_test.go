@@ -156,7 +156,8 @@ func TestGitHubProxy_StaticTokenModes(t *testing.T) {
 }
 
 func TestProxyTokenPrint_RefusesWhenTheStaticTokenIsNotInUse(t *testing.T) {
-	cbIsolate(t) // also clears the LLM-session markers this test may run under
+	// The operator config ignores HOME by design, so pin its home too.
+	withOperatorHome(t, cbIsolate(t))
 	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(t.TempDir(), "gw"))
 	_, _, err := cbRun(t, "proxy", "token", "print")
 	require.Error(t, err)
