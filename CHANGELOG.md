@@ -48,10 +48,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `keylatch gateway token create --ttl` refuses a lifetime above 1h instead of silently shortening it, so a script asking for `--ttl 720h` fails loudly rather than getting a token that dies after an hour.
 - `keylatch gateway token create --quiet` prints only the token, on one line.
 - `keylatch gateway token revoke` accepts a full accessor and the accessor prefix `token list` prints (both said `token: not found` before), and an actor name: several matches are listed and refused unless `--all` or `--keep-newest` is given.
+- `keylatch broker dry-run` reports `policy_decision: "not_evaluated"` instead of `"allow"`.
+- `keylatch agent install` denies Claude Code reads of keylatch state without enabling the sandbox; `--no-deny-state` opts out.
+
+### Fixed
+
+- `keylatch run` checks that a connection exists without decrypting it.
+- Gateway SDK mode reaches the gateway under `/sdk/<provider>` with the session token. The token is accepted from `Authorization` or `x-api-key` and is never forwarded upstream. Unsupported auth placements are refused.
 
 ### Removed
 
 - `keylatch get`. It never printed a value: it refused in an agent session and otherwise exited 5. Use `keylatch run` or `keylatch call`, which keep the value out of the calling process.
+- The hidden `keylatch token` commands.
 
 ## [0.9.10] - 2026-11-28
 
