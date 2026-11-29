@@ -26,7 +26,6 @@ import (
 // | newDescribeCmd → connections.Describe               | cmd_status.go:216         | A     | describe never calls store.Get for raw values (metadata only) |
 // | newListCmdImpl → backend.List (no Get)             | list_cmd.go:51            | A     | list only enumerates keys, never reads values           |
 // | newRunCmd → GuardRuntime → runner.Get              | root.go:478               | A     | GuardRuntime blocks disallowed modes; gateway path never returns raw value to agent |
-// | newBackupCmd → store.Get                           | cmd_backup.go:26          | B     | explicit IsLLMSession check at handler entry             |
 // | newDestroyVersionCmd / newRollbackCmd              | rollback_cmd.go           | B     | explicit IsLLMSession check at handler entry             |
 // | connections.RunTestStrategy → store.Get            | cmd_connect.go            | B     | connect blocked in LLM sessions via IsLLMSession check  |
 // | proxy/server.go → Vault.Get                       | proxy/server.go:156       | C     | gateway_proxy driver starts proxy in parent process;    |
