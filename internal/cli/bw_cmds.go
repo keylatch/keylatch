@@ -16,25 +16,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// RegisterBWCommands attaches bw-related commands to root.
-func RegisterBWCommands(root *cobra.Command) {
-	root.AddCommand(newBWInitCmd())
-	root.AddCommand(newBWListCmd())
-	root.AddCommand(newBWParentCmd())
-}
-
-// newBWParentCmd returns the `bw` command group (session orchestration).
-func newBWParentCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "bw",
-		Short: "Bitwarden/Vaultwarden session management (unlock, lock, status)",
-	}
-	cmd.AddCommand(newBWUnlockCmd())
-	cmd.AddCommand(newBWLockCmd())
-	cmd.AddCommand(newBWStatusCmd())
-	return cmd
-}
-
 // newBWUnlockCmd returns the `bw unlock` command.
 func newBWUnlockCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -144,60 +125,6 @@ func saveBWSession(env llmcontext.Lookup, token string, ttl time.Duration) error
 		return fmt.Errorf("open the vault key: %w", err)
 	}
 	return bw.SaveSession(env, k, token, ttl)
-}
-
-// newBWLockCmd returns the `bw lock` command.
-func newBWLockCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "lock",
-		Short: "Clear the cached Bitwarden session",
-		Long: `bw lock removes the session token kept by "keylatch setup vault bitwarden", and
-any plaintext session file an earlier version left under sessions/.
-
-It does NOT invoke "bw lock" against the Bitwarden CLI — the vault's actual
-lock state remains managed by bw itself. This only clears keylatch's local
-cache, so subsequent keylatch commands stop reusing the cached session and
-fall back to requiring BW_SESSION (or a fresh "keylatch setup vault bitwarden").`,
-		RunE: func(c *cobra.Command, args []string) error {
-			env := llmcontext.DefaultLookup
-			if err := bw.ClearSession(env); err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				return reported(exitcode.UserError, err)
-			}
-			fmt.Fprintln(c.OutOrStdout(), "Cached Bitwarden session cleared")
-			return nil
-		},
-	}
-}
-
-// newBWStatusCmd returns the `bw status` command.
-func newBWStatusCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "Show cached Bitwarden session presence and expiry (never the token)",
-		RunE: func(c *cobra.Command, args []string) error {
-			env := llmcontext.DefaultLookup
-			st, err := bw.StatSession(env)
-			if err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				return reported(exitcode.UserError, err)
-			}
-			if st.LegacyPlaintext {
-				fmt.Fprintln(c.ErrOrStderr(), "Warning: a plaintext Bitwarden session file is on disk; run: bw lock")
-			}
-			if !st.Present {
-				fmt.Fprintln(c.OutOrStdout(), "No cached Bitwarden session (run: keylatch setup vault bitwarden)")
-				return nil
-			}
-			if st.Expired {
-				fmt.Fprintf(c.OutOrStdout(), "Cached Bitwarden session EXPIRED at %s (run: keylatch setup vault bitwarden)\n",
-					st.ExpiresAt.Format(time.RFC3339))
-				return nil
-			}
-			fmt.Fprintf(c.OutOrStdout(), "Cached Bitwarden session valid until %s\n", st.ExpiresAt.Format(time.RFC3339))
-			return nil
-		},
-	}
 }
 
 // newBWInitCmd returns the `bw-init <service>` command.

@@ -21,23 +21,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// RegisterOPCommands attaches op-related commands to root.
-func RegisterOPCommands(root *cobra.Command) {
-	root.AddCommand(newOPInitCmd())
-	root.AddCommand(newOPListCmd())
-	root.AddCommand(newOPParentCmd())
-}
-
-// newOPParentCmd returns the `op` command group (session orchestration).
-func newOPParentCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "op",
-		Short: "1Password session management (signin)",
-	}
-	cmd.AddCommand(newOPSigninCmd())
-	return cmd
-}
-
 // opAccountListRunner is the subset of kexec.CommandRunner newOPSigninCmd
 // needs, injectable for tests.
 type opAccountListRunner interface {

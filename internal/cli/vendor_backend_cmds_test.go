@@ -581,30 +581,6 @@ func TestKeychainCommands_UnavailableOffDarwin(t *testing.T) {
 			t.Fatalf("verify-acl must not report OK without a keychain: err=%v out=%q", r.e, r.out)
 		}
 	})
-	for name, mk := range map[string]func() ([]string, func() *cobra.Command){
-		"repair-acl": func() ([]string, func() *cobra.Command) { return nil, newKeychainRepairACLCmd },
-		"list":       func() ([]string, func() *cobra.Command) { return nil, newKeychainListCmd },
-		"clear":      func() ([]string, func() *cobra.Command) { return []string{"svc"}, newKeychainClearCmd },
-	} {
-		args, ctor := mk()
-		t.Run(name, func(t *testing.T) {
-			cdIsolate(t)
-			r := cdExec(t, ctor(), nil, args...)
-			if r.e == nil || !strings.Contains(r.err, "Error:") {
-				t.Fatalf("err=%v stderr=%q", r.e, r.err)
-			}
-			if strings.Contains(r.out, "ACL repaired") || strings.Contains(r.out, "Cleared") {
-				t.Fatalf("no success output expected, got %q", r.out)
-			}
-		})
-	}
-}
-
-func TestKeychainClear_RequiresService(t *testing.T) {
-	r := cdExec(t, newKeychainClearCmd(), nil)
-	if r.e == nil {
-		t.Fatal("keychain-clear without a service must fail")
-	}
 }
 
 func TestLoadCLIConfig_FallsBackToDefaultOnBadFile(t *testing.T) {
