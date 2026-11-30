@@ -1,6 +1,6 @@
 package bw
 
-// session_cache.go implements the session cache: `keylatch bw unlock` seals a
+// session_cache.go implements the session cache: `keylatch setup vault bitwarden` seals a
 // BW_SESSION token under the vault KEK so later keylatch invocations (including
 // ones with no controlling terminal) can inject it via the RunEnv seam instead
 // of requiring BW_SESSION to be exported by hand.
@@ -31,7 +31,7 @@ import (
 
 const (
 	// DefaultSessionTTL is the lifetime of a session cached via
-	// `keylatch bw unlock` when no TTL is given.
+	// `keylatch setup vault bitwarden` when no TTL is given.
 	DefaultSessionTTL = time.Hour
 	// MaxSessionTTL is the longest lifetime a cached session may have.
 	MaxSessionTTL = 8 * time.Hour
@@ -124,7 +124,7 @@ func SaveSession(env llmcontext.Lookup, k kek.KEK, token string, ttl time.Durati
 
 // LoadSession returns the cached token if present and unexpired. Returns
 // ("", false, nil) — NOT an error — when the cache is absent, corrupt, or
-// expired; callers should fall back to the "run keylatch bw unlock" hint. A
+// expired; callers should fall back to the "run keylatch setup vault bitwarden" hint. A
 // sealed token that k cannot open is an error.
 func LoadSession(env llmcontext.Lookup, k kek.KEK) (token string, ok bool, err error) {
 	status, statErr := StatSession(env)
@@ -185,7 +185,7 @@ type SessionStatus struct {
 }
 
 // StatSession reads ONLY the sidecar metadata file — never a token file — so
-// callers (doctor, `keylatch bw status`) can report presence/expiry without
+// callers (doctor, `keylatch doctor`) can report presence/expiry without
 // any code path that could leak the token.
 func StatSession(env llmcontext.Lookup) (SessionStatus, error) {
 	var status SessionStatus

@@ -119,7 +119,7 @@ var backendMeta = map[string]struct{ display, hint string }{
 	"keychain":   {"macOS Keychain", ""},
 	"op":         {"1Password CLI", "Install: brew install 1password-cli"},
 	"bw":         {"Bitwarden CLI", "Install: brew install bitwarden-cli"},
-	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch backend vault` (root-of-trust key-wrapping)"},
+	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch setup vault` (root-of-trust key-wrapping)"},
 	"aws-sm":     {"AWS Secrets Manager", ""},
 	"sops":       {"SOPS (age)", "Decrypted in memory; no sops binary needed"},
 	"op-connect": {"1Password Connect", ""},
@@ -557,7 +557,7 @@ func checkAgentConfigured() (ok bool, message string) {
 			}
 		}
 	}
-	return false, "no agent config file found; run 'keylatch install-guard' or configure an agent"
+	return false, "no agent config file found; run 'keylatch setup agent' or configure an agent"
 }
 
 // checkCanaryPass probes the gateway canary endpoint. Returns (true, "") when the

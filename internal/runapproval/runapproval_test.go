@@ -164,7 +164,7 @@ func TestApproveWaitsForASignedDecisionOnThisPlan(t *testing.T) {
 	token, err := w.a.Approve(context.Background(), testPlan(), func(s string) { notified = s })
 	require.NoError(t, err)
 	assert.True(t, approval.ValidToken(token))
-	assert.Contains(t, notified, "keylatch approve "+token)
+	assert.Contains(t, notified, "keylatch policy approvals "+token)
 	assert.Equal(t, []audit.Action{audit.ActionApprovalRequested, audit.ActionApprovalGranted}, w.rec.actions())
 	assert.ErrorIs(t, approval.Verify(context.Background(), w.dir, token, testPlan().Hash(), w.pub), approval.ErrUsed, "an approval allows one start")
 }
@@ -254,7 +254,7 @@ func TestApproveNeedsAnApproverKey(t *testing.T) {
 	w.a.PublicKey = func() (ed25519.PublicKey, error) { return nil, approval.ErrNoApproverKey }
 	_, err := w.a.Approve(context.Background(), testPlan(), nil)
 	assert.ErrorIs(t, err, ErrNoApprover)
-	assert.Contains(t, err.Error(), "keylatch approve init")
+	assert.Contains(t, err.Error(), "keylatch policy approvals")
 	assert.Empty(t, w.rec.actions(), "nothing is requested without a key to check the answer against")
 
 	w.a.PublicKey = func() (ed25519.PublicKey, error) { return nil, errors.New("disk on fire") }

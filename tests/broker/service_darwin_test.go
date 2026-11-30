@@ -160,7 +160,7 @@ func allowSudo(t *testing.T, b *brokertest.Broker) {
 
 func (s macSvc) enroll(t *testing.T, b *brokertest.Broker) brokertest.Result {
 	t.Helper()
-	args := []string{"service", "enroll", macSvcConnection, "--unit", s.unit(), "--", s.program}
+	args := []string{"broker", "service", "add", macSvcConnection, "--unit", s.unit(), "--", s.program}
 	return b.AsUser(t, keylatchBin, append(args, s.arguments()...)...)
 }
 
@@ -302,12 +302,12 @@ func TestMacServiceCredentials(t *testing.T) {
 		if line := resigned.restart(t, b); !refused(line) {
 			t.Fatalf("a re-signed program: %s", line)
 		}
-		if list := b.AsUser(t, keylatchBin, "service", "list"); !strings.Contains(list.Output(), "klsvcmacc.service") || !strings.Contains(list.Output(), "CHANGED") {
+		if list := b.AsUser(t, keylatchBin, "broker", "service", "list"); !strings.Contains(list.Output(), "klsvcmacc.service") || !strings.Contains(list.Output(), "CHANGED") {
 			t.Fatalf("service list does not report the change:\n%s", list.Output())
 		}
 	})
 	t.Run("an edited script is refused", func(t *testing.T) {
-		args := []string{"service", "enroll", macSvcConnection, "--unit", script.unit(), "--", script.program}
+		args := []string{"broker", "service", "add", macSvcConnection, "--unit", script.unit(), "--", script.program}
 		if res := b.AsUser(t, keylatchBin, args...); res.Code != 0 || !strings.Contains(res.Output(), "SHA-256 of the script") {
 			t.Fatalf("enroll exited %d:\n%s", res.Code, res.Output())
 		}
@@ -322,7 +322,7 @@ func TestMacServiceCredentials(t *testing.T) {
 		}
 	})
 	t.Run("service list shows the enrolled services", func(t *testing.T) {
-		list := b.AsUser(t, keylatchBin, "service", "list")
+		list := b.AsUser(t, keylatchBin, "broker", "service", "list")
 		for _, want := range []string{"klsvcmaca.service", "klsvcmacc.service", "klsvcmacd.service"} {
 			if list.Code != 0 || !strings.Contains(list.Output(), want) {
 				t.Fatalf("service list exited %d without %s:\n%s", list.Code, want, list.Output())
@@ -333,7 +333,7 @@ func TestMacServiceCredentials(t *testing.T) {
 		}
 	})
 	t.Run("revoking removes the account and the LaunchDaemon", func(t *testing.T) {
-		res := b.AsUser(t, keylatchBin, "service", "revoke", macSvcConnection, "--unit", a.unit())
+		res := b.AsUser(t, keylatchBin, "broker", "service", "remove", macSvcConnection, "--unit", a.unit())
 		if res.Code != 0 || !strings.Contains(res.Output(), "removed its LaunchDaemon and the account _kl_svc_klsvcmaca") {
 			t.Fatalf("revoke exited %d:\n%s", res.Code, res.Output())
 		}

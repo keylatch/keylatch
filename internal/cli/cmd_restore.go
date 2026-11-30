@@ -18,7 +18,7 @@ import (
 // the old value export (docs/backup.md, docs/cli-reference.md).
 const valueArchiveMessage = "restore: %s is an old backup of secret values, which keylatch no longer reads. " +
 	"Secret values come back from your vault itself, through its own export or history; " +
-	"docs/guides/restore-drill.md shows how to rehearse that recovery. Nothing was written."
+	"docs/backup.md says where each recovers from. Nothing was written."
 
 // restoreResult is what `restore --json` prints.
 type restoreResult struct {
@@ -49,7 +49,7 @@ values are not part of a backup: run 'keylatch setup vault' and
 'keylatch gateway up' again on a new machine.
 
 An old backup of secret values (from earlier versions of 'keylatch config backup') is
-refused. Recover secret values from your vault; see docs/guides/restore-drill.md.`,
+refused. Recover secret values from your vault; see docs/backup.md.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			env := llmcontext.DefaultLookup

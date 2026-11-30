@@ -867,7 +867,7 @@ func (b *BitwardenBackend) lockedGuidance() error {
 	if b.sessionFromCache {
 		_ = ClearSession(b.opts.Env)
 	}
-	return fmt.Errorf("%w: run `keylatch bw unlock` (or set BW_SESSION — see README §Non-interactive use)", backend.ErrLocked)
+	return fmt.Errorf("%w: run `keylatch setup vault bitwarden` (or set BW_SESSION — see README §Non-interactive use)", backend.ErrLocked)
 }
 
 // resolveFolderID returns the ID for a folder name by listing folders.

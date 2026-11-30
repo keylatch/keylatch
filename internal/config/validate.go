@@ -9,7 +9,7 @@ import (
 // blockedKeywords is the case-insensitive list of key name fragments that
 // indicate the user is trying to store a credential in config (which must
 // never happen). Security note: this is a UX hint, NOT a security
-// control — values must be stored via `keylatch set` / backend write paths.
+// control — values must be stored via `keylatch connection add` / backend write paths.
 var blockedKeywords = []string{
 	"password", "secret", "token", "key", "dek", "wrap", "salt", "nonce",
 }
@@ -23,7 +23,7 @@ type BlockedConfigKey struct {
 func (e *BlockedConfigKey) Error() string {
 	return fmt.Sprintf(
 		"config key %q looks like a credential (matched %q); "+
-			"use `keylatch set` or `keylatch connect` to store secret values",
+			"use `keylatch connection add` or `keylatch connection add` to store secret values",
 		e.Key, e.Matched,
 	)
 }

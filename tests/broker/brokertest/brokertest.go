@@ -362,7 +362,7 @@ func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv strin
 	t.Helper()
 	b.writeOperatorConfig(t)
 	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
-	res, err := b.User.runAs(env, "", installedKeylatch(), "bootstrap", "--backend", "file")
+	res, err := b.User.runAs(env, "", installedKeylatch(), "setup", "vault", "file")
 	if err != nil {
 		t.Fatalf("bootstrap the in-user store: %v", err)
 	}

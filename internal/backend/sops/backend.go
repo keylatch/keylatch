@@ -61,7 +61,7 @@ func Open(opts Options) (*Backend, error) {
 	case opts.File == "":
 		return nil, errors.New("sops backend: file is required")
 	case opts.AgeKey == "" && opts.AgeKeyFile == "":
-		return nil, errors.New("sops backend: an age identity is required (store it with 'keylatch backend login sops' or set age_key_file)")
+		return nil, errors.New("sops backend: an age identity is required (store it with 'keylatch setup vault sops' or set age_key_file)")
 	}
 	if opts.Format == "" {
 		opts.Format = DetectFormat(opts.File)

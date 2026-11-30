@@ -60,7 +60,7 @@ func TestMissingPolicyDenies(t *testing.T) {
 	if d.Allow {
 		t.Fatal("allowed with no policy at all")
 	}
-	if want := "no policy for openrouter: run `keylatch policy init`"; d.Reason != want {
+	if want := "no policy for openrouter: run `keylatch setup`"; d.Reason != want {
 		t.Fatalf("reason = %q, want %q", d.Reason, want)
 	}
 }

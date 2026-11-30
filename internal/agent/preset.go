@@ -1,6 +1,6 @@
 // Package agent implements the agent profile installer. It provides a Preset
 // interface with per-agent implementations (Claude Code, Codex, Cursor, and
-// others) and the keylatch agent setup/snippet command handlers.
+// others) and the keylatch setup agent/snippet command handlers.
 //
 // Security invariants:
 // - --dry-run produces no file writes

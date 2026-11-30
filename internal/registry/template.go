@@ -261,7 +261,7 @@ type ConnectionTemplate struct {
 	DocsURL     string       `json:"docs_url,omitempty"    yaml:"docs_url,omitempty"`
 	Docs        TemplateDocs `json:"docs,omitempty"        yaml:"docs,omitempty"`
 	// Actions is the action catalog: named HTTP operations available via
-	// `keylatch call <connection> <action>`. Optional — omit for providers that
+	// `keylatch run <connection> --action <action>`. Optional — omit for providers that
 	// do not expose scoped HTTP actions.
 	Actions map[string]template.Action `json:"actions,omitempty" yaml:"actions,omitempty"`
 
@@ -405,7 +405,7 @@ func (t ConnectionTemplate) AuthSecretField() (SecretField, bool) {
 	return SecretField{}, false
 }
 
-// CredentialField is the secret field that `keylatch call` and the machine
+// CredentialField is the secret field that `keylatch run --action` and the machine
 // gateway read to authenticate a request: the auth secret when it can be
 // determined, else the first secret field. Unlike AuthSecretField it does not
 // fail closed, because reading the stored credential for an action does not

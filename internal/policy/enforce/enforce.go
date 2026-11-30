@@ -169,7 +169,7 @@ func Decide(ctx context.Context, req Request) Decision {
 
 // NoPolicyReason is the reason given when nothing governs a connection.
 func NoPolicyReason(connection string) string {
-	return fmt.Sprintf("no policy for %s: run `keylatch policy init`", connection)
+	return fmt.Sprintf("no policy for %s: run `keylatch setup`", connection)
 }
 
 // Decide decides req.
@@ -231,13 +231,13 @@ func (e *Enforcer) decide(req Request) Decision {
 	if haveRules {
 		return ruleDeny
 	}
-	return Decision{Reason: NoPolicyReason(req.Connection), SafeFix: "run `keylatch policy init`", Source: "none"}
+	return Decision{Reason: NoPolicyReason(req.Connection), SafeFix: "run `keylatch setup`", Source: "none"}
 }
 
 func unreadable(connection string, err error) Decision {
 	return Decision{
 		Reason:  fmt.Sprintf("the policy for %s cannot be read, so it is denied: %v", connection, err),
-		SafeFix: "fix or re-import the policy with `keylatch policy import`",
+		SafeFix: "fix or re-import the policy with `keylatch config restore`",
 		Source:  "none",
 	}
 }
@@ -261,7 +261,7 @@ func fromDocument(doc connpolicy.Document, req Request, source string) Decision 
 		HostWrite: cd.HostWrite, HostWriteRestricted: cd.HostWriteRestricted,
 	}
 	if !d.Allow {
-		d.SafeFix = "change the connection's policy with `keylatch policy import`"
+		d.SafeFix = "change the connection's policy with `keylatch config restore`"
 	}
 	return d
 }

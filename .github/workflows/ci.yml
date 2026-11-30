@@ -181,7 +181,7 @@ jobs:
           cache: true
       - name: catalog validate
         if: needs.changes.outputs.go == 'true'
-        run: go run ./cmd/keylatch catalog validate
+        run: go test -count=1 -run "^TestEmbeddedCatalogIsValid$" ./internal/cli
       # Fails if the audit salt file exists with permissions other than
       # 0600 (file) and 0700 (directory).
       - name: lint-audit-perms

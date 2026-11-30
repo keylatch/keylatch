@@ -22,7 +22,7 @@ func TestErrorMessages(t *testing.T) {
 	require.True(t, errors.As(err, &blocked))
 	assert.Equal(t, "token", blocked.Matched)
 	assert.Contains(t, err.Error(), `config key "github.API_Token" looks like a credential`)
-	assert.Contains(t, err.Error(), "keylatch set")
+	assert.Contains(t, err.Error(), "keylatch connection add")
 }
 
 func TestBWConfigValidate(t *testing.T) {

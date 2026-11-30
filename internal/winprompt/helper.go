@@ -2,7 +2,7 @@
 // operation on the secure desktop of the requesting user's session, from a
 // process the user cannot reach.
 //
-// The keylatch service cannot do this itself: it has no privilege to put a
+// The keylatch broker service cannot do this itself: it has no privilege to put a
 // process into another session or onto the Winlogon desktop. A small on-demand
 // helper service running as LocalSystem does: it duplicates its own token, moves
 // the copy to the requester's session, and starts a prompt program on the

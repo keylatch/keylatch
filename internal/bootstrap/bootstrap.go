@@ -35,7 +35,7 @@ type Options struct {
 	Backend string // required: "op" | "bw"; others only with the unsupported-backend opt-in
 	Env     llmcontext.Lookup
 	// Force re-initializes the keyring even if one already exists.
-	// Used by `keylatch bootstrap --force`. Prompts for confirmation unless
+	// Used by `keylatch setup --force`. Prompts for confirmation unless
 	// Confirm is set to true (for tests).
 	Force   bool
 	Confirm bool // skip the [y/N] prompt when Force=true
@@ -240,7 +240,7 @@ func Run(_ context.Context, opts Options) (Plan, error) {
 	return plan, nil
 }
 
-const insecureFileKEKWarning = "INSECURE: the vault key is stored in plaintext at %s. Any process running as your user can copy it and decrypt the vault offline. Use an OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) and rerun `keylatch bootstrap` with allow_insecure_file_kek removed from the config file to move it there."
+const insecureFileKEKWarning = "INSECURE: the vault key is stored in plaintext at %s. Any process running as your user can copy it and decrypt the vault offline. Use an OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) and rerun `keylatch setup` with allow_insecure_file_kek removed from the config file to move it there."
 
 const noKeyringHint = "install a Secret Service provider (GNOME Keyring or KWallet) or run bootstrap from a terminal to protect the vault key with a passphrase; an operator who accepts that any process running as the user can then decrypt the vault can set allow_insecure_file_kek in the config file"
 

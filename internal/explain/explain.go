@@ -320,7 +320,7 @@ func Run(in Input) Report {
 		return fail(rep, ErrInvalidRequest, "a connection and a command are required")
 	}
 	if !in.Connection.Known {
-		return fail(rep, ErrUnknownConnection, "no connection named "+req.Connection+"; run: keylatch connect "+providerOf(req.Connection))
+		return fail(rep, ErrUnknownConnection, "no connection named "+req.Connection+"; run: keylatch connection add "+providerOf(req.Connection))
 	}
 	if req.Runtime != "" && !contains(requestable, req.Runtime) {
 		return fail(rep, ErrInvalidRequest, "runtime must be one of "+strings.Join(requestable, ", "))

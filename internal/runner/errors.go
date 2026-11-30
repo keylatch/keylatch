@@ -114,7 +114,7 @@ func ErrSecretNotFound(provider, mode string, wrapped error) *RuntimeError {
 		provider,
 		mode,
 		"no credential found for this connection",
-		fmt.Sprintf("Try: keylatch connect %s --field api_key=@prompt", provider),
+		fmt.Sprintf("Try: keylatch connection add %s --field api_key=@prompt", provider),
 		wrapped,
 	)
 }

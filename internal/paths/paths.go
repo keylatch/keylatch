@@ -203,7 +203,7 @@ func KeyringDir(env Lookup) string {
 }
 
 // SessionTicketKey returns the path to the key that signs the session
-// tickets `keylatch launch` issues. It has no override: the key's location is
+// tickets `keylatch run --agent` issues. It has no override: the key's location is
 // not something a caller's environment may choose.
 func SessionTicketKey(env Lookup) string {
 	return filepath.Join(KeyringDir(env), "session-ticket.key")

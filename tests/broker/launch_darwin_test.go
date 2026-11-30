@@ -100,7 +100,7 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 		}
 	}
 	write("probe.sh", macProbeScript)
-	write("harness.sh", macHarnessScript)
+	write("claude", macHarnessScript)
 	if res := b.Privileged(t, "install", "-m", "0755", self, helper); res.Code != 0 {
 		t.Fatalf("install the helper: %s", res.Output())
 	}
@@ -117,8 +117,8 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 		}
 	}
 
-	res := b.AsUser(t, "/usr/bin/env", "KL_SECRET="+secret, "KL_HELPER_BIN="+helper,
-		macKeylatch, "launch", "--harness", "claude-code", "--", filepath.Join(dir, "harness.sh"))
+	res := b.AsUser(t, "/usr/bin/env", "KL_SECRET="+secret, "KL_HELPER_BIN="+helper, "PATH="+dir+":/usr/bin:/bin",
+		macKeylatch, "run", "--agent", "claude-code")
 	t.Logf("launch exited %d:\n%s", res.Code, res.Output())
 
 	probes := map[string]string{}

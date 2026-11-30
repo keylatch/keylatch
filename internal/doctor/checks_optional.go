@@ -423,7 +423,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 	}
 }
 
-// checkCosignInstalled is a soft check that surfaces `cosign verify-blob --self`.
+// checkCosignInstalled is a soft check that surfaces `cosign verify-blob` (see docs/verifying-releases.md).
 // §4.6: doctor reports whether cosign is available for binary verification.
 func checkCosignInstalled(probe kexec.Probe) Check {
 	return func(ctx context.Context) Status {
@@ -435,7 +435,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  fmt.Sprintf("error probing cosign: %v (optional)", err),
-				Fix:     "Install cosign and run: cosign verify-blob --self",
+				Fix:     "Install cosign, then verify the release with cosign verify-blob (docs/verifying-releases.md)",
 				Tags:    []string{"security", "cosign"},
 			}
 		}
@@ -446,7 +446,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  "cosign not found; binary signature cannot be verified",
-				Fix:     "Install cosign (https://docs.sigstore.dev/cosign/installation/) then run: cosign verify-blob --self",
+				Fix:     "Install cosign (https://docs.sigstore.dev/cosign/installation/) then verify the release with cosign verify-blob (docs/verifying-releases.md)",
 				Tags:    []string{"security", "cosign"},
 			}
 		}
@@ -455,7 +455,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 			Name:    "binary.cosign_verify",
 			Section: "environment",
 			OK:      true,
-			Detail:  fmt.Sprintf("cosign_bin=%s version=%s — run 'cosign verify-blob --self' to verify this binary", p, ver),
+			Detail:  fmt.Sprintf("cosign_bin=%s version=%s — verify this binary with cosign verify-blob (docs/verifying-releases.md)", p, ver),
 			Tags:    []string{"security", "cosign"},
 		}
 	}

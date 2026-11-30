@@ -267,7 +267,7 @@ func TestRestoreRefusesOldValueArchive(t *testing.T) {
 	assert.Equal(t, exitcode.UserError, cliErr.Code)
 	want := strings.ReplaceAll(valueArchiveMessage, "%s", old)
 	assert.Equal(t, want, cliErr.Message)
-	assert.Contains(t, cliErr.Message, "docs/guides/restore-drill.md")
+	assert.Contains(t, cliErr.Message, "docs/backup.md")
 	assert.Contains(t, cliErr.Message, "its own export")
 	assert.Equal(t, before, cbTree(t, f.root))
 }

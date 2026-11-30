@@ -90,7 +90,7 @@ func TestEmbedLoader_AllExistingYAML(t *testing.T) {
 }
 
 // A template file must not be able to declare a user-defined endpoint: custom
-// secrets exist only through `keylatch secret add`.
+// secrets exist only through `keylatch connection add --custom`.
 func TestEmbedLoader_RejectsCustomEndpointInTemplateFile(t *testing.T) {
 	memFS := fstest.MapFS{
 		"custom.yaml": {Data: []byte(validMinimalTemplate + `

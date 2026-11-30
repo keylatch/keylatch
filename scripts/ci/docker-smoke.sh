@@ -164,9 +164,9 @@ EOF
 
 # --- setup through the CLI in the container --------------------------------
 log "setting up keylatch in the container (bootstrap, keyring, gateway signing key)"
-dc run --rm --no-deps keylatch bootstrap --backend bw >/dev/null
-dc run --rm --no-deps keylatch keyring init --kek age-env >/dev/null
-dc run --rm --no-deps keylatch gateway init >/dev/null
+dc run --rm --no-deps keylatch setup vault bw >/dev/null
+dc run --rm --no-deps keylatch doctor --json >/dev/null
+dc run --rm --no-deps keylatch gateway up >/dev/null
 
 log "starting the gateway and the stub provider"
 dc up -d stub keylatch >/dev/null
@@ -180,7 +180,7 @@ dc logs keylatch 2>/dev/null | grep -q 'gateway: listening on 172.30.0.2:7878' |
   fail "the gateway did not start"
 
 log "connecting openrouter through docker exec (value from stdin into the fake vault)"
-printf '%s' "$CANARY_API_KEY" | dc exec -T keylatch /keylatch connect openrouter -f api_key=@- >/dev/null ||
+printf '%s' "$CANARY_API_KEY" | dc exec -T keylatch /keylatch connection add openrouter -f api_key=@- >/dev/null ||
   fail "connect failed"
 
 log "restarting the gateway so it serves the new connection"

@@ -122,7 +122,11 @@ func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {
 	}
 
 	keylatch := filepath.Join(os.Getenv("ProgramFiles"), "Keylatch", "keylatch.exe")
-	res := b.AsUser(t, keylatch, "launch", "--harness", "claude-code", "--", helper, "-test.run=^TestWindowsProbeHarness$", "-kl.probe")
+	agent := filepath.Join(dir, "claude.exe")
+	if res := b.Privileged(t, "cmd.exe", "/c", "copy", "/Y", self, agent); res.Code != 0 {
+		t.Fatalf("install the harness: %s", res.Output())
+	}
+	res := b.AsUser(t, "cmd.exe", "/c", "set PATH="+dir+";%PATH%&& \""+keylatch+"\" run --agent claude-code -- -test.run=^TestWindowsProbeHarness$ -kl.probe")
 	t.Logf("launch exited %d:\n%s", res.Code, res.Output())
 
 	refused := `code="` + brokerapi.CodeRefused + `"`

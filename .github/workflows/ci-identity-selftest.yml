@@ -4,7 +4,7 @@ name: ci-identity-selftest
 # the job installs a signed release, exchanges its own OIDC token and checks
 # that the session covers the one listed connection and nothing else. Set the
 # repository variable KEYLATCH_SELFTEST_VERSION to a signed release that
-# includes `keylatch ci exchange`; without it the run ends with a notice.
+# includes `keylatch setup ci`; without it the run ends with a notice.
 on:
   push:
     branches: [main]
@@ -74,7 +74,7 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: |
           set -euo pipefail
-          if keylatch ci exchange --provider github-actions --audience somebody-else; then
+          if keylatch setup ci --provider github-actions --audience somebody-else; then
             echo "::error::a token for an untrusted audience was accepted"
             exit 1
           fi

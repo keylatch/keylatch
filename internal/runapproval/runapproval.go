@@ -24,7 +24,7 @@ import (
 
 // Errors a run waits on.
 var (
-	ErrNoApprover = errors.New("no approver passphrase is set; run `keylatch approve init` in a terminal")
+	ErrNoApprover = errors.New("no approver passphrase is set; run `keylatch policy approvals` in a terminal")
 	ErrDenied     = errors.New("the approval was denied")
 	ErrTimeout    = errors.New("nobody approved the run in time")
 )
@@ -130,7 +130,7 @@ func digest(parts ...string) string {
 
 // Approver asks a human for the approval of a run and waits for it.
 type Approver struct {
-	// Dir is the approvals directory the `keylatch approve` command reads.
+	// Dir is the approvals directory the `keylatch policy approvals` command reads.
 	Dir string
 	// PublicKey returns the approver key decisions must be signed with.
 	PublicKey func() (ed25519.PublicKey, error)
@@ -194,7 +194,7 @@ func (a *Approver) Approve(ctx context.Context, p Plan, notify func(string)) (st
 	}
 	a.emit(ctx, audit.ActionApprovalRequested, audit.OutcomeOK, ar.Token, p, "")
 	if notify != nil {
-		notify(fmt.Sprintf("keylatch: waiting for approval; run `keylatch approve %s` in your terminal\n", ar.Token))
+		notify(fmt.Sprintf("keylatch: waiting for approval; run `keylatch policy approvals %s` in your terminal\n", ar.Token))
 	}
 
 	deadline := time.Now().Add(wait)

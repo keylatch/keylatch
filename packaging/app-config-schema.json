@@ -21,7 +21,7 @@
     },
     "current_version": {
       "type": "string",
-      "description": "Currently running keylatch version"
+      "description": "Currently running keylatch --version"
     },
     "launch_at_login": {
       "type": "boolean",

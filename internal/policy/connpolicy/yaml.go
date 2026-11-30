@@ -90,7 +90,7 @@ var bindingKeys = []string{"secret", "slots", "routes", "adapter", "upstream", "
 // entries a connection does not list come from the defaults; command pins are
 // added to the connections they name. A key that defines how a connection
 // reaches its secret (secret, slots, adapter, ...) is refused: the policy says
-// who may use a connection, `keylatch connect` says what it is.
+// who may use a connection, `keylatch connection add` says what it is.
 func ParseYAML(data []byte) (map[string]Document, error) {
 	var generic struct {
 		Connections map[string]map[string]any `yaml:"connections"`
@@ -99,7 +99,7 @@ func ParseYAML(data []byte) (map[string]Document, error) {
 		for name, conn := range generic.Connections {
 			for _, k := range bindingKeys {
 				if _, ok := conn[k]; ok {
-					return nil, fmt.Errorf("connections.%s.%s: bindings belong to the connection definition (`keylatch connect`), not to the policy", name, k)
+					return nil, fmt.Errorf("connections.%s.%s: bindings belong to the connection definition (`keylatch connection add`), not to the policy", name, k)
 				}
 			}
 		}

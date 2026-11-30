@@ -6,7 +6,7 @@
 # Verifies the sequential first-run guard behaviour when no prior state exists:
 #
 #   1. `keylatch run` before bootstrap   → exit 7 + "bootstrap" in output
-#   2. `keylatch bootstrap`              → succeeds (exit 0)
+#   2. `keylatch setup`              → succeeds (exit 0)
 #   3. `keylatch run` after bootstrap    → exit 6 + "setup" in output (no connection yet)
 #   4. `keylatch setup <provider>`       → succeeds via --stdin (exit 0)
 #   5. `keylatch run` after setup        → exit 2 (raw-credential gate closed: an opt-in in an overridden config dir is ignored)
@@ -115,12 +115,12 @@ if ! printf '%s' "$combined_1" | grep -qi 'bootstrap'; then
 fi
 pass "step 1: exit 7 + 'bootstrap' in output"
 
-# ─── Step 2: keylatch bootstrap → exit 0 ─────────────────────────────────────
+# ─── Step 2: keylatch setup → exit 0 ─────────────────────────────────────
 
 log "Step 2: bootstrap (expect exit 0)..."
 bash "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-operator-config.sh"
 set +e
-combined_2="$("$KEYLATCH_BIN" bootstrap --backend file 2>&1)"
+combined_2="$("$KEYLATCH_BIN" setup vault file 2>&1)"
 exit_2=$?
 set -e
 
@@ -154,7 +154,7 @@ pass "step 3: exit 6 + 'setup' in output"
 log "Step 4: setup anthropic via --stdin (expect exit 0)..."
 set +e
 combined_4="$(printf '%s' 'sk-ant-fake-key-for-smoke-test' \
-  | "$KEYLATCH_BIN" connect anthropic \
+  | "$KEYLATCH_BIN" connection add anthropic \
     --non-interactive \
     --no-test \
     --field api_key=@- 2>&1)"

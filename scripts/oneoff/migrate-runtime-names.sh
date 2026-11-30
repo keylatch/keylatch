@@ -155,7 +155,7 @@ for f in "${files[@]}"; do
     status=1
     continue
   fi
-  # A rule that had a tiers list is now a runtimes list; keylatch call and the MCP
+  # A rule that had a tiers list is now a runtimes list; keylatch run and --action the MCP
   # proxy ask as the gateway runtime, so a rule without gateway no longer allows them.
   if [[ "$f" == *.yaml || "$f" == *.yml ]]; then inj="$work/in.json"; outj="$work/out.json"; else inj="$f"; outj="$out"; fi
   jq -r --slurpfile o "$outj" --arg f "$f" '
@@ -171,7 +171,7 @@ for f in "${files[@]}"; do
     | ($o[0] | getpath($p)) as $r
     | (if $was.tiers == [] then "\($f): \($name): an empty tiers list became runtimes [minted]; the rule now allows only minted, which fails safe" else empty end),
       (if ($r.runtimes? | type) == "array" and (($r.runtimes | index("gateway")) == null)
-       then "\($f): \($name): no longer allows `keylatch call` or the MCP proxy (runtime gateway); add gateway to runtimes if you want them"
+       then "\($f): \($name): no longer allows `keylatch run --action` or the MCP proxy (runtime gateway); add gateway to runtimes if you want them"
        else empty end)
   ' "$inj" >&2 || true
   if cmp -s "$f" "$out" || diff -q <(jq -S . "$f" 2>/dev/null || cat "$f") <(jq -S . "$out" 2>/dev/null || cat "$out") >/dev/null 2>&1; then

@@ -1,6 +1,10 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/spf13/cobra"
 )
@@ -73,6 +77,11 @@ Needs a human at a terminal.`,
 	flagsFrom(cmd, rewrap, "to")
 	cmd.Flag("to").Usage = "move the vault key to keystore or passphrase, or re-encrypt under xchacha20-poly1305 or aes-256-gcm"
 	cmd.RunE = func(c *cobra.Command, _ []string) error {
+		if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
+			fmt.Fprintln(c.ErrOrStderr(), "[keylatch] Blocked: config keys rotate is not permitted in LLM sessions: it replaces the keys that protect the vault")
+			os.Exit(exitcode.SecurityBlock)
+			return nil
+		}
 		to, _ := c.Flags().GetString("to")
 		switch {
 		case to == bootstrapKEKKeystore || to == bootstrapKEKPassphrase:

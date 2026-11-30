@@ -14,7 +14,7 @@ import (
 // value the machine already has:
 //
 //   - backends.<id>.credential_ref and the op and bw service_account_token_ref name a
-//     vault access credential `keylatch backend login` stored here, wrapped
+//     vault access credential `keylatch setup vault` stored here, wrapped
 //     by this machine's key;
 //   - allow_insecure_file_kek says how this machine keeps its vault key.
 var configLocalKeys = [][]string{

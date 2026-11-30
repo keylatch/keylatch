@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Fails when tracked files carry a retired runtime-mode name. The product has
+# Fails when tracked files carry a retired runtime-mode name or the name of a
+# command that no longer exists. The product has
 # five runtime modes (gateway, placeholder, adapter, minted, contained); the
-# older names must not come back in code, docs, templates or tests.
+# older names must not come back in code, docs, templates or tests. A command
+# name is matched only as `keylatch <old name>`, so a word that is also a name
+# today (a "status" page, the keylatch_status MCP tool) is not a hit.
 #
 #   check-retired-names.sh              scan every tracked file
 #   check-retired-names.sh --self-test  check the rules against a temp repo
@@ -22,6 +25,7 @@ RULES=(
   'retired mode name|gateway_typed|gateway_sdk|gateway_proxy|github_app_proxy|direct_classic|presence_for_D6|typed_action|gateway_session|'
   'retired --tier flag|--tier\b|'
   'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml'
+  'retired command name|(^|[^-A-Za-z0-9_/.])keylatch (agent (install|setup|snippet|uninstall)|init|ci|install-guard|bootstrap|launch|call|connect|connections|list|status|describe|test|validate|disconnect|rollback|secret (add|list|show|rm|approve|reject)|search|set|local-only|backup|restore|backend (list|login|upgrade-trust|vault|init)|bw-init|op-init|keychain-init|keychain-clear|keychain-list|keychain-repair-acl|bw|bw-list|op|op-list|migrate|keyring|keys|crypto|drill|sync|key (sign|verify|encrypt|decrypt|jwt-sign|allow|revoke|list|agent)|mint|catalog|registry (list|describe|validate|scaffold|reload)|check-expiry|completion|actors|service (enroll|list|revoke|render-unit-lines)|machine (issue|list|revoke)|allow|grant|approve|deny|explain|proxy (up|down|status|ca|token)|env|paths|runtime doctor|modes|security|help-topic|recipes|scope|scan|verify|version|versions|destroy-version|experimental|get|token broker|doctor --repair|audit (since|head|prune)|broker (install|enroll-presence|export-to-user|rotate-keys|revoke|dry-run)|gateway (init|install|systemd|config|token renew)|policy (init|import|export|remove)|config list)\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml *.1 *.txt'
 )
 
 die() { echo "check-retired-names: $*" >&2; exit 2; }
@@ -133,6 +137,17 @@ self_test() {
   case_run pass sample.md 'use --tiers' "--tiers is a different word"
   case_run pass sample.txt 'D5' "D5 outside the scanned extensions"
   case_run pass sample.go 'var hexD5x = 1' "D5 inside a longer word"
+  case_run fail sample.md 'run `keylatch connect openai`' "keylatch connect"
+  case_run fail sample.md 'keylatch launch -- claude' "keylatch launch"
+  case_run fail sample.sh 'keylatch broker install' "keylatch broker install"
+  case_run fail sample.md 'keylatch gateway token renew --file f' "keylatch gateway token renew"
+  case_run fail sample.go 'hint := "run keylatch doctor --repair"' "keylatch doctor --repair"
+  case_run fail sample.yml 'run: keylatch ci exchange --provider github-actions' "keylatch ci exchange"
+  case_run pass sample.md 'keylatch connection add openai' "the new connection command"
+  case_run pass sample.md 'keylatch broker status' "a broker command that stayed"
+  case_run pass sample.md 'keylatch audit verify' "an audit command that stayed"
+  case_run pass sample.go 'name: "keylatch_status"' "an MCP tool name is not a command"
+  case_run pass sample.md 'the Keylatch status page' "prose with a capital letter"
 
   seed CHANGELOG.md 'Removed gateway_sdk and D5'
   check pass "CHANGELOG is exempt"

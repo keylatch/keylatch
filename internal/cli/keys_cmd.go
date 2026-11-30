@@ -22,7 +22,6 @@ import (
 // tests.
 var keysIdentityStore = kek.DefaultIdentityStore
 
-
 type keyState struct {
 	krPath   string
 	header   keyring.KeyringFile
