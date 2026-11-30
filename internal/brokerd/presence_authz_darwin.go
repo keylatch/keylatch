@@ -135,7 +135,7 @@ func (p *AuthzPresence) Check(ctx context.Context, s Subject, form []byte, actio
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	line, err := json.Marshal(authzRequest{Form: form, Prompt: authzPrompt(action, summary), UID: s.UID, PID: s.PID})
+	line, err := json.Marshal(authzRequest{Form: form, Prompt: promptLine(action, summary), UID: s.UID, PID: s.PID})
 	if err != nil {
 		return err
 	}
@@ -185,12 +185,6 @@ func (p *AuthzPresence) firstUse(form []byte) bool {
 	p.seen[sum] = now()
 	return true
 }
-
-// authzPrompt is the text above the password field of the macOS dialog.
-func authzPrompt(action, summary string) string { return promptLine(action, summary) }
-
-// cleanPrompt makes s a single line of printable text of bounded length.
-func cleanPrompt(s string) string { return singleLine(s) }
 
 // AuthzHelper is the root-owned half. It serves one request per connection.
 type AuthzHelper struct {
@@ -305,7 +299,7 @@ func (h *AuthzHelper) serveConn(conn net.Conn) error {
 	form := append([]byte(nil), req.Form...)
 	go func() {
 		defer clear(form)
-		uid, auth, err := h.CopyRights(form, MacPresenceRight, cleanPrompt(req.Prompt), true)
+		uid, auth, err := h.CopyRights(form, MacPresenceRight, singleLine(req.Prompt), true)
 		done <- result{uid, auth, err}
 	}()
 	select {

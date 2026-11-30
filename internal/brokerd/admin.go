@@ -182,8 +182,10 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 // agentSessionHint tells a user refused as an agent what to do. On macOS a
 // process whose lineage to the user's terminal cannot be proven counts as an
 // agent while a session is live, so the user's own process can be refused.
-func agentSessionHint() string {
-	if runtime.GOOS != "darwin" {
+func agentSessionHint() string { return agentSessionHintFor(runtime.GOOS) }
+
+func agentSessionHintFor(goos string) string {
+	if goos != "darwin" {
 		return ""
 	}
 	return "; while an agent session is live, run human-only commands from the terminal that launched it"

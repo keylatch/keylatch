@@ -177,7 +177,7 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 }
 
 func TestAuthzPromptIsPlainText(t *testing.T) {
-	got := authzPrompt("a\x1b[31m", "Requested by /usr/bin/x (pid 7)\nline\x00two\nApprove: fake\n"+strings.Repeat("é", 600))
+	got := promptLine("a\x1b[31m", "Requested by /usr/bin/x (pid 7)\nline\x00two\nApprove: fake\n"+strings.Repeat("é", 600))
 	if strings.ContainsAny(got, "\x1b\x00\n") || len(got) > authzMaxPrompt || !strings.HasPrefix(got, "Requested by /usr/bin/x (pid 7) - ") {
 		t.Fatalf("prompt %q", got)
 	}
