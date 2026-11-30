@@ -243,3 +243,85 @@ func TestGatewayDown_DoesNotSignalAProcessThatIsNotKeylatch(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "the stale PID file is removed")
 	assert.NoError(t, child.Process.Signal(syscall.Signal(0)), "the unrelated process was not signalled")
 }
+
+func TestGatewayUp_ForceRecoversAStalePIDFile(t *testing.T) {
+	if _, err := exec.LookPath("ps"); err != nil {
+		t.Skip("process identity needs ps")
+	}
+	cfgDir := cbGatewayInit(t)
+	named := filepath.Join(t.TempDir(), "unrelated-tool")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(exe, named))
+	child := exec.Command(named)
+	child.Env = append(os.Environ(), cbFakeModeEnv+"=sleep")
+	require.NoError(t, child.Start())
+	waited := make(chan error, 1)
+	go func() { waited <- child.Wait() }()
+	t.Cleanup(func() { _ = child.Process.Kill(); <-waited })
+	pidPath := filepath.Join(cfgDir, "gateway", "gateway.pid")
+	require.NoError(t, os.WriteFile(pidPath, []byte(strconv.Itoa(child.Process.Pid)), 0o600))
+
+	g := startGatewayUp(t, "--force")
+	assert.Contains(t, g.out.String(), "gateway: stale PID file recovered")
+	assert.Contains(t, g.out.String(), "does not look like a keylatch process")
+	data, err := os.ReadFile(pidPath)
+	require.NoError(t, err)
+	assert.Equal(t, strconv.Itoa(os.Getpid()), strings.TrimSpace(string(data)), "the new gateway owns the PID file")
+	assert.NoError(t, child.Process.Signal(syscall.Signal(0)), "the unrelated process was left alone")
+	require.NoError(t, g.stop(t))
+}
+
+func TestGatewayUp_ReportsTheBackendCredentialsItExported(t *testing.T) {
+	cbGatewayInit(t)
+	t.Setenv("BW_SESSION", "")
+	credDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(credDir, "tok"), []byte("session-value\n"), 0o600))
+	t.Setenv("CREDENTIALS_DIRECTORY", credDir)
+
+	g := startGatewayUp(t, "--backend-credential", "tok=BW_SESSION")
+	assert.Contains(t, g.errOut.String(), "gateway: backend credential tok: BW_SESSION is present (no live check for this backend)")
+	assert.NotContains(t, g.errOut.String()+g.out.String(), "session-value", "the value is never printed")
+	assert.Equal(t, "session-value", os.Getenv("BW_SESSION"))
+	require.NoError(t, g.stop(t))
+}
+
+func TestGatewayUp_RefusesConnectionsThatCannotMint(t *testing.T) {
+	cbGatewayInit(t)
+	_, port, err := net.SplitHostPort(freeLoopbackAddr(t))
+	require.NoError(t, err)
+
+	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--github-mint", "openai")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not a connection type that can mint")
+
+	_, proxyPort, err := net.SplitHostPort(freeLoopbackAddr(t))
+	require.NoError(t, err)
+	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--proxy-listen", "127.0.0.1:"+proxyPort+"=openai")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--proxy-listen connection")
+	assert.Equal(t, exitcode.UserError, caExitCode(err))
+}
+
+func TestGatewayUp_PIDFileThatCannotBeWritten(t *testing.T) {
+	cbGatewayInit(t)
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	t.Setenv("KEYLATCH_GATEWAY_PID", filepath.Join(blocker, "gateway.pid"))
+	_, port, err := net.SplitHostPort(freeLoopbackAddr(t))
+	require.NoError(t, err)
+
+	_, _, err = cbRun(t, "gateway", "up", "--port", port)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "gateway up: write PID")
+}
+
+func TestGatewayUpDetach_ChildThatWritesNoPIDStillReportsStarted(t *testing.T) {
+	cbGatewayInit(t)
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(cbFakeModeEnv, "no-pid")
+	out, _, err := cbRun(t, "gateway", "up", "--detach")
+	require.NoError(t, err)
+	assert.Contains(t, out, "gateway: started in background\n")
+	assert.NotContains(t, out, "pid:")
+}
