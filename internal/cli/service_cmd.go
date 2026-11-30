@@ -149,11 +149,10 @@ The program is the process that asks the broker, normally keylatch itself:
 			if err := requireHumanService("enroll"); err != nil {
 				return err
 			}
-			conn := args[0]
-			var program []string
-			if n := c.ArgsLenAtDash(); n >= 0 {
-				program = args[n:]
-			}
+			// Args has checked that exactly one argument precedes the "--"; the
+			// handler is also run through delegate, which does not carry the
+			// position of the "--", so what follows the connection is the program.
+			conn, program := args[0], args[1:]
 			if len(program) > 0 && platformPrepare == nil {
 				return NewUsageError("service enroll: a program after -- names the program of a macOS service; systemd units are enrolled by --unit alone")
 			}

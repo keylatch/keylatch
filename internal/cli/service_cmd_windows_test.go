@@ -12,7 +12,7 @@ func TestWindowsEnrollSealsNothing(t *testing.T) {
 	f.broker.answer = func(brokerapi.Request) brokerapi.Response {
 		return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Capability: make([]byte, 32)}}
 	}
-	if err := f.run(t, "enroll", "app-db", "--unit", "a.service"); err != nil {
+	if err := f.run(t, "add", "app-db", "--unit", "a.service"); err != nil {
 		t.Fatalf("enroll: %v\n%s", err, f.out)
 	}
 	if len(f.sealed) != 0 {
