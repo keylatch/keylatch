@@ -60,11 +60,12 @@ func newSecretAddCmd() *cobra.Command {
 		Short: "Add a custom secret",
 		Long: `Add a secret for a service that has no provider template.
 
-The value is read from stdin (--value-stdin) or is an external-store reference
-(--ref); it is never accepted as an argument.
+The value is typed at a hidden prompt on your terminal (--value-stdin) or is an
+external-store reference (--ref); it is never accepted as an argument, and a
+pipe cannot supply it because adding a custom secret needs a terminal.
 
 Examples:
-  printf '%s' "$KEY" | keylatch connection add --custom acme --value-stdin \
+  keylatch connection add --custom acme --value-stdin \
       --host api.acme.example --path /v1 --header "Authorization: Bearer {value}"
   keylatch connection add --custom acme --ref op://Private/acme/key \
       --host api.acme.example --query api_key --base-url-env ACME_BASE_URL`,

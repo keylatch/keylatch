@@ -90,6 +90,11 @@ func runSecretAdd(c *cobra.Command, in secretAddInput) error {
 	}
 	haveValue := in.valueStdin || in.ref != ""
 
+	// Only a human at a terminal gets as far as reading a value from stdin.
+	if err := requireHumanAdder(); err != nil {
+		return err
+	}
+
 	var value []byte
 	switch {
 	case !haveValue:
@@ -111,10 +116,6 @@ func runSecretAdd(c *cobra.Command, in secretAddInput) error {
 		}
 	}
 	defer clear(value)
-
-	if err := requireHumanAdder(); err != nil {
-		return err
-	}
 
 	// Refuse before storing anything: an unaudited write would not be recorded.
 	al, auditCleanup, err := requireAuditLogger("connection add --custom")

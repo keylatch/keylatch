@@ -45,8 +45,8 @@ func newConnectionAddCmd() *cobra.Command {
 
 Without an id on a terminal, an interactive search over the catalog picks one.
 With --custom the connection is a custom secret for a service that has no
-template: a value (read from stdin with --value-stdin, or an op://, aws-sm://
-or hashivault:// reference with --ref), the hosts and paths it may be sent to,
+template: a value (typed at the hidden prompt with --value-stdin, or an op://,
+aws-sm:// or hashivault:// reference with --ref), the hosts and paths it may be sent to,
 and how it is injected. Without a name, --custom asks for them interactively.
 An agent session cannot add a custom secret.
 
@@ -54,7 +54,8 @@ On an existing connection, --local-only FIELD=MODE changes how that field is
 delivered; weakening the delivery needs a human.`,
 		Example: `  keylatch connection add openai
   printf '%s' "$KEY" | keylatch connection add openai -f api_key=@-
-  printf '%s' "$KEY" | keylatch connection add acme --custom --value-stdin --host api.acme.example --header "Authorization: Bearer {value}"`,
+  keylatch connection add acme --custom --value-stdin --host api.acme.example --header "Authorization: Bearer {value}"
+  keylatch connection add acme --custom --ref op://Private/acme/key --host api.acme.example --header "Authorization: Bearer {value}"`,
 		Args: cobra.MaximumNArgs(1),
 	}
 	allFlagsFrom(cmd, legacy)
@@ -72,6 +73,16 @@ delivered; weakening the delivery needs a human.`,
 			}
 			expires = t
 		}
+		var expiryPaths []string
+		if !expires.IsZero() {
+			if len(args) == 0 {
+				return NewUsageError("--expires-at needs the connection name: keylatch connection add <connection> --expires-at <time>")
+			}
+			var perr error
+			if expiryPaths, perr = expiryFieldPaths(c, args[0], custom); perr != nil {
+				return perr
+			}
+		}
 		var err error
 		switch {
 		case custom && len(args) == 0:
@@ -83,8 +94,8 @@ delivered; weakening the delivery needs a human.`,
 		default:
 			err = delegate(c, legacy, args)
 		}
-		if err == nil && !expires.IsZero() && len(args) > 0 {
-			err = setConnectionExpiry(c, args[0], expires)
+		if err == nil && len(expiryPaths) > 0 {
+			err = setConnectionExpiry(c, expiryPaths, expires)
 		}
 		return err
 	}
@@ -133,20 +144,39 @@ func setLocalOnlyOnExisting(c *cobra.Command, provider string) error {
 	return nil
 }
 
-// setConnectionExpiry records when the stored credential of a connection expires.
-func setConnectionExpiry(c *cobra.Command, provider string, at time.Time) error {
-	ns, _ := c.Flags().GetString("namespace")
-	if ns == "" {
-		ns = "default"
+// expiryFieldPaths names the stored fields an expiry attaches to: the secret
+// fields of a provider template, or the value of a custom secret or catalog
+// app. It fails for an unknown connection before anything is added.
+func expiryFieldPaths(c *cobra.Command, name string, custom bool) ([]string, error) {
+	if custom {
+		return []string{customsecret.ValuePath(name)}, nil
 	}
-	tmpl, err := registry.Get(provider)
-	if err != nil {
-		return NewUsageError("--expires-at: unknown provider %q", provider)
+	tmpl, err := registry.Get(name)
+	if err == nil && tmpl.Custom == nil {
+		ns, _ := c.Flags().GetString("namespace")
+		if ns == "" {
+			ns = "default"
+		}
+		var out []string
+		for _, f := range tmpl.SecretFields {
+			out = append(out, connections.SecretFieldPath(ns, tmpl.Category, name, f.Name))
+		}
+		return out, nil
 	}
+	if entry, ok := catalogEntry(name); ok {
+		return []string{customsecret.ValuePath(entry.App)}, nil
+	}
+	if err == nil {
+		return []string{customsecret.ValuePath(name)}, nil
+	}
+	return nil, NewUsageError("--expires-at: unknown connection %q", displaySafe(name))
+}
+
+// setConnectionExpiry records when the stored credential at the given paths expires.
+func setConnectionExpiry(c *cobra.Command, fieldPaths []string, at time.Time) error {
 	cfg, env := loadCLIConfig(c), llmcontext.DefaultLookup
 	n := 0
-	for _, f := range tmpl.SecretFields {
-		p := connections.SecretFieldPath(ns, tmpl.Category, provider, f.Name)
+	for _, p := range fieldPaths {
 		m, err := vault.GetMeta(c.Context(), p, cfg, env)
 		if err != nil {
 			continue
