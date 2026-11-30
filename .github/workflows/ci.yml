@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -196,7 +196,9 @@ jobs:
           scripts/ci/check-no-home-dotfiles.sh --self-test
           scripts/ci/check-no-home-dotfiles.sh
       - name: Tool versions match mise.toml
-        run: scripts/ci/check-tool-versions.sh --self-test && scripts/ci/check-tool-versions.sh --bun
+        run: |
+          scripts/ci/check-tool-versions.sh --self-test
+          scripts/ci/check-tool-versions.sh --bun
       - name: install script shellcheck
         run: shellcheck installers/install.sh installers/install.test.sh
       - name: install script test
@@ -578,8 +580,6 @@ jobs:
           bun-version: '1.4.4'
           cache: true
           cache-dependency-path: web/bun.lock
-      - name: bun install
-        run: cd web && bun install --frozen-lockfile
       - name: sync embedded UI
         run: bash scripts/sync-embedded-ui.sh
       - name: build keylatchd sidecar
