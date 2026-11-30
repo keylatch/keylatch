@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "keylatch-default",
-  "description": "Keylatch default capabilities — minimal allow-list for the local app window",
+  "description": "Keylatch default capabilities - minimal allow-list for the local app window",
   "windows": ["main"],
   "permissions": [
     "core:default",

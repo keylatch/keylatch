@@ -225,7 +225,7 @@ enum Match {
 }
 
 fn is_llm_session() -> bool {
-    llm_session_in(|name| std::env::var(name).ok())
+    llm_session_in(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
 }
 
 fn llm_session_in(get: impl Fn(&str) -> Option<String>) -> bool {
@@ -246,11 +246,16 @@ mod tests {
         move |n| (n == name).then(|| value.to_string())
     }
 
+    fn only_owned(name: &'static str, value: String) -> impl Fn(&str) -> Option<String> {
+        move |n| (n == name).then(|| value.clone())
+    }
+
     macro_rules! signal_test {
         ($test:ident, $name:literal) => {
             #[test]
             fn $test() {
                 assert!(llm_session_in(only($name, "1")));
+                assert!(llm_session_in(only($name, "0")));
                 assert!(!llm_session_in(only($name, "")));
             }
         };
@@ -286,6 +291,59 @@ mod tests {
         assert!(llm_session_in(only("CREDENTIALS_LLM_SESSION", "1")));
         assert!(!llm_session_in(only("CREDENTIALS_LLM_SESSION", "0")));
         assert!(!llm_session_in(only("CREDENTIALS_LLM_SESSION", "")));
+    }
+
+    /// The Rust list must name the same signals, with the same rules, as the
+    /// Go harness registry.
+    #[test]
+    fn signals_match_go_registry() {
+        let go = include_str!("../../internal/harness/registry.go");
+        let consts: std::collections::HashMap<&str, &str> = go
+            .lines()
+            .filter_map(|l| {
+                let (id, val) = l.trim().split_once('=')?;
+                let val = val.trim().strip_prefix('"')?.strip_suffix('"')?;
+                Some((id.trim(), val))
+            })
+            .collect();
+        let mut from_go: Vec<(String, bool)> = Vec::new();
+        for line in go.lines() {
+            let Some(rest) = line.split("{Name: ").nth(1) else {
+                continue;
+            };
+            let Some((name, tail)) = rest.split_once(", Match: ") else {
+                continue;
+            };
+            let name = match name.strip_prefix('"') {
+                Some(lit) => lit.trim_end_matches('"'),
+                None => consts[name],
+            };
+            let not_zero = tail.starts_with("NotZero");
+            assert!(
+                not_zero || tail.starts_with("NonEmpty"),
+                "unknown rule for {name}"
+            );
+            from_go.push((name.to_string(), not_zero));
+        }
+        let mut from_rust: Vec<(String, bool)> = SIGNALS
+            .iter()
+            .map(|(n, m)| (n.to_string(), matches!(m, Match::NotZero)))
+            .collect();
+        from_go.sort();
+        from_rust.sort();
+        assert!(!from_go.is_empty());
+        assert_eq!(from_rust, from_go);
+    }
+
+    #[test]
+    fn non_utf8_value_counts_as_set() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let raw = std::ffi::OsString::from_vec(vec![0xff, 0xfe]);
+            let value = raw.to_string_lossy().into_owned();
+            assert!(llm_session_in(only_owned("CLAUDECODE", value)));
+        }
     }
 
     #[test]
