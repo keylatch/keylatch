@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/paths"
 )
 
 func runAuditCmd(t *testing.T, args ...string) (string, error) {
@@ -56,5 +58,54 @@ func TestExportCommandRoundTrip(t *testing.T) {
 	}
 	if _, err := runAuditCmd(t, "export", "--format", "csv"); err == nil {
 		t.Fatal("csv export accepted")
+	}
+}
+
+func TestPruneThenExportAndVerify(t *testing.T) {
+	bootstrapForAudit(t)
+	l, cleanup, err := OpenAuditLogger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().AddDate(0, 0, -400)
+	for range 3 {
+		if err := l.Log(t.Context(), audit.Event{Timestamp: old, Action: audit.ActionRun, Outcome: audit.OutcomeOK}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleanup()
+	writeAuditEvents(t, 2)
+
+	if out, err := runAuditCmd(t, "export", "--prune"); err != nil {
+		t.Fatalf("export --prune: %v\n%s", err, out)
+	}
+	out, err := runAuditCmd(t, "export")
+	if err != nil {
+		t.Fatalf("export after prune: %v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var first audit.ExportedEvent
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[0]), &first) != nil || first.Seq != 4 {
+		t.Fatalf("export after prune:\n%s", out)
+	}
+	out, err = runAuditCmd(t, "verify")
+	if err != nil {
+		t.Fatalf("verify after prune: %v\n%s", err, out)
+	}
+	for _, want := range []string{"total_lines: 2", "chain_ok: true", "starts_after_prune: seq 3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("verify output lacks %q:\n%s", want, out)
+		}
+	}
+	if out, err := runAuditCmd(t, "verify", "--json"); err != nil || !strings.Contains(out, `"starts_after_prune_seq":3`) {
+		t.Fatalf("verify --json: %v\n%s", err, out)
+	}
+
+	// Without the checkpoint the shortened log no longer verifies.
+	if err := os.Remove(audit.CheckpointPath(paths.Audit(os.Getenv))); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runAuditCmd(t, "verify"); err == nil || !strings.Contains(out+err.Error(), "want 1") {
+		t.Fatalf("verify without checkpoint: %v\n%s", err, out)
 	}
 }

@@ -85,7 +85,8 @@ hash. The chain of each log file that can hold events in the range is verified
 first and nothing is written when it fails. Blocked in LLM sessions.
 
 --prune removes the entries older than the retention period (audit.retain_days,
-365 days by default) after the export. The daemon also prunes on its own.
+365 days by default) after the export. The daemon also prunes on its own. A pruned
+log still verifies: see 'keylatch audit verify'.
 ```
 
 | Flag | Default | Description |
@@ -149,6 +150,10 @@ keylatch audit verify [flags]
 Verify the HMAC chain of the audit log. With --anchor <file>, also check that the
 sequence number and hash recorded by 'keylatch audit tail --json' appear in the
 log: a log truncated after the anchor was taken fails.
+
+A log shortened by 'audit export --prune' starts after a prune checkpoint kept
+beside it (audit.log.pruned); verify reports the sequence number the prune
+reached. A log that starts after seq 1 without a matching checkpoint fails.
 ```
 
 | Flag | Default | Description |
