@@ -15,14 +15,14 @@ import (
 // the one libproc reports for the same process.
 func TestPeerTokenVersionMatchesLibproc(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "s")
-	l, err := net.Listen("unix", sock)
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	accepted := make(chan net.Conn, 1)
+	accepted := make(chan *net.UnixConn, 1)
 	go func() {
-		c, _ := l.Accept()
+		c, _ := l.AcceptUnix()
 		accepted <- c
 	}()
 	client, err := net.Dial("unix", sock)

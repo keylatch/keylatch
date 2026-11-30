@@ -209,7 +209,9 @@ func (s *Server) Serve(ctx context.Context, ln Listener) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer func() { _ = conn.Close() }()
+			// CloseWrite lets the client read the reply before the connection
+			// closes: on a Windows pipe a bare Close discards unread data.
+			defer func() { _ = conn.CloseWrite(); _ = conn.Close() }()
 			s.handle(ctx, conn)
 		}()
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
@@ -53,6 +54,9 @@ func TestSetupVaultMigrationNeedsAMap(t *testing.T) {
 }
 
 func TestBrokerUninstallUnprivilegedPrintsTheRootSteps(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no effective uid to fake: uninstall runs sc.exe and the service manager reports a missing privilege")
+	}
 	prev := brokerEuid
 	brokerEuid = func() int { return 1000 }
 	t.Cleanup(func() { brokerEuid = prev })

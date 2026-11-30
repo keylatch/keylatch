@@ -28,7 +28,7 @@ var winProbe = flag.Bool("kl.probe", false, "run as a probe process of the Windo
 // probeCall asks the broker for a presence proof, the request an agent must be
 // refused, and prints the reply code on a line starting with label.
 func probeCall(label string) {
-	path, err := vault.CanonicalPath("kl-launch-windows")
+	path, err := vault.CanonicalPath("default/test/kl-launch-windows/api_key")
 	if err != nil {
 		fmt.Printf("PROBE %s error=%v\n", label, err)
 		return

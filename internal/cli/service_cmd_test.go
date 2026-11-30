@@ -45,7 +45,7 @@ func (f *serviceFixture) run(t *testing.T, args ...string) error {
 	cmd := NewRootCommand()
 	cmd.SetOut(f.out)
 	cmd.SetErr(f.out)
-	cmd.SetArgs(append([]string{"service"}, args...))
+	cmd.SetArgs(append([]string{"broker", "service"}, args...))
 	return cmd.ExecuteContext(context.Background())
 }
 

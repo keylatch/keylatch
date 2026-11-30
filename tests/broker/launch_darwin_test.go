@@ -104,7 +104,7 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 	if res := b.Privileged(t, "install", "-m", "0755", self, helper); res.Code != 0 {
 		t.Fatalf("install the helper: %s", res.Output())
 	}
-	secret := fmt.Sprintf("kl-launch-darwin-%d", time.Now().UnixNano())
+	secret := fmt.Sprintf("default/test/kl-launch-darwin-%d/api_key", time.Now().UnixNano())
 
 	// Controls: processes outside the harness are not agents, so the refusals
 	// asserted below come from the agent rule and not from the request.

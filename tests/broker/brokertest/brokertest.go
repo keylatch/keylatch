@@ -411,14 +411,15 @@ const (
 )
 
 // SeedUserStore initializes an isolated file-backend store the way an operator
-// does and connects SeededConnection with value as its key: what adopt moves.
-// A runner has no keyring and no terminal, so the operator's own config file
-// opts in to the plaintext vault key; the vault setup then creates the vault,
-// the audit log, the keyring, the store config and the default-deny policy.
+// does before the broker is installed and connects SeededConnection with value
+// as its key: what adopt moves. A runner has no keyring and no terminal, so the
+// operator's own config file opts in to the plaintext vault key; the vault
+// setup then creates the vault, the audit log, the keyring, the store config
+// and the default-deny policy.
 func (b *Broker) SeedUserStore(t *testing.T, value string) {
 	t.Helper()
 	b.writeOperatorConfig(t)
-	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
+	env := append(b.beforeBrokerEnv(), backend.AllowUnsupportedEnv+"=file")
 	res, err := b.User.runAs(env, "", installedKeylatch(), "setup", "vault", "file")
 	if err != nil {
 		t.Fatalf("bootstrap the in-user store: %v", err)
@@ -531,6 +532,24 @@ func (b *Broker) AsUser(t *testing.T, name string, args ...string) Result {
 		t.Fatalf("run %s as %s: %v", name, b.User.Name, err)
 	}
 	return res
+}
+
+// AsUserBeforeBroker runs a command as the user against the in-user store, as
+// if the broker were not installed yet: how a test fills the store that adopt
+// then moves.
+func (b *Broker) AsUserBeforeBroker(t *testing.T, name string, args ...string) Result {
+	t.Helper()
+	res, err := b.User.runAs(b.beforeBrokerEnv(), "", name, args...)
+	if err != nil {
+		t.Fatalf("run %s as %s: %v", name, b.User.Name, err)
+	}
+	return res
+}
+
+// beforeBrokerEnv is the user's environment with the broker socket pointed at a
+// path where none exists, so the CLI uses the in-user store.
+func (b *Broker) beforeBrokerEnv() []string {
+	return append(append([]string{}, b.UserEnv...), "KEYLATCH_BROKER_SOCKET="+filepath.Join(b.cfgDir, "no-broker.sock"))
 }
 
 // AsOther runs a command as a second standard user, created on first use: the
