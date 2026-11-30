@@ -1,9 +1,19 @@
 // StepGateway — start the local gateway agents use to reach your providers.
 import { useEffect } from "react";
+import { useSession, canUseGateway } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { useGateway } from "@/stores/gateway";
 
+/** The gateway routes exist from admin scope up; a lower session skips the step. */
 export function StepGateway({ onSuccess }: { onSuccess: () => void }) {
+  const allowed = canUseGateway(useSession());
+  useEffect(() => {
+    if (!allowed) onSuccess();
+  }, [allowed, onSuccess]);
+  return allowed ? <GatewayStep onSuccess={onSuccess} /> : null;
+}
+
+function GatewayStep({ onSuccess }: { onSuccess: () => void }) {
   const { status, busy, error, refresh, start } = useGateway();
 
   useEffect(() => {

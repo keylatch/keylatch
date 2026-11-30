@@ -4,7 +4,6 @@ package cli
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,12 +26,13 @@ var stdoutIsTTY = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
 // newUICmd returns the `keylatch ui` subcommand.
 func newUICmd() *cobra.Command {
 	var (
-		port          int
-		demo          bool
-		noOpen        bool
-		unsafeBindAll bool
-		listenAddr    string
-		scopeStr      string
+		port           int
+		demo           bool
+		noOpen         bool
+		unsafeBindAll  bool
+		insecureListen bool
+		listenAddr     string
+		scopeStr       string
 	)
 
 	cmd := &cobra.Command{
@@ -46,11 +46,14 @@ it exchanges the token for a session cookie and redirects to the main UI.
 The default scope is read; any wider scope needs a human to approve at a
 terminal.
 
-Container reachability: --listen (or KEYLATCH_UI_LISTEN) explicitly opts in
-to a non-loopback bind address, e.g. for Docker port-forwarding. This does
-NOT weaken the default: it is an explicit, documented opt-in, and it is
-still refused outright in LLM sessions (see below). Recommended container
-usage: -e KEYLATCH_UI_LISTEN=0.0.0.0:7890.
+Container reachability: --listen (or KEYLATCH_UI_LISTEN) selects a
+non-loopback bind address, e.g. for Docker port-forwarding. The UI serves
+plain HTTP, so a non-loopback bind also needs --insecure-listen; without it
+the command exits with a usage error. It is still refused outright in LLM
+sessions (see below). Requests must name the address in the Host header:
+127.0.0.1, localhost, [::1] and the --listen host are accepted, anything
+else is refused. Recommended container
+usage: -e KEYLATCH_UI_LISTEN=0.0.0.0:7890 with --insecure-listen.
 
 Security notes:
   - When CLAUDECODE=1 (or any LLM session signal) is set, the scope is
@@ -115,19 +118,15 @@ Security notes:
 				os.Exit(exitcode.UserError)
 			}
 			unsafeBindAll = unsafeBindAll || allowExternalBind
+			if err := requireInsecureListen(bind, insecureListen); err != nil {
+				return err
+			}
 
 			// Generate signing key.
 			signingKey := make([]byte, 32)
 			if _, err := rand.Read(signingKey); err != nil {
 				return fmt.Errorf("ui: generate signing key: %w", err)
 			}
-
-			// Generate IPC secret for POST /v1/receipts.
-			ipcSecretRaw := make([]byte, 32)
-			if _, err := rand.Read(ipcSecretRaw); err != nil {
-				return fmt.Errorf("ui: generate IPC secret: %w", err)
-			}
-			ipcSecret := hex.EncodeToString(ipcSecretRaw)
 
 			opts := ui.ServerOptions{
 				Bind:              bind,
@@ -136,7 +135,6 @@ Security notes:
 				Demo:              demo,
 				AllowExternalBind: unsafeBindAll,
 				Env:               env,
-				IPCSecret:         ipcSecret,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return LoadGatewaySigningKey(env, create) },
@@ -185,6 +183,7 @@ Security notes:
 	cmd.Flags().BoolVar(&demo, "demo", false, "run in demo mode with sample data")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not attempt to open browser automatically")
 	cmd.Flags().BoolVar(&unsafeBindAll, "unsafe-bind-all", false, "bind to 0.0.0.0 (non-LLM sessions only)")
+	cmd.Flags().BoolVar(&insecureListen, "insecure-listen", false, "allow a non-loopback bind; the UI serves plain HTTP, so the session cookie crosses the network in cleartext")
 	cmd.Flags().StringVar(&listenAddr, "listen", "", "explicit non-loopback bind address, e.g. 0.0.0.0:7890 (Docker; non-LLM sessions only; overrides KEYLATCH_UI_LISTEN)")
 	cmd.Flags().StringVar(&scopeStr, "scope", "read", "session scope: read|setup|admin|token-minting (anything above read needs a human at a terminal)")
 
@@ -205,6 +204,16 @@ func resolveAndValidateUIBindAddr(port int, listenAddr string, unsafeBindAll boo
 		return "", false, err
 	}
 	return bind, allowExternal, nil
+}
+
+// requireInsecureListen refuses a non-loopback bind unless the operator opted
+// in with --insecure-listen. The UI server has no TLS, so every non-loopback
+// bind sends the session cookie and the CSRF token in cleartext.
+func requireInsecureListen(bind string, insecureListen bool) error {
+	if ui.IsLoopbackBind(bind) || insecureListen {
+		return nil
+	}
+	return NewUsageError("ui: %s is not a loopback address and the UI serves plain HTTP; pass --insecure-listen to accept a cleartext session cookie on the network", bind)
 }
 
 // openBrowser attempts to open url in the system browser. Best-effort.

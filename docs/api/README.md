@@ -16,8 +16,6 @@ the `keylatchd` sidecar process (bound to `127.0.0.1:7890` by default).
 | `/v1/providers` | GET | List provider templates with connection status |
 | `/v1/connect` | POST | Store a credential (CSRF required) |
 | `/v1/agent/setup` | POST | Write agent profile config (CSRF required) |
-| `/v1/receipts` | GET, POST | Runtime receipt log (value-free) |
-| `/v1/receipts/stream` | GET | SSE stream of runtime receipts |
 | `/v1/approvals` | GET | List approval requests |
 | `/v1/approvals/stream` | GET | SSE stream of approval requests |
 | `/v1/approvals/{id}` | GET, POST | Get or decide a specific approval |
@@ -58,6 +56,15 @@ npx --yes @stoplight/spectral-cli lint docs/api/openapi.yaml
 ```
 
 A zero-exit means the spec is valid OpenAPI 3.1 and passes all built-in rules.
+
+## Host and Origin policy
+
+Every route, including `/health`, answers `421` when the `Host` header is not
+the server's own address: `127.0.0.1`, `localhost` or `[::1]` on the listen
+port, plus the `--listen` host (any IP literal for a wildcard bind). A write
+(anything but GET, HEAD, OPTIONS) with an `Origin` header must carry the same
+origin as its `Host`, otherwise it gets `403`. Requests without `Origin`, such
+as native clients, are not refused on that ground. `/metrics` needs the session.
 
 ## Authentication
 

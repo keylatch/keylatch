@@ -28,14 +28,14 @@
 
   <launchable type="desktop-id">com.keylatch.app.desktop</launchable>
 
-  <url type="homepage">https://keylatch.app</url>
+  <url type="homepage">https://keylatch.dev</url>
   <url type="bugtracker">https://github.com/keylatch/keylatch/issues</url>
 
   <screenshots>
     <screenshot type="default">
       <caption>Keylatch approval notification</caption>
       <!-- Placeholder: replace with actual screenshot URL before publishing -->
-      <image>https://keylatch.app/screenshots/approval-notification.png</image>
+      <image>https://keylatch.dev/screenshots/approval-notification.png</image>
     </screenshot>
   </screenshots>
 

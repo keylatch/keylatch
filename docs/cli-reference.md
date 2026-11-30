@@ -933,7 +933,7 @@ keylatch audit verify [--anchor <file>] [--json]
 Start the local browser UI.
 
 ```
-keylatch ui [--port <n>] [--scope <scope>] [--demo] [--no-open] [--unsafe-bind-all]
+keylatch ui [--port <n>] [--scope <scope>] [--demo] [--no-open] [--unsafe-bind-all] [--listen <addr>] [--insecure-listen]
 ```
 
 | Flag | Default | Description |
@@ -942,7 +942,15 @@ keylatch ui [--port <n>] [--scope <scope>] [--demo] [--no-open] [--unsafe-bind-a
 | `--scope` | `read` | Session scope: `read` (also `status-only`), `setup`, `admin`, `token-minting`. Anything above `read` needs a human at a terminal |
 | `--demo` | | Run with stub data |
 | `--no-open` | | Do not open the browser; only allowed when stdout is a terminal, where the URL is shown |
-| `--unsafe-bind-all` | | Bind to `0.0.0.0` (non-LLM sessions only) |
+| `--unsafe-bind-all` | | Bind to `0.0.0.0` (non-LLM sessions only); needs `--insecure-listen` |
+| `--listen` | | Explicit bind address such as `0.0.0.0:7890` (non-LLM sessions only); needs `--insecure-listen` unless it is loopback |
+| `--insecure-listen` | | Accept a non-loopback bind. The UI serves plain HTTP, so the session cookie crosses the network in cleartext |
+
+A non-loopback bind without `--insecure-listen` exits with exit code 1. Every
+request must carry a `Host` that names the server (`127.0.0.1`, `localhost`,
+`[::1]` or the `--listen` host, on the listen port); anything else gets `421`.
+A write whose `Origin` is not the same origin as its `Host` gets `403`.
+`/metrics` needs the session.
 
 The one-time bootstrap URL is shown only when stdout is a terminal; otherwise it
 goes only to the OS browser opener. In an LLM session, scope is forced to

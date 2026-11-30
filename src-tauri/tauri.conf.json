@@ -1,12 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Keylatch",
+  "mainBinaryName": "keylatch-app",
   "version": "0.0.0",
   "identifier": "com.keylatch.app",
   "build": {
     "beforeDevCommand": "",
     "beforeBuildCommand": "",
-    "devUrl": "http://localhost:7890",
+    "devUrl": "http://localhost:5173",
     "frontendDist": "../web/dist"
   },
   "app": {
@@ -31,9 +32,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Keylatch Contributors",
+    "publisher": "Michalicka Consulting s.r.o.",
     "category": "Utility",
-    "copyright": "Copyright 2024 Keylatch Contributors",
+    "copyright": "Copyright 2026 Michalicka Consulting s.r.o.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -73,23 +74,14 @@
     }
   },
   "plugins": {
-    "deep-link": {
-      "mobile": [],
-      "desktop": {
-        "schemes": ["keylatch"]
-      }
-    },
     "single-instance": {},
     "updater": {
       "active": false,
       "endpoints": [
-        "https://releases.keylatch.app/manifest/latest.json"
+        "https://releases.keylatch.dev/manifest/latest.json"
       ],
       "dialog": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMzM0QxM0FEODUzRkY0QTAKUldTZzlEK0ZyUk05dy9oYVExVEdzNm1Pd1hYc2l6d21JQkt4NEtKM3VwVXhrdTIvNlg3bzBCRnUK"
-    },
-    "shell": {
-      "open": "^((mailto:\\w+)|(https?://\\w+)|keylatch://)"
     },
     "log": {
       "level": "info",

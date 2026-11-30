@@ -47,12 +47,6 @@ func TestCanary_MetaWalk(t *testing.T) {
 			path:    "/api/status",
 			handler: &api.StatusHandler{Scope: "admin"},
 		},
-		{
-			name:    "agent snippet",
-			method:  http.MethodGet,
-			path:    "/api/agent/snippet",
-			handler: &api.AgentHandler{},
-		},
 	}
 
 	for _, tc := range handlers {

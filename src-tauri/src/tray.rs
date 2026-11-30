@@ -136,7 +136,7 @@ impl<R: Runtime> TrayController<R> {
         }
     }
 
-    /// Flash the tray icon briefly (used for ReceiptEvent).
+    /// Flash the tray icon briefly.
     /// N7: the spawned thread previously had no state-reset logic (dead code).
     /// Brief flash animation is not implementable without a platform timer API
     /// from this context; state remains as-is and will update on the next event.

@@ -7,6 +7,7 @@
 // 4. Gateway — start the local gateway
 // 5. Done — next steps and optional CLI install
 import { useState } from "react";
+import { useSession, canMintTokens } from "@/lib/session";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -161,8 +162,10 @@ function StepWelcome({ onNext }: { onNext: () => void }) {
 
 // ── Step 5: Done ─────────────────────────────────────────────────────────────
 
-function StepDone() {
+export function StepDone() {
   const navigate = useNavigate();
+  // Issuing a token needs a token-minting session; hide the shortcut otherwise.
+  const canMint = canMintTokens(useSession());
 
   return (
     <div className="space-y-6">
@@ -176,10 +179,12 @@ function StepDone() {
       </p>
 
       <div className="space-y-2 pt-2">
-        <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
-          Give an agent a token
-        </Button>
-        <Button type="button" variant="outline" className="w-full" onClick={() => navigate('/')}>
+        {canMint && (
+          <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
+            Give an agent a token
+          </Button>
+        )}
+        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate('/')}>
           Go to Dashboard
         </Button>
       </div>

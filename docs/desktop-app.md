@@ -1,6 +1,6 @@
 # Desktop App
 
-The Keylatch desktop app (Tauri) bundles the Go backend and a React SPA into a single native window. All API routes are served locally on `127.0.0.1:7890`.
+The Keylatch desktop app (Tauri) bundles the Go backend and a React SPA into a single native window. All API routes are served locally on `127.0.0.1`; the app starts its sidecar on an ephemeral port. The server answers `421` to any request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` on that port, and `403` to a write from another origin.
 
 > **Availability:** Release installers are attached to a final release once the release pipeline publishes them (the repository variable `DESKTOP_ARTIFACTS_PUBLISH`). Until a release lists them, build the shell from `src-tauri` or use the CLI; `keylatch ui` serves the same UI in your browser. Auto-update is off: install a new version by downloading its installer.
 
@@ -130,7 +130,7 @@ The **Approval Inbox** page (`/approvals`) lists pending agent approval requests
 - A risk label and readiness pill
 - Approve / Deny buttons
 
-Approved requests generate a signed receipt visible on the **Dashboard**.
+Approved requests are recorded in the audit log.
 
 ## Settings
 

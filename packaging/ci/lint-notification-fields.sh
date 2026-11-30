@@ -2,7 +2,7 @@
 # packaging/ci/lint-notification-fields.sh
 #
 # CI lint: verify that struct fields on Notification (notify.rs),
-# ApprovalEvent, ReceiptEvent, and SecurityEvent (events.go) are within
+# ApprovalEvent and SecurityEvent (events.go) are within
 # the documented allow-list and have a "// security-reviewed: <date>" comment.
 #
 # Exit 0: clean tree.
@@ -25,7 +25,6 @@ NOTIFICATION_ALLOWED=(
   "id"
   "title"
   "body"
-  "action_url"
   "urgency"
   "created_at"
   "expires_at"
@@ -47,34 +46,6 @@ APPROVAL_ALLOWED=(
   "expires_at"
   "DeepLinkPath"
   "deep_link_path"
-)
-
-# ── Allowed ReceiptEvent fields (spec §3.8) ───────────────────────────────────
-RECEIPT_ALLOWED=(
-  "ReceiptID"
-  "receipt_id"
-  "Actor"
-  "actor"
-  "Provider"
-  "provider"
-  "Action"
-  "action"
-  "Runtime"
-  "runtime"
-  "CredentialShape"
-  "credential_shape"
-  "PolicyDecision"
-  "policy_decision"
-  "TokenTTLLeft"
-  "token_ttl_left"
-  "StatusGroup"
-  "status_group"
-  "DurationMS"
-  "duration_ms"
-  "DeepLinkPath"
-  "deep_link_path"
-  "NoSecretsProof"
-  "no_secrets_proof"
 )
 
 # ── Allowed SecurityEvent fields (from implementation) ───────────────────────
@@ -195,7 +166,6 @@ fi
 # ── Check Go events.go ────────────────────────────────────────────────────────
 if [[ -f "$EVENTS_GO" ]]; then
   check_go_struct "$EVENTS_GO" "ApprovalEvent" "${APPROVAL_ALLOWED[@]}"
-  check_go_struct "$EVENTS_GO" "ReceiptEvent"  "${RECEIPT_ALLOWED[@]}"
   check_go_struct "$EVENTS_GO" "SecurityEvent" "${SECURITY_ALLOWED[@]}"
 else
   echo "ERROR: ${EVENTS_GO} not found — required source file is missing (N5)"

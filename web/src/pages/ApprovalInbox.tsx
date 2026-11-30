@@ -2,8 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApprovalCard } from '../components/ApprovalCard'
 import type { Approval } from '../lib/types'
 import { api, ApiError, DEV_MOCK } from '../lib/api'
+import { scopeAtLeast } from '../lib/scope'
+import { useSession } from '../lib/session'
 
 export function ApprovalInbox() {
+  const canDecide = scopeAtLeast(useSession().scope, 'admin')
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [loaded, setLoaded] = useState(false)
   const [connected, setConnected] = useState(false)
@@ -98,6 +101,7 @@ export function ApprovalInbox() {
           <ApprovalCard
             key={`${approval.token}:${approval.digest}`}
             approval={approval}
+            readOnly={!canDecide}
             onApprove={(entry) => decide(entry, 'approve')}
             onDeny={(entry) => decide(entry, 'deny')}
           />

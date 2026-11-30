@@ -68,7 +68,7 @@ func main() {
 		cosignKey   = flag.String("key", "", "cosign private key path (for local signing; omit for OIDC keyless)")
 		manifestURL = flag.String("manifest-url", "", "Canonical URL of the manifest (self-referential)")
 		sigURL      = flag.String("sig-url", "", "URL where the cosign signature will be published")
-		baseURL     = flag.String("base-url", "https://releases.keylatch.app", "Base URL for artifact download links")
+		baseURL     = flag.String("base-url", "https://releases.keylatch.dev", "Base URL for artifact download links")
 	)
 	var artifacts artifactFlag
 	flag.Var(&artifacts, "artifact", "platform-arch:path:sha256 (repeatable)")

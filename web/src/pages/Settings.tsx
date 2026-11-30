@@ -3,6 +3,7 @@ import { api } from '../lib/api'
 import { ApiError } from '../lib/api'
 import { errorMessage } from '../lib/errors'
 import { safeRelaunch } from '../lib/tauri'
+import { useSession } from '../lib/session'
 import { useSaveStatus } from '@/stores/saveStatus'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -50,6 +51,8 @@ export const DEFAULT_APPROVAL_TTL_S = 60
  * - "Approval TTL" — configurable timeout for auto-deny (server-validated).
  */
 export function Settings() {
+  // A demo server mounts no backend routes, so the backend section is not offered there.
+  const showBackend = !useSession().demo
   const { setSaving, setSaved, setError, reset } = useSaveStatus()
 
   const [clearInput, setClearInput] = useState('')
@@ -88,7 +91,7 @@ export function Settings() {
   const [activeBackend, setActiveBackend] = useState<string>('')
   const [pendingBackend, setPendingBackend] = useState<string | null>(null)
   const [backendSwitching, setBackendSwitching] = useState(false)
-  const [_backendDone, setBackendDone] = useState<string | null>(null)
+  const [backendDone, setBackendDone] = useState<string | null>(null)
   const [backendError, setBackendError] = useState<string | null>(null)
   const retryControllerRef = useRef<AbortController | null>(null)
 
@@ -148,9 +151,9 @@ export function Settings() {
   // Load backends list on mount.
   useEffect(() => {
     const controller = new AbortController()
-    fetchBackends(controller.signal)
+    if (showBackend) fetchBackends(controller.signal)
     return () => { controller.abort() }
-  }, [fetchBackends])
+  }, [fetchBackends, showBackend])
 
   // Once backends load, set activeBackend to first available if not set or if stale.
   useEffect(() => {
@@ -465,13 +468,13 @@ export function Settings() {
       {/* ── Advanced-only sections ─────────────────────────────────────────── */}
 
       {/* Credential backend */}
-      {advancedMode && (
+      {advancedMode && showBackend && (
         <>
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="text-base">Credential backend</CardTitle>
               <CardDescription>
-                Where Keylatch stores your vault key. Switching migrates your key and automatically restarts.
+                Where Keylatch stores your vault key. Switching migrates your key; restart Keylatch afterwards to use it.
               </CardDescription>
             </CardHeader>
             <CardContent className="pb-4 pt-0 space-y-2">
@@ -537,8 +540,14 @@ export function Settings() {
               {backendSwitching && (
                 <div className="flex items-center gap-2 pt-1 text-sm text-muted-foreground" role="status" aria-live="polite">
                   <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary shrink-0" />
-                  Migrating vault key… Keylatch will restart shortly.
+                  Migrating vault key…
                 </div>
+              )}
+
+              {backendDone && (
+                <p className="text-sm text-foreground" role="status">
+                  Your vault key now uses {backendDone}. Restart Keylatch to finish the switch.
+                </p>
               )}
 
               {backendError && (
@@ -558,7 +567,7 @@ export function Settings() {
                   </DialogHeader>
                   <p className="text-sm text-muted-foreground">
                     Your vault key will be migrated locally to <strong className="text-foreground">{target?.display_name}</strong>. This operation is local-only — no data is uploaded or sent to any cloud service.
-                    Keylatch will restart automatically once migration completes.
+                    Restart Keylatch once migration completes.
                   </p>
                   <div className="flex justify-end gap-2 pt-2">
                     <Button variant="outline" onClick={() => setPendingBackend(null)}>Cancel</Button>

@@ -32,7 +32,7 @@ export interface IssuedToken extends TokenInfo {
 }
 
 export const MINTING_SCOPE_HINT =
-  'This session cannot issue tokens. Open the browser UI with "keylatch ui --scope token-minting" and try again; the desktop app already can.'
+  'This session cannot issue tokens. Open the browser UI with "keylatch ui --scope token-minting" and try again.'
 
 export interface UseTokensReturn {
   tokens: TokenInfo[]

@@ -4,9 +4,13 @@
 // desktop-shell integration: HMAC-authenticated IPC over a Unix socket,
 // FD-based key ingestion, and LLM-session gating.
 //
-// Normal invocation (backwards-compatible):
+// Standalone invocation:
 //
 //	keylatchd [--port <n>] [--demo] ...
+//
+// A standalone daemon prints the one-time UI URL on a terminal and serves
+// token-minting scope only after a person approves at the terminal; without
+// that approval it serves the read scope.
 //
 // Desktop-shell invocation (from Tauri shell only):
 //
@@ -17,7 +21,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,8 +82,13 @@ When launched by the Tauri desktop shell, pass --from-desktop-shell and
 descriptor numbered in the KEYLATCH_IPC_KEY_FD environment variable —
 never via a file path or command-line flag.
 
-When run without --from-desktop-shell, behaviour is identical to
-		"keylatch ui" (backwards-compatible).`,
+The key must arrive on a pipe or socket; a device or regular file is refused.
+A sidecar whose parent runs a file named keylatch-app in keylatchd's own
+directory skips the startup prompt for token-minting scope. That check raises
+the bar; it is not a boundary, because same-user code can copy both binaries.
+Issuing each token still needs the platform prompt, and approving requests
+needs presence at the broker. Any other launch asks a person to approve at
+the terminal first, and serves the read scope when that does not happen.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var level slog.Level
 			switch strings.ToLower(logLevel) {
@@ -130,7 +138,10 @@ When run without --from-desktop-shell, behaviour is identical to
 
 			// Read HMAC key from inherited FD.
 			var hmacKey []byte
+			var parentBefore parentSnapshot
 			if fromDesktopShell {
+				// Read the parent before the key, which blocks, and again after.
+				parentBefore = snapshotParent()
 				if ipcSocket == "" {
 					return fmt.Errorf("keylatchd: --ipc-socket is required with --from-desktop-shell")
 				}
@@ -147,21 +158,15 @@ When run without --from-desktop-shell, behaviour is identical to
 				return fmt.Errorf("keylatchd: generate signing key: %w", err)
 			}
 
-			// Generate IPC secret for POST /v1/receipts.
-			ipcSecretRaw := make([]byte, 32)
-			if _, err := rand.Read(ipcSecretRaw); err != nil {
-				return fmt.Errorf("keylatchd: generate IPC secret: %w", err)
-			}
-			ipcSecret := hex.EncodeToString(ipcSecretRaw)
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+			defer cancel()
 
 			opts := ui.ServerOptions{
 				Bind:       fmt.Sprintf("127.0.0.1:%d", port),
 				SigningKey: signingKey,
-				// The sidecar serves the signed-in desktop window; each token still needs the platform prompt.
-				Scope:     ui.ScopeTokenMinting,
-				Demo:      demo,
-				Env:       env,
-				IPCSecret: ipcSecret,
+				Scope:      uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), parentBefore, cmd.ErrOrStderr()),
+				Demo:       demo,
+				Env:        env,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return cli.LoadGatewaySigningKey(env, create) },
@@ -173,9 +178,6 @@ When run without --from-desktop-shell, behaviour is identical to
 			if err != nil {
 				return fmt.Errorf("keylatchd: ui server: %w", err)
 			}
-
-			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
 
 			// Start audit retention sweep goroutine.
 			// Load config for audit retention settings; fall back to defaults on error.
@@ -234,6 +236,8 @@ When run without --from-desktop-shell, behaviour is identical to
 				})
 			}
 
+			announceBootstrapURL(cmd.OutOrStdout(), cmd.ErrOrStderr(), srv.BootstrapURL(), stdoutIsTTY())
+			fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: UI scope %s, listening on %s\n", opts.Scope, opts.Bind)
 			return srv.Serve(ctx)
 		},
 	}
@@ -436,9 +440,9 @@ func readHMACKeyFromFD() ([]byte, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("stat KEYLATCH_IPC_KEY_FD %d: %w", fdNum, statErr)
 	}
-	if info.Mode()&os.ModeNamedPipe == 0 && info.Mode()&os.ModeCharDevice == 0 {
+	if !keyFDModeAllowed(info.Mode()) {
 		_ = f.Close()
-		return nil, fmt.Errorf("KEYLATCH_IPC_KEY_FD %d is not a pipe (mode: %v)", fdNum, info.Mode())
+		return nil, fmt.Errorf("KEYLATCH_IPC_KEY_FD %d is not a pipe or socket (mode: %v)", fdNum, info.Mode())
 	}
 
 	key := make([]byte, 32)

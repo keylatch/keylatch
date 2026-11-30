@@ -18,6 +18,12 @@ function makeApproval(expiresInSeconds = 300): Approval {
 }
 
 describe('ApprovalCard', () => {
+  it('hides approve and deny when read-only', () => {
+    render(<ApprovalCard approval={makeApproval()} onApprove={vi.fn()} onDeny={vi.fn()} readOnly />)
+    expect(screen.queryByRole('button', { name: 'Approve request' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Deny request' })).not.toBeInTheDocument()
+  })
+
   it('has role=region', () => {
     render(<ApprovalCard approval={makeApproval()} />)
     expect(screen.getByRole('region')).toBeInTheDocument()

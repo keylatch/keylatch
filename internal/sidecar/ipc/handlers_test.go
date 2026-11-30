@@ -145,6 +145,9 @@ func TestOpenSystemBrowser_Validation(t *testing.T) {
 		"ftp://host/x",
 		"javascript:alert(1)",
 		"http://insecure.example",
+		"keylatch://approvals/abc",
+		"https:foo",
+		"https:///x",
 		"://not-a-url",
 	} {
 		if _, err := h(ctx, map[string]any{"url": bad}, nil); err == nil {

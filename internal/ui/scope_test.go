@@ -8,16 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDefaultScope_LLMSession(t *testing.T) {
+func TestParseScope_ReadIsStatusOnly(t *testing.T) {
 	t.Parallel()
-	s := ui.DefaultScope(true)
-	assert.Equal(t, ui.ScopeStatusOnly, s, "LLM session must always get ScopeStatusOnly")
-}
-
-func TestDefaultScope_NoLLM(t *testing.T) {
-	t.Parallel()
-	s := ui.DefaultScope(false)
-	assert.Equal(t, ui.ScopeAdmin, s)
+	s, err := ui.ParseScope("read")
+	require.NoError(t, err)
+	assert.Equal(t, ui.ScopeStatusOnly, s)
 }
 
 func TestScopeFilter(t *testing.T) {
