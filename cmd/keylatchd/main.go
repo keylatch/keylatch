@@ -82,8 +82,10 @@ When launched by the Tauri desktop shell, pass --from-desktop-shell and
 descriptor numbered in the KEYLATCH_IPC_KEY_FD environment variable —
 never via a file path or command-line flag.
 
-When run without --from-desktop-shell, behaviour is identical to
-		"keylatch ui" (backwards-compatible).`,
+The key must arrive on a pipe or socket; a device or regular file is refused.
+Token-minting scope without a prompt goes only to a sidecar whose parent is
+the bundled desktop app. Any other launch asks a person to approve at the
+terminal first, and serves the read scope when that does not happen.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var level slog.Level
 			switch strings.ToLower(logLevel) {
@@ -228,7 +230,7 @@ When run without --from-desktop-shell, behaviour is identical to
 				})
 			}
 
-			announceBootstrapURL(cmd.OutOrStdout(), srv.BootstrapURL(), stdoutIsTTY())
+			announceBootstrapURL(cmd.OutOrStdout(), cmd.ErrOrStderr(), srv.BootstrapURL(), stdoutIsTTY())
 			fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: UI scope %s, listening on %s\n", opts.Scope, opts.Bind)
 			return srv.Serve(ctx)
 		},
@@ -432,9 +434,9 @@ func readHMACKeyFromFD() ([]byte, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("stat KEYLATCH_IPC_KEY_FD %d: %w", fdNum, statErr)
 	}
-	if info.Mode()&os.ModeNamedPipe == 0 && info.Mode()&os.ModeCharDevice == 0 {
+	if !keyFDModeAllowed(info.Mode()) {
 		_ = f.Close()
-		return nil, fmt.Errorf("KEYLATCH_IPC_KEY_FD %d is not a pipe (mode: %v)", fdNum, info.Mode())
+		return nil, fmt.Errorf("KEYLATCH_IPC_KEY_FD %d is not a pipe or socket (mode: %v)", fdNum, info.Mode())
 	}
 
 	key := make([]byte, 32)

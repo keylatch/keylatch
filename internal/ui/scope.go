@@ -11,14 +11,18 @@ import "errors"
 type UISessionScope int
 
 const (
-	// ScopeStatusOnly: serves the pages, /health and GET /api/status. No other
-	// /api/ route is mounted; they answer 404.
+	// ScopeStatusOnly: serves the pages, /health, /metrics, /__bootstrap,
+	// /api/csrf and GET /api/status. No other /api/ or /v1/ route is mounted;
+	// they answer 404.
 	ScopeStatusOnly UISessionScope = iota
 
-	// ScopeSetup: ScopeStatusOnly plus connections, settings, the setup wizard
-	// (/v1/ providers, backends, connect, readiness), diagnostics, the backend
-	// routes under /api/backend/, and the approval list. Approvals cannot be
-	// decided and the gateway and token routes are not mounted.
+	// ScopeSetup: ScopeStatusOnly plus /api/settings, /api/connections (and
+	// /clear and /{name}), /api/password-managers, /api/pm-browse, /api/doctor,
+	// /api/runtime/doctor/, /api/approvals, the backend routes under
+	// /api/backend/, and under /v1/: health, status, connections, approvals,
+	// config/experimental, bootstrap, backends, providers, connect, agent/setup
+	// and health/readiness. Approvals cannot be decided and the gateway and
+	// token routes are not mounted.
 	ScopeSetup
 
 	// ScopeAdmin: ScopeSetup plus deciding approvals and the gateway routes

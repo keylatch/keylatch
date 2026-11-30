@@ -52,7 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Standalone `keylatchd` prints the one-time UI URL on a terminal and serves token-minting scope only after a person approves at the terminal; otherwise it serves the read scope. The desktop sidecar is unchanged.
+- `keylatchd` serves token-minting scope only after a person approves at the terminal, and records the decision in the audit log; otherwise it serves the read scope. It prints the one-time UI URL on a terminal; without one it prints a hint to run `keylatch ui`. The desktop sidecar keeps token-minting scope without a prompt only when it is started by the bundled desktop app and receives its IPC key on a pipe or socket; any other `--from-desktop-shell` launch is asked first.
+- Unknown `/api/` paths answer 404 in release builds at every scope instead of serving the page.
 - **Breaking:** `vault`, `aws-sm`, `doppler`, `infisical`, `op-connect` and `azure-kv` refuse plain `http` to a host that is not loopback, and no backend follows an HTTP redirect with its token.
 - **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
 - **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.

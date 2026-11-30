@@ -315,20 +315,16 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/approvals/", s.requireSession(csrf.Middleware(v1ApprovalsHandler).ServeHTTP))
 
 		s.registerGatewayRoutes()
-
-		// A /v1/ path that no route above serves is an unknown API route, not a page.
-		s.mux.HandleFunc("/v1/", http.NotFound)
-
-		// SPA fallback: everything else serves the embedded SPA.
-		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
-	} else {
-		// In LLM/status-only scope: all /api/* paths return 404 explicitly
-		// (security invariant: no route information leaks to LLM sessions).
-		s.mux.HandleFunc("/api/", http.NotFound)
-		s.mux.HandleFunc("/v1/", http.NotFound)
-		// SPA fallback for non-API routes.
-		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
 	}
+
+	// An /api/ or /v1/ path that no route above serves is an unknown API route,
+	// not a page, at every scope (and no route information leaks to an LLM
+	// session). The SPA fallback must never answer for them.
+	s.mux.HandleFunc("/api/", http.NotFound)
+	s.mux.HandleFunc("/v1/", http.NotFound)
+
+	// SPA fallback: everything else serves the browser UI.
+	s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
 }
 
 // registerGatewayRoutes mounts the backend routes for setup sessions and the

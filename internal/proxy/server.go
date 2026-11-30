@@ -59,9 +59,7 @@ type Server struct {
 	// Token is the per-session bearer token callers must present (the proxy
 	// caller-auth check). Serve() mints one via EnsureToken if empty.
 	//
-	// Empty Token disables authentication — mirrors the established
-	// "empty secret = disabled" pattern used by ui.ServerOptions.IPCSecret
-	// (see internal/ui/api receipts handler); intended for tests only, since
+	// Empty Token disables authentication; intended for tests only, since
 	// Serve() always ensures a token is set for any real listener.
 	Token string
 	// SessionAuth, when set, accepts a caller whose presented credential (the
