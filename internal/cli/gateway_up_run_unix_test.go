@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
@@ -324,4 +325,39 @@ func TestGatewayUpDetach_ChildThatWritesNoPIDStillReportsStarted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "gateway: started in background\n")
 	assert.NotContains(t, out, "pid:")
+}
+
+func TestGatewayUp_ServesTheProxyListenersOfTheOperatorConfig(t *testing.T) {
+	cbGatewayInit(t)
+	home := os.Getenv("HOME")
+	prevHome := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prevHome })
+
+	proxyAddr := freeLoopbackAddr(t)
+	// The operator config is the file setup wrote; add the proxy to it.
+	cfg, err := config.Load(paths.DefaultConfig(home))
+	require.NoError(t, err)
+	proxied := proxyTestConfig([]string{"octo/a"}, nil)
+	cp := proxied.Connections["github-app"]
+	cp.Proxy.GitHub[0].Listen = proxyAddr
+	cfg.Connections = map[string]config.ConnectionPolicy{"github-app": cp}
+	require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+
+	g := startGatewayUp(t)
+	select {
+	case err := <-g.done:
+		t.Fatalf("gateway up ended early: %v\nstdout: %s\nstderr: %s", err, g.out.String(), g.errOut.String())
+	default:
+	}
+	waitListening(t, proxyAddr)
+	assert.Contains(t, g.out.String(), "gateway: GitHub proxy for github-app listening on "+proxyAddr)
+	assert.Contains(t, g.errOut.String(), "gateway: the GitHub proxy accepts")
+
+	require.NoError(t, g.stop(t))
+	conn, err := net.DialTimeout("tcp", proxyAddr, 200*time.Millisecond)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("the proxy listener outlived the gateway")
+	}
 }
