@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -15,23 +16,19 @@ import (
 	"github.com/keylatch/keylatch/internal/runtime"
 )
 
-// gatewayTypedMode is the KEYLATCH_RUNTIME value injected into the child env.
-const gatewayTypedMode = string(runtime.RuntimeGatewayTyped)
+// gatewayMode is the KEYLATCH_RUNTIME value injected into the child env.
+const gatewayMode = string(runtime.RuntimeGateway)
 
-// ErrGatewayNotRunning is returned when the gateway_typed or gateway_sdk driver
-// cannot reach the gateway server.
+// ErrGatewayNotRunning is returned when the gateway driver cannot reach the
+// gateway server.
 var ErrGatewayNotRunning = errors.New("runner: gateway is not running — run 'keylatch gateway up' first")
 
-// GatewayTypedServerStarter is an alias for GatewayServerStarter, preserved for
-// backward compatibility with external test code that references this name.
-//
-// Deprecated: use GatewayServerStarter directly.
-type GatewayTypedServerStarter = GatewayServerStarter
-
-// gatewayTypedDriver mints a scoped session token, injects KEYLATCH_GATEWAY_URL
-// and KEYLATCH_GATEWAY_TOKEN into the child environment, and execs the subprocess.
-// The provider API key is NOT injected into the child environment.
-type gatewayTypedDriver struct {
+// gatewayDriver mints a scoped session token, injects KEYLATCH_GATEWAY_URL and
+// KEYLATCH_GATEWAY_TOKEN into the child environment, and execs the subprocess.
+// When the template declares SDK routes the child also gets the SDK base URL
+// and key variables, so an unmodified SDK reaches the gateway. The provider
+// API key is NOT injected into the child environment.
+type gatewayDriver struct {
 	server         GatewayServerStarter
 	signingKey     []byte
 	tokenStorePath string
@@ -42,29 +39,29 @@ type gatewayTypedDriver struct {
 	auditEmitter audit.Emitter
 }
 
-// NewGatewayTypedDriver returns a Driver that uses gateway_typed mode.
+// NewGatewayDriver returns a Driver that uses the gateway runtime.
 //
 // server provides the gateway address (e.g. "127.0.0.1:7878").
 // signingKey must be 32 bytes. tokenStorePath is the path for JWT persistence.
-func NewGatewayTypedDriver(server GatewayServerStarter, signingKey []byte, tokenStorePath string) Driver {
-	return &gatewayTypedDriver{
+func NewGatewayDriver(server GatewayServerStarter, signingKey []byte, tokenStorePath string) Driver {
+	return &gatewayDriver{
 		server:         server,
 		signingKey:     signingKey,
 		tokenStorePath: tokenStorePath,
 	}
 }
 
-// NewGatewayTypedDriverWithSettings returns a gatewayTypedDriver with operating-mode
+// NewGatewayDriverWithSettings returns a gatewayDriver with operating-mode
 // effective settings and an optional audit emitter (may be nil).
 // Used when operating mode is resolved at run time.
-func NewGatewayTypedDriverWithSettings(
+func NewGatewayDriverWithSettings(
 	server GatewayServerStarter,
 	signingKey []byte,
 	tokenStorePath string,
 	settings runtime.EffectiveSettings,
 	emitter audit.Emitter,
 ) Driver {
-	return &gatewayTypedDriver{
+	return &gatewayDriver{
 		server:         server,
 		signingKey:     signingKey,
 		tokenStorePath: tokenStorePath,
@@ -73,50 +70,50 @@ func NewGatewayTypedDriverWithSettings(
 	}
 }
 
-// Run implements Driver for gatewayTypedDriver.
+// Run implements Driver for gatewayDriver.
 //
 // Steps:
-//  1. Verify the gateway server address is set (liveness guard is caller-side).
+//  1. Verify the gateway server is running.
 //  2. Mint a scoped session token for the requested capability.
-//  3. Build child environment: gateway URL + session token. No provider API key.
+//  3. Build child environment: gateway URL, SDK variables when the template has
+//     SDK routes, and the session token. No provider API key.
 //  4. Launch subprocess with child env.
 //  5. Return RuntimeReceipt.
-func (d *gatewayTypedDriver) Run(ctx context.Context, req ExecRequest, tmpl registry.ConnectionTemplate) (RuntimeReceipt, error) {
+func (d *gatewayDriver) Run(ctx context.Context, req ExecRequest, tmpl registry.ConnectionTemplate) (RuntimeReceipt, error) {
 	receipt := RuntimeReceipt{
-		Runtime:         gatewayTypedMode,
+		Provider:        req.ConnectionSlug,
+		Capability:      req.Capability,
+		Runtime:         gatewayMode,
 		CredentialShape: string(runtime.DeliveryKeylatchSessionToken),
 	}
 
 	if len(req.Command) == 0 {
 		receipt.PolicyDecision = "empty_command"
-		return receipt, fmt.Errorf("gateway_typed driver: empty command")
+		return receipt, fmt.Errorf("gateway driver: empty command")
 	}
 
 	// Step 1: verify gateway is running before any credential operation.
 	if !d.server.Running() {
 		receipt.PolicyDecision = "gateway_not_running"
-		return receipt, ErrGatewayNotRunningStructured(tmpl.Provider, gatewayTypedMode)
+		return receipt, ErrGatewayNotRunningStructured(tmpl.Provider, gatewayMode)
 	}
 
 	// Step 2: mint a scoped session token.
 	actor := req.Actor
 	if actor == "" {
-		actor = "typed_driver"
+		actor = "gateway_driver"
 	}
 	jwtStr, revoke, err := sessionToken(d.signingKey, d.tokenStorePath, actor, req.Caller, req.Command, sessionCapabilities(tmpl, req.Capability), req.TTL)
 	if err != nil {
 		receipt.PolicyDecision = "token_mint_failed"
-		return receipt, fmt.Errorf("gateway_typed driver: mint token: %w", err)
+		return receipt, fmt.Errorf("gateway driver: mint token: %w", err)
 	}
 	defer revoke()
 
-	// Step 3: build child env: gateway URL + session token. No provider API key.
-	// Strip provider keys declared in InjectionRules, then inject
-	// gateway URL + session token. Provider API key must not reach the subprocess.
-	addr := d.server.Addr()
-	gatewayURL := "http://" + addr
-
-	childEnv := gatewayTypedChildEnv(tmpl, gatewayURL, jwtStr, req.CleanEnv, req.ExtraEnvVars)
+	// Step 3: build child env. Strip provider keys declared in
+	// InjectionRules, then inject the gateway URL and the session token.
+	// The provider API key must not reach the subprocess.
+	childEnv := GatewaySessionEnv(tmpl, d.server.Addr(), jwtStr).Apply(os.Environ(), req.CleanEnv, req.ExtraEnvVars)
 	childEnv = mergeEnvPairs(childEnv, req.LocalEnv)
 
 	// Canary injection — when enabled, mint a canary token and inject it
@@ -170,7 +167,7 @@ func (d *gatewayTypedDriver) Run(ctx context.Context, req ExecRequest, tmpl regi
 
 	start := time.Now()
 	runErr := cmd.Run()
-	receipt.TTL = time.Since(start)
+	receipt.TTL = time.Since(start) // stores actual execution duration (not a cap)
 	receipt.LeakedFiles = guard.Finish()
 
 	if runErr != nil {
@@ -180,16 +177,55 @@ func (d *gatewayTypedDriver) Run(ctx context.Context, req ExecRequest, tmpl regi
 			return receipt, nil
 		}
 		receipt.PolicyDecision = "process_error"
-		return receipt, fmt.Errorf("gateway_typed driver: subprocess: %w", runErr)
+		return receipt, fmt.Errorf("gateway driver: subprocess: %w", runErr)
 	}
 
 	receipt.PolicyDecision = "allowed"
 	return receipt, nil
 }
 
-// gatewayTypedChildEnv builds the child environment for gateway_typed mode:
-// provider key variables are stripped, KEYLATCH_* configuration is dropped and
-// only the gateway URL, session token and runtime name are set.
-func gatewayTypedChildEnv(tmpl registry.ConnectionTemplate, gatewayURL, jwtStr string, cleanEnv bool, extra []string) []string {
-	return GatewaySessionEnv(runtime.RuntimeGatewayTyped, tmpl, gatewayURL, jwtStr).Apply(os.Environ(), cleanEnv, extra)
+// SDKBaseURL is the base URL an SDK is pointed at: the provider's mount point
+// on the gateway, ending where the SDK's own request paths begin. The openai
+// SDK appends "/chat/completions" to its base URL, so its base ends in /v1;
+// the anthropic SDK appends "/v1/messages", so its base does not.
+func SDKBaseURL(tmpl registry.ConnectionTemplate, addr string) string {
+	base := "http://" + addr + "/sdk/" + tmpl.Provider
+	switch {
+	case tmpl.Custom != nil, tmpl.Provider == "openai":
+		base += "/v1"
+	case tmpl.Provider == "openrouter":
+		base += "/api/v1"
+	}
+	return base
+}
+
+// sdkBaseURLVar returns the SDK-specific environment variable name for the
+// gateway base URL. Defaults to <PROVIDER>_BASE_URL for unknown providers.
+func sdkBaseURLVar(tmpl registry.ConnectionTemplate) string {
+	if tmpl.Custom != nil && tmpl.Custom.BaseURLEnv != "" {
+		return tmpl.Custom.BaseURLEnv
+	}
+	switch tmpl.Provider {
+	case "openai":
+		return "OPENAI_BASE_URL"
+	case "anthropic":
+		return "ANTHROPIC_BASE_URL"
+	case "openrouter":
+		return "OPENROUTER_BASE_URL"
+	default:
+		// Convention: <PROVIDER_UPPER>_BASE_URL (e.g. "mistral" → "MISTRAL_BASE_URL")
+		return strings.ToUpper(strings.ReplaceAll(tmpl.Provider, "-", "_")) + "_BASE_URL"
+	}
+}
+
+// appendOrReplace sets key=value in env, replacing an existing entry if present.
+func appendOrReplace(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, e := range env {
+		if strings.HasPrefix(e, prefix) {
+			env[i] = key + "=" + value
+			return env
+		}
+	}
+	return append(env, key+"="+value)
 }

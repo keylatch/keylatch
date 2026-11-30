@@ -25,7 +25,7 @@ func TestRunTokenRevokedOnExit(t *testing.T) {
 	}
 	t.Setenv("CREDENTIALS_LLM_SESSION", "audit")
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	d := NewGatewayTypedDriver(auditGateway{}, make([]byte, 32), path)
+	d := NewGatewayDriver(auditGateway{}, make([]byte, 32), path)
 	_, err = d.Run(context.Background(), ExecRequest{Command: []string{trueBin}}, registry.ConnectionTemplate{Provider: "audit"})
 	if err != nil {
 		t.Fatal(err)

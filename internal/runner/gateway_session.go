@@ -23,35 +23,35 @@ type EnvAssign struct {
 	Value string `json:"value"`
 }
 
-// GatewaySessionEnv returns the child environment changes for a gateway_typed
-// or gateway_sdk run. The provider key variables declared by the template are
-// stripped; the gateway URL or SDK base URL, the session token and the runtime
-// name are set.
+// GatewaySessionEnv returns the child environment changes for a gateway run.
+// The provider key variables declared by the template are stripped; the
+// gateway URL, the session token and the runtime name are set. addr is the
+// gateway's host:port, or GatewayAddrPlaceholder.
 //
-// In SDK mode the provider key variables carry the session token instead,
-// because the SDK refuses to start without a key and sends it as its credential
-// header, which the gateway swaps for the real one. The session token is then
-// in OPENAI_API_KEY and the like as well as KEYLATCH_GATEWAY_TOKEN, so a tool
-// that echoes *_API_KEY prints the short-lived session token; the child output
-// guard redacts it from stdout and stderr.
-func GatewaySessionEnv(mode runtime.RuntimeMode, tmpl registry.ConnectionTemplate, gatewayURL, jwtStr string) SessionEnv {
+// When the template declares SDK routes the child also gets the SDK base URL
+// and the provider key variables carry the session token, because an SDK
+// refuses to start without a key and sends it as its credential header, which
+// the gateway swaps for the real one. The session token is then in
+// OPENAI_API_KEY and the like as well as KEYLATCH_GATEWAY_TOKEN, so a tool that
+// echoes *_API_KEY prints the short-lived session token; the child output guard
+// redacts it from stdout and stderr.
+func GatewaySessionEnv(tmpl registry.ConnectionTemplate, addr, jwtStr string) SessionEnv {
 	env := SessionEnv{}
 	for _, rule := range tmpl.InjectionRules {
 		env.Strip = append(env.Strip, rule.EnvVar)
 	}
-	if mode == runtime.RuntimeGatewaySDK {
-		env.Set = append(env.Set, EnvAssign{sdkBaseURLVar(tmpl), gatewayURL})
+	env.Set = append(env.Set, EnvAssign{"KEYLATCH_GATEWAY_URL", "http://" + addr})
+	if tmpl.HasSDKRoutes() {
+		env.Set = append(env.Set, EnvAssign{sdkBaseURLVar(tmpl), SDKBaseURL(tmpl, addr)})
 		for _, rule := range tmpl.InjectionRules {
 			env.Set = append(env.Set, EnvAssign{rule.EnvVar, jwtStr})
 		}
-	} else {
-		env.Set = append(env.Set, EnvAssign{"KEYLATCH_GATEWAY_URL", gatewayURL})
 	}
 	return SessionEnv{
 		Strip: env.Strip,
 		Set: append(env.Set,
 			EnvAssign{"KEYLATCH_GATEWAY_TOKEN", jwtStr},
-			EnvAssign{"KEYLATCH_RUNTIME", string(mode)},
+			EnvAssign{"KEYLATCH_RUNTIME", gatewayMode},
 		),
 	}
 }
