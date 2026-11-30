@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -76,7 +79,7 @@ func runCI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	var out, errOut bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&errOut)
-	full := append([]string{"ci"}, args...)
+	full := append([]string{"setup", "ci"}, args...)
 	root.SetArgs(full)
 	err := root.ExecuteContext(context.Background())
 	code = ReportError(root, full, err, &errOut)
@@ -112,4 +115,133 @@ func TestCIScopedEnforce(t *testing.T) {
 	d = scoped(ctx, enforce.Request{Connection: "github-app"})
 	assert.False(t, d.Allow, "an unreadable session denies")
 	assert.Contains(t, d.Reason, "cannot be used")
+}
+
+func TestSetupCIExchangeScopesTheJob(t *testing.T) {
+	job := setupCIJob(t, citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/main"))
+	stdout, stderr, code := runCI(t, "--provider", "github-actions")
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "connections: github-app")
+	assert.Contains(t, stderr, `"outcome":"ok"`)
+	assert.Contains(t, stderr, `"repository":"acme/app"`)
+	assert.NotContains(t, stdout+stderr, job.token, "the token is never printed")
+	env, err := os.ReadFile(job.envFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(env), ci.SessionEnv+"=")
+}
+
+func TestSetupCIExchangeDeniesWhatNoTrustEntryAccepts(t *testing.T) {
+	cases := []struct {
+		name, reason string
+		claims       jwt.MapClaims
+	}{
+		{"wrong repository", "repository_not_trusted", citest.GitHubClaims(ciTestAudience, "acme/other", "refs/heads/main")},
+		{"wrong ref", "ref_not_trusted", citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/feature")},
+		{"wrong audience", "token_invalid", citest.GitHubClaims("elsewhere", "acme/app", "refs/heads/main")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			job := setupCIJob(t, tc.claims)
+			_, stderr, code := runCI(t, "--provider", "github-actions")
+			assert.NotEqual(t, 0, code)
+			assert.Contains(t, stderr, `"outcome":"denied"`)
+			assert.Contains(t, stderr, tc.reason)
+			_, err := os.Stat(job.envFile)
+			assert.True(t, os.IsNotExist(err), "a denied exchange exports nothing")
+		})
+	}
+}
+
+func TestSetupCIExchangeDeniesWithoutAnIDToken(t *testing.T) {
+	job := setupCIJob(t, citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/main"))
+	delete(job.env, "ACTIONS_ID_TOKEN_REQUEST_URL")
+	_, stderr, code := runCI(t, "--provider", "github-actions")
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "no_token")
+	assert.Contains(t, stderr, "id-token: write")
+}
+
+func TestSetupCIExchangeFailsClosedWhenKeysAreUnavailable(t *testing.T) {
+	job := setupCIJob(t, citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/main"))
+	cfg, err := config.Load(os.Getenv("KEYLATCH_CONFIG"))
+	require.NoError(t, err)
+	cfg.CI.Trust[0].JWKSURL = "http://127.0.0.1:1/jwks"
+	require.NoError(t, config.Save(os.Getenv("KEYLATCH_CONFIG"), cfg))
+	_, stderr, code := runCI(t, "--provider", "github-actions")
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "keys_unavailable")
+	_, statErr := os.Stat(job.envFile)
+	assert.True(t, os.IsNotExist(statErr))
+}
+
+func TestSetupCIExchangeGitLabReadsTheTokenVariable(t *testing.T) {
+	job := setupCIJob(t, citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/main"))
+	cfg, err := config.Load(os.Getenv("KEYLATCH_CONFIG"))
+	require.NoError(t, err)
+	cfg.CI.Trust = []config.CITrust{{
+		Provider: ci.GitLab, Audience: ciTestAudience, JWKSURL: job.issuer.JWKSURL, Issuer: "https://gitlab.example.com",
+		Repositories: []string{"grp/app"}, Refs: []string{"refs/heads/main"}, Connections: []string{"deploy"},
+	}}
+	require.NoError(t, config.Save(os.Getenv("KEYLATCH_CONFIG"), cfg))
+
+	_, stderr, code := runCI(t, "--provider", "gitlab", "--env-file", job.envFile)
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "no_token")
+	assert.Contains(t, stderr, gitlabTokenEnv+" is empty")
+
+	job.env[gitlabTokenEnv] = job.issuer.Sign(t, jwt.MapClaims{
+		"iss": "https://gitlab.example.com", "aud": ciTestAudience, "exp": time.Now().Add(time.Hour).Unix(),
+		"project_path": "grp/app", "ref": "main", "ref_type": "branch",
+	})
+	stdout, stderr, code := runCI(t, "--provider", "gitlab", "--env-file", job.envFile)
+	require.Equal(t, 0, code, stderr)
+	assert.Contains(t, stdout, "connections: deploy")
+	env, err := os.ReadFile(job.envFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(env), ci.SessionEnv+"=")
+}
+
+func TestSetupCIExchangeNeedsATrustEntryAndOneAudience(t *testing.T) {
+	setupCIJob(t, citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/main"))
+	cfgPath := os.Getenv("KEYLATCH_CONFIG")
+	cfg, err := config.Load(cfgPath)
+	require.NoError(t, err)
+
+	cfg.CI.Trust = nil
+	require.NoError(t, config.Save(cfgPath, cfg))
+	_, stderr, code := runCI(t, "--provider", "github-actions")
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "no ci.trust entry for github-actions")
+
+	cfg.CI.Trust = []config.CITrust{
+		{Provider: ci.GitHubActions, Audience: "a", Connections: []string{"c"}},
+		{Provider: ci.GitHubActions, Audience: "b", Connections: []string{"c"}},
+	}
+	require.NoError(t, config.Save(cfgPath, cfg))
+	_, stderr, code = runCI(t, "--provider", "github-actions")
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "name one with --audience")
+}
+
+func TestSetupCIExchangeRejectsAnUnknownProvider(t *testing.T) {
+	setupCIJob(t, citest.GitHubClaims(ciTestAudience, "acme/app", "refs/heads/main"))
+	_, stderr, code := runCI(t, "--provider", "circleci")
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, stderr, "--provider must be github-actions or gitlab")
+}
+
+func TestCIReasonNamesTheRefusal(t *testing.T) {
+	for want, err := range map[string]error{
+		"repository_not_trusted":  ci.ErrRepository,
+		"ref_not_trusted":         ci.ErrRef,
+		"environment_not_trusted": ci.ErrEnvironment,
+		"workflow_not_trusted":    ci.ErrWorkflow,
+		"trust_invalid":           ci.ErrTrustInvalid,
+		"token_invalid":           ci.ErrToken,
+		"no_trust_match":          errors.New("other"),
+	} {
+		assert.Equal(t, want, ciReason(fmt.Errorf("wrapped: %w", err)))
+	}
+	assert.Equal(t, "b", firstNonEmpty("", "b", "c"))
+	assert.Equal(t, "", firstNonEmpty("", ""))
 }

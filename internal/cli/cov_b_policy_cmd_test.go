@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,9 +84,22 @@ func TestPolicyListCmd_JSON(t *testing.T) {
 		t.Fatalf("policy list --json: %v", err)
 	}
 
-	// Should be valid output (JSON or table).
-	if out.Len() == 0 {
-		t.Error("expected non-empty output from policy list")
+	// One JSON object with the rules and the grants, and nothing else.
+	var got map[string]json.RawMessage
+	dec := json.NewDecoder(&out)
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("policy list --json is not one JSON object: %v", err)
+	}
+	if dec.More() {
+		t.Fatal("policy list --json printed more than one JSON value")
+	}
+	for _, key := range []string{"rules", "grants"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("policy list --json lacks %q: %v", key, got)
+		}
+	}
+	if string(got["rules"]) == "null" {
+		t.Error("the rules of an existing policy file must be listed")
 	}
 }
 

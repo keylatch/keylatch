@@ -54,13 +54,17 @@ func TestSetupVaultMigrationNeedsAMap(t *testing.T) {
 }
 
 func TestBrokerUninstallUnprivilegedPrintsTheRootSteps(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no effective uid to fake: uninstall runs sc.exe and the service manager reports a missing privilege")
-	}
-	prev := brokerEuid
-	brokerEuid = func() int { return 1000 }
-	t.Cleanup(func() { brokerEuid = prev })
+	prev := processElevated
+	processElevated = func() bool { return false }
+	t.Cleanup(func() { processElevated = prev })
 	out, _, err := caRun(t, nil, "broker", "uninstall")
 	require.Error(t, err)
-	assert.Contains(t, out, "as root")
+	if runtime.GOOS == "windows" {
+		assert.Contains(t, out, "this needs an administrator")
+		assert.Contains(t, err.Error(), "not running as an administrator")
+	} else {
+		assert.Contains(t, out, "as root")
+		assert.Contains(t, err.Error(), "not running as root")
+	}
+	assert.NotContains(t, out, "+ ")
 }

@@ -49,6 +49,7 @@ RULES=(
   'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml'
   "retired command name|${BEFORE}keylatch (${CMDS})\\b|${TEXT_GLOBS}"
   "retired command name (binary in a shell variable)|${BINVAR} (${CMDS})\\b|*.go *.md *.yaml *.yml *.sh *.txt"
+  "retired command name (binary behind a shell function)|${BEFORE}(kl|[a-z_]+_keylatch|keylatch_[a-z_]+) (${CMDS})\\b|*.yaml *.yml *.sh"
   "retired command as an argument list|${ARGV2}|*.go *.rs"
   "retired command as the first argument|${ARGV1_BIN}, *\"(${ARGV1_CMDS})\"|*.go *.rs"
   "retired top-level command with a flag|${BEFORE}keylatch ((proxy|registry|agent) +-|audit +(-n\\b|--(since|until|head|prune|limit|last|follow|tail|format|output|older-than|keep|days)\\b))|${TEXT_GLOBS}"
@@ -182,6 +183,10 @@ self_test() {
   case_run pass sample.sh '"$KEYLATCH_BIN" run openai -- env' "KEYLATCH_BIN with run"
   case_run pass sample.sh 'git status' "git status"
   case_run pass sample.sh 'docker "$image" list' "a variable that is not the binary"
+  case_run fail ci.yml '          kl bootstrap --backend file' "a kl shell function in a workflow"
+  case_run fail sample.sh 'run_keylatch status' "a run_keylatch shell function"
+  case_run pass ci.yml '          kl setup vault file' "a kl shell function with a current command"
+  case_run pass sample.sh 'ekl status' "a longer word ending in kl"
   case_run fail sample.md 'keylatch proxy --port 8080' "bare proxy with a flag"
   case_run fail sample.md 'keylatch registry --json' "bare registry with a flag"
   case_run fail sample.md 'keylatch agent --mode run' "bare agent with a flag"

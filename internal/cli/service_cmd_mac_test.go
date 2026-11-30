@@ -156,21 +156,24 @@ func (m *macFake) plist(t *testing.T, name string) string {
 	return string(b)
 }
 
-var enrollWorker = []string{"enroll", "app-db", "--unit", "worker.service", "--", "/usr/local/libexec/worker", "--serve"}
+var enrollWorker = []string{"add", "app-db", "--unit", "worker.service", "--", "/usr/local/libexec/worker", "--serve"}
 
 func TestMacEnrollNeedsAProgramAndOneService(t *testing.T) {
-	for name, args := range map[string][]string{
-		"no program":      {"enroll", "app-db", "--unit", "worker.service"},
-		"a relative path": {"enroll", "app-db", "--unit", "worker.service", "--", "worker"},
-		"two units":       {"enroll", "app-db", "--unit", "a.service", "--unit", "b.service", "--", "/bin/true"},
-		"a bad name":      {"enroll", "app-db", "--unit", "Worker.service", "--", "/bin/true"},
-		"a systemd name":  {"enroll", "app-db", "--unit", "nginx.timer", "--", "/bin/true"},
-		"two connections": {"enroll", "a", "b", "--unit", "w.service", "--", "/bin/true"},
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no program":      {[]string{"add", "app-db", "--unit", "worker.service"}, "name the program the service runs after --"},
+		"a relative path": {[]string{"add", "app-db", "--unit", "worker.service", "--", "worker"}, "name the program the service runs after --"},
+		"two units":       {[]string{"add", "app-db", "--unit", "a.service", "--unit", "b.service", "--", "/bin/true"}, "is one --unit <name>.service"},
+		"a bad name":      {[]string{"add", "app-db", "--unit", "Worker.service", "--", "/bin/true"}, "service enroll:"},
+		"a systemd name":  {[]string{"add", "app-db", "--unit", "nginx.timer", "--", "/bin/true"}, "service enroll:"},
+		"two connections": {[]string{"add", "a", "b", "--unit", "w.service", "--", "/bin/true"}, "accepts 1 arg(s), received 2"},
 	} {
 		f, m := macFixture(t)
-		err := f.run(t, args...)
-		if err == nil {
-			t.Errorf("%s: accepted", name)
+		err := f.run(t, c.args...)
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", name, err, c.want)
 		}
 		if len(m.events) != 0 {
 			t.Errorf("%s: touched the system: %v", name, m.events)

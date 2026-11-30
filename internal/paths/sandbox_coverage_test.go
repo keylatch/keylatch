@@ -28,7 +28,7 @@ var stateFuncs = map[string]func(Lookup) string{
 }
 
 // socketFuncs are deliberately not denied.
-var socketFuncs = []string{"ControlSocket", "BrokerSocket", "SSHAgentSocket"}
+var socketFuncs = []string{"ControlSocket", "BrokerSocket"}
 
 func covered(denies []string, p string) bool {
 	for _, d := range denies {
@@ -63,7 +63,7 @@ func TestSandboxReadDeniesCoverEveryStatePath(t *testing.T) {
 	for _, m := range regexp.MustCompile(`env\("(KEYLATCH_[A-Z_]+)"\)`).FindAllStringSubmatch(string(src), -1) {
 		overrides[m[1]] = filepath.Join(string(filepath.Separator)+"moved", strings.ToLower(m[1]))
 	}
-	for _, name := range []string{"KEYLATCH_SOCKET", "KEYLATCH_BROKER_SOCKET", "KEYLATCH_SSH_AGENT_SOCKET", "KEYLATCH_CONFIG_DIR"} {
+	for _, name := range []string{"KEYLATCH_SOCKET", "KEYLATCH_BROKER_SOCKET", "KEYLATCH_CONFIG_DIR"} {
 		delete(overrides, name)
 	}
 	for label, lookup := range map[string]Lookup{
@@ -117,7 +117,7 @@ func TestSandboxReadDeniesPerOSAndSocketsStayReachable(t *testing.T) {
 		assert.Contains(t, denies, "/etc/keylatch/root.cred")
 	}
 	assert.NotContains(t, denies, "/etc/keylatch", "proxy-ca.pem stays readable")
-	for _, sock := range []string{BrokerSocket(lookup), ControlSocket(lookup), SSHAgentSocket(lookup)} {
+	for _, sock := range []string{BrokerSocket(lookup), ControlSocket(lookup)} {
 		assert.False(t, covered(denies, sock), "%s must stay reachable", sock)
 	}
 	// The macOS layout, whatever the host: the socket is not under any denied entry.

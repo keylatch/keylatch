@@ -164,7 +164,10 @@ func encode(value string, args []string) {
 	}
 }
 
-// gateway sends one request to the gateway URL the child was given.
+// gateway sends one request to the gateway URL the child was given and says
+// what the SDK key variable holds: "session" when it is the gateway session
+// token (an SDK that honours its base URL variable gets it), "" when unset,
+// "other" for anything else, such as a provider key.
 func gateway() {
 	req, err := http.NewRequest(http.MethodGet, os.Getenv("KEYLATCH_GATEWAY_URL")+"/probe", nil)
 	if err != nil {
@@ -179,7 +182,14 @@ func gateway() {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	fmt.Printf("%s|%s\n", body, os.Getenv("OPENROUTER_API_KEY"))
+	key := "other"
+	switch v := os.Getenv("OPENROUTER_API_KEY"); {
+	case v == "":
+		key = ""
+	case v == os.Getenv("KEYLATCH_GATEWAY_TOKEN"):
+		key = "session"
+	}
+	fmt.Printf("%s|%s\n", body, key)
 }
 
 // hidden reports whether path can be listed or read.

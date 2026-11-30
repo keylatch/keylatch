@@ -8,8 +8,6 @@ import (
 	"github.com/keylatch/keylatch/internal/agent"
 	"github.com/keylatch/keylatch/internal/agentsnippet"
 	"github.com/keylatch/keylatch/internal/exitcode"
-	"github.com/keylatch/keylatch/internal/harness"
-	"github.com/keylatch/keylatch/internal/harness/installer"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/spf13/cobra"
 )
@@ -18,15 +16,9 @@ import (
 func newAgentSetupCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup <agent>",
-		Short: "Install keylatch integration for an AI agent (coding agents: use agent install)",
+		Short: "Install keylatch integration for an AI agent that is not a coding-agent harness",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			if d, ok := harness.Resolve(args[0]); ok {
-				fmt.Fprintf(c.ErrOrStderr(), "Warning: keylatch setup agent is deprecated for coding agents; use keylatch setup agent %s --mcp.\n", d.ID)
-				dryRun, _ := c.Flags().GetBool("dry-run")
-				diff, _ := c.Flags().GetBool("diff")
-				return runHarnessInstall(c, []string{d.ID}, installFlags{dryRun: dryRun || diff, parts: installer.Parts{MCP: true}})
-			}
 			ctx := c.Context()
 			cfg := loadCLIConfig(c)
 			store := newDispatchedStore(cfg, llmcontext.DefaultLookup)

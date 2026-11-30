@@ -72,9 +72,8 @@ func newMigrateFixture(t *testing.T) *migrateFixture {
 		return f.store, nil
 	}
 	t.Cleanup(func() { migrateEnv, openMigrateStore = prevEnv, prevOpen })
-	out, err := runMigrateCLI(t, "", "inventory", "--map", mapFile, "--out", f.plan)
-	if err != nil {
-		t.Fatalf("inventory: %v\n%s", err, out)
+	if r := cdExec(t, newMigrateInventoryCmd(), nil, "--map", mapFile, "--out", f.plan); r.e != nil {
+		t.Fatalf("inventory: %v\n%s%s", r.e, r.out, r.err)
 	}
 	return f
 }
@@ -86,7 +85,7 @@ func runMigrateCLI(t *testing.T, stdin string, args ...string) (string, error) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetIn(strings.NewReader(stdin))
-	cmd.SetArgs(append([]string{"migrate"}, args...))
+	cmd.SetArgs(append([]string{"setup", "vault"}, args...))
 	err := cmd.ExecuteContext(context.Background())
 	return out.String(), err
 }

@@ -56,16 +56,3 @@ func TestControlSocket(t *testing.T) {
 		t.Errorf("default: got %q, want %q", got, want)
 	}
 }
-
-func TestSSHAgentSocket(t *testing.T) {
-	if got := paths.SSHAgentSocket(fixedLookup(map[string]string{"KEYLATCH_SSH_AGENT_SOCKET": "/a/agent.sock"})); got != "/a/agent.sock" {
-		t.Errorf("override: got %q", got)
-	}
-	if runtime.GOOS == "windows" {
-		// The agent is a Unix-socket listener that keylatchd leaves off on Windows.
-		return
-	}
-	if got, want := paths.SSHAgentSocket(fixedLookup(map[string]string{"XDG_RUNTIME_DIR": "/run/u"})), filepath.Join("/run/u", "keylatch", "ssh-agent.sock"); got != want {
-		t.Errorf("default: got %q, want %q", got, want)
-	}
-}

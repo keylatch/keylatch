@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"golang.org/x/term"
 
@@ -44,91 +43,27 @@ func newKeyringRotateTermCmd() *cobra.Command {
 	}
 }
 
-// buildKEK constructs a KEK from a spec string.
-// For the passphrase spec, the salt is loaded from the existing keyring file.
-// Use buildKEKWithSalt when the salt is already known (e.g. during init).
-func buildKEK(ctx context.Context, spec string) (filebe.KEK, error) {
-	if spec == "passphrase" || spec == "" {
-		// Load the keyring file to obtain the persisted salt.
-		krPath := paths.ResolveKeyringPath(os.Getenv)
-		data, err := os.ReadFile(krPath)
-		if err != nil {
-			return nil, fmt.Errorf("passphrase KEK: read keyring for salt: %w", err)
-		}
-		var kf keyring.KeyringFile
-		if err := json.Unmarshal(data, &kf); err != nil {
-			return nil, fmt.Errorf("passphrase KEK: parse keyring: %w", err)
-		}
-		if len(kf.Salt) == 0 {
-			return nil, fmt.Errorf("passphrase KEK: keyring file missing salt")
-		}
-		return buildKEKWithSalt(ctx, spec, kf.Salt)
-	}
-	return buildKEKWithSalt(ctx, spec, nil)
-}
-
-// buildKEKWithSalt constructs a KEK from a spec string using an explicit salt.
-// salt is only used for the "passphrase" spec; other specs ignore it.
-// Supported specs: "passphrase", "keychain", "op:<vault>/<item>/<field>",
-// "bw:<id>/<field>", "age-env".
+// buildKEKWithSalt constructs the passphrase KEK for a keyring whose salt is
+// known. The only spec is "passphrase" (or empty).
 //
 // The KEYLATCH_PASSPHRASE env-var read path is deleted. Passphrase
-// input is accepted only via TTY (interactive prompt) or stdin pipe (@-).
+// input is accepted only via TTY (interactive prompt) or stdin pipe.
 // No code in this function reads KEYLATCH_PASSPHRASE.
 func buildKEKWithSalt(_ context.Context, spec string, salt []byte) (filebe.KEK, error) {
-	switch {
-	case spec == "passphrase" || spec == "":
-		// KEYLATCH_PASSPHRASE env var is NOT read here.
-		// Passphrase must come from TTY or stdin pipe — read from os.Stdin.
-		pass, err := readPassphrase()
-		if err != nil {
-			return nil, fmt.Errorf("passphrase KEK: read passphrase: %w", err)
-		}
-		if len(pass) == 0 {
-			return nil, fmt.Errorf("passphrase KEK: empty passphrase")
-		}
-		if len(salt) == 0 {
-			return nil, fmt.Errorf("passphrase KEK: salt must not be empty")
-		}
-		k, err := filebe.PassphraseKEK(pass, salt, argon2.Recommended2026)
-		if err != nil {
-			return nil, err
-		}
-		return k, nil
-	case spec == "keychain":
-		return filebe.KeychainKEK("keylatch-dek")
-	case spec == "age-env":
-		if len(salt) == 0 {
-			// Fall back to loading from the keyring file.
-			krPath := paths.ResolveKeyringPath(os.Getenv)
-			data, err := os.ReadFile(krPath)
-			if err != nil {
-				return nil, fmt.Errorf("age-env: read keyring for salt: %w", err)
-			}
-			var kf keyring.KeyringFile
-			if err := json.Unmarshal(data, &kf); err != nil {
-				return nil, fmt.Errorf("age-env: parse keyring: %w", err)
-			}
-			salt = kf.Salt
-		}
-		return filebe.EnvAgeIdentityKEK(salt)
-	case strings.HasPrefix(spec, "op:"):
-		// parse "op:<vault>/<item>/<field>"
-		parts := strings.SplitN(strings.TrimPrefix(spec, "op:"), "/", 3)
-		if len(parts) != 3 {
-			return nil, fmt.Errorf("op KEK spec must be op:<vault>/<item>/<field>")
-		}
-		return filebe.OPKEK(parts[0], parts[1], parts[2])
-	case strings.HasPrefix(spec, "bw:"):
-		// parse "bw:<itemID>/<field>"
-		parts := strings.SplitN(strings.TrimPrefix(spec, "bw:"), "/", 2)
-		if len(parts) != 2 {
-			return nil, fmt.Errorf("bw KEK spec must be bw:<itemID>/<field>")
-		}
-		return filebe.BWKEK(parts[0], parts[1])
-	default:
+	if spec != "passphrase" && spec != "" {
 		return nil, fmt.Errorf("unsupported KEK spec: %q", spec)
 	}
+	pass, err := readPassphrase()
+	if err != nil {
+		return nil, fmt.Errorf("passphrase KEK: read passphrase: %w", err)
+	}
+	if len(pass) == 0 {
+		return nil, fmt.Errorf("passphrase KEK: empty passphrase")
+	}
+	if len(salt) == 0 {
+		return nil, fmt.Errorf("passphrase KEK: salt must not be empty")
+	}
+	return filebe.PassphraseKEK(pass, salt, argon2.Recommended2026)
 }
 
 // readPassphrase reads a passphrase from a TTY (masked) or any non-TTY stdin

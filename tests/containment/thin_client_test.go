@@ -208,8 +208,8 @@ func TestRunGatewayByBareNameInsideSandbox(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run gateway: exit %d stdout=%q stderr=%q", code, out, errOut)
 	}
-	if strings.TrimSpace(out) != "gateway-reached|" {
-		t.Fatalf("child output %q: want the gateway body and no provider key", out)
+	if strings.TrimSpace(out) != "gateway-reached|session" {
+		t.Fatalf("child output %q: want the gateway body and the session token, never a provider key, in the SDK key variable", out)
 	}
 	select {
 	case auth := <-e.auth:

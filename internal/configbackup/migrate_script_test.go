@@ -32,7 +32,11 @@ func TestMigrationScriptWritesAnArchiveDecodeAccepts(t *testing.T) {
 
 	script, err := filepath.Abs("../../scripts/oneoff/migrate-runtime-names.sh")
 	require.NoError(t, err)
-	res, err := exec.Command("bash", script, "--archive", in, "--out", out).CombinedOutput()
+	// Relative archive names: GNU tar on Windows reads the "C:" of an absolute
+	// path as a remote host.
+	cmd := exec.Command("bash", script, "--archive", "old.tar", "--out", "new.tar")
+	cmd.Dir = dir
+	res, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(res))
 
 	a, err := ReadFile(out)

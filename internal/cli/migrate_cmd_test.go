@@ -120,7 +120,7 @@ func runMigrate(t *testing.T, to envelope.Algorithm) (string, error) {
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
-	root.SetArgs([]string{"migrate", "cipher", "--to", string(to)})
+	root.SetArgs([]string{"config", "keys", "rotate", "--to", string(to)})
 	err := root.ExecuteContext(context.Background())
 	return out.String(), err
 }

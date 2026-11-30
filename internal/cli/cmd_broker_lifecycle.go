@@ -50,21 +50,31 @@ func brokerRemoveCommands() ([][]string, error) {
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
 }
 
+// processElevated reports whether this process is root, or an elevated
+// administrator on Windows; tests replace it.
+var processElevated = elevated
+
 // canRunPrivileged reports whether this process may change system services.
-// Windows reports the refusal when a command runs.
-func canRunPrivileged() bool {
-	return runtime.GOOS == "windows" || brokerEuid() == 0
+func canRunPrivileged() bool { return processElevated() }
+
+// privilegeWords names who runs the steps and how the steps are offered.
+func privilegeWords() (who, how string) {
+	if runtime.GOOS == "windows" {
+		return "an administrator", "from an elevated prompt"
+	}
+	return "root", "as root, or re-run with sudo"
 }
 
 // runPrivileged runs the commands when this process has the privilege to, and
 // prints them for the person to run as root or administrator otherwise.
 func runPrivileged(c *cobra.Command, cmds [][]string) error {
 	if !canRunPrivileged() {
-		fmt.Fprintln(c.OutOrStdout(), "this needs root; run these as root, or re-run with sudo:")
+		who, how := privilegeWords()
+		fmt.Fprintf(c.OutOrStdout(), "this needs %s; run these %s:\n", who, how)
 		for _, cmd := range cmds {
 			fmt.Fprintf(c.OutOrStdout(), "  %s\n", strings.Join(cmd, " "))
 		}
-		return NewSecurityBlock("broker: not running as root")
+		return NewSecurityBlock("broker: not running as %s", who)
 	}
 	for _, cmd := range cmds {
 		fmt.Fprintf(c.OutOrStdout(), "+ %s\n", strings.Join(cmd, " "))
@@ -127,7 +137,8 @@ in-user install (needs your presence), so Keylatch keeps working without it.`,
 					// The export ran as this user; removing the service is the
 					// part that needs root, so it is left to the person.
 					fmt.Fprintln(c.OutOrStdout(), "the secrets are copied into your in-user install; the broker is still installed.")
-					fmt.Fprintln(c.OutOrStdout(), "to remove its service, run these as root:")
+					who, _ := privilegeWords()
+					fmt.Fprintf(c.OutOrStdout(), "to remove its service, run these as %s:\n", who)
 					for _, cmd := range remove {
 						fmt.Fprintf(c.OutOrStdout(), "  %s\n", strings.Join(cmd, " "))
 					}
