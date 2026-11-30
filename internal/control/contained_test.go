@@ -516,7 +516,7 @@ func TestContainedRunTellsTheCallerWhatToApproveBeforeItStarts(t *testing.T) {
 	w := newContainedWorld(t)
 	w.decide = func(enforce.Request) enforce.Decision { return enforce.Decision{Allow: true} }
 	w.srv.cfg.Approve = func(_ context.Context, r ApprovalRequest) (string, error) {
-		r.Notify("waiting: run `keylatch approve apv_x`\n")
+		r.Notify("waiting: run `keylatch policy approvals --approve apv_x`\n")
 		return "apv_x", nil
 	}
 	conn := w.connect(context.Background())
@@ -526,7 +526,7 @@ func TestContainedRunTellsTheCallerWhatToApproveBeforeItStarts(t *testing.T) {
 	require.NoError(t, readFrame(r, &notice, maxFrame))
 	assert.True(t, notice.More)
 	assert.Nil(t, notice.Session, "a message before the run starts is not the start")
-	assert.Contains(t, string(notice.Stderr), "keylatch approve apv_x")
+	assert.Contains(t, string(notice.Stderr), "keylatch policy approvals --approve apv_x")
 	require.NoError(t, readFrame(r, &started, maxFrame))
 	require.NotNil(t, started.Session)
 	assert.Equal(t, "contained", started.Session.Runtime)

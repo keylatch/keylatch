@@ -3,7 +3,7 @@
 # Usage and the full walkthrough: docs/docker.md. In short:
 #   1. Put the four secret files in ./secrets (see docs/docker.md).
 #   2. export KEYLATCH_VERSION=<a release, e.g. 1.4.2>   (pin it; see "Tags")
-#   3. docker compose run --rm keylatch bootstrap --backend bw
+#   3. docker compose run --rm keylatch setup --backend bw
 #   4. docker compose up -d
 #   5. docker compose exec -it keylatch keylatch gateway token create <agent> --allow <capability>
 #

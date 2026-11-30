@@ -16,7 +16,7 @@ import (
 
 // platformsNativePresence checks the unsigned Windows broker: the service runs
 // as its virtual account, the secure-prompt helper is an on-demand LocalSystem
-// service that only the keylatch service may start, a request with nobody to
+// service that only the keylatch broker service may start, a request with nobody to
 // answer the prompt is refused within the timeout, and an install over the
 // running broker (an upgrade) leaves the device root usable.
 func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
@@ -46,7 +46,7 @@ func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
 var acePrincipal = regexp.MustCompile(`\(([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*)\)`)
 
 // promptHelperInstalled checks the helper service's account, start type and
-// access control: SYSTEM, administrators and the keylatch service's SID, nobody
+// access control: SYSTEM, administrators and the keylatch broker service's SID, nobody
 // else.
 func promptHelperInstalled(t *testing.T) {
 	out, err := exec.Command("sc.exe", "qc", "keylatch-prompt").CombinedOutput()
@@ -74,14 +74,14 @@ func promptHelperInstalled(t *testing.T) {
 		case trustee == svcSID:
 			sawService = true
 			if m[1] != "A" || !strings.Contains(m[3], "RP") || strings.Contains(m[3], "DC") || strings.Contains(m[3], "GA") {
-				t.Errorf("the keylatch service's ACE %q is not just start, stop and query", m[0])
+				t.Errorf("the keylatch broker service's ACE %q is not just start, stop and query", m[0])
 			}
 		default:
 			t.Errorf("%s has access to the prompt helper service: %s", trustee, sd)
 		}
 	}
 	if !sawService {
-		t.Fatalf("the keylatch service's SID %s has no right to start the prompt helper: %s", svcSID, sd)
+		t.Fatalf("the keylatch broker service's SID %s has no right to start the prompt helper: %s", svcSID, sd)
 	}
 }
 

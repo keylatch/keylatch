@@ -86,7 +86,7 @@ func TestHelperIgnoresAnyoneButTheKeylatchService(t *testing.T) {
 		t.Fatalf("another account's connection = %v", err)
 	}
 	if a.asks != 0 {
-		t.Fatal("the helper showed a prompt for a client that is not the keylatch service")
+		t.Fatal("the helper showed a prompt for a client that is not the keylatch broker service")
 	}
 }
 

@@ -56,7 +56,7 @@ func TestWindowsProbeCall(t *testing.T) {
 	}
 }
 
-// TestWindowsProbeHarness is the fake harness `keylatch launch` starts. It asks
+// TestWindowsProbeHarness is the fake harness `keylatch run --agent` starts. It asks
 // the broker itself, runs a child that asks, and tries to start a child outside
 // its job with CREATE_BREAKAWAY_FROM_JOB.
 func TestWindowsProbeHarness(t *testing.T) {
@@ -90,7 +90,7 @@ func probeLine(out, label string) (string, bool) {
 }
 
 // TestWindowsLaunchedAgentIsInTheBrokersJob launches a fake harness with
-// `keylatch launch` and asserts the broker refuses a privileged request from
+// `keylatch run --agent` and asserts the broker refuses a privileged request from
 // the harness and from its child, that a child cannot break away from the
 // job, and that the user's own processes, and another user's, are not agents.
 func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {

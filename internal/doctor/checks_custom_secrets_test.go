@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -57,21 +58,15 @@ func TestCheckCustomSecrets(t *testing.T) {
 	assert.NotEmpty(t, st.Fix)
 }
 
-func TestCheckCustomSecretsReportsPending(t *testing.T) {
+func TestCheckCustomSecretsReportsDroppedPending(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "custom-secrets.json")
-	proposal := customsecret.Secret{
-		Name: "acme", Hosts: []string{"api.acme.example"}, Paths: []string{"/"},
-		Injection: customsecret.Injection{Kind: customsecret.InjectQuery, Name: "k"},
-	}
-	require.NoError(t, proposal.Normalize())
-	require.NoError(t, customsecret.Add(path, customsecret.Secret{
-		Name: "acme", Status: customsecret.StatusPending, CreatedAt: time.Now(), Proposed: &proposal, NewValue: true,
-	}))
+	legacy := `{"secrets":[{"name":"acme","hosts":[],"paths":[],"injection":{"kind":""},"created_at":"2026-01-01T00:00:00Z","status":"pending","proposed":{"name":"acme"},"new_value":true}]}`
+	require.NoError(t, os.WriteFile(path, []byte(legacy), 0o600))
 
 	st := checkCustomSecrets(customSecretsEnv(path))(context.Background())
 	assert.True(t, st.OK)
 	assert.True(t, st.Warn)
-	assert.Contains(t, st.Detail, "pending approval")
-	assert.Contains(t, st.Detail, "api.acme.example")
-	assert.Contains(t, st.Fix, "secret approve")
+	assert.Contains(t, st.Detail, "dropped")
+	assert.Contains(t, st.Detail, "acme")
+	assert.Contains(t, st.Fix, "connection add")
 }

@@ -48,7 +48,7 @@ func TestAgentPeerFollowsPinnedAncestryOutOfTheScope(t *testing.T) {
 	registerBound(t, s)
 	fakeProcs(s, map[int]fakeProc{
 		1:   {0, 1},
-		100: {1, 5},   // keylatch launch
+		100: {1, 5},   // keylatch run --agent
 		101: {100, 6}, // harness, in the scope
 		102: {101, 7}, // moved itself into another delegated cgroup
 		103: {102, 8}, // its child

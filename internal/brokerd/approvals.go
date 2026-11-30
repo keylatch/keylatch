@@ -112,7 +112,7 @@ func (a *admin) decideApproval(ctx context.Context, peer control.Peer, res calle
 		action, event = presence.ActionDeny, audit.ActionApprovalDenied
 	}
 	summary := approval.Summary(ar)
-	if err := a.s.keyPresence(a.p.uid)(ctx, peer, action, summary); err != nil {
+	if err := a.s.peerPresence(a.p.uid)(ctx, peer, action, summary); err != nil {
 		return presenceFailure(err)
 	}
 	if err := ctx.Err(); err != nil {

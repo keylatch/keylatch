@@ -81,7 +81,7 @@ func TestDoctorInUserWarnWhenBrokerAvailable(t *testing.T) {
 		t.Fatalf("in-user row = %+v", mode)
 	}
 	if brokerAvailable() {
-		if !mode.Warn || !strings.Contains(mode.Fix, "broker install") {
+		if !mode.Warn || !strings.Contains(mode.Fix, "setup broker") {
 			t.Fatalf("in-user mode must warn and name the install command: %+v", mode)
 		}
 	} else if mode.Warn {

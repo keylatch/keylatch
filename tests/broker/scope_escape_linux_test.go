@@ -78,7 +78,7 @@ func TestBrokerCallerHelper(t *testing.T) {
 }
 
 // TestLinuxLaunchedAgentCannotLeaveItsScope launches a fake harness with
-// `keylatch launch`, lets a process in it move itself to another cgroup, and
+// `keylatch run --agent`, lets a process in it move itself to another cgroup, and
 // asserts the broker still treats it as an agent, as it does a double-forked
 // child whose parent is gone.
 func TestLinuxLaunchedAgentCannotLeaveItsScope(t *testing.T) {

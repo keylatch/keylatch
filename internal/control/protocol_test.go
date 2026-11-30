@@ -33,12 +33,12 @@ func TestSessionTicketMakesACallerAnAgent(t *testing.T) {
 	}
 	c, _ := NewClient(lookupOf(cfg))
 	c.ticket = raw
-	resp, err := c.Exec(nil, "status", nil)
+	resp, err := c.Exec(nil, "doctor", nil)
 	if err != nil || resp.Kind != KindAgent {
 		t.Fatalf("ticket holder = %+v %v", resp, err)
 	}
 	c.ticket = "not-a-ticket"
-	if resp, _ := c.Exec(nil, "status", nil); resp.Kind != KindHuman {
+	if resp, _ := c.Exec(nil, "doctor", nil); resp.Kind != KindHuman {
 		t.Fatalf("a bad ticket must change nothing, got %s", resp.Kind)
 	}
 }

@@ -313,7 +313,7 @@ func TestMacRegisterRefusesALauncherUnderLaunchd(t *testing.T) {
 	srv.f.table.add(400, 1, 1)
 	id := strings.Repeat("c3", 8)
 	r := srv.ext.register(nil, srv.peer(400), callerkind.Result{}, id, "")
-	if r.OK || r.Code != brokerapi.CodeUnavailable || r.Error != "keylatch launch must run from a terminal session" {
+	if r.OK || r.Code != brokerapi.CodeUnavailable || r.Error != "keylatch run --agent must run from a terminal session" {
 		t.Fatalf("a launcher under launchd registered: %+v", r)
 	}
 	if srv.f.m.live(id) {

@@ -299,20 +299,6 @@ func TestMintedRunIsRefusedByPolicy(t *testing.T) {
 	}
 }
 
-func TestMintToStdoutStaysRefusedForAgents(t *testing.T) {
-	g := startGitHubDaemon(t, agentPolicy())
-	g.env["CLAUDECODE"] = "1"
-	var out, errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookupOf(g.env),
-		[]string{"mint", "github-app", "--repo", "example-org/app", "--permission", "contents=write", "--format", "json"}, IO{Out: &out, ErrOut: &errOut})
-	if !handled || code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "not available to agent callers") {
-		t.Fatalf("handled=%v code=%d stdout=%q stderr=%q", handled, code, out.String(), errOut.String())
-	}
-	if len(g.api.Mints()) != 0 {
-		t.Error("a refused mint reached GitHub")
-	}
-}
-
 func TestMintedTemplateCannotBeServedWithoutMinting(t *testing.T) {
 	env, _, _ := startPlaceholderDaemon(t)
 	c, err := NewClient(lookupOf(env))

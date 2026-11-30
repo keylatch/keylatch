@@ -81,7 +81,7 @@ while ! grep -q PROBE "$dir/lost.out" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.
 cat "$dir/lost.out"
 `
 
-// TestMacLaunchedAgentIsAnAgent launches a fake harness with `keylatch launch`
+// TestMacLaunchedAgentIsAnAgent launches a fake harness with `keylatch run --agent`
 // and asserts the broker refuses a privileged request from the harness, from
 // its child and from a double-forked grandchild reparented to launchd, while a
 // plain process of the same user and one of another user get a reply that is

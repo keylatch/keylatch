@@ -15,7 +15,7 @@ import (
 )
 
 // ErrNotRoot means the installer was not run with root privileges.
-var ErrNotRoot = errors.New("broker install changes system files and needs root: run 'sudo keylatch broker install'")
+var ErrNotRoot = errors.New("broker install changes system files and needs root: run 'sudo keylatch setup broker'")
 
 // Runner runs a host command with optional standard input.
 type Runner interface {

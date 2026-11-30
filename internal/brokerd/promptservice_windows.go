@@ -23,7 +23,7 @@ const (
 )
 
 // ServePromptHelper runs the helper until ctx ends or it has been idle: it
-// answers prompt requests from the keylatch service on PromptPipe.
+// answers prompt requests from the keylatch broker service on PromptPipe.
 func ServePromptHelper(ctx context.Context) error {
 	self, err := os.Executable()
 	if err != nil {

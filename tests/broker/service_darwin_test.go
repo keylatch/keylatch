@@ -147,7 +147,7 @@ func installMacProbes(t *testing.T, b *brokertest.Broker, names ...string) {
 }
 
 // allowSudo lets the suite's user change the system the way an administrator
-// running `sudo keylatch service enroll` does, for the length of the test.
+// running `sudo keylatch broker service add` does, for the length of the test.
 func allowSudo(t *testing.T, b *brokertest.Broker) {
 	t.Helper()
 	const file = "/etc/sudoers.d/keylatch-service-test"

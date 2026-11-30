@@ -14,7 +14,7 @@ import (
 )
 
 // newApprover wires approvals for runs that need one: the daemon opens a
-// request that carries the exact plan, `keylatch approve <token>` decides it
+// request that carries the exact plan, `keylatch policy approvals --approve <token>` decides it
 // with a signature only the approver's passphrase can make, and the daemon
 // starts the run only when the signed decision names this plan.
 func newApprover(env llmcontext.Lookup, em audit.Emitter) control.Approver {

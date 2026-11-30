@@ -34,7 +34,7 @@ func presenceRightRow(b BrokerState) Status {
 	if b.PresenceRight != "" {
 		st.Warn = true
 		st.Detail = "presence is refused until the right is restored: " + b.PresenceRight
-		st.Fix = "Run: sudo keylatch broker install"
+		st.Fix = "Run: sudo keylatch setup broker"
 	}
 	return st
 }

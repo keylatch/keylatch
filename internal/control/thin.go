@@ -40,7 +40,7 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 	if !ok {
 		return 0, false
 	}
-	if verb == "call" && remoteFlag(rest) {
+	if verb == "run" && hasFlag(rest, "--action") && remoteFlag(rest) {
 		return 0, false
 	}
 	if verb == gitCredentialVerb {
@@ -49,7 +49,8 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 	if verb == dockerCredentialVerb {
 		return RunDockerCredential(lookup, rest, streams), true
 	}
-	if !IsServedVerb(verb) && verb != KeyVerb && !isPolicyCheck(verb, rest) {
+	route := RouteOf(verb, rest)
+	if route == RouteLocal {
 		return 0, false
 	}
 	client, err := NewClient(lookup)
@@ -61,13 +62,7 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 		return 0, false
 	}
 
-	if verb == KeyVerb {
-		if len(rest) > 0 && rest[0] == "agent" {
-			return runKeyAgent(ctx, client, rest[1:], streams), true
-		}
-		return runKey(client, rest, streams), true
-	}
-	if verb == "run" && !slices.Contains(rest, "--dry-run") {
+	if route == RouteSession {
 		return runThroughDaemon(ctx, client, lookup, rest, streams), true
 	}
 
@@ -85,8 +80,8 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 	return report(resp, streams), true
 }
 
-// remoteFlag reports that a call names a remote broker, which the CLI runs
-// itself over the network. Only a flag before "--" counts, and only for call:
+// remoteFlag reports that a run --action names a remote broker, which the CLI runs
+// itself over the network. Only a flag before "--" counts, and only for run --action:
 // a command line that carries --remote elsewhere is still served as usual.
 func remoteFlag(args []string) bool {
 	for _, a := range args {
@@ -98,12 +93,6 @@ func remoteFlag(args []string) bool {
 		}
 	}
 	return false
-}
-
-// isPolicyCheck reports whether the invocation asks what policy would decide,
-// which only reads policy and so goes through the daemon.
-func isPolicyCheck(verb string, rest []string) bool {
-	return verb == "policy" && len(rest) > 0 && rest[0] == "check"
 }
 
 // report writes a daemon reply to the caller's streams and returns the exit code.

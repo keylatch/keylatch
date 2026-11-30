@@ -41,7 +41,6 @@ const (
 	infoAuditSeal   = "keylatch/audit-seal/v1"
 	infoTokenHMAC   = "keylatch/token-hmac/v1" //nolint:gosec // G101: a domain separator
 	infoRootWrap    = "keylatch/root-wrap/v1"
-	infoSyncHMAC    = "keylatch/sync-hmac/v1"    //nolint:gosec // G101: a domain separator
 	infoServiceHMAC = "keylatch/service-hmac/v1" //nolint:gosec // G101: a domain separator
 
 	rootMinLen = 32
@@ -304,16 +303,6 @@ func (h *Hierarchy) TokenKeyFor(partition string) ([]byte, error) {
 	return derive(k.Seed(), salt("token", partition), infoTokenHMAC), nil
 }
 
-// KeyPolicyKeyFor seals one partition's key-operation allowlist independently of session tokens.
-func (h *Hierarchy) KeyPolicyKeyFor(partition string) ([]byte, error) {
-	k, err := h.Signer(TokenSigning)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(k)
-	return derive(k.Seed(), salt("key-policy", partition), "keylatch/key-policy-hmac/v1"), nil
-}
-
 // ApprovalSignerFor signs presence-verified decisions for exactly one partition.
 func (h *Hierarchy) ApprovalSignerFor(partition string) (ed25519.PrivateKey, error) {
 	k, err := h.Signer(TokenSigning)
@@ -324,18 +313,6 @@ func (h *Hierarchy) ApprovalSignerFor(partition string) (ed25519.PrivateKey, err
 	seed := derive(k.Seed(), salt("approval", partition), "keylatch/approval-signing/v1")
 	defer clear(seed)
 	return ed25519.NewKeyFromSeed(seed), nil
-}
-
-// SyncKeyFor returns the 32-byte key the keyed hashes of one partition's sync
-// writes are computed with. The daemon alone holds it, so a value is compared
-// with what was written without a plain hash ever existing.
-func (h *Hierarchy) SyncKeyFor(partition string) ([]byte, error) {
-	k, err := h.Signer(TokenSigning)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(k)
-	return derive(k.Seed(), salt("sync", partition), infoSyncHMAC), nil
 }
 
 // ServiceKeyFor returns the 32-byte key service capabilities of one partition

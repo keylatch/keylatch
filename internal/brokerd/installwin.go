@@ -34,20 +34,20 @@ const (
 	// PromptServiceArg is the argument the service's command line carries, so
 	// the daemon binary runs as the helper instead of the broker.
 	PromptServiceArg = "keylatch-prompt-service"
-	// PromptPipe is the helper's pipe. Only SYSTEM and the keylatch service can
+	// PromptPipe is the helper's pipe. Only SYSTEM and the keylatch broker service can
 	// open it.
 	PromptPipe = `\\.\pipe\keylatch-prompt`
 )
 
 // PromptPipeSDDL is the security descriptor of the helper's pipe: SYSTEM, and
-// the keylatch service with read and write on the data stream. No user can open
+// the keylatch broker service with read and write on the data stream. No user can open
 // it.
 func PromptPipeSDDL(keylatchServiceSID string) string {
 	return "D:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
 }
 
 // PromptServiceSDDL is the security descriptor of the helper's service: SYSTEM
-// and administrators manage it, and only the keylatch service may query, start
+// and administrators manage it, and only the keylatch broker service may query, start
 // and stop it.
 func PromptServiceSDDL(keylatchServiceSID string) string {
 	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPWP;;;" + keylatchServiceSID + ")"
@@ -174,7 +174,7 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 }
 
 // installPromptHelper registers the on-demand LocalSystem service that shows the
-// password prompt on the secure desktop. The keylatch service starts it for
+// password prompt on the secure desktop. The keylatch broker service starts it for
 // each request; nothing else may start or stop it but an administrator. It is
 // not started here.
 func (in *WindowsInstaller) installPromptHelper(res *InstallResult, daemon, svcSID string) error {

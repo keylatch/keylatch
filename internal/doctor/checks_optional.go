@@ -147,7 +147,7 @@ func checkACLKeychainUnlock() Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  fmt.Sprintf("keychain ACL: could not open keychain backend: %v", err),
-				Fix:     "Run `keylatch keychain-repair-acl` to repair the ACL (re-check with `keylatch keychain-init --verify-acl`).",
+				Fix:     "Run `keylatch doctor --fix` to repair the ACL (re-check with `keylatch setup vault --verify-acl`).",
 				Tags:    []string{"acl"},
 			}
 		}
@@ -159,7 +159,7 @@ func checkACLKeychainUnlock() Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  fmt.Sprintf("keychain ACL: %v", err),
-				Fix:     "Run `keylatch keychain-repair-acl` to repair the ACL (re-check with `keylatch keychain-init --verify-acl`).",
+				Fix:     "Run `keylatch doctor --fix` to repair the ACL (re-check with `keylatch setup vault --verify-acl`).",
 				Tags:    []string{"acl"},
 			}
 		}
@@ -251,19 +251,13 @@ func checkCustomSecrets(env llmcontext.Lookup) Check {
 				Detail: fmt.Sprintf("custom secrets file unreadable: %v", err),
 				Fix:    "repair or remove " + paths.CustomSecrets(env), Tags: tags}
 		}
-		if len(secrets) == 0 {
+		pending, _ := customsecret.Pending(paths.CustomSecrets(env))
+		if len(secrets) == 0 && len(pending) == 0 {
 			return Status{Name: checkName, Section: "providers", OK: true, Detail: "no custom secrets", Tags: tags}
 		}
-		var parts, invalid, pending []string
+		var parts, invalid []string
 		for _, s := range secrets {
-			v := s.Shown()
-			parts = append(parts, fmt.Sprintf("%s [%s] (%s, %s, %s)", s.Name, s.State(), strings.Join(v.Hosts, ","), v.Kind(), v.Source()))
-			if !s.Active() || s.Proposed != nil {
-				pending = append(pending, s.Name)
-			}
-			if !s.Active() {
-				continue
-			}
+			parts = append(parts, fmt.Sprintf("%s (%s, %s, %s)", s.Name, strings.Join(s.Hosts, ","), s.Kind(), s.Source()))
 			if verr := s.Normalize(); verr != nil {
 				invalid = append(invalid, fmt.Sprintf("%s: %v", s.Name, verr))
 			}
@@ -272,13 +266,13 @@ func checkCustomSecrets(env llmcontext.Lookup) Check {
 			Detail: fmt.Sprintf("%d custom secret(s): %s", len(secrets), strings.Join(parts, "; "))}
 		if len(pending) > 0 {
 			st.Warn = true
-			st.Detail += " — awaiting owner approval, not served: " + strings.Join(pending, ", ")
-			st.Fix = "review with 'keylatch secret show <name>', then 'keylatch secret approve <name>' or 'reject <name>'"
+			st.Detail += " — dropped: an earlier release left these awaiting approval and they are no longer served: " + strings.Join(pending, ", ")
+			st.Fix = "add them again from your own terminal with 'keylatch connection add <name> --custom'"
 		}
 		if len(invalid) > 0 {
 			st.Warn = true
 			st.Detail += " — invalid and skipped by the gateway: " + strings.Join(invalid, "; ")
-			st.Fix = "keylatch secret rm <name>, then add it again"
+			st.Fix = "keylatch connection remove <name>, then add it again"
 		}
 		return st
 	}
@@ -310,7 +304,7 @@ func checkAgentGuard() Check {
 			OK:      true,
 			Warn:    true,
 			Detail:  "no agent exfiltration guard detected",
-			Fix:     "keylatch install-guard <agent>",
+			Fix:     "keylatch setup agent <agent>",
 			Tags:    []string{"guard"},
 		}
 	}
@@ -345,7 +339,7 @@ func checkNoConnections(env llmcontext.Lookup) Check {
 				Section: "providers",
 				OK:      true,
 				Detail:  "no connections configured yet (optional — not required for a healthy install)",
-				Fix:     "Run `keylatch setup` or `keylatch connect <provider>` to add your first connection.",
+				Fix:     "Run `keylatch setup` or `keylatch connection add <provider>` to add your first connection.",
 				Tags:    []string{"connections"},
 			}
 		}
@@ -429,7 +423,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 	}
 }
 
-// checkCosignInstalled is a soft check that surfaces `keylatch verify --self`.
+// checkCosignInstalled is a soft check that surfaces `cosign verify-blob --self`.
 // §4.6: doctor reports whether cosign is available for binary verification.
 func checkCosignInstalled(probe kexec.Probe) Check {
 	return func(ctx context.Context) Status {
@@ -441,7 +435,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  fmt.Sprintf("error probing cosign: %v (optional)", err),
-				Fix:     "Install cosign and run: keylatch verify --self",
+				Fix:     "Install cosign and run: cosign verify-blob --self",
 				Tags:    []string{"security", "cosign"},
 			}
 		}
@@ -452,7 +446,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  "cosign not found; binary signature cannot be verified",
-				Fix:     "Install cosign (https://docs.sigstore.dev/cosign/installation/) then run: keylatch verify --self",
+				Fix:     "Install cosign (https://docs.sigstore.dev/cosign/installation/) then run: cosign verify-blob --self",
 				Tags:    []string{"security", "cosign"},
 			}
 		}
@@ -461,7 +455,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 			Name:    "binary.cosign_verify",
 			Section: "environment",
 			OK:      true,
-			Detail:  fmt.Sprintf("cosign_bin=%s version=%s — run 'keylatch verify --self' to verify this binary", p, ver),
+			Detail:  fmt.Sprintf("cosign_bin=%s version=%s — run 'cosign verify-blob --self' to verify this binary", p, ver),
 			Tags:    []string{"security", "cosign"},
 		}
 	}
@@ -611,7 +605,7 @@ func checkBootstrapKeyring(env llmcontext.Lookup) Check {
 					Section: "environment",
 					OK:      false,
 					Detail:  fmt.Sprintf("keyring not found at %s — keylatch not bootstrapped", p),
-					Fix:     "Run `keylatch bootstrap` to initialise the keyring.",
+					Fix:     "Run `keylatch setup` to initialise the keyring.",
 					Tags:    []string{"bootstrap", "keyring"},
 				}
 			}
@@ -629,7 +623,7 @@ func checkBootstrapKeyring(env llmcontext.Lookup) Check {
 				Section: "environment",
 				OK:      false,
 				Detail:  fmt.Sprintf("keyring file is empty at %s", p),
-				Fix:     "Run `keylatch bootstrap` to reinitialise the keyring.",
+				Fix:     "Run `keylatch setup` to reinitialise the keyring.",
 				Tags:    []string{"bootstrap", "keyring"},
 			}
 		}
@@ -658,7 +652,7 @@ func checkBootstrapConfig(env llmcontext.Lookup) Check {
 					Section: "environment",
 					OK:      false,
 					Detail:  fmt.Sprintf("config not found at %s — keylatch not bootstrapped", p),
-					Fix:     "Run `keylatch bootstrap` to create the default configuration.",
+					Fix:     "Run `keylatch setup` to create the default configuration.",
 					Tags:    []string{"bootstrap", "config"},
 				}
 			}
@@ -677,7 +671,7 @@ func checkBootstrapConfig(env llmcontext.Lookup) Check {
 				Section: "environment",
 				OK:      false,
 				Detail:  fmt.Sprintf("config at %s is not valid JSON: %v", p, err),
-				Fix:     "Run `keylatch bootstrap` to recreate the default configuration.",
+				Fix:     "Run `keylatch setup` to recreate the default configuration.",
 				Tags:    []string{"bootstrap", "config"},
 			}
 		}
@@ -767,7 +761,6 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("providers", checkNoConnections(env)),
 		plain("daemon", checkGatewayRunning(env)),
 		plain("providers", checkCustomSecrets(env)),
-		plain("daemon", checkKeyOperations(env)),
 		plain("daemon", checkRelay(exec.LookPath)),
 		// Plaintext retention after run.
 		plain("daemon", checkPlaintextRetention(env)),
@@ -775,6 +768,5 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("environment", checkIntegrationMarkers()),
 	}
 	checks = append(checks, brokerChecks(env, runner, probeBroker)...)
-	checks = append(checks, syncChecks(env, probeSync)...)
 	return append(checks, serviceChecks(env, probeServices)...)
 }

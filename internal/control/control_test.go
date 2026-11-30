@@ -91,11 +91,11 @@ func startDaemonWith(t *testing.T, gatewayAddr, script string, tune func(*Config
 func TestExecServedVerbForHuman(t *testing.T) {
 	_, env := startDaemon(t, "")
 	var out, errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookupOf(env), []string{"--json", "status", "--namespace", "x"}, IO{Out: &out, ErrOut: &errOut})
+	code, handled := Handle(context.Background(), lookupOf(env), []string{"--json", "doctor", "--namespace", "x"}, IO{Out: &out, ErrOut: &errOut})
 	if !handled || code != 0 {
 		t.Fatalf("handled=%v code=%d stderr=%q", handled, code, errOut.String())
 	}
-	for _, want := range []string{"args:--json status --namespace x", "local:1 agent:"} {
+	for _, want := range []string{"args:--json doctor --namespace x", "local:1 agent:"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q missing %q", out.String(), want)
 		}
@@ -118,9 +118,9 @@ func TestExecRunsAsAgentSessionWhenSignalsPresent(t *testing.T) {
 func TestValueVerbRefusedForAgent(t *testing.T) {
 	_, env := startDaemon(t, "")
 	env["KEYLATCH_AGENT_SESSION"] = "1"
-	for _, verb := range []string{"get", "export", "backup", "mint"} {
+	for _, verb := range []string{"backup"} {
 		var out, errOut bytes.Buffer
-		code, handled := Handle(context.Background(), lookupOf(env), []string{verb, "svc", "key"}, IO{Out: &out, ErrOut: &errOut})
+		code, handled := Handle(context.Background(), lookupOf(env), []string{"config", verb}, IO{Out: &out, ErrOut: &errOut})
 		if !handled || code != 2 {
 			t.Errorf("%s: handled=%v code=%d, want handled with exit 2", verb, handled, code)
 		}
@@ -133,7 +133,7 @@ func TestValueVerbRefusedForAgent(t *testing.T) {
 func TestValueVerbRunsLocallyForHuman(t *testing.T) {
 	_, env := startDaemon(t, "")
 	var out, errOut bytes.Buffer
-	if _, handled := Handle(context.Background(), lookupOf(env), []string{"get", "svc", "key"}, IO{Out: &out, ErrOut: &errOut}); handled {
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"config", "backup"}, IO{Out: &out, ErrOut: &errOut}); handled {
 		t.Fatalf("a human's get must fall through to local execution, got %q %q", out.String(), errOut.String())
 	}
 }
@@ -161,7 +161,7 @@ func TestUnservedVerbAndBareRunRejected(t *testing.T) {
 
 func TestNoDaemonFallsBackToLocal(t *testing.T) {
 	env := map[string]string{"KEYLATCH_SOCKET": "/tmp/klmissing/none.sock"}
-	if _, handled := Handle(context.Background(), lookupOf(env), []string{"status"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"doctor"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
 		t.Fatal("status must run locally when no daemon answers")
 	}
 }
@@ -169,7 +169,7 @@ func TestNoDaemonFallsBackToLocal(t *testing.T) {
 func TestLocalOverrideBypassesDaemon(t *testing.T) {
 	_, env := startDaemon(t, "")
 	env[LocalEnv] = "1"
-	if _, handled := Handle(context.Background(), lookupOf(env), []string{"status"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"doctor"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
 		t.Fatal("KEYLATCH_LOCAL=1 must skip the daemon")
 	}
 }

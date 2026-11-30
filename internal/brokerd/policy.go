@@ -196,7 +196,7 @@ func (p *PolicyStore) replaceFiles(files map[string][]byte) error {
 	}
 	inconsistent := func(cause, restore error) error {
 		keepAside = true
-		return fmt.Errorf("brokerd: the policy was left inconsistent (%w; putting the old one back failed: %v); reinstall it with keylatch policy import", cause, restore)
+		return fmt.Errorf("brokerd: the policy was left inconsistent (%w; putting the old one back failed: %v); reinstall it with keylatch config restore", cause, restore)
 	}
 	if err := os.Rename(filepath.Join(stage, policyDir), live); err != nil {
 		if moved {
