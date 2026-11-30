@@ -495,6 +495,9 @@ policy and grants, custom secret registrations, actors, provider templates and
 gateway settings. It holds no secret value: those stay in your vault, and you
 recover them from the vault's own export or history.
 
+With the system broker installed the policy in the backup is the broker's signed
+policy, read from the broker.
+
 A backup never holds keylatch's key material (keyring, vault identity, gateway
 signing key, audit key and salt, proxy CA key), vault access credentials from
 'keylatch setup vault', sealed Bitwarden sessions, the audit log or anything
@@ -602,8 +605,11 @@ allowlist, the SHA-256 manifest, path traversal and the content of each file.
 On any error nothing is written. --dry-run shows the changes against the
 current configuration and writes nothing.
 
-Policy documents are replaced as a set, the same way 'keylatch config restore'
-does. config.json keeps this machine's own credential references. Secret
+Policy documents are replaced as a set. With the system broker installed the
+policy lives in the broker: the rules and documents of the backup are sent to it
+and the broker signs them after you approve (your system password or Touch ID),
+the rest is restored as usual. config.json keeps this machine's own credential
+references. Secret
 values are not part of a backup: run 'keylatch setup vault' and
 'keylatch gateway up' again on a new machine.
 
@@ -675,8 +681,8 @@ Connect a provider template or an app from the catalog by id.
 
 Without an id on a terminal, an interactive search over the catalog picks one.
 With --custom the connection is a custom secret for a service that has no
-template: a value (read from stdin with --value-stdin, or an op://, aws-sm://
-or hashivault:// reference with --ref), the hosts and paths it may be sent to,
+template: a value (typed at the hidden prompt with --value-stdin, or an op://,
+aws-sm:// or hashivault:// reference with --ref), the hosts and paths it may be sent to,
 and how it is injected. Without a name, --custom asks for them interactively.
 An agent session cannot add a custom secret.
 
@@ -723,7 +729,8 @@ Examples:
 ```
 keylatch connection add openai
 printf '%s' "$KEY" | keylatch connection add openai -f api_key=@-
-printf '%s' "$KEY" | keylatch connection add acme --custom --value-stdin --host api.acme.example --header "Authorization: Bearer {value}"
+keylatch connection add acme --custom --value-stdin --host api.acme.example --header "Authorization: Bearer {value}"
+keylatch connection add acme --custom --ref op://Private/acme/key --host api.acme.example --header "Authorization: Bearer {value}"
 ```
 
 #### `keylatch connection list`
@@ -1046,8 +1053,8 @@ Where the token goes:
   --save      also stored in the configured backend at default/gateway/ACTOR/token, replacing
               that actor's previous saved token; revoke removes it again
 
---renewable-for DURATION lets the holder exchange the token for a successor with the same
-actor and capabilities ('keylatch gateway token create --file FILE') until DURATION from now.
+--renewable-for DURATION lets the token live on while it is used: use moves its expiry
+forward, never past DURATION from now, and the actor and capabilities stay the same.
 
 With --out or --save the token is not printed. Any capability needs your approval.
 
@@ -1056,7 +1063,7 @@ With --out or --save the token is not printed. Any capability needs your approva
 | `--allow` |  | capability to allow, repeatable (e.g. github.mint, openrouter.chat) |
 | `--max-uses` |  | maximum uses (0=unlimited) |
 | `--out` |  | write the token alone to this file (atomic, mode 0600) instead of printing it |
-| `--renewable-for` |  | let the holder renew the token (`gateway token renew`) for this long from now, at most 8760h; each renewal keeps the same actor and capabilities |
+| `--renewable-for` |  | let the token live on while it is used, for at most this long from now (up to 8760h); the actor and capabilities stay the same |
 | `--save` |  | also store the token in the configured backend at default/gateway/ACTOR/token |
 | `--ttl` | `10m` | token lifetime, 1s to 1h (e.g. 10m, 1h) |
 
@@ -1225,7 +1232,8 @@ change widens.
 Without --as, append an allow rule for an actor to the rules file.
 
 --ttl makes the allowance short-lived. With --max-requests the allowance is a
-grant that ends after that many uses (and at the end of --ttl, when given).
+grant that ends after that many uses (and at the end of --ttl, when given); a grant
+takes --capability, --command and --cwd, but not --approval, --runtime or --note.
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1480,7 +1488,6 @@ Exit codes:
 | `--force` |  | re-run setup even if already configured |
 | `--from-env` |  | read field values from KEYLATCH_<FIELD_NAME> environment variables |
 | `--headless` |  | headless mode: no prompts, JSON result on stderr, deterministic exit codes |
-| `--install-guard` |  | headless: also install the Claude Code exfiltration guard |
 | `--namespace` |  | default vault namespace, or <namespace>=<collection> to place that namespace's items in a Bitwarden organization collection (bw backend; repeatable) |
 | `--no-daemon-start` |  | skip gateway start in step 3 (useful in CI or restricted environments) |
 | `--non-interactive` |  | fail instead of prompting when required fields are missing |
@@ -1638,6 +1645,8 @@ between vaults.
   setup vault bitwarden <service>   store a service credential in Bitwarden
                                     (--field names the item field, --from-stdin reads it)
   setup vault 1password [<service>] check 1Password sign-in, or store a credential
+                                    (op --ref NAME stores the 1Password
+                                    service-account credential like a remote vault)
   setup vault <vault>               log in to a remote vault (op, opconnect, vault, awssm, gcpsm, azurekv, doppler, infisical, bws, sops);
                                     --ref names where the credential is kept
   setup vault file                  create the configuration directory and keyring
