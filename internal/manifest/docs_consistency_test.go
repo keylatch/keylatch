@@ -58,7 +58,7 @@ func TestRuntimeModesDocMatchesManifest(t *testing.T) {
 			t.Errorf("%q: the doc and the manifest note disagree about a Linux-only caveat", id)
 		}
 	}
-	for _, id := range []string{"gateway_typed", "gateway_sdk", "minted", "placeholder", "contained", "gateway_proxy"} {
+	for _, id := range []string{"gateway", "placeholder", "adapter", "minted", "contained"} {
 		if !seen[id] {
 			t.Errorf("docs/runtime-modes.md has no row for %q", id)
 		}

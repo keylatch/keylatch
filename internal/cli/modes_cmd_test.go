@@ -33,11 +33,9 @@ func runModesCmd(t *testing.T, args ...string) string {
 // The table has AVAILABLE and FIX columns and lists only the modes that exist.
 func TestModesCmdTable(t *testing.T) {
 	out := runModesCmd(t)
-
-	assert.Contains(t, out, "gateway_typed", "table must list gateway_typed mode")
-	assert.Contains(t, out, "gateway_sdk", "table must list gateway_sdk mode")
-	assert.Contains(t, out, "minted", "table must list minted mode")
-	assert.Contains(t, out, "gateway_proxy", "table must list gateway_proxy mode")
+	for _, mode := range []string{"gateway", "placeholder", "adapter", "minted", "contained"} {
+		assert.Contains(t, out, mode, "table must list the %s mode", mode)
+	}
 	assert.Contains(t, out, "USE WHEN", "table must have USE WHEN header")
 	assert.Contains(t, out, "AVAILABLE", "table must have AVAILABLE header")
 	assert.Contains(t, out, "FIX", "table must have FIX header")
@@ -45,7 +43,7 @@ func TestModesCmdTable(t *testing.T) {
 }
 
 // TestModesCmdJSON verifies `keylatch modes --json` returns valid JSON
-// with exactly the 4 modes that exist.
+// with exactly the 5 modes that exist.
 func TestModesCmdJSON(t *testing.T) {
 	out := runModesCmd(t, "--json")
 
@@ -56,16 +54,16 @@ func TestModesCmdJSON(t *testing.T) {
 	err := json.Unmarshal([]byte(strings.TrimSpace(out)), &result)
 	require.NoError(t, err, "modes --json must emit valid JSON, got: %s", out)
 
-	assert.Len(t, result.Modes, 4, "modes --json must have exactly 4 entries")
+	assert.Len(t, result.Modes, 5, "modes --json must have exactly 5 entries")
 
-	// First entry must be gateway_typed.
+	// First entry must be gateway.
 	require.NotEmpty(t, result.Modes, "modes must not be empty")
-	assert.Equal(t, "gateway_typed", result.Modes[0].Name, "first entry must be gateway_typed")
-	assert.NotEmpty(t, result.Modes[0].Requires, "gateway_typed should have a Requires value")
+	assert.Equal(t, "gateway", result.Modes[0].Name, "first entry must be gateway")
+	assert.NotEmpty(t, result.Modes[0].Requires, "gateway should have a Requires value")
 
-	// Last entry must be gateway_proxy.
+	// Last entry must be contained.
 	lastMode := result.Modes[len(result.Modes)-1]
-	assert.Equal(t, "gateway_proxy", lastMode.Name, "last entry must be gateway_proxy")
+	assert.Equal(t, "contained", lastMode.Name, "last entry must be contained")
 
 	// Every entry must have the Available field.
 	for _, m := range result.Modes {

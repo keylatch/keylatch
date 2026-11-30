@@ -12,10 +12,11 @@ import (
 // RuntimeModes is the closed set of valid --runtime flag values.
 // Mirrors runtime.AllModes but kept here to avoid an import cycle.
 var RuntimeModes = []string{
-	"gateway_typed",
-	"gateway_sdk",
+	"gateway",
+	"placeholder",
+	"adapter",
 	"minted",
-	"gateway_proxy",
+	"contained",
 }
 
 // Shell identifies a target shell for completion generation.

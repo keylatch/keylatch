@@ -67,7 +67,7 @@ type Manifest struct {
 func Current() Manifest {
 	return Manifest{
 		Entries: []Entry{
-			// Managers — backend registry IDs; tiers follow the backend support policy.
+			// Managers — backend registry IDs; support follows the backend support policy.
 			{ID: "bw", Category: CategoryManager, Status: Supported, Note: "Bitwarden CLI, including Vaultwarden servers"},
 			{ID: "op", Category: CategoryManager, Status: Supported, Note: "1Password CLI"},
 			{ID: "file", Category: CategoryManager, Status: Unavailable, Note: "Keylatch own encrypted store, not a password manager: a test fixture and an opt-in for existing installs; recovery, integrity and migration are unproven", OptIn: true},
@@ -83,22 +83,19 @@ func Current() Manifest {
 			{ID: "keychain", Category: CategoryManager, Status: Deprecated, Note: "macOS Keychain secrets; the Keychain stays as a key store, not as a backend"},
 
 			// Runtimes — internal/runtime, internal/runner driver mode names.
-			{ID: "gateway_typed", Category: CategoryRuntime, Status: Supported, Note: "typed gateway actions; certified provider contract"},
-			{ID: "gateway_sdk", Category: CategoryRuntime, Status: Supported, Note: "certified provider SDK routes only"},
-			{ID: "placeholder", Category: CategoryRuntime, Status: Supported, Note: "tier D3 placeholder substitution; Supported on Linux, proven by the containment tests; runs on macOS and Windows but no escape suite proves it there"},
-			{ID: "contained", Category: CategoryRuntime, Status: Supported, Note: "tier D5 raw value in the Keylatch sandbox: user, mount, PID and network namespaces, Landlock, seccomp, cgroup v2 and proxy-only egress; Supported on Linux, proven by the containment tests; the macOS (Seatbelt) and Windows (AppContainer) sandboxes run but no escape suite proves them"},
-			{ID: "adapter", Category: CategoryRuntime, Status: Supported, Note: "tier D4 Postgres, MySQL (caching_sha2_password), and Redis/Valkey authenticate upstream over TLS; npm, PyPI and Cargo use host-bound D3 registry slots"},
-			{ID: "gateway_proxy", Category: CategoryRuntime, Status: Unavailable, Note: "generic HTTPS_PROXY injection is served by tier D3 placeholder substitution; the GitHub App proxy runs under gateway up --proxy-listen"},
+			{ID: "gateway", Category: CategoryRuntime, Status: Supported, Note: "the child holds a gateway session token; typed gateway actions and, where a provider template declares them, SDK routes reached through the SDK base URL; certified provider contract"},
+			{ID: "placeholder", Category: CategoryRuntime, Status: Supported, Note: "placeholder substitution toward the connection's own hosts, including HTTPS_PROXY for git and gh with minted installation tokens under gateway up --proxy-listen (redirects returned to the caller, authority and port pinned to the tunnel, resolved-address egress guard, echoed tokens masked); Supported on Linux, proven by the containment tests; runs on macOS and Windows but no escape suite proves it there"},
+			{ID: "contained", Category: CategoryRuntime, Status: Supported, Note: "the real value in the Keylatch sandbox: user, mount, PID and network namespaces, Landlock, seccomp, cgroup v2 and proxy-only egress; Supported on Linux, proven by the containment tests; the macOS (Seatbelt) and Windows (AppContainer) sandboxes run but no escape suite proves them"},
+			{ID: "adapter", Category: CategoryRuntime, Status: Supported, Note: "Postgres, MySQL (caching_sha2_password), and Redis/Valkey authenticate upstream over TLS; git and Docker credential helpers"},
 			{ID: "minted", Category: CategoryRuntime, Status: Supported, Note: "scoped credentials for one command: GitHub App tokens and Vault leases are revoked on exit; AWS STS, GCP, Azure and OAuth tokens expire at their policy-bounded lifetime; GCP/Azure SDK metadata endpoints are session-bound and audited; provider issuance verified with stub servers, live-cloud proof outstanding"},
 
 			// Platforms.
 			{ID: "linux", Category: CategoryPlatform, Status: Supported, Note: "Linux broker plus isolated agent environment"},
-			{ID: "macos", Category: CategoryPlatform, Status: Preview, Note: "broker daemon available; contained and placeholder tiers unproven on this OS"},
-			{ID: "windows", Category: CategoryPlatform, Status: Preview, Note: "broker daemon available; contained and placeholder tiers unproven on this OS"},
+			{ID: "macos", Category: CategoryPlatform, Status: Preview, Note: "broker daemon available; the contained and placeholder runtimes are unproven on this OS"},
+			{ID: "windows", Category: CategoryPlatform, Status: Preview, Note: "broker daemon available; the contained and placeholder runtimes are unproven on this OS"},
 			{ID: "tauri_desktop", Category: CategoryPlatform, Status: Unavailable, Note: "packaged desktop excluded"},
 
 			// Cross-cutting features — explicit exclusions list.
-			{ID: "github_app_proxy", Category: CategoryFeature, Status: Supported, Note: "HTTPS_PROXY for git and gh under gateway up --proxy-listen: minted installation tokens, redirects returned to the caller, authority and port pinned to the tunnel, resolved-address egress guard, echoed tokens masked; Linux, macOS and Windows"},
 			{ID: "mcp_proxy", Category: CategoryFeature, Status: Preview, Note: "bound bearer and OAuth injection for remote MCP servers; local protocol tests, live harness verification pending"},
 			{ID: "mcp_explain", Category: CategoryFeature, Status: Supported, Note: "policy-only run explanation for MCP callers, always evaluated as an agent"},
 			{ID: "agent_sandbox_install", Category: CategoryFeature, Status: Preview, Note: "explicit Claude Code sandbox settings merge; runtime isolation and socket reachability need host verification"},

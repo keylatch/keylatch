@@ -28,7 +28,7 @@ func runHelpTopic(t *testing.T, topic string) string {
 func TestHelpTopicModes(t *testing.T) {
 	out := runHelpTopic(t, "modes")
 	assert.NotEmpty(t, out, "modes topic must produce output")
-	assert.Contains(t, out, "gateway_typed", "modes output must include gateway_typed mode")
+	assert.Contains(t, out, "gateway", "modes output must include gateway mode")
 	assert.NotContains(t, out, "classic", "modes output must not list the removed classic runtimes")
 }
 
