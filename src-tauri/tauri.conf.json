@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "",
     "beforeBuildCommand": "",
-    "devUrl": "http://localhost:7890",
+    "devUrl": "http://localhost:5173",
     "frontendDist": "../web/dist"
   },
   "app": {
@@ -31,9 +31,9 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Keylatch Contributors",
+    "publisher": "Michalicka Consulting s.r.o.",
     "category": "Utility",
-    "copyright": "Copyright 2024 Keylatch Contributors",
+    "copyright": "Copyright 2026 Michalicka Consulting s.r.o.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

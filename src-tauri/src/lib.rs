@@ -1,19 +1,15 @@
 mod approval_watcher;
 mod bundled;
 mod csp;
-mod deeplink;
 mod desktop_http;
 mod desktop_runtime;
 mod ipc;
-mod launch;
 mod notify;
 mod redaction;
 mod session;
 mod sidecar;
 mod tray;
-mod update;
 mod webview;
-mod wizard;
 
 use std::sync::{Arc, Mutex};
 use tauri::{Manager, RunEvent};
@@ -180,7 +176,6 @@ pub fn run() {
             log::info!("keylatch-app: startup complete, URL={localhost_url}");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![wizard::install_cli])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
@@ -203,22 +198,99 @@ fn register_panic_hook() {
     }));
 }
 
+/// Env names from internal/harness/registry.go: each harness's current
+/// signals, the legacy aliases, then the manual labels.
+const SIGNALS: &[(&str, Match)] = &[
+    ("CLAUDECODE", Match::NonEmpty),
+    ("CLAUDE_CODE_ENTRYPOINT", Match::NonEmpty),
+    ("CODEX_SANDBOX", Match::NonEmpty),
+    ("CODEX_SANDBOX_NETWORK_DISABLED", Match::NonEmpty),
+    ("CURSOR_AGENT", Match::NonEmpty),
+    ("CURSOR_TRACE_ID", Match::NonEmpty),
+    ("GEMINI_CLI", Match::NonEmpty),
+    ("OPENCODE", Match::NonEmpty),
+    ("CLAUDE_CODE", Match::NonEmpty),
+    ("CODEX_ENV", Match::NonEmpty),
+    ("CURSOR_SESSION", Match::NonEmpty),
+    ("GEMINI_SESSION", Match::NonEmpty),
+    ("OPENCODE_SESSION", Match::NonEmpty),
+    ("AIDER_SESSION", Match::NonEmpty),
+    ("KEYLATCH_AGENT_SESSION", Match::NotZero),
+    ("CREDENTIALS_LLM_SESSION", Match::NotZero),
+];
+
+#[derive(Clone, Copy)]
+enum Match {
+    NonEmpty,
+    NotZero,
+}
+
 fn is_llm_session() -> bool {
-    let signals = [
-        ("CLAUDE_CODE", None),
-        ("CODEX_ENV", None),
-        ("CREDENTIALS_LLM_SESSION", Some("1")),
-    ];
-    for (key, expected) in &signals {
-        let val = std::env::var(key).unwrap_or_default();
-        if val.is_empty() {
-            continue;
+    llm_session_in(|name| std::env::var(name).ok())
+}
+
+fn llm_session_in(get: impl Fn(&str) -> Option<String>) -> bool {
+    SIGNALS.iter().any(|(name, rule)| {
+        let value = get(name).unwrap_or_default();
+        match rule {
+            Match::NonEmpty => !value.is_empty(),
+            Match::NotZero => !value.is_empty() && value != "0",
         }
-        match expected {
-            None => return true,
-            Some(e) if &val == e => return true,
-            _ => {}
-        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn only(name: &'static str, value: &'static str) -> impl Fn(&str) -> Option<String> {
+        move |n| (n == name).then(|| value.to_string())
     }
-    false
+
+    macro_rules! signal_test {
+        ($test:ident, $name:literal) => {
+            #[test]
+            fn $test() {
+                assert!(llm_session_in(only($name, "1")));
+                assert!(!llm_session_in(only($name, "")));
+            }
+        };
+    }
+
+    signal_test!(claudecode, "CLAUDECODE");
+    signal_test!(claude_code_entrypoint, "CLAUDE_CODE_ENTRYPOINT");
+    signal_test!(codex_sandbox, "CODEX_SANDBOX");
+    signal_test!(
+        codex_sandbox_network_disabled,
+        "CODEX_SANDBOX_NETWORK_DISABLED"
+    );
+    signal_test!(cursor_agent, "CURSOR_AGENT");
+    signal_test!(cursor_trace_id, "CURSOR_TRACE_ID");
+    signal_test!(gemini_cli, "GEMINI_CLI");
+    signal_test!(opencode, "OPENCODE");
+    signal_test!(legacy_claude_code, "CLAUDE_CODE");
+    signal_test!(legacy_codex_env, "CODEX_ENV");
+    signal_test!(legacy_cursor_session, "CURSOR_SESSION");
+    signal_test!(legacy_gemini_session, "GEMINI_SESSION");
+    signal_test!(legacy_opencode_session, "OPENCODE_SESSION");
+    signal_test!(legacy_aider_session, "AIDER_SESSION");
+
+    #[test]
+    fn keylatch_agent_session() {
+        assert!(llm_session_in(only("KEYLATCH_AGENT_SESSION", "1")));
+        assert!(!llm_session_in(only("KEYLATCH_AGENT_SESSION", "0")));
+        assert!(!llm_session_in(only("KEYLATCH_AGENT_SESSION", "")));
+    }
+
+    #[test]
+    fn legacy_credentials_llm_session() {
+        assert!(llm_session_in(only("CREDENTIALS_LLM_SESSION", "1")));
+        assert!(!llm_session_in(only("CREDENTIALS_LLM_SESSION", "0")));
+        assert!(!llm_session_in(only("CREDENTIALS_LLM_SESSION", "")));
+    }
+
+    #[test]
+    fn no_signals_means_human_session() {
+        assert!(!llm_session_in(|_| None));
+    }
 }
