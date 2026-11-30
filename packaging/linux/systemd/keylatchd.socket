@@ -8,6 +8,9 @@ ListenStream=/run/keylatch/broker.sock
 # kernel (SO_PEERCRED and a pidfd) and admits or refuses it itself.
 SocketMode=0666
 DirectoryMode=0755
+# Stopping the socket, as uninstall does, removes the socket file, so no
+# client mistakes a leftover file for an installed broker.
+RemoveOnStop=yes
 SocketUser=keylatch
 SocketGroup=keylatch
 Accept=no

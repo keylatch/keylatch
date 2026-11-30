@@ -40,7 +40,9 @@ func createUser(name string) (*User, error) {
 	switch runtime.GOOS {
 	case "windows":
 		u.Home = `C:\Users\` + name
-		cmds = [][]string{{"net", "user", name, u.Password, "/add"}}
+		// /y answers the confirmation net asks for when a password is longer
+		// than 14 characters, which would otherwise fail without a console.
+		cmds = [][]string{{"net", "user", name, u.Password, "/add", "/y"}}
 	case "darwin":
 		u.Home = "/Users/" + name
 		cmds = [][]string{{"sysadminctl", "-addUser", name, "-password", u.Password, "-home", u.Home}}
@@ -158,11 +160,17 @@ exit $p.ExitCode`, u.Name, strings.ReplaceAll(line, "'", "''"), dir, outF, errF)
 	return Result{Stdout: string(o), Stderr: res.Stderr + string(e), Code: res.Code}, nil
 }
 
-// freshConfigDir returns an empty, user-owned configuration directory.
+// freshConfigDir returns an empty, user-owned configuration directory. keylatch
+// refuses to keep its audit log under a directory others can read, so on Linux
+// and macOS it is 0700.
 func (u *User) freshConfigDir(t *testing.T) string {
 	t.Helper()
 	if u.self {
-		return t.TempDir()
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatalf("restrict %s: %v", dir, err)
+		}
+		return dir
 	}
 	dir := filepath.Join(u.Home, ".kltest-"+newPassword()[:8])
 	if runtime.GOOS == "windows" {
@@ -173,7 +181,7 @@ func (u *User) freshConfigDir(t *testing.T) string {
 		_, _ = priv("icacls", dir, "/grant", u.Name+":(OI)(CI)F")
 		return dir
 	}
-	for _, c := range [][]string{{"mkdir", "-p", dir}, {"chown", u.Name, dir}} {
+	for _, c := range [][]string{{"mkdir", "-p", dir}, {"chmod", "700", dir}, {"chown", u.Name, dir}} {
 		if res, err := priv(c[0], c[1:]...); err != nil || res.Code != 0 {
 			t.Fatalf("prepare %s: %v %s", dir, err, firstLine(res.Output()))
 		}

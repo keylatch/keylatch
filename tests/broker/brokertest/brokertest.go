@@ -332,6 +332,34 @@ func (b *Broker) Status(t *testing.T) Status {
 	return st
 }
 
+// RestartBroker restarts the installed broker and waits until it answers
+// again. Its state in memory, such as a presence lockout an earlier test
+// earned on purpose, starts over; what it keeps on disk stays.
+func (b *Broker) RestartBroker(t *testing.T) {
+	t.Helper()
+	var c []string
+	switch runtime.GOOS {
+	case "windows":
+		c = []string{"powershell", "-NoProfile", "-NonInteractive", "-Command", "Restart-Service -Name keylatch -Force"}
+	case "darwin":
+		c = []string{"launchctl", "kickstart", "-k", "system/dev.keylatch.broker"}
+	default:
+		c = []string{"systemctl", "restart", "keylatchd.service"}
+	}
+	if res := b.Privileged(t, c[0], c[1:]...); res.Code != 0 {
+		t.Fatalf("restart the broker: %s", res.Output())
+	}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		res := b.AsUser(t, installedKeylatch(), "broker", "status", "--json")
+		var st Status
+		if res.Code == 0 && json.Unmarshal([]byte(res.Stdout), &st) == nil && st.Daemon.Reachable {
+			return
+		}
+	}
+	logServiceState(t)
+	t.Fatal("the broker did not answer within 30s of a restart")
+}
+
 // logServiceState prints what systemd and the journal say about the broker on
 // Linux, so a run that finds it unreachable says why.
 func logServiceState(t *testing.T) {
