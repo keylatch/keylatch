@@ -80,18 +80,3 @@ func TestSetField_RejectsUnsupportedKinds(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `unknown config key "nope"`)
 }
-
-func TestWriteIntegrationFiles_MkdirFailures(t *testing.T) {
-	c, _, _ := cbBareCmd()
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".keylatch"), nil, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "scripts"), nil, 0o600))
-
-	err := writeIntegrationConfig(c, dir, "generic", langShell)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mkdir")
-
-	err = writeIntegrationScript(c, dir, "generic", langShell)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mkdir")
-}

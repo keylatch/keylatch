@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/keylatch/keylatch/internal/agent"
 	"github.com/keylatch/keylatch/internal/completion"
 	"github.com/keylatch/keylatch/internal/harness"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -94,9 +93,6 @@ and the recorded path.
 		if remove {
 			return NewUsageError("--remove works on a coding agent harness (one of %s)", joinIDs(installableIDs()))
 		}
-		if _, err := agent.Get(args[0]); err != nil && isValidIntegrationAgent(args[0]) {
-			return runIntegration(c, args[0])
-		}
 		return delegate(c, preset, args)
 	}
 	return cmd
@@ -180,14 +176,6 @@ token is never printed.`,
 		return delegate(c, write, nil)
 	}
 	return cmd
-}
-
-func runIntegration(c *cobra.Command, name string) error {
-	ic := newInitIntegrationCmd()
-	if err := ic.Flags().Set("agent", name); err != nil {
-		return err
-	}
-	return delegate(c, ic, nil)
 }
 
 // installShellCompletion writes the completion script for the person's shell
