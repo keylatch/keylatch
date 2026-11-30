@@ -276,10 +276,24 @@ func (in *MacInstaller) migrateKeychainRoot(state string, run func(string, ...st
 	return nil
 }
 
-// reassertRootFile puts the root file back to mode 0400 and the daemon's
-// ownership on every install, whatever it was left as.
+// reassertRootFile gives the keys directory to the daemon at mode 0700, since
+// the daemon writes its wrapped keys beside the root, and puts the root file
+// back to mode 0400 and the daemon's ownership on every install, whatever they
+// were left as.
 func (in *MacInstaller) reassertRootFile(state string) error {
 	file := in.rootFile(state)
+	dir := filepath.Dir(file)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	if in.Own != nil {
+		if err := in.Own(dir); err != nil {
+			return fmt.Errorf("give %s to %s: %w", dir, MacAccount, err)
+		}
+	}
 	info, err := os.Stat(file)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil
