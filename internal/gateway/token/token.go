@@ -461,7 +461,9 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	}
 
 	// A renewable token that was just used lives on, up to its renewal limit.
-	slide(t, claims, signingKey, storePath, now)
+	if err := slide(t, claims, signingKey, storePath, now); err != nil {
+		return nil, err
+	}
 
 	// MaxUses enforcement.
 	if t.MaxUses > 0 {

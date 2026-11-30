@@ -1,6 +1,7 @@
 package token
 
 import (
+	"errors"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -52,10 +53,11 @@ func parseAllowingSlide(jwtStr string, signingKey []byte, first *gatewayClaims) 
 // lifetime is left so a busy token does not rewrite the store on every call.
 // The record changes under the store lock and is sealed again. A failure to
 // write leaves the token as it was; the request that was just verified still
-// succeeds.
-func slide(t *Token, c *gatewayClaims, signingKey []byte, storePath string, now time.Time) {
+// succeeds. The stored expiry never moves back, and a record revoked since it
+// was read is reported as ErrTokenRevoked.
+func slide(t *Token, c *gatewayClaims, signingKey []byte, storePath string, now time.Time) error {
 	if !slidable(c) || t.FDNonceHash != "" {
-		return
+		return nil
 	}
 	ttl := c.ExpiresAt.Sub(c.IssuedAt.Time)
 	want := now.Add(ttl)
@@ -63,7 +65,7 @@ func slide(t *Token, c *gatewayClaims, signingKey []byte, storePath string, now 
 		want = limit
 	}
 	if !want.After(t.ExpiresAt) || t.ExpiresAt.Sub(now) > ttl/2 {
-		return
+		return nil
 	}
 	storeMu.Lock()
 	defer storeMu.Unlock()
@@ -79,13 +81,20 @@ func slide(t *Token, c *gatewayClaims, signingKey []byte, storePath string, now 
 			if !recordMACValid(signingKey, &tokens[i]) || tokens[i].Revoked {
 				return ErrTokenRevoked
 			}
+			if !tokens[i].ExpiresAt.Before(want) {
+				return nil
+			}
 			tokens[i].ExpiresAt = want
 			sealRecord(signingKey, &tokens[i])
 			return writeTokens(storePath, tokens)
 		}
 		return ErrTokenNotFound
 	})
-	if err == nil {
+	if errors.Is(err, ErrTokenRevoked) {
+		return err
+	}
+	if err == nil && t.ExpiresAt.Before(want) {
 		t.ExpiresAt = want
 	}
+	return nil
 }
