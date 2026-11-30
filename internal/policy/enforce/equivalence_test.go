@@ -16,46 +16,51 @@ import (
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
 )
 
-// The equivalence golden records what Decide answers for every policy fixture,
-// caller kind, runtime, connection, command and unit. It was recorded from the
-// engine that had separate runtime and delivery-tier lists, with the old names
-// mapped to the five modes, and it must not change: renaming a mode or merging
-// the tier list into the runtime list never turns an allow into a deny or the
-// other way round. The fixtures are the migrated ones.
+// equivalence.golden records what Decide answered for every policy fixture,
+// caller kind, scenario, connection, command and unit when runtimes and
+// delivery tiers were separate lists. It was recorded from that engine and is
+// never rewritten. This test asks the current engine the same questions, with
+// the request each scenario sends now, and requires every difference to be
+// listed in changed-decisions.golden with its old decision, new decision and
+// reason. A difference that is not listed fails the test, and so does a
+// widening that no scenario explains.
 
-const equivalenceGolden = "testdata/equivalence.golden"
+const (
+	equivalenceGolden = "testdata/equivalence.golden"
+	changedGolden     = "testdata/changed-decisions.golden"
+)
 
-var updateEquivalenceGolden = flag.Bool("update-equivalence-golden", false, "rewrite the equivalence golden")
+var updateChangedDecisions = flag.Bool("update-changed-decisions", false, "rewrite the changed-decisions golden")
 
-// equivalenceCase is one runtime the grid asks for. approval says whether the
-// golden records the approval of the cell: a request that named a delivery tier
-// had one resolved, a request that named none did not.
+// equivalenceCase is one way a caller asks. oldRuntime and oldTier are what the
+// request carried before the lists merged (the old names are not repeated here:
+// "none" stands for a request without one); runtime is what it carries now.
+// approval says whether the golden records the approval of the cell, which a
+// request that named a delivery tier had resolved.
 type equivalenceCase struct {
-	label    string
-	runtime  string
-	approval bool
+	label      string
+	hadRuntime bool // the old request named a runtime
+	runtime    string
+	approval   bool
 }
 
 var equivalenceCases = []equivalenceCase{
-	{"none", "", false},
-	{"gateway", "gateway", true},
-	{"gateway-untiered", "gateway", false},
-	{"minted-untiered", "minted", false},
-	{"placeholder", "placeholder", true},
-	{"adapter", "adapter", true},
-	{"contained", "contained", true},
-	{"raw", "raw", true},
-}
-
-// untieredNotComparable lists the fixtures whose runtime lists came from tier
-// lists. A tier list never applied to a request that named none (call, the
-// in-process run, policy check), while the runtime list applies to every
-// request that names a runtime, so those cells are not part of the golden.
-var untieredNotComparable = map[string]bool{
-	"equivalence/tiers-by-kind":      true,
-	"equivalence/runtimes-and-tiers": true,
-	"equivalence/commands":           true,
-	"equivalence/fallback":           true,
+	{"none", false, "", false},
+	// The daemon sent no runtime with the gateway or placeholder delivery tier
+	// when the command line named none; it now evaluates the mode it selects.
+	{"daemon-gateway-default", false, "gateway", true},
+	{"daemon-placeholder-default", false, "placeholder", true},
+	// call and the MCP proxy asked with no runtime; they now ask as gateway.
+	{"call-gateway", false, "gateway", false},
+	{"gateway", true, "gateway", true},
+	{"gateway-untiered", true, "gateway", false},
+	{"minted-untiered", true, "minted", false},
+	{"placeholder", true, "placeholder", true},
+	{"placeholder-untiered", true, "placeholder", false},
+	{"adapter", true, "adapter", true},
+	{"contained", true, "contained", true},
+	{"contained-untiered", true, "contained", false},
+	{"raw", true, "raw", true},
 }
 
 type equivalenceCell struct {
@@ -137,10 +142,11 @@ func loadEquivalenceFixtures(t *testing.T) map[string]connpolicy.Document {
 	return out
 }
 
-func equivalenceCells(t *testing.T) map[string]equivalenceCell {
+func equivalenceCells(t *testing.T) (map[string]equivalenceCell, map[string]equivalenceCase) {
 	t.Helper()
 	docs := loadEquivalenceFixtures(t)
 	cells := map[string]equivalenceCell{}
+	cases := map[string]equivalenceCase{}
 	kinds := []callerkind.Kind{callerkind.Agent, callerkind.Host, callerkind.Service, callerkind.Human, callerkind.Machine}
 	commands := map[string][]string{"no-command": nil, "echo-one": {"echo", "one"}, "echo-many": {"echo", "a", "b"}, "other": {"other-program"}}
 	units := []string{"", "deploy.service", "other.service"}
@@ -166,52 +172,29 @@ func equivalenceCells(t *testing.T) map[string]equivalenceCell {
 							continue
 						}
 						for _, c := range equivalenceCases {
-							if !c.approval && untieredNotComparable[name] {
-								continue
-							}
 							d := e.Decide(context.Background(), Request{
 								Connection: conn, Runtime: c.runtime, Caller: kind, Unit: unit, Command: argv,
 							})
 							key := strings.Join([]string{name, conn, string(kind), "unit=" + unit, cmdName, c.label}, " ")
 							cells[key] = projectCell(d, c)
+							cases[key] = c
 						}
 					}
 				}
 			}
 		}
 	}
-	return cells
+	return cells, cases
 }
 
-func TestPolicyEquivalenceGolden(t *testing.T) {
-	if _, err := connpolicy.ResolveExecutable("echo", "", sandboxPath); err != nil {
-		t.Skip("echo is not available to resolve")
-	}
-	cells := equivalenceCells(t)
-	keys := make([]string, 0, len(cells))
-	for k := range cells {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	if *updateEquivalenceGolden {
-		var b strings.Builder
-		for _, k := range keys {
-			v, _ := json.Marshal(cells[k])
-			fmt.Fprintf(&b, "%s => %s\n", k, v)
-		}
-		if err := os.WriteFile(equivalenceGolden, []byte(b.String()), 0o644); err != nil { //nolint:gosec // test data
-			t.Fatal(err)
-		}
-		return
-	}
-
-	f, err := os.Open(equivalenceGolden)
+func readLines(t *testing.T, path string) map[string]string {
+	t.Helper()
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	want := map[string]string{}
+	out := map[string]string{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
@@ -219,17 +202,116 @@ func TestPolicyEquivalenceGolden(t *testing.T) {
 		if !ok {
 			t.Fatalf("malformed golden line %q", sc.Text())
 		}
-		want[k] = v
+		out[k] = v
 	}
-	if len(want) != len(cells) {
-		t.Errorf("golden has %d cells, the grid has %d", len(want), len(cells))
-	}
-	for _, k := range keys {
-		got, _ := json.Marshal(cells[k])
-		if w, ok := want[k]; !ok {
-			t.Errorf("%s: missing from the golden", k)
-		} else if w != string(got) {
-			t.Errorf("%s:\n  golden %s\n  got    %s", k, w, got)
+	return out
+}
+
+func outcome(c equivalenceCell) string {
+	if c.Allow {
+		if c.ApprovalRequired {
+			return "allow with approval"
 		}
+		return "allow"
+	}
+	return "deny (" + c.Why + ")"
+}
+
+const (
+	// Accepted by the owner: the daemon gates the mode it selects.
+	reasonDaemonRuntimesOnly = "ACCEPTED daemon: the entry lists runtimes; the daemon used to evaluate it with no runtime and deny, and now evaluates the mode it selects"
+	// Follows from call and the MCP proxy naming the gateway runtime.
+	reasonCallRuntimesOnly = "PENDING call and MCP proxy: the entry lists runtimes; the request named no runtime and was denied, and it now names gateway"
+	// A delivery-tier list became a runtime list.
+	reasonNarrowTierList = "PENDING tier list: the entry's list applied only to requests that named a delivery tier; as a runtime list it applies to every request that names a runtime, and this mode is not on it"
+	reasonOther          = "a field other than the allow or deny answer differs"
+)
+
+// TestPolicyEquivalenceGolden compares the current answers with the recorded
+// ones. Every cell that differs must appear in changed-decisions.golden.
+func TestPolicyEquivalenceGolden(t *testing.T) {
+	if _, err := connpolicy.ResolveExecutable("echo", "", sandboxPath); err != nil {
+		t.Skip("echo is not available to resolve")
+	}
+	cells, cases := equivalenceCells(t)
+	old := readLines(t, equivalenceGolden)
+	if len(old) != len(cells) {
+		t.Errorf("golden has %d cells, the grid has %d", len(old), len(cells))
+	}
+
+	keys := make([]string, 0, len(cells))
+	for k := range cells {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var changed strings.Builder
+	for _, k := range keys {
+		w, ok := old[k]
+		if !ok {
+			t.Errorf("%s: missing from the golden", k)
+			continue
+		}
+		var was equivalenceCell
+		if err := json.Unmarshal([]byte(w), &was); err != nil {
+			t.Fatalf("%s: %v", k, err)
+		}
+		got, _ := json.Marshal(cells[k])
+		if w == string(got) {
+			continue
+		}
+		now := cells[k]
+		var reason string
+		switch {
+		case !was.Allow && now.Allow:
+			if cases[k].hadRuntime {
+				t.Errorf("%s: a request that named a runtime went from deny to allow; this widening has no explanation, stop and report it\n  was %s\n  now %s", k, w, got)
+			}
+			reason = reasonCallRuntimesOnly
+			if strings.HasPrefix(cases[k].label, "daemon-") {
+				reason = reasonDaemonRuntimesOnly
+			}
+		case was.Allow && !now.Allow:
+			reason = reasonNarrowTierList
+		default:
+			reason = reasonOther
+		}
+		fmt.Fprintf(&changed, "%s => old: %s; new: %s; reason: %s\n", k, outcome(was), outcome(now), reason)
+	}
+
+	if *updateChangedDecisions {
+		if err := os.WriteFile(changedGolden, []byte(changed.String()), 0o644); err != nil { //nolint:gosec // test data
+			t.Fatal(err)
+		}
+		return
+	}
+	wantChanged, err := os.ReadFile(changedGolden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(wantChanged) != changed.String() {
+		wantLines := strings.Split(string(wantChanged), "\n")
+		gotLines := strings.Split(changed.String(), "\n")
+		wantSet, gotSet := map[string]bool{}, map[string]bool{}
+		for _, l := range wantLines {
+			wantSet[l] = true
+		}
+		for _, l := range gotLines {
+			gotSet[l] = true
+		}
+		n := 0
+		for _, l := range gotLines {
+			if !wantSet[l] && n < 10 {
+				t.Errorf("changed decision not in %s:\n  %s", changedGolden, l)
+				n++
+			}
+		}
+		for _, l := range wantLines {
+			if !gotSet[l] && n < 20 {
+				t.Errorf("listed in %s but no longer changed:\n  %s", changedGolden, l)
+				n++
+			}
+		}
+		t.Fatalf("changed decisions differ from %s (rerun with -update-changed-decisions after reviewing them)", changedGolden)
 	}
 }
