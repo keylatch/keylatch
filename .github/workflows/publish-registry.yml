@@ -27,7 +27,7 @@ jobs:
 
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
-          cosign-release: 'v2.5.0'
+          cosign-release: 'v2.6.1'
 
       - name: assemble community bundle
         run: |
@@ -53,6 +53,13 @@ jobs:
         run: |
           bash scripts/sign-provider-bundle.sh dist/provider-bundles/
 
+      - name: require a signature
+        run: |
+          if [[ ! -s dist/provider-bundles/community.json.sig ]]; then
+            echo "::error::community.json.sig is missing or empty"
+            exit 1
+          fi
+
       - name: verify bundle signature (keyless OIDC)
         if: env.REGISTRY_COSIGN_USE_KEYED != '1'
         run: |
@@ -67,15 +74,11 @@ jobs:
       - name: verify bundle signature (keyed ECDSA-P256)
         if: env.REGISTRY_COSIGN_USE_KEYED == '1'
         run: |
-          if [[ -s dist/provider-bundles/community.json.sig ]]; then
-            cosign verify-blob \
-              --key internal/registry/cosign.pub \
-              --signature dist/provider-bundles/community.json.sig \
-              dist/provider-bundles/community.json
-            echo "Bundle signature verified (keyed)"
-          else
-            echo "::warning::Signature file empty — skipping verify (no key configured)"
-          fi
+          cosign verify-blob \
+            --key internal/registry/cosign.pub \
+            --signature dist/provider-bundles/community.json.sig \
+            dist/provider-bundles/community.json
+          echo "Bundle signature verified (keyed)"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

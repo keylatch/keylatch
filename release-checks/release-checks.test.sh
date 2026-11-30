@@ -52,12 +52,18 @@ fixture a "$(run failure 2026-01-01T00:00:00Z)" "$(run success 2026-01-02T00:00:
 fixture b "$(run success 2026-01-01T00:00:00Z)" "$(run failure 2026-01-02T00:00:00Z)"
 fixture c "$(run null 2026-01-03T00:00:00Z in_progress)" "$(run success 2026-01-01T00:00:00Z)"
 fixture d
+fixture e "$(run success 2026-01-01T00:00:00Z)" "$(run cancelled 2026-01-02T00:00:00Z)"
+fixture f "$(run cancelled 2026-01-01T00:00:00Z)" "$(run success 2026-01-02T00:00:00Z)"
+fixture g "$(run cancelled 2026-01-01T00:00:00Z)"
 sha=0123456789abcdef0123456789abcdef01234567
 checks() { REQUIRED_CHECKS="$1" CHECK_RUNS_DIR="$runs" bash "$here/required-checks-passed.sh" "$sha"; }
 expect pass "latest run succeeded" checks "a"
 expect fail "latest run failed" checks "b"
 expect pass "in-progress rerun ignored" checks "c"
 expect fail "check never ran" checks "d"
+expect fail "latest run cancelled" checks "e"
+expect pass "superseded cancelled run ignored" checks "f"
+expect fail "only a cancelled run" checks "g"
 expect fail "one of several failed" checks "a b c"
 protected_runs="$work/protected-runs"
 mkdir -p "$protected_runs"
