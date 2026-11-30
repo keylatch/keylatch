@@ -139,6 +139,10 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 	batchEscape := func(v string) string { return strings.ReplaceAll(v, "%", "%%") }
 	lines := []string{"@echo off"}
 	for _, kv := range env {
+		// A quote or a line break would end the set line early.
+		if strings.ContainsAny(kv, "\"\r\n") {
+			return Result{}, fmt.Errorf("environment entry %q cannot be set from a batch file", strings.SplitN(kv, "=", 2)[0])
+		}
 		lines = append(lines, fmt.Sprintf(`set "%s"`, batchEscape(kv)))
 	}
 	quoted := []string{`"` + batchEscape(name) + `"`}
