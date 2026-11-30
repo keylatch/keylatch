@@ -285,9 +285,10 @@ python3 -c 'import os,json;print(json.dumps(dict(os.environ)))' 2>&1`
 	}
 	// The proxy URL carries the run's own proxy credential: a random nonce that
 	// only authorizes this run's loopback listener, not a provider credential.
-	proxy := regexp.MustCompile(`(?m)^(HTTPS_PROXY|HTTP_PROXY|https_proxy|http_proxy)=http://keylatch:[0-9a-f]{32}@127\.0\.0\.1:[0-9]+$`)
-	if got := len(proxy.FindAllString(out, -1)); got < 4 {
-		t.Errorf("expected the proxy URL with the run credential in every dump, matched %d times", got)
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+		if !regexp.MustCompile(`(?m)^` + name + `=http://keylatch:[0-9a-f]{32}@127\.0\.0\.1:[0-9]+$`).MatchString(out) {
+			t.Errorf("child environment lacks %s with the run's proxy credential", name)
+		}
 	}
 	if strings.Count(out, "sk_klph_") < 4 {
 		t.Errorf("expected the placeholder in every dump, got %d", strings.Count(out, "sk_klph_"))
