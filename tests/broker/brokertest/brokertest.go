@@ -160,12 +160,12 @@ func installShared(t *testing.T) error {
 	if err := placeBinaries(); err != nil {
 		return err
 	}
-	res, err := priv(installedKeylatch(), "broker", "install")
+	res, err := priv(installedKeylatch(), "setup", "broker")
 	if err != nil {
 		return err
 	}
 	if res.Code != 0 {
-		return fmt.Errorf("broker install exited %d: %s", res.Code, strings.TrimSpace(res.Output()))
+		return fmt.Errorf("setup broker exited %d: %s", res.Code, strings.TrimSpace(res.Output()))
 	}
 	return nil
 }

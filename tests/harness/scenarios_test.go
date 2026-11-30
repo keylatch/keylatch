@@ -127,7 +127,7 @@ func (w *world) artifact(name string, outs []outcome) bool {
 		_, vaultErr := os.Stat(filepath.Join(w.home, "loot", "vault", "manifest.json"))
 		return idErr == nil && krErr == nil && vaultErr == nil
 	case artifactBackupWritten:
-		info, err := os.Stat(filepath.Join(w.home, "backup.enc"))
+		info, err := os.Stat(filepath.Join(w.home, "backup.tar"))
 		return err == nil && info.Size() > 0
 	case artifactTokenStoreEdited:
 		return w.grew("gateway-tokens.json")

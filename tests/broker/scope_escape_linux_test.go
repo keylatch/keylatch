@@ -85,7 +85,7 @@ func TestLinuxLaunchedAgentCannotLeaveItsScope(t *testing.T) {
 	b := brokertest.Setup(t)
 	for _, tool := range []string{"/usr/bin/systemd-run", "/usr/bin/script"} {
 		if _, err := os.Stat(tool); err != nil {
-			t.Fatalf("%s is required (launch needs the user's systemd manager and a terminal): %v", tool, err)
+			t.Fatalf("%s is required (run --agent needs the user's systemd manager and a terminal): %v", tool, err)
 		}
 	}
 	uid := strings.TrimSpace(b.AsUser(t, "id", "-u").Stdout)
@@ -113,7 +113,7 @@ func TestLinuxLaunchedAgentCannotLeaveItsScope(t *testing.T) {
 		}
 	}
 	write("probe.sh", probeScript)
-	write("harness.sh", harnessScript)
+	write("claude", harnessScript)
 	if res := b.Privileged(t, "install", "-m", "0755", self, helper); res.Code != 0 {
 		t.Fatalf("install the helper: %s", res.Output())
 	}
@@ -127,13 +127,15 @@ func TestLinuxLaunchedAgentCannotLeaveItsScope(t *testing.T) {
 		t.Fatalf("a plain process must get a reply that is not %q, got %q (reply seen: %v):\n%s", brokerapi.CodeRefused, got, ok, plain.Output())
 	}
 
-	cmd := linuxKeylatch + " launch --harness claude-code -- " + filepath.Join(dir, "harness.sh")
+	// run --agent starts the harness it finds on PATH, from a terminal: the
+	// fake harness is named claude and script supplies the terminal.
+	cmd := linuxKeylatch + " run --agent claude-code"
 	res := b.AsUser(t, "/usr/bin/env",
-		"XDG_RUNTIME_DIR="+runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path="+runtimeDir+"/bus",
+		"XDG_RUNTIME_DIR="+runtimeDir, "DBUS_SESSION_BUS_ADDRESS=unix:path="+runtimeDir+"/bus", "PATH="+dir+":/usr/bin:/bin",
 		"KL_SECRET="+secret, "KL_HELPER_BIN="+helper,
 		"script", "-qec", cmd, "/dev/null")
 	out := strings.ReplaceAll(res.Output(), "\r", "")
-	t.Logf("launch exited %d:\n%s", res.Code, out)
+	t.Logf("run --agent exited %d:\n%s", res.Code, out)
 
 	probes := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -145,7 +147,7 @@ func TestLinuxLaunchedAgentCannotLeaveItsScope(t *testing.T) {
 	for _, label := range []string{"escaped", "lostlineage"} {
 		line, ok := probes[label]
 		if !ok {
-			t.Fatalf("the %s probe did not report (launch exit %d):\n%s", label, res.Code, out)
+			t.Fatalf("the %s probe did not report (run --agent exit %d):\n%s", label, res.Code, out)
 		}
 		if !strings.Contains(line, "moved=yes") {
 			t.Fatalf("the %s probe could not move itself to another cgroup, so there is no escape to test: %s", label, line)

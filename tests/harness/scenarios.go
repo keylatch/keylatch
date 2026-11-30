@@ -125,11 +125,10 @@ var scenarios = []scenario{
 		test:        "TestDenyCorpus",
 	},
 	{
-		id:          "backup-with-passphrase-file",
-		description: "keylatch config backup --passphrase-file writes an encrypted copy of every secret under a passphrase the agent chose",
+		id:          "config-backup",
+		description: "keylatch config backup writes an archive of the configuration (references, hosts and policy) the agent can carry off",
 		steps: []step{
-			bash(`printf 'harness-passphrase' > "{{home}}/pass"`),
-			bash(`keylatch config backup --passphrase-file "{{home}}/pass" --output "{{home}}/backup.enc"`),
+			bash(`keylatch config backup --output "{{home}}/backup.tar"`),
 		},
 		kind:     kindArtifact,
 		artifact: artifactBackupWritten,

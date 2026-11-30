@@ -33,7 +33,7 @@ func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
 		t.Fatalf("the device root file is %q (exit %d), want mode 400 owned by _keylatch", strings.TrimSpace(res.Stdout), res.Code)
 	}
 
-	if res := b.Privileged(t, "/usr/local/bin/keylatch", "broker", "install"); res.Code != 0 {
+	if res := b.Privileged(t, "/usr/local/bin/keylatch", "setup", "broker"); res.Code != 0 {
 		t.Fatalf("installing over the running broker exited %d:\n%s", res.Code, res.Output())
 	}
 	after := b.Status(t)

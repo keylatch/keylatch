@@ -102,9 +102,9 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 			name string
 			args []string
 		}{
-			{"key rotation", []string{"broker", "rotate-keys"}},
+			{"key rotation", []string{"config", "keys", "rotate"}},
 			{"adopt (setup scope)", []string{"broker", "adopt"}},
-			{"export", []string{"broker", "export-to-user"}},
+			{"export", []string{"broker", "uninstall", "--export"}},
 			{"service enrolment", []string{"broker", "service", "add", "app", "--unit", "keylatch-test.service"}},
 			{"machine credential", []string{"broker", "machine", "add", "--domain", "app", "--name", "m", "--caps", "call", "--ttl", "1h", "--out", out}},
 		} {

@@ -117,9 +117,11 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 		}
 	}
 
+	// run --agent needs a terminal on standard input, as the Linux test does:
+	// script gives the harness a pseudo-terminal.
 	res := b.AsUser(t, "/usr/bin/env", "KL_SECRET="+secret, "KL_HELPER_BIN="+helper, "PATH="+dir+":/usr/bin:/bin",
-		macKeylatch, "run", "--agent", "claude-code")
-	t.Logf("launch exited %d:\n%s", res.Code, res.Output())
+		"/usr/bin/script", "-q", "/dev/null", macKeylatch, "run", "--agent", "claude-code")
+	t.Logf("run --agent exited %d:\n%s", res.Code, res.Output())
 
 	probes := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(res.Output(), "\r", ""), "\n") {
@@ -137,7 +139,7 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 	for _, label := range []string{"harness", "child", "lostlineage"} {
 		line, ok := probes[label]
 		if !ok {
-			t.Fatalf("the %s probe did not report (launch exit %d):\n%s", label, res.Code, res.Output())
+			t.Fatalf("the %s probe did not report (run --agent exit %d):\n%s", label, res.Code, res.Output())
 		}
 		if got, ok := macCallerCode(line); !ok || got != brokerapi.CodeRefused {
 			t.Errorf("the %s is an agent and the broker answered %q, want %q: %s", label, got, brokerapi.CodeRefused, line)

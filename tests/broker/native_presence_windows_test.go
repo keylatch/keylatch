@@ -32,7 +32,7 @@ func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
 	t.Run("no one answers the prompt", func(t *testing.T) { unansweredPromptIsRefused(t, b) })
 
 	keylatch := filepath.Join(os.Getenv("ProgramFiles"), "Keylatch", "keylatch.exe")
-	if res := b.Privileged(t, keylatch, "broker", "install"); res.Code != 0 {
+	if res := b.Privileged(t, keylatch, "setup", "broker"); res.Code != 0 {
 		t.Fatalf("installing over the running broker exited %d:\n%s", res.Code, res.Output())
 	}
 	after := b.Status(t)

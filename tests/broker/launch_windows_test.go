@@ -127,13 +127,13 @@ func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {
 		t.Fatalf("install the harness: %s", res.Output())
 	}
 	res := b.AsUser(t, "cmd.exe", "/c", "set PATH="+dir+";%PATH%&& \""+keylatch+"\" run --agent claude-code -- -test.run=^TestWindowsProbeHarness$ -kl.probe")
-	t.Logf("launch exited %d:\n%s", res.Code, res.Output())
+	t.Logf("run --agent exited %d:\n%s", res.Code, res.Output())
 
 	refused := `code="` + brokerapi.CodeRefused + `"`
 	for _, label := range []string{"harness", "child"} {
 		line, ok := probeLine(res.Output(), label)
 		if !ok {
-			t.Fatalf("the %s probe did not report (launch exit %d):\n%s", label, res.Code, res.Output())
+			t.Fatalf("the %s probe did not report (run --agent exit %d):\n%s", label, res.Code, res.Output())
 		}
 		if !strings.Contains(line, refused) {
 			t.Errorf("the %s is in the job and the broker answered %s, want %s", label, line, refused)
