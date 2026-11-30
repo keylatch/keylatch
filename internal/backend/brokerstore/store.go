@@ -62,6 +62,9 @@ type record struct {
 	Nonce      []byte    `json:"nonce"`
 	CT         []byte    `json:"ct"`
 	Retired    bool      `json:"retired,omitempty"`
+	// ExpiresAt is when the person said the credential expires. It is plain
+	// metadata, outside the ciphertext, and carries over to the next version.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Store is one partition's secret store.
@@ -95,13 +98,14 @@ func (s *Store) Put(_ context.Context, p string, value []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	version, created := 1, s.now().UTC()
+	var expires *time.Time
 	if old, err := s.read(p); err == nil {
 		value, _, err := s.decrypt(old)
 		clear(value)
 		if err != nil {
 			return 0, err
 		}
-		version, created = old.Version+1, old.Created
+		version, created, expires = old.Version+1, old.Created, old.ExpiresAt
 		if version <= old.Version {
 			return 0, errors.New("brokerstore: version limit reached")
 		}
@@ -111,11 +115,42 @@ func (s *Store) Put(_ context.Context, p string, value []byte) (int, error) {
 	} else if !errors.Is(err, backend.ErrNotFound) {
 		return 0, err
 	}
-	rec, err := s.encrypt(record{V: recordFormat, Path: p, Version: version, Created: created, Updated: s.now().UTC()}, value)
+	rec, err := s.encrypt(record{V: recordFormat, Path: p, Version: version, Created: created, Updated: s.now().UTC(), ExpiresAt: expires}, value)
 	if err != nil {
 		return 0, err
 	}
 	return version, s.write(rec)
+}
+
+// SetExpiry records when the credential at p expires. The value is not read.
+func (s *Store) SetExpiry(_ context.Context, p string, at time.Time) error {
+	if err := validPath(p); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.read(p)
+	if err != nil {
+		return err
+	}
+	at = at.UTC()
+	rec.ExpiresAt = &at
+	return s.write(rec)
+}
+
+// ExpiresAt returns when the credential at p expires, or nil when no expiry
+// was recorded. The value is not read.
+func (s *Store) ExpiresAt(_ context.Context, p string) (*time.Time, error) {
+	if err := validPath(p); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.read(p)
+	if err != nil {
+		return nil, err
+	}
+	return rec.ExpiresAt, nil
 }
 
 // Get returns the plaintext at p. The caller wipes it.

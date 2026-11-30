@@ -108,6 +108,14 @@ is usable in this session. Only metadata is shown, never a value.`,
 			}
 			customs, _ := customsecret.Load(paths.CustomSecrets(env))
 			expiries := connectionExpiries(c, cfg, env)
+			// With the broker, expiry comes with each connection's record.
+			for _, s := range statuses {
+				if at := s.Connection.ExpiresAt; at != nil {
+					if cur, ok := expiries[s.Connection.Provider]; !ok || at.Before(cur) {
+						expiries[s.Connection.Provider] = *at
+					}
+				}
+			}
 
 			b, bErr := dispatch.Select(ctx, cfg, env)
 			backendName := "unknown"

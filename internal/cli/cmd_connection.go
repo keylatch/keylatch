@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/customsecret"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -175,6 +176,9 @@ func expiryFieldPaths(c *cobra.Command, name string, custom bool) ([]string, err
 // setConnectionExpiry records when the stored credential at the given paths expires.
 func setConnectionExpiry(c *cobra.Command, fieldPaths []string, at time.Time) error {
 	cfg, env := loadCLIConfig(c), llmcontext.DefaultLookup
+	if brokerStoreActive(llmcontext.DefaultLookup) {
+		return setBrokerExpiry(llmcontext.DefaultLookup, fieldPaths, at)
+	}
 	n := 0
 	for _, p := range fieldPaths {
 		m, err := vault.GetMeta(c.Context(), p, cfg, env)
@@ -184,6 +188,34 @@ func setConnectionExpiry(c *cobra.Command, fieldPaths []string, at time.Time) er
 		m.ExpiresAt = &at
 		if err := vault.SetMeta(c.Context(), p, m, cfg, env); err != nil {
 			return withExitCode(exitcode.OperationFailed, fmt.Errorf("[keylatch] error: record expiry: %w", err))
+		}
+		n++
+	}
+	if n == 0 {
+		return withExitCode(exitcode.OperationFailed, errors.New("[keylatch] error: --expires-at: the connection stores no field to attach an expiry to"))
+	}
+	return nil
+}
+
+// setBrokerExpiry records the expiry in the system broker, which keeps the
+// credentials, for each field it holds. Each is approved at the presence
+// prompt, which names the date.
+func setBrokerExpiry(lookup llmcontext.Lookup, fieldPaths []string, at time.Time) error {
+	bc, err := brokerClient(lookup)
+	if err != nil {
+		return err
+	}
+	held, err := listBrokerPaths(bc)
+	if err != nil {
+		return withExitCodeOperation("record expiry", err)
+	}
+	n := 0
+	for _, p := range fieldPaths {
+		if !held[p] {
+			continue
+		}
+		if _, err := brokerPrivileged(bc, "record expiry", brokerapi.Request{Op: brokerapi.OpSecretExpiry, Path: p, ExpiresAt: &at}); err != nil {
+			return err
 		}
 		n++
 	}

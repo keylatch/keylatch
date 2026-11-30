@@ -12,6 +12,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/config"
@@ -33,13 +35,23 @@ func newUserSource(c *cobra.Command, env llmcontext.Lookup) *userSource {
 }
 
 // Secrets decrypts every secret in the configured backend.
+//
+// It reads the user's own store directly: adopt runs with the broker
+// installed, and the command line's store would send the read to the broker.
+// The store holds plain entries, which connection add writes, and versioned
+// ones with their metadata, which the vault commands and an export from the
+// broker write; both move, and a versioned entry's expiry moves with it.
 func (s *userSource) Secrets(ctx context.Context) ([]brokerapi.Item, error) {
-	store := newDispatchedStore(s.cfg, s.env)
+	store, err := dispatch.Select(ctx, s.cfg, s.env)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := store.List(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	var items []brokerapi.Item
+	seen := map[string]bool{}
 	for _, e := range entries {
 		if !e.Exists {
 			continue
@@ -49,6 +61,24 @@ func (s *userSource) Secrets(ctx context.Context) ([]brokerapi.Item, error) {
 			return nil, fmt.Errorf("%s: %w", e.Path, err)
 		}
 		items = append(items, brokerapi.Item{Path: e.Path, Value: v})
+		seen[e.Path] = true
+	}
+	metas, err := store.ListMeta(ctx, "")
+	if errors.Is(err, backend.ErrNotSupported) {
+		return items, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range metas {
+		if seen[m.Path] || m.CurrentVersion < 1 {
+			continue
+		}
+		v, _, err := vault.GetVersion(ctx, m.Path, m.CurrentVersion, s.cfg, s.env)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", m.Path, err)
+		}
+		items = append(items, brokerapi.Item{Path: m.Path, Value: v, ExpiresAt: m.ExpiresAt})
 	}
 	return items, nil
 }
@@ -210,8 +240,18 @@ func (s *userSink) Prepare(ctx context.Context) error {
 }
 
 // Put writes one secret as the next version of its path.
-func (s *userSink) Put(ctx context.Context, path string, value []byte) error {
+func (s *userSink) Put(ctx context.Context, it brokerapi.Item) error {
 	ctx = audit.WithEmitter(ctx, audit.AsEmitter(s.logger))
-	_, err := vault.RotateValue(ctx, path, value, vmeta.Meta{}, s.cfg, s.env)
-	return err
+	if _, err := vault.RotateValue(ctx, it.Path, it.Value, vmeta.Meta{}, s.cfg, s.env); err != nil {
+		return err
+	}
+	if it.ExpiresAt == nil {
+		return nil
+	}
+	m, err := vault.GetMeta(ctx, it.Path, s.cfg, s.env)
+	if err != nil {
+		return err
+	}
+	m.ExpiresAt = it.ExpiresAt
+	return vault.SetMeta(ctx, it.Path, m, s.cfg, s.env)
 }

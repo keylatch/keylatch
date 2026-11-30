@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 )
@@ -58,6 +59,29 @@ func TestConnectionMetaNeverCarriesAValue(t *testing.T) {
 	if resp := h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpConnectionMeta, Path: "default/ai/openai/api_key"}); resp.OK || strings.Contains(resp.Error, value) {
 		t.Fatalf("a field path = %+v", resp)
 	}
+	// The expiry the person approved for a field shows on the connection;
+	// an expiry claimed inside the stored record does not.
+	at := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	expiry := h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpSecretExpiry, Path: "default/ai/openai/api_key", ExpiresAt: &at})
+	if resp := h.send(t, 1000, expiry); !resp.OK {
+		t.Fatalf("secret.expiry = %+v", resp)
+	}
+	unproven := brokerapi.Request{Op: brokerapi.OpSecretExpiry, Path: "default/ai/openai/api_key", ExpiresAt: &at}
+	if resp := h.send(t, 1000, unproven); resp.OK {
+		t.Fatal("an expiry was recorded without presence")
+	}
+	setSecret(t, h, 1000, "default/ai/claimed/meta", `{"provider":"claimed","namespace":"default","fields":["api_key"],"expires_at":"2001-01-01T00:00:00Z"}`)
+	if resp := h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpConnectionMeta, Path: "default/ai/claimed/meta"}); !resp.OK || resp.Connection.ExpiresAt != nil {
+		t.Fatalf("a claimed expiry = %+v", resp.Connection)
+	}
+	resp = h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpConnectionMeta, Path: path})
+	if !resp.OK || resp.Connection.ExpiresAt == nil || !resp.Connection.ExpiresAt.Equal(at) {
+		t.Fatalf("connection.meta after secret.expiry = %+v", resp.Connection)
+	}
+	if wire, _ := json.Marshal(resp); strings.Contains(string(wire), value) {
+		t.Fatalf("a value crossed in the reply: %s", wire)
+	}
+
 	// Another user's partition has no such connection.
 	if resp := h.send(t, 1001, brokerapi.Request{Op: brokerapi.OpConnectionMeta, Path: path}); resp.OK || resp.Code != brokerapi.CodeNotFound {
 		t.Fatalf("another user = %+v", resp)

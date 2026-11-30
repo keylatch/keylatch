@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"runtime"
 	"slices"
 	"time"
@@ -115,6 +116,8 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 		return a.deleteSecret(ctx, res, req)
 	case brokerapi.OpSecretList:
 		return a.listSecrets(ctx)
+	case brokerapi.OpSecretExpiry:
+		return a.setExpiry(ctx, res, req)
 	case brokerapi.OpConnectionMeta:
 		return a.connectionMeta(ctx, req)
 	case brokerapi.OpPolicyCheck:
@@ -323,7 +326,38 @@ func (a *admin) connectionMeta(ctx context.Context, req brokerapi.Request) broke
 	if err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
+	// The expiry is the broker's own record of the connection's fields, never
+	// what the stored metadata claims.
+	m.ExpiresAt = nil
+	dir := path.Dir(req.Path)
+	for _, field := range m.Fields {
+		at, err := a.p.store.ExpiresAt(ctx, dir+"/"+field)
+		if err != nil || at == nil {
+			continue
+		}
+		if m.ExpiresAt == nil || at.Before(*m.ExpiresAt) {
+			m.ExpiresAt = at
+		}
+	}
 	return brokerapi.Response{OK: true, Connection: &m}
+}
+
+// setExpiry records when the credential at a path expires, once the person
+// approved exactly that date.
+func (a *admin) setExpiry(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
+	if err := a.p.store.SetExpiry(ctx, req.Path, *req.ExpiresAt); err != nil {
+		if errors.Is(err, backend.ErrNotFound) {
+			return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no secret at %s", req.Path))
+		}
+		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+	}
+	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}); err != nil {
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+	}
+	return brokerapi.Response{OK: true}
 }
 
 func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req brokerapi.Request, apply func() error) brokerapi.Response {
@@ -352,6 +386,11 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 	for _, it := range req.Items {
 		if _, err := a.p.store.Put(ctx, it.Path, it.Value); err != nil {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+		}
+		if it.ExpiresAt != nil {
+			if err := a.p.store.SetExpiry(ctx, it.Path, *it.ExpiresAt); err != nil {
+				return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+			}
 		}
 	}
 	for _, it := range req.Items {
@@ -388,7 +427,8 @@ func (a *admin) migrateOut(ctx context.Context, res callerkind.Result, req broke
 		if err != nil {
 			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 		}
-		items = append(items, brokerapi.Item{Path: e.Path, Value: v})
+		expires, _ := a.p.store.ExpiresAt(ctx, e.Path)
+		items = append(items, brokerapi.Item{Path: e.Path, Value: v, ExpiresAt: expires})
 	}
 	if err := a.emit(ctx, audit.ActionBrokerExport, audit.OutcomeOK, res, map[string]any{"count": len(items)}); err != nil {
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)

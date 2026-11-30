@@ -171,6 +171,17 @@ func brokerOps() map[brokerapi.Op]opCase {
 		brokerapi.OpSecretDelete: secretCase(brokerapi.OpSecretDelete, "app/keep", func() brokerapi.Request {
 			return brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: "app/keep"}
 		}),
+		brokerapi.OpSecretExpiry: {humanOnly: true, req: func() brokerapi.Request {
+			at := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+			return brokerapi.Request{Op: brokerapi.OpSecretExpiry, Path: "app/expiring", ExpiresAt: &at}
+		}, prep: func(t *testing.T, h *harness) func() bool {
+			putSecret(t, h, "app/expiring")
+			return func() bool {
+				p, _ := h.srv.partition(t.Context(), 1000)
+				at, _ := p.store.ExpiresAt(t.Context(), "app/expiring")
+				return at != nil
+			}
+		}},
 		brokerapi.OpMigrateImport: secretCase(brokerapi.OpMigrateImport, "app/mig", func() brokerapi.Request {
 			return brokerapi.Request{Op: brokerapi.OpMigrateImport, Nonce: nonce, Items: []brokerapi.Item{{Path: "app/mig", Value: []byte("v")}}}
 		}),
@@ -449,6 +460,8 @@ func TestHumanOnlyHandlersRefuseWithoutAuthorize(t *testing.T) {
 			resp = a.setSecret(t.Context(), host, req)
 		case brokerapi.OpSecretDelete:
 			resp = a.deleteSecret(t.Context(), host, req)
+		case brokerapi.OpSecretExpiry:
+			resp = a.setExpiry(t.Context(), host, req)
 		case brokerapi.OpPolicyAccept, brokerapi.OpPolicyImport:
 			resp = a.changePolicy(t.Context(), host, req, func() error { return nil })
 		case brokerapi.OpMigrateImport, brokerapi.OpMigrateSources:
