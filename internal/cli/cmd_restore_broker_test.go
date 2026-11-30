@@ -79,3 +79,33 @@ func TestRestoreWithBrokerSendsThePolicyToTheBroker(t *testing.T) {
 	assert.Greater(t, len(accept.Files), 1)
 	assert.Equal(t, localPolicy, cbTree(t, filepath.Join(f.configDir, "policy.d")), "this user's policy directory is not the broker's policy")
 }
+
+func TestRestoreReplacesABrokerPolicyThatUsesRetiredNames(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	cbSeedConfig(t, f)
+	archive := cbBackup(t)
+
+	stale := "policy.d/" + connpolicy.FileName("stale-conn")
+	b := &fakeBroker{handler: func(r brokerapi.Request) brokerapi.Response {
+		if r.Op == brokerapi.OpPolicyExport {
+			return brokerapi.Response{OK: true, Bundle: &brokerapi.Bundle{Files: map[string][]byte{
+				"policy.json": []byte(`{"default_deny":true}`),
+				stale:         []byte(`{"schema_version":2,"connection":"stale-conn","default":"deny","callers":{"agent":{"allow":true,"tiers":["D3"]}}}`),
+			}}}
+		}
+		return brokerapi.Response{}
+	}}
+	useFakeBroker(t, b)
+	presencetest.Approve(t)
+
+	out, errOut, err := caRun(t, nil, "config", "restore", "--dry-run", archive)
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, stale)
+
+	out, errOut, err = caRun(t, nil, "config", "restore", archive)
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, "the broker accepted the policy")
+	accept := b.calls[len(b.calls)-1]
+	require.Equal(t, brokerapi.OpPolicyAccept, accept.Op)
+	assert.NotContains(t, accept.Files, stale, "the unreadable document is replaced by the backup's set")
+}

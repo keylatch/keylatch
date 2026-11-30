@@ -56,9 +56,21 @@ func planBrokerPolicy(lookup llmcontext.Lookup, incoming map[string][]byte) (*br
 	if err != nil {
 		return nil, err
 	}
-	curDocs, err := brokerPolicyDocs(current)
-	if err != nil {
-		return nil, withExitCodeOperation("restore", err)
+	// A stored document this version cannot read (one written with names an
+	// older release used) must not block the restore that replaces it: the
+	// broker already denies that connection, so it is reported as replaced.
+	curDocs := map[string]connpolicy.Document{}
+	unreadable := map[string]bool{}
+	for name, body := range current {
+		if !strings.HasPrefix(name, configbackup.SlotPolicyDir+"/") {
+			continue
+		}
+		d, err := connpolicy.Parse(body)
+		if err != nil {
+			unreadable[name] = true
+			continue
+		}
+		curDocs[d.Connection] = d
 	}
 	inDocs, err := brokerPolicyDocs(incoming)
 	if err != nil {
@@ -105,16 +117,26 @@ func planBrokerPolicy(lookup llmcontext.Lookup, incoming map[string][]byte) (*br
 			push.changes = append(push.changes, ch)
 		}
 	}
+	for name := range unreadable {
+		if _, kept := incoming[name]; !kept {
+			push.changes = append(push.changes, configbackup.Change{Name: name, Kind: configbackup.ChangeRemove,
+				Diff: []string{"the stored document cannot be read by this version and is denied"}})
+		}
+	}
 	for _, conn := range connpolicy.Connections(inDocs) {
-		ch := configbackup.Change{Name: configbackup.SlotPolicyDir + "/" + connpolicy.FileName(conn), Kind: configbackup.ChangeSame}
+		name := configbackup.SlotPolicyDir + "/" + connpolicy.FileName(conn)
+		ch := configbackup.Change{Name: name, Kind: configbackup.ChangeSame}
 		_, had := curDocs[conn]
 		switch {
+		case unreadable[name]:
+			ch.Kind = configbackup.ChangeUpdate
+			ch.Diff = []string{"the stored document cannot be read by this version and is denied"}
 		case !had:
 			ch.Kind = configbackup.ChangeAdd
 		case byConn[conn] != "":
 			ch.Kind = configbackup.ChangeUpdate
 		}
-		if line := byConn[conn]; line != "" {
+		if line := byConn[conn]; line != "" && !unreadable[name] {
 			ch.Diff = []string{line}
 		}
 		push.changes = append(push.changes, ch)
