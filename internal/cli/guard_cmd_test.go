@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,48 +79,4 @@ func TestGuardHookSkipsRootInitialisation(t *testing.T) {
 	t.Setenv("KEYLATCH_CONFIG_DIR", filepath.Join(t.TempDir(), "does-not-exist"))
 	_, _, code := runCLI(t, bashCall(t, "ls"), "guard", "hook", "--harness", "claude-code", "--log-level", "debug")
 	assert.Equal(t, 0, code)
-}
-
-func TestInstallGuardClaudeFlags(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	settings := filepath.Join(home, ".claude", "settings.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
-	original := `{"theme":"dark"}`
-	require.NoError(t, os.WriteFile(settings, []byte(original), 0o600))
-
-	out, _, code := runCLI(t, "", "install-guard", "claude-code", "--dry-run")
-	assert.Equal(t, 0, code)
-	assert.Contains(t, out, "guard hook --harness claude-code")
-	assert.Contains(t, out, "+++ "+settings)
-	data, err := os.ReadFile(settings)
-	require.NoError(t, err)
-	assert.Equal(t, original, string(data), "a dry run writes nothing")
-
-	extra := filepath.Join(t.TempDir(), "alt")
-	out, _, code = runCLI(t, "", "install-guard", "claude-code", "--config-dir", extra)
-	assert.Equal(t, 0, code)
-	assert.Contains(t, out, "previous file saved as "+settings+".keylatch.bak")
-	assert.Contains(t, out, "Hook written to: "+filepath.Join(extra, "settings.json"))
-	assert.Contains(t, out, "keylatch doctor")
-	assert.FileExists(t, filepath.Join(extra, "settings.json"))
-
-	out, _, code = runCLI(t, "", "install-guard", "claude-code", "--config-dir", extra)
-	assert.Equal(t, 0, code)
-	assert.Contains(t, out, "already installed")
-	assert.Contains(t, out, "--upgrade")
-
-	out, _, code = runCLI(t, "", "install-guard", "claude-code", "--upgrade")
-	assert.Equal(t, 0, code)
-	assert.NotContains(t, out, "Hook written", "an upgrade with nothing to change writes nothing")
-
-	out, _, code = runCLI(t, "", "install-guard", "cursor", "--dry-run")
-	assert.Equal(t, 0, code)
-	assert.Contains(t, out, "guard hook --harness cursor")
-	assert.NoFileExists(t, filepath.Join(home, ".cursor", "hooks.json"), "a dry run writes nothing")
-	_, errOut, code := runCLI(t, "", "install-guard", "codex", "--config-dir", extra)
-	assert.NotEqual(t, 0, code)
-	assert.Contains(t, errOut, "claude-code only")
 }

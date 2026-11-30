@@ -32,8 +32,8 @@ func TestCLIAndGatewayAgree(t *testing.T) {
 	policyDir := filepath.Join(dir, "policy.d")
 
 	doc, err := connpolicy.Parse([]byte(`{"schema_version": 2, "connection": "openrouter",
-	  "callers": {"agent": {"allow": true, "runtimes": ["gateway_typed"]},
-	              "human": {"allow": true}, "service": {"allow": true, "runtimes": ["gateway_sdk"]}, "host": "deny"}}`))
+	  "callers": {"agent": {"allow": true, "runtimes": ["gateway"]},
+	              "human": {"allow": true}, "service": {"allow": true, "runtimes": ["gateway"]}, "host": "deny"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,18 +58,18 @@ func TestCLIAndGatewayAgree(t *testing.T) {
 	}
 	cli := &enforce.Enforcer{PolicyPath: policyPath, PolicyDir: policyDir}
 
-	// Typed routes are served under gateway_typed. The service entry lists only
-	// gateway_sdk, so a service is denied here by both sides.
+	// Typed routes are served under gateway. The service entry lists only
+	// gateway, so a service is denied here by both sides.
 	typedPath := "/api/openrouter/chat.completion"
 	for _, tc := range []struct {
 		caller  callerkind.Kind
 		path    string
 		runtime string
 	}{
-		{callerkind.Agent, typedPath, "gateway_typed"},
-		{callerkind.Human, typedPath, "gateway_typed"},
-		{callerkind.Service, typedPath, "gateway_typed"},
-		{callerkind.Host, typedPath, "gateway_typed"},
+		{callerkind.Agent, typedPath, "gateway"},
+		{callerkind.Human, typedPath, "gateway"},
+		{callerkind.Service, typedPath, "gateway"},
+		{callerkind.Host, typedPath, "gateway"},
 	} {
 		t.Run(string(tc.caller)+" "+tc.runtime, func(t *testing.T) {
 			rt, ok := srv.router.Match(http.MethodPost, tc.path)

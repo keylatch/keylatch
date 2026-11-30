@@ -102,11 +102,11 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 			name string
 			args []string
 		}{
-			{"key rotation", []string{"broker", "rotate-keys"}},
+			{"key rotation", []string{"config", "keys", "rotate"}},
 			{"adopt (setup scope)", []string{"broker", "adopt"}},
-			{"export", []string{"broker", "export-to-user"}},
-			{"service enrolment", []string{"service", "enroll", "app", "--unit", "keylatch-test.service"}},
-			{"machine credential", []string{"machine", "issue", "--domain", "app", "--name", "m", "--caps", "call", "--ttl", "1h", "--out", out}},
+			{"export", []string{"broker", "uninstall", "--export"}},
+			{"service enrolment", []string{"broker", "service", "add", "app", "--unit", "keylatch-test.service"}},
+			{"machine credential", []string{"broker", "machine", "add", "--domain", "app", "--name", "m", "--caps", "call", "--ttl", "1h", "--out", out}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				res := b.AsUser(t, b.Keylatch, tc.args...)
@@ -140,11 +140,11 @@ func TestMisclassifiedHostWithPresenceIsServed(t *testing.T) {
 		waitPolkit(t, b, true)
 	}
 	out := filepath.Join(t.TempDir(), "machine.pem")
-	res := b.AsUser(t, b.Keylatch, "machine", "issue", "--domain", "app", "--name", "mpos", "--caps", "call", "--ttl", "1h", "--out", out)
+	res := b.AsUser(t, b.Keylatch, "broker", "machine", "add", "--domain", "app", "--name", "mpos", "--caps", "call", "--ttl", "1h", "--out", out)
 	if res.Code != 0 {
 		t.Fatalf("machine issue with presence:\n%s", res.Output())
 	}
-	t.Cleanup(func() { b.AsUser(t, b.Keylatch, "machine", "revoke", "mpos") })
+	t.Cleanup(func() { b.AsUser(t, b.Keylatch, "broker", "machine", "remove", "mpos") })
 	if _, err := os.Stat(out); err != nil {
 		t.Fatalf("no credential was written: %v", err)
 	}

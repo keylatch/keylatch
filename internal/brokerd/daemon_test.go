@@ -49,7 +49,7 @@ func TestRunRefusesToStartUnprotected(t *testing.T) {
 	o, _ = runOptions(t)
 	o.Env = envOf(nil)
 	o.Root = func() ([]byte, error) { return keys.LoadRoot("") }
-	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "broker install") {
+	if err := Run(context.Background(), o); err == nil || !strings.Contains(err.Error(), "setup broker") {
 		t.Fatalf("no device root = %v", err)
 	}
 

@@ -20,7 +20,7 @@ Without the broker, Keylatch runs in **in-user mode**: the same commands, but ev
 From the `.deb` or `.rpm` package, or from the release archive, run once:
 
 ```bash
-sudo keylatch broker install
+sudo keylatch setup broker
 ```
 
 It creates the `keylatch` system user, places the `keylatchd` service and socket units and the polkit policy (a package already ships them), seals a fresh device root with `systemd-creds encrypt --with-key=auto` and starts `keylatchd.socket`. The device root is sealed to the TPM2 plus the host key when the machine has a TPM, and to the host key alone otherwise; `keylatch doctor` warns "no TPM binding" in the second case. The command never replaces an existing root, because every key is wrapped by it.
@@ -45,18 +45,18 @@ Adopt reads the secrets, policy and audit position of your in-user install and s
 3. your in-user gateway tokens are revoked;
 4. only after all of that matched, your in-user key material (the vault identity, `keyring.json`, `signing.key`, `audit-salt`) is overwritten and removed.
 
-If any hash differs, nothing of your in-user install is touched. Every upstream key that sat in your account is listed afterwards, and `keylatch doctor` keeps listing it as **rotate recommended**: a process of your account could have read it before the move. Rotate each one at its provider and store the new value with `keylatch set <path>`; `set` resolves the same shorthand paths it does in in-user mode.
+If any hash differs, nothing of your in-user install is touched. Every upstream key that sat in your account is listed afterwards, and `keylatch doctor` keeps listing it as **rotate recommended**: a process of your account could have read it before the move. Rotate each one at its provider and store the new value with `keylatch connection add <path>`; `set` resolves the same shorthand paths it does in in-user mode.
 
 ## Day to day
 
 The commands you know keep working; they go through the daemon and open no key file.
 
 ```bash
-keylatch set openai.api_key
+keylatch connection add openai.api_key
 keylatch run openai -- ./script.sh
-keylatch policy import ./policy.d
-keylatch audit head --json
-keylatch launch -- claude
+keylatch config restore ./policy.d
+keylatch audit tail --json
+keylatch run --agent -- claude
 ```
 
 - `set` and `policy import` change policy or secrets, so the daemon asks for presence first. The text in the prompt is built by the daemon from the request, not supplied by the client, and the proof is bound to that request: it works once, within 60 seconds, for that request only.
@@ -68,7 +68,7 @@ If the broker socket exists but the daemon does not answer, Keylatch says so and
 ## Rotate
 
 ```bash
-keylatch broker rotate-keys
+keylatch config keys rotate
 ```
 
 Replaces the broker master key after a presence prompt. Every wrapped key and every stored data key is rewrapped; no stored value is re-encrypted. If the daemon is interrupted in the middle, it finishes the rotation when it starts.
@@ -78,7 +78,7 @@ The broker store retains encrypted previous versions when a value changes. Key r
 ## Go back
 
 ```bash
-keylatch broker export-to-user
+keylatch broker uninstall --export
 ```
 
 After a presence prompt, copies every secret the broker holds for you into an in-user install (creating one if you have none). The broker keeps its copy.
@@ -102,11 +102,11 @@ The broker speaks the control socket's JSON frames, extended with the broker ope
 
 - The `file` backend's metadata flags on `set` (`--expires-at`, `--owner`, and so on) are not stored by the broker; `set` refuses them instead of dropping them.
 - Secrets reach a command through `run` (the daemon hosts a gateway for each partition and issues the session token) and through the verbs the daemon runs for the user (`call`, `mint`, `status`, `list`, `describe`, `explain`, `doctor`). Those run as the `keylatch` user against the partition's configuration and read the partition's store over a descriptor the daemon passes them; they can read and list, never write. In the CLI, `connect`, `disconnect` and deletes write through the daemon's presence-gated operations, and stored values are never returned to the CLI process, so `connect` skips its live test.
-- The broker decides every run against the partition's signed policy with the same policy engine the in-user daemon uses. It serves tiers D2 (gateway), D3 (placeholders) and D4 (protocol adapters). Tier D5 (contained runtime) is served by the in-user daemon (`keylatchd serve`) and is refused as unavailable through the broker; set `KEYLATCH_SOCKET` to the in-user daemon's socket to use it.
+- The broker decides every run against the partition's signed policy with the same policy engine the in-user daemon uses. It serves the `gateway`, `placeholder` (placeholders) and `adapter` (protocol adapters) runtimes. The `contained` runtime is served by the in-user daemon (`keylatchd serve`) and is refused as unavailable through the broker; set `KEYLATCH_SOCKET` to the in-user daemon's socket to use it.
 - The swap proxy and the protocol adapters run in the broker account. The real value and the session CA key stay in the broker's memory; the child holds a placeholder and trusts the session CA certificate only. Each run's proxy is reached through a loopback listener the client opens on its own free port, so runs can overlap.
-- A host caller (a process outside any agent scope) is not a human to the broker, and the default policy denies it. To use D3 or D4 under the broker, run `keylatch policy allow <connection> --as host --tier D3` (or `D4`). It edits the broker's signed policy and asks for your presence. `keylatch broker adopt` prints the command for each adopted connection that has no host rule (run it only for connections you use from your own shell), and a refused host run names it. A refused agent run points at `keylatch policy check <connection> --as agent` instead.
-- D3 and D4 under the broker reach public hosts only. The broker dials from its own account and refuses loopback, private, link-local, metadata and carrier-grade NAT addresses, so a database or API on the same machine or a private network cannot be a target. Use the in-user daemon for those.
-- Credentials that Keylatch mints at use time (a GitHub App installation token, for example) are not served at D3 through the broker.
+- A host caller (a process outside any agent scope) is not a human to the broker, and the default policy denies it. To use `placeholder` or `adapter` under the broker, run `keylatch policy allow <connection> --as host --runtime placeholder` (or `adapter`). It edits the broker's signed policy and asks for your presence. `keylatch broker adopt` prints the command for each adopted connection that has no host rule (run it only for connections you use from your own shell), and a refused host run names it. A refused agent run points at `keylatch policy check <connection> --as agent` instead.
+- `placeholder` and `adapter` under the broker reach public hosts only. The broker dials from its own account and refuses loopback, private, link-local, metadata and carrier-grade NAT addresses, so a database or API on the same machine or a private network cannot be a target. Use the in-user daemon for those.
+- Credentials that Keylatch mints at use time (a GitHub App installation token, for example) are not served by the `placeholder` runtime through the broker.
 - The broker serves ordinary accounts, UIDs 1000 to 60000. Root and system accounts are refused.
 - Presence uses polkit. A FIDO2 security-key path is not part of this release.
 - Root on the host, and a compromised daemon, are outside the model: the daemon is the trusted computing base.

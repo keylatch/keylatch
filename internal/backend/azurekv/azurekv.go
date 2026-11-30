@@ -105,7 +105,7 @@ func (p *sdkPagerWrapper) NextPage(ctx context.Context) (azsecrets.ListSecretPro
 
 // ErrNoCredentials means neither a client secret nor ambient credentials
 // were configured.
-var ErrNoCredentials = errors.New("azure-kv backend: no credentials: set tenant_id and client_id and store the client secret with 'keylatch backend login azure-kv', or set backends.azurekv.ambient_credentials to true to use managed identity")
+var ErrNoCredentials = errors.New("azure-kv backend: no credentials: set tenant_id and client_id and store the client secret with 'keylatch setup vault azure-kv', or set backends.azurekv.ambient_credentials to true to use managed identity")
 
 const (
 	defaultPollEvery   = 500 * time.Millisecond

@@ -44,29 +44,10 @@ const (
 	OpCredential Op = "credential"
 	// OpRunExit reports how a run the client started ended.
 	OpRunExit Op = "run_exit"
-	// OpKey performs a sign, verify, encrypt or decrypt with a key that stays
-	// in the daemon.
-	OpKey Op = "key"
-	// OpKeyPolicy lists or edits the key operation allowlist.
-	OpKeyPolicy Op = "key_policy"
-	// OpKeyAgent opens an SSH or GnuPG stream within the authenticated partition.
-	OpKeyAgent Op = "key_agent"
 	// OpContained runs a command in a Keylatch sandbox the daemon starts, with
 	// the real value in its environment. The connection stays open for the
 	// run: output frames come back, stdin, resize and signal frames go out.
 	OpContained Op = "contained"
-)
-
-// Tier names a delivery tier.
-type Tier string
-
-const (
-	TierAction      Tier = "D1"
-	TierGateway     Tier = "D2"
-	TierPlaceholder Tier = "D3"
-	TierAdapter     Tier = "D4"
-	TierContained   Tier = "D5"
-	TierRaw         Tier = "D6"
 )
 
 // Request is one client message.
@@ -86,9 +67,6 @@ type Request struct {
 	Proxy      string             `json:"proxy,omitempty"`
 	Run        *RunRequest        `json:"run,omitempty"`
 	Credential *CredentialRequest `json:"credential,omitempty"`
-	Key        *KeyRequest        `json:"key,omitempty"`
-	KeyPolicy  *KeyPolicyRequest  `json:"key_policy,omitempty"`
-	KeyAgent   string             `json:"key_agent,omitempty"`
 	// RunID names the decided run an OpGateway, OpProxy or OpRunExit request
 	// belongs to, and Exit is the status OpRunExit reports.
 	RunID string `json:"run_id,omitempty"`
@@ -148,11 +126,12 @@ type KeyRequest struct {
 
 // RunRequest describes a command to run under a connection.
 type RunRequest struct {
-	Connection string   `json:"connection"`
-	Runtime    string   `json:"runtime,omitempty"`
-	Tier       Tier     `json:"tier,omitempty"`
-	Command    []string `json:"command"`
-	CWD        string   `json:"cwd,omitempty"`
+	Connection string `json:"connection"`
+	// Runtime is the runtime mode asked for: gateway, placeholder, adapter or
+	// contained. Empty lets the daemon select one for the connection.
+	Runtime string   `json:"runtime,omitempty"`
+	Command []string `json:"command"`
+	CWD     string   `json:"cwd,omitempty"`
 	// UpstreamProxy is the proxy the caller's own environment names. A
 	// placeholder session sends its upstream traffic through it.
 	UpstreamProxy string `json:"upstream_proxy,omitempty"`
@@ -160,13 +139,13 @@ type RunRequest struct {
 	// name=level pairs. Empty values select what the connection's policy allows.
 	Repository  string   `json:"repository,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
-	// Target, DBUser and Database select the database of a tier D4 session:
+	// Target, DBUser and Database select the database of an adapter session:
 	// host:port the template's adapter hosts must cover, the role the adapter
 	// authenticates as, and the database used when the client names none.
 	Target   string `json:"target,omitempty"`
 	DBUser   string `json:"db_user,omitempty"`
 	Database string `json:"database,omitempty"`
-	// TTY asks for a pseudo-terminal of this size (tier D5).
+	// TTY asks for a pseudo-terminal of this size (contained runtime).
 	TTY *contained.Winsize `json:"tty,omitempty"`
 	// Env lists NAME=VALUE pairs the client offers a contained child. The
 	// daemon forwards terminal settings and names the caller chose, never
@@ -176,7 +155,6 @@ type RunRequest struct {
 
 // Session is what the daemon returns for an accepted run request.
 type Session struct {
-	Tier       Tier              `json:"tier"`
 	Runtime    string            `json:"runtime"`
 	Env        runner.SessionEnv `json:"env"`
 	TTLSeconds int               `json:"ttl_seconds"`

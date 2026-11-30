@@ -376,9 +376,6 @@ func New(opts ServerOptions) (*Server, error) {
 	if opts.Info != nil {
 		mux.HandleFunc("GET "+InfoPath, s.infoHandler)
 	}
-	if opts.TokenStorePath != "" {
-		mux.HandleFunc("POST "+RenewPath, s.renewHandler)
-	}
 
 	s.httpSrv = &http.Server{
 		Addr:              opts.Bind,
@@ -495,7 +492,7 @@ func isLoopbackBind(addr string) bool {
 
 // reserveApprovalPaths answers 404 for every path under the former approval
 // routes, in any letter case, before routing, so none of them reaches the
-// proxy. Approval decisions are made only by `keylatch approve` and `deny`
+// proxy. Approval decisions are made only by `keylatch policy approvals` and `deny`
 // on a human's terminal.
 func reserveApprovalPaths(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

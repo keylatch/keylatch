@@ -45,7 +45,7 @@ via stdin, never passed as an argument or printed — and keeps the resulting
 session token for --ttl (default bw.session_ttl, else 1h; at most 8h). The
 token is stored only wrapped by the vault key, never in plaintext, and the
 bw backend picks it up automatically (no BW_SESSION export required).
-"keylatch bw lock" deletes it.
+"bw lock" deletes it.
 
 Interactive terminals only: refuses to run inside an LLM-driven session and
 requires a TTY on stdin. The session token itself is NEVER printed, logged,
@@ -151,13 +151,13 @@ func newBWLockCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "lock",
 		Short: "Clear the cached Bitwarden session",
-		Long: `bw lock removes the session token kept by "keylatch bw unlock", and
+		Long: `bw lock removes the session token kept by "keylatch setup vault bitwarden", and
 any plaintext session file an earlier version left under sessions/.
 
 It does NOT invoke "bw lock" against the Bitwarden CLI — the vault's actual
 lock state remains managed by bw itself. This only clears keylatch's local
 cache, so subsequent keylatch commands stop reusing the cached session and
-fall back to requiring BW_SESSION (or a fresh "keylatch bw unlock").`,
+fall back to requiring BW_SESSION (or a fresh "keylatch setup vault bitwarden").`,
 		RunE: func(c *cobra.Command, args []string) error {
 			env := llmcontext.DefaultLookup
 			if err := bw.ClearSession(env); err != nil {
@@ -183,14 +183,14 @@ func newBWStatusCmd() *cobra.Command {
 				return reported(exitcode.UserError, err)
 			}
 			if st.LegacyPlaintext {
-				fmt.Fprintln(c.ErrOrStderr(), "Warning: a plaintext Bitwarden session file is on disk; run: keylatch bw lock")
+				fmt.Fprintln(c.ErrOrStderr(), "Warning: a plaintext Bitwarden session file is on disk; run: bw lock")
 			}
 			if !st.Present {
-				fmt.Fprintln(c.OutOrStdout(), "No cached Bitwarden session (run: keylatch bw unlock)")
+				fmt.Fprintln(c.OutOrStdout(), "No cached Bitwarden session (run: keylatch setup vault bitwarden)")
 				return nil
 			}
 			if st.Expired {
-				fmt.Fprintf(c.OutOrStdout(), "Cached Bitwarden session EXPIRED at %s (run: keylatch bw unlock)\n",
+				fmt.Fprintf(c.OutOrStdout(), "Cached Bitwarden session EXPIRED at %s (run: keylatch setup vault bitwarden)\n",
 					st.ExpiresAt.Format(time.RFC3339))
 				return nil
 			}

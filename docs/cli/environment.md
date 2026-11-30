@@ -7,7 +7,7 @@ since: 1.0.0
 
 This document lists every `KEYLATCH_*` environment variable that Keylatch reads, its purpose, whether it is security-sensitive, and whether it is forwarded to child processes.
 
-**Child-env policy**: No `KEYLATCH_*` variable is *inherited* by child processes — the parent env is never passed through as-is. A small, explicitly re-injected set is written into the child env per runtime mode: `KEYLATCH_GATEWAY_TOKEN` + `KEYLATCH_GATEWAY_URL` + `KEYLATCH_RUNTIME` in gateway modes; `KEYLATCH_GATEWAY_URL` + `KEYLATCH_SESSION_TOKEN` + `KEYLATCH_CA_CERT` + `KEYLATCH_RUNTIME` in `gateway_proxy` mode. See [Child-env policy summary](#child-env-policy-summary). This prevents an agent from learning the vault path or backend configuration by running `env | grep KEYLATCH`.
+**Child-env policy**: No `KEYLATCH_*` variable is *inherited* by child processes — the parent env is never passed through as-is. A small, explicitly re-injected set is written into the child env per runtime mode: `KEYLATCH_GATEWAY_TOKEN` + `KEYLATCH_GATEWAY_URL` + `KEYLATCH_RUNTIME` in `gateway` mode. The other runtimes are served by keylatchd, which returns the child's environment with the session. See [Child-env policy summary](#child-env-policy-summary). This prevents an agent from learning the vault path or backend configuration by running `env | grep KEYLATCH`.
 
 ---
 
@@ -18,7 +18,7 @@ These variables configure the Keylatch runtime. They are read by the CLI process
 | Variable | Purpose | Security-sensitive | Child-env |
 |----------|---------|-------------------|-----------|
 | `KEYLATCH_MODE` | Override operating mode for process lifetime (`standard`, `canary`, `custom`). Takes precedence over config file value. | No | Never |
-| `KEYLATCH_BACKEND` | Backend type (`file`, `op`, `bw`, …; see `keylatch backend list`). Used only when `backend` is unset in `config.json`: config wins over this variable. | No | Never |
+| `KEYLATCH_BACKEND` | Backend type (`file`, `op`, `bw`, …; see `keylatch setup vault`). Used only when `backend` is unset in `config.json`: config wins over this variable. | No | Never |
 | `KEYLATCH_CONFIG` | Path to the main `config.json` file | No | Never |
 | `KEYLATCH_CONFIG_DIR` | Override the configuration directory (`~/.keylatch/`) | No | Never |
 | `KEYLATCH_DATA_DIR` | Override the vault data directory (`~/.keylatch/vault/`) | No | Never |
@@ -26,8 +26,8 @@ These variables configure the Keylatch runtime. They are read by the CLI process
 | `KEYLATCH_CUSTOM_SECRETS_PATH` | Override the custom-secret rules file (`~/.keylatch/custom-secrets.json`); holds hosts, paths and injection rules, never values | No | Never |
 | `KEYLATCH_NAMESPACE` | Override the default namespace (`default`) | No | Never |
 | `KEYLATCH_LOG_LEVEL` | Log verbosity (`debug`, `info`, `warn`, `error`) | No | Never |
-| `KEYLATCH_CI_SESSION` | Path to the session record `keylatch ci exchange` wrote. While set, `run`, `call` and the MCP server refuse connections outside the record and stop at its expiry. | No | Never |
-| `KEYLATCH_CI_ID_TOKEN` | Default variable `keylatch ci exchange --provider gitlab` reads the job's ID token from (`--token-env` names another). | Yes | Never |
+| `KEYLATCH_CI_SESSION` | Path to the session record `keylatch setup ci` wrote. While set, `run`, `call` and the MCP server refuse connections outside the record and stop at its expiry. | No | Never |
+| `KEYLATCH_CI_ID_TOKEN` | Default variable `keylatch setup ci --provider gitlab` reads the job's ID token from (`--token-env` names another). | Yes | Never |
 | `KEYLATCH_EXPERIMENTAL` | Set to `1` to enable all experimental features, including the UI `/experimental` endpoint. Equivalent to setting `experimental_gated = true` in a custom-mode config. | No | Never |
 | ~~`KEYLATCH_EXPERIMENTAL_BACKENDS`~~ | **Deprecated — ignored.** Previously gated the (now-removed) NordPass backend stub. | No | Never |
 
@@ -77,8 +77,8 @@ In gateway modes, the child process receives `KEYLATCH_GATEWAY_TOKEN` and `KEYLA
 | `KEYLATCH_GATEWAY_PID` | Gateway PID file path | No | Never |
 | `KEYLATCH_GATEWAY_RULES` | Gateway policy rules file path | No | Never |
 | `KEYLATCH_GATEWAY_TOKENS` | Gateway token store path | No | Never |
-| `KEYLATCH_GATEWAY_TOKEN` | **Child-env only** — session token for the gateway (re-injected, not inherited) | Yes | gateway_typed/gateway_sdk only |
-| `KEYLATCH_GATEWAY_URL` | **Child-env only** — gateway base URL (re-injected, not inherited). In `gateway_proxy` mode this is re-injected to point at the local MITM proxy address instead of the gateway, alongside `KEYLATCH_SESSION_TOKEN` and `KEYLATCH_CA_CERT` — see [Proxy Variables](#proxy-variables). | No | all gateway-family modes (value differs per mode) |
+| `KEYLATCH_GATEWAY_TOKEN` | **Child-env only** — session token for the gateway (re-injected, not inherited) | Yes | `gateway` mode only |
+| `KEYLATCH_GATEWAY_URL` | **Child-env only** — gateway base URL (re-injected, not inherited) | No | `gateway` mode only |
 
 ### Control socket
 
@@ -88,18 +88,7 @@ In gateway modes, the child process receives `KEYLATCH_GATEWAY_TOKEN` and `KEYLA
 |----------|---------|-------------------|-----------|
 | `KEYLATCH_SOCKET` | Control socket path. Default: `$XDG_RUNTIME_DIR/keylatch/keylatchd.sock`, else `<tmp>/keylatch-<uid>/keylatchd.sock`. Naming one makes the client ignore the system broker | No | Never |
 | `KEYLATCH_BROKER_SOCKET` | System broker socket. Default: `/run/keylatch/broker.sock`. The client uses it when it exists and `KEYLATCH_SOCKET` is unset | No | Never |
-| `KEYLATCH_SSH_AGENT_SOCKET` | ssh-agent endpoint served by `keylatchd serve`. Default: `ssh-agent.sock` next to the control socket | No | Never |
 | `KEYLATCH_LOCAL` | `1` makes the client act on local state instead of asking the daemon. The daemon sets it for the verbs it runs for a caller; it never widens what a caller may do | No | Never |
-
----
-
-## Proxy Variables
-
-| Variable | Purpose | Security-sensitive | Child-env |
-|----------|---------|-------------------|-----------|
-| `KEYLATCH_PROXY_ADDR` | MITM proxy listen address | No | gateway_proxy only (explicitly re-injected) |
-| `KEYLATCH_SESSION_TOKEN` | **Child-env only** — opaque per-session bearer token generated by the local MITM proxy (`EnsureToken()`), random and minted per proxy start, not a JWT and not the gateway token-store token. Injected only into the intended child process by `proxy.EnvInject` (`internal/proxy/env_proxy.go`) so the child's outbound HTTP calls can authenticate to the MITM proxy | Yes | gateway_proxy only (re-injected) |
-| `KEYLATCH_CA_CERT` | **Child-env only** — path to the proxy's CA certificate, injected into the child so TLS-intercepted requests validate; only present when the proxy has a CA configured | No | gateway_proxy only (re-injected) |
 
 ---
 
@@ -171,10 +160,10 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_ACTORS_PATH` | Path to the actors definition file | No | Never |
 | `KEYLATCH_SESSIONS_PATH` | Path to the sessions store | No | Never |
 | `KEYLATCH_DAEMON_STATE_PATH` | Override the path to `keylatchd`'s daemon-state JSON file (default `daemon-state.json` in the config dir), which stores lifecycle flags such as `first_launch_done`. Read/written by `paths.DaemonState()` and loaded in `cmd/keylatchd/main.go` to gate the first-launch notification. | No | Never |
-| `KEYLATCH_SESSION_TICKET` | Session ticket `keylatch launch` passes to the harness it starts. Signed, valid for 12 hours, and bound to the launching process; a valid ticket marks every descendant as an agent session. An absent, forged or foreign ticket changes nothing. | Yes | Set by `keylatch launch` only |
+| `KEYLATCH_SESSION_TICKET` | Session ticket `keylatch run --agent` passes to the harness it starts. Signed, valid for 12 hours, and bound to the launching process; a valid ticket marks every descendant as an agent session. An absent, forged or foreign ticket changes nothing. | Yes | Set by `keylatch run --agent` only |
 | `KEYLATCH_AGENT_SESSION` | Set to `1` to mark a shell as an agent session by hand. | No | Never |
 
-> **Raw-credential access.** `keylatch run` in a raw-credential mode (`minted`, `direct_classic_sandboxed`) fail closed (exit code 2) for every session unless `allow_unverified_session: true` is set in the operator's default `config.json`: `~/.config/keylatch/config.json` on Linux, `~/.keylatch/config.json` elsewhere, with the home directory taken from the user database rather than `$HOME`. The file must belong to you and not be writable by group or others. `KEYLATCH_CONFIG`, `KEYLATCH_CONFIG_DIR` and `XDG_CONFIG_HOME` do not apply to this setting, and no environment variable or session ticket opens the gate. Gateway and proxy modes are never gated: the child receives only a scoped session token.
+> **Raw-credential access.** `keylatch run` in a raw-credential mode (`minted`) fails closed (exit code 2) for every session unless `allow_unverified_session: true` is set in the operator's default `config.json`: `~/.config/keylatch/config.json` on Linux, `~/.keylatch/config.json` elsewhere, with the home directory taken from the user database rather than `$HOME`. The file must belong to you and not be writable by group or others. `KEYLATCH_CONFIG`, `KEYLATCH_CONFIG_DIR` and `XDG_CONFIG_HOME` do not apply to this setting, and no environment variable or session ticket opens the gate. The gateway, placeholder and adapter modes are never gated: the child receives only a scoped session token.
 
 ---
 
@@ -208,15 +197,17 @@ The runtime mode identifier `KEYLATCH_RUNTIME` is **written to** the child env (
 
 | Variable | Value in child env | Notes |
 |----------|-------------------|-------|
-| `KEYLATCH_RUNTIME` | `gateway_typed`, `gateway_sdk`, `minted`, `gateway_proxy` | Always present in child env in all runtime modes |
+| `KEYLATCH_RUNTIME` | `gateway`, `placeholder`, `adapter`, `minted`, `contained` | Always present in child env in all runtime modes |
 
 ---
 
 ## Child-env policy summary
 
 ```
-# Gateway modes (gateway_typed, gateway_sdk):
-#   Child receives: KEYLATCH_GATEWAY_TOKEN, KEYLATCH_GATEWAY_URL, KEYLATCH_RUNTIME
+# Gateway mode (gateway):
+#   Child receives: KEYLATCH_GATEWAY_TOKEN, KEYLATCH_GATEWAY_URL, KEYLATCH_RUNTIME,
+#                   plus, when the template declares SDK routes, the SDK base URL
+#                   variable and the provider key variables (set to the session token)
 #   Stripped:       ALL other KEYLATCH_* vars
 
 # Minted mode (minted):
@@ -224,15 +215,6 @@ The runtime mode identifier `KEYLATCH_RUNTIME` is **written to** the child env (
 #                   the variables --extra names, the minted credential variables
 #                   the template names, KEYLATCH_RUNTIME
 #   Stripped:       everything else, including ALL other KEYLATCH_* vars
-
-# Proxy mode (gateway_proxy):
-#   Child env is rebuilt from scratch — base env is PATH, HOME, USER, TERM,
-#   LANG, LC_ALL, TMPDIR, TMP, TEMP only (proxyBaseEnv() in
-#   internal/runner/driver_proxy.go). SHELL is NOT included.
-#   proxy.EnvInject() then adds: KEYLATCH_GATEWAY_URL, KEYLATCH_SESSION_TOKEN,
-#   KEYLATCH_CA_CERT (only if a CA is configured), KEYLATCH_RUNTIME.
-#   Any --extra vars requested by the caller are also copied in from the
-#   parent env by name (ExtraEnvVars), on top of this base.
 ```
 
-This is enforced by `runtime.FilterChildEnv` (T-08-01) in every runtime driver, and by `proxy.EnvInject` specifically for `gateway_proxy`.
+This is enforced by `runtime.FilterChildEnv` in the gateway and minted drivers; the placeholder, adapter and contained runtimes are served by keylatchd, which builds the child's environment from the session it returns.

@@ -190,7 +190,7 @@ func TestProvidersHandler_DocsAndModeFallbacks(t *testing.T) {
 	t.Parallel()
 	tmpl := registry.ConnectionTemplate{Provider: "acme", DisplayName: "Acme", Category: "ai"}
 	tmpl.Docs.CredentialsURL = "https://example.invalid/keys"
-	tmpl.RuntimeSupport.Preferred = registry.RuntimeMode("gateway_typed")
+	tmpl.RuntimeSupport.Preferred = registry.RuntimeMode("gateway")
 	rec := httptest.NewRecorder()
 	(&api.WizardHandlers{ProviderSource: &stubProviderLister{templates: []registry.ConnectionTemplate{tmpl}}}).ProvidersHandler(rec, httptest.NewRequest(http.MethodGet, "/v1/providers", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -198,7 +198,7 @@ func TestProvidersHandler_DocsAndModeFallbacks(t *testing.T) {
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&items))
 	require.Len(t, items, 1)
 	assert.Equal(t, "https://example.invalid/keys", items[0].DocsURL)
-	assert.Equal(t, []string{"gateway_typed"}, items[0].RuntimeModes)
+	assert.Equal(t, []string{"gateway"}, items[0].RuntimeModes)
 }
 
 func TestConnectHandler_WithStore(t *testing.T) {

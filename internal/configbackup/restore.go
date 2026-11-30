@@ -64,6 +64,34 @@ func (p *Plan) Counts() map[string]int {
 	return out
 }
 
+// PolicyEntry reports whether an archive entry is policy: the rules file or a
+// connection policy document. With the system broker installed the broker
+// keeps these, so a restore sends them there instead of writing them.
+func PolicyEntry(name string) bool {
+	s, ok := slotFor(name)
+	return ok && (s.Name == SlotRules || s.Name == SlotPolicyDir)
+}
+
+// CheckEntry runs on one entry the checks PlanRestore runs on every file of
+// an archive, for entries a restore does not write to disk itself.
+func CheckEntry(f File) error {
+	s, ok := slotFor(f.Name)
+	if !ok {
+		return formatErr("entry %q is not a file a configuration backup may hold", f.Name)
+	}
+	if s.validate != nil {
+		if err := s.validate(f.Name, f.Data); err != nil {
+			return fmt.Errorf("%w: %v", ErrFormat, err)
+		}
+	}
+	if s.Name == SlotPolicyDir {
+		if _, err := connpolicy.Parse(f.Data); err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrFormat, f.Name, err)
+		}
+	}
+	return Scan([]File{f}, nil)
+}
+
 func readCurrent(p string) ([]byte, error) {
 	b, err := os.ReadFile(p) //nolint:gosec // G304: p is an allowlisted keylatch config path
 	if errors.Is(err, fs.ErrNotExist) {

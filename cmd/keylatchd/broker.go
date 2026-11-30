@@ -31,7 +31,7 @@ under its own OS user and answers keylatch clients on its socket (a named pipe
 on Windows). It needs the device root the platform hands it (the systemd
 credential on Linux, the System keychain on macOS, the CNG-sealed file on
 Windows), so run it through the service manager, not from a shell.
-'keylatch broker install' sets the service up.`,
+'keylatch setup broker' sets the service up.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !slices.Contains([]string{"linux", "darwin", "windows"}, runtime.GOOS) {

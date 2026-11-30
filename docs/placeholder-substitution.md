@@ -1,4 +1,4 @@
-# Placeholder substitution (tier D3)
+# Placeholder substitution
 
 `keylatch run <connection> -- <command>` gives the child a worthless placeholder in the
 variable its tool reads (for example `STRIPE_SECRET_KEY=sk_klph_...`) and points `HTTPS_PROXY` at a
@@ -6,7 +6,7 @@ forwarder that reaches the daemon's session proxy. The CA variables `SSL_CERT_FI
 `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` and
 `DENO_CERT` point at a temporary bundle holding the system roots and the session CA.
 
-The tier is chosen automatically when the provider template declares host bindings.
+The runtime is chosen automatically when the provider template declares host bindings.
 
 ## Guarantees
 
@@ -27,7 +27,7 @@ The tier is chosen automatically when the provider template declares host bindin
 
 `keylatch run github-app -- gh pr create ...` gives the child `GH_TOKEN` and `GITHUB_TOKEN` set to placeholders. The daemon mints an installation token for that one repository the first time a request needs it, keeps it in daemon memory only, mints a fresh one shortly before it expires, and revokes it when the run ends. The proxy substitutes it for `api.github.com` and `uploads.github.com` (`Bearer` and `token` schemes) and for the Basic-auth password toward `github.com`, which covers git over HTTPS.
 
-The connection's `mint.github_app` policy in the operator's `config.json` decides who may do this. `placeholder_callers` lists the caller kinds (`agent`, `host`, `human`, `service`) allowed to run with a minted placeholder; empty means none. `allow_owners`, `allow_repos`, `deny_owners`, `permission_ceiling` and `max_ttl` apply as they do to `keylatch mint`. The run uses the policy's only allowed repository and requests the whole permission ceiling; use `keylatch mint --repo` to ask for one repository and narrower permissions. Agent and host callers still cannot print a token with `keylatch mint`.
+The connection's `mint.github_app` policy in the operator's `config.json` decides who may do this. `placeholder_callers` lists the caller kinds (`agent`, `host`, `human`, `service`) allowed to run with a minted placeholder; empty means none. `allow_owners`, `allow_repos`, `deny_owners`, `permission_ceiling` and `max_ttl` apply as they do to `keylatch run`. The run uses the policy's only allowed repository and requests the whole permission ceiling; use `keylatch run --repo` to ask for one repository and narrower permissions. Agent and host callers still cannot print a token with `keylatch run`.
 
 Git asks `keylatch git-credential` for a password. The helper answers with the session's placeholder for hosts the template's git adapter names and with nothing for any other host; it never holds a real token. The session sets the helper for those hosts, clears other configured helpers and disables terminal prompts.
 

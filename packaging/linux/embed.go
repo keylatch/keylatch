@@ -1,4 +1,4 @@
-// Package linuxpkg carries the files `keylatch broker install` places on a
+// Package linuxpkg carries the files `keylatch setup broker` places on a
 // Linux host: the systemd units, the system user definition and the polkit
 // policy. The same files go into the deb and rpm packages.
 package linuxpkg

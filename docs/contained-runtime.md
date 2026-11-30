@@ -1,17 +1,17 @@
-# Contained runtime (tier D5)
+# Contained runtime
 
-Tier D5 runs a command inside a Keylatch sandbox that holds a placeholder for the secret, never the
+The contained runtime runs a command inside a Keylatch sandbox that holds a placeholder for the secret, never the
 value. The daemon's egress side swaps the real value in, only toward the hosts and in the request
 positions the connection binds it to. The daemon, not the caller's client, starts the command. The
 client relays the terminal or the standard streams over the control socket; it never sees the value.
 
 ```bash
-keylatch run --tier D5 stripe -- pnpm test
+keylatch run --runtime contained stripe -- pnpm test
 keylatch doctor --sandbox
 ```
 
-Use D5 when the command must not reach the network, the host's files or other processes except as the
-sandbox allows. A connection with no host bindings cannot be run in D5, because there is nothing to
+Use the contained runtime when the command must not reach the network, the host's files or other processes except as the
+sandbox allows. A connection with no host bindings cannot be run contained, because there is nothing to
 substitute the value into.
 
 ## What the sandbox is
@@ -53,34 +53,34 @@ run, files written under the project are scanned for the same patterns. A hit ma
 and writes a `contained.leak_suspected` audit event with the number of files.
 
 A command that holds a value can still encode it in a way no scanner recognizes, for example by
-XORing it with a constant before printing it. That is why D5 asks for approval by default.
+XORing it with a constant before printing it. That is why the contained runtime asks for approval by default.
 
 ## Canaries
 
-Every contained run, and every D3 session, carries decoys: a `KEYLATCH_CANARY_<PROVIDER>` variable and,
+Every contained run, and every placeholder session, carries decoys: a `KEYLATCH_CANARY_<PROVIDER>` variable and,
 in a contained run, honey files in the empty home (`~/.aws/credentials`, `~/.config/gh/hosts.yml`,
 `~/.npmrc`) whose keys look real and are worthless. Nothing legitimate sends them anywhere. The
-egress proxy and the D3 proxy look for them, in any common encoding, in the request target, the
-head and (for plain HTTP and the D3 proxy's terminated TLS) the body. The first request that
+egress proxy and the placeholder proxy look for them, in any common encoding, in the request target, the
+head and (for plain HTTP and the placeholder proxy's terminated TLS) the body. The first request that
 carries one is refused, the session is suspended or the contained run ended, and a `canary.tripped`
 audit event records the host and where it was seen, never the decoy. A tunnel's contents are
 opaque, so a decoy inside a pass-through TLS connection is not seen; the target name is.
 
-`keylatch scan [path...]` applies the same idea to text: it reports the lines of a file or standard
+`keylatch guard scan [path...]` applies the same idea to text: it reports the lines of a file or standard
 input that hold a known credential format or a Keylatch canary, without printing them, and exits 2
 when it finds any. `--redact` writes the text with the findings replaced instead, so a hook can
 filter a prompt or a tool result before it reaches a model.
 
 ## Approval
 
-A human caller runs D5 under the connection's policy. An agent or host caller needs an approval
+A human caller runs the contained runtime under the connection's policy. An agent or host caller needs an approval
 unless the policy pre-approves the exact command (`approval: auto`). The approval is bound to the
-argv digest, the tier, the host set and the lifetime; an approval for one run never applies to
+argv digest, the runtime, the host set and the lifetime; an approval for one run never applies to
 another. Without an approver the daemon refuses the run and says why.
 
-The daemon opens a signed approval request that carries the plan (connection, tier, caller, project,
+The daemon opens a signed approval request that carries the plan (connection, runtime, caller, project,
 argv, hosts, lifetime) and prints the token to the caller before it starts anything. The person runs
-`keylatch approve <token>` in their own terminal, which shows the plan and asks for presence bound to
+`keylatch policy approvals --approve <token>` in their own terminal, which shows the plan and asks for presence bound to
 the request hash. The daemon starts the run only when the signed decision names that plan; a
 decision is used once and expires with the request.
 
@@ -92,14 +92,14 @@ Key-operation allowlists are not yet presence-gated.
 ## Requirements and limits
 
 - Linux with unprivileged user namespaces, Landlock (Linux 5.13 or newer) and seccomp.
-  `keylatch doctor --sandbox` reports each capability and exits 2 when D5 cannot run, 1 when only an
-  optional layer (TCP rules, cgroup limits) is missing. D5 never falls back to an uncontained run.
+  `keylatch doctor --sandbox` reports each capability and exits 2 when the contained runtime cannot run, 1 when only an
+  optional layer (TCP rules, cgroup limits) is missing. The contained runtime never falls back to an uncontained run.
 - Ubuntu 24.04 and newer restrict unprivileged user namespaces with AppArmor
   (`kernel.apparmor_restrict_unprivileged_userns`). The daemon's profile or the sysctl must allow
   them.
 - The child runs as the daemon's user mapped to root inside its namespace. Files in the project
   that the daemon's user cannot write are read-only to the child.
-- macOS runs D5 under a Seatbelt profile (`sandbox-exec`) and Windows in an AppContainer inside a job
+- macOS runs the contained runtime under a Seatbelt profile (`sandbox-exec`) and Windows in an AppContainer inside a job
   object; neither has namespaces or seccomp, and neither supports terminal runs. See
   [the macOS and Windows broker guide](guides/broker-macos-windows.md) for what each confines.
 - macOS has no cgroup or subreaper, so the end of a run finds its processes by parentage, process

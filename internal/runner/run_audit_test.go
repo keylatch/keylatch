@@ -33,7 +33,7 @@ func auditedRunner(em audit.Emitter, guard runner.GuardFunc) runner.DispatchRunn
 		Guard: guard,
 		Audit: em,
 		Drivers: map[string]runner.Driver{
-			string(runtime.RuntimeGatewayTyped): &stubDriver{receipt: runner.RuntimeReceipt{ExitCode: 3, PolicyDecision: "allowed"}},
+			string(runtime.RuntimeGateway): &stubDriver{receipt: runner.RuntimeReceipt{ExitCode: 3, PolicyDecision: "allowed"}},
 		},
 	}
 }
@@ -46,7 +46,7 @@ func TestEveryBrokeredActionAudited(t *testing.T) {
 		ConnectionSlug:       "anthropic",
 		Command:              []string{"sh", "-c", canary},
 		ExtraAllowedPrefixes: []string{"sh"},
-		Runtime:              string(runtime.RuntimeGatewayTyped),
+		Runtime:              string(runtime.RuntimeGateway),
 		Caller:               callerkind.Agent,
 	}
 	cases := []struct {

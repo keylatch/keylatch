@@ -82,7 +82,7 @@ export const mockApprovals: Approval[] = [
     token: 'appr_demo_01',
     connection: 'Stripe billing',
     actor: 'demo agent',
-    capability: 'run:D5',
+    capability: 'run:contained',
     summary: 'Command: ["billing-report"]\nHosts: ["api.stripe.com"]\nTTL: 5m',
     request_hash: 'demo-request-hash',
     digest: 'b'.repeat(64),
@@ -234,11 +234,11 @@ export function mockGet(path: string): unknown | undefined {
   if (path === '/v1/providers') {
     return [
       // ai
-      { slug: 'anthropic', display_name: 'Anthropic', category: 'ai', docs_url: 'https://docs.anthropic.com', runtime_modes: ['gateway_typed'] },
-      { slug: 'openai', display_name: 'OpenAI', category: 'ai', docs_url: 'https://platform.openai.com/docs', runtime_modes: ['gateway_typed'] },
-      { slug: 'openrouter', display_name: 'OpenRouter', category: 'ai', docs_url: 'https://openrouter.ai/docs', runtime_modes: ['gateway_typed'] },
-      { slug: 'elevenlabs', display_name: 'ElevenLabs', category: 'ai', docs_url: 'https://elevenlabs.io/docs', runtime_modes: ['gateway_typed'] },
-      { slug: 'replicate', display_name: 'Replicate', category: 'ai', docs_url: 'https://replicate.com/docs', runtime_modes: ['gateway_typed'] },
+      { slug: 'anthropic', display_name: 'Anthropic', category: 'ai', docs_url: 'https://docs.anthropic.com', runtime_modes: ['gateway'] },
+      { slug: 'openai', display_name: 'OpenAI', category: 'ai', docs_url: 'https://platform.openai.com/docs', runtime_modes: ['gateway'] },
+      { slug: 'openrouter', display_name: 'OpenRouter', category: 'ai', docs_url: 'https://openrouter.ai/docs', runtime_modes: ['gateway'] },
+      { slug: 'elevenlabs', display_name: 'ElevenLabs', category: 'ai', docs_url: 'https://elevenlabs.io/docs', runtime_modes: ['gateway'] },
+      { slug: 'replicate', display_name: 'Replicate', category: 'ai', docs_url: 'https://replicate.com/docs', runtime_modes: ['gateway'] },
       // devtools
       { slug: 'github', display_name: 'GitHub', category: 'devtools', docs_url: 'https://docs.github.com', runtime_modes: ['gateway_classic'] },
       { slug: 'gitlab', display_name: 'GitLab', category: 'devtools', docs_url: 'https://docs.gitlab.com', runtime_modes: ['gateway_classic'] },

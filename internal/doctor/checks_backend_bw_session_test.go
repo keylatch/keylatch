@@ -1,7 +1,7 @@
 package doctor_test
 
 // checkBackendBWSession must recognize a
-// valid cached session (from `keylatch bw unlock`) as equivalent to an
+// valid cached session (from `keylatch setup vault bitwarden`) as equivalent to an
 // ambient BW_SESSION env var, without ever exposing the cached token.
 
 import (
@@ -30,7 +30,7 @@ func TestDoctor_BWSession_NoEnvNoCache_Warns(t *testing.T) {
 
 	s := findCheck(t, report, "backend.bw.session")
 	assert.True(t, s.Warn)
-	assert.Contains(t, s.Fix, "keylatch bw unlock")
+	assert.Contains(t, s.Fix, "keylatch setup vault bitwarden")
 }
 
 func TestDoctor_BWSession_ValidCache_NoWarn(t *testing.T) {
@@ -81,7 +81,7 @@ func TestDoctor_LeftoverPlaintextBWSessionFails(t *testing.T) {
 	require.NoError(t, err)
 	s := findCheck(t, report, "backend.bw_session_file")
 	assert.False(t, s.OK, "a plaintext session file is a failure")
-	assert.Contains(t, s.Fix, "keylatch bw lock")
+	assert.Contains(t, s.Fix, "bw lock")
 	assert.NotContains(t, s.Detail, "canary-legacy-session")
 }
 

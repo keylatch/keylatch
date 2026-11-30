@@ -16,7 +16,7 @@ func TestGatewayInitWrapsSigningKeyUnderTheKEK(t *testing.T) {
 	t.Setenv("KEYLATCH_CONFIG_DIR", configDir)
 	testutil.SetupTestKeyring(t)
 
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
@@ -35,7 +35,7 @@ func TestGatewayInit_PreservesCustomBindAndMode(t *testing.T) {
 	t.Setenv("KEYLATCH_CONFIG_DIR", configDir)
 	testutil.SetupTestKeyring(t)
 
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	var out1 bytes.Buffer
 	root.SetOut(&out1)
 	root.SetErr(&out1)
@@ -55,7 +55,7 @@ func TestGatewayInit_PreservesCustomBindAndMode(t *testing.T) {
 	require.NoError(t, marshalErr)
 	require.NoError(t, os.WriteFile(cfgPath, newData, 0o600))
 
-	root2 := NewRootCommand()
+	root2 := rootWithGatewayInit()
 	var out2 bytes.Buffer
 	root2.SetOut(&out2)
 	root2.SetErr(&out2)
@@ -85,7 +85,7 @@ func TestGatewayInit_FillsMissingFieldsOnly(t *testing.T) {
 	// Only "bind" is set; "mode" is missing and must be filled.
 	require.NoError(t, os.WriteFile(cfgPath, []byte(`{"bind":"127.0.0.1:1234"}`), 0o600))
 
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)

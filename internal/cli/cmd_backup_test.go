@@ -53,7 +53,7 @@ func TestBackupCmdBlockedInLLMSession(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
 	caSetLLMSession(t)
 	archive := filepath.Join(t.TempDir(), "out.tar")
-	_, _, err := caRun(t, nil, "backup", "--output", archive)
+	_, _, err := caRun(t, nil, "config", "backup", "--output", archive)
 	var cliErr *CLIError
 	require.True(t, errors.As(err, &cliErr), "err = %v", err)
 	assert.Equal(t, exitcode.SecurityBlock, cliErr.Code)
@@ -70,7 +70,7 @@ func TestBackupCmdNeedsNoPresenceOrPassphrase(t *testing.T) {
 	presencetest.NoTerminal(t)
 	withInteractiveStdin(t, false)
 	archive := filepath.Join(t.TempDir(), "out.tar")
-	out, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	out, errOut, err := caRun(t, nil, "config", "backup", "--output", archive)
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "backed up ")
 	assert.Contains(t, out, "(no secret values)")
@@ -85,7 +85,7 @@ func TestBackupCmdJSONListsFilesAndCounts(t *testing.T) {
 	f := caNewVault(t, envelope.XChaCha20Poly1305)
 	cbSeedConfig(t, f)
 	archive := filepath.Join(t.TempDir(), "out.tar")
-	out, errOut, err := caRun(t, nil, "backup", "--output", archive, "--json")
+	out, errOut, err := caRun(t, nil, "config", "backup", "--output", archive, "--json")
 	require.NoError(t, err, errOut)
 	var res backupResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
@@ -113,7 +113,7 @@ func TestBackupCmdDefaultOutputName(t *testing.T) {
 	backupNow = func() time.Time { return time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC) }
 	t.Cleanup(func() { backupNow = prev })
 
-	out, errOut, err := caRun(t, nil, "backup")
+	out, errOut, err := caRun(t, nil, "config", "backup")
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "backed up 0 configuration file(s) to keylatch-config-2026-11-29T10-00-00Z.tar")
 	a, err := configbackup.ReadFile(filepath.Join(work, "keylatch-config-2026-11-29T10-00-00Z.tar"))
@@ -121,7 +121,7 @@ func TestBackupCmdDefaultOutputName(t *testing.T) {
 	assert.Empty(t, a.Files)
 
 	// A second backup in the same second never overwrites the first.
-	_, _, err = caRun(t, nil, "backup")
+	_, _, err = caRun(t, nil, "config", "backup")
 	var cliErr *CLIError
 	require.True(t, errors.As(err, &cliErr), "err = %v", err)
 	assert.Contains(t, cliErr.Message, "already exists")
@@ -133,7 +133,7 @@ func TestBackupCmdRefusesWhenTheScanFindsASecret(t *testing.T) {
 	leaked := "ghp_" + strings.Repeat("Q", 32)
 	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": [{"name": "bot", "note": "`+leaked+`"}]}`+"\n")
 	archive := filepath.Join(t.TempDir(), "out.tar")
-	out, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	out, errOut, err := caRun(t, nil, "config", "backup", "--output", archive)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "actors.json:1 (credential)")
 	assert.NotContains(t, out+errOut+err.Error(), leaked)
@@ -145,7 +145,7 @@ func TestBackupCmdRefusesUnreadableConfig(t *testing.T) {
 	f := caNewVault(t, envelope.XChaCha20Poly1305)
 	cbWrite(t, filepath.Join(f.configDir, "custom-secrets.json"), "not json")
 	archive := filepath.Join(t.TempDir(), "out.tar")
-	_, _, err := caRun(t, nil, "backup", "--output", archive)
+	_, _, err := caRun(t, nil, "config", "backup", "--output", archive)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nothing was written")
 	_, statErr := os.Stat(archive)
@@ -154,14 +154,14 @@ func TestBackupCmdRefusesUnreadableConfig(t *testing.T) {
 
 func TestBackupCmdUnwritableOutput(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
-	_, _, err := caRun(t, nil, "backup", "--output", filepath.Join(t.TempDir(), "missing", "out.tar"))
+	_, _, err := caRun(t, nil, "config", "backup", "--output", filepath.Join(t.TempDir(), "missing", "out.tar"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "backup:")
 }
 
 func TestBackupCmdPassphraseFlagsAreGone(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
-	_, _, err := caRun(t, nil, "backup", "--passphrase-file", "/dev/null")
+	_, _, err := caRun(t, nil, "config", "backup", "--passphrase-file", "/dev/null")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown flag")
 }
@@ -171,11 +171,11 @@ func TestBackupAndRestoreAreAudited(t *testing.T) {
 	cbSeedConfig(t, f)
 	events, _ := capturedAudit(t)
 	archive := filepath.Join(t.TempDir(), "out.tar")
-	_, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	_, errOut, err := caRun(t, nil, "config", "backup", "--output", archive)
 	require.NoError(t, err, errOut)
 	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": []}`+"\n")
 	presencetest.Approve(t)
-	_, errOut, err = caRun(t, nil, "restore", archive)
+	_, errOut, err = caRun(t, nil, "config", "restore", archive)
 	require.NoError(t, err, errOut)
 	got := actions(events())
 	assert.Contains(t, got, audit.ActionConfigBackup)

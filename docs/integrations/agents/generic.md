@@ -107,12 +107,12 @@ See [docs/integrations/examples/agents/detect_session.sh](../examples/agents/det
 For any AI tool:
 
 1. Set `CREDENTIALS_LLM_SESSION=<tool-name>` in the environment where the tool runs.
-2. Store credentials with `keylatch connect <provider>`.
+2. Store credentials with `keylatch connection add <provider>`.
 3. Wrap tool invocations with `keylatch run`:
 
 ```bash
 # Generic pattern — works for any tool
-keylatch run --clean-env --runtime gateway_typed <provider> -- my-ai-tool
+keylatch run --clean-env --runtime gateway <provider> -- my-ai-tool
 ```
 
 4. Optionally install a guard script (if your tool supports pre-command hooks):

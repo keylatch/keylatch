@@ -110,7 +110,7 @@ func remoteCall(ctx context.Context, addr, keyFile string, call gateway.MachineC
 	return reply.MachineCallResult, nil
 }
 
-// runRemoteCall is `keylatch call --remote`: the broker holds the credential
+// runRemoteCall is `keylatch run --action --remote`: the broker holds the credential
 // and the guest only ever sees the redacted response.
 func runRemoteCall(c *cobra.Command, addr, keyFile, namespace string, args, rawParams []string, useJSON bool) error {
 	if keyFile == "" {

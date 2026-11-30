@@ -12,8 +12,8 @@ import (
 func doc(t *testing.T, conn string, mutate func(*connpolicy.Document)) []byte {
 	t.Helper()
 	d := connpolicy.Document{SchemaVersion: connpolicy.SchemaVersion, Connection: conn, Callers: map[callerkind.Kind]connpolicy.CallerRule{
-		callerkind.Host:  {Allow: true, Tiers: []string{"D1", "D2"}, Approval: "ask", TTL: "10m", MaxRequests: 5},
-		callerkind.Agent: {Allow: true, Tiers: []string{"D1"}, Approval: "ask"},
+		callerkind.Host:  {Allow: true, Runtimes: []string{"gateway"}, Approval: "ask", TTL: "10m", MaxRequests: 5},
+		callerkind.Agent: {Allow: true, Runtimes: []string{"gateway"}, Approval: "ask"},
 	}, MaxTTL: "1h", Hosts: []string{"api.example.com"}, FS: &connpolicy.FS{Deny: []string{"~/.ssh"}}}
 	if mutate != nil {
 		mutate(&d)
@@ -40,12 +40,12 @@ func TestPolicySummaryNamesEachWidening(t *testing.T) {
 		mutate func(*connpolicy.Document)
 		want   string
 	}{
-		"caller allowed": {func(d *connpolicy.Document) { d.Callers[callerkind.Service] = connpolicy.CallerRule{Allow: true} }, `allows caller "service: tiers`},
-		"tier added": {func(d *connpolicy.Document) {
+		"caller allowed": {func(d *connpolicy.Document) { d.Callers[callerkind.Service] = connpolicy.CallerRule{Allow: true} }, `allows caller "service: runtimes`},
+		"runtime added": {func(d *connpolicy.Document) {
 			r := d.Callers[callerkind.Host]
-			r.Tiers = []string{"D1", "D2", "D5"}
+			r.Runtimes = []string{"gateway", "contained"}
 			d.Callers[callerkind.Host] = r
-		}, `gives a caller tier(s) "host: D5"`},
+		}, `gives a caller runtime(s) "host: contained"`},
 		"approval weakened": {func(d *connpolicy.Document) {
 			r := d.Callers[callerkind.Host]
 			r.Approval = "auto"
@@ -74,26 +74,26 @@ func TestPolicySummaryNamesEachWidening(t *testing.T) {
 			d.Callers[callerkind.Host] = r
 		}, ``},
 		"command rule added": {func(d *connpolicy.Document) {
-			d.Commands = []connpolicy.CommandRule{{Match: []string{"/usr/bin/curl", "*"}, Tiers: []string{"D5"}, Approval: "auto"}}
-		}, `adds command rule "/usr/bin/curl *: tiers D5, approval \"auto\""`},
+			d.Commands = []connpolicy.CommandRule{{Match: []string{"/usr/bin/curl", "*"}, Runtimes: []string{"contained"}, Approval: "auto"}}
+		}, `adds command rule "/usr/bin/curl *: runtimes contained, approval \"auto\""`},
 		"host bounds removed": {func(d *connpolicy.Document) { d.Host = nil }, `removes the host sandbox bounds`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cur := files(map[string][]byte{"policy.d/github.json": doc(t, "github", func(d *connpolicy.Document) {
 				d.Host = &connpolicy.HostBounds{Source: "x", WriteRestricted: true}
-				d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Tiers: []string{"D1", "D2"}, Approval: "ask", TTL: "10m", MaxRequests: 5, Runtimes: []string{"gateway_typed"}}
+				d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Approval: "ask", TTL: "10m", MaxRequests: 5, Runtimes: []string{"gateway"}}
 			})})
 			next := files(map[string][]byte{"policy.d/github.json": doc(t, "github", func(d *connpolicy.Document) {
 				d.Host = &connpolicy.HostBounds{Source: "x", WriteRestricted: true}
-				d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Tiers: []string{"D1", "D2"}, Approval: "ask", TTL: "10m", MaxRequests: 5, Runtimes: []string{"gateway_typed"}}
+				d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Approval: "ask", TTL: "10m", MaxRequests: 5, Runtimes: []string{"gateway"}}
 				tc.mutate(d)
 			})})
 			if name == "runtimes dropped" {
 				next = files(map[string][]byte{"policy.d/github.json": doc(t, "github", func(d *connpolicy.Document) {
 					d.Host = &connpolicy.HostBounds{Source: "x", WriteRestricted: true}
-					d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Tiers: []string{"D1", "D2"}, Approval: "ask", TTL: "10m", MaxRequests: 5}
+					d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Approval: "ask", TTL: "10m", MaxRequests: 5}
 				})})
-				tc.want = `drops the runtime of caller host limit`
+				tc.want = `gives a caller runtime(s) "host: placeholder,adapter,minted"`
 			}
 			got := diff(cur, next)
 			if strings.Contains(got, "widens: nothing found") || !strings.Contains(got, tc.want) {
@@ -103,7 +103,7 @@ func TestPolicySummaryNamesEachWidening(t *testing.T) {
 	}
 	// A narrowing change claims nothing, and says what it checked.
 	narrow := files(map[string][]byte{"policy.d/github.json": doc(t, "github", func(d *connpolicy.Document) { d.MaxTTL = "30m" })})
-	if got := diff(base, narrow); !strings.Contains(got, "widens: nothing found among caller allowances, tiers, approvals") {
+	if got := diff(base, narrow); !strings.Contains(got, "widens: nothing found among caller allowances, runtimes, approvals") {
 		t.Errorf("a narrowing change:\n%s", got)
 	}
 }
@@ -166,11 +166,11 @@ func TestPolicySummaryCannotBeBuriedByTrivialAdditions(t *testing.T) {
 	}
 	cur["policy.d/z.json"] = doc(t, "z", nil)
 	next["policy.d/z.json"] = doc(t, "z", func(d *connpolicy.Document) {
-		d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Tiers: []string{"D1", "D5"}, Approval: "auto"}
+		d.Callers[callerkind.Host] = connpolicy.CallerRule{Allow: true, Runtimes: []string{"gateway", "contained"}, Approval: "auto"}
 	})
 	lines := policyDiff(cur, next)
 	text := strings.Join(lines, "\n")
-	for _, want := range []string{`"policy.d/z.json" gives a caller tier(s) "host: D5"`, `"policy.d/z.json" weakens the approval of a caller "host: ask to auto"`} {
+	for _, want := range []string{`"policy.d/z.json" gives a caller runtime(s) "host: contained"`, `"policy.d/z.json" weakens the approval of a caller "host: ask to auto"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the serious change is missing %q:\n%s", want, text)
 		}
@@ -216,7 +216,7 @@ func TestPolicySummaryConnectionRename(t *testing.T) {
 	got := diff(cur, next)
 	for _, want := range []string{
 		`"policy.d/prod.json" changes connection "from prod to billing"`,
-		`"host: tiers D1,D2, approval ask"`,
+		`"host: runtimes gateway, approval ask"`,
 		`no longer applies to its connection`,
 	} {
 		if !strings.Contains(got, want) {

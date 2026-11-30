@@ -21,7 +21,7 @@ Supported URI schemes:
 ## How it works
 
 ```
-keylatch connect anthropic --provider-ref api_key=op://Private/Anthropic/api_key
+keylatch connection add anthropic --provider-ref api_key=op://Private/Anthropic/api_key
 ```
 
 1. Keylatch validates the URI format (dry-run, no external calls at connect time).
@@ -65,9 +65,9 @@ op whoami                      # verify
 ### Connect
 
 ```bash
-keylatch connect anthropic --provider-ref api_key=op://Private/Anthropic/api_key
-keylatch connect openai    --provider-ref api_key=op://Private/OpenAI/credential
-keylatch connect github    --provider-ref token=op://Private/GitHub/token
+keylatch connection add anthropic --provider-ref api_key=op://Private/Anthropic/api_key
+keylatch connection add openai    --provider-ref api_key=op://Private/OpenAI/credential
+keylatch connection add github    --provider-ref token=op://Private/GitHub/token
 ```
 
 ### How keylatch resolves the value
@@ -137,11 +137,11 @@ export AWS_REGION=us-east-1
 
 ```bash
 # Plain secret (SecretString is the full value)
-keylatch connect anthropic \
+keylatch connection add anthropic \
   --provider-ref api_key=aws-sm://us-east-1/prod/anthropic-api-key
 
 # JSON secret (extract a specific key)
-keylatch connect openrouter \
+keylatch connection add openrouter \
   --provider-ref api_key=aws-sm://eu-west-1/myapp/credentials#api_key
 ```
 
@@ -207,10 +207,10 @@ vault token lookup          # verify
 ### Connect
 
 ```bash
-keylatch connect anthropic \
+keylatch connection add anthropic \
   --provider-ref api_key=hashivault://secret/prod/anthropic#api_key
 
-keylatch connect openrouter \
+keylatch connection add openrouter \
   --provider-ref api_key=hashivault://kv/prod/openrouter
 ```
 
@@ -261,7 +261,7 @@ bw://<org-or-personal>/<collection>/<item>/<field>
 ### Connect
 
 ```bash
-keylatch connect stripe \
+keylatch connection add stripe \
   --provider-ref api_key="bw://Acme%20Corp/Team%20Keys%2FProd/Stripe/api%20key"
 ```
 
@@ -275,16 +275,16 @@ The personal vault form is `bw://personal/-/<item-id>/<field>`. No value is stor
 
 ### Session
 
-Resolution uses the same `BW_SESSION` handling as the `bw` backend: the ambient `BW_SESSION` first, then the session cached by `keylatch bw unlock`. The session is passed in the subprocess environment, never on the command line. A locked vault returns guidance to run `keylatch bw unlock`.
+Resolution uses the same `BW_SESSION` handling as the `bw` backend: the ambient `BW_SESSION` first, then the session cached by `keylatch setup vault bitwarden`. The session is passed in the subprocess environment, never on the command line. A locked vault returns guidance to run `keylatch setup vault bitwarden`.
 
 ---
 
 ## Combining with other flags
 
-`--provider-ref` and `--field` can be used together on the same `keylatch connect` command:
+`--provider-ref` and `--field` can be used together on the same `keylatch connection add` command:
 
 ```bash
-keylatch connect myapp \
+keylatch connection add myapp \
   --field model=gpt-4o \
   --provider-ref api_key=op://Private/OpenAI/credential
 ```
@@ -295,10 +295,10 @@ Each field can use a different source. A field set by both `--field` and `--prov
 
 ## Updating a reference URI
 
-Re-run `keylatch connect` with the new reference; it replaces the stored one:
+Re-run `keylatch connection add` with the new reference; it replaces the stored one:
 
 ```bash
-keylatch connect anthropic \
+keylatch connection add anthropic \
   --provider-ref api_key=op://Private/Anthropic/new-key
 ```
 
@@ -330,6 +330,6 @@ The `External Stores` section shows the binary check result for each scheme foun
 
 ## Related
 
-- [CLI reference — `keylatch connect`](../cli-reference.md#connect)
+- [CLI reference — `keylatch connection add`](../cli-reference.md#connect)
 - [Doctor reference](../cli-reference.md#doctor)
 - [Security model](../security.md)

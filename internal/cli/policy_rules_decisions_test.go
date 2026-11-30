@@ -37,7 +37,7 @@ func TestPolicyAllow_PersistsAllRuleFields(t *testing.T) {
 	p := cdPolicy(t)
 	r := cdExec(t, newPolicyAllowCmd(), nil, "claude", "openai",
 		"--capability", "inject", "--command", "curl *", "--cwd", "/work/*", "--ttl", "90m",
-		"--approval", "--runtime", "gateway_typed", "--note", "ci")
+		"--approval", "--runtime", "gateway", "--note", "ci")
 	if r.e != nil {
 		t.Fatalf("allow: %v", r.e)
 	}
@@ -51,7 +51,7 @@ func TestPolicyAllow_PersistsAllRuleFields(t *testing.T) {
 	}
 	if rule.Actor != "claude" || rule.Connections[0] != "openai" || rule.Capabilities[0] != "inject" ||
 		rule.Commands[0] != "curl *" || rule.CWDs[0] != "/work/*" || rule.MaxTTLSeconds != 5400 ||
-		!rule.Approval || string(rule.Runtime) != "gateway_typed" || rule.Note != "ci" {
+		!rule.Approval || string(rule.Runtime) != "gateway" || rule.Note != "ci" {
 		t.Fatalf("unexpected rule %+v", rule)
 	}
 	if !got.DefaultDeny || got.Mode != policy.ModeEnforcing {
@@ -116,13 +116,13 @@ func TestPolicyCommands_FailClosedOnUnsafePolicyFile(t *testing.T) {
 
 func TestPolicyList_TableAndDeterministicJSON(t *testing.T) {
 	cdPolicy(t, policy.Rule{ID: "r-1", Actor: "claude", Connections: []string{"openai", "github"},
-		Capabilities: []string{"inject"}, Commands: []string{"curl *"}, Runtime: "gateway_typed", Approval: true, Note: "n1"})
+		Capabilities: []string{"inject"}, Commands: []string{"curl *"}, Runtime: "gateway", Approval: true, Note: "n1"})
 
 	r := cdExec(t, newPolicyListCmd(), nil)
 	if r.e != nil {
 		t.Fatal(r.e)
 	}
-	if !strings.Contains(r.out, "r-1") || !strings.Contains(r.out, "openai,github") || !strings.Contains(r.out, "gateway_typed") {
+	if !strings.Contains(r.out, "r-1") || !strings.Contains(r.out, "openai,github") || !strings.Contains(r.out, "gateway") {
 		t.Fatalf("table missing rule: %q", r.out)
 	}
 

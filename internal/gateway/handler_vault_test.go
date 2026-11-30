@@ -122,7 +122,7 @@ func TestGatewayVault_CredentialNotFound(t *testing.T) {
 	vault := &stubVaultReader{values: map[string][]byte{}}
 
 	// Mint a valid token. Use a provider that has a registered gateway route.
-	// openrouter has gateway_typed routes in the registry. The capability name
+	// openrouter has gateway routes in the registry. The capability name
 	// matches the template: "chat.completion" → route "/api/openrouter/chat.completion".
 	jwtStr, _, err := token.Mint(token.TokenSpec{
 		Actor:        "test-actor",

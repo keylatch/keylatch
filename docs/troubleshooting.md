@@ -59,7 +59,7 @@ values to the calling process.
 
 If you need to debug, run the command yourself from a terminal that is not
 inside an agent session. `keylatch doctor --category environment` lists the
-signals that fired; `keylatch env` lists every recognized signal.
+signals that fired; `keylatch doctor --env` lists every recognized signal.
 
 ---
 
@@ -87,14 +87,14 @@ Or set `gateway.endpoint` in `~/.keylatch/config.json`:
 
 ---
 
-### 6. Bootstrap fails (KL-0001–0099)
+### 6. Setup fails (KL-0001–0099)
 
-**Symptom:** `bootstrap: ...` error on first run.
+**Symptom:** a `setup` error on first run.
 
 **Fix:**
 ```bash
-keylatch bootstrap --backend op --dry-run  # diagnose without making changes (or --backend bw)
-keylatch bootstrap --backend op            # repair
+keylatch doctor                                # diagnose without making changes
+keylatch setup --headless --backend op         # repair (or --backend bw)
 ```
 
 If the issue persists, check that `~/.keylatch/` is writable and that you have
@@ -104,12 +104,12 @@ network access for provider template download.
 
 ### 7. No providers registered (KL-0200–0299)
 
-**Symptom:** `no providers registered` error or empty `keylatch list` output.
+**Symptom:** `no providers registered` error or empty `keylatch connection list` output.
 
 **Fix:**
 ```bash
-keylatch bootstrap --backend op  # loads embedded provider templates
-keylatch registry reload  # reloads from all template sources
+keylatch setup --headless --backend op  # loads embedded provider templates
+# templates are read when a command starts; restart keylatchd to pick up a change
 ```
 
 ---
@@ -192,7 +192,7 @@ Error codes are stamped on structured errors returned by internal packages. Use
 ## Getting more help
 
 ```bash
-keylatch help-topic troubleshooting  # inline CLI reference
+keylatch help troubleshooting  # inline CLI reference
 keylatch doctor --json               # full diagnostic JSON
 ```
 

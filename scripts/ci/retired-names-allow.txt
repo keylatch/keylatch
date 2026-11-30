@@ -1,0 +1,23 @@
+# Exceptions to scripts/ci/check-retired-names.sh.
+# Format: path # reason
+#         path::line-pattern # reason   (only lines matching the regex are excused)
+# Every entry needs a reason, and adding one needs review.
+templates/providers/community/cloudflare-d1.yaml::Cloudflare D1|cloudflare-d1 # Cloudflare D1 is the name of the provider's database product
+docs/release-notes/0.9.2.md # the release notes of an earlier version name the runtime modes it shipped
+contrib/agent-guards/claude-code/block-keylatch-exfiltration.test.sh::run_case "p9 D[1-6]: # the case labels number the shell-bypass attack groups of the guard test, not runtime tiers
+contrib/agent-guards/antigravity/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/claude-code/block-keylatch-exfiltration.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/claude-code/block-keylatch-exfiltration.test.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/claude-code/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/codex/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/copilot/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/cursor/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/deny-corpus.test.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/gemini/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/harness-contract.test.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/install-scripts.test.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+contrib/agent-guards/opencode/README.md # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+internal/guard/hook/commands.go # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+internal/guard/hook/testdata/allow_corpus.txt # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+internal/guard/hook/testdata/deny_corpus.txt # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+internal/guard/scripts/block-keylatch-exfiltration.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped

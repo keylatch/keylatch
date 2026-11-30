@@ -3,13 +3,17 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"text/tabwriter"
+	"time"
 
-	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend/dispatch"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
+	"github.com/keylatch/keylatch/internal/customsecret"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runtime"
 	"github.com/keylatch/keylatch/internal/vault"
@@ -29,9 +33,7 @@ func usableReason(conn connections.Connection, isLLM bool) (usable string, reaso
 		rm := runtime.RuntimeMode(m)
 		if isLLM {
 			// LLM sessions can only use gateway/brokered modes.
-			switch rm {
-			case runtime.RuntimeGatewayTyped, runtime.RuntimeGatewaySDK,
-				runtime.RuntimeMinted, runtime.RuntimeGatewayProxy:
+			if allowedInLLMSession[rm] {
 				return "yes", ""
 			}
 		} else {
@@ -44,52 +46,58 @@ func usableReason(conn connections.Connection, isLLM bool) (usable string, reaso
 	return "no", "no-gateway"
 }
 
-// newListCmdImpl returns the extended `list` command that uses vault.List
-// via the dispatcher. Replaces the stub in root.go.
-// Output is metadata only — no credential values.
-// Provider-centric table view with --raw flag for vault-path output.
-// Adds USABLE column and --json flag.
-func newListCmdImpl() *cobra.Command {
+// connectionExpiries maps each provider to the earliest expiry among its
+// stored fields. It reads metadata only, never a value.
+func connectionExpiries(c *cobra.Command, cfg config.Config, env llmcontext.Lookup) map[string]time.Time {
+	out := map[string]time.Time{}
+	metas, err := vault.ListMeta(c.Context(), "", cfg, env)
+	if err != nil {
+		return out
+	}
+	for _, m := range metas {
+		if m.ExpiresAt == nil {
+			continue
+		}
+		parts := strings.Split(m.Path, "/")
+		if len(parts) < 3 {
+			continue
+		}
+		provider := parts[2]
+		if cur, ok := out[provider]; !ok || m.ExpiresAt.Before(cur) {
+			out[provider] = *m.ExpiresAt
+		}
+	}
+	return out
+}
+
+func expiryColumn(t time.Time, ok bool) string {
+	switch {
+	case !ok:
+		return "never"
+	case t.Before(time.Now()):
+		return t.Format("2006-01-02") + " (expired)"
+	}
+	return t.Format("2006-01-02")
+}
+
+// newConnectionListCmd lists connections with their status, expiry and usability.
+// Output is metadata only: no credential values.
+func newConnectionListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List credential connections (provider-centric table)",
+		Short: "List connections with their status and expiry",
+		Long: `List the connections Keylatch holds, including custom secrets: provider, account,
+status, when each was last tested, when its credential expires and whether it
+is usable in this session. Only metadata is shown, never a value.`,
+		Example: `  keylatch connection list
+  keylatch connection list --json`,
+		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
 			cfg := loadCLIConfig(c)
 			env := llmcontext.DefaultLookup
-
-			raw, _ := c.Flags().GetBool("raw")
 			useJSON, _ := c.Flags().GetBool("json")
 
-			if raw {
-				al, cleanup, err := requireAuditLogger("list --raw")
-				if err != nil {
-					return err
-				}
-				defer cleanup()
-				ctx = audit.WithEmitter(ctx, audit.AsEmitter(al))
-
-				// --raw: restore the old vault-path output for power users.
-				entries, err := vault.List(ctx, "", cfg, env)
-				if err != nil {
-					fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-					return reported(exitcode.UserError, err)
-				}
-
-				b, err := dispatch.Select(ctx, cfg, env)
-				if err != nil {
-					fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-					return reported(exitcode.UserError, err)
-				}
-
-				backendName := b.Name()
-				for _, e := range entries {
-					fmt.Fprintf(c.OutOrStdout(), "%s/%s\n", backendName, e.Path)
-				}
-				return nil
-			}
-
-			// Provider-centric view using connections.Status.
 			store := newDispatchedStore(cfg, env)
 			statuses, err := connections.Status(ctx, connections.StatusOptions{
 				Namespace: "default",
@@ -98,6 +106,8 @@ func newListCmdImpl() *cobra.Command {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
 				return reported(exitcode.UserError, err)
 			}
+			customs, _ := customsecret.Load(paths.CustomSecrets(env))
+			expiries := connectionExpiries(c, cfg, env)
 
 			b, bErr := dispatch.Select(ctx, cfg, env)
 			backendName := "unknown"
@@ -109,29 +119,38 @@ func newListCmdImpl() *cobra.Command {
 
 			if useJSON {
 				type listEntry struct {
-					Provider string `json:"provider"`
-					Account  string `json:"account"`
-					Status   string `json:"status"`
-					Usable   string `json:"usable"`
-					Reason   string `json:"reason,omitempty"`
+					Provider  string `json:"provider"`
+					Account   string `json:"account"`
+					Status    string `json:"status"`
+					Usable    string `json:"usable"`
+					Reason    string `json:"reason,omitempty"`
+					ExpiresAt string `json:"expires_at,omitempty"`
+					Custom    bool   `json:"custom,omitempty"`
 				}
-				out := make([]listEntry, 0, len(statuses))
+				out := make([]listEntry, 0, len(statuses)+len(customs))
 				for _, s := range statuses {
 					u, r := usableReason(s.Connection, isLLM)
-					out = append(out, listEntry{
+					e := listEntry{
 						Provider: s.Connection.Provider,
 						Account:  s.Connection.Account,
 						Status:   string(s.Connection.Status),
 						Usable:   u,
 						Reason:   r,
-					})
+					}
+					if t, ok := expiries[s.Connection.Provider]; ok {
+						e.ExpiresAt = t.Format(time.RFC3339)
+					}
+					out = append(out, e)
+				}
+				for _, s := range customs {
+					out = append(out, listEntry{Provider: s.Name, Status: "custom", Usable: "yes", Custom: true})
 				}
 				_ = json.NewEncoder(c.OutOrStdout()).Encode(out)
 				return nil
 			}
 
-			if len(statuses) == 0 {
-				fmt.Fprintln(c.OutOrStdout(), "No connections yet — run `keylatch connect <provider>`")
+			if len(statuses) == 0 && len(customs) == 0 {
+				fmt.Fprintln(c.OutOrStdout(), "No connections yet — run `keylatch connection add <provider>`")
 				return nil
 			}
 
@@ -144,27 +163,29 @@ func newListCmdImpl() *cobra.Command {
 				if r != "" {
 					usableCol = u + " (" + r + ")"
 				}
+				t, ok := expiries[s.Connection.Provider]
 				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 					s.Connection.Provider,
 					s.Connection.Account,
 					s.Connection.Status,
 					lastUsed,
-					"never",
+					expiryColumn(t, ok),
 					usableCol,
 				)
+			}
+			for _, s := range customs {
+				fmt.Fprintf(w, "%s\t-\tcustom\t-\tnever\tyes\n", s.Name)
 			}
 			w.Flush() //nolint:errcheck // non-critical output error
 
 			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintf(c.OutOrStdout(), "%d connections (%s backend)\n", len(statuses), backendName)
+			fmt.Fprintf(c.OutOrStdout(), "%d connections (%s backend)\n", len(statuses)+len(customs), backendName)
 			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "  keylatch test <provider>           verify a connection works")
-			fmt.Fprintln(c.OutOrStdout(), "  keylatch describe <provider>       show what's stored")
-			fmt.Fprintln(c.OutOrStdout(), "  keylatch list --raw                show vault paths (advanced)")
+			fmt.Fprintln(c.OutOrStdout(), "  keylatch connection test <provider>   verify a connection works")
+			fmt.Fprintln(c.OutOrStdout(), "  keylatch connection show <provider>   show what's stored")
 			return nil
 		},
 	}
-	cmd.Flags().Bool("raw", false, "show vault paths instead of connection table (advanced)")
 	cmd.Flags().Bool("json", false, "output as JSON")
 	return cmd
 }

@@ -12,7 +12,7 @@ import (
 
 // newDisconnectCmd returns the `disconnect` subcommand.
 // Removes a stored connection (all secret fields, config fields, and metadata)
-// for the given provider. Equivalent to calling `keylatch destroy-version`
+// for the given provider. Equivalent to calling `keylatch connection remove`
 // on each stored path but operates at the provider level.
 func newDisconnectCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -21,7 +21,7 @@ func newDisconnectCmd() *cobra.Command {
 		Long: `Remove a stored credential connection and all associated data.
 
 This deletes the secret fields, config fields, and connection metadata for the
-given provider. The action is irreversible. Use 'keylatch list' to see current
+given provider. The action is irreversible. Use 'keylatch connection list' to see current
 connections.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {

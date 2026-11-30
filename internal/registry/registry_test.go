@@ -112,11 +112,11 @@ func TestBackwardCompatFieldsDerived(t *testing.T) {
 		provider    string
 		wantGateway bool
 	}{
-		{"openrouter", true},       // preferred: gateway_sdk
-		{"sentry", true},           // preferred: gateway_typed
-		{"cloudflare", true},       // preferred: gateway_typed
-		{"dropbox", true},          // preferred: gateway_proxy
-		{"google_workspace", true}, // preferred: gateway_proxy
+		{"openrouter", true},       // preferred: gateway
+		{"sentry", true},           // preferred: gateway
+		{"cloudflare", true},       // preferred: gateway
+		{"dropbox", true},          // preferred: placeholder
+		{"google_workspace", true}, // preferred: placeholder
 	}
 
 	for _, tc := range tests {

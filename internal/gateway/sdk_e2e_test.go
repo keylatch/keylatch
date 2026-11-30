@@ -23,7 +23,6 @@ import (
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
-	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 const (
@@ -144,7 +143,7 @@ func runSDK(t *testing.T, g *sdkGateway, provider, jwtStr string, argv ...string
 	// environment: the SDK reaches the gateway over plain loopback HTTP, so it
 	// needs no CA bundle (the TLS stand-in is the gateway's upstream).
 	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir()}
-	env := runner.GatewaySessionEnv(runtime.RuntimeGatewaySDK, tmpl, runner.SDKBaseURL(tmpl, g.addr), jwtStr).
+	env := runner.GatewaySessionEnv(tmpl, g.addr, jwtStr).
 		Apply(base, true, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

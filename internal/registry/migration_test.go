@@ -33,11 +33,11 @@ func TestEmbedTemplatesMatchOldRegistrations(t *testing.T) {
 	}
 
 	cases := []expected{
-		{"openrouter", "OpenRouter", "ai", registry.AuthAPIKey, registry.RuntimeGatewaySDK},
-		{"sentry", "Sentry", "observability", registry.AuthAPIKey, registry.RuntimeGatewayTyped},
-		{"dropbox", "Dropbox", "storage", registry.AuthOAuthBrowser, registry.RuntimeGatewayProxy},
-		{"cloudflare", "Cloudflare", "cdn", registry.AuthAPIKey, registry.RuntimeGatewayTyped},
-		{"google_workspace", "Google Workspace", "workspace", registry.AuthOAuthBrowser, registry.RuntimeGatewayProxy},
+		{"openrouter", "OpenRouter", "ai", registry.AuthAPIKey, registry.RuntimeGateway},
+		{"sentry", "Sentry", "observability", registry.AuthAPIKey, registry.RuntimeGateway},
+		{"dropbox", "Dropbox", "storage", registry.AuthOAuthBrowser, registry.RuntimeGateway},
+		{"cloudflare", "Cloudflare", "cdn", registry.AuthAPIKey, registry.RuntimeGateway},
+		{"google_workspace", "Google Workspace", "workspace", registry.AuthOAuthBrowser, registry.RuntimeGateway},
 	}
 
 	for _, tc := range cases {

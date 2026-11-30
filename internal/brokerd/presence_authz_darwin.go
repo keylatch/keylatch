@@ -444,7 +444,7 @@ func (h *AuthzHelper) serveConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 	if h.RightProblem != nil {
-		refuse(authzKindUnavailable, h.RightProblem.Error()+"; reinstall the broker with sudo keylatch broker install")
+		refuse(authzKindUnavailable, h.RightProblem.Error()+"; reinstall the broker with sudo keylatch setup broker")
 		return
 	}
 	if until, cooling := h.coolingUntil(req.UID); cooling {

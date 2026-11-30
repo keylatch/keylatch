@@ -5,14 +5,14 @@ description: Bash and POSIX sh integration patterns for using Keylatch in script
 
 # Shell Integration
 
-This guide shows three patterns for using Keylatch in Bash/sh scripts. All patterns assume Keylatch is installed and bootstrapped (`keylatch setup` has been run).
+This guide shows three patterns for using Keylatch in Bash/sh scripts. All patterns assume Keylatch is installed and set up (`keylatch setup` has been run).
 
 ## Prerequisites
 
 ```bash
 keylatch setup                    # first-time setup
-keylatch connect <provider>       # store the credential you want to use
-keylatch gateway up --detach      # required for gateway_typed (default) mode
+keylatch connection add <provider>       # store the credential you want to use
+keylatch gateway up --detach      # required for gateway (default) mode
 ```
 
 ---
@@ -44,7 +44,7 @@ echo "${response}" | python3 -c "import sys,json; print(json.load(sys.stdin)['ch
 **Run it:**
 
 ```bash
-keylatch run --clean-env --runtime gateway_typed openrouter -- bash call_api.sh
+keylatch run --clean-env --runtime gateway openrouter -- bash call_api.sh
 ```
 
 **With error handling:**
@@ -94,7 +94,7 @@ echo "Found ${model_count} model(s)."
 **Run it:**
 
 ```bash
-keylatch run --clean-env --runtime gateway_typed openrouter -- bash pipeline.sh
+keylatch run --clean-env --runtime gateway openrouter -- bash pipeline.sh
 ```
 
 The `--clean-env` flag gives child processes a minimal environment:
@@ -175,20 +175,20 @@ fi
 
 ### Canonical one-liner: call an action directly
 
-`keylatch call` dispatches a provider action and prints the HTTP response body. Use it for one-off API calls:
+`keylatch run --action` dispatches a provider action and prints the HTTP response body. Use it for one-off API calls:
 
 ```bash
 # List available models for the openrouter connection
-keylatch call openrouter list-models
+keylatch run openrouter --action list-models
 
 # JSON output (status_code + body)
-keylatch call openrouter list-models --json
+keylatch run openrouter --action list-models --json
 
 # See what actions are available for a provider
-keylatch call openrouter --list
+keylatch connection show openrouter
 ```
 
-Note: `keylatch call` dispatches named actions from the provider's action catalog, not arbitrary endpoints. It is useful for provider-specific operations, not general HTTP calls.
+Note: `keylatch run --action` dispatches named actions from the provider's action catalog, not arbitrary endpoints. It is useful for provider-specific operations, not general HTTP calls.
 
 ---
 

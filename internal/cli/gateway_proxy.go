@@ -310,7 +310,7 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 	}
 	return &proxy.Server{
 		Addr:               p.Listen,
-		Profile:            proxy.ProxyProfile{Mode: "gateway_proxy", Hosts: set.Hosts()},
+		Profile:            proxy.ProxyProfile{Mode: "placeholder", Hosts: set.Hosts()},
 		CA:                 ca,
 		GitHub:             set,
 		Token:              callerToken,
@@ -393,7 +393,7 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 		} else {
 			extra["expires_at"] = exp.UTC().Format(time.RFC3339)
 		}
-		_ = p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "gateway_proxy", Extra: extra})
+		_ = p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "placeholder", Extra: extra})
 	}
 	return inj, nil
 }
@@ -441,7 +441,7 @@ host (mode 0600) and is never printed. The certificate is name-constrained to th
 hosts of the configured proxy.github entries (and their subdomains), so trusting it does not
 let the proxy vouch for any other site.
 
-In the guest, for example: keylatch proxy ca print > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
+In the guest, for example: keylatch gateway status > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			cfg, err := mintPolicyConfig()

@@ -17,18 +17,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newGrantCmd returns the `keylatch grant` group command.
-func newGrantCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "grant",
-		Short: "Manage short-lived capability grants",
-	}
-	cmd.AddCommand(newGrantCreateCmd())
-	cmd.AddCommand(newGrantListCmd())
-	cmd.AddCommand(newGrantRevokeCmd())
-	return cmd
-}
-
 // newGrantCreateCmd creates a new grant.
 func newGrantCreateCmd() *cobra.Command {
 	var (

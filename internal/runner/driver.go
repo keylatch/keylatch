@@ -23,10 +23,8 @@ type Driver interface {
 	Run(ctx context.Context, req ExecRequest, tmpl registry.ConnectionTemplate) (RuntimeReceipt, error)
 }
 
-// GatewayServerStarter is the unified interface used by both gateway_typed and
-// gateway_sdk drivers to obtain the gateway listen address and check liveness.
-// It replaces the formerly duplicate GatewayTypedServerStarter and
-// GatewaySDKServerStarter interfaces.
+// GatewayServerStarter is the interface the gateway driver uses to obtain the
+// gateway listen address and check liveness.
 type GatewayServerStarter interface {
 	// Addr returns the gateway listen address (e.g. "127.0.0.1:7878").
 	Addr() string

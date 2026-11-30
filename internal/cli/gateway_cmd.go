@@ -21,7 +21,6 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/budget"
 	"github.com/keylatch/keylatch/internal/config"
-	"github.com/keylatch/keylatch/internal/customsecret"
 	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
@@ -36,25 +35,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newGatewayCmd returns the `keylatch gateway` group command.
-func newGatewayCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "gateway",
-		Short: "Manage the local typed provider gateway",
-	}
-	cmd.AddCommand(newGatewayInitCmd())
-	cmd.AddCommand(newGatewayUpCmd())
-	cmd.AddCommand(newGatewayDownCmd())
-	cmd.AddCommand(newGatewayStatusCmd())
-	cmd.AddCommand(newGatewayTokenCmd())
-	cmd.AddCommand(newGatewayLogsCmd())
-	cmd.AddCommand(newGatewayInstallCmd())
-	cmd.AddCommand(newGatewaySystemdCmd())
-	cmd.AddCommand(newGatewayConfigCmd())
-	cmd.AddCommand(newGatewayApplyCmd())
-	return cmd
-}
-
 // desktopAppRunningFunc and launchctlRunFunc are declared as vars (mirroring
 // stdinScannerFn in setup_cmd.go) so tests can substitute fakes without ever
 // touching the real process table or invoking the real launchctl binary.
@@ -65,7 +45,7 @@ var (
 	}
 )
 
-// newGatewayInstallCmd returns the `keylatch gateway install` command.
+// newGatewayInstallCmd returns the `keylatch gateway up --service` command.
 // On macOS it writes the keylatchd launchd plist and loads it via launchctl.
 // On other platforms it prints an unsupported message.
 func newGatewayInstallCmd() *cobra.Command {
@@ -76,7 +56,7 @@ func newGatewayInstallCmd() *cobra.Command {
 		Long: `Without flags, installs keylatchd as a launchd service. With --listen (and optionally
 --allow-source, --github-mint, --with-proxy, --proxy-listen, --backend-credential) installs a
 LaunchAgent that runs 'keylatch gateway up' with the same validated flags as
-'keylatch gateway systemd install'. It starts at login, not at boot.
+'keylatch gateway up --service'. It starts at login, not at boot.
 
 macOS has no systemd-creds. A --backend-credential <cred-name>=<ENV_VAR> secret is read at start
 from the login Keychain (service "keylatch-backend", account <cred-name>); store it with
@@ -557,14 +537,6 @@ func newGatewayUpCmd() *cobra.Command {
 				// this does not change behavior for operators who have
 				// never created a policy file.
 				PolicyPath: paths.Policy(env),
-			}
-
-			if custom, loadErr := customsecret.Load(paths.CustomSecrets(env)); loadErr == nil {
-				for _, cs := range custom {
-					if !cs.Active() {
-						fmt.Fprintf(c.ErrOrStderr(), "gateway: custom secret %s is pending approval and is not served (keylatch secret approve %s)\n", cs.Name, cs.Name)
-					}
-				}
 			}
 
 			srv, err := gateway.New(opts)

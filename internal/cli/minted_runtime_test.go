@@ -18,14 +18,14 @@ func TestTemplateRuntimeFollowsTheTemplate(t *testing.T) {
 		want runtime.RuntimeMode
 	}{
 		{"mint-capable template", []string{"github-app", "gh", "api"}, runtime.RuntimeMinted},
-		{"template preferring the SDK gateway", []string{"openrouter", "curl"}, runtime.RuntimeGatewaySDK},
-		{"template preferring the proxy", []string{"dropbox", "rclone"}, runtime.RuntimeGatewayProxy},
-		{"unknown connection", []string{"no-such-connection", "x"}, runtime.RuntimeGatewayTyped},
-		{"no connection", nil, runtime.RuntimeGatewayTyped},
+		{"template preferring the SDK gateway", []string{"openrouter", "curl"}, runtime.RuntimeGateway},
+		{"template preferring placeholder substitution", []string{"npm", "npm", "publish"}, runtime.RuntimePlaceholder},
+		{"unknown connection", []string{"no-such-connection", "x"}, runtime.RuntimeGateway},
+		{"no connection", nil, runtime.RuntimeGateway},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, templateRuntime(context.Background(), tc.args))
+			assert.Equal(t, tc.want, templateRuntime(tc.args))
 		})
 	}
 }

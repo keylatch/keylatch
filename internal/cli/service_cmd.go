@@ -102,26 +102,9 @@ var platformRevoke func(c *cobra.Command, connection, unit string) (finish func(
 
 func requireHumanService(what string) error {
 	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
-		return NewSecurityBlock("keylatch service %s changes which units receive a credential and needs a human. Ask the person at the machine to run it in a terminal.", what)
+		return NewSecurityBlock("keylatch broker service %s changes which units receive a credential and needs a human. Ask the person at the machine to run it in a terminal.", what)
 	}
 	return nil
-}
-
-func newServiceCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "service",
-		Short: "Give systemd units their credentials through the broker",
-		Long: `Enroll systemd service units so that each receives a connection from the system
-broker and nothing else does. Enrollment records, per unit, a digest of the unit
-file and its drop-ins, ExecStart, and whether a transient unit is allowed, and
-seals a random capability into the unit's credential file with systemd-creds.
-The sealed file holds only that capability, never the secret: it proves nothing
-outside the enrolled unit, which the broker identifies by its control group and
-re-inspects on every release. Inside the unit, run
-'keylatch run <connection> --runtime service -- <command>'.`,
-	}
-	cmd.AddCommand(newServiceEnrollCmd(), newServiceRevokeCmd(), newServiceListCmd(), newServiceRenderCmd())
-	return cmd
 }
 
 func serviceBroker(c *cobra.Command) (brokerCaller, error) {
@@ -154,7 +137,7 @@ rebuild); a script is pinned by its own digest and its interpreter's. The
 program and every directory above it must be owned and writable by root alone.
 The program is the process that asks the broker, normally keylatch itself:
 
-  keylatch service enroll github --unit worker.service -- \
+  keylatch broker service add github --unit worker.service -- \
     /usr/local/bin/keylatch run github --runtime service -- /usr/local/libexec/worker --serve`,
 		Args: func(c *cobra.Command, args []string) error {
 			if n := c.ArgsLenAtDash(); n >= 0 {

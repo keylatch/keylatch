@@ -1,5 +1,5 @@
 // Command mintd is a control-socket daemon for the containment tests. It
-// serves tier D3 for a GitHub App connection: tokens come from a fake App API
+// serves the placeholder runtime for a GitHub App connection: tokens come from a fake App API
 // it hosts itself, and every upstream connection goes to one local TLS server.
 package main
 

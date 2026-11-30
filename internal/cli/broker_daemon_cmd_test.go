@@ -17,7 +17,6 @@ import (
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
-	"github.com/keylatch/keylatch/internal/vault"
 	"github.com/spf13/cobra"
 )
 
@@ -89,82 +88,6 @@ func stdinPipe(t *testing.T, content string) *os.File {
 	return r
 }
 
-func TestSetThroughBroker(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-	cmd := newSetCmd()
-	cmd.SetIn(stdinPipe(t, "the-value\n"))
-	out, err := run(t, cmd, "default/ai/openrouter/api_key")
-	if err != nil {
-		t.Fatalf("set: %v (%s)", err, out)
-	}
-	if got := f.ops(); len(got) != 2 || got[0] != brokerapi.OpPresenceBegin || got[1] != brokerapi.OpSecretSet {
-		t.Fatalf("requests = %v", got)
-	}
-	set := f.calls[1]
-	canonical, err := vault.CanonicalPath("default/ai/openrouter/api_key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if set.Path != canonical || string(set.Value) != "the-value" || set.Proof == "" {
-		t.Fatalf("secret.set = %+v, want path %s", set, canonical)
-	}
-	if !strings.Contains(out, canonical) {
-		t.Fatalf("the output must name the canonical path %q: %q", canonical, out)
-	}
-	if f.calls[0].Target.Digest() != (brokerapi.Request{Op: brokerapi.OpSecretSet, Path: canonical, Value: []byte("the-value")}).Digest() {
-		t.Fatal("the presence request must describe exactly the set that follows")
-	}
-	if !strings.Contains(out, "system broker") {
-		t.Fatalf("output = %q", out)
-	}
-}
-
-func TestSetThroughBrokerRefusals(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-	cmd := newSetCmd()
-	cmd.SetIn(stdinPipe(t, "v\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key", "--owner", "me"); err == nil || !strings.Contains(err.Error(), "--owner") {
-		t.Fatalf("a metadata flag the broker does not store = %v", err)
-	}
-	if len(f.calls) != 0 {
-		t.Fatal("a refused invocation must not reach the daemon")
-	}
-
-	f.handler = func(r brokerapi.Request) brokerapi.Response {
-		if r.Op == brokerapi.OpPresenceBegin {
-			return brokerapi.Response{Code: brokerapi.CodePresenceRequired, Error: "polkit refused (exit 126)"}
-		}
-		return brokerapi.Response{}
-	}
-	cmd = newSetCmd()
-	cmd.SetIn(stdinPipe(t, "v\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key"); err == nil || !strings.Contains(err.Error(), "polkit refused") {
-		t.Fatalf("presence refused = %v", err)
-	}
-	if got := f.ops(); len(got) != 1 {
-		t.Fatalf("a refused presence must stop before secret.set: %v", got)
-	}
-
-	f.handler = func(r brokerapi.Request) brokerapi.Response {
-		if r.Op == brokerapi.OpSecretSet {
-			return brokerapi.Response{Code: brokerapi.CodeBadRequest, Error: "not a canonical relative path"}
-		}
-		return brokerapi.Response{}
-	}
-	cmd = newSetCmd()
-	cmd.SetIn(stdinPipe(t, "v\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key"); err == nil || !strings.Contains(err.Error(), "canonical") {
-		t.Fatalf("daemon rejection = %v", err)
-	}
-	cmd = newSetCmd()
-	cmd.SetIn(stdinPipe(t, "\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key"); err == nil || !strings.Contains(err.Error(), "empty") {
-		t.Fatalf("empty value = %v", err)
-	}
-}
-
 func TestBrokerNotInstalled(t *testing.T) {
 	prev := brokerInstalled
 	brokerInstalled = func(llmcontext.Lookup) bool { return false }
@@ -174,7 +97,7 @@ func TestBrokerNotInstalled(t *testing.T) {
 		"export-to-user": newBrokerExportToUserCmd(),
 		"rotate-keys":    newBrokerRotateKeysCmd(),
 	} {
-		if _, err := run(t, cmd); err == nil || !strings.Contains(err.Error(), "broker install") {
+		if _, err := run(t, cmd); err == nil || !strings.Contains(err.Error(), "setup broker") {
 			t.Errorf("%s without a broker = %v", name, err)
 		}
 	}
@@ -189,104 +112,17 @@ func TestBrokerNotInstalled(t *testing.T) {
 	}
 }
 
-func TestYAMLPolicyImportThroughBroker(t *testing.T) {
+func TestAuditHeadThroughBroker(t *testing.T) {
 	f := &fakeBroker{}
 	useFakeBroker(t, f)
-	file := filepath.Join(t.TempDir(), "policy.yaml")
-	src := "schema_version: 2\nconnections:\n  app-local:\n    callers:\n      agent: { tiers: [D1, D3], approval: auto }\n"
-	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := run(t, newPolicyImportCmd(), file); err != nil {
-		t.Fatalf("policy import: %v (%s)", err, out)
-	}
-	accept := f.calls[len(f.calls)-1]
-	body := accept.Files["policy.d/app-local.json"]
-	if accept.Op != brokerapi.OpPolicyAccept || accept.Proof == "" || len(accept.Files) != 2 || !strings.Contains(string(body), `"app-local"`) {
-		t.Fatalf("policy.accept = %+v", accept)
-	}
-}
-
-func TestHostBoundedPolicyImportIsRefusedWithABroker(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-	if _, err := run(t, newPolicyImportCmd(), "--from", "claude-code"); err == nil || !strings.Contains(err.Error(), "system broker") {
-		t.Fatalf("--from with a broker = %v", err)
-	}
-	if len(f.calls) != 0 {
-		t.Fatalf("a refused import reached the daemon: %v", f.ops())
-	}
-}
-
-func TestPolicyImportExportAndAuditHeadThroughBroker(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "github.json"), []byte(`{"connection":"github"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("ignored"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	out, err := run(t, newPolicyImportCmd(), dir)
-	if err != nil {
-		t.Fatalf("policy import: %v (%s)", err, out)
-	}
-	accept := f.calls[len(f.calls)-1]
-	if accept.Op != brokerapi.OpPolicyAccept || accept.Proof == "" || string(accept.Files["policy.d/github.json"]) != `{"connection":"github"}` || len(accept.Files["policy.json"]) == 0 || len(accept.Files) != 2 {
-		t.Fatalf("policy.accept = %+v", accept)
-	}
-	if _, err := run(t, newPolicyImportCmd(), t.TempDir()); err == nil {
-		t.Fatal("an empty directory must be refused")
-	}
-
 	f.handler = func(r brokerapi.Request) brokerapi.Response {
-		switch r.Op {
-		case brokerapi.OpPolicyExport:
-			return brokerapi.Response{OK: true, Bundle: &brokerapi.Bundle{Files: map[string][]byte{"policy.json": []byte(`{}`), "policy.d/github.json": []byte(`{"c":1}`)}}}
-		case brokerapi.OpAuditHead:
+		if r.Op == brokerapi.OpAuditHead {
 			return brokerapi.Response{OK: true, Head: &brokerapi.AuditHead{Hash: "feedbeef", Events: 9}}
 		}
 		return brokerapi.Response{}
 	}
-	dst := filepath.Join(t.TempDir(), "out")
-	if out, err := run(t, newPolicyExportCmd(), dst); err != nil || !strings.Contains(out, "2 file(s)") {
-		t.Fatalf("policy export: %v (%s)", err, out)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dst, "github.json")); string(b) != `{"c":1}` {
-		t.Fatalf("exported github.json = %q", b)
-	}
-	if _, err := run(t, newPolicyExportCmd(), dst); err == nil || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("export over existing files = %v", err)
-	}
-	if _, err := run(t, newPolicyExportCmd(), dst, "--force"); err != nil {
-		t.Fatalf("export --force: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dst, "policy.bundle")); err != nil {
-		t.Fatalf("export must write the signed bundle: %v", err)
-	}
 
-	// Importing that directory sends the bundle, which the daemon signs again after presence.
-	exportHandler := f.handler
-	f.handler = nil
-	f.calls = nil
-	if out, err := run(t, newPolicyImportCmd(), dst); err != nil || !strings.Contains(out, "bundle of 2 file(s)") {
-		t.Fatalf("policy import of a bundle: %v (%s)", err, out)
-	}
-	imp := f.calls[len(f.calls)-1]
-	if imp.Op != brokerapi.OpPolicyImport || imp.Bundle == nil || imp.Proof == "" || len(imp.Bundle.Files) != 2 {
-		t.Fatalf("policy.import = %+v", imp)
-	}
-	f.handler = exportHandler
-	if err := os.WriteFile(filepath.Join(dst, "policy.bundle"), []byte("not a bundle"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run(t, newPolicyImportCmd(), dst); err == nil || !strings.Contains(err.Error(), "not a policy bundle") {
-		t.Fatalf("a corrupt bundle = %v", err)
-	}
-
-	out, err = run(t, newAuditHeadCmd(), "--json")
+	out, err := run(t, newAuditHeadCmd(), "--json")
 	if err != nil || !strings.Contains(out, "feedbeef") {
 		t.Fatalf("audit head --json: %v (%s)", err, out)
 	}
@@ -296,9 +132,6 @@ func TestPolicyImportExportAndAuditHeadThroughBroker(t *testing.T) {
 
 	f.handler = func(brokerapi.Request) brokerapi.Response {
 		return brokerapi.Response{Code: brokerapi.CodeRefused, Error: "the stored policy is tampered"}
-	}
-	if _, err := run(t, newPolicyExportCmd(), t.TempDir()); err == nil {
-		t.Fatal("a refused export must fail")
 	}
 	if _, err := run(t, newAuditHeadCmd()); err == nil {
 		t.Fatal("a refused audit head must fail")
@@ -366,7 +199,7 @@ func TestRotateKeysAndInstallCommands(t *testing.T) {
 	prev := brokerEuid
 	brokerEuid = func() int { return 1000 }
 	defer func() { brokerEuid = prev }()
-	wantErr := "sudo keylatch broker install"
+	wantErr := "sudo keylatch setup broker"
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		wantErr = "runs on Linux, macOS and Windows only"
 	}

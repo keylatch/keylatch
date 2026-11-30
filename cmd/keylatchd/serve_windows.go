@@ -26,19 +26,6 @@ func serveControl(ctx context.Context, srv *control.Server, ln io.Closer) error 
 	return srv.ServePipe(ctx, ln.(*winpipe.Listener))
 }
 
-// agentDefaults turns the unset ssh-agent and gpg-agent sockets off: they are
-// AF_UNIX listeners, and their defaults would sit next to the control path,
-// which on Windows is the shared \\.\pipe namespace.
-func agentDefaults(ssh, gpg string) (string, string) {
-	if ssh == "" {
-		ssh = "off"
-	}
-	if gpg == "" {
-		gpg = "off"
-	}
-	return ssh, gpg
-}
-
 // containedStateDir puts each contained run's private directories under the
 // user's keylatch directory: the control socket is a named pipe, so it has no
 // directory of its own.

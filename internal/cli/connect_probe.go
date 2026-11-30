@@ -26,7 +26,7 @@ const probeTimeout = 30 * time.Second
 // value reaches the real hosts.
 var probeUpstream placeholder.Upstream
 
-// probeFunc sends one request toward url through the placeholder tier and
+// probeFunc sends one request toward url through the placeholder runtime and
 // returns the response status.
 type probeFunc func(ctx context.Context, st connections.Store, em audit.Emitter, ns, name, url string) (int, error)
 

@@ -2,9 +2,7 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,7 +16,6 @@ import (
 	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
-	"github.com/keylatch/keylatch/internal/policy/hostimport"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/spf13/cobra"
 )
@@ -149,201 +146,6 @@ func runPolicyCheckAs(c *cobra.Command, args []string, o policyCheckOptions) err
 	return nil
 }
 
-func newPolicyImportCmd() *cobra.Command {
-	var (
-		from        string
-		settings    []string
-		connections []string
-		dryRun      bool
-	)
-	cmd := &cobra.Command{
-		Use:   "import <dir|file.yaml> | --from claude-code|codex|gemini",
-		Short: "Replace the connection policy from documents, or bound it by an agent's sandbox",
-		Long: `With a directory, validate every *.json file in it against the connection policy
-schema, show what would change, and replace the connection policy with them. With
-a YAML file, compile the one-file form (defaults, connections, commands) into one
-document per connection. Nothing changes if any file is invalid. The replacement
-needs a human at a terminal: the summary shown there is the diff.
-
-With --from, read the sandbox settings of an agent harness (--settings names the
-files; the harness's own are used otherwise) and record its limits in the policy:
-the domains it allows, the paths it can write and the paths it denies. The import
-only narrows: egress becomes the intersection of the policy's list and the
-harness's, writes must stay inside the harness's writable paths, and its denies are
-added. It fails when the harness runs keylatch, or a program that can start it,
-outside its sandbox.`,
-		Args: cobra.MaximumNArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			if from != "" {
-				if len(args) > 0 {
-					return NewUsageError("policy import: --from takes no path")
-				}
-				if brokerInstalled(llmcontext.DefaultLookup) {
-					return NewUsageError("policy import: --from edits the policy files of this user, and the system broker keeps the policy; bound a policy directory and import that")
-				}
-				return runPolicyImportHost(c, from, settings, connections, dryRun)
-			}
-			if len(args) != 1 {
-				return NewUsageError("policy import: name a directory or a YAML file, or use --from")
-			}
-			return runPolicyImportFiles(c, args[0], dryRun)
-		},
-	}
-	cmd.Flags().StringVar(&from, "from", "", "read the sandbox limits of claude-code, codex or gemini")
-	cmd.Flags().StringArrayVar(&settings, "settings", nil, "settings file to read with --from (repeatable)")
-	cmd.Flags().StringArrayVar(&connections, "connection", nil, "connection to bound with --from (repeatable; default every connection)")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show the changes and stop")
-	return cmd
-}
-
-func runPolicyImportFiles(c *cobra.Command, source string, dryRun bool) error {
-	info, err := os.Stat(source)
-	if err != nil {
-		return NewUsageError("policy import: %v", err)
-	}
-	brokered := brokerInstalled(llmcontext.DefaultLookup)
-	if brokered && info.IsDir() {
-		return brokerPolicyImport(c, llmcontext.DefaultLookup, source)
-	}
-	var incoming map[string]connpolicy.Document
-	if info.IsDir() {
-		incoming, err = connpolicy.ReadDir(source, false)
-		if err == nil && len(incoming) == 0 {
-			return NewUsageError("policy import: no *.json files in %q", source)
-		}
-	} else {
-		var data []byte
-		if data, err = os.ReadFile(source); err == nil { //nolint:gosec // G304: the caller names the policy file to import
-			incoming, err = connpolicy.ParseYAML(data)
-		}
-	}
-	if err != nil {
-		return NewUsageError("policy import: %v; nothing was changed", err)
-	}
-	if brokered {
-		return brokerPolicyImportDocs(c, llmcontext.DefaultLookup, incoming)
-	}
-	return applyPolicyImport(c, incoming, fmt.Sprintf("from %s", source), dryRun)
-}
-
-// applyPolicyImport shows the diff against the stored policy, asks a human to
-// approve it and replaces the policy.
-func applyPolicyImport(c *cobra.Command, incoming map[string]connpolicy.Document, what string, dryRun bool) error {
-	store := connpolicy.Store{Dir: paths.PolicyDir(llmcontext.DefaultLookup)}
-	current, err := store.LoadAll()
-	if err != nil {
-		fmt.Fprintf(c.ErrOrStderr(), "policy import: the existing policy is unreadable and will be replaced: %v\n", err)
-		current = map[string]connpolicy.Document{}
-	}
-	lines := connpolicy.Diff(current, incoming)
-	if len(lines) == 0 {
-		fmt.Fprintln(c.OutOrStdout(), "policy import: no changes")
-		return nil
-	}
-	diff := "  " + strings.Join(lines, "\n  ")
-	fmt.Fprintf(c.OutOrStdout(), "Changes:\n%s\n", diff)
-	if dryRun {
-		return nil
-	}
-
-	proof, err := requirePolicyChange(c.Context(), presence.ActionPolicyChange, "import", "",
-		"Import %d connection policy document(s) %s:\n%s", len(incoming), what, diff)
-	if err != nil {
-		return err
-	}
-	if err := store.Replace(incoming); err != nil {
-		return fmt.Errorf("policy import: %w", err)
-	}
-	recordPolicyChange(c.Context(), audit.OutcomeOK, "import", "", proof.Digest, "")
-	fmt.Fprintf(c.OutOrStdout(), "policy import: %d document(s) imported\n", len(incoming))
-	return nil
-}
-
-func runPolicyImportHost(c *cobra.Command, host string, settings, only []string, dryRun bool) error {
-	home, _ := os.UserHomeDir()
-	dir, _ := os.Getwd()
-	files := settings
-	if len(files) == 0 {
-		files = hostimport.DefaultFiles(host, home, dir)
-	}
-	bounds, err := hostimport.Load(host, files)
-	if err != nil {
-		return NewUsageError("policy import: %v", err)
-	}
-	if bad := hostimport.LintExcluded(bounds.Excluded); len(bad) > 0 {
-		return NewPolicyDeny("policy import: host.sandbox.keylatch_excluded: %s runs these commands outside its sandbox, which lets an agent reach Keylatch without the daemon's checks: %s. Remove them from the settings and import again",
-			host, strings.Join(bad, "; "))
-	}
-	for _, w := range bounds.Warnings {
-		fmt.Fprintf(c.ErrOrStderr(), "policy import: %s\n", w)
-	}
-	store := connpolicy.Store{Dir: paths.PolicyDir(llmcontext.DefaultLookup)}
-	current, err := store.LoadAll()
-	if err != nil {
-		return fmt.Errorf("policy import: %w", err)
-	}
-	if len(current) == 0 {
-		return NewUsageError("policy import: there is no connection policy to bound; run `keylatch policy init`")
-	}
-	for _, name := range only {
-		if _, ok := current[name]; !ok {
-			return NewUsageError("policy import: no connection policy for %q", name)
-		}
-	}
-	bounded := make(map[string]connpolicy.Document, len(current))
-	for name, doc := range current {
-		if len(only) == 0 || slices.Contains(only, name) {
-			doc = doc.WithHost(bounds.HostBounds)
-		}
-		bounded[name] = doc
-	}
-	return applyPolicyImport(c, bounded, fmt.Sprintf("bounded by the %s sandbox settings (%s)", host, strings.Join(bounds.Files, ", ")), dryRun)
-}
-
-func newPolicyExportCmd() *cobra.Command {
-	var force bool
-	cmd := &cobra.Command{
-		Use:   "export <dir>",
-		Short: "Write the connection policy documents to a directory",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			dir := args[0]
-			if brokerInstalled(llmcontext.DefaultLookup) {
-				return brokerPolicyExport(c, llmcontext.DefaultLookup, dir, force)
-			}
-			docs, err := (connpolicy.Store{Dir: paths.PolicyDir(llmcontext.DefaultLookup)}).LoadAll()
-			if err != nil {
-				return fmt.Errorf("policy export: %w", err)
-			}
-			if len(docs) == 0 {
-				return NewUsageError("policy export: there is no connection policy; run `keylatch policy init`")
-			}
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return fmt.Errorf("policy export: %w", err)
-			}
-			for _, conn := range connpolicy.Connections(docs) {
-				path := filepath.Join(dir, connpolicy.FileName(conn))
-				if _, err := os.Stat(path); err == nil && !force {
-					return NewUsageError("policy export: %s exists; use --force to overwrite", path)
-				} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-					return fmt.Errorf("policy export: %w", err)
-				}
-				b, err := connpolicy.Marshal(docs[conn])
-				if err != nil {
-					return err
-				}
-				if err := os.WriteFile(path, b, 0o600); err != nil {
-					return fmt.Errorf("policy export: %w", err)
-				}
-			}
-			fmt.Fprintf(c.OutOrStdout(), "policy export: %d document(s) written to %s\n", len(docs), dir)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&force, "force", false, "overwrite files that exist")
-	return cmd
-}
-
 func newPolicyDenyCmd() *cobra.Command {
 	var as string
 	cmd := &cobra.Command{
@@ -430,30 +232,22 @@ func setCallerRule(c *cobra.Command, change, connection string, kind callerkind.
 
 // allowedRule returns the entry that allows a caller kind after an allow with
 // the given flags. Everything the flags do not set stays as it is in the
-// existing entry: executables, units, approval, request cap, and any ttl or
-// runtimes not named. Tiers are added to the ones the kind already had, which
-// are its defaults when the entry named none. The notes list what was kept.
-func allowedRule(kind callerkind.Kind, tiers, runtimes []string, ttl string) func(connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
+// existing entry: executables, units, approval, request cap, and any ttl. The
+// runtimes named are added to the ones the kind already had, which are its
+// defaults when the entry named none. The notes list what was kept.
+func allowedRule(kind callerkind.Kind, runtimes []string, ttl string) func(connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
 	return func(old connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
 		rule := old
 		rule.Allow = true
 		var notes []string
-		if len(tiers) > 0 {
-			have := old.Tiers
-			if old.Allow && len(have) == 0 {
-				have = connpolicy.DefaultTiers(kind)
-			}
-			rule.Tiers = nil
-			for _, t := range connpolicy.AllTiers {
-				if slices.Contains(have, t) || slices.Contains(tiers, t) {
-					rule.Tiers = append(rule.Tiers, t)
-				}
-			}
-		}
 		if len(runtimes) > 0 {
-			rule.Runtimes = slices.Clone(old.Runtimes)
-			for _, r := range runtimes {
-				if !slices.Contains(rule.Runtimes, r) {
+			have := old.Runtimes
+			if old.Allow && len(have) == 0 {
+				have = connpolicy.DefaultRuntimes(kind)
+			}
+			rule.Runtimes = nil
+			for _, r := range connpolicy.AllRuntimes {
+				if slices.Contains(have, r) || slices.Contains(runtimes, r) {
 					rule.Runtimes = append(rule.Runtimes, r)
 				}
 			}
@@ -481,9 +275,6 @@ func allowedRule(kind callerkind.Kind, tiers, runtimes []string, ttl string) fun
 		}
 		if len(runtimes) == 0 && len(old.Runtimes) > 0 {
 			notes = append(notes, "runtimes "+strings.Join(old.Runtimes, ","))
-		}
-		if len(tiers) == 0 && len(old.Tiers) > 0 {
-			notes = append(notes, "tiers "+strings.Join(old.Tiers, ","))
 		}
 		return rule, notes
 	}

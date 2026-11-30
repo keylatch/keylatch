@@ -181,7 +181,7 @@ jobs:
           cache: true
       - name: catalog validate
         if: needs.changes.outputs.go == 'true'
-        run: go run ./cmd/keylatch catalog validate
+        run: go test -count=1 -run "^TestEmbeddedCatalogIsValid$" ./internal/cli
       # Fails if the audit salt file exists with permissions other than
       # 0600 (file) and 0700 (directory).
       - name: lint-audit-perms
@@ -191,6 +191,11 @@ jobs:
         run: scripts/ci/check-product-language.sh --self-test
       - name: product language
         run: scripts/ci/check-product-language.sh --all
+      # Retired runtime names stay out of the tree.
+      - name: retired names self-test
+        run: scripts/ci/check-retired-names.sh --self-test
+      - name: retired names
+        run: scripts/ci/check-retired-names.sh
       - name: No home-directory dotfiles
         run: |
           scripts/ci/check-no-home-dotfiles.sh --self-test
@@ -293,8 +298,6 @@ jobs:
             fi
           fi
           "$RUNNER_TEMP/keylatch" --help
-      - name: validate provider templates
-        run: bash release-checks/provider-template-validate.sh "$RUNNER_TEMP/keylatch"
       # Clean-machine onboarding: exit 7 → bootstrap → exit 6 → setup → exit 5|0.
       - name: bootstrap smoke
         run: bash packaging/ci/test-clean-machine-bootstrap.sh
@@ -324,7 +327,7 @@ jobs:
 
   containment:
     # Escape suite: hostile commands run in the thin-client sandbox
-    # (bubblewrap) and in the daemon's own sandbox (tier D5). A host that lacks
+    # (bubblewrap) and in the daemon's own sandbox (contained runtime). A host that lacks
     # a capability skips with the reason, so the job installs what it needs.
     needs: changes
     if: needs.changes.outputs.go == 'true'

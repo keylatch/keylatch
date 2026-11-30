@@ -23,9 +23,8 @@ type manifestGuardDriver struct {
 
 // WithManifestGuard wraps inner so it only runs when m marks id Supported.
 // This is the sole containment point for runtime modes excluded from the
-// current release (e.g. gateway_proxy): inner is never
-// invoked, and no fallback
-// path exists once ErrModeUnavailable is returned.
+// current release: inner is never invoked, and no fallback path exists once
+// ErrModeUnavailable is returned.
 func WithManifestGuard(inner Driver, m manifest.Manifest, id string) Driver {
 	return &manifestGuardDriver{inner: inner, id: id, m: m}
 }

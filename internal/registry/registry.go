@@ -48,13 +48,14 @@ func Register(t ConnectionTemplate) error {
 	}
 	// Derive backward-compat fields from RuntimeSupport.
 	t.RuntimeSupport.DefaultRuntime = t.RuntimeSupport.Preferred
-	switch t.RuntimeSupport.DefaultRuntime { //nolint:staticcheck // QF1003: multi-value OR case retained for readability
-	case RuntimeGatewayTyped, RuntimeGatewaySDK, RuntimeGatewayProxy:
+	switch t.RuntimeSupport.DefaultRuntime {
+	case RuntimeGateway:
 		t.RuntimeSupport.GatewaySupported = true
 		t.RuntimeSupport.RuntimeReason = "gateway mode selected"
-	case RuntimeMinted:
+	case "":
+	default:
 		t.RuntimeSupport.GatewaySupported = false
-		t.RuntimeSupport.RuntimeReason = "minted mode selected"
+		t.RuntimeSupport.RuntimeReason = string(t.RuntimeSupport.DefaultRuntime) + " mode selected"
 	}
 	catalog[t.Provider] = t
 	return nil

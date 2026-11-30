@@ -69,23 +69,6 @@ func TestGatewayRunAddr_ValidatesEnvOverride(t *testing.T) {
 	assert.Contains(t, err.Error(), "KEYLATCH_GATEWAY_ADDR")
 }
 
-func TestProxyRunAddr_ValidatesEnvOverride(t *testing.T) {
-	t.Parallel()
-
-	addr, err := proxyRunAddr(func(string) string { return "" })
-	require.NoError(t, err)
-	assert.Equal(t, "127.0.0.1:7879", addr)
-
-	_, err = proxyRunAddr(func(k string) string {
-		if k == "KEYLATCH_PROXY_ADDR" {
-			return "bad::addr"
-		}
-		return ""
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "KEYLATCH_PROXY_ADDR")
-}
-
 // TestResolveAndValidateUIBindAddr covers FIX 4 (docker-server-security):
 // --listen / KEYLATCH_UI_LISTEN must be routed through the same
 // validateHostPort used for KEYLATCH_GATEWAY_ADDR/KEYLATCH_PROXY_ADDR.

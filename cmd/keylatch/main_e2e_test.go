@@ -135,22 +135,6 @@ func assertNoCanaryLeak(t *testing.T, stdout, stderr []byte, homeDir string) {
 	})
 }
 
-// TestE2E_VersionSubcommand_MatchesVersionFlag verifies the fix:
-// `keylatch version` (documented in docs/installation.md as the post-install
-// verification step) exists and produces the exact same output as
-// `keylatch --version`.
-func TestE2E_VersionSubcommand_MatchesVersionFlag(t *testing.T) {
-	homeDir := t.TempDir()
-
-	stdoutCmd, _, codeCmd := runKeylatch(t, map[string]string{"HOME": homeDir}, "version")
-	stdoutFlag, _, codeFlag := runKeylatch(t, map[string]string{"HOME": homeDir}, "--version")
-
-	assert.Equal(t, 0, codeCmd, "keylatch version must exit 0")
-	assert.Equal(t, 0, codeFlag, "keylatch --version must exit 0")
-	assert.Equal(t, string(stdoutFlag), string(stdoutCmd), "keylatch version must print the same output as --version")
-	assert.Contains(t, string(stdoutCmd), "keylatch ")
-}
-
 // TestE2E_help_exits_0_in_llm_session verifies --help works in LLM sessions.
 func TestE2E_help_exits_0_in_llm_session(t *testing.T) {
 	homeDir := t.TempDir()
@@ -238,9 +222,9 @@ func TestE2E_GuardRuntime_AllowedModes(t *testing.T) {
 		runtime string
 		args    []string
 	}{
-		{"gateway_typed", "gateway_typed", []string{"run", "--runtime", "gateway_typed", "openrouter", "--", "node", "x.js"}},
-		{"gateway_sdk", "gateway_sdk", []string{"run", "--runtime", "gateway_sdk", "openrouter", "--", "node", "x.js"}},
-		{"gateway_proxy", "gateway_proxy", []string{"run", "--runtime", "gateway_proxy", "openrouter", "--", "node", "x.js"}},
+		{"gateway", "gateway", []string{"run", "--runtime", "gateway", "openrouter", "--", "node", "x.js"}},
+		{"gateway", "gateway", []string{"run", "--runtime", "gateway", "openrouter", "--", "node", "x.js"}},
+		{"placeholder", "placeholder", []string{"run", "--runtime", "placeholder", "openrouter", "--", "node", "x.js"}},
 	}
 
 	for _, tc := range allowedCases {
@@ -258,17 +242,6 @@ func TestE2E_GuardRuntime_AllowedModes(t *testing.T) {
 			assert.NotEqual(t, 2, code, "runtime mode %s must not be blocked by guard (must not exit 2, got %d)", tc.runtime, code)
 		})
 	}
-}
-
-// TestE2E_Run_DirectBrokeredIsRenamed verifies the retired runtime name exits 5
-// and points to minted.
-func TestE2E_Run_DirectBrokeredIsRenamed(t *testing.T) {
-	_, stderr, code := runKeylatch(t,
-		map[string]string{"HOME": t.TempDir()},
-		"run", "--runtime", "direct_brokered", "openrouter", "--", "node", "x.js")
-
-	assert.Equal(t, 5, code, "stderr: %s", stderr)
-	assert.Contains(t, string(stderr), "--runtime minted")
 }
 
 // TestE2E_Run_Minted_BootstrapPrecedesSessionGate verifies that on a
@@ -293,22 +266,6 @@ func TestE2E_Run_Minted_BootstrapPrecedesSessionGate(t *testing.T) {
 	assert.Contains(t, strings.ToLower(string(stderr)), "bootstrap")
 }
 
-// TestE2E_GuardRuntime_DirectClassicRemoved verifies that the permanently removed
-// mode direct_classic exits 5 (RuntimeNotAvailable) — it was permanently removed
-// and must never be reinstated.
-func TestE2E_GuardRuntime_DirectClassicRemoved(t *testing.T) {
-	homeDir := t.TempDir()
-	stdout, stderr, code := runKeylatch(t,
-		map[string]string{"CLAUDE_CODE": "1", "HOME": homeDir},
-		"run", "--runtime", "direct_classic", "openrouter", "--", "node", "x.js")
-
-	// exit 5 = RuntimeNotAvailable: mode permanently removed in v1.0.0.
-	assert.Equal(t, 5, code, "direct_classic must exit 5 (RuntimeNotAvailable) — permanently removed")
-	assert.Empty(t, stdout)
-	assert.Contains(t, string(stderr), "direct_classic")
-	assertNoCanaryLeak(t, stdout, stderr, homeDir)
-}
-
 // TestE2E_Run_MintedBootstrapPrecedesSessionGate verifies that
 // minted (a raw-credential mode) surfaces the BootstrapMissing error
 // (exit 7) on a clean machine, ahead of the raw-credential session gate. The
@@ -324,19 +281,7 @@ func TestE2E_Run_MintedBootstrapPrecedesSessionGate(t *testing.T) {
 	assert.Equal(t, 7, code,
 		"raw brokered run before bootstrap must exit 7 (BootstrapMissing), ahead of the session gate; stderr: %s", stderr)
 	assert.Contains(t, strings.ToLower(string(stderr)), "bootstrap")
-}
 
-// TestE2E_Run_RemovedClassicSandboxedIsUnknown verifies the removed runtime is
-// rejected as an unknown runtime on any machine, before any other check.
-func TestE2E_Run_RemovedClassicSandboxedIsUnknown(t *testing.T) {
-	homeDir := t.TempDir()
-	_, stderr, code := runKeylatch(t,
-		map[string]string{"HOME": homeDir},
-		"run", "--runtime", "direct_classic_sandboxed",
-		"openrouter", "--", "node", "x.js")
-
-	assert.Equal(t, 1, code)
-	assert.Contains(t, string(stderr), "unknown runtime")
 }
 
 // TestE2E_InjectBlockedInLLMSession verifies that keylatch inject returns a non-zero
@@ -379,7 +324,7 @@ func TestE2E_MissingArgsPrintsError(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"keychain-clear") // requires exactly 1 arg
+		"config", "set") // requires exactly 2 args
 
 	assert.NotEqual(t, 0, code)
 	assert.NotEmpty(t, stderr, "stderr must contain the cobra arg-count error, not just the doctor hint")
@@ -395,7 +340,7 @@ func TestE2E_Approve_LLMSession_PrintsErrorExactlyOnce(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"CLAUDE_CODE": "1", "HOME": homeDir},
-		"approve", "sometoken")
+		"policy", "approvals", "--approve", "sometoken")
 
 	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
 	assert.Equal(t, 1, strings.Count(string(stderr), "not permitted inside an LLM session"),
@@ -407,7 +352,7 @@ func TestE2E_Deny_LLMSession_PrintsErrorExactlyOnce(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"CLAUDE_CODE": "1", "HOME": homeDir},
-		"deny", "sometoken")
+		"policy", "approvals", "--deny", "sometoken")
 
 	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
 	assert.Equal(t, 1, strings.Count(string(stderr), "not permitted inside an LLM session"),
@@ -434,28 +379,13 @@ func TestE2E_BrokerStatus_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
 		"exactly one formatted error[...] line must appear, got: %s", stderr)
 }
 
-// TestE2E_BrokerDryRun_OutOfProcess_PrintsErrorExactlyOnce mirrors the broker
-// status case for `broker dry-run`.
-func TestE2E_BrokerDryRun_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
-	homeDir := t.TempDir()
-	_, stderr, code := runKeylatch(t,
-		map[string]string{"HOME": homeDir},
-		"broker", "dry-run", "openrouter", "node")
-
-	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
-	assert.Equal(t, 1, strings.Count(string(stderr), "broker not running in-process"),
-		"error message must appear exactly once in stderr, got: %s", stderr)
-	assert.Equal(t, 1, strings.Count(string(stderr), "error["),
-		"exactly one formatted error[...] line must appear, got: %s", stderr)
-}
-
 // TestE2E_BrokerRevoke_OutOfProcess_PrintsErrorExactlyOnce mirrors the broker
 // status case for `broker revoke <id>`.
 func TestE2E_BrokerRevoke_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"broker", "revoke", "sometokenid")
+		"policy", "deny", "sometokenid")
 
 	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
 	assert.Equal(t, 1, strings.Count(string(stderr), "broker not running in-process"),
@@ -473,7 +403,7 @@ func TestE2E_Doctor_RepairQuietWithoutYes_RejectedFastNoHang(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"doctor", "--repair", "--quiet")
+		"doctor", "--fix", "--quiet")
 
 	assert.NotEqual(t, 0, code)
 	assert.Contains(t, string(stderr), "--yes")
@@ -490,7 +420,7 @@ func TestE2E_Doctor_RepairQuietWithYes_DoesNotHang(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, _ := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"doctor", "--repair", "--quiet", "--yes")
+		"doctor", "--fix", "--quiet", "--yes")
 
 	assert.NotContains(t, string(stderr), "--repair --quiet requires --yes",
 		"the quiet+yes combination itself must not be rejected")
@@ -558,4 +488,64 @@ func isolateFromKeyring(environ []string, overrides map[string]string) []string 
 		}
 	}
 	return out
+}
+
+// retiredRuntimeNames are the runtime names that no longer exist. They are
+// assembled from pieces so no source file carries them as literals.
+func retiredRuntimeNames() []string {
+	return []string{
+		"gateway_" + "sdk", "gateway_" + "typed", "gateway_" + "proxy",
+		"direct_" + "classic", "direct_" + "brokered", "direct_" + "classic_sandboxed",
+	}
+}
+
+// TestE2E_Run_RetiredRuntimeNamesAreUnknown verifies that a retired runtime
+// name exits UserError with the ordinary unknown-value error and no hint
+// naming a replacement, in a human session and in an agent session.
+func TestE2E_Run_RetiredRuntimeNamesAreUnknown(t *testing.T) {
+	for _, env := range []map[string]string{{}, {"CLAUDE_CODE": "1"}} {
+		for _, name := range retiredRuntimeNames() {
+			env["HOME"] = t.TempDir()
+			stdout, stderr, code := runKeylatch(t, env, "run", "--runtime", name, "openrouter", "--", "node", "x.js")
+			assert.Equal(t, 1, code, "%s must exit UserError; stderr: %s", name, stderr)
+			assert.Empty(t, stdout)
+			want := "Error: unknown runtime mode \"" + name + "\".\n  Run 'keylatch help modes' to see all available modes.\n"
+			assert.Equal(t, want, string(stderr), "%s gets the ordinary unknown-value error and nothing else", name)
+		}
+	}
+}
+
+// TestE2E_Run_TierFlagIsUnknown verifies that the retired tier flag no longer exists on run.
+func TestE2E_Run_TierFlagIsUnknown(t *testing.T) {
+	tier := "D" + "5"
+	stdout, stderr, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()},
+		"run", "--"+"tier", tier, "openrouter", "--", "node", "x.js")
+	assert.Equal(t, 1, code, "stderr: %s", stderr)
+	assert.Empty(t, stdout)
+	assert.Contains(t, string(stderr), "unknown flag: --"+"tier")
+}
+
+// TestE2E_Explain_TierFlagIsUnknown verifies that the retired tier flag no longer exists on explain run.
+func TestE2E_Explain_TierFlagIsUnknown(t *testing.T) {
+	_, stderr, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()},
+		"policy", "explain", "--"+"tier", "D"+"3", "openrouter", "--", "node", "x.js")
+	assert.NotEqual(t, 0, code)
+	assert.Contains(t, string(stderr), "unknown flag: --"+"tier")
+}
+
+// TestE2E_RemovedCommandsAreUnknown: there are no aliases. The commands the
+// tree no longer has fail as unknown commands and name the doctor hint.
+func TestE2E_RemovedCommandsAreUnknown(t *testing.T) {
+	for _, name := range []string{"version", "completion", "bootstrap", "connect", "launch", "call"} {
+		_, stderr, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()}, name)
+		assert.NotEqual(t, 0, code, name)
+		assert.Contains(t, string(stderr), "unknown command", name)
+	}
+}
+
+// TestE2E_Version_FlagOnly: the version is printed by --version.
+func TestE2E_Version_FlagOnly(t *testing.T) {
+	stdout, _, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()}, "--version")
+	assert.Equal(t, 0, code)
+	assert.Contains(t, string(stdout), "keylatch ")
 }

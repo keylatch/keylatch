@@ -18,8 +18,8 @@ func TestSecurityRegression_GatewayMustStripManagerAuthentication(t *testing.T) 
 	t.Setenv("OP_SESSION_synthetic", "synthetic-cli-session")
 	preserve := []string{"BW_SESSION", "OP_SERVICE_ACCOUNT_TOKEN", "OP_SESSION_synthetic"}
 	envs := map[string][]string{
-		"default": gatewayTypedChildEnv(registry.ConnectionTemplate{}, "http://127.0.0.1:7878", "synthetic-scoped-token", false, nil),
-		"clean":   gatewayTypedChildEnv(registry.ConnectionTemplate{}, "http://127.0.0.1:7878", "synthetic-scoped-token", true, preserve),
+		"default": gatewayTestEnv(registry.ConnectionTemplate{}, "127.0.0.1:7878", "synthetic-scoped-token", false, nil),
+		"clean":   gatewayTestEnv(registry.ConnectionTemplate{}, "127.0.0.1:7878", "synthetic-scoped-token", true, preserve),
 	}
 	for mode, env := range envs {
 		for _, v := range env {
@@ -38,7 +38,7 @@ func TestSecurityRegression_GatewayTokenMustPreserveLLMClassification(t *testing
 	}
 	t.Setenv("CREDENTIALS_LLM_SESSION", "1")
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	d := NewGatewayTypedDriver(auditGateway{}, make([]byte, 32), path)
+	d := NewGatewayDriver(auditGateway{}, make([]byte, 32), path)
 	_, err = d.Run(context.Background(), ExecRequest{Command: []string{trueBin}}, registry.ConnectionTemplate{Provider: "child-token"})
 	if err != nil {
 		t.Fatal(err)

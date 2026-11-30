@@ -1,6 +1,6 @@
 #!/bin/sh
 # Create the keylatch system user and let systemd see the new units. Enabling
-# the socket is left to 'sudo keylatch broker install', which also seals the
+# the socket is left to 'sudo keylatch setup broker', which also seals the
 # device root; a package install never starts a daemon by itself.
 set -e
 

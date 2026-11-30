@@ -49,7 +49,7 @@ Ignore files stop the agent, Tab, inline edit and @-mentions, but terminal and M
 ## Install
 
 ```bash
-keylatch install-guard cursor
+keylatch setup agent cursor
 ```
 
 Or manually:

@@ -20,8 +20,8 @@ auth_placement:
 storage_path_tpl: "{{.Namespace}}/packages/npm/{{.Account}}"
 trust_level: 2
 runtime_support:
-  preferred: gateway_proxy
-  supported: [gateway_proxy]
+  preferred: placeholder
+  supported: [placeholder]
 injection_rules:
   - env_var: NPM_TOKEN
     source: token

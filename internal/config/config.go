@@ -55,7 +55,7 @@ type Config struct {
 	// op, opconnect, vault, awssm, gcpsm, azurekv, doppler, infisical, bws, sops.
 	Backends map[string]BackendCredentials `json:"backends,omitempty"`
 
-	// CI holds the workload identities `keylatch ci exchange` accepts. Only
+	// CI holds the workload identities `keylatch setup ci` accepts. Only
 	// the operator's default config file is consulted for it.
 	CI *CIConfig `json:"ci,omitempty"`
 }
@@ -158,7 +158,7 @@ type GitHubInstallationPolicy struct {
 	AllowAdminPermissions bool `json:"allow_admin_permissions,omitempty"`
 }
 
-// MintPolicy governs `keylatch mint` for a connection.
+// MintPolicy governs `keylatch run` for a connection.
 type MintPolicy struct {
 	GitHubApp *GitHubAppMintPolicy `json:"github_app,omitempty"`
 	AWS       *AWSMintPolicy       `json:"aws,omitempty"`
@@ -271,7 +271,7 @@ type CustomModeConfig struct {
 // BackendCredentials says where a remote backend's credential comes from.
 // The credential itself never appears in the config.
 type BackendCredentials struct {
-	// CredentialRef names the credential stored by `keylatch backend login`,
+	// CredentialRef names the credential stored by `keylatch setup vault`,
 	// wrapped by the KEK. It is read before anything in the environment.
 	CredentialRef string `json:"credential_ref,omitempty"`
 	// AllowEnvCredentials accepts credentials from environment variables
@@ -389,7 +389,7 @@ type BWConfig struct {
 	// (for example "Work/infra"). A namespace that is not listed is refused.
 	// It needs OrganizationID and replaces Folder and Collection.
 	Namespaces map[string]string `json:"namespaces,omitempty"`
-	// SessionTTL is how long `keylatch bw unlock` keeps a session, as a Go
+	// SessionTTL is how long `keylatch setup vault bitwarden` keeps a session, as a Go
 	// duration (default 1h, at most 8h).
 	SessionTTL string `json:"session_ttl,omitempty"`
 	Bin        string `json:"bin"`

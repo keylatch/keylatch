@@ -142,8 +142,8 @@ func TestWriteIntegrationScript_Shell(t *testing.T) {
 
 	content := string(data)
 	assert.Contains(t, content, "#!/usr/bin/env bash")
-	assert.Contains(t, content, "keylatch bootstrap")
-	assert.Contains(t, content, "keylatch connect")
+	assert.Contains(t, content, "keylatch setup")
+	assert.Contains(t, content, "keylatch connection add")
 }
 
 // TestWriteIntegrationScript_Python verifies the Python script is written.

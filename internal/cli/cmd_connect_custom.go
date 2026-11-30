@@ -30,7 +30,7 @@ type customConnectInput struct {
 	Fields    map[string][]byte
 	// Approve asks a human to accept a creation or a widening; nil asks nobody.
 	Approve func(connections.BindingChange) error
-	// TestURL, when set, is requested through the placeholder tier after the
+	// TestURL, when set, is requested through the placeholder runtime after the
 	// binding is saved, and the status must equal Expect.
 	TestURL string
 	Expect  int
@@ -181,7 +181,7 @@ func connectCustom(ctx context.Context, out io.Writer, st connections.Store, nam
 		return &CLIError{
 			Class: "SecurityBlock",
 			Code:  exitcode.SecurityBlock,
-			Message: fmt.Sprintf("connect: %s a binding is human-only; run `keylatch connect %s --provider custom ...` from a terminal outside an agent session",
+			Message: fmt.Sprintf("connect: %s a binding is human-only; run `keylatch connection add %s --provider custom ...` from a terminal outside an agent session",
 				map[string]string{connections.ChangeCreated: "creating", connections.ChangeWidened: "widening"}[change.Kind], name),
 		}
 	case err != nil:

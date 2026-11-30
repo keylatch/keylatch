@@ -46,7 +46,7 @@ func checkBackendEnvCredentials(env llmcontext.Lookup) Check {
 		return Status{
 			Name: "backend.env_credentials", Section: "backends", OK: true, Warn: true,
 			Detail: "backends reading credentials from environment variables: " + strings.Join(ids, ", "),
-			Fix:    "Run 'keylatch backend login <id>', set backends.<id>.credential_ref, and remove allow_env_credentials",
+			Fix:    "Run 'keylatch setup vault <id>', set backends.<id>.credential_ref, and remove allow_env_credentials",
 			Tags:   []string{"backend", "credentials"},
 		}
 	}
@@ -167,7 +167,7 @@ func checkBackendKeychain(probe kexec.Probe) Check {
 			OK:      true,
 			Warn:    true,
 			Detail:  fmt.Sprintf("security_bin=%s keychain_initialized=false", p),
-			Fix:     "Run `keylatch keychain-init` to initialise the dedicated keychain.",
+			Fix:     "Run `keylatch setup vault` to initialise the dedicated keychain.",
 			Tags:    []string{"backend", "keychain"},
 		}
 	}
@@ -317,7 +317,7 @@ func checkBackendOPAuth(env llmcontext.Lookup, probe kexec.Probe, runner kexec.C
 					Section: "backends",
 					OK:      true,
 					Detail:  "no OP_SERVICE_ACCOUNT_TOKEN in this shell; a backend credential is sealed for the gateway unit",
-					Fix:     "Run `keylatch gateway systemd status --check-backend` to verify the sealed credential, with `op whoami` for 1Password (the value is not printed).",
+					Fix:     "Run `keylatch gateway status --check-backend` to verify the sealed credential, with `op whoami` for 1Password (the value is not printed).",
 					Tags:    []string{"backend", "op", "auth"},
 				}
 			}
@@ -399,7 +399,7 @@ func checkBackendBWSession(env llmcontext.Lookup, probe kexec.Probe) Check {
 		// check presence only — never expose BW_SESSION value.
 		sessionSet := env("BW_SESSION") != ""
 
-		// A cached session (from `keylatch bw unlock`) is an equally
+		// A cached session (from `keylatch setup vault bitwarden`) is an equally
 		// valid source of BW_SESSION — checkBackendBWSession must not warn
 		// just because the ambient env var itself is unset. StatSession
 		// reads only the sidecar metadata file, never the token.
@@ -418,7 +418,7 @@ func checkBackendBWSession(env llmcontext.Lookup, probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  detail,
-				Fix:     "Run `keylatch bw unlock` (or export BW_SESSION yourself — see README §Non-interactive use).",
+				Fix:     "Run `keylatch setup vault bitwarden` (or export BW_SESSION yourself — see README §Non-interactive use).",
 				Tags:    []string{"backend", "bw", "session"},
 			}
 		}
@@ -466,7 +466,7 @@ func checkBackendFile(env llmcontext.Lookup) Check {
 					Section: "backends",
 					OK:      false,
 					Detail:  fmt.Sprintf("vault_dir=%s not found", vaultDir),
-					Fix:     "Run `keylatch bootstrap` to create the vault directory.",
+					Fix:     "Run `keylatch setup` to create the vault directory.",
 					Tags:    []string{"backend", "file"},
 				}
 			}
@@ -522,7 +522,7 @@ func checkPlaintextKEK(env llmcontext.Lookup) Check {
 			st.Detail = fmt.Sprintf("cannot inspect vault identity: %v", err)
 			return st
 		}
-		const migrateFix = "Run `keylatch bootstrap` in a session with an unlocked OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) to move the key there and delete the file."
+		const migrateFix = "Run `keylatch setup` in a session with an unlocked OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) to move the key there and delete the file."
 		switch {
 		case loc == kek.IdentityInKeyring && onDisk:
 			st.OK = false
@@ -537,7 +537,7 @@ func checkPlaintextKEK(env llmcontext.Lookup) Check {
 		case loc == kek.IdentityInFileUnacknowledged:
 			st.OK = false
 			st.Detail = fmt.Sprintf("plaintext KEK on disk: %s; any process running as this user can decrypt the vault offline", vi.Path)
-			st.Fix = migrateFix + " Without a keyring, run `keylatch bootstrap` in a terminal to protect the key with a passphrase."
+			st.Fix = migrateFix + " Without a keyring, run `keylatch setup` in a terminal to protect the key with a passphrase."
 		default:
 			st.Detail = "no vault identity found"
 		}

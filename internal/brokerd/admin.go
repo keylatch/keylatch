@@ -151,8 +151,6 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("only the launcher that registered the session can end it"))
 		}
 		return brokerapi.Response{OK: true}
-	case brokerapi.OpSyncDiff, brokerapi.OpSyncDrift, brokerapi.OpSyncApply, brokerapi.OpSyncRotate:
-		return a.syncOp(ctx, peer, res, req)
 	case brokerapi.OpServiceEnroll:
 		return a.enrollService(ctx, res, req)
 	case brokerapi.OpServiceRevoke:

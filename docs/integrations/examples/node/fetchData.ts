@@ -3,7 +3,7 @@
  * fetchData.ts — Keylatch Node.js/TypeScript integration reference example.
  *
  * Run with:
- *   keylatch run --clean-env --runtime gateway_typed openrouter -- npx tsx fetchData.ts
+ *   keylatch run --clean-env --runtime gateway openrouter -- npx tsx fetchData.ts
  *
  * This script demonstrates reading KEYLATCH_GATEWAY_URL and KEYLATCH_GATEWAY_TOKEN
  * from process.env (injected by keylatch run) and fetching a model list.
@@ -53,7 +53,7 @@ function requireGatewayEnv(): GatewayEnv {
       '\n' +
       'If you have not connected a provider yet:\n' +
       '  keylatch setup\n' +
-      '  keylatch connect openrouter',
+      '  keylatch connection add openrouter',
     );
     process.exit(1);
   }

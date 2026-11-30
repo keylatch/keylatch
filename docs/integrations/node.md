@@ -5,14 +5,14 @@ description: Node.js and TypeScript integration patterns for using Keylatch in s
 
 # Node.js / TypeScript Integration
 
-This guide shows integration patterns for Node.js and TypeScript. All patterns assume Keylatch is installed and bootstrapped.
+This guide shows integration patterns for Node.js and TypeScript. All patterns assume Keylatch is installed and set up.
 
 ## Prerequisites
 
 ```bash
 keylatch setup                # first-time setup
-keylatch connect <provider>   # store the credential
-keylatch gateway up --detach  # required for gateway_typed (default) mode
+keylatch connection add <provider>   # store the credential
+keylatch gateway up --detach  # required for gateway (default) mode
 ```
 
 ---
@@ -81,7 +81,7 @@ req.end();
 **Run it:**
 
 ```bash
-keylatch run --clean-env --runtime gateway_typed openrouter -- node call_api.js
+keylatch run --clean-env --runtime gateway openrouter -- node call_api.js
 ```
 
 ---
@@ -103,10 +103,10 @@ const execAsync = promisify(exec);
  *
  * @param {string} provider - The Keylatch provider name (e.g. 'openrouter')
  * @param {object} [options]
- * @param {string} [options.runtime='gateway_typed'] - Runtime mode
+ * @param {string} [options.runtime='gateway'] - Runtime mode
  * @returns {Promise<{gatewayUrl: string, gatewayToken: string}>}
  */
-async function resolveGatewayCredentials(provider, { runtime = 'gateway_typed' } = {}) {
+async function resolveGatewayCredentials(provider, { runtime = 'gateway' } = {}) {
   const sentinel =
     'const e=process.env;' +
     'process.stdout.write(JSON.stringify({' +
@@ -173,7 +173,7 @@ export interface KeylatchGatewayEnv {
   KEYLATCH_GATEWAY_URL: string;
   /** Short-lived session token for the gateway — Bearer auth header value */
   KEYLATCH_GATEWAY_TOKEN: string;
-  /** Runtime mode used for this session (e.g. 'gateway_typed') */
+  /** Runtime mode used for this session (e.g. 'gateway') */
   KEYLATCH_RUNTIME: string;
 }
 

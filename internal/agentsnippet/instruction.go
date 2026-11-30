@@ -56,7 +56,7 @@ func GenerateInstruction(ctx context.Context, opts InstructionOpts, store connec
 
 	var sb strings.Builder
 
-	// Canonical prose template (spec §3 snippet).
+	// Canonical prose template.
 	sb.WriteString("# Keylatch Integration\n\n")
 	sb.WriteString("You are working in an environment managed by **Keylatch**, a zero-trust credential vault.\n\n")
 	sb.WriteString("## How to use credentials\n\n")
@@ -64,11 +64,11 @@ func GenerateInstruction(ctx context.Context, opts InstructionOpts, store connec
 	sb.WriteString("To run a command with credentials injected:\n")
 	sb.WriteString("```\nkeylatch run <connection> -- <your-command>\n```\n\n")
 	sb.WriteString("To test a connection:\n")
-	sb.WriteString("```\nkeylatch test <connection>\n```\n\n")
+	sb.WriteString("```\nkeylatch connection test <connection>\n```\n\n")
 	sb.WriteString("To list all connections:\n")
-	sb.WriteString("```\nkeylatch list\n```\n\n")
+	sb.WriteString("```\nkeylatch connection list\n```\n\n")
 
-	// MCP tool inventory block (spec §3 second snippet).
+	// MCP tool inventory block.
 	if opts.IncludeMCP {
 		sb.WriteString("## MCP Tools\n\n")
 		sb.WriteString("The following MCP tools are available through the keylatch MCP server:\n\n")

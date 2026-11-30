@@ -77,10 +77,10 @@ run_case "bw list blocked"                      Bash  "bw list items"           
 run_case ".keylatch Read blocked"               Read  "~/.keylatch/vault/imports/plaintext.env"          2
 run_case "keylatch run -- env blocked"          Bash  "keylatch run openrouter -- env"                   2
 run_case "keylatch run -- node allowed"         Bash  "keylatch run openrouter -- node script.js"        0
-run_case "keylatch list allowed"                Bash  "keylatch list"                                    0
+run_case "keylatch connection list allowed"                Bash  "keylatch connection list"                                    0
 run_case "cat .env blocked"                     Bash  "cat ~/.keylatch/secrets.env"                      2
-run_case "keylatch describe allowed"            Bash  "keylatch describe svc"                            0
-run_case "keylatch validate allowed"            Bash  "keylatch validate svc"                            0
+run_case "keylatch connection show allowed"            Bash  "keylatch connection show svc"                            0
+run_case "keylatch connection test allowed"            Bash  "keylatch connection test svc"                            0
 
 # SEC3 quoting variants — single-quote wrapper must not bypass blocks
 run_case "get blocked single-quoted"            Bash  "'keylatch get clockify api_key'"                  2
@@ -293,7 +293,7 @@ run_case "p9 J: sq backslash-newline pinned allowed (no fix needed)"   Bash $'\'
 # and dumps the environment directly -- confirmed live: was exit 0
 # (allowed) when it should be exit 2 (blocked).
 #
-# Root cause: the D2 plan decision bundled $(...), backtick, $'...', and
+# Root cause: an earlier rule bundled $(...), backtick, $'...', and
 # $VAR together as all "unresolvable without execution, accept as gap."
 # That is correct for $(...)/backtick/$VAR (those genuinely need
 # execution) but wrong for $'...' -- ANSI-C quote decoding is a pure
@@ -331,7 +331,7 @@ run_case "p9 L: {env} (no comma, not expansion) allowed"      Bash "{env}"      
 # string), `${1:-env}` deterministically resolves to `env` -- no execution
 # needed. Already correctly blocked at depth>0 via the existing blanket
 # unquoted-$-in-command-word rule; the bypass was top-level (depth 0) only,
-# where D2's dynamic-taint-allowed rule fired instead.
+# where the dynamic-taint-allowed rule fired instead.
 run_case "p9 L: \${1:-env} (positional default) blocked"      Bash '${1:-env}'       2
 run_case "p9 L: \${9:-printenv} (positional default) blocked" Bash '${9:-printenv}'  2
 # Regression coverage: named-variable defaults stay a gap (undecidable --

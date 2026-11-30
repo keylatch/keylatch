@@ -19,17 +19,17 @@ func TestMatchKeylatch(t *testing.T) {
 		{"/usr/local/bin/keylatch run:*", true, true},
 		{"keylatch.exe run:*", true, true},
 		{"keylatch run *", true, true},
-		{"keylatch launch:*", true, true},
+		{"keylatch run --agent:*", true, true},
 		{"keylatch --quiet run:*", true, true},
 		{"keylatch r*", true, true},
 		{"keylatch ?un:*", true, true},
 		{`C:\tools\keylatch.exe`, true, true},
 		{`"C:\Program Files\keylatch\keylatch.exe" run:*`, true, true},
-		{`"C:\Program Files\keylatch\keylatch.exe" call:*`, true, false},
+		{`"C:\Program Files\keylatch\keylatch.exe" connection:*`, true, false},
 		{`"/opt/my apps/keylatch" run:*`, true, true},
 		{"keylatch unknownverb:*", true, true},
 		{"keylatch mcp proxy:*", true, true},
-		{"keylatch call:*", true, false},
+		{"keylatch run --action:*", true, true},
 		{"keylatch doctor", true, false},
 		{"keylatchd:*", false, false},
 		{"docker:*", false, false},
@@ -61,7 +61,7 @@ func TestMatchKeylatchProgramCase(t *testing.T) {
 
 func TestSafeVerbsAreSortedAndNotEmpty(t *testing.T) {
 	verbs := sandbox.SafeVerbs()
-	assert.Contains(t, verbs, "call")
+	assert.Contains(t, verbs, "connection")
 	assert.NotContains(t, verbs, "run")
 	assert.NotContains(t, verbs, "launch")
 	assert.IsIncreasing(t, verbs)

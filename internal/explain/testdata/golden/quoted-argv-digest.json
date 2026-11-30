@@ -2,9 +2,7 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "allow",
-  "tier": "D2",
-  "tier_name": "gateway_session",
-  "runtime": "gateway_typed",
+  "runtime": "gateway",
   "child_location": "caller",
   "containment": {
     "verdict": "no_secret_in_child",
@@ -34,33 +32,28 @@
   },
   "reasons": [
     "no rule matched; the policy allows by default",
-    "strongest eligible tier D2 (gateway_session) via runtime gateway_typed"
+    "strongest eligible runtime gateway"
   ],
-  "rejected_tiers": [
+  "rejected_runtimes": [
     {
-      "tier": "D1",
-      "tier_name": "typed_action",
-      "why": "typed actions run without a child process; use keylatch call"
-    },
-    {
-      "tier": "D3",
-      "tier_name": "placeholder_substitution",
+      "runtime": "placeholder",
       "why": "runtime placeholder is not supported in this build"
     },
     {
-      "tier": "D4",
-      "tier_name": "protocol_adapter",
+      "runtime": "adapter",
       "why": "runtime adapter is not supported in this build"
     },
     {
-      "tier": "D5",
-      "tier_name": "contained_raw",
+      "runtime": "minted",
+      "why": "runtime minted is not supported in this build"
+    },
+    {
+      "runtime": "contained",
       "why": "runtime contained is not supported in this build"
     },
     {
-      "tier": "D6",
-      "tier_name": "uncontained_raw",
-      "why": "runtime direct_classic is not supported in this build"
+      "runtime": "raw",
+      "why": "runtime raw is not supported in this build"
     }
   ],
   "residual_risk": "The child holds a scoped, short-lived gateway session token, not the provider key. It can use every action the session allows until the token expires; a misused capability is bounded by scope and audit, not prevented.",

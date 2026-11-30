@@ -31,7 +31,7 @@ Non-managed hooks must be reviewed and trusted with `/hooks` in Codex before the
 ## Install
 
 ```bash
-keylatch install-guard codex
+keylatch setup agent codex
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -55,4 +55,4 @@ Status: the hook schemas and deny contracts above follow the vendors' published 
 
 See also: `contrib/agent-guards/codex/README.md`
 
-Harness reference: [Codex CLI](../../harnesses/codex.md), the installer details for `keylatch agent install codex`.
+Harness reference: [Codex CLI](../../harnesses/codex.md), the installer details for `keylatch setup agent codex`.

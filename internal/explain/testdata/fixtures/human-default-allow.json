@@ -1,5 +1,5 @@
 {
-  "description": "empty permissive-default policy lets a human use the strongest tier",
+  "description": "empty permissive-default policy lets a human use the strongest runtime",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -14,14 +14,12 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "gateway_sdk"
+      "gateway"
     ],
-    "typed_actions": true
+    "actions": true
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "gateway_sdk"
+    "gateway"
   ],
   "request": {
     "actor": "human-shell",
@@ -32,6 +30,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": ""
+    "runtime": ""
   }
 }

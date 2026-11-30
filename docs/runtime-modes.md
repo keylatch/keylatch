@@ -1,40 +1,43 @@
 # Runtime Modes
 
-Keylatch has these runtime modes, which decide how a credential reaches a subprocess. Use
-`--runtime <mode>` with `keylatch run`. A name that is not a mode fails with
-`unknown runtime mode`.
+Keylatch has five runtime modes, which decide how a credential reaches a subprocess. The provider
+template picks the mode and `--runtime <mode>` on `keylatch run` overrides it. A name that is not a
+mode fails with `unknown runtime mode`.
 
 ## The modes
 
 | Mode | Status | Description |
 |------|--------|-------------|
-| `gateway_typed` | Supported | Routes execution through the local Keylatch gateway. The default. Requires `keylatch gateway up`. |
-| `gateway_sdk` | Supported | Routes execution through the gateway using the OpenAI-compatible SDK routes. Requires `keylatch gateway up`. |
+| `gateway` | Supported | The default for API-key HTTP services. The child gets a session token and `KEYLATCH_GATEWAY_URL`; for OpenAI, Anthropic, OpenRouter and custom connections it also gets the SDK base URL and the one key variable that holds the connection's auth secret (the key is the session token), so an unmodified SDK works. No other provider gets a key variable set to the token, because CLIs such as `gh` and `git` read `GITHUB_TOKEN` and would send it to the real host; those children use `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`, and the placeholder runtime serves git and `gh`. Requires `keylatch gateway up`. |
+| `placeholder` | Supported (Linux) | The child gets a worthless placeholder and `HTTPS_PROXY`; the daemon's session proxy swaps in the real value only toward the hosts the template binds; see [placeholder-substitution.md](placeholder-substitution.md). Chosen automatically when the template declares host-bound slots and a daemon or the broker serves it. The listener `keylatch gateway up --proxy-listen` is the network form of this mode; see [proxy.md](proxy.md). |
+| `adapter` | Supported | The child talks to a protocol adapter or credential helper (Postgres, MySQL, Redis, git credential, ssh-agent, docker credential) and the daemon authenticates upstream; see [protocol-adapters.md](protocol-adapters.md). |
 | `minted` | Supported | Runs the command with a credential Keylatch mints for it and revokes when it exits: a GitHub App installation token for one repository, or an endpoint for AWS STS credentials limited by a session policy. See [Minted credentials](#minted-credentials). |
-| `placeholder` | Supported (Linux) | Tier D3. The child gets a worthless placeholder and `HTTPS_PROXY`; the daemon's session proxy swaps in the real value only toward the hosts the template binds; see [placeholder-substitution.md](placeholder-substitution.md). Chosen automatically when the template declares host bindings. |
-| `contained` | Supported (Linux) | Tier D5. The daemon runs the command in a Keylatch sandbox and gives it the real value; see [contained-runtime.md](contained-runtime.md). Selected with `--tier D5`, not `--runtime`. |
-| `gateway_proxy` | Unavailable | A generic CONNECT proxy that injects credentials for any profile host. Not in this release: tier D3 already serves tools that only honour `HTTPS_PROXY`, with a per-session CA and host-bound slots, and the GitHub App proxy covers git and `gh`. `--runtime gateway_proxy` and `keylatch proxy up` refuse and say so. |
+| `contained` | Supported (Linux) | The daemon runs the command in a Keylatch sandbox and gives it the real value; see [contained-runtime.md](contained-runtime.md). A last resort, only with `--runtime contained`, under policy and approval; it is never selected automatically. |
 
-`gateway_typed`, `gateway_sdk` and `minted` are portable and supported on Linux, macOS and Windows.
-`placeholder` (D3) and `contained` (D5) are supported on Linux, where the containment suite proves
-them. On macOS (Seatbelt) and Windows (AppContainer and a job object) they run, but no escape suite
-proves them on those hosts yet, so they are not listed as supported there; see the limits in
+`gateway` and `minted` are portable and supported on Linux, macOS and Windows. `placeholder` and
+`contained` are supported on Linux, where the containment suite proves them. On macOS (Seatbelt) and
+Windows (AppContainer and a job object) they run, but no escape suite proves them on those hosts, so
+they are not listed as supported there; see the limits in
 [the macOS and Windows broker guide](guides/broker-macos-windows.md#limits-of-this-release).
 
-### GitHub App proxy
+### How the mode is picked
+
+One selector picks the mode when `--runtime` names none, for `keylatch run` and for keylatchd alike:
+`placeholder` when the template prefers it or declares host-bound slots and the process serves
+placeholders; `minted` when the template prefers it; `adapter` when the template binds a protocol
+adapter and no slots and the process serves adapters; `gateway` otherwise. A template that lists no
+preference falls back to `gateway`. A template whose `unavailable` field is set (Dropbox and Google
+Workspace declare no actions or slots, so no runtime can serve them) is refused with its reason.
+
+### Placeholder listener for GitHub
 
 `keylatch gateway up --proxy-listen` (or `connections.<name>.proxy.github[]` in the config) serves
 git and `gh` through an intercepting CONNECT proxy that injects a minted GitHub App installation
-token. It is supported on Linux, macOS and Windows and listed in `keylatch scope` as the feature
-`github_app_proxy`. See [proxy.md](proxy.md).
+token. It is the network form of the `placeholder` mode for a machine that reaches a remote
+gateway, supported on Linux, macOS and Windows, and listed in `keylatch doctor` under `placeholder`.
+See [proxy.md](proxy.md).
 
-`direct_brokered` is now `minted`; `--runtime direct_brokered` exits 5 and names the new mode. The
-`direct_classic_sandboxed` mode was removed; it is not a mode and no alias remains.
-
-Without `--runtime`, a connection uses the mode its template prefers. A template that lists no
-preference falls back to `gateway_typed`.
-
-The support manifest is the single source for which modes are enabled. `keylatch scope` prints it.
+The support manifest is the single source for which modes are enabled. `keylatch doctor` prints it.
 
 ## Minted credentials
 
@@ -91,7 +94,7 @@ The GCP and Azure endpoints end when the command exits, its context is canceled,
 token expires. Every token response requires a successful audit write. They refuse other hosts,
 session paths, identity selectors, scopes and resources; they do not refresh indefinitely.
 Fetched tokens remain valid until provider expiry, and the output guard masks them if the child
-prints them. `keylatch mint` still returns the scoped token directly. SDK default credential chains
+prints them. SDK default credential chains
 may prefer credentials already present in the user's home directory; select metadata or managed
 identity credentials explicitly when that distinction matters. These endpoints provide SDK
 compatibility, not filesystem isolation.
@@ -100,15 +103,12 @@ GCP, Azure and OAuth tokens cannot be revoked by Keylatch; they end at their exp
 `max_ttl` short. Vault leases and GitHub tokens are revoked on exit. For every provider the policy
 lists `callers` (service and host by default; agent sessions never).
 
-`keylatch mint <connection> --scope <key>=<value>` mints the same credentials without running a
-command and prints them as JSON: `--scope repo=` and `--scope <permission>=<level>` for
-`github-app`, `--scope scope=` (repeatable) for `gcp` and `oauth-refresh`, `--scope resource=` for
-`azure`, `--scope path=` for `hashicorp-vault`, and `--scope role_arn=` plus `--scope duration=`
-(seconds) for `aws`. AWS always uses the operator's session policy and role; only its duration
-can be reduced, down to 900 seconds. Its JSON `data` contains `access_key_id`, `secret_access_key`
-and `session_token`, and `scope` records the role, duration and session policy. A scope can narrow what the policy allows and never
-widen it. A Vault lease printed this way is not revoked, because the credential is handed to the
-caller; it ends within the hour.
+`keylatch run <connection> --runtime minted -- <command>` mints the credentials and gives them to the
+command; `--dry-run` shows what would be injected without minting anything. The connection's `mint`
+policy sets the scope: for `github-app` the repositories and permissions, for `gcp` and `oauth-refresh`
+the scopes, for `azure` the resource, for `hashicorp-vault` the path, and for `aws` the role and the
+session policy. AWS always uses the operator's session policy and role; only its duration can be
+reduced, down to 900 seconds.
 
 ```json
 {
@@ -153,14 +153,14 @@ as a `call` event named `mcp.<method>`, and an answer that repeats the token is 
 
 ## The gateway invariant
 
-In every gateway mode the child process receives a short-lived Keylatch session token and a
+In gateway mode the child process receives a short-lived Keylatch session token and a
 gateway URL, never the provider key. The gateway sends the provider key only to the allowlisted
 provider.
 
 ## Agent sessions
 
 When Keylatch detects an agent session (`CLAUDECODE=1`, `CODEX_SANDBOX` set, a harness ancestor, a
-session ticket), the gateway modes stay available. No command prints a raw credential value.
+session ticket), the `gateway`, `placeholder` and `adapter` modes stay available. No command prints a raw credential value.
 Detection is a label, not a security boundary; see
 [Security](security.md).
 
@@ -187,7 +187,7 @@ The token `keylatch gateway token create` prints is a constrained bearer token:
 
 ## SDK route resolution
 
-For providers whose template declares `GatewayActions` with an explicit `sdk_path`, the gateway
+For providers whose template sets `runtime_support.sdk_routes: true` or declares a gateway action with an explicit `sdk_path`, the gateway
 registers the route at `/sdk/<provider>` followed by that path, so an SDK whose base URL is
 `/sdk/<provider>` reaches it with its own request paths. Without an `sdk_path` it synthesizes
 `/sdk/<provider>/v1/<action>`. The synthesized path is not registered when an explicit one exists.
@@ -201,8 +201,8 @@ sdk_path: /api/v1/models        ->  GET  /sdk/openrouter/api/v1/models
 ## Diagnosing mode availability
 
 ```bash
-keylatch runtime doctor <provider>
-keylatch runtime doctor openrouter --json
+keylatch policy explain <provider>
+keylatch policy explain openrouter --json
 ```
 
 The report says, for each mode, whether the provider supports it and whether it is available given

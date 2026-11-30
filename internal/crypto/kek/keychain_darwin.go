@@ -30,7 +30,7 @@ var defaultRunner CommandRunner = func(name string, args ...string) ([]byte, err
 // KeychainKEK retrieves a 32-byte generic-password item from the macOS Keychain
 // and returns a KEK backed by that material.
 //
-// The Keychain item must have been created by `keylatch backend init --kek=keychain`.
+// The Keychain item must have been created by `keylatch setup vault keychain`.
 // This function only reads the item; it does not create or update it.
 func KeychainKEK(itemName string) (KEK, error) {
 	return keychainKEKWithRunner(itemName, defaultRunner)

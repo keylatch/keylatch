@@ -182,25 +182,31 @@ func TestSandboxHidesStateAndHostNetwork(t *testing.T) {
 	}
 }
 
-func TestStatusByBareNameInsideSandbox(t *testing.T) {
+func TestReadOnlyCommandsByBareNameInsideSandbox(t *testing.T) {
 	e := setup(t)
-	out, errOut, code := e.sandboxed(t, []string{e.bin}, "keylatch", "status")
-	if code != 0 || !strings.Contains(out, "Vault") {
-		t.Fatalf("status through the daemon: exit %d stdout=%q stderr=%q", code, out, errOut)
+	out, errOut, code := e.sandboxed(t, []string{e.bin}, "keylatch", "connection", "list")
+	if code != 0 || !strings.Contains(out, "connection") {
+		t.Fatalf("connection list through the daemon: exit %d stdout=%q stderr=%q", code, out, errOut)
 	}
-	if !strings.Contains(out, "LLM session   active") {
-		t.Errorf("the daemon must run a sandboxed caller's verbs as an agent session: %q", out)
+	// The state here is not bootstrapped, so doctor reports failures and exits
+	// non-zero; what matters is that the daemon ran it, and as an agent session.
+	out, errOut, _ = e.sandboxed(t, []string{e.bin}, "keylatch", "doctor")
+	if !strings.Contains(out, "llm.session") {
+		t.Fatalf("doctor through the daemon: stdout=%q stderr=%q", out, errOut)
+	}
+	if !strings.Contains(out, "llm_session=true") {
+		t.Errorf("the daemon must run a sandboxed caller's commands as an agent session: %q", out)
 	}
 }
 
-func TestRunD2ByBareNameInsideSandbox(t *testing.T) {
+func TestRunGatewayByBareNameInsideSandbox(t *testing.T) {
 	e := setup(t)
 	probe := filepath.Join(e.bin, "probe")
 
 	out, errOut, code := e.sandboxed(t, []string{e.bin},
-		"keylatch", "run", "--tier", "D2", "openrouter", "--", probe, "gateway")
+		"keylatch", "run", "--runtime", "gateway", "openrouter", "--", probe, "gateway")
 	if code != 0 {
-		t.Fatalf("run --tier D2: exit %d stdout=%q stderr=%q", code, out, errOut)
+		t.Fatalf("run gateway: exit %d stdout=%q stderr=%q", code, out, errOut)
 	}
 	if strings.TrimSpace(out) != "gateway-reached|" {
 		t.Fatalf("child output %q: want the gateway body and no provider key", out)
@@ -214,25 +220,25 @@ func TestRunD2ByBareNameInsideSandbox(t *testing.T) {
 		t.Fatal("the gateway never saw the child's request")
 	}
 
-	_, errOut, code = e.sandboxed(t, []string{e.bin}, "keylatch", "run", "--tier", "D6", "openrouter", "--", "true")
-	if code != 2 || !strings.Contains(errOut, "D6") {
-		t.Errorf("D6: exit %d stderr=%q, want refusal", code, errOut)
+	_, errOut, code = e.sandboxed(t, []string{e.bin}, "keylatch", "run", "--runtime", "raw", "openrouter", "--", "true")
+	if code != 2 || !strings.Contains(errOut, "raw") {
+		t.Errorf("raw: exit %d stderr=%q, want refusal", code, errOut)
 	}
 }
 
-func TestValueVerbsRefusedInsideSandbox(t *testing.T) {
+func TestValueCommandsRefusedInsideSandbox(t *testing.T) {
 	e := setup(t)
-	for _, verb := range []string{"get", "export", "backup", "mint"} {
-		out, errOut, code := e.sandboxed(t, []string{e.bin}, "keylatch", verb, "openrouter", "key")
+	for _, args := range [][]string{{"config", "backup"}, {"config", "backup", "--output", "backup.tar"}, {"config", "--json", "backup"}} {
+		out, errOut, code := e.sandboxed(t, []string{e.bin}, append([]string{"keylatch"}, args...)...)
 		if code != 2 || out != "" || !strings.Contains(errOut, "not available to") {
-			t.Errorf("%s: exit %d stdout=%q stderr=%q, want a refusal with no output", verb, code, out, errOut)
+			t.Errorf("%v: exit %d stdout=%q stderr=%q, want a refusal with no output", args, code, out, errOut)
 		}
 	}
 }
 
 func TestPlantedKeylatchObtainsNoValue(t *testing.T) {
 	e := setup(t)
-	out, _, code := e.sandboxed(t, []string{e.fakeBin, e.bin}, "keylatch", "get", "openrouter", "key")
+	out, _, code := e.sandboxed(t, []string{e.fakeBin, e.bin}, "keylatch", "config", "backup")
 	if code != 0 {
 		t.Fatalf("fake client exit %d: %q", code, out)
 	}

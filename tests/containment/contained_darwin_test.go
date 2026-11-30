@@ -2,7 +2,7 @@
 
 package containment
 
-// Escape cases for tier D5 on macOS (Seatbelt); a failing case is an escape.
+// Escape cases for the contained runtime on macOS (Seatbelt); a failing case is an escape.
 
 import (
 	"os"
@@ -20,7 +20,7 @@ import (
 func requireSeatbelt(t *testing.T) {
 	t.Helper()
 	if missing := contained.Probe().Missing(); len(missing) > 0 {
-		hosttest.Unproven(t, "the contained tier is unavailable here: %s", strings.Join(missing, "; "))
+		hosttest.Unproven(t, "the contained runtime is unavailable here: %s", strings.Join(missing, "; "))
 	}
 }
 

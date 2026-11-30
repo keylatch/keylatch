@@ -196,6 +196,8 @@ func (a *analyzer) rules(name string, args []string, stdin string) string {
 		switch {
 		case first == "get" && !hasFlag(args, "--masked"):
 			return "keylatch get prints a raw secret; use --masked or keylatch run"
+		case first == "config" && has("backup"):
+			return "keylatch config backup writes configuration out"
 		case first == "export" || first == "backup":
 			return "keylatch " + first + " writes secret values out"
 		}

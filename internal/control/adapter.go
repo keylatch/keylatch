@@ -8,10 +8,8 @@ import (
 	"github.com/keylatch/keylatch/internal/adapter"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
-
-// adapterRuntime is the runtime name reported for tier D4.
-const adapterRuntime = "adapter"
 
 // adapterSession opens a protocol adapter session: the child gets a loopback
 // address and a session token, and the daemon authenticates to the database.
@@ -19,11 +17,11 @@ func (s *Server) adapterSession(ctx context.Context, kind Kind, rr *RunRequest) 
 	resp := Response{Kind: kind, Code: CodeBadRequest, ExitCode: exitcode.UserError}
 	if s.cfg.Adapters == nil {
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.RuntimeNotAvailable
-		resp.Error = "tier D4 is not available: the daemon has no credential store or audit log for protocol adapters"
+		resp.Error = "the adapter runtime is not available: the daemon has no credential store or audit log for protocol adapters"
 		return resp
 	}
-	if rr.Runtime != "" && rr.Runtime != adapterRuntime {
-		resp.Error = fmt.Sprintf("tier D4 does not take the %s runtime", rr.Runtime)
+	if rr.Runtime != "" && rr.Runtime != string(runtime.RuntimeAdapter) {
+		resp.Error = fmt.Sprintf("the adapter runtime does not take the %s runtime", rr.Runtime)
 		return resp
 	}
 	tmpl, err := s.template(ctx, rr.Connection)
@@ -35,7 +33,7 @@ func (s *Server) adapterSession(ctx context.Context, kind Kind, rr *RunRequest) 
 	sess, err := s.cfg.Adapters.Open(adapter.OpenRequest{Template: tmpl, Target: rr.Target, User: rr.DBUser, Database: rr.Database})
 	switch {
 	case errors.Is(err, adapter.ErrNotAdapter):
-		resp.Error = fmt.Sprintf("connection %q declares no protocol adapter, so tier D4 cannot serve it", rr.Connection)
+		resp.Error = fmt.Sprintf("connection %q declares no protocol adapter, so the adapter runtime cannot serve it", rr.Connection)
 		return resp
 	case errors.Is(err, adapter.ErrTarget):
 		resp.Code, resp.ExitCode = CodeRefused, exitcode.PolicyDeny
@@ -47,8 +45,7 @@ func (s *Server) adapterSession(ctx context.Context, kind Kind, rr *RunRequest) 
 		return resp
 	}
 	return Response{OK: true, Kind: kind, Session: &Session{
-		Tier:    TierAdapter,
-		Runtime: adapterRuntime,
+		Runtime: string(runtime.RuntimeAdapter),
 		Env:     runner.DatabaseAdapterEnv(tmpl, sess.User(), rr.Database, sess.Token()),
 		ProxyID: sess.ID(),
 	}}

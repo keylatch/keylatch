@@ -20,8 +20,18 @@ type fileDoc struct {
 	Secrets []Secret `json:"secrets"`
 }
 
-// Load reads the metadata file; a missing file is an empty list.
-func Load(path string) ([]Secret, error) {
+// storedSecret is the stored form of a Secret. An earlier release let an agent
+// session propose a secret and wait for approval; Status and Proposed are read
+// only so those entries can be dropped and reported.
+type storedSecret struct {
+	Secret
+	Status   string          `json:"status,omitempty"`
+	Proposed json.RawMessage `json:"proposed,omitempty"`
+}
+
+func (s storedSecret) pending() bool { return s.Status == "pending" || len(s.Proposed) > 0 }
+
+func read(path string) ([]storedSecret, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -29,11 +39,45 @@ func Load(path string) ([]Secret, error) {
 	if err != nil {
 		return nil, err
 	}
-	var doc fileDoc
+	var doc struct {
+		Secrets []storedSecret `json:"secrets"`
+	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 	return doc.Secrets, nil
+}
+
+// Load reads the metadata file; a missing file is an empty list. An entry that
+// was only ever proposed is dropped, and a proposed change to an entry is ignored.
+func Load(path string) ([]Secret, error) {
+	stored, err := read(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []Secret
+	for _, s := range stored {
+		if s.Status != "pending" {
+			out = append(out, s.Secret)
+		}
+	}
+	return out, nil
+}
+
+// Pending names the entries in the metadata file that an earlier release left
+// waiting for approval. Load ignores them and the next write removes them.
+func Pending(path string) ([]string, error) {
+	stored, err := read(path)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, s := range stored {
+		if s.pending() {
+			names = append(names, s.Name)
+		}
+	}
+	return names, nil
 }
 
 // Save writes the metadata file atomically with owner-only permissions.

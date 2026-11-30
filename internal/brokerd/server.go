@@ -53,11 +53,9 @@ type Config struct {
 	// DefaultMinUID up to DefaultMaxUID.
 	Allow func(uid uint32) bool
 	// Gateway starts the gateway listener of a partition and returns its
-	// loopback address. Nil leaves the gateway tier unavailable.
+	// loopback address. Nil leaves the gateway runtime unavailable.
 	Gateway func(ctx context.Context, p GatewayPartition) (addr string, err error)
 	Now     func() time.Time
-	// Sync tunes the deploy-secret sync operations.
-	Sync SyncConfig
 	// Units inspects service units for enrollment and release; nil asks systemctl.
 	Units UnitInspector
 	// CallAction performs a provider action for a machine; nil uses
@@ -118,15 +116,10 @@ type partition struct {
 	sessions   *partitionSessions
 	approvalMu sync.Mutex
 
-	syncOnce sync.Once
-	syncMu   sync.Mutex
-	sync     *syncState
-	// syncStore stands in for store in the sync operations; tests use it to
+	// sourceStore stands in for store in the release and service paths; tests use it to
 	// count reads.
-	syncStore secretStore
+	sourceStore secretStore
 }
-
-func (p *partition) configDir() string { return filepath.Join(p.dir, "config") }
 
 // New returns a Server. It refuses a configuration that could serve without an
 // audit log, keys or a state directory.
@@ -191,8 +184,6 @@ func UnixListener(l *net.UnixListener) Listener { return unixListener{l} }
 // Serve accepts connections until ctx is done.
 func (s *Server) Serve(ctx context.Context, ln Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
-	workerDone := make(chan struct{})
-	go func() { defer close(workerDone); s.runRetirements(ctx) }()
 	backgroundDone := make(chan struct{})
 	go func() {
 		defer close(backgroundDone)
@@ -206,7 +197,7 @@ func (s *Server) Serve(ctx context.Context, ln Listener) error {
 		_ = ln.Close()
 	}()
 	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait(); <-workerDone; <-backgroundDone; s.closeSessions() }()
+	defer func() { cancel(); wg.Wait(); <-backgroundDone; s.closeSessions() }()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -304,27 +295,20 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 	}
 	pol := &PolicyStore{Dir: cfgDir, Keys: s.cfg.Keys, Audit: s.cfg.Audit, Now: s.cfg.Now}
 	p := &partition{uid: uid, dir: dir, env: env.lookup, store: store, policy: pol}
-	keyService, keyAdmin, err := s.keyService(p)
-	if err != nil {
-		return nil, err
-	}
 	p.sessions = s.newPartitionSessions(uid, store)
 	ctlCfg := control.Config{
-		Env:             env.lookup,
-		Binary:          s.cfg.Binary,
-		Audit:           s.cfg.Audit,
-		Callers:         s.callers,
-		SigningKey:      tokenKey,
-		ChildEnv:        childEnv,
-		ChildStore:      store,
-		Decide:          enforce.New(env.lookup).Decide,
-		Gate:            pol.Gate,
-		Ticket:          s.sessions.VerifyTicket,
-		Extension:       s.sessionExt(&admin{s: s, p: p}),
-		Keys:            keyService,
-		KeyAdmin:        keyAdmin,
-		KeyPeerPresence: s.keyPresence(uid),
-		Approve:         s.approver(p),
+		Env:        env.lookup,
+		Binary:     s.cfg.Binary,
+		Audit:      s.cfg.Audit,
+		Callers:    s.callers,
+		SigningKey: tokenKey,
+		ChildEnv:   childEnv,
+		ChildStore: store,
+		Decide:     enforce.New(env.lookup).Decide,
+		Gate:       pol.Gate,
+		Ticket:     s.sessions.VerifyTicket,
+		Extension:  s.sessionExt(&admin{s: s, p: p}),
+		Approve:    s.approver(p),
 	}
 	p.sessions.apply(&ctlCfg, store)
 	p.ctl = control.NewServer(ctlCfg)

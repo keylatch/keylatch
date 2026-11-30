@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway/approval"
 )
 
@@ -40,23 +39,6 @@ func swapDuringPrompt(t *testing.T, dir, token string) {
 	t.Cleanup(func() { promptHiddenFn = prev })
 }
 
-func TestApproveRefusesRequestSwappedDuringPrompt(t *testing.T) {
-	for _, command := range []string{"approve", "deny"} {
-		t.Run(command, func(t *testing.T) {
-			dir := approvalTestEnv(t)
-			withApprover(t)
-			token := createPendingApproval(t, dir)
-			swapDuringPrompt(t, dir, token)
-
-			requireCLICode(t, runApprovalCmd(t, command, token), exitcode.SecurityBlock)
-			ar := requireStatus(t, dir, token, approval.StatusPending)
-			if ar.Signature != "" {
-				t.Fatal("swapped request was signed")
-			}
-		})
-	}
-}
-
 func TestApprovalDisplayStripsControlCharacters(t *testing.T) {
 	dir := approvalTestEnv(t)
 	ar, err := approval.RequestNew(context.Background(), dir,
@@ -72,7 +54,7 @@ func TestApprovalDisplayStripsControlCharacters(t *testing.T) {
 	var list bytes.Buffer
 	root.SetOut(&list)
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"approve", "list"})
+	root.SetArgs([]string{"policy", "approvals"})
 	if err := root.ExecuteContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,7 @@ type ApprovalPolicyOverride = 'global' | 'prompt' | 'first-run' | 'trust'
  * Connections page — replaces the legacy single-provider <select> with a
  * multi-provider ProviderList.
  *
- * All wired providers are shown simultaneously (matching `keylatch modes`).
+ * All wired providers are shown simultaneously (matching `keylatch help modes`).
  * No provider is "selected" or "active" — all are concurrently active.
  */
 export function Connections() {

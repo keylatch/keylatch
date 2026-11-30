@@ -94,16 +94,15 @@ func TestGateRefusesRequestsThatActOnPolicy(t *testing.T) {
 	for _, frame := range []any{
 		Request{Op: OpRunSession, Run: &RunRequest{Connection: "x", Command: []string{"true"}}},
 		Request{Op: OpContained, Run: &RunRequest{Connection: "x", Command: []string{"true"}}},
-		Request{Op: OpKey, Key: &KeyRequest{Action: "sign", Connection: "x"}},
-		Request{Op: OpExec, Verb: "call"},
-		Request{Op: OpExec, Verb: "get"},
+		Request{Op: OpExec, Verb: "run", Args: []string{"x", "--action", "a"}},
+		Request{Op: OpExec, Verb: "config", Args: []string{"backup"}},
 	} {
 		resp := serveOne(t, s, Peer{UID: s.uid, PID: 0}, frame)
 		if resp.OK || resp.Code != CodeRefused || !strings.Contains(resp.Error, "tampered") {
 			t.Errorf("%+v under a failing gate = %+v", frame, resp)
 		}
 	}
-	if len(gated) != 5 {
+	if len(gated) != 4 {
 		t.Fatalf("the gate ran %d times, want once per request", len(gated))
 	}
 	// Diagnostics are not gated: the unknown-operation reply proves the request got past it.
@@ -118,33 +117,25 @@ func TestGatedOperations(t *testing.T) {
 	type gateCase struct {
 		Op   Op
 		Verb string
+		Args string
 	}
 	for c, want := range map[gateCase]bool{
-		{Op: OpRunSession}:                 true,
-		{Op: OpContained}:                  true,
-		{Op: OpGateway}:                    true,
-		{Op: OpProxy}:                      true,
-		{Op: OpCredential}:                 true,
-		{Op: OpKey}:                        true,
-		{Op: OpKeyPolicy}:                  true,
-		{Op: OpExec, Verb: "call"}:         true,
-		{Op: OpExec, Verb: "run"}:          true,
-		{Op: OpExec, Verb: "mint"}:         true,
-		{Op: OpExec, Verb: "status"}:       false,
-		{Op: OpExec, Verb: "doctor"}:       false,
-		{Op: OpEndSession}:                 false,
-		{Op: OpRunExit}:                    false,
-		{Op: "presence.begin"}:             false,
-		{Op: OpExec, Verb: "policy"}:       false,
-		{Op: OpExec, Verb: "list"}:         false,
-		{Op: OpExec, Verb: "describe"}:     false,
-		{Op: OpExec, Verb: "export"}:       true,
-		{Op: OpExec, Verb: "backup"}:       true,
-		{Op: OpExec, Verb: "explain"}:      false,
-		{Op: OpExec, Verb: "get"}:          true,
-		{Op: OpKeyPolicy, Verb: "ignored"}: true,
+		{Op: OpRunSession}:                             true,
+		{Op: OpContained}:                              true,
+		{Op: OpGateway}:                                true,
+		{Op: OpProxy}:                                  true,
+		{Op: OpCredential}:                             true,
+		{Op: OpExec, Verb: "run"}:                      true,
+		{Op: OpExec, Verb: "doctor"}:                   false,
+		{Op: OpEndSession}:                             false,
+		{Op: OpRunExit}:                                false,
+		{Op: "presence.begin"}:                         false,
+		{Op: OpExec, Verb: "policy"}:                   false,
+		{Op: OpExec, Verb: "config", Args: "backup"}:   true,
+		{Op: OpExec, Verb: "connection", Args: "list"}: false,
+		{Op: OpExec, Verb: "policy", Args: "explain"}:  false,
 	} {
-		if got := gated(Request{Op: c.Op, Verb: c.Verb}); got != want {
+		if got := gated(Request{Op: c.Op, Verb: c.Verb, Args: strings.Fields(c.Args)}); got != want {
 			t.Errorf("gated(%s %s) = %v, want %v", c.Op, c.Verb, got, want)
 		}
 	}
@@ -270,23 +261,6 @@ func TestBrokerInstalledNeedsASocket(t *testing.T) {
 	}
 	if isSocket(dir) {
 		t.Error("a directory is not a socket")
-	}
-}
-
-func TestIsPolicyCheck(t *testing.T) {
-	for _, tc := range []struct {
-		verb string
-		rest []string
-		want bool
-	}{
-		{"policy", []string{"check", "github", "--as", "agent"}, true},
-		{"policy", []string{"import", "dir"}, false},
-		{"policy", nil, false},
-		{"status", []string{"check"}, false},
-	} {
-		if got := isPolicyCheck(tc.verb, tc.rest); got != tc.want {
-			t.Errorf("isPolicyCheck(%s %v) = %v", tc.verb, tc.rest, got)
-		}
 	}
 }
 
@@ -430,7 +404,7 @@ func TestBrokerSocketThatDoesNotAnswerFailsClosed(t *testing.T) {
 		t.Fatalf("NewClient = %v, want ErrBrokerUnreachable", err)
 	}
 	var out, errOut strings.Builder
-	code, handled := Handle(context.Background(), env, []string{"status"}, IO{Out: &out, ErrOut: &errOut})
+	code, handled := Handle(context.Background(), env, []string{"doctor"}, IO{Out: &out, ErrOut: &errOut})
 	if !handled || code == 0 || !strings.Contains(errOut.String(), "does not answer") {
 		t.Fatalf("Handle = %d handled=%v stderr=%q: with a broker installed nothing may fall back to local files", code, handled, errOut.String())
 	}

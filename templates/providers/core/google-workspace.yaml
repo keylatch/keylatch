@@ -25,9 +25,13 @@ trust_level: 0
 multi_account: true
 
 runtime_support:
-  preferred: gateway_proxy
-  supported:
-    - gateway_proxy
+  preferred: gateway
+
+# The template declares no gateway actions and no host slots, and its secret is
+# a service-account file rather than a bearer token. The gateway would route
+# every capability to the test endpoint below, so no runtime can serve the
+# Google Workspace APIs with this template.
+unavailable: "no gateway actions or host slots are declared for Google Workspace, so no runtime can serve it"
 
 capabilities:
   - name: gmail

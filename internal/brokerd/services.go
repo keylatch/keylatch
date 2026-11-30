@@ -348,8 +348,8 @@ func (a *admin) connectionExists(ctx context.Context, connection string) bool {
 }
 
 func (a *admin) secretSource() secretStore {
-	if a.p.syncStore != nil {
-		return a.p.syncStore
+	if a.p.sourceStore != nil {
+		return a.p.sourceStore
 	}
 	return a.p.store
 }

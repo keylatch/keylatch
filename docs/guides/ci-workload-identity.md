@@ -4,7 +4,7 @@ title: CI workload identity
 
 # CI workload identity
 
-A CI job proves who it is with the OIDC token its CI provider issues, instead of holding a long-lived Keylatch credential. `keylatch ci exchange` verifies that token against the trust entries in your `config.json` and limits the rest of the job to the connections the matching entry lists.
+A CI job proves who it is with the OIDC token its CI provider issues, instead of holding a long-lived Keylatch credential. `keylatch setup ci` verifies that token against the trust entries in your `config.json` and limits the rest of the job to the connections the matching entry lists.
 
 ## Trust configuration
 
@@ -60,7 +60,7 @@ steps:
   - run: keylatch run github-app -- gh api /repos/acme/app
 ```
 
-`actions/setup` downloads the release you pin, verifies the cosign signature on its checksums and the archive's checksum, puts `keylatch` on `PATH`, and runs `keylatch ci exchange`. There is no "latest": a job that does not name a version fails.
+`actions/setup` downloads the release you pin, verifies the cosign signature on its checksums and the archive's checksum, puts `keylatch` on `PATH`, and runs `keylatch setup ci`. There is no "latest": a job that does not name a version fails.
 
 The runner needs the connection's backend credentials from its own federation (below) and an operator config with the `ci.trust` entry.
 
@@ -72,14 +72,14 @@ job:
     KEYLATCH_CI_ID_TOKEN:
       aud: keylatch-ci
   script:
-    - keylatch ci exchange --provider gitlab --env-file "$CI_PROJECT_DIR/keylatch.env"
+    - keylatch setup ci --provider gitlab --env-file "$CI_PROJECT_DIR/keylatch.env"
     - export "$(cat "$CI_PROJECT_DIR/keylatch.env")"
     - keylatch run github-app -- gh api /repos/acme/app
 ```
 
-## What the exchange writes
+## What `setup ci` writes in a job
 
-`ci exchange` never prints a token or a secret. It writes a session record (provider, repository, ref, environment, connections, expiry; no secret) under `$RUNNER_TEMP/keylatch`, appends `KEYLATCH_CI_SESSION=<path>` to `$GITHUB_ENV` or `--env-file`, and prints one JSON line without values to standard error, which is the job log:
+`keylatch setup ci` never prints a token or a secret. It writes a session record (provider, repository, ref, environment, connections, expiry; no secret) under `$RUNNER_TEMP/keylatch`, appends `KEYLATCH_CI_SESSION=<path>` to `$GITHUB_ENV` or `--env-file`, and prints one JSON line without values to standard error, which is the job log:
 
 ```json
 {"event":"ci.exchange","outcome":"ok","provider":"github-actions","repository":"acme/app","ref":"refs/heads/main","connections":["github-app"],"expires":"2026-10-16T12:00:00Z"}

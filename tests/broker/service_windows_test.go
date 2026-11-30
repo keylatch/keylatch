@@ -122,7 +122,7 @@ func TestWindowsServiceCredentials(t *testing.T) {
 	installProbe(t, b, dir, probe)
 
 	b.SeedUserStore(t, svcConnection, svcValue, "api.service-test.example", "")
-	b.WritePolicy(t, svcConnection, `{"schema_version":2,"connection":"`+svcConnection+`","default":"deny","callers":{"host":{"allow":true,"tiers":["D2"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	b.WritePolicy(t, svcConnection, `{"schema_version":2,"connection":"`+svcConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())
 	}

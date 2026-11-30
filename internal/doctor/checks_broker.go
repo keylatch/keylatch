@@ -157,9 +157,9 @@ func modeRow(b BrokerState) Status {
 		st.Detail = "in-user mode: keys are held by your own account, so protection depends on the agent guard and policy, not on a separate OS user"
 		if brokerAvailable() {
 			st.Warn = true
-			st.Fix = "Run: sudo keylatch broker install, then: keylatch broker adopt"
+			st.Fix = "Run: sudo keylatch setup broker, then: keylatch broker adopt"
 			if runtime.GOOS == "windows" {
-				st.Fix = "Run, as an administrator: keylatch broker install, then: keylatch broker adopt"
+				st.Fix = "Run, as an administrator: keylatch setup broker, then: keylatch broker adopt"
 			}
 		}
 	}
@@ -217,7 +217,7 @@ func adoptedRow(b BrokerState) Status {
 	if len(b.Adopted) > 0 {
 		st.Warn = true
 		st.Detail = "rotate recommended: these upstream keys were stored in your account and a process of that account could have read them: " + strings.Join(b.Adopted, ", ")
-		st.Fix = "Rotate each key at its provider, then store the new value with: keylatch set <path>"
+		st.Fix = "Rotate each key at its provider, then store the new value with: keylatch connection add <path>"
 	}
 	return st
 }

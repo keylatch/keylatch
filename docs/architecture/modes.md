@@ -7,27 +7,33 @@ since: 1.0.0
 
 ## 1. Overview
 
-Keylatch supports three `--runtime` modes, plus the D3 (`placeholder`) and D5 (`contained`) tiers, that control how credentials travel from the encrypted vault to the subprocess that needs them. Multiple modes exist because different contexts have different threat models: a local development script, an LLM agent session, and a CI pipeline each require different guarantees.
+Keylatch has five runtime modes: `gateway`, `placeholder`, `adapter`, `minted` and `contained`. They control how credentials travel from the encrypted vault to the subprocess that needs them. The provider template picks the mode and `--runtime` overrides it. Multiple modes exist because different contexts have different threat models: a local development script, an LLM agent session, and a CI pipeline each require different guarantees.
 
-The trust hierarchy from highest to lowest isolation:
+The modes from the strongest isolation to the weakest:
 
 ```
-gateway_typed       (strongest isolation — gateway mediates all access)
-gateway_sdk         (SDK-compatible proxy via gateway)
-minted              (scoped credential minted per command — no gateway required)
+gateway       (the gateway mediates every request; the child holds a session token)
+placeholder   (the child holds placeholders keylatchd swaps toward the connection's own hosts)
+adapter       (a protocol adapter or credential helper authenticates for the child)
+minted        (a scoped credential minted per command — no gateway required)
+contained     (the real value in a sandbox Keylatch builds; last resort, only on request)
 ```
 
-The gateway modes are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
+The modes that hand the child a token or a placeholder are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. `contained` needs a policy that lists it and an approval. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
+
+The runtime a request runs under is the one name that policy, the control socket, the audit log and `keylatch policy explain` all use.
 
 ---
 
 ## 2. Mode-by-mode reference
 
-### `gateway_typed`
+### `gateway`
 
 **What it does:** Routes credential injection through the local Keylatch gateway (`127.0.0.1:7878`). The subprocess receives a short-lived Keylatch session token and a gateway URL — not the raw provider key. The gateway validates actor, capability, and TTL, then forwards the request to the upstream provider with the real credential injected internally.
 
-**When to use:** Default for LLM agent workflows. Provides the strongest isolation: the raw key never reaches the agent process environment.
+When the provider template declares SDK routes (`runtime_support.sdk_routes`, or a gateway action with an `sdk_path`), the child also gets the SDK's base URL variable (`OPENAI_BASE_URL` and the like) pointing at the provider's mount point on the gateway, and the provider key variables carry the session token. An unmodified SDK then works without changes.
+
+**When to use:** Default for API-key HTTP services and for LLM agent workflows. Provides the strongest isolation: the raw key never reaches the agent process environment.
 
 **Required:** Gateway must be running (`keylatch gateway up`).
 
@@ -36,11 +42,12 @@ The gateway modes are permitted in LLM sessions. `minted` hands the command a re
 - Every request is audited with actor + capability + TTL.
 - The gateway enforces the `authBlockerMiddleware`, `hostOverrideBlockerMiddleware`, and `SSRFGate` on all proxy routes.
 - Session tokens expire; unlimited-use tokens (`--max-uses=0`) are rejected in LLM sessions.
+- The session token never reaches the upstream, in any header.
 
 **Receipt shape:**
 ```json
 {
-  "mode": "gateway_typed",
+  "mode": "gateway",
   "provider": "openrouter",
   "actor": "claude-code",
   "token_id": "tok_abc123",
@@ -51,23 +58,29 @@ The gateway modes are permitted in LLM sessions. `minted` hands the command a re
 
 ---
 
-### `gateway_sdk`
+### `placeholder`
 
-**What it does:** Routes execution through the gateway using an OpenAI-compatible SDK proxy. The subprocess points its SDK base URL at the gateway; the gateway rewrites outbound requests with the real credential. Compatible with any SDK that accepts a configurable `baseURL`.
+**What it does:** The child gets a worthless placeholder and `HTTPS_PROXY`. keylatchd's session proxy, with a per-session CA, swaps in the real value only toward the hosts and slots the template binds. See [placeholder substitution](../placeholder-substitution.md).
 
-**When to use:** LLM agent workflows that use an OpenAI-compatible SDK (e.g. `openai` npm package, LangChain). It does not need a local CA, unlike the proxy tiers.
+**When to use:** Tools with no base-URL setting: git over https, `gh`, npm, pip, cargo, docker. A template with host-bound `slots:` selects it automatically when a daemon or the broker serves it. `gateway up --proxy-listen` is the network form of the same runtime for a machine that reaches a remote gateway ([the proxy guide](../proxy.md)).
 
-**Required:** Gateway must be running.
+**Required:** keylatchd (or the system broker) running.
 
-**Security invariants:** Same as `gateway_typed`. Raw key never in subprocess environment.
+---
 
-**Receipt shape:** Same structure as `gateway_typed`, with `"mode": "gateway_sdk"`.
+### `adapter`
+
+**What it does:** A protocol adapter or credential helper authenticates for the child: the child talks to a loopback endpoint (Postgres, MySQL, Redis) or a helper program (git credential, ssh-agent, docker credential), and keylatchd authenticates upstream. See [protocol adapters](../protocol-adapters.md).
+
+**When to use:** Non-HTTP protocols and credential helpers. Select it with `--runtime adapter`; a template whose only binding is an adapter selects it automatically.
+
+**Required:** keylatchd (or the system broker) running.
 
 ---
 
 ### `minted`
 
-**What it does:** Mints a short-lived credential limited to one scope with the template's mint strategy, gives it to the subprocess in a clean environment and revokes it when the subprocess exits. It replaces `direct_brokered`, which exits 5 and names `minted`. No gateway required.
+**What it does:** Mints a short-lived credential limited to one scope with the template's mint strategy, gives it to the subprocess in a clean environment and revokes it when the subprocess exits. No gateway required.
 
 **When to use:** Tools that need a real provider credential in their environment (`gh`, `aws`, `terraform`) where that credential can be limited: a GitHub App installation token for one repository, or AWS STS credentials limited by a session policy. See [Runtime modes](../runtime-modes.md#minted-credentials).
 
@@ -91,13 +104,13 @@ The gateway modes are permitted in LLM sessions. `minted` hands the command a re
 
 ---
 
-### `gateway_proxy` (unavailable)
+### `contained`
 
-Not in this release. A generic CONNECT proxy that injects credentials would duplicate tier D3,
-which already serves tools that only honour `HTTPS_PROXY` with a per-session CA and host-bound
-slots. `--runtime gateway_proxy` and `keylatch proxy up` refuse and name the alternatives. git and
-`gh` go through the GitHub App proxy (`keylatch gateway up --proxy-listen`); see
-[the proxy guide](../proxy.md).
+**What it does:** The daemon runs the command in a Keylatch sandbox that holds the real value, with no way out except through the daemon's egress proxy. See [the contained runtime](../contained-runtime.md).
+
+**When to use:** Only when the tool needs the real value in its own process: certificate pinning, WebSockets, request signing. It is never selected automatically; ask for it with `--runtime contained`. The connection's policy must list it, and an agent or host caller needs an approval unless a command rule pins the exact command.
+
+**Required:** keylatchd with a sandbox launcher; Linux is supported, macOS and Windows run but are unproven.
 
 ---
 
@@ -107,14 +120,15 @@ When Keylatch detects an active LLM session (via `CLAUDECODE`, `CLAUDE_CODE_ENTR
 
 | Mode | No LLM session | LLM session |
 |------|:--------------:|:-----------:|
-| `gateway_typed` | allowed | allowed |
-| `gateway_sdk` | allowed | allowed |
+| `gateway` | allowed | allowed |
+| `placeholder` | allowed | allowed |
+| `adapter` | allowed | allowed |
 | `minted` | allowed | refused by the mint policy |
-| `gateway_proxy` | unavailable | unavailable |
+| `contained` | policy and approval | policy and approval |
 
 **What gets blocked vs allowed:**
 
-- `keylatch run` — allowed for the gateway modes in LLM sessions; `minted` follows the mint policy
+- `keylatch run` — allowed for `gateway`, `placeholder` and `adapter` in LLM sessions; `minted` follows the mint policy and `contained` the connection's policy and approval
 - `keylatch ui` — scope locked to `status-only` (read-only); cannot approve/deny from UI in session
 - `keylatch gateway token create --max-uses=0` — rejected; unlimited tokens are blocked in sessions
 
@@ -135,18 +149,25 @@ Any non-empty value triggers full session restrictions. The agent controls these
 
 ## 4. Mode selection guide
 
-Use this decision table to choose the right mode:
+One selector, `internal/runtime/select.go`, picks the mode when `--runtime` names none, for the command line and for keylatchd alike:
+
+1. `placeholder` when the template prefers it, or declares host-bound slots and the process serves placeholders (keylatchd or the broker). A template whose fields are minted is minted inside that session.
+2. `minted` when the template prefers it.
+3. `adapter` when the template binds a protocol adapter and no slots, and the process serves adapters.
+4. `gateway` otherwise.
+
+`contained` is never selected on its own.
 
 ```
 Am I in an LLM agent session?
-  Yes → Does the provider template list gateway_typed or gateway_sdk?
-          Yes → use gateway_typed (default) or gateway_sdk for OpenAI-compat SDKs
-          No  → ask the owner for a placeholder session (keylatch run --tier D3)
+  Yes → Does the provider template list gateway?
+          Yes → use gateway (default)
+          No  → ask the owner for a placeholder session (keylatch run --runtime placeholder)
 
   No → Do I want the strongest isolation anyway?
-         Yes → gateway_typed or gateway_sdk
+         Yes → gateway
          No  → Is the gateway running?
-                 Yes → gateway_typed
+                 Yes → gateway
                  No  → minted, if the template mints (no gateway needed)
 ```
 
@@ -154,7 +175,9 @@ Quick reference:
 
 | I want... | Use mode |
 |-----------|----------|
-| Best isolation for AI agent | `gateway_typed` |
-| OpenAI SDK compatibility | `gateway_sdk` |
+| Best isolation for AI agent | `gateway` |
+| An unmodified provider SDK | `gateway` (the template declares SDK routes) |
 | A real provider credential, limited to one scope and revoked on exit | `minted` |
-| Binary tool that hard-codes the endpoint but honours `HTTPS_PROXY` | tier D3 (a template with host bindings) |
+| Binary tool that hard-codes the endpoint but honours `HTTPS_PROXY` | `placeholder` (a template with host bindings) |
+| A database or a credential helper | `adapter` |
+| A tool that must hold the real value | `contained` (explicit, with policy and approval) |

@@ -59,7 +59,7 @@ func Load(env llmcontext.Lookup, k kek.KEK, ref string) (map[string]string, erro
 	}
 	wrapped, err := os.ReadFile(Path(env, ref)) //nolint:gosec // G304: a validated reference under the config directory
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %q (run 'keylatch backend login')", ErrNotFound, ref)
+		return nil, fmt.Errorf("%w: %q (run 'keylatch setup vault')", ErrNotFound, ref)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("credref: read: %w", err)

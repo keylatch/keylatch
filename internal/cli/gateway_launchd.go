@@ -98,7 +98,7 @@ func (f *gatewayServiceFlags) launchdSpec(home string) (gatewayLaunchdSpec, erro
 // installGatewayLaunchd writes and loads the gateway LaunchAgent.
 func installGatewayLaunchd(c *cobra.Command, f *gatewayServiceFlags) error {
 	if runtime.GOOS != "darwin" {
-		return NewUsageError("gateway install --listen: the LaunchAgent is macOS only; on Linux use `keylatch gateway systemd install`")
+		return NewUsageError("gateway install --listen: the LaunchAgent is macOS only; on Linux use `keylatch gateway up --service`")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

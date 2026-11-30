@@ -1,14 +1,13 @@
 package runtime_test
 
 // runtime_schema_test.go
-//
 // TestRuntimeSchemaConsistency asserts that the schema-declarable modes
 // (those accepted in provider template YAML files) are exactly the set present
-// in the registry's valid-modes enumeration, and that direct_classic is
-// intentionally absent from that set.
+// in the registry's valid-modes enumeration, and that the retired names are
+// absent from it.
 //
-// This test FAILS if someone re-adds direct_classic or
-// direct_classic_sandboxed to the registry enum or to runtime.AllModes.
+// This test FAILS if someone re-adds a retired name to the registry enum or to
+// runtime.AllModes.
 
 import (
 	"testing"
@@ -20,10 +19,11 @@ import (
 // schemaDeclarableModes is the set of modes that may appear in provider
 // template YAML files. The removed classic modes must not be here.
 var schemaDeclarableModes = []registry.RuntimeMode{
-	registry.RuntimeGatewayTyped,
-	registry.RuntimeGatewaySDK,
+	registry.RuntimeGateway,
+	registry.RuntimePlaceholder,
+	registry.RuntimeAdapter,
 	registry.RuntimeMinted,
-	registry.RuntimeGatewayProxy,
+	registry.RuntimeContained,
 }
 
 // TestRuntimeSchemaConsistency verifies that the schema-declarable modes
@@ -36,7 +36,7 @@ func TestRuntimeSchemaConsistency(t *testing.T) {
 		}
 	}
 
-	forbidden := []string{"direct_classic", "direct_classic_sandboxed"}
+	forbidden := []string{"direct_" + "classic", "direct_" + "classic_sandboxed", "gateway_" + "typed", "gateway_" + "sdk", "gateway_" + "proxy"}
 	for _, f := range forbidden {
 		if registry.IsValidRuntimeMode(registry.RuntimeMode(f)) {
 			t.Errorf("mode %q must not be schema-declarable — it was removed", f)

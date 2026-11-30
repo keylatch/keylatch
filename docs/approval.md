@@ -8,10 +8,10 @@ When an LLM session requests a credential through the gateway, keylatch can requ
 
 Approval decisions are made only by a human on a terminal:
 
-- `keylatch approve` and `keylatch deny` are **always blocked inside LLM sessions** (exit 2, SecurityBlock).
+- `keylatch policy approvals` and `keylatch policy approvals --deny` are **always blocked inside LLM sessions** (exit 2, SecurityBlock).
 - They require an interactive terminal on stdin; piped, scripted and agent tool-call invocations are refused.
 - They ask for human presence first, showing the request: a typed confirmation on the terminal, plus Touch ID, polkit or Windows Hello where the platform has one. `deny --all` asks once for the whole batch. The proof is stored in the record and covered by the signature.
-- They ask for the **approver passphrase**, set once with `keylatch approve init`. The passphrase is read only from the terminal, never from a flag, file or environment variable.
+- They ask for the **approver passphrase**, set once with `keylatch policy approvals`. The passphrase is read only from the terminal, never from a flag, file or environment variable.
 - Every decision is signed with an Ed25519 key derived from that passphrase. An approval that is unsigned, signed with another key, or edited after signing is rejected.
 - The signature covers exactly the request shown to the approver. If the request file changes between display and the passphrase prompt, nothing is signed and the command exits 2. Requester-written fields are shown with control characters removed.
 - A request is valid for at most one hour; a longer expiry written into the file is refused.
@@ -23,22 +23,22 @@ Approval decisions are made only by a human on a terminal:
 
 ## Commands
 
-### `keylatch approve init`
+### `keylatch policy approvals`
 
 Set or change the approver passphrase (at least 12 characters). Changing it asks for the current passphrase first; decisions signed with the old one stop verifying. The public half of the key is stored in `approver.json` in the keylatch config directory with mode 0600; the private key and the passphrase are never stored.
 
 ```
-keylatch approve init
+keylatch policy approvals
 ```
 
-### `keylatch approve <token>`
+### `keylatch policy approvals --approve <token>`
 
 Approve a pending secret-access request by token.
 
 ```
-keylatch approve apv_<token>
-keylatch approve apv_<token> --reason "reviewed and looks fine"
-keylatch approve apv_<token> --json
+keylatch policy approvals --approve apv_<token>
+keylatch policy approvals --approve apv_<token> --reason "reviewed and looks fine"
+keylatch policy approvals --approve apv_<token> --json
 ```
 
 | Flag | Description |
@@ -66,13 +66,13 @@ Ask the agent to re-submit.
 
 ---
 
-### `keylatch approve list`
+### `keylatch policy approvals`
 
 List all pending approval requests.
 
 ```
-keylatch approve list
-keylatch approve list --json
+keylatch policy approvals
+keylatch policy approvals --json
 ```
 
 Output columns: `ID | PROVIDER | AGENT | REQUESTED-AT | TTL-REMAINING | STATUS`
@@ -85,14 +85,14 @@ Entries past their TTL are shown with `STATUS=expired` — they can no longer be
 
 ---
 
-### `keylatch deny <token>`
+### `keylatch policy approvals --deny <token>`
 
 Deny a pending secret-access request by token.
 
 ```
-keylatch deny apv_<token>
-keylatch deny apv_<token> --reason "wrong environment"
-keylatch deny apv_<token> --json
+keylatch policy approvals --deny apv_<token>
+keylatch policy approvals --deny apv_<token> --reason "wrong environment"
+keylatch policy approvals --deny apv_<token> --json
 ```
 
 | Flag | Description |
@@ -102,14 +102,14 @@ keylatch deny apv_<token> --json
 
 ---
 
-### `keylatch deny --all`
+### `keylatch policy approvals --deny --all`
 
 Deny every pending approval in one operation.
 
 ```
-keylatch deny --all
-keylatch deny --all --yes
-keylatch deny --all --yes --json
+keylatch policy approvals --deny --all
+keylatch policy approvals --deny --all --yes
+keylatch policy approvals --deny --all --yes --json
 ```
 
 Without `--yes`, you are prompted:
@@ -143,7 +143,7 @@ Each connection can be configured with an `approval_mode` that determines when h
 
 | Runtime path | Default mode |
 |---|---|
-| `gateway_typed`, `gateway_sdk`, `gateway_proxy` | `trust` |
+| `gateway`, `placeholder`, `adapter` | `trust` |
 | `minted` and value-bearing paths | `first-run` |
 
 ### Configuration
@@ -168,7 +168,7 @@ When `approval_mode` is not set, the mode is derived from the runtime context vi
 Every approval request has an `ExpiresAt` timestamp. Requests past their TTL:
 
 - Are shown as `STATUS=expired` in `approve list`
-- Cannot be approved — `keylatch approve <token>` exits 1 with an actionable message
+- Cannot be approved — `keylatch policy approvals --approve <token>` exits 1 with an actionable message
 - Are permanently denied by the background sweep (run by the gateway process on a timer)
 - Show `"auto-denied by TTL sweep"` in the approval file `note` field
 

@@ -144,7 +144,7 @@ func TestAllPresets_Diff_FreshHome(t *testing.T) {
 	setTempHome(t)
 	ctx := context.Background()
 	store := newMockStore()
-	opts := SetupOptions{Mode: "gateway_sdk"}
+	opts := SetupOptions{Mode: "gateway"}
 
 	for _, name := range registeredNames() {
 		p, err := Get(name)

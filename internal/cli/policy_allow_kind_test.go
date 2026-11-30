@@ -30,20 +30,20 @@ func TestPolicyAllowKindWritesTheConnectionDocument(t *testing.T) {
 	_, err := runCLI(t, "policy", "init")
 	require.NoError(t, err)
 
-	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--tier", "d3", "--ttl", "10m")
+	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--runtime", "placeholder", "--ttl", "10m")
 	require.NoError(t, err, out)
-	assert.Contains(t, out, "host callers may use npm at D3")
+	assert.Contains(t, out, "host callers may use npm under placeholder")
 
 	doc := loadDoc(t, dir, "npm")
 	assert.Equal(t, "deny", doc.Default)
 	rule := doc.Callers[callerkind.Host]
 	assert.True(t, rule.Allow)
-	assert.Equal(t, []string{"D3"}, rule.Tiers, "the tier is normalised")
+	assert.Equal(t, []string{"placeholder"}, rule.Runtimes)
 	assert.Equal(t, "10m", rule.TTL)
 
-	// The document decides: a host caller is allowed at D3 and nothing else
+	// The document decides: a host caller is allowed under placeholder and nothing else
 	// changed for the other kinds.
-	out, err = runCLI(t, "policy", "check", "npm", "--as", "host", "--json")
+	out, err = runCLI(t, "policy", "check", "npm", "--as", "host", "--runtime", "placeholder", "--json")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, `"allow": true`)
 	_, err = runCLI(t, "policy", "check", "npm", "--as", "agent", "--json")
@@ -51,7 +51,7 @@ func TestPolicyAllowKindWritesTheConnectionDocument(t *testing.T) {
 
 	// A second allow for another kind edits the same document, and deny turns
 	// the host rule off again.
-	_, err = runCLI(t, "policy", "allow", "npm", "--as", "agent", "--tier", "D2")
+	_, err = runCLI(t, "policy", "allow", "npm", "--as", "agent", "--runtime", "gateway")
 	require.NoError(t, err)
 	_, err = runCLI(t, "policy", "deny", "npm", "--as", "host")
 	require.NoError(t, err)
@@ -64,13 +64,12 @@ func TestPolicyAllowKindRefusals(t *testing.T) {
 	policyTestDir(t)
 	for name, args := range map[string][]string{
 		"unknown kind":       {"policy", "allow", "npm", "--as", "robot"},
-		"unknown tier":       {"policy", "allow", "npm", "--as", "host", "--tier", "D9"},
-		"tier without as":    {"policy", "allow", "claude-code", "npm", "--tier", "D3"},
+		"unknown runtime":    {"policy", "allow", "npm", "--as", "host", "--runtime", "nope"},
 		"rules-form flag":    {"policy", "allow", "npm", "--as", "host", "--capability", "inject"},
 		"bad ttl":            {"policy", "allow", "npm", "--as", "host", "--ttl", "soon"},
 		"two args with as":   {"policy", "allow", "npm", "stripe", "--as", "host"},
-		"d6 for a host":      {"policy", "allow", "npm", "--as", "host", "--tier", "D6"},
-		"removed runtime":    {"policy", "allow", "npm", "--as", "host", "--runtime", "no-such-runtime"},
+		"raw for a host":     {"policy", "allow", "npm", "--as", "host", "--runtime", "raw"},
+		"unnamed runtime":    {"policy", "allow", "npm", "--as", "host", "--runtime", "no-such-runtime"},
 		"one arg without as": {"policy", "allow", "npm"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -118,11 +117,11 @@ func TestAdoptNamesTheHostAllowCommand(t *testing.T) {
 		policy:   map[string][]byte{"policy.d/stripe.json": doc("stripe", connpolicy.CallerRule{Allow: true}), "policy.json": []byte(`{}`)},
 	}
 	assert.Equal(t, []string{
-		"keylatch policy allow acme --as host --tier D3",
-		"keylatch policy allow npm --as host --tier D3",
-		"keylatch policy allow openrouter --as host --tier D2",
-		"keylatch policy allow plain --as host --tier D2",
-	}, r.hostAllowCommands(), "stripe has a host rule; a custom connection without slots and openrouter bind no placeholder, so they are served at D2")
+		"keylatch policy allow acme --as host --runtime placeholder",
+		"keylatch policy allow npm --as host --runtime placeholder",
+		"keylatch policy allow openrouter --as host --runtime gateway",
+		"keylatch policy allow plain --as host --runtime gateway",
+	}, r.hostAllowCommands(), "stripe has a host rule; a custom connection without slots and openrouter bind no placeholder, so they are served by the gateway")
 
 	r.policy["policy.d/_default.json"] = doc(connpolicy.Fallback, connpolicy.CallerRule{Allow: true})
 	assert.Empty(t, r.hostAllowCommands(), "a fallback that already allows host callers needs no command")
@@ -136,14 +135,14 @@ func TestPolicyAllowMergesWithTheExistingEntry(t *testing.T) {
 	require.NoError(t, store.Replace(map[string]connpolicy.Document{"npm": {
 		SchemaVersion: connpolicy.SchemaVersion, Connection: "npm", Default: "deny",
 		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {
-			Allow: true, Tiers: []string{"D2"}, Exe: []string{"/usr/bin/npm"}, MaxRequests: 40, Approval: "ask", TTL: "5m",
+			Allow: true, Runtimes: []string{"gateway"}, Exe: []string{"/usr/bin/npm"}, MaxRequests: 40, Approval: "ask", TTL: "5m",
 		}},
 	}}))
 
-	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--tier", "D3")
+	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--runtime", "placeholder")
 	require.NoError(t, err, out)
 	rule := loadDoc(t, dir, "npm").Callers[callerkind.Host]
-	assert.Equal(t, []string{"D2", "D3"}, rule.Tiers, "tiers are added to, never replaced")
+	assert.Equal(t, []string{"gateway", "placeholder"}, rule.Runtimes, "runtimes are added to, never replaced")
 	assert.Equal(t, []string{"/usr/bin/npm"}, rule.Exe)
 	assert.Equal(t, 40, rule.MaxRequests)
 	assert.Equal(t, "ask", rule.Approval)
@@ -157,31 +156,18 @@ func TestPolicyAllowMergesWithTheExistingEntry(t *testing.T) {
 	require.NoError(t, err)
 	rule = loadDoc(t, dir, "npm").Callers[callerkind.Host]
 	assert.Equal(t, "20m", rule.TTL)
-	assert.Equal(t, []string{"D2", "D3"}, rule.Tiers)
+	assert.Equal(t, []string{"gateway", "placeholder"}, rule.Runtimes)
 	assert.Equal(t, 40, rule.MaxRequests)
 
-	// An entry that named no tiers uses the kind's defaults, so adding one tier
+	// An entry that named no runtimes uses the kind's defaults, so adding one runtime
 	// must not narrow them.
 	require.NoError(t, store.Replace(map[string]connpolicy.Document{"stripe": {
 		SchemaVersion: connpolicy.SchemaVersion, Connection: "stripe", Default: "deny",
 		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {Allow: true}},
 	}}))
-	_, err = runCLI(t, "policy", "allow", "stripe", "--as", "host", "--tier", "D3")
+	_, err = runCLI(t, "policy", "allow", "stripe", "--as", "host", "--runtime", "placeholder")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"D1", "D2", "D3", "D4"}, loadDoc(t, dir, "stripe").Callers[callerkind.Host].Tiers)
-}
-
-func TestPolicyAllowEditsTheFallbackDocument(t *testing.T) {
-	dir := policyTestDir(t)
-	_, err := runCLI(t, "policy", "init")
-	require.NoError(t, err)
-	_, err = runCLI(t, "policy", "allow", connpolicy.Fallback, "--as", "host", "--tier", "D2")
-	require.NoError(t, err)
-	doc := loadDoc(t, dir, connpolicy.Fallback)
-	assert.True(t, doc.Callers[callerkind.Host].Allow)
-	assert.True(t, doc.Callers[callerkind.Human].Allow, "the human entry of the fallback is kept")
-	out, err := runCLI(t, "policy", "check", "anything", "--as", "host", "--json")
-	require.NoError(t, err, out)
+	assert.Equal(t, []string{"gateway", "placeholder", "adapter", "minted"}, loadDoc(t, dir, "stripe").Callers[callerkind.Host].Runtimes)
 }
 
 func TestPolicyAllowUsageErrors(t *testing.T) {
@@ -212,7 +198,7 @@ func TestPolicyAllowKindThroughTheBroker(t *testing.T) {
 	useFakeBroker(t, f)
 	policyTestDir(t)
 
-	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--tier", "D3")
+	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--runtime", "placeholder")
 	require.NoError(t, err, out)
 	require.Equal(t, []brokerapi.Op{brokerapi.OpPolicyExport, brokerapi.OpPresenceBegin, brokerapi.OpPolicyAccept}, f.ops(),
 		"the change is proven with presence and accepted by the broker; nothing is written locally")
@@ -225,7 +211,7 @@ func TestPolicyAllowKindThroughTheBroker(t *testing.T) {
 	doc, err := connpolicy.Parse(accept.Files["policy.d/npm.json"])
 	require.NoError(t, err)
 	assert.True(t, doc.Callers[callerkind.Human].Allow, "the existing rule is kept")
-	assert.Equal(t, []string{"D3"}, doc.Callers[callerkind.Host].Tiers)
+	assert.Equal(t, []string{"placeholder"}, doc.Callers[callerkind.Host].Runtimes)
 }
 
 func brokerPolicyFake(t *testing.T, files map[string][]byte) *fakeBroker {
@@ -260,7 +246,7 @@ func TestPolicyAllowIsRefusedWhenThePolicyChangedSinceItWasRead(t *testing.T) {
 	}
 	policyTestDir(t)
 
-	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--tier", "D3")
+	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--runtime", "placeholder")
 	require.Error(t, err, out)
 	assert.Contains(t, err.Error(), "policy allow: ")
 	assert.Contains(t, err.Error(), "changed since it was read")
@@ -269,7 +255,7 @@ func TestPolicyAllowIsRefusedWhenThePolicyChangedSinceItWasRead(t *testing.T) {
 func TestPolicyDenyThroughTheBroker(t *testing.T) {
 	existing, err := connpolicy.Marshal(connpolicy.Document{
 		SchemaVersion: connpolicy.SchemaVersion, Connection: "npm", Default: "deny",
-		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {Allow: true, Tiers: []string{"D3"}}},
+		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {Allow: true, Runtimes: []string{"placeholder"}}},
 	})
 	require.NoError(t, err)
 	f := brokerPolicyFake(t, map[string][]byte{"policy.json": []byte(`{"default_deny":true}`), "policy.d/npm.json": existing})

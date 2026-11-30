@@ -106,7 +106,7 @@ func TestCCConnectTTY_PromptsForMissingFields(t *testing.T) {
 		t.Fatalf("type answers: %v", err)
 	}
 
-	out, errOut, err := ccRun(t, "", "connect", "cctty")
+	out, errOut, err := ccRun(t, "", "connection", "add", "cctty")
 	shown := prompts()
 	if err != nil {
 		t.Fatalf("connect: %v (%s)", err, errOut)
@@ -151,7 +151,7 @@ func TestCCConnectTTY_FieldAtPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, errOut, err := ccRun(t, "", "connect", "ccask", "-f", "api_key=@prompt", "--no-test", "--non-interactive")
+	out, errOut, err := ccRun(t, "", "connection", "add", "ccask", "-f", "api_key=@prompt", "--no-test", "--non-interactive")
 	shown := prompts()
 	if err != nil {
 		t.Fatalf("connect: %v (%s)", err, errOut)
@@ -178,7 +178,7 @@ func TestCCConnectCustomTTY_HiddenValue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, errOut, err := ccRun(t, "", "connect", "custom")
+	out, errOut, err := ccRun(t, "", "connection", "add", "--custom")
 	shown := prompts()
 	if err != nil {
 		t.Fatalf("connect custom: %v (%s)", err, errOut)

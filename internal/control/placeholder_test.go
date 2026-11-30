@@ -156,11 +156,11 @@ func TestHelperChild(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestRunTierD3SubstitutesWithoutTheKeyInTheChild(t *testing.T) {
+func TestRunPlaceholderSubstitutesWithoutTheKeyInTheChild(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		// Only Linux Go reads SSL_CERT_FILE, which is how the child trusts the
-		// session CA; the placeholder tier is supported on Linux only.
-		t.Skip("placeholder tier is Linux-only")
+		// session CA; the placeholder runtime is supported on Linux only.
+		t.Skip("placeholder runtime is Linux-only")
 	}
 	env, auth, seen := startPlaceholderDaemon(t)
 	t.Setenv("HELPER_CHILD", "1")
@@ -170,7 +170,7 @@ func TestRunTierD3SubstitutesWithoutTheKeyInTheChild(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code, handled := Handle(context.Background(), lookupOf(env),
-		[]string{"run", "--tier", "D3", "stripe", "--", os.Args[0], "-test.run=^TestHelperChild$"}, IO{Out: &out, ErrOut: &errOut})
+		[]string{"run", "--runtime", "placeholder", "stripe", "--", os.Args[0], "-test.run=^TestHelperChild$"}, IO{Out: &out, ErrOut: &errOut})
 	if !handled || code != 0 {
 		t.Fatalf("handled=%v code=%d stdout=%q stderr=%q", handled, code, out.String(), errOut.String())
 	}
@@ -196,7 +196,7 @@ func TestRunTierD3SubstitutesWithoutTheKeyInTheChild(t *testing.T) {
 	}
 }
 
-func TestTierSelection(t *testing.T) {
+func TestRuntimeSelection(t *testing.T) {
 	env, _, _ := startPlaceholderDaemon(t)
 	c, err := NewClient(lookupOf(env))
 	if err != nil {
@@ -204,8 +204,8 @@ func TestTierSelection(t *testing.T) {
 	}
 
 	resp, err := c.RunSession(RunRequest{Connection: "stripe", Command: []string{"true"}})
-	if err != nil || !resp.OK || resp.Session.Tier != TierPlaceholder {
-		t.Fatalf("a bound template must default to D3: %+v %v", resp, err)
+	if err != nil || !resp.OK || resp.Session.Runtime != "placeholder" {
+		t.Fatalf("a bound template must default to the placeholder runtime: %+v %v", resp, err)
 	}
 	if resp.Session.ProxyID == "" || !strings.Contains(resp.Session.CAPEM, "BEGIN CERTIFICATE") || len(resp.Session.CAVars) != 7 {
 		t.Errorf("session material incomplete: %+v", resp.Session)
@@ -214,27 +214,27 @@ func TestTierSelection(t *testing.T) {
 
 	resp, err = c.RunSession(RunRequest{Connection: "openrouter", Command: []string{"true"}})
 	if err != nil || resp.OK || !strings.Contains(resp.Error, "gateway") {
-		t.Fatalf("an unbound template must fall to the gateway tier: %+v %v", resp, err)
+		t.Fatalf("an unbound template must fall to the gateway: %+v %v", resp, err)
 	}
 
-	resp, _ = c.RunSession(RunRequest{Connection: "openrouter", Tier: TierPlaceholder, Command: []string{"true"}})
+	resp, _ = c.RunSession(RunRequest{Connection: "openrouter", Runtime: "placeholder", Command: []string{"true"}})
 	if resp.OK || !strings.Contains(resp.Error, "no host bindings") {
-		t.Errorf("D3 for an unbound template: %+v", resp)
+		t.Errorf("the placeholder runtime for an unbound template: %+v", resp)
 	}
-	resp, _ = c.RunSession(RunRequest{Connection: "stripe", Runtime: "gateway_sdk", Command: []string{"true"}})
-	if resp.Session != nil && resp.Session.Tier == TierPlaceholder {
-		t.Errorf("an explicit gateway runtime must not select D3")
+	resp, _ = c.RunSession(RunRequest{Connection: "stripe", Runtime: "gateway", Command: []string{"true"}})
+	if resp.Session != nil && resp.Session.Runtime == "placeholder" {
+		t.Errorf("an explicit gateway runtime must not select the placeholder runtime")
 	}
 }
 
-func TestPlaceholderTierUnavailableWithoutAManager(t *testing.T) {
+func TestPlaceholderRuntimeUnavailableWithoutAManager(t *testing.T) {
 	_, env := startDaemon(t, "")
 	c, err := NewClient(lookupOf(env))
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, _ := c.RunSession(RunRequest{Connection: "stripe", Tier: TierPlaceholder, Command: []string{"true"}})
-	if resp.OK || resp.Code != CodeUnavailable || !strings.Contains(resp.Error, "D3") {
+	resp, _ := c.RunSession(RunRequest{Connection: "stripe", Runtime: "placeholder", Command: []string{"true"}})
+	if resp.OK || resp.Code != CodeUnavailable || !strings.Contains(resp.Error, "placeholder runtime") {
 		t.Fatalf("got %+v", resp)
 	}
 }

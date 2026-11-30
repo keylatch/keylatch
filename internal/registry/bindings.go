@@ -103,7 +103,7 @@ const NoBindingReason = "no_binding"
 
 // NoBindingFix returns the command that adds a binding to the named custom connection.
 func NoBindingFix(name string) string {
-	return fmt.Sprintf(`keylatch connect %s --provider custom --host <api-host:443> --slot "header:Authorization:Bearer" --env <ENV_NAME>`, name)
+	return fmt.Sprintf(`keylatch connection add %s --provider custom --host <api-host:443> --slot "header:Authorization:Bearer" --env <ENV_NAME>`, name)
 }
 
 // Binding returns the template's binding contract; ok is false when it declares none.

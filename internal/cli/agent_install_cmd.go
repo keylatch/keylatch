@@ -100,12 +100,12 @@ Sandbox settings require --sandbox and are never part of the default install.
 server without writing its token into the harness configuration.
 
 ` + harnessTable() + `
-Aider and Goose have no hook mechanism: 'keylatch agent install aider' prints
-how to start them with 'keylatch launch' and changes no file.
+Aider and Goose have no hook mechanism: 'keylatch setup agent aider' prints
+how to start them with 'keylatch run --agent' and changes no file.
 
 Example:
-  keylatch agent install claude-code --dry-run
-  keylatch agent install --all`,
+  keylatch setup agent claude-code --dry-run
+  keylatch setup agent --all`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			return runHarnessInstall(c, args, f)
@@ -149,7 +149,7 @@ func harnessTable() string {
 		case harness.SupportGuard:
 			fmt.Fprintf(&b, "  %-12s %s hook in %s\n", d.ID, strings.Join(d.Hook.Events, ", "), d.HookDisplay())
 		case harness.SupportLaunchOnly:
-			fmt.Fprintf(&b, "  %-12s launch only: keylatch launch -- %s\n", d.ID, d.Executables[0])
+			fmt.Fprintf(&b, "  %-12s launch only: keylatch run --agent -- %s\n", d.ID, d.Executables[0])
 		}
 	}
 	return b.String()
@@ -182,7 +182,7 @@ func harnessTargets(args []string, all bool) ([]harness.Descriptor, error) {
 	}
 	d, ok := harness.Resolve(args[0])
 	if !ok {
-		return nil, NewUsageError("unknown harness %q\n\nSupported: %s\nExample: keylatch agent install claude-code", args[0], strings.Join(installableIDs(), ", "))
+		return nil, NewUsageError("unknown harness %q\n\nSupported: %s\nExample: keylatch setup agent claude-code", args[0], strings.Join(installableIDs(), ", "))
 	}
 	return []harness.Descriptor{d}, nil
 }
@@ -210,7 +210,7 @@ func harnessPresent(d harness.Descriptor, env harness.Env) bool {
 func launchOnlyUsage(w io.Writer, d harness.Descriptor) {
 	exe := d.Executables[0]
 	fmt.Fprintf(w, "%s has no hook mechanism, so Keylatch edits none of its files.\n", d.Name)
-	fmt.Fprintf(w, "Start it through Keylatch instead:\n\n  keylatch launch -- %s\n\n", exe)
+	fmt.Fprintf(w, "Start it through Keylatch instead:\n\n  keylatch run --agent -- %s\n\n", exe)
 	fmt.Fprintln(w, "The session runs as a registered agent: Keylatch serves it placeholders and gateway")
 	fmt.Fprintln(w, "credentials, never the stored values.")
 }

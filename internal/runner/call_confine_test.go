@@ -19,7 +19,7 @@ func registerConfineProvider(t *testing.T) {
 		AuthPlacement:  registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
 		StoragePathTpl: "default/test/confine-demo/default",
 		TrustLevel:     registry.TrustLocalOnly,
-		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGatewayTyped, Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped}},
+		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGateway, Supported: []registry.RuntimeMode{registry.RuntimeGateway}},
 		SecretFields:   []registry.SecretField{{Name: "api_key", Required: true, Sensitive: true}},
 		TestStrategy:   registry.TestStrategy{Kind: "http_get", Endpoint: "https://example.com/health", Expect: registry.TestExpectation{StatusCode: 200}},
 		DenyRoutes:     []string{"GET /v1/keys/**"},

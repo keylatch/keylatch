@@ -94,7 +94,7 @@ func TestHandler_E2E_ValidRequest(t *testing.T) {
 
 	// Register a test template pointing to our mock upstream.
 	// We need to find a route that maps to our mock.
-	// Use sentry which is gateway_typed.
+	// Use sentry which is gateway.
 	_ = upstream // The route will use registry's test strategy URL, not our mock.
 	// For a true e2e, we'd need to override the route's upstream host.
 	// We test the handler with the real registry routes.

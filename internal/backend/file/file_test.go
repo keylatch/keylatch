@@ -55,7 +55,7 @@ func TestFileBackend_NotFound(t *testing.T) {
 // without a keyring returns ErrBootstrapRequired.
 // The file backend production path requires a keyring (OpenWithKeyring).
 // Without a keyring, both Set and Get return ErrBootstrapRequired and direct the
-// user to run 'keylatch bootstrap'.
+// user to run 'keylatch setup'.
 func TestFileBackend_NoKeyring_ReturnsBootstrapRequired(t *testing.T) {
 	b, err := file.Open(file.Options{Dir: t.TempDir()})
 	if err != nil {

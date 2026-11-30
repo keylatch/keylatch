@@ -60,7 +60,7 @@ type GCPSecretManagerBackend struct {
 
 // ErrNoCredentials means neither a service-account credentials file nor
 // ambient credentials were configured.
-var ErrNoCredentials = errors.New("gcp-sm backend: no credentials: store a service-account key with 'keylatch backend login gcp-sm', or set backends.gcpsm.ambient_credentials to true to use Application Default Credentials")
+var ErrNoCredentials = errors.New("gcp-sm backend: no credentials: store a service-account key with 'keylatch setup vault gcp-sm', or set backends.gcpsm.ambient_credentials to true to use Application Default Credentials")
 
 // Open creates and configures a GCPSecretManagerBackend.
 func Open(ctx context.Context, opts Options) (*GCPSecretManagerBackend, error) {

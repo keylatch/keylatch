@@ -8,13 +8,13 @@ description: Using Keylatch with the Gemini CLI agent — detection, BeforeTool 
 Keylatch integrates with the Gemini CLI at two levels:
 
 1. **Auto-detection** — Keylatch detects active Gemini CLI sessions via the `GEMINI_CLI` environment variable.
-2. **BeforeTool hook** — `keylatch install-guard gemini` writes a `BeforeTool` hook to `~/.gemini/settings.json`.
+2. **BeforeTool hook** — `keylatch setup agent gemini` writes a `BeforeTool` hook to `~/.gemini/settings.json`.
 
 ## Quick start
 
 ```bash
 # Install the Gemini exfiltration guard
-keylatch install-guard gemini
+keylatch setup agent gemini
 
 # Verify
 keylatch doctor
@@ -39,9 +39,9 @@ Store your Google AI Studio API key with Keylatch:
 
 ```bash
 # Connect the Google AI Studio provider (creates a 'google-ai' connection)
-keylatch connect google-ai
+keylatch connection add google-ai
 # Or if using the openrouter provider with Google models:
-keylatch connect openrouter
+keylatch connection add openrouter
 ```
 
 ## Running Gemini CLI with Keylatch
@@ -50,7 +50,7 @@ Use `keylatch run` to wrap Gemini CLI invocations in scripts that need additiona
 
 ```bash
 # Inject credentials into the subprocess environment
-keylatch run --clean-env --runtime gateway_typed openrouter -- gemini-cli --model gemini-pro
+keylatch run --clean-env --runtime gateway openrouter -- gemini-cli --model gemini-pro
 
 # Run a script that calls Google AI Studio inside keylatch run
 keylatch run --clean-env openrouter -- bash my-gemini-script.sh
@@ -80,7 +80,7 @@ The hook receives `{"tool_name": "run_shell_command", "tool_input": {"command": 
 ## Install
 
 ```bash
-keylatch install-guard gemini
+keylatch setup agent gemini
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -106,7 +106,7 @@ Status: the hook schemas and deny contracts above follow the vendors' published 
 
 ## Related
 
-- [Gemini CLI harness reference](../../harnesses/gemini-cli.md) — installer details for `keylatch agent install gemini-cli`
+- [Gemini CLI harness reference](../../harnesses/gemini-cli.md) — installer details for `keylatch setup agent gemini-cli`
 - `contrib/agent-guards/gemini/README.md` — the guard script for Gemini CLI
 - [Generic agent guide](generic.md) — universal detection recipe
 - [Integration guides](../index.md) — integration guide index

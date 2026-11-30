@@ -13,7 +13,7 @@ Set the active backend:
 keylatch config set backend <name>
 ```
 
-`KEYLATCH_BACKEND=<name>` selects a backend only while `backend` is unset in `config.json`; the config value wins. `keylatch backend list` prints every backend with its support tier.
+`KEYLATCH_BACKEND=<name>` selects a backend only while `backend` is unset in `config.json`; the config value wins. `keylatch setup vault` prints every backend with its support tier.
 
 ---
 
@@ -50,8 +50,8 @@ asked on a terminal; only the operator's config can allow a plaintext identity f
 ```bash
 export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file   # required: file is not a supported manager
 keylatch config set backend file
-keylatch bootstrap --backend file   # creates ~/.keylatch/vault/ with mode 0700 and initializes keyring
-keylatch connect openrouter api_key YOUR_KEY
+keylatch setup vault file   # creates ~/.keylatch/vault/ with mode 0700 and initializes keyring
+keylatch connection add openrouter
 ```
 
 Override the vault directory:
@@ -80,7 +80,7 @@ Delegates all storage to 1Password via the `op` CLI (version 2+). Keylatch write
 ```bash
 op signin
 keylatch config set backend op
-keylatch connect openrouter api_key YOUR_KEY
+keylatch connection add openrouter
 ```
 
 CI / non-interactive:
@@ -88,7 +88,7 @@ CI / non-interactive:
 ```bash
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 export KEYLATCH_BACKEND=op
-keylatch connect openrouter api_key YOUR_KEY
+keylatch connection add openrouter
 ```
 
 | Env var | Purpose |
@@ -96,7 +96,7 @@ keylatch connect openrouter api_key YOUR_KEY
 | `KEYLATCH_OP_VAULT` | Vault name (default: `Keylatch`) |
 | `KEYLATCH_OP_BIN` | Path to `op` binary (default: PATH) |
 
-For CI, store the service account token with `keylatch backend login op` (see [Backend credentials](#backend-credentials)); an exported `OP_SERVICE_ACCOUNT_TOKEN` is refused unless `backends.op.allow_env_credentials` is `true`.
+For CI, store the service account token with `keylatch setup vault op` (see [Backend credentials](#backend-credentials)); an exported `OP_SERVICE_ACCOUNT_TOKEN` is refused unless `backends.op.allow_env_credentials` is `true`.
 
 **Headless, from a file.** `KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE` names a file that holds the service account token, such as a Docker secret. It must be a regular file that no group or other user can write, owned by the user keylatch runs as or by root. It is checked when the backend opens and read again for each `op` call, so a replaced file is picked up without a restart, and the token reaches `op` only in that process's environment. Setting it together with `OP_SERVICE_ACCOUNT_TOKEN` is refused. The container recipe uses it; see [Container + CLI](../docker.md#1password).
 
@@ -107,9 +107,9 @@ For CI, store the service account token with `keylatch backend login op` (see [B
 Delegates storage to the Bitwarden CLI (`bw`). Works with hosted Bitwarden and self-hosted Vaultwarden instances.
 
 ```bash
-keylatch bw unlock
+keylatch setup vault bitwarden
 keylatch config set backend bw
-keylatch connect openrouter api_key YOUR_KEY
+keylatch connection add openrouter
 ```
 
 | Env var | Purpose |
@@ -126,7 +126,7 @@ keylatch connect openrouter api_key YOUR_KEY
 **Organization collections.** To keep items in an organization's shared collections, give each namespace a collection:
 
 ```bash
-keylatch setup --backend bw --organization-id <org-id> --server https://vault.example.com \
+keylatch setup --headless --backend bw --organization-id <org-id> --server https://vault.example.com \
   --namespace work=Work/infra --namespace ops=Ops
 ```
 
@@ -138,7 +138,7 @@ which stores, in `config.json`:
 
 A path `work/deploy/api_key` is then created with the organization ID and the ID of the collection named `Work/infra` (resolved once per process with `bw list collections --organizationid <org-id>`), and is looked up only in that collection. A namespace with no entry — including `default` — is refused with `ErrNamespaceUnmapped` before any `bw` call. `bw.namespaces` needs `bw.organization_id` and replaces `bw.folder` and `bw.collection`.
 
-**Headless login.** For a gateway with nobody at a prompt (the container image), three files replace `keylatch bw unlock`:
+**Headless login.** For a gateway with nobody at a prompt (the container image), three files replace `keylatch setup vault bitwarden`:
 
 | Env var | File content |
 |---------|--------------|
@@ -148,7 +148,7 @@ A path `work/deploy/api_key` is then created with the organization ID and the ID
 
 The [personal API key](https://bitwarden.com/help/personal-api-key/) logs the CLI in, but the vault stays locked until the master password unlocks it, so all three are needed. When the CLI is not logged in, keylatch runs `bw login --apikey` with the client id and secret in that process's environment only, then `bw unlock --raw --passwordfile <file>`, so `bw` reads the password itself. The session is kept in memory: it is never sealed to `sessions/`, and neither `BW_SESSION` nor a sealed session is read in this mode. When `bw` reports the vault locked (the session expired), keylatch unlocks once more and retries. Each file must be a regular file that no group or other user can write, owned by the user keylatch runs as or by root; it is checked before every read. The container recipe holds them as Docker secrets; see [Container + CLI](../docker.md#bitwarden).
 
-**Session.** `keylatch bw unlock` seals the session token under the vault key (the same key that wraps the keyring) in `sessions/bw.session.enc`, keeps only its expiry beside it, and never writes it in plaintext. The session lasts 1 hour by default; `--ttl` or `bw.session_ttl` (a duration such as `30m`) sets it, up to 8 hours. The gateway holds the token in memory while it runs. `keylatch bw lock` deletes the sealed session and any `sessions/bw.session` plaintext file an earlier version left; `keylatch doctor` fails (`backend.bw_session_file`) while one is present.
+**Session.** `keylatch setup vault bitwarden` seals the session token under the vault key (the same key that wraps the keyring) in `sessions/bw.session.enc`, keeps only its expiry beside it, and never writes it in plaintext. The session lasts 1 hour by default; `--ttl` or `bw.session_ttl` (a duration such as `30m`) sets it, up to 8 hours. The gateway holds the token in memory while it runs. `bw lock` deletes the sealed session and any `sessions/bw.session` plaintext file an earlier version left; `keylatch doctor` fails (`backend.bw_session_file`) while one is present.
 
 ---
 
@@ -157,7 +157,7 @@ The [personal API key](https://bitwarden.com/help/personal-api-key/) logs the CL
 Reads and writes a KV v2 mount (default `secret`) or a KV v1 mount. Every `Get` reads Vault; nothing is cached. A secret is stored under the field `value`; a secret with one string field is read as that field, and one with several fields and no `value` is refused rather than guessed.
 
 ```bash
-keylatch backend login vault                     # token, or AppRole role_id + secret_id
+keylatch setup vault vault                     # token, or AppRole role_id + secret_id
 keylatch config set backends.vault.credential_ref vault
 export KEYLATCH_VAULT_ADDR=https://vault.example.com:8200
 keylatch config set backend vault
@@ -175,7 +175,7 @@ The Vault SDK's own variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_SKIP_VERIF
 ### `aws-sm` — AWS Secrets Manager
 
 ```bash
-keylatch backend login aws-sm                    # access_key_id + secret_access_key
+keylatch setup vault aws-sm                    # access_key_id + secret_access_key
 keylatch config set backends.awssm.credential_ref aws-sm
 export KEYLATCH_AWS_SM_REGION=eu-west-1
 keylatch config set backend aws-sm
@@ -210,14 +210,14 @@ Doppler secret names are upper-case only (letters, digits and `_`), so use names
 
 ## Read-only backends for machine secrets
 
-Two backends read secrets that a team already keeps elsewhere: `sops` (supported) and `bws` (opt-in). Both are read-only: Keylatch never writes to them, and a `keylatch set` against them is refused.
+Two backends read secrets that a team already keeps elsewhere: `sops` (supported) and `bws` (opt-in). Both are read-only: Keylatch never writes to them, and a `keylatch connection add` against them is refused.
 
 ### `bws` — Bitwarden Secrets Manager
 
 A machine account's access token is held by Keylatch and given to the `bws` CLI in the CLI's environment, never on its command line. The CLI runs with a private home directory that is removed when the backend closes, so its state file does not land in your account.
 
 ```bash
-keylatch backend login bws                       # stores the access token wrapped by the KEK
+keylatch setup vault bws                       # stores the access token wrapped by the KEK
 keylatch config set backends.bws.credential_ref bws
 export KEYLATCH_BWS_PROJECT_ID=<project uuid>    # the project this backend reads
 ```
@@ -231,7 +231,7 @@ Writes are refused because `bws secret create` takes the value as an argument, w
 The daemon decrypts a SOPS file in memory with an age identity it holds, returns the one value asked for and wipes the rest; the identity is wiped when the backend closes. The plaintext is never written to disk and no `sops` or `age` binary is run. JSON, YAML and dotenv files are read.
 
 ```bash
-keylatch backend login sops                      # stores the age identity (AGE-SECRET-KEY-1...)
+keylatch setup vault sops                      # stores the age identity (AGE-SECRET-KEY-1...)
 export KEYLATCH_SOPS_FILE=/srv/app/secrets.enc.yaml
 ```
 
@@ -254,18 +254,18 @@ passphrase is never involved:
 
 ```bash
 # 1Password service account (set OP_SERVICE_ACCOUNT_TOKEN in CI)
-keylatch connect openrouter --provider-ref api_key=op://CI-Vault/OpenRouter/api_key
+keylatch connection add openrouter --provider-ref api_key=op://CI-Vault/OpenRouter/api_key
 
 # AWS Secrets Manager (IAM role or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)
-keylatch connect openrouter --provider-ref api_key=aws-sm://us-east-1/openrouter-api-key
+keylatch connection add openrouter --provider-ref api_key=aws-sm://us-east-1/openrouter-api-key
 
 # HashiCorp Vault (VAULT_TOKEN / VAULT_ADDR)
-keylatch connect openrouter --provider-ref api_key=hashivault://secret/openrouter#api_key
+keylatch connection add openrouter --provider-ref api_key=hashivault://secret/openrouter#api_key
 ```
 
 ### Option 2 — file backend with `allow_insecure_file_kek`
 
-On a runner with no OS keyring and no terminal, `keylatch bootstrap` keeps the vault identity in a plaintext file next to the vault only when `allow_insecure_file_kek` is set in the operator's own config file (the default config path under the account's home); no flag or environment variable can set it. Any process on the runner can decrypt the vault, so use it only for throwaway runners, and expect `keylatch doctor` to fail on `backend.kek` there.
+On a runner with no OS keyring and no terminal, `keylatch setup` keeps the vault identity in a plaintext file next to the vault only when `allow_insecure_file_kek` is set in the operator's own config file (the default config path under the account's home); no flag or environment variable can set it. Any process on the runner can decrypt the vault, so use it only for throwaway runners, and expect `keylatch doctor` to fail on `backend.kek` there.
 
 ### Recommendation
 
@@ -275,7 +275,7 @@ vault file in the runner at all — credentials are fetched from a managed secre
 store on demand and never written to disk by keylatch.
 
 **Note**: `KEYLATCH_PASSPHRASE` has no effect on the `file` backend.
-The passphrase env var is not read during bootstrap or credential access.
+The passphrase env var is not read during setup or credential access.
 
 ---
 
@@ -284,10 +284,10 @@ The passphrase env var is not read during bootstrap or credential access.
 Remote backends (`op`, `opconnect`, `vault`, `awssm`, `gcpsm`, `azurekv`, `doppler`, `infisical`, `bws`, `sops`) authenticate with a credential: a service account or Connect token, a Vault token or AppRole, an AWS key pair, a Google credentials file, an Azure client secret, a Doppler token, an Infisical client ID and secret, a Secrets Manager machine-account token, an age identity. Keep it out of the environment:
 
 ```bash
-keylatch backend login vault     # prompts on the terminal, stores it wrapped by the KEK
+keylatch setup vault vault     # prompts on the terminal, stores it wrapped by the KEK
 ```
 
-`backend login` is human-only: it needs an interactive terminal, refuses agent sessions, asks a human to approve the change before it prompts, and takes the value from the prompt, never from a flag or a pipe. It sets `backends.<id>.credential_ref` in the config. The backend reads the stored credential first; a stale variable in the environment does not override it.
+`setup vault <vault>` is human-only: it needs an interactive terminal, refuses agent sessions, asks a human to approve the change before it prompts, and takes the value from the prompt, never from a flag or a pipe. It sets `backends.<id>.credential_ref` in the config. The backend reads the stored credential first; a stale variable in the environment does not override it.
 
 Credentials exported in the environment (`VAULT_TOKEN`, `AWS_ACCESS_KEY_ID`, `DOPPLER_TOKEN`, ...) are refused with an explanation unless the config sets `backends.<id>.allow_env_credentials` to `true`; `keylatch doctor` warns while it is on. Every command Keylatch runs for you (`keylatch run`, the gateway runtimes, the MCP `keylatch_run` tool) starts with these variables and all `KEYLATCH_*` variables removed from its environment, whatever the parent exported.
 
@@ -306,7 +306,7 @@ To migrate credentials from one backend to another:
 
 1. Export from the current backend (or note the values).
 2. `keylatch config set backend <new>`.
-3. Re-connect with `keylatch connect <provider> <field> <value>`.
+3. Re-connect with `keylatch connection add <provider>`.
 
 There is no automated migration — credential values must be re-entered or scripted.
 

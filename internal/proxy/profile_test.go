@@ -7,7 +7,7 @@ import (
 func TestParseProxyProfile_Valid(t *testing.T) {
 	raw := []byte(`{
 		"id": "test-profile",
-		"mode": "gateway_proxy",
+		"mode": "placeholder",
 		"hosts": ["api.openai.com"],
 		"routes": [{
 			"method": "POST",
@@ -32,7 +32,7 @@ func TestParseProxyProfile_Valid(t *testing.T) {
 func TestParseProxyProfile_InvalidTLSMode(t *testing.T) {
 	raw := []byte(`{
 		"id": "bad",
-		"mode": "gateway_proxy",
+		"mode": "placeholder",
 		"hosts": ["api.example.com"],
 		"tls": {"mode": "invalid_mode", "ca_key_storage": "keyring"},
 		"ssrf": {}
@@ -47,7 +47,7 @@ func TestParseProxyProfile_InvalidTLSMode(t *testing.T) {
 func TestParseProxyProfile_InvalidCAKeyStorage(t *testing.T) {
 	raw := []byte(`{
 		"id": "bad",
-		"mode": "gateway_proxy",
+		"mode": "placeholder",
 		"hosts": ["api.example.com"],
 		"tls": {"mode": "local_ca", "ca_key_storage": "plaintext_file"},
 		"ssrf": {}
@@ -61,7 +61,7 @@ func TestParseProxyProfile_InvalidCAKeyStorage(t *testing.T) {
 
 func TestValidateProxyProfile_EmptyHosts(t *testing.T) {
 	p := ProxyProfile{
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{},
 		SSRF:  ProxySsrf{DenyPrivateRanges: true, ResolveAndVerifyEachRequest: true},
 	}
@@ -73,7 +73,7 @@ func TestValidateProxyProfile_EmptyHosts(t *testing.T) {
 
 func TestValidateProxyProfile_SSRFFlagsRequired(t *testing.T) {
 	p := ProxyProfile{
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.openai.com"},
 		SSRF:  ProxySsrf{DenyPrivateRanges: false, ResolveAndVerifyEachRequest: false},
 	}
@@ -85,7 +85,7 @@ func TestValidateProxyProfile_SSRFFlagsRequired(t *testing.T) {
 
 func TestValidateProxyProfile_InvalidSecretTemplate(t *testing.T) {
 	p := ProxyProfile{
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.openai.com"},
 		Routes: []ProxyRoute{
 			{

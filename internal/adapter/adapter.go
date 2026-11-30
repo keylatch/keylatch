@@ -1,4 +1,4 @@
-// Package adapter holds the sessions of tier D4. A session names one database
+// Package adapter holds the sessions of the adapter runtime. A session names one database
 // the connection's template binds, issues the token the child uses as its
 // password, and serves the child's connections through a protocol adapter that
 // authenticates upstream with the stored credential.

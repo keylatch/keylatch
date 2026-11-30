@@ -23,25 +23,25 @@ func buildTmpl(preferred registry.RuntimeMode, supported ...registry.RuntimeMode
 
 func TestResolve_ExplicitModeMatch(t *testing.T) {
 	tmpl := buildTmpl(
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewaySDK,
+		registry.RuntimeGateway,
+		registry.RuntimeGateway,
+		registry.RuntimeMinted,
 	)
 	req := runtime.ResolveRequest{
-		RequestedMode:  runtime.RuntimeGatewaySDK,
+		RequestedMode:  runtime.RuntimeGateway,
 		ConnectionSlug: "openrouter",
 	}
 	d, err := runtime.Resolve(context.Background(), req, tmpl)
 	require.NoError(t, err)
-	assert.Equal(t, runtime.RuntimeGatewaySDK, d.Mode)
+	assert.Equal(t, runtime.RuntimeGateway, d.Mode)
 	assert.Equal(t, "explicit request", d.Reason)
 }
 
 func TestResolve_UnsupportedModeReturnsError(t *testing.T) {
-	// Provider only supports gateway_typed; caller asks for minted.
+	// Provider only supports the gateway; caller asks for minted.
 	tmpl := buildTmpl(
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewayTyped,
+		registry.RuntimeGateway,
+		registry.RuntimeGateway,
 	)
 	req := runtime.ResolveRequest{
 		RequestedMode:  runtime.RuntimeMinted,
@@ -55,28 +55,15 @@ func TestResolve_UnsupportedModeReturnsError(t *testing.T) {
 
 func TestResolve_DefaultFallsBackToPreferred(t *testing.T) {
 	tmpl := buildTmpl(
-		registry.RuntimeGatewaySDK,
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewaySDK,
+		registry.RuntimeGateway,
+		registry.RuntimeGateway,
+		registry.RuntimeMinted,
 	)
 	req := runtime.ResolveRequest{ConnectionSlug: "openrouter"}
 	d, err := runtime.Resolve(context.Background(), req, tmpl)
 	require.NoError(t, err)
-	assert.Equal(t, runtime.RuntimeGatewaySDK, d.Mode)
+	assert.Equal(t, runtime.RuntimeGateway, d.Mode)
 	assert.Equal(t, "provider preferred", d.Reason)
-}
-
-func TestResolve_FallbackHierarchyWhenNoPreferred(t *testing.T) {
-	// No preferred set, only gateway_proxy supported.
-	tmpl := buildTmpl(
-		"", // no preferred
-		registry.RuntimeGatewayProxy,
-	)
-	req := runtime.ResolveRequest{ConnectionSlug: "legacy"}
-	d, err := runtime.Resolve(context.Background(), req, tmpl)
-	require.NoError(t, err)
-	assert.Equal(t, runtime.RuntimeGatewayProxy, d.Mode)
-	assert.Equal(t, "fallback hierarchy", d.Reason)
 }
 
 func TestResolve_NoSupportedModesReturnsError(t *testing.T) {
@@ -87,19 +74,31 @@ func TestResolve_NoSupportedModesReturnsError(t *testing.T) {
 	assert.True(t, errors.Is(err, runtime.ErrModeNotSupported))
 }
 
-func TestResolve_FallbackHierarchyOrder(t *testing.T) {
-	// Only minted and gateway_proxy are supported.
-	// Hierarchy prefers minted before gateway_proxy.
+func TestResolve_FallbackHierarchyWhenNoPreferred(t *testing.T) {
+	// No preferred set, only placeholder supported.
 	tmpl := buildTmpl(
-		"",
-		registry.RuntimeGatewayProxy,
-		registry.RuntimeMinted,
+		"", // no preferred
+		registry.RuntimePlaceholder,
 	)
-	req := runtime.ResolveRequest{ConnectionSlug: "aws"}
+	req := runtime.ResolveRequest{ConnectionSlug: "registry"}
 	d, err := runtime.Resolve(context.Background(), req, tmpl)
 	require.NoError(t, err)
+	assert.Equal(t, runtime.RuntimePlaceholder, d.Mode)
+	assert.Equal(t, "fallback hierarchy", d.Reason)
+}
+
+func TestResolve_FallbackHierarchyOrder(t *testing.T) {
+	// The gateway comes before minted, and minted before placeholder.
+	tmpl := buildTmpl("", registry.RuntimePlaceholder, registry.RuntimeMinted)
+	d, err := runtime.Resolve(context.Background(), runtime.ResolveRequest{ConnectionSlug: "aws"}, tmpl)
+	require.NoError(t, err)
 	assert.Equal(t, runtime.RuntimeMinted, d.Mode,
-		"minted must be selected before gateway_proxy in the fallback hierarchy")
+		"minted must be selected before placeholder in the fallback hierarchy")
+
+	tmpl = buildTmpl("", registry.RuntimeMinted, registry.RuntimeGateway)
+	d, err = runtime.Resolve(context.Background(), runtime.ResolveRequest{ConnectionSlug: "aws"}, tmpl)
+	require.NoError(t, err)
+	assert.Equal(t, runtime.RuntimeGateway, d.Mode)
 }
 
 // TestRuntimeDefaultsToTemplate checks that an empty --runtime lets the
@@ -107,7 +106,7 @@ func TestResolve_FallbackHierarchyOrder(t *testing.T) {
 func TestRuntimeDefaultsToTemplate(t *testing.T) {
 	tmpl := buildTmpl(
 		registry.RuntimeMinted,
-		registry.RuntimeGatewayTyped,
+		registry.RuntimeGateway,
 		registry.RuntimeMinted,
 	)
 	d, err := runtime.Resolve(context.Background(), runtime.ResolveRequest{ConnectionSlug: "github-app"}, tmpl)
@@ -117,62 +116,49 @@ func TestRuntimeDefaultsToTemplate(t *testing.T) {
 	assert.Equal(t, runtime.DeliveryProviderEphemeral, d.CredentialShape)
 }
 
-// TestDirectBrokeredIsRenamed checks that the old name is refused with a
-// pointer to the new one.
-func TestDirectBrokeredIsRenamed(t *testing.T) {
-	tmpl := buildTmpl(
-		registry.RuntimeMinted,
-		registry.RuntimeMinted,
-	)
-	_, err := runtime.Resolve(context.Background(), runtime.ResolveRequest{RequestedMode: runtime.RuntimeMode("direct_brokered")}, tmpl)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, runtime.ErrModeRemoved))
-	assert.Contains(t, err.Error(), "--runtime minted")
-}
-
-// TestClassicSandboxedRemoved verifies that direct_classic_sandboxed is gone
-// without an alias: it is not a runtime mode and a request for it is not served.
-func TestClassicSandboxedRemoved(t *testing.T) {
-	for _, m := range runtime.AllModes {
-		assert.NotEqual(t, "direct_classic_sandboxed", string(m))
+// TestRetiredModeNamesAreUnknown checks that a name that is no longer a mode is
+// not served and gets no replacement hint. The names are assembled so this
+// file does not carry them as literals.
+func TestRetiredModeNamesAreUnknown(t *testing.T) {
+	retired := []string{
+		"gateway_" + "typed", "gateway_" + "sdk", "gateway_" + "proxy",
+		"direct_" + "classic", "direct_" + "brokered", "direct_" + "classic_sandboxed",
 	}
-	tmpl := buildTmpl(
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewayTyped,
-	)
-	req := runtime.ResolveRequest{
-		RequestedMode:  runtime.RuntimeMode("direct_classic_sandboxed"),
-		ConnectionSlug: "legacy",
+	tmpl := buildTmpl(registry.RuntimeGateway, registry.RuntimeGateway)
+	for _, name := range retired {
+		_, err := runtime.Resolve(context.Background(),
+			runtime.ResolveRequest{RequestedMode: runtime.RuntimeMode(name), ConnectionSlug: "legacy"}, tmpl)
+		require.Error(t, err, name)
+		assert.True(t, errors.Is(err, runtime.ErrModeNotSupported), name)
+		assert.Equal(t, runtime.ErrModeNotSupported.Error(), err.Error(), "no hint text for %s", name)
+		for _, m := range runtime.AllModes {
+			assert.NotEqual(t, name, string(m))
+		}
 	}
-	_, err := runtime.Resolve(context.Background(), req, tmpl)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, runtime.ErrModeNotSupported))
-	assert.False(t, errors.Is(err, runtime.ErrModeRemoved), "no removal alias is kept")
 }
 
 // TestRuntimeList locks the runtime modes that exist.
 func TestRuntimeList(t *testing.T) {
 	assert.Equal(t, []runtime.RuntimeMode{
-		runtime.RuntimeGatewayTyped,
-		runtime.RuntimeGatewaySDK,
+		runtime.RuntimeGateway,
+		runtime.RuntimePlaceholder,
+		runtime.RuntimeAdapter,
 		runtime.RuntimeMinted,
-		runtime.RuntimeGatewayProxy,
+		runtime.RuntimeContained,
 	}, runtime.AllModes)
+	assert.NotContains(t, runtime.AllModes, runtime.RuntimeRaw, "raw is internal and never user-facing")
 }
 
-// TestResolve_RemovedDirectClassicReturnsErrModeRemoved verifies that
-// requesting direct_classic (removed) returns ErrModeRemoved.
-func TestResolve_RemovedDirectClassicReturnsErrModeRemoved(t *testing.T) {
-	tmpl := buildTmpl(
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewayTyped,
-	)
-	req := runtime.ResolveRequest{
-		RequestedMode:  runtime.RuntimeMode("direct_classic"),
-		ConnectionSlug: "legacy",
+// TestResolve_UnavailableProviderIsRefusedWithItsReason verifies that a
+// template that says no runtime serves it is refused whatever mode is asked
+// for, and that the error carries the template's reason.
+func TestResolve_UnavailableProviderIsRefusedWithItsReason(t *testing.T) {
+	tmpl := buildTmpl(registry.RuntimeGateway, registry.RuntimeGateway)
+	tmpl.Unavailable = "no runtime can serve it"
+	for _, requested := range []runtime.RuntimeMode{"", runtime.RuntimeGateway} {
+		_, err := runtime.Resolve(context.Background(), runtime.ResolveRequest{RequestedMode: requested}, tmpl)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, runtime.ErrProviderUnavailable))
+		assert.Contains(t, err.Error(), "no runtime can serve it")
 	}
-	_, err := runtime.Resolve(context.Background(), req, tmpl)
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, runtime.ErrModeRemoved),
-		"direct_classic must return ErrModeRemoved")
 }

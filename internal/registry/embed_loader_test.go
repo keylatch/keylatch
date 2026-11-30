@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -28,7 +29,7 @@ storage_path_tpl: "{{.Namespace}}/test/test-provider/{{.Account}}"
 trust_level: 0
 
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 
 test_strategy:
   kind: http_get
@@ -89,7 +90,7 @@ func TestEmbedLoader_AllExistingYAML(t *testing.T) {
 }
 
 // A template file must not be able to declare a user-defined endpoint: custom
-// secrets exist only through `keylatch secret add`.
+// secrets exist only through `keylatch connection add --custom`.
 func TestEmbedLoader_RejectsCustomEndpointInTemplateFile(t *testing.T) {
 	memFS := fstest.MapFS{
 		"custom.yaml": {Data: []byte(validMinimalTemplate + `
@@ -111,5 +112,25 @@ func TestValidateTemplateBytes_RejectsUnsupportedAuthPlacement(t *testing.T) {
 		loader := &registry.EmbedLoader{FS: fstest.MapFS{"t.yaml": {Data: []byte(tmpl)}}, Tier: registry.TierCore}
 		_, err := loader.LoadAll(context.Background())
 		require.Error(t, err, in)
+	}
+}
+
+// TestValidateTemplateBytes_RetiredRuntimeNamesFail verifies that a template
+// naming a runtime that is no longer one fails validation, with no alias. The
+// names are assembled so this file does not carry them.
+func TestValidateTemplateBytes_RetiredRuntimeNamesFail(t *testing.T) {
+	require.NoError(t, registry.ValidateTemplateBytes([]byte(validMinimalTemplate)))
+	for _, name := range []string{"gateway_" + "sdk", "gateway_" + "typed", "gateway_" + "proxy", "direct_" + "classic"} {
+		tmpl := strings.ReplaceAll(validMinimalTemplate, "preferred: gateway", "preferred: "+name)
+		require.NotEqual(t, validMinimalTemplate, tmpl, "the fixture must name a preferred runtime")
+		tmpl = strings.ReplaceAll(tmpl, "- gateway", "- "+name)
+		require.Error(t, registry.ValidateTemplateBytes([]byte(tmpl)), "preferred: %s", name)
+		loader := &registry.EmbedLoader{FS: fstest.MapFS{"t.yaml": {Data: []byte(tmpl)}}, Tier: registry.TierCore}
+		_, err := loader.LoadAll(context.Background())
+		require.Error(t, err, name)
+	}
+	for _, name := range []string{"gateway", "placeholder", "adapter", "minted", "contained"} {
+		tmpl := strings.ReplaceAll(validMinimalTemplate, "preferred: gateway", "preferred: "+name)
+		require.NoError(t, registry.ValidateTemplateBytes([]byte(tmpl)), "preferred: %s", name)
 	}
 }

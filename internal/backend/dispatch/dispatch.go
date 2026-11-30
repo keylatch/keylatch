@@ -62,7 +62,7 @@ func Select(ctx context.Context, cfg config.Config, env llmcontext.Lookup) (back
 
 // ClearCached clears the cached backend instance so the next call to Select
 // will re-resolve the backend. Used by production commands that switch the
-// active backend (e.g. keylatch keychain, keylatch op, keylatch bw).
+// active backend (for example the keychain, 1Password or Bitwarden vault chosen with `keylatch setup vault`).
 //
 // NOT goroutine-safe against concurrent Select() calls. Callers must ensure
 // no Select() is in flight before calling ClearCached.

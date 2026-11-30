@@ -53,12 +53,13 @@ func TestLaunchIssuesTicket(t *testing.T) {
 	withInteractiveStdin(t, true)
 	t.Setenv(launchHelperEnv, "1")
 
-	cmd := newLaunchCmd()
+	cmd := newRunTreeCmd()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SetIn(strings.NewReader(""))
-	cmd.SetArgs([]string{"--harness", "claude-code", "--", os.Args[0], "-test.run=^TestLaunchHelperProcess$"})
+	fakeHarnessOnPath(t, "claude")
+	cmd.SetArgs([]string{"--agent", "claude-code"})
 	require.NoError(t, cmd.ExecuteContext(context.Background()), out.String())
 
 	var line string
@@ -123,7 +124,7 @@ func TestLaunchRefusesInsideAgent(t *testing.T) {
 	withInteractiveStdin(t, true)
 
 	run := func(args ...string) error {
-		cmd := newLaunchCmd()
+		cmd := newRunTreeCmd()
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetErr(&bytes.Buffer{})
 		cmd.SetArgs(args)
@@ -131,7 +132,7 @@ func TestLaunchRefusesInsideAgent(t *testing.T) {
 	}
 
 	t.Setenv("CLAUDECODE", "1")
-	err := run("--", "claude")
+	err := run("--agent", "claude-code")
 	var cliErr *CLIError
 	require.ErrorAs(t, err, &cliErr)
 	require.Equal(t, exitcode.SecurityBlock, cliErr.Code)
@@ -139,13 +140,13 @@ func TestLaunchRefusesInsideAgent(t *testing.T) {
 	t.Setenv("CLAUDECODE", "")
 
 	withInteractiveStdin(t, false)
-	require.ErrorAs(t, run("--", "claude"), &cliErr)
+	require.ErrorAs(t, run("--agent", "claude-code"), &cliErr)
 	require.Equal(t, exitcode.SecurityBlock, cliErr.Code)
 
 	withInteractiveStdin(t, true)
-	require.ErrorAs(t, run("--", "vim"), &cliErr)
+	require.ErrorAs(t, run("--agent", "vim"), &cliErr)
 	require.Equal(t, exitcode.UserError, cliErr.Code)
-	require.ErrorAs(t, run("--harness", "emacs", "--", "claude"), &cliErr)
+	require.ErrorAs(t, run("--agent", "emacs"), &cliErr)
 	require.Equal(t, exitcode.UserError, cliErr.Code)
 
 	_, err = os.Stat(paths.SessionTicketKey(llmcontext.DefaultLookup))
@@ -171,14 +172,6 @@ func TestLoadOrCreateTicketKey(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestResolveLaunchHarness(t *testing.T) {
-	for flag, want := range map[string]string{"": "claude-code", "codex": "codex"} {
-		got, err := resolveLaunchHarness(flag, "/usr/local/bin/claude")
-		require.NoError(t, err)
-		require.Equal(t, want, got)
-	}
-}
-
 func TestDoctorJSONReportsAgentSession(t *testing.T) {
 	isolatedLaunchEnv(t)
 	t.Setenv("CLAUDECODE", "1")
@@ -191,4 +184,17 @@ func TestDoctorJSONReportsAgentSession(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(out, &v1))
 	require.Equal(t, doctor.AgentSession{Detected: true, Signals: []string{"CLAUDECODE"}, Harness: "claude-code"}, v1.AgentSession)
+}
+
+// fakeHarnessOnPath puts an executable named name on PATH that runs the helper
+// process of this test binary, so run --agent starts it as the harness.
+func fakeHarnessOnPath(t *testing.T, name string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake harness is a shell script")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\nexec '" + os.Args[0] + "' -test.run='^TestLaunchHelperProcess$'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/machinecert"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -321,7 +322,7 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 	// The policy decides every machine call like any other: the connection's
 	// document must list machine callers, and the domain is the namespace.
 	if d := enforce.New(part.env).Decide(ctx, enforce.Request{
-		Connection: c.Connection, Action: "call", Caller: callerkind.Machine, Namespace: rec.Domain, Tier: "D2",
+		Connection: c.Connection, Action: "call", Caller: callerkind.Machine, Namespace: rec.Domain, Runtime: string(policy.RuntimeGateway),
 	}); !d.Allow || d.ApprovalRequired || d.Approval == "ask" || d.Approval == "presence" {
 		reason := d.Reason
 		if reason == "" {
@@ -331,11 +332,12 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound
 	}
 	var src secretStore = part.store
-	if part.syncStore != nil {
-		src = part.syncStore
+	if part.sourceStore != nil {
+		src = part.sourceStore
 	}
 	// The domain is the certificate's, never the request's.
-	path := connections.SecretFieldPath(rec.Domain, tmpl.Category, c.Connection, tmpl.SecretFields[0].Name)
+	field, _ := tmpl.CredentialField() // a template with no secret field was refused above
+	path := connections.SecretFieldPath(rec.Domain, tmpl.Category, c.Connection, field.Name)
 	cred, _, err := src.Get(ctx, path)
 	if err != nil {
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound

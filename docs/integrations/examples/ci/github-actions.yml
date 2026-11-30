@@ -26,12 +26,12 @@ jobs:
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Bootstrap Keylatch
-        run: keylatch bootstrap --backend op
+      - name: Set up Keylatch
+        run: keylatch setup --headless --backend op
 
       - name: Connect the provider by reference
         run: |
-          keylatch connect openrouter --non-interactive \
+          keylatch connection add openrouter --non-interactive \
             --provider-ref api_key=op://CI/OpenRouter/api_key
 
       - name: Verify Keylatch setup
@@ -41,6 +41,6 @@ jobs:
         run: |
           keylatch run \
             --clean-env \
-            --runtime gateway_typed \
+            --runtime gateway \
             openrouter \
             -- python3 docs/integrations/examples/python/fetch_data.py

@@ -27,23 +27,23 @@ func TestRuntimeModeLLM_S817(t *testing.T) {
 		"db.dump",
 	}
 	runtimes := []string{
-		"gateway_typed",
-		"gateway_sdk",
+		"gateway",
+		"placeholder",
 		"minted",
-		"gateway_proxy",
+		"adapter",
 	}
 
-	// Policy: deny gateway_sdk in LLM sessions, allow others.
+	// Policy: deny the placeholder runtime in LLM sessions, allow others.
 	ruleWithLLMSessions := policy.Rule{
 		ID:           "llm-runtime-rule",
 		Actor:        "*",
 		Connections:  []string{"*"},
 		Capabilities: []string{"inject"},
 		LLMSessions: map[string]string{
-			"gateway_sdk":   "deny",
-			"gateway_typed": "allow",
-			"minted":        "allow",
-			"gateway_proxy": "allow",
+			"gateway":     "allow",
+			"placeholder": "deny",
+			"minted":      "allow",
+			"adapter":     "allow",
 		},
 	}
 	p := policy.Policy{
@@ -84,10 +84,10 @@ func TestRuntimeModeLLM_S817(t *testing.T) {
 		wantDenyReason string
 	}
 	injectExpectations := []expectation{
-		{runtime: "gateway_typed", wantAllow: true, wantApproval: false},
-		{runtime: "gateway_sdk", wantAllow: false, wantDenyReason: "runtime gateway_sdk denied by rule.LLMSessions"},
+		{runtime: "gateway", wantAllow: true, wantApproval: false},
+		{runtime: "placeholder", wantAllow: false, wantDenyReason: "runtime placeholder denied by rule.LLMSessions"},
 		{runtime: "minted", wantAllow: true, wantApproval: false},
-		{runtime: "gateway_proxy", wantAllow: true, wantApproval: false},
+		{runtime: "adapter", wantAllow: true, wantApproval: false},
 	}
 
 	for _, actor := range actors {

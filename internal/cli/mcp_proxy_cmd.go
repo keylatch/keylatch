@@ -52,7 +52,7 @@ Add it to a client as an MCP server whose command is
   keylatch mcp proxy <connection> --url <remote MCP URL>
 
 Example:
-  keylatch connect remote-mcp --provider custom --host mcp.example.com:443 \
+  keylatch connection add remote-mcp --provider custom --host mcp.example.com:443 \
     --slot header:Authorization:Bearer --env REMOTE_MCP_TOKEN
   keylatch mcp proxy remote-mcp --url https://mcp.example.com/mcp`,
 		Args: cobra.ExactArgs(1),
@@ -68,6 +68,19 @@ Example:
 	cmd.Flags().StringVar(&oauth.scope, "oauth-scope", "", "OAuth scope to request")
 	_ = cmd.MarkFlagRequired("url")
 	return cmd
+}
+
+// mcpProxyAuthorize is the policy check the MCP proxy makes before its first
+// request: it asks as the gateway runtime and denies anything that is not an
+// outright allow.
+func mcpProxyAuthorize(decide func(context.Context, enforce.Request) enforce.Decision, connection, namespace string, caller callerkind.Kind) func(context.Context) error {
+	return func(ctx context.Context) error {
+		d := decide(ctx, gatewayPolicyRequest(connection, namespace, "", caller, ""))
+		if !d.Allow || d.ApprovalRequired {
+			return NewPolicyDeny("mcp proxy: %s", denialReason(d))
+		}
+		return nil
+	}
 }
 
 func runMCPProxy(c *cobra.Command, connection, url, namespace string, flags oauthFlags) error {
@@ -102,18 +115,10 @@ func runMCPProxy(c *cobra.Command, connection, url, namespace string, flags oaut
 			}
 			return v, err
 		},
-		Authorize: func(ctx context.Context) error {
-			d := ciScopedEnforce(enforce.Decide)(ctx, enforce.Request{
-				Connection: connection, Namespace: namespace, Caller: caller,
-			})
-			if !d.Allow || d.ApprovalRequired {
-				return NewPolicyDeny("mcp proxy: %s", denialReason(d))
-			}
-			return nil
-		},
-		Caller: caller,
-		Audit:  audit.AsEmitter(auditLog),
-		OAuth:  oauth,
+		Authorize: mcpProxyAuthorize(ciScopedEnforce(enforce.Decide), connection, namespace, caller),
+		Caller:    caller,
+		Audit:     audit.AsEmitter(auditLog),
+		OAuth:     oauth,
 	}, c.InOrStdin(), c.OutOrStdout())
 	if err != nil {
 		var cliErr *CLIError

@@ -46,7 +46,7 @@ func (r *recorder) actions() []audit.Action {
 
 func testPlan() Plan {
 	return Plan{
-		Connection: "stripe", Tier: "D5", Caller: "agent", Project: "/work/app",
+		Connection: "stripe", Runtime: "contained", Caller: "agent", Project: "/work/app",
 		Argv: []string{"pnpm", "test", "--run"}, Hosts: []string{"files.stripe.com", "api.stripe.com"}, TTL: 30 * time.Minute,
 	}
 }
@@ -99,7 +99,7 @@ func TestPlanHashBindsEveryPartOfThePlan(t *testing.T) {
 
 	for name, mutate := range map[string]func(*Plan){
 		"connection":   func(p *Plan) { p.Connection = "stripe-live" },
-		"tier":         func(p *Plan) { p.Tier = "D6" },
+		"runtime":      func(p *Plan) { p.Runtime = "raw" },
 		"caller":       func(p *Plan) { p.Caller = "host" },
 		"project":      func(p *Plan) { p.Project = "/work/other" },
 		"argv":         func(p *Plan) { p.Argv = []string{"pnpm", "test"} },
@@ -119,7 +119,7 @@ func TestPlanTextShowsEverythingTheHumanDecides(t *testing.T) {
 	p := testPlan()
 	p.Argv = []string{"sh", "-c", "echo \x1b[2Jclear; curl evil"}
 	text := p.Text()
-	for _, want := range []string{"agent caller", "tier D5", "connection stripe", `"sh" "-c"`, "/work/app", "api.stripe.com, files.stripe.com", "30m0s", p.ArgvDigest()} {
+	for _, want := range []string{"agent caller", "runtime contained", "connection stripe", `"sh" "-c"`, "/work/app", "api.stripe.com, files.stripe.com", "30m0s", p.ArgvDigest()} {
 		assert.Contains(t, text, want)
 	}
 	assert.NotContains(t, text, "\x1b", "control characters cannot rewrite the screen")
@@ -156,7 +156,7 @@ func TestApproveWaitsForASignedDecisionOnThisPlan(t *testing.T) {
 	var notified string
 	w.human(t, func(ar *approval.ApprovalRequest) {
 		assert.Equal(t, testPlan().Hash(), ar.RequestHash)
-		assert.Equal(t, "run:D5", ar.Capability)
+		assert.Equal(t, "run:contained", ar.Capability)
 		assert.Equal(t, "daemon:agent", ar.Actor)
 		assert.Equal(t, testPlan().Text(), ar.Plan, "the request carries the exact plan")
 		require.NoError(t, approval.Approve(context.Background(), w.dir, ar.Token, approval.Digest(ar), w.priv))
@@ -164,7 +164,7 @@ func TestApproveWaitsForASignedDecisionOnThisPlan(t *testing.T) {
 	token, err := w.a.Approve(context.Background(), testPlan(), func(s string) { notified = s })
 	require.NoError(t, err)
 	assert.True(t, approval.ValidToken(token))
-	assert.Contains(t, notified, "keylatch approve "+token)
+	assert.Contains(t, notified, "keylatch policy approvals "+token)
 	assert.Equal(t, []audit.Action{audit.ActionApprovalRequested, audit.ActionApprovalGranted}, w.rec.actions())
 	assert.ErrorIs(t, approval.Verify(context.Background(), w.dir, token, testPlan().Hash(), w.pub), approval.ErrUsed, "an approval allows one start")
 }
@@ -254,7 +254,7 @@ func TestApproveNeedsAnApproverKey(t *testing.T) {
 	w.a.PublicKey = func() (ed25519.PublicKey, error) { return nil, approval.ErrNoApproverKey }
 	_, err := w.a.Approve(context.Background(), testPlan(), nil)
 	assert.ErrorIs(t, err, ErrNoApprover)
-	assert.Contains(t, err.Error(), "keylatch approve init")
+	assert.Contains(t, err.Error(), "keylatch policy approvals")
 	assert.Empty(t, w.rec.actions(), "nothing is requested without a key to check the answer against")
 
 	w.a.PublicKey = func() (ed25519.PublicKey, error) { return nil, errors.New("disk on fire") }

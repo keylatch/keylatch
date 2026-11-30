@@ -98,7 +98,7 @@ func TestWindowsInstallFreshHost(t *testing.T) {
 		t.Fatalf("service arguments = %s", got)
 	}
 	// The secure-prompt helper is an on-demand LocalSystem service that only the
-	// keylatch service may start.
+	// keylatch broker service may start.
 	helper := host.created[1]
 	if helper.Name != WindowsPromptServiceName || helper.Account != "LocalSystem" || !helper.OnDemand || strings.Join(helper.Args, " ") != PromptServiceArg {
 		t.Fatalf("prompt service = %+v", helper)

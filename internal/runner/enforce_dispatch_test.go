@@ -32,7 +32,7 @@ func (d *recordingDriver) Run(_ context.Context, req runner.ExecRequest, _ regis
 func enforcedRunner(drv runner.Driver, fn func(context.Context, enforce.Request) enforce.Decision) runner.DispatchRunner {
 	return runner.DispatchRunner{
 		Enforce: fn,
-		Drivers: map[string]runner.Driver{string(runtime.RuntimeGatewayTyped): drv},
+		Drivers: map[string]runner.Driver{string(runtime.RuntimeGateway): drv},
 	}
 }
 
@@ -41,7 +41,7 @@ func enforcedRequest() runner.ExecRequest {
 		ConnectionSlug:       "anthropic",
 		Command:              []string{"sh", "-c", "true"},
 		ExtraAllowedPrefixes: []string{"sh"},
-		Runtime:              string(runtime.RuntimeGatewayTyped),
+		Runtime:              string(runtime.RuntimeGateway),
 		Caller:               callerkind.Agent,
 		Stderr:               &strings.Builder{},
 	}
@@ -52,7 +52,7 @@ func TestDispatchAsksPolicyBeforeTheDriver(t *testing.T) {
 	drv := &recordingDriver{}
 	dr := enforcedRunner(drv, func(_ context.Context, r enforce.Request) enforce.Decision {
 		asked = r
-		return enforce.Decision{Reason: "no policy for anthropic: run `keylatch policy init`"}
+		return enforce.Decision{Reason: "no policy for anthropic: run `keylatch setup`"}
 	})
 
 	receipt, err := dr.Run(context.Background(), enforcedRequest())
@@ -65,7 +65,7 @@ func TestDispatchAsksPolicyBeforeTheDriver(t *testing.T) {
 	assert.Equal(t, enforce.Request{
 		Connection: "anthropic",
 		Action:     "inject",
-		Runtime:    string(runtime.RuntimeGatewayTyped),
+		Runtime:    string(runtime.RuntimeGateway),
 		Caller:     callerkind.Agent,
 		Command:    []string{"sh", "-c", "true"},
 	}, asked)
@@ -131,7 +131,7 @@ func TestRunTokenCarriesCallerKind(t *testing.T) {
 		t.Run(string(tc.caller), func(t *testing.T) {
 			storePath := filepath.Join(t.TempDir(), "tokens.json")
 			srv := &mockTypedServer{addr: "127.0.0.1:7878", running: true}
-			d := runner.NewGatewayTypedDriver(srv, newSigningKey(t), storePath)
+			d := runner.NewGatewayDriver(srv, newSigningKey(t), storePath)
 
 			req := enforcedRequest()
 			req.Caller = tc.caller

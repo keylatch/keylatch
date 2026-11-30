@@ -21,10 +21,10 @@ caller kind. The answer comes from the first source that applies:
    allows; only an explicit `"default_deny": false` allows.
 3. **The fallback document**, `policy.d/_default.json` (connection `*`).
 4. Otherwise the request is denied with
-   ``no policy for <connection>: run `keylatch policy init` ``.
+   ``no policy for <connection>: run `keylatch setup` ``.
 
 A policy file that cannot be read denies. A denial can be overridden only by a
-grant that was issued with a human presence proof (`keylatch grant create`);
+grant that was issued with a human presence proof (`keylatch policy allow`);
 a grant written without one is ignored.
 
 `policy.json` patterns match exactly unless they end in `*`: `pnpm test` does
@@ -66,7 +66,7 @@ nothing a policy author writes is silently ignored.
   "max_ttl": "15m",
   "capabilities": ["inject", "openrouter.*"],
   "callers": {
-    "agent": { "allow": true, "runtimes": ["gateway_typed", "gateway_sdk"], "exe": ["python3"] },
+    "agent": { "allow": true, "runtimes": ["gateway", "gateway"], "exe": ["python3"] },
     "service": { "allow": true, "units": ["deploy.service"] },
     "human": { "allow": true },
     "host": "deny"
@@ -87,7 +87,7 @@ nothing a policy author writes is silently ignored.
 Examples are in `examples/policy.d/`: `default.json` (the fallback: humans
 only), `agent-gateway-only.json`, `service-only.json` and `human-only.json`.
 
-## Tiers, hosts, egress, filesystem and approval
+## Runtimes, hosts, egress, filesystem and approval
 
 A document can say more than who may use a connection. Every key below is
 optional, and a document without them keeps the meaning above.
@@ -100,24 +100,26 @@ optional, and a document without them keeps the meaning above.
   "egress": { "allow": ["registry.npmjs.org"], "deny_private_ranges": true },
   "fs": { "write": ["${project}"], "read": ["${project}", "${toolchain_caches}"], "deny": ["~/.ssh", "${keylatch_state}"] },
   "commands": [
-    { "match": ["/usr/bin/pnpm", "test", "**"], "tiers": ["D3", "D4"] },
-    { "match": ["/usr/bin/make", "build"], "tiers": ["D5"], "exe_sha256": "<64 hex digits>" }
+    { "match": ["/usr/bin/pnpm", "test", "**"], "runtimes": ["placeholder", "adapter"] },
+    { "match": ["/usr/bin/make", "build"], "runtimes": ["contained"], "exe_sha256": "<64 hex digits>" }
   ],
   "callers": {
-    "agent": { "allow": true, "tiers": ["D2", "D3", "D5"], "approval": "auto_if_contained", "ttl": "15m", "max_requests": 500 },
+    "agent": { "allow": true, "runtimes": ["gateway", "placeholder", "contained"], "approval": "auto_if_contained", "ttl": "15m", "max_requests": 500 },
     "human": { "allow": true }
   }
 }
 ```
 
-- `tiers` lists the delivery tiers (D1 action, D2 gateway, D3 placeholder, D4 adapter, D5 contained raw
-  value, D6 uncontained raw value) a kind may use. Without it an agent or host gets D1 to D4, a service D1
-  to D5 and a human D1 to D6. D6 is for humans only. A request names a tier and is denied when it is not
-  listed, with the allowed ones in the reason.
-- `approval` is `auto`, `ask`, `auto_if_contained`, `presence_for_D6` or `presence`. The default is
-  `auto_if_contained` for agents and hosts, `presence_for_D6` for humans and `auto` for services.
-  Containment is the approval for D1 to D4. D5 holds the real value, so it needs an approval unless a
-  command rule pins the exact command, and D6 always needs a human present.
+- `runtimes` lists the runtime modes (`gateway`, `placeholder`, `adapter`, `minted`, `contained`) a kind
+  may use. Without it an agent or host gets `gateway`, `placeholder`, `adapter` and `minted`, a service
+  also `contained`, and a human also `raw`, the internal mode that hands an uncontained value to a person
+  at a terminal and is never served over the socket. A request names a runtime and is denied when it is
+  not listed, with the allowed ones in the reason. A request that names none, such as `call`, is not
+  covered by an entry that lists runtimes.
+- `approval` is `auto`, `ask`, `auto_if_contained` or `presence`. The default is `auto_if_contained` for
+  agents and hosts and `auto` for humans and services. Containment is the approval for every runtime but
+  `contained`: it holds the real value, so it needs an approval unless a command rule pins the exact
+  command, and `raw` always needs a human present.
 - `ttl` and `max_requests` bound a session for the kind; `max_ttl` bounds the document.
 - `hosts` narrows the hosts the connection's credential may reach. Only a host both the provider template
   and the list name stays: the list removes hosts and never adds one.
@@ -129,52 +131,52 @@ optional, and a document without them keeps the meaning above.
   credentials, is refused. A write list that expands to nothing allows nothing.
 - `commands` pin argv patterns. `match[0]` is an absolute path pattern compared with the executable the
   command resolves to (after `PATH` lookup and symlinks), never with the name as typed. The other entries
-  match one argument each: `*` any one argument, a final `**` the rest. A matched rule narrows `tiers` and
+  match one argument each: `*` any one argument, a final `**` the rest. A matched rule narrows `runtimes` and
   may set `approval`. With `exe_sha256` the executable must hash to the pin and, with every directory above
-  it, be owned and writable only by root; then D5 runs without an approval. A pin that no longer matches
+  it, be owned and writable only by root; then `contained` runs without an approval. A pin that no longer matches
   denies the command rather than running it unpinned.
 
-### One file for several connections
+### Writing documents, backing them up and restoring them
 
-`keylatch policy import <file.yaml>` compiles a file with `defaults` (caller entries, egress, fs that every
-listed connection starts from), `connections` and `commands` (each naming the connections it applies to) into
-one document per connection. A connection lists only what differs from the defaults; its filesystem denies are
-added to the default denies and never replace them. Keys that define how a connection reaches its secret
-(`secret`, `slots`, `adapter`, `upstream`, `mint`) are refused: they belong to `keylatch connect`.
+`keylatch policy allow <connection> --as <kind>` creates a connection's document when it has none and
+sets the entry for that caller kind; `keylatch policy deny <connection> --as <kind>` takes it away. Both
+leave everything else in the document as it is and print what they kept.
 
-### Bounding the policy by the agent's own sandbox
+`keylatch config backup` carries the policy documents together with the rest of the configuration, and
+`keylatch config restore <archive>` puts them back as a set: it validates every document against the
+schema, shows the diff with `--dry-run`, and replaces the connection policy atomically. With the system
+broker installed, the restored documents go through the same signed policy change as `policy allow`, so the
+approval shows what changes. A document that fails validation stops the restore before anything is written.
 
-`keylatch policy import --from claude-code|codex|gemini [--settings <file>...] [--connection <name>...]` reads
-the harness's sandbox settings and records its limits in the stored documents:
+### Moving a policy that uses the older runtime names
 
-| Harness | Read |
-|---|---|
-| Claude Code | `sandbox.network.allowedDomains`, `sandbox.filesystem.allowWrite/denyRead/denyWrite`, `sandbox.excludedCommands`, `permissions.deny` entries of the form `Read(path)` and `Edit(path)` |
-| Codex | `sandbox_mode`, `[sandbox_workspace_write] writable_roots` and `network_access` in `config.toml` |
-| Gemini CLI | `excludedCommands` and `network.allowedDomains` under `sandbox` or `tools.sandbox` |
+A policy written before the five runtime modes uses `tiers` or the older mode names. The
+binary does not read it: the broker still holds and exports the signed files, but each connection whose
+document it cannot read is denied. `config restore` replaces such a document, so the way back is a migrated
+backup. With the system broker installed:
 
-The import only narrows. Egress becomes the intersection of the document's list and the harness's, so a
-document with no `egress.allow` stays without destinations; a write must lie inside the harness's writable
-paths (the project is always among them); the harness's denies are added to the document's. Tiers,
-approvals and hosts are untouched. The import is repeatable and replaces the earlier one. A setting the
-importer does not recognize is not read as "no limit"; entries it cannot use are reported and skipped.
+1. Before upgrading, with the old CLI: `keylatch config backup --output old.tar`.
+2. Upgrade the CLI and the broker together (`sudo keylatch broker upgrade`).
+3. `scripts/oneoff/migrate-runtime-names.sh --archive old.tar --out new.tar` migrates the policy documents,
+   `policy.json`, `config.json` and `gateway/config.json` in the archive, recomputes the manifest, and
+   leaves `old.tar` as it was. It warns for each rule that no longer allows the `gateway` runtime.
+4. `sudo keylatch config restore --dry-run new.tar`, then the same without `--dry-run`. You approve with
+   your system password or Touch ID and the broker signs the policy.
 
-It fails, naming the entries, when the harness excludes `keylatch`, a wildcard, or a program that can start
-it (a shell, `env`, `xargs`, `sudo`, an interpreter): such an entry lets an agent run Keylatch outside its
-sandbox, past the checks the daemon makes.
+If you upgraded before taking the backup, run step 1 with the new CLI: the broker still exports its stored
+policy, so steps 3 and 4 work the same. Without a broker, run the script on the files under the
+configuration directory (`scripts/oneoff/migrate-runtime-names.sh`, which keeps a `.bak` of each).
 
 ## Commands
 
 | Command | What it does | Needs a human |
 |---|---|---|
-| `keylatch policy init [--force]` | writes `policy.json` (no rules), `policy.d/_default.json` and `policy.examples/` | only with `--force` over an existing policy |
-| `keylatch policy import <dir>` | validates every `*.json` against the schema, prints the diff, replaces the connection policy atomically | yes; the approval shows the diff |
-| `keylatch policy import <file.yaml>` | compiles the one-file form into one document per connection, then as above | yes |
-| `keylatch policy import --from claude-code\|codex\|gemini` | records the harness's sandbox limits in the stored documents; `--dry-run` shows the diff | yes |
-| `keylatch policy export <dir>` | writes the connection policy documents to a directory | no |
+| `keylatch setup [--force]` | writes `policy.json` (no rules), `policy.d/_default.json` and `policy.examples/` | only with `--force` over an existing policy |
+| `keylatch config restore <archive> [--dry-run]` | validates every file, prints the diff, replaces settings and the connection policy atomically | yes; the approval shows the diff |
+| `keylatch config backup [--output <file>]` | writes the connection policy documents, with the rest of the configuration, to an archive | no |
 | `keylatch policy check <connection> --as agent\|host\|service\|human [--runtime <r>] [--action <a>] [--json]` | read-only dry run | no |
-| `keylatch policy allow`, `deny`, `remove` | change the rules file or a document | yes |
-| `keylatch grant create`, `revoke` | issue or revoke a grant | yes |
+| `keylatch policy allow <connection> --as <kind>`, `keylatch policy deny <connection> --as <kind>` | change a connection's policy document | yes |
+| `keylatch policy allow <actor> <connection>`, `keylatch policy deny <id>` | issue a grant or a rule, or revoke one | yes |
 
 A human at a terminal means an interactive terminal that no agent harness
 owns, plus the platform prompt where one is available. Nothing in the

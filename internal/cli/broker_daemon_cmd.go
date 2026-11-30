@@ -56,7 +56,7 @@ var (
 // installed, so a command that needs it never falls back to local key files.
 func brokerClient(env llmcontext.Lookup) (brokerCaller, error) {
 	if !brokerInstalled(env) {
-		return nil, NewUsageError("the system broker is not installed; run 'sudo keylatch broker install' (Linux with systemd)")
+		return nil, NewUsageError("the system broker is not installed; run 'sudo keylatch setup broker' (Linux with systemd)")
 	}
 	c, err := dialBroker(env)
 	if err != nil {
@@ -116,12 +116,12 @@ _keylatch account can read), the dev.keylatch.presence right and the root helper
 that evaluates it. Privileged requests then show the system's own dialog and
 need your account password or Touch ID, every time.
 
-Windows: the keylatch service (NT SERVICE\keylatch), the state directory with a
+Windows: the keylatch broker service (NT SERVICE\keylatch), the state directory with a
 service-only ACL, a device root sealed by a CNG key, the named pipe, and the
 on-demand keylatch-prompt service that shows the password prompt. Run it
 from an elevated prompt. Privileged requests then ask for your account password
 on the secure desktop, or a Windows Hello gesture once an administrator has run
-'keylatch broker enroll-presence'.
+'keylatch setup broker'.
 
 Run it once. It never replaces an existing device root. After installing, run
 'keylatch broker adopt' to move your secrets into the broker.`,
@@ -304,7 +304,7 @@ func brokerDaemonState(env llmcontext.Lookup) brokerDaemonStatus {
 func renderBrokerDaemon(w io.Writer, st brokerDaemonStatus) {
 	fmt.Fprintf(w, "mode: %s\n", st.Mode)
 	if st.Mode == "in-user" {
-		fmt.Fprintln(w, "in-user mode: defense in depth, not a boundary; 'sudo keylatch broker install' installs the system broker")
+		fmt.Fprintln(w, "in-user mode: defense in depth, not a boundary; 'sudo keylatch setup broker' installs the system broker")
 		return
 	}
 	if !st.Reachable {

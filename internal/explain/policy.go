@@ -9,7 +9,7 @@ import (
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
-// Tier statuses reported for a caller.
+// Runtime statuses reported for a caller.
 const (
 	StatusAllowed     = "allowed"
 	StatusApproval    = "approval"
@@ -32,12 +32,10 @@ type PolicyInput struct {
 	DocumentConnections []string
 }
 
-// TierStatus is how one delivery tier fares for a caller and connection.
-type TierStatus struct {
-	Tier       string `json:"tier"`
-	TierName   string `json:"tier_name"`
-	Status     string `json:"status"`
+// RuntimeStatus is how one runtime fares for a caller and connection.
+type RuntimeStatus struct {
 	Runtime    string `json:"runtime"`
+	Status     string `json:"status"`
 	Restricted bool   `json:"restricted"`
 	Why        string `json:"why"`
 	Code       string `json:"code,omitempty"`
@@ -46,11 +44,11 @@ type TierStatus struct {
 
 // ConnectionPolicy is the effective policy for one connection.
 type ConnectionPolicy struct {
-	Connection string       `json:"connection"`
-	Known      bool         `json:"known"`
-	Hosts      []string     `json:"hosts"`
-	Binding    *BindingInfo `json:"binding,omitempty"`
-	Tiers      []TierStatus `json:"tiers"`
+	Connection string          `json:"connection"`
+	Known      bool            `json:"known"`
+	Hosts      []string        `json:"hosts"`
+	Binding    *BindingInfo    `json:"binding,omitempty"`
+	Runtimes   []RuntimeStatus `json:"runtimes"`
 }
 
 // CallerPolicy is the effective policy for one actor.
@@ -76,9 +74,9 @@ type PolicyDetail struct {
 	RuleCount   int    `json:"rule_count"`
 }
 
-// Effective reports, per caller and connection, which delivery tiers the
+// Effective reports, per caller and connection, which runtimes the
 // policy permits. Command and working-directory restrictions on a rule are not
-// evaluated; tiers that depend on them are flagged restricted and should be
+// evaluated; runtimes that depend on them are flagged restricted and should be
 // confirmed with Run.
 func Effective(in PolicyInput) PolicyReport {
 	rep := PolicyReport{
@@ -127,7 +125,7 @@ func Effective(in PolicyInput) PolicyReport {
 		llm := kind == CallerAgent
 		for _, name := range conns {
 			facts := in.Resolve(name)
-			cn := ConnectionPolicy{Connection: name, Known: facts.Known, Hosts: sortedCopy(facts.Hosts), Binding: facts.Binding, Tiers: []TierStatus{}}
+			cn := ConnectionPolicy{Connection: name, Known: facts.Known, Hosts: sortedCopy(facts.Hosts), Binding: facts.Binding, Runtimes: []RuntimeStatus{}}
 			ein := Input{
 				Policy:     relaxed,
 				Manifest:   in.Manifest,
@@ -136,7 +134,7 @@ func Effective(in PolicyInput) PolicyReport {
 				Document:   in.Document,
 			}
 			for _, ev := range evaluate(ein, kind) {
-				cn.Tiers = append(cn.Tiers, tierStatus(ev, facts.Known, restricted))
+				cn.Runtimes = append(cn.Runtimes, runtimeStatus(ev, facts.Known, restricted))
 			}
 			cp.Connections = append(cp.Connections, cn)
 		}
@@ -145,12 +143,12 @@ func Effective(in PolicyInput) PolicyReport {
 	return rep
 }
 
-func tierStatus(ev tierEval, known bool, restricted map[string]bool) TierStatus {
-	ts := TierStatus{Tier: ev.info.ID, TierName: ev.info.Name, Why: ev.why}
+func runtimeStatus(ev runtimeEval, known bool, restricted map[string]bool) RuntimeStatus {
+	ts := RuntimeStatus{Runtime: ev.runtime, Why: ev.why}
 	switch {
 	case !known:
 		ts.Status, ts.Why = StatusUnavailable, "connection is not known"
-	case ev.eligible && (ev.approval || ev.info.ID == "D6"):
+	case ev.eligible && (ev.approval || ev.runtime == string(policy.RuntimeRaw)):
 		ts.Status = StatusApproval
 	case ev.eligible:
 		ts.Status = StatusAllowed
@@ -163,7 +161,6 @@ func tierStatus(ev tierEval, known bool, restricted map[string]bool) TierStatus 
 		ts.Code, ts.Fix = registry.NoBindingReason, ev.fix
 	}
 	if ev.eligible {
-		ts.Runtime = ev.runtime
 		ts.Why = "permitted"
 		if ev.rule != nil {
 			ts.Why = "permitted by policy rule " + ev.rule.ID

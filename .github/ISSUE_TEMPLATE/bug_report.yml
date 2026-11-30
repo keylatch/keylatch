@@ -39,7 +39,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Output of `keylatch version`.
+      description: Output of `keylatch --version`.
     validations:
       required: true
   - type: input

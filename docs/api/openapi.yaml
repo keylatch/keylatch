@@ -245,7 +245,7 @@ components:
         id: appr_01HX
         actor: claude-code
         provider: openrouter
-        mode: gateway_typed
+        mode: gateway
         status: pending
         created_at: "2025-01-01T00:00:00Z"
         expires_at: "2025-01-01T00:05:00Z"
@@ -657,7 +657,7 @@ paths:
                 - id: appr_01HX
                   actor: claude-code
                   provider: openrouter
-                  mode: gateway_typed
+                  mode: gateway
                   status: pending
                   created_at: "2025-01-01T00:00:00Z"
                   expires_at: "2025-01-01T00:05:00Z"
@@ -695,10 +695,10 @@ paths:
                 description: |
                   Newline-delimited SSE events. Each event:
                   ```
-                  data: {"id":"appr_01HX","actor":"claude-code","provider":"openrouter","mode":"gateway_typed","status":"pending","created_at":"...","expires_at":"..."}
+                  data: {"id":"appr_01HX","actor":"claude-code","provider":"openrouter","mode":"gateway","status":"pending","created_at":"...","expires_at":"..."}
                   ```
               example: |
-                data: {"id":"appr_01HX","actor":"claude-code","provider":"openrouter","mode":"gateway_typed","status":"pending","created_at":"2025-01-01T00:00:00Z","expires_at":"2025-01-01T00:05:00Z"}
+                data: {"id":"appr_01HX","actor":"claude-code","provider":"openrouter","mode":"gateway","status":"pending","created_at":"2025-01-01T00:00:00Z","expires_at":"2025-01-01T00:05:00Z"}
         "401":
           description: Missing or invalid session cookie.
           content:
@@ -742,7 +742,7 @@ paths:
                 id: appr_01HX
                 actor: claude-code
                 provider: openrouter
-                mode: gateway_typed
+                mode: gateway
                 status: pending
                 created_at: "2025-01-01T00:00:00Z"
                 expires_at: "2025-01-01T00:05:00Z"

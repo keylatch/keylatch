@@ -49,10 +49,6 @@ var (
 	ErrHardwareApprovalUnsupported = errors.New("token: hardware approval claims are not supported")
 	// ErrNotRenewable means the token was not created renewable, or limits uses.
 	ErrNotRenewable = errors.New("token: not renewable")
-	// ErrRenewWindowClosed means the token's renew_until has passed.
-	ErrRenewWindowClosed = errors.New("token: renewal window has closed")
-	// ErrAlreadyRenewed means a successor was already issued for the token.
-	ErrAlreadyRenewed = errors.New("token: already renewed")
 )
 
 const (
@@ -60,13 +56,9 @@ const (
 	DefaultTTL = 10 * time.Minute
 	// MaxTTL bounds every token's lifetime.
 	MaxTTL = time.Hour
-	// MaxRenewWindow bounds how long a chain of renewed tokens may last from
-	// the first token's issue.
+	// MaxRenewWindow bounds how long a renewable token may keep sliding, from
+	// its issue.
 	MaxRenewWindow = 365 * 24 * time.Hour
-	// DefaultRenewOverlap and MaxRenewOverlap bound how long a renewed token
-	// keeps working after its successor is issued.
-	DefaultRenewOverlap = 5 * time.Minute
-	MaxRenewOverlap     = 15 * time.Minute
 )
 
 var (
@@ -405,18 +397,22 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 		return signingKey, nil
 	}, jwt.WithValidMethods([]string{"HS256"}))
 	if err != nil {
-		if errors.Is(err, jwt.ErrTokenExpired) {
-			return nil, ErrTokenExpired
+		if !errors.Is(err, jwt.ErrTokenExpired) {
+			return nil, fmt.Errorf("token: invalid: %w", err)
 		}
-		return nil, fmt.Errorf("token: invalid: %w", err)
-	}
-	if !parsed.Valid {
+		// The signed expiry has passed. A renewable token may have been slid
+		// past it by use; the record says so, and the limit is signed.
+		if claims, err = parseAllowingSlide(jwtStr, signingKey, claims); err != nil {
+			return nil, err
+		}
+	} else if !parsed.Valid {
 		return nil, fmt.Errorf("token: not valid")
 	}
 
 	// The signed claims are the authority. The store record can only narrow
 	// what they grant (revoked, uses consumed) and must carry a valid MAC, so
-	// editing the store can never widen a token.
+	// editing the store can never widen a token. The one thing it moves is the
+	// expiry of a renewable token, within the signed renewal limit.
 	rec, err := loadToken(storePath, claims.ID)
 	if err != nil {
 		return nil, ErrTokenNotFound
@@ -429,6 +425,9 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	}
 
 	t := tokenFromClaims(claims, rec, storePath)
+	if slid := slidExpiry(claims, rec); slid.After(t.ExpiresAt) {
+		t.ExpiresAt = slid
+	}
 	now := time.Now().UTC()
 	if now.After(t.ExpiresAt) {
 		return nil, ErrTokenExpired
@@ -459,6 +458,11 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 		if !hmac.Equal([]byte(expected), []byte(t.FDNonceHash)) {
 			return nil, ErrFDNonceMismatch
 		}
+	}
+
+	// A renewable token that was just used lives on, up to its renewal limit.
+	if err := slide(t, claims, signingKey, storePath, now); err != nil {
+		return nil, err
 	}
 
 	// MaxUses enforcement.

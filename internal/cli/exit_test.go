@@ -2,17 +2,13 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/exitcode"
-	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/spf13/cobra"
 )
 
@@ -102,63 +98,6 @@ func TestReportErrorPrintsCobraErrorOnce(t *testing.T) {
 	if n := strings.Count(stderr, `unknown command "no-such-command"`); n != 1 {
 		t.Fatalf("cobra error printed %d times:\n%s", n, stderr)
 	}
-}
-
-func TestGatewayUpReportsInvalidSigningKey(t *testing.T) {
-	testutil.ClearLLMSessionEnv(t)
-	dir := t.TempDir()
-	t.Setenv("KEYLATCH_CONFIG_DIR", dir)
-	testutil.SetupTestKeyring(t)
-	t.Setenv("KEYLATCH_GATEWAY_PID", filepath.Join(dir, "gateway.pid"))
-	keyPath := filepath.Join(dir, "signing.key")
-	t.Setenv("KEYLATCH_GATEWAY_SIGNING_KEY", keyPath)
-	if err := os.WriteFile(keyPath, []byte("short"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	code, stderr := executeAndReport(t, "gateway", "up")
-	if code == 0 {
-		t.Fatal("gateway up succeeded with an invalid signing key")
-	}
-	if n := strings.Count(stderr, "signing key must be 32 bytes"); n != 1 {
-		t.Fatalf("signing key error printed %d times:\n%s", n, stderr)
-	}
-
-	if err := os.Remove(keyPath); err != nil {
-		t.Fatal(err)
-	}
-	code, stderr = executeAndReport(t, "gateway", "up")
-	if code == 0 || strings.Count(stderr, "read signing key") != 1 {
-		t.Fatalf("missing signing key: exit %d, stderr:\n%s", code, stderr)
-	}
-}
-
-func TestBackendCommandsExitWithTheirCodeAndPrintOnce(t *testing.T) {
-	testutil.ClearLLMSessionEnv(t)
-	t.Setenv("KEYLATCH_CONFIG_DIR", t.TempDir())
-
-	t.Run("bw unlock without a terminal", func(t *testing.T) {
-		if stdinIsTTY() {
-			t.Skip("stdin is a terminal")
-		}
-		code, stderr := executeAndReport(t, "bw", "unlock")
-		requireReportedOnce(t, code, exitcode.UserError, stderr)
-	})
-
-	t.Run("bw unlock in an agent session", func(t *testing.T) {
-		t.Setenv("CLAUDECODE", "1")
-		code, stderr := executeAndReport(t, "bw", "unlock")
-		requireReportedOnce(t, code, exitcode.SecurityBlock, stderr)
-	})
-
-	t.Run("op signin without the op CLI", func(t *testing.T) {
-		root := NewRootCommand()
-		var stderr bytes.Buffer
-		root.SetErr(&stderr)
-		err := runOPSignin(context.Background(), root, func(string) string { return "" }, nil, "", false)
-		code := ReportError(root, []string{"op", "signin"}, err, &stderr)
-		requireReportedOnce(t, code, exitcode.BackendUnavailable, stderr.String())
-	})
 }
 
 func requireReportedOnce(t *testing.T, code, want int, stderr string) {

@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -42,11 +41,9 @@ import (
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/gatewayctl"
-	"github.com/keylatch/keylatch/internal/keyops"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
-	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/sidecar/events"
 	"github.com/keylatch/keylatch/internal/sidecar/ipc"
@@ -257,7 +254,7 @@ the terminal first, and serves the read scope when that does not happen.`,
 }
 
 func newServeCmd() *cobra.Command {
-	var socket, binary, sshAgentSocket, gpgAgentSocket string
+	var socket, binary string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Serve the control socket used by the keylatch thin client",
@@ -302,7 +299,7 @@ any agent sandbox.`,
 				return cli.LoadGatewaySigningKey(env, false)
 			}}
 			if mgr, mintCred, release, err := newPlaceholders(env); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: placeholder tier unavailable: %v\n", err)
+				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: placeholder runtime unavailable: %v\n", err)
 			} else {
 				defer release()
 				cfg.Placeholders = mgr
@@ -318,49 +315,12 @@ any agent sandbox.`,
 			cfg.Decide = enforce.Decide
 			cfg.Approve = newApprover(env, emitter)
 			cfg.Contained = newContained(socket, binary, vaultResolver{cfg: loadConfig(env), env: env, log: emitter})
-			sshAgentSocket, gpgAgentSocket = agentDefaults(sshAgentSocket, gpgAgentSocket)
-			var agentLn, gpgLn *net.UnixListener
-			if keys, admin, closeAudit, err := newKeyService(env); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: key operations are disabled: %v\n", err)
-			} else {
-				defer closeAudit()
-				cfg.Keys, cfg.KeyAdmin = keys, admin
-				cfg.KeyPresence = presence.New().Platform
-				if gpgAgentSocket != "off" {
-					if gpgAgentSocket == "" {
-						gpgAgentSocket = filepath.Join(filepath.Dir(socket), "gpg-agent.sock")
-					}
-					if gpgLn, err = control.Listen(gpgAgentSocket); err != nil {
-						return fmt.Errorf("keylatchd: gpg-agent: %w", err)
-					}
-					defer func() { _ = gpgLn.Close(); _ = os.Remove(gpgAgentSocket) }()
-					fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: gpg-agent on %s\n", gpgAgentSocket)
-				}
-				if sshAgentSocket != "off" {
-					if sshAgentSocket == "" {
-						sshAgentSocket = paths.SSHAgentSocket(env)
-					}
-					if agentLn, err = control.Listen(sshAgentSocket); err != nil {
-						return fmt.Errorf("keylatchd: ssh-agent: %w", err)
-					}
-					defer func() { _ = os.Remove(sshAgentSocket) }()
-					fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: ssh-agent on %s\n", sshAgentSocket)
-				}
-			}
 			srv := control.NewServer(cfg)
-			if gpgLn != nil {
-				go func() { _ = srv.ServeGPGAgent(ctx, gpgLn) }()
-			}
-			if agentLn != nil {
-				go func() { _ = srv.ServeSSHAgent(ctx, agentLn) }()
-			}
 			return serveControl(ctx, srv, ln)
 		},
 	}
 	cmd.Flags().StringVar(&socket, "socket", "", "control socket path (default: $KEYLATCH_SOCKET or $XDG_RUNTIME_DIR/keylatch/keylatchd.sock)")
 	cmd.Flags().StringVar(&binary, "keylatch-bin", "", "keylatch executable the daemon runs for served verbs (default: next to keylatchd)")
-	cmd.Flags().StringVar(&sshAgentSocket, "ssh-agent-socket", "", "ssh-agent endpoint path (default: $KEYLATCH_SSH_AGENT_SOCKET or ssh-agent.sock next to the control socket; \"off\" disables it)")
-	cmd.Flags().StringVar(&gpgAgentSocket, "gpg-agent-socket", "", "GnuPG signing endpoint path (default: gpg-agent.sock next to the control socket; off disables it)")
 	return cmd
 }
 
@@ -369,32 +329,6 @@ func loadConfig(env llmcontext.Lookup) config.Config {
 		return cfg
 	}
 	return config.Default()
-}
-
-// newKeyService wires key operations to the configured backend, the sealed
-// key operation allowlist and the audit log. Without an audit log they stay off.
-func newKeyService(env llmcontext.Lookup) (*keyops.Service, *keyops.Admin, func(), error) {
-	cfg, err := config.Load(paths.Config(env))
-	if err != nil {
-		cfg = config.Default()
-	}
-	store, err := keyops.OpenStore(env)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("allowlist: %w", err)
-	}
-	emitter, closeAudit, err := cli.OpenAuditEmitter()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("audit log: %w", err)
-	}
-	svc, err := keyops.New(store, keyops.NewBackendKeys(cfg, env), emitter)
-	if err == nil {
-		var admin *keyops.Admin
-		if admin, err = keyops.NewAdmin(store, emitter); err == nil {
-			return svc, admin, closeAudit, nil
-		}
-	}
-	closeAudit()
-	return nil, nil, nil, err
 }
 
 func siblingKeylatch() (string, error) {

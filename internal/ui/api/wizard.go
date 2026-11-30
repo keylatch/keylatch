@@ -119,7 +119,7 @@ var backendMeta = map[string]struct{ display, hint string }{
 	"keychain":   {"macOS Keychain", ""},
 	"op":         {"1Password CLI", "Install: brew install 1password-cli"},
 	"bw":         {"Bitwarden CLI", "Install: brew install bitwarden-cli"},
-	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch backend vault` (root-of-trust key-wrapping)"},
+	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch setup vault` (root-of-trust key-wrapping)"},
 	"aws-sm":     {"AWS Secrets Manager", ""},
 	"sops":       {"SOPS (age)", "Decrypted in memory; no sops binary needed"},
 	"op-connect": {"1Password Connect", ""},
@@ -239,9 +239,9 @@ type ProviderListItem struct {
 
 // defaultProviders is returned when no registry templates are available.
 var defaultProviders = []ProviderListItem{
-	{Slug: "openai", DisplayName: "OpenAI", Category: "ai", DocsURL: "https://platform.openai.com/api-keys", RuntimeModes: []string{"gateway_sdk"}},
-	{Slug: "anthropic", DisplayName: "Anthropic", Category: "ai", DocsURL: "https://console.anthropic.com/settings/keys", RuntimeModes: []string{"gateway_typed"}},
-	{Slug: "sentry", DisplayName: "Sentry", Category: "observability", DocsURL: "https://sentry.io/settings/account/api/auth-tokens/", RuntimeModes: []string{"gateway_typed"}},
+	{Slug: "openai", DisplayName: "OpenAI", Category: "ai", DocsURL: "https://platform.openai.com/api-keys", RuntimeModes: []string{"gateway"}},
+	{Slug: "anthropic", DisplayName: "Anthropic", Category: "ai", DocsURL: "https://console.anthropic.com/settings/keys", RuntimeModes: []string{"gateway"}},
+	{Slug: "sentry", DisplayName: "Sentry", Category: "observability", DocsURL: "https://sentry.io/settings/account/api/auth-tokens/", RuntimeModes: []string{"gateway"}},
 }
 
 // ProvidersHandler handles GET /v1/providers.
@@ -557,7 +557,7 @@ func checkAgentConfigured() (ok bool, message string) {
 			}
 		}
 	}
-	return false, "no agent config file found; run 'keylatch install-guard' or configure an agent"
+	return false, "no agent config file found; run 'keylatch setup agent' or configure an agent"
 }
 
 // checkCanaryPass probes the gateway canary endpoint. Returns (true, "") when the

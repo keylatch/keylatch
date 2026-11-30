@@ -105,14 +105,14 @@ func randomDocument(r *rand.Rand) Document {
 		}
 		rule := CallerRule{Allow: r.IntN(5) != 0}
 		if rule.Allow && r.IntN(2) == 0 {
-			rule.Tiers = nil
-			for _, tier := range AllTiers[:5] {
+			rule.Runtimes = nil
+			for _, rt := range AllRuntimes[:5] {
 				if r.IntN(2) == 0 {
-					rule.Tiers = append(rule.Tiers, tier)
+					rule.Runtimes = append(rule.Runtimes, rt)
 				}
 			}
-			if len(rule.Tiers) == 0 {
-				rule.Tiers = []string{D2}
+			if len(rule.Runtimes) == 0 {
+				rule.Runtimes = []string{RuntimeGateway}
 			}
 		}
 		d.Callers[k] = rule
@@ -139,11 +139,11 @@ func TestImportNeverWidensWhatADocumentAllows(t *testing.T) {
 		doc := randomDocument(r)
 		bounded := doc.WithHost(randomHost(r))
 		for _, kind := range Kinds {
-			for _, tier := range append([]string{""}, AllTiers...) {
-				req := Request{Caller: kind, Tier: tier}
+			for _, rt := range append([]string{""}, AllRuntimes...) {
+				req := Request{Caller: kind, Runtime: rt}
 				before, after := doc.Decide(req), bounded.Decide(req)
 				if after.Allow {
-					require.True(t, before.Allow, "the import allowed %s at %s: %+v", kind, tier, bounded)
+					require.True(t, before.Allow, "the import allowed %s at %s: %+v", kind, rt, bounded)
 				}
 				if !after.Allow {
 					continue
@@ -158,7 +158,7 @@ func TestImportNeverWidensWhatADocumentAllows(t *testing.T) {
 						require.True(t, WithinAny(p, after.FSDeny), "a deny on %s was lost", p)
 					}
 				}
-				require.Equal(t, before.Tiers, after.Tiers)
+				require.Equal(t, before.Runtimes, after.Runtimes)
 				require.Equal(t, before.Approval, after.Approval)
 				require.Equal(t, before.MaxTTL, after.MaxTTL)
 			}

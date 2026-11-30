@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -16,18 +17,39 @@ import (
 	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/spf13/cobra"
 )
 
-// callAction is the capability policy sees for `keylatch call`.
+// callAction is the capability policy sees for `keylatch run --action`.
 const callAction = "call"
+
+// callPolicyVerdict is the policy check `keylatch run --action` makes before it reads
+// the credential.
+func callPolicyVerdict(ctx context.Context, decide func(context.Context, enforce.Request) enforce.Decision, connection, namespace string, kind callerkind.Kind, unit string) enforce.Decision {
+	return decide(ctx, gatewayPolicyRequest(connection, namespace, callAction, kind, unit))
+}
+
+// gatewayPolicyRequest is the policy question for a use of a connection
+// that goes through the gateway path (`call` and the MCP proxy): it names
+// the gateway runtime, as the gateway handler does.
+func gatewayPolicyRequest(connection, namespace, action string, kind callerkind.Kind, unit string) enforce.Request {
+	return enforce.Request{
+		Connection: connection,
+		Action:     action,
+		Caller:     kind,
+		Unit:       unit,
+		Namespace:  namespace,
+		Runtime:    string(policy.RuntimeGateway),
+	}
+}
 
 // newCallCmd returns the `call` subcommand.
 //
-// `keylatch call <connection> <action>` dispatches a single named HTTP action
+// `keylatch run <connection> --action <action>` dispatches a single named HTTP action
 // from the provider's action catalog. The credential is read from the vault,
 // used as a Bearer token, and zeroed after use. The response body is passed
 // through the redactor before printing — credential-shaped bytes are replaced
@@ -57,13 +79,12 @@ The connection credential is read from the vault and used as a Bearer token.
 Response bodies are redacted before printing — credential-shaped bytes are
 replaced with [REDACTED:<pattern>].
 
-Use --list to show available actions for a connection.
+'keylatch connection show <connection>' lists the actions a connection offers.
 
 Examples:
-  keylatch call openai list-models
-  keylatch call openai list-files --param purpose=fine-tune
-  keylatch call openai list-models --json
-  keylatch call openai --list`,
+  keylatch run openai --action list-models
+  keylatch run openai --action list-files --param purpose=fine-tune
+  keylatch run openai --action list-models --json`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			list, _ := cmd.Flags().GetBool("list")
 			if list {
@@ -113,7 +134,7 @@ Examples:
 				cerr := cmderr.Wrap(
 					fmt.Sprintf("provider %q not found in registry", connectionName),
 					err,
-					"run 'keylatch registry list' to see available providers",
+					"run 'keylatch connection list' to see your connections, or 'keylatch connection add' on a terminal to search for a provider",
 					"KL-3002",
 				)
 				cmderr.Format(c.ErrOrStderr(), cerr)
@@ -124,7 +145,7 @@ Examples:
 			if len(tmpl.Actions) == 0 {
 				printStructuredError(c, useJSON, "action_not_found",
 					fmt.Sprintf("provider %q has no actions defined in its template", connectionName),
-					"add an 'actions:' block to the provider template to enable keylatch call",
+					"add an 'actions:' block to the provider template to enable keylatch run --action",
 				)
 				os.Exit(exitcode.UserError)
 			}
@@ -177,13 +198,7 @@ Examples:
 
 			// Policy decides before the credential is read.
 			callerInfo := callerkind.Local(llmcontext.DefaultLookup, interactiveStdin())
-			if verdict := enforce.Decide(ctx, enforce.Request{
-				Connection: connectionName,
-				Action:     callAction,
-				Caller:     callerInfo.Kind,
-				Unit:       callerInfo.Unit,
-				Namespace:  namespace,
-			}); !verdict.Allow || verdict.ApprovalRequired {
+			if verdict := callPolicyVerdict(ctx, enforce.Decide, connectionName, namespace, callerInfo.Kind, callerInfo.Unit); !verdict.Allow || verdict.ApprovalRequired {
 				recordCallDenied(ctx, auditLog, connectionName, actionName, callerInfo.Kind, verdict.Reason)
 				printStructuredError(c, useJSON, "policy_denied", verdict.Reason, verdict.SafeFix)
 				os.Exit(exitcode.PolicyDeny)
@@ -196,15 +211,14 @@ Examples:
 				category = "ai"
 			}
 			var cred []byte
-			if len(tmpl.SecretFields) > 0 {
-				sf := tmpl.SecretFields[0]
+			if sf, ok := tmpl.CredentialField(); ok {
 				fieldPath := fmt.Sprintf("%s/%s/%s/%s", namespace, category, connectionName, sf.Name)
 				credBytes, _, readErr := store.Get(ctx, fieldPath)
 				if readErr != nil {
 					cerr := cmderr.Wrap(
 						fmt.Sprintf("no stored credential for connection %q", connectionName),
 						readErr,
-						fmt.Sprintf("run 'keylatch connect %s' to set up the connection", connectionName),
+						fmt.Sprintf("run 'keylatch connection add %s' to set up the connection", connectionName),
 						"KL-3003",
 					)
 					cmderr.Format(c.ErrOrStderr(), cerr)
@@ -256,7 +270,7 @@ Examples:
 	cmd.Flags().StringVar(&namespace, "namespace", "default", "vault namespace")
 	cmd.Flags().StringVar(&account, "account", "", "account name (multi-account providers)")
 	cmd.Flags().StringVar(&remote, "remote", "", "host:port of a system broker's machine listener; the call runs there")
-	cmd.Flags().StringVar(&machineKey, "machine-key", "", "credential file written by 'keylatch machine issue' (with --remote)")
+	cmd.Flags().StringVar(&machineKey, "machine-key", "", "credential file written by 'keylatch broker machine add' (with --remote)")
 	cmd.Flags().BoolVar(&noDaemonStart, "no-daemon-start", false, "do not auto-start keylatchd if not running")
 	return cmd
 }
@@ -268,7 +282,7 @@ func runCallList(c *cobra.Command, connectionName string, useJSON bool) error {
 		cerr := cmderr.Wrap(
 			fmt.Sprintf("provider %q not found", connectionName),
 			err,
-			"run 'keylatch registry list' to see available providers",
+			"run 'keylatch connection list' to see your connections, or 'keylatch connection add' on a terminal to search for a provider",
 			"KL-3002",
 		)
 		cmderr.Format(c.ErrOrStderr(), cerr)
@@ -284,7 +298,7 @@ func runCallList(c *cobra.Command, connectionName string, useJSON bool) error {
 			fmt.Fprintln(c.OutOrStdout(), string(data))
 		} else {
 			fmt.Fprintf(c.OutOrStdout(), "Provider %q has no actions defined.\n", connectionName)
-			fmt.Fprintln(c.OutOrStdout(), "Add an 'actions:' block to the provider template to enable keylatch call.")
+			fmt.Fprintln(c.OutOrStdout(), "Add an 'actions:' block to the provider template to enable keylatch run --action.")
 		}
 		return nil
 	}
@@ -433,7 +447,7 @@ type callMeta struct {
 //
 // Rationale: this prevents accidental logging of credential-adjacent fields
 // (e.g., raw header values, passphrase hints) as callMeta is emitted to
-// stderr on every `keylatch call` invocation.
+// stderr on every `keylatch run --action` invocation.
 var callMetaAllowedFields = map[string]bool{
 	"action":                   true,
 	"exchange_strategy":        true,
@@ -532,5 +546,5 @@ func zeroBytes(b []byte) {
 func emitCallMetaLog(actionName string, action *registry.GatewayAction, strategy registry.ExchangeStrategy) {
 	callMetaVal := buildCallMeta(actionName, action, strategy)
 	metaBytes, _ := json.Marshal(callMetaFilteredFields(callMetaVal))
-	slog.Info("keylatch call metadata", "metadata", string(metaBytes))
+	slog.Info("keylatch run --action metadata", "metadata", string(metaBytes))
 }

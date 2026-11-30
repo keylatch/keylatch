@@ -26,7 +26,7 @@ Setup picks the recommended backend (Bitwarden or 1Password, whichever is instal
 ## 3. Connect a provider
 
 ```bash
-keylatch connect openrouter --provider-ref api_key=op://Keylatch/openrouter/api_key
+keylatch connection add openrouter --provider-ref api_key=op://Keylatch/openrouter/api_key
 ```
 
 Referencing an external store keeps the value out of Keylatch's own storage.
@@ -34,7 +34,7 @@ Referencing an external store keeps the value out of Keylatch's own storage.
 ## 4. Check the policy
 
 ```bash
-keylatch policy init
+keylatch setup
 ```
 
 The default policy denies everything. Allow only what a run needs, then review it with `keylatch policy`.
@@ -42,7 +42,7 @@ The default policy denies everything. Allow only what a run needs, then review i
 ## 5. Install the guard
 
 ```bash
-keylatch install-guard claude-code
+keylatch setup agent claude-code
 ```
 
 The hook blocks the common ways an agent reads credentials. Other agents are detected but have no guard.

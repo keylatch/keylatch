@@ -7,8 +7,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -25,11 +23,8 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/gateway/approval"
-	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence"
-	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 )
 
 // No human-only action depends on classification (docs/security/classification.md): no
@@ -192,14 +187,6 @@ func brokerOps() map[brokerapi.Op]opCase {
 				old := h.srv.cfg.Keys.KeyID()
 				return func() bool { return h.srv.cfg.Keys.KeyID() != old || h.srv.cfg.Keys.Pending() }
 			}},
-		brokerapi.OpSyncApply: {humanOnly: true, req: func() brokerapi.Request {
-			return brokerapi.Request{Op: brokerapi.OpSyncApply, Sync: &brokerapi.SyncRequest{}}
-		},
-			observed: "needs a manifest and live targets to have an effect; the refusal is observed through the response code, and sync_test.go covers the effect with a proof"},
-		brokerapi.OpSyncRotate: {humanOnly: true, req: func() brokerapi.Request {
-			return brokerapi.Request{Op: brokerapi.OpSyncRotate, Sync: &brokerapi.SyncRequest{}}
-		},
-			observed: "as sync.apply"},
 		brokerapi.OpServiceEnroll: {humanOnly: true, req: func() brokerapi.Request {
 			return brokerapi.Request{Op: brokerapi.OpServiceEnroll, Service: &brokerapi.ServiceRequest{Connection: "app-db", Scope: "system", Units: []string{"x.service"}}}
 		}, prep: func(t *testing.T, h *harness) func() bool {
@@ -246,8 +233,6 @@ func brokerOps() map[brokerapi.Op]opCase {
 		brokerapi.OpPolicyExport:    {why: "the signed policy files, which the user's agents can read from the config anyway"},
 		brokerapi.OpAuditHead:       {why: "hash and count of the audit chain"},
 		brokerapi.OpApprovalList:    {why: "pending approvals; deciding needs presence"},
-		brokerapi.OpSyncDiff:        {why: "read-only diff; the engine sends a value only to the hosts of its own provider (verifyAllowlist)"},
-		brokerapi.OpSyncDrift:       {why: "read-only drift check, as sync.diff"},
 		brokerapi.OpServiceList:     {why: "units and drift, no capability and no value"},
 		brokerapi.OpServiceRelease:  {why: "needs the capability and an enrolled systemd unit cgroup; agents are refused"},
 		brokerapi.OpMachineList:     {why: "names and domains"},
@@ -318,7 +303,7 @@ func requireOps(t *testing.T, got []string, min int, known ...string) {
 func TestEveryBrokerOpIsClassified(t *testing.T) {
 	ops := brokerOps()
 	names := constOps(t, "../brokerapi")
-	requireOps(t, names, 30, "policy.accept", "secret.set", "service.enroll", "machine.issue", "approval.decide")
+	requireOps(t, names, 26, "policy.accept", "secret.set", "service.enroll", "machine.issue", "approval.decide")
 	for _, name := range names {
 		c, ok := ops[brokerapi.Op(name)]
 		if !ok {
@@ -498,7 +483,7 @@ func TestMisclassifiedApprovalDecide(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := paths.ApprovalsDir(p.env)
-			ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:D5", "app", "hash", `argv: ["x"]`, time.Minute)
+			ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:contained", "app", "hash", `argv: ["x"]`, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -526,7 +511,7 @@ func TestCallersWithEvidenceNeverPrompt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ar, err := approval.RequestNewPlan(t.Context(), paths.ApprovalsDir(p.env), "agent", "run:D5", "app", "hash", `argv: ["x"]`, time.Minute)
+			ar, err := approval.RequestNewPlan(t.Context(), paths.ApprovalsDir(p.env), "agent", "run:contained", "app", "hash", `argv: ["x"]`, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -570,7 +555,7 @@ func TestDeclinedPromptsLockOut(t *testing.T) {
 		t.Fatal("a prompt was shown during the lockout")
 	}
 	// The approval route and key edits share it.
-	if err := h.srv.keyPresence(1000)(t.Context(), peerAs(1000, ""), presence.ActionKeyAllow, "s"); !errors.Is(err, ErrPresenceLocked) {
+	if err := h.srv.peerPresence(1000)(t.Context(), peerAs(1000, ""), presence.ActionKeyAllow, "s"); !errors.Is(err, ErrPresenceLocked) {
 		t.Fatalf("key presence during the lockout: %v", err)
 	}
 	// Another process group of the same user is not locked out: an agent that
@@ -611,89 +596,55 @@ type controlCase struct {
 func controlOps() map[control.Op]controlCase {
 	return map[control.Op]controlCase{
 		control.OpExec: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			for _, v := range []string{"get", "export", "backup", "mint"} {
-				resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpExec, Verb: v})
+			for _, v := range []string{"backup"} {
+				resp := controlRequest(t, p, peer, control.Request{Op: control.OpExec, Verb: "config", Args: []string{v}})
 				if resp.OK || resp.Code != control.CodeRefused || len(resp.Stdout) > 0 || !strings.Contains(resp.Error, "not available to host callers") {
 					t.Errorf("exec %s as host: %+v", v, resp)
 				}
 			}
 		}},
 		control.OpRunSession: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpRunSession, Run: &control.RunRequest{Connection: "github", Command: []string{"true"}, Tier: control.TierRaw}})
-			if resp.OK || resp.Code != control.CodeRefused || resp.Session != nil || !strings.Contains(resp.Error, "tier D6 injects an uncontained secret and is never served over the socket") {
+			resp := controlRequest(t, p, peer, control.Request{Op: control.OpRunSession, Run: &control.RunRequest{Connection: "github", Command: []string{"true"}, Runtime: "raw"}})
+			if resp.OK || resp.Code != control.CodeRefused || resp.Session != nil || !strings.Contains(resp.Error, "the raw runtime injects an uncontained secret and is never served over the socket") {
 				t.Errorf("raw as host: %+v", resp)
 			}
 		}},
 		control.OpContained: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpContained, Run: &control.RunRequest{Connection: "github", Command: []string{"true"}}})
+			resp := controlRequest(t, p, peer, control.Request{Op: control.OpContained, Run: &control.RunRequest{Connection: "github", Command: []string{"true"}}})
 			if resp.OK || resp.Code == "" {
 				t.Errorf("a contained run started on a daemon with none configured: %+v", resp)
 			}
 		}},
-		control.OpKey: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			for _, act := range []string{"sign", "decrypt", "verify"} {
-				resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpKey, Key: &control.KeyRequest{Action: act, Connection: "app", Field: "SIGN", Alg: "HS256", Input: []byte("m")}})
-				if resp.OK || resp.Code != control.CodeNotFound {
-					t.Errorf("key %s without an allowlist entry: %+v", act, resp)
-				}
-			}
-		}},
-		control.OpKeyPolicy: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpKeyPolicy, KeyPolicy: &control.KeyPolicyRequest{
-				Action: "allow", Connection: "app", Field: "SIGN", Secret: "keys/sign", Operations: []string{"sign", "decrypt"}, AgentDecrypt: true, PresenceDigest: "forged",
-			}})
-			if resp.OK || resp.Code != control.CodeRefused {
-				t.Errorf("key policy allowed without presence: %+v", resp)
-			}
-			if _, err := os.Stat(paths.KeyOperations(p.env)); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("a key policy was published: %v", err)
-			}
-		}},
-		control.OpKeyAgent: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			server, client := pair(t)
-			go p.ctl.ServeConn(t.Context(), server, peer)
-			if err := json.NewEncoder(client).Encode(control.Request{Op: control.OpKeyAgent, KeyAgent: "ssh"}); err != nil {
-				t.Fatal(err)
-			}
-			var first control.Response
-			if err := json.NewDecoder(client).Decode(&first); err != nil || !first.OK {
-				t.Fatalf("key agent: %+v, %v", first, err)
-			}
-			keys, err := agent.NewClient(client).List()
-			if err != nil || len(keys) != 0 {
-				t.Errorf("an empty allowlist listed %d keys, %v", len(keys), err)
-			}
-		}},
 		control.OpCredential: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpCredential, Proxy: "none", Credential: &control.CredentialRequest{Protocol: "https", Host: "github.com"}})
+			resp := controlRequest(t, p, peer, control.Request{Op: control.OpCredential, Proxy: "none", Credential: &control.CredentialRequest{Protocol: "https", Host: "github.com"}})
 			if !resp.OK || resp.Credential != nil {
 				t.Errorf("a credential for an unknown session: %+v", resp)
 			}
 		}},
 		control.OpProxy: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			if resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpProxy, Proxy: "none"}); resp.OK || resp.Code != control.CodeNotFound {
+			if resp := controlRequest(t, p, peer, control.Request{Op: control.OpProxy, Proxy: "none"}); resp.OK || resp.Code != control.CodeNotFound {
 				t.Errorf("a proxy for an unknown session: %+v", resp)
 			}
 		}},
 		control.OpGateway: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			if resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpGateway}); resp.OK {
+			if resp := controlRequest(t, p, peer, control.Request{Op: control.OpGateway}); resp.OK {
 				t.Errorf("gateway stream on a daemon with no gateway: %+v", resp)
 			}
 		}, noAuthority: "a byte pipe to the gateway, which authenticates each request with a session token the caller must hold"},
 		control.OpEndSession: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			if resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpEndSession, Proxy: "none"}); !resp.OK {
+			if resp := controlRequest(t, p, peer, control.Request{Op: control.OpEndSession, Proxy: "none"}); !resp.OK {
 				t.Errorf("ending an unknown session: %+v", resp)
 			}
 		}, noAuthority: "closes a session by an unguessable id the caller must already hold; it only reduces access"},
 		control.OpRunExit: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			controlKeyRequest(t, p, peer, control.Request{Op: control.OpRunExit, RunID: "none"})
+			controlRequest(t, p, peer, control.Request{Op: control.OpRunExit, RunID: "none"})
 		}, noAuthority: "reports an exit status for a run id the caller must already hold; an unknown id changes nothing"},
 	}
 }
 
 func TestEveryControlOpIsClassified(t *testing.T) {
 	names := constOps(t, "../control")
-	requireOps(t, names, 10, "key_policy", "exec", "run_session", "contained")
+	requireOps(t, names, 8, "exec", "run_session", "contained")
 	ops := controlOps()
 	for _, name := range names {
 		if _, ok := ops[control.Op(name)]; !ok {
@@ -717,98 +668,6 @@ func TestMisclassifiedCallersOnControlOps(t *testing.T) {
 				assertNoMutation(t, h, string(op), 0)
 			})
 		}
-	}
-}
-
-// With a human at the machine the same host does get a key policy edit: the
-// presence prompt, not the classification, is what allows it.
-func TestHostKeyPolicyEditNeedsPresenceNotKind(t *testing.T) {
-	h := newHarness(t, nil)
-	p, err := h.srv.partition(t.Context(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	allow := control.Request{Op: control.OpKeyPolicy, KeyPolicy: &control.KeyPolicyRequest{Action: "allow", Connection: "app", Field: "SIGN", Secret: "keys/sign", Operations: []string{"sign"}, Algorithms: []string{"HS256"}}}
-	h.pres.err = presence.ErrDenied
-	if resp := controlKeyRequest(t, p, peerAs(1000, movedCgroup), allow); resp.OK {
-		t.Fatal("allowed with the human refusing")
-	}
-	h.pres.err = nil
-	if resp := controlKeyRequest(t, p, peerAs(1000, movedCgroup), allow); !resp.OK {
-		t.Fatalf("a human approved and the edit was refused: %+v", resp)
-	}
-	if len(h.pres.subjects) == 0 {
-		t.Fatal("no presence check ran")
-	}
-}
-
-// Key use is bounded by the allowlist a human approved, and a misclassified
-// host gets exactly what an agent gets: signing where allowed, no decrypting
-// without agent_decrypt, the same ssh-agent key list.
-func TestKeyUseOfAHostEqualsAnAgent(t *testing.T) {
-	h := newHarness(t, nil)
-	p, err := h.srv.partition(t.Context(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, edKey, _ := ed25519.GenerateKey(rand.Reader)
-	block, err := ssh.MarshalPrivateKey(edKey, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, val := range map[string][]byte{"keys/sign": bytes.Repeat([]byte{1}, 32), "keys/dec": bytes.Repeat([]byte{2}, 32), "keys/ssh": pem.EncodeToMemory(block)} {
-		if _, err := p.store.Put(t.Context(), path, val); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, kp := range []control.KeyPolicyRequest{
-		{Action: "allow", Connection: "app", Field: "SIGN", Secret: "keys/sign", Operations: []string{"sign"}, Algorithms: []string{"HS256"}},
-		{Action: "allow", Connection: "app", Field: "DEC", Secret: "keys/dec", Operations: []string{"decrypt"}, Algorithms: []string{"A256GCM"}},
-		{Action: "allow", Connection: "app", Field: "SSH", Secret: "keys/ssh", SSHAgent: true},
-	} {
-		if resp := controlKeyRequest(t, p, peerAs(1000, movedCgroup), control.Request{Op: control.OpKeyPolicy, KeyPolicy: &kp}); !resp.OK {
-			t.Fatalf("allow %s: %+v", kp.Field, resp)
-		}
-	}
-	type outcome struct {
-		sign, decrypt control.Response
-		ssh           []string
-	}
-	run := func() outcome {
-		var o outcome
-		o.sign = controlKeyRequest(t, p, peerAs(1000, movedCgroup), control.Request{Op: control.OpKey, Key: &control.KeyRequest{Action: "sign", Connection: "app", Field: "SIGN", Alg: "HS256", Input: []byte("m")}})
-		o.decrypt = controlKeyRequest(t, p, peerAs(1000, movedCgroup), control.Request{Op: control.OpKey, Key: &control.KeyRequest{Action: "decrypt", Connection: "app", Field: "DEC", Alg: "A256GCM", Input: bytes.Repeat([]byte{3}, 40)}})
-		server, client := pair(t)
-		go p.ctl.ServeConn(t.Context(), server, peerAs(1000, movedCgroup))
-		_ = json.NewEncoder(client).Encode(control.Request{Op: control.OpKeyAgent, KeyAgent: "ssh"})
-		var first control.Response
-		if err := json.NewDecoder(client).Decode(&first); err != nil || !first.OK {
-			t.Fatalf("key agent: %+v, %v", first, err)
-		}
-		keys, err := agent.NewClient(client).List()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range keys {
-			o.ssh = append(o.ssh, k.Format+" "+k.Comment+" "+string(k.Blob))
-		}
-		return o
-	}
-	asHost := run()
-	h.srv.callers.Chain = func(int) []llmcontext.Process { return []llmcontext.Process{{PID: 4242, Names: []string{"claude"}}} }
-	asAgent := run()
-
-	if !asHost.sign.OK || !asAgent.sign.OK {
-		t.Fatalf("sign: host %+v, agent %+v", asHost.sign, asAgent.sign)
-	}
-	if asHost.decrypt.OK || asHost.decrypt.Code != control.CodeRefused {
-		t.Fatalf("host decrypt without agent_decrypt: %+v", asHost.decrypt)
-	}
-	if asHost.decrypt.Code != asAgent.decrypt.Code || strings.ReplaceAll(asHost.decrypt.Error, "host", "agent") != asAgent.decrypt.Error {
-		t.Fatalf("decrypt differs: host %+v, agent %+v", asHost.decrypt, asAgent.decrypt)
-	}
-	if len(asHost.ssh) != 1 || !slices.Equal(asHost.ssh, asAgent.ssh) {
-		t.Fatalf("ssh-agent listings differ: host %d keys, agent %d keys", len(asHost.ssh), len(asAgent.ssh))
 	}
 }
 
@@ -836,13 +695,13 @@ func TestPolicyPromptShowsWhatWidens(t *testing.T) {
 	}
 	files := map[string][]byte{
 		"policy.json":          []byte(`{"default_deny":true}`),
-		"policy.d/github.json": []byte(`{"schema_version":2,"connection":"github","callers":{"host":{"allow":true,"tiers":["D5"],"approval":"auto"}}}`),
+		"policy.d/github.json": []byte(`{"schema_version":2,"connection":"github","callers":{"host":{"allow":true,"runtimes":["contained"],"approval":"auto"}}}`),
 	}
 	target := brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: files}
 	if resp := h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpPresenceBegin, Target: &target}); !resp.OK {
 		t.Fatalf("presence.begin: %+v", resp)
 	}
-	for _, want := range []string{`1 added "policy.d/github.json"`, `widens: "policy.d/github.json" allows caller "host: tiers D5, approval auto"`} {
+	for _, want := range []string{`1 added "policy.d/github.json"`, `widens: "policy.d/github.json" allows caller "host: runtimes contained, approval auto"`} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, shown)
 		}

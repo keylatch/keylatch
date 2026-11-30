@@ -1,0 +1,49 @@
+{
+  "description": "the gateway runtime denied for agents leaves the next eligible runtime",
+  "mode": "run",
+  "policy": {
+    "schema_version": 1,
+    "mode": "enforcing",
+    "default_deny": true,
+    "rules": [
+      {
+        "id": "r1",
+        "actor": "*",
+        "connections": [
+          "openai"
+        ],
+        "capabilities": [
+          "inject"
+        ],
+        "llm_sessions": {
+          "gateway": "deny"
+        }
+      }
+    ]
+  },
+  "connection": {
+    "known": true,
+    "provider": "openai",
+    "hosts": [
+      "api.openai.com"
+    ],
+    "runtimes": [
+      "gateway"
+    ],
+    "actions": true
+  },
+  "enabled_runtimes": [
+    "gateway"
+  ],
+  "request": {
+    "actor": "claude-code",
+    "llm_session": true,
+    "connection": "openai",
+    "argv": [
+      "pnpm",
+      "test"
+    ],
+    "cwd": "/work/app",
+    "runtime": ""
+  }
+}

@@ -51,8 +51,8 @@ func TestCanary_NeverLeaksInResponse(t *testing.T) {
 			Provider:    "canary-provider",
 			DisplayName: "Canary Test Provider",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewayTyped,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 			},
 			AuthPlacement: registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
 			Capabilities: []registry.Capability{

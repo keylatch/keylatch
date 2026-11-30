@@ -54,7 +54,7 @@ The **Connections** page (`/connections`) replaces the old single-provider `<sel
 
 ### ProviderList
 
-`ProviderList` renders all wired provider connections simultaneously — there is no "active" provider. Multiple providers can be connected at once (matching `keylatch modes`).
+`ProviderList` renders all wired provider connections simultaneously — there is no "active" provider. Multiple providers can be connected at once (matching `keylatch help modes`).
 
 - Cards are ordered by last-modified descending (server-controlled).
 - Clicking **+ Add Provider** opens the `ProviderWizard` sheet.
@@ -148,15 +148,15 @@ Settings gated behind Advanced mode:
 
 | Setting | When hidden | CLI equivalent |
 |---------|-------------|----------------|
-| Canary operating mode | Advanced off | `keylatch modes` |
-| Custom operating mode | Advanced off | `keylatch modes` |
+| Canary operating mode | Advanced off | `keylatch help modes` |
+| Custom operating mode | Advanced off | `keylatch help modes` |
 | Experimental opt-in | Advanced off | `KEYLATCH_EXPERIMENTAL=1` |
 
 Settings always visible:
 
 | Setting | Section | CLI equivalent |
 |---------|---------|----------------|
-| Operating mode (standard) | Settings | `keylatch modes` |
+| Operating mode (standard) | Settings | `keylatch help modes` |
 | Approval policy default | Settings | `keylatch policy` |
 | Approval TTL | Settings | `keylatch config set approval_ttl` |
 

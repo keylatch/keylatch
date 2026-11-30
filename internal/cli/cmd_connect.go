@@ -96,9 +96,9 @@ func newConnectCmd() *cobra.Command {
 		Short: "Connect a credential provider or catalog app",
 		Long: `Connect a provider template or an app from the catalog by id.
 
-Without an id on a terminal, an interactive search picks one. Find ids with
-'keylatch search <query>'. A catalog app is stored as a custom secret that may
-only be sent to the app's own API host; see 'keylatch secret add --help'.`,
+Without an id on a terminal, an interactive search picks one. Without a terminal,
+name the id. A catalog app is stored as a custom secret that may
+only be sent to the app's own API host; see 'keylatch connection add --custom --help'.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
@@ -374,7 +374,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				if docsURL != "" {
 					fmt.Fprintf(c.ErrOrStderr(), "  Check your API key at: %s\n", docsURL)
 				}
-				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connect "+provider+"' once you have a valid key.")
+				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connection add "+provider+"' once you have a valid key.")
 				os.Exit(exitcode.OperationFailed)
 				return nil
 			}
@@ -549,16 +549,16 @@ func printConnectActionableError(c *cobra.Command, provider string, sf registry.
 	}
 	fmt.Fprintf(c.ErrOrStderr(), "Error: %s requires a %q field.\n\n", provider, label)
 	fmt.Fprintln(c.ErrOrStderr(), "  Interactive:")
-	fmt.Fprintf(c.ErrOrStderr(), "    keylatch connect %s\n", provider)
+	fmt.Fprintf(c.ErrOrStderr(), "    keylatch connection add %s\n", provider)
 	fmt.Fprintln(c.ErrOrStderr(), "    (you'll be prompted for the value)")
 	fmt.Fprintln(c.ErrOrStderr())
 	if sf.EnvVar != "" {
 		fmt.Fprintln(c.ErrOrStderr(), "  From an env var:")
-		fmt.Fprintf(c.ErrOrStderr(), "    %s=<value> keylatch connect %s --from-env\n", sf.EnvVar, provider)
+		fmt.Fprintf(c.ErrOrStderr(), "    %s=<value> keylatch connection add %s --from-env\n", sf.EnvVar, provider)
 		fmt.Fprintln(c.ErrOrStderr())
 	}
 	fmt.Fprintln(c.ErrOrStderr(), "  From stdin (CI):")
-	fmt.Fprintf(c.ErrOrStderr(), "    printf '%%s' \"$KEY\" | keylatch connect %s -f %s=@-\n", provider, sf.Name)
+	fmt.Fprintf(c.ErrOrStderr(), "    printf '%%s' \"$KEY\" | keylatch connection add %s -f %s=@-\n", provider, sf.Name)
 	if tmpl.DocsURL != "" {
 		fmt.Fprintln(c.ErrOrStderr())
 		fmt.Fprintf(c.ErrOrStderr(), "  Get an API key at: %s\n", tmpl.DocsURL)

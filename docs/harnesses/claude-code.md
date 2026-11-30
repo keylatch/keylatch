@@ -8,7 +8,7 @@ harness: claude-code
 Support level: guard plus detection
 
 ```sh
-keylatch agent install claude-code
+keylatch setup agent claude-code
 ```
 
 | What | Where |
@@ -23,9 +23,9 @@ The hook runs `keylatch guard hook --harness claude-code` for every tool call. I
 
 Claude Code starts hooks and MCP servers outside its sandbox; do not list `keylatch` in `excludedCommands`, and set `allowUnsandboxedCommands: false`. `keylatch doctor --agents` reports the state.
 
-Use `keylatch agent install claude-code --sandbox --dry-run` to preview the sandbox changes, then omit `--dry-run` to apply them. This component enables the sandbox and filesystem isolation, removes Keylatch exclusions, disables unsandboxed fallback, denies reads of Keylatch state and OS keyrings, and adds daemon sockets. It is separate from the default guard/MCP/rules installation. On Linux, [the host runtime cannot filter Unix sockets by path](https://github.com/anthropics/sandbox-runtime#network-configuration), so this enables `allowAllUnixSockets`; macOS uses the individual socket list. Uninstalling `--sandbox` removes the Keylatch socket entries and turns the Linux broad socket allowance off, but retains the state read denies and disabled unsandboxed fallback.
+Use `keylatch setup agent claude-code --sandbox --dry-run` to preview the sandbox changes, then omit `--dry-run` to apply them. This component enables the sandbox and filesystem isolation, removes Keylatch exclusions, disables unsandboxed fallback, denies reads of Keylatch state and OS keyrings, and adds daemon sockets. It is separate from the default guard/MCP/rules installation. On Linux, [the host runtime cannot filter Unix sockets by path](https://github.com/anthropics/sandbox-runtime#network-configuration), so this enables `allowAllUnixSockets`; macOS uses the individual socket list. Uninstalling `--sandbox` removes the Keylatch socket entries and turns the Linux broad socket allowance off, but retains the state read denies and disabled unsandboxed fallback.
 
-Register a remote bearer-authenticated server with `keylatch agent install claude-code --mcp --mcp-proxy remote-docs=https://mcp.example.com/mcp`. The configuration stores no credential. For OAuth, configure the server command with the `mcp proxy --oauth` options in the [CLI reference](../cli-reference.md#keylatch-mcp-proxy).
+Register a remote bearer-authenticated server with `keylatch setup agent claude-code --mcp --mcp-proxy remote-docs=https://mcp.example.com/mcp`. The configuration stores no credential. For OAuth, configure the server command with the `mcp proxy --oauth` options in the [CLI reference](../cli-reference.md#keylatch-mcp-proxy).
 
 The `EXCLUSIONS` column in `doctor --agents` checks exclusions: `ok` means no matching exclusions were found, `excluded` names them, and `unknown` means some settings could not be read. `CONFIGURED SANDBOX` reports explicit saved `enabled` values; missing, unreadable or conflicting settings produce `unknown`. JSON includes each settings path and SHA-256 digest. Saved settings do not certify activation in a running session.
 

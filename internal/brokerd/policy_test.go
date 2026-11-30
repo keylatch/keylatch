@@ -247,14 +247,14 @@ func TestAcceptedPolicyFeedsTheEnforcer(t *testing.T) {
 	}
 	ask := func(kind callerkind.Kind) enforce.Decision {
 		return enforce.New(p.env).Decide(context.Background(), enforce.Request{
-			Connection: "openrouter", Runtime: "gateway_typed", Caller: kind, Tier: "D2",
+			Connection: "openrouter", Runtime: "gateway", Caller: kind,
 		})
 	}
 	if ask(callerkind.Agent).Allow {
 		t.Fatal("a partition with no policy must deny")
 	}
 	doc := `{"schema_version":2,"connection":"openrouter","default":"deny","capabilities":["inject","openrouter.*"],` +
-		`"callers":{"agent":{"allow":true,"runtimes":["gateway_typed"]},"host":"deny"}}`
+		`"callers":{"agent":{"allow":true,"runtimes":["gateway"]},"host":"deny"}}`
 	req := brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: map[string][]byte{
 		"policy.json":              []byte(`{"default_deny":true}`),
 		"policy.d/openrouter.json": []byte(doc),
@@ -272,7 +272,7 @@ func TestAcceptedPolicyFeedsTheEnforcer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d := enforce.New(other.env).Decide(context.Background(), enforce.Request{Connection: "openrouter", Runtime: "gateway_typed", Caller: callerkind.Agent}); d.Allow {
+	if d := enforce.New(other.env).Decide(context.Background(), enforce.Request{Connection: "openrouter", Runtime: "gateway", Caller: callerkind.Agent}); d.Allow {
 		t.Fatal("another user's partition must not see this policy")
 	}
 }

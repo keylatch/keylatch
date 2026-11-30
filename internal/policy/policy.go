@@ -402,7 +402,7 @@ func checkLLMSessionRuntime(rule Rule, req Request) (Decision, bool) {
 		return Decision{
 			Allow:   false,
 			Reason:  fmt.Sprintf("runtime %s denied by rule.LLMSessions", req.Runtime),
-			SafeFix: "use --runtime gateway_typed",
+			SafeFix: "use --runtime gateway",
 		}, true
 	case "approval_required":
 		return Decision{Allow: true, ApprovalRequired: true}, true

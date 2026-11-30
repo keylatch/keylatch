@@ -49,8 +49,8 @@ func (r vaultResolver) Resolve(ctx context.Context, connection, field string) ([
 	return vault.Get(ctx, "default/"+category+"/"+connection+"/"+field, r.cfg, r.env)
 }
 
-// newPlaceholders opens the audit log and builds the manager that serves tier
-// D3, with the function that opens minted credentials for it. The returned
+// newPlaceholders opens the audit log and builds the manager that serves the
+// placeholder runtime, with the function that opens minted credentials for it. The returned
 // function releases the audit log.
 func newPlaceholders(env llmcontext.Lookup) (*placeholder.Manager, control.MintFunc, func(), error) {
 	logger, closeLog, err := cli.OpenAuditLogger()

@@ -74,7 +74,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	root, err := loadRoot()
 	if err != nil {
-		return fmt.Errorf("keylatchd: %w (run 'sudo keylatch broker install')", err)
+		return fmt.Errorf("keylatchd: %w (run 'sudo keylatch setup broker')", err)
 	}
 	h, err := keys.Open(filepath.Join(o.StateRoot, "keys"), root, o.RequireLock)
 	clear(root)

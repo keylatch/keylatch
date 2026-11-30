@@ -25,7 +25,7 @@ type Lookup func(string) string
 // DefaultLookup resolves from the process environment.
 var DefaultLookup Lookup = func(k string) string { return os.Getenv(k) }
 
-// TicketEnv carries the session ticket `keylatch launch` hands to a harness.
+// TicketEnv carries the session ticket `keylatch run --agent` hands to a harness.
 const TicketEnv = "KEYLATCH_SESSION_TICKET"
 
 // Signal labels for the non-environment signals.

@@ -7,7 +7,7 @@ since: 0.1.0
 
 Setup for each backend is in **[docs/backends/index.md](backends/index.md)**. This page says which backends are supported, what "supported" means, and why each other backend is not.
 
-`keylatch backend list` prints the same tiers; they come from the support manifest (`internal/manifest/manifest.go`).
+`keylatch setup vault` prints the same tiers; they come from the support manifest (`internal/manifest/manifest.go`).
 
 ## What a supported backend has passed
 
@@ -16,7 +16,7 @@ A backend opens without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` only when all of th
 | | Requirement |
 |---|---|
 | Compliance | `internal/backendtest` compliance suites pass against a hermetic fake in `go test ./...`, and the live suite (`backendtest.RunLiveCompliance`) passes against the real tool or a disposable copy of the service in CI. The live suite checks not-found, round trip, an overwrite read by a second instance (no stale cache), delete then re-create, metadata-only listing, and that errors never carry a stored value. |
-| Credentials | The credential comes only from `keylatch backend login` (`credential_ref`, wrapped by the KEK) or, when the config allows it, the environment. A vendor SDK may not pick one up by itself: Vault SDK variables are ignored, and the AWS, Google and Azure default chains are used only with `backends.<id>.ambient_credentials`. |
+| Credentials | The credential comes only from `keylatch setup vault` (`credential_ref`, wrapped by the KEK) or, when the config allows it, the environment. A vendor SDK may not pick one up by itself: Vault SDK variables are ignored, and the AWS, Google and Azure default chains are used only with `backends.<id>.ambient_credentials`. |
 | Transport | `https` is required except to a loopback host; redirects are not followed with a token; response bodies are capped at 4 MiB. |
 | Errors | Not-found is decided from the service's status code or error type, never confused with permission denied. Error text names paths, never values or tokens. |
 | Storage | No value or token is written to disk; values are read live on every `Get`. |
@@ -58,7 +58,7 @@ An opt-in backend opens only while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names it
 ## Changes in this release that may need action
 
 - `vault`, `doppler`, `infisical`, `op-connect` and `aws-sm` endpoints must use `https` unless the host is loopback.
-- `vault` no longer reads `VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE` or `VAULT_SKIP_VERIFY` through the Vault SDK. Store the token with `keylatch backend login vault`, or allow environment credentials (`KEYLATCH_VAULT_TOKEN`, `VAULT_TOKEN`) with `backends.vault.allow_env_credentials`.
+- `vault` no longer reads `VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE` or `VAULT_SKIP_VERIFY` through the Vault SDK. Store the token with `keylatch setup vault vault`, or allow environment credentials (`KEYLATCH_VAULT_TOKEN`, `VAULT_TOKEN`) with `backends.vault.allow_env_credentials`.
 - `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential need `backends.<id>.ambient_credentials: true` to use an instance role, workload identity, SSO or a profile. `AWS_ENDPOINT_URL` no longer redirects `aws-sm`; use `KEYLATCH_AWS_SM_ENDPOINT`.
 - A `vault` secret with several fields and no `value` field is refused instead of returning an arbitrary field.
 - `gcp-sm` refuses a secret name that is not 1-255 letters, digits, `-` or `_`; a `/` was never a valid part of a name.

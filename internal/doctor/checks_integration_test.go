@@ -61,7 +61,7 @@ func TestCheckIntegrationMarkers_MarkerWithoutConfig(t *testing.T) {
 	assert.Contains(t, status.Detail, "I3:")
 	assert.Contains(t, status.Detail, "claude-code")
 	assert.NotEmpty(t, status.Fix, "fix hint should be populated")
-	assert.Contains(t, status.Fix, "keylatch init integration --agent claude-code")
+	assert.Contains(t, status.Fix, "keylatch setup agent claude-code")
 }
 
 // TestCheckIntegrationMarkers_MarkerWithConfig verifies that the check passes

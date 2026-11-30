@@ -26,7 +26,7 @@ const agentGateway = `{
   "max_ttl": "15m",
   "capabilities": ["inject", "openrouter.*"],
   "callers": {
-    "agent": {"allow": true, "runtimes": ["gateway_typed", "gateway_sdk"], "exe": ["python3", "/usr/bin/node"]},
+    "agent": {"allow": true, "runtimes": ["gateway"], "exe": ["python3", "/usr/bin/node"]},
     "service": {"allow": true, "units": ["deploy.service"]},
     "host": "deny"
   }
@@ -42,12 +42,12 @@ func TestParseRejectsInvalidDocuments(t *testing.T) {
 		"bad connection name":   `{"schema_version": 2, "connection": "../x"}`,
 		"unknown caller kind":   `{"schema_version": 2, "connection": "a", "callers": {"root": "deny"}}`,
 		"rule string not deny":  `{"schema_version": 2, "connection": "a", "callers": {"agent": "allow"}}`,
-		"rule unknown key":      `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "bogus": ["D1"]}}}`,
-		"rule without allow":    `{"schema_version": 2, "connection": "a", "callers": {"agent": {"runtimes": ["gateway_typed"]}}}`,
+		"rule unknown key":      `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "bogus": ["x"]}}}`,
+		"rule without allow":    `{"schema_version": 2, "connection": "a", "callers": {"agent": {"runtimes": ["gateway"]}}}`,
 		"unknown runtime":       `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "runtimes": ["warp_drive"]}}}`,
 		"empty runtimes":        `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "runtimes": []}}}`,
 		"units on an agent":     `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "units": ["x.service"]}}}`,
-		"denied with a list":    `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": false, "runtimes": ["gateway_typed"]}}}`,
+		"denied with a list":    `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": false, "runtimes": ["gateway"]}}}`,
 		"bad ttl":               `{"schema_version": 2, "connection": "a", "max_ttl": "soon"}`,
 		"zero ttl":              `{"schema_version": 2, "connection": "a", "max_ttl": "0s"}`,
 		"duplicate capability":  `{"schema_version": 2, "connection": "a", "capabilities": ["x", "x"]}`,
@@ -67,18 +67,17 @@ func TestDecide(t *testing.T) {
 		allow bool
 		why   string
 	}{
-		{"agent under a listed runtime", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent}, true, ""},
-		{"agent under the other listed runtime", Request{Action: "openrouter.chat", Runtime: "gateway_sdk", Caller: callerkind.Agent}, true, ""},
-		{"agent under an unlisted runtime", Request{Action: "inject", Runtime: "minted", Caller: callerkind.Agent}, false, "only under gateway_typed, gateway_sdk, not minted"},
+		{"agent under a listed runtime", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent}, true, ""},
+		{"agent under an unlisted runtime", Request{Action: "inject", Runtime: "minted", Caller: callerkind.Agent}, false, "only under gateway, not minted"},
 		{"agent without a runtime", Request{Action: "call", Caller: callerkind.Agent}, false, "no runtime"},
-		{"agent with a listed executable", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent, Command: []string{"python3", "x.py"}}, true, ""},
-		{"agent with a listed path", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent, Command: []string{"/usr/bin/node"}}, true, ""},
-		{"agent base name of a listed path is not enough", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent, Command: []string{"node"}}, false, "does not allow"},
-		{"agent with another executable", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent, Command: []string{"curl"}}, false, "does not allow"},
-		{"agent with a path ending in a listed name", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent, Command: []string{"/tmp/evil/python3"}}, false, "does not allow"},
-		{"capability outside the list", Request{Action: "github.repos", Runtime: "gateway_typed", Caller: callerkind.Agent}, false, "capability"},
-		{"host is denied", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Host}, false, "denies host"},
-		{"human has no entry", Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Human}, false, "no callers.human"},
+		{"agent with a listed executable", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent, Command: []string{"python3", "x.py"}}, true, ""},
+		{"agent with a listed path", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent, Command: []string{"/usr/bin/node"}}, true, ""},
+		{"agent base name of a listed path is not enough", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent, Command: []string{"node"}}, false, "does not allow"},
+		{"agent with another executable", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent, Command: []string{"curl"}}, false, "does not allow"},
+		{"agent with a path ending in a listed name", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent, Command: []string{"/tmp/evil/python3"}}, false, "does not allow"},
+		{"capability outside the list", Request{Action: "github.repos", Runtime: "gateway", Caller: callerkind.Agent}, false, "capability"},
+		{"host is denied", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Host}, false, "denies host"},
+		{"human has no entry", Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Human}, false, "no callers.human"},
 		{"service in its unit", Request{Action: "inject", Caller: callerkind.Service, Unit: "deploy.service"}, true, ""},
 		{"service in another unit", Request{Action: "inject", Caller: callerkind.Service, Unit: "other.service"}, false, "only in deploy.service"},
 		{"service with no unit", Request{Action: "inject", Caller: callerkind.Service}, false, "only in deploy.service"},
@@ -89,7 +88,7 @@ func TestDecide(t *testing.T) {
 			t.Errorf("%s: allow=%v reason=%q, want allow=%v containing %q", tc.name, got.Allow, got.Reason, tc.allow, tc.why)
 		}
 	}
-	if got := d.Decide(Request{Action: "inject", Runtime: "gateway_typed", Caller: callerkind.Agent}); got.MaxTTL.Minutes() != 15 {
+	if got := d.Decide(Request{Action: "inject", Runtime: "gateway", Caller: callerkind.Agent}); got.MaxTTL.Minutes() != 15 {
 		t.Errorf("max ttl = %v, want 15m", got.MaxTTL)
 	}
 }
@@ -237,5 +236,42 @@ func TestDiff(t *testing.T) {
 	}
 	if got := Diff(map[string]Document{"stripe": c}, nil); len(got) != 1 || !strings.HasPrefix(got[0], "- stripe: ") {
 		t.Fatalf("removal = %q", got)
+	}
+}
+
+// A document that still uses a field or value that was folded into the runtime
+// list is refused, whether it is parsed, loaded from the store or compiled from
+// YAML. The names are assembled so this file does not carry them.
+func TestRetiredPolicyFieldsAreRefused(t *testing.T) {
+	tiers, d2, presence := "tiers", "D"+"2", "presence_for_"+"D"+"6"
+	for name, doc := range map[string]string{
+		"caller tiers":       `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "` + tiers + `": ["` + d2 + `"]}}}`,
+		"command tiers":      `{"schema_version": 2, "connection": "a", "commands": [{"match": ["/usr/bin/x"], "` + tiers + `": ["` + d2 + `"]}], "callers": {}}`,
+		"caller approval":    `{"schema_version": 2, "connection": "a", "callers": {"human": {"allow": true, "approval": "` + presence + `"}}}`,
+		"command approval":   `{"schema_version": 2, "connection": "a", "commands": [{"match": ["/usr/bin/x"], "approval": "` + presence + `"}], "callers": {}}`,
+		"retired runtime":    `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "runtimes": ["gateway_` + `typed"]}}}`,
+		"tier id in runtime": `{"schema_version": 2, "connection": "a", "callers": {"agent": {"allow": true, "runtimes": ["` + d2 + `"]}}}`,
+	} {
+		if _, err := Parse([]byte(doc)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "a.json"), []byte(doc), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (Store{Dir: dir}).LoadAll(); err == nil {
+			t.Errorf("%s: loaded from the store", name)
+		}
+	}
+
+	for name, doc := range map[string]string{
+		"caller tiers":  "schema_version: 2\nconnections:\n  a:\n    callers:\n      agent: { " + tiers + ": [" + d2 + "] }\n",
+		"default tiers": "schema_version: 2\ndefaults:\n  caller:\n    agent: { " + tiers + ": [" + d2 + "] }\nconnections:\n  a: {}\n",
+		"command tiers": "schema_version: 2\nconnections:\n  a: {}\ncommands:\n  - match: [/usr/bin/x]\n    connections: [a]\n    " + tiers + ": [" + d2 + "]\n",
+		"approval":      "schema_version: 2\nconnections:\n  a:\n    callers:\n      human: { approval: " + presence + " }\n",
+	} {
+		if _, err := ParseYAML([]byte(doc)); err == nil {
+			t.Errorf("YAML %s: accepted", name)
+		}
 	}
 }

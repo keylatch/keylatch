@@ -11,7 +11,7 @@ import (
 
 // firstLaunchNotificationBody is the notification body shown on first daemon start.
 // §2.6: exact text from spec.
-const firstLaunchNotificationBody = "Keylatch is running. Open the app to connect your first provider, or run `keylatch connect openai` in your terminal."
+const firstLaunchNotificationBody = "Keylatch is running. Open the app to connect your first provider, or run `keylatch connection add openai` in your terminal."
 
 // notifyTimeout bounds how long daemon startup can wait on a notifier that
 // blocks (no GUI session, permission prompt).

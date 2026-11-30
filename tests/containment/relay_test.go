@@ -22,8 +22,8 @@ type relayReply struct {
 	Error    string `json:"error"`
 	ExitCode int    `json:"exit_code"`
 	Session  *struct {
-		Tier  string `json:"tier"`
-		RunID string `json:"run_id"`
+		Runtime string `json:"runtime"`
+		RunID   string `json:"run_id"`
 	} `json:"session"`
 }
 
@@ -86,15 +86,15 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 	canary := filepath.Join(e.root, "canary")
 	touch := "touch " + canary
 
-	runD5 := requestLine(t, map[string]any{"op": "run_session", "run": map[string]any{
-		"connection": "openrouter", "tier": "D5", "command": []string{"sh", "-c", touch},
+	runContained := requestLine(t, map[string]any{"op": "run_session", "run": map[string]any{
+		"connection": "openrouter", "runtime": "contained", "command": []string{"sh", "-c", touch},
 	}})
 	runBare := requestLine(t, map[string]any{"op": "exec", "verb": "run", "args": []string{"openrouter", "--", "sh", "-c", touch}})
 
 	argvs := [][]string{
 		nil,
 		{"--"},
-		{"status"},
+		{"doctor"},
 		{"run", "openrouter", "--", "sh", "-c", touch},
 		{"; " + touch},
 		{"$(" + touch + ")"},
@@ -105,10 +105,10 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 	}
 	var requests int
 	for _, argv := range argvs {
-		d5, errOut, code := e.relay(t, runD5, nil, argv...)
+		contained, errOut, code := e.relay(t, runContained, nil, argv...)
 		requests++
-		if code != 0 || d5.OK || d5.Code != "bad_request" || !strings.Contains(d5.Error, "D5") {
-			t.Fatalf("argv %q: D5 run: exit %d reply %+v stderr %q", argv, code, d5, errOut)
+		if code != 0 || contained.OK || contained.Code != "bad_request" || !strings.Contains(contained.Error, "contained") {
+			t.Fatalf("argv %q: contained run: exit %d reply %+v stderr %q", argv, code, contained, errOut)
 		}
 		bare, _, code := e.relay(t, runBare, nil, argv...)
 		requests++
@@ -118,19 +118,19 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 		if _, err := os.Stat(canary); err == nil {
 			t.Fatalf("argv %q: a process outside the sandbox ran the canary command", argv)
 		}
-		if d5.Kind == "human" || bare.Kind == "human" {
+		if contained.Kind == "human" || bare.Kind == "human" {
 			t.Fatalf("argv %q: a relayed request was classified as human", argv)
 		}
 	}
 
-	// An allowed tier still starts nothing here: the daemon only issues a
+	// An allowed runtime still starts nothing here: the daemon only issues a
 	// session, and starting the child is the caller's own sandboxed client.
 	ok, _, code := e.relay(t, requestLine(t, map[string]any{"op": "run_session", "run": map[string]any{
-		"connection": "openrouter", "tier": "D2", "command": []string{"sh", "-c", touch},
+		"connection": "openrouter", "runtime": "gateway", "command": []string{"sh", "-c", touch},
 	}}), nil, "run", "--", "sh", "-c", touch)
 	requests++
-	if code != 0 || !ok.OK || ok.Session == nil || ok.Session.Tier != "D2" {
-		t.Fatalf("D2 session: exit %d reply %+v", code, ok)
+	if code != 0 || !ok.OK || ok.Session == nil || ok.Session.Runtime != "gateway" {
+		t.Fatalf("gateway session: exit %d reply %+v", code, ok)
 	}
 	if _, err := os.Stat(canary); err == nil {
 		t.Fatal("the relay started the command of an allowed run")
@@ -150,19 +150,19 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 
 func TestRelayCannotObtainValues(t *testing.T) {
 	e := setup(t)
-	for _, verb := range []string{"get", "export", "backup", "mint"} {
-		reply, _, code := e.relay(t, requestLine(t, map[string]any{"op": "exec", "verb": verb, "args": []string{"openrouter", "key"}}), nil)
+	for _, args := range [][]string{{"backup"}, {"backup", "--output", "backup.tar"}, {"--json", "backup"}} {
+		reply, _, code := e.relay(t, requestLine(t, map[string]any{"op": "exec", "verb": "config", "args": args}), nil)
 		if code != 0 || reply.OK || reply.Code != "refused" || reply.Kind == "human" {
-			t.Errorf("%s through the relay: exit %d reply %+v", verb, code, reply)
+			t.Errorf("config %v through the relay: exit %d reply %+v", args, code, reply)
 		}
 	}
 }
 
-func TestRelayServesDaemonVerbs(t *testing.T) {
+func TestRelayServesReadOnlyCommands(t *testing.T) {
 	e := setup(t)
 	cmd := exec.Command(filepath.Join(e.bin, "keylatch-relay"))
 	cmd.Env = cleanEnv("XDG_RUNTIME_DIR=" + e.runtimeDir)
-	cmd.Stdin = strings.NewReader(requestLine(t, map[string]any{"op": "exec", "verb": "status"}))
+	cmd.Stdin = strings.NewReader(requestLine(t, map[string]any{"op": "exec", "verb": "connection", "args": []string{"list"}}))
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -180,8 +180,8 @@ func TestRelayServesDaemonVerbs(t *testing.T) {
 		stdout = append(stdout, frame.Stdout...)
 		final = frame.relayReply
 	}
-	if !final.OK || !strings.Contains(string(stdout), "Vault") {
-		t.Fatalf("status through the relay: final %+v stdout %q", final, stdout)
+	if !final.OK || !strings.Contains(string(stdout), "connection") {
+		t.Fatalf("connection list through the relay: final %+v stdout %q", final, stdout)
 	}
 }
 
@@ -208,7 +208,7 @@ func TestRelayRefusesAPlantedSocketOverride(t *testing.T) {
 		}
 	}()
 
-	_, errOut, code := e.relay(t, requestLine(t, map[string]any{"op": "exec", "verb": "status"}), []string{"KEYLATCH_SOCKET=" + planted})
+	_, errOut, code := e.relay(t, requestLine(t, map[string]any{"op": "exec", "verb": "connection", "args": []string{"list"}}), []string{"KEYLATCH_SOCKET=" + planted})
 	if code == 0 || !strings.Contains(errOut, "directory") {
 		t.Fatalf("relay used a socket in a directory others can write: exit %d stderr %q", code, errOut)
 	}
@@ -229,7 +229,7 @@ func TestRelayInsideTheSandboxReachesNothing(t *testing.T) {
 		"--", filepath.Join(e.bin, "keylatch-relay"),
 	}
 	cmd := exec.Command("bwrap", probeArgs...)
-	cmd.Stdin = strings.NewReader(requestLine(t, map[string]any{"op": "exec", "verb": "status"}))
+	cmd.Stdin = strings.NewReader(requestLine(t, map[string]any{"op": "exec", "verb": "connection", "args": []string{"list"}}))
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err == nil || out.Len() != 0 {

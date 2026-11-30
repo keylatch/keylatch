@@ -13,6 +13,6 @@ import (
 func platformsServiceRunning(t *testing.T, _ *brokertest.Broker, _ brokertest.Status) {
 	out, err := exec.Command("sc.exe", "query", "keylatch").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "RUNNING") {
-		t.Fatalf("the keylatch service is not running: %v\n%s", err, out)
+		t.Fatalf("the keylatch broker service is not running: %v\n%s", err, out)
 	}
 }

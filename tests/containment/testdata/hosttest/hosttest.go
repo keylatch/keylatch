@@ -284,7 +284,7 @@ func RequireAllBlocked(t *testing.T, out string, atLeast int) {
 	}
 }
 
-// ---- tier D3: the placeholder session ----
+// ---- the placeholder runtime: the session ----
 
 type placeholderHost struct {
 	provider *provider
@@ -451,7 +451,7 @@ func PlaceholderSlotAndHostRules(t *testing.T) {
 	}
 }
 
-// ---- tier D5: the platform sandbox ----
+// ---- the contained runtime: the platform sandbox ----
 
 // hostNames resolves every name to one public address so the dial hook decides where a connection goes.
 type hostNames struct{}

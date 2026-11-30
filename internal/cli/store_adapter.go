@@ -33,7 +33,7 @@ import (
 //   - connections.Test  → cmd_connect.go                  → (a) connect is blocked in LLM sessions
 //   - connections.RunTestStrategy → cmd_connect.go        → same
 //   - validate.CheckField → cmd_connect.go               → same (connect blocked)
-//   - connections.Store.Get in proxy/server.go           → (c) proxy server; the gateway_proxy driver
+//   - connections.Store.Get in proxy/server.go           → (c) proxy server; the placeholder listener
 //     starts the proxy in the parent CLI process, not the child; the parent process must already
 //     have passed the LLM guard in DispatchRunner.Run before arriving here
 //
