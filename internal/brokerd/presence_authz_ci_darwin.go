@@ -11,6 +11,10 @@ package brokerd
 // `keylatch broker status` and doctor show it.
 func PresenceBuildNote() string { return " (test presence build)" }
 
+// liveRightRequired is false: the harness rewrites the right with the allow
+// rule, and this build expects that.
+func liveRightRequired() bool { return false }
+
 // testPresenceGrant accepts a grant that authenticated no one. It is not
 // inlined, so the release check can find it in a binary's symbols.
 //

@@ -51,5 +51,9 @@ func runAuthzHelper() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return brokerd.NewAuthzHelper(broker).Serve(ctx, ln)
+	h := brokerd.NewAuthzHelper(broker)
+	if h.RightProblem != nil {
+		fmt.Fprintln(os.Stderr, "keylatch authorization helper: granting nothing:", h.RightProblem)
+	}
+	return h.Serve(ctx, ln)
 }

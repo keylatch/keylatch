@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,8 +22,12 @@ import (
 type authzRig struct {
 	p      *AuthzPresence
 	h      *AuthzHelper
+	sock   string
 	served chan error
 	asked  chan authzAsk
+	calls  atomic.Int32
+	mu     sync.Mutex
+	clock  time.Time
 }
 
 type authzAsk struct {
@@ -41,7 +47,7 @@ func newAuthzRig(t *testing.T) *authzRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &authzRig{served: make(chan error, 1), asked: make(chan authzAsk, 4)}
+	r := &authzRig{served: make(chan error, 1), asked: make(chan authzAsk, 16), sock: sock, clock: time.Unix(1_800_000_000, 0)}
 	r.h = &AuthzHelper{
 		Broker:  300,
 		Timeout: time.Second,
@@ -50,8 +56,14 @@ func newAuthzRig(t *testing.T) *authzRig {
 			return true, nil
 		},
 		Evaluate: func(_ context.Context, uid uint32, prompt string) (uint32, bool, error) {
+			r.calls.Add(1)
 			r.asked <- authzAsk{uid, prompt}
 			return uid, true, nil
+		},
+		Now: func() time.Time {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return r.clock
 		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -61,6 +73,12 @@ func newAuthzRig(t *testing.T) *authzRig {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}
 	return r
+}
+
+func (r *authzRig) advance(d time.Duration) {
+	r.mu.Lock()
+	r.clock = r.clock.Add(d)
+	r.mu.Unlock()
 }
 
 func TestAuthzPresenceShowsTheBrokersPromptToTheRequester(t *testing.T) {
@@ -125,10 +143,8 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 		if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("got %v", err)
 		}
-		select {
-		case <-r.asked:
+		if r.calls.Load() != 0 {
 			t.Fatal("a dialog was requested for a session that cannot show one")
-		default:
 		}
 	})
 	t.Run("the dialog cannot be shown in the session", func(t *testing.T) {
@@ -157,19 +173,153 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 			t.Fatalf("got %v", err)
 		}
 	})
-	t.Run("nobody answers", func(t *testing.T) {
+	t.Run("the live right is not the installed one", func(t *testing.T) {
 		r := newAuthzRig(t)
-		r.h.Evaluate = func(ctx context.Context, _ uint32, _ string) (uint32, bool, error) {
-			<-ctx.Done()
-			return 0, false, ctx.Err()
-		}
-		if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrAuthzTimeout) {
+		r.h.RightProblem = errors.New("the right dev.keylatch.presence has class = rule, not the user the installer sets")
+		err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b")
+		if !errors.Is(err, ErrPresenceUnavailable) || !strings.Contains(err.Error(), "keylatch broker install") {
 			t.Fatalf("got %v", err)
 		}
-		if err := <-r.served; !errors.Is(err, ErrAuthzTimeout) {
-			t.Fatalf("the helper kept running after a dialog nobody answered: %v", err)
+		if r.calls.Load() != 0 {
+			t.Fatal("a dialog was shown although the right was changed")
 		}
 	})
+}
+
+// Only the person's own refusal counts as a decline. A prompt that could not be
+// started, an unreadable answer or an unknown status is unavailable, so a
+// failure someone provokes cannot lock the human out.
+func TestOnlyARefusalByThePersonIsADecline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for name, evalErr := range map[string]error{
+		"the prompt could not start":  errors.New("the prompt could not be started in the user's session: exit status 113"),
+		"an unreadable answer":        errors.New("the prompt program's answer is unreadable"),
+		"an unknown status":           errors.New("presence: Authorization Services returned -60008"),
+		"the prompt reported failure": errors.New("something else"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newAuthzRig(t)
+			r.h.Evaluate = func(context.Context, uint32, string) (uint32, bool, error) { return 0, false, evalErr }
+			if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+				t.Fatalf("got %v, want presence unavailable", err)
+			}
+		})
+	}
+}
+
+// A dialog nobody answers ends in a timeout, is not a refusal by the person,
+// and does not stop the helper: the prompt program is killed with the dialog.
+func TestAuthzUnansweredDialogTimesOutAndTheHelperKeepsServing(t *testing.T) {
+	r := newAuthzRig(t)
+	r.h.Timeout = 100 * time.Millisecond
+	r.h.Evaluate = func(ctx context.Context, _ uint32, _ string) (uint32, bool, error) {
+		<-ctx.Done()
+		return 0, false, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrAuthzTimeout) || !errors.Is(err, ErrPresenceTimeout) {
+		t.Fatalf("got %v", err)
+	}
+	select {
+	case err := <-r.served:
+		t.Fatalf("the helper stopped after a dialog nobody answered: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// After three prompts in a row that nobody answered, the requester gets no
+// prompt at all for five minutes; an answered prompt starts the count again.
+func TestAuthzCooldownAfterUnansweredPrompts(t *testing.T) {
+	r := newAuthzRig(t)
+	r.h.Timeout = 50 * time.Millisecond
+	var answer atomic.Bool
+	r.h.Evaluate = func(ctx context.Context, uid uint32, _ string) (uint32, bool, error) {
+		r.calls.Add(1)
+		if answer.Load() {
+			return uid, true, nil
+		}
+		<-ctx.Done()
+		return 0, false, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	s := Subject{UID: 501}
+	for i := 0; i < authzUnansweredAfter; i++ {
+		if err := r.p.Verify(ctx, s, "a", "b"); !errors.Is(err, ErrAuthzTimeout) {
+			t.Fatalf("prompt %d: %v", i, err)
+		}
+	}
+	before := r.calls.Load()
+	if err := r.p.Verify(ctx, s, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+		t.Fatalf("during the cooldown: %v", err)
+	}
+	if r.calls.Load() != before {
+		t.Fatal("a dialog was shown during the cooldown")
+	}
+	// Another user is not in it.
+	answer.Store(true)
+	if err := r.p.Verify(ctx, Subject{UID: 502}, "a", "b"); err != nil {
+		t.Fatalf("another user: %v", err)
+	}
+	// The helper keeps the count while it sits idle.
+	if !r.h.anyCooling() {
+		t.Fatal("the cooldown is not remembered")
+	}
+	r.advance(authzCooldown + time.Second)
+	if err := r.p.Verify(ctx, s, "a", "b"); err != nil {
+		t.Fatalf("after the cooldown: %v", err)
+	}
+	if r.h.anyCooling() {
+		t.Fatal("a cooldown outlived its end")
+	}
+}
+
+// A daemon that gave up takes the dialog down and costs the person nothing but
+// a count: the evaluation's context ends when the connection does.
+func TestAuthzHelperTakesTheDialogDownWhenTheDaemonHangsUp(t *testing.T) {
+	r := newAuthzRig(t)
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	r.h.Timeout = 30 * time.Second
+	r.h.Evaluate = func(ctx context.Context, _ uint32, _ string) (uint32, bool, error) {
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		return 0, false, ctx.Err()
+	}
+	conn, err := net.Dial("unix", r.sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _ := json.Marshal(authzRequest{Prompt: "p", UID: 501, PID: 1})
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dialog was never requested")
+	}
+	_ = conn.Close()
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dialog stayed up after the daemon hung up")
+	}
+}
+
+func TestConnAliveSeesAHungUpPeer(t *testing.T) {
+	a, b := net.Pipe()
+	defer func() { _ = a.Close() }()
+	if !connAlive(a) {
+		t.Fatal("a quiet open connection was taken for a closed one")
+	}
+	_ = b.Close()
+	if connAlive(a) {
+		t.Fatal("a closed connection was taken for an open one")
+	}
 }
 
 func TestRunAuthzPromptEvaluatesTheRightOnItsOwnAuthorization(t *testing.T) {
