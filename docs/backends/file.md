@@ -11,7 +11,7 @@ Keylatch is the layer between a password manager and an agent, not a password ma
 
 ## Support status
 
-`keylatch backend list` lists `file` as **unavailable**: recovery, integrity and migration checks are pending, and only the entries marked `supported` (`op`, `bw`) are certified.
+`keylatch setup vault` lists `file` as **unavailable**: recovery, integrity and migration checks are pending, and only the entries marked `supported` (`op`, `bw`) are certified.
 
 ## Security properties
 
@@ -32,11 +32,11 @@ under a FIPS build). The on-disk `value.enc` contains only ciphertext.
 
 ```bash
 export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
-keylatch bootstrap --backend file   # creates ~/.keylatch/ with 0700, keyring with 0600
-keylatch connect openrouter api_key YOUR_KEY
+keylatch setup vault file   # creates ~/.keylatch/ with 0700, keyring with 0600
+keylatch connection add openrouter
 ```
 
-`bootstrap` initializes:
+`keylatch setup vault file` initializes:
 - `~/.keylatch/` (mode 0700)
 - `~/.keylatch/vault/` (mode 0700)
 - `~/.keylatch/audit.log` (mode 0600)
@@ -53,7 +53,7 @@ keylatch connect openrouter api_key YOUR_KEY
 | macOS | data protection keychain, generic password with service `keylatch-vault-kek`, requiring user presence |
 | Linux / BSD | Secret Service (GNOME Keyring, KWallet) over an encrypted D-Bus session, attributes `application=keylatch`, `purpose=kek` |
 | Windows | DPAPI (current user) with a random entropy blob, stored under `%LOCALAPPDATA%\keylatch\kek` |
-| Containers, headless hosts, Linux without a Secret Service session | a passphrase, when bootstrap runs in a terminal; otherwise none: bootstrap fails closed |
+| Containers, headless hosts, Linux without a Secret Service session | a passphrase, when setup runs in a terminal; otherwise none: setup fails closed |
 
 On Linux and BSD, Keylatch talks directly to Secret Service over D-Bus using
 its encrypted session protocol; no helper process receives the identity.
@@ -64,10 +64,10 @@ migrated after an interactive presence check; the protected copy must read back
 correctly before the legacy item is removed. A failed or interrupted migration
 keeps the legacy copy and reports an error rather than silently weakening access.
 Keylatch never falls back to a plaintext file on its own: without a
-reachable store, bootstrap run from a terminal asks for a passphrase and wraps
+reachable store, setup run from a terminal asks for a passphrase and wraps
 the key under it (Argon2id; asked on the terminal on every use, never read from
-a file, a pipe or the environment), and with no terminal bootstrap and
-`keylatch setup --backend file` stop with an error that says so. A keyring item
+a file, a pipe or the environment), and with no terminal setup and
+`keylatch setup vault file` stop with an error that says so. A keyring item
 in Secret Service is readable by other processes running as your user while the
 keyring is unlocked. macOS protected items additionally require the operating
 system's user-presence check. Neither store turns an in-user agent process into
@@ -79,13 +79,13 @@ This creates a temporary protected item, verifies that a read with authenticatio
 UI disabled fails, then asks for presence to read it and deletes the item.
 Linux and non-cgo builds cannot verify this behavior.
 
-`keylatch bootstrap --kek passphrase` asks for a passphrase even where a keyring
+`keylatch setup vault file --kek passphrase` asks for a passphrase even where a keyring
 exists, and `--kek keystore` never falls back to one. Neither a flag nor an
 environment variable can make keylatch keep the identity in a plaintext file.
 Only the operator's own config file can: with `"allow_insecure_file_kek": true`
 in the default config file (`~/.config/keylatch/config.json` on Linux,
 `~/.keylatch/config.json` elsewhere; it must belong to you and not be writable
-by anyone else), bootstrap writes the identity to
+by anyone else), setup writes the identity to
 `~/.keylatch/keyring/identity` when there is neither a keyring nor a terminal.
 Anything running as your user can copy that file together with the vault and
 decrypt every secret offline. `keylatch doctor` reports it as "plaintext KEK on
@@ -93,15 +93,15 @@ disk". CI runners use `scripts/ci-operator-config.sh` for this.
 
 ### Changing where the key lives
 
-`keylatch keys status [--json]` shows how the key is held and reports
-`plaintext_kek`. `keylatch keys rewrap --to keystore|passphrase` moves it: it
+`keylatch doctor [--json]` shows how the key is held and reports
+`plaintext_kek`. `keylatch config keys rotate --to keystore|passphrase` moves it: it
 re-wraps the vault key under the new key-encryption key, proves that the new key
 alone opens the keyring and reads every secret, and only then overwrites and
 deletes the plaintext identity. It needs a human at a terminal.
 
 ### Unattended hosts: operator-supplied identity
 
-When `KEYLATCH_AGE_IDENTITY` points at a file, `keylatch bootstrap` derives the KEK from
+When `KEYLATCH_AGE_IDENTITY` points at a file, `keylatch setup` derives the KEK from
 it and stores the identity nowhere else (no keyring item, no `identity` file). The file
 must be owner-only (mode 0600 or 0400). Every later command needs the same variable. This
 is how the [gateway service](../gateway-service.md) opens the vault with no login session:
@@ -112,12 +112,12 @@ service only.
 
 Installs created before the keyring change have a plaintext
 `~/.keylatch/keyring/identity`. The next time the vault is opened (or when you
-re-run `keylatch bootstrap`) keylatch copies the identity into the OS keyring,
+re-run `keylatch setup`) keylatch copies the identity into the OS keyring,
 reads it back to verify it, writes `identity.keyring`, overwrites the file
 with random bytes and deletes it.
 Secrets do not need to be re-encrypted. If no keyring is reachable the file
 keeps working, a warning is printed once per command, and `keylatch doctor`
-fails until you move the key with `keylatch keys rewrap --to keystore` or
+fails until you move the key with `keylatch config keys rotate --to keystore` or
 `--to passphrase`.
 
 Older keylatch binaries cannot read the keyring item, so after the move they
@@ -141,7 +141,7 @@ export KEYLATCH_CONFIG_DIR=/custom/path/.keylatch
 To destroy and recreate the cryptographic keyring (e.g. after a KEK rotation):
 
 ```bash
-keylatch bootstrap --backend file --force
+keylatch setup vault file --force
 ```
 
 This prompts for confirmation before removing the existing keyring. All
@@ -156,28 +156,28 @@ The `file` backend works in headless CI environments:
 
 ```bash
 # GitHub Actions example
-- name: bootstrap keylatch
+- name: set up keylatch
   run: |
     # A CI runner has no keyring and no terminal; the operator's config allows a plaintext key.
     bash scripts/ci-operator-config.sh
-    keylatch bootstrap --backend file
+    keylatch setup vault file
   env:
     KEYLATCH_CONFIG_DIR: /tmp/.keylatch
     KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file
 
 - name: store secret
-  run: printf '%s' "$API_KEY" | keylatch connect openrouter api_key=@-
+  run: printf '%s' "$API_KEY" | keylatch connection add openrouter -f api_key=@-
   env:
     KEYLATCH_CONFIG_DIR: /tmp/.keylatch
     KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file
 ```
 
 CI runners usually have no OS keyring, so the plaintext identity file is the
-KEK source there and must be opted into. The identity file must persist between the bootstrap step and any subsequent
+KEK source there and must be opted into. The identity file must persist between the setup step and any subsequent
 `connect`/`run` steps (use a shared volume or artifact cache if needed).
 
 `KEYLATCH_PASSPHRASE` has **no effect** on the `file` backend. The passphrase
-env var is not read during bootstrap or credential access.
+env var is not read during setup or credential access.
 
 ## On-disk layout
 

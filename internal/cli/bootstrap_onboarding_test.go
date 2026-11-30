@@ -135,7 +135,7 @@ func TestSetup_NonTTY_NoStdin_Fails(t *testing.T) {
 func TestRun_FirstRunGuard_NoBootstrap(t *testing.T) {
 	t.Parallel()
 
-	err := cli.NewBootstrapMissing("keylatch not bootstrapped — run: keylatch bootstrap")
+	err := cli.NewBootstrapMissing("keylatch not bootstrapped — run: keylatch setup")
 	require.NotNil(t, err)
 	assert.Equal(t, 7, err.Code, "BootstrapMissing must exit 7")
 	assert.Equal(t, "BootstrapMissing", err.Class)

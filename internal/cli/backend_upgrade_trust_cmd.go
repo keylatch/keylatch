@@ -13,7 +13,7 @@ import (
 	"github.com/keylatch/keylatch/internal/paths"
 )
 
-// newBackendUpgradeTrustCmd returns `keylatch backend upgrade-trust`.
+// newBackendUpgradeTrustCmd returns `keylatch config keys rotate`.
 // Idempotent: upgrades a schema v1 keyring to the current root-of-trust schema (v2).
 // Blocked in LLM sessions.
 func newBackendUpgradeTrustCmd() *cobra.Command {

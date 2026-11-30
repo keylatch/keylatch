@@ -45,11 +45,6 @@ const (
 	OpApprovalList    Op = "approval.list"
 	OpApprovalDecide  Op = "approval.decide"
 
-	OpSyncDiff   Op = "sync.diff"
-	OpSyncDrift  Op = "sync.drift"
-	OpSyncApply  Op = "sync.apply"
-	OpSyncRotate Op = "sync.rotate"
-
 	OpServiceEnroll  Op = "service.enroll"
 	OpServiceRevoke  Op = "service.revoke"
 	OpServiceList    Op = "service.list"
@@ -65,7 +60,6 @@ var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
 	OpSecretSet, OpSecretDelete, OpSecretList, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
 	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
-	OpSyncDiff, OpSyncDrift, OpSyncApply, OpSyncRotate,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
 	OpApprovalList, OpApprovalDecide,
@@ -96,7 +90,7 @@ const (
 func Privileged(op Op) bool {
 	switch op {
 	case OpPolicyAccept, OpPolicyImport, OpSecretSet, OpSecretDelete, OpMigrateImport, OpMigrateSources, OpMigrateExport, OpRotateKeys,
-		OpSyncApply, OpSyncRotate, OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke, OpMachineListen:
+		OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke, OpMachineListen:
 		return true
 	}
 	return false
@@ -141,7 +135,6 @@ type Request struct {
 	// Session registers or ends an agent session.
 	Session *SessionRequest `json:"session,omitempty"`
 
-	Sync     *SyncRequest      `json:"sync,omitempty"`
 	Service  *ServiceRequest   `json:"service,omitempty"`
 	Machine  *MachineRequest   `json:"machine,omitempty"`
 	Approval *ApprovalDecision `json:"approval,omitempty"`
@@ -186,7 +179,6 @@ type Response struct {
 	Head    *AuditHead        `json:"head,omitempty"`
 	Session *SessionInfo      `json:"session,omitempty"`
 
-	Sync      *SyncResult     `json:"sync,omitempty"`
 	Service   *ServiceResult  `json:"service,omitempty"`
 	Machine   *MachineResult  `json:"machine,omitempty"`
 	Approvals []ApprovalEntry `json:"approvals,omitempty"`
@@ -359,7 +351,7 @@ func (r Request) Validate() error {
 		if len(r.Session.Cgroup) > 1024 || strings.ContainsRune(r.Session.Cgroup, 0) {
 			return errors.New("malformed cgroup")
 		}
-	case OpSyncDiff, OpSyncDrift, OpSyncApply, OpSyncRotate,
+	case
 		OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 		OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen:
 		return r.validateExtra()

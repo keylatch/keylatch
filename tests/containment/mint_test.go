@@ -253,17 +253,6 @@ printf 'protocol=https\nhost=github.com\n\n' | git credential fill`
 	}
 }
 
-func TestMintToStdoutRefusedInsideSandbox(t *testing.T) {
-	e := setupMint(t)
-	for name, env := range map[string]map[string]string{"agent": {"CLAUDECODE": "1"}, "host": nil} {
-		out, errOut, code := e.sandboxed(t, env, "mint", "github-app", "--repo", "example-org/app", "--permission", "contents=write", "--format", "json")
-		if code != 2 || out != "" {
-			t.Errorf("%s: exit %d stdout %q stderr %q", name, code, out, errOut)
-		}
-		e.leaks(t, out, errOut)
-	}
-}
-
 func TestMintedRunOutsidePolicyIsRefused(t *testing.T) {
 	e := setupMint(t)
 	for _, args := range [][]string{

@@ -9,7 +9,7 @@ OpenCode supports TypeScript plugins with a `tool.execute.before` hook. The plug
 ## Install
 
 ```bash
-keylatch install-guard opencode
+keylatch setup agent opencode
 ```
 
 Or manually:

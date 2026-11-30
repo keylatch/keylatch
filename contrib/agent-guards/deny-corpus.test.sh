@@ -103,7 +103,7 @@ ALLOW=(
 	"git config --get user.name"
 	"echo hello"
 	"keylatch get --masked clockify api_key"
-	"keylatch list"
+	"keylatch connection list"
 	"direnv allow"
 	"direnv reload"
 	"direnv exec . npm test"

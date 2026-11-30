@@ -1,9 +1,16 @@
 package doctor
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"github.com/keylatch/keylatch/internal/paths"
+	"net"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -59,7 +66,7 @@ func serviceUnitsRow(s ServiceState) Status {
 		if svc.Scope == "user" {
 			scope = " --scope user"
 		}
-		fixes = append(fixes, fmt.Sprintf("keylatch service enroll %s --unit %s%s", svc.Connection, svc.Unit, scope))
+		fixes = append(fixes, fmt.Sprintf("keylatch broker service add %s --unit %s%s", svc.Connection, svc.Unit, scope))
 	}
 	if len(changed) == 0 {
 		return Status{OK: true, Detail: fmt.Sprintf("%d enrolled service unit(s) match their enrollment", len(s.Services))}
@@ -68,4 +75,35 @@ func serviceUnitsRow(s ServiceState) Status {
 		Detail: "enrolled units changed since enrollment, so the daemon denies them: " + strings.Join(changed, "; "),
 		Fix:    "Review the change, then re-enroll: " + strings.Join(fixes, "; "),
 	}
+}
+
+// brokerCall sends one request to the system broker and decodes the reply.
+func brokerCall(ctx context.Context, env llmcontext.Lookup, req brokerapi.Request) (brokerapi.Response, error) {
+	sock := paths.BrokerSocket(env)
+	if info, err := os.Stat(sock); err != nil || info.Mode()&os.ModeSocket == 0 {
+		return brokerapi.Response{}, errors.New("the system broker is not installed")
+	}
+	conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "unix", sock)
+	if err != nil {
+		return brokerapi.Response{}, err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	b, err := json.Marshal(req)
+	if err != nil {
+		return brokerapi.Response{}, err
+	}
+	if _, err := conn.Write(append(b, '\n')); err != nil {
+		return brokerapi.Response{}, err
+	}
+	rd := bufio.NewReaderSize(conn, 1<<20)
+	line, err := rd.ReadBytes('\n')
+	if err != nil {
+		return brokerapi.Response{}, err
+	}
+	var resp brokerapi.Response
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return brokerapi.Response{}, err
+	}
+	return resp, nil
 }

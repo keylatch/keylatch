@@ -27,7 +27,7 @@ func TestDoctor_FlagsRegistered(t *testing.T) {
 		}
 	}
 	require.NotNil(t, doctorCmd, "doctor command must be registered")
-	assert.NotNil(t, doctorCmd.Flags().Lookup("repair"), "doctor must have --repair flag")
+	assert.NotNil(t, doctorCmd.Flags().Lookup("fix"), "doctor must have --repair flag")
 	assert.NotNil(t, doctorCmd.Flags().Lookup("yes"), "doctor must have --yes flag")
 }
 
@@ -57,26 +57,6 @@ func TestIsDoctorHintSuppressed_DoctorCmd(t *testing.T) {
 		"doctor hint should be suppressed for the doctor command itself")
 }
 
-// TestIsDoctorHintSuppressed_CompletionCmd verifies that the hint is suppressed
-// for shell completion commands.
-func TestIsDoctorHintSuppressed_CompletionCmd(t *testing.T) {
-	t.Parallel()
-
-	root := cli.NewRootCommand()
-	var completionCmd *cobra.Command
-	for _, c := range root.Commands() {
-		if c.Name() == "completion" {
-			completionCmd = c
-			break
-		}
-	}
-	if completionCmd == nil {
-		t.Skip("completion command not registered")
-	}
-	assert.True(t, cli.IsDoctorHintSuppressed(completionCmd),
-		"doctor hint should be suppressed for completion command")
-}
-
 // TestDoctor_RepairQuietWithoutYes_RejectedFastNoHang is the review
 // Regression test: `doctor --repair --quiet` without --yes used
 // to write its confirmation prompt to a discarded writer while still
@@ -92,7 +72,7 @@ func TestDoctor_RepairQuietWithoutYes_RejectedFastNoHang(t *testing.T) {
 	// Deliberately no stdin reader set — if the command tried to read a
 	// prompt response, cobra's default os.Stdin would be used and this
 	// test would hang forever instead of failing fast.
-	root.SetArgs([]string{"doctor", "--repair", "--quiet"})
+	root.SetArgs([]string{"doctor", "--fix", "--quiet"})
 
 	err := root.Execute()
 	require.Error(t, err, "doctor --repair --quiet without --yes must be rejected")

@@ -85,7 +85,7 @@ fi
 
 [[ -x "$KEYLATCH_BIN" ]] || fail "keylatch binary not executable: $KEYLATCH_BIN"
 
-# ─── helper: set keylatch env ─────────────────────────────────────────────────
+# ─── isolated environment ─────────────────────────────────────────────────────
 
 export HOME="$CANARY_HOME"
 export KEYLATCH_CONFIG_DIR="$CANARY_HOME/.keylatch"
@@ -100,17 +100,17 @@ log "Bootstrapping keyring..."
 # Throwaway vault on a runner without an OS keyring: the operator's config
 # allows a plaintext vault key.
 bash "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-operator-config.sh"
-"$KEYLATCH_BIN" bootstrap --backend file 2>/dev/null || true
+"$KEYLATCH_BIN" setup vault file 2>/dev/null || true
 
 # ─── enroll credential with canary value ──────────────────────────────────────
 
-CRED_PATH="default/custom/anthropic-s-inv-4a/api_key"
-CONNECTION="anthropic-s-inv-4a"
+CONNECTION="anthropic"
 
 log "Enrolling canary credential..."
-if ! printf '%s' "$CANARY_VALUE" | "$KEYLATCH_BIN" set "$CRED_PATH" \
+if ! printf '%s' "$CANARY_VALUE" | "$KEYLATCH_BIN" connection add "$CONNECTION" \
+    --non-interactive --no-test -f api_key=@- \
     >"$STDOUT_LOG" 2>"$STDERR_LOG"; then
-  fail "canary enrollment failed — 'keylatch set $CRED_PATH' returned non-zero"
+  fail "canary enrollment failed — 'keylatch connection add $CONNECTION' returned non-zero"
 fi
 
 log "Credential enrolled"
@@ -124,8 +124,6 @@ pass "Canary not in plaintext in data dir"
 
 # ─── start gateway ────────────────────────────────────────────────────────────
 
-log "Initialising gateway..."
-"$KEYLATCH_BIN" gateway init >"$STDOUT_LOG" 2>"$STDERR_LOG" || true
 
 GATEWAY_PORT=17979
 log "Starting gateway on port $GATEWAY_PORT..."

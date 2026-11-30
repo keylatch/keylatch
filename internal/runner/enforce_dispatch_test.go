@@ -52,7 +52,7 @@ func TestDispatchAsksPolicyBeforeTheDriver(t *testing.T) {
 	drv := &recordingDriver{}
 	dr := enforcedRunner(drv, func(_ context.Context, r enforce.Request) enforce.Decision {
 		asked = r
-		return enforce.Decision{Reason: "no policy for anthropic: run `keylatch policy init`"}
+		return enforce.Decision{Reason: "no policy for anthropic: run `keylatch setup`"}
 	})
 
 	receipt, err := dr.Run(context.Background(), enforcedRequest())

@@ -39,8 +39,6 @@ func newPolicyCmd() *cobra.Command {
 	cmd.AddCommand(newPolicyCheckCmd())
 	cmd.AddCommand(newPolicyRemoveCmd())
 	cmd.AddCommand(newPolicyDenyCmd())
-	cmd.AddCommand(newPolicyImportCmd())
-	cmd.AddCommand(newPolicyExportCmd())
 	return cmd
 }
 
@@ -58,7 +56,7 @@ func newPolicyInitCmd() *cobra.Command {
   policy.d/_default.json      fallback: a human at a terminal may use any
                               connection, every other caller kind is denied
   policy.examples/*.json      examples to edit and import with
-                              keylatch policy import <dir>
+                              keylatch config restore <dir>
 
 Replacing an existing policy with --force needs a human at a terminal.`,
 		RunE: func(c *cobra.Command, _ []string) error {

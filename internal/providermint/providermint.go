@@ -122,7 +122,7 @@ func (s *Secret) Value(field string) ([]byte, bool) {
 }
 
 // Release wipes the values but leaves the lease to run out. A caller that
-// hands the credential to another process (keylatch mint) cannot revoke it
+// hands the credential to another process (keylatch run) cannot revoke it
 // first; the lease is already capped at an hour.
 func (s *Secret) Release() {
 	s.revoke = nil

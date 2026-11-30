@@ -20,7 +20,6 @@ import (
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/registry"
-	keysync "github.com/keylatch/keylatch/internal/sync"
 )
 
 // serviceCaller is what the broker proved about the process asking for a
@@ -209,12 +208,12 @@ func (s *Server) releaseTo(ctx context.Context, c serviceCaller, res callerkind.
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 	}
 	src := secretStore(p.store)
-	if p.syncStore != nil {
-		src = p.syncStore
+	if p.sourceStore != nil {
+		src = p.sourceStore
 	}
 	env, err := storeSecrets{src}.serviceEnv(ctx, sr.Connection)
 	if err != nil {
-		if errors.Is(err, backend.ErrNotFound) || errors.Is(err, keysync.ErrNoSecret) {
+		if errors.Is(err, backend.ErrNotFound) {
 			return fail(brokerapi.CodeNotFound, exitcode.Missing, errors.New("the connection has no stored value"))
 		}
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)

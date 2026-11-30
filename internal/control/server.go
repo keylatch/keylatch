@@ -22,14 +22,12 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway/token"
-	"github.com/keylatch/keylatch/internal/keyops"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/mintsession"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/policy/mint"
-	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/keylatch/keylatch/internal/runtime"
@@ -45,18 +43,6 @@ const (
 	// CodeInvalidSignature answers a verify whose signature does not match.
 	CodeInvalidSignature = "invalid_signature"
 )
-
-// servedVerbs are the read-only verbs the daemon executes for any caller.
-var servedVerbs = []string{"status", "list", "doctor", "describe", "explain", "call", "run"}
-
-// valueVerbs return secret values. The daemon never serves them to agent or
-// host callers; for a human it tells the client to run them locally.
-var valueVerbs = []string{"get", "export", "backup", "mint"}
-
-// IsServedVerb reports whether the thin client sends verb to the daemon.
-func IsServedVerb(verb string) bool {
-	return slices.Contains(servedVerbs, verb) || slices.Contains(valueVerbs, verb)
-}
 
 const (
 	sessionTTL     = token.DefaultTTL
@@ -84,14 +70,6 @@ type Config struct {
 	// Mint opens the credential behind a template whose fields Keylatch mints
 	// at use time. Without it such templates cannot be served.
 	Mint MintFunc
-	// Keys serves key operations and the ssh-agent endpoint. Nil disables them.
-	Keys *keyops.Service
-	// KeyAdmin edits the key operation allowlist. Nil disables it.
-	KeyAdmin *keyops.Admin
-	// KeyPresence authenticates the daemon user's policy edits; nil fails closed.
-	KeyPresence presence.Method
-	// KeyPeerPresence authenticates policy edits for an identified broker peer.
-	KeyPeerPresence func(context.Context, Peer, presence.Action, string) error
 	// Audit receives one value-free event per decision. Nil records nothing.
 	Audit audit.Emitter
 	// Callers classifies socket peers. Nil walks the real process tree.
@@ -261,12 +239,6 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 		_ = writeFrame(conn, s.endSession(kind, req.Proxy))
 	case OpCredential:
 		_ = writeFrame(conn, s.credential(kind, req.Proxy, req.Credential))
-	case OpKey:
-		_ = writeFrame(conn, s.key(ctx, kind, req.Key))
-	case OpKeyPolicy:
-		_ = writeFrame(conn, s.keyPolicyPeer(ctx, kind, req.KeyPolicy, peer))
-	case OpKeyAgent:
-		s.keyAgent(ctx, conn, r, res, peer, req.KeyAgent)
 	default:
 		if s.cfg.Extension != nil && s.cfg.Extension.Handle(ctx, conn, peer, res, raw) {
 			return
@@ -297,8 +269,8 @@ func (s *Server) classify(p Peer, req Request) callerkind.Result {
 func gated(req Request) bool {
 	switch req.Op {
 	case OpExec:
-		return slices.Contains(valueVerbs, req.Verb) || req.Verb == "call" || req.Verb == "run"
-	case OpRunSession, OpContained, OpGateway, OpProxy, OpCredential, OpKey, OpKeyPolicy, OpKeyAgent:
+		return RouteOf(req.Verb, req.Args) == RouteValue || req.Verb == "run"
+	case OpRunSession, OpContained, OpGateway, OpProxy, OpCredential:
 		return true
 	}
 	return false

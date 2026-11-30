@@ -145,7 +145,7 @@ func TestSetupInteractive_BasicMenuChoices(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, out, "Backend \""+tc.want+"\" configured.")
 			assert.Contains(t, out, "Operating mode: standard")
-			assert.Contains(t, out, "Skipping — run `keylatch connect <provider>` when ready.")
+			assert.Contains(t, out, "Skipping — run `keylatch connection add <provider>` when ready.")
 			assert.Contains(t, out, "You're set up!")
 			assert.NotContains(t, out, "[3/5]")
 			assert.Equal(t, tc.want, cbLoadConfig(t, cfgDir).Backend)
@@ -226,7 +226,7 @@ func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "[3/5] Gateway setup...")
 	assert.Contains(t, out, "Gateway ready.")
-	assert.Contains(t, out, "Running: keylatch connect ")
+	assert.Contains(t, out, "Running: keylatch connection add ")
 	assert.Contains(t, out, "Browser UI starting.")
 	assert.Contains(t, out, "You're set up!")
 
@@ -234,21 +234,9 @@ func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {
 		return strings.Contains(cbReadLog(t, argvLog), "ui\n")
 	}), "ui child was not started")
 	argv := cbReadLog(t, argvLog)
-	assert.Contains(t, argv, "gateway init\n")
+	assert.NotContains(t, argv, "gateway init", "gateway up creates the gateway configuration itself")
 	assert.Contains(t, argv, "gateway up --detach\n")
-	assert.Regexp(t, `(?m)^connect \S+$`, argv)
-}
-
-func TestSetupInteractive_GatewayInitFailureIsNonFatal(t *testing.T) {
-	cbIsolate(t)
-	argvLog := cbFakeSelf(t, "fail-gateway-init")
-	cbScriptStdin(t, "\n\n\n\n\n")
-	out, stderr, err := cbRun(t, "setup", "--backend", "file")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "gateway init: exit status 1")
-	assert.Contains(t, stderr, "retry later with: keylatch gateway init")
-	assert.NotContains(t, out, "Gateway ready.")
-	assert.NotContains(t, cbReadLog(t, argvLog), "gateway up")
+	assert.Regexp(t, `(?m)^connection add \S+$`, argv)
 }
 
 func TestSetupInteractive_GatewayUpFailureIsNonFatal(t *testing.T) {
@@ -288,9 +276,9 @@ func TestSetupStep4_ConnectByNameReportsChildFailure(t *testing.T) {
 
 	c, out, errBuf := cbBareCmd()
 	setupStep4ConnectProvider(c)
-	assert.Contains(t, out.String(), "Running: keylatch connect my-provider")
-	assert.Contains(t, errBuf.String(), "keylatch connect: exit status 1")
-	assert.Equal(t, "connect my-provider\n", cbReadLog(t, argvLog))
+	assert.Contains(t, out.String(), "Running: keylatch connection add my-provider")
+	assert.Contains(t, errBuf.String(), "keylatch connection add: exit status 1")
+	assert.Equal(t, "connection add my-provider\n", cbReadLog(t, argvLog))
 }
 
 type cbRefRunner struct {

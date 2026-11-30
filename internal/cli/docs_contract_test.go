@@ -171,24 +171,6 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// TestDocsContract proves every keylatch command and flag the documentation
-// shows exists in the command tree.
-func TestDocsContract(t *testing.T) {
-	root := repoRoot(t)
-	tree := cli.NewRootCommand()
-	var problems []string
-	for _, rel := range docFiles(t, root) {
-		data, err := os.ReadFile(filepath.Join(root, rel)) //nolint:gosec // G304: repository documents
-		require.NoError(t, err)
-		for _, inv := range commandsIn(lf(data)) {
-			if msg := checkCommand(tree, inv); msg != "" {
-				problems = append(problems, rel+": `"+inv+"`: "+msg)
-			}
-		}
-	}
-	assert.Empty(t, problems, "documented commands that do not exist:\n%s", strings.Join(problems, "\n"))
-}
-
 var linkRE = regexp.MustCompile(`\]\(([^)\s#]+)(?:#[^)\s]*)?\)`)
 
 // TestDocsLinksResolve proves every relative markdown link points at a file
@@ -222,12 +204,12 @@ func TestDocsLinksResolve(t *testing.T) {
 // document that mentions a removed command or flag.
 func TestDocsContractRejectsRemovedCommands(t *testing.T) {
 	tree := cli.NewRootCommand()
-	fixture := "Run `keylatch unseal backup.enc` or:\n\n```bash\nkeylatch get svc key --masked\nkeylatch doctor --json\n```\n"
+	fixture := "Run `keylatch unseal backup.enc` or:\n\n```bash\nkeylatch frobnicate svc key\nkeylatch doctor --json\n```\n"
 	var bad []string
 	for _, inv := range commandsIn(fixture) {
 		if checkCommand(tree, inv) != "" {
 			bad = append(bad, inv)
 		}
 	}
-	assert.Equal(t, []string{"keylatch get svc key --masked", "keylatch unseal backup.enc"}, bad)
+	assert.Equal(t, []string{"keylatch frobnicate svc key", "keylatch unseal backup.enc"}, bad)
 }

@@ -124,10 +124,10 @@ func GenerateProfile(ctx context.Context, agent string, mode ProfileMode, store 
 		return Profile{}, fmt.Errorf("agentsnippet: generate instruction: %w", err)
 	}
 
-	healthCheck := "keylatch status"
+	healthCheck := "keylatch doctor"
 	rollback := fmt.Sprintf("To reverse the keylatch %s setup:\n"+
 		"1. Remove the 'keylatch' entry from mcpServers in your agent config.\n"+
-		"2. Run `keylatch agent setup %s --dry-run` to verify the proposed changes before reapplying.", agent, agent)
+		"2. Run `keylatch setup agent %s --dry-run` to verify the proposed changes before reapplying.", agent, agent)
 
 	return Profile{
 		Agent:        agent,

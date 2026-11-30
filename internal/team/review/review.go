@@ -56,7 +56,7 @@ func Review(_ context.Context, _ *team.Team, items []inventory.Item) ([]ReviewRe
 //
 //   - ItemGrant: inventory.Stale synthesizes a "grant-<memberID>" ID for
 //     every stale team member — it does not read internal/grant's real
-//     store, and grants are created independently via `keylatch grant
+//     store, and grants are created independently via `keylatch policy allow
 //     create` with no structural link to team membership. internal/grant
 //     DOES have a working, idempotent Revoke(ctx, path, id) primitive, but
 //     there is no real grant ID available here to pass it — calling

@@ -49,7 +49,7 @@ type promptAsker interface {
 }
 
 // servePromptConn answers one request on conn. peerSID names the account that
-// opened the pipe; anything but the keylatch service's SID gets no answer.
+// opened the pipe; anything but the keylatch broker service's SID gets no answer.
 func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string, error), want string, asker promptAsker) {
 	defer func() { _ = conn.Close() }()
 	if sid, err := peerSID(); err != nil || sid != want {

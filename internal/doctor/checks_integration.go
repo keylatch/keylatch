@@ -12,7 +12,7 @@ import (
 )
 
 // integrationConfig is the path (relative to cwd) where the Keylatch
-// integration config lives when set up via `keylatch init integration --agent`.
+// integration config lives when set up via `keylatch setup agent`.
 const integrationConfig = ".keylatch/integration.yml"
 
 // agentMarker pairs a filesystem path (relative to cwd) with the agent name
@@ -119,7 +119,7 @@ func checkIntegrationMarkers() Check {
 		}
 
 		fix := fmt.Sprintf(
-			"run 'keylatch init integration --agent %s' to scaffold integration config; "+
+			"run 'keylatch setup agent %s' to scaffold integration config; "+
 				"see %s",
 			first.agent,
 			first.doc,

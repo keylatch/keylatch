@@ -2,7 +2,7 @@
 
 ## Overview
 
-The keylatch token broker is the component that mediates short-lived credential
+The token broker is the component that mediates short-lived credential
 exchanges between LLM sessions (actors) and registered provider strategies
 (OAuth, AWS STS, GitHub App, etc.). It runs entirely in-process — there is no
 separate broker daemon or socket.
@@ -75,8 +75,8 @@ func NewBrokerHandle(b *BrokerImpl) BrokerHandle {
 `inProcessHandle` delegates directly to the live `BrokerImpl`. Used by:
 
 - `keylatch broker status` — lists live cache entries.
-- `keylatch broker dry-run` — simulates an exchange without mutating the cache.
-- `keylatch broker revoke` — evicts a cache entry and emits an audit event.
+- `keylatch policy check` — simulates an exchange without mutating the cache.
+- `keylatch policy deny` — evicts a cache entry and emits an audit event.
 
 ### Out-of-process handle
 

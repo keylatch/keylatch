@@ -56,7 +56,7 @@
       }
     },
     "mintPolicy": {
-      "description": "The connection's mint.github_app policy: what POST /mint/github and 'keylatch mint' may issue, and the deny list, callers and lifetime proxy tokens are minted under. Omitted (or {}) means the defaults.",
+      "description": "The connection's mint.github_app policy: what POST /mint/github and 'keylatch run' may issue, and the deny list, callers and lifetime proxy tokens are minted under. Omitted (or {}) means the defaults.",
       "type": "object",
       "additionalProperties": false,
       "properties": {

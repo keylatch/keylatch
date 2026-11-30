@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://keylatch.dev/schemas/explain/v1.json",
-  "title": "keylatch explain output",
-  "description": "Output of `keylatch explain --json run` and `keylatch explain --json policy`. schema_version changes only when an existing field is removed or changes meaning; new optional fields may appear within a version.",
+  "title": "keylatch policy explain output",
+  "description": "Output of `keylatch policy explain --json run` and `keylatch policy explain --json policy`. schema_version changes only when an existing field is removed or changes meaning; new optional fields may appear within a version.",
   "oneOf": [
     { "$ref": "#/$defs/run" },
     { "$ref": "#/$defs/policy" }

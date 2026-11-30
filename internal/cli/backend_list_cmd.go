@@ -16,7 +16,7 @@ type backendListEntry struct {
 	Note string `json:"note"`
 }
 
-// newBackendListCmd returns `keylatch backend list`: every secret backend
+// newBackendListCmd returns `keylatch setup vault`: every secret backend
 // with its support tier, read from the support manifest.
 func newBackendListCmd() *cobra.Command {
 	var asJSON bool

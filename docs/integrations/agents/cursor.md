@@ -8,13 +8,13 @@ description: Using Keylatch with Cursor — auto-detection, PreToolUse hook, .cu
 Keylatch integrates with Cursor at two levels:
 
 1. **Auto-detection** — Keylatch detects active Cursor sessions via the `CURSOR_AGENT` and `CURSOR_TRACE_ID` environment variables.
-2. **Exfiltration guard** — `keylatch install-guard cursor` writes `beforeShellExecution` and `beforeReadFile` hooks to `~/.cursor/hooks.json`.
+2. **Exfiltration guard** — `keylatch setup agent cursor` writes `beforeShellExecution` and `beforeReadFile` hooks to `~/.cursor/hooks.json`.
 
 ## Quick start
 
 ```bash
 # Install the Cursor exfiltration guard
-keylatch install-guard cursor
+keylatch setup agent cursor
 
 # Verify
 keylatch doctor
@@ -102,7 +102,7 @@ Ignore files stop the agent, Tab, inline edit and @-mentions, but terminal and M
 ## Install
 
 ```bash
-keylatch install-guard cursor
+keylatch setup agent cursor
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -138,7 +138,7 @@ keylatch run --dry-run openrouter -- python3 my_script.py
 
 ## Related
 
-- [Cursor harness reference](../../harnesses/cursor.md) — installer details for `keylatch agent install cursor`
+- [Cursor harness reference](../../harnesses/cursor.md) — installer details for `keylatch setup agent cursor`
 - `contrib/agent-guards/cursor/README.md` — the guard script for Cursor
 - [Generic agent guide](generic.md) — universal detection recipe
 - [Integration guides](../index.md) — integration guide index

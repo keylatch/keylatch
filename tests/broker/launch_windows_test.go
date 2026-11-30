@@ -56,7 +56,7 @@ func TestWindowsProbeCall(t *testing.T) {
 	}
 }
 
-// TestWindowsProbeHarness is the fake harness `keylatch launch` starts. It asks
+// TestWindowsProbeHarness is the fake harness `keylatch run --agent` starts. It asks
 // the broker itself, runs a child that asks, and tries to start a child outside
 // its job with CREATE_BREAKAWAY_FROM_JOB.
 func TestWindowsProbeHarness(t *testing.T) {
@@ -90,7 +90,7 @@ func probeLine(out, label string) (string, bool) {
 }
 
 // TestWindowsLaunchedAgentIsInTheBrokersJob launches a fake harness with
-// `keylatch launch` and asserts the broker refuses a privileged request from
+// `keylatch run --agent` and asserts the broker refuses a privileged request from
 // the harness and from its child, that a child cannot break away from the
 // job, and that the user's own processes, and another user's, are not agents.
 func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {
@@ -122,14 +122,18 @@ func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {
 	}
 
 	keylatch := filepath.Join(os.Getenv("ProgramFiles"), "Keylatch", "keylatch.exe")
-	res := b.AsUser(t, keylatch, "launch", "--harness", "claude-code", "--", helper, "-test.run=^TestWindowsProbeHarness$", "-kl.probe")
-	t.Logf("launch exited %d:\n%s", res.Code, res.Output())
+	agent := filepath.Join(dir, "claude.exe")
+	if res := b.Privileged(t, "cmd.exe", "/c", "copy", "/Y", self, agent); res.Code != 0 {
+		t.Fatalf("install the harness: %s", res.Output())
+	}
+	res := b.AsUser(t, "cmd.exe", "/c", "set PATH="+dir+";%PATH%&& \""+keylatch+"\" run --agent claude-code -- -test.run=^TestWindowsProbeHarness$ -kl.probe")
+	t.Logf("run --agent exited %d:\n%s", res.Code, res.Output())
 
 	refused := `code="` + brokerapi.CodeRefused + `"`
 	for _, label := range []string{"harness", "child"} {
 		line, ok := probeLine(res.Output(), label)
 		if !ok {
-			t.Fatalf("the %s probe did not report (launch exit %d):\n%s", label, res.Code, res.Output())
+			t.Fatalf("the %s probe did not report (run --agent exit %d):\n%s", label, res.Code, res.Output())
 		}
 		if !strings.Contains(line, refused) {
 			t.Errorf("the %s is in the job and the broker answered %s, want %s", label, line, refused)

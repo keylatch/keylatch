@@ -8,9 +8,6 @@ credential.
 | Placeholder session proxy (the `placeholder` runtime) | Supported (Linux) | Any tool that honours `HTTPS_PROXY` and a custom CA bundle, for a connection whose template declares host bindings. `keylatch run <connection> -- <command>` picks it automatically. See [placeholder substitution](placeholder-substitution.md). |
 | Placeholder listener for GitHub App connections (`keylatch gateway up --proxy-listen`) | Supported (Linux, macOS, Windows) | git and `gh` in a sandbox or VM that must not hold a GitHub token. Runs in the gateway process: `keylatch gateway up --proxy-listen`. |
 
-`keylatch proxy down` and `keylatch proxy status` still work, so a PID file left by an older
-release can be cleaned up.
-
 ## Placeholder listener for GitHub App connections
 
 The listener is the network form of the `placeholder` runtime: a machine that reaches a remote
@@ -23,7 +20,7 @@ the account login as the Basic user name to pick an installation), the proxy ter
 CA name-constrained to the configured GitHub hosts, removes the caller's `Authorization` and
 injects an installation token that never leaves the host.
 
-The client must trust the proxy CA. `keylatch proxy ca` prints it; `keylatch run` hands it to the
+The client must trust the proxy CA. `keylatch gateway status --json` prints it (`proxy_ca_pem`); `keylatch run` hands it to the
 child through the CA bundle variables, so trust it system-wide only for tools that ignore them.
 
 ## What the proxy guarantees

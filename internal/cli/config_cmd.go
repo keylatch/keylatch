@@ -30,21 +30,6 @@ func isPrivilegedConfigKey(key string) bool {
 	return false
 }
 
-// newConfigCmd returns the `config` subcommand with get/set/list subcommands.
-func newConfigCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "config",
-		Short: "Manage keylatch non-secret configuration",
-		Long: `Manage the keylatch configuration file (~/.keylatch/config.json).
-
-Only non-secret values are stored here. Use 'keylatch set' to store credentials.`,
-	}
-	cmd.AddCommand(newConfigGetCmd())
-	cmd.AddCommand(newConfigSetCmd())
-	cmd.AddCommand(newConfigListCmd())
-	return cmd
-}
-
 // newConfigGetCmd returns `config get <key>`.
 func newConfigGetCmd() *cobra.Command {
 	return &cobra.Command{
@@ -77,7 +62,7 @@ func newConfigSetCmd() *cobra.Command {
 		Use:   "set <key> <value>",
 		Short: "Set a configuration value",
 		Long: `Set a non-secret configuration value. Keys that look like credentials
-(password, secret, token, key, etc.) are rejected — use 'keylatch set' instead.`,
+(password, secret, token, key, etc.) are rejected — use 'keylatch connection add' instead.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			key, value := args[0], args[1]

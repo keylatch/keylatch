@@ -348,7 +348,7 @@ func quoteArg(s string) string {
 }
 
 // migrateLegacyHooks converts a legacy array-format "hooks" field
-// (written by older keylatch versions; silently ignored by current Claude
+// (written by older versions of keylatch; silently ignored by current Claude
 // Code) into the object format keyed by each entry's "event" field. Returns
 // the settings and whether a migration took place. Settings without a legacy
 // array are returned unchanged.

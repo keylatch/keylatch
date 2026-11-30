@@ -8,7 +8,7 @@ harness: windsurf
 Support level: guard plus detection
 
 ```sh
-keylatch agent install windsurf
+keylatch setup agent windsurf
 ```
 
 | What | Where |

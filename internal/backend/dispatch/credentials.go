@@ -105,7 +105,7 @@ func resolveSettings(name string, cfg config.Config, env llmcontext.Lookup) (map
 			}
 		}
 		if len(present) > 0 {
-			return nil, fmt.Errorf("%w: %s. Store them with 'keylatch backend login %s' and set backends.%s.credential_ref, or set backends.%s.allow_env_credentials to true",
+			return nil, fmt.Errorf("%w: %s. Store them with 'keylatch setup vault %s' and set backends.%s.credential_ref, or set backends.%s.allow_env_credentials to true",
 				ErrEnvCredentials, strings.Join(present, ", "), id, id, id)
 		}
 	}

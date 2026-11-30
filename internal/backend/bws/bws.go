@@ -140,7 +140,7 @@ type secret struct {
 func Open(opts Options) (*Backend, error) {
 	switch {
 	case opts.AccessToken == "":
-		return nil, errors.New("bws backend: an access token is required (store it with 'keylatch backend login bws')")
+		return nil, errors.New("bws backend: an access token is required (store it with 'keylatch setup vault bws')")
 	case !uuid.MatchString(opts.ProjectID):
 		return nil, errors.New("bws backend: project_id must be the project's UUID")
 	case opts.ServerURL != "" && !strings.HasPrefix(opts.ServerURL, "https://"):

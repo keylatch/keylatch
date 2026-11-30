@@ -63,7 +63,7 @@ func openAWS(ctx context.Context, store connections.Store, cfg config.Config, em
 		missing := len(v) == 0
 		clear(v)
 		if errors.Is(err, backend.ErrNotFound) || (err == nil && missing) {
-			return nil, fmt.Errorf("connection %s (namespace %s) has no %s; add it with keylatch connect", req.Connection, req.Namespace, p.field)
+			return nil, fmt.Errorf("connection %s (namespace %s) has no %s; add it with keylatch connection add", req.Connection, req.Namespace, p.field)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", p.field, err)

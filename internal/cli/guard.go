@@ -52,8 +52,8 @@ func GuardLLMSession(inner Handler) Handler {
 				fmt.Fprintf(args.Stderr, "  Detected via: %s\n\n", strings.Join(reasons, ", "))
 			}
 			fmt.Fprintf(args.Stderr, "  Use one of these safe alternatives:\n")
-			fmt.Fprintf(args.Stderr, "    keylatch list           — list connections without values\n")
-			fmt.Fprintf(args.Stderr, "    keylatch describe       — show connection metadata\n")
+			fmt.Fprintf(args.Stderr, "    keylatch connection list           — list connections without values\n")
+			fmt.Fprintf(args.Stderr, "    keylatch connection show       — show connection metadata\n")
 			fmt.Fprintf(args.Stderr, "    keylatch run <conn> --  — run a command with injected credentials\n")
 
 			SecurityBlockHook(ctx, SecurityBlockEvent{

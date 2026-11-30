@@ -7,54 +7,6 @@ import (
 	"testing"
 )
 
-const testManifest = "version: 1\ntargets:\n  l: {type: env-file, path: .env.local}\nvars:\n  - {name: A, from: {connection: c}, to: {l: [file]}}\n"
-
-func syncReq(op Op, mutate func(*SyncRequest)) Request {
-	s := &SyncRequest{Manifest: []byte(testManifest)}
-	if mutate != nil {
-		mutate(s)
-	}
-	return Request{Op: op, Sync: s}
-}
-
-func TestSyncRequestValidation(t *testing.T) {
-	good := []Request{
-		syncReq(OpSyncDiff, nil), syncReq(OpSyncDrift, nil), syncReq(OpSyncApply, func(s *SyncRequest) { s.EnvFiles = []string{"l"}; s.Prune = true }),
-		syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A"; s.KeepOldSeconds = 60 }),
-		syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A"; s.EnvFiles = []string{"l"} }),
-	}
-	for _, r := range good {
-		if err := r.Validate(); err != nil {
-			t.Errorf("%s: %v", r.Op, err)
-		}
-	}
-	bad := map[string]Request{
-		"no sync":          {Op: OpSyncDiff},
-		"empty manifest":   syncReq(OpSyncDiff, func(s *SyncRequest) { s.Manifest = nil }),
-		"huge manifest":    syncReq(OpSyncDiff, func(s *SyncRequest) { s.Manifest = bytes.Repeat([]byte("a"), maxManifest+1) }),
-		"bad link":         syncReq(OpSyncDiff, func(s *SyncRequest) { s.Links = map[string]string{"x": ""} }),
-		"bad env keys":     syncReq(OpSyncDiff, func(s *SyncRequest) { s.EnvKeys = map[string][]string{"bad name": nil} }),
-		"bad env target":   syncReq(OpSyncApply, func(s *SyncRequest) { s.EnvFiles = []string{"bad name"} }),
-		"files on diff":    syncReq(OpSyncDiff, func(s *SyncRequest) { s.EnvFiles = []string{"l"} }),
-		"keep-old":         syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A"; s.KeepOldSeconds = maxKeepOld + 1 }),
-		"negative keepold": syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A"; s.KeepOldSeconds = -1 }),
-		"rotate no name":   syncReq(OpSyncRotate, nil),
-		"long target":      syncReq(OpSyncDiff, func(s *SyncRequest) { s.Target = strings.Repeat("t", 65) }),
-		"nul root":         syncReq(OpSyncDiff, func(s *SyncRequest) { s.Root = "a\x00b" }),
-		"too many links": syncReq(OpSyncDiff, func(s *SyncRequest) {
-			s.Links = map[string]string{}
-			for i := 0; i < 65; i++ {
-				s.Links[strings.Repeat("a", i+1)] = "p"
-			}
-		}),
-	}
-	for name, r := range bad {
-		if err := r.Validate(); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-}
-
 func TestServiceRequestValidation(t *testing.T) {
 	enroll := func(m func(*ServiceRequest)) Request {
 		s := &ServiceRequest{Connection: "app-db", Units: []string{"app.service"}, Scope: "system"}
@@ -125,18 +77,6 @@ func TestMachineRequestValidation(t *testing.T) {
 }
 
 func TestExtraDigestsBindTheRequest(t *testing.T) {
-	apply := syncReq(OpSyncApply, nil)
-	d0 := apply.Digest()
-	for name, other := range map[string]Request{
-		"prune":    syncReq(OpSyncApply, func(s *SyncRequest) { s.Prune = true }),
-		"manifest": syncReq(OpSyncApply, func(s *SyncRequest) { s.Manifest = []byte(testManifest + "# x\n") }),
-		"files":    syncReq(OpSyncApply, func(s *SyncRequest) { s.EnvFiles = []string{"l"} }),
-		"op":       syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A" }),
-	} {
-		if other.Digest() == d0 {
-			t.Errorf("%s does not change the digest", name)
-		}
-	}
 	svc := Request{Op: OpServiceEnroll, Service: &ServiceRequest{Connection: "c", Units: []string{"a.service"}, Scope: "system"}}
 	svc2 := Request{Op: OpServiceEnroll, Service: &ServiceRequest{Connection: "c", Units: []string{"b.service"}, Scope: "system"}}
 	if svc.Digest() == svc2.Digest() {
@@ -156,15 +96,7 @@ func TestExtraDigestsBindTheRequest(t *testing.T) {
 }
 
 func TestExtraDescriptionsNameCountsAndNames(t *testing.T) {
-	apply := syncReq(OpSyncApply, func(s *SyncRequest) { s.Prune = true })
-	action, summary := apply.Describe()
-	if action != "sync.apply" || !strings.Contains(summary, "l (env-file, path .env.local): 1 name(s) A<-c") || !strings.Contains(summary, "DELETE") {
-		t.Fatalf("apply: %s / %s", action, summary)
-	}
-	action, summary = syncReq(OpSyncRotate, func(s *SyncRequest) { s.Name = "A" }).Describe()
-	if action != "sync.rotate" || !strings.Contains(summary, `Rotate "A"`) {
-		t.Fatalf("rotate: %s / %s", action, summary)
-	}
+	apply := Request{Op: OpServiceEnroll, Service: &ServiceRequest{Connection: "c", Units: []string{"a.service"}, Scope: "system"}}
 	for op, want := range map[Op]string{
 		OpServiceEnroll: "a.service",
 		OpServiceRevoke: "every unit",
@@ -180,9 +112,6 @@ func TestExtraDescriptionsNameCountsAndNames(t *testing.T) {
 	if _, summary := rev.Describe(); !strings.Contains(summary, "a.service") {
 		t.Errorf("revoke one unit: %q", summary)
 	}
-	if syncSummary(nil, "") == "" {
-		t.Error("empty summary")
-	}
 	var round Request
 	b, _ := json.Marshal(apply)
 	if _, err := Decode(b); err != nil {
@@ -192,12 +121,12 @@ func TestExtraDescriptionsNameCountsAndNames(t *testing.T) {
 }
 
 func TestPrivilegedCoversNewOps(t *testing.T) {
-	for _, op := range []Op{OpSyncApply, OpSyncRotate, OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke} {
+	for _, op := range []Op{OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke} {
 		if !Privileged(op) {
 			t.Errorf("%s must need presence", op)
 		}
 	}
-	for _, op := range []Op{OpSyncDiff, OpSyncDrift, OpServiceList, OpServiceRelease, OpMachineList} {
+	for _, op := range []Op{OpServiceList, OpServiceRelease, OpMachineList} {
 		if Privileged(op) {
 			t.Errorf("%s must not need presence", op)
 		}

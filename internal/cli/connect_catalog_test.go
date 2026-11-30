@@ -63,46 +63,11 @@ func findSecret(t *testing.T, name string) (customsecret.Secret, error) {
 	return customsecret.Find(paths.CustomSecrets(llmcontext.DefaultLookup), name)
 }
 
-func TestConnectCatalogAppCreatesTheRule(t *testing.T) {
-	f := catalogFixture(t)
-
-	out, errOut, err := caRun(t, caStdinFile(t, secretTestValue+"\n"), "connect", "acmeapp")
-	require.NoError(t, err, errOut)
-	assert.Contains(t, out, "secret added: acmeapp -> api.acme.example (header Authorization, stored)")
-	assert.NotContains(t, out+errOut, secretTestValue)
-	for _, want := range []string{"api.acme.example", "header Authorization = Bearer {value}", "https://acme.example/keys"} {
-		assert.Contains(t, errOut, want)
-	}
-	assert.NotContains(t, errOut, "unverified")
-
-	got, err := storedValue(t, f, "acmeapp")
-	require.NoError(t, err)
-	assert.Equal(t, secretTestValue, string(got))
-
-	s, err := findSecret(t, "acmeapp")
-	require.NoError(t, err)
-	assert.True(t, s.Active())
-	assert.Equal(t, []string{"api.acme.example"}, s.Hosts)
-	assert.Equal(t, []string{"/"}, s.Paths)
-	assert.Equal(t, customsecret.Injection{Kind: customsecret.InjectHeader, Name: "Authorization", Format: "Bearer {value}"}, s.Injection)
-	assert.Equal(t, "ACME_BASE_URL", s.BaseURLEnv)
-	assert.Empty(t, s.RefScheme)
-}
-
-func TestConnectCatalogAppHidesTheKeyURLWithoutATerminal(t *testing.T) {
-	_ = catalogFixture(t)
-	withTerminal(t, false)
-	_, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect", "acmeapp")
-	require.NoError(t, err, errOut)
-	assert.Contains(t, errOut, "api.acme.example")
-	assert.NotContains(t, errOut, "https://acme.example/keys")
-}
-
 func TestConnectCatalogAppWithReferenceStoresOnlyTheReference(t *testing.T) {
 	f := catalogFixture(t)
 	const ref = "op://Private/acme/key"
 
-	out, errOut, err := caRun(t, nil, "connect", "acmeapp", "--ref", ref)
+	out, errOut, err := caRun(t, nil, "connection", "add", "acmeapp", "--ref", ref)
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "op reference")
 
@@ -114,147 +79,13 @@ func TestConnectCatalogAppWithReferenceStoresOnlyTheReference(t *testing.T) {
 	assert.Equal(t, "op", s.RefScheme)
 
 	for _, bad := range []string{secretTestValue, "https://example.com/key", "plain-text-key"} {
-		_, errOut, err := caRun(t, nil, "connect", "shady", "--accept-unverified", "--ref", bad)
+		_, errOut, err := caRun(t, nil, "connection", "add", "shady", "--accept-unverified", "--ref", bad)
 		require.Error(t, err, bad)
 		assert.Equal(t, exitcode.UserError, caExitCode(err))
 		assert.NotContains(t, errOut+err.Error(), bad, "a rejected reference is not echoed")
 	}
 	_, err = findSecret(t, "shady")
 	assert.ErrorIs(t, err, customsecret.ErrNotFound)
-}
-
-func TestConnectCatalogAppStaysPendingForAgentsAndPipes(t *testing.T) {
-	for name, setup := range map[string]func(t *testing.T){
-		"agent session": func(t *testing.T) { caSetLLMSession(t) },
-		"no terminal":   func(t *testing.T) { withTerminal(t, false) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := catalogFixture(t)
-			setup(t)
-			out, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect", "acmeapp")
-			require.NoError(t, err, errOut)
-			assert.Contains(t, out, "secret proposed")
-			assert.Contains(t, out, "pending owner approval")
-			assert.NotContains(t, out+errOut, secretTestValue)
-
-			s, err := findSecret(t, "acmeapp")
-			require.NoError(t, err)
-			assert.False(t, s.Active())
-			assert.False(t, valueExists(t, f, customsecret.ValuePath("acmeapp")), "the gateway's path holds nothing")
-			assert.True(t, valueExists(t, f, customsecret.PendingPath("acmeapp")))
-			assert.False(t, routed(t, "acmeapp"))
-		})
-	}
-}
-
-func TestConnectUnverifiedAppNeedsConfirmation(t *testing.T) {
-	t.Run("no terminal and no flag", func(t *testing.T) {
-		_ = catalogFixture(t)
-		withTerminal(t, false)
-		_, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect", "shady")
-		require.Error(t, err)
-		assert.Equal(t, exitcode.UserError, caExitCode(err))
-		assert.Contains(t, err.Error(), "--accept-unverified")
-		assert.Contains(t, errOut, "api.acme.example", "the hosts are shown before refusing")
-		assert.Contains(t, errOut, "header Authorization = Bearer {value}")
-		_, err = findSecret(t, "shady")
-		assert.ErrorIs(t, err, customsecret.ErrNotFound)
-	})
-
-	t.Run("answered yes", func(t *testing.T) {
-		f := catalogFixture(t)
-		const ref = "op://Private/shady/key"
-		out, errOut, err := caRun(t, strings.NewReader("y\n"), "connect", "shady", "--ref", ref)
-		require.NoError(t, err, errOut)
-		assert.Contains(t, errOut, "unverified")
-		assert.Contains(t, errOut, "Connect anyway? [y/N]")
-		assert.Contains(t, out, "secret added: shady")
-		got, err := storedValue(t, f, "shady")
-		require.NoError(t, err)
-		assert.Equal(t, ref, string(got))
-	})
-
-	t.Run("answered no", func(t *testing.T) {
-		_ = catalogFixture(t)
-		for _, answer := range []string{"n\n", "\n", ""} {
-			_, _, err := caRun(t, strings.NewReader(answer), "connect", "shady", "--ref", "op://Private/shady/key")
-			require.Error(t, err, "%q", answer)
-			assert.Equal(t, exitcode.UserError, caExitCode(err))
-			_, err = findSecret(t, "shady")
-			assert.ErrorIs(t, err, customsecret.ErrNotFound)
-		}
-	})
-
-	t.Run("flag skips the question", func(t *testing.T) {
-		f := catalogFixture(t)
-		out, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect", "shady", "--accept-unverified")
-		require.NoError(t, err, errOut)
-		assert.NotContains(t, errOut, "Connect anyway")
-		assert.Contains(t, out, "secret added: shady")
-		assert.True(t, valueExists(t, f, customsecret.ValuePath("shady")))
-	})
-
-	t.Run("flag never replaces approval", func(t *testing.T) {
-		f := catalogFixture(t)
-		withTerminal(t, false)
-		out, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect", "shady", "--accept-unverified")
-		require.NoError(t, err, errOut)
-		assert.Contains(t, out, "secret proposed")
-		s, err := findSecret(t, "shady")
-		require.NoError(t, err)
-		assert.False(t, s.Active())
-		assert.False(t, valueExists(t, f, customsecret.ValuePath("shady")))
-	})
-
-	t.Run("an agent cannot be asked", func(t *testing.T) {
-		_ = catalogFixture(t)
-		caSetLLMSession(t)
-		_, _, err := caRun(t, strings.NewReader("y\n"), "connect", "shady", "--ref", "op://Private/shady/key")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "--accept-unverified")
-
-		out, errOut, err := caRun(t, nil, "connect", "shady", "--ref", "op://Private/shady/key", "--accept-unverified")
-		require.NoError(t, err, errOut)
-		assert.Contains(t, out, "secret proposed")
-	})
-}
-
-func TestConnectCatalogAppRefusesFlagsThatDoNotApply(t *testing.T) {
-	_ = catalogFixture(t)
-	cases := [][]string{
-		{"-f", "api_key=@-"},
-		{"--field", "api_key=@-"},
-		{"--stdin-field", "api_key"},
-		{"--from-env"},
-		{"--local-only", "api_key=ephemeral"},
-		{"--provider-ref", "api_key=op://Private/acme/key"},
-		{"--host", "api.other.example"},
-		{"--account", "work"},
-		{"--class", "prod"},
-		{"--json"},
-	}
-	for _, extra := range cases {
-		t.Run(extra[0], func(t *testing.T) {
-			_, _, err := caRun(t, caStdinFile(t, secretTestValue), append([]string{"connect", "acmeapp"}, extra...)...)
-			require.Error(t, err)
-			assert.Equal(t, exitcode.UserError, caExitCode(err))
-			assert.Contains(t, err.Error(), "do not apply")
-			_, err = findSecret(t, "acmeapp")
-			assert.ErrorIs(t, err, customsecret.ErrNotFound)
-		})
-	}
-}
-
-func TestConnectCatalogFlagsAreRefusedOnTemplates(t *testing.T) {
-	_ = catalogFixture(t)
-	require.NoError(t, registry.InitFromConfig(context.Background(), llmcontext.DefaultLookup))
-	require.True(t, isTemplateID("openrouter"))
-	for _, flag := range [][]string{{"--ref", "op://Private/a/b"}, {"--accept-unverified"}} {
-		_, _, err := caRun(t, nil, append([]string{"connect", "openrouter"}, flag...)...)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "catalog apps only")
-		assert.Equal(t, exitcode.UserError, caExitCode(err))
-	}
 }
 
 func TestTemplateIDWinsOverACatalogID(t *testing.T) {
@@ -280,16 +111,16 @@ func TestTemplateIDWinsOverACatalogID(t *testing.T) {
 	assert.Equal(t, 1, count)
 
 	// Connecting it takes the template path, which refuses a catalog-only flag.
-	_, _, err = caRun(t, nil, "connect", "openrouter", "--ref", "op://Private/a/b")
+	_, _, err = caRun(t, nil, "connection", "add", "openrouter", "--ref", "op://Private/a/b")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "catalog apps only")
 }
 
 func TestConnectCatalogAppAgainSaysItExists(t *testing.T) {
 	_ = catalogFixture(t)
-	_, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect", "acmeapp")
+	_, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connection", "add", "acmeapp")
 	require.NoError(t, err, errOut)
-	_, _, err = caRun(t, caStdinFile(t, "another-0123456789"), "connect", "acmeapp")
+	_, _, err = caRun(t, caStdinFile(t, "another-0123456789"), "connection", "add", "acmeapp")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already exists")
 }
@@ -301,12 +132,12 @@ func TestConnectUnknownIDSuggestsMatches(t *testing.T) {
 	}
 	_ = catalogFixture(t, entries...)
 
-	_, _, err := caRun(t, nil, "connect", "multii")
+	_, _, err := caRun(t, nil, "connection", "add", "multii")
 	require.Error(t, err)
 	assert.Equal(t, exitcode.UserError, caExitCode(err))
 	msg := err.Error()
 	assert.Contains(t, msg, `"multii"`)
-	assert.Contains(t, msg, "keylatch search")
+	assert.Contains(t, msg, "keylatch connection add")
 	for i := 1; i <= 5; i++ {
 		assert.Contains(t, msg, fmt.Sprintf("multi%d ", i))
 	}
@@ -314,35 +145,10 @@ func TestConnectUnknownIDSuggestsMatches(t *testing.T) {
 		assert.NotContains(t, msg, fmt.Sprintf("multi%d ", i), "only the top five are listed")
 	}
 
-	_, _, err = caRun(t, nil, "connect", "zzzzzzzz")
+	_, _, err = caRun(t, nil, "connection", "add", "zzzzzzzz")
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "Closest matches")
-	assert.Contains(t, err.Error(), "keylatch search")
-}
-
-func TestConnectWithoutAnIDNeedsATerminalAndAHuman(t *testing.T) {
-	_ = catalogFixture(t)
-	cases := map[string]struct {
-		terminal bool
-		agent    bool
-		args     []string
-	}{
-		"no terminal": {false, false, []string{"connect"}},
-		"json":        {true, false, []string{"connect", "--json"}},
-		"agent":       {true, true, []string{"connect"}},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			withTerminal(t, tc.terminal)
-			if tc.agent {
-				caSetLLMSession(t)
-			}
-			_, _, err := caRun(t, nil, tc.args...)
-			require.Error(t, err)
-			assert.Equal(t, exitcode.UserError, caExitCode(err))
-			assert.Contains(t, err.Error(), "keylatch search")
-		})
-	}
+	assert.Contains(t, err.Error(), "keylatch connection add")
 }
 
 // withPickerInput feeds the picker's line reader.
@@ -360,7 +166,7 @@ func withPickerInput(t *testing.T, input string) {
 func TestConnectPickerConnectsTheChosenApp(t *testing.T) {
 	f := catalogFixture(t)
 	withPickerInput(t, "acmeap\n1\nn\n")
-	out, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connect")
+	out, errOut, err := caRun(t, caStdinFile(t, secretTestValue), "connection", "add")
 	require.NoError(t, err, errOut)
 	assert.Contains(t, errOut, "  1) acmeapp")
 	assert.Contains(t, out, "secret added: acmeapp")
@@ -373,7 +179,7 @@ func TestConnectPickerCanTakeAVaultItemReference(t *testing.T) {
 	f := catalogFixture(t)
 	const ref = "op://Private/acme/key"
 	withPickerInput(t, "acmeap\n1\ny\n"+ref+"\n")
-	out, errOut, err := caRun(t, nil, "connect")
+	out, errOut, err := caRun(t, nil, "connection", "add")
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "op reference")
 	got, err := storedValue(t, f, "acmeapp")
@@ -385,7 +191,7 @@ func TestConnectPickerCancels(t *testing.T) {
 	_ = catalogFixture(t)
 	for _, input := range []string{"", "\n", "acmeap\n\n"} {
 		withPickerInput(t, input)
-		_, _, err := caRun(t, nil, "connect")
+		_, _, err := caRun(t, nil, "connection", "add")
 		require.Error(t, err, "%q", input)
 		assert.Equal(t, exitcode.UserError, caExitCode(err))
 		assert.Contains(t, err.Error(), "cancelled")

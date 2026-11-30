@@ -200,7 +200,7 @@ func TestInit_RefusesToRegeneratePassword_WhenExistingItemDoesNotUnlockDB(t *tes
 // umask-derived default permissions, which can be as loose as 0644
 // (world-readable). Init must force the file to 0600 every time it runs —
 // including on the "verify/no-op" re-run path exercised here, so that
-// re-running `keylatch keychain-init` also repairs a keychain-db that was
+// re-running `keylatch setup vault` also repairs a keychain-db that was
 // left with loose permissions by an earlier, unpatched binary.
 func TestInit_ChmodsKeychainDBTo0600(t *testing.T) {
 	tmpDir := t.TempDir()

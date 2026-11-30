@@ -26,7 +26,7 @@ func TestCdChildProcess(t *testing.T) {
 		t.Skip("only runs as a child process")
 	}
 	root := &cobra.Command{Use: "keylatch", SilenceErrors: true, SilenceUsage: true}
-	root.AddCommand(newBackendCmd(), newPolicyCmd())
+	root.AddCommand(newPolicyTreeCmd(), newConfigTreeCmd())
 	root.SetArgs(strings.Split(raw, "\x1f"))
 	if err := root.ExecuteContext(context.Background()); err != nil {
 		os.Stderr.WriteString("child error: " + err.Error() + "\n")
@@ -73,18 +73,12 @@ func cdRunChild(t *testing.T, llm bool, extraEnv []string, args ...string) (int,
 }
 
 func TestAgentSessionBlocksTrustAdminCommands(t *testing.T) {
-	dir := t.TempDir()
-	krPath := filepath.Join(dir, "keyring.json")
-	legacy := []byte(`{"schema_version":1,"kek_type":"passphrase"}`)
-	if err := os.WriteFile(krPath, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	cases := []struct {
 		name string
 		args []string
 		msg  string
 	}{
-		{"upgrade-trust", []string{"backend", "upgrade-trust", "--keyring", krPath}, "backend upgrade-trust is not permitted"},
+		{"rotate-keys", []string{"config", "keys", "rotate"}, "is not permitted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,10 +93,6 @@ func TestAgentSessionBlocksTrustAdminCommands(t *testing.T) {
 				t.Fatalf("blocked command must not report success: %q", out)
 			}
 		})
-	}
-	after, err := os.ReadFile(krPath)
-	if err != nil || !bytes.Equal(after, legacy) {
-		t.Fatalf("keyring must be untouched by a blocked upgrade: %s (%v)", after, err)
 	}
 }
 

@@ -93,7 +93,7 @@ func (w *sessWorld) allowHost(t *testing.T, connections ...string) {
 	require.NoError(t, w.p.policy.Accept(files, "test"))
 }
 
-// defaultRules is the rules file `keylatch policy init` writes.
+// defaultRules is the rules file `keylatch setup` writes.
 func defaultRules(t *testing.T) []byte {
 	t.Helper()
 	rules := filepath.Join(t.TempDir(), "policy.json")

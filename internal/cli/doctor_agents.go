@@ -78,9 +78,9 @@ func collectAgents(env harness.Env, lookPath func(string) (string, error), fileE
 		case st.Hook.Err != nil:
 			row.Problem, row.fail = fmt.Sprintf("cannot read %s: %v", st.Hook.Path, st.Hook.Err), true
 		case st.Hook.Present && st.GuardBinary != "" && !fileExists(st.GuardBinary):
-			row.Problem, row.fail = fmt.Sprintf("the hook runs %s, which does not exist; run keylatch agent install %s --upgrade", st.GuardBinary, d.ID), true
+			row.Problem, row.fail = fmt.Sprintf("the hook runs %s, which does not exist; run keylatch setup agent %s --upgrade", st.GuardBinary, d.ID), true
 		case row.Detected && !st.Hook.Present:
-			row.Problem = fmt.Sprintf("found on this machine without the guard; run keylatch agent install %s", d.ID)
+			row.Problem = fmt.Sprintf("found on this machine without the guard; run keylatch setup agent %s", d.ID)
 		}
 		if d.ID == "claude-code" {
 			checkClaudeSandbox(&row, env)
@@ -126,7 +126,7 @@ func checkClaudeSandbox(row *agentRow, env harness.Env) {
 		entries = append(entries, fmt.Sprintf("%s: %q", e.File, e.Pattern))
 		row.fail = row.fail || e.RunsChildren
 	}
-	problem := "sandbox.excludedCommands lists keylatch (" + strings.Join(entries, "; ") + "); run keylatch doctor for the fix, or keylatch agent install claude-code --sandbox to remove it"
+	problem := "sandbox.excludedCommands lists keylatch (" + strings.Join(entries, "; ") + "); run keylatch doctor for the fix, or keylatch setup agent claude-code --sandbox to remove it"
 	if row.Problem != "" {
 		problem = row.Problem + "; " + problem
 	}

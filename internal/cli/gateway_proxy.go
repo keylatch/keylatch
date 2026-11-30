@@ -441,7 +441,7 @@ host (mode 0600) and is never printed. The certificate is name-constrained to th
 hosts of the configured proxy.github entries (and their subdomains), so trusting it does not
 let the proxy vouch for any other site.
 
-In the guest, for example: keylatch proxy ca print > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
+In the guest, for example: keylatch gateway status > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			cfg, err := mintPolicyConfig()

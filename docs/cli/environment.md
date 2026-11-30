@@ -18,7 +18,7 @@ These variables configure the Keylatch runtime. They are read by the CLI process
 | Variable | Purpose | Security-sensitive | Child-env |
 |----------|---------|-------------------|-----------|
 | `KEYLATCH_MODE` | Override operating mode for process lifetime (`standard`, `canary`, `custom`). Takes precedence over config file value. | No | Never |
-| `KEYLATCH_BACKEND` | Backend type (`file`, `op`, `bw`, …; see `keylatch backend list`). Used only when `backend` is unset in `config.json`: config wins over this variable. | No | Never |
+| `KEYLATCH_BACKEND` | Backend type (`file`, `op`, `bw`, …; see `keylatch setup vault`). Used only when `backend` is unset in `config.json`: config wins over this variable. | No | Never |
 | `KEYLATCH_CONFIG` | Path to the main `config.json` file | No | Never |
 | `KEYLATCH_CONFIG_DIR` | Override the configuration directory (`~/.keylatch/`) | No | Never |
 | `KEYLATCH_DATA_DIR` | Override the vault data directory (`~/.keylatch/vault/`) | No | Never |
@@ -26,8 +26,8 @@ These variables configure the Keylatch runtime. They are read by the CLI process
 | `KEYLATCH_CUSTOM_SECRETS_PATH` | Override the custom-secret rules file (`~/.keylatch/custom-secrets.json`); holds hosts, paths and injection rules, never values | No | Never |
 | `KEYLATCH_NAMESPACE` | Override the default namespace (`default`) | No | Never |
 | `KEYLATCH_LOG_LEVEL` | Log verbosity (`debug`, `info`, `warn`, `error`) | No | Never |
-| `KEYLATCH_CI_SESSION` | Path to the session record `keylatch ci exchange` wrote. While set, `run`, `call` and the MCP server refuse connections outside the record and stop at its expiry. | No | Never |
-| `KEYLATCH_CI_ID_TOKEN` | Default variable `keylatch ci exchange --provider gitlab` reads the job's ID token from (`--token-env` names another). | Yes | Never |
+| `KEYLATCH_CI_SESSION` | Path to the session record `keylatch setup ci` wrote. While set, `run`, `call` and the MCP server refuse connections outside the record and stop at its expiry. | No | Never |
+| `KEYLATCH_CI_ID_TOKEN` | Default variable `keylatch setup ci --provider gitlab` reads the job's ID token from (`--token-env` names another). | Yes | Never |
 | `KEYLATCH_EXPERIMENTAL` | Set to `1` to enable all experimental features, including the UI `/experimental` endpoint. Equivalent to setting `experimental_gated = true` in a custom-mode config. | No | Never |
 | ~~`KEYLATCH_EXPERIMENTAL_BACKENDS`~~ | **Deprecated — ignored.** Previously gated the (now-removed) NordPass backend stub. | No | Never |
 
@@ -88,7 +88,6 @@ In gateway modes, the child process receives `KEYLATCH_GATEWAY_TOKEN` and `KEYLA
 |----------|---------|-------------------|-----------|
 | `KEYLATCH_SOCKET` | Control socket path. Default: `$XDG_RUNTIME_DIR/keylatch/keylatchd.sock`, else `<tmp>/keylatch-<uid>/keylatchd.sock`. Naming one makes the client ignore the system broker | No | Never |
 | `KEYLATCH_BROKER_SOCKET` | System broker socket. Default: `/run/keylatch/broker.sock`. The client uses it when it exists and `KEYLATCH_SOCKET` is unset | No | Never |
-| `KEYLATCH_SSH_AGENT_SOCKET` | ssh-agent endpoint served by `keylatchd serve`. Default: `ssh-agent.sock` next to the control socket | No | Never |
 | `KEYLATCH_LOCAL` | `1` makes the client act on local state instead of asking the daemon. The daemon sets it for the verbs it runs for a caller; it never widens what a caller may do | No | Never |
 
 ---
@@ -161,7 +160,7 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_ACTORS_PATH` | Path to the actors definition file | No | Never |
 | `KEYLATCH_SESSIONS_PATH` | Path to the sessions store | No | Never |
 | `KEYLATCH_DAEMON_STATE_PATH` | Override the path to `keylatchd`'s daemon-state JSON file (default `daemon-state.json` in the config dir), which stores lifecycle flags such as `first_launch_done`. Read/written by `paths.DaemonState()` and loaded in `cmd/keylatchd/main.go` to gate the first-launch notification. | No | Never |
-| `KEYLATCH_SESSION_TICKET` | Session ticket `keylatch launch` passes to the harness it starts. Signed, valid for 12 hours, and bound to the launching process; a valid ticket marks every descendant as an agent session. An absent, forged or foreign ticket changes nothing. | Yes | Set by `keylatch launch` only |
+| `KEYLATCH_SESSION_TICKET` | Session ticket `keylatch run --agent` passes to the harness it starts. Signed, valid for 12 hours, and bound to the launching process; a valid ticket marks every descendant as an agent session. An absent, forged or foreign ticket changes nothing. | Yes | Set by `keylatch run --agent` only |
 | `KEYLATCH_AGENT_SESSION` | Set to `1` to mark a shell as an agent session by hand. | No | Never |
 
 > **Raw-credential access.** `keylatch run` in a raw-credential mode (`minted`) fails closed (exit code 2) for every session unless `allow_unverified_session: true` is set in the operator's default `config.json`: `~/.config/keylatch/config.json` on Linux, `~/.keylatch/config.json` elsewhere, with the home directory taken from the user database rather than `$HOME`. The file must belong to you and not be writable by group or others. `KEYLATCH_CONFIG`, `KEYLATCH_CONFIG_DIR` and `XDG_CONFIG_HOME` do not apply to this setting, and no environment variable or session ticket opens the gate. The gateway, placeholder and adapter modes are never gated: the child receives only a scoped session token.

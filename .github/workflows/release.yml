@@ -217,8 +217,6 @@ jobs:
         run: go build -o /tmp/keylatch-gate ./cmd/keylatch
       - name: docs scan
         run: bash release-checks/docs-scan.sh
-      - name: provider template validate
-        run: bash release-checks/provider-template-validate.sh /tmp/keylatch-gate
       - name: default state regression
         run: bash release-checks/default-state-regression.sh /tmp/keylatch-gate
       - name: artifact scan

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -238,123 +237,6 @@ func TestUsableReasonPerSession(t *testing.T) {
 		u, r := usableReason(connections.Connection{Provider: tc.provider}, tc.isLLM)
 		assert.Equal(t, tc.usable, u, tc.provider)
 		assert.Equal(t, tc.wantReason, r, tc.provider)
-	}
-}
-
-func TestRuntimeDoctorReport(t *testing.T) {
-	f := caNewEnv(t)
-	caInitRegistry(t)
-	caRegister(t, "ca-all", "ai", registry.RuntimeGateway,
-		registry.RuntimeGateway, registry.RuntimeMinted, registry.RuntimePlaceholder)
-	caRegister(t, "ca-minted", "ai", registry.RuntimeMinted, registry.RuntimeMinted)
-
-	byMode := func(r runtimeDoctorReport) map[string]runtimeModeStatus {
-		m := map[string]runtimeModeStatus{}
-		for _, status := range r.Modes {
-			m[status.Mode] = status
-		}
-		return m
-	}
-	r := byMode(buildRuntimeDoctorReport(os.Getenv, "ca-all"))
-	assert.False(t, r["gateway"].Available)
-	assert.Equal(t, "gateway not running: run 'keylatch gateway up'", r["gateway"].Reason)
-	assert.True(t, r["minted"].Available)
-	assert.Equal(t, "supported", r["minted"].Reason)
-
-	gwDir := filepath.Join(f.root, "gateway")
-	require.NoError(t, os.MkdirAll(gwDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(gwDir, "gateway.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600))
-	r = byMode(buildRuntimeDoctorReport(os.Getenv, "ca-all"))
-	assert.True(t, r["gateway"].Available)
-	assert.Equal(t, "gateway running (preferred mode)", r["gateway"].Reason)
-
-	r = byMode(buildRuntimeDoctorReport(os.Getenv, "ca-minted"))
-	assert.Equal(t, "preferred mode — mint strategy available", r["minted"].Reason)
-	assert.Equal(t, "ca-minted does not use the gateway runtime", r["gateway"].Reason)
-	assert.Empty(t, buildRuntimeDoctorReport(os.Getenv, "").Modes)
-	missing := buildRuntimeDoctorReport(os.Getenv, "ca-nope")
-	require.Len(t, missing.Modes, 1)
-	assert.Contains(t, missing.Modes[0].Reason, "provider not found")
-}
-
-func TestRuntimeDoctorCmdOutput(t *testing.T) {
-	caNewEnv(t)
-	caInitRegistry(t)
-	caRegister(t, "ca-gw", "ai", registry.RuntimeGateway, registry.RuntimeGateway)
-
-	run := func(args ...string) string {
-		c := newRuntimeDoctorCmd()
-		var out bytes.Buffer
-		c.SetOut(&out)
-		c.SetArgs(args)
-		require.NoError(t, c.Execute())
-		return out.String()
-	}
-	out := run("ca-gw")
-	assert.Contains(t, out, "runtime doctor — provider: ca-gw")
-	assert.Contains(t, out, "  [FAIL] gateway: gateway not running")
-	assert.Contains(t, out, "  [FAIL] placeholder: ca-gw does not use the placeholder runtime")
-
-	var rep runtimeDoctorReport
-	require.NoError(t, json.Unmarshal([]byte(run("ca-gw", "--json")), &rep))
-	assert.Equal(t, "ca-gw", rep.Provider)
-	assert.Len(t, rep.Modes, 5)
-
-	caRegister(t, "ca-ok", "ai", registry.RuntimeMinted, registry.RuntimeMinted)
-	assert.Contains(t, run("ca-ok"), "  [ok  ] minted: preferred mode")
-}
-
-func TestIsDoctorHintSuppressed(t *testing.T) {
-	root := NewRootCommand()
-	find := func(name string) *cobra.Command {
-		c, _, err := root.Find([]string{name})
-		require.NoError(t, err)
-		return c
-	}
-	assert.True(t, IsDoctorHintSuppressed(find("doctor")))
-	assert.True(t, IsDoctorHintSuppressed(find("completion")))
-
-	set := find("set")
-	assert.False(t, IsDoctorHintSuppressed(set))
-	set.InitDefaultHelpFlag()
-	require.NoError(t, set.Flags().Set("help", "true"))
-	assert.True(t, IsDoctorHintSuppressed(set))
-
-	list := find("list")
-	require.NoError(t, root.Flags().Set("version", "true"))
-	assert.True(t, IsDoctorHintSuppressed(list))
-}
-
-func TestRootLogLevelFlag(t *testing.T) {
-	caNewEnv(t)
-	orig := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(orig) })
-	ctx := context.Background()
-
-	for _, tc := range []struct {
-		level   string
-		enabled slog.Level
-		below   slog.Level
-	}{
-		{"debug", slog.LevelDebug, slog.LevelDebug - 1},
-		{"WARN", slog.LevelWarn, slog.LevelInfo},
-		{"error", slog.LevelError, slog.LevelWarn},
-		{"bogus", slog.LevelInfo, slog.LevelDebug},
-	} {
-		out, _, err := caRun(t, nil, "--log-level", tc.level, "backend", "list")
-		require.NoError(t, err)
-		assert.Contains(t, out, "file")
-		assert.True(t, slog.Default().Enabled(ctx, tc.enabled), tc.level)
-		assert.False(t, slog.Default().Enabled(ctx, tc.below), tc.level)
-	}
-}
-
-func TestConnectionsCmdDelegatesToList(t *testing.T) {
-	caNewVault(t, envelope.XChaCha20Poly1305)
-	for _, args := range [][]string{{"connections"}, {"connections", "list"}} {
-		out, _, err := caRun(t, nil, args...)
-		require.NoError(t, err, args)
-		assert.Contains(t, out, "No connections yet — run `keylatch connect <provider>`", args)
 	}
 }
 

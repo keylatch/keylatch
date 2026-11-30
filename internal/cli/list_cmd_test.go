@@ -31,7 +31,7 @@ func TestList_JSON_Parseable(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs([]string{"list", "--json"})
+	root.SetArgs([]string{"connection", "list", "--json"})
 
 	// Execute — may succeed (empty list) or warn about audit logger.
 	_ = root.Execute()
@@ -78,7 +78,7 @@ func TestList_USABLEColumn_LLMSession(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs([]string{"list"})
+	root.SetArgs([]string{"connection", "list"})
 
 	_ = root.Execute()
 

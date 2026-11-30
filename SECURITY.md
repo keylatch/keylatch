@@ -10,7 +10,7 @@ the LLM-session checks and the policy make direct access by an agent hard and vi
 **not a security boundary**: an agent that runs as you can still read files you own, use credentials
 your shell exports, and call the tools your shell can call.
 
-**Broker mode** (Linux with systemd; `sudo keylatch broker install`, then `keylatch broker adopt`) runs
+**Broker mode** (Linux with systemd; `sudo keylatch setup broker`, then `keylatch broker adopt`) runs
 `keylatchd` under its own OS user. It holds the key hierarchy, the secret store, the policy and the audit
 log; your account, and so an agent running as you, cannot read them. Privileged changes need a proof of
 presence the daemon verifies itself, and an agent gets capabilities, never keys. A compromised daemon and

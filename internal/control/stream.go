@@ -63,7 +63,7 @@ func (w *frameWriter) Write(p []byte) (int, error) {
 func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res callerkind.Result, req Request) {
 	kind := res.Kind
 	d := decision{
-		op: string(OpExec), verb: req.Verb, res: res, child: childInDaemon,
+		op: string(OpExec), verb: CommandPath(req.Verb, req.Args), res: res, child: childInDaemon,
 		argv: slices.Concat(req.Global, []string{req.Verb}, req.Args),
 	}
 	finish := func(resp Response, outcome audit.Outcome) {
@@ -78,25 +78,24 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 		finish(resp, audit.OutcomeDenied)
 	}
 
-	switch {
-	case req.Verb == "mint" && s.cfg.ChildStore != nil && !kind.Constrained():
-		// Served: the daemon's child reads the partition through its store.
-	case slices.Contains(valueVerbs, req.Verb):
+	path := CommandPath(req.Verb, req.Args)
+	switch RouteOf(req.Verb, req.Args) {
+	case RouteValue:
 		if kind.Constrained() {
 			refuse(Response{
 				Code: CodeRefused, ExitCode: exitcode.SecurityBlock,
-				Error: fmt.Sprintf("%q returns secret values and is not available to %s callers", req.Verb, kind),
+				Error: fmt.Sprintf("%q returns secret values and is not available to %s callers", path, kind),
 			})
 			return
 		}
 		d.child = childInCaller
 		finish(Response{Code: CodeRunLocally}, audit.OutcomeOK)
 		return
-	case !slices.Contains(servedVerbs, req.Verb) && !isPolicyCheck(req.Verb, req.Args):
-		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: fmt.Sprintf("%q is not served by the daemon", req.Verb)})
+	case RouteSession:
+		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: "run is served as a session request; the daemon executes only run --dry-run and run --action"})
 		return
-	case req.Verb == "run" && !slices.Contains(req.Args, "--dry-run"):
-		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: "run is served as a session request; only --dry-run is executed by the daemon"})
+	case RouteLocal:
+		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: fmt.Sprintf("%q is not served by the daemon", path)})
 		return
 	}
 	for _, a := range d.argv {

@@ -70,7 +70,7 @@ func TestSetupWritesDefaultDenyPolicy(t *testing.T) {
 		assert.False(t, d.Allow, "%s must be denied by default", actor)
 	}
 
-	// The same default-deny policy `keylatch policy init` writes: a fallback
+	// The same default-deny policy `keylatch setup` writes: a fallback
 	// connection policy document decided through enforcement.
 	e := enforce.Enforcer{PolicyPath: filepath.Join(configDir, "policy.json"), PolicyDir: filepath.Join(configDir, "policy.d")}
 	for kind, want := range map[callerkind.Kind]bool{

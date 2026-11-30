@@ -55,80 +55,6 @@ func TestUsableReason_UnknownProvider_InLLMSession(t *testing.T) {
 // install_guard_cmd.go — runInstallGuardList, runInstallGuard
 // ---------------------------------------------------------------------------
 
-func TestRunInstallGuardList(t *testing.T) {
-	t.Parallel()
-	cmd := newInstallGuardCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-
-	// Use --list flag to trigger runInstallGuardList.
-	if err := cmd.Flags().Set("list", "true"); err != nil {
-		t.Fatalf("set --list flag: %v", err)
-	}
-	if err := cmd.RunE(cmd, []string{}); err != nil {
-		t.Fatalf("RunE error: %v", err)
-	}
-
-	out := buf.String()
-	if !strings.Contains(out, "claude-code") {
-		t.Errorf("install-guard --list must include 'claude-code', got: %q", out)
-	}
-	if !strings.Contains(out, "cursor") {
-		t.Errorf("install-guard --list must include 'cursor', got: %q", out)
-	}
-}
-
-func TestRunInstallGuard_UnknownAgent_Error(t *testing.T) {
-	t.Parallel()
-	cmd := newInstallGuardCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-
-	err := cmd.RunE(cmd, []string{"totally-unknown-agent-xyz"})
-	if err == nil {
-		t.Fatal("expected error for unknown agent")
-	}
-	if !strings.Contains(err.Error(), "unknown harness") {
-		t.Errorf("error must mention 'unknown harness', got: %v", err)
-	}
-}
-
-func TestRunInstallGuard_AliasNormalisation_ClaudeCode(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	// "claude_code" should be normalised to "claude-code".
-	// We only verify the error doesn't say "unknown agent" — actual install
-	// may fail in test env but must not be rejected as unknown.
-	cmd := newInstallGuardCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-
-	err := cmd.RunE(cmd, []string{"claude_code"})
-	// In test env, actual file-system install may fail. But it should NOT
-	// fail with "unknown harness" — the alias normalisation must work.
-	if err != nil && strings.Contains(err.Error(), "unknown harness") {
-		t.Errorf("claude_code alias must be normalised to claude-code, got unknown-harness error: %v", err)
-	}
-}
-
-func TestInstallGuardCmd_NoArgs_Error(t *testing.T) {
-	t.Parallel()
-	cmd := newInstallGuardCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	cmd.SetErr(&buf)
-
-	// No args and no --list flag.
-	err := cmd.RunE(cmd, []string{})
-	if err == nil {
-		t.Error("expected error when no agent name provided and --list not set")
-	}
-}
-
 // ---------------------------------------------------------------------------
 // config_cmd.go — newConfigListCmd execution
 // ---------------------------------------------------------------------------
@@ -168,20 +94,6 @@ func TestConfigGetCmd_MissingArgs(t *testing.T) {
 // ---------------------------------------------------------------------------
 // destroy_version_cmd.go — newDestroyVersionCmd flag registration
 // ---------------------------------------------------------------------------
-
-func TestDestroyVersionCmd_FlagRegistration(t *testing.T) {
-	t.Parallel()
-	cmd := newDestroyVersionCmd()
-	if cmd == nil {
-		t.Fatal("newDestroyVersionCmd returned nil")
-	}
-	if cmd.Flags().Lookup("force") == nil {
-		t.Error("destroy-version must have --force flag")
-	}
-	if cmd.Use != "destroy-version <path> <version>" {
-		t.Errorf("Use = %q, want 'destroy-version <path> <version>'", cmd.Use)
-	}
-}
 
 // ---------------------------------------------------------------------------
 // init_integration_cmd.go — printIntegrationNextSteps

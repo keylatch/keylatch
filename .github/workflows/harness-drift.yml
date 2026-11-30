@@ -2,7 +2,7 @@ name: harness-drift
 
 # Every night: install the latest published Claude Code, Codex, Gemini CLI and
 # OpenCode, write the Keylatch integration into a scratch home with
-# `keylatch agent install` (its --dry-run diff is in the log), and check that
+# `keylatch setup agent` (its --dry-run diff is in the log), and check that
 # the harness still reads what was written. A failure opens an issue.
 #
 # Run it by hand with break_fixture set to see a failing run: the hook file is

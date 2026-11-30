@@ -26,7 +26,7 @@ The hook receives `{"tool_name": "run_shell_command", "tool_input": {"command": 
 ## Install
 
 ```bash
-keylatch install-guard gemini
+keylatch setup agent gemini
 ```
 
 Or manually:

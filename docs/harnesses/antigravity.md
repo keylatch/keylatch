@@ -8,7 +8,7 @@ harness: antigravity
 Support level: guard plus detection
 
 ```sh
-keylatch agent install antigravity
+keylatch setup agent antigravity
 ```
 
 | What | Where |

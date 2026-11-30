@@ -49,7 +49,7 @@ func (k *KeychainBackend) Init(ctx context.Context, service string) error {
 // login-keychain unlock item, even if a keychain-db and/or a working unlock
 // item already exist. Any secrets stored under the previous password become
 // permanently unrecoverable. Callers MUST have already obtained explicit
-// user confirmation of this data loss (see `keylatch keychain-init --force`).
+// user confirmation of this data loss (see `keylatch setup vault --force`).
 func (k *KeychainBackend) ForceReinit(ctx context.Context, service string) error {
 	return k.init(ctx, service, true)
 }
@@ -87,7 +87,7 @@ func (k *KeychainBackend) init(ctx context.Context, service string, force bool) 
 			return fmt.Errorf(
 				"keychain Init: an unlock item exists in the login keychain but does not unlock %s — "+
 					"refusing to generate a new password (this would permanently orphan any secrets "+
-					"already stored under the current one). Run `keylatch keychain-init --force` only "+
+					"already stored under the current one). Run `keylatch setup vault --force` only "+
 					"after confirming you accept losing access to existing secrets",
 				k.opts.KeychainPath)
 		}
@@ -102,7 +102,7 @@ func (k *KeychainBackend) init(ctx context.Context, service string, force bool) 
 			return fmt.Errorf(
 				"keychain Init: %s already exists but no unlock item was found in the login keychain — "+
 					"refusing to generate a new password (this would permanently orphan any secrets "+
-					"already stored). Run `keylatch keychain-init --force` only after confirming you "+
+					"already stored). Run `keylatch setup vault --force` only after confirming you "+
 					"accept losing access to existing secrets",
 				k.opts.KeychainPath)
 		}

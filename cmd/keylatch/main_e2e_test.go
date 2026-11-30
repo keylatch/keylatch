@@ -135,22 +135,6 @@ func assertNoCanaryLeak(t *testing.T, stdout, stderr []byte, homeDir string) {
 	})
 }
 
-// TestE2E_VersionSubcommand_MatchesVersionFlag verifies the fix:
-// `keylatch version` (documented in docs/installation.md as the post-install
-// verification step) exists and produces the exact same output as
-// `keylatch --version`.
-func TestE2E_VersionSubcommand_MatchesVersionFlag(t *testing.T) {
-	homeDir := t.TempDir()
-
-	stdoutCmd, _, codeCmd := runKeylatch(t, map[string]string{"HOME": homeDir}, "version")
-	stdoutFlag, _, codeFlag := runKeylatch(t, map[string]string{"HOME": homeDir}, "--version")
-
-	assert.Equal(t, 0, codeCmd, "keylatch version must exit 0")
-	assert.Equal(t, 0, codeFlag, "keylatch --version must exit 0")
-	assert.Equal(t, string(stdoutFlag), string(stdoutCmd), "keylatch version must print the same output as --version")
-	assert.Contains(t, string(stdoutCmd), "keylatch ")
-}
-
 // TestE2E_help_exits_0_in_llm_session verifies --help works in LLM sessions.
 func TestE2E_help_exits_0_in_llm_session(t *testing.T) {
 	homeDir := t.TempDir()
@@ -340,7 +324,7 @@ func TestE2E_MissingArgsPrintsError(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"keychain-clear") // requires exactly 1 arg
+		"config", "set") // requires exactly 2 args
 
 	assert.NotEqual(t, 0, code)
 	assert.NotEmpty(t, stderr, "stderr must contain the cobra arg-count error, not just the doctor hint")
@@ -356,7 +340,7 @@ func TestE2E_Approve_LLMSession_PrintsErrorExactlyOnce(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"CLAUDE_CODE": "1", "HOME": homeDir},
-		"approve", "sometoken")
+		"policy", "approvals", "--approve", "sometoken")
 
 	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
 	assert.Equal(t, 1, strings.Count(string(stderr), "not permitted inside an LLM session"),
@@ -368,7 +352,7 @@ func TestE2E_Deny_LLMSession_PrintsErrorExactlyOnce(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"CLAUDE_CODE": "1", "HOME": homeDir},
-		"deny", "sometoken")
+		"policy", "approvals", "--deny", "sometoken")
 
 	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
 	assert.Equal(t, 1, strings.Count(string(stderr), "not permitted inside an LLM session"),
@@ -395,28 +379,13 @@ func TestE2E_BrokerStatus_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
 		"exactly one formatted error[...] line must appear, got: %s", stderr)
 }
 
-// TestE2E_BrokerDryRun_OutOfProcess_PrintsErrorExactlyOnce mirrors the broker
-// status case for `broker dry-run`.
-func TestE2E_BrokerDryRun_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
-	homeDir := t.TempDir()
-	_, stderr, code := runKeylatch(t,
-		map[string]string{"HOME": homeDir},
-		"broker", "dry-run", "openrouter", "node")
-
-	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
-	assert.Equal(t, 1, strings.Count(string(stderr), "broker not running in-process"),
-		"error message must appear exactly once in stderr, got: %s", stderr)
-	assert.Equal(t, 1, strings.Count(string(stderr), "error["),
-		"exactly one formatted error[...] line must appear, got: %s", stderr)
-}
-
 // TestE2E_BrokerRevoke_OutOfProcess_PrintsErrorExactlyOnce mirrors the broker
 // status case for `broker revoke <id>`.
 func TestE2E_BrokerRevoke_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"broker", "revoke", "sometokenid")
+		"policy", "deny", "sometokenid")
 
 	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
 	assert.Equal(t, 1, strings.Count(string(stderr), "broker not running in-process"),
@@ -434,7 +403,7 @@ func TestE2E_Doctor_RepairQuietWithoutYes_RejectedFastNoHang(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"doctor", "--repair", "--quiet")
+		"doctor", "--fix", "--quiet")
 
 	assert.NotEqual(t, 0, code)
 	assert.Contains(t, string(stderr), "--yes")
@@ -451,7 +420,7 @@ func TestE2E_Doctor_RepairQuietWithYes_DoesNotHang(t *testing.T) {
 	homeDir := t.TempDir()
 	_, stderr, _ := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
-		"doctor", "--repair", "--quiet", "--yes")
+		"doctor", "--fix", "--quiet", "--yes")
 
 	assert.NotContains(t, string(stderr), "--repair --quiet requires --yes",
 		"the quiet+yes combination itself must not be rejected")
@@ -540,7 +509,7 @@ func TestE2E_Run_RetiredRuntimeNamesAreUnknown(t *testing.T) {
 			stdout, stderr, code := runKeylatch(t, env, "run", "--runtime", name, "openrouter", "--", "node", "x.js")
 			assert.Equal(t, 1, code, "%s must exit UserError; stderr: %s", name, stderr)
 			assert.Empty(t, stdout)
-			want := "Error: unknown runtime mode \"" + name + "\".\n  Run 'keylatch modes' to see all available modes.\n"
+			want := "Error: unknown runtime mode \"" + name + "\".\n  Run 'keylatch help modes' to see all available modes.\n"
 			assert.Equal(t, want, string(stderr), "%s gets the ordinary unknown-value error and nothing else", name)
 		}
 	}
@@ -559,7 +528,24 @@ func TestE2E_Run_TierFlagIsUnknown(t *testing.T) {
 // TestE2E_Explain_TierFlagIsUnknown verifies that the retired tier flag no longer exists on explain run.
 func TestE2E_Explain_TierFlagIsUnknown(t *testing.T) {
 	_, stderr, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()},
-		"explain", "run", "--"+"tier", "D"+"3", "openrouter", "--", "node", "x.js")
+		"policy", "explain", "--"+"tier", "D"+"3", "openrouter", "--", "node", "x.js")
 	assert.NotEqual(t, 0, code)
 	assert.Contains(t, string(stderr), "unknown flag: --"+"tier")
+}
+
+// TestE2E_RemovedCommandsAreUnknown: there are no aliases. The commands the
+// tree no longer has fail as unknown commands and name the doctor hint.
+func TestE2E_RemovedCommandsAreUnknown(t *testing.T) {
+	for _, name := range []string{"version", "completion", "bootstrap", "connect", "launch", "call"} {
+		_, stderr, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()}, name)
+		assert.NotEqual(t, 0, code, name)
+		assert.Contains(t, string(stderr), "unknown command", name)
+	}
+}
+
+// TestE2E_Version_FlagOnly: the version is printed by --version.
+func TestE2E_Version_FlagOnly(t *testing.T) {
+	stdout, _, code := runKeylatch(t, map[string]string{"HOME": t.TempDir()}, "--version")
+	assert.Equal(t, 0, code)
+	assert.Contains(t, string(stdout), "keylatch ")
 }

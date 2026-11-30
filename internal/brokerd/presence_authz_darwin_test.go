@@ -220,7 +220,7 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 		r := newAuthzRig(t)
 		r.h.RightProblem = errors.New("the right dev.keylatch.presence has class = rule, not the user the installer sets")
 		err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b")
-		if !errors.Is(err, ErrPresenceUnavailable) || !strings.Contains(err.Error(), "keylatch broker install") {
+		if !errors.Is(err, ErrPresenceUnavailable) || !strings.Contains(err.Error(), "keylatch setup broker") {
 			t.Fatalf("got %v", err)
 		}
 		if r.calls.Load() != 0 {

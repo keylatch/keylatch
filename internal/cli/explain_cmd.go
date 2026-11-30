@@ -26,24 +26,6 @@ import (
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
-// newExplainCmd returns the `keylatch explain` group. It reads the policy and
-// provider templates only, never a vault, so it is safe in any session.
-func newExplainCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "explain",
-		Short: "Explain whether a run is allowed and how its secret would be delivered",
-		Long: `Explain answers "may this run, and how?" without running anything.
-
-It reports the runtime that would be chosen, whether approval is needed,
-the hosts and scope that apply, where the child process runs and the residual
-risk. It never reads or prints secret values. Use --json for the stable,
-versioned document that host guards consume; 'keylatch explain schema' prints
-its JSON Schema.`,
-	}
-	cmd.AddCommand(newExplainRunCmd(), newExplainPolicyCmd(), newExplainSchemaCmd())
-	return cmd
-}
-
 func newExplainRunCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run <connection> -- <command> [args...]",
@@ -144,18 +126,6 @@ func newExplainPolicyCmd() *cobra.Command {
 	}
 	cmd.Flags().String("actor", "", "report for this actor only")
 	return cmd
-}
-
-func newExplainSchemaCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "schema",
-		Short: "Print the JSON Schema of the explain output",
-		Args:  cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			_, err := c.OutOrStdout().Write(explain.Schema())
-			return err
-		},
-	}
 }
 
 func wantJSON(c *cobra.Command) bool {

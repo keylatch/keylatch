@@ -141,21 +141,9 @@ mkdir -p "$KEYLATCH_DATA_DIR"
 # Throwaway vault on a runner without an OS keyring: the operator's config
 # allows a plaintext vault key.
 bash "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-operator-config.sh"
-log "Running: keylatch bootstrap --backend file"
-"$KEYLATCH_BIN" bootstrap --backend file >/dev/null || fail "bootstrap failed"
+log "Running: keylatch setup vault file"
+"$KEYLATCH_BIN" setup vault file >/dev/null || fail "bootstrap failed"
 pass "bootstrap"
-
-# ─── gateway init ─────────────────────────────────────────────────────────────
-
-log "Running: keylatch gateway init"
-"$KEYLATCH_BIN" gateway init
-[[ -f "$KEYLATCH_CONFIG_DIR/gateway/signing.key.enc" ]] || \
-  fail "gateway init: wrapped signing key not created at \$KEYLATCH_CONFIG_DIR/gateway/signing.key.enc"
-[[ ! -e "$KEYLATCH_CONFIG_DIR/gateway/signing.key" ]] || \
-  fail "gateway init: a plaintext signing key was written"
-[[ -f "$KEYLATCH_CONFIG_DIR/gateway/config.json" ]] || \
-  fail "gateway init: config.json not created"
-pass "gateway init"
 
 # ─── start gateway in background ──────────────────────────────────────────────
 

@@ -181,7 +181,7 @@
     },
     "actions": {
       "type": "object",
-      "description": "Action catalog — named HTTP operations available via keylatch call.",
+      "description": "Action catalog — named HTTP operations available via keylatch run --action.",
       "additionalProperties": {
         "type": "object",
         "required": ["method", "path"],

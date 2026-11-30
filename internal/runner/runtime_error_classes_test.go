@@ -49,7 +49,7 @@ func TestRuntimeError_Constructors(t *testing.T) {
 		reason    string
 		fixSubstr string
 	}{
-		{runner.ErrSecretNotFound("anthropic", "direct_brokered", cause), "SecretNotFound", 6, "no credential found", "keylatch connect anthropic"},
+		{runner.ErrSecretNotFound("anthropic", "direct_brokered", cause), "SecretNotFound", 6, "no credential found", "keylatch connection add anthropic"},
 		{runner.ErrTokenMintFailed("openai", "gateway", cause), "RuntimeNotAvailable", 5, "failed to mint session token", "keylatch doctor"},
 		{runner.ErrBrokerExchange("github", "direct_brokered", cause), "RuntimeNotAvailable", 5, "broker exchange failed", "keylatch doctor"},
 	}

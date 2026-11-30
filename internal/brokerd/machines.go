@@ -332,8 +332,8 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound
 	}
 	var src secretStore = part.store
-	if part.syncStore != nil {
-		src = part.syncStore
+	if part.sourceStore != nil {
+		src = part.sourceStore
 	}
 	// The domain is the certificate's, never the request's.
 	field, _ := tmpl.CredentialField() // a template with no secret field was refused above

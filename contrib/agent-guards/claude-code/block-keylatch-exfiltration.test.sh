@@ -77,10 +77,10 @@ run_case "bw list blocked"                      Bash  "bw list items"           
 run_case ".keylatch Read blocked"               Read  "~/.keylatch/vault/imports/plaintext.env"          2
 run_case "keylatch run -- env blocked"          Bash  "keylatch run openrouter -- env"                   2
 run_case "keylatch run -- node allowed"         Bash  "keylatch run openrouter -- node script.js"        0
-run_case "keylatch list allowed"                Bash  "keylatch list"                                    0
+run_case "keylatch connection list allowed"                Bash  "keylatch connection list"                                    0
 run_case "cat .env blocked"                     Bash  "cat ~/.keylatch/secrets.env"                      2
-run_case "keylatch describe allowed"            Bash  "keylatch describe svc"                            0
-run_case "keylatch validate allowed"            Bash  "keylatch validate svc"                            0
+run_case "keylatch connection show allowed"            Bash  "keylatch connection show svc"                            0
+run_case "keylatch connection test allowed"            Bash  "keylatch connection test svc"                            0
 
 # SEC3 quoting variants — single-quote wrapper must not bypass blocks
 run_case "get blocked single-quoted"            Bash  "'keylatch get clockify api_key'"                  2

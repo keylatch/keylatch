@@ -114,8 +114,8 @@ hf auth login
 systemd-creds encrypt in out
 keylatch run -- go test ./...
 keylatch run github-app -- gh pr list
-keylatch list
-keylatch status
+keylatch connection list
+keylatch doctor
 keylatch doctor
 keylatch get --masked clockify api_key
 keylatch mint conn --repo a/b

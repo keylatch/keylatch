@@ -34,7 +34,7 @@ def get_gateway_vars() -> tuple[str, str]:
             "\n"
             "If you have not connected a provider yet:\n"
             "  keylatch setup\n"
-            "  keylatch connect openrouter",
+            "  keylatch connection add openrouter",
             file=sys.stderr,
         )
         sys.exit(1)

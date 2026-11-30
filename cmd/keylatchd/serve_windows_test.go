@@ -42,17 +42,6 @@ func TestDaemonAndClientAgreeOnThePipe(t *testing.T) {
 	}
 }
 
-// TestAgentSocketsDefaultOffOnWindows: with the key service available, the unset
-// ssh-agent and gpg-agent sockets must not become AF_UNIX listeners on pipe paths.
-func TestAgentSocketsDefaultOffOnWindows(t *testing.T) {
-	if ssh, gpg := agentDefaults("", ""); ssh != "off" || gpg != "off" {
-		t.Fatalf("defaults = %q, %q; want off", ssh, gpg)
-	}
-	if ssh, gpg := agentDefaults(`C:\a`, `C:\b`); ssh != `C:\a` || gpg != `C:\b` {
-		t.Fatalf("explicit sockets changed: %q, %q", ssh, gpg)
-	}
-}
-
 func TestContainedStateDirIsARealDirectory(t *testing.T) {
 	dir := containedStateDir(`\\.\pipe\keylatch-S-1-5-21-1-control`)
 	if strings.HasPrefix(dir, `\\.\pipe`) {

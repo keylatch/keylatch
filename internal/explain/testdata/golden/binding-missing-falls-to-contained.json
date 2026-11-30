@@ -46,7 +46,7 @@
       "runtime": "placeholder",
       "why": "no_binding: the connection declares no hosts and slots for a placeholder to be substituted into",
       "code": "no_binding",
-      "fix": "keylatch connect legacy-api --provider custom --host \u003capi-host:443\u003e --slot \"header:Authorization:Bearer\" --env \u003cENV_NAME\u003e"
+      "fix": "keylatch connection add legacy-api --provider custom --host \u003capi-host:443\u003e --slot \"header:Authorization:Bearer\" --env \u003cENV_NAME\u003e"
     },
     {
       "runtime": "adapter",

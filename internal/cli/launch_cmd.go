@@ -7,83 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
-	"github.com/keylatch/keylatch/internal/harness"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
-	"github.com/spf13/cobra"
 )
 
 const ticketKeySize = 32
 
 func init() {
 	llmcontext.SetTicketVerifier(verifySessionTicket)
-}
-
-func newLaunchCmd() *cobra.Command {
-	var harnessID string
-	cmd := &cobra.Command{
-		Use:   "launch [--harness <name>] -- <command> [args...]",
-		Short: "Start an agent harness with a session ticket that marks it as an agent",
-		Long: `Start an agent harness from your own terminal. The harness and every
-process it starts carry a signed session ticket, so Keylatch treats them as
-an agent session even when their environment is cleared. The ticket is
-bound to this launcher process and is valid for 12 hours.
-
-launch refuses to run inside an agent session or without an interactive
-terminal.`,
-		Args: cobra.MinimumNArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			env := llmcontext.DefaultLookup
-			if cl := llmcontext.Classify(env); cl.Detected() {
-				return NewSecurityBlock("launch: refusing to run inside an agent session (signals: %s)", strings.Join(cl.Signals, ", "))
-			}
-			if err := requireInteractiveTerminal("launch", "KL-4120"); err != nil {
-				return err
-			}
-			id, err := resolveLaunchHarness(harnessID, args[0])
-			if err != nil {
-				return err
-			}
-			if brokerInstalled(env) {
-				return launchThroughBroker(c, env, args)
-			}
-			raw, err := issueLaunchTicket(env, id)
-			if err != nil {
-				return NewInternalError("launch: %v", err)
-			}
-
-			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			child := exec.CommandContext(ctx, args[0], args[1:]...)
-			child.Env = launchEnvironment(os.Environ(), raw)
-			child.Stdin = c.InOrStdin()
-			child.Stdout = c.OutOrStdout()
-			child.Stderr = c.ErrOrStderr()
-			return launchCommandError(superviseLaunch(child))
-		},
-	}
-	cmd.Flags().StringVar(&harnessID, "harness", "", "harness ID (claude-code, codex, cursor, gemini-cli, opencode, aider, copilot-cli); inferred from the command name when omitted")
-	return cmd
-}
-
-func resolveLaunchHarness(flag, command string) (string, error) {
-	if flag != "" {
-		d, ok := harness.Lookup(flag)
-		if !ok {
-			return "", NewUsageError("launch: unknown harness %q", flag)
-		}
-		return d.ID, nil
-	}
-	d, ok := harness.ByExecutable(command)
-	if !ok {
-		return "", NewUsageError("launch: cannot tell which harness %q is; pass --harness", filepath.Base(command))
-	}
-	return d.ID, nil
 }
 
 func issueLaunchTicket(env llmcontext.Lookup, harnessID string) (string, error) {

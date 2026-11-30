@@ -14,7 +14,7 @@ Keylatch applies safe defaults when a key is absent.
 | Linux | `$XDG_CONFIG_HOME/keylatch`, else `~/.config/keylatch` |
 | macOS, Windows | `~/.keylatch` (`%USERPROFILE%\.keylatch` on Windows) |
 
-`KEYLATCH_CONFIG_DIR` overrides the directory on every platform. `keylatch paths`
+`KEYLATCH_CONFIG_DIR` overrides the directory on every platform. `keylatch doctor --paths`
 prints the resolved locations.
 
 ## Key reference
@@ -84,7 +84,7 @@ non-`KEYLATCH_*` aliases (e.g. `VAULT_ADDR`, `AWS_REGION`).
 
 ```bash
 # List all configuration values
-keylatch config list
+keylatch config get
 
 # Get a specific key
 keylatch config get backend
@@ -94,5 +94,5 @@ keylatch config set backend op
 keylatch config set backend bw
 ```
 
-Credential values are rejected by `config set` — use `keylatch set` for credentials.
+Credential values are rejected by `config set` — use `keylatch connection add` for credentials.
 Numeric fields (e.g. `audit.max_size_bytes`) cannot be set via `config set`; edit `config.json` directly.

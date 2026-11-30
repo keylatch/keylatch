@@ -5,13 +5,13 @@ description: Python integration patterns for using Keylatch in scripts and autom
 
 # Python Integration
 
-This guide shows three patterns for using Keylatch in Python scripts. All patterns assume Keylatch is installed and bootstrapped.
+This guide shows three patterns for using Keylatch in Python scripts. All patterns assume Keylatch is installed and set up.
 
 ## Prerequisites
 
 ```bash
 keylatch setup                # first-time setup
-keylatch connect <provider>   # store the credential you want to use
+keylatch connection add <provider>   # store the credential you want to use
 keylatch gateway up --detach  # required for gateway (default) mode
 ```
 

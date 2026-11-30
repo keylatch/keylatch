@@ -18,17 +18,17 @@ layers work toward that:
    |--------|-------------|
    | Environment variables | Variables the harnesses set in the shells they spawn: `CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT` (Claude Code); `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` (Codex CLI); `CURSOR_AGENT`, `CURSOR_TRACE_ID` (Cursor); `GEMINI_CLI` (Gemini CLI); `OPENCODE` (OpenCode). Also the manual labels `KEYLATCH_AGENT_SESSION` and `CREDENTIALS_LLM_SESSION`, and the legacy aliases `CLAUDE_CODE`, `CODEX_ENV`, `CURSOR_SESSION`, `AIDER_SESSION`, `GEMINI_SESSION`, `OPENCODE_SESSION`. |
    | Process ancestry | A process whose ancestors include a harness executable (`claude`, `codex`, `cursor-agent`, `gemini`, `opencode`, `aider`, `copilot`) is an agent session, even with every variable removed. |
-   | Session ticket | `keylatch launch -- <harness>` starts the harness with a signed `KEYLATCH_SESSION_TICKET` bound to the launching process. Every process below it is an agent session. A forged, expired or copied ticket is rejected and logged. |
+   | Session ticket | `keylatch run --agent -- <harness>` starts the harness with a signed `KEYLATCH_SESSION_TICKET` bound to the launching process. Every process below it is an agent session. A forged, expired or copied ticket is rejected and logged. |
 
    **Detection is a label, not a boundary.** A same-user agent can hide every signal: it can run
    outside a harness's process tree or clear its environment. Treat detection as a convenience that
-   keeps well-behaved agents on the brokered path. `keylatch approve` and `keylatch deny` also
+   keeps well-behaved agents on the brokered path. `keylatch policy approvals` and `keylatch policy approvals --deny` also
    refuse to run unless stdin is an interactive terminal; an agent that can allocate a
    pseudo-terminal can still defeat that check. The durable fix is a broker that runs outside the
    agent's user account and requires proof of human presence for privileged operations.
 
 2. **Runtime mode guard.** `keylatch run` refuses a mode the support manifest does not enable;
-   `keylatch scope` lists them. `gateway`, `minted` and `adapter` are supported, `placeholder`
+   `keylatch doctor` lists them. `gateway`, `minted` and `adapter` are supported, `placeholder`
    and `contained` are supported on Linux. See [Runtime modes](runtime-modes.md).
 
 3. **Gateway isolation.** In every gateway mode, agent processes receive only a short-lived
@@ -47,7 +47,7 @@ layers work toward that:
 | `aws-sm` | Secrets Manager holds the secrets, encrypted with KMS. Requests are signed with the stored key pair, or with the SDK chain only when `ambient_credentials` is set. |
 | `sops` | The file stays encrypted on disk. The daemon decrypts it in memory with the age identity from `credential_ref`, returns one value and wipes the rest. |
 
-Every supported backend passes the live compliance suite in CI and the bar in [backends.md](backends.md#what-a-supported-backend-has-passed): credentials only from `credential_ref` or an explicit opt-in, `https` except loopback, no redirect with a token, bounded responses, typed not-found, no value in errors or on disk. Community and deprecated backends are listed by `keylatch backend list`, with the reason each is not supported in [backends.md](backends.md#support-status). No credential value is
+Every supported backend passes the live compliance suite in CI and the bar in [backends.md](backends.md#what-a-supported-backend-has-passed): credentials only from `credential_ref` or an explicit opt-in, `https` except loopback, no redirect with a token, bounded responses, typed not-found, no value in errors or on disk. Community and deprecated backends are listed by `keylatch setup vault`, with the reason each is not supported in [backends.md](backends.md#support-status). No credential value is
 written to disk in plaintext or base64 form by the `file` backend, and a CI scan
 (`packaging/ci/scan-no-secret-in-storage.sh`) checks that after every write.
 
@@ -55,7 +55,7 @@ written to disk in plaintext or base64 form by the `file` backend, and a CI scan
 
 Every read, write, injection and gateway operation is appended to `audit.log` in the Keylatch
 config directory (mode `0600`). Events are HMAC-chained so edits are detectable with
-`keylatch audit --verify-chain`, and they never include secret values. The event types are:
+`keylatch audit verify`, and they never include secret values. The event types are:
 
 | Group | Events |
 |-------|--------|
@@ -72,9 +72,9 @@ config directory (mode `0600`). Events are HMAC-chained so edits are detectable 
 | Runs and approvals | `run.decided`, `run.exited`, `approval.requested`, `approval.granted`, `approval.denied` |
 
 ```bash
-keylatch audit                 # summary of the log
-keylatch audit --verify-chain  # check the hash chain
-keylatch audit --json          # machine-readable
+keylatch audit tail            # the latest events
+keylatch audit verify          # check the hash chain
+keylatch audit tail --json     # machine-readable
 ```
 
 ## Gateway security middlewares
@@ -105,7 +105,7 @@ that catches a canary string leaking outside `internal/canary/` into production 
 
 ## Agent exfiltration guard
 
-`keylatch install-guard claude-code` writes a `PreToolUse` hook that blocks agent commands which
+`keylatch setup agent claude-code` writes a `PreToolUse` hook that blocks agent commands which
 try to read the vault, the config directory or backend sessions directly. The guard supports
 Claude Code only. The other harnesses are detected but have no guard. The
 hook is tested on Ubuntu and macOS runners in CI, and `keylatch doctor` reports whether it is

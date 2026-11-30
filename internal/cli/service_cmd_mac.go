@@ -84,7 +84,7 @@ func macPrepare(c *cobra.Command, _ string, units, program []string) (func(bool)
 		return nil, NewUsageError("service enroll: %v", err)
 	}
 	if len(program) == 0 || !filepath.IsAbs(program[0]) {
-		return nil, NewUsageError("service enroll: name the program the service runs after --, by its absolute path: keylatch service enroll <connection> --unit %s -- /usr/local/bin/keylatch run <connection> --runtime service -- /path/to/program [args...]", units[0])
+		return nil, NewUsageError("service enroll: name the program the service runs after --, by its absolute path: keylatch broker service add <connection> --unit %s -- /usr/local/bin/keylatch run <connection> --runtime service -- /path/to/program [args...]", units[0])
 	}
 	if macCheckProgram != nil {
 		if err := macCheckProgram(program); err != nil {
@@ -145,7 +145,7 @@ func macEnrolled(c *cobra.Command, connection string, units []string) error {
 	out := c.OutOrStdout()
 	fmt.Fprintf(out, "enrolled %s for %s\n", strings.Join(units, ", "), connection)
 	fmt.Fprintf(out, "the service asks for the connection with:\n  keylatch run %s --runtime service -- <command>\n", connection)
-	fmt.Fprintln(out, "the broker re-checks the account, the LaunchDaemon, the program and its pin on every release; 'keylatch service list' shows any change.")
+	fmt.Fprintln(out, "the broker re-checks the account, the LaunchDaemon, the program and its pin on every release; 'keylatch broker service list' shows any change.")
 	return nil
 }
 

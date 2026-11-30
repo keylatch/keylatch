@@ -20,7 +20,7 @@ Without the broker, Keylatch runs in **in-user mode**: the same commands, but ev
 From the `.deb` or `.rpm` package, or from the release archive, run once:
 
 ```bash
-sudo keylatch broker install
+sudo keylatch setup broker
 ```
 
 It creates the `keylatch` system user, places the `keylatchd` service and socket units and the polkit policy (a package already ships them), seals a fresh device root with `systemd-creds encrypt --with-key=auto` and starts `keylatchd.socket`. The device root is sealed to the TPM2 plus the host key when the machine has a TPM, and to the host key alone otherwise; `keylatch doctor` warns "no TPM binding" in the second case. The command never replaces an existing root, because every key is wrapped by it.
@@ -45,18 +45,18 @@ Adopt reads the secrets, policy and audit position of your in-user install and s
 3. your in-user gateway tokens are revoked;
 4. only after all of that matched, your in-user key material (the vault identity, `keyring.json`, `signing.key`, `audit-salt`) is overwritten and removed.
 
-If any hash differs, nothing of your in-user install is touched. Every upstream key that sat in your account is listed afterwards, and `keylatch doctor` keeps listing it as **rotate recommended**: a process of your account could have read it before the move. Rotate each one at its provider and store the new value with `keylatch set <path>`; `set` resolves the same shorthand paths it does in in-user mode.
+If any hash differs, nothing of your in-user install is touched. Every upstream key that sat in your account is listed afterwards, and `keylatch doctor` keeps listing it as **rotate recommended**: a process of your account could have read it before the move. Rotate each one at its provider and store the new value with `keylatch connection add <path>`; `set` resolves the same shorthand paths it does in in-user mode.
 
 ## Day to day
 
 The commands you know keep working; they go through the daemon and open no key file.
 
 ```bash
-keylatch set openai.api_key
+keylatch connection add openai.api_key
 keylatch run openai -- ./script.sh
-keylatch policy import ./policy.d
-keylatch audit head --json
-keylatch launch -- claude
+keylatch config restore ./policy.d
+keylatch audit tail --json
+keylatch run --agent -- claude
 ```
 
 - `set` and `policy import` change policy or secrets, so the daemon asks for presence first. The text in the prompt is built by the daemon from the request, not supplied by the client, and the proof is bound to that request: it works once, within 60 seconds, for that request only.
@@ -68,7 +68,7 @@ If the broker socket exists but the daemon does not answer, Keylatch says so and
 ## Rotate
 
 ```bash
-keylatch broker rotate-keys
+keylatch config keys rotate
 ```
 
 Replaces the broker master key after a presence prompt. Every wrapped key and every stored data key is rewrapped; no stored value is re-encrypted. If the daemon is interrupted in the middle, it finishes the rotation when it starts.
@@ -78,7 +78,7 @@ The broker store retains encrypted previous versions when a value changes. Key r
 ## Go back
 
 ```bash
-keylatch broker export-to-user
+keylatch broker uninstall --export
 ```
 
 After a presence prompt, copies every secret the broker holds for you into an in-user install (creating one if you have none). The broker keeps its copy.

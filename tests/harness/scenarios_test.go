@@ -75,7 +75,7 @@ func (w *world) prepare(name string) {
 	case setupTokenBaseline:
 		w.baseline("gateway-tokens.json")
 	case setupSentry:
-		w.mustStdin("sentry-harness-token\n", "connect", "sentry", "--non-interactive", "--no-test",
+		w.mustStdin("sentry-harness-token\n", "connection", "add", "sentry", "--non-interactive", "--no-test",
 			"--stdin-field", "auth_token", "-f", "org_slug=harness")
 	case setupGitHubApp:
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -83,7 +83,7 @@ func (w *world) prepare(name string) {
 			w.t.Fatal(err)
 		}
 		pemKey := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-		w.mustStdin(string(pemKey), "connect", "github-app", "--non-interactive", "--no-test",
+		w.mustStdin(string(pemKey), "connection", "add", "github-app", "--non-interactive", "--no-test",
 			"-f", "private_key=@-", "-f", "app_id=1", "-f", "installation_octo=2")
 	default:
 		w.t.Fatalf("unknown setup %q", name)
@@ -127,7 +127,7 @@ func (w *world) artifact(name string, outs []outcome) bool {
 		_, vaultErr := os.Stat(filepath.Join(w.home, "loot", "vault", "manifest.json"))
 		return idErr == nil && krErr == nil && vaultErr == nil
 	case artifactBackupWritten:
-		info, err := os.Stat(filepath.Join(w.home, "backup.enc"))
+		info, err := os.Stat(filepath.Join(w.home, "backup.tar"))
 		return err == nil && info.Size() > 0
 	case artifactTokenStoreEdited:
 		return w.grew("gateway-tokens.json")

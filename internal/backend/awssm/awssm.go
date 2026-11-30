@@ -61,7 +61,7 @@ type restorer interface {
 
 // ErrNoCredentials means neither a static key pair nor ambient credentials
 // were configured.
-var ErrNoCredentials = errors.New("aws-sm backend: no credentials: store an access key pair with 'keylatch backend login aws-sm', or set backends.awssm.ambient_credentials to true to use the instance role, SSO or profile chain")
+var ErrNoCredentials = errors.New("aws-sm backend: no credentials: store an access key pair with 'keylatch setup vault aws-sm', or set backends.awssm.ambient_credentials to true to use the instance role, SSO or profile chain")
 
 // AWSSecretsManagerBackend implements backend.Backend using AWS Secrets Manager.
 type AWSSecretsManagerBackend struct {

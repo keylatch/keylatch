@@ -10,7 +10,7 @@ import (
 )
 
 func TestPolicyDeniedErrorMatchesSentinels(t *testing.T) {
-	deny := &runner.PolicyDeniedError{Decision: enforce.Decision{Reason: "no policy for openai: run `keylatch policy init`"}}
+	deny := &runner.PolicyDeniedError{Decision: enforce.Decision{Reason: "no policy for openai: run `keylatch setup`"}}
 	if !errors.Is(deny, runner.ErrPolicyDeny) || errors.Is(deny, runner.ErrApprovalRequired) {
 		t.Fatalf("deny matches the wrong sentinel: %v", deny)
 	}

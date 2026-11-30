@@ -72,7 +72,7 @@ Only an administrator can enroll, so a program running as the user cannot
 register a key of its own and approve itself.
 
 Windows: an elevated prompt runs
-'keylatch broker enroll-presence --user <DOMAIN\name> --key-file key.pem'.
+'keylatch setup broker --user <DOMAIN\name> --key-file key.pem'.
 macOS asks for the account password or Touch ID each time and has nothing to
 enroll.`,
 		Args: cobra.NoArgs,

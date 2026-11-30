@@ -29,6 +29,6 @@ func FuzzControlFrame(f *testing.F) {
 			return
 		}
 		_ = gated(req)
-		_ = IsServedVerb(req.Verb)
+		_ = RouteOf(req.Verb, req.Args)
 	})
 }

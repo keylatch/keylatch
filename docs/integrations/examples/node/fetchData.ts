@@ -53,7 +53,7 @@ function requireGatewayEnv(): GatewayEnv {
       '\n' +
       'If you have not connected a provider yet:\n' +
       '  keylatch setup\n' +
-      '  keylatch connect openrouter',
+      '  keylatch connection add openrouter',
     );
     process.exit(1);
   }

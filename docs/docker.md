@@ -66,9 +66,8 @@ sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*
 ### 3. Set up keylatch in the container (once)
 
 ```bash
-docker compose run --rm keylatch bootstrap --backend bw
-docker compose run --rm keylatch keyring init --kek age-env
-docker compose run --rm keylatch gateway init
+docker compose run --rm keylatch setup --headless --backend bw
+docker compose run --rm keylatch gateway up
 ```
 
 These write the configuration, the keyring and the gateway signing key to the state volume,
@@ -89,7 +88,7 @@ to the host.
 ### 5. Add a connection
 
 ```bash
-docker compose exec -it keylatch /keylatch connect openrouter
+docker compose exec -it keylatch /keylatch connection add openrouter
 docker compose restart keylatch
 ```
 
@@ -154,9 +153,8 @@ head -c 32 /dev/urandom > secrets/keylatch_age_identity
 read -rs -p '1Password service account token: ' v && printf '%s' "$v" > secrets/op_service_account_token; unset v; echo
 sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*
 docker compose -f compose.1password.yaml build
-docker compose -f compose.1password.yaml run --rm keylatch bootstrap --backend op
-docker compose -f compose.1password.yaml run --rm keylatch keyring init --kek age-env
-docker compose -f compose.1password.yaml run --rm keylatch gateway init
+docker compose -f compose.1password.yaml run --rm keylatch setup --headless --backend op
+docker compose -f compose.1password.yaml run --rm keylatch gateway up
 docker compose -f compose.1password.yaml up -d
 ```
 

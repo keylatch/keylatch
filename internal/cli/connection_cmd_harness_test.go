@@ -157,7 +157,7 @@ func ccInitRegistry(ctx context.Context) error {
 // stdout, stderr and the command error.
 func ccRun(t *testing.T, stdin string, args ...string) (string, string, error) {
 	t.Helper()
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 		return ccInitRegistry(c.Context())

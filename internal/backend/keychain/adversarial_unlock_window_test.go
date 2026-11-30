@@ -24,7 +24,7 @@ func TestAdversarialUnlockWindow_SeparateProcess_Denied(t *testing.T) {
 	// Skip if not running in an environment with a real keychain.
 	// The test requires:
 	// 1. A real keychain at testAdversarialKeychainPath
-	// 2. Per-item ACLs set up by keylatch keychain-init
+	// 2. Per-item ACLs set up by keylatch setup vault
 	// 3. The keychain to be unlockable with the stored password
 	if os.Getenv("KEYLATCH_TEST_ADVERSARIAL_KEYCHAIN") == "" {
 		t.Skip("skipping adversarial unlock-window test: set KEYLATCH_TEST_ADVERSARIAL_KEYCHAIN=1 with a real keychain to run")

@@ -117,6 +117,7 @@ func errNoBackendChosen() error {
 func newSetupCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
+		Args:  cobra.NoArgs,
 		Short: "Interactive first-run wizard: configure backend, connect a provider, start daemon",
 		Long: `setup walks you through the entire keylatch configuration in five steps:
 
@@ -284,7 +285,6 @@ Exit codes:
 	cmd.Flags().String("server", "", "Bitwarden server URL for a self-hosted or Vaultwarden server (bw backend, https only)")
 	cmd.Flags().String("organization-id", "", "Bitwarden organization ID (bw backend)")
 	cmd.Flags().StringArray("namespace", nil, "default vault namespace, or <namespace>=<collection> to place that namespace's items in a Bitwarden organization collection (bw backend; repeatable)")
-	cmd.Flags().Bool("install-guard", false, "headless: also install the Claude Code exfiltration guard")
 	return cmd
 }
 
@@ -355,12 +355,6 @@ func runSetupHeadless(c *cobra.Command, ctx context.Context) error {
 		res.Policy = "created"
 	default:
 		res.Policy = "kept"
-	}
-
-	if installGuard, _ := c.Flags().GetBool("install-guard"); installGuard {
-		if _, err := guard.Install(guard.AgentClaudeCode, guard.InstallOpts{}); err != nil {
-			return fail(exitcode.OperationFailed, "install guard: "+err.Error())
-		}
 	}
 
 	report, err := doctor.Run(ctx, doctor.Options{Env: llmcontext.DefaultLookup, Verbose: true})
@@ -595,7 +589,7 @@ func setupStep2BackendSetup(c *cobra.Command, ctx context.Context, recommended s
 
 	// On macOS with keychain backend, initialize the keychain so the unlock
 	// password is stored in the login keychain. Without this, every subsequent
-	// `keylatch connect` fails with "keychain: read unlock password: security exited 44".
+	// `keylatch connection add` fails with "keychain: read unlock password: security exited 44".
 	if chosen == "keychain" && runtime.GOOS == "darwin" {
 		fmt.Fprintf(c.OutOrStdout(), "  Initialising keychain backend...\n")
 
@@ -655,7 +649,7 @@ func setupStep2BackendSetup(c *cobra.Command, ctx context.Context, recommended s
 // setupUnlockBW prompts for the Bitwarden master password on the terminal,
 // unlocks the vault, and caches the resulting session token so subsequent
 // keylatch commands (including step 4's `connect`) pick it up automatically.
-// Mirrors `keylatch bw unlock` (internal/cli/bw_cmds.go) but returns a plain
+// Mirrors `keylatch setup vault bitwarden` (internal/cli/bw_cmds.go) but returns a plain
 // error for setup's own fallback-to-file handling instead of an exit-code
 // string, since setup already guarantees an interactive, non-LLM session.
 func setupUnlockBW(c *cobra.Command, ctx context.Context, env llmcontext.Lookup) error {
@@ -853,7 +847,7 @@ func setupPromptAdvancedBackend(c *cobra.Command, recommended string) string {
 	fmt.Fprintln(c.OutOrStdout(), "    2)  keychain        — macOS Keychain (macOS only)")
 	fmt.Fprintln(c.OutOrStdout(), "    3)  op              — 1Password CLI")
 	fmt.Fprintln(c.OutOrStdout(), "    4)  bw              — Bitwarden CLI")
-	fmt.Fprintln(c.OutOrStdout(), "    5)  vault           — HashiCorp Vault (credential storage — not `keylatch backend vault`, which is root-of-trust key-wrapping)")
+	fmt.Fprintln(c.OutOrStdout(), "    5)  vault           — HashiCorp Vault (credential storage — not `keylatch setup vault`, which is root-of-trust key-wrapping)")
 	fmt.Fprintln(c.OutOrStdout(), "    6)  aws-sm          — AWS Secrets Manager")
 	fmt.Fprintln(c.OutOrStdout(), "    7)  gcp-sm          — GCP Secret Manager")
 	fmt.Fprintln(c.OutOrStdout(), "    8)  azure-kv        — Azure Key Vault")
@@ -1013,16 +1007,6 @@ func setupStep3SpawnDaemon(c *cobra.Command) {
 		self = "keylatch"
 	}
 
-	initCmd := exec.Command(self, "gateway", "init")
-	initCmd.Stdout = c.OutOrStdout()
-	initCmd.Stderr = c.ErrOrStderr()
-	if err := initCmd.Run(); err != nil {
-		fmt.Fprintf(c.ErrOrStderr(), "  gateway init: %v\n", err)
-		fmt.Fprintln(c.ErrOrStderr(), "  You can retry later with: keylatch gateway init")
-		fmt.Fprintln(c.OutOrStdout())
-		return
-	}
-
 	upCmd := exec.Command(self, "gateway", "up", "--detach")
 	upCmd.Stdout = c.OutOrStdout()
 	upCmd.Stderr = c.ErrOrStderr()
@@ -1079,7 +1063,7 @@ func setupStep4ConnectProvider(c *cobra.Command) {
 
 	ans := strings.TrimSpace(readLine())
 	if ans == "" || strings.ToLower(ans) == "n" || strings.ToLower(ans) == "no" {
-		fmt.Fprintln(c.OutOrStdout(), "  Skipping — run `keylatch connect <provider>` when ready.")
+		fmt.Fprintln(c.OutOrStdout(), "  Skipping — run `keylatch connection add <provider>` when ready.")
 		fmt.Fprintln(c.OutOrStdout())
 		return
 	}
@@ -1089,17 +1073,17 @@ func setupStep4ConnectProvider(c *cobra.Command) {
 		provider = entries[n-1].slug
 	}
 
-	fmt.Fprintf(c.OutOrStdout(), "  Running: keylatch connect %s\n\n", provider)
+	fmt.Fprintf(c.OutOrStdout(), "  Running: keylatch connection add %s\n\n", provider)
 	self, err := os.Executable()
 	if err != nil {
 		self = "keylatch"
 	}
-	connectCmd := exec.Command(self, "connect", provider) //nolint:gosec // provider is user-supplied input, not a shell command
+	connectCmd := exec.Command(self, "connection", "add", provider) //nolint:gosec // provider is user-supplied input, not a shell command
 	connectCmd.Stdin = os.Stdin
 	connectCmd.Stdout = c.OutOrStdout()
 	connectCmd.Stderr = c.ErrOrStderr()
 	if err := connectCmd.Run(); err != nil {
-		fmt.Fprintf(c.ErrOrStderr(), "  keylatch connect: %v\n", err)
+		fmt.Fprintf(c.ErrOrStderr(), "  keylatch connection add: %v\n", err)
 	}
 
 	fmt.Fprintln(c.OutOrStdout())
@@ -1149,7 +1133,7 @@ func printSetupSuccess(c *cobra.Command) {
 	fmt.Fprintln(c.OutOrStdout(), "You're set up!")
 	fmt.Fprintln(c.OutOrStdout())
 	fmt.Fprintln(c.OutOrStdout(), "Next steps:")
-	fmt.Fprintln(c.OutOrStdout(), "  keylatch connect <provider>                  connect a provider")
+	fmt.Fprintln(c.OutOrStdout(), "  keylatch connection add <provider>                  connect a provider")
 	fmt.Fprintln(c.OutOrStdout(), "  keylatch run <provider> -- <command>         run a command with credentials injected")
 	fmt.Fprintln(c.OutOrStdout(), "  keylatch doctor                              health check anytime")
 	fmt.Fprintln(c.OutOrStdout())
@@ -1192,12 +1176,12 @@ func setupSafeDefaults(c *cobra.Command) {
 	fmt.Fprintf(out, "  Install the Claude Code guard now? (y/N): ")
 	if ans := strings.ToLower(strings.TrimSpace(readLine())); ans == "y" || ans == "yes" {
 		if _, err := guard.Install(guard.AgentClaudeCode, guard.InstallOpts{}); err != nil {
-			fmt.Fprintf(c.ErrOrStderr(), "  Could not install the guard: %v\n  Install it later with: keylatch install-guard claude-code\n", err)
+			fmt.Fprintf(c.ErrOrStderr(), "  Could not install the guard: %v\n  Install it later with: keylatch setup agent claude-code\n", err)
 		} else {
 			fmt.Fprintln(out, "  Guard: installed for Claude Code.")
 		}
 	} else {
-		fmt.Fprintln(out, "  Guard: skipped. Install it later with: keylatch install-guard claude-code")
+		fmt.Fprintln(out, "  Guard: skipped. Install it later with: keylatch setup agent claude-code")
 	}
 	fmt.Fprintln(out)
 
@@ -1331,8 +1315,8 @@ func setupRunReferenceBranch(c *cobra.Command, ctx context.Context) error {
 	fmt.Fprintln(c.OutOrStdout(), "What was stored:")
 	fmt.Fprintf(c.OutOrStdout(), "  provider-ref URI: %s\n", uri)
 	fmt.Fprintln(c.OutOrStdout())
-	fmt.Fprintln(c.OutOrStdout(), "Next: run `keylatch connect <provider> --provider-ref api_key=<uri>` to finish enrollment.")
-	fmt.Fprintf(c.OutOrStdout(), "  Example: keylatch connect <provider> --provider-ref api_key=%s\n", uri)
+	fmt.Fprintln(c.OutOrStdout(), "Next: run `keylatch connection add <provider> --provider-ref api_key=<uri>` to finish enrollment.")
+	fmt.Fprintf(c.OutOrStdout(), "  Example: keylatch connection add <provider> --provider-ref api_key=%s\n", uri)
 
 	return nil
 }

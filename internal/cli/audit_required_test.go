@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/audit"
-	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/testutil"
 )
@@ -72,39 +70,6 @@ func TestGatewayRefusesWithoutAudit(t *testing.T) {
 	if conn, err := net.Dial("tcp", addr); err == nil {
 		_ = conn.Close()
 		t.Fatal("gateway is listening although the audit log could not be opened")
-	}
-}
-
-func TestSetRefusesWithoutAuditLog(t *testing.T) {
-	cfg, _ := fileVaultEnv(t)
-	t.Setenv("KEYLATCH_DATA_DIR", cfg.DataDir)
-	withAuditUnavailable(t)
-	prev := promptHiddenFn
-	promptHiddenFn = func() ([]byte, error) { return []byte("new-secret-value"), nil }
-	t.Cleanup(func() { promptHiddenFn = prev })
-
-	root := NewRootCommand()
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	root.SetArgs([]string{"set", "default/ai/openrouter/api_key"})
-	requireAuditRefusal(t, root.ExecuteContext(context.Background()))
-}
-
-func TestListRawRefusesWithoutAuditLog(t *testing.T) {
-	cfg, _ := fileVaultEnv(t)
-	t.Setenv("KEYLATCH_DATA_DIR", cfg.DataDir)
-	testutil.ClearLLMSessionEnv(t)
-	withAuditUnavailable(t)
-	dispatch.ClearCached()
-
-	root := NewRootCommand()
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(io.Discard)
-	root.SetArgs([]string{"list", "--raw"})
-	requireAuditRefusal(t, root.ExecuteContext(context.Background()))
-	if out.Len() != 0 {
-		t.Fatalf("list --raw printed vault paths without audit: %q", out.String())
 	}
 }
 

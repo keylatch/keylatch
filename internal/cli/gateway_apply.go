@@ -386,7 +386,7 @@ operator config match it exactly:
 Nothing else in the config changes. The command prints the difference, writes the config
 atomically, and restarts keylatch-gateway.service when it is active and something changed.
 A second run with the same file changes nothing. -f - reads the file from stdin.`,
-		Example: `  keylatch gateway config export > gateway.json   # start from what is configured today
+		Example: `  keylatch gateway status --json   # the "config" member is what is configured today, in the form apply -f takes
   keylatch gateway apply -f gateway.json --dry-run
   keylatch gateway apply -f gateway.json`,
 		Args: cobra.NoArgs,
@@ -432,7 +432,7 @@ A second run with the same file changes nothing. -f - reads the file from stdin.
 			}
 			fmt.Fprintf(w, "gateway apply: %d changes written to %s\n", len(diff), path)
 			if newHosts {
-				fmt.Fprintln(w, "gateway apply: the proxy hosts changed; the proxy CA is constrained to them, so remove proxy-ca.pem and proxy-ca.key in the gateway directory and re-trust the new CA in guests if `keylatch proxy ca print` reports a mismatch")
+				fmt.Fprintln(w, "gateway apply: the proxy hosts changed; the proxy CA is constrained to them, so remove proxy-ca.pem and proxy-ca.key in the gateway directory and re-trust the new CA in guests if `keylatch gateway status` reports a mismatch")
 			}
 			if noRestart {
 				fmt.Fprintln(w, "gateway apply: not restarted (--no-restart); "+restartHint)

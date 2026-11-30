@@ -44,13 +44,6 @@ const (
 	OpCredential Op = "credential"
 	// OpRunExit reports how a run the client started ended.
 	OpRunExit Op = "run_exit"
-	// OpKey performs a sign, verify, encrypt or decrypt with a key that stays
-	// in the daemon.
-	OpKey Op = "key"
-	// OpKeyPolicy lists or edits the key operation allowlist.
-	OpKeyPolicy Op = "key_policy"
-	// OpKeyAgent opens an SSH or GnuPG stream within the authenticated partition.
-	OpKeyAgent Op = "key_agent"
 	// OpContained runs a command in a Keylatch sandbox the daemon starts, with
 	// the real value in its environment. The connection stays open for the
 	// run: output frames come back, stdin, resize and signal frames go out.
@@ -74,9 +67,6 @@ type Request struct {
 	Proxy      string             `json:"proxy,omitempty"`
 	Run        *RunRequest        `json:"run,omitempty"`
 	Credential *CredentialRequest `json:"credential,omitempty"`
-	Key        *KeyRequest        `json:"key,omitempty"`
-	KeyPolicy  *KeyPolicyRequest  `json:"key_policy,omitempty"`
-	KeyAgent   string             `json:"key_agent,omitempty"`
 	// RunID names the decided run an OpGateway, OpProxy or OpRunExit request
 	// belongs to, and Exit is the status OpRunExit reports.
 	RunID string `json:"run_id,omitempty"`

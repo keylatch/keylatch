@@ -160,12 +160,12 @@ func installShared(t *testing.T) error {
 	if err := placeBinaries(); err != nil {
 		return err
 	}
-	res, err := priv(installedKeylatch(), "broker", "install")
+	res, err := priv(installedKeylatch(), "setup", "broker")
 	if err != nil {
 		return err
 	}
 	if res.Code != 0 {
-		return fmt.Errorf("broker install exited %d: %s", res.Code, strings.TrimSpace(res.Output()))
+		return fmt.Errorf("setup broker exited %d: %s", res.Code, strings.TrimSpace(res.Output()))
 	}
 	return nil
 }
@@ -362,7 +362,7 @@ func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv strin
 	t.Helper()
 	b.writeOperatorConfig(t)
 	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
-	res, err := b.User.runAs(env, "", installedKeylatch(), "bootstrap", "--backend", "file")
+	res, err := b.User.runAs(env, "", installedKeylatch(), "setup", "vault", "file")
 	if err != nil {
 		t.Fatalf("bootstrap the in-user store: %v", err)
 	}

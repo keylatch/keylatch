@@ -10,7 +10,7 @@ import (
 )
 
 // ErrSigningKeyMissing means the gateway has not been initialised.
-var ErrSigningKeyMissing = errors.New("token: gateway signing key does not exist (run 'keylatch gateway init')")
+var ErrSigningKeyMissing = errors.New("token: gateway signing key does not exist (run 'keylatch gateway up')")
 
 // LoadSigningKey returns the gateway signing key, which is stored wrapped by
 // the KEK. A raw key file from an older install is wrapped on first use and

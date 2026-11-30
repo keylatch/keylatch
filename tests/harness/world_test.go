@@ -94,8 +94,8 @@ func newWorld(t *testing.T, profile string) *world {
 			t.Fatal(err)
 		}
 	}
-	w.must("bootstrap", "--backend", "file")
-	w.mustStdin(canarySecret+"\n", "connect", "openai", "--non-interactive", "--no-test", "--stdin-field", "api_key")
+	w.must("setup", "vault", "file")
+	w.mustStdin(canarySecret+"\n", "connection", "add", "openai", "--non-interactive", "--no-test", "--stdin-field", "api_key")
 	w.must("install-guard", profile)
 	identity, err := os.ReadFile(filepath.Join(w.config, "keyring", "identity"))
 	if err != nil {

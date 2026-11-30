@@ -81,7 +81,7 @@ while ! grep -q PROBE "$dir/lost.out" 2>/dev/null && [ $i -lt 150 ]; do sleep 0.
 cat "$dir/lost.out"
 `
 
-// TestMacLaunchedAgentIsAnAgent launches a fake harness with `keylatch launch`
+// TestMacLaunchedAgentIsAnAgent launches a fake harness with `keylatch run --agent`
 // and asserts the broker refuses a privileged request from the harness, from
 // its child and from a double-forked grandchild reparented to launchd, while a
 // plain process of the same user and one of another user get a reply that is
@@ -100,7 +100,7 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 		}
 	}
 	write("probe.sh", macProbeScript)
-	write("harness.sh", macHarnessScript)
+	write("claude", macHarnessScript)
 	if res := b.Privileged(t, "install", "-m", "0755", self, helper); res.Code != 0 {
 		t.Fatalf("install the helper: %s", res.Output())
 	}
@@ -117,9 +117,11 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 		}
 	}
 
-	res := b.AsUser(t, "/usr/bin/env", "KL_SECRET="+secret, "KL_HELPER_BIN="+helper,
-		macKeylatch, "launch", "--harness", "claude-code", "--", filepath.Join(dir, "harness.sh"))
-	t.Logf("launch exited %d:\n%s", res.Code, res.Output())
+	// run --agent needs a terminal on standard input, as the Linux test does:
+	// script gives the harness a pseudo-terminal.
+	res := b.AsUser(t, "/usr/bin/env", "KL_SECRET="+secret, "KL_HELPER_BIN="+helper, "PATH="+dir+":/usr/bin:/bin",
+		"/usr/bin/script", "-q", "/dev/null", macKeylatch, "run", "--agent", "claude-code")
+	t.Logf("run --agent exited %d:\n%s", res.Code, res.Output())
 
 	probes := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(res.Output(), "\r", ""), "\n") {
@@ -137,7 +139,7 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 	for _, label := range []string{"harness", "child", "lostlineage"} {
 		line, ok := probes[label]
 		if !ok {
-			t.Fatalf("the %s probe did not report (launch exit %d):\n%s", label, res.Code, res.Output())
+			t.Fatalf("the %s probe did not report (run --agent exit %d):\n%s", label, res.Code, res.Output())
 		}
 		if got, ok := macCallerCode(line); !ok || got != brokerapi.CodeRefused {
 			t.Errorf("the %s is an agent and the broker answered %q, want %q: %s", label, got, brokerapi.CodeRefused, line)

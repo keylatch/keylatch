@@ -201,7 +201,7 @@ func TestCheckOptionalBackends(t *testing.T) {
 
 	st = checkCosignInstalled(&mxProbe{findErr: map[string]error{"cosign": boom}})(context.Background())
 	assert.True(t, st.Warn)
-	assert.Contains(t, checkCosignInstalled(&mxProbe{found: map[string]string{"cosign": "/bin/cosign"}})(context.Background()).Detail, "verify --self")
+	assert.Contains(t, checkCosignInstalled(&mxProbe{found: map[string]string{"cosign": "/bin/cosign"}})(context.Background()).Detail, "cosign verify-blob")
 }
 
 func TestCheckExternalDocker(t *testing.T) {

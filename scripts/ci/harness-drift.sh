@@ -41,10 +41,10 @@ version="$(timeout 20s "$exe" --version 2>&1 | head -c 1024 | head -n 1)"
 echo "== $exe $version"
 
 echo "== agent install --dry-run"
-"$keylatch" agent install "$harness" --dry-run
+"$keylatch" setup agent "$harness" --dry-run
 
 echo "== agent install"
-"$keylatch" agent install "$harness"
+"$keylatch" setup agent "$harness"
 
 if [ "${KEYLATCH_DRIFT_BREAK:-}" = 1 ]; then
   echo "== damaging the hook file on purpose"

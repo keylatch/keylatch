@@ -456,7 +456,7 @@ func (k *KeychainBackend) getOneValue(ctx context.Context, row ManifestRow, fiel
 	if exitCode != 0 && (strings.Contains(stderrStr, "errSecAuthFailed") ||
 		strings.Contains(stderrStr, "errSecInteractionNotAllowed") ||
 		strings.Contains(stderrStr, "authorization was denied")) {
-		return nil, fmt.Errorf("%w: keylatch binary path differs from stored ACL entry. Run: keylatch keychain-repair-acl", backend.ErrACLMismatch)
+		return nil, fmt.Errorf("%w: keylatch binary path differs from stored ACL entry. Run: keylatch doctor --fix", backend.ErrACLMismatch)
 	}
 
 	if exitCode != 0 {
@@ -485,7 +485,7 @@ func (k *KeychainBackend) readUnlockPassword(ctx context.Context) (string, error
 	if exitCode != 0 {
 		if strings.Contains(stderrStr, "errSecAuthFailed") ||
 			strings.Contains(stderrStr, "errSecInteractionNotAllowed") {
-			return "", fmt.Errorf("%w: keylatch binary path differs from stored ACL entry. Run: keylatch keychain-repair-acl", backend.ErrACLMismatch)
+			return "", fmt.Errorf("%w: keylatch binary path differs from stored ACL entry. Run: keylatch doctor --fix", backend.ErrACLMismatch)
 		}
 		return "", fmt.Errorf("keychain: read unlock password: security exited %d: %s", exitCode, stderrStr)
 	}

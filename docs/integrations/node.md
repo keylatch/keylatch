@@ -5,13 +5,13 @@ description: Node.js and TypeScript integration patterns for using Keylatch in s
 
 # Node.js / TypeScript Integration
 
-This guide shows integration patterns for Node.js and TypeScript. All patterns assume Keylatch is installed and bootstrapped.
+This guide shows integration patterns for Node.js and TypeScript. All patterns assume Keylatch is installed and set up.
 
 ## Prerequisites
 
 ```bash
 keylatch setup                # first-time setup
-keylatch connect <provider>   # store the credential
+keylatch connection add <provider>   # store the credential
 keylatch gateway up --detach  # required for gateway (default) mode
 ```
 

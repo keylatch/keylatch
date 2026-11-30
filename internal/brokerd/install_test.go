@@ -162,7 +162,7 @@ func TestInstallLeavesPackagedUnitsAlone(t *testing.T) {
 func TestInstallRefusals(t *testing.T) {
 	in, _, _ := newInstaller(t)
 	in.Euid = func() int { return 1000 }
-	if _, err := in.Install(context.Background()); !errors.Is(err, ErrNotRoot) || !strings.Contains(err.Error(), "sudo keylatch broker install") {
+	if _, err := in.Install(context.Background()); !errors.Is(err, ErrNotRoot) || !strings.Contains(err.Error(), "sudo keylatch setup broker") {
 		t.Fatalf("non-root install = %v", err)
 	}
 

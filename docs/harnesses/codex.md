@@ -8,7 +8,7 @@ harness: codex
 Support level: guard plus detection
 
 ```sh
-keylatch agent install codex
+keylatch setup agent codex
 ```
 
 | What | Where |

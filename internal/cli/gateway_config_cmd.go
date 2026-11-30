@@ -253,7 +253,7 @@ lifetime stay at the defaults).`,
 			if err := config.Save(path, cfg); err != nil {
 				return fmt.Errorf("gateway config add-proxy: %w", err)
 			}
-			fmt.Fprintln(c.OutOrStdout(), "saved. The proxy CA is constrained to the configured hosts: after adding a new host, `keylatch proxy ca print` reports a mismatch until you remove the proxy CA files and re-trust the new CA in guests. "+restartHint)
+			fmt.Fprintln(c.OutOrStdout(), "saved. The proxy CA is constrained to the configured hosts: after adding a new host, `keylatch gateway status` reports a mismatch until you remove the proxy CA files and re-trust the new CA in guests. "+restartHint)
 			return nil
 		},
 	}
@@ -371,7 +371,7 @@ func newGatewayConfigSetMintPolicyCmd() *cobra.Command {
 		Use:   "set-mint-policy",
 		Short: "Edit the mint.github_app policy of a connection (only the flags given change)",
 		Long: `Edits connections.<connection>.mint.github_app, the policy POST /mint/github and
-'keylatch mint' apply: which repositories may be minted (--allow-repo owner/name; --allow-owner,
+'keylatch run' apply: which repositories may be minted (--allow-repo owner/name; --allow-owner,
 --deny-owner by account), the permission ceiling (--permission-ceiling name=read|write|admin;
 default contents:write, pull_requests:write, metadata:read when none is set), the caller kinds
 (service, host, human; default service and host) and the longest token lifetime (--max-ttl,

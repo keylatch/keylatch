@@ -52,7 +52,7 @@ Add it to a client as an MCP server whose command is
   keylatch mcp proxy <connection> --url <remote MCP URL>
 
 Example:
-  keylatch connect remote-mcp --provider custom --host mcp.example.com:443 \
+  keylatch connection add remote-mcp --provider custom --host mcp.example.com:443 \
     --slot header:Authorization:Bearer --env REMOTE_MCP_TOKEN
   keylatch mcp proxy remote-mcp --url https://mcp.example.com/mcp`,
 		Args: cobra.ExactArgs(1),

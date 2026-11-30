@@ -25,7 +25,7 @@ For a full list of which variables are injected and which are blocked, see [CLI 
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connect <provider>
+keylatch connection add <provider>
 
 # 3. Start the local gateway
 keylatch gateway up --detach
@@ -78,7 +78,7 @@ with urllib.request.urlopen(req) as resp:
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connect openrouter
+keylatch connection add openrouter
 keylatch run --clean-env --runtime gateway openrouter -- python3 call_provider.py
 ```
 
@@ -176,7 +176,7 @@ req.end();
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connect openrouter
+keylatch connection add openrouter
 keylatch run --clean-env --runtime gateway openrouter -- node call_provider.mjs
 ```
 
@@ -228,12 +228,12 @@ keylatch run --dry-run --json openrouter -- python3 call_provider.py
 
 ## CI environments
 
-In CI, use a service account or a one-time token rather than an interactive session. Export the service account token as a CI secret, then bootstrap:
+In CI, use a service account or a one-time token rather than an interactive session. Export the service account token as a CI secret, then run setup:
 
 ```bash
 # CI step — configure backend and run
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch bootstrap --backend op
+keylatch setup --headless --backend op
 
 keylatch gateway up --detach
 keylatch run --clean-env --runtime gateway openrouter -- python3 call_provider.py  # gateway is the default; stated explicitly for clarity

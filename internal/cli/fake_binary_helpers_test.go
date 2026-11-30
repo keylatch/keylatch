@@ -47,10 +47,6 @@ func cbFakeMain(mode string, args []string) int {
 		return 0
 	case "fail":
 		return 1
-	case "fail-gateway-init":
-		if strings.HasPrefix(joined, "gateway init") {
-			return 1
-		}
 	case "fail-gateway-up":
 		if strings.HasPrefix(joined, "gateway up") {
 			return 1
@@ -104,7 +100,7 @@ func cbRun(t *testing.T, args ...string) (stdout, stderr string, err error) {
 func cbRunIn(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, errBuf bytes.Buffer
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	root.SetOut(&out)
 	root.SetErr(&errBuf)
 	root.SetIn(strings.NewReader(stdin))
@@ -128,7 +124,7 @@ func cbRunToFiles(t *testing.T, args ...string) (stdout, stderr string, err erro
 		t.Fatal(ferr)
 	}
 	t.Cleanup(func() { _ = outF.Close(); _ = errF.Close() })
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	root.SetOut(outF)
 	root.SetErr(errF)
 	root.SetArgs(args)

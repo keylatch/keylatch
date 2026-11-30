@@ -52,7 +52,7 @@ func TestPresenceRightRowWarnsWithTheReinstallCommand(t *testing.T) {
 		t.Fatalf("a good right: %+v", st)
 	}
 	st := presenceRightRow(BrokerState{Installed: true, PresenceRight: "the right has class = rule"})
-	if !st.Warn || !strings.Contains(st.Fix, "sudo keylatch broker install") || !strings.Contains(st.Detail, "class = rule") {
+	if !st.Warn || !strings.Contains(st.Fix, "sudo keylatch setup broker") || !strings.Contains(st.Detail, "class = rule") {
 		t.Fatalf("a changed right: %+v", st)
 	}
 }
