@@ -84,7 +84,7 @@ func TestSave_RoundTripAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.json")
 	before := time.Now().UTC().Add(-time.Second)
-	if err := Save(path, Policy{DefaultDeny: true, Rules: []Rule{{ID: "r1", Actor: "a", Runtime: "gateway_typed"}}}); err != nil {
+	if err := Save(path, Policy{DefaultDeny: true, Rules: []Rule{{ID: "r1", Actor: "a", Runtime: "gateway"}}}); err != nil {
 		t.Fatal(err)
 	}
 	p, err := Load(path)
@@ -153,11 +153,11 @@ func TestCheck_LLMSessionRuntimeOverrides(t *testing.T) {
 		approval    bool
 		matchedRule bool
 	}{
-		{"deny", map[string]string{"direct_classic": "deny"}, "direct_classic", false, false, false},
-		{"approval required", map[string]string{"direct_classic": "approval_required"}, "direct_classic", true, true, false},
-		{"explicit allow falls through to rule", map[string]string{"direct_classic": "allow"}, "direct_classic", true, false, true},
-		{"absent key falls through", map[string]string{"gateway_typed": "deny"}, "direct_classic", true, false, true},
-		{"no overrides", nil, "gateway_typed", true, false, true},
+		{"deny", map[string]string{"contained": "deny"}, "contained", false, false, false},
+		{"approval required", map[string]string{"contained": "approval_required"}, "contained", true, true, false},
+		{"explicit allow falls through to rule", map[string]string{"contained": "allow"}, "contained", true, false, true},
+		{"absent key falls through", map[string]string{"gateway": "deny"}, "contained", true, false, true},
+		{"no overrides", nil, "gateway", true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

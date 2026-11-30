@@ -16,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 // IO carries the streams of a thin-client invocation.
@@ -143,7 +144,6 @@ type runArgs struct {
 	connection string
 	command    []string
 	runtime    string
-	tier       Tier
 	clean      bool
 	extra      []string
 	repository string
@@ -153,7 +153,7 @@ type runArgs struct {
 	database   string
 }
 
-var errRunUsage = errors.New("usage: keylatch run [--runtime <mode>] [--tier <tier>] [--repo <owner/name>] [--permission <name>=<level>]... <connection> -- <command> [args...]")
+var errRunUsage = errors.New("usage: keylatch run [--runtime <mode>] [--repo <owner/name>] [--permission <name>=<level>]... <connection> -- <command> [args...]")
 
 func parseRunArgs(args []string) (runArgs, error) {
 	var ra runArgs
@@ -183,12 +183,6 @@ func parseRunArgs(args []string) (runArgs, error) {
 				return ra, err
 			}
 			ra.runtime = v
-		case name == "--tier":
-			v, err := valueOf(&i, name, a)
-			if err != nil {
-				return ra, err
-			}
-			ra.tier = Tier(strings.ToUpper(v))
 		case name == "--repo":
 			v, err := valueOf(&i, name, a)
 			if err != nil {
@@ -261,14 +255,13 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 	if ra.runtime == runner.ServiceRuntime {
 		return runService(ctx, c, lookup, ra, streams)
 	}
-	if ra.tier == TierContained {
+	if ra.runtime == string(runtime.RuntimeContained) {
 		return runContained(ctx, c, lookup, ra, streams)
 	}
 	cwd, _ := os.Getwd()
 	resp, err := c.RunSession(RunRequest{
 		Connection:    ra.connection,
 		Runtime:       ra.runtime,
-		Tier:          ra.tier,
 		Command:       ra.command,
 		CWD:           cwd,
 		UpstreamProxy: callerProxy(lookup),
@@ -293,14 +286,14 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 	sess := resp.Session
 	c.SetRun(sess.RunID)
 	defer func() { _ = c.ReportExit(code) }()
-	placeholder := sess.Tier == TierPlaceholder
+	placeholder := sess.Runtime == string(runtime.RuntimePlaceholder)
 	var addr, userinfo string
 	var stop func()
 	switch {
 	case placeholder:
 		defer func() { _ = c.EndSession(sess.ProxyID) }()
 		addr, userinfo, stop, err = c.ForwardHTTPProxy(sess.ProxyID)
-	case sess.Tier == TierAdapter:
+	case sess.Runtime == string(runtime.RuntimeAdapter):
 		defer func() { _ = c.EndSession(sess.ProxyID) }()
 		addr, stop, err = c.ForwardProxy(sess.ProxyID)
 	default:

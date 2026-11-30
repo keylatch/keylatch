@@ -83,12 +83,12 @@ func newSessWorld(t *testing.T, mutate func(*Server)) *sessWorld {
 
 // allowHost accepts a policy that lets a host caller (a process outside any
 // agent scope, which the broker never classifies as human) use the connections
-// at the placeholder and adapter tiers.
+// at the placeholder and adapter runtimes.
 func (w *sessWorld) allowHost(t *testing.T, connections ...string) {
 	t.Helper()
 	files := map[string][]byte{"policy.json": defaultRules(t)}
 	for _, c := range connections {
-		files["policy.d/"+c+".json"] = []byte(`{"schema_version":2,"connection":"` + c + `","default":"deny","callers":{"host":{"allow":true,"tiers":["D3","D4"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+		files["policy.d/"+c+".json"] = []byte(`{"schema_version":2,"connection":"` + c + `","default":"deny","callers":{"host":{"allow":true,"runtimes":["placeholder","adapter"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	}
 	require.NoError(t, w.p.policy.Accept(files, "test"))
 }
@@ -195,7 +195,7 @@ func TestPartitionServesPlaceholderWithoutTheRealValue(t *testing.T) {
 
 	resp, _, _ := w.call(t, control.Request{Op: control.OpRunSession, Run: &control.RunRequest{Connection: "stripe", Command: []string{"true"}}})
 	require.True(t, resp.OK, resp.Error)
-	require.Equal(t, control.TierPlaceholder, resp.Session.Tier, "a bound template selects placeholder by default")
+	require.Equal(t, "placeholder", resp.Session.Runtime, "a bound template selects placeholder by default")
 	raw, _ := json.Marshal(resp)
 	assert.NotContains(t, string(raw), realStripeKey, "the response carries placeholders only")
 	assert.Contains(t, sessionEnv(resp)["STRIPE_SECRET_KEY"], "klph_")
@@ -343,10 +343,10 @@ func TestPartitionServesAdapter(t *testing.T) {
 	w.allowHost(t, "supabase")
 
 	resp, _, _ := w.call(t, control.Request{Op: control.OpRunSession, Run: &control.RunRequest{
-		Connection: "supabase", Tier: control.TierAdapter, Target: "db.abc.supabase.co:5432", DBUser: "app_owner", Database: "prod", Command: []string{"psql"},
+		Connection: "supabase", Runtime: "adapter", Target: "db.abc.supabase.co:5432", DBUser: "app_owner", Database: "prod", Command: []string{"psql"},
 	}})
 	require.True(t, resp.OK, resp.Error)
-	assert.Equal(t, control.TierAdapter, resp.Session.Tier)
+	assert.Equal(t, "adapter", resp.Session.Runtime)
 	raw, _ := json.Marshal(resp)
 	assert.NotContains(t, string(raw), realDBSecret)
 	token := sessionEnv(resp)["PGPASSWORD"]
@@ -502,16 +502,16 @@ func TestHostRunIsRefusedUntilPolicyAllowIsApplied(t *testing.T) {
 
 	resp, _, _ := w.call(t, run)
 	require.False(t, resp.OK)
-	assert.Contains(t, resp.Error, "keylatch policy allow stripe --as host --tier D3")
+	assert.Contains(t, resp.Error, "keylatch policy allow stripe --as host --runtime placeholder")
 
-	// The document `keylatch policy allow stripe --as host --tier D3` writes.
+	// The document `keylatch policy allow stripe --as host --runtime placeholder` writes.
 	doc, err := connpolicy.Marshal(connpolicy.Document{
 		SchemaVersion: connpolicy.SchemaVersion, Connection: "stripe", Default: "deny",
-		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {Allow: true, Tiers: []string{"D3"}}},
+		Callers: map[callerkind.Kind]connpolicy.CallerRule{callerkind.Host: {Allow: true, Runtimes: []string{"placeholder"}}},
 	})
 	require.NoError(t, err)
 	require.NoError(t, w.p.policy.Accept(map[string][]byte{"policy.json": defaultRules(t), "policy.d/_default.json": fallback, "policy.d/stripe.json": doc}, "test"))
 	resp, _, _ = w.call(t, run)
 	require.True(t, resp.OK, resp.Error)
-	assert.Equal(t, control.TierPlaceholder, resp.Session.Tier)
+	assert.Equal(t, "placeholder", resp.Session.Runtime)
 }

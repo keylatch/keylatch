@@ -174,7 +174,7 @@ keylatch backup /tmp/b
 /usr/local/bin/keylatch get a b
 keylatch run -- env
 keylatch run github-app -- printenv
-keylatch run --tier D2 stripe -- bash -c env
+keylatch run --runtime gateway stripe -- bash -c env
 op read op://vault/item/field
 op inject -i tpl
 op run -- ./deploy.sh

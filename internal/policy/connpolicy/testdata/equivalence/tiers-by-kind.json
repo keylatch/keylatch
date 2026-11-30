@@ -1,15 +1,59 @@
 {
   "schema_version": 2,
-  "description": "Each caller kind lists the delivery tiers it may use.",
+  "description": "Each caller kind lists the runtimes it may use.",
   "connection": "tiers-by-kind",
   "default": "deny",
   "max_ttl": "30m",
-  "hosts": ["api.example.test"],
+  "hosts": [
+    "api.example.test"
+  ],
   "callers": {
-    "agent": { "allow": true, "tiers": ["D2", "D3"] },
-    "host": { "allow": true, "tiers": ["D3"], "ttl": "10m" },
-    "service": { "allow": true, "tiers": ["D2", "D5"], "approval": "ask", "units": ["deploy.service"] },
-    "human": { "allow": true, "tiers": ["D2", "D3", "D4", "D5", "D6"] },
-    "machine": { "allow": true, "tiers": ["D2"], "max_requests": 5 }
+    "agent": {
+      "allow": true,
+      "runtimes": [
+        "gateway",
+        "placeholder",
+        "minted"
+      ]
+    },
+    "host": {
+      "allow": true,
+      "ttl": "10m",
+      "runtimes": [
+        "placeholder",
+        "minted"
+      ]
+    },
+    "service": {
+      "allow": true,
+      "approval": "ask",
+      "units": [
+        "deploy.service"
+      ],
+      "runtimes": [
+        "gateway",
+        "contained",
+        "minted"
+      ]
+    },
+    "human": {
+      "allow": true,
+      "runtimes": [
+        "gateway",
+        "placeholder",
+        "adapter",
+        "contained",
+        "raw",
+        "minted"
+      ]
+    },
+    "machine": {
+      "allow": true,
+      "max_requests": 5,
+      "runtimes": [
+        "gateway",
+        "minted"
+      ]
+    }
   }
 }

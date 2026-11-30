@@ -1,12 +1,21 @@
 {
-  "description": "the policy view lists each connection's binding and flags the tiers that need one",
+  "description": "the policy view lists each connection's binding and flags the runtimes that need one",
   "mode": "policy",
   "policy": {
     "schema_version": 1,
     "mode": "enforcing",
     "default_deny": true,
     "rules": [
-      {"id": "r1", "actor": "claude-code", "connections": ["billing-internal"], "capabilities": ["inject"]}
+      {
+        "id": "r1",
+        "actor": "claude-code",
+        "connections": [
+          "billing-internal"
+        ],
+        "capabilities": [
+          "inject"
+        ]
+      }
     ]
   },
   "connection": {
@@ -14,12 +23,28 @@
     "provider": "custom",
     "binding": {
       "source": "custom",
-      "hosts": ["api.billing.example:443"],
-      "slots": [{"field": "token", "in": "header", "name": "Authorization", "hosts": ["api.billing.example:443"]}]
+      "hosts": [
+        "api.billing.example:443"
+      ],
+      "slots": [
+        {
+          "field": "token",
+          "in": "header",
+          "name": "Authorization",
+          "hosts": [
+            "api.billing.example:443"
+          ]
+        }
+      ]
     },
-    "hosts": ["api.billing.example:443"]
+    "hosts": [
+      "api.billing.example:443"
+    ]
   },
-  "enabled_runtimes": ["placeholder", "contained"],
+  "enabled_runtimes": [
+    "placeholder",
+    "contained"
+  ],
   "request": {
     "actor": "claude-code",
     "connection": "billing-internal",

@@ -1,5 +1,5 @@
 {
-  "description": "the strongest tier requested explicitly",
+  "description": "a runtime name that does not exist",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -25,14 +25,12 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "gateway_sdk"
+      "gateway"
     ],
-    "typed_actions": true
+    "actions": true
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "gateway_sdk"
+    "gateway"
   ],
   "request": {
     "actor": "claude-code",
@@ -43,6 +41,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": "D2"
+    "runtime": "nope"
   }
 }

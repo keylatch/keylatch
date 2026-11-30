@@ -190,18 +190,18 @@ func TestImportingTheOwnersSettingsDoesNotWidenAPolicy(t *testing.T) {
 		Egress: &connpolicy.Egress{Allow: []string{"registry.npmjs.org", "evil.example", "api.stripe.com"}},
 		FS:     &connpolicy.FS{Write: []string{"${project}"}, Deny: []string{"~/.kube"}},
 		Callers: map[callerkind.Kind]connpolicy.CallerRule{
-			callerkind.Agent: {Allow: true, Tiers: []string{"D3", "D5"}},
+			callerkind.Agent: {Allow: true, Runtimes: []string{"placeholder", "contained"}},
 		},
 	}
 	bounded := doc.WithHost(b.HostBounds)
-	before := doc.Decide(connpolicy.Request{Caller: callerkind.Agent, Tier: "D5"})
-	after := bounded.Decide(connpolicy.Request{Caller: callerkind.Agent, Tier: "D5"})
+	before := doc.Decide(connpolicy.Request{Caller: callerkind.Agent, Runtime: "contained"})
+	after := bounded.Decide(connpolicy.Request{Caller: callerkind.Agent, Runtime: "contained"})
 	assert.ElementsMatch(t, []string{"registry.npmjs.org", "api.stripe.com"}, after.Egress, "evil.example was never on the host's list")
 	assert.Contains(t, before.Egress, "evil.example")
 	assert.ElementsMatch(t, []string{"~/.kube", "~/.ssh", "~/.aws", "${project}/.env", "~/.gnupg", "${project}/secrets", "/etc/shadow"}, after.FSDeny)
 	assert.True(t, bounded.WriteAllowed("${project}", doc.FS.Write))
 	assert.False(t, bounded.WriteAllowed("/home/u/other", []string{"/home/u/other"}))
-	assert.Equal(t, before.Tiers, after.Tiers)
+	assert.Equal(t, before.Runtimes, after.Runtimes)
 	assert.Equal(t, before.Approval, after.Approval)
 }
 

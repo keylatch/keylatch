@@ -99,7 +99,7 @@ var safeLogFields = map[string][]string{
 	// socket decisions: digests, names and counters only. argv_sha256 and
 	// cwd_sha256 are SHA-256 hex digests; hosts is a list of host names.
 	"run.decided": {
-		"op", "verb", "connection", "tier", "child_location", "caller_kind",
+		"op", "verb", "connection", "runtime", "child_location", "caller_kind",
 		"harness", "argv_sha256", "cwd_sha256", "hosts", "approval_id", "run_id", "reason", "sandbox_sha256",
 	},
 	// contained runs: counts, names and digests only.
@@ -109,9 +109,9 @@ var safeLogFields = map[string][]string{
 	"run.exited": {
 		"run_id", "op", "verb", "exit", "duration_ms", "bytes_relayed", "redactions", "reason",
 	},
-	"approval.requested": {"approval_id", "run_id", "connection", "tier", "caller_kind", "reason"},
-	"approval.granted":   {"approval_id", "run_id", "connection", "tier", "caller_kind", "reason"},
-	"approval.denied":    {"approval_id", "run_id", "connection", "tier", "caller_kind", "reason"},
+	"approval.requested": {"approval_id", "run_id", "connection", "runtime", "caller_kind", "reason"},
+	"approval.granted":   {"approval_id", "run_id", "connection", "runtime", "caller_kind", "reason"},
+	"approval.denied":    {"approval_id", "run_id", "connection", "runtime", "caller_kind", "reason"},
 
 	// operating-mode actions.
 	// ActionCanaryInjected — provider slug and session_id_hmac (no canary token value).
@@ -232,7 +232,7 @@ func AllActions() []string {
 		"audit_rotate", "audit_verify", "audit_read",
 		"policy_check", "token_issue", "token_revoke",
 		"share", "unshare", "delegate",
-		// gateway_proxy proxy deny action.
+		// placeholder listener deny action.
 		"gateway_call",
 		// Proxy lifecycle actions.
 		"proxy.started", "proxy.stopped",

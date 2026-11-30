@@ -43,11 +43,11 @@ func TestPlatformsAdoptAndGateway(t *testing.T) {
 	b.RequirePresence(t)
 	const value = "sk-brokertest-adopt-value"
 	b.SeedUserStore(t, "acmeadopt", value, "api.acme.example", "ACME_BASE_URL")
-	b.WritePolicy(t, "acmeadopt", `{"schema_version":2,"connection":"acmeadopt","default":"deny","callers":{"host":{"allow":true,"tiers":["D2"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	b.WritePolicy(t, "acmeadopt", `{"schema_version":2,"connection":"acmeadopt","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())
 	}
-	res := b.RunMode(t, "gateway_sdk", "acmeadopt", "printenv", "ACME_BASE_URL")
+	res := b.RunMode(t, "gateway", "acmeadopt", "printenv", "ACME_BASE_URL")
 	if res.Code != 0 {
 		t.Fatalf("gateway run exited %d:\n%s", res.Code, res.Output())
 	}

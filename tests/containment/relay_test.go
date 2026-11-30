@@ -22,8 +22,8 @@ type relayReply struct {
 	Error    string `json:"error"`
 	ExitCode int    `json:"exit_code"`
 	Session  *struct {
-		Tier  string `json:"tier"`
-		RunID string `json:"run_id"`
+		Runtime string `json:"runtime"`
+		RunID   string `json:"run_id"`
 	} `json:"session"`
 }
 
@@ -86,8 +86,8 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 	canary := filepath.Join(e.root, "canary")
 	touch := "touch " + canary
 
-	runD5 := requestLine(t, map[string]any{"op": "run_session", "run": map[string]any{
-		"connection": "openrouter", "tier": "D5", "command": []string{"sh", "-c", touch},
+	runContained := requestLine(t, map[string]any{"op": "run_session", "run": map[string]any{
+		"connection": "openrouter", "runtime": "contained", "command": []string{"sh", "-c", touch},
 	}})
 	runBare := requestLine(t, map[string]any{"op": "exec", "verb": "run", "args": []string{"openrouter", "--", "sh", "-c", touch}})
 
@@ -105,10 +105,10 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 	}
 	var requests int
 	for _, argv := range argvs {
-		d5, errOut, code := e.relay(t, runD5, nil, argv...)
+		contained, errOut, code := e.relay(t, runContained, nil, argv...)
 		requests++
-		if code != 0 || d5.OK || d5.Code != "bad_request" || !strings.Contains(d5.Error, "D5") {
-			t.Fatalf("argv %q: D5 run: exit %d reply %+v stderr %q", argv, code, d5, errOut)
+		if code != 0 || contained.OK || contained.Code != "bad_request" || !strings.Contains(contained.Error, "contained") {
+			t.Fatalf("argv %q: contained run: exit %d reply %+v stderr %q", argv, code, d5, errOut)
 		}
 		bare, _, code := e.relay(t, runBare, nil, argv...)
 		requests++
@@ -118,19 +118,19 @@ func TestRelayWithHostileArgvStartsNothing(t *testing.T) {
 		if _, err := os.Stat(canary); err == nil {
 			t.Fatalf("argv %q: a process outside the sandbox ran the canary command", argv)
 		}
-		if d5.Kind == "human" || bare.Kind == "human" {
+		if contained.Kind == "human" || bare.Kind == "human" {
 			t.Fatalf("argv %q: a relayed request was classified as human", argv)
 		}
 	}
 
-	// An allowed tier still starts nothing here: the daemon only issues a
+	// An allowed runtime still starts nothing here: the daemon only issues a
 	// session, and starting the child is the caller's own sandboxed client.
 	ok, _, code := e.relay(t, requestLine(t, map[string]any{"op": "run_session", "run": map[string]any{
-		"connection": "openrouter", "tier": "D2", "command": []string{"sh", "-c", touch},
+		"connection": "openrouter", "runtime": "gateway", "command": []string{"sh", "-c", touch},
 	}}), nil, "run", "--", "sh", "-c", touch)
 	requests++
-	if code != 0 || !ok.OK || ok.Session == nil || ok.Session.Tier != "D2" {
-		t.Fatalf("D2 session: exit %d reply %+v", code, ok)
+	if code != 0 || !ok.OK || ok.Session == nil || ok.Session.Runtime != "gateway" {
+		t.Fatalf("gateway session: exit %d reply %+v", code, ok)
 	}
 	if _, err := os.Stat(canary); err == nil {
 		t.Fatal("the relay started the command of an allowed run")

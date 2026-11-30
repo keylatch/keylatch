@@ -17,52 +17,34 @@
           "hosts": [
             "api.openai.com"
           ],
-          "tiers": [
+          "runtimes": [
             {
-              "tier": "D1",
-              "tier_name": "typed_action",
-              "status": "unavailable",
-              "runtime": "",
-              "restricted": false,
-              "why": "typed actions run without a child process; use keylatch call"
-            },
-            {
-              "tier": "D2",
-              "tier_name": "gateway_session",
+              "runtime": "gateway",
               "status": "allowed",
-              "runtime": "gateway_typed",
               "restricted": false,
               "why": "permitted by policy rule r1"
             },
             {
-              "tier": "D3",
-              "tier_name": "placeholder_substitution",
+              "runtime": "placeholder",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime placeholder is not supported in this build"
             },
             {
-              "tier": "D4",
-              "tier_name": "protocol_adapter",
+              "runtime": "adapter",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime adapter is not supported in this build"
             },
             {
-              "tier": "D5",
-              "tier_name": "contained_raw",
+              "runtime": "contained",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime contained is not supported in this build"
             },
             {
-              "tier": "D6",
-              "tier_name": "uncontained_raw",
+              "runtime": "raw",
               "status": "denied",
-              "runtime": "",
               "restricted": false,
               "why": "uncontained raw delivery is human-only"
             }
@@ -80,52 +62,34 @@
           "hosts": [
             "api.openai.com"
           ],
-          "tiers": [
+          "runtimes": [
             {
-              "tier": "D1",
-              "tier_name": "typed_action",
-              "status": "unavailable",
-              "runtime": "",
-              "restricted": false,
-              "why": "typed actions run without a child process; use keylatch call"
-            },
-            {
-              "tier": "D2",
-              "tier_name": "gateway_session",
+              "runtime": "gateway",
               "status": "allowed",
-              "runtime": "gateway_typed",
               "restricted": true,
               "why": "permitted by policy rule r3"
             },
             {
-              "tier": "D3",
-              "tier_name": "placeholder_substitution",
+              "runtime": "placeholder",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime placeholder is not supported in this build"
             },
             {
-              "tier": "D4",
-              "tier_name": "protocol_adapter",
+              "runtime": "adapter",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime adapter is not supported in this build"
             },
             {
-              "tier": "D5",
-              "tier_name": "contained_raw",
+              "runtime": "contained",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime contained is not supported in this build"
             },
             {
-              "tier": "D6",
-              "tier_name": "uncontained_raw",
+              "runtime": "raw",
               "status": "denied",
-              "runtime": "",
               "restricted": false,
               "why": "uncontained raw delivery is human-only"
             }
@@ -143,54 +107,36 @@
           "hosts": [
             "api.openai.com"
           ],
-          "tiers": [
+          "runtimes": [
             {
-              "tier": "D1",
-              "tier_name": "typed_action",
-              "status": "unavailable",
-              "runtime": "",
-              "restricted": false,
-              "why": "typed actions run without a child process; use keylatch call"
-            },
-            {
-              "tier": "D2",
-              "tier_name": "gateway_session",
+              "runtime": "gateway",
               "status": "approval",
-              "runtime": "gateway_typed",
               "restricted": false,
               "why": "permitted by policy rule r2"
             },
             {
-              "tier": "D3",
-              "tier_name": "placeholder_substitution",
+              "runtime": "placeholder",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime placeholder is not supported in this build"
             },
             {
-              "tier": "D4",
-              "tier_name": "protocol_adapter",
+              "runtime": "adapter",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime adapter is not supported in this build"
             },
             {
-              "tier": "D5",
-              "tier_name": "contained_raw",
+              "runtime": "contained",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime contained is not supported in this build"
             },
             {
-              "tier": "D6",
-              "tier_name": "uncontained_raw",
+              "runtime": "raw",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
-              "why": "runtime direct_classic is not supported in this build"
+              "why": "runtime raw is not supported in this build"
             }
           ]
         }
@@ -206,52 +152,34 @@
           "hosts": [
             "api.openai.com"
           ],
-          "tiers": [
+          "runtimes": [
             {
-              "tier": "D1",
-              "tier_name": "typed_action",
-              "status": "unavailable",
-              "runtime": "",
-              "restricted": false,
-              "why": "typed actions run without a child process; use keylatch call"
-            },
-            {
-              "tier": "D2",
-              "tier_name": "gateway_session",
+              "runtime": "gateway",
               "status": "denied",
-              "runtime": "",
               "restricted": false,
               "why": "no rule matches request"
             },
             {
-              "tier": "D3",
-              "tier_name": "placeholder_substitution",
+              "runtime": "placeholder",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime placeholder is not supported in this build"
             },
             {
-              "tier": "D4",
-              "tier_name": "protocol_adapter",
+              "runtime": "adapter",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime adapter is not supported in this build"
             },
             {
-              "tier": "D5",
-              "tier_name": "contained_raw",
+              "runtime": "contained",
               "status": "unavailable",
-              "runtime": "",
               "restricted": false,
               "why": "runtime contained is not supported in this build"
             },
             {
-              "tier": "D6",
-              "tier_name": "uncontained_raw",
+              "runtime": "raw",
               "status": "denied",
-              "runtime": "",
               "restricted": false,
               "why": "uncontained raw delivery is human-only"
             }

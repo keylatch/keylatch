@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 }
 
 // nativeWorld is a containedWorld whose launcher is the real sandbox, so the
-// daemon's whole D5 path runs: policy, values, namespaces, relay, redaction
+// daemon's whole contained path runs: policy, values, namespaces, relay, redaction
 // and the post-run scan. Only the egress socket is replaced, because a forwarder
 // in the sandbox needs a Unix socket.
 func nativeWorld(t *testing.T) *containedWorld {

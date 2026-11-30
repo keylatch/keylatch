@@ -179,7 +179,7 @@ type Capability struct {
 // Report says what the host lets the sandbox do.
 type Report struct {
 	Backend string `json:"backend"`
-	// Supported means every required capability is present, so D5 runs.
+	// Supported means every required capability is present, so the contained runtime runs.
 	Supported    bool         `json:"supported"`
 	Capabilities []Capability `json:"capabilities"`
 }
@@ -205,7 +205,7 @@ func (r Report) Missing() []string {
 	return out
 }
 
-// requiredCapability names the capabilities without which D5 refuses to run.
+// requiredCapability names the capabilities without which the contained runtime refuses to run.
 // Cgroup limits and the Landlock network rule are reported but optional: the
 // namespaces and the seccomp filter already confine the child.
 var requiredCapability = map[string]bool{

@@ -1,5 +1,5 @@
 {
-  "description": "rule pinned to the sdk runtime",
+  "description": "rule pinned to the gateway runtime",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -15,7 +15,7 @@
         "capabilities": [
           "inject"
         ],
-        "runtime": "gateway_sdk"
+        "runtime": "gateway"
       }
     ]
   },
@@ -26,14 +26,12 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "gateway_sdk"
+      "gateway"
     ],
-    "typed_actions": true
+    "actions": true
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "gateway_sdk"
+    "gateway"
   ],
   "request": {
     "actor": "claude-code",
@@ -44,6 +42,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": ""
+    "runtime": ""
   }
 }

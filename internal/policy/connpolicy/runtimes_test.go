@@ -18,35 +18,34 @@ import (
 )
 
 func TestDefaultsFollowTheCallerKind(t *testing.T) {
-	assert.Equal(t, []string{D1, D2, D3, D4}, DefaultTiers(callerkind.Agent))
-	assert.Equal(t, []string{D1, D2, D3, D4}, DefaultTiers(callerkind.Host))
-	assert.Equal(t, []string{D1, D2, D3, D4, D5}, DefaultTiers(callerkind.Service))
-	assert.Equal(t, AllTiers, DefaultTiers(callerkind.Human))
+	assert.Equal(t, []string{RuntimeGateway, RuntimePlaceholder, RuntimeAdapter, RuntimeMinted}, DefaultRuntimes(callerkind.Agent))
+	assert.Equal(t, []string{RuntimeGateway, RuntimePlaceholder, RuntimeAdapter, RuntimeMinted}, DefaultRuntimes(callerkind.Host))
+	assert.Equal(t, []string{RuntimeGateway, RuntimePlaceholder, RuntimeAdapter, RuntimeMinted, RuntimeContained}, DefaultRuntimes(callerkind.Service))
+	assert.Equal(t, AllRuntimes, DefaultRuntimes(callerkind.Human))
 	assert.Equal(t, ApprovalAutoIfContained, DefaultApproval(callerkind.Agent))
-	assert.Equal(t, ApprovalPresenceForD6, DefaultApproval(callerkind.Human))
+	assert.Equal(t, ApprovalAuto, DefaultApproval(callerkind.Human))
 	assert.Equal(t, ApprovalAuto, DefaultApproval(callerkind.Service))
 }
 
 func TestResolveApproval(t *testing.T) {
 	for _, tc := range []struct {
-		mode, tier string
-		pinned     bool
-		want       string
+		mode, runtime string
+		pinned        bool
+		want          string
 	}{
-		{ApprovalAutoIfContained, D1, false, "auto"},
-		{ApprovalAutoIfContained, D3, false, "auto"},
-		{ApprovalAutoIfContained, D4, false, "auto"},
-		{ApprovalAutoIfContained, D5, false, "ask"},
-		{ApprovalAutoIfContained, D5, true, "auto"},
-		{ApprovalAutoIfContained, D6, true, "presence"},
-		{ApprovalPresenceForD6, D5, false, "auto"},
-		{ApprovalPresenceForD6, D6, false, "presence"},
-		{ApprovalAuto, D5, false, "auto"},
-		{ApprovalAuto, D6, false, "presence"},
-		{ApprovalAsk, D2, false, "ask"},
-		{ApprovalPresence, D3, false, "presence"},
+		{ApprovalAutoIfContained, RuntimeGateway, false, "auto"},
+		{ApprovalAutoIfContained, RuntimePlaceholder, false, "auto"},
+		{ApprovalAutoIfContained, RuntimeAdapter, false, "auto"},
+		{ApprovalAutoIfContained, RuntimeMinted, false, "auto"},
+		{ApprovalAutoIfContained, RuntimeContained, false, "ask"},
+		{ApprovalAutoIfContained, RuntimeContained, true, "auto"},
+		{ApprovalAutoIfContained, RuntimeRaw, true, "presence"},
+		{ApprovalAuto, RuntimeContained, false, "auto"},
+		{ApprovalAuto, RuntimeRaw, false, "presence"},
+		{ApprovalAsk, RuntimeGateway, false, "ask"},
+		{ApprovalPresence, RuntimePlaceholder, false, "presence"},
 	} {
-		assert.Equal(t, tc.want, ResolveApproval(tc.mode, tc.tier, tc.pinned), "%s at %s pinned=%v", tc.mode, tc.tier, tc.pinned)
+		assert.Equal(t, tc.want, ResolveApproval(tc.mode, tc.runtime, tc.pinned), "%s at %s pinned=%v", tc.mode, tc.runtime, tc.pinned)
 	}
 }
 
@@ -213,58 +212,58 @@ func TestTTLField(t *testing.T) {
 	}
 }
 
-func tierDoc(t *testing.T, callers string, extra string) Document {
+func runtimeDoc(t *testing.T, callers string, extra string) Document {
 	t.Helper()
 	d, err := Parse([]byte(`{"schema_version": 2, "connection": "stripe",` + extra + ` "callers": {` + callers + `}}`))
 	require.NoError(t, err)
 	return d
 }
 
-func TestDecideTiers(t *testing.T) {
-	d := tierDoc(t, `"agent": {"allow": true}, "human": {"allow": true}, "service": {"allow": true, "tiers": ["D2"]}, "host": {"allow": true, "tiers": ["D3", "D5"]}`, "")
+func TestDecideRuntimes(t *testing.T) {
+	d := runtimeDoc(t, `"agent": {"allow": true}, "human": {"allow": true}, "service": {"allow": true, "runtimes": ["gateway"]}, "host": {"allow": true, "runtimes": ["placeholder", "contained"]}`, "")
 	for name, tc := range map[string]struct {
 		req      Request
 		allow    bool
 		approval string
 	}{
-		"agent D3 by default":      {Request{Caller: callerkind.Agent, Tier: D3}, true, "auto"},
-		"agent D4 by default":      {Request{Caller: callerkind.Agent, Tier: D4}, true, "auto"},
-		"agent D5 not by default":  {Request{Caller: callerkind.Agent, Tier: D5}, false, ""},
-		"agent D6 never":           {Request{Caller: callerkind.Agent, Tier: D6}, false, ""},
-		"human D5 automatic":       {Request{Caller: callerkind.Human, Tier: D5}, true, "auto"},
-		"human D6 needs presence":  {Request{Caller: callerkind.Human, Tier: D6}, true, "presence"},
-		"service limited to D2":    {Request{Caller: callerkind.Service, Tier: D3}, false, ""},
-		"service D2":               {Request{Caller: callerkind.Service, Tier: D2}, true, "auto"},
-		"host listed for D5 asks":  {Request{Caller: callerkind.Host, Tier: D5}, true, "ask"},
-		"no tier asked":            {Request{Caller: callerkind.Agent}, true, ""},
-		"unlisted tier for a host": {Request{Caller: callerkind.Host, Tier: D2}, false, ""},
+		"agent placeholder by default":   {Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder}, true, "auto"},
+		"agent adapter by default":       {Request{Caller: callerkind.Agent, Runtime: RuntimeAdapter}, true, "auto"},
+		"agent contained not by default": {Request{Caller: callerkind.Agent, Runtime: RuntimeContained}, false, ""},
+		"agent raw never":                {Request{Caller: callerkind.Agent, Runtime: RuntimeRaw}, false, ""},
+		"human contained automatic":      {Request{Caller: callerkind.Human, Runtime: RuntimeContained}, true, "auto"},
+		"human raw needs presence":       {Request{Caller: callerkind.Human, Runtime: RuntimeRaw}, true, "presence"},
+		"service limited to gateway":     {Request{Caller: callerkind.Service, Runtime: RuntimePlaceholder}, false, ""},
+		"service gateway":                {Request{Caller: callerkind.Service, Runtime: RuntimeGateway}, true, "auto"},
+		"host listed for contained asks": {Request{Caller: callerkind.Host, Runtime: RuntimeContained}, true, "ask"},
+		"no runtime asked":               {Request{Caller: callerkind.Agent}, true, ""},
+		"unlisted runtime for a host":    {Request{Caller: callerkind.Host, Runtime: RuntimeGateway}, false, ""},
 	} {
 		got := d.Decide(tc.req)
 		assert.Equal(t, tc.allow, got.Allow, name+": "+got.Reason)
 		assert.Equal(t, tc.approval, got.Approval, name)
 	}
-	denied := d.Decide(Request{Caller: callerkind.Agent, Tier: D5})
-	assert.Contains(t, denied.Reason, "tier D5")
-	assert.Contains(t, denied.Reason, "allowed: D1, D2, D3, D4")
+	denied := d.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimeContained})
+	assert.Contains(t, denied.Reason, "the contained runtime")
+	assert.Contains(t, denied.Reason, "allowed: gateway, placeholder, adapter")
 }
 
 func TestDecideApprovalAndLimitsFromTheCallerEntry(t *testing.T) {
-	d := tierDoc(t, `"agent": {"allow": true, "tiers": ["D2", "D3", "D5"], "approval": "ask", "ttl": "5m", "max_requests": 40}`, `"max_ttl": "15m",`)
-	got := d.Decide(Request{Caller: callerkind.Agent, Tier: D3})
+	d := runtimeDoc(t, `"agent": {"allow": true, "runtimes": ["gateway", "placeholder", "contained"], "approval": "ask", "ttl": "5m", "max_requests": 40}`, `"max_ttl": "15m",`)
+	got := d.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder})
 	assert.Equal(t, "ask", got.Approval)
 	assert.Equal(t, 5*time.Minute, got.MaxTTL, "the shorter of max_ttl and ttl")
 	assert.Equal(t, 40, got.MaxRequests)
 
-	d = tierDoc(t, `"agent": {"allow": true, "ttl": "30m"}`, `"max_ttl": "15m",`)
-	assert.Equal(t, 15*time.Minute, d.Decide(Request{Caller: callerkind.Agent, Tier: D2}).MaxTTL)
+	d = runtimeDoc(t, `"agent": {"allow": true, "ttl": "30m"}`, `"max_ttl": "15m",`)
+	assert.Equal(t, 15*time.Minute, d.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimeGateway}).MaxTTL)
 }
 
 func TestDecideCommandRules(t *testing.T) {
 	pin := strings.Repeat("a", 64)
-	d := tierDoc(t, `"agent": {"allow": true, "tiers": ["D2", "D3", "D5"]}`,
+	d := runtimeDoc(t, `"agent": {"allow": true, "runtimes": ["gateway", "placeholder", "contained"]}`,
 		`"commands": [
-		   {"match": ["/usr/bin/pnpm", "test", "**"], "tiers": ["D3"]},
-		   {"match": ["/usr/bin/make", "build"], "tiers": ["D5"], "exe_sha256": "`+pin+`"},
+		   {"match": ["/usr/bin/pnpm", "test", "**"], "runtimes": ["placeholder"]},
+		   {"match": ["/usr/bin/make", "build"], "runtimes": ["contained"], "exe_sha256": "`+pin+`"},
 		   {"match": ["/usr/bin/curl", "**"], "approval": "ask"}
 		 ],`)
 	pins := func(err error) func(string, string) error {
@@ -276,21 +275,21 @@ func TestDecideCommandRules(t *testing.T) {
 	pnpm := Request{Caller: callerkind.Agent, Command: []string{"pnpm", "test", "--run"}, Exe: "/usr/bin/pnpm"}
 
 	r := pnpm
-	r.Tier = D3
+	r.Runtime = RuntimePlaceholder
 	assert.True(t, d.Decide(r).Allow)
-	r.Tier = D2
+	r.Runtime = RuntimeGateway
 	got := d.Decide(r)
-	assert.False(t, got.Allow, "a matched command is narrowed to its tiers")
-	assert.Contains(t, got.Reason, "allowed: D3")
+	assert.False(t, got.Allow, "a matched command is narrowed to its runtimes")
+	assert.Contains(t, got.Reason, "allowed: placeholder")
 
-	other := Request{Caller: callerkind.Agent, Command: []string{"node", "x.js"}, Exe: "/usr/bin/node", Tier: D2}
+	other := Request{Caller: callerkind.Agent, Command: []string{"node", "x.js"}, Exe: "/usr/bin/node", Runtime: RuntimeGateway}
 	assert.True(t, d.Decide(other).Allow, "a command no rule matches is not narrowed")
 
-	make := Request{Caller: callerkind.Agent, Command: []string{"make", "build"}, Exe: "/usr/bin/make", Tier: D5, Pins: pins(nil)}
+	make := Request{Caller: callerkind.Agent, Command: []string{"make", "build"}, Exe: "/usr/bin/make", Runtime: RuntimeContained, Pins: pins(nil)}
 	got = d.Decide(make)
 	assert.True(t, got.Allow)
 	assert.True(t, got.Pinned)
-	assert.Equal(t, "auto", got.Approval, "a pinned command runs at D5 without an approval")
+	assert.Equal(t, "auto", got.Approval, "a pinned command runs at contained without an approval")
 
 	make.Pins = pins(errors.New("sha mismatch"))
 	got = d.Decide(make)
@@ -304,16 +303,16 @@ func TestDecideCommandRules(t *testing.T) {
 	assert.False(t, got.Pinned)
 	assert.Equal(t, "ask", got.Approval, "a different argv is not the pinned command")
 
-	curl := Request{Caller: callerkind.Agent, Command: []string{"curl", "-s", "x"}, Exe: "/usr/bin/curl", Tier: D3}
+	curl := Request{Caller: callerkind.Agent, Command: []string{"curl", "-s", "x"}, Exe: "/usr/bin/curl", Runtime: RuntimePlaceholder}
 	assert.Equal(t, "ask", d.Decide(curl).Approval, "a command rule can set the approval")
 }
 
 func TestHostsEgressAndFSComeBackWithTheDecision(t *testing.T) {
-	d := tierDoc(t, `"agent": {"allow": true}`,
+	d := runtimeDoc(t, `"agent": {"allow": true}`,
 		`"hosts": ["api.stripe.com"],
 		 "egress": {"allow": ["registry.npmjs.org", "*.pnpm.io"], "deny_private_ranges": true},
 		 "fs": {"read": ["${project}", "${toolchain_caches}"], "write": ["${project}"], "deny": ["~/.ssh"]},`)
-	got := d.Decide(Request{Caller: callerkind.Agent, Tier: D3})
+	got := d.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder})
 	assert.Equal(t, []string{"api.stripe.com"}, got.Hosts)
 	assert.Equal(t, []string{"registry.npmjs.org", "*.pnpm.io"}, got.Egress)
 	assert.Equal(t, []string{"${project}", "${toolchain_caches}"}, got.FSRead)
@@ -323,13 +322,13 @@ func TestHostsEgressAndFSComeBackWithTheDecision(t *testing.T) {
 
 func TestValidateRejectsBadPolicyV2Fields(t *testing.T) {
 	for name, doc := range map[string]string{
-		"unknown tier":            `"callers": {"agent": {"allow": true, "tiers": ["D7"]}}`,
-		"D6 for an agent":         `"callers": {"agent": {"allow": true, "tiers": ["D6"]}}`,
-		"D6 for a host":           `"callers": {"host": {"allow": true, "tiers": ["D6"]}}`,
+		"unknown runtime":         `"callers": {"agent": {"allow": true, "runtimes": ["nope"]}}`,
+		"raw for an agent":        `"callers": {"agent": {"allow": true, "runtimes": ["raw"]}}`,
+		"raw for a host":          `"callers": {"host": {"allow": true, "runtimes": ["raw"]}}`,
 		"unknown approval":        `"callers": {"agent": {"allow": true, "approval": "maybe"}}`,
 		"bad ttl":                 `"callers": {"agent": {"allow": true, "ttl": "soon"}}`,
 		"negative max requests":   `"callers": {"agent": {"allow": true, "max_requests": -1}}`,
-		"denied with a tier":      `"callers": {"agent": {"allow": false, "tiers": ["D2"]}}`,
+		"denied with a runtime":   `"callers": {"agent": {"allow": false, "runtimes": ["gateway"]}}`,
 		"bare wildcard host":      `"hosts": ["*"], "callers": {}`,
 		"public suffix wildcard":  `"egress": {"allow": ["*.com"]}, "callers": {}`,
 		"duplicate host":          `"hosts": ["a.example.com", "A.example.com"], "callers": {}`,
@@ -355,9 +354,9 @@ func TestValidateAcceptsPolicyV2Fields(t *testing.T) {
 	  "hosts": ["api.stripe.com", "*.edge.stripe.com:443"],
 	  "egress": {"allow": ["registry.npmjs.org"], "deny_private_ranges": true},
 	  "fs": {"read": ["${project}", "/usr/share"], "write": ["${project}", "~/.cache/build"], "deny": ["${keylatch_state}", "~/.ssh", "${browser_profiles}", "${harness_config}"]},
-	  "commands": [{"match": ["/usr/bin/pnpm", "test", "**"], "tiers": ["D3", "D4"], "approval": "auto", "exe_sha256": "` + strings.Repeat("0", 64) + `"}],
+	  "commands": [{"match": ["/usr/bin/pnpm", "test", "**"], "runtimes": ["placeholder", "adapter"], "approval": "auto", "exe_sha256": "` + strings.Repeat("0", 64) + `"}],
 	  "host": {"source": "claude-code", "egress_restricted": true, "egress_allow": ["api.stripe.com"], "write_restricted": true, "fs_write": ["/work"], "fs_deny": ["~/.aws"]},
-	  "callers": {"agent": {"allow": true, "tiers": ["D2", "D3", "D5"], "approval": "auto_if_contained", "ttl": "15m", "max_requests": 500}}}`
+	  "callers": {"agent": {"allow": true, "runtimes": ["gateway", "placeholder", "contained"], "approval": "auto_if_contained", "ttl": "15m", "max_requests": 500}}}`
 	d, err := Parse([]byte(doc))
 	require.NoError(t, err)
 	b, err := Marshal(d)

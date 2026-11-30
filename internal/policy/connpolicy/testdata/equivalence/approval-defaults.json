@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "description": "No tiers and no approval: every kind gets its defaults.",
+  "description": "No runtimes and no approval: every kind gets its defaults.",
   "connection": "approval-defaults",
   "default": "deny",
   "callers": {

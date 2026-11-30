@@ -1,17 +1,55 @@
 {
   "schema_version": 2,
-  "description": "A command rule narrows the tiers and sets the approval for the commands it matches.",
+  "description": "A command rule narrows the runtimes and sets the approval for the commands it matches.",
   "connection": "commands",
   "default": "deny",
-  "capabilities": ["inject"],
+  "capabilities": [
+    "inject"
+  ],
   "commands": [
-    { "match": ["/**/echo", "*"], "tiers": ["D2"], "approval": "ask" },
-    { "match": ["/**/echo", "**"], "tiers": ["D3", "D5"], "approval": "auto" }
+    {
+      "match": [
+        "/**/echo",
+        "*"
+      ],
+      "approval": "ask",
+      "runtimes": [
+        "gateway",
+        "minted"
+      ]
+    },
+    {
+      "match": [
+        "/**/echo",
+        "**"
+      ],
+      "approval": "auto",
+      "runtimes": [
+        "placeholder",
+        "contained",
+        "minted"
+      ]
+    }
   ],
   "callers": {
-    "agent": { "allow": true, "exe": ["echo"] },
-    "host": { "allow": true },
-    "service": { "allow": true, "units": ["deploy.service", "build.service"] },
-    "human": { "allow": true }
+    "agent": {
+      "allow": true,
+      "exe": [
+        "echo"
+      ]
+    },
+    "host": {
+      "allow": true
+    },
+    "service": {
+      "allow": true,
+      "units": [
+        "deploy.service",
+        "build.service"
+      ]
+    },
+    "human": {
+      "allow": true
+    }
   }
 }

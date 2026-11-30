@@ -126,7 +126,7 @@ func TestConnectSetAndGuardBlockAreAudited(t *testing.T) {
 	recordSet(ctx, l, "default/ai/openrouter/api_key", "file", nil)
 	recordSet(ctx, l, "openrouter.api_key", "file", errors.New("boom"))
 	_ = l.Close()
-	recordGuardBlock(ctx, "run", "runtime_mode:direct_classic", "not permitted")
+	recordGuardBlock(ctx, "run", "runtime_mode:contained", "not permitted")
 
 	evs := events()
 	assert.Equal(t, []audit.Action{
@@ -137,5 +137,5 @@ func TestConnectSetAndGuardBlockAreAudited(t *testing.T) {
 	assert.Equal(t, "api_key", evs[2].Extra["field"])
 	assert.Equal(t, "openrouter", evs[3].Extra["connection"])
 	assert.Equal(t, audit.OutcomeDenied, evs[4].Outcome)
-	assert.Equal(t, "runtime_mode:direct_classic", evs[4].Extra["rule"])
+	assert.Equal(t, "runtime_mode:contained", evs[4].Extra["rule"])
 }

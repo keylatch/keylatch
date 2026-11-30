@@ -13,44 +13,45 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
+	"github.com/keylatch/keylatch/internal/policy"
 )
 
-// Delivery tiers, from the strongest containment (D1: no child) to none (D6).
+// Runtime modes a document may name, from the strongest containment to none.
+// raw hands an uncontained value to a human and is internal.
 const (
-	D1 = "D1"
-	D2 = "D2"
-	D3 = "D3"
-	D4 = "D4"
-	D5 = "D5"
-	D6 = "D6"
+	RuntimeGateway     = "gateway"
+	RuntimePlaceholder = "placeholder"
+	RuntimeAdapter     = "adapter"
+	RuntimeMinted      = "minted"
+	RuntimeContained   = "contained"
+	RuntimeRaw         = "raw"
 )
 
-// AllTiers lists the tiers in order.
-var AllTiers = []string{D1, D2, D3, D4, D5, D6}
+// AllRuntimes lists the runtimes in order.
+var AllRuntimes = []string{RuntimeGateway, RuntimePlaceholder, RuntimeAdapter, RuntimeMinted, RuntimeContained, RuntimeRaw}
 
 // Approval modes a document may name.
 const (
 	ApprovalAuto            = "auto"
 	ApprovalAsk             = "ask"
 	ApprovalAutoIfContained = "auto_if_contained"
-	ApprovalPresenceForD6   = "presence_for_D6"
 	ApprovalPresence        = "presence"
 )
 
-var approvalModes = []string{ApprovalAuto, ApprovalAsk, ApprovalAutoIfContained, ApprovalPresenceForD6, ApprovalPresence}
+var approvalModes = []string{ApprovalAuto, ApprovalAsk, ApprovalAutoIfContained, ApprovalPresence}
 
-// DefaultTiers are the tiers a caller kind gets when its entry lists none: an
-// agent or host never gets a raw value (D5 is contained but needs the document
-// to say so, D6 is never), a service gets D5 only when enrolled, and a human
-// gets all of them.
-func DefaultTiers(k callerkind.Kind) []string {
+// DefaultRuntimes are the runtimes a caller kind gets when its entry lists
+// none: an agent or host never gets a raw value (contained holds the real value
+// in a sandbox but needs the document to say so, raw is never), a service gets
+// contained only when enrolled, and a human gets all of them.
+func DefaultRuntimes(k callerkind.Kind) []string {
 	switch k {
 	case callerkind.Human:
-		return AllTiers
+		return slices.Clone(AllRuntimes)
 	case callerkind.Service:
-		return AllTiers[:5]
+		return slices.Clone(AllRuntimes[:5])
 	default:
-		return AllTiers[:4]
+		return slices.Clone(AllRuntimes[:4])
 	}
 }
 
@@ -58,21 +59,20 @@ func DefaultTiers(k callerkind.Kind) []string {
 // none.
 func DefaultApproval(k callerkind.Kind) string {
 	switch k {
-	case callerkind.Human:
-		return ApprovalPresenceForD6
-	case callerkind.Service:
+	case callerkind.Human, callerkind.Service:
 		return ApprovalAuto
 	default:
 		return ApprovalAutoIfContained
 	}
 }
 
-// ResolveApproval turns an approval mode and a tier into what must happen
-// before the request runs: "auto", "ask" or "presence". D6 always needs
-// presence. Containment is the approval for D1 to D4; D5 holds the real value,
-// so it needs an approval unless the exact command is pinned.
-func ResolveApproval(mode, tier string, pinned bool) string {
-	if tier == D6 {
+// ResolveApproval turns an approval mode and a runtime into what must happen
+// before the request runs: "auto", "ask" or "presence". raw always needs
+// presence. Containment is the approval for every runtime but contained and
+// raw; contained holds the real value, so it needs an approval unless the
+// exact command is pinned.
+func ResolveApproval(mode, runtime string, pinned bool) string {
+	if runtime == RuntimeRaw {
 		return ApprovalPresence
 	}
 	switch mode {
@@ -80,11 +80,9 @@ func ResolveApproval(mode, tier string, pinned bool) string {
 		return mode
 	case ApprovalAuto:
 		return ApprovalAuto
-	case ApprovalPresenceForD6:
-		return ApprovalAuto
 	}
 	// auto_if_contained
-	if tier == D5 && !pinned {
+	if runtime == RuntimeContained && !pinned {
 		return ApprovalAsk
 	}
 	return ApprovalAuto
@@ -93,13 +91,13 @@ func ResolveApproval(mode, tier string, pinned bool) string {
 // CommandRule pins an argv pattern. Match[0] is the executable: an absolute
 // path pattern, compared with the executable the command resolves to, never
 // with the name as typed. The remaining entries match one argument each; "*"
-// matches any one argument and a trailing "**" any rest. Tiers narrows the
-// tiers the matched command may use. ExeSHA256 pins the executable's content;
-// only a pinned command, in a location the user cannot write, runs at D5
+// matches any one argument and a trailing "**" any rest. Runtimes narrows the
+// runtimes the matched command may use. ExeSHA256 pins the executable's content;
+// only a pinned command, in a location the user cannot write, runs contained
 // without an approval.
 type CommandRule struct {
 	Match     []string `json:"match"`
-	Tiers     []string `json:"tiers,omitempty"`
+	Runtimes  []string `json:"runtimes,omitempty"`
 	Approval  string   `json:"approval,omitempty"`
 	ExeSHA256 string   `json:"exe_sha256,omitempty"`
 }
@@ -273,13 +271,13 @@ func ttl(s string) (time.Duration, error) {
 	return d, nil
 }
 
-func validTiers(kind callerkind.Kind, tiers []string) error {
-	for _, t := range tiers {
-		if !slices.Contains(AllTiers, t) {
-			return fmt.Errorf("%q is not a tier (D1 to D6)", t)
+func validRuntimes(kind callerkind.Kind, runtimes []string) error {
+	for _, r := range runtimes {
+		if err := policy.ValidateRuntimeMode(r); err != nil {
+			return err
 		}
-		if t == D6 && kind != callerkind.Human {
-			return fmt.Errorf("D6 hands out an uncontained value and is for human callers only")
+		if r == RuntimeRaw && kind != callerkind.Human {
+			return fmt.Errorf("raw hands out an uncontained value and is for human callers only")
 		}
 	}
 	return nil

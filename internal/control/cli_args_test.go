@@ -148,9 +148,9 @@ func TestShellQuoteSurvivesAQuoteInThePath(t *testing.T) {
 }
 
 func TestRunArgsRefuseWhatTheDaemonPathCannotHonour(t *testing.T) {
-	ra, err := parseRunArgs([]string{"--tier=d4", "--repo", "o/r", "--permission", "contents=read", "--extra", "A, B,", "--clean-env", "--no-daemon-start", "stripe", "--", "make", "test"})
+	ra, err := parseRunArgs([]string{"--runtime=adapter", "--repo", "o/r", "--permission", "contents=read", "--extra", "A, B,", "--clean-env", "--no-daemon-start", "stripe", "--", "make", "test"})
 	require.NoError(t, err)
-	assert.Equal(t, TierAdapter, ra.tier)
+	assert.Equal(t, "adapter", ra.runtime)
 	assert.Equal(t, "o/r", ra.repository)
 	assert.Equal(t, []string{"contents=read"}, ra.perms)
 	assert.Equal(t, []string{"A", "B"}, ra.extra)

@@ -2,8 +2,6 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "allow",
-  "tier": "D4",
-  "tier_name": "protocol_adapter",
   "runtime": "adapter",
   "child_location": "caller",
   "containment": {
@@ -54,32 +52,23 @@
   },
   "reasons": [
     "allowed by policy rule r1",
-    "requested tier D4 (protocol_adapter) via runtime adapter"
+    "requested runtime adapter"
   ],
-  "rejected_tiers": [
+  "rejected_runtimes": [
     {
-      "tier": "D1",
-      "tier_name": "typed_action",
-      "why": "typed actions run without a child process; use keylatch call"
+      "runtime": "gateway",
+      "why": "runtime gateway is not supported in this build"
     },
     {
-      "tier": "D2",
-      "tier_name": "gateway_session",
-      "why": "runtime gateway_typed is not supported in this build; runtime gateway_sdk is not supported in this build"
+      "runtime": "placeholder",
+      "why": "eligible but a different runtime was requested"
     },
     {
-      "tier": "D3",
-      "tier_name": "placeholder_substitution",
-      "why": "eligible but a different tier was requested"
+      "runtime": "contained",
+      "why": "eligible but a different runtime was requested"
     },
     {
-      "tier": "D5",
-      "tier_name": "contained_raw",
-      "why": "eligible but a different tier was requested"
-    },
-    {
-      "tier": "D6",
-      "tier_name": "uncontained_raw",
+      "runtime": "raw",
       "why": "uncontained raw delivery is human-only"
     }
   ],

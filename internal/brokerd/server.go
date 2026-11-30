@@ -53,7 +53,7 @@ type Config struct {
 	// DefaultMinUID up to DefaultMaxUID.
 	Allow func(uid uint32) bool
 	// Gateway starts the gateway listener of a partition and returns its
-	// loopback address. Nil leaves the gateway tier unavailable.
+	// loopback address. Nil leaves the gateway runtime unavailable.
 	Gateway func(ctx context.Context, p GatewayPartition) (addr string, err error)
 	Now     func() time.Time
 	// Sync tunes the deploy-secret sync operations.

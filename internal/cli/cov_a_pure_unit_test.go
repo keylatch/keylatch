@@ -37,7 +37,7 @@ func TestLevenshtein_Basics(t *testing.T) {
 		{"abc", "abc", 0},
 		{"abc", "abd", 1},
 		{"kitten", "sitting", 3},
-		{"gateway_typed", "gateway_tyqed", 1},
+		{"gateway", "gatewey", 1},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -53,18 +53,18 @@ func TestLevenshtein_Basics(t *testing.T) {
 
 func TestSuggestMode_CloseMatch(t *testing.T) {
 	t.Parallel()
-	// "gateway_type" is 1 char away from "gateway_typed" — should match.
-	got := suggestMode("gateway_type")
+	// "gatewey" is 1 char away from "gateway" — should match.
+	got := suggestMode("gatewey")
 	if got == "" {
-		t.Error("expected a suggestion for 'gateway_type', got empty string")
+		t.Error("expected a suggestion for gatewey, got empty string")
 	}
 }
 
 func TestSuggestMode_ExactMatch(t *testing.T) {
 	t.Parallel()
-	got := suggestMode("gateway_typed")
-	if got != "gateway_typed" {
-		t.Errorf("suggestMode(exact) = %q, want 'gateway_typed'", got)
+	got := suggestMode("gateway")
+	if got != "gateway" {
+		t.Errorf("suggestMode(exact) = %q, want 'gateway'", got)
 	}
 }
 

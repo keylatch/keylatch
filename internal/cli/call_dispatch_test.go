@@ -27,7 +27,7 @@ func TestCCCall_TextRedactsResponse(t *testing.T) {
 	leaked := "s" + "k-" + strings.Repeat("Ab1Cd2", 6)
 	up.body = `{"data":[{"id":"m1"}],"echo":"` + leaked + `"}`
 
-	out, errOut, err := ccRun(t, "", "call", "cccall", "list-models", "--no-daemon-start", "--runtime", "gateway_typed")
+	out, errOut, err := ccRun(t, "", "call", "cccall", "list-models", "--no-daemon-start", "--runtime", "gateway")
 	if err != nil {
 		t.Fatalf("call: %v (%s)", err, errOut)
 	}

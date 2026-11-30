@@ -188,7 +188,7 @@ func setupPlaceholder(t *testing.T) *placeholderEnv {
 	return e
 }
 
-// run executes argv inside the sandbox through `keylatch run --tier D3`.
+// run executes argv inside the sandbox through `keylatch run --runtime placeholder`.
 func (e *placeholderEnv) run(t *testing.T, conn string, tools []string, env map[string]string, argv ...string) (string, string, int) {
 	t.Helper()
 	dirs := []string{e.bin}
@@ -207,7 +207,7 @@ func (e *placeholderEnv) run(t *testing.T, conn string, tools []string, env map[
 	for k, v := range env {
 		args = append(args, "--setenv", k, v)
 	}
-	args = append(args, "--", "keylatch", "run", "--tier", "D3", conn, "--")
+	args = append(args, "--", "keylatch", "run", "--runtime", "placeholder", conn, "--")
 	cmd := exec.Command("bwrap", append(args, argv...)...)
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
@@ -446,7 +446,7 @@ func TestPlaceholderToolsWorkUnmodified(t *testing.T) {
 			out, errOut, code := e.run(t, tc.conn, tc.tools, tc.env, tc.argv...)
 			t.Logf("%s: exit %d\nstdout: %s\nstderr: %s", tc.name, code, out, errOut)
 			if code != 0 || !strings.Contains(out, tc.wantOut) {
-				t.Fatalf("%s did not work through D3", tc.name)
+				t.Fatalf("%s did not work through the placeholder runtime", tc.name)
 			}
 			if strings.Contains(out+errOut, canary) {
 				t.Fatal("the credential reached the child")

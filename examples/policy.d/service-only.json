@@ -4,7 +4,15 @@
   "connection": "vercel",
   "default": "deny",
   "callers": {
-    "service": { "allow": true, "runtimes": ["gateway_typed"], "units": ["deploy.service"] },
+    "service": {
+      "allow": true,
+      "units": [
+        "deploy.service"
+      ],
+      "runtimes": [
+        "gateway"
+      ]
+    },
     "agent": "deny",
     "host": "deny",
     "human": "deny"

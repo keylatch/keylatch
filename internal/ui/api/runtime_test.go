@@ -16,7 +16,7 @@ func TestRuntimeTestHandler_ValidMode(t *testing.T) {
 	initAPIRegistry(t)
 	t.Parallel()
 	h := &api.RuntimeTestHandler{Store: newAPIMemoryStore()}
-	body := `{"runtime":"gateway_typed"}`
+	body := `{"runtime":"gateway"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/connections/openrouter/test", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

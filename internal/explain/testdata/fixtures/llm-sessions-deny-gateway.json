@@ -1,5 +1,5 @@
 {
-  "description": "provider reachable only through placeholder substitution",
+  "description": "the gateway runtime denied for agents leaves the next eligible runtime",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -14,25 +14,26 @@
         ],
         "capabilities": [
           "inject"
-        ]
+        ],
+        "llm_sessions": {
+          "gateway": "deny"
+        }
       }
     ]
   },
   "connection": {
     "known": true,
-    "provider": "stripe",
+    "provider": "openai",
     "hosts": [
-      "files.stripe.com",
-      "api.stripe.com"
+      "api.openai.com"
     ],
-    "binding": {
-      "source": "template",
-      "hosts": ["api.stripe.com", "files.stripe.com"],
-      "slots": [{"field": "api_key", "in": "header", "name": "Authorization", "hosts": ["api.stripe.com", "files.stripe.com"]}]
-    }
+    "runtimes": [
+      "gateway"
+    ],
+    "actions": true
   },
   "enabled_runtimes": [
-    "placeholder"
+    "gateway"
   ],
   "request": {
     "actor": "claude-code",
@@ -43,6 +44,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": ""
+    "runtime": ""
   }
 }

@@ -163,11 +163,11 @@ func TestRun_FirstRunGuard_NoConnection(t *testing.T) {
 func TestRun_FirstRunGuard_RuntimeUnavailable(t *testing.T) {
 	t.Parallel()
 
-	err := cli.NewRuntimeNotAvailable("runtime mode %q has been removed", "direct_classic")
+	err := cli.NewRuntimeNotAvailable("runtime mode %q is not available", "contained")
 	require.NotNil(t, err)
 	assert.Equal(t, exitcode.RuntimeNotAvailable, err.Code, "RuntimeNotAvailable must exit 5")
 	assert.Equal(t, "RuntimeNotAvailable", err.Class)
-	assert.Contains(t, err.Message, "direct_classic")
+	assert.Contains(t, err.Message, "contained")
 }
 
 // TestRun_Cmd_Registered verifies that the run command is in the command tree.

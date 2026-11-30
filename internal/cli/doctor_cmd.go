@@ -222,7 +222,7 @@ Exit codes:
 	cmd.Flags().Bool("agents", false, "report, for every supported agent harness, whether it is installed here and whether its Keylatch hook, MCP server and rules are in place")
 	cmd.Flags().String("drift-results", "", "directory of historical harness-drift JSON artifacts to display with --agents")
 	cmd.Flags().Bool("agent-socket-probe", false, "probe daemon socket reachability from this process; invoke through the harness shell tool")
-	cmd.Flags().Bool("sandbox", false, "report what this host lets the contained tier (D5) do: namespaces, Landlock, seccomp and cgroups")
+	cmd.Flags().Bool("sandbox", false, "report what this host lets the contained runtime do: namespaces, Landlock, seccomp and cgroups")
 	cmd.MarkFlagsMutuallyExclusive("agents", "agent-socket-probe", "sandbox")
 	// NOTE: --connection flag for gateway scoping is deferred.
 

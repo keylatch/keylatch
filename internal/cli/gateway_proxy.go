@@ -310,7 +310,7 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 	}
 	return &proxy.Server{
 		Addr:               p.Listen,
-		Profile:            proxy.ProxyProfile{Mode: "gateway_proxy", Hosts: set.Hosts()},
+		Profile:            proxy.ProxyProfile{Mode: "placeholder", Hosts: set.Hosts()},
 		CA:                 ca,
 		GitHub:             set,
 		Token:              callerToken,
@@ -393,7 +393,7 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 		} else {
 			extra["expires_at"] = exp.UTC().Format(time.RFC3339)
 		}
-		_ = p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "gateway_proxy", Extra: extra})
+		_ = p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "placeholder", Extra: extra})
 	}
 	return inj, nil
 }

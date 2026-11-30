@@ -1,5 +1,5 @@
 {
-  "description": "a tier the build does not support",
+  "description": "uncontained delivery for a human needs presence",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -8,13 +8,14 @@
     "rules": [
       {
         "id": "r1",
-        "actor": "*",
+        "actor": "human-shell",
         "connections": [
           "openai"
         ],
         "capabilities": [
           "inject"
-        ]
+        ],
+        "runtime": "raw"
       }
     ]
   },
@@ -25,24 +26,24 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "gateway_sdk"
+      "gateway",
+      "raw"
     ],
-    "typed_actions": true
+    "actions": true
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "gateway_sdk"
+    "gateway",
+    "raw"
   ],
   "request": {
-    "actor": "claude-code",
-    "llm_session": true,
+    "actor": "human-shell",
+    "llm_session": false,
     "connection": "openai",
     "argv": [
       "pnpm",
       "test"
     ],
     "cwd": "/work/app",
-    "tier": "D3"
+    "runtime": ""
   }
 }

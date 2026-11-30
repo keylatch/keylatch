@@ -15,7 +15,7 @@ func customTemplate(paths, methods []string) registry.ConnectionTemplate {
 		Category:       "custom",
 		TrustLevel:     registry.TrustLocalOnly,
 		AuthPlacement:  registry.AuthPlacement{In: "header", Name: "X-Api-Key", Format: "{value}"},
-		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGatewaySDK, Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK}},
+		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGateway, Supported: []registry.RuntimeMode{registry.RuntimeGateway}},
 		InjectionRules: []registry.InjectionRule{{Source: "value"}},
 		Custom:         &registry.CustomEndpoint{Hosts: []string{"api.acme.example", "eu.acme.example"}, Paths: paths, Methods: methods},
 	}

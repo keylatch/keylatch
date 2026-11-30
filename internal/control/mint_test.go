@@ -203,8 +203,8 @@ func runGitHubChild(t *testing.T, g *githubFixture, extra ...string) (string, st
 func TestMintedRunHoldsOnlyPlaceholders(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		// Only Linux Go reads SSL_CERT_FILE, which is how the child trusts the
-		// session CA; the placeholder tier is supported on Linux only.
-		t.Skip("placeholder tier is Linux-only")
+		// session CA; the placeholder runtime is supported on Linux only.
+		t.Skip("placeholder runtime is Linux-only")
 	}
 	g := startGitHubDaemon(t, agentPolicy())
 	g.env["CLAUDECODE"] = "1"

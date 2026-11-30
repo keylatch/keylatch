@@ -134,22 +134,21 @@ func saveDefaultDenyPolicy(policyPath string) error {
 func newPolicyAllowCmd() *cobra.Command {
 	var (
 		as         string
-		tiers      []string
 		capability string
 		command    string
 		cwd        string
 		ttlStr     string
 		approval   bool
-		runtime    string
+		runtimes   []string
 		note       string
 	)
 	cmd := &cobra.Command{
 		Use:   "allow <connection> --as <kind> | <actor> <connection>",
 		Short: "Allow a caller kind the use of a connection, or append a rule for an actor",
 		Long: `With --as, set callers.<kind> of the connection's policy document to allow,
-creating the document if the connection has none. --tier names delivery tiers
-(D1 to D6) to add to the ones the kind already has, which are its defaults when
-the entry names none; --runtime adds a runtime and --ttl sets the session cap.
+creating the document if the connection has none. --runtime names runtimes
+(gateway, placeholder, adapter, minted, contained) to add to the ones the kind
+already has, which are its defaults when the entry names none; --ttl sets the session cap.
 Whatever the flags do not set stays as it is, and the command prints what it
 kept. A host caller, a process outside any agent scope, is denied by the default
 policy; this is the command that lets it use a connection.
@@ -159,15 +158,15 @@ the broker's signed policy and asks for your presence, which shows what the
 change widens.
 
 Without --as, append an allow rule for an actor to the rules file.`,
-		Example: `  keylatch policy allow npm --as host --tier D3
-  keylatch policy allow stripe --as agent --tier D2,D3
+		Example: `  keylatch policy allow npm --as host --runtime placeholder
+  keylatch policy allow stripe --as agent --runtime gateway,placeholder
   keylatch policy allow claude-code openrouter`,
 		Args: func(c *cobra.Command, args []string) error {
 			if c.Flags().Changed("as") {
 				return cobra.ExactArgs(1)(c, args)
 			}
 			if len(args) == 1 {
-				return NewUsageError("policy allow: name a caller kind with --as to allow it the use of %s, as in `keylatch policy allow %s --as host --tier D3`; the rules form takes an actor and a connection", args[0], args[0])
+				return NewUsageError("policy allow: name a caller kind with --as to allow it the use of %s, as in `keylatch policy allow %s --as host --runtime placeholder`; the rules form takes an actor and a connection", args[0], args[0])
 			}
 			if err := cobra.ExactArgs(2)(c, args); err != nil {
 				return err
@@ -179,14 +178,16 @@ Without --as, append an allow rule for an actor to the rules file.`,
 		},
 		RunE: func(c *cobra.Command, args []string) error {
 			if c.Flags().Changed("as") {
-				return runPolicyAllowKind(c, args[0], as, tiers, runtime, ttlStr)
+				return runPolicyAllowKind(c, args[0], as, runtimes, ttlStr)
 			}
-			if c.Flags().Changed("tier") {
-				return NewUsageError("policy allow: --tier needs --as")
+			if len(runtimes) > 1 {
+				return NewUsageError("policy allow: the rules form takes one --runtime")
 			}
 			actor := args[0]
 			connection := args[1]
-			if runtime != "" {
+			runtime := ""
+			if len(runtimes) == 1 {
+				runtime = runtimes[0]
 				if err := policy.ValidateRuntimeMode(runtime); err != nil {
 					return NewUsageError("--runtime: %v", err)
 				}
@@ -251,19 +252,18 @@ Without --as, append an allow rule for an actor to the rules file.`,
 		},
 	}
 	cmd.Flags().StringVar(&as, "as", "", "caller kind to allow: agent, host, service or human")
-	cmd.Flags().StringSliceVar(&tiers, "tier", nil, "with --as: delivery tiers the kind may use, such as D3 or D3,D4")
 	cmd.Flags().StringVar(&capability, "capability", "inject", "capability to allow")
 	cmd.Flags().StringVar(&command, "command", "", "command glob pattern")
 	cmd.Flags().StringVar(&cwd, "cwd", "", "CWD glob pattern")
 	cmd.Flags().StringVar(&ttlStr, "ttl", "", "maximum TTL (e.g. 1h)")
 	cmd.Flags().BoolVar(&approval, "approval", false, "require approval token")
-	cmd.Flags().StringVar(&runtime, "runtime", "", "runtime mode filter")
+	cmd.Flags().StringSliceVar(&runtimes, "runtime", nil, "runtime modes: with --as, the runtimes the kind may use (gateway, placeholder, adapter, minted, contained); in the rules form, a runtime filter")
 	cmd.Flags().StringVar(&note, "note", "", "free-text note")
 	return cmd
 }
 
 // runPolicyAllowKind lets a caller kind use a connection.
-func runPolicyAllowKind(c *cobra.Command, connection, as string, tiers []string, runtime, ttl string) error {
+func runPolicyAllowKind(c *cobra.Command, connection, as string, runtimes []string, ttl string) error {
 	kind, err := parseCallerKind(as)
 	if err != nil {
 		return err
@@ -273,25 +273,19 @@ func runPolicyAllowKind(c *cobra.Command, connection, as string, tiers []string,
 			return NewUsageError("policy allow: --%s belongs to the rules form and does not go with --as", name)
 		}
 	}
-	var normalised, runtimes []string
-	for _, t := range tiers {
-		t = strings.ToUpper(strings.TrimSpace(t))
-		if !slices.Contains(connpolicy.AllTiers, t) {
-			return NewUsageError("policy allow: --tier %q is not a tier; use D1 to D6", t)
+	var normalised []string
+	for _, r := range runtimes {
+		r = strings.TrimSpace(r)
+		if !slices.Contains(connpolicy.AllRuntimes[:5], r) {
+			return NewUsageError("policy allow: --runtime %q is not a runtime mode; use gateway, placeholder, adapter, minted or contained", r)
 		}
-		normalised = append(normalised, t)
-	}
-	if runtime != "" {
-		if err := policy.ValidateRuntimeMode(runtime); err != nil {
-			return NewUsageError("--runtime: %v", err)
-		}
-		runtimes = []string{runtime}
+		normalised = append(normalised, r)
 	}
 	where := ""
 	if len(normalised) > 0 {
-		where = " at " + strings.Join(normalised, ", ")
+		where = " under " + strings.Join(normalised, ", ")
 	}
-	return setCallerRule(c, "allow", connection, kind, allowedRule(kind, normalised, runtimes, ttl),
+	return setCallerRule(c, "allow", connection, kind, allowedRule(kind, normalised, ttl),
 		fmt.Sprintf("Allow %s callers the use of %q%s", kind, connection, where),
 		fmt.Sprintf("%s callers may use %s%s", kind, connection, where))
 }

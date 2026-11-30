@@ -49,8 +49,8 @@ func TestExplainRun_JSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(out, &rep))
 	assert.Equal(t, explain.SchemaVersion, rep.SchemaVersion)
 	assert.Equal(t, explain.DecisionAllow, rep.Decision)
-	require.NotNil(t, rep.Tier)
-	assert.Equal(t, "D2", *rep.Tier)
+	require.NotNil(t, rep.Runtime)
+	assert.Equal(t, "gateway", *rep.Runtime)
 	assert.Equal(t, explain.LocationCaller, rep.ChildLocation)
 	assert.Contains(t, rep.Hosts, "api.openai.com")
 }
@@ -63,7 +63,7 @@ func TestExplainRun_DeniesWithoutRule(t *testing.T) {
 	var rep explain.Report
 	require.NoError(t, json.Unmarshal(out, &rep))
 	assert.Equal(t, explain.DecisionDeny, rep.Decision)
-	assert.Nil(t, rep.Tier)
+	assert.Nil(t, rep.Runtime)
 }
 
 func TestExplainRun_MissingPolicyDeniesByDefault(t *testing.T) {
@@ -83,7 +83,7 @@ func TestExplainRun_Text(t *testing.T) {
 
 	out := string(runExplain(t, "explain", "run", "--actor", "human-shell", "openai", "--", "ls"))
 	assert.Contains(t, out, "decision:     allow")
-	assert.Contains(t, out, "D2 gateway_session")
+	assert.Contains(t, out, "runtime:      gateway")
 	assert.Contains(t, out, "residual risk:")
 }
 
@@ -122,12 +122,12 @@ func TestExplainPolicy_ReadsConnectionDocuments(t *testing.T) {
 	for _, cp := range rep.Callers {
 		require.Len(t, cp.Connections, 1)
 		status[cp.Actor] = map[string]string{}
-		for _, ts := range cp.Connections[0].Tiers {
-			status[cp.Actor][ts.Tier] = ts.Status
+		for _, ts := range cp.Connections[0].Runtimes {
+			status[cp.Actor][ts.Runtime] = ts.Status
 		}
 	}
-	assert.Equal(t, explain.StatusAllowed, status["human-shell"]["D2"])
-	assert.Equal(t, explain.StatusDenied, status["llm-session"]["D2"])
+	assert.Equal(t, explain.StatusAllowed, status["human-shell"]["gateway"])
+	assert.Equal(t, explain.StatusDenied, status["llm-session"]["gateway"])
 }
 
 func TestExplainSchema_PrintsValidJSON(t *testing.T) {

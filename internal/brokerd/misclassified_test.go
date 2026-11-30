@@ -498,7 +498,7 @@ func TestMisclassifiedApprovalDecide(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := paths.ApprovalsDir(p.env)
-			ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:D5", "app", "hash", `argv: ["x"]`, time.Minute)
+			ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:contained", "app", "hash", `argv: ["x"]`, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -526,7 +526,7 @@ func TestCallersWithEvidenceNeverPrompt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ar, err := approval.RequestNewPlan(t.Context(), paths.ApprovalsDir(p.env), "agent", "run:D5", "app", "hash", `argv: ["x"]`, time.Minute)
+			ar, err := approval.RequestNewPlan(t.Context(), paths.ApprovalsDir(p.env), "agent", "run:contained", "app", "hash", `argv: ["x"]`, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -619,8 +619,8 @@ func controlOps() map[control.Op]controlCase {
 			}
 		}},
 		control.OpRunSession: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
-			resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpRunSession, Run: &control.RunRequest{Connection: "github", Command: []string{"true"}, Tier: control.TierRaw}})
-			if resp.OK || resp.Code != control.CodeRefused || resp.Session != nil || !strings.Contains(resp.Error, "tier D6 injects an uncontained secret and is never served over the socket") {
+			resp := controlKeyRequest(t, p, peer, control.Request{Op: control.OpRunSession, Run: &control.RunRequest{Connection: "github", Command: []string{"true"}, Runtime: "raw"}})
+			if resp.OK || resp.Code != control.CodeRefused || resp.Session != nil || !strings.Contains(resp.Error, "the raw runtime injects an uncontained secret and is never served over the socket") {
 				t.Errorf("raw as host: %+v", resp)
 			}
 		}},
@@ -836,13 +836,13 @@ func TestPolicyPromptShowsWhatWidens(t *testing.T) {
 	}
 	files := map[string][]byte{
 		"policy.json":          []byte(`{"default_deny":true}`),
-		"policy.d/github.json": []byte(`{"schema_version":2,"connection":"github","callers":{"host":{"allow":true,"tiers":["D5"],"approval":"auto"}}}`),
+		"policy.d/github.json": []byte(`{"schema_version":2,"connection":"github","callers":{"host":{"allow":true,"runtimes":["contained"],"approval":"auto"}}}`),
 	}
 	target := brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: files}
 	if resp := h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpPresenceBegin, Target: &target}); !resp.OK {
 		t.Fatalf("presence.begin: %+v", resp)
 	}
-	for _, want := range []string{`1 added "policy.d/github.json"`, `widens: "policy.d/github.json" allows caller "host: tiers D5, approval auto"`} {
+	for _, want := range []string{`1 added "policy.d/github.json"`, `widens: "policy.d/github.json" allows caller "host: runtimes contained, approval auto"`} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, shown)
 		}

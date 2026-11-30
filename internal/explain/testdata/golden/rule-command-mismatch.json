@@ -2,8 +2,6 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "deny",
-  "tier": null,
-  "tier_name": null,
   "runtime": null,
   "child_location": "none",
   "containment": {
@@ -33,37 +31,27 @@
   "reasons": [
     "policy: no rule matches request",
     "fix: run keylatch policy allow ... or run from a human shell",
-    "no delivery tier is eligible for this run"
+    "no runtime is eligible for this run"
   ],
-  "rejected_tiers": [
+  "rejected_runtimes": [
     {
-      "tier": "D1",
-      "tier_name": "typed_action",
-      "why": "typed actions run without a child process; use keylatch call"
-    },
-    {
-      "tier": "D2",
-      "tier_name": "gateway_session",
+      "runtime": "gateway",
       "why": "no rule matches request"
     },
     {
-      "tier": "D3",
-      "tier_name": "placeholder_substitution",
+      "runtime": "placeholder",
       "why": "runtime placeholder is not supported in this build"
     },
     {
-      "tier": "D4",
-      "tier_name": "protocol_adapter",
+      "runtime": "adapter",
       "why": "runtime adapter is not supported in this build"
     },
     {
-      "tier": "D5",
-      "tier_name": "contained_raw",
+      "runtime": "contained",
       "why": "runtime contained is not supported in this build"
     },
     {
-      "tier": "D6",
-      "tier_name": "uncontained_raw",
+      "runtime": "raw",
       "why": "uncontained raw delivery is human-only"
     }
   ],

@@ -2,8 +2,6 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "deny",
-  "tier": null,
-  "tier_name": null,
   "runtime": null,
   "child_location": "none",
   "containment": {
@@ -31,40 +29,28 @@
     "ttl_seconds": null
   },
   "reasons": [
-    "policy: no rule matches request; runtime gateway_sdk is not supported in this build",
-    "fix: run keylatch policy allow ... or run from a human shell",
-    "tier D6 is not eligible for this run",
-    "no delivery tier is eligible for this run"
+    "runtime placeholder is not eligible for this run",
+    "no runtime is eligible for this run"
   ],
-  "rejected_tiers": [
+  "rejected_runtimes": [
     {
-      "tier": "D1",
-      "tier_name": "typed_action",
-      "why": "typed actions run without a child process; use keylatch call"
+      "runtime": "gateway",
+      "why": "eligible but a different runtime was requested"
     },
     {
-      "tier": "D2",
-      "tier_name": "gateway_session",
-      "why": "no rule matches request; runtime gateway_sdk is not supported in this build"
-    },
-    {
-      "tier": "D3",
-      "tier_name": "placeholder_substitution",
+      "runtime": "placeholder",
       "why": "runtime placeholder is not supported in this build"
     },
     {
-      "tier": "D4",
-      "tier_name": "protocol_adapter",
+      "runtime": "adapter",
       "why": "runtime adapter is not supported in this build"
     },
     {
-      "tier": "D5",
-      "tier_name": "contained_raw",
+      "runtime": "contained",
       "why": "runtime contained is not supported in this build"
     },
     {
-      "tier": "D6",
-      "tier_name": "uncontained_raw",
+      "runtime": "raw",
       "why": "uncontained raw delivery is human-only"
     }
   ],
@@ -74,7 +60,7 @@
     "default_deny": true
   },
   "error": {
-    "code": "tier_unavailable",
-    "message": "requested tier D6 cannot be used for this run"
+    "code": "runtime_unavailable",
+    "message": "requested runtime placeholder cannot be used for this run"
   }
 }

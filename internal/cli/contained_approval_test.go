@@ -20,11 +20,11 @@ import (
 	"github.com/keylatch/keylatch/internal/testutil"
 )
 
-const runPlan = "run for a agent caller, tier D5, connection stripe\n  command:  \"make\" \"test\"\n"
+const runPlan = "run for a agent caller, runtime contained, connection stripe\n  command:  \"make\" \"test\"\n"
 
 func pendingRun(t *testing.T, dir string) string {
 	t.Helper()
-	ar, err := approval.RequestNewPlan(context.Background(), dir, "daemon:agent", "run:D5", "stripe", "hash-of-the-plan", runPlan, 5*time.Minute)
+	ar, err := approval.RequestNewPlan(context.Background(), dir, "daemon:agent", "run:contained", "stripe", "hash-of-the-plan", runPlan, 5*time.Minute)
 	require.NoError(t, err)
 	return ar.Token
 }

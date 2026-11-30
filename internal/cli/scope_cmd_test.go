@@ -23,7 +23,7 @@ func TestScopeCmd_TableOutput(t *testing.T) {
 	got := out.String()
 	assert.Contains(t, got, "op")
 	assert.Contains(t, got, "supported")
-	assert.Contains(t, got, "gateway_proxy")
+	assert.Contains(t, got, "placeholder")
 	assert.Contains(t, got, "unavailable")
 }
 

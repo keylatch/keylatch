@@ -4,8 +4,20 @@
   "connection": "*",
   "default": "deny",
   "callers": {
-    "human": { "allow": true, "tiers": ["D2", "D3"] },
-    "agent": { "allow": true, "runtimes": ["gateway_typed"] },
+    "human": {
+      "allow": true,
+      "runtimes": [
+        "gateway",
+        "placeholder",
+        "minted"
+      ]
+    },
+    "agent": {
+      "allow": true,
+      "runtimes": [
+        "gateway"
+      ]
+    },
     "host": "deny"
   }
 }

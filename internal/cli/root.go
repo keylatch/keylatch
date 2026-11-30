@@ -25,6 +25,7 @@ import (
 	"github.com/keylatch/keylatch/internal/cmderr"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
+	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
@@ -33,7 +34,6 @@ import (
 	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
-	"github.com/keylatch/keylatch/internal/proxy"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/keylatch/keylatch/internal/runtime"
@@ -397,33 +397,45 @@ func buildRuntimeDoctorReport(env llmcontext.Lookup, provider string) runtimeDoc
 		return report
 	}
 
-	// Build supported set.
+	// Build supported set: the modes the template lists, and the modes its
+	// bindings select.
 	supportedModes := make(map[string]bool)
 	for _, m := range tmpl.RuntimeSupport.Supported {
 		supportedModes[string(m)] = true
 	}
-	preferredMode := string(tmpl.RuntimeSupport.Preferred)
+	if b, ok := tmpl.Binding(); ok {
+		if len(b.Slots) > 0 {
+			supportedModes[string(runtime.RuntimePlaceholder)] = true
+			supportedModes[string(runtime.RuntimeContained)] = true
+		}
+		if b.Adapter.Kind != "" {
+			supportedModes[string(runtime.RuntimeAdapter)] = true
+		}
+	}
+	selected := runtime.Select(tmpl, runtime.Served{Placeholder: true, Adapter: true})
 
-	// Check gateway liveness.
+	// Check gateway and daemon liveness.
 	gatewayRunning := false
 	pidPath := paths.GatewayPID(env)
 	if _, running := gateway.IsRunning(pidPath); running {
 		gatewayRunning = true
 	}
+	_, daemonErr := control.NewClient(env)
+	daemonRunning := daemonErr == nil
 
-	allModes := []string{"gateway_typed", "gateway_sdk", "minted", "gateway_proxy"}
-	for _, m := range allModes {
+	for _, rm := range runtime.AllModes {
+		m := string(rm)
 		status := runtimeModeStatus{Mode: m}
 
 		inSupported := supportedModes[m]
-		preferred := m == preferredMode
+		preferred := rm == selected
 
 		var reason string
 		switch {
 		case !inSupported:
-			reason = fmt.Sprintf("not in %s runtime_support", provider)
+			reason = fmt.Sprintf("%s does not use the %s runtime", provider, m)
 			status.Available = false
-		case m == "gateway_typed" || m == "gateway_sdk" || m == "gateway_proxy":
+		case rm == runtime.RuntimeGateway:
 			if gatewayRunning {
 				reason = "gateway running"
 				if preferred {
@@ -434,7 +446,18 @@ func buildRuntimeDoctorReport(env llmcontext.Lookup, provider string) runtimeDoc
 				reason = "gateway not running: run 'keylatch gateway up'"
 				status.Available = false
 			}
-		case m == "minted":
+		case rm == runtime.RuntimePlaceholder, rm == runtime.RuntimeAdapter, rm == runtime.RuntimeContained:
+			if daemonRunning {
+				reason = "keylatchd running"
+				if preferred {
+					reason += " (preferred mode)"
+				}
+				status.Available = true
+			} else {
+				reason = "keylatchd not running: run 'keylatchd serve'"
+				status.Available = false
+			}
+		case rm == runtime.RuntimeMinted:
 			if preferred {
 				reason = "preferred mode — mint strategy available"
 			} else {
@@ -465,7 +488,7 @@ func newRunCmd() *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			mode := runtime.RuntimeMode(c.Flag("runtime").Value.String())
 			if mode == "" {
-				mode = templateRuntime(c.Context(), args)
+				mode = templateRuntime(args)
 			}
 			modeFlag, _ := c.Flags().GetString("mode")
 			approvalJWT := c.Flag("approval-jwt").Value.String()
@@ -487,16 +510,7 @@ func newRunCmd() *cobra.Command {
 				os.Exit(exitcode.RuntimeNotAvailable)
 			}
 
-			// Guard 1 (mode): validate that the requested runtime mode is available.
-			// This runs first so removed-mode errors take priority over bootstrap
-			// errors — the mode check is stateless and has no filesystem dependency.
-			if hint, removed := runtime.IsRemovedMode(string(mode)); removed {
-				cliErr := NewRuntimeNotAvailable("runtime mode %q has been removed: %s", mode, hint)
-				fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-				os.Exit(exitcode.RuntimeNotAvailable)
-			}
-
-			// A mode that does not exist (including every removed runtime) is a
+			// A mode that does not exist is a
 			// usage error; suggest the closest match on a typo.
 			if !isKnownMode(mode) {
 				suggestion := suggestMode(string(mode))
@@ -509,12 +523,13 @@ func newRunCmd() *cobra.Command {
 				os.Exit(exitcode.UserError)
 			}
 
-			// A tier is chosen and served by the daemon; with no daemon reachable
-			// the thin client never gets here, so a local run cannot honour one
-			// and must not quietly pick another.
-			if tier, _ := c.Flags().GetString("tier"); tier != "" {
+			// placeholder, adapter and contained are served by keylatchd; with no
+			// daemon reachable the thin client never gets here, so a local run
+			// cannot honour one and must not quietly pick another.
+			switch mode {
+			case runtime.RuntimePlaceholder, runtime.RuntimeAdapter, runtime.RuntimeContained:
 				if dry, _ := c.Flags().GetBool("dry-run"); !dry {
-					cliErr := NewRuntimeNotAvailable("--tier %s is served by keylatchd and no daemon answers; start it with `keylatchd serve`", tier)
+					cliErr := NewRuntimeNotAvailable("--runtime %s is served by keylatchd and no daemon answers; start it with `keylatchd serve`", mode)
 					fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
 					os.Exit(exitcode.RuntimeNotAvailable)
 				}
@@ -601,7 +616,7 @@ func newRunCmd() *cobra.Command {
 				os.Exit(code)
 			}
 
-			// No per-mode warning needed in v1.0.0 (direct_classic removed).
+			// No per-mode warning is needed here.
 
 			// Gate --allow in LLM sessions.
 			if len(rawAllows) > 0 && llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
@@ -682,28 +697,10 @@ func newRunCmd() *cobra.Command {
 				os.Exit(exitcode.UserError)
 			}
 
-			// Gateway/SDK drivers fail at Run() when the signing key is absent.
-			signingKey, _ := LoadGatewaySigningKey(env, false)
-			tokenStorePath := paths.GatewayTokens(env)
 			pidPath := paths.GatewayPID(env)
 
-			// Proxy server address for gateway_proxy mode.
-			proxyAddr, proxyAddrErr := proxyRunAddr(env)
-			if proxyAddrErr != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", proxyAddrErr)
-				os.Exit(exitcode.UserError)
-			}
-			proxySrv := &proxy.Server{Addr: proxyAddr}
-			// proxyLiveness reports whether the proxy daemon is running, based on ~/.keylatch/proxy.pid.
-			proxyLiveness := func() bool {
-				running, _, _ := proxyLiveness(env)
-				return running
-			}
-
-			// The support manifest excludes gateway_proxy from the supported
-			// runtime set
-			// — WithManifestGuard makes each unreachable regardless
-			// of runtime.Resolve's fallback hierarchy, so a denied or
+			// The support manifest gates the minted runtime: WithManifestGuard
+			// makes it unreachable when the build excludes it, so a denied or
 			// unavailable gateway can never fall back into a direct
 			// secret-injection mode.
 			supported := manifest.Current()
@@ -714,9 +711,6 @@ func newRunCmd() *cobra.Command {
 			defer auditCleanup()
 			drivers[string(runtime.RuntimeMinted)] = runner.WithManifestGuard(
 				runner.NewMintedDriver(mintedOpener(loadCLIConfig(c), audit.AsEmitter(auditLog))), supported, "minted")
-			drivers[string(runtime.RuntimeGatewayProxy)] = runner.WithManifestGuard(
-				runner.WithLivenessGuard(runner.NewProxyDriver(proxySrv, signingKey, tokenStorePath, ""), proxyLiveness, runner.ErrProxyNotRunning),
-				supported, "gateway_proxy")
 			dr := runner.DispatchRunner{
 				Guard:   runtimeGuard(),
 				Enforce: ciScopedEnforce(enforce.Decide),
@@ -832,9 +826,8 @@ func newRunCmd() *cobra.Command {
 					_ = closeAndZeroBackend(b)
 					os.Exit(exitcode.SecurityBlock)
 				}
-				if errors.Is(runErr, runtime.ErrModeRemoved) {
-					// removed mode returns exit 5 with hint.
-					fmt.Fprintf(c.ErrOrStderr(), "error: %v\n", runErr)
+				if errors.Is(runErr, runtime.ErrProviderUnavailable) {
+					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 					_ = closeAndZeroBackend(b)
 					os.Exit(exitcode.RuntimeNotAvailable)
 				}
@@ -884,10 +877,6 @@ func newRunCmd() *cobra.Command {
 						_ = closeAndZeroBackend(b)
 						os.Exit(exitcode.OperationFailed)
 					}
-				} else if errors.Is(runErr, runner.ErrProxyNotRunning) {
-					fmt.Fprintln(c.ErrOrStderr(), runErr.Error())
-					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.OperationFailed)
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 					_ = closeAndZeroBackend(b)
@@ -913,10 +902,9 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().String("approval-jwt", "", "approval JWT for runtime modes that require approval")
 	cmd.Flags().StringArray("allow", nil, "allow this command prefix for this run only; repeat or comma-separate (blocked in LLM sessions)")
 	cmd.Flags().Bool("no-daemon-start", false, "do not auto-start keylatchd if it is not running")
-	cmd.Flags().String("tier", "", "delivery tier D2 to D5; served through a running keylatchd (D5 runs the command in the Keylatch sandbox with the real value)")
-	cmd.Flags().String("target", "", "D4: database host:port the connection's adapter hosts cover")
-	cmd.Flags().String("db-user", "", "D4: database role the adapter authenticates as (default postgres)")
-	cmd.Flags().String("database", "", "D4: database used when the client names none (default postgres)")
+	cmd.Flags().String("target", "", "adapter runtime: database host:port the connection's adapter hosts cover")
+	cmd.Flags().String("db-user", "", "adapter runtime: database role the adapter authenticates as (default postgres)")
+	cmd.Flags().String("database", "", "adapter runtime: database used when the client names none (default postgres)")
 	cmd.Flags().Bool("dry-run", false, "show what would be injected and executed without running the command")
 	cmd.Flags().Bool("json", false, "output dry-run plan as JSON (requires --dry-run)")
 	cmd.Flags().Bool("clean-env", false, "exec the child with a minimal env (PATH, HOME, USER, SHELL, TERM, LANG + injected vars)")
@@ -1026,7 +1014,7 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 
 	// Build the env_added list (names only — no real values for sensitive vars).
 	switch mode {
-	case runtime.RuntimeGatewayTyped, runtime.RuntimeGatewaySDK:
+	case runtime.RuntimeGateway:
 		gatewayAddr, addrErr := gatewayRunAddr(env)
 		if addrErr != nil {
 			fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", addrErr)
@@ -1042,11 +1030,8 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 			plan.EnvAdded = append(plan.EnvAdded, rule.EnvVar+"=<would-be-minted scoped token>")
 		}
 		plan.EnvAdded = append(plan.EnvAdded, "KEYLATCH_RUNTIME="+string(mode))
-	case runtime.RuntimeGatewayProxy:
-		plan.EnvAdded = append(plan.EnvAdded,
-			"KEYLATCH_GATEWAY_TOKEN=<would-be-issued scope:"+tmpl.Provider+".*, ttl:1h>",
-			"KEYLATCH_RUNTIME="+string(mode),
-		)
+	case runtime.RuntimePlaceholder, runtime.RuntimeAdapter, runtime.RuntimeContained:
+		plan.EnvAdded = append(plan.EnvAdded, "KEYLATCH_RUNTIME="+string(mode))
 	}
 
 	// if operating mode enables canary injection, include canary var in env_added.
@@ -1258,36 +1243,20 @@ func gatewayRunAddr(env llmcontext.Lookup) (string, error) {
 	return "127.0.0.1:7878", nil
 }
 
-// proxyRunAddr resolves the proxy listen address.
-// Priority: KEYLATCH_PROXY_ADDR env var → 127.0.0.1:7879 default.
-// Returns a clear error if KEYLATCH_PROXY_ADDR is set but not valid host:port.
-func proxyRunAddr(env llmcontext.Lookup) (string, error) {
-	if v := env("KEYLATCH_PROXY_ADDR"); v != "" {
-		if err := validateHostPort(v); err != nil {
-			return "", fmt.Errorf("KEYLATCH_PROXY_ADDR: %w", err)
-		}
-		return v, nil
-	}
-	return "127.0.0.1:7879", nil
-}
-
-// templateRuntime is the mode the connection's template prefers. An unknown
-// connection or an unresolvable template keeps the gateway default so the
-// usual not-found errors come from the later checks.
-func templateRuntime(ctx context.Context, args []string) runtime.RuntimeMode {
+// templateRuntime is the mode runtime.Select picks for the connection when
+// the process serves neither placeholders nor adapters. An unknown connection
+// or an unresolvable template keeps the gateway default so the usual
+// not-found errors come from the later checks.
+func templateRuntime(args []string) runtime.RuntimeMode {
 	conn, _, err := parseRunArgs(args)
 	if err != nil || conn == "" {
-		return runtime.RuntimeGatewayTyped
+		return runtime.RuntimeGateway
 	}
 	tmpl, err := registry.Get(conn)
 	if err != nil {
-		return runtime.RuntimeGatewayTyped
+		return runtime.RuntimeGateway
 	}
-	d, err := runtime.Resolve(ctx, runtime.ResolveRequest{ConnectionSlug: conn}, tmpl)
-	if err != nil {
-		return runtime.RuntimeGatewayTyped
-	}
-	return d.Mode
+	return runtime.Select(tmpl, runtime.Served{})
 }
 
 // mapCustomConfig converts a config.CustomModeConfig pointer to a

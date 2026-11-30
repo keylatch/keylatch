@@ -125,8 +125,8 @@ func RegisterTools(s *sdkmcp.Server, store connections.Store, dispatch runner.Di
 	s.AddTool(
 		&sdkmcp.Tool{
 			Name:        "keylatch_explain",
-			Description: "Explain whether a keylatch_run would be allowed and how its secret would be delivered, without running anything: delivery tier, approval need, hosts, scope, containment and residual risk. Reads policy only and returns no secret values.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"provider":{"type":"string"},"account":{"type":"string"},"command":{},"cwd":{"type":"string"},"tier":{"type":"string"}},"required":["provider","command"]}`),
+			Description: "Explain whether a keylatch_run would be allowed and how its secret would be delivered, without running anything: runtime, approval need, hosts, scope, containment and residual risk. Reads policy only and returns no secret values.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"provider":{"type":"string"},"account":{"type":"string"},"command":{},"cwd":{"type":"string"},"runtime":{"type":"string"}},"required":["provider","command"]}`),
 		},
 		makeExplainHandler(explainer),
 	)

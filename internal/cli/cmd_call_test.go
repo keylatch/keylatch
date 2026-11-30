@@ -140,7 +140,7 @@ func TestCall_ParamFlag(t *testing.T) {
 func TestCall_RuntimeOverride(t *testing.T) {
 	callTestSetup(t)
 
-	out, errOut := runCallCmd(t, "openai", "--list", "--runtime", "gateway_typed")
+	out, errOut := runCallCmd(t, "openai", "--list", "--runtime", "gateway")
 	_ = errOut
 	// Should not error on the runtime flag itself.
 	if strings.Contains(out, "unknown flag") {

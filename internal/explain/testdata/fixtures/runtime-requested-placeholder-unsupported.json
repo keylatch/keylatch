@@ -1,5 +1,5 @@
 {
-  "description": "typed runtime denied for agents, sdk runtime still allowed",
+  "description": "a runtime the build does not support",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -14,10 +14,7 @@
         ],
         "capabilities": [
           "inject"
-        ],
-        "llm_sessions": {
-          "gateway_typed": "deny"
-        }
+        ]
       }
     ]
   },
@@ -28,14 +25,12 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "gateway_sdk"
+      "gateway"
     ],
-    "typed_actions": true
+    "actions": true
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "gateway_sdk"
+    "gateway"
   ],
   "request": {
     "actor": "claude-code",
@@ -46,6 +41,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": ""
+    "runtime": "placeholder"
   }
 }

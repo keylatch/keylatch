@@ -4,18 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
-	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
 )
 
@@ -63,25 +60,6 @@ func cdWaitFor(t *testing.T, what string, cond func() bool) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-}
-
-func TestProxyUp_UnavailableBuildWritesNothing(t *testing.T) {
-	dir := cdIsolate(t)
-	port := freePort(t)
-	r := cdExec(t, newProxyUpCmd(), nil, "--port="+strconv.Itoa(port))
-	if r.e == nil || !strings.Contains(r.e.Error(), ErrProxyUnsupported.Error()) || caExitCode(r.e) != exitcode.RuntimeNotAvailable {
-		t.Fatalf("err = %v", r.e)
-	}
-	for _, f := range []string{proxyPIDPathFromDir(dir), proxyStatePathFromDir(dir)} {
-		if _, err := os.Stat(f); !os.IsNotExist(err) {
-			t.Fatalf("%s must not be written when the proxy is unavailable", f)
-		}
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-	if err != nil {
-		t.Fatalf("an unavailable proxy must not hold the port: %v", err)
-	}
-	_ = ln.Close()
 }
 
 func TestProxyDown_CorruptPIDFile(t *testing.T) {

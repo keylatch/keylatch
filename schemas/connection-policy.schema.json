@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://keylatch.dev/schemas/connection-policy.schema.json",
   "title": "Keylatch connection policy",
-  "description": "Who may use one connection, and how: which caller kinds, under which runtimes and executables, in which delivery tiers, toward which hosts, with which filesystem and egress, and with what approval. A connection with no entry for a caller kind is unusable by that kind: everything not allowed is denied. Unknown keys are rejected so that nothing a policy author writes is silently ignored.",
+  "description": "Who may use one connection, and how: which caller kinds, under which runtimes and executables, toward which hosts, with which filesystem and egress, and with what approval. A connection with no entry for a caller kind is unusable by that kind: everything not allowed is denied. Unknown keys are rejected so that nothing a policy author writes is silently ignored.",
   "type": "object",
   "required": ["schema_version", "connection"],
   "additionalProperties": false,
@@ -67,7 +67,7 @@
       }
     },
     "commands": {
-      "description": "Argv patterns, matched against the executable a command resolves to. A matched command can narrow the tiers and set the approval; with exe_sha256 and an executable only root can write, it runs at D5 without an approval.",
+      "description": "Argv patterns, matched against the executable a command resolves to. A matched command can narrow the runtimes and set the approval; with exe_sha256 and an executable only root can write, it runs contained without an approval.",
       "type": "array",
       "items": {
         "type": "object",
@@ -80,7 +80,7 @@
             "items": { "type": "string", "maxLength": 512 },
             "minItems": 1
           },
-          "tiers": { "$ref": "#/$defs/tiers" },
+          "runtimes": { "$ref": "#/$defs/runtimes" },
           "approval": { "$ref": "#/$defs/approval" },
           "exe_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
         }
@@ -123,16 +123,16 @@
       "items": { "type": "string", "minLength": 1, "maxLength": 1024 },
       "uniqueItems": true
     },
-    "tiers": {
-      "description": "Delivery tiers D1 (action) to D6 (uncontained raw value). D6 is for human callers only.",
+    "runtimes": {
+      "description": "Runtime modes: gateway, placeholder, adapter, minted and contained. raw hands out an uncontained value and is for human callers only.",
       "type": "array",
-      "items": { "enum": ["D1", "D2", "D3", "D4", "D5", "D6"] },
+      "items": { "enum": ["gateway", "placeholder", "adapter", "minted", "contained", "raw"] },
       "minItems": 1,
       "uniqueItems": true
     },
     "approval": {
-      "description": "auto: no approval. ask: a human approves each run. auto_if_contained: containment is the approval for D1 to D4; D5 needs one unless the command is pinned. presence_for_D6: automatic below D6. presence: a human present at the machine confirms.",
-      "enum": ["auto", "ask", "auto_if_contained", "presence_for_D6", "presence"]
+      "description": "auto: no approval. ask: a human approves each run. auto_if_contained: containment is the approval for every runtime but contained, which needs one unless the command is pinned. presence: a human present at the machine confirms.",
+      "enum": ["auto", "ask", "auto_if_contained", "presence"]
     },
     "callerRule": {
       "oneOf": [
@@ -144,11 +144,8 @@
           "properties": {
             "allow": { "type": "boolean" },
             "runtimes": {
-              "description": "Runtimes the caller may use. Omitted means any. A request with no runtime, such as call, is not covered by an entry that lists runtimes.",
-              "type": "array",
-              "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-              "minItems": 1,
-              "uniqueItems": true
+              "description": "Runtimes the caller may use. Omitted selects gateway, placeholder, adapter and minted for agent and host callers, contained as well for service callers and raw as well for human callers. A request with no runtime, such as call, is not covered by an entry that lists runtimes.",
+              "$ref": "#/$defs/runtimes"
             },
             "exe": {
               "description": "Executables a run may start, matched against the command exactly as written: a bare name such as python3 does not cover /tmp/x/python3. Not checked for requests without a command, such as gateway calls.",
@@ -163,10 +160,6 @@
               "items": { "type": "string", "pattern": "^[A-Za-z0-9:_.\\\\@-]+\\.service$" },
               "minItems": 1,
               "uniqueItems": true
-            },
-            "tiers": {
-              "description": "Delivery tiers this kind may use. Omitted selects D1 to D4 for agent and host callers, D1 to D5 for service callers and D1 to D6 for human callers.",
-              "$ref": "#/$defs/tiers"
             },
             "approval": { "$ref": "#/$defs/approval" },
             "ttl": {

@@ -27,6 +27,7 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/machinecert"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -321,7 +322,7 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 	// The policy decides every machine call like any other: the connection's
 	// document must list machine callers, and the domain is the namespace.
 	if d := enforce.New(part.env).Decide(ctx, enforce.Request{
-		Connection: c.Connection, Action: "call", Caller: callerkind.Machine, Namespace: rec.Domain, Tier: "D2",
+		Connection: c.Connection, Action: "call", Caller: callerkind.Machine, Namespace: rec.Domain, Runtime: string(policy.RuntimeGateway),
 	}); !d.Allow || d.ApprovalRequired || d.Approval == "ask" || d.Approval == "presence" {
 		reason := d.Reason
 		if reason == "" {

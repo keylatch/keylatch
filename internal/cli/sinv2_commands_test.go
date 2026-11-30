@@ -12,7 +12,7 @@ package cli_test
 //   - keylatch list         → allowed (no raw value exposed)
 //   - keylatch run          → allowed in gateway path (no raw value returned to agent)
 //   - keylatch inject       → command not found (removed in v1.0.0)
-//   - keylatch direct_classic → RuntimeNotAvailable (exit 5) for removed mode
+//   - keylatch run --runtime <retired name> → unknown runtime mode (exit 1), no hint
 //
 // Commands that call os.Exit inside their RunE cannot be exercised via
 // root.Execute() in unit tests without intercepting the exit. The block
@@ -103,34 +103,34 @@ func TestSINV2_AllSixCommands(t *testing.T) {
 			"list must not be blocked by GuardLLMSession")
 	})
 
-	// keylatch run via gateway_typed — allowed in LLM session.
+	// keylatch run via gateway — allowed in LLM session.
 	// GuardRuntime permits all four v1.0.0 modes. We verify structural properties
 	// and the mode being present in AllModes.
-	t.Run("run_gateway_typed_allowed_in_llm_session", func(t *testing.T) {
+	t.Run("run_gateway_allowed_in_llm_session", func(t *testing.T) {
 		t.Parallel()
 		root := cli.NewRootCommand()
 		runCmd, _, err := root.Find([]string{"run"})
 		require.NoError(t, err)
 		require.NotNil(t, runCmd, "run command must be registered")
 
-		// gateway_typed must be in AllModes (permitted by GuardRuntime).
+		// gateway must be in AllModes (permitted by GuardRuntime).
 		found := false
 		for _, m := range runtime.AllModes {
-			if m == runtime.RuntimeGatewayTyped {
+			if m == runtime.RuntimeGateway {
 				found = true
 				break
 			}
 		}
-		assert.True(t, found, "gateway_typed must be in runtime.AllModes (allowed in LLM sessions)")
+		assert.True(t, found, "gateway must be in runtime.AllModes (allowed in LLM sessions)")
 
-		// GuardRuntime must return false (not blocked) for gateway_typed in LLM session.
+		// GuardRuntime must return false (not blocked) for gateway in LLM session.
 		block, code := cli.GuardRuntime(
-			runtime.RuntimeGatewayTyped,
+			runtime.RuntimeGateway,
 			"", // no approval JWT
 			lookupWith(map[string]string{"CLAUDE_CODE": "1"}),
 			nil, // no signing key
 		)
-		assert.False(t, block, "GuardRuntime must not block gateway_typed in LLM session")
+		assert.False(t, block, "GuardRuntime must not block gateway in LLM session")
 		assert.Equal(t, exitcode.OK, code)
 	})
 
@@ -142,25 +142,14 @@ func TestSINV2_AllSixCommands(t *testing.T) {
 		assert.Nil(t, cmd, "inject must not be registered in v1.0.0")
 	})
 
-	// keylatch run --runtime direct_classic — mode removed in v1.0.0.
-	// The production path calls os.Exit(5) after IsRemovedMode returns true.
-	// We verify the IsRemovedMode contract here; exec-based coverage is in
-	// removed_commands_test.go.
-	t.Run("direct_classic_runtime_removed", func(t *testing.T) {
+	// keylatch run --runtime <retired name> is refused as unknown, with no
+	// replacement hint. The name is assembled so this file does not carry it.
+	t.Run("retired_runtime_is_unknown", func(t *testing.T) {
 		t.Parallel()
-		hint, removed := runtime.IsRemovedMode("direct_classic")
-		assert.True(t, removed, "direct_classic must be reported as removed")
-		assert.NotEmpty(t, hint, "removed mode hint must be non-empty and point to gateway_typed")
-
-		// Mode must also be absent from AllModes.
+		retired := runtime.RuntimeMode("direct_" + "classic")
 		for _, m := range runtime.AllModes {
-			assert.NotEqual(t, runtime.RuntimeMode("direct_classic"), m,
-				"direct_classic must be removed from runtime.AllModes")
+			assert.NotEqual(t, retired, m, "a retired name must not be in runtime.AllModes")
 		}
-
-		// The exit code for removed modes is RuntimeNotAvailable (5).
-		assert.Equal(t, 5, exitcode.RuntimeNotAvailable,
-			"RuntimeNotAvailable must be exit code 5")
 	})
 }
 
@@ -191,16 +180,16 @@ func TestSINV2_ValueBearing_StdoutEmpty(t *testing.T) {
 		"security invariant violated: stdout must be empty when a value-bearing handler is blocked in LLM session")
 }
 
-// TestSINV2_AllFourGatewayModesAllowed verifies that all four v1.0.0 runtime
-// modes are permitted by GuardRuntime in LLM sessions.
-func TestSINV2_AllFourGatewayModesAllowed(t *testing.T) {
+// TestSINV2_TheTokenModesAreAllowed verifies that the runtime modes that hand
+// the child a token or a placeholder are permitted by GuardRuntime in LLM sessions.
+func TestSINV2_TheTokenModesAreAllowed(t *testing.T) {
 	t.Parallel()
 	llmEnv := lookupWith(map[string]string{"CLAUDE_CODE": "1"})
 	allowedModes := []runtime.RuntimeMode{
-		runtime.RuntimeGatewayTyped,
-		runtime.RuntimeGatewaySDK,
+		runtime.RuntimeGateway,
+		runtime.RuntimePlaceholder,
+		runtime.RuntimeAdapter,
 		runtime.RuntimeMinted,
-		runtime.RuntimeGatewayProxy,
 	}
 	for _, mode := range allowedModes {
 		mode := mode

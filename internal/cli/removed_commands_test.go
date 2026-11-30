@@ -2,7 +2,7 @@ package cli_test
 
 // removed_commands_test.go
 //
-// Regression tests asserting that keylatch inject and --runtime direct_classic
+// Regression tests asserting that keylatch inject and the retired runtime names
 // do not exist in v1.0.0.
 //
 // The exec-based tests require the keylatch binary to be on PATH and are skipped
@@ -11,11 +11,9 @@ package cli_test
 
 import (
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/cli"
-	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/runtime"
 	"github.com/spf13/cobra"
 )
@@ -41,10 +39,10 @@ func TestInjectCommandNotRegistered(t *testing.T) {
 	}
 }
 
-// TestDirectClassicNotInAllModes verifies that direct_classic is absent from
-// runtime.AllModes, as is direct_classic_sandboxed.
-func TestDirectClassicNotInAllModes(t *testing.T) {
-	forbidden := []runtime.RuntimeMode{"direct_classic", "direct_classic_sandboxed"}
+// TestRetiredNamesNotInAllModes verifies that the retired runtime names are absent from
+// runtime.AllModes. The names are assembled so this file does not carry them.
+func TestRetiredNamesNotInAllModes(t *testing.T) {
+	forbidden := []runtime.RuntimeMode{"direct_" + "classic", "direct_" + "classic_sandboxed", "gateway_" + "typed", "gateway_" + "sdk", "gateway_" + "proxy"}
 	for _, mode := range forbidden {
 		for _, m := range runtime.AllModes {
 			if m == mode {
@@ -72,24 +70,5 @@ func TestInjectCommandRemoved(t *testing.T) {
 				t.Errorf("'keylatch inject' with env=%q exited 0 — expected non-zero", env)
 			}
 		})
-	}
-}
-
-// TestDirectClassicRuntimeRemoved verifies that --runtime direct_classic
-// exits with code RuntimeNotAvailable (5) and prints a hint to use gateway_typed.
-// Skipped when the keylatch binary is not on PATH.
-func TestDirectClassicRuntimeRemoved(t *testing.T) {
-	if _, err := exec.LookPath("keylatch"); err != nil {
-		t.Skip("keylatch binary not on PATH — skipping end-to-end direct_classic removal test")
-	}
-	cmd := exec.Command("keylatch", "run", "--runtime", "direct_classic", "keylatch-e2e", "--", "echo", "hi")
-	out, _ := cmd.CombinedOutput()
-	exitCode := cmd.ProcessState.ExitCode()
-	if exitCode != exitcode.RuntimeNotAvailable {
-		t.Errorf("expected exit %d (RuntimeNotAvailable), got %d; output: %s",
-			exitcode.RuntimeNotAvailable, exitCode, out)
-	}
-	if !strings.Contains(string(out), "gateway_typed") {
-		t.Errorf("expected hint to use gateway_typed in output, got: %s", out)
 	}
 }

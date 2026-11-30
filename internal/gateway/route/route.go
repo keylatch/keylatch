@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/registry"
@@ -84,11 +85,11 @@ type Router struct {
 
 // Compile builds a Router from a slice of ConnectionTemplates.
 //
-// For each template with RuntimeSupport.Preferred in {gateway_typed, gateway_sdk}:
+// For each template whose RuntimeSupport prefers or lists the gateway runtime:
 //
 //	For each GatewayAction:
 //	  - path = "/api/<provider>/<action.Name>"
-//	  - SDK path = "/sdk/<provider>" + sdk_path (only for gateway_sdk templates)
+//	  - SDK path = "/sdk/<provider>" + sdk_path (only for templates that declare SDK routes)
 //	  - Method = action.Method (default "POST")
 //	  - UpstreamHost = from template's TestStrategy endpoint URL host
 //	  - UpstreamPath = from template's TestStrategy endpoint URL path
@@ -108,22 +109,10 @@ func Compile(templates []registry.ConnectionTemplate) (*Router, error) {
 		}
 
 		// Only compile gateway-supporting templates.
-		pref := tmpl.RuntimeSupport.Preferred
-		if pref != registry.RuntimeGatewayTyped &&
-			pref != registry.RuntimeGatewaySDK &&
-			pref != registry.RuntimeGatewayProxy {
-			// Also include if Supported list contains a gateway mode.
-			hasGateway := false
-			for _, m := range tmpl.RuntimeSupport.Supported {
-				if m == registry.RuntimeGatewayTyped || m == registry.RuntimeGatewaySDK {
-					hasGateway = true
-					break
-				}
-			}
-			if !hasGateway {
-				continue
-			}
+		if !supportsGateway(tmpl) {
+			continue
 		}
+		isSDK := tmpl.HasSDKRoutes()
 
 		// Parse upstream host and path from TestStrategy endpoint.
 		upstreamHost, upstreamPath := parseEndpoint(tmpl.TestStrategy.Endpoint)
@@ -187,8 +176,8 @@ func Compile(templates []registry.ConnectionTemplate) (*Router, error) {
 			key := method + " " + path
 			r.routes[key] = route
 
-			// SDK path for gateway_sdk templates.
-			if pref == registry.RuntimeGatewaySDK || isSDKSupported(tmpl) {
+			// SDK path for templates that declare SDK routes.
+			if isSDK {
 				// The SDK appends its own path to the provider mount point.
 				sdkPath := action.SDKPath
 				if sdkPath == "" {
@@ -207,7 +196,6 @@ func Compile(templates []registry.ConnectionTemplate) (*Router, error) {
 		// synthesise a default route from capabilities.
 		if len(tmpl.GatewayActions) == 0 {
 			upHost, upPath := parseEndpoint(tmpl.TestStrategy.Endpoint)
-			isSDK := pref == registry.RuntimeGatewaySDK || isSDKSupported(tmpl)
 			for _, cap := range tmpl.Capabilities {
 				actionName := strings.ReplaceAll(cap.Name, " ", "_")
 				path := "/api/" + tmpl.Provider + "/" + actionName
@@ -229,7 +217,7 @@ func Compile(templates []registry.ConnectionTemplate) (*Router, error) {
 				}
 				r.routes["POST "+path] = rt
 
-				// Also register SDK path for gateway_sdk templates.
+				// Also register SDK path for templates that declare SDK routes.
 				if isSDK {
 					sdkPath := "/sdk/" + tmpl.Provider + "/v1/" + actionName
 					rtSDK := *rt
@@ -398,14 +386,11 @@ func parseEndpoint(endpoint string) (host, path string) {
 	return u.Host, u.Path
 }
 
-// isSDKSupported returns true if the template supports gateway_sdk in its Supported list.
-func isSDKSupported(tmpl registry.ConnectionTemplate) bool {
-	for _, m := range tmpl.RuntimeSupport.Supported {
-		if m == registry.RuntimeGatewaySDK {
-			return true
-		}
-	}
-	return false
+// supportsGateway reports whether the template prefers the gateway runtime or
+// lists it as supported.
+func supportsGateway(tmpl registry.ConnectionTemplate) bool {
+	return tmpl.Unavailable == "" && (tmpl.RuntimeSupport.Preferred == registry.RuntimeGateway ||
+		slices.Contains(tmpl.RuntimeSupport.Supported, registry.RuntimeGateway))
 }
 
 // vaultSecretRef returns the vault lookup path for the template's primary credential.

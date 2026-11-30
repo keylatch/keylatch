@@ -193,7 +193,7 @@ func TestYAMLPolicyImportThroughBroker(t *testing.T) {
 	f := &fakeBroker{}
 	useFakeBroker(t, f)
 	file := filepath.Join(t.TempDir(), "policy.yaml")
-	src := "schema_version: 2\nconnections:\n  app-local:\n    callers:\n      agent: { tiers: [D1, D3], approval: auto }\n"
+	src := "schema_version: 2\nconnections:\n  app-local:\n    callers:\n      agent: { runtimes: [gateway, placeholder], approval: auto }\n"
 	if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}

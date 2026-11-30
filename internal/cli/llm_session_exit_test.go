@@ -114,9 +114,9 @@ func TestPolicyAllowRejectsUnknownRuntime(t *testing.T) {
 	}
 	before, _ := os.ReadFile(policyPath)
 	code, _, errOut := cdRunChild(t, true, []string{"KEYLATCH_POLICY_PATH=" + policyPath},
-		"policy", "allow", "claude", "openai", "--runtime", "direct_classic_sandboxed")
+		"policy", "allow", "claude", "openai", "--runtime", "no-such-runtime")
 	if code == exitcode.OK {
-		t.Fatalf("policy allow with a removed runtime must fail (stderr %q)", errOut)
+		t.Fatalf("policy allow with an unknown runtime must fail (stderr %q)", errOut)
 	}
 	if !strings.Contains(errOut, "not a valid runtime mode") {
 		t.Fatalf("stderr %q missing runtime rejection", errOut)

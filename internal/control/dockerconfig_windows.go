@@ -9,7 +9,7 @@ import (
 )
 
 // withDockerConfig refuses a Docker credential store session: the helper
-// wrapper is a shell script and the placeholder tier is not served on Windows.
+// wrapper is a shell script and the placeholder runtime is not served on Windows.
 func withDockerConfig(session *runner.SessionEnv, _ string) (string, func(), error) {
 	for _, e := range session.Set {
 		if e.Value == runner.DockerConfigPlaceholder {

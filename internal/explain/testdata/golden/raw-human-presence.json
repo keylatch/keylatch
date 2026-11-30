@@ -2,9 +2,7 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "approval",
-  "tier": "D6",
-  "tier_name": "uncontained_raw",
-  "runtime": "direct_classic",
+  "runtime": "raw",
   "child_location": "unsandboxed",
   "containment": {
     "verdict": "uncontained",
@@ -38,37 +36,28 @@
   },
   "reasons": [
     "allowed by policy rule r1",
-    "strongest eligible tier D6 (uncontained_raw) via runtime direct_classic",
+    "strongest eligible runtime raw",
     "uncontained raw delivery needs approval with presence"
   ],
-  "rejected_tiers": [
+  "rejected_runtimes": [
     {
-      "tier": "D1",
-      "tier_name": "typed_action",
-      "why": "typed actions run without a child process; use keylatch call"
+      "runtime": "gateway",
+      "why": "no rule matches request"
     },
     {
-      "tier": "D2",
-      "tier_name": "gateway_session",
-      "why": "no rule matches request; runtime gateway_sdk is not supported in this build"
-    },
-    {
-      "tier": "D3",
-      "tier_name": "placeholder_substitution",
+      "runtime": "placeholder",
       "why": "runtime placeholder is not supported in this build"
     },
     {
-      "tier": "D4",
-      "tier_name": "protocol_adapter",
+      "runtime": "adapter",
       "why": "runtime adapter is not supported in this build"
     },
     {
-      "tier": "D5",
-      "tier_name": "contained_raw",
+      "runtime": "contained",
       "why": "runtime contained is not supported in this build"
     }
   ],
-  "residual_risk": "The real secret is in an uncontained process running as the user. Anything the child executes can read, store or send it; only a person at a terminal should choose this tier.",
+  "residual_risk": "The real secret is in an uncontained process running as the user. Anything the child executes can read, store or send it; only a person at a terminal should choose this runtime.",
   "policy": {
     "mode": "enforcing",
     "default_deny": true

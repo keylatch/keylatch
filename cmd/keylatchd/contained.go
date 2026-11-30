@@ -13,7 +13,7 @@ import (
 // always read-only.
 var toolchainCaches = []string{".cache/pnpm", ".npm", "go/pkg/mod", ".cargo/registry", ".cache/pip", ".gradle/caches"}
 
-// newContained wires tier D5: the daemon's own keylatch binary is the sandbox
+// newContained wires the contained runtime: the daemon's own keylatch binary is the sandbox
 // helper, secret values come from the configured backend, and each run's
 // private directories live in the daemon's state directory.
 func newContained(socket, keylatchBin string, res vaultResolver) *control.ContainedConfig {

@@ -1,5 +1,5 @@
 // Command controld is a control-socket daemon for the containment tests. It
-// serves the daemon-served verbs and tier D2 like keylatchd, but records its
+// serves the daemon-served verbs and the gateway runtime like keylatchd, but records its
 // audit events in a plain file so tests can read them.
 package main
 

@@ -46,9 +46,9 @@ storage_path_tpl: "{{.StoragePathTpl}}"
 trust_level: 1
 
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
   supported:
-    - gateway_typed
+    - gateway
 
 capabilities:
   - name: TODO.capability

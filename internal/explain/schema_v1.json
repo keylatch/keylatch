@@ -8,17 +8,7 @@
     { "$ref": "#/$defs/policy" }
   ],
   "$defs": {
-    "tier": { "enum": ["D1", "D2", "D3", "D4", "D5", "D6"] },
-    "tierName": {
-      "enum": [
-        "typed_action",
-        "gateway_session",
-        "placeholder_substitution",
-        "protocol_adapter",
-        "contained_raw",
-        "uncontained_raw"
-      ]
-    },
+    "runtime": { "enum": ["gateway", "placeholder", "adapter", "contained", "raw"] },
     "binding": {
       "type": "object",
       "additionalProperties": false,
@@ -46,17 +36,15 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "schema_version", "kind", "decision", "tier", "tier_name", "runtime",
+        "schema_version", "kind", "decision", "runtime",
         "child_location", "containment", "approval", "request", "hosts", "scope",
-        "reasons", "rejected_tiers", "residual_risk", "policy"
+        "reasons", "rejected_runtimes", "residual_risk", "policy"
       ],
       "properties": {
         "schema_version": { "const": 1 },
         "kind": { "const": "run" },
         "decision": { "enum": ["allow", "approval", "deny"] },
-        "tier": { "oneOf": [{ "$ref": "#/$defs/tier" }, { "type": "null" }] },
-        "tier_name": { "oneOf": [{ "$ref": "#/$defs/tierName" }, { "type": "null" }] },
-        "runtime": { "type": ["string", "null"] },
+        "runtime": { "oneOf": [{ "$ref": "#/$defs/runtime" }, { "type": "null" }] },
         "child_location": { "enum": ["caller", "keylatch_sandbox", "unsandboxed", "none"] },
         "containment": {
           "type": "object",
@@ -103,15 +91,14 @@
           }
         },
         "reasons": { "type": "array", "items": { "type": "string" } },
-        "rejected_tiers": {
+        "rejected_runtimes": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["tier", "tier_name", "why"],
+            "required": ["runtime", "why"],
             "properties": {
-              "tier": { "$ref": "#/$defs/tier" },
-              "tier_name": { "$ref": "#/$defs/tierName" },
+              "runtime": { "$ref": "#/$defs/runtime" },
               "why": { "type": "string" },
               "code": { "enum": ["no_binding"] },
               "fix": { "type": "string" }
@@ -134,7 +121,7 @@
           "additionalProperties": false,
           "required": ["code", "message"],
           "properties": {
-            "code": { "enum": ["unknown_connection", "invalid_request", "tier_unavailable"] },
+            "code": { "enum": ["unknown_connection", "invalid_request", "runtime_unavailable"] },
             "message": { "type": "string" }
           }
         }
@@ -171,23 +158,21 @@
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["connection", "known", "hosts", "tiers"],
+                  "required": ["connection", "known", "hosts", "runtimes"],
                   "properties": {
                     "connection": { "type": "string" },
                     "known": { "type": "boolean" },
                     "hosts": { "type": "array", "items": { "type": "string" } },
                     "binding": { "$ref": "#/$defs/binding" },
-                    "tiers": {
+                    "runtimes": {
                       "type": "array",
                       "items": {
                         "type": "object",
                         "additionalProperties": false,
-                        "required": ["tier", "tier_name", "status", "runtime", "restricted", "why"],
+                        "required": ["runtime", "status", "restricted", "why"],
                         "properties": {
-                          "tier": { "$ref": "#/$defs/tier" },
-                          "tier_name": { "$ref": "#/$defs/tierName" },
+                          "runtime": { "$ref": "#/$defs/runtime" },
                           "status": { "enum": ["allowed", "approval", "denied", "unavailable"] },
-                          "runtime": { "type": "string" },
                           "restricted": { "type": "boolean" },
                           "why": { "type": "string" },
                           "code": { "enum": ["no_binding"] },

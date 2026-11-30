@@ -15,7 +15,7 @@ import (
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
-// partitionSessions are the tier D3 (placeholder) and D4 (adapter) managers of
+// partitionSessions are the placeholder and adapter runtime managers of
 // one partition. Their swap proxies and protocol adapters run in the broker
 // account, so the real value and the session CA key live in broker memory and
 // never reach a user-owned process. The child gets placeholders and trusts the
@@ -27,14 +27,14 @@ type partitionSessions struct {
 }
 
 // newPartitionSessions builds the managers over the partition's own store. A
-// manager that cannot start is left nil: that tier is then refused for the
+// manager that cannot start is left nil: that runtime is then refused for the
 // partition instead of the whole partition failing.
 func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *partitionSessions {
 	resolver := storeResolver{store: store}
 	var ps partitionSessions
 	var err error
 	if ps.placeholders, err = placeholder.NewManager(placeholder.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream}); err != nil {
-		slog.Warn("placeholder tier unavailable for partition", "uid", uid, "error", err)
+		slog.Warn("placeholder runtime unavailable for partition", "uid", uid, "error", err)
 	}
 	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS}); err != nil {
 		slog.Warn("protocol adapters unavailable for partition", "uid", uid, "error", err)

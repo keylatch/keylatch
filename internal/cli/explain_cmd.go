@@ -34,7 +34,7 @@ func newExplainCmd() *cobra.Command {
 		Short: "Explain whether a run is allowed and how its secret would be delivered",
 		Long: `Explain answers "may this run, and how?" without running anything.
 
-It reports the delivery tier that would be chosen, whether approval is needed,
+It reports the runtime that would be chosen, whether approval is needed,
 the hosts and scope that apply, where the child process runs and the residual
 risk. It never reads or prints secret values. Use --json for the stable,
 versioned document that host guards consume; 'keylatch explain schema' prints
@@ -60,14 +60,14 @@ func newExplainRunCmd() *cobra.Command {
 				actorName = actor.Infer(lookup).Name
 			}
 			cwd, _ := c.Flags().GetString("cwd")
-			tier, _ := c.Flags().GetString("tier")
+			runtimeMode, _ := c.Flags().GetString("runtime")
 			rep, err := explainRun(c.Context(), explain.Request{
 				Actor:      actorName,
 				LLMSession: llmcontext.IsLLMSession(lookup),
 				Connection: connection,
 				Argv:       argv,
 				CWD:        cwd,
-				Tier:       tier,
+				Runtime:    runtimeMode,
 			})
 			if err != nil {
 				return err
@@ -80,7 +80,7 @@ func newExplainRunCmd() *cobra.Command {
 	}
 	cmd.Flags().String("actor", "", "evaluate as this actor instead of the inferred one")
 	cmd.Flags().String("cwd", "", "evaluate for this working directory (default: current directory)")
-	cmd.Flags().String("tier", "", "ask about a specific delivery tier (D1..D6); never relaxes policy")
+	cmd.Flags().String("runtime", "", "ask about a specific runtime (gateway, placeholder, adapter, contained); never relaxes policy")
 	return cmd
 }
 
@@ -94,7 +94,6 @@ func explainRun(ctx context.Context, req explain.Request) (explain.Report, error
 	if req.CWD == "" {
 		req.CWD, _ = os.Getwd()
 	}
-	req.Tier = strings.ToUpper(req.Tier)
 	return explain.Run(explain.Input{
 		Policy:     pol,
 		Manifest:   manifest.Current(),
@@ -114,7 +113,7 @@ func mcpExplain(ctx context.Context, req keylatchmcp.ExplainRequest) (any, error
 		Connection: req.Connection,
 		Argv:       req.Command,
 		CWD:        req.CWD,
-		Tier:       req.Tier,
+		Runtime:    req.Runtime,
 	})
 }
 
@@ -209,9 +208,9 @@ func resolveConnection(ctx context.Context, name string) explain.Connection {
 		return resolveCustom(ctx, name)
 	}
 	c := explain.Connection{
-		Known:        true,
-		Provider:     tmpl.Provider,
-		TypedActions: len(tmpl.Actions) > 0 || len(tmpl.GatewayActions) > 0,
+		Known:    true,
+		Provider: tmpl.Provider,
+		Actions:  len(tmpl.Actions) > 0 || len(tmpl.GatewayActions) > 0,
 	}
 	for _, rt := range tmpl.RuntimeSupport.Supported {
 		c.Runtimes = append(c.Runtimes, string(rt))
@@ -263,10 +262,10 @@ func writeJSON(w io.Writer, v any) error {
 func writeRunText(w io.Writer, r explain.Report) error {
 	p := func(format string, a ...any) { fmt.Fprintf(w, format+"\n", a...) }
 	p("decision:     %s", r.Decision)
-	if r.Tier != nil {
-		p("tier:         %s %s (runtime %s)", *r.Tier, *r.TierName, *r.Runtime)
+	if r.Runtime != nil {
+		p("runtime:      %s", *r.Runtime)
 	} else {
-		p("tier:         none")
+		p("runtime:      none")
 	}
 	p("child:        %s (%s)", r.ChildLocation, r.Containment.Verdict)
 	if r.Approval.Required {
@@ -291,9 +290,9 @@ func writeRunText(w io.Writer, r explain.Report) error {
 		p("  - %s", s)
 	}
 	if len(r.Rejected) > 0 {
-		p("other tiers:")
+		p("other runtimes:")
 		for _, t := range r.Rejected {
-			p("  %s %s: %s", t.Tier, t.TierName, t.Why)
+			p("  %s: %s", t.Runtime, t.Why)
 			if t.Fix != "" {
 				p("      fix: %s", t.Fix)
 			}
@@ -311,12 +310,12 @@ func writePolicyText(w io.Writer, r explain.PolicyReport) error {
 		p("%s (%s)", caller.Actor, caller.CallerKind)
 		for _, cn := range caller.Connections {
 			p("  %s", cn.Connection)
-			for _, t := range cn.Tiers {
+			for _, t := range cn.Runtimes {
 				mark := ""
 				if t.Restricted {
 					mark = " [restricted by command or directory]"
 				}
-				p("    %s %-24s %-11s %s%s", t.Tier, t.TierName, t.Status, t.Why, mark)
+				p("    %-12s %-11s %s%s", t.Runtime, t.Status, t.Why, mark)
 			}
 		}
 	}

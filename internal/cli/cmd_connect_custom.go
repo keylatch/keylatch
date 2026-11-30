@@ -30,7 +30,7 @@ type customConnectInput struct {
 	Fields    map[string][]byte
 	// Approve asks a human to accept a creation or a widening; nil asks nobody.
 	Approve func(connections.BindingChange) error
-	// TestURL, when set, is requested through the placeholder tier after the
+	// TestURL, when set, is requested through the placeholder runtime after the
 	// binding is saved, and the status must equal Expect.
 	TestURL string
 	Expect  int

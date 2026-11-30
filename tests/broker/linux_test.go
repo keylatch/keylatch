@@ -15,7 +15,7 @@ import (
 )
 
 // These tests drive the installed broker on Linux: it serves the placeholder
-// and adapter tiers, and the real value never reaches a process of the user.
+// and adapter runtimes, and the real value never reaches a process of the user.
 // Adopt needs a presence proof, which RequirePresence provides through a
 // polkit rule.
 
@@ -117,7 +117,7 @@ print('mem=' + result(mem))
 `
 
 // npmFixture adopts an in-user npm connection holding value, with a policy that
-// lets a process outside any agent scope use it at the placeholder tier.
+// lets a process outside any agent scope use it at the placeholder runtime.
 func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 	t.Helper()
 	b.RequirePresence(t)
@@ -143,7 +143,7 @@ func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 	if res := b.AsUser(t, keylatchBin, "policy", "init"); res.Code != 0 {
 		t.Fatalf("policy init exited %d:\n%s", res.Code, res.Output())
 	}
-	write(cfgDir+"/policy.d/npm.json", `{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"tiers":["D3"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	write(cfgDir+"/policy.d/npm.json", `{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"runtimes":["placeholder"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
@@ -151,7 +151,7 @@ func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 
 var proxyPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
-// TestPlatformsLinuxPlaceholder selects the placeholder tier through the
+// TestPlatformsLinuxPlaceholder selects the placeholder runtime through the
 // installed broker, with the swap proxy on a per-run port.
 func TestPlatformsLinuxPlaceholder(t *testing.T) {
 	b := brokertest.Setup(t)
@@ -174,7 +174,7 @@ func TestPlatformsLinuxPlaceholder(t *testing.T) {
 			t.Fatalf("NPM_TOKEN is %q, want a placeholder", lines[0])
 		}
 		if !proxyPort.MatchString(lines[1]) || lines[2] != "placeholder" {
-			t.Fatalf("proxy %q runtime %q: the run was not served at the placeholder tier", lines[1], lines[2])
+			t.Fatalf("proxy %q runtime %q: the run was not served at the placeholder runtime", lines[1], lines[2])
 		}
 	})
 
@@ -371,16 +371,16 @@ func TestPlatformsLinuxAdapter(t *testing.T) {
 			t.Fatalf("keylatch %s exited %d:\n%s", c[0], res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 		}
 	}
-	doc := `{"schema_version":2,"connection":"supabase","default":"deny","callers":{"host":{"allow":true,"tiers":["D4"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`
+	doc := `{"schema_version":2,"connection":"supabase","default":"deny","callers":{"host":{"allow":true,"runtimes":["adapter"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`
 	if res := b.AsUser(t, "sh", "-c", `printf '%s\n' "$1" > "$2"`, "sh", doc, cfgDir+"/policy.d/supabase.json"); res.Code != 0 {
 		t.Fatalf("write policy: %s", res.Output())
 	}
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
-	res := b.AsUser(t, keylatchBin, "run", "--tier", "D4", "--target", "db.abc.supabase.co:5432", "--db-user", "app_owner", "supabase", "--", "sh", "-c", `printenv PGPASSWORD; printenv PGUSER`)
+	res := b.AsUser(t, keylatchBin, "run", "--runtime", "adapter", "--target", "db.abc.supabase.co:5432", "--db-user", "app_owner", "supabase", "--", "sh", "-c", `printenv PGPASSWORD; printenv PGUSER`)
 	if res.Code != 0 {
-		t.Fatalf("run --tier D4 exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
+		t.Fatalf("run --runtime adapter exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
 	if strings.Contains(res.Output(), value) {
 		t.Fatal("the database password reached the child")
@@ -389,7 +389,7 @@ func TestPlatformsLinuxAdapter(t *testing.T) {
 	if len(got) != 2 || !strings.HasPrefix(got[0], "klph_") || got[1] != "app_owner" {
 		t.Fatalf("child saw %q, want a session token and the role", res.Stdout)
 	}
-	evil := b.AsUser(t, keylatchBin, "run", "--tier", "D4", "--target", "evil.example.com:5432", "supabase", "--", "true")
+	evil := b.AsUser(t, keylatchBin, "run", "--runtime", "adapter", "--target", "evil.example.com:5432", "supabase", "--", "true")
 	if evil.Code == 0 {
 		t.Fatal("a database outside the template's hosts was served")
 	}

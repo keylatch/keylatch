@@ -2,8 +2,6 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "deny",
-  "tier": null,
-  "tier_name": null,
   "runtime": null,
   "child_location": "none",
   "containment": {
@@ -31,9 +29,9 @@
     "ttl_seconds": null
   },
   "reasons": [
-    "tier must be one of D1..D6"
+    "runtime must be one of gateway, placeholder, adapter, contained"
   ],
-  "rejected_tiers": [],
+  "rejected_runtimes": [],
   "residual_risk": "No secret is delivered and no child process is started.",
   "policy": {
     "mode": "enforcing",
@@ -41,6 +39,6 @@
   },
   "error": {
     "code": "invalid_request",
-    "message": "tier must be one of D1..D6"
+    "message": "runtime must be one of gateway, placeholder, adapter, contained"
   }
 }

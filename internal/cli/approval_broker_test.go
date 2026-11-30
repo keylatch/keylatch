@@ -35,7 +35,7 @@ func useApprovalTestBroker(t *testing.T, call approvalBrokerFunc) {
 }
 
 func brokerApprovalEntry() brokerapi.ApprovalEntry {
-	return brokerapi.ApprovalEntry{Token: "apv_" + strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), Actor: "agent", Connection: "production", Capability: "run:D5", Summary: "argv: [\"deploy\", \"--production\"]\nhosts: [\"example.test\"]\nTTL: 1m", Status: "pending", CreatedAt: time.Now().Add(-time.Second), ExpiresAt: time.Now().Add(time.Minute)}
+	return brokerapi.ApprovalEntry{Token: "apv_" + strings.Repeat("a", 32), Digest: strings.Repeat("b", 64), Actor: "agent", Connection: "production", Capability: "run:contained", Summary: "argv: [\"deploy\", \"--production\"]\nhosts: [\"example.test\"]\nTTL: 1m", Status: "pending", CreatedAt: time.Now().Add(-time.Second), ExpiresAt: time.Now().Add(time.Minute)}
 }
 
 func TestApprovalCommandsUseBrokerReviewedDigest(t *testing.T) {

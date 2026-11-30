@@ -2,8 +2,6 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "deny",
-  "tier": null,
-  "tier_name": null,
   "runtime": null,
   "child_location": "none",
   "containment": {
@@ -33,7 +31,7 @@
   "reasons": [
     "no connection named nope; run: keylatch connect nope"
   ],
-  "rejected_tiers": [],
+  "rejected_runtimes": [],
   "residual_risk": "No secret is delivered and no child process is started.",
   "policy": {
     "mode": "enforcing",

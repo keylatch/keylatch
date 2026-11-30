@@ -17,6 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 // offeredEnv is what the client lets a contained child see of its own
@@ -55,7 +56,7 @@ func terminalSize(f *os.File) (*contained.Winsize, bool) {
 func runContained(ctx context.Context, c *Client, lookup llmcontext.Lookup, ra runArgs, streams IO) int {
 	cwd, _ := os.Getwd()
 	rr := RunRequest{
-		Connection: ra.connection, Tier: TierContained, Runtime: containedRuntime, Command: ra.command, CWD: cwd,
+		Connection: ra.connection, Runtime: string(runtime.RuntimeContained), Command: ra.command, CWD: cwd,
 		Env: offeredEnv(lookup, os.Environ(), ra.extra),
 	}
 	stdin, _ := streams.In.(*os.File)

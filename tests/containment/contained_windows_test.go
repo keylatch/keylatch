@@ -2,7 +2,7 @@
 
 package containment
 
-// Escape cases for tier D5 on Windows (AppContainer and job object); a failing case is an escape.
+// Escape cases for the contained runtime on Windows (AppContainer and job object); a failing case is an escape.
 
 import (
 	"errors"
@@ -24,7 +24,7 @@ func requireAppContainer(t *testing.T) {
 		hosttest.Unproven(t, "starting a real AppContainer is opt-in: set KEYLATCH_TEST_APPCONTAINER=1 on an elevated account")
 	}
 	if missing := contained.Probe().Missing(); len(missing) > 0 {
-		hosttest.Unproven(t, "the contained tier is unavailable here: %s", strings.Join(missing, "; "))
+		hosttest.Unproven(t, "the contained runtime is unavailable here: %s", strings.Join(missing, "; "))
 	}
 }
 

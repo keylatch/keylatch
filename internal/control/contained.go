@@ -32,18 +32,16 @@ import (
 	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
-
-// containedRuntime is the runtime name reported for tier D5.
-const containedRuntime = "contained"
 
 // containedMaxRun bounds one contained run unless the policy sets a shorter one.
 const containedMaxRun = 30 * time.Minute
 
-// ContainedConfig serves tier D5: the daemon starts the child in a Keylatch
+// ContainedConfig serves the contained runtime: the daemon starts the child in a Keylatch
 // sandbox, hands it a placeholder for the credential and relays its output
 // through a redactor. The egress side swaps the real value in, only toward the
-// hosts and slots the connection binds. Without it D5 is refused.
+// hosts and slots the connection binds. Without it the contained runtime is refused.
 type ContainedConfig struct {
 	Launcher contained.Launcher
 	// Values returns the stored value of a connection's field. The caller wipes it.
@@ -70,10 +68,10 @@ type ContainedConfig struct {
 }
 
 // ApprovalRequest is everything one approval is bound to. An approval for one
-// argv, tier, host set or lifetime never applies to another.
+// argv, runtime, host set or lifetime never applies to another.
 type ApprovalRequest struct {
 	Connection string
-	Tier       Tier
+	Runtime    runtime.RuntimeMode
 	Argv       []string
 	Hosts      []string
 	TTL        time.Duration
@@ -160,13 +158,13 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	}
 	cc := s.cfg.Contained
 	if cc == nil || cc.Launcher == nil || cc.Values == nil {
-		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "tier D5 is not available: this daemon has no sandbox launcher")
+		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "the contained runtime is not available: this daemon has no sandbox launcher")
 	}
 	if rr == nil || rr.Connection == "" || len(rr.Command) == 0 {
 		return deny(CodeBadRequest, exitcode.UserError, "a connection and a command are required")
 	}
-	if rr.Runtime != "" && rr.Runtime != containedRuntime {
-		return deny(CodeBadRequest, exitcode.UserError, "tier D5 does not take the %s runtime", rr.Runtime)
+	if rr.Runtime != "" && rr.Runtime != string(runtime.RuntimeContained) {
+		return deny(CodeBadRequest, exitcode.UserError, "the contained runtime does not take the %s runtime", rr.Runtime)
 	}
 	for _, a := range rr.Command {
 		if strings.ContainsRune(a, 0) {
@@ -177,20 +175,23 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	if err != nil {
 		return deny(CodeNotFound, exitcode.Missing, "unknown connection %q", rr.Connection)
 	}
+	if tmpl.Unavailable != "" {
+		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "connection %q is unavailable: %s", rr.Connection, tmpl.Unavailable)
+	}
 	if len(tmpl.InjectionRules) == 0 {
 		return deny(CodeBadRequest, exitcode.UserError, "connection %q declares no environment variables to inject", rr.Connection)
 	}
 	if len(tmpl.MintedFields) > 0 {
-		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q mints its credential, which only tier D3 delivers", rr.Connection)
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q mints its credential, which only the placeholder runtime delivers", rr.Connection)
 	}
 	if b, ok := tmpl.Binding(); !ok || len(b.Slots) == 0 {
-		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so tier D5 cannot hand the child a placeholder for it", rr.Connection)
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so the contained runtime cannot hand the child a placeholder for it", rr.Connection)
 	}
 	roots, err := systemRoots(s.cfg.Env)
 	if err != nil {
-		return deny(CodeUnavailable, exitcode.OperationFailed, "tier D5 needs the system root certificates for the child's CA bundle: %v", err)
+		return deny(CodeUnavailable, exitcode.OperationFailed, "the contained runtime needs the system root certificates for the child's CA bundle: %v", err)
 	}
-	dec, f := s.gateTier(ctx, kind, rr, TierContained, true)
+	dec, f := s.gateRuntime(ctx, kind, rr, runtime.RuntimeContained, true)
 	if f != nil {
 		return nil, f
 	}
@@ -304,7 +305,7 @@ func containedEnv(rr *RunRequest, sess runner.SessionEnv, home string) []string 
 	for _, name := range runner.CABundleVars {
 		set[name] = bundle
 	}
-	set["KEYLATCH_RUNTIME"] = containedRuntime
+	set["KEYLATCH_RUNTIME"] = string(runtime.RuntimeContained)
 	env := make([]string, 0, len(set))
 	for name, value := range set {
 		env = append(env, name+"="+value)
@@ -345,7 +346,7 @@ func hostList(hosts []string) string {
 func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, res callerkind.Result, req Request) {
 	kind := res.Kind
 	rr := req.Run
-	d := decision{op: string(OpContained), res: res, child: childInDaemon, tier: TierContained}
+	d := decision{op: string(OpContained), res: res, child: childInDaemon, runtime: runtime.RuntimeContained}
 	if rr != nil {
 		d.connection, d.argv, d.cwd = rr.Connection, rr.Command, rr.CWD
 	}
@@ -511,7 +512,7 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		send(Response{Kind: kind, Code: CodeUnavailable, ExitCode: exitcode.RuntimeNotAvailable, Error: msg})
 		return
 	}
-	if err := writeFrame(conn, Response{OK: true, Kind: kind, More: true, Session: &Session{Tier: TierContained, Runtime: containedRuntime, RunID: d.runID, TTLSeconds: int(plan.maxRun.Seconds())}}); err != nil {
+	if err := writeFrame(conn, Response{OK: true, Kind: kind, More: true, Session: &Session{Runtime: string(runtime.RuntimeContained), RunID: d.runID, TTLSeconds: int(plan.maxRun.Seconds())}}); err != nil {
 		child.Kill()
 		_, _ = child.Wait()
 		return
@@ -679,16 +680,16 @@ func (s *Server) feedContained(r *bufio.Reader, child contained.Child, cancel co
 
 // approveContained decides whether the run needs an approval and obtains it.
 // Agent and host callers need one unless the policy approves the exact command
-// in advance; the approval is bound to argv, tier, hosts and lifetime.
+// in advance; the approval is bound to argv, runtime, hosts and lifetime.
 func (s *Server) approveContained(ctx context.Context, kind Kind, rr *RunRequest, plan *containedPlan, d *decision, notify func(string)) *refusal {
 	if !needsApproval(plan.approval, kind) {
 		return nil
 	}
 	if s.cfg.Approve == nil {
-		return &refusal{CodeRefused, exitcode.ApprovalRequired, fmt.Sprintf("tier %s needs an approval for %s callers and this daemon cannot collect one", TierContained, kind)}
+		return &refusal{CodeRefused, exitcode.ApprovalRequired, fmt.Sprintf("runtime %s needs an approval for %s callers and this daemon cannot collect one", runtime.RuntimeContained, kind)}
 	}
 	req := ApprovalRequest{
-		Connection: rr.Connection, Tier: TierContained, Argv: rr.Command, Hosts: plan.hosts, TTL: plan.maxRun, Caller: kind,
+		Connection: rr.Connection, Runtime: runtime.RuntimeContained, Argv: rr.Command, Hosts: plan.hosts, TTL: plan.maxRun, Caller: kind,
 		Project: plan.project, Notify: notify,
 		Plan: fmt.Sprintf("run %s in a sandbox with a placeholder for the %s credential, which the real value replaces only toward its bound hosts\n  project: %s (read-write)\n  network: %s\n  lifetime: %s",
 			strings.Join(rr.Command, " "), rr.Connection, plan.project, hostList(plan.hosts), plan.maxRun),

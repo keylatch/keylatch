@@ -231,14 +231,14 @@ func TestCheck_RuleNoMatch_CWD(t *testing.T) {
 func TestCheck_RuleMatch_RuntimeFilter(t *testing.T) {
 	p := basePolicy()
 	r := ruleWith("*", "*", "inject")
-	r.Runtime = "gateway_typed"
+	r.Runtime = "gateway"
 	p.Rules = []policy.Rule{r}
 
 	d := p.Check(policy.Request{
 		Actor:      "anyone",
 		Connection: "a:b",
 		Capability: "inject",
-		Runtime:    "gateway_typed",
+		Runtime:    "gateway",
 	})
 	if !d.Allow {
 		t.Error("expected allow: runtime matches")
@@ -248,7 +248,7 @@ func TestCheck_RuleMatch_RuntimeFilter(t *testing.T) {
 func TestCheck_RuleNoMatch_Runtime(t *testing.T) {
 	p := basePolicy()
 	r := ruleWith("*", "*", "inject")
-	r.Runtime = "gateway_typed"
+	r.Runtime = "gateway"
 	p.Rules = []policy.Rule{r}
 
 	d := p.Check(policy.Request{

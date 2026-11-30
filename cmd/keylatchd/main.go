@@ -302,7 +302,7 @@ any agent sandbox.`,
 				return cli.LoadGatewaySigningKey(env, false)
 			}}
 			if mgr, mintCred, release, err := newPlaceholders(env); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: placeholder tier unavailable: %v\n", err)
+				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: placeholder runtime unavailable: %v\n", err)
 			} else {
 				defer release()
 				cfg.Placeholders = mgr

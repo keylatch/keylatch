@@ -25,7 +25,7 @@ func TestMCPExplainEvaluatesAsAnAgent(t *testing.T) {
 	}))
 	t.Setenv("KEYLATCH_POLICY_PATH", path)
 
-	out, err := mcpExplain(context.Background(), keylatchmcp.ExplainRequest{Connection: "openai", Command: []string{"pnpm", "test"}, Tier: "d2"})
+	out, err := mcpExplain(context.Background(), keylatchmcp.ExplainRequest{Connection: "openai", Command: []string{"pnpm", "test"}, Runtime: "gateway"})
 	require.NoError(t, err)
 	rep, ok := out.(explain.Report)
 	require.True(t, ok)

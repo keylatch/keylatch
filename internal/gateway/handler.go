@@ -212,10 +212,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// is the honest behavior for this call site — silently allowing would
 	// defeat the rule, and blocking the request would just be a hang.
 	{
-		policyRuntime := string(policy.RuntimeGatewayTyped)
-		if strings.HasPrefix(r.URL.Path, "/sdk/") {
-			policyRuntime = string(policy.RuntimeGatewaySDK)
-		}
+		policyRuntime := string(policy.RuntimeGateway)
 		decision := s.decider().Decide(ctx, enforce.Request{
 			Actor:      t.Actor,
 			Connection: rt.Provider,
@@ -337,7 +334,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// Audit: vault.Get is value-bearing. Guard coverage:
 	//   (a) The caller must hold a valid gateway JWT (verified in step 3). The JWT
 	//       is only minted by DispatchRunner.Run after it has passed the CLI-level
-	//       LLM session guard (GuardRuntime). LLM sessions receive gateway_typed
+	//       LLM session guard (GuardRuntime). LLM sessions receive gateway
 	//       tokens; the JWT's LLMSession=true flag further restricts which routes
 	//       the token can reach (step 5b). In an LLM session, read-class and
 	//       LLMSessionDeny routes are blocked before vault.Get is called (steps 5b).

@@ -11,7 +11,7 @@ import (
 )
 
 // checkOperatingMode reports the active operating mode and its effective settings.
-// D2 check — satisfies the doctor D-category operating-mode requirement.
+// It satisfies the doctor operating-mode requirement.
 func checkOperatingMode(env llmcontext.Lookup) Check {
 	return func(_ context.Context) Status {
 		cfgPath := paths.Config(env)

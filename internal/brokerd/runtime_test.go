@@ -172,7 +172,7 @@ func TestPartitionStartsItsGateway(t *testing.T) {
 		t.Fatal("the partition environment must not leak the daemon's variables")
 	}
 
-	// A gateway that fails to start leaves the tier unavailable, not the partition.
+	// A gateway that fails to start leaves the runtime unavailable, not the partition.
 	h2 := newHarness(t, func(c *Config) {
 		c.Gateway = func(context.Context, GatewayPartition) (string, error) { return "", errors.New("no port") }
 	})

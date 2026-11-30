@@ -46,7 +46,7 @@ func (r *adoptRecorder) PolicyFiles() (map[string][]byte, error) {
 // hostAllowCommands lists, for every adopted connection that neither has a
 // rule for host callers nor falls under a fallback document that allows them,
 // the command that allows one. A connection that binds hosts is served at the
-// placeholder tier (D3), any other at the gateway (D2). The default policy
+// placeholder runtime, any other at the gateway. The default policy
 // denies a host caller, so without the rule such a connection answers a run
 // with a refusal.
 func (r *adoptRecorder) hostAllowCommands() []string {
@@ -58,10 +58,10 @@ func (r *adoptRecorder) hostAllowCommands() []string {
 		}
 		category, name := parts[1], parts[2]
 		if category == registry.CustomCategory {
-			conns[name] = connpolicy.D2
+			conns[name] = connpolicy.RuntimeGateway
 			var b registry.CustomBinding
 			if json.Unmarshal(r.bindings[name], &b) == nil && len(b.Slots) > 0 {
-				conns[name] = connpolicy.D3
+				conns[name] = connpolicy.RuntimePlaceholder
 			}
 			continue
 		}
@@ -69,9 +69,9 @@ func (r *adoptRecorder) hostAllowCommands() []string {
 		if err != nil {
 			continue
 		}
-		conns[name] = connpolicy.D2
+		conns[name] = connpolicy.RuntimeGateway
 		if b, ok := tmpl.Binding(); ok && len(b.Slots) > 0 {
-			conns[name] = connpolicy.D3
+			conns[name] = connpolicy.RuntimePlaceholder
 		}
 	}
 	fallbackAllows := false
@@ -95,8 +95,8 @@ func (r *adoptRecorder) hostAllowCommands() []string {
 		return nil
 	}
 	var out []string
-	for name, tier := range conns {
-		out = append(out, "keylatch policy allow "+name+" --as host --tier "+tier)
+	for name, mode := range conns {
+		out = append(out, "keylatch policy allow "+name+" --as host --runtime "+mode)
 	}
 	sort.Strings(out)
 	return out

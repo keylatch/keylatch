@@ -17,35 +17,46 @@ import (
 )
 
 // The equivalence golden records what Decide answers for every policy fixture,
-// caller kind, runtime, connection, command and unit. It was recorded before
-// the delivery tiers were folded into the runtime modes, with the old names
+// caller kind, runtime, connection, command and unit. It was recorded from the
+// engine that had separate runtime and delivery-tier lists, with the old names
 // mapped to the five modes, and it must not change: renaming a mode or merging
 // the tier list into the runtime list never turns an allow into a deny or the
-// other way round.
+// other way round. The fixtures are the migrated ones.
 
 const equivalenceGolden = "testdata/equivalence.golden"
 
 var updateEquivalenceGolden = flag.Bool("update-equivalence-golden", false, "rewrite the equivalence golden")
 
-// equivalenceCase is one runtime the grid asks for. tier is the delivery tier
-// the request named, empty for requests that name none.
+// equivalenceCase is one runtime the grid asks for. approval says whether the
+// golden records the approval of the cell: a request that named a delivery tier
+// had one resolved, a request that named none did not.
 type equivalenceCase struct {
-	label   string
-	runtime string
-	tier    string
+	label    string
+	runtime  string
+	approval bool
 }
 
 var equivalenceCases = []equivalenceCase{
-	{"none", "", ""},
-	{"gateway", "gateway_typed", "D2"},
-	{"gateway-untiered", "gateway_typed", ""},
-	{"minted-untiered", "minted", ""},
-	{"placeholder", "placeholder", "D3"},
-	{"adapter", "adapter", "D4"},
-	{"contained", "contained", "D5"},
-	{"raw", "direct_classic", "D6"},
+	{"none", "", false},
+	{"gateway", "gateway", true},
+	{"gateway-untiered", "gateway", false},
+	{"minted-untiered", "minted", false},
+	{"placeholder", "placeholder", true},
+	{"adapter", "adapter", true},
+	{"contained", "contained", true},
+	{"raw", "raw", true},
 }
 
+// untieredNotComparable lists the fixtures whose runtime lists came from tier
+// lists. A tier list never applied to a request that named none (call, the
+// in-process run, policy check), while the runtime list applies to every
+// request that names a runtime, so those cells are not part of the golden.
+var untieredNotComparable = map[string]bool{
+	"equivalence/tiers-by-kind":      true,
+	"equivalence/runtimes-and-tiers": true,
+	"equivalence/commands":           true,
+	"equivalence/fallback":           true,
+}
 
 type equivalenceCell struct {
 	Allow            bool     `json:"allow"`
@@ -94,7 +105,7 @@ func projectCell(d Decision, c equivalenceCase) equivalenceCell {
 	if d.MaxTTL == 0 {
 		cell.MaxTTL = ""
 	}
-	if c.tier != "" {
+	if c.approval {
 		cell.Approval = d.Approval
 	}
 	if d.Cause == connpolicy.CauseCaller {
@@ -155,13 +166,11 @@ func equivalenceCells(t *testing.T) map[string]equivalenceCell {
 							continue
 						}
 						for _, c := range equivalenceCases {
-							if c.tier == "" && fixtureUsesTiers(doc) {
-								// The old engine never applied tiers to a request that named
-								// none, so those cells are not comparable.
+							if !c.approval && untieredNotComparable[name] {
 								continue
 							}
 							d := e.Decide(context.Background(), Request{
-								Connection: conn, Runtime: c.runtime, Tier: c.tier, Caller: kind, Unit: unit, Command: argv,
+								Connection: conn, Runtime: c.runtime, Caller: kind, Unit: unit, Command: argv,
 							})
 							key := strings.Join([]string{name, conn, string(kind), "unit=" + unit, cmdName, c.label}, " ")
 							cells[key] = projectCell(d, c)
@@ -172,20 +181,6 @@ func equivalenceCells(t *testing.T) map[string]equivalenceCell {
 		}
 	}
 	return cells
-}
-
-func fixtureUsesTiers(doc connpolicy.Document) bool {
-	for _, c := range doc.Commands {
-		if len(c.Tiers) > 0 {
-			return true
-		}
-	}
-	for _, r := range doc.Callers {
-		if len(r.Tiers) > 0 {
-			return true
-		}
-	}
-	return false
 }
 
 func TestPolicyEquivalenceGolden(t *testing.T) {

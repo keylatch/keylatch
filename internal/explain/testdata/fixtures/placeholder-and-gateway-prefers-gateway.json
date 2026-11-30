@@ -1,5 +1,5 @@
 {
-  "description": "uncontained delivery is never offered to an agent",
+  "description": "both runtimes eligible, the stronger one wins",
   "mode": "run",
   "policy": {
     "schema_version": 1,
@@ -14,8 +14,7 @@
         ],
         "capabilities": [
           "inject"
-        ],
-        "runtime": "direct_classic"
+        ]
       }
     ]
   },
@@ -26,14 +25,29 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "direct_classic"
+      "gateway"
     ],
-    "typed_actions": true
+    "actions": true,
+    "binding": {
+      "source": "template",
+      "hosts": [
+        "api.openai.com"
+      ],
+      "slots": [
+        {
+          "field": "api_key",
+          "in": "header",
+          "name": "Authorization",
+          "hosts": [
+            "api.openai.com"
+          ]
+        }
+      ]
+    }
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "direct_classic"
+    "gateway",
+    "placeholder"
   ],
   "request": {
     "actor": "claude-code",
@@ -44,6 +58,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": "D6"
+    "runtime": ""
   }
 }

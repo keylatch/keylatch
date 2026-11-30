@@ -131,7 +131,7 @@ func preflightRunMode(t *testing.T, mode string, args ...string) (code int, stde
 
 func TestRunPreflightMissingConnectionNeverDecrypts(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
-	for _, rt := range []string{"gateway_typed", "gateway_sdk", "minted"} {
+	for _, rt := range []string{"gateway", "gateway", "minted"} {
 		t.Run(rt, func(t *testing.T) {
 			code, stderr, calls := preflightRun(t, "run", "openrouter", "--runtime", rt, "--no-daemon-start", "--", "true")
 			assert.Equal(t, exitCodeSecretNotFound, code, stderr)
@@ -149,7 +149,7 @@ func TestRunPreflightExistingConnectionListsBeforeGet(t *testing.T) {
 	f := caNewVault(t, envelope.XChaCha20Poly1305)
 	require.NoError(t, newDispatchedStore(f.cfg, f.env).Set(context.Background(),
 		preflightMetaPath, []byte(`{}`), backend.Meta{}))
-	for _, rt := range []string{"gateway_typed", "gateway_sdk", "minted"} {
+	for _, rt := range []string{"gateway", "gateway", "minted"} {
 		t.Run(rt, func(t *testing.T) {
 			code, stderr, calls := preflightRun(t, "run", "openrouter", "--runtime", rt, "--no-daemon-start", "--", "true")
 			assert.NotEqual(t, exitCodeSecretNotFound, code, stderr)
@@ -172,7 +172,7 @@ func TestRunPreflightEmptyLeafListIsNotNotFound(t *testing.T) {
 	f := caNewVault(t, envelope.XChaCha20Poly1305)
 	require.NoError(t, newDispatchedStore(f.cfg, f.env).Set(context.Background(),
 		preflightMetaPath, []byte(`{}`), backend.Meta{}))
-	code, stderr, calls := preflightRunMode(t, "leafempty", "run", "openrouter", "--runtime", "gateway_typed", "--no-daemon-start", "--", "true")
+	code, stderr, calls := preflightRunMode(t, "leafempty", "run", "openrouter", "--runtime", "gateway", "--no-daemon-start", "--", "true")
 	assert.NotEqual(t, exitCodeSecretNotFound, code, stderr)
 	assert.NotContains(t, stderr, "no connection for provider")
 	assert.NotContains(t, calls, "List "+preflightMetaPath)
@@ -181,7 +181,7 @@ func TestRunPreflightEmptyLeafListIsNotNotFound(t *testing.T) {
 // A List error is not proof of absence: the run path reports it.
 func TestRunPreflightListErrorFallsThrough(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
-	code, stderr, _ := preflightRunMode(t, "listerr", "run", "openrouter", "--runtime", "gateway_typed", "--no-daemon-start", "--", "true")
+	code, stderr, _ := preflightRunMode(t, "listerr", "run", "openrouter", "--runtime", "gateway", "--no-daemon-start", "--", "true")
 	assert.NotEqual(t, exitCodeSecretNotFound, code, stderr)
 	assert.NotContains(t, stderr, "no connection for provider")
 }
