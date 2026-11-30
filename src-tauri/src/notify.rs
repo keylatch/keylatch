@@ -25,7 +25,7 @@ pub enum Urgency {
     Urgent,    // security-reviewed: 2026-05-14
 }
 
-/// Notification is the value-free notification payload (spec §3.3).
+/// Notification is the value-free notification payload.
 /// NEVER add fields that carry credential values, tokens, or request bodies.
 /// The CI lint rejects any new field without a "// security-reviewed: <date>" comment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,8 +36,6 @@ pub struct Notification {
     pub title: String,
     /// Notification body. Must not contain credential material. // security-reviewed: 2026-05-14
     pub body: String,
-    /// Deep-link URL to open when the user clicks the notification. // security-reviewed: 2026-05-14
-    pub action_url: Option<String>,
     /// Severity level. // security-reviewed: 2026-05-14
     pub urgency: Urgency,
     /// When this notification was created (for display). // security-reviewed: 2026-05-14
@@ -52,7 +50,6 @@ impl Notification {
             id: id.into(),
             title: title.into(),
             body: body.into(),
-            action_url: None,
             urgency: Urgency::Normal,
             created_at: SystemTime::now(),
             expires_at: None,
@@ -61,11 +58,6 @@ impl Notification {
 
     pub fn with_urgency(mut self, urgency: Urgency) -> Self {
         self.urgency = urgency;
-        self
-    }
-
-    pub fn with_action_url(mut self, url: impl Into<String>) -> Self {
-        self.action_url = Some(url.into());
         self
     }
 
@@ -147,13 +139,12 @@ mod tests {
 
     #[test]
     fn test_notification_struct_fields() {
-        // Verify the Notification struct has only the 7 allowed fields (spec §3.3).
+        // Verify the Notification struct has only the 6 allowed fields.
         // This is enforced by the CI lint; this test documents the expectation.
         let n = Notification::new("test-id", "Approval pending", "Agent requests access");
         assert!(!n.id.is_empty());
         assert!(!n.title.is_empty());
         assert!(!n.body.is_empty());
-        assert!(n.action_url.is_none());
         assert_eq!(n.urgency as u8, Urgency::Normal as u8);
     }
 

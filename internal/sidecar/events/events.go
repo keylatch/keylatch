@@ -46,7 +46,7 @@ type ApprovalEvent struct {
 	RequestedAt time.Time `cbor:"requested_at"`
 	// ExpiresAt is when the approval request expires. // security-reviewed: 2026-05-14
 	ExpiresAt time.Time `cbor:"expires_at"`
-	// DeepLinkPath is the keylatch:// path for this approval's detail view. // security-reviewed: 2026-05-14
+	// DeepLinkPath is the app path of this approval's detail view. // security-reviewed: 2026-05-14
 	DeepLinkPath string `cbor:"deep_link_path"`
 }
 
@@ -75,7 +75,7 @@ type ReceiptEvent struct {
 	StatusGroup string `cbor:"status_group"`
 	// DurationMS is the request round-trip time in milliseconds. // security-reviewed: 2026-05-14
 	DurationMS int64 `cbor:"duration_ms"`
-	// DeepLinkPath is the keylatch:// path for this receipt's detail view. // security-reviewed: 2026-05-14
+	// DeepLinkPath is the app path of this receipt's detail view. // security-reviewed: 2026-05-14
 	DeepLinkPath string `cbor:"deep_link_path"`
 	// NoSecretsProof is a cryptographic proof that no secrets appear in the receipt. // security-reviewed: 2026-05-14
 	NoSecretsProof string `cbor:"no_secrets_proof"`

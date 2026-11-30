@@ -32,7 +32,7 @@ func testManifest(version, artifactURL, sha256sum string) map[string]interface{}
 			},
 		},
 		"signature_url": artifactURL + ".sig",
-		"manifest_url":  "https://test.releases.keylatch.app/manifest/latest.json",
+		"manifest_url":  "https://test.releases.keylatch.dev/manifest/latest.json",
 	}
 }
 

@@ -25,7 +25,6 @@ NOTIFICATION_ALLOWED=(
   "id"
   "title"
   "body"
-  "action_url"
   "urgency"
   "created_at"
   "expires_at"
