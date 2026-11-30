@@ -199,7 +199,13 @@ func TestProbeBrokerTalksToTheDaemon(t *testing.T) {
 	if wantTPM && (len(runner.args) < 2 || runner.args[1] != "has-tpm2") {
 		t.Fatalf("TPM probe ran %v", runner.args)
 	}
-	if !wantTPM && runner.args != nil {
+	// macOS reads the presence right from authorizationdb instead.
+	switch {
+	case runtime.GOOS == "darwin":
+		if len(runner.args) < 3 || runner.args[0] != "/usr/bin/security" || runner.args[1] != "authorizationdb" || runner.args[2] != "read" {
+			t.Fatalf("the macOS probe ran %v, want the presence right read from authorizationdb", runner.args)
+		}
+	case !wantTPM && runner.args != nil:
 		t.Fatalf("a platform without systemd-creds ran %v", runner.args)
 	}
 	if st := probeBroker(context.Background(), env, &tpmRunner{code: 1}); st.TPM {

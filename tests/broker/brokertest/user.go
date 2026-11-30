@@ -132,23 +132,35 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 	outF, errF := filepath.Join(dir, tag+".out"), filepath.Join(dir, tag+".err")
 	defer os.Remove(outF)
 	defer os.Remove(errF)
-	var set []string
+	// CreateProcessWithLogonW, behind Start-Process -Credential, refuses a
+	// command line over 1024 characters with "The parameter is incorrect", so
+	// the environment and the command go into a batch file and the command line
+	// only names it. In a batch file a literal % is written %%.
+	batchEscape := func(v string) string { return strings.ReplaceAll(v, "%", "%%") }
+	lines := []string{"@echo off"}
 	for _, kv := range env {
-		set = append(set, fmt.Sprintf(`set "%s"`, kv))
+		lines = append(lines, fmt.Sprintf(`set "%s"`, batchEscape(kv)))
 	}
-	quoted := []string{`"` + name + `"`}
+	quoted := []string{`"` + batchEscape(name) + `"`}
 	for _, a := range args {
-		quoted = append(quoted, `"`+strings.ReplaceAll(a, `"`, `""`)+`"`)
+		quoted = append(quoted, `"`+batchEscape(strings.ReplaceAll(a, `"`, `""`))+`"`)
 	}
-	line := strings.Join(set, "&& ") + "&& " + strings.Join(quoted, " ")
+	command := strings.Join(quoted, " ")
 	if stdin != "" {
 		inF := filepath.Join(dir, tag+".in")
 		if err := os.WriteFile(inF, []byte(stdin), 0o644); err != nil { //nolint:gosec // G306: the account must read it; it is removed right after the run
 			return Result{}, err
 		}
 		defer func() { _ = os.Remove(inF) }()
-		line += ` < "` + inF + `"`
+		command += ` < "` + inF + `"`
 	}
+	lines = append(lines, command, "exit /b %ERRORLEVEL%")
+	batch := filepath.Join(dir, tag+".cmd")
+	if err := os.WriteFile(batch, []byte(strings.Join(lines, "\r\n")+"\r\n"), 0o644); err != nil { //nolint:gosec // G306: the account must read it; it is removed right after the run
+		return Result{}, err
+	}
+	defer func() { _ = os.Remove(batch) }()
+	line := `"` + batch + `"`
 	ps := fmt.Sprintf(`$s = ConvertTo-SecureString $env:KLPW -AsPlainText -Force
 $c = New-Object System.Management.Automation.PSCredential('%s', $s)
 $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', '%s' -Credential $c -Wait -PassThru -WorkingDirectory '%s' -RedirectStandardOutput '%s' -RedirectStandardError '%s'
