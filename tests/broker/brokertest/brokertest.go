@@ -14,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/paths"
 )
 
 const (
@@ -323,33 +326,77 @@ func (b *Broker) Status(t *testing.T) Status {
 	if err := json.Unmarshal([]byte(res.Stdout), &st); err != nil {
 		t.Fatalf("broker status --json is not JSON: %v\n%s", err, res.Stdout)
 	}
+	if !st.Daemon.Reachable {
+		logServiceState(t)
+	}
 	return st
 }
 
-// SeedUserStore writes an isolated file-backend config and adds one custom
-// secret, injected as a bearer header and exposed to the child as ACME_BASE_URL
-// style variable named by baseURLEnv, to the in-user store: what adopt moves.
+// logServiceState prints what systemd and the journal say about the broker on
+// Linux, so a run that finds it unreachable says why.
+func logServiceState(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for _, c := range [][]string{
+		{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service"},
+		{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service"},
+	} {
+		res, err := priv(c[0], c[1:]...)
+		if err != nil {
+			t.Logf("%s: %v", c[0], err)
+			continue
+		}
+		t.Logf("%s:\n%s", strings.Join(c, " "), res.Output())
+	}
+}
+
+// SeedUserStore initializes an isolated file-backend store the way an operator
+// does and adds one custom secret, injected as a bearer header and exposed to
+// the child as the baseURLEnv variable, to it: what adopt moves. The operator's
+// own config file opts in to the plaintext vault key, because a runner has no
+// keyring and no terminal; bootstrap then creates the vault, the audit log and
+// the keyring that `secret add` requires.
 func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv string) {
 	t.Helper()
-	cfg := `{"version": 1, "backend": "file", "allow_insecure_file_kek": true}` + "\n"
-	cfgPath := filepath.Join(b.cfgDir, "config.json")
-	if b.User.self {
-		if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
-			t.Fatalf("write user config: %v", err)
-		}
-	} else if res := b.AsUser(t, "sh", "-c", `printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", strings.TrimSpace(cfg), cfgPath); res.Code != 0 {
-		t.Fatalf("write user config: %s", res.Output())
+	b.writeUserFile(t, paths.DefaultConfig(b.User.Home), `{"version": 1, "allow_insecure_file_kek": true}`)
+	b.writeUserFile(t, filepath.Join(b.cfgDir, "config.json"), `{"version": 1, "backend": "file", "allow_insecure_file_kek": true}`)
+	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
+	res, err := b.User.runAs(env, "", installedKeylatch(), "bootstrap", "--backend", "file")
+	if err != nil {
+		t.Fatalf("bootstrap the in-user store: %v", err)
+	}
+	if res.Code != 0 {
+		t.Fatalf("bootstrap the in-user store: exit %d:\n%s", res.Code, res.Output())
 	}
 	args := []string{"secret", "add", name, "--value-stdin", "--host", host, "--header", "Authorization: Bearer {value}"}
 	if baseURLEnv != "" {
 		args = append(args, "--base-url-env", baseURLEnv)
 	}
-	res, err := b.User.runAs(b.UserEnv, value, installedKeylatch(), args...)
+	res, err = b.User.runAs(env, value, installedKeylatch(), args...)
 	if err != nil {
 		t.Fatalf("seed in-user store: %v", err)
 	}
 	if res.Code != 0 {
 		t.Fatalf("seed in-user store: exit %d:\n%s", res.Code, res.Output())
+	}
+}
+
+// writeUserFile writes a private file as the user, creating its directory.
+func (b *Broker) writeUserFile(t *testing.T, path, content string) {
+	t.Helper()
+	if b.User.self {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("create the directory of %s: %v", path, err)
+		}
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+		return
+	}
+	if res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", content, path); res.Code != 0 {
+		t.Fatalf("write %s: %s", path, res.Output())
 	}
 }
 
