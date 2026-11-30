@@ -115,7 +115,8 @@ func TestRouterSendsACanaryOnABoundConnectionToTheSession(t *testing.T) {
 	reply, _ := bufio.NewReader(tc).ReadString('\n')
 	assert.Contains(t, reply, "403")
 	assert.True(t, f.session.Suspended())
-	assert.EqualValues(t, 1, f.tripped.Load(), "the run is told about the decoy")
+	// The refusal is sent before the run is told, so the notice can follow the reply.
+	assert.Eventually(t, func() bool { return f.tripped.Load() == 1 }, 5*time.Second, 5*time.Millisecond, "the run is told about the decoy")
 	assert.Zero(t, f.upstream.Load(), "nothing is forwarded")
 }
 
