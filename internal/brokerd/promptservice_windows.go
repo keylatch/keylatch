@@ -34,7 +34,7 @@ func ServePromptHelper(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("brokerd: listen on %s: %w", PromptPipe, err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	asker := &winprompt.Helper{Sys: winprompt.WinSystem{Exe: self}}
 	go func() {
 		<-ctx.Done()
@@ -82,12 +82,12 @@ func processSID(pid uint32) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer windows.CloseHandle(h)
+	defer func() { _ = windows.CloseHandle(h) }()
 	var tok windows.Token
 	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
 		return "", err
 	}
-	defer tok.Close()
+	defer func() { _ = tok.Close() }()
 	u, err := tok.GetTokenUser()
 	if err != nil {
 		return "", err

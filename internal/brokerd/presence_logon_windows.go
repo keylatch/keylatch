@@ -144,7 +144,7 @@ func logonUser(user, domain string, password []byte) (string, error) {
 		}
 		return "", callErr
 	}
-	defer tok.Close()
+	defer func() { _ = tok.Close() }()
 	tu, err := tok.GetTokenUser()
 	if err != nil {
 		return "", err

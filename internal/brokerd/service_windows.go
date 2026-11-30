@@ -42,7 +42,8 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 				status <- svc.Status{State: svc.StopPending}
 				cancel()
 				select {
-				case <-done:
+				case err := <-done:
+					_ = err // stopping: there is nowhere to report the daemon's exit error
 				case <-time.After(stopGrace):
 				}
 				return false, 0

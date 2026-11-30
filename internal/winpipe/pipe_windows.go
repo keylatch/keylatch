@@ -119,10 +119,7 @@ func (c *Conn) ClientToken() (string, []string, error) {
 			runtime.UnlockOSThread()
 		}
 	}()
-	th, err := windows.GetCurrentThread()
-	if err != nil {
-		return "", nil, err
-	}
+	th := windows.CurrentThread()
 	var tok windows.Token
 	if err := windows.OpenThreadToken(th, windows.TOKEN_QUERY, true, &tok); err != nil {
 		return "", nil, err

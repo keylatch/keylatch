@@ -39,7 +39,7 @@ func registrySAC(root registry.Key, path string) sacReader {
 		if err != nil {
 			return 0, false, err
 		}
-		defer k.Close()
+		defer func() { _ = k.Close() }()
 		v, _, err := k.GetIntegerValue(sacValue)
 		if errors.Is(err, registry.ErrNotExist) {
 			return 0, false, nil

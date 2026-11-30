@@ -24,7 +24,7 @@ func storeRoots() ([]byte, error) {
 	var cert *windows.CertContext
 	for {
 		// Enumerating frees the previous context.
-		cert, err = windows.CertEnumCertificatesInStore(store, cert)
+		cert, _ = windows.CertEnumCertificatesInStore(store, cert) // the error only says the enumeration ended
 		if cert == nil {
 			break
 		}

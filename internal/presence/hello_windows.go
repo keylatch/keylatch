@@ -31,7 +31,7 @@ import (
 // reach the script.
 
 const (
-	helloCredential = "keylatch-presence"
+	helloCredential = "keylatch-presence" //nolint:gosec // G101: the name of the Hello credential, not a secret
 	helloDomain     = "keylatch-hello-v1"
 	helloNonceLen   = 32
 	// helloVersion starts every Windows Hello answer.

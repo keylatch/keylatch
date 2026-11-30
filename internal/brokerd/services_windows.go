@@ -162,12 +162,12 @@ func sameImage(a, b string) bool {
 	if err != nil {
 		return false
 	}
-	defer fa.Close()
+	defer func() { _ = fa.Close() }()
 	fb, kb, err := openImage(b)
 	if err != nil {
 		return false
 	}
-	defer fb.Close()
+	defer func() { _ = fb.Close() }()
 	return ka.identity() == kb.identity()
 }
 
@@ -186,7 +186,7 @@ func hashImage(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if v, ok := imageHashes.Load(path); ok {
 		if c := v.(cachedHash); c.key == key {
 			return c.sum, nil

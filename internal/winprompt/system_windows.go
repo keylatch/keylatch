@@ -52,7 +52,7 @@ func (WinSystem) SessionUsable(session uint32) error {
 	if r == 0 {
 		return fmt.Errorf("list the sessions: %w", err)
 	}
-	defer procWTSFreeMemory.Call(uintptr(unsafe.Pointer(info)))
+	defer func() { _, _, _ = procWTSFreeMemory.Call(uintptr(unsafe.Pointer(info))) }()
 	for _, s := range unsafe.Slice(info, count) {
 		if s.SessionID == session {
 			if s.State != wtsActive {
@@ -118,12 +118,12 @@ func (s WinSystem) Launch(session uint32, desktop, pipe string) (Process, error)
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), access, &self); err != nil {
 		return nil, fmt.Errorf("open the helper's token: %w", err)
 	}
-	defer self.Close()
+	defer func() { _ = self.Close() }()
 	var tok windows.Token
 	if err := windows.DuplicateTokenEx(self, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &tok); err != nil {
 		return nil, fmt.Errorf("copy the helper's token: %w", err)
 	}
-	defer tok.Close()
+	defer func() { _ = tok.Close() }()
 	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), uint32(unsafe.Sizeof(session))); err != nil {
 		return nil, fmt.Errorf("move the token to session %d: %w", session, err)
 	}
