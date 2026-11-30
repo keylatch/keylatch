@@ -39,8 +39,6 @@ func newPolicyCmd() *cobra.Command {
 	cmd.AddCommand(newPolicyCheckCmd())
 	cmd.AddCommand(newPolicyRemoveCmd())
 	cmd.AddCommand(newPolicyDenyCmd())
-	cmd.AddCommand(newPolicyImportCmd())
-	cmd.AddCommand(newPolicyExportCmd())
 	return cmd
 }
 

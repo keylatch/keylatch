@@ -41,6 +41,9 @@ policy and grants, custom secret registrations, actors, provider templates and
 gateway settings. It holds no secret value: those stay in your vault, and you
 recover them from the vault's own export or history.
 
+With the system broker installed the policy in the backup is the broker's signed
+policy, read from the broker.
+
 A backup never holds keylatch's key material (keyring, vault identity, gateway
 signing key, audit key and salt, proxy CA key), vault access credentials from
 'keylatch setup vault', sealed Bitwarden sessions, the audit log or anything
@@ -69,6 +72,11 @@ Put it back with 'keylatch config restore'. See docs/backup.md.`,
 			files, err := configbackup.Collect(configbackup.LayoutFor(env))
 			if err != nil {
 				return NewUsageError("backup: %v; nothing was written", err)
+			}
+			if brokerInstalled(env) {
+				if files, err = withBrokerPolicy(env, files); err != nil {
+					return err
+				}
 			}
 			if err := configbackup.Scan(files, nil); err != nil {
 				return NewUsageError("backup: %v. Move the value into your vault and keep only its reference in keylatch", err)
