@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,9 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/explain"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
+	"github.com/keylatch/keylatch/internal/registry"
 )
 
 func explainPolicyFile(t *testing.T, p policy.Policy) {
@@ -134,4 +138,55 @@ func TestExplainPolicy_FlagsRestrictedRulesAndListsDocumentConnections(t *testin
 	res = cdExec(t, NewRootCommand(), nil, "policy", "explain", "anthropic", "--actor", "human-shell", "--", "ls")
 	require.NoError(t, res.e)
 	assert.Contains(t, res.out, "decision:")
+}
+
+func TestResolveConnection_ProviderWithoutBindingUsesTheTestEndpointHost(t *testing.T) {
+	require.NoError(t, registry.Register(registry.ConnectionTemplate{
+		Provider: "explain-nobinding", DisplayName: "Explain without a binding", Category: "test", AuthFlow: "api_key",
+		AuthPlacement:  registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
+		StoragePathTpl: "default/test/explain-nobinding/default",
+		TrustLevel:     registry.TrustLocalOnly,
+		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGateway, Supported: []registry.RuntimeMode{registry.RuntimeGateway}},
+		SecretFields:   []registry.SecretField{{Name: "api_key", Required: true, Sensitive: true}},
+		TestStrategy:   registry.TestStrategy{Kind: "http_get", Endpoint: "https://api.explain-nobinding.test/health", Expect: registry.TestExpectation{StatusCode: 200}},
+	}))
+	t.Cleanup(func() { _ = registry.InitFromConfig(context.Background(), func(string) string { return "" }) })
+
+	for _, name := range []string{"explain-nobinding", "explain-nobinding:dev"} {
+		c := resolveConnection(context.Background(), name)
+		assert.True(t, c.Known, name)
+		assert.Equal(t, "explain-nobinding", c.Provider, name)
+		assert.Equal(t, []string{"api.explain-nobinding.test"}, c.Hosts, name)
+		assert.Equal(t, []string{"gateway"}, c.Runtimes, name)
+	}
+}
+
+func TestWriteRunText_RuleTTLAndApproval(t *testing.T) {
+	rule, ttl, rt := "r-7", 600, "gateway"
+	var out bytes.Buffer
+	require.NoError(t, writeRunText(&out, explain.Report{
+		Decision: "allow", Runtime: &rt, ChildLocation: "host", Containment: explain.Containment{Verdict: "none"},
+		Approval: explain.ApprovalInfo{Required: true, Mode: "human"},
+		Hosts:    []string{"api.a.test", "api.b.test"},
+		Scope:    explain.Scope{RuleID: &rule, TTLSeconds: &ttl},
+		Reasons:  []string{"permitted by policy rule r-7"},
+		Rejected: []explain.Rejected{{Runtime: "raw", Why: "agents never get a raw value"}},
+	}))
+	for _, want := range []string{
+		"decision:     allow", "runtime:      gateway", "child:        host (none)", "approval:     required (human)",
+		"hosts:        api.a.test, api.b.test", "rule:         r-7", "ttl:          600s",
+		"  - permitted by policy rule r-7", "other runtimes:", "  raw: agents never get a raw value",
+	} {
+		assert.Contains(t, out.String(), want)
+	}
+	assert.NotContains(t, out.String(), "fix:", "no fix line without a fix")
+}
+
+func TestExplainRun_RefusesASecondSeparator(t *testing.T) {
+	cdIsolate(t)
+	// The first -- is consumed by the parser; a second one leaves the command's own argument before it.
+	res := cdExec(t, NewRootCommand(), nil, "policy", "explain", "openai", "--", "ls", "--", "x")
+	require.Error(t, res.e)
+	assert.Contains(t, res.e.Error(), "unexpected arguments before '--'")
+	assert.Equal(t, exitcode.UserError, caExitCode(res.e))
 }

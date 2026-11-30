@@ -361,3 +361,23 @@ func TestGatewayUp_ServesTheProxyListenersOfTheOperatorConfig(t *testing.T) {
 		t.Fatal("the proxy listener outlived the gateway")
 	}
 }
+
+func TestGatewayUp_ConfiguredMaxBodyRejectsLargerRequests(t *testing.T) {
+	cfgDir := cbGatewayInit(t)
+	cfgPath := filepath.Join(cfgDir, "config.json")
+	cfg, err := config.Load(cfgPath)
+	require.NoError(t, err)
+	cfg.Gateway = &config.GatewayConfig{MaxBody: 64}
+	require.NoError(t, config.Save(cfgPath, cfg))
+
+	g := startGatewayUp(t)
+	post := func(size int) int {
+		resp, err := http.Post("http://127.0.0.1:"+g.port+"/api/openai/chat_completion", "application/json", strings.NewReader(strings.Repeat("a", size)))
+		require.NoError(t, err)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	assert.Equal(t, http.StatusRequestEntityTooLarge, post(200), "gateway.max_body reaches the gateway")
+	assert.NotEqual(t, http.StatusRequestEntityTooLarge, post(10), "a body within the limit is not refused for its size")
+	require.NoError(t, g.stop(t))
+}

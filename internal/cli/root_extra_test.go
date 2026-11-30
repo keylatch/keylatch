@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -58,4 +59,25 @@ func TestIsDoctorHintSuppressed_HelpAndVersionRequests(t *testing.T) {
 	doctor, _, err := NewRootCommand().Find([]string{"doctor"})
 	require.NoError(t, err)
 	assert.True(t, IsDoctorHintSuppressed(doctor), "the doctor does not point at itself")
+}
+
+func TestRunDryRun_NamesTheRuntimeItWouldStartInTheEnvironment(t *testing.T) {
+	cdIsolate(t)
+	for _, mode := range []string{"placeholder", "adapter", "contained"} {
+		res := cdExec(t, NewRootCommand(), nil, "run", "openai", "--runtime", mode, "--dry-run", "--json", "--", "echo", "hi")
+		require.NoError(t, res.e, mode)
+		var doc struct {
+			OK   bool `json:"ok"`
+			Plan struct {
+				Runtime  string   `json:"runtime"`
+				EnvAdded []string `json:"env_added"`
+				Argv     []string `json:"argv"`
+			} `json:"plan"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(res.out), &doc), res.out)
+		assert.True(t, doc.OK, mode)
+		assert.Equal(t, mode, doc.Plan.Runtime)
+		assert.Equal(t, []string{"KEYLATCH_RUNTIME=" + mode}, doc.Plan.EnvAdded, mode)
+		assert.Equal(t, []string{"echo", "hi"}, doc.Plan.Argv)
+	}
 }

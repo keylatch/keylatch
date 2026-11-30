@@ -245,3 +245,13 @@ func TestAuditRetentionSweep_DefaultsAndOpenFailure(t *testing.T) {
 		require.Error(t, err, "%v", args)
 	}
 }
+
+func TestAuditTail_AFilterWithoutSinceLooksAtThePastDay(t *testing.T) {
+	caNewVault(t, envelope.XChaCha20Poly1305)
+	old := audit.Event{Timestamp: time.Now().Add(-72 * time.Hour), Action: audit.ActionRead, Outcome: audit.OutcomeDenied, Backend: "file"}
+	caLogEvents(t, append([]audit.Event{old}, caSampleEvents()...)...)
+
+	out, _, err := caRun(t, nil, "audit", "tail", "--outcome", "denied")
+	require.NoError(t, err)
+	assert.Contains(t, out, "1 event(s) in the past 24h.", "the three-day-old denial is outside the window")
+}

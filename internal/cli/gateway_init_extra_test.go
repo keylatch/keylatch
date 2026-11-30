@@ -95,3 +95,13 @@ func TestGatewayInit_ComposeAndKeyFailures(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gateway init: signing key")
 }
+
+func TestGatewayUp_StopsWhenItsInitStepFails(t *testing.T) {
+	cbIsolate(t)
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(blocker, "gw"))
+	_, _, err := cbRun(t, "gateway", "up", "--port", "0")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "gateway init: mkdir")
+}
