@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -123,6 +124,13 @@ func TestSealedBlobIsCapabilityNotSecret(t *testing.T) {
 	}
 	if err := f.run(t, "enroll", "app-db", "--unit", "a.service", "--unit", "b.service", "--allow-transient"); err != nil {
 		t.Fatalf("enroll: %v\n%s", err, f.out)
+	}
+	if runtime.GOOS == "windows" {
+		// A Windows service holds no capability file: the broker knows it by its account.
+		if len(f.sealed) != 0 || !strings.Contains(f.out.String(), "keylatch run app-db --runtime service") {
+			t.Fatalf("sealed %d times, output:\n%s", len(f.sealed), f.out)
+		}
+		return
 	}
 	if len(f.sealed) != 1 {
 		t.Fatalf("sealed %d times", len(f.sealed))

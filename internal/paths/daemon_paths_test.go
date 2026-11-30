@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/paths"
@@ -37,6 +38,16 @@ func TestControlSocket(t *testing.T) {
 	if got := paths.ControlSocket(fixedLookup(map[string]string{"KEYLATCH_SOCKET": "/s/k.sock", "XDG_RUNTIME_DIR": "/run/u"})); got != "/s/k.sock" {
 		t.Errorf("override: got %q", got)
 	}
+	if runtime.GOOS == "windows" {
+		// The per-account pipe is the default whatever XDG_RUNTIME_DIR says.
+		for _, env := range []map[string]string{nil, {"XDG_RUNTIME_DIR": "/run/u"}} {
+			got := paths.ControlSocket(fixedLookup(env))
+			if !strings.HasPrefix(got, `\\.\pipe\keylatch-S-1-`) || !strings.HasSuffix(got, "-control") {
+				t.Errorf("default: got %q, want the account's control pipe", got)
+			}
+		}
+		return
+	}
 	if got, want := paths.ControlSocket(fixedLookup(map[string]string{"XDG_RUNTIME_DIR": "/run/u"})), filepath.Join("/run/u", "keylatch", "keylatchd.sock"); got != want {
 		t.Errorf("XDG: got %q, want %q", got, want)
 	}
@@ -50,7 +61,15 @@ func TestSSHAgentSocket(t *testing.T) {
 	if got := paths.SSHAgentSocket(fixedLookup(map[string]string{"KEYLATCH_SSH_AGENT_SOCKET": "/a/agent.sock"})); got != "/a/agent.sock" {
 		t.Errorf("override: got %q", got)
 	}
-	if got, want := paths.SSHAgentSocket(fixedLookup(map[string]string{"XDG_RUNTIME_DIR": "/run/u"})), filepath.Join("/run/u", "keylatch", "ssh-agent.sock"); got != want {
+	env := fixedLookup(map[string]string{"XDG_RUNTIME_DIR": "/run/u"})
+	want := filepath.Join(filepath.Dir(paths.ControlSocket(env)), "ssh-agent.sock")
+	if runtime.GOOS != "windows" {
+		want = filepath.Join("/run/u", "keylatch", "ssh-agent.sock")
+	}
+	if got := paths.SSHAgentSocket(env); got != want {
 		t.Errorf("default: got %q, want %q", got, want)
+	}
+	if runtime.GOOS == "windows" && !strings.HasPrefix(want, `\\.\pipe\`) {
+		t.Errorf("the default ssh-agent endpoint %q is not a named pipe", want)
 	}
 }

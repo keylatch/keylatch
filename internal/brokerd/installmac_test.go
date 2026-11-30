@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,7 +222,7 @@ func TestMacInstallMovesAKeychainRootIntoTheFile(t *testing.T) {
 	if err != nil || hex.EncodeToString(got) != secret {
 		t.Fatalf("root file = %x, %v", got, err)
 	}
-	if info, _ := os.Stat(file); info.Mode().Perm() != 0o400 {
+	if info, _ := os.Stat(file); runtime.GOOS != "windows" && info.Mode().Perm() != 0o400 {
 		t.Fatalf("root file mode = %v", info.Mode().Perm())
 	}
 	if !slices.Contains(owned, file) {
@@ -260,7 +261,7 @@ func TestMacInstallReassertsTheRootFile(t *testing.T) {
 	if _, err := in.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if info, _ := os.Stat(file); info.Mode().Perm() != 0o400 {
+	if info, _ := os.Stat(file); runtime.GOOS != "windows" && info.Mode().Perm() != 0o400 {
 		t.Fatalf("root file mode = %v, want 0400", info.Mode().Perm())
 	}
 	if !slices.Contains(owned, file) {
