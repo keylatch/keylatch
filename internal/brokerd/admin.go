@@ -332,8 +332,11 @@ func (a *admin) connectionMeta(ctx context.Context, req brokerapi.Request) broke
 	dir := path.Dir(req.Path)
 	for _, field := range m.Fields {
 		at, err := a.p.store.ExpiresAt(ctx, dir+"/"+field)
-		if err != nil || at == nil {
+		if errors.Is(err, backend.ErrNotFound) || (err == nil && at == nil) {
 			continue
+		}
+		if err != nil {
+			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, fmt.Errorf("read the expiry of %s: %w", field, err))
 		}
 		if m.ExpiresAt == nil || at.Before(*m.ExpiresAt) {
 			m.ExpiresAt = at
@@ -427,7 +430,14 @@ func (a *admin) migrateOut(ctx context.Context, res callerkind.Result, req broke
 		if err != nil {
 			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 		}
-		expires, _ := a.p.store.ExpiresAt(ctx, e.Path)
+		expires, err := a.p.store.ExpiresAt(ctx, e.Path)
+		if err != nil {
+			clear(v)
+			for _, it := range items {
+				clear(it.Value)
+			}
+			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, fmt.Errorf("read the expiry of %s: %w", e.Path, err))
+		}
 		items = append(items, brokerapi.Item{Path: e.Path, Value: v, ExpiresAt: expires})
 	}
 	if err := a.emit(ctx, audit.ActionBrokerExport, audit.OutcomeOK, res, map[string]any{"count": len(items)}); err != nil {

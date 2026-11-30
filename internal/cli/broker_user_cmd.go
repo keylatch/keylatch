@@ -50,8 +50,15 @@ func (s *userSource) Secrets(ctx context.Context) ([]brokerapi.Item, error) {
 	if err != nil {
 		return nil, err
 	}
+	metas, err := store.ListMeta(ctx, "")
+	if err != nil && !errors.Is(err, backend.ErrNotSupported) {
+		return nil, err
+	}
+	versioned := make(map[string]vmeta.Meta, len(metas))
+	for _, m := range metas {
+		versioned[m.Path] = m
+	}
 	var items []brokerapi.Item
-	seen := map[string]bool{}
 	for _, e := range entries {
 		if !e.Exists {
 			continue
@@ -60,21 +67,23 @@ func (s *userSource) Secrets(ctx context.Context) ([]brokerapi.Item, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", e.Path, err)
 		}
-		items = append(items, brokerapi.Item{Path: e.Path, Value: v})
-		seen[e.Path] = true
-	}
-	metas, err := store.ListMeta(ctx, "")
-	if errors.Is(err, backend.ErrNotSupported) {
-		return items, nil
-	}
-	if err != nil {
-		return nil, err
+		// A plain value with a version record keeps the expiry recorded there.
+		it := brokerapi.Item{Path: e.Path, Value: v}
+		if m, ok := versioned[e.Path]; ok {
+			it.ExpiresAt = m.ExpiresAt
+			delete(versioned, e.Path)
+		}
+		items = append(items, it)
 	}
 	for _, m := range metas {
-		if seen[m.Path] || m.CurrentVersion < 1 {
+		if _, ok := versioned[m.Path]; !ok || m.CurrentVersion < 1 {
 			continue
 		}
 		v, _, err := vault.GetVersion(ctx, m.Path, m.CurrentVersion, s.cfg, s.env)
+		if errors.Is(err, vault.ErrVersionDeleted) || errors.Is(err, vault.ErrVersionDestroyed) {
+			// No current value to move.
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m.Path, err)
 		}

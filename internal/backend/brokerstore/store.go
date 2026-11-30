@@ -63,7 +63,8 @@ type record struct {
 	CT         []byte    `json:"ct"`
 	Retired    bool      `json:"retired,omitempty"`
 	// ExpiresAt is when the person said the credential expires. It is plain
-	// metadata, outside the ciphertext, and carries over to the next version.
+	// metadata, outside the ciphertext. A new value is a new credential and
+	// starts without one.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -98,14 +99,13 @@ func (s *Store) Put(_ context.Context, p string, value []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	version, created := 1, s.now().UTC()
-	var expires *time.Time
 	if old, err := s.read(p); err == nil {
 		value, _, err := s.decrypt(old)
 		clear(value)
 		if err != nil {
 			return 0, err
 		}
-		version, created, expires = old.Version+1, old.Created, old.ExpiresAt
+		version, created = old.Version+1, old.Created
 		if version <= old.Version {
 			return 0, errors.New("brokerstore: version limit reached")
 		}
@@ -115,7 +115,7 @@ func (s *Store) Put(_ context.Context, p string, value []byte) (int, error) {
 	} else if !errors.Is(err, backend.ErrNotFound) {
 		return 0, err
 	}
-	rec, err := s.encrypt(record{V: recordFormat, Path: p, Version: version, Created: created, Updated: s.now().UTC(), ExpiresAt: expires}, value)
+	rec, err := s.encrypt(record{V: recordFormat, Path: p, Version: version, Created: created, Updated: s.now().UTC()}, value)
 	if err != nil {
 		return 0, err
 	}

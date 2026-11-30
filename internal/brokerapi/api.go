@@ -37,7 +37,7 @@ const (
 	OpSecretList    Op = "secret.list"
 	// OpSecretExpiry records when the credential at a path expires. It
 	// carries no value and needs presence.
-	OpSecretExpiry Op = "secret.expiry"
+	OpSecretExpiry Op = "secret.expiry" //nolint:gosec // G101: an operation name, not a credential
 	// OpConnectionMeta returns one connection's metadata record: what the
 	// connection is and which fields it holds, never a value.
 	OpConnectionMeta  Op = "connection.meta"
@@ -545,6 +545,15 @@ func (r Request) Describe() (action, summary string) {
 		}
 		return "policy.change", fmt.Sprintf("Import a policy bundle of %d file(s) from another host (request %s)", n, short)
 	case OpMigrateImport:
+		dated := 0
+		for _, it := range r.Items {
+			if it.ExpiresAt != nil {
+				dated++
+			}
+		}
+		if dated > 0 {
+			return "broker.adopt", fmt.Sprintf("Move %d secret(s) from your account into the broker, %d with the date it expires (request %s)", len(r.Items), dated, short)
+		}
 		return "broker.adopt", fmt.Sprintf("Move %d secret(s) from your account into the broker (request %s)", len(r.Items), short)
 	case OpMigrateSources:
 		items := slices.Clone(r.Items)

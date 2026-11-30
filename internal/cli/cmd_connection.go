@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/customsecret"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -14,6 +19,7 @@ import (
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/vault"
+	vmeta "github.com/keylatch/keylatch/internal/vault/meta"
 	"github.com/spf13/cobra"
 )
 
@@ -179,14 +185,25 @@ func setConnectionExpiry(c *cobra.Command, fieldPaths []string, at time.Time) er
 	if brokerStoreActive(llmcontext.DefaultLookup) {
 		return setBrokerExpiry(llmcontext.DefaultLookup, fieldPaths, at)
 	}
+	// Recording the first version of a value is a vault write, audited like
+	// any other.
+	l, done, err := requireAuditLogger("connection add --expires-at")
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx := audit.WithEmitter(c.Context(), audit.AsEmitter(l))
 	n := 0
 	for _, p := range fieldPaths {
-		m, err := vault.GetMeta(c.Context(), p, cfg, env)
+		m, err := inUserVersionMeta(ctx, p, cfg, env)
 		if err != nil {
+			return withExitCode(exitcode.OperationFailed, fmt.Errorf("[keylatch] error: record expiry: %w", err))
+		}
+		if m == nil {
 			continue
 		}
 		m.ExpiresAt = &at
-		if err := vault.SetMeta(c.Context(), p, m, cfg, env); err != nil {
+		if err := vault.SetMeta(ctx, p, *m, cfg, env); err != nil {
 			return withExitCode(exitcode.OperationFailed, fmt.Errorf("[keylatch] error: record expiry: %w", err))
 		}
 		n++
@@ -195,6 +212,41 @@ func setConnectionExpiry(c *cobra.Command, fieldPaths []string, at time.Time) er
 		return withExitCode(exitcode.OperationFailed, errors.New("[keylatch] error: --expires-at: the connection stores no field to attach an expiry to"))
 	}
 	return nil
+}
+
+// inUserVersionMeta returns the version metadata of the in-user field at p,
+// which is where an expiry lives, or nil when no value is stored there. A
+// value connection add stored has no version record yet: the current value is
+// recorded as the first version, so the expiry has a record to live in and
+// the stored value is unchanged.
+func inUserVersionMeta(ctx context.Context, p string, cfg config.Config, lookup llmcontext.Lookup) (*vmeta.Meta, error) {
+	m, err := vault.GetMeta(ctx, p, cfg, lookup)
+	if err == nil {
+		return &m, nil
+	}
+	if !errors.Is(err, backend.ErrNotFound) {
+		return nil, err
+	}
+	b, err := dispatch.Select(ctx, cfg, lookup)
+	if err != nil {
+		return nil, err
+	}
+	value, _, err := b.Get(ctx, p)
+	defer clear(value)
+	if errors.Is(err, backend.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := vault.RotateValue(ctx, p, value, vmeta.Meta{}, cfg, lookup); err != nil {
+		return nil, err
+	}
+	m, err = vault.GetMeta(ctx, p, cfg, lookup)
+	if err != nil {
+		return nil, err
+	}
+	return &m, nil
 }
 
 // setBrokerExpiry records the expiry in the system broker, which keeps the

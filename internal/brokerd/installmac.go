@@ -286,7 +286,7 @@ func (in *MacInstaller) reassertRootFile(state string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory needs its execute bit to be entered; 0700 is owner-only
 		return err
 	}
 	if in.Own != nil {
