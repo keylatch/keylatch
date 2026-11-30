@@ -21,3 +21,7 @@ internal/guard/hook/commands.go # the guard denies the retired value-printing co
 internal/guard/hook/testdata/allow_corpus.txt # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
 internal/guard/hook/testdata/deny_corpus.txt # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
 internal/guard/scripts/block-keylatch-exfiltration.sh # the guard denies the retired value-printing command names (get, mint) so a stale script or a pasted old command is stopped
+internal/backend/bws/bws.go::"secret", "list" # the Bitwarden Secrets Manager CLI's own `bws secret list`
+internal/cli/gateway_init_test.go::"gateway", "init" # drives the internal gateway init handler through rootWithGatewayInit, a test-only root
+internal/cli/gateway_lifecycle_cmd_test.go::"gateway", "init" # drives the internal gateway init handler through rootWithGatewayInit, a test-only root
+internal/cli/mcp_signal_linux_test.go::"gateway", "init" # drives the internal gateway init handler through a test-only root
