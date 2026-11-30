@@ -35,7 +35,7 @@ func daemonSymbols(t *testing.T, tags string) string {
 // release binary must not contain it.
 func TestReleaseDaemonHasNoTestPresence(t *testing.T) {
 	if testing.Short() {
-		t.Skip("cross-builds two binaries")
+		t.Skip("cross-builds three binaries")
 	}
 	if runtime.GOOS == "windows" {
 		t.Skip("The check cross-builds macOS binaries and reads their symbols; it runs on Linux and macOS hosts.")
@@ -46,6 +46,8 @@ func TestReleaseDaemonHasNoTestPresence(t *testing.T) {
 	require.True(t, strings.Contains(daemonSymbols(t, "keylatch_ci_presence"), symbol), "a test presence build should contain %s", symbol)
 
 	// The symbol sits in a file that exists only under the keylatch_ci_presence
-	// tag, so the tags a release is built with must not bring it in.
+	// tag, so neither the tags a release is built with nor a build with no tags
+	// at all may bring it in.
 	require.False(t, strings.Contains(daemonSymbols(t, "production,release"), symbol), "a release binary must not contain %s", symbol)
+	require.False(t, strings.Contains(daemonSymbols(t, ""), symbol), "a build with no tags must not contain %s", symbol)
 }
