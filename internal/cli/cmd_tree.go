@@ -61,7 +61,8 @@ func newAuditExportTreeCmd() *cobra.Command {
 		Long: export.Long + `
 
 --prune removes the entries older than the retention period (audit.retain_days,
-365 days by default) after the export. The daemon also prunes on its own.`,
+365 days by default) after the export. The daemon also prunes on its own. A pruned
+log still verifies: see 'keylatch audit verify'.`,
 		Example: `  keylatch audit export --format json --output audit.json
   keylatch audit export --format json --output audit.json --prune`,
 		Args: cobra.NoArgs,

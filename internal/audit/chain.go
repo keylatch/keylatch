@@ -18,6 +18,9 @@ type ChainReport struct {
 	Verified       int
 	FirstBadLine   int // 1-based; 0 means no bad lines found
 	FirstBadReason string
+	// PrunedThrough is the sequence number of the last line a prune removed
+	// before the first line of the log; 0 when the log starts at seq 1.
+	PrunedThrough int64
 }
 
 // VerifyChain verifies the HMAC chain integrity of the audit log at path.
@@ -85,18 +88,10 @@ func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte)
 		// Sequence and chain HMAC validation.
 		var lineBad bool
 		if lineNum == 1 {
-			if hdr.Seq != 1 {
+			if reason := checkFirstLine(path, chainMACKey, hdr, &report); reason != "" {
 				if report.FirstBadLine == 0 {
 					report.FirstBadLine = lineNum
-					report.FirstBadReason = fmt.Sprintf("first line seq=%d, want 1", hdr.Seq)
-				}
-				lineBad = true
-			}
-			expectedPrev := strings.Repeat("0", 32)
-			if !lineBad && hdr.PrevHMAC != expectedPrev {
-				if report.FirstBadLine == 0 {
-					report.FirstBadLine = lineNum
-					report.FirstBadReason = "first line prev_hmac must be 32 zeros"
+					report.FirstBadReason = reason
 				}
 				lineBad = true
 			}
@@ -149,6 +144,34 @@ func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte)
 	}
 
 	return report, nil
+}
+
+// checkFirstLine validates the first line of a log: seq 1 with a zero prev_hmac,
+// or a later seq that a prune checkpoint beside the log vouches for (see
+// Checkpoint). It returns the reason the line is bad, or "".
+func checkFirstLine(path string, macKey []byte, hdr chainHeader, report *ChainReport) string {
+	if hdr.Seq == 1 {
+		if hdr.PrevHMAC != strings.Repeat("0", 32) {
+			return "first line prev_hmac must be 32 zeros"
+		}
+		return ""
+	}
+	if hdr.Seq < 1 {
+		return fmt.Sprintf("first line seq=%d, want 1", hdr.Seq)
+	}
+	cp, err := ReadCheckpoint(path)
+	if err != nil {
+		return fmt.Sprintf("first line seq=%d, want 1: %v", hdr.Seq, err)
+	}
+	if cp == nil {
+		return fmt.Sprintf("first line seq=%d, want 1", hdr.Seq)
+	}
+	through, err := cp.Resolve(macKey, hdr.Seq, hdr.PrevHMAC)
+	if err != nil {
+		return err.Error()
+	}
+	report.PrunedThrough = through
+	return ""
 }
 
 // openSealed decrypts an event body with the current DEK or a read key.

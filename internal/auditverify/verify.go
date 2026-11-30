@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -45,8 +46,19 @@ type chainHeader struct {
 // Verify returns nil if the HMAC chain in logBytes is intact.
 // Returns one of the four sentinel errors on any tampering detection.
 //
-// salt is the 32-byte HMAC salt (same one used with audit.Open).
+// salt is the 32-byte HMAC salt (same one used with audit.Open). A log must
+// start at seq 1; use VerifyWithCheckpoint for one a prune shortened.
 func Verify(logBytes []byte, salt []byte) error {
+	return VerifyWithCheckpoint(logBytes, salt, nil)
+}
+
+// VerifyWithCheckpoint is Verify for a log that may start after a prune.
+// checkpoint holds the bytes of the prune checkpoint file beside the log (see
+// audit.CheckpointPath); nil or empty means there is none. A first line with
+// seq above 1 is accepted only when the checkpoint authenticates and its last
+// pruned line is the one the first line chains to; otherwise the chain is
+// corrupted.
+func VerifyWithCheckpoint(logBytes, salt, checkpoint []byte) error {
 	chainMACKey := audit.DeriveChainMACKey(salt)
 
 	scanner := bufio.NewScanner(bytes.NewReader(logBytes))
@@ -81,11 +93,11 @@ func Verify(logBytes []byte, salt []byte) error {
 		// Sequence validation.
 		if lineNum == 1 {
 			if hdr.Seq != 1 {
-				// First entry must have seq=1.
-				return ErrChainCorrupted
-			}
-			expectedPrev := strings.Repeat("0", 32)
-			if hdr.PrevHMAC != expectedPrev {
+				// First entry must have seq=1, or follow a prune checkpoint.
+				if err := resolveCheckpoint(checkpoint, chainMACKey, hdr); err != nil {
+					return err
+				}
+			} else if hdr.PrevHMAC != strings.Repeat("0", 32) {
 				return ErrChainCorrupted
 			}
 		} else {
@@ -116,5 +128,21 @@ func Verify(logBytes []byte, salt []byte) error {
 		return ErrChainTruncated
 	}
 
+	return nil
+}
+
+// resolveCheckpoint accepts a first line with seq above 1 only through an
+// authentic checkpoint that matches it.
+func resolveCheckpoint(checkpoint, macKey []byte, hdr chainHeader) error {
+	if hdr.Seq < 1 || len(checkpoint) == 0 {
+		return ErrChainCorrupted
+	}
+	cp, err := audit.ParseCheckpoint(checkpoint)
+	if err == nil {
+		_, err = cp.Resolve(macKey, hdr.Seq, hdr.PrevHMAC)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrChainCorrupted, err)
+	}
 	return nil
 }

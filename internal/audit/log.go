@@ -170,9 +170,11 @@ func (l *Logger) seedChainState() error {
 		return err
 	}
 	if info.Size() == 0 {
-		// Empty file — fresh start.
+		// Empty file: a fresh start, or a prune removed every line and the
+		// chain continues from its checkpoint.
 		l.seq = 0
 		l.prevHMAC = ""
+		l.seedFromCheckpoint()
 		return nil
 	}
 
@@ -354,10 +356,15 @@ func (l *Logger) rotate() error {
 	if err := os.Rename(l.path, rotated); err != nil {
 		return l.keepCurrent(fmt.Errorf("audit: rotate rename: %w", err))
 	}
+	if err := moveCheckpoint(l.path, rotated); err != nil {
+		_ = os.Rename(rotated, l.path)
+		return l.keepCurrent(err)
+	}
 
 	f, err := l.openFile(l.path)
 	if err != nil {
 		// Put the full file back so events keep chaining onto it.
+		_ = moveCheckpoint(rotated, l.path)
 		if rerr := os.Rename(rotated, l.path); rerr != nil {
 			return fmt.Errorf("%w: open new log after rotate: %v; restore %s: %v", ErrUnavailable, err, rotated, rerr)
 		}
@@ -398,7 +405,7 @@ func RetireLog(path string, retain int) error {
 	if err := os.Rename(path, rotatedName(path, 1)); err != nil {
 		return fmt.Errorf("audit: retire log: %w", err)
 	}
-	return nil
+	return moveCheckpoint(path, rotatedName(path, 1))
 }
 
 // keepCurrent reopens the current file after a failed rotation, keeping the
@@ -426,10 +433,16 @@ func shiftGenerations(path string, retain int) error {
 	if err := os.Remove(rotatedName(path, retain)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("audit: remove oldest generation: %w", err)
 	}
+	if err := os.Remove(CheckpointPath(rotatedName(path, retain))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("audit: remove oldest generation: %w", err)
+	}
 	for g := retain - 1; g >= 1; g-- {
 		err := os.Rename(rotatedName(path, g), rotatedName(path, g+1))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("audit: shift generation %d: %w", g, err)
+		}
+		if err := moveCheckpoint(rotatedName(path, g), rotatedName(path, g+1)); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -35,7 +35,11 @@ func newAuditVerifyCmd() *cobra.Command {
 		Short: "Verify the audit chain, and optionally that an anchor appears in it",
 		Long: `Verify the HMAC chain of the audit log. With --anchor <file>, also check that the
 sequence number and hash recorded by 'keylatch audit tail --json' appear in the
-log: a log truncated after the anchor was taken fails.`,
+log: a log truncated after the anchor was taken fails.
+
+A log shortened by 'audit export --prune' starts after a prune checkpoint kept
+beside it (audit.log.pruned); verify reports the sequence number the prune
+reached. A log that starts after seq 1 without a matching checkpoint fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			keys, err := auditKeysForRead("audit verify")
@@ -50,6 +54,9 @@ log: a log truncated after the anchor was taken fails.`,
 				return fmt.Errorf("audit verify: %w", err)
 			}
 			result := map[string]any{"total_lines": report.TotalLines, "verified": report.Verified, "chain_ok": report.FirstBadLine == 0}
+			if report.PrunedThrough > 0 {
+				result["starts_after_prune_seq"] = report.PrunedThrough
+			}
 			var failure error
 			if report.FirstBadLine > 0 {
 				result["first_bad_line"], result["reason"] = report.FirstBadLine, report.FirstBadReason
@@ -73,6 +80,9 @@ log: a log truncated after the anchor was taken fails.`,
 			} else {
 				w := c.OutOrStdout()
 				fmt.Fprintf(w, "total_lines: %d\nverified: %d\n", report.TotalLines, report.Verified)
+				if report.PrunedThrough > 0 {
+					fmt.Fprintf(w, "starts_after_prune: seq %d\n", report.PrunedThrough)
+				}
 				if failure == nil {
 					fmt.Fprintln(w, "chain_ok: true")
 				}
