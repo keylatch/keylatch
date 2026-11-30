@@ -42,7 +42,7 @@ func TestControlSocket(t *testing.T) {
 		// The per-account pipe is the default whatever XDG_RUNTIME_DIR says.
 		for _, env := range []map[string]string{nil, {"XDG_RUNTIME_DIR": "/run/u"}} {
 			got := paths.ControlSocket(fixedLookup(env))
-			if !strings.HasPrefix(got, `\\.\pipe\keylatch-S-1-`) || !strings.HasSuffix(got, "-control") {
+			if !strings.HasPrefix(got, `\\.\pipe\keylatch-S-1-5-21-`) || !strings.HasSuffix(got, "-control") {
 				t.Errorf("default: got %q, want the account's control pipe", got)
 			}
 		}
