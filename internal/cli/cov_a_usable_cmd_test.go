@@ -8,7 +8,6 @@ package cli
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/connections"
@@ -94,87 +93,3 @@ func TestConfigGetCmd_MissingArgs(t *testing.T) {
 // ---------------------------------------------------------------------------
 // destroy_version_cmd.go — newDestroyVersionCmd flag registration
 // ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// init_integration_cmd.go — printIntegrationNextSteps
-// ---------------------------------------------------------------------------
-
-func TestPrintIntegrationNextSteps_ClaudeCode(t *testing.T) {
-	t.Parallel()
-	cmd := newInitIntegrationCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	printIntegrationNextSteps(cmd, "claude-code", langShell)
-	out := buf.String()
-	if !strings.Contains(out, "Next steps") {
-		t.Errorf("printIntegrationNextSteps must contain 'Next steps', got: %q", out)
-	}
-	if !strings.Contains(out, "claude-code") {
-		t.Errorf("printIntegrationNextSteps must reference claude-code slug, got: %q", out)
-	}
-}
-
-func TestPrintIntegrationNextSteps_Python(t *testing.T) {
-	t.Parallel()
-	cmd := newInitIntegrationCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	printIntegrationNextSteps(cmd, "generic-agent", langPython)
-	out := buf.String()
-	if !strings.Contains(out, "python3") {
-		t.Errorf("Python lang must suggest python3 script, got: %q", out)
-	}
-}
-
-func TestPrintIntegrationNextSteps_Node(t *testing.T) {
-	t.Parallel()
-	cmd := newInitIntegrationCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	printIntegrationNextSteps(cmd, "generic-agent", langNode)
-	out := buf.String()
-	if !strings.Contains(out, "npx") {
-		t.Errorf("Node lang must suggest npx command, got: %q", out)
-	}
-}
-
-func TestPrintIntegrationNextSteps_UnknownLang(t *testing.T) {
-	t.Parallel()
-	cmd := newInitIntegrationCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	// Unknown lang falls through to the default bash case.
-	printIntegrationNextSteps(cmd, "aider", projectLang("unknown"))
-	out := buf.String()
-	if !strings.Contains(out, "bash") {
-		t.Errorf("Unknown lang must suggest bash script, got: %q", out)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// init_integration_cmd.go — agentDocSlug
-// ---------------------------------------------------------------------------
-
-func TestAgentDocSlug_KnownAgents(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		agent string
-		want  string
-	}{
-		{"claude-code", "claude-code"},
-		{"gemini", "gemini"},
-		{"cursor", "cursor"},
-		{"other-agent", "generic"},
-		{"", "generic"},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.agent, func(t *testing.T) {
-			t.Parallel()
-			got := agentDocSlug(tc.agent)
-			if got != tc.want {
-				t.Errorf("agentDocSlug(%q) = %q, want %q", tc.agent, got, tc.want)
-			}
-		})
-	}
-}

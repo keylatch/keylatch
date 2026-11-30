@@ -128,38 +128,3 @@ jobs:
           grep -q "guard hook" "$H/.cursor/hooks.json"
           test -s "$H/.cursor/mcp.json"
           echo "setup agent cursor: OK"
-
-      - name: Smoke-test keylatch doctor I3 check (no markers)
-        run: |
-          set -euo pipefail
-          TMPDIR_DOCTOR=$(mktemp -d)
-          cd "${TMPDIR_DOCTOR}"
-
-          # Bootstrap keylatch so doctor can run
-          TMPDIR_KL=$(mktemp -d)
-          bash "$GITHUB_WORKSPACE/scripts/ci-operator-config.sh"
-          HOME="$TMPDIR_KL" keylatch setup vault file
-
-          # Run doctor in JSON mode — should not fail hard on I3
-          HOME="$TMPDIR_KL" keylatch doctor --json --category environment || true
-          echo "doctor I3 (no markers): OK"
-
-      - name: Smoke-test keylatch doctor I3 check (with marker)
-        run: |
-          set -euo pipefail
-          TMPDIR_DOCTOR=$(mktemp -d)
-          cd "${TMPDIR_DOCTOR}"
-
-          # Bootstrap keylatch
-          TMPDIR_KL=$(mktemp -d)
-          bash "$GITHUB_WORKSPACE/scripts/ci-operator-config.sh"
-          HOME="$TMPDIR_KL" keylatch setup vault file
-
-          # Create a Claude Code marker
-          mkdir -p .claude
-          echo '{}' > .claude/settings.json
-
-          # Doctor should warn (exit 1) but not fail hard (exit 2)
-          output=$(HOME="$TMPDIR_KL" keylatch doctor --json --category environment 2>&1 || true)
-          echo "${output}"
-          echo "doctor I3 (with marker): OK"
