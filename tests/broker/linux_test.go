@@ -140,9 +140,6 @@ func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 	if res := b.AsUser(t, keylatchBin, "connection", "add", "npm", "--non-interactive", "--no-test", "--field", "token="+value); res.Code != 0 {
 		t.Fatalf("connect npm exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
-	if res := b.AsUser(t, keylatchBin, "policy", "init"); res.Code != 0 {
-		t.Fatalf("policy init exited %d:\n%s", res.Code, res.Output())
-	}
 	write(cfgDir+"/policy.d/npm.json", `{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"runtimes":["placeholder"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
@@ -365,7 +362,6 @@ func TestPlatformsLinuxAdapter(t *testing.T) {
 	}
 	for _, c := range [][]string{
 		{"connection", "add", "supabase", "--non-interactive", "--no-test", "--field", "service_role_key=srk-unused", "--field", "url=https://abc.supabase.co", "--field", "db_password=" + value},
-		{"policy", "init"},
 	} {
 		if res := b.AsUser(t, keylatchBin, c...); res.Code != 0 {
 			t.Fatalf("keylatch %s exited %d:\n%s", c[0], res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
