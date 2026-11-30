@@ -5,7 +5,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -152,13 +154,22 @@ func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
 }
 
 func TestEnrollWindows(t *testing.T) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pem := pemOf(t, &k.PublicKey)
 	dir := t.TempDir()
 	host := &fakeWinHost{elevated: true, sids: map[string]string{`PC\alice`: sidAlice, `NT AUTHORITY\SYSTEM`: sidSystem}}
+	// Hello signs with RSA and the broker verifies RSA only, so another kind of
+	// key is refused at enrolment instead of enrolling and never matching.
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if _, err := EnrollWindows(host, dir, `PC\alice`, pemOf(t, &ec.PublicKey)); err == nil || !strings.Contains(err.Error(), "RSA") {
+		t.Fatalf("an ECDSA key enrolled: %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(dir, "presence", sidAlice+".pem")); serr == nil {
+		t.Fatal("a refused key was written")
+	}
 	path, err := EnrollWindows(host, dir, `PC\alice`, pem)
 	if err != nil || path != filepath.Join(dir, "presence", sidAlice+".pem") {
 		t.Fatalf("enroll = %q, %v", path, err)

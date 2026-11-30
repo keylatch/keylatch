@@ -2,6 +2,7 @@ package brokerd
 
 import (
 	"context"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"io"
@@ -222,6 +223,15 @@ func EnrollWindows(host WinHost, adminRoot, account string, pemBytes []byte) (st
 	}
 	if !IsUserSID(sid) {
 		return "", fmt.Errorf("%w: %s", ErrNotUser, sid)
+	}
+	// A Windows Hello key is an RSA key, and the broker verifies Hello
+	// signatures with RSA only: any other key would enrol and then never match.
+	pub, err := ParsePresenceKey(pemBytes)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := pub.(*rsa.PublicKey); !ok {
+		return "", errors.New("brokerd: a Windows Hello key is an RSA key; this one is not")
 	}
 	dk := DirKeys{Dir: filepath.Join(adminRoot, "presence")}
 	if err := dk.EnrollNamed(sid, pemBytes); err != nil {
