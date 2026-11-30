@@ -294,12 +294,16 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 	c.SetRun(sess.RunID)
 	defer func() { _ = c.ReportExit(code) }()
 	placeholder := sess.Tier == TierPlaceholder
-	var addr string
+	var addr, userinfo string
 	var stop func()
-	if placeholder || sess.Tier == TierAdapter {
+	switch {
+	case placeholder:
+		defer func() { _ = c.EndSession(sess.ProxyID) }()
+		addr, userinfo, stop, err = c.ForwardHTTPProxy(sess.ProxyID)
+	case sess.Tier == TierAdapter:
 		defer func() { _ = c.EndSession(sess.ProxyID) }()
 		addr, stop, err = c.ForwardProxy(sess.ProxyID)
-	} else {
+	default:
 		addr, stop, err = c.Forward()
 	}
 	if err != nil {
@@ -331,8 +335,12 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 		session.Set = append(session.Set, runner.EnvAssign{Name: "KEYLATCH_SOCKET", Value: c.Socket()})
 	}
 	_, port, _ := net.SplitHostPort(addr)
+	envAddr := addr
+	if userinfo != "" {
+		envAddr = userinfo + "@" + addr
+	}
 	for i := range session.Set {
-		session.Set[i].Value = strings.ReplaceAll(session.Set[i].Value, runner.GatewayAddrPlaceholder, addr)
+		session.Set[i].Value = strings.ReplaceAll(session.Set[i].Value, runner.GatewayAddrPlaceholder, envAddr)
 		session.Set[i].Value = strings.ReplaceAll(session.Set[i].Value, runner.AdapterPortPlaceholder, port)
 	}
 	if placeholder {

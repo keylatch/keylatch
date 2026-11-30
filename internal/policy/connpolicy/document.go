@@ -164,10 +164,23 @@ type Request struct {
 	Pins func(path, sha256 string) error
 }
 
+// DenyCause says why a document denied a request, for the denials a policy
+// change can lift.
+type DenyCause string
+
+const (
+	// CauseCaller is a denial because the document does not allow the caller kind.
+	CauseCaller DenyCause = "caller"
+	// CauseTier is a denial because the caller kind may not use the tier asked for.
+	CauseTier DenyCause = "tier"
+)
+
 // Decision is a document's verdict.
 type Decision struct {
 	Allow  bool
 	Reason string
+	// Cause is set on the denials a change to the caller's own entry lifts.
+	Cause  DenyCause
 	MaxTTL time.Duration
 	// Tiers are the tiers the caller kind may use here.
 	Tiers []string
@@ -198,12 +211,17 @@ func (d Document) Decide(req Request) Decision {
 	deny := func(format string, args ...any) Decision {
 		return Decision{Reason: fmt.Sprintf(format, args...)}
 	}
+	denyBy := func(cause DenyCause, format string, args ...any) Decision {
+		out := deny(format, args...)
+		out.Cause = cause
+		return out
+	}
 	rule, ok := d.Callers[req.Caller]
 	if !ok {
-		return deny("connection %q has no callers.%s entry, so %s callers are denied", d.Connection, req.Caller, req.Caller)
+		return denyBy(CauseCaller, "connection %q has no callers.%s entry, so %s callers are denied", d.Connection, req.Caller, req.Caller)
 	}
 	if !rule.Allow {
-		return deny("connection %q denies %s callers", d.Connection, req.Caller)
+		return denyBy(CauseCaller, "connection %q denies %s callers", d.Connection, req.Caller)
 	}
 	if len(rule.Runtimes) > 0 && !slices.Contains(rule.Runtimes, req.Runtime) {
 		if req.Runtime == "" {
@@ -266,7 +284,7 @@ func (d Document) Decide(req Request) Decision {
 	}
 	if req.Tier != "" {
 		if !slices.Contains(out.Tiers, req.Tier) {
-			return deny("connection %q does not allow %s callers tier %s (allowed: %s)", d.Connection, req.Caller, req.Tier, strings.Join(out.Tiers, ", "))
+			return denyBy(CauseTier, "connection %q does not allow %s callers tier %s (allowed: %s)", d.Connection, req.Caller, req.Tier, strings.Join(out.Tiers, ", "))
 		}
 		if pinnedDenied != "" && req.Tier == D5 {
 			// The rule asked for a pinned executable and this is not it: the

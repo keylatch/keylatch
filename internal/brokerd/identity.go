@@ -48,6 +48,9 @@ type Identity struct {
 	Code string
 	// ParentPID is the peer's parent process, 0 when unknown.
 	ParentPID int
+	// ServiceOnly marks a peer that is not one of the broker's users and is
+	// served the release of a credential and nothing else (a Windows service).
+	ServiceOnly bool
 
 	pin pin
 }
@@ -55,7 +58,7 @@ type Identity struct {
 // Peer is the identity as the control server sees it.
 func (i *Identity) Peer() control.Peer {
 	return control.Peer{
-		UID: i.UID, PID: i.PID, Cgroup: i.Cgroup, Start: i.Start, SID: i.SID,
+		UID: i.UID, PID: i.PID, Cgroup: i.Cgroup, Start: i.Start, SID: i.SID, Session: i.Session,
 		Exe: i.Exe, Code: i.Code, ParentPID: i.ParentPID, Verify: i.Verify,
 	}
 }

@@ -2,6 +2,7 @@ package brokerd
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/runner"
 )
@@ -44,12 +46,6 @@ type Config struct {
 	AuditHead func() audit.Head
 	// Presence verifies human presence; nil means privileged requests are refused.
 	Presence PresenceMethod
-	// Helpers holds the presence helpers connected through presence.helper; nil
-	// refuses that operation.
-	Helpers *HelperHub
-	// HelperAdmit decides whether a peer may register as a presence helper (the
-	// macOS broker checks its code identity).
-	HelperAdmit func(ctx context.Context, peer control.Peer) error
 	// Identify pins the peer; nil uses the platform's kernel facility (pidfd and
 	// SO_PEERCRED, LOCAL_PEERTOKEN, or the named pipe client token).
 	Identify func(control.Conn) (*Identity, error)
@@ -88,11 +84,20 @@ type Server struct {
 	presence *Presence
 	sessions *Sessions
 	callers  *callerkind.Classifier
+	// sessionExt lets the platform serve session operations; see bindSessions.
+	sessionExt func(control.Extension) control.Extension
 
 	mu    sync.Mutex
 	parts map[uint32]*partition
 
 	denials denyLimiter
+	// serviceConns counts the service-only connections being served.
+	serviceConns connSlots
+
+	// upstream and dbTLS are test seams for the swap proxy and the database
+	// adapters; production leaves them zero (guarded dial, system roots).
+	upstream placeholder.Upstream
+	dbTLS    *tls.Config
 
 	svcOnce sync.Once
 	svc     *serviceStore
@@ -110,6 +115,7 @@ type partition struct {
 	store      *brokerstore.Store
 	policy     *PolicyStore
 	ctl        *control.Server
+	sessions   *partitionSessions
 	approvalMu sync.Mutex
 
 	syncOnce sync.Once
@@ -148,12 +154,14 @@ func New(cfg Config) (*Server, error) {
 	}
 	proofs := NewProofs(cfg.Now)
 	sessions := NewSessions(ticketKey, cfg.Now)
+	sessionExt := bindSessions(&cfg, sessions)
 	s := &Server{
 		cfg:            cfg,
 		proofs:         proofs,
 		sessions:       sessions,
+		sessionExt:     sessionExt,
 		presence:       &Presence{Method: cfg.Presence, Proofs: proofs, Audit: cfg.Audit},
-		callers:        &callerkind.Classifier{NoHuman: true, AgentScope: sessions.InAgentScope},
+		callers:        &callerkind.Classifier{NoHuman: true, AgentScope: sessions.InAgentScope, AgentPeer: sessions.AgentPeer},
 		parts:          map[uint32]*partition{},
 		retirementWake: make(chan struct{}, 1),
 	}
@@ -185,13 +193,20 @@ func (s *Server) Serve(ctx context.Context, ln Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() { defer close(workerDone); s.runRetirements(ctx) }()
+	backgroundDone := make(chan struct{})
+	go func() {
+		defer close(backgroundDone)
+		if s.sessions.background != nil {
+			s.sessions.background(ctx)
+		}
+	}()
 	s.StartMachineListener(ctx)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
 	}()
 	var wg sync.WaitGroup
-	defer func() { cancel(); wg.Wait(); <-workerDone }()
+	defer func() { cancel(); wg.Wait(); <-workerDone; <-backgroundDone; s.closeSessions() }()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -221,7 +236,7 @@ func (s *Server) handle(ctx context.Context, conn control.Conn) {
 		return
 	}
 	defer id.Close()
-	if !s.cfg.Allow(id.UID) {
+	if id.ServiceOnly || !s.cfg.Allow(id.UID) {
 		s.serveServiceOnly(ctx, conn, id)
 		return
 	}
@@ -293,7 +308,8 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 	if err != nil {
 		return nil, err
 	}
-	p.ctl = control.NewServer(control.Config{
+	p.sessions = s.newPartitionSessions(uid, store)
+	ctlCfg := control.Config{
 		Env:             env.lookup,
 		Binary:          s.cfg.Binary,
 		Audit:           s.cfg.Audit,
@@ -304,14 +320,25 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 		Decide:          enforce.New(env.lookup).Decide,
 		Gate:            pol.Gate,
 		Ticket:          s.sessions.VerifyTicket,
-		Extension:       &admin{s: s, p: p},
+		Extension:       s.sessionExt(&admin{s: s, p: p}),
 		Keys:            keyService,
 		KeyAdmin:        keyAdmin,
 		KeyPeerPresence: s.keyPresence(uid),
 		Approve:         s.approver(p),
-	})
+	}
+	p.sessions.apply(&ctlCfg, store)
+	p.ctl = control.NewServer(ctlCfg)
 	s.parts[uid] = p
 	return p, nil
+}
+
+// closeSessions ends every partition's placeholder and adapter sessions.
+func (s *Server) closeSessions() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.parts {
+		p.sessions.close()
+	}
 }
 
 // partitions lists the users that have a partition on disk.

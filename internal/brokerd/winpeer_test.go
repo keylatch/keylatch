@@ -140,6 +140,7 @@ func TestAccountMapBounds(t *testing.T) {
 
 type fakeWinProc struct {
 	sid, start, exe string
+	groups          []string
 	ppid            int
 	dead            bool
 	sidErr          error
@@ -149,6 +150,7 @@ type fakeWinProc struct {
 
 func (p *fakeWinProc) SID() (string, error)   { return p.sid, p.sidErr }
 func (p *fakeWinProc) Start() (string, error) { return p.start, p.startErr }
+func (p *fakeWinProc) Groups() []string       { return p.groups }
 func (p *fakeWinProc) Exe() string            { return p.exe }
 func (p *fakeWinProc) ParentPID() int         { return p.ppid }
 func (p *fakeWinProc) Alive() bool            { return !p.dead }

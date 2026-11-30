@@ -1,0 +1,169 @@
+//go:build broker
+
+package brokertest
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// User is an account commands run as. The macOS and Windows runner accounts are
+// administrators, so the suite creates real standard users there; on Linux the
+// runner account is already unprivileged and is used as is.
+type User struct {
+	Name     string
+	Password string
+	Home     string
+	self     bool
+}
+
+func newPassword() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b) + "Aa1!"
+}
+
+// createUser makes a standard (non-admin) account.
+func createUser(name string) (*User, error) {
+	u := &User{Name: name, Password: newPassword()}
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		fmt.Printf("::add-mask::%s\n", u.Password)
+	}
+	var cmds [][]string
+	switch runtime.GOOS {
+	case "windows":
+		u.Home = `C:\Users\` + name
+		cmds = [][]string{{"net", "user", name, u.Password, "/add"}}
+	case "darwin":
+		u.Home = "/Users/" + name
+		cmds = [][]string{{"sysadminctl", "-addUser", name, "-password", u.Password, "-home", u.Home}}
+	default:
+		u.Home = "/home/" + name
+		cmds = [][]string{{"useradd", "-m", "-s", "/bin/sh", name}}
+	}
+	for _, c := range cmds {
+		if res, err := priv(c[0], c[1:]...); err != nil || res.Code != 0 {
+			return nil, fmt.Errorf("create user %s: %v %s", name, err, firstLine(res.Output()))
+		}
+	}
+	return u, nil
+}
+
+func deleteUser(u *User) {
+	if u == nil || u.self {
+		return
+	}
+	switch runtime.GOOS {
+	case "windows":
+		_, _ = priv("net", "user", u.Name, "/delete")
+	case "darwin":
+		_, _ = priv("sysadminctl", "-deleteUser", u.Name)
+	default:
+		_, _ = priv("userdel", "-r", u.Name)
+	}
+}
+
+func selfUser() *User {
+	cur, err := user.Current()
+	name, home := "runner", os.TempDir()
+	if err == nil {
+		name, home = cur.Username, cur.HomeDir
+	}
+	return &User{Name: name, Home: home, self: true}
+}
+
+// minimalEnv is the allow-listed environment of a command run as a user: the
+// runner's own variables (tokens, secrets) never reach it.
+func minimalEnv(cfgDir string, home string) []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + home, "USERPROFILE=" + home,
+		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
+		"KEYLATCH_CONFIG_DIR=" + cfgDir,
+	}
+	for _, k := range []string{"SystemRoot", "LANG"} {
+		if v := os.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
+// runAs runs a command as u with env. stdin is passed for unix users only.
+func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, error) {
+	switch {
+	case u.self:
+		return execCmd(env, stdin, name, args...)
+	case runtime.GOOS == "windows":
+		return u.runWindows(env, stdin, name, args...)
+	}
+	full := append([]string{"-n", "-u", u.Name, "-H", "env", "-i"}, env...)
+	full = append(full, name)
+	full = append(full, args...)
+	return execCmd(os.Environ(), stdin, "sudo", full...)
+}
+
+// runWindows starts the command under the account's credentials through
+// PowerShell, because Go has no CreateProcessWithLogon wrapper. Output goes
+// through files in a directory every account can write. Stdin is unsupported.
+func (u *User) runWindows(env []string, stdin, name string, args ...string) (Result, error) {
+	if stdin != "" {
+		return Result{}, fmt.Errorf("stdin is not supported for a Windows user")
+	}
+	dir := `C:\Users\Public\kltest`
+	_ = os.MkdirAll(dir, 0o777)
+	tag := newPassword()[:8]
+	outF, errF := filepath.Join(dir, tag+".out"), filepath.Join(dir, tag+".err")
+	defer os.Remove(outF)
+	defer os.Remove(errF)
+	var set []string
+	for _, kv := range env {
+		set = append(set, fmt.Sprintf(`set "%s"`, kv))
+	}
+	quoted := []string{`"` + name + `"`}
+	for _, a := range args {
+		quoted = append(quoted, `"`+strings.ReplaceAll(a, `"`, `""`)+`"`)
+	}
+	line := strings.Join(set, "&& ") + "&& " + strings.Join(quoted, " ")
+	ps := fmt.Sprintf(`$s = ConvertTo-SecureString $env:KLPW -AsPlainText -Force
+$c = New-Object System.Management.Automation.PSCredential('%s', $s)
+$p = Start-Process -FilePath cmd.exe -ArgumentList '/c', '%s' -Credential $c -Wait -PassThru -WorkingDirectory '%s' -RedirectStandardOutput '%s' -RedirectStandardError '%s'
+exit $p.ExitCode`, u.Name, strings.ReplaceAll(line, "'", "''"), dir, outF, errF)
+	res, err := execCmd(append(os.Environ(), "KLPW="+u.Password), "", "powershell", "-NoProfile", "-NonInteractive", "-Command", ps)
+	if err != nil {
+		return res, err
+	}
+	o, _ := os.ReadFile(outF)
+	e, _ := os.ReadFile(errF)
+	return Result{Stdout: string(o), Stderr: res.Stderr + string(e), Code: res.Code}, nil
+}
+
+// freshConfigDir returns an empty, user-owned configuration directory.
+func (u *User) freshConfigDir(t *testing.T) string {
+	t.Helper()
+	if u.self {
+		return t.TempDir()
+	}
+	dir := filepath.Join(u.Home, ".kltest-"+newPassword()[:8])
+	if runtime.GOOS == "windows" {
+		res, err := priv("cmd", "/c", "mkdir", dir)
+		if err != nil || res.Code != 0 {
+			t.Fatalf("create %s: %v %s", dir, err, firstLine(res.Output()))
+		}
+		_, _ = priv("icacls", dir, "/grant", u.Name+":(OI)(CI)F")
+		return dir
+	}
+	for _, c := range [][]string{{"mkdir", "-p", dir}, {"chown", u.Name, dir}} {
+		if res, err := priv(c[0], c[1:]...); err != nil || res.Code != 0 {
+			t.Fatalf("prepare %s: %v %s", dir, err, firstLine(res.Output()))
+		}
+	}
+	return dir
+}

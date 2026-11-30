@@ -350,44 +350,141 @@ func newPolicyDenyCmd() *cobra.Command {
 		Use:   "deny <connection> --as agent|host|service|human",
 		Short: "Deny a caller kind the use of a connection",
 		Long: `Set callers.<kind> of the connection's policy document to deny, creating the
-document if the connection has none. Needs a human at a terminal.`,
-		Args: cobra.ExactArgs(1),
+document if the connection has none. Needs a human at a terminal; with the
+system broker installed the change goes to the broker's signed policy.`,
+		Example: "  keylatch policy deny npm --as host",
+		Args:    cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			kind, err := parseCallerKind(as)
 			if err != nil {
 				return err
 			}
-			conn := args[0]
-			proof, err := requirePolicyChange(c.Context(), presence.ActionPolicyChange, "deny", conn, "Deny %s callers the use of %q", kind, conn)
-			if err != nil {
-				return err
-			}
-			store := connpolicy.Store{Dir: paths.PolicyDir(llmcontext.DefaultLookup)}
-			docs, err := store.LoadAll()
-			if err != nil {
-				return fmt.Errorf("policy deny: %w", err)
-			}
-			doc, ok := docs[conn]
-			if !ok {
-				doc = connpolicy.Document{SchemaVersion: connpolicy.SchemaVersion, Connection: conn, Default: "deny"}
-			}
-			if doc.Callers == nil {
-				doc.Callers = map[callerkind.Kind]connpolicy.CallerRule{}
-			}
-			doc.Callers[kind] = connpolicy.CallerRule{}
-			if err := doc.Validate(); err != nil {
-				return NewUsageError("policy deny: %v", err)
-			}
-			docs[conn] = doc
-			if err := store.Replace(docs); err != nil {
-				return fmt.Errorf("policy deny: %w", err)
-			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "deny", conn, proof.Digest, "")
-			fmt.Fprintf(c.OutOrStdout(), "%s callers are denied the use of %s\n", kind, conn)
-			return nil
+			return setCallerRule(c, "deny", args[0], kind,
+				func(connpolicy.CallerRule) (connpolicy.CallerRule, []string) { return connpolicy.CallerRule{}, nil },
+				fmt.Sprintf("Deny %s callers the use of %q", kind, args[0]),
+				fmt.Sprintf("%s callers are denied the use of %s", kind, args[0]))
 		},
 	}
 	cmd.Flags().StringVar(&as, "as", "", "caller kind to deny: agent, host, service or human (required)")
 	_ = cmd.MarkFlagRequired("as")
 	return cmd
+}
+
+// setCallerRule sets callers.<kind> of the connection's policy document,
+// creating the document if the connection has none, after a human approves.
+// build receives the entry now in the document and returns the new one, with
+// notes on what it kept. With the system broker installed the change is made to
+// the broker's signed policy, against the policy it was read from; otherwise it
+// edits this user's policy directory.
+func setCallerRule(c *cobra.Command, change, connection string, kind callerkind.Kind, build func(connpolicy.CallerRule) (connpolicy.CallerRule, []string), prompt, done string) error {
+	var notes []string
+	edit := func(docs map[string]connpolicy.Document) (connpolicy.Document, error) {
+		doc, ok := docs[connection]
+		if !ok {
+			doc = connpolicy.Document{SchemaVersion: connpolicy.SchemaVersion, Connection: connection, Default: "deny"}
+		}
+		if doc.Callers == nil {
+			doc.Callers = map[callerkind.Kind]connpolicy.CallerRule{}
+		}
+		doc.Callers[kind], notes = build(doc.Callers[kind])
+		if err := doc.Validate(); err != nil {
+			return doc, NewUsageError("policy %s: %v", change, err)
+		}
+		return doc, nil
+	}
+	finish := func() {
+		fmt.Fprintln(c.OutOrStdout(), done)
+		if len(notes) > 0 {
+			fmt.Fprintf(c.OutOrStdout(), "kept from the existing %s entry: %s\n", kind, strings.Join(notes, ", "))
+		}
+	}
+	lookup := llmcontext.DefaultLookup
+	if brokerInstalled(lookup) {
+		if err := brokerSetDocument(c, lookup, change, connection, edit); err != nil {
+			return err
+		}
+		finish()
+		return nil
+	}
+	proof, err := requirePolicyChange(c.Context(), presence.ActionPolicyChange, change, connection, "%s", prompt)
+	if err != nil {
+		return err
+	}
+	store := connpolicy.Store{Dir: paths.PolicyDir(lookup)}
+	docs, err := store.LoadAll()
+	if err != nil {
+		return fmt.Errorf("policy %s: %w", change, err)
+	}
+	doc, err := edit(docs)
+	if err != nil {
+		return err
+	}
+	docs[connection] = doc
+	if err := store.Replace(docs); err != nil {
+		return fmt.Errorf("policy %s: %w", change, err)
+	}
+	recordPolicyChange(c.Context(), audit.OutcomeOK, change, connection, proof.Digest, "")
+	finish()
+	return nil
+}
+
+// allowedRule returns the entry that allows a caller kind after an allow with
+// the given flags. Everything the flags do not set stays as it is in the
+// existing entry: executables, units, approval, request cap, and any ttl or
+// runtimes not named. Tiers are added to the ones the kind already had, which
+// are its defaults when the entry named none. The notes list what was kept.
+func allowedRule(kind callerkind.Kind, tiers, runtimes []string, ttl string) func(connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
+	return func(old connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
+		rule := old
+		rule.Allow = true
+		var notes []string
+		if len(tiers) > 0 {
+			have := old.Tiers
+			if old.Allow && len(have) == 0 {
+				have = connpolicy.DefaultTiers(kind)
+			}
+			rule.Tiers = nil
+			for _, t := range connpolicy.AllTiers {
+				if slices.Contains(have, t) || slices.Contains(tiers, t) {
+					rule.Tiers = append(rule.Tiers, t)
+				}
+			}
+		}
+		if len(runtimes) > 0 {
+			rule.Runtimes = slices.Clone(old.Runtimes)
+			for _, r := range runtimes {
+				if !slices.Contains(rule.Runtimes, r) {
+					rule.Runtimes = append(rule.Runtimes, r)
+				}
+			}
+		}
+		if ttl != "" {
+			rule.TTL = ttl
+		}
+		// What an entry kept is listed whether it was allowed before or denied: a
+		// denied entry that flips to allow takes its executables, units and
+		// limits live, and the person approving should see them.
+		if len(old.Exe) > 0 {
+			notes = append(notes, fmt.Sprintf("%d executable pattern(s)", len(old.Exe)))
+		}
+		if len(old.Units) > 0 {
+			notes = append(notes, fmt.Sprintf("%d unit(s)", len(old.Units)))
+		}
+		if old.Approval != "" {
+			notes = append(notes, "approval "+old.Approval)
+		}
+		if old.MaxRequests > 0 {
+			notes = append(notes, fmt.Sprintf("max_requests %d", old.MaxRequests))
+		}
+		if ttl == "" && old.TTL != "" {
+			notes = append(notes, "ttl "+old.TTL)
+		}
+		if len(runtimes) == 0 && len(old.Runtimes) > 0 {
+			notes = append(notes, "runtimes "+strings.Join(old.Runtimes, ","))
+		}
+		if len(tiers) == 0 && len(old.Tiers) > 0 {
+			notes = append(notes, "tiers "+strings.Join(old.Tiers, ","))
+		}
+		return rule, notes
+	}
 }

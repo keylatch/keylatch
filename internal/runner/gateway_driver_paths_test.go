@@ -58,16 +58,6 @@ var mxGatewayDrivers = map[string]mxDriverCtor{
 	"sdk":   runner.NewGatewaySDKDriverWithSettings,
 }
 
-func mxEnvOf(out string) map[string]string {
-	env := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
-		if i := strings.IndexByte(line, '='); i > 0 {
-			env[line[:i]] = line[i+1:]
-		}
-	}
-	return env
-}
-
 func TestGatewayDrivers_RefuseWhenGatewayDown(t *testing.T) {
 	for name, ctor := range mxGatewayDrivers {
 		t.Run(name, func(t *testing.T) {

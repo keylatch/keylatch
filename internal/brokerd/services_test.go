@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 package brokerd
 
@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,27 +23,6 @@ import (
 )
 
 var svcCanary = "canary" + "-service-" + "c4d1"
-
-type fakeUnits struct {
-	mu    sync.Mutex
-	info  map[string]UnitInfo
-	err   error
-	calls []string
-}
-
-func (f *fakeUnits) Inspect(_ context.Context, scope string, owner uint32, unit string) (UnitInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, scope+":"+unit)
-	if f.err != nil {
-		return UnitInfo{}, f.err
-	}
-	i, ok := f.info[unit]
-	if !ok {
-		return UnitInfo{}, errors.New("no such unit")
-	}
-	return i, nil
-}
 
 type svcRig struct {
 	h     *harness

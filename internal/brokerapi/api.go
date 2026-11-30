@@ -42,11 +42,8 @@ const (
 	OpSessionRegister Op = "session.register"
 	OpSessionEnd      Op = "session.end"
 	OpSessionVerify   Op = "session.verify"
-	// OpPresenceHelper turns the connection into the link to the user's
-	// presence helper: the daemon sends it challenges and reads signatures.
-	OpPresenceHelper Op = "presence.helper"
-	OpApprovalList   Op = "approval.list"
-	OpApprovalDecide Op = "approval.decide"
+	OpApprovalList    Op = "approval.list"
+	OpApprovalDecide  Op = "approval.decide"
 
 	OpSyncDiff   Op = "sync.diff"
 	OpSyncDrift  Op = "sync.drift"
@@ -67,7 +64,7 @@ const (
 var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
 	OpSecretSet, OpSecretDelete, OpSecretList, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
-	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify, OpPresenceHelper,
+	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
 	OpSyncDiff, OpSyncDrift, OpSyncApply, OpSyncRotate,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
@@ -86,6 +83,7 @@ const (
 // Bounds on what a client may send.
 const (
 	MaxValue    = 1 << 20
+	MaxAnswer   = 4 << 10
 	MaxItems    = 10000
 	MaxPathLen  = 512
 	MaxFiles    = 256
@@ -116,12 +114,23 @@ type Request struct {
 	Proof string `json:"proof,omitempty"`
 	// Target is the privileged request OpPresenceBegin asks the human to approve.
 	Target *Request `json:"target,omitempty"`
+	// Answer is the human's answer to the platform's presence prompt as it
+	// travels: a Windows Hello signature. The macOS dialog and the Windows
+	// password prompt are shown by the broker's own helpers and send nothing
+	// with the request. Only presence.begin takes one. The digest ignores it,
+	// and the daemon never logs or audits it and clears it after use.
+	Answer []byte `json:"answer,omitempty"`
 
 	Path  string `json:"path,omitempty"`
 	Value []byte `json:"value,omitempty"`
 	// Files is the policy a policy.accept or a bundle carries: relative name to
 	// file content.
 	Files map[string][]byte `json:"files,omitempty"`
+	// Base, on a policy.accept, is PolicyBase of the policy the change was made
+	// against. The daemon refuses the accept when the policy in force is no
+	// longer that one, so a change made from a stale read cannot undo another.
+	// Empty accepts whatever is in force.
+	Base string `json:"base,omitempty"`
 	// Bundle is the signed policy a policy.import carries.
 	Bundle *Bundle `json:"bundle,omitempty"`
 	// Items and Nonce carry a migration; the daemon answers with a keyed hash
@@ -231,6 +240,9 @@ type SessionInfo struct {
 	Ticket string `json:"ticket,omitempty"`
 	PID    int    `json:"pid,omitempty"`
 	Start  uint64 `json:"start,omitempty"`
+	// Job names the job object the Windows broker created for the session. The
+	// launcher assigns the harness to it before the harness runs.
+	Job string `json:"job,omitempty"`
 }
 
 var (
@@ -286,6 +298,12 @@ func (r Request) Validate() error {
 			return errors.New("oversized signal")
 		}
 	}
+	if len(r.Answer) > 0 && r.Op != OpPresenceBegin {
+		return errors.New("only presence.begin takes an answer")
+	}
+	if len(r.Answer) > MaxAnswer {
+		return errors.New("oversized presence answer")
+	}
 	if r.Target != nil {
 		if r.Op != OpPresenceBegin {
 			return errors.New("only presence.begin takes a target")
@@ -314,6 +332,9 @@ func (r Request) Validate() error {
 	case OpSecretDelete:
 		return validPath(r.Path)
 	case OpPolicyAccept:
+		if len(r.Base) > 64 {
+			return errors.New("malformed policy base")
+		}
 		return validFiles(r.Files)
 	case OpPolicyImport:
 		if r.Bundle == nil {
@@ -423,6 +444,10 @@ func (r Request) Digest() string {
 	sum := sha256.Sum256(r.Value)
 	field(sum[:])
 	digestFiles(field, r.Files)
+	if r.Base != "" {
+		field([]byte("base"))
+		field([]byte(r.Base))
+	}
 	if r.Bundle != nil {
 		digestFiles(field, r.Bundle.Files)
 	}
@@ -439,6 +464,19 @@ func (r Request) Digest() string {
 	field(r.Nonce)
 	field([]byte(r.OldAuditHead))
 	r.digestExtra(field)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// PolicyBase names a set of policy files (relative name to content): the hex
+// SHA-256 over the sorted names and the hashes of their contents.
+func PolicyBase(files map[string][]byte) string {
+	h := sha256.New()
+	digestFiles(func(b []byte) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		h.Write(n[:])
+		h.Write(b)
+	}, files)
 	return hex.EncodeToString(h.Sum(nil))
 }
 

@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/control"
 )
 
 // maxEnvFile bounds the env file the daemon reads from a descriptor.
@@ -19,20 +19,20 @@ const maxEnvFile = 8 << 20
 // of a request: for each, the existing file opened read-only and a new empty
 // file opened for reading and writing in the same directory. The daemon fills the second;
 // the client renames it over the first, so the value is never in the client.
-func (a *admin) receiveEnvFiles(ctx context.Context, sr *brokerapi.SyncRequest) (map[string]*envFile, func(), error) {
+func (a *admin) receiveEnvFiles(ctx context.Context, peer control.Peer, sr *brokerapi.SyncRequest) (map[string]*envFile, func(), error) {
 	out := map[string]*envFile{}
 	if len(sr.EnvFiles) == 0 {
 		return out, func() {}, nil
 	}
-	conn, ok := ctx.Value(connCtxKey{}).(*net.UnixConn)
+	conn, ok := ctx.Value(connCtxKey{}).(control.Conn)
 	if !ok {
-		return nil, func() {}, errors.New("file descriptors can only arrive over the socket")
+		return nil, func() {}, errors.New("file descriptors can only arrive over the connection")
 	}
 	b, _ := json.Marshal(brokerapi.Response{OK: true, Code: brokerapi.CodeSendFiles})
 	if _, err := conn.Write(append(b, '\n')); err != nil {
 		return nil, func() {}, err
 	}
-	files, err := receiveFiles(conn, 2*len(sr.EnvFiles))
+	files, err := receiveFiles(conn, peer, 2*len(sr.EnvFiles))
 	if err != nil {
 		return nil, func() {}, err
 	}

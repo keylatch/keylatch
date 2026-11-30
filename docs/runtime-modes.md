@@ -188,12 +188,14 @@ The token `keylatch gateway token create` prints is a constrained bearer token:
 ## SDK route resolution
 
 For providers whose template declares `GatewayActions` with an explicit `sdk_path`, the gateway
-registers the route at that path. Without an `sdk_path` it synthesizes
+registers the route at `/sdk/<provider>` followed by that path, so an SDK whose base URL is
+`/sdk/<provider>` reaches it with its own request paths. Without an `sdk_path` it synthesizes
 `/sdk/<provider>/v1/<action>`. The synthesized path is not registered when an explicit one exists.
 
 ```
-sdk_path: /v1/chat/completions  ->  POST /v1/chat/completions
-sdk_path: /v1/models            ->  GET  /v1/models
+sdk_path: /v1/chat/completions  ->  POST /sdk/openai/v1/chat/completions
+sdk_path: /v1/models            ->  GET  /sdk/openai/v1/models
+sdk_path: /api/v1/models        ->  GET  /sdk/openrouter/api/v1/models
 ```
 
 ## Diagnosing mode availability

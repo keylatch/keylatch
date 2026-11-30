@@ -9,10 +9,16 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/control"
 )
 
 // receiveFiles reads one message carrying n descriptors from conn.
-func receiveFiles(conn *net.UnixConn, n int) ([]*os.File, error) {
+func receiveFiles(c control.Conn, _ control.Peer, n int) ([]*os.File, error) {
+	conn, ok := c.(*net.UnixConn)
+	if !ok {
+		return nil, errors.New("file descriptors can only arrive over a Unix socket")
+	}
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	defer func() { _ = conn.SetReadDeadline(time.Time{}) }()
 	buf := make([]byte, 1)

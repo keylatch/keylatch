@@ -16,10 +16,11 @@ func ServiceSID(name string) string { return winpipe.ServiceSID(name) }
 const pipeClientMask = "0x120183"
 
 // PipeSDDL is the security descriptor of the broker pipe: SYSTEM and the
-// service have full access, interactive users can read and write, and network
-// logons are refused outright.
+// service have full access, interactive users and services (which ask for the
+// release of a credential) can read and write, and network logons are refused
+// outright. A service the broker does not know is refused after it connects.
 func PipeSDDL(serviceSID string) string {
-	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")(A;;" + pipeClientMask + ";;;IU)"
+	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")(A;;" + pipeClientMask + ";;;IU)(A;;" + pipeClientMask + ";;;SU)"
 }
 
 // DirSDDL is the security descriptor of the state directory: protected from

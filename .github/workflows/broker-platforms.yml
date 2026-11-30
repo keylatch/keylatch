@@ -1,0 +1,126 @@
+name: Broker platforms
+
+# Installs the real system broker on Linux (systemd), macOS and Windows runners
+# and checks it end to end with unsigned builds. The suite is tests/broker
+# (build tag "broker"). It covers install, status and upgrade; presence on each
+# platform; adopting a store and running a gateway through the broker; placeholder
+# and adapter runs; that a launched agent is classified as an agent and cannot
+# leave its scope; handle passing for served commands on Windows; service
+# credentials on macOS and Windows; and that the state directory is closed to
+# the user. Tests that cannot run on a hosted runner say why in their skip.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * *'
+  pull_request:
+    paths:
+      - 'internal/brokerd/**'
+      - 'internal/brokerapi/**'
+      - 'internal/paths/**'
+      - 'internal/presence/**'
+      - 'internal/winprompt/**'
+      - 'internal/release/**'
+      - 'internal/control/**'
+      - 'internal/winpipe/**'
+      - 'internal/winpeer/**'
+      - 'internal/callerkind/**'
+      - 'internal/llmcontext/**'
+      - 'internal/proc/**'
+      - 'internal/macright/**'
+      - 'internal/runner/**'
+      - 'internal/policy/**'
+      - 'internal/cli/broker_*.go'
+      - 'internal/cli/launch_*'
+      - 'packaging/linux/**'
+      - 'packaging/macos/**'
+      - 'cmd/keylatchd/**'
+      - 'cmd/keylatch/**'
+      - 'go.mod'
+      - 'tests/broker/**'
+      - '.github/workflows/broker-platforms.yml'
+  workflow_dispatch:
+  # release-signing-dry-run calls this with signed: true to add the signed leg.
+  workflow_call:
+    inputs:
+      signed:
+        description: Also run the signed-build leg
+        type: boolean
+        default: false
+
+# Runs on main and on the schedule are evidence; only a superseded PR run is cancelled.
+concurrency:
+  group: broker-platforms-${{ inputs.signed && 'signed' || 'plain' }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  broker:
+    name: broker (${{ matrix.os }}${{ matrix.signed && ', signed build' || '' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # The signed leg exists only when release-signing-dry-run asks for it.
+        signed: ${{ fromJSON(inputs.signed && '[false, true]' || '[false]') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Unsigned builds: the broker must work without Apple or Microsoft
+      # approval. macOS builds with cgo like release.yml's darwin job. The
+      # unsigned macOS leg is also a test presence build (the keylatch_ci_presence
+      # tag), because a hosted runner has no one to answer the authorization
+      # dialog; release builds never set that tag.
+      - name: Build keylatch and keylatchd
+        env:
+          BIN_DIR: ${{ runner.temp }}/bin
+          SIGNED: ${{ matrix.signed }}
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          cgo=0
+          tags=""
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cgo=1
+            if [ "$SIGNED" != "true" ]; then tags="keylatch_ci_presence"; fi
+          fi
+          mkdir -p "$BIN_DIR"
+          for bin in keylatch keylatchd; do
+            CGO_ENABLED=$cgo go build -tags "$tags" -o "$BIN_DIR/$bin$ext" "./cmd/$bin"
+          done
+      # Linux presence in the harness goes through polkit (a test-only rule the
+      # suite writes and removes), so polkitd and pkcheck must be there.
+      - name: Install polkit
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y polkitd
+          sudo systemctl start polkit.service
+      - name: Broker suite
+        env:
+          KEYLATCH_BROKERTEST: '1'
+          KEYLATCH_BROKERTEST_BIN: ${{ runner.temp }}/bin
+          KEYLATCH_BROKERTEST_SIGNED: ${{ matrix.signed && '1' || '0' }}
+        run: |
+          set -o pipefail
+          go test -tags broker -count=1 -timeout 30m -v ./tests/broker/... | tee "$RUNNER_TEMP/broker-suite.log"
+      # A skipped lifecycle test exits 0; this step makes that red.
+      - name: Require the lifecycle to have passed
+        run: |
+          log="$RUNNER_TEMP/broker-suite.log"
+          grep -q -- '^--- PASS: TestPlatformsLifecycle ' "$log" || { echo "TestPlatformsLifecycle did not pass"; exit 1; }
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            grep -q -- '^--- PASS: TestPlatformsAdoptAndGateway ' "$log" || { echo "TestPlatformsAdoptAndGateway did not pass"; exit 1; }
+          fi

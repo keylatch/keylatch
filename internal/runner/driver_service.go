@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/redactor"
@@ -70,17 +71,25 @@ func RunService(ctx context.Context, r ServiceRun) (int, error) {
 	if len(r.Command) == 0 {
 		return exitcode.UserError, errors.New("service: a command is required")
 	}
-	if r.CredentialsDir == "" {
-		return exitcode.UserError, errors.New("service: CREDENTIALS_DIRECTORY is not set; this command must run inside a unit that loads the credential with LoadCredentialEncrypted")
-	}
-	capability, err := os.ReadFile(filepath.Join(r.CredentialsDir, ServiceCredentialName(r.Connection))) //nolint:gosec // G304: the credentials directory is systemd's
-	if err != nil {
-		return exitcode.UserError, fmt.Errorf("%w: %v", ErrNoServiceCredential, err)
+	capability := make([]byte, 32)
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		// A Windows service is identified by its token and a macOS service by
+		// its own account, so neither holds a capability; the request carries
+		// a placeholder of the right length.
+		if r.CredentialsDir == "" {
+			return exitcode.UserError, errors.New("service: CREDENTIALS_DIRECTORY is not set; this command must run inside a unit that loads the credential with LoadCredentialEncrypted")
+		}
+		var err error
+		capability, err = os.ReadFile(filepath.Join(r.CredentialsDir, ServiceCredentialName(r.Connection))) //nolint:gosec // G304: the credentials directory is systemd's
+		if err != nil {
+			return exitcode.UserError, fmt.Errorf("%w: %v", ErrNoServiceCredential, err)
+		}
+		if len(capability) != 32 {
+			clear(capability)
+			return exitcode.UserError, fmt.Errorf("%w: the file is not a Keylatch capability", ErrNoServiceCredential)
+		}
 	}
 	defer clear(capability)
-	if len(capability) != 32 {
-		return exitcode.UserError, fmt.Errorf("%w: the file is not a Keylatch capability", ErrNoServiceCredential)
-	}
 	env, err := r.Releaser.Release(ctx, r.Connection, capability)
 	if err != nil {
 		code := exitcode.OperationFailed

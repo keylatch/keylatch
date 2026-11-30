@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/user"
-	"path/filepath"
 	"runtime"
 	"strconv"
 
@@ -51,7 +50,7 @@ func installWindows(ctx context.Context, out io.Writer) (brokerd.InstallResult, 
 
 func enrollWindows(_ context.Context, account, keyFile string) (string, error) {
 	if keyFile == "" {
-		return "", NewUsageError("on Windows the user exports the key first ('keylatch-presence.exe public-key > key.pem'); pass it with --key-file")
+		return "", NewUsageError("pass the PEM public key of the user's Windows Hello key with --key-file")
 	}
 	pemBytes, err := os.ReadFile(keyFile)
 	if err != nil {
@@ -64,18 +63,18 @@ func newBrokerEnrollPresenceCmd() *cobra.Command {
 	var account, keyFile string
 	cmd := &cobra.Command{
 		Use:   "enroll-presence",
-		Short: "Register a user's presence key with the broker (needs root or an administrator)",
-		Long: `Register the public key of a user's presence helper (Secure Enclave on macOS,
-Windows Hello on Windows). Privileged broker requests then complete only when
-the helper signs a challenge after Touch ID or Windows Hello.
+		Short: "Register a user's Windows Hello key with the broker (needs an administrator)",
+		Long: `Register the public key of a user's Windows Hello key. Privileged broker
+requests from that account then complete with a Windows Hello gesture instead of
+the account password, which every account can use without enrolling.
 
-Only root or an administrator can enroll, so a program running as the user
-cannot register a key of its own and approve itself.
+Only an administrator can enroll, so a program running as the user cannot
+register a key of its own and approve itself.
 
-macOS: 'sudo keylatch broker enroll-presence --user <name>' asks the helper in
-that user's session for its key. Windows: the user runs
-'keylatch-presence.exe public-key > key.pem', then an elevated prompt runs
-'keylatch broker enroll-presence --user <DOMAIN\name> --key-file key.pem'.`,
+Windows: an elevated prompt runs
+'keylatch broker enroll-presence --user <DOMAIN\name> --key-file key.pem'.
+macOS asks for the account password or Touch ID each time and has nothing to
+enroll.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if account == "" {
@@ -104,29 +103,10 @@ that user's session for its key. Windows: the user runs
 		},
 	}
 	cmd.Flags().StringVar(&account, "user", "", "account whose presence key to enroll")
-	cmd.Flags().StringVar(&keyFile, "key-file", "", "PEM public key exported by the presence helper (default on macOS: ask the helper)")
+	cmd.Flags().StringVar(&keyFile, "key-file", "", "PEM public key of the user's Windows Hello key")
 	return cmd
 }
 
-func enrollMac(ctx context.Context, account, keyFile string) (string, error) {
-	u, err := user.Lookup(account)
-	if err != nil {
-		return "", err
-	}
-	uid, err := strconv.ParseUint(u.Uid, 10, 32)
-	if err != nil {
-		return "", err
-	}
-	if keyFile != "" {
-		pemBytes, err := os.ReadFile(keyFile)
-		if err != nil {
-			return "", err
-		}
-		if brokerEuid() != 0 {
-			return "", brokerd.ErrNotRoot
-		}
-		dk := brokerd.DirKeys{Dir: filepath.Join(brokerd.DefaultStateRoot, "presence")}
-		return dk.Path(uint32(uid)), dk.Enroll(uint32(uid), pemBytes)
-	}
-	return brokerd.EnrollPresence(ctx, brokerd.ExecRunner{}, brokerEuid, brokerd.DefaultStateRoot, uint32(uid))
+func enrollMac(context.Context, string, string) (string, error) {
+	return "", NewUsageError("broker enroll-presence: macOS asks for the account password or Touch ID each time; there is nothing to enroll")
 }

@@ -111,15 +111,17 @@ units, the polkit policy and a device root sealed with systemd-creds (TPM2 and
 the host key when a TPM exists, the host key otherwise). Presence is asked of
 you through polkit: your own password, every time.
 
-macOS: the _keylatch account, the LaunchDaemon, the device root in the System
-keychain (readable only by keylatchd) and the presence LaunchAgent. Then run
-'sudo keylatch broker enroll-presence --user <you>' so Touch ID approves
-privileged requests.
+macOS: the _keylatch account, the LaunchDaemon, the device root (a file only the
+_keylatch account can read), the dev.keylatch.presence right and the root helper
+that evaluates it. Privileged requests then show the system's own dialog and
+need your account password or Touch ID, every time.
 
 Windows: the keylatch service (NT SERVICE\keylatch), the state directory with a
-service-only ACL, a device root sealed by a CNG key, and the named pipe. Run it
-from an elevated prompt, then 'keylatch broker enroll-presence' for Windows
-Hello.
+service-only ACL, a device root sealed by a CNG key, the named pipe, and the
+on-demand keylatch-prompt service that shows the password prompt. Run it
+from an elevated prompt. Privileged requests then ask for your account password
+on the secure desktop, or a Windows Hello gesture once an administrator has run
+'keylatch broker enroll-presence'.
 
 Run it once. It never replaces an existing device root. After installing, run
 'keylatch broker adopt' to move your secrets into the broker.`,
@@ -179,7 +181,7 @@ process of your account could have read it.`,
 			if err != nil {
 				return err
 			}
-			src := newUserSource(c, env)
+			src := &adoptRecorder{userSource: newUserSource(c, env)}
 			res, err := brokerd.Adopt(c.Context(), src, bc, nil)
 			if err != nil {
 				if errors.Is(err, brokerd.ErrVerify) {
@@ -199,6 +201,12 @@ process of your account could have read it.`,
 			}
 			for _, p := range res.RotateUpstream {
 				fmt.Fprintf(c.OutOrStdout(), "rotate recommended: %s\n", p)
+			}
+			if cmds := src.hostAllowCommands(); len(cmds) > 0 {
+				fmt.Fprintln(c.OutOrStdout(), "the default policy denies a process outside any agent scope (a host caller); run these only for connections you use from your own shell:")
+				for _, cmd := range cmds {
+					fmt.Fprintf(c.OutOrStdout(), "  %s\n", cmd)
+				}
 			}
 			return nil
 		},

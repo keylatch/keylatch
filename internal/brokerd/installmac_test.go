@@ -2,18 +2,18 @@ package brokerd
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
+	"github.com/keylatch/keylatch/internal/macright"
 	macospkg "github.com/keylatch/keylatch/packaging/macos"
 )
 
@@ -32,6 +32,20 @@ func (f *fakeStore) Create(io.Reader) (bool, error) {
 
 func macInstaller(t *testing.T, run Runner, store *fakeStore) *MacInstaller {
 	t.Helper()
+	// Unless a test scripts one, no earlier install left a root in the System
+	// keychain.
+	if sr, ok := run.(*scriptRunner); ok {
+		scripted := false
+		for p := range sr.out {
+			scripted = scripted || strings.HasPrefix(p, "security find-generic-password")
+		}
+		if !scripted {
+			if sr.fail == nil {
+				sr.fail = map[string]error{}
+			}
+			sr.fail["security find-generic-password"] = errScript
+		}
+	}
 	root := t.TempDir()
 	daemon := filepath.Join(root, macLibexec, "keylatchd")
 	if err := os.MkdirAll(filepath.Dir(daemon), 0o755); err != nil {
@@ -72,15 +86,42 @@ func TestMacInstallFreshHost(t *testing.T) {
 		"dscl . -create /Users/_keylatch IsHidden 1",
 		"launchctl bootstrap system " + filepath.Join(in.Root, macDaemonPlist),
 		"launchctl enable system/dev.keylatch.broker",
+		"security authorizationdb write dev.keylatch.presence",
+		"launchctl bootstrap system " + filepath.Join(in.Root, macAuthzPlist),
 	} {
 		if !run.called(want) {
 			t.Errorf("missing command %q in %v", want, run.calls)
 		}
 	}
+	right := string(run.stdin["security authorizationdb write dev.keylatch.presence"])
+	for _, want := range []string{
+		"<key>session-owner</key>\n  <true/>",
+		"<key>shared</key>\n  <false/>",
+		"<key>timeout</key>\n  <integer>0</integer>",
+		"<key>allow-root</key>\n  <false/>",
+		"<key>authenticate-user</key>\n  <true/>",
+	} {
+		if !strings.Contains(right, want) {
+			t.Errorf("the presence right lacks %q:\n%s", want, right)
+		}
+	}
+	// The right asks someone: it is never the allow rule, and the live-right
+	// check the helper and doctor make accepts exactly what the installer wrote.
+	if strings.Contains(right, "<string>allow</string>") || strings.Contains(right, "<key>rule</key>") {
+		t.Errorf("the presence right is a rule:\n%s", right)
+	}
+	if err := macright.Check([]byte(right)); err != nil {
+		t.Errorf("the written right fails the live-right check: %v", err)
+	}
+	for _, c := range run.calls {
+		if strings.Contains(c, "asuser") || strings.Contains(c, "LaunchAgents") {
+			t.Errorf("a presence helper in the user's session was set up: %q", c)
+		}
+	}
 	if run.called("launchctl kickstart") {
 		t.Error("a fresh install kicked a daemon that was not loaded")
 	}
-	for _, rel := range []string{macDaemonPlist, macPresencePlist} {
+	for _, rel := range []string{macDaemonPlist, macAuthzPlist} {
 		if _, err := os.Stat(filepath.Join(in.Root, rel)); err != nil {
 			t.Errorf("%s was not installed: %v", rel, err)
 		}
@@ -166,6 +207,67 @@ func TestMacInstallRefusals(t *testing.T) {
 	}
 }
 
+func TestMacInstallMovesAKeychainRootIntoTheFile(t *testing.T) {
+	secret := strings.Repeat("ab", 32)
+	run := &scriptRunner{out: map[string]string{"security find-generic-password": secret + "\n"}}
+	in := macInstaller(t, run, &fakeStore{exists: true})
+	var owned []string
+	in.Own = func(p string) error { owned = append(owned, p); return nil }
+	if _, err := in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(in.Root, macStateDir, "keys", "root.key")
+	got, err := os.ReadFile(file)
+	if err != nil || hex.EncodeToString(got) != secret {
+		t.Fatalf("root file = %x, %v", got, err)
+	}
+	if info, _ := os.Stat(file); info.Mode().Perm() != 0o400 {
+		t.Fatalf("root file mode = %v", info.Mode().Perm())
+	}
+	if !slices.Contains(owned, file) {
+		t.Fatalf("the root file was not handed to the service account: %v", owned)
+	}
+}
+
+func TestMacInstallRefusesToCreateASecondRoot(t *testing.T) {
+	run := &scriptRunner{
+		out:  map[string]string{"security find-generic-password": ""},
+		fail: map[string]error{"security find-generic-password -w": errScript},
+	}
+	store := &fakeStore{}
+	in := macInstaller(t, run, store)
+	_, err := in.Install(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "xxd -r -p") || !strings.Contains(err.Error(), "no new root was created") {
+		t.Fatalf("an unreadable keychain root = %v", err)
+	}
+	if store.created {
+		t.Fatal("a new device root was created next to the keychain one")
+	}
+}
+
+func TestMacInstallReassertsTheRootFile(t *testing.T) {
+	run := &scriptRunner{}
+	in := macInstaller(t, run, &fakeStore{exists: true})
+	file := filepath.Join(in.Root, macStateDir, "keys", "root.key")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Repeat("x", 32)), 0o644); err != nil { //nolint:gosec // a loose mode to be corrected
+		t.Fatal(err)
+	}
+	var owned []string
+	in.Own = func(p string) error { owned = append(owned, p); return nil }
+	if _, err := in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(file); info.Mode().Perm() != 0o400 {
+		t.Fatalf("root file mode = %v, want 0400", info.Mode().Perm())
+	}
+	if !slices.Contains(owned, file) {
+		t.Fatalf("the root file's owner was not reasserted: %v", owned)
+	}
+}
+
 func TestFreeServiceID(t *testing.T) {
 	if id, err := freeServiceID("", ""); err != nil || id != 300 {
 		t.Fatalf("empty = %d, %v", id, err)
@@ -207,43 +309,28 @@ func TestMacPlistsRunUnderTheServiceAccount(t *testing.T) {
 			t.Errorf("broker plist contains %q", banned)
 		}
 	}
-	a, err := macospkg.Files.ReadFile("dev.keylatch.presence.plist")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(a), "UserName") || !strings.Contains(string(a), "LimitLoadToSessionType") {
-		t.Error("the presence helper must run in the user's own session")
-	}
 }
 
-func TestEnrollPresence(t *testing.T) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func TestMacPresenceHelperIsOnDemandAndRoot(t *testing.T) {
+	b, err := macospkg.Files.ReadFile("dev.keylatch.authz.plist")
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := t.TempDir()
-	run := &scriptRunner{out: map[string]string{"launchctl asuser 501": string(pemOf(t, &k.PublicKey))}}
-	path, err := EnrollPresence(context.Background(), run, func() int { return 0 }, state, 501)
-	if err != nil {
-		t.Fatal(err)
+	s := strings.ReplaceAll(string(b), "\r\n", "\n")
+	for _, want := range []string{
+		"<key>Label</key>\n  <string>" + MacAuthzLabel + "</string>",
+		"<string>" + MacAuthzSocket + "</string>",
+		"<string>/usr/local/libexec/keylatch/keylatchd</string>",
+		"<string>keylatch-authz-helper</string>",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("helper plist lacks %q", want)
+		}
 	}
-	if path != filepath.Join(state, "presence", "501.pem") {
-		t.Fatalf("path = %s", path)
-	}
-	if !run.called("launchctl asuser 501 /" + macPresenceApp + " public-key") {
-		t.Fatalf("calls = %v", run.calls)
-	}
-	if _, err := (DirKeys{Dir: filepath.Join(state, "presence")}).PresenceKey(501); err != nil {
-		t.Fatalf("the enrolled key does not load: %v", err)
-	}
-	if _, err := EnrollPresence(context.Background(), run, func() int { return 501 }, state, 501); !errors.Is(err, ErrNotRoot) {
-		t.Fatalf("non-root = %v", err)
-	}
-	if _, err := EnrollPresence(context.Background(), &scriptRunner{fail: map[string]error{"launchctl": errScript}}, func() int { return 0 }, state, 501); err == nil {
-		t.Fatal("a failing helper enrolled a key")
-	}
-	if _, err := EnrollPresence(context.Background(), &scriptRunner{out: map[string]string{"launchctl": "not a key"}}, func() int { return 0 }, state, 502); err == nil {
-		t.Fatal("garbage enrolled as a key")
+	for _, banned := range []string{"UserName", "KeepAlive", "RunAtLoad", "EnvironmentVariables"} {
+		if strings.Contains(strings.ReplaceAll(s, "No RunAtLoad and no KeepAlive", ""), "<key>"+banned+"</key>") {
+			t.Errorf("helper plist sets %s: it must run as root and only on demand", banned)
+		}
 	}
 	if len(MacUninstallCommands()) == 0 {
 		t.Fatal("no uninstall commands")

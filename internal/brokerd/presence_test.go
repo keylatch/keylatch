@@ -155,7 +155,7 @@ func TestPresenceSubjectIsThePeer(t *testing.T) {
 	if !resp.OK {
 		t.Fatalf("presence.begin = %+v", resp)
 	}
-	if len(h.pres.subjects) != 1 || h.pres.subjects[0] != (Subject{PID: 31337, Start: "777", UID: 1234}) {
+	if len(h.pres.subjects) != 1 || h.pres.subjects[0].PID != 31337 || h.pres.subjects[0].Start != "777" || h.pres.subjects[0].UID != 1234 {
 		t.Fatalf("presence was asked for %+v, want the peer", h.pres.subjects)
 	}
 	if h.pres.actions[0] != "secret.set" {

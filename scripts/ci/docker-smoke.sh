@@ -211,15 +211,17 @@ log "calling the stub through the gateway from a second container"
 # The gateway's substitution guard accepts only a loopback Host header or the
 # upstream host, so a caller on a container network names the upstream host.
 # See docs/docker.md, "Known limitation".
-resp="$(call 172.30.0.20 -X POST -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
-  -H "Content-Type: application/json" -d '{}' http://172.30.0.2:7878/sdk/openrouter/v1/models.list)"
+# The route is the one an OpenAI SDK reaches with its base URL set to
+# http://172.30.0.2:7878/sdk/openrouter/api/v1: GET /models.
+resp="$(call 172.30.0.20 -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
+  http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
 grep -q '^HTTP 200$' <<<"$resp" || fail "gateway call did not return 200: $(tail -n 3 <<<"$resp")"
 grep -q 'received-the-expected-key' <<<"$resp" || fail "the stub did not receive the canary key"
 log "  stub received the canary key: yes"
 
 log "calling without a token is refused"
-resp_noauth="$(call 172.30.0.21 -X POST -H "Host: openrouter.ai" -d '{}' \
-  http://172.30.0.2:7878/sdk/openrouter/v1/models.list)"
+resp_noauth="$(call 172.30.0.21 -H "Host: openrouter.ai" \
+  http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
 grep -q '^HTTP 401$' <<<"$resp_noauth" || fail "a call without a token was not refused: $(tail -n 1 <<<"$resp_noauth")"
 
 log "calling from outside the source allowlist is refused"

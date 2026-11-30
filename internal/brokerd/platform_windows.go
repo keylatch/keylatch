@@ -12,7 +12,7 @@ var DefaultStateRoot = filepath.Join(programData(), "keylatch")
 // DefaultSocket is the named pipe the clients connect to.
 const DefaultSocket = `\\.\pipe\keylatch-broker`
 
-const presenceHint = "install the presence helper with 'keylatch broker enroll-presence'"
+const presenceHint = "run 'keylatch broker install' from an elevated prompt"
 
 func programData() string {
 	if d := os.Getenv("ProgramData"); d != "" {

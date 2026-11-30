@@ -50,9 +50,25 @@ func (s *Server) gateTier(ctx context.Context, kind Kind, rr *RunRequest, tier T
 		Command: rr.Command, CWD: rr.CWD, Tier: string(tier),
 	})
 	if !dec.Allow {
-		return dec, &refusal{CodeRefused, exitcode.PolicyDeny, fmt.Sprintf("policy denies %s: %s", tier, dec.Reason)}
+		return dec, &refusal{CodeRefused, exitcode.PolicyDeny, fmt.Sprintf("policy denies %s: %s%s", tier, dec.Reason, denialHint(dec, kind, rr.Connection, tier))}
 	}
 	return dec, nil
+}
+
+// denialHint names the command that lifts a denial of the caller kind or its
+// tier: allowing a host caller is a deliberate step the user takes, and for an
+// agent the way to see what its document says is policy check.
+func denialHint(dec enforce.Decision, kind Kind, connection string, tier Tier) string {
+	if dec.Cause == "" {
+		return ""
+	}
+	switch kind {
+	case KindHost:
+		return fmt.Sprintf("; to allow host callers run `keylatch policy allow %s --as host --tier %s`", connection, tier)
+	case KindAgent:
+		return fmt.Sprintf("; to see what the policy allows an agent run `keylatch policy check %s --as agent`", connection)
+	}
+	return ""
 }
 
 // approveSession collects the approval a D2 or D3 request needs.

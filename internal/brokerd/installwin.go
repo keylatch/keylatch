@@ -2,11 +2,11 @@ package brokerd
 
 import (
 	"context"
+	"crypto/rsa"
 	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 )
@@ -21,11 +21,37 @@ const (
 	// administrator cannot enter that one. The sealed root opens only with the
 	// CNG key, whose ACL names the service.
 	WindowsAdminDirName = "keylatch-admin"
-	windowsRunKey       = `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`
 )
 
 // AdminDir returns the administrator-managed directory next to state.
 func AdminDir(state string) string { return filepath.Join(filepath.Dir(state), WindowsAdminDirName) }
+
+// Names of the secure-prompt helper.
+const (
+	// WindowsPromptServiceName is the on-demand LocalSystem service that shows
+	// the password prompt on the secure desktop.
+	WindowsPromptServiceName = "keylatch-prompt"
+	// PromptServiceArg is the argument the service's command line carries, so
+	// the daemon binary runs as the helper instead of the broker.
+	PromptServiceArg = "keylatch-prompt-service"
+	// PromptPipe is the helper's pipe. Only SYSTEM and the keylatch service can
+	// open it.
+	PromptPipe = `\\.\pipe\keylatch-prompt`
+)
+
+// PromptPipeSDDL is the security descriptor of the helper's pipe: SYSTEM, and
+// the keylatch service with read and write on the data stream. No user can open
+// it.
+func PromptPipeSDDL(keylatchServiceSID string) string {
+	return "D:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
+}
+
+// PromptServiceSDDL is the security descriptor of the helper's service: SYSTEM
+// and administrators manage it, and only the keylatch service may query, start
+// and stop it.
+func PromptServiceSDDL(keylatchServiceSID string) string {
+	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPWP;;;" + keylatchServiceSID + ")"
+}
 
 // ErrNotAdmin means the installer was not run from an elevated prompt.
 var ErrNotAdmin = errors.New("broker install changes system settings and needs an administrator: run it from an elevated prompt")
@@ -38,8 +64,10 @@ type ServiceSpec struct {
 	Exe         string
 	Args        []string
 	// Account is the service account; NT SERVICE\<name> is a virtual account
-	// with no password.
+	// with no password, and LocalSystem the system account.
 	Account string
+	// OnDemand registers the service to start only when something starts it.
+	OnDemand bool
 }
 
 // WinHost is what the Windows installer needs from the machine. The real host
@@ -54,6 +82,9 @@ type WinHost interface {
 	ServiceExists(name string) (bool, error)
 	CreateService(ServiceSpec) error
 	StartService(name string) error
+	// SetServiceAccess replaces the security descriptor of a service, which
+	// says who may start, stop and manage it.
+	SetServiceAccess(name, sddl string) error
 	// RootStore returns the CNG-sealed device root stored in adminDir.
 	RootStore(adminDir string) keys.RootStore
 	// ResolveSID returns the SID of an account name.
@@ -61,8 +92,9 @@ type WinHost interface {
 }
 
 // WindowsInstaller puts the broker on a Windows host: the state directory with
-// a service-only ACL, the device root sealed by a CNG key, the service, and the
-// presence helper's logon entry. It never replaces an existing device root.
+// a service-only ACL, the device root sealed by a CNG key, and the service.
+// Presence needs nothing installed: the password prompt and Windows Hello run
+// in the user's own session. It never replaces an existing device root.
 type WindowsInstaller struct {
 	Host WinHost
 	Run  Runner
@@ -132,22 +164,44 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 		}
 		res.Written = append(res.Written, "service "+WindowsServiceName)
 	}
+	if err := in.installPromptHelper(&res, daemon, svcSID); err != nil {
+		return res, err
+	}
 	if err := in.Host.StartService(WindowsServiceName); err != nil {
 		return res, fmt.Errorf("start the service: %w", err)
 	}
-
-	if helper, err := in.Host.Binary("keylatch-presence.exe"); err == nil {
-		value := `"` + helper + `" serve`
-		args := []string{"add", windowsRunKey, "/v", "KeylatchPresence", "/t", "REG_SZ", "/d", value, "/f"}
-		res.Commands = append(res.Commands, strings.Join(append([]string{"reg"}, args...), " "))
-		if _, err := in.Run.Run(ctx, nil, "reg", args...); err != nil {
-			return res, fmt.Errorf("register the presence helper at logon: %w", err)
-		}
-		res.Written = append(res.Written, "presence helper logon entry")
-	} else {
-		res.Kept = append(res.Kept, "presence helper (not installed)")
-	}
 	return res, nil
+}
+
+// installPromptHelper registers the on-demand LocalSystem service that shows the
+// password prompt on the secure desktop. The keylatch service starts it for
+// each request; nothing else may start or stop it but an administrator. It is
+// not started here.
+func (in *WindowsInstaller) installPromptHelper(res *InstallResult, daemon, svcSID string) error {
+	exists, err := in.Host.ServiceExists(WindowsPromptServiceName)
+	if err != nil {
+		return err
+	}
+	if exists {
+		res.Kept = append(res.Kept, "service "+WindowsPromptServiceName)
+	} else {
+		if err := in.Host.CreateService(ServiceSpec{
+			Name:        WindowsPromptServiceName,
+			Display:     "Keylatch secure prompt",
+			Description: "Shows the Keylatch password prompt on the secure desktop when the Keylatch service asks for it. Started on demand.",
+			Exe:         daemon,
+			Args:        []string{PromptServiceArg},
+			Account:     "LocalSystem",
+			OnDemand:    true,
+		}); err != nil {
+			return fmt.Errorf("create the prompt service: %w", err)
+		}
+		res.Written = append(res.Written, "service "+WindowsPromptServiceName)
+	}
+	if err := in.Host.SetServiceAccess(WindowsPromptServiceName, PromptServiceSDDL(svcSID)); err != nil {
+		return fmt.Errorf("restrict who may start the prompt service: %w", err)
+	}
+	return nil
 }
 
 // AdminDirSDDL lets SYSTEM and administrators manage the public presence keys
@@ -156,7 +210,8 @@ func AdminDirSDDL(serviceSID string) string {
 	return "D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;" + serviceSID + ")"
 }
 
-// EnrollWindows registers a user's Windows Hello key. An administrator
+// EnrollWindows registers a user's Windows Hello key, which lets that account
+// answer presence with Hello instead of its password. An administrator
 // enrolls; the key lives under the account's SID.
 func EnrollWindows(host WinHost, adminRoot, account string, pemBytes []byte) (string, error) {
 	if !host.Elevated() {
@@ -168,6 +223,15 @@ func EnrollWindows(host WinHost, adminRoot, account string, pemBytes []byte) (st
 	}
 	if !IsUserSID(sid) {
 		return "", fmt.Errorf("%w: %s", ErrNotUser, sid)
+	}
+	// A Windows Hello key is an RSA key, and the broker verifies Hello
+	// signatures with RSA only: any other key would enrol and then never match.
+	pub, err := ParsePresenceKey(pemBytes)
+	if err != nil {
+		return "", err
+	}
+	if _, ok := pub.(*rsa.PublicKey); !ok {
+		return "", errors.New("brokerd: a Windows Hello key is an RSA key; this one is not")
 	}
 	dk := DirKeys{Dir: filepath.Join(adminRoot, "presence")}
 	if err := dk.EnrollNamed(sid, pemBytes); err != nil {

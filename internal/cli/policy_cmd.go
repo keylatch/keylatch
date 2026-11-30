@@ -10,11 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -127,9 +129,12 @@ func saveDefaultDenyPolicy(policyPath string) error {
 	})
 }
 
-// newPolicyAllowCmd appends an allow rule to the policy.
+// newPolicyAllowCmd allows a caller kind the use of a connection, or appends
+// an allow rule for an actor to the rules file.
 func newPolicyAllowCmd() *cobra.Command {
 	var (
+		as         string
+		tiers      []string
 		capability string
 		command    string
 		cwd        string
@@ -139,10 +144,46 @@ func newPolicyAllowCmd() *cobra.Command {
 		note       string
 	)
 	cmd := &cobra.Command{
-		Use:   "allow <actor> <connection>",
-		Short: "Append an allow rule to the policy",
-		Args:  cobra.ExactArgs(2),
+		Use:   "allow <connection> --as <kind> | <actor> <connection>",
+		Short: "Allow a caller kind the use of a connection, or append a rule for an actor",
+		Long: `With --as, set callers.<kind> of the connection's policy document to allow,
+creating the document if the connection has none. --tier names delivery tiers
+(D1 to D6) to add to the ones the kind already has, which are its defaults when
+the entry names none; --runtime adds a runtime and --ttl sets the session cap.
+Whatever the flags do not set stays as it is, and the command prints what it
+kept. A host caller, a process outside any agent scope, is denied by the default
+policy; this is the command that lets it use a connection.
+
+Needs a human at a terminal. With the system broker installed the change goes to
+the broker's signed policy and asks for your presence, which shows what the
+change widens.
+
+Without --as, append an allow rule for an actor to the rules file.`,
+		Example: `  keylatch policy allow npm --as host --tier D3
+  keylatch policy allow stripe --as agent --tier D2,D3
+  keylatch policy allow claude-code openrouter`,
+		Args: func(c *cobra.Command, args []string) error {
+			if c.Flags().Changed("as") {
+				return cobra.ExactArgs(1)(c, args)
+			}
+			if len(args) == 1 {
+				return NewUsageError("policy allow: name a caller kind with --as to allow it the use of %s, as in `keylatch policy allow %s --as host --tier D3`; the rules form takes an actor and a connection", args[0], args[0])
+			}
+			if err := cobra.ExactArgs(2)(c, args); err != nil {
+				return err
+			}
+			if slices.Contains(connpolicy.Kinds, callerkind.Kind(args[0])) {
+				return NewUsageError("policy allow: %q is a caller kind; to allow it use `keylatch policy allow %s --as %s`", args[0], args[1], args[0])
+			}
+			return nil
+		},
 		RunE: func(c *cobra.Command, args []string) error {
+			if c.Flags().Changed("as") {
+				return runPolicyAllowKind(c, args[0], as, tiers, runtime, ttlStr)
+			}
+			if c.Flags().Changed("tier") {
+				return NewUsageError("policy allow: --tier needs --as")
+			}
 			actor := args[0]
 			connection := args[1]
 			if runtime != "" {
@@ -209,6 +250,8 @@ func newPolicyAllowCmd() *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&as, "as", "", "caller kind to allow: agent, host, service or human")
+	cmd.Flags().StringSliceVar(&tiers, "tier", nil, "with --as: delivery tiers the kind may use, such as D3 or D3,D4")
 	cmd.Flags().StringVar(&capability, "capability", "inject", "capability to allow")
 	cmd.Flags().StringVar(&command, "command", "", "command glob pattern")
 	cmd.Flags().StringVar(&cwd, "cwd", "", "CWD glob pattern")
@@ -217,6 +260,40 @@ func newPolicyAllowCmd() *cobra.Command {
 	cmd.Flags().StringVar(&runtime, "runtime", "", "runtime mode filter")
 	cmd.Flags().StringVar(&note, "note", "", "free-text note")
 	return cmd
+}
+
+// runPolicyAllowKind lets a caller kind use a connection.
+func runPolicyAllowKind(c *cobra.Command, connection, as string, tiers []string, runtime, ttl string) error {
+	kind, err := parseCallerKind(as)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"capability", "command", "cwd", "approval", "note"} {
+		if c.Flags().Changed(name) {
+			return NewUsageError("policy allow: --%s belongs to the rules form and does not go with --as", name)
+		}
+	}
+	var normalised, runtimes []string
+	for _, t := range tiers {
+		t = strings.ToUpper(strings.TrimSpace(t))
+		if !slices.Contains(connpolicy.AllTiers, t) {
+			return NewUsageError("policy allow: --tier %q is not a tier; use D1 to D6", t)
+		}
+		normalised = append(normalised, t)
+	}
+	if runtime != "" {
+		if err := policy.ValidateRuntimeMode(runtime); err != nil {
+			return NewUsageError("--runtime: %v", err)
+		}
+		runtimes = []string{runtime}
+	}
+	where := ""
+	if len(normalised) > 0 {
+		where = " at " + strings.Join(normalised, ", ")
+	}
+	return setCallerRule(c, "allow", connection, kind, allowedRule(kind, normalised, runtimes, ttl),
+		fmt.Sprintf("Allow %s callers the use of %q%s", kind, connection, where),
+		fmt.Sprintf("%s callers may use %s%s", kind, connection, where))
 }
 
 // newPolicyListCmd lists rules value-free.

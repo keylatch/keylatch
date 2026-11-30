@@ -9,4 +9,4 @@ const DefaultStateRoot = "/var/db/keylatch"
 // socket only through liblaunch, so the daemon binds its own.
 const DefaultSocket = "/var/db/keylatch/run/broker.sock"
 
-const presenceHint = "install the presence helper with 'sudo keylatch broker enroll-presence'"
+const presenceHint = "run 'sudo keylatch broker install' to load the presence helper"

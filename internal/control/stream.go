@@ -121,6 +121,7 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 	)
 	cmd := exec.CommandContext(ctx, s.cfg.Binary, slices.Concat(req.Global, []string{req.Verb}, req.Args)...) //nolint:gosec // G204: the binary is fixed by the daemon and the verb is allowlisted
 	cmd.Env = s.childEnv(kind)
+	start := cmd.Start
 	if s.cfg.ChildStore != nil {
 		conn, child, perr := childstore.Pair()
 		if perr != nil {
@@ -130,14 +131,14 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 		defer func() { _ = conn.Close() }()
 		defer func() { _ = child.Close() }()
 		go childstore.Serve(ctx, conn, s.cfg.ChildStore)
-		cmd.ExtraFiles = []*os.File{child}
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%d", childstore.EnvFD, childstore.ChildFD))
+		cmd.Env = append(cmd.Env, childstore.EnvFD+"="+storeEnvValue(child))
+		start = func() error { return startWithStore(cmd, child) }
 	}
 	cmd.Stdout = &frameWriter{conn: conn, mu: &mu, n: &bytes, cancel: cancel}
 	cmd.Stderr = &frameWriter{conn: conn, mu: &mu, stderr: true, n: &bytes, cancel: cancel}
 	stdin, err := cmd.StdinPipe()
 	if err == nil {
-		err = cmd.Start()
+		err = start()
 	}
 
 	resp := Response{Kind: kind}

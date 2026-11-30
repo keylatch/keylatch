@@ -20,7 +20,8 @@ import (
 	"github.com/keylatch/keylatch/internal/vault/meta"
 )
 
-// EnvFD names the environment variable that carries the descriptor.
+// EnvFD names the environment variable that carries the descriptor: a file
+// descriptor number on Unix, a handle value on Windows.
 const EnvFD = "KEYLATCH_BROKER_STORE_FD"
 
 // ChildFD is the descriptor the child inherits (the first extra file).
@@ -29,12 +30,12 @@ const ChildFD = 3
 // maxFrame bounds one request or reply.
 const maxFrame = 1 << 20
 
-// The broker passes the descriptor without close-on-exec so this process
-// inherits it. Mark it as soon as the process starts, so the tools it runs
-// (bw, op, gh, git) never inherit a way to read the partition.
+// The broker passes the descriptor inheritable so this process receives it.
+// Mark it private as soon as the process starts, so the tools it runs (bw, op,
+// gh, git) never inherit a way to read the partition.
 func init() {
 	if fd, ok := descriptorFrom(os.Getenv(EnvFD)); ok {
-		markCloseOnExec(fd)
+		markPrivate(fd)
 	}
 }
 
@@ -165,9 +166,7 @@ func FromEnv(lookup func(string) string) (*Store, bool, error) {
 	if !ok {
 		return nil, true, fmt.Errorf("childstore: %s is not a descriptor", EnvFD)
 	}
-	f := os.NewFile(uintptr(fd), "keylatch-broker-store")
-	defer func() { _ = f.Close() }()
-	conn, err := net.FileConn(f)
+	conn, err := connFromDescriptor(fd)
 	if err != nil {
 		return nil, true, fmt.Errorf("childstore: %w", err)
 	}

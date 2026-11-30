@@ -32,10 +32,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `doppler` lists names from the names endpoint (no values are fetched) in sorted order and deletes through the single-secret endpoint.
 - `doppler`, `gcp-sm` and `bws` have live suites (`go test -run Live` with `KEYLATCH_E2E_<ID>_*` settings) and nightly jobs in `security.yml`. They stay opt-in until a nightly run has passed.
 - Networked backends cap response bodies at 4 MiB.
+- Windows service credentials: a service is enrolled by its virtual account and pinned program, and the broker releases the credential only to that account running that program.
+- macOS service credentials: `keylatch service enroll <conn> --unit <name>.service -- <program>` creates a hidden service account for the program, and the broker releases the credential only to it.
+- `keylatch launch` goes through the broker on Windows (the agent runs in a job object) and on macOS (the agent is recognised by its public process ancestry).
+- `keylatch policy allow <conn> --as <kind> --tier ...` states which caller kinds and tiers a connection allows. `policy allow` and `policy deny` edit the broker's signed policy.
+- Human-only actions fail closed: presence is always required, the prompt shows what a policy change widens, and repeated declines lock further prompts for five minutes.
+- The broker serves placeholder and adapter runs.
+- The Windows control pipe: `keylatch` and `keylatchd` talk over a named pipe whose client is identified by its token.
+- Windows served commands (`call`, `mint` and the like) receive their files through handle passing.
+- On macOS and Windows the broker no longer needs a presence helper in your login session, and nothing needs to be signed by Apple or Microsoft. macOS asks through the system's authorization dialog, shown by a root helper that launchd starts on demand, inside your session and on an authorization only the helper holds; Windows asks for your account password in a prompt owned by an on-demand system helper service, shown on the secure desktop of your session, so no program running as you sees the password and a request that carries one is refused; once an administrator enrolls your Windows Hello key, only a Hello gesture is accepted. Blank-password and network-sign-in-barred accounts report presence as unavailable.
+- On macOS the device root is a file only the broker's account can read. `broker install` moves a root an earlier build kept in the System keychain into that file, and stops with the command that does it when the keychain will not hand it over.
 
 ### Removed
 
 - **Breaking:** the `keeper`, `lastpass` and `proton-pass` backends, their `KEYLATCH_KEEPER_*`, `KEYLATCH_LASTPASS_*` and `KEYLATCH_PROTON_PASS_*` settings and their doctor install checks. Their vendor CLI sessions can be called directly by an agent, so Keylatch cannot broker them. A config that names one now fails with an error that names the backend and lists the supported managers; see `docs/backends/moving-off-file.md`.
+- `keylatch get`. It never printed a value: it refused in an agent session and otherwise exited 5. Use `keylatch run` or `keylatch call`, which keep the value out of the calling process.
+- The hidden `keylatch token` commands are removed; use `keylatch gateway token`.
 
 ### Changed
 
@@ -55,11 +67,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `keylatch run` checks that a connection exists without decrypting it.
 - Gateway SDK mode reaches the gateway under `/sdk/<provider>` with the session token. The token is accepted from `Authorization` or `x-api-key` and is never forwarded upstream. Unsupported auth placements are refused.
-
-### Removed
-
-- `keylatch get`. It never printed a value: it refused in an agent session and otherwise exited 5. Use `keylatch run` or `keylatch call`, which keep the value out of the calling process.
-- The hidden `keylatch token` commands are removed; use `keylatch gateway token`.
 
 ## [0.9.10] - 2026-11-28
 

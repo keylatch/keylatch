@@ -1,0 +1,171 @@
+//go:build windows
+
+package winpeer
+
+import (
+	"errors"
+	"strconv"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// ErrTokenDenied means the process token cannot be read by this account.
+var ErrTokenDenied = errors.New("winpeer: the process token cannot be read")
+
+// ErrDenyOnlyUser means the user SID of the token only denies access, as in a
+// restricted token, so it does not name the account.
+var ErrDenyOnlyUser = errors.New("winpeer: the token's user SID is for deny only")
+
+// Proc is an open handle to a process. Holding the handle keeps the process
+// object alive, so its pid cannot be reused while the handle is open.
+type Proc struct {
+	h   windows.Handle
+	sid string
+	// groups are the SIDs of the token's enabled groups.
+	groups []string
+	// denied is set when the process token could not be opened for reading: a
+	// service's token is not readable by every account.
+	denied bool
+	start  string
+	exe    string
+	ppid   int
+}
+
+// Open opens the process pid and reads its token SID and creation time.
+func Open(pid int) (*Proc, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a PID is non-negative
+	if err != nil {
+		return nil, err
+	}
+	sid, groups, err := tokenIdentity(h)
+	denied := errors.Is(err, windows.ERROR_ACCESS_DENIED)
+	if err != nil && !denied {
+		_ = windows.CloseHandle(h)
+		return nil, err
+	}
+	var created, exited, kernel, usr windows.Filetime
+	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &usr); err != nil {
+		_ = windows.CloseHandle(h)
+		return nil, err
+	}
+	return &Proc{
+		h:      h,
+		sid:    sid,
+		groups: groups,
+		denied: denied,
+		start:  strconv.FormatUint(uint64(created.HighDateTime)<<32|uint64(created.LowDateTime), 10),
+		exe:    imagePath(h),
+		ppid:   parentOf(uint32(pid)), //nolint:gosec // G115: see above
+	}, nil
+}
+
+// SIDOf returns the account SID of the process pid.
+func SIDOf(pid uint32) (string, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	return tokenSID(h)
+}
+
+// Self returns the account SID of the current process.
+func Self() (string, error) { return SIDOf(windows.GetCurrentProcessId()) }
+
+// tokenIdentity returns the account SID of the process token and the SIDs of
+// its enabled groups. A group that only denies access does not count.
+func tokenIdentity(h windows.Handle) (string, []string, error) {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = tok.Close() }()
+	user, err := tok.GetTokenUser()
+	if err != nil {
+		return "", nil, err
+	}
+	if user.User.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY != 0 {
+		return "", nil, ErrDenyOnlyUser
+	}
+	g, err := tok.GetTokenGroups()
+	if err != nil {
+		return "", nil, err
+	}
+	var groups []string
+	for _, e := range g.AllGroups() {
+		if e.Attributes&windows.SE_GROUP_ENABLED != 0 && e.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY == 0 {
+			groups = append(groups, e.Sid.String())
+		}
+	}
+	return user.User.Sid.String(), groups, nil
+}
+
+func tokenSID(h windows.Handle) (string, error) {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
+		return "", err
+	}
+	defer func() { _ = tok.Close() }()
+	user, err := tok.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return user.User.Sid.String(), nil
+}
+
+func imagePath(h windows.Handle) string {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	n := uint32(len(buf))
+	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf[:n])
+}
+
+func parentOf(pid uint32) int {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = windows.CloseHandle(snap) }()
+	var e windows.ProcessEntry32
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err := windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if e.ProcessID == pid {
+			return int(e.ParentProcessID)
+		}
+	}
+	return 0
+}
+
+// SID is the account SID of the process token, or ErrTokenDenied when this
+// account may not read the token.
+func (p *Proc) SID() (string, error) {
+	if p.denied {
+		return "", ErrTokenDenied
+	}
+	return p.sid, nil
+}
+
+// Groups is the SIDs of the enabled groups of the process token.
+func (p *Proc) Groups() []string { return p.groups }
+
+// Start is the process creation time as a FILETIME count.
+func (p *Proc) Start() (string, error) { return p.start, nil }
+
+// Exe is the process image path, empty when unreadable.
+func (p *Proc) Exe() string { return p.exe }
+
+// ParentPID is the parent process id, 0 when unknown.
+func (p *Proc) ParentPID() int { return p.ppid }
+
+// Close releases the handle.
+func (p *Proc) Close() { _ = windows.CloseHandle(p.h) }
+
+// Alive reports whether the process has not exited. The open handle keeps its
+// pid from being reused, so a live handle is the same process that connected.
+func (p *Proc) Alive() bool {
+	ev, err := windows.WaitForSingleObject(p.h, 0)
+	return err == nil && ev == uint32(windows.WAIT_TIMEOUT)
+}

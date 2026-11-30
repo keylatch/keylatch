@@ -3,13 +3,13 @@ package brokerd
 import (
 	"bufio"
 	"context"
-	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -23,24 +23,31 @@ import (
 	keysync "github.com/keylatch/keylatch/internal/sync"
 )
 
-// unitOfCgroup names the service unit a control group path belongs to: the
-// innermost .service element, other than the user manager itself. user reports
-// a unit of a user manager.
-func unitOfCgroup(path string) (unit string, user, ok bool) {
-	elems := strings.Split(strings.Trim(path, "/"), "/")
-	for i := len(elems) - 1; i >= 0; i-- {
-		e := elems[i]
-		if !strings.HasSuffix(e, ".service") || strings.HasPrefix(e, "user@") {
-			continue
-		}
-		for _, outer := range elems[:i] {
-			if strings.HasPrefix(outer, "user@") {
-				user = true
-			}
-		}
-		return e, user, true
+// serviceCaller is what the broker proved about the process asking for a
+// release. Each system uses the part it can attest: the control group on
+// Linux, the per-service SIDs and the image path on Windows.
+type serviceCaller struct {
+	UID uint32
+	// Cgroup is the process's control group path (Linux).
+	Cgroup string
+	// ServiceSIDs are the per-service SIDs in the process token (Windows).
+	ServiceSIDs []string
+	// Exe is the process's image path (Windows, macOS).
+	Exe string
+	// Audit is the audit token the kernel attached to the connection's peer
+	// (macOS).
+	Audit []byte
+	// ParentPID is the process's parent (macOS: launchd starts a service).
+	ParentPID int
+}
+
+// peer names the caller for the refusal limiter: its service SIDs when it has
+// any, its account number otherwise.
+func (c serviceCaller) peer() string {
+	if len(c.ServiceSIDs) > 0 {
+		return strings.Join(c.ServiceSIDs, ",")
 	}
-	return "", false, false
+	return fmt.Sprintf("uid:%d", c.UID)
 }
 
 // serviceEnv maps a connection to the environment variables its runtime
@@ -95,18 +102,27 @@ func (s storeSecrets) credentialPaths(ctx context.Context, connection string) ([
 	return env, err
 }
 
-// denyService records why a release was refused and answers without saying.
-// The reason goes to the audit log; the caller may be an agent probing.
-// denyEvery is how often one refusal (same connection and reason) is written
-// to the audit log; a process that retries a refused release in a loop would
-// otherwise fill the log. The count of the refusals in between is recorded.
-const denyEvery = 30 * time.Second
+// denyEvery is how often one refusal (same peer and reason) is written to the
+// audit log; a process that retries a refused release in a loop would otherwise
+// fill the log. The count of the refusals in between is recorded. denyCeiling
+// bounds the refusals written in one such period for all peers together, so
+// many peers cannot fill it either.
+const (
+	denyEvery   = 30 * time.Second
+	denyCeiling = 100
+	// denyDropCap bounds the count kept for one refusal, and denyKeys the number
+	// of refusals counted at once.
+	denyDropCap = 10_000
+	denyKeys    = 1024
+)
 
 // denyLimiter remembers when each refusal was last recorded.
 type denyLimiter struct {
 	mu      sync.Mutex
 	last    map[string]time.Time
 	dropped map[string]int
+	period  time.Time
+	written int
 }
 
 // allow reports whether the refusal key should be recorded now, and how many
@@ -117,10 +133,18 @@ func (l *denyLimiter) allow(key string, now time.Time) (bool, int) {
 	if l.last == nil {
 		l.last, l.dropped = map[string]time.Time{}, map[string]int{}
 	}
+	if now.Sub(l.period) >= denyEvery {
+		l.period, l.written = now, 0
+	}
 	if t, ok := l.last[key]; ok && now.Sub(t) < denyEvery {
-		l.dropped[key]++
+		l.drop(key)
 		return false, 0
 	}
+	if l.written >= denyCeiling {
+		l.drop(key)
+		return false, 0
+	}
+	l.written++
 	if len(l.last) > 1024 {
 		l.last, l.dropped = map[string]time.Time{}, map[string]int{}
 	}
@@ -129,8 +153,22 @@ func (l *denyLimiter) allow(key string, now time.Time) (bool, int) {
 	return true, n
 }
 
-func (s *Server) denyService(ctx context.Context, res callerkind.Result, connection, reason string) brokerapi.Response {
-	if ok, skipped := s.denials.allow(connection+"\x00"+reason, s.cfg.Now()); ok {
+// drop counts a refusal that was not recorded. The count stops at denyDropCap
+// per key and the table at denyKeys keys, so a process that never stops cannot
+// grow either.
+func (l *denyLimiter) drop(key string) {
+	if _, ok := l.dropped[key]; !ok && len(l.dropped) >= denyKeys {
+		return
+	}
+	if l.dropped[key] < denyDropCap {
+		l.dropped[key]++
+	}
+}
+
+// denyService records why a release was refused and answers without saying.
+// The reason goes to the audit log; the caller may be an agent probing.
+func (s *Server) denyService(ctx context.Context, res callerkind.Result, c serviceCaller, connection, reason string) brokerapi.Response {
+	if ok, skipped := s.denials.allow(c.peer()+"\x00"+reason, s.cfg.Now()); ok {
 		signals := []string{reason}
 		if skipped > 0 {
 			signals = append(signals, fmt.Sprintf("%d similar refusals not recorded", skipped))
@@ -142,55 +180,26 @@ func (s *Server) denyService(ctx context.Context, res callerkind.Result, connect
 	return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("the credential cannot be released to this process"))
 }
 
-// releaseService hands a connection to a systemd unit that proves it is the
-// enrolled unit: the peer's control group names the unit, the capability from
-// its credential file matches, and the unit is still what was enrolled. Any
-// mismatch is refused and audited as a security block.
+// releaseService answers a release request that arrived through a user's
+// partition. The peer is one of the broker's users, never a service, so only
+// what a user process can show is passed on.
 func (s *Server) releaseService(ctx context.Context, uid uint32, cgroup string, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	return s.releaseTo(ctx, serviceCaller{UID: uid, Cgroup: cgroup}, res, req)
+}
+
+// releaseTo hands a connection to a service that proves it is the enrolled
+// one. The system decides what proves it (bindService); what follows is the
+// same everywhere: the policy gate, the value from the owner's store, and an
+// audit event written before the value leaves. Any mismatch is refused and
+// audited as a security block.
+func (s *Server) releaseTo(ctx context.Context, c serviceCaller, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
 	sr := req.Service
 	if res.Kind == callerkind.Agent {
-		return s.denyService(ctx, res, sr.Connection, "agent caller")
+		return s.denyService(ctx, res, c, sr.Connection, "agent caller")
 	}
-	unit, user, ok := unitOfCgroup(cgroup)
-	if !ok {
-		return s.denyService(ctx, res, sr.Connection, "the caller is not in a systemd service unit (service credentials need systemd, so macOS and Windows brokers always refuse)")
-	}
-	// Several users may enroll the same connection name; the capability, a
-	// random 256-bit value only the enrolling user's unit holds, names the
-	// enrollment, and so its owner.
-	candidates := s.services().named(sr.Connection)
-	if len(candidates) == 0 {
-		return s.denyService(ctx, res, sr.Connection, "no unit is enrolled for the connection")
-	}
-	hash, err := s.services().capHash(sr.Capability)
-	if err != nil {
-		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
-	}
-	var e Enrollment
-	found := false
-	for _, c := range candidates {
-		if hmac.Equal([]byte(hash), []byte(c.CapHash)) {
-			e, found = c, true
-		}
-	}
-	if !found {
-		return s.denyService(ctx, res, sr.Connection, "the capability does not match")
-	}
-	var rec *unitRecord
-	for i := range e.Units {
-		if e.Units[i].Unit == unit {
-			rec = &e.Units[i]
-		}
-	}
-	switch {
-	case rec == nil:
-		return s.denyService(ctx, res, sr.Connection, "the unit "+unit+" is not enrolled")
-	case user != (e.Scope == "user") || (user && uid != e.Owner):
-		return s.denyService(ctx, res, sr.Connection, "the unit runs in another scope than it was enrolled in")
-	}
-	a := &admin{s: s}
-	if why := a.unitDrift(ctx, e, *rec); why != "" {
-		return s.denyService(ctx, res, sr.Connection, unit+": "+why)
+	e, unit, refused := s.bindService(ctx, c, res, req)
+	if refused != nil {
+		return *refused
 	}
 	p, err := s.partition(ctx, e.Owner)
 	if err != nil {
@@ -219,15 +228,43 @@ func (s *Server) releaseService(ctx context.Context, uid uint32, cgroup string, 
 	return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Env: env}}
 }
 
+const (
+	// serviceOnlyConns bounds the service-only connections served at once, and
+	// serviceOnlyRead how long one may take to send its request.
+	serviceOnlyConns = 16
+	serviceOnlyRead  = 3 * time.Second
+	// serviceOnlyLine bounds the request a service-only peer may send.
+	serviceOnlyLine = 64 << 10
+)
+
+// connSlots counts the connections being served, one set per Server.
+type connSlots struct{ n atomic.Int32 }
+
+// take reserves a slot, or reports that max are in use.
+func (c *connSlots) take(max int32) bool {
+	if c.n.Add(1) > max {
+		c.n.Add(-1)
+		return false
+	}
+	return true
+}
+
+func (c *connSlots) release() { c.n.Add(-1) }
+
 // serveServiceOnly answers a peer whose account may not use the broker in
 // general, as system services' accounts may not. It serves one thing: the
 // release of a credential to an enrolled unit.
 func (s *Server) serveServiceOnly(ctx context.Context, conn control.Conn, id *Identity) {
 	deny := func() {
-		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, fmt.Sprintf("user %d may not use the broker", id.UID))
+		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, "the caller may not use the broker")
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-	line, err := bufio.NewReader(io.LimitReader(conn, 1<<20)).ReadBytes('\n')
+	if !s.serviceConns.take(serviceOnlyConns) {
+		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, "the broker is busy with other services; retry")
+		return
+	}
+	defer s.serviceConns.release()
+	_ = conn.SetReadDeadline(time.Now().Add(serviceOnlyRead))
+	line, err := bufio.NewReader(io.LimitReader(conn, serviceOnlyLine)).ReadBytes('\n')
 	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		deny()
@@ -242,7 +279,17 @@ func (s *Server) serveServiceOnly(ctx context.Context, conn control.Conn, id *Id
 		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, err.Error())
 		return
 	}
-	resp := s.releaseService(ctx, id.UID, id.Cgroup, callerkind.Result{Kind: callerkind.Host}, req)
+	caller, err := callerOf(conn, id)
+	if err != nil {
+		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, err.Error())
+		return
+	}
+	// The process must still be the one identified when the connection opened.
+	if err := id.Verify(); err != nil {
+		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, err.Error())
+		return
+	}
+	resp := s.releaseTo(ctx, caller, callerkind.Result{Kind: callerkind.Host}, req)
 	b, _ := json.Marshal(resp)
 	_, _ = conn.Write(append(b, '\n'))
 }

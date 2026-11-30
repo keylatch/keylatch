@@ -379,6 +379,9 @@ func ControlSocket(env Lookup) string {
 	if v := env("KEYLATCH_SOCKET"); v != "" {
 		return v
 	}
+	if pipe := defaultControlPipe(env); pipe != "" {
+		return pipe
+	}
 	if xdg := env("XDG_RUNTIME_DIR"); xdg != "" {
 		return filepath.Join(xdg, "keylatch", "keylatchd.sock")
 	}

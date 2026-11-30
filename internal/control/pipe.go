@@ -23,25 +23,37 @@ var brokerServiceSID = winpipe.ServiceSID("keylatch")
 // pipe. Tests replace it; it is implemented on Windows only.
 var processSID = func(pid uint32) (string, error) { return "", winpipe.ErrUnsupported }
 
-// dialPipe connects to the broker pipe and checks that the service answers on
-// it, so a pipe planted by another account is never trusted.
+// selfSID returns the SID of the current account; it is implemented on Windows
+// only.
+var selfSID = func() (string, error) { return "", winpipe.ErrUnsupported }
+
+// dialPipe connects to the pipe and checks who serves it (the broker service,
+// or this account for the in-user daemon), so a pipe planted by another account
+// is never trusted.
 func (c *Client) dialPipe() (Conn, error) {
 	conn, err := winpipe.Dial(c.socket, 2*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNoDaemon, err)
 	}
-	if c.broker {
-		pid, err := conn.ServerProcess()
-		if err == nil {
-			var sid string
-			if sid, err = processSID(pid); err == nil && sid != brokerServiceSID {
-				err = fmt.Errorf("pipe served by %s", sid)
-			}
-		}
-		if err != nil {
+	want, who := brokerServiceSID, "the broker service"
+	if !c.broker {
+		var err error
+		if want, err = selfSID(); err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("control: refusing a pipe not served by the broker service: %w", err)
+			return nil, fmt.Errorf("control: read this account: %w", err)
 		}
+		who = "this account"
+	}
+	pid, err := conn.ServerProcess()
+	if err == nil {
+		var sid string
+		if sid, err = processSID(pid); err == nil && sid != want {
+			err = fmt.Errorf("pipe served by %s", sid)
+		}
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("control: refusing a pipe not served by %s: %w", who, err)
 	}
 	return conn, nil
 }

@@ -123,7 +123,7 @@ provider's own host. A caller on a container network reaches the gateway by its 
 address, so it must set `Host` to the provider host, for example:
 
 ```bash
-curl -X POST http://172.30.0.2:7878/sdk/openrouter/v1/models.list \
+curl http://172.30.0.2:7878/sdk/openrouter/api/v1/models \
   -H "Authorization: Bearer $KEYLATCH_GATEWAY_TOKEN" -H "Host: openrouter.ai"
 ```
 

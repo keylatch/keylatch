@@ -81,21 +81,81 @@ func brokerPolicyImportDocs(c *cobra.Command, env llmcontext.Lookup, docs map[st
 	return brokerPolicyAccept(c, env, files)
 }
 
-func brokerPolicyAccept(c *cobra.Command, env llmcontext.Lookup, files map[string][]byte) error {
-	bc, err := brokerClient(env)
+func brokerPolicyAccept(c *cobra.Command, lookup llmcontext.Lookup, files map[string][]byte) error {
+	state, err := brokerAcceptFiles(lookup, "policy import", files, "")
 	if err != nil {
 		return err
-	}
-	resp, err := brokerPrivileged(bc, "policy import", brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: files})
-	if err != nil {
-		return err
-	}
-	state := "unknown"
-	if resp.Policy != nil {
-		state = resp.Policy.State
 	}
 	fmt.Fprintf(c.OutOrStdout(), "policy import: %d file(s) accepted by the broker (policy %s)\n", len(files), state)
 	return nil
+}
+
+// brokerAcceptFiles sends policy files to the daemon, which signs them after
+// the human approves, and returns the state of the policy it then holds. A
+// non-empty base is the brokerapi.PolicyBase of the policy the files were made
+// from; the daemon refuses them when the policy in force has changed since.
+func brokerAcceptFiles(lookup llmcontext.Lookup, op string, files map[string][]byte, base string) (string, error) {
+	bc, err := brokerClient(lookup)
+	if err != nil {
+		return "", err
+	}
+	resp, err := brokerPrivileged(bc, op, brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: files, Base: base})
+	if err != nil {
+		return "", err
+	}
+	if resp.Policy != nil {
+		return resp.Policy.State, nil
+	}
+	return "unknown", nil
+}
+
+// brokerSetDocument reads the broker's signed policy, lets edit change the
+// document of connection, and sends the result back for the human to approve.
+func brokerSetDocument(c *cobra.Command, lookup llmcontext.Lookup, change, connection string, edit func(map[string]connpolicy.Document) (connpolicy.Document, error)) error {
+	bc, err := brokerClient(lookup)
+	if err != nil {
+		return err
+	}
+	resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpPolicyExport})
+	if err != nil {
+		return withExitCodeOperation("policy "+change, err)
+	}
+	if !resp.OK {
+		return brokerFailure("policy "+change, resp)
+	}
+	if resp.Bundle == nil {
+		return withExitCodeOperation("policy "+change, errors.New("the broker returned no policy"))
+	}
+	files := map[string][]byte{}
+	docs := map[string]connpolicy.Document{}
+	names := map[string]string{}
+	for name, body := range resp.Bundle.Files {
+		files[name] = body
+		if !strings.HasPrefix(name, "policy.d/") {
+			continue
+		}
+		d, err := connpolicy.Parse(body)
+		if err != nil {
+			return withExitCodeOperation("policy "+change, fmt.Errorf("%s: %w", name, err))
+		}
+		docs[d.Connection] = d
+		names[d.Connection] = name
+	}
+	doc, err := edit(docs)
+	if err != nil {
+		return err
+	}
+	body, err := connpolicy.Marshal(doc)
+	if err != nil {
+		return NewUsageError("policy %s: %v", change, err)
+	}
+	name := names[connection]
+	if name == "" {
+		name = "policy.d/" + connpolicy.FileName(connection)
+	}
+	files[name] = body
+	_, err = brokerAcceptFiles(lookup, "policy "+change, files, brokerapi.PolicyBase(resp.Bundle.Files))
+	return err
 }
 
 // policyBundleFile holds the signed bundle `policy export` writes next to the

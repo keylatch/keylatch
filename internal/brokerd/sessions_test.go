@@ -53,7 +53,7 @@ func TestLaunchedAgentClassified(t *testing.T) {
 		t.Fatalf("a ticketed process = %+v", got)
 	}
 	// The same ticket presented by another user is worthless.
-	if got := classify(h.srv, peerAs(1001, outside.Cgroup), nil, resp.Session.Ticket); got.Kind != callerkind.Host {
+	if got := classify(h.srv, peerAs(1001, "/user.slice/user-1001.slice/session-3.scope"), nil, resp.Session.Ticket); got.Kind != callerkind.Host {
 		t.Fatalf("another user's ticket = %+v", got)
 	}
 }
@@ -88,9 +88,12 @@ func TestSessionTicketsAreBoundToTheLauncher(t *testing.T) {
 
 func TestEscapedProcessIsHostNotHuman(t *testing.T) {
 	h := newHarness(t, nil)
+	// The process table says peer 4242 has no launcher among its ancestors.
+	fakeProcs(h.srv.sessions, map[int]fakeProc{1: {0, 1}, 4242: {1, 9999}})
 	h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpSessionRegister, Session: &brokerapi.SessionRequest{ID: agentID, Cgroup: agentScope}})
 
-	// systemd-run --user --scope moves a process into a scope the launcher never registered.
+	// systemd-run --user --scope moves a process into a scope the launcher never
+	// registered; with no launcher in its ancestry it is a host, never a human.
 	escaped := peerAs(1000, "/user.slice/user-1000.slice/user@1000.service/app.slice/run-r1234.scope")
 	got := classify(h.srv, escaped, nil, "")
 	if got.Kind != callerkind.Host {
@@ -133,11 +136,11 @@ func TestSessionRegistrationRules(t *testing.T) {
 	if _, err := s.Register(1000, agentID, agentScope); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Register(1001, agentID, strings.ReplaceAll(agentScope, "1000", "1001")); !errors.Is(err, ErrBadScope) {
+	if _, err := s.Register(1001, agentID, strings.ReplaceAll(agentScope, "1000", "1001")); !errors.Is(err, ErrSessionExists) {
 		t.Fatalf("taking over another user's session id = %v", err)
 	}
-	// End by another user does nothing.
-	s.End(1001, agentID)
+	// Ending by another user does nothing.
+	s.EndBy(control.Peer{UID: 1001, PID: 4242, Start: "9999"}, agentID)
 	if !s.InAgentScope(agentScope) {
 		t.Fatal("another user ended the session")
 	}
@@ -166,9 +169,9 @@ func TestSessionLimitsAndTicketForgery(t *testing.T) {
 	if _, err := s.Register(1000, "agent-overflow", "/user.slice/user-1000.slice/keylatch-agent-agent-overflow.scope"); err == nil {
 		t.Fatal("the per-user session cap must hold")
 	}
-	// Re-registering an existing session is not growth.
-	if _, err := s.Register(1000, "agent-"+strings.Repeat("a", 4)+"aa000", "/user.slice/user-1000.slice/keylatch-agent-agent-"+strings.Repeat("a", 4)+"aa000.scope"); err != nil {
-		t.Fatalf("re-register: %v", err)
+	// Re-registering a live session is refused: it would repoint that session's scope.
+	if _, err := s.Register(1000, "agent-"+strings.Repeat("a", 4)+"aa000", "/user.slice/user-1000.slice/keylatch-agent-agent-"+strings.Repeat("a", 4)+"aa000.scope"); !errors.Is(err, ErrSessionExists) {
+		t.Fatalf("re-register = %v, want ErrSessionExists", err)
 	}
 	// A ticket with a tampered expiry or id fails.
 	parts := strings.Split(ticket, ".")
@@ -179,7 +182,9 @@ func TestSessionLimitsAndTicketForgery(t *testing.T) {
 	if !s.VerifyTicket(ticket, control.Peer{UID: 1000}) {
 		t.Fatal("a genuine ticket must verify")
 	}
-	s.End(1000, parts[0])
+	s.mu.Lock()
+	delete(s.scopes, parts[0])
+	s.mu.Unlock()
 	if s.VerifyTicket(ticket, control.Peer{UID: 1000}) {
 		t.Fatal("a ticket of an ended session verified")
 	}

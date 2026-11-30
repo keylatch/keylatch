@@ -282,7 +282,7 @@ any agent sandbox.`,
 			if socket == "" {
 				socket = paths.ControlSocket(env)
 			}
-			ln, err := control.Listen(socket)
+			ln, err := listenControl(socket)
 			if err != nil {
 				return fmt.Errorf("keylatchd: %w", err)
 			}
@@ -314,6 +314,7 @@ any agent sandbox.`,
 			cfg.Decide = enforce.Decide
 			cfg.Approve = newApprover(env, emitter)
 			cfg.Contained = newContained(socket, binary, vaultResolver{cfg: loadConfig(env), env: env, log: emitter})
+			sshAgentSocket, gpgAgentSocket = agentDefaults(sshAgentSocket, gpgAgentSocket)
 			var agentLn, gpgLn *net.UnixListener
 			if keys, admin, closeAudit, err := newKeyService(env); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: key operations are disabled: %v\n", err)
@@ -349,7 +350,7 @@ any agent sandbox.`,
 			if agentLn != nil {
 				go func() { _ = srv.ServeSSHAgent(ctx, agentLn) }()
 			}
-			return srv.Serve(ctx, ln)
+			return serveControl(ctx, srv, ln)
 		},
 	}
 	cmd.Flags().StringVar(&socket, "socket", "", "control socket path (default: $KEYLATCH_SOCKET or $XDG_RUNTIME_DIR/keylatch/keylatchd.sock)")

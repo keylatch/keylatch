@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend/brokerstore"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/keyops"
@@ -45,10 +46,20 @@ func (s *Server) keyPresence(uid uint32) func(context.Context, control.Peer, pre
 		if s.presence == nil || s.presence.Method == nil {
 			return ErrPresenceUnavailable
 		}
+		subject := Subject{UID: uid, PID: peer.PID, Start: peer.Start, Exe: peer.Exe, Cgroup: peer.Cgroup}
+		if s.presence.locked(subject.lockKey()) {
+			return ErrPresenceLocked
+		}
 		if !s.presence.claim(uid) {
 			return ErrPromptOpen
 		}
 		defer s.presence.release(uid)
-		return s.presence.Method.Verify(ctx, Subject{UID: uid, PID: peer.PID, Start: peer.Start}, string(action), summary)
+		err := s.presence.Method.Verify(ctx, subject, string(action), withPeer(summary, subject))
+		if s.presence.outcome(subject.lockKey(), err) {
+			_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+				"operation": string(action), "result": "locked", "reason": "locked out for " + LockoutFor.String() + " after declined prompts",
+			}})
+		}
+		return err
 	}
 }

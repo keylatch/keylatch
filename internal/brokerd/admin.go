@@ -7,8 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"runtime"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -33,10 +34,7 @@ func (a *admin) Handle(ctx context.Context, conn control.Conn, peer control.Peer
 	var resp brokerapi.Response
 	if req, err := brokerapi.Decode(raw); err != nil {
 		resp = fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
-	} else if req.Op == brokerapi.OpPresenceHelper {
-		a.serveHelper(ctx, conn, peer, res)
-		return true
-	} else if req.Op == brokerapi.OpApprovalDecide {
+	} else if clearRaw(raw, req); req.Op == brokerapi.OpApprovalDecide {
 		requestCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		// Decisions have no further client frames; disconnects cancel the OS prompt.
@@ -58,32 +56,13 @@ func (a *admin) Handle(ctx context.Context, conn control.Conn, peer control.Peer
 	return true
 }
 
-// serveHelper keeps the connection as the user's presence helper. Agents never
-// get here: a helper that an agent could register would let it intercept the
-// challenges meant for the human.
-func (a *admin) serveHelper(ctx context.Context, conn control.Conn, peer control.Peer, res callerkind.Result) {
-	reply := func(r brokerapi.Response) {
-		b, _ := json.Marshal(r)
-		_, _ = conn.Write(append(b, '\n'))
+// clearRaw zeroes a request frame that carried an answer to the presence
+// prompt, now that the request is decoded: the frame holds the secret in the
+// form it was sent.
+func clearRaw(raw []byte, req brokerapi.Request) {
+	if len(req.Answer) > 0 {
+		clear(raw)
 	}
-	switch {
-	case a.s.cfg.Helpers == nil:
-		reply(fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errors.New("this broker has no presence helper support")))
-		return
-	case res.Kind == callerkind.Agent:
-		_ = a.emit(ctx, audit.ActionPresenceDecision, audit.OutcomeDenied, res, map[string]any{"operation": "presence.helper", "result": "refused", "reason": "agent session"})
-		reply(fail(brokerapi.CodeRefused, exitcode.SecurityBlock, ErrAgentPresence))
-		return
-	}
-	if v := a.s.cfg.HelperAdmit; v != nil {
-		if err := v(ctx, peer); err != nil {
-			_ = a.emit(ctx, audit.ActionPresenceDecision, audit.OutcomeDenied, res, map[string]any{"operation": "presence.helper", "result": "refused", "reason": err.Error()})
-			reply(fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err))
-			return
-		}
-	}
-	reply(brokerapi.Response{OK: true})
-	a.s.cfg.Helpers.Serve(peer.UID, conn)
 }
 
 func fail(code string, exit int, err error) brokerapi.Response {
@@ -103,9 +82,11 @@ func (a *admin) emit(ctx context.Context, action audit.Action, outcome audit.Out
 // presence step gets a refusal no matter what it sends.
 func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
 	if brokerapi.Privileged(req.Op) {
-		if resp, ok := a.authorize(ctx, peer, res, req); !ok {
+		resp, ok := a.authorize(ctx, peer, res, req)
+		if !ok {
 			return resp
 		}
+		ctx = context.WithValue(ctx, provenKey{}, req.Op)
 	}
 	switch req.Op {
 	case brokerapi.OpApprovalList:
@@ -115,7 +96,15 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	case brokerapi.OpStatus:
 		return a.status(ctx)
 	case brokerapi.OpPresenceBegin:
-		proof, err := a.s.presence.Begin(ctx, subjectOf(peer.PID, peer.Start, peer.UID), res, *req.Target)
+		current, err := a.p.policy.onDisk()
+		if err != nil || current == nil {
+			current = map[string][]byte{}
+		}
+		subject := subjectOf(peer.PID, peer.Start, peer.UID)
+		subject.Exe, subject.Cgroup = peer.Exe, peer.Cgroup
+		subject.Answer = req.Answer
+		subject.Session = peer.Session
+		proof, err := a.s.presence.begin(ctx, subject, res, *req.Target, current)
 		if err != nil {
 			return presenceFailure(err)
 		}
@@ -136,7 +125,7 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 		}
 		return brokerapi.Response{OK: true, Bundle: &b}
 	case brokerapi.OpPolicyAccept:
-		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.Accept(req.Files, req.Digest()) })
+		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.AcceptBase(req.Files, req.Digest(), req.Base) })
 	case brokerapi.OpPolicyImport:
 		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.Import(*req.Bundle, req.Digest()) })
 	case brokerapi.OpAuditHead:
@@ -148,20 +137,19 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	case brokerapi.OpMigrateImport, brokerapi.OpMigrateSources:
 		return a.migrateIn(ctx, res, req)
 	case brokerapi.OpMigrateExport:
-		return a.migrateOut(ctx, res)
+		return a.migrateOut(ctx, res, req)
 	case brokerapi.OpRotateKeys:
-		return a.rotate(ctx, res)
+		return a.rotate(ctx, res, req)
 	case brokerapi.OpSessionRegister:
-		ticket, err := a.s.sessions.Register(peer.UID, req.Session.ID, req.Session.Cgroup)
+		ticket, l, err := a.s.sessions.RegisterFor(peer, req.Session.ID, req.Session.Cgroup)
 		if err != nil {
 			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 		}
-		start, _ := strconv.ParseUint(peer.Start, 10, 64)
-		l := Launcher{PID: peer.PID, Start: start}
-		a.s.sessions.Bind(peer.UID, req.Session.ID, l)
 		return brokerapi.Response{OK: true, Session: &brokerapi.SessionInfo{ID: req.Session.ID, Ticket: ticket, PID: l.PID, Start: l.Start}}
 	case brokerapi.OpSessionEnd:
-		a.s.sessions.End(peer.UID, req.Session.ID)
+		if !a.s.sessions.EndBy(peer, req.Session.ID) {
+			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("only the launcher that registered the session can end it"))
+		}
 		return brokerapi.Response{OK: true}
 	case brokerapi.OpSyncDiff, brokerapi.OpSyncDrift, brokerapi.OpSyncApply, brokerapi.OpSyncRotate:
 		return a.syncOp(ctx, peer, res, req)
@@ -191,9 +179,23 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	return fail(brokerapi.CodeBadRequest, exitcode.UserError, errors.New("unknown operation"))
 }
 
+// agentSessionHint tells a user refused as an agent what to do. On macOS a
+// process whose lineage to the user's terminal cannot be proven counts as an
+// agent while a session is live, so the user's own process can be refused.
+func agentSessionHint() string { return agentSessionHintFor(runtime.GOOS) }
+
+func agentSessionHintFor(goos string) string {
+	if goos != "darwin" {
+		return ""
+	}
+	return "; while an agent session is live, run human-only commands from the terminal that launched it"
+}
+
 func presenceFailure(err error) brokerapi.Response {
 	switch {
 	case errors.Is(err, ErrAgentPresence):
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, fmt.Errorf("%w%s", err, agentSessionHint()))
+	case errors.Is(err, ErrPresenceLocked):
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 	case errors.Is(err, ErrPresenceUnavailable):
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -201,15 +203,29 @@ func presenceFailure(err error) brokerapi.Response {
 	return fail(brokerapi.CodePresenceRequired, exitcode.SecurityBlock, err)
 }
 
-// authorize decides whether a privileged request may proceed. An agent never
-// may; everyone else needs a proof for this request.
+// provenKey marks a context whose request passed authorize.
+type provenKey struct{}
+
+// notProven is the check each human-only handler repeats: the request reached
+// it only through authorize, with a proof consumed for this very operation. It
+// holds even if a new route reaches the handler without going through dispatch.
+func notProven(ctx context.Context, op brokerapi.Op) (brokerapi.Response, bool) {
+	if got, _ := ctx.Value(provenKey{}).(brokerapi.Op); got != op || op == "" {
+		return fail(brokerapi.CodePresenceRequired, exitcode.SecurityBlock, ErrPresenceRequired), true
+	}
+	return brokerapi.Response{}, false
+}
+
+// authorize decides whether a privileged request may proceed, whatever the
+// caller was classified as. A caller with evidence against it never may; every
+// other caller, Host included, needs a proof for this request.
 func (a *admin) authorize(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) (brokerapi.Response, bool) {
 	action, _ := req.Describe()
-	if res.Kind == callerkind.Agent {
+	if !res.MayAskPresence() {
 		_ = a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": string(req.Op), "signals": res.Reasons, "caller_kind": string(res.Kind),
 		}})
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests")), false
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests"+agentSessionHint())), false
 	}
 	if err := a.s.presence.Require(peer.UID, req); err != nil {
 		reason := err.Error()
@@ -238,6 +254,9 @@ func (a *admin) status(ctx context.Context) brokerapi.Response {
 }
 
 func (a *admin) setSecret(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	if _, err := a.p.store.Put(ctx, req.Path, req.Value); err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
@@ -248,6 +267,9 @@ func (a *admin) setSecret(ctx context.Context, res callerkind.Result, req broker
 }
 
 func (a *admin) deleteSecret(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	entries, err := a.p.store.List(ctx, req.Path)
 	if err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -286,6 +308,9 @@ func (a *admin) listSecrets(ctx context.Context) brokerapi.Response {
 }
 
 func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req brokerapi.Request, apply func() error) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	if err := apply(); err != nil {
 		_ = a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeError, res, map[string]any{"change": string(req.Op), "reason": err.Error()})
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
@@ -301,6 +326,9 @@ func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req bro
 // hash of each value read back from the store, so the client can check that
 // every secret arrived intact without the daemon ever returning a value.
 func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	macs := make(map[string]string, len(req.Items))
 	for _, it := range req.Items {
 		if _, err := a.p.store.Put(ctx, it.Path, it.Value); err != nil {
@@ -327,7 +355,10 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 	return brokerapi.Response{OK: true, MACs: macs}
 }
 
-func (a *admin) migrateOut(ctx context.Context, res callerkind.Result) brokerapi.Response {
+func (a *admin) migrateOut(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	entries, err := a.p.store.List(ctx, "")
 	if err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -346,7 +377,10 @@ func (a *admin) migrateOut(ctx context.Context, res callerkind.Result) brokerapi
 	return brokerapi.Response{OK: true, Items: items}
 }
 
-func (a *admin) rotate(ctx context.Context, res callerkind.Result) brokerapi.Response {
+func (a *admin) rotate(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	old := a.s.cfg.Keys.KeyID()
 	if err := a.s.cfg.Keys.Rotate(a.s.rewrapAll); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)

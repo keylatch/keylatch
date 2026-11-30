@@ -6,6 +6,15 @@ import (
 	"testing"
 )
 
+// The control server serves each client with the peer its identity yields, so
+// every field a presence method relies on has to survive the conversion.
+func TestIdentityPeerCarriesWhatPresenceNeeds(t *testing.T) {
+	p := (&Identity{UID: 1001, PID: 42, Start: "7", SID: "S-1-5-21-1", Session: 3, Exe: `C:\x.exe`, ParentPID: 9}).Peer()
+	if p.Session != 3 || p.SID != "S-1-5-21-1" || p.UID != 1001 || p.PID != 42 || p.Exe != `C:\x.exe` || p.ParentPID != 9 {
+		t.Fatalf("peer = %+v", p)
+	}
+}
+
 func TestParseStartTime(t *testing.T) {
 	// comm holds spaces and parentheses; field 22 follows the last ')'.
 	stat := "1234 (a (weird) name) S 1 1234 1234 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 1000 100 18446744073709551615"

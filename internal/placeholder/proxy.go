@@ -465,6 +465,11 @@ func (s *Session) trip(w http.ResponseWriter, host, where string) {
 	}
 	s.suspend(w, ev, "canary_tripped", "keylatch: a canary credential was sent; the session is suspended")
 	if s.onCanary != nil {
+		// The caller may end the run, and with it the connection, from here on;
+		// the refusal has to be on the wire first.
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 		s.onCanary(host, where)
 	}
 }

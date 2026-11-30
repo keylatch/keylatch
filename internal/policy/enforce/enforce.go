@@ -65,7 +65,10 @@ type Decision struct {
 	// approval; callers that cannot collect one must treat it as a deny.
 	ApprovalRequired bool
 	Reason           string
-	SafeFix          string
+	// Cause is set when a connection policy denied the caller kind or its tier,
+	// the denials `keylatch policy allow` lifts.
+	Cause   connpolicy.DenyCause
+	SafeFix string
 	// Source is "connection-policy", "rules", "fallback-policy", "grant" or "none".
 	Source  string
 	RuleID  string
@@ -256,7 +259,7 @@ func fromDocument(doc connpolicy.Document, req Request, source string) Decision 
 	}
 	cd := doc.Decide(creq)
 	d := Decision{
-		Allow: cd.Allow, Reason: cd.Reason, Source: source, MaxTTL: cd.MaxTTL,
+		Allow: cd.Allow, Reason: cd.Reason, Cause: cd.Cause, Source: source, MaxTTL: cd.MaxTTL,
 		Approval: cd.Approval, Tiers: cd.Tiers, Pinned: cd.Pinned, MaxRequests: cd.MaxRequests, Hosts: cd.Hosts,
 		EgressAllow: cd.Egress, FSRead: cd.FSRead, FSWrite: cd.FSWrite, FSDeny: cd.FSDeny,
 		HostWrite: cd.HostWrite, HostWriteRestricted: cd.HostWriteRestricted,

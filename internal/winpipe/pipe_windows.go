@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +20,8 @@ var (
 	kernel32            = windows.NewLazySystemDLL("kernel32.dll")
 	procClientSessionID = kernel32.NewProc("GetNamedPipeClientSessionId")
 	procWaitNamedPipe   = kernel32.NewProc("WaitNamedPipeW")
+	advapi32            = windows.NewLazySystemDLL("advapi32.dll")
+	procImpersonate     = advapi32.NewProc("ImpersonateNamedPipeClient")
 	errClosed           = net.ErrClosed
 )
 
@@ -81,6 +84,65 @@ func (c *Conn) ClientProcess() (pid, session uint32, err error) {
 		return 0, 0, e
 	}
 	return pid, session, nil
+}
+
+// ClientSID returns the account SID of the client's token, read by impersonating
+// the client at identification level on the calling thread and reverting before
+// it returns. Unlike a process lookup by pid it cannot name another process. The
+// server must have read from the pipe first, or Windows refuses to impersonate.
+func (c *Conn) ClientSID() (string, error) {
+	sid, _, err := c.ClientToken()
+	return sid, err
+}
+
+// ErrDenyOnlyUser means the user SID of a token only denies access, as in a
+// restricted token, so it does not name the account.
+var ErrDenyOnlyUser = errors.New("winpipe: the token's user SID is for deny only")
+
+// ClientToken is ClientSID with the SIDs of the token's enabled groups as well.
+// A SID that only denies access, the user SID included, is not counted.
+func (c *Conn) ClientToken() (string, []string, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed.Load() {
+		return "", nil, errClosed
+	}
+	runtime.LockOSThread()
+	if r, _, e := procImpersonate.Call(uintptr(c.h)); r == 0 {
+		runtime.UnlockOSThread()
+		return "", nil, e
+	}
+	defer func() {
+		// A thread that could not revert stays locked, so it ends with the
+		// goroutine instead of returning to the pool while impersonating.
+		if windows.RevertToSelf() == nil {
+			runtime.UnlockOSThread()
+		}
+	}()
+	th := windows.CurrentThread()
+	var tok windows.Token
+	if err := windows.OpenThreadToken(th, windows.TOKEN_QUERY, true, &tok); err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = tok.Close() }()
+	user, err := tok.GetTokenUser()
+	if err != nil {
+		return "", nil, err
+	}
+	if user.User.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY != 0 {
+		return "", nil, ErrDenyOnlyUser
+	}
+	g, err := tok.GetTokenGroups()
+	if err != nil {
+		return "", nil, err
+	}
+	var groups []string
+	for _, e := range g.AllGroups() {
+		if e.Attributes&windows.SE_GROUP_ENABLED != 0 && e.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY == 0 {
+			groups = append(groups, e.Sid.String())
+		}
+	}
+	return user.User.Sid.String(), groups, nil
 }
 
 // ServerProcess returns the process id of the server of a client-side connection.
@@ -280,6 +342,7 @@ func (c *Conn) poke(wake windows.Handle) {
 // Listener accepts clients on a named pipe.
 type Listener struct {
 	name string
+	max  uint32 // most instances the pipe may have; 0 for no limit
 	sa   *windows.SecurityAttributes
 	sd   *windows.SECURITY_DESCRIPTOR
 
@@ -293,13 +356,20 @@ type Listener struct {
 // Listen creates the pipe at name (\\.\pipe\...) with the security descriptor
 // sddl. The first instance is created with FILE_FLAG_FIRST_PIPE_INSTANCE, so
 // the call fails when another process already owns the name.
-func Listen(name, sddl string) (*Listener, error) {
+func Listen(name, sddl string) (*Listener, error) { return ListenMax(name, sddl, 0) }
+
+// ListenMax is Listen for a pipe that may have at most maxInstances instances
+// (0 for no limit). With 1 the listener accepts exactly one client and creates
+// no replacement instance, so once that client is connected the pipe is busy
+// for every other process.
+func ListenMax(name, sddl string, maxInstances uint32) (*Listener, error) {
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return nil, err
 	}
 	l := &Listener{
 		name:  name,
+		max:   maxInstances,
 		sd:    sd,
 		sa:    &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd},
 		first: true,
@@ -323,9 +393,13 @@ func (l *Listener) instance() (windows.Handle, error) {
 	if err != nil {
 		return 0, err
 	}
+	instances := l.max
+	if instances == 0 {
+		instances = windows.PIPE_UNLIMITED_INSTANCES
+	}
 	h, err := windows.CreateNamedPipe(p, flags,
 		windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-		windows.PIPE_UNLIMITED_INSTANCES, pipeBufferSize, pipeBufferSize, 0, l.sa)
+		instances, pipeBufferSize, pipeBufferSize, 0, l.sa)
 	if err != nil {
 		return 0, err
 	}
@@ -341,14 +415,22 @@ func (l *Listener) Accept() (*Conn, error) {
 		return nil, errClosed
 	}
 	h := l.next
-	// The replacement exists before this client is served, so there is never a
-	// moment without an instance for the next client to find.
-	next, err := l.instance()
-	if err != nil {
+	if h == 0 {
 		l.mu.Unlock()
-		return nil, err
+		return nil, errClosed
 	}
-	l.next = next
+	if l.max == 1 {
+		l.next = 0
+	} else {
+		// The replacement exists before this client is served, so there is
+		// never a moment without an instance for the next client to find.
+		next, err := l.instance()
+		if err != nil {
+			l.mu.Unlock()
+			return nil, err
+		}
+		l.next = next
+	}
 	l.mu.Unlock()
 
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
@@ -394,8 +476,10 @@ func (l *Listener) Close() error {
 	}
 	l.closed = true
 	_ = windows.SetEvent(l.stop)
-	err := windows.CloseHandle(l.next)
-	return err
+	if l.next == 0 {
+		return nil
+	}
+	return windows.CloseHandle(l.next)
 }
 
 // Dial connects to the pipe at name, waiting up to timeout for a free instance.

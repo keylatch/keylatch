@@ -231,12 +231,11 @@ func TestClaudeUpgradeRefreshesBinaryPathMatcherAndTimeout(t *testing.T) {
  {"matcher":"Bash","hooks":[{"type":"command","command":"\"/old/place/keylatch\" guard hook --harness claude-code","timeout":2}]}
 ]}}`)
 
-	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin})
-	require.NoError(t, err)
+	_, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin})
 	require.NoError(t, err)
 	assert.Contains(t, string(mustMarshal(t, readJSON(t, settings)["hooks"])), "/old/place/keylatch", "without --upgrade an installed entry is left as it is")
 
-	changes, err = guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
+	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
 	require.NoError(t, err)
 	assert.True(t, changes[0].Changed)
 	pre := readJSON(t, settings)["hooks"].(map[string]any)["PreToolUse"].([]any)

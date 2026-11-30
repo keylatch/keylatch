@@ -32,6 +32,9 @@ type BrokerState struct {
 	Leftovers []string
 	// Adopted lists the upstream keys that sat in the user's account.
 	Adopted []string
+	// PresenceRight says why the macOS presence right in authorizationdb is not
+	// the one the installer defines; empty when it is, or not checked.
+	PresenceRight string
 }
 
 // brokerAvailable lists the platforms on which the system broker can be
@@ -80,6 +83,10 @@ func probeBroker(ctx context.Context, env llmcontext.Lookup, runner kexec.Comman
 		_, _, code, err := runner.Run(ctx, "/usr/bin/systemd-creds", []string{"has-tpm2"}, nil)
 		st.TPM = err == nil && code == 0
 	}
+	// A test presence build expects the right to be the allow rule.
+	if runner != nil && runtime.GOOS == "darwin" && !strings.Contains(st.Presence, "test presence build") {
+		st.PresenceRight = presenceRightProblem(ctx, runner)
+	}
 	return st
 }
 
@@ -121,13 +128,17 @@ func brokerChecks(env llmcontext.Lookup, runner kexec.CommandRunner, probe func(
 			return st
 		})
 	}
-	return []namedCheck{
+	checks := []namedCheck{
 		plain("environment", func(ctx context.Context) Status { return modeRow(state(ctx)) }),
 		row("broker.version", versionRow),
 		row("broker.tpm", tpmRow),
 		row("broker.leftovers", leftoversRow),
 		row("broker.adopted", adoptedRow),
 	}
+	if runtime.GOOS == "darwin" {
+		checks = append(checks, row("broker.presence_right", presenceRightRow))
+	}
+	return append(checks, smartAppControlChecks()...)
 }
 
 // modeRow reports which mode is active. The daemon mode passes; the in-user

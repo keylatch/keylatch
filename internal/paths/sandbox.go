@@ -42,7 +42,7 @@ func SandboxReadDenies(lookup Lookup) []string {
 // /etc/keylatch/proxy-ca.pem stays readable (it is the CA clients trust), so
 // only the sealed credential there is denied.
 func brokerStateDirs(lookup Lookup) []string {
-	cred := "/etc/keylatch/root.cred"
+	cred := "/etc/keylatch/root.cred" //nolint:gosec // G101: a file path, not a credential value
 	switch runtime.GOOS {
 	case "windows":
 		root := lookup("ProgramData")
