@@ -172,3 +172,52 @@ func TestEnsureGCMCounterIsIdempotent(t *testing.T) {
 	require.NoError(t, os.WriteFile(bad, []byte("{"), 0o600))
 	assert.ErrorContains(t, ensureGCMCounter(bad, 1), "parse keyring")
 }
+
+func TestRotateCipherStopsWhenTheKeyringCannotBeWritten(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permissions do not block writes on Windows")
+	}
+	if u, err := user.Current(); err == nil && u.Uid == "0" {
+		t.Skip("root ignores directory permissions")
+	}
+	for _, tc := range []struct {
+		name    string
+		seed    bool
+		wantErr string
+	}{
+		{"vault with values", true, "rotate term"},
+		{"empty vault", false, "update keyring algorithm"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newMigrateVault(t, envelope.XChaCha20Poly1305)
+			if tc.seed {
+				v.rotate(t, "alpha")
+			}
+			dir := filepath.Dir(v.krPath)
+			require.NoError(t, os.Chmod(dir, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+			out, err := runMigrate(t, envelope.AES256GCM)
+			require.Error(t, err, out)
+			assert.Contains(t, err.Error(), tc.wantErr)
+			require.NoError(t, os.Chmod(dir, 0o700))
+			assert.Equal(t, envelope.XChaCha20Poly1305, v.keyringAlgorithm(t))
+			if tc.seed {
+				assert.Equal(t, "alpha", v.readVersion(t, 1))
+			}
+		})
+	}
+}
+
+func TestRotateCipherReportsAVaultItCannotOpen(t *testing.T) {
+	v := newMigrateVault(t, envelope.XChaCha20Poly1305)
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	t.Setenv("KEYLATCH_VAULT_PATH", blocker)
+	t.Setenv("KEYLATCH_DATA_DIR", blocker)
+
+	out, err := runMigrate(t, envelope.AES256GCM)
+	require.Error(t, err, out)
+	assert.Contains(t, err.Error(), "open backend")
+	assert.Equal(t, envelope.XChaCha20Poly1305, v.keyringAlgorithm(t))
+}

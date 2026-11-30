@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
@@ -106,4 +107,21 @@ func TestSecretAddRefusesWhenTheApproverPassphraseIsMissingOrWrong(t *testing.T)
 	requireExitCode(t, err, exitcode.SecurityBlock)
 	assert.Contains(t, err.Error(), "none is set")
 	assert.False(t, valueExists(t, f, customsecret.ValuePath("acme")))
+}
+
+func TestSecretAddStopsWhenTheValueCannotBeStored(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory modes do not restrict this account")
+	}
+	f := secretFixture(t)
+	require.NoError(t, os.Chmod(f.vaultDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(f.vaultDir, 0o700) })
+
+	_, err := addAcme(t, secretTestValue)
+	require.Error(t, err)
+	assert.Equal(t, exitcode.OperationFailed, codedOf(err))
+	assert.Contains(t, err.Error(), "store value")
+	secrets, loadErr := customsecret.Load(paths.CustomSecrets(llmcontext.DefaultLookup))
+	require.NoError(t, loadErr)
+	assert.Empty(t, secrets, "no rule may be saved for a value that was not stored")
 }

@@ -2,6 +2,8 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
+	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -127,4 +130,34 @@ func TestKeysRewrapCommandValidatesTheTarget(t *testing.T) {
 	r := cdExec(t, newKeysRewrapCmd(), nil, "--to", "cloud")
 	requireExitCode(t, r.e, exitcode.UserError)
 	assert.True(t, strings.Contains(r.e.Error(), "--to must be keystore or passphrase"), r.e.Error())
+}
+
+func TestRewrapToKeystoreStopsWhenTheKeyringRefusesTheKey(t *testing.T) {
+	f := plaintextInstall(t)
+	f.store.StoreErr = testutil.ErrKeyringLocked
+
+	_, err := runCLI(t, "config", "keys", "rotate", "--to", "keystore")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "store a new key in the OS keyring")
+	_, statErr := os.Stat(f.vi.Path)
+	assert.NoError(t, statErr, "the plaintext identity must survive")
+	assert.Equal(t, "sk-test-secret-value", f.readSecret(t, f.kekFromStore(t)))
+}
+
+func TestRewrapUndoesTheNewKeyringItemWhenTheKeyringCannotBeWritten(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory modes do not restrict this account")
+	}
+	f := plaintextInstall(t)
+	dir := filepath.Dir(paths.ResolveKeyringPath(llmcontext.DefaultLookup))
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	_, err := runCLI(t, "config", "keys", "rotate", "--to", "keystore")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "keys rewrap:")
+	assert.Zero(t, f.store.Len(), "the new key must not be left in the OS keyring")
+	require.NoError(t, os.Chmod(dir, 0o700))
+	assert.Equal(t, "age-env", f.header(t).KEKType)
+	assert.Equal(t, "sk-test-secret-value", f.readSecret(t, f.kekFromStore(t)))
 }
