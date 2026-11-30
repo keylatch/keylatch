@@ -557,6 +557,8 @@ jobs:
         run: cd web && bun run build
       - name: verify bundle
         run: bash web/scripts/verify-bundle.sh
+      - name: no mock data in the production bundle
+        run: bash scripts/ci/check-web-dist-no-mocks.sh web/dist
 
   tauri-build:
     needs: changes
@@ -582,6 +584,8 @@ jobs:
           cache-dependency-path: web/bun.lock
       - name: sync embedded UI
         run: bash scripts/sync-embedded-ui.sh
+      - name: no mock data in the embedded UI
+        run: bash scripts/ci/check-web-dist-no-mocks.sh internal/ui/web/dist
       - name: build keylatchd sidecar
         run: bash scripts/build-desktop-sidecar.sh aarch64-apple-darwin
       - name: install cargo-binstall (downloads prebuilt tauri-cli, no Rust compilation)
