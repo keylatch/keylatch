@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
+	"github.com/keylatch/keylatch/internal/macright"
 )
 
 // Locations of the macOS broker, relative to the host root.
@@ -24,7 +25,7 @@ const (
 	MacAuthzLabel  = "dev.keylatch.authz"
 	MacAuthzSocket = "/var/run/dev.keylatch.authz.sock"
 	// MacPresenceRight is the right the installer defines in authorizationdb.
-	MacPresenceRight = "dev.keylatch.presence"
+	MacPresenceRight = macright.Name
 	// MacAccount is the service account the LaunchDaemon runs under.
 	MacAccount = "_keylatch"
 
@@ -35,33 +36,6 @@ const (
 	macFirstSvcID  = 300
 	macLastSvcID   = 399
 )
-
-// macPresenceRightPlist is the right of the presence check. The owner of the
-// console session authenticates with their password or Touch ID every time:
-// the credential is not shared with other requests and not remembered.
-const macPresenceRightPlist = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>class</key>
-  <string>user</string>
-  <key>comment</key>
-  <string>Approve a privileged Keylatch operation.</string>
-  <key>authenticate-user</key>
-  <true/>
-  <key>group</key>
-  <string>everyone</string>
-  <key>session-owner</key>
-  <true/>
-  <key>allow-root</key>
-  <false/>
-  <key>shared</key>
-  <false/>
-  <key>timeout</key>
-  <integer>0</integer>
-</dict>
-</plist>
-`
 
 // MacInstaller puts the broker on a Mac: the _keylatch account, the state
 // directory it owns, the device root (a file; an earlier install's System
@@ -326,7 +300,7 @@ func (in *MacInstaller) reassertRootFile(state string) error {
 func (in *MacInstaller) defineRight(ctx context.Context, res *InstallResult) error {
 	_, readErr := in.Run.Run(ctx, nil, "security", "authorizationdb", "read", MacPresenceRight)
 	res.Commands = append(res.Commands, "security authorizationdb write "+MacPresenceRight)
-	if _, err := in.Run.Run(ctx, []byte(macPresenceRightPlist), "security", "authorizationdb", "write", MacPresenceRight); err != nil {
+	if _, err := in.Run.Run(ctx, []byte(macright.Plist), "security", "authorizationdb", "write", MacPresenceRight); err != nil {
 		return fmt.Errorf("define the %s right: %w", MacPresenceRight, err)
 	}
 	if readErr == nil {

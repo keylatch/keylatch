@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
+	"github.com/keylatch/keylatch/internal/macright"
 	macospkg "github.com/keylatch/keylatch/packaging/macos"
 )
 
@@ -93,10 +94,24 @@ func TestMacInstallFreshHost(t *testing.T) {
 		}
 	}
 	right := string(run.stdin["security authorizationdb write dev.keylatch.presence"])
-	for _, want := range []string{"<key>session-owner</key>\n  <true/>", "<key>shared</key>\n  <false/>", "<key>timeout</key>\n  <integer>0</integer>"} {
+	for _, want := range []string{
+		"<key>session-owner</key>\n  <true/>",
+		"<key>shared</key>\n  <false/>",
+		"<key>timeout</key>\n  <integer>0</integer>",
+		"<key>allow-root</key>\n  <false/>",
+		"<key>authenticate-user</key>\n  <true/>",
+	} {
 		if !strings.Contains(right, want) {
 			t.Errorf("the presence right lacks %q:\n%s", want, right)
 		}
+	}
+	// The right asks someone: it is never the allow rule, and the live-right
+	// check the helper and doctor make accepts exactly what the installer wrote.
+	if strings.Contains(right, "<string>allow</string>") || strings.Contains(right, "<key>rule</key>") {
+		t.Errorf("the presence right is a rule:\n%s", right)
+	}
+	if err := macright.Check([]byte(right)); err != nil {
+		t.Errorf("the written right fails the live-right check: %v", err)
 	}
 	for _, c := range run.calls {
 		if strings.Contains(c, "asuser") || strings.Contains(c, "LaunchAgents") {
