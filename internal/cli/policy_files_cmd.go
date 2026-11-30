@@ -461,28 +461,29 @@ func allowedRule(kind callerkind.Kind, tiers, runtimes []string, ttl string) fun
 		if ttl != "" {
 			rule.TTL = ttl
 		}
-		if old.Allow {
-			if len(old.Exe) > 0 {
-				notes = append(notes, fmt.Sprintf("%d executable pattern(s)", len(old.Exe)))
-			}
-			if len(old.Units) > 0 {
-				notes = append(notes, fmt.Sprintf("%d unit(s)", len(old.Units)))
-			}
-			if old.Approval != "" {
-				notes = append(notes, "approval "+old.Approval)
-			}
-			if old.MaxRequests > 0 {
-				notes = append(notes, fmt.Sprintf("max_requests %d", old.MaxRequests))
-			}
-			if ttl == "" && old.TTL != "" {
-				notes = append(notes, "ttl "+old.TTL)
-			}
-			if len(runtimes) == 0 && len(old.Runtimes) > 0 {
-				notes = append(notes, "runtimes "+strings.Join(old.Runtimes, ","))
-			}
-			if len(tiers) == 0 && len(old.Tiers) > 0 {
-				notes = append(notes, "tiers "+strings.Join(old.Tiers, ","))
-			}
+		// What an entry kept is listed whether it was allowed before or denied: a
+		// denied entry that flips to allow takes its executables, units and
+		// limits live, and the person approving should see them.
+		if len(old.Exe) > 0 {
+			notes = append(notes, fmt.Sprintf("%d executable pattern(s)", len(old.Exe)))
+		}
+		if len(old.Units) > 0 {
+			notes = append(notes, fmt.Sprintf("%d unit(s)", len(old.Units)))
+		}
+		if old.Approval != "" {
+			notes = append(notes, "approval "+old.Approval)
+		}
+		if old.MaxRequests > 0 {
+			notes = append(notes, fmt.Sprintf("max_requests %d", old.MaxRequests))
+		}
+		if ttl == "" && old.TTL != "" {
+			notes = append(notes, "ttl "+old.TTL)
+		}
+		if len(runtimes) == 0 && len(old.Runtimes) > 0 {
+			notes = append(notes, "runtimes "+strings.Join(old.Runtimes, ","))
+		}
+		if len(tiers) == 0 && len(old.Tiers) > 0 {
+			notes = append(notes, "tiers "+strings.Join(old.Tiers, ","))
 		}
 		return rule, notes
 	}
