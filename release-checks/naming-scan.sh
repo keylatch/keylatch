@@ -43,8 +43,9 @@ DOC_PATHS=(README.md SECURITY.md docs/)
 # Docs that still carry labels; remove an entry when its document is rewritten.
 DOC_EXCEPTIONS=()
 
-# Tokens that match a pattern but are not labels: chip names, SVG path data.
-ALLOWED_TOKENS='Apple M[0-9]|\bM[0-9]{1,2} (chip|Mac|Max|Pro)\b|\bd="[Mm][0-9]'
+# Tokens that match a pattern but are not labels: chip names, SVG path data,
+# Windows security identifiers (S-1-5-18).
+ALLOWED_TOKENS='Apple M[0-9]|\bM[0-9]{1,2} (chip|Mac|Max|Pro)\b|\bd="[Mm][0-9]|\bS-1-[0-9]+-[0-9]+'
 
 combined_pattern() {
   local IFS='|'
@@ -172,6 +173,11 @@ self_test() {
     commit_all "feat(pkg): add gate"
     expect fail "content $label"
   done
+
+  fixture
+  printf 'package pkg\n\n// LocalSystem is S-1-5-18; high integrity is S-1-16-12288.\nfunc SID() {}\n' >"$work/repo/internal/pkg/sid.go"
+  commit_all "feat(pkg): add sid"
+  expect pass "Windows security identifiers"
 
   fixture
   printf '# Guide\n\nShipped in milestone 2.\n' >"$work/repo/docs/guide.md"
