@@ -131,8 +131,10 @@ func TestMacInstallFreshHost(t *testing.T) {
 	if err != nil || !info.IsDir() {
 		t.Fatalf("run dir: %v", err)
 	}
-	if len(owned) != 2 {
-		t.Fatalf("directories handed to the service account: %v", owned)
+	state := filepath.Join(in.Root, macStateDir)
+	want := []string{state, filepath.Join(state, "run"), filepath.Join(state, "keys")}
+	if !slices.Equal(owned, want) {
+		t.Fatalf("directories handed to the service account: %v, want %v", owned, want)
 	}
 }
 
@@ -262,6 +264,14 @@ func TestMacInstallReassertsTheRootFile(t *testing.T) {
 	assertRootFileMode(t, file)
 	if !slices.Contains(owned, file) {
 		t.Fatalf("the root file's owner was not reasserted: %v", owned)
+	}
+	// The daemon writes its wrapped keys beside the root, so it owns the directory.
+	dir := filepath.Dir(file)
+	if !slices.Contains(owned, dir) {
+		t.Fatalf("the keys directory was not handed to the service account: %v", owned)
+	}
+	if info, err := os.Stat(dir); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o700) {
+		t.Fatalf("keys directory: %v, %v; want mode 0700", info, err)
 	}
 }
 

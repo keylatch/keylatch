@@ -13,12 +13,12 @@ func TestWindowsEnrollSealsNothing(t *testing.T) {
 		return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Capability: make([]byte, 32)}}
 	}
 	if err := f.run(t, "add", "app-db", "--unit", "a.service"); err != nil {
-		t.Fatalf("enroll: %v\n%s", err, f.out)
+		t.Fatalf("service add: %v\n%s", err, f.out)
 	}
 	if len(f.sealed) != 0 {
 		t.Fatalf("a Windows service holds no capability file, sealed %d times", len(f.sealed))
 	}
 	if !strings.Contains(f.out.String(), "keylatch run app-db --runtime service") {
-		t.Fatalf("enroll should say how to run the service:\n%s", f.out)
+		t.Fatalf("service add should say how to run the service:\n%s", f.out)
 	}
 }
