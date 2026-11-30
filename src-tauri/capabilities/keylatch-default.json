@@ -7,7 +7,6 @@
     "core:default",
     "shell:allow-open",
     "notification:default",
-    "deep-link:default",
     "log:default",
     "process:allow-restart",
     "process:allow-exit"

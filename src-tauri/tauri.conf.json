@@ -73,12 +73,6 @@
     }
   },
   "plugins": {
-    "deep-link": {
-      "mobile": [],
-      "desktop": {
-        "schemes": ["keylatch"]
-      }
-    },
     "single-instance": {},
     "updater": {
       "active": false,
