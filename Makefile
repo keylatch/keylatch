@@ -10,9 +10,13 @@ build:
 test:
 	go test ./...
 
-## lint: vet all packages
+# Keep in step with the golangci-lint version in .github/workflows/ci.yml and mise.toml.
+GOLANGCI_LINT_VERSION ?= v2.14.0
+
+## lint: vet all packages and run golangci-lint with the CI version and config
 lint:
 	go vet ./...
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run --config=.golangci.yml --timeout=10m
 
 ## coverage: run the tests with the CI profile and check the coverage floors
 coverage:
