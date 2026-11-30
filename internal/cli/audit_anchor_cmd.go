@@ -67,7 +67,7 @@ func newAuditVerifyCmd() *cobra.Command {
 		Use:   "verify",
 		Short: "Verify the audit chain, and optionally that an anchor appears in it",
 		Long: `Verify the HMAC chain of the audit log. With --anchor <file>, also check that the
-sequence number and hash recorded by 'keylatch audit head --json' appear in the
+sequence number and hash recorded by 'keylatch audit tail --json' appear in the
 log: a log truncated after the anchor was taken fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {

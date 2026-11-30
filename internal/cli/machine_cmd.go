@@ -29,7 +29,7 @@ var writeBundle = func(f *os.File, b []byte) error {
 
 func requireHumanMachine(what string) error {
 	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
-		return NewSecurityBlock("keylatch machine %s decides which remote machines may use a domain's credentials and needs a human. Ask the person at the machine to run it in a terminal.", what)
+		return NewSecurityBlock("keylatch broker machine %s decides which remote machines may use a domain's credentials and needs a human. Ask the person at the machine to run it in a terminal.", what)
 	}
 	return nil
 }
@@ -43,7 +43,7 @@ and a certificate signed by the system broker's machine CA; the certificate
 names one domain (namespace), the capabilities the machine holds and its expiry.
 The private key is made on this host and never sent to the broker.
 
-The machine presents the file with 'keylatch call --remote <addr> --machine-key
+The machine presents the file with 'keylatch run --remote --action <addr> --machine-key
 <file> <connection> <action>'. The broker serves it over mutual TLS 1.3 on the
 address set with 'keylatch config set gateway.machine_listen <host:port>', checks
 revocation on every request and uses only the certificate's domain.`,
@@ -116,7 +116,7 @@ func newMachineIssueCmd() *cobra.Command {
 				// no credential exists that nobody holds.
 				_, rerr := brokerPrivileged(bc, "machine revoke", brokerapi.Request{Op: brokerapi.OpMachineRevoke, Machine: &brokerapi.MachineRequest{Name: name}})
 				if rerr != nil {
-					return withExitCode(exitcode.OperationFailed, fmt.Errorf("machine issue: write %s: %w; the broker still lists %q, revoke it with 'keylatch machine revoke %s'", out, err, name, name))
+					return withExitCode(exitcode.OperationFailed, fmt.Errorf("machine issue: write %s: %w; the broker still lists %q, revoke it with 'keylatch broker machine remove %s'", out, err, name, name))
 				}
 				return withExitCode(exitcode.OperationFailed, fmt.Errorf("machine issue: write %s: %w; the credential was revoked", out, err))
 			}

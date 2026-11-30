@@ -74,7 +74,7 @@ Use --verify-acl to re-validate the ACL after a binary path change.`,
 				if errors.Is(err, backend.ErrACLMismatch) {
 					fmt.Fprintf(c.ErrOrStderr(),
 						"ACL mismatch: keylatch binary path differs from stored ACL entry. "+
-							"Run: keylatch keychain-repair-acl\n")
+							"Run: keylatch doctor --fix\n")
 					return reported(exitcode.BackendUnavailable, nil)
 				}
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)

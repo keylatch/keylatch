@@ -50,7 +50,7 @@ func fileVaultEnv(t *testing.T) (config.Config, func(string) string) {
 }
 
 // TestGatewayVault_ConnectedCredentialReachesUpstream covers the production
-// wiring: a key stored the way `keylatch connect` stores it must be read by the
+// wiring: a key stored the way `keylatch connection add` stores it must be read by the
 // reader `gateway up` builds and injected into the upstream request.
 func TestGatewayVault_ConnectedCredentialReachesUpstream(t *testing.T) {
 	cfg, env := fileVaultEnv(t)

@@ -52,7 +52,6 @@ capabilities given with --allow, nothing else; the gateway checks it on every re
 	cmd.AddCommand(newGatewayTokenCreateCmd())
 	cmd.AddCommand(newGatewayTokenListCmd())
 	cmd.AddCommand(newGatewayTokenRevokeCmd())
-	cmd.AddCommand(newGatewayTokenRenewCmd())
 	return cmd
 }
 
@@ -80,7 +79,7 @@ Where the token goes:
               that actor's previous saved token; revoke removes it again
 
 --renewable-for DURATION lets the holder exchange the token for a successor with the same
-actor and capabilities ('keylatch gateway token renew --file FILE') until DURATION from now.
+actor and capabilities ('keylatch gateway token create --file FILE') until DURATION from now.
 
 With --out or --save the token is not printed. Any capability needs your approval.`,
 		Example: `  keylatch gateway token create devbox-mint --allow github.mint --out ~/.config/devbox/mint-token

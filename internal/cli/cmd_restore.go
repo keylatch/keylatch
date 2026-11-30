@@ -29,12 +29,12 @@ type restoreResult struct {
 	Counts  map[string]int        `json:"counts"`
 }
 
-// newRestoreCmd returns the `keylatch restore` subcommand.
+// newRestoreCmd returns the `keylatch config restore` subcommand.
 func newRestoreCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "restore <archive>",
 		Short: "Restore keylatch's configuration from a backup",
-		Long: `restore puts back a configuration backup written by 'keylatch backup'. It
+		Long: `restore puts back a configuration backup written by 'keylatch config backup'. It
 replaces settings, policy, grants, custom secret registrations, actors, provider
 templates and gateway settings, so a human approves it at a terminal.
 
@@ -43,12 +43,12 @@ allowlist, the SHA-256 manifest, path traversal and the content of each file.
 On any error nothing is written. --dry-run shows the changes against the
 current configuration and writes nothing.
 
-Policy documents are replaced as a set, the same way 'keylatch policy import'
+Policy documents are replaced as a set, the same way 'keylatch config restore'
 does. config.json keeps this machine's own credential references. Secret
-values are not part of a backup: run 'keylatch backend login' and
-'keylatch gateway init' again on a new machine.
+values are not part of a backup: run 'keylatch setup vault' and
+'keylatch gateway up' again on a new machine.
 
-An old backup of secret values (from earlier versions of 'keylatch backup') is
+An old backup of secret values (from earlier versions of 'keylatch config backup') is
 refused. Recover secret values from your vault; see docs/guides/restore-drill.md.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -63,7 +63,7 @@ refused. Recover secret values from your vault; see docs/guides/restore-drill.md
 
 			if brokerInstalled(env) {
 				return NewUsageError("restore: the keylatch broker is installed, and its policy lives in the daemon, not in this configuration. " +
-					"Use 'keylatch policy import' to change broker policy. Nothing was written.")
+					"Use 'keylatch config restore' to change broker policy. Nothing was written.")
 			}
 
 			archive, err := configbackup.ReadFile(src)
@@ -109,7 +109,7 @@ refused. Recover secret values from your vault; see docs/guides/restore-drill.md
 			recordConfigRestore(c.Context(), true, proof.Digest, counts)
 			res.Applied = true
 			if !asJSON {
-				fmt.Fprintf(c.OutOrStdout(), "restore: %d added, %d updated, %d removed. Run 'keylatch backend login' and 'keylatch gateway init' if this is a new machine.\n",
+				fmt.Fprintf(c.OutOrStdout(), "restore: %d added, %d updated, %d removed. Run 'keylatch setup vault' and 'keylatch gateway up' if this is a new machine.\n",
 					counts[configbackup.ChangeAdd], counts[configbackup.ChangeUpdate], counts[configbackup.ChangeRemove])
 			}
 			return printRestoreJSON(c, asJSON, res)

@@ -17,7 +17,6 @@ import (
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
-	"github.com/keylatch/keylatch/internal/vault"
 	"github.com/spf13/cobra"
 )
 
@@ -89,82 +88,6 @@ func stdinPipe(t *testing.T, content string) *os.File {
 	return r
 }
 
-func TestSetThroughBroker(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-	cmd := newSetCmd()
-	cmd.SetIn(stdinPipe(t, "the-value\n"))
-	out, err := run(t, cmd, "default/ai/openrouter/api_key")
-	if err != nil {
-		t.Fatalf("set: %v (%s)", err, out)
-	}
-	if got := f.ops(); len(got) != 2 || got[0] != brokerapi.OpPresenceBegin || got[1] != brokerapi.OpSecretSet {
-		t.Fatalf("requests = %v", got)
-	}
-	set := f.calls[1]
-	canonical, err := vault.CanonicalPath("default/ai/openrouter/api_key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if set.Path != canonical || string(set.Value) != "the-value" || set.Proof == "" {
-		t.Fatalf("secret.set = %+v, want path %s", set, canonical)
-	}
-	if !strings.Contains(out, canonical) {
-		t.Fatalf("the output must name the canonical path %q: %q", canonical, out)
-	}
-	if f.calls[0].Target.Digest() != (brokerapi.Request{Op: brokerapi.OpSecretSet, Path: canonical, Value: []byte("the-value")}).Digest() {
-		t.Fatal("the presence request must describe exactly the set that follows")
-	}
-	if !strings.Contains(out, "system broker") {
-		t.Fatalf("output = %q", out)
-	}
-}
-
-func TestSetThroughBrokerRefusals(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-	cmd := newSetCmd()
-	cmd.SetIn(stdinPipe(t, "v\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key", "--owner", "me"); err == nil || !strings.Contains(err.Error(), "--owner") {
-		t.Fatalf("a metadata flag the broker does not store = %v", err)
-	}
-	if len(f.calls) != 0 {
-		t.Fatal("a refused invocation must not reach the daemon")
-	}
-
-	f.handler = func(r brokerapi.Request) brokerapi.Response {
-		if r.Op == brokerapi.OpPresenceBegin {
-			return brokerapi.Response{Code: brokerapi.CodePresenceRequired, Error: "polkit refused (exit 126)"}
-		}
-		return brokerapi.Response{}
-	}
-	cmd = newSetCmd()
-	cmd.SetIn(stdinPipe(t, "v\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key"); err == nil || !strings.Contains(err.Error(), "polkit refused") {
-		t.Fatalf("presence refused = %v", err)
-	}
-	if got := f.ops(); len(got) != 1 {
-		t.Fatalf("a refused presence must stop before secret.set: %v", got)
-	}
-
-	f.handler = func(r brokerapi.Request) brokerapi.Response {
-		if r.Op == brokerapi.OpSecretSet {
-			return brokerapi.Response{Code: brokerapi.CodeBadRequest, Error: "not a canonical relative path"}
-		}
-		return brokerapi.Response{}
-	}
-	cmd = newSetCmd()
-	cmd.SetIn(stdinPipe(t, "v\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key"); err == nil || !strings.Contains(err.Error(), "canonical") {
-		t.Fatalf("daemon rejection = %v", err)
-	}
-	cmd = newSetCmd()
-	cmd.SetIn(stdinPipe(t, "\n"))
-	if _, err := run(t, cmd, "default/ai/openrouter/api_key"); err == nil || !strings.Contains(err.Error(), "empty") {
-		t.Fatalf("empty value = %v", err)
-	}
-}
-
 func TestBrokerNotInstalled(t *testing.T) {
 	prev := brokerInstalled
 	brokerInstalled = func(llmcontext.Lookup) bool { return false }
@@ -174,7 +97,7 @@ func TestBrokerNotInstalled(t *testing.T) {
 		"export-to-user": newBrokerExportToUserCmd(),
 		"rotate-keys":    newBrokerRotateKeysCmd(),
 	} {
-		if _, err := run(t, cmd); err == nil || !strings.Contains(err.Error(), "broker install") {
+		if _, err := run(t, cmd); err == nil || !strings.Contains(err.Error(), "setup broker") {
 			t.Errorf("%s without a broker = %v", name, err)
 		}
 	}
@@ -366,7 +289,7 @@ func TestRotateKeysAndInstallCommands(t *testing.T) {
 	prev := brokerEuid
 	brokerEuid = func() int { return 1000 }
 	defer func() { brokerEuid = prev }()
-	wantErr := "sudo keylatch broker install"
+	wantErr := "sudo keylatch setup broker"
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		wantErr = "runs on Linux, macOS and Windows only"
 	}

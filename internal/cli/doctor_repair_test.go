@@ -27,7 +27,7 @@ func TestDoctor_FlagsRegistered(t *testing.T) {
 		}
 	}
 	require.NotNil(t, doctorCmd, "doctor command must be registered")
-	assert.NotNil(t, doctorCmd.Flags().Lookup("repair"), "doctor must have --repair flag")
+	assert.NotNil(t, doctorCmd.Flags().Lookup("fix"), "doctor must have --repair flag")
 	assert.NotNil(t, doctorCmd.Flags().Lookup("yes"), "doctor must have --yes flag")
 }
 
@@ -92,7 +92,7 @@ func TestDoctor_RepairQuietWithoutYes_RejectedFastNoHang(t *testing.T) {
 	// Deliberately no stdin reader set — if the command tried to read a
 	// prompt response, cobra's default os.Stdin would be used and this
 	// test would hang forever instead of failing fast.
-	root.SetArgs([]string{"doctor", "--repair", "--quiet"})
+	root.SetArgs([]string{"doctor", "--fix", "--quiet"})
 
 	err := root.Execute()
 	require.Error(t, err, "doctor --repair --quiet without --yes must be rejected")

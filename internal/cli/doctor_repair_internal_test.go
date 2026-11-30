@@ -95,7 +95,7 @@ func TestRunDoctorRepair_NonRepairableCheck_PrintsNoAutomatedRepair(t *testing.T
 				Name:   "backend.file",
 				OK:     false,
 				Detail: "vault_dir not found",
-				Fix:    "Run `keylatch bootstrap` to create the vault directory.",
+				Fix:    "Run `keylatch setup` to create the vault directory.",
 			},
 		},
 	}
@@ -105,7 +105,7 @@ func TestRunDoctorRepair_NonRepairableCheck_PrintsNoAutomatedRepair(t *testing.T
 
 	assert.Contains(t, stdout.String(), "no automated repair")
 	assert.Contains(t, stdout.String(), "backend.file")
-	assert.Contains(t, stdout.String(), "keylatch bootstrap")
+	assert.Contains(t, stdout.String(), "keylatch setup")
 	assert.Empty(t, stderr.String())
 	assert.Equal(t, report, got, "no repair attempted -> report unchanged")
 }
@@ -128,7 +128,7 @@ func TestRunDoctorRepair_RepairableCheck_DeclinedPrompt(t *testing.T) {
 				OK:     true,
 				Warn:   true,
 				Detail: "keychain ACL: mismatch",
-				Fix:    "Run `keylatch keychain-repair-acl` to repair the ACL.",
+				Fix:    "Run `keylatch doctor --fix` to repair the ACL.",
 			},
 		},
 	}
@@ -158,7 +158,7 @@ func TestRunDoctorRepair_KeychainACLCheck_SkippedWhenBackendNotKeychain(t *testi
 				OK:     true,
 				Warn:   true,
 				Detail: "keychain ACL: mismatch",
-				Fix:    "Run `keylatch keychain-repair-acl` to repair the ACL.",
+				Fix:    "Run `keylatch doctor --fix` to repair the ACL.",
 			},
 		},
 	}

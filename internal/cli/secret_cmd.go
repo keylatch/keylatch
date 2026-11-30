@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -19,26 +18,6 @@ import (
 	"github.com/keylatch/keylatch/internal/vault"
 	"github.com/spf13/cobra"
 )
-
-// newSecretCmd returns the `secret` group: user-defined secrets for services
-// that have no provider template.
-func newSecretCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "secret",
-		Short: "Manage custom secrets for services without a provider template",
-		Long: `Custom secrets let the gateway call any HTTPS API with a key you hold, without
-a provider template. A secret is a value (or an op://, aws-sm:// or hashivault://
-reference), the hosts and paths it may be sent to, and how it is injected.
-
-The gateway serves a custom secret at /sdk/<name>/v1/<path> and forwards it to
-https://<first host>/<path>; other listed hosts are reached at
-/sdk/<name>/h/<host>/<path>. Restart the gateway after adding or removing one.
-
-See docs/custom-secrets.md.`,
-	}
-	cmd.AddCommand(newSecretAddCmd(), newSecretListCmd(), newSecretShowCmd(), newSecretRmCmd(), newSecretApproveCmd(), newSecretRejectCmd())
-	return cmd
-}
 
 // registerCustomSecrets adds the user's custom secrets to the provider registry.
 // The metadata file holds no value, so this needs no backend access. A broken
@@ -85,9 +64,9 @@ The value is read from stdin (--value-stdin) or is an external-store reference
 (--ref); it is never accepted as an argument.
 
 Examples:
-  printf '%s' "$KEY" | keylatch secret add acme --value-stdin \
+  printf '%s' "$KEY" | keylatch connection add --custom acme --value-stdin \
       --host api.acme.example --path /v1 --header "Authorization: Bearer {value}"
-  keylatch secret add acme --ref op://Private/acme/key \
+  keylatch connection add --custom acme --ref op://Private/acme/key \
       --host api.acme.example --query api_key --base-url-env ACME_BASE_URL`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -141,45 +120,6 @@ func readCustomSecretValue(c *cobra.Command) ([]byte, error) {
 	return readFieldFromStdin(c.InOrStdin())
 }
 
-func newSecretListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List custom secrets (metadata only)",
-		Args:  cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			secrets, err := customsecret.Load(paths.CustomSecrets(llmcontext.DefaultLookup))
-			if err != nil {
-				return withExitCode(exitcode.OperationFailed, fmt.Errorf("[keylatch] error: %w", err))
-			}
-			if useJSON, _ := c.Flags().GetBool("json"); useJSON {
-				if secrets == nil {
-					secrets = []customsecret.Secret{}
-				}
-				b, _ := json.MarshalIndent(secrets, "", "  ")
-				fmt.Fprintln(c.OutOrStdout(), string(b))
-				return nil
-			}
-			if len(secrets) == 0 {
-				fmt.Fprintln(c.OutOrStdout(), "No custom secrets. Add one with: keylatch secret add <name> --help")
-				return nil
-			}
-			printSecretTable(c.OutOrStdout(), secrets)
-			return nil
-		},
-	}
-}
-
-// printSecretTable lists secrets by name, state, hosts, injection kind and source.
-func printSecretTable(out io.Writer, secrets []customsecret.Secret) {
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tHOSTS\tINJECTION\tSOURCE")
-	for _, s := range secrets {
-		v := s.Shown()
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", s.Name, s.State(), strings.Join(v.Hosts, ","), v.Kind(), v.Source())
-	}
-	_ = w.Flush()
-}
-
 func printSecretRules(out io.Writer, s customsecret.Secret, indent string) {
 	fmt.Fprintf(out, "%shosts:       %s\n", indent, strings.Join(s.Hosts, ", "))
 	fmt.Fprintf(out, "%spaths:       %s\n", indent, strings.Join(s.Paths, ", "))
@@ -210,44 +150,6 @@ func gatewayURLs(s customsecret.Secret) []string {
 	return out
 }
 
-func newSecretShowCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "show <name>",
-		Short: "Show a custom secret's rules (never the value)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			s, err := customsecret.Find(paths.CustomSecrets(llmcontext.DefaultLookup), args[0])
-			if err != nil {
-				return withExitCode(exitcode.UserError, fmt.Errorf("[keylatch] error: %w", err))
-			}
-			if useJSON, _ := c.Flags().GetBool("json"); useJSON {
-				b, _ := json.MarshalIndent(s, "", "  ")
-				fmt.Fprintln(c.OutOrStdout(), string(b))
-				return nil
-			}
-			out := c.OutOrStdout()
-			fmt.Fprintf(out, "name:        %s\n", s.Name)
-			fmt.Fprintf(out, "state:       %s\n", s.State())
-			if s.Active() {
-				printSecretRules(out, s, "")
-				fmt.Fprintf(out, "source:      %s\n", s.Source())
-				fmt.Fprintf(out, "gateway:     %s\n", strings.Join(gatewayURLs(s), "\n             "))
-				fmt.Fprintf(out, "created:     %s\n", s.CreatedAt.Format(time.RFC3339))
-			}
-			if s.Proposed != nil {
-				fmt.Fprintln(out, "pending change (not served until approved with: keylatch secret approve "+s.Name+"):")
-				printSecretRules(out, *s.Proposed, "  ")
-				src := "unchanged"
-				if s.NewValue {
-					src = s.Proposed.Source() + " (new)"
-				}
-				fmt.Fprintf(out, "  source:      %s\n", src)
-			}
-			return nil
-		},
-	}
-}
-
 func newSecretRmCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
@@ -276,7 +178,7 @@ func newSecretRmCmd() *cobra.Command {
 			// The value goes first: if it cannot be deleted the rule stays and rm can be retried.
 			cfg := loadCLIConfig(c)
 			err = customsecret.WithLock(file, func(tx customsecret.Tx) error {
-				for _, p := range []string{customsecret.ValuePath(name), customsecret.PendingPath(name)} {
+				for _, p := range []string{customsecret.ValuePath(name)} {
 					if err := vault.Delete(ctx, p, cfg, llmcontext.DefaultLookup); err != nil && !errors.Is(err, backend.ErrNotFound) {
 						return withExitCode(exitcode.OperationFailed, fmt.Errorf("[keylatch] error: delete value: %w", err))
 					}
@@ -295,4 +197,21 @@ func newSecretRmCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "skip the confirmation prompt")
 	return cmd
+}
+
+// showCustomSecret prints a custom secret's rules, never its value.
+func showCustomSecret(c *cobra.Command, s customsecret.Secret) error {
+	if useJSON, _ := c.Flags().GetBool("json"); useJSON {
+		b, _ := json.MarshalIndent(s, "", "  ")
+		fmt.Fprintln(c.OutOrStdout(), string(b))
+		return nil
+	}
+	out := c.OutOrStdout()
+	fmt.Fprintf(out, "name:        %s\n", s.Name)
+	fmt.Fprintln(out, "kind:        custom secret")
+	printSecretRules(out, s, "")
+	fmt.Fprintf(out, "source:      %s\n", s.Source())
+	fmt.Fprintf(out, "gateway:     %s\n", strings.Join(gatewayURLs(s), "\n             "))
+	fmt.Fprintf(out, "created:     %s\n", s.CreatedAt.Format(time.RFC3339))
+	return nil
 }

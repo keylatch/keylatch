@@ -181,7 +181,7 @@ func connectCustom(ctx context.Context, out io.Writer, st connections.Store, nam
 		return &CLIError{
 			Class: "SecurityBlock",
 			Code:  exitcode.SecurityBlock,
-			Message: fmt.Sprintf("connect: %s a binding is human-only; run `keylatch connect %s --provider custom ...` from a terminal outside an agent session",
+			Message: fmt.Sprintf("connect: %s a binding is human-only; run `keylatch connection add %s --provider custom ...` from a terminal outside an agent session",
 				map[string]string{connections.ChangeCreated: "creating", connections.ChangeWidened: "widening"}[change.Kind], name),
 		}
 	case err != nil:

@@ -1,6 +1,6 @@
 package cli
 
-// audit_tail_cmd.go implements `keylatch audit tail` and `keylatch audit since`.
+// audit_tail_cmd.go implements `keylatch audit tail` and `keylatch audit tail --since`.
 
 import (
 	"context"
@@ -163,7 +163,7 @@ With -f: live-follow and print new events as they arrive. Press Ctrl-C to stop.`
 	return cmd
 }
 
-// newAuditSinceCmd returns the `keylatch audit since <duration>` subcommand.
+// newAuditSinceCmd returns the `keylatch audit tail --since <duration>` subcommand.
 // §4.3: show events from the past duration with optional filters.
 func newAuditSinceCmd() *cobra.Command {
 	var (
@@ -270,7 +270,7 @@ func runAuditRetentionSweep(retentionDays int) (int, error) {
 	return n, nil
 }
 
-// newAuditRetentionCmd returns the `keylatch audit prune` subcommand.
+// newAuditRetentionCmd returns the `keylatch audit export --prune` subcommand.
 // Exposed as a manual command; the daemon also calls runAuditRetentionSweep.
 func newAuditRetentionCmd() *cobra.Command {
 	var days int

@@ -94,7 +94,7 @@ func unknownProviderError(id string) error {
 			}
 		}
 	}
-	msg += "\n\n  Search everything with: keylatch search <query>"
+	msg += "\n\n  Search everything with: keylatch connection add <query>"
 	return NewUsageError("%s", msg)
 }
 
@@ -107,7 +107,7 @@ var errPickCancelled = withExitCode(exitcode.UserError, fmt.Errorf("[keylatch] c
 func chooseProvider(c *cobra.Command) (string, error) {
 	useJSON, _ := c.Flags().GetBool("json")
 	if !interactiveStdin() || useJSON || llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
-		return "", NewUsageError("connect needs a provider or app id when it cannot ask: find one with 'keylatch search <query>', then run 'keylatch connect <id>'")
+		return "", NewUsageError("connect needs a provider or app id when it cannot ask: find one with 'keylatch connection add <query>', then run 'keylatch connection add <id>'")
 	}
 	ix, err := catalogIndex()
 	if err != nil {

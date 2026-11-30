@@ -170,7 +170,7 @@ systemd-creds cat name
 keylatch get clockify api_key
 keylatch get stripe key
 keylatch export
-keylatch backup /tmp/b
+keylatch config backup /tmp/b
 /usr/local/bin/keylatch get a b
 keylatch run -- env
 keylatch run github-app -- printenv

@@ -11,7 +11,7 @@ import (
 	"github.com/keylatch/keylatch/internal/paths"
 )
 
-// EnsureDefaultPolicy writes the default-deny policy `keylatch policy init` writes when no policy exists, so a gateway started from the UI does not refuse every request; an existing policy is never touched.
+// EnsureDefaultPolicy writes the default-deny policy `keylatch setup` writes when no policy exists, so a gateway started from the UI does not refuse every request; an existing policy is never touched.
 func EnsureDefaultPolicy(env llmcontext.Lookup) error {
 	policyPath, policyDir := paths.Policy(env), paths.PolicyDir(env)
 	for _, p := range []string{policyPath, policyDir} {

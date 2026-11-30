@@ -514,31 +514,6 @@ func TestPrintJSON_Nil(t *testing.T) {
 // check_expiry_cmd.go — truncateAccessor
 // ---------------------------------------------------------------------------
 
-func TestTruncateAccessor(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		s    string
-		n    int
-		want string
-	}{
-		{"abcdefgh", 5, "abcde"},
-		{"abc", 5, "abc"},
-		{"abc", 3, "abc"},
-		{"", 5, ""},
-		{"hello", 0, ""},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(fmt.Sprintf("%q/%d", tc.s, tc.n), func(t *testing.T) {
-			t.Parallel()
-			got := truncateAccessor(tc.s, tc.n)
-			if got != tc.want {
-				t.Errorf("truncateAccessor(%q, %d) = %q, want %q", tc.s, tc.n, got, tc.want)
-			}
-		})
-	}
-}
-
 // ---------------------------------------------------------------------------
 // config_cmd.go — getField, setField, printConfig, loadOrDefault, unwrapErr
 // ---------------------------------------------------------------------------
@@ -698,65 +673,3 @@ func TestParseBootstrapPlan_EmptyInput(t *testing.T) {
 // ---------------------------------------------------------------------------
 // check_expiry_cmd.go — outputCheckExpiryTable (via cobra command buffer)
 // ---------------------------------------------------------------------------
-
-func TestOutputCheckExpiryTable_Empty(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	outputCheckExpiryTable(cmd, nil)
-	out := buf.String()
-	if !strings.Contains(out, "No expiring") {
-		t.Errorf("expected 'No expiring' message, got: %q", out)
-	}
-}
-
-func TestOutputCheckExpiryTable_WithEntries(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	entries := []checkExpiryEntry{
-		{Path: "default/ai/openrouter/api_key", Accessor: "abc123", DaysRemaining: -1, Status: "expired"},
-	}
-	outputCheckExpiryTable(cmd, entries)
-	out := buf.String()
-	if !strings.Contains(out, "openrouter") {
-		t.Errorf("expected 'openrouter' in output, got: %q", out)
-	}
-	if !strings.Contains(out, "expired") {
-		t.Errorf("expected 'expired' status in output, got: %q", out)
-	}
-}
-
-func TestOutputCheckExpiryJSON(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	entries := []checkExpiryEntry{
-		{Path: "default/test/key", DaysRemaining: 5, Status: "expiring-soon"},
-	}
-	if err := outputCheckExpiryJSON(cmd, entries); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "default/test/key") {
-		t.Errorf("expected path in JSON output, got: %q", out)
-	}
-}
-
-func TestOutputCheckExpiryJSON_NilEntries(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	if err := outputCheckExpiryJSON(cmd, nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	out := buf.String()
-	// nil entries should produce "[]".
-	if !strings.Contains(out, "[]") {
-		t.Errorf("expected '[]' for nil entries, got: %q", out)
-	}
-}

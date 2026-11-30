@@ -16,11 +16,11 @@ import (
 
 var brokerStoreCanary = "canary" + "-cli-store-" + "13ac"
 
-func brokerStoreFixture(t *testing.T) (*dispatchedStore, *syncBroker) {
+func brokerStoreFixture(t *testing.T) (*dispatchedStore, *scriptedBroker) {
 	t.Helper()
 	testutil.SetupHermeticConfig(t)
 	testutil.ClearLLMSessionEnv(t)
-	b := &syncBroker{answer: func(brokerapi.Request) brokerapi.Response { return brokerapi.Response{OK: true} }}
+	b := &scriptedBroker{answer: func(brokerapi.Request) brokerapi.Response { return brokerapi.Response{OK: true} }}
 	prevInst, prevDial := brokerInstalled, dialBroker
 	brokerInstalled = func(llmcontext.Lookup) bool { return true }
 	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) { return b, nil }

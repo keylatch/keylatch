@@ -145,7 +145,7 @@ func TestSetupInteractive_BasicMenuChoices(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, out, "Backend \""+tc.want+"\" configured.")
 			assert.Contains(t, out, "Operating mode: standard")
-			assert.Contains(t, out, "Skipping — run `keylatch connect <provider>` when ready.")
+			assert.Contains(t, out, "Skipping — run `keylatch connection add <provider>` when ready.")
 			assert.Contains(t, out, "You're set up!")
 			assert.NotContains(t, out, "[3/5]")
 			assert.Equal(t, tc.want, cbLoadConfig(t, cfgDir).Backend)
@@ -226,7 +226,7 @@ func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "[3/5] Gateway setup...")
 	assert.Contains(t, out, "Gateway ready.")
-	assert.Contains(t, out, "Running: keylatch connect ")
+	assert.Contains(t, out, "Running: keylatch connection add ")
 	assert.Contains(t, out, "Browser UI starting.")
 	assert.Contains(t, out, "You're set up!")
 
@@ -246,7 +246,7 @@ func TestSetupInteractive_GatewayInitFailureIsNonFatal(t *testing.T) {
 	out, stderr, err := cbRun(t, "setup", "--backend", "file")
 	require.NoError(t, err)
 	assert.Contains(t, stderr, "gateway init: exit status 1")
-	assert.Contains(t, stderr, "retry later with: keylatch gateway init")
+	assert.Contains(t, stderr, "retry later with: keylatch gateway up")
 	assert.NotContains(t, out, "Gateway ready.")
 	assert.NotContains(t, cbReadLog(t, argvLog), "gateway up")
 }
@@ -288,8 +288,8 @@ func TestSetupStep4_ConnectByNameReportsChildFailure(t *testing.T) {
 
 	c, out, errBuf := cbBareCmd()
 	setupStep4ConnectProvider(c)
-	assert.Contains(t, out.String(), "Running: keylatch connect my-provider")
-	assert.Contains(t, errBuf.String(), "keylatch connect: exit status 1")
+	assert.Contains(t, out.String(), "Running: keylatch connection add my-provider")
+	assert.Contains(t, errBuf.String(), "keylatch connection add: exit status 1")
 	assert.Equal(t, "connect my-provider\n", cbReadLog(t, argvLog))
 }
 

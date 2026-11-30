@@ -27,7 +27,7 @@ type backupResult struct {
 	Counts map[string]int              `json:"counts"`
 }
 
-// newBackupCmd returns the `keylatch backup` subcommand.
+// newBackupCmd returns the `keylatch config backup` subcommand.
 //
 // backup writes keylatch's own configuration, never a secret value. It is
 // blocked in agent sessions because the archive maps references, hosts and
@@ -43,7 +43,7 @@ recover them from the vault's own export or history.
 
 A backup never holds keylatch's key material (keyring, vault identity, gateway
 signing key, audit key and salt, proxy CA key), vault access credentials from
-'keylatch backend login', sealed Bitwarden sessions, the audit log or anything
+'keylatch setup vault', sealed Bitwarden sessions, the audit log or anything
 the vault returns. Credential references in config.json are removed.
 
 The archive carries a SHA-256 manifest and is written with mode 0600. It has no
@@ -51,7 +51,7 @@ passphrase: it maps your setup (vault references, hostnames, policy), so keep
 it private or encrypt it with your own tools. The writer refuses if a secret
 scan finds a credential format or a canary in the content.
 
-Put it back with 'keylatch restore'. See docs/backup.md.`,
+Put it back with 'keylatch config restore'. See docs/backup.md.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			env := llmcontext.DefaultLookup

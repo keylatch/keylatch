@@ -150,7 +150,7 @@ func recordConnect(ctx context.Context, connection, backend string, err error) {
 	recordEvent(ctx, audit.Event{Action: audit.ActionConnect, Outcome: outcome, Extra: extra})
 }
 
-// recordCall writes the single audit event for one `keylatch call`.
+// recordCall writes the single audit event for one `keylatch run --action`.
 func recordCall(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, res *runner.ActionResult, callErr error) {
 	outcome, status := audit.OutcomeOK, 0
 	if res != nil {
@@ -183,4 +183,14 @@ func recordCallDenied(ctx context.Context, l *audit.Logger, connection, action s
 			"reason":      reason,
 		},
 	})
+}
+
+// OpenAuditEmitter opens the audit log for a long-running process. The cleanup
+// function closes the log and zeroes its key.
+func OpenAuditEmitter() (audit.Emitter, func(), error) {
+	l, cleanup, err := OpenAuditLogger()
+	if err != nil {
+		return nil, nil, err
+	}
+	return audit.AsEmitter(l), cleanup, nil
 }

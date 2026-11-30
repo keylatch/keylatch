@@ -50,7 +50,7 @@ func TestHardenFromNothing(t *testing.T) {
 }
 
 func TestHardenKeepsTheUsersSettingsAndRemovesOnlyKeylatchExclusions(t *testing.T) {
-	m := parse(t, `{"model":"x","sandbox":{"enabled":true,"excludedCommands":["docker:*","keylatch run:*","${HOME}/.local/bin/keylatch call:*","git:*"],"allowUnsandboxedCommands":true,"network":{"allowUnixSockets":["/var/run/docker.sock"],"httpProxyPort":8080}}}`)
+	m := parse(t, `{"model":"x","sandbox":{"enabled":true,"excludedCommands":["docker:*","keylatch run:*","${HOME}/.local/bin/keylatch run --action:*","git:*"],"allowUnsandboxedCommands":true,"network":{"allowUnixSockets":["/var/run/docker.sock"],"httpProxyPort":8080}}}`)
 	changed, err := sandbox.HardenClaudeSettings(m, sockets[:1])
 	require.NoError(t, err)
 	assert.True(t, changed)

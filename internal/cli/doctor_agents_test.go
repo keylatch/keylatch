@@ -70,7 +70,7 @@ func TestDoctorAgentsFlagsAMissingGuardAndABrokenOne(t *testing.T) {
 	rows := collectAgents(agentTestEnv(home), noExecutables, func(string) bool { return true })
 	codex := row(t, rows, "codex")
 	assert.True(t, codex.Detected)
-	assert.Contains(t, codex.Problem, "keylatch agent install codex")
+	assert.Contains(t, codex.Problem, "keylatch setup agent codex")
 	assert.Equal(t, doctorExitWarnings, agentsExit(rows), "a found agent without the guard is a warning")
 
 	bin := filepath.Join(home, "gone", "keylatch")

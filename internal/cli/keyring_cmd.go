@@ -5,101 +5,23 @@ package cli
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 
 	"golang.org/x/term"
 
 	"github.com/keylatch/keylatch/internal/backend/file"
 	"github.com/keylatch/keylatch/internal/crypto/argon2"
-	"github.com/keylatch/keylatch/internal/crypto/envelope"
 	filebe "github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
-	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/spf13/cobra"
 )
 
-// newKeyringCmd returns the `keylatch keyring` command group.
-func newKeyringCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "keyring",
-		Short: "Manage the encryption keyring",
-	}
-	cmd.AddCommand(
-		newKeyringInitCmd(),
-		newKeyringRotateTermCmd(),
-		newKeyringRotateKEKCmd(),
-		newKeyringDestroyTermCmd(),
-		newKeyringStatusCmd(),
-	)
-	return cmd
-}
-
-// newKeyringInitCmd implements `keylatch keyring init`.
-func newKeyringInitCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "init",
-		Short: "Initialize the encryption keyring",
-		Long:  "Creates the keyring file and wraps the first DEK under the specified KEK.",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			kekFlag, _ := cmd.Flags().GetString("kek")
-			fips, _ := cmd.Flags().GetBool("fips")
-
-			alg := envelope.XChaCha20Poly1305
-			if fips {
-				alg = envelope.AES256GCM
-			}
-
-			krPath := paths.ResolveKeyringPath(os.Getenv)
-			if _, err := os.Stat(krPath); err == nil {
-				fmt.Fprintln(cmd.OutOrStdout(), "keyring already initialized at", krPath)
-				return nil
-			}
-			if err := os.MkdirAll(filepath.Dir(krPath), 0o700); err != nil {
-				return fmt.Errorf("keyring init: mkdir: %w", err)
-			}
-
-			// Generate a random salt for passphrase KEK derivation. The salt
-			// is stored in the keyring file so future passphrase derivations
-			// use the same salt (Critical 4 fix).
-			salt := make([]byte, 32)
-			if _, err := cryptoRandRead(salt); err != nil {
-				return fmt.Errorf("keyring init: generate salt: %w", err)
-			}
-
-			k, err := buildKEKWithSalt(cmd.Context(), kekFlag, salt)
-			if err != nil {
-				return fmt.Errorf("keyring init: %w", err)
-			}
-
-			var gcmLeaseSize uint64
-			if alg == envelope.AES256GCM {
-				gcmLeaseSize = 1024
-			}
-
-			// keyring.New handles atomic write: temp file + fsync + rename.
-			// This eliminates the divergent CLI init path (Warning 7).
-			if err := keyring.NewWithSalt(krPath, k, alg, gcmLeaseSize, salt); err != nil {
-				return fmt.Errorf("keyring init: %w", err)
-			}
-
-			fmt.Fprintf(cmd.OutOrStdout(), "keyring initialized at %s (algorithm: %s)\n", krPath, alg)
-			return nil
-		},
-	}
-	cmd.Flags().String("kek", "passphrase", "KEK type: passphrase|keychain|op:<vault>/<item>/<field>|bw:<id>/<field>|age-env")
-	cmd.Flags().Bool("fips", false, "use AES-256-GCM (FIPS mode)")
-	return cmd
-}
-
-// newKeyringRotateTermCmd implements `keylatch keyring rotate-term`.
+// newKeyringRotateTermCmd implements `keylatch config keys rotate`.
 func newKeyringRotateTermCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "rotate-term",
@@ -117,157 +39,6 @@ func newKeyringRotateTermCmd() *cobra.Command {
 				return fmt.Errorf("rotate-term: %w", err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "rotated to term %d\n", newTerm)
-			return nil
-		},
-	}
-}
-
-// newKeyringRotateKEKCmd implements `keylatch keyring rotate-kek --new-kek=<type>`.
-func newKeyringRotateKEKCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "rotate-kek",
-		Short: "Replace the KEK without changing DEKs",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			newKEKSpec, _ := cmd.Flags().GetString("to")
-
-			kr, _, _, err := openKeyringFromEnv()
-			if err != nil {
-				return fmt.Errorf("rotate-kek: %w", err)
-			}
-			defer kr.Zero()
-
-			newKEK, err := buildKEK(cmd.Context(), newKEKSpec)
-			if err != nil {
-				return fmt.Errorf("rotate-kek: build new KEK: %w", err)
-			}
-
-			if err := kr.RotateKEK(newKEK); err != nil {
-				return fmt.Errorf("rotate-kek: %w", err)
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "KEK rotated successfully")
-			return nil
-		},
-	}
-	cmd.Flags().String("to", "", "new KEK spec (required)")
-	_ = cmd.MarkFlagRequired("to")
-	return cmd
-}
-
-// newKeyringDestroyTermCmd implements `keylatch keyring destroy-term <n>`.
-// Blocked in LLM sessions.
-func newKeyringDestroyTermCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "destroy-term <n>",
-		Short: "Permanently destroy a retired DEK term (irreversible)",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			// Block in LLM sessions.
-			if llmcontext.IsLLMSession(os.Getenv) {
-				return fmt.Errorf("destroy-term: blocked in LLM session")
-			}
-
-			termStr := args[0]
-			term, err := strconv.Atoi(termStr)
-			if err != nil {
-				return fmt.Errorf("destroy-term: invalid term %q: %w", termStr, err)
-			}
-
-			kr, _, _, err := openKeyringFromEnv()
-			if err != nil {
-				return fmt.Errorf("destroy-term: %w", err)
-			}
-			defer kr.Zero()
-
-			// Require confirmation.
-			fmt.Fprintln(cmd.OutOrStdout(), "This is irreversible. All values encrypted under this term will become permanently unreadable.")
-			fmt.Fprint(cmd.OutOrStdout(), "Type 'destroy' to confirm: ")
-			var confirm string
-			if _, err := fmt.Fscan(cmd.InOrStdin(), &confirm); err != nil || confirm != "destroy" {
-				return fmt.Errorf("destroy-term: aborted")
-			}
-
-			if err := kr.DestroyTerm(term); err != nil {
-				return fmt.Errorf("destroy-term: %w", err)
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "term %d destroyed\n", term)
-			return nil
-		},
-	}
-}
-
-// newKeyringStatusCmd implements `keylatch keyring status`.
-func newKeyringStatusCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "status",
-		Short: "Show keyring file summary",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			_, _, krPath, err := openKeyringFromEnv()
-			if err != nil {
-				return fmt.Errorf("status: %w", err)
-			}
-
-			data, err := os.ReadFile(krPath)
-			if err != nil {
-				return fmt.Errorf("status: read keyring: %w", err)
-			}
-
-			var kf keyring.KeyringFile
-			if err := json.Unmarshal(data, &kf); err != nil {
-				return fmt.Errorf("status: parse keyring: %w", err)
-			}
-
-			fmt.Fprintf(cmd.OutOrStdout(), "keyring: %s\n", krPath)
-			fmt.Fprintf(cmd.OutOrStdout(), "algorithm: %s\n", kf.Algorithm)
-			fmt.Fprintf(cmd.OutOrStdout(), "kek_type:  %s\n", kf.KEKType)
-			fmt.Fprintf(cmd.OutOrStdout(), "active_term: %d\n", kf.ActiveTerm)
-			fmt.Fprintf(cmd.OutOrStdout(), "terms:\n")
-			for _, tr := range kf.Terms {
-				fmt.Fprintf(cmd.OutOrStdout(), "  term %d: %s (created: %s)\n", tr.Term, tr.Status, tr.CreatedAt)
-			}
-			if kf.GCMState != nil {
-				fmt.Fprintf(cmd.OutOrStdout(), "gcm_nonce_counters:\n")
-				for term, counter := range kf.GCMState.PerTerm {
-					fmt.Fprintf(cmd.OutOrStdout(), "  term %d: %d\n", term, counter)
-				}
-			}
-			return nil
-		},
-	}
-}
-
-// cryptoRandRead fills b with cryptographically random bytes.
-func cryptoRandRead(b []byte) (int, error) {
-	return rand.Read(b)
-}
-
-// newCryptoCmd returns the `keylatch crypto` command group.
-func newCryptoCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "crypto",
-		Short: "Cryptographic utilities",
-	}
-	cmd.AddCommand(newCryptoCalibrateCmd())
-	return cmd
-}
-
-// newCryptoCalibrateCmd implements `keylatch crypto calibrate`.
-func newCryptoCalibrateCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "calibrate",
-		Short: "Calibrate Argon2id parameters for this machine",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := argon2.Calibrate(2000) // 2-second target
-			if err != nil {
-				return fmt.Errorf("calibrate: %w", err)
-			}
-			out, _ := json.MarshalIndent(map[string]any{
-				"time":     p.Time,
-				"memory":   p.Memory,
-				"threads":  p.Threads,
-				"salt_len": p.SaltLen,
-				"key_len":  p.KeyLen,
-			}, "", "  ")
-			fmt.Fprintln(cmd.OutOrStdout(), string(out))
 			return nil
 		},
 	}

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,29 +22,6 @@ import (
 // tests.
 var keysIdentityStore = kek.DefaultIdentityStore
 
-func newKeysCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "keys",
-		Short: "Show and change how the vault key is protected",
-	}
-	cmd.AddCommand(newKeysStatusCmd(), newKeysRewrapCmd())
-	return cmd
-}
-
-// keysStatus is the `keys status --json` document. It names where the key is
-// held and never contains key material.
-type keysStatus struct {
-	// KEKType is the keyring's key-encryption key type: age-env (an identity
-	// held in the OS keyring or a file), passphrase, keychain, op or bw.
-	KEKType string `json:"kek_type"`
-	// Held is where the key-encryption key lives: os-keyring, passphrase,
-	// plaintext-file or external.
-	Held string `json:"held"`
-	// PlaintextKEK is true while a plaintext identity file is on disk, whether
-	// or not it is the one in use.
-	PlaintextKEK bool   `json:"plaintext_kek"`
-	Keyring      string `json:"keyring"`
-}
 
 type keyState struct {
 	krPath   string
@@ -61,7 +37,7 @@ func loadKeyState() (*keyState, error) {
 	header, err := keyring.ReadHeader(krPath)
 	if err != nil {
 		if errors.Is(err, keyring.ErrKeyringNotFound) {
-			return nil, NewUsageError("keys: no keyring at %s; run `keylatch bootstrap` first", krPath)
+			return nil, NewUsageError("keys: no keyring at %s; run `keylatch setup` first", krPath)
 		}
 		return nil, fmt.Errorf("keys: %w", err)
 	}
@@ -71,53 +47,6 @@ func loadKeyState() (*keyState, error) {
 		return nil, fmt.Errorf("keys: %w", err)
 	}
 	return &keyState{krPath: krPath, header: header, identity: vi, loc: loc, onDisk: onDisk}, nil
-}
-
-func (s *keyState) status() keysStatus {
-	st := keysStatus{KEKType: s.header.KEKType, Keyring: s.krPath, PlaintextKEK: s.onDisk}
-	switch s.header.KEKType {
-	case "passphrase":
-		st.Held = "passphrase"
-	case "age-env":
-		if s.loc == kek.IdentityInKeyring {
-			st.Held = "os-keyring"
-		} else {
-			st.Held = "plaintext-file"
-		}
-	default:
-		st.Held = "external"
-	}
-	return st
-}
-
-func newKeysStatusCmd() *cobra.Command {
-	var jsonOut bool
-	cmd := &cobra.Command{
-		Use:   "status [--json]",
-		Short: "Show where the vault key is held",
-		Long: `Show where the key-encryption key is held and whether a plaintext copy is on
-disk (plaintext_kek). Nothing is changed and no key material is shown.`,
-		Args: cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			s, err := loadKeyState()
-			if err != nil {
-				return err
-			}
-			st := s.status()
-			if jsonOut {
-				b, _ := json.MarshalIndent(st, "", "  ")
-				fmt.Fprintln(c.OutOrStdout(), string(b))
-				return nil
-			}
-			fmt.Fprintf(c.OutOrStdout(), "key-encryption key: %s (%s)\nplaintext copy on disk: %v\n", st.Held, st.KEKType, st.PlaintextKEK)
-			if st.PlaintextKEK {
-				fmt.Fprintln(c.OutOrStdout(), "Move it with: keylatch keys rewrap --to keystore|passphrase")
-			}
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&jsonOut, "json", false, "output as JSON")
-	return cmd
 }
 
 func newKeysRewrapCmd() *cobra.Command {

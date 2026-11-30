@@ -25,7 +25,7 @@ type ModeEntry struct {
 	Fix           string `json:"fix,omitempty"`    // actionable hint when !Available
 }
 
-// newModesCmd returns the `keylatch modes` command.
+// newModesCmd returns the `keylatch help modes` command.
 // It is a read-only informational command — no side effects.
 //
 // Added --json flag directly on the command (not just global root flag),
@@ -40,7 +40,7 @@ func newModesCmd() *cobra.Command {
 		Long: `List the runtime modes keylatch supports for credential injection.
 
 For most users: the mode the connection template picks is what you want; --runtime overrides it.
-Use 'keylatch runtime doctor <provider>' for a per-provider recommendation.
+Use 'keylatch doctor <provider>' for a per-provider recommendation.
 
 Exits non-zero if any preferred mode is unavailable.`,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -126,7 +126,7 @@ Exits non-zero if any preferred mode is unavailable.`,
 				return err
 			}
 			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "For per-provider mode availability: keylatch runtime doctor <provider>")
+			fmt.Fprintln(c.OutOrStdout(), "For per-provider mode availability: keylatch doctor <provider>")
 
 			if anyUnavailable {
 				return fmt.Errorf("one or more runtime modes are unavailable")

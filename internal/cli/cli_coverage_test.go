@@ -21,37 +21,6 @@ import (
 // parseRunArgs (exported for test via a wrapper — test through GetCmd behaviour)
 // ---------------------------------------------------------------------------
 
-// TestProxyCmd_Error verifies the proxy subcommand prints a helpful error.
-func TestProxyCmd_Error(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	var errOut bytes.Buffer
-	root.SetErr(&errOut)
-	root.SetArgs([]string{"proxy"})
-	// proxy calls os.Exit(5) — we can't test that from unit tests, but we can
-	// verify the command is registered by looking it up.
-	_, _, err := root.Find([]string{"proxy"})
-	require.NoError(t, err)
-}
-
-// TestConnectionsCmd_Registered verifies the connections subcommand is registered.
-func TestConnectionsCmd_Registered(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	cmd, _, err := root.Find([]string{"connections"})
-	require.NoError(t, err)
-	assert.Equal(t, "connections", cmd.Name())
-}
-
-// TestCallCmd_Registered verifies the call subcommand is registered (hidden).
-func TestCallCmd_Registered(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	cmd, _, err := root.Find([]string{"call"})
-	require.NoError(t, err)
-	assert.Equal(t, "call", cmd.Name())
-}
-
 // TestHealthCmd_Registered verifies the `health` subcommand is registered
 // with exactly that name — a parallel packaging lane's Dockerfile HEALTHCHECK
 // references ["/keylatch","health"] directly (distroless images have no
@@ -108,15 +77,6 @@ func TestRunCmd_AllowFlag(t *testing.T) {
 	require.NotNil(t, f)
 	// StringArray flag with nil default serialises as "[]".
 	assert.Equal(t, "[]", f.DefValue, "--allow defaults to empty slice")
-}
-
-// TestRuntimeDoctorCmd_Registered verifies `runtime doctor` is registered.
-func TestRuntimeDoctorCmd_Registered(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	runtimeCmd, _, err := root.Find([]string{"runtime"})
-	require.NoError(t, err)
-	assert.Equal(t, "runtime", runtimeCmd.Name())
 }
 
 // TestRuntimeDoctorCmd_JSONFlag verifies --json is registered on runtime doctor.
@@ -383,38 +343,6 @@ func TestWriteGuardRuntimeError_Unknown(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Command group registration
 // ---------------------------------------------------------------------------
-
-func TestRegister_AllGroups(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	groups := root.Groups()
-	groupIDs := make(map[string]bool)
-	for _, g := range groups {
-		groupIDs[g.ID] = true
-	}
-	assert.True(t, groupIDs["start"], "start group must be registered")
-	assert.True(t, groupIDs["daily"], "daily group must be registered")
-	assert.True(t, groupIDs["gateway"], "gateway group must be registered")
-	assert.True(t, groupIDs["advanced"], "advanced group must be registered")
-}
-
-func TestRegister_KeyCommands(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	expectedCmds := []string{
-		// v1.0.0: "inject" removed.
-		"setup", "connect", "agent", "doctor", "ui", "bootstrap",
-		"list", "status", "run",
-		"gateway", "policy", "grant", "actors", "audit",
-		"registry", "rollback", "set",
-		"versions", "mcp",
-	}
-	for _, name := range expectedCmds {
-		cmd, _, err := root.Find([]string{name})
-		require.NoError(t, err)
-		assert.Equal(t, name, cmd.Name(), "command %q must be registered", name)
-	}
-}
 
 // ---------------------------------------------------------------------------
 // exitcodes (verify no-regression)

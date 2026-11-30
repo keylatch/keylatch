@@ -16,7 +16,7 @@ func TestCCDisconnect_EmptyFlagsFallBackToDefaults(t *testing.T) {
 	ccProvider(t, "ccdisc")
 	ccConnectNoTest(t, "ccdisc", ccSecret("disc"))
 
-	out, _, err := ccRun(t, "", "disconnect", "ccdisc", "--namespace", "", "--account", "")
+	out, _, err := ccRun(t, "", "connection", "remove", "ccdisc", "--namespace", "", "--account", "")
 	if err != nil {
 		t.Fatalf("disconnect: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestCCCall_EmptyNamespaceUsesDefault(t *testing.T) {
 	secret := ccSecret("ns")
 	ccConnectNoTest(t, "ccns", secret)
 
-	out, errOut, err := ccRun(t, "", "call", "ccns", "list-models", "--namespace", "", "--no-daemon-start")
+	out, errOut, err := ccRun(t, "", "run", "ccns", "--action", "list-models", "--namespace", "", "--no-daemon-start")
 	if err != nil {
 		t.Fatalf("call: %v (%s)", err, errOut)
 	}

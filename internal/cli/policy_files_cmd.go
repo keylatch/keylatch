@@ -283,7 +283,7 @@ func runPolicyImportHost(c *cobra.Command, host string, settings, only []string,
 		return fmt.Errorf("policy import: %w", err)
 	}
 	if len(current) == 0 {
-		return NewUsageError("policy import: there is no connection policy to bound; run `keylatch policy init`")
+		return NewUsageError("policy import: there is no connection policy to bound; run `keylatch setup`")
 	}
 	for _, name := range only {
 		if _, ok := current[name]; !ok {
@@ -316,7 +316,7 @@ func newPolicyExportCmd() *cobra.Command {
 				return fmt.Errorf("policy export: %w", err)
 			}
 			if len(docs) == 0 {
-				return NewUsageError("policy export: there is no connection policy; run `keylatch policy init`")
+				return NewUsageError("policy export: there is no connection policy; run `keylatch setup`")
 			}
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return fmt.Errorf("policy export: %w", err)

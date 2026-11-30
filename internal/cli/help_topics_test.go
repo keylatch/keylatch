@@ -3,14 +3,16 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"os"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/cli"
+	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// runHelpTopic executes `keylatch help-topic <topic>` via the real root command
+// runHelpTopic executes `keylatch help <topic>` via the real root command
 // tree and returns the captured stdout output.
 func runHelpTopic(t *testing.T, topic string) string {
 	t.Helper()
@@ -18,9 +20,9 @@ func runHelpTopic(t *testing.T, topic string) string {
 	var buf bytes.Buffer
 	root.SetOut(&buf)
 	root.SetErr(&buf)
-	root.SetArgs([]string{"help-topic", topic})
+	root.SetArgs([]string{"help", topic})
 	err := root.ExecuteContext(context.Background())
-	require.NoError(t, err, "help-topic %s must not return an error", topic)
+	require.NoError(t, err, "help %s must not return an error", topic)
 	return buf.String()
 }
 
@@ -59,22 +61,6 @@ func TestHelpTopicSecurity(t *testing.T) {
 	assert.Contains(t, out, "gateway", "security output must mention gateway isolation")
 }
 
-// TestHelpTopicErrors verifies the errors topic prints exit codes and KL ranges.
-func TestHelpTopicErrors(t *testing.T) {
-	out := runHelpTopic(t, "errors")
-	assert.NotEmpty(t, out, "errors topic must produce output")
-	assert.Contains(t, out, "SecurityBlock", "errors output must include SecurityBlock exit code")
-	assert.Contains(t, out, "KL-0001", "errors output must include KL-0001 range")
-	assert.Contains(t, out, "KL-0500", "errors output must include KL-0500 security range")
-}
-
-// TestHelpTopicWizard verifies the wizard topic prints the UI URL.
-func TestHelpTopicWizard(t *testing.T) {
-	out := runHelpTopic(t, "wizard")
-	assert.NotEmpty(t, out, "wizard topic must produce output")
-	assert.Contains(t, out, "127.0.0.1:7890", "wizard output must include the UI address")
-}
-
 // TestHelpTopicTroubleshooting verifies the troubleshooting topic prints top issues and error ranges.
 func TestHelpTopicTroubleshooting(t *testing.T) {
 	out := runHelpTopic(t, "troubleshooting")
@@ -85,18 +71,10 @@ func TestHelpTopicTroubleshooting(t *testing.T) {
 	assert.Contains(t, out, "keylatch doctor", "troubleshooting output must reference keylatch doctor")
 }
 
-// TestHelpTopicParentListsAllTopics verifies `keylatch help-topic` (no args) lists all 7 topics.
-func TestHelpTopicParentListsAllTopics(t *testing.T) {
-	root := cli.NewRootCommand()
-	var buf bytes.Buffer
-	root.SetOut(&buf)
-	root.SetErr(&buf)
-	root.SetArgs([]string{"help-topic", "--help"})
-	_ = root.ExecuteContext(context.Background())
-	out := buf.String()
-
-	topics := []string{"modes", "backends", "providers", "security", "errors", "wizard", "troubleshooting"}
-	for _, topic := range topics {
-		assert.Contains(t, out, topic, "help-topic --help must list topic %q", topic)
-	}
+// registryTestSetup initialises the registry for CLI command tests.
+func registryTestSetup(t *testing.T) {
+	t.Helper()
+	require.NoError(t, registry.InitFromConfig(context.Background(), func(key string) string {
+		return os.Getenv(key)
+	}), "InitFromConfig must succeed")
 }

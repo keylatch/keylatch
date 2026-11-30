@@ -170,19 +170,6 @@ func TestPolicyAllowMergesWithTheExistingEntry(t *testing.T) {
 	assert.Equal(t, []string{"gateway", "placeholder", "adapter", "minted"}, loadDoc(t, dir, "stripe").Callers[callerkind.Host].Runtimes)
 }
 
-func TestPolicyAllowEditsTheFallbackDocument(t *testing.T) {
-	dir := policyTestDir(t)
-	_, err := runCLI(t, "policy", "init")
-	require.NoError(t, err)
-	_, err = runCLI(t, "policy", "allow", connpolicy.Fallback, "--as", "host", "--runtime", "gateway")
-	require.NoError(t, err)
-	doc := loadDoc(t, dir, connpolicy.Fallback)
-	assert.True(t, doc.Callers[callerkind.Host].Allow)
-	assert.True(t, doc.Callers[callerkind.Human].Allow, "the human entry of the fallback is kept")
-	out, err := runCLI(t, "policy", "check", "anything", "--as", "host", "--runtime", "gateway", "--json")
-	require.NoError(t, err, out)
-}
-
 func TestPolicyAllowUsageErrors(t *testing.T) {
 	policyTestDir(t)
 	_, err := runCLI(t, "policy", "allow", "host", "prod")

@@ -155,17 +155,6 @@ func TestGitHubProxy_StaticTokenModes(t *testing.T) {
 	assert.Equal(t, http.StatusOK, h.get(t, "octo", session))
 }
 
-func TestProxyTokenPrint_RefusesWhenTheStaticTokenIsNotInUse(t *testing.T) {
-	// The operator config ignores HOME by design, so pin its home too.
-	withOperatorHome(t, cbIsolate(t))
-	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(t.TempDir(), "gw"))
-	_, _, err := cbRun(t, "proxy", "token", "print")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--allow github.proxy")
-	_, statErr := os.Stat(proxyCallerTokenPath(llmcontext.DefaultLookup))
-	assert.True(t, os.IsNotExist(statErr), "printing does not turn the static token back on")
-}
-
 func TestGatewayInfo_ReportsProxyCallerAuth(t *testing.T) {
 	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(t.TempDir(), "gw"))
 	cfg := proxyTestConfig([]string{"octo/a"}, nil)

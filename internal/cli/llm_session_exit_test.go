@@ -26,7 +26,7 @@ func TestCdChildProcess(t *testing.T) {
 		t.Skip("only runs as a child process")
 	}
 	root := &cobra.Command{Use: "keylatch", SilenceErrors: true, SilenceUsage: true}
-	root.AddCommand(newBackendCmd(), newPolicyCmd())
+	root.AddCommand(newPolicyTreeCmd(), newConfigTreeCmd())
 	root.SetArgs(strings.Split(raw, "\x1f"))
 	if err := root.ExecuteContext(context.Background()); err != nil {
 		os.Stderr.WriteString("child error: " + err.Error() + "\n")

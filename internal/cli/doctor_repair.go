@@ -27,11 +27,11 @@ var repairableChecks = map[string]bool{
 	"acl.keychain_unlock": true,
 }
 
-// runDoctorRepair implements `keylatch doctor --repair`.
+// runDoctorRepair implements `keylatch doctor --fix`.
 //
-// docs/cli-reference.md documented --repair/--yes as generally repairing
+// docs/cli-reference.md documented --fix/--yes as generally repairing
 // "failed/warned checks", and the flags were registered on the command, but
-// RunE never read them — doctor --repair was a fully silent no-op. This
+// RunE never read them — doctor --fix was a fully silent no-op. This
 // implements exactly the repair actions already available and safe to run
 // unattended (currently: keychain ACL, via the existing RepairACL/
 // RepairItemACLs methods) and reports "no automated repair" with the
@@ -116,7 +116,7 @@ func keychainACLRepairApplies(env llmcontext.Lookup) bool {
 // repairKeychainACL re-issues the login-keychain ACL entry and every
 // per-item ACL for the currently selected keychain backend. Both operations
 // are idempotent (see their doc comments in internal/backend/keychain/acl.go)
-// — safe to run without confirmation once the user has agreed to --repair.
+// — safe to run without confirmation once the user has agreed to --fix.
 func repairKeychainACL(ctx context.Context, env llmcontext.Lookup) error {
 	cfg, err := config.Load(paths.Config(env))
 	if err != nil {

@@ -1,5 +1,5 @@
 // Package cli implements the keylatch command-line interface.
-// help_topics.go registers the `help-topic` command and its topic subcommands.
+// help_topics.go implements `help`: command help and the reference topics.
 // Each topic prints a concise inline reference and a link to the full docs.
 package cli
 
@@ -11,58 +11,51 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newHelpTopicsCmd returns the top-level `help-topic` command with all topic
-// subcommands attached. Register it via addHelpTopics(root).
-//
-// Usage:
-//
-//	keylatch help-topic                  — list all topics
-//	keylatch help-topic modes            — five-mode reference table
-//	keylatch help-topic backends         — backend capabilities matrix
-//	keylatch help-topic providers        — registered providers with category and mode
-//	keylatch help-topic security         — six-line security model summary
-//	keylatch help-topic errors           — KL-XXXX error code namespace overview
-//	keylatch help-topic wizard           — link to browser dashboard
-//	keylatch help-topic troubleshooting  — top issues and error-code index
-func newHelpTopicsCmd() *cobra.Command {
-	parent := &cobra.Command{
-		Use:   "help-topic [topic]",
-		Short: "Print inline reference for a specific topic",
-		Long: `Print an inline reference page for a topic and exit 0.
-
-Available topics:
-
-  modes            Five-mode runtime architecture
-  backends         Backend capabilities matrix
-  providers        Registered providers with category and preferred mode
-  security         Six-line security model summary
-  errors           KL-XXXX error code namespace overview
-  wizard           Link to the browser dashboard
-  troubleshooting  Top issues, error-code index, and keylatch doctor`,
-		RunE: func(c *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return c.Help()
-			}
-			return fmt.Errorf("unknown topic %q — run 'keylatch help-topic' to list topics", args[0])
-		},
-	}
-
-	parent.AddCommand(newHelpTopicModesCmd())
-	parent.AddCommand(newHelpTopicBackendsCmd())
-	parent.AddCommand(newHelpTopicProvidersCmd())
-	parent.AddCommand(newHelpTopicSecurityCmd())
-	parent.AddCommand(newHelpTopicErrorsCmd())
-	parent.AddCommand(newHelpTopicWizardCmd())
-	parent.AddCommand(newHelpTopicTroubleshootingCmd())
-
-	return parent
+// helpTopics are the topics `help <topic>` prints, in listing order.
+var helpTopics = []struct {
+	name, summary string
+	build         func() *cobra.Command
+}{
+	{"modes", "The five runtime modes", newHelpTopicModesCmd},
+	{"security", "The security model in six lines", newHelpTopicSecurityCmd},
+	{"backends", "Backend capabilities matrix", newHelpTopicBackendsCmd},
+	{"providers", "Registered providers with category and preferred mode", newHelpTopicProvidersCmd},
+	{"troubleshooting", "Top issues, the KL- error codes and keylatch doctor", newHelpTopicTroubleshootingCmd},
 }
 
-// addHelpTopics registers the help-topic command on root under the "support" group.
-// Call this from NewRootCommand / Register.
-func addHelpTopics(root *cobra.Command) {
-	root.AddGroup(&cobra.Group{ID: "support", Title: "Help & Reference"})
-	addCmd(root, newHelpTopicsCmd(), "support")
+// newHelpCmd returns `help`, which also resolves reference topics. Cobra's own
+// help command only finds commands, and cobra's help-topic commands would each
+// add a command to the tree.
+func newHelpCmd() *cobra.Command {
+	long := "Print help for a command, or an inline reference for a topic.\n\nTopics:\n\n"
+	for _, t := range helpTopics {
+		long += fmt.Sprintf("  %-16s %s\n", t.name, t.summary)
+	}
+	return &cobra.Command{
+		Use:   "help [command|topic]",
+		Short: "Help for a command, or a reference topic",
+		Long:  long,
+		Example: `  keylatch help run
+  keylatch help policy allow
+  keylatch help modes`,
+		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) == 1 {
+				for _, t := range helpTopics {
+					if t.name == args[0] {
+						return delegate(c, t.build(), nil)
+					}
+				}
+			}
+			if len(args) == 0 {
+				return c.Root().Help()
+			}
+			target, _, err := c.Root().Find(args)
+			if target == nil || err != nil {
+				return NewUsageError("unknown help topic or command %q: run 'keylatch help' to list them", args[0])
+			}
+			return target.Help()
+		},
+	}
 }
 
 // newHelpTopicModesCmd prints the five-mode runtime table.
@@ -87,7 +80,7 @@ func newHelpTopicModesCmd() *cobra.Command {
 			fmt.Fprintln(c.OutOrStdout(), "  gateway > placeholder > adapter > minted > contained")
 			fmt.Fprintln(c.OutOrStdout())
 			fmt.Fprintln(c.OutOrStdout(), "Full explainer: docs/architecture/modes.md")
-			fmt.Fprintln(c.OutOrStdout(), "Diagnose a provider: keylatch runtime doctor <provider>")
+			fmt.Fprintln(c.OutOrStdout(), "Diagnose a provider: keylatch doctor <provider>")
 			return nil
 		},
 	}
@@ -134,7 +127,7 @@ func newHelpTopicProvidersCmd() *cobra.Command {
 		RunE: func(c *cobra.Command, _ []string) error {
 			templates := registry.List()
 			if len(templates) == 0 {
-				fmt.Fprintln(c.OutOrStdout(), "No providers registered. Run 'keylatch bootstrap' first.")
+				fmt.Fprintln(c.OutOrStdout(), "No providers registered. Run 'keylatch setup' first.")
 				return nil
 			}
 
@@ -152,7 +145,7 @@ func newHelpTopicProvidersCmd() *cobra.Command {
 			}
 			_ = w.Flush()
 			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "Connect: keylatch connect <provider> <field> <value>")
+			fmt.Fprintln(c.OutOrStdout(), "Connect: keylatch connection add <provider> <field> <value>")
 			fmt.Fprintln(c.OutOrStdout(), "Full catalog: docs/providers/index.md")
 			return nil
 		},
@@ -169,7 +162,7 @@ func newHelpTopicSecurityCmd() *cobra.Command {
 			fmt.Fprintln(c.OutOrStdout())
 			fmt.Fprintln(c.OutOrStdout(), "1. LLM session detection — restricts the UI to")
 			fmt.Fprintln(c.OutOrStdout(), "   status-only scope when an LLM session signal is set (CLAUDECODE,")
-			fmt.Fprintln(c.OutOrStdout(), "   CODEX_SANDBOX, CURSOR_AGENT, GEMINI_CLI, OPENCODE, ...; see 'keylatch env').")
+			fmt.Fprintln(c.OutOrStdout(), "   CODEX_SANDBOX, CURSOR_AGENT, GEMINI_CLI, OPENCODE, ...; see 'keylatch doctor --env').")
 			fmt.Fprintln(c.OutOrStdout(), "   These signals can be unset or forged by the process itself: a convenience")
 			fmt.Fprintln(c.OutOrStdout(), "   label, not a security boundary.")
 			fmt.Fprintln(c.OutOrStdout(), "2. Runtime mode guard — enforces a 30-cell policy matrix (IsLLMSession x")
@@ -186,66 +179,6 @@ func newHelpTopicSecurityCmd() *cobra.Command {
 			fmt.Fprintln(c.OutOrStdout())
 			fmt.Fprintln(c.OutOrStdout(), "Full model: docs/security.md")
 			fmt.Fprintln(c.OutOrStdout(), "Vulnerability disclosure: SECURITY.md")
-			return nil
-		},
-	}
-}
-
-// newHelpTopicErrorsCmd prints the KL-XXXX error code namespace overview.
-func newHelpTopicErrorsCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "errors",
-		Short: "Exit code and error code namespace overview",
-		RunE: func(c *cobra.Command, _ []string) error {
-			w := tabwriter.NewWriter(c.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "Exit codes")
-			fmt.Fprintln(w)
-			fmt.Fprintln(w, "Code\tName\tMeaning")
-			fmt.Fprintln(w, "----\t----\t-------")
-			fmt.Fprintln(w, "0\tOK\tSuccess")
-			fmt.Fprintln(w, "1\tUserError\tInvalid input or configuration")
-			fmt.Fprintln(w, "2\tSecurityBlock\tBlocked by LLM-session guard or missing ApprovalJWT")
-			fmt.Fprintln(w, "3\tMissing\tResource not found")
-			fmt.Fprintln(w, "4\tBackendUnavailable\tCredential backend unreachable or unauthenticated")
-			fmt.Fprintln(w, "5\tOperationFailed\tInternal or unrecoverable error")
-			_ = w.Flush()
-			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(w, "KL-XXXX error code ranges")
-			fmt.Fprintln(w)
-			fmt.Fprintln(w, "Range\tArea\tExamples")
-			fmt.Fprintln(w, "-----\t----\t--------")
-			fmt.Fprintln(w, "KL-0001–0099\tCore / config\tBootstrap failures, config parse errors")
-			fmt.Fprintln(w, "KL-0100–0199\tBackend\tBackend unavailable, encrypt/decrypt errors")
-			fmt.Fprintln(w, "KL-0200–0299\tRegistry\tProvider not found, schema validation failures")
-			fmt.Fprintln(w, "KL-0300–0399\tRuntime / runner\tMode unavailable, command not in allowlist")
-			fmt.Fprintln(w, "KL-0400–0499\tGateway\tGateway not running, token expired, SSRF blocked")
-			fmt.Fprintln(w, "KL-0500–0599\tSecurity\tLLM session block, ApprovalJWT missing/invalid")
-			fmt.Fprintln(w, "KL-0600–0699\tAudit\tAudit log write failure, chain verification error")
-			_ = w.Flush()
-			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "Structured error codes are stamped on errors returned by internal packages.")
-			fmt.Fprintln(c.OutOrStdout(), "Use --json to see the code field in machine-readable output.")
-			return nil
-		},
-	}
-}
-
-// newHelpTopicWizardCmd prints the link to the browser dashboard.
-func newHelpTopicWizardCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "wizard",
-		Short: "Open the browser dashboard",
-		RunE: func(c *cobra.Command, _ []string) error {
-			fmt.Fprintln(c.OutOrStdout(), "Run 'keylatch ui' to open the browser dashboard at 127.0.0.1:7890")
-			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "The browser UI provides:")
-			fmt.Fprintln(c.OutOrStdout(), "  - Connection management (add, remove, test providers)")
-			fmt.Fprintln(c.OutOrStdout(), "  - Approval inbox (approve or deny pending runtime requests)")
-			fmt.Fprintln(c.OutOrStdout(), "  - Agent profile setup (write Claude Code / Codex config snippets)")
-			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "Options:")
-			fmt.Fprintln(c.OutOrStdout(), "  keylatch ui --demo      # Explore with sample data (no real credentials)")
-			fmt.Fprintln(c.OutOrStdout(), "  keylatch ui --no-open   # Print URL without opening the browser")
 			return nil
 		},
 	}
@@ -285,12 +218,12 @@ func newHelpTopicTroubleshootingCmd() *cobra.Command {
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "6.  Bootstrap fails (KL-0001–0099)")
 			fmt.Fprintln(out, "      Symptom: 'bootstrap: ...' error on first run.")
-			fmt.Fprintln(out, "      Fix:     run 'keylatch bootstrap --dry-run' to diagnose,")
-			fmt.Fprintln(out, "               then 'keylatch bootstrap' to repair.")
+			fmt.Fprintln(out, "      Fix:     run 'keylatch setup --dry-run' to diagnose,")
+			fmt.Fprintln(out, "               then 'keylatch setup' to repair.")
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "7.  No providers registered (KL-0200–0299)")
-			fmt.Fprintln(out, "      Symptom: 'no providers registered'; empty 'keylatch list'.")
-			fmt.Fprintln(out, "      Fix:     run 'keylatch bootstrap' to load default templates.")
+			fmt.Fprintln(out, "      Symptom: 'no providers registered'; empty 'keylatch connection list'.")
+			fmt.Fprintln(out, "      Fix:     run 'keylatch setup' to load default templates.")
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "8.  Audit log missing or unwritable (KL-0600–0699)")
 			fmt.Fprintln(out, "      Symptom: 'audit: write failure'; log not at ~/.keylatch/audit.log.")

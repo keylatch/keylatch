@@ -17,7 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/presence"
 )
 
-// newBackendLoginCmd returns `keylatch backend login <id>`.
+// newBackendLoginCmd returns `keylatch setup vault <id>`.
 func newBackendLoginCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "login <backend>",

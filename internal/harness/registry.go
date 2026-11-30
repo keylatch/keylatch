@@ -48,7 +48,7 @@ const (
 	// SupportDetect: the harness is recognized and its MCP client can use
 	// Keylatch, but it has no hook mechanism to install.
 	SupportDetect Support = "detect"
-	// SupportLaunchOnly: Keylatch starts the harness through `keylatch launch`
+	// SupportLaunchOnly: Keylatch starts the harness through `keylatch run --agent`
 	// and edits none of its files.
 	SupportLaunchOnly Support = "launch-only"
 )
