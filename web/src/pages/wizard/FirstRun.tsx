@@ -6,7 +6,8 @@
 // 3. Connect — provider picker + API key
 // 4. Gateway — start the local gateway
 // 5. Done — next steps and optional CLI install
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { api, scopeAtLeast } from "@/lib/api";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -163,6 +164,14 @@ function StepWelcome({ onNext }: { onNext: () => void }) {
 
 function StepDone() {
   const navigate = useNavigate();
+  // /tokens is mounted from admin scope up; hide the shortcut until the session is known to reach it.
+  const [canMint, setCanMint] = useState(false);
+  useEffect(() => {
+    api
+      .get<{ scope?: string }>("/api/status")
+      .then((s) => setCanMint(scopeAtLeast(s.scope ?? "", "admin")))
+      .catch(() => setCanMint(false));
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -176,10 +185,12 @@ function StepDone() {
       </p>
 
       <div className="space-y-2 pt-2">
-        <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
-          Give an agent a token
-        </Button>
-        <Button type="button" variant="outline" className="w-full" onClick={() => navigate('/')}>
+        {canMint && (
+          <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
+            Give an agent a token
+          </Button>
+        )}
+        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate('/')}>
           Go to Dashboard
         </Button>
       </div>
