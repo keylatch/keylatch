@@ -37,6 +37,12 @@ func RequirePresence(ctx context.Context, action presence.Action, summary string
 	return err
 }
 
+// RecordPresenceRefusal records a refused presence.decision for action that
+// was turned away without asking, because the caller is an agent session.
+func RecordPresenceRefusal(ctx context.Context, action presence.Action) {
+	recordPresenceDecision(ctx, action, presence.Proof{}, presence.ErrAgentTerminal)
+}
+
 // requirePolicyChange is requirePresence for an edit to policy or grants. A
 // refused attempt is recorded as a refused policy.change; the caller records
 // the applied one with recordPolicyChange.

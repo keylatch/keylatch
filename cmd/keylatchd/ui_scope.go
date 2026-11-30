@@ -22,10 +22,14 @@ var requireUIPresence = cli.RequirePresence
 // stdoutIsTTY reports whether stdout is a terminal. Replaced in tests.
 var stdoutIsTTY = func() bool { return term.IsTerminal(int(os.Stdout.Fd())) }
 
+// recordUIRefusal writes a refused presence.decision event. Replaced in tests.
+var recordUIRefusal = cli.RecordPresenceRefusal
+
 // Replaced in tests.
 var (
 	parentExe = parentExecutable
 	ownExe    = os.Executable
+	ppidNow   = os.Getppid
 )
 
 // desktopBinaryName is the desktop app's main binary, pinned by mainBinaryName
@@ -33,62 +37,83 @@ var (
 // adds .exe).
 const desktopBinaryName = "keylatch-app"
 
-// parentIsDesktopApp reports whether the process that started this one is the
-// desktop app itself: the executable named desktopBinaryName, in the directory
+// parentSnapshot is one reading of the parent process.
+type parentSnapshot struct {
+	path string // resolved executable path
+	ppid int
+	ok   bool // the parent runs desktopBinaryName from keylatchd's directory
+}
+
+// snapshotParent reads the parent's executable and decides whether it looks
+// like the desktop app: a file named desktopBinaryName in the directory
 // keylatchd runs from, which is where the desktop bundle places its sidecar.
 // Other programs in that directory (a package puts both in /usr/bin) do not
-// count. Both paths are compared after resolving symlinks. Where the parent
-// cannot be determined the answer is no.
-func parentIsDesktopApp() bool {
+// count. Both paths are compared after resolving symlinks, and a path that
+// cannot be resolved, or a parent that cannot be read, is not the desktop app.
+//
+// This raises the bar; it is not a boundary, since same-user code can copy
+// both binaries. Issuing each token still needs the platform prompt, and
+// approving requests needs presence at the broker.
+func snapshotParent() parentSnapshot {
+	snap := parentSnapshot{ppid: ppidNow()}
 	parent, err := parentExe()
 	if err != nil {
-		return false
+		return snap
 	}
 	self, err := ownExe()
 	if err != nil {
-		return false
+		return snap
 	}
-	parent, self = realPath(parent), realPath(self)
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
+		return snap
+	}
+	self, err = filepath.EvalSymlinks(self)
+	if err != nil {
+		return snap
+	}
+	snap.path = parent
 	pd, sd := filepath.Dir(parent), filepath.Dir(self)
 	name := filepath.Base(parent)
 	switch runtime.GOOS {
 	case "windows":
-		return strings.EqualFold(name, desktopBinaryName+".exe") && strings.EqualFold(pd, sd)
+		snap.ok = strings.EqualFold(name, desktopBinaryName+".exe") && strings.EqualFold(pd, sd)
 	case "darwin":
-		return strings.EqualFold(name, desktopBinaryName) && strings.EqualFold(pd, sd)
+		snap.ok = strings.EqualFold(name, desktopBinaryName) && strings.EqualFold(pd, sd)
+	default:
+		snap.ok = name == desktopBinaryName && pd == sd
 	}
-	return name == desktopBinaryName && pd == sd
+	return snap
 }
 
-func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
-}
-
-// uiScope picks the scope the UI server runs with.
+// uiScope picks the scope the UI server runs with. before is the parent
+// reading taken ahead of reading the IPC key.
 //
 // The desktop sidecar (--from-desktop-shell) gets token-minting scope without
-// a prompt only when its parent is the bundled desktop app. The IPC key it
-// reads does not prove that: any same-user process can hand over a key. The
-// parent check does, and each token still needs the platform prompt when it is
-// issued.
+// a startup prompt only if the parent looked like the desktop app both before
+// the key was read and now, as the same file under the same pid. A parent that
+// swaps its executable in between is not accepted. This is a hardening layer,
+// not a boundary: it says the parent runs a file named keylatch-app in
+// keylatchd's directory, and same-user code can copy both binaries. Issuing
+// each token still needs the platform prompt, and approving requests needs
+// presence at the broker.
 //
-// Every other launch, a standalone daemon or a sidecar flag with a different
-// parent, serves token-minting scope only after a person approves at the
-// terminal; when that cannot happen (no terminal, an agent session, a refusal)
-// it serves the read scope.
-func uiScope(ctx context.Context, fromDesktopShell, isLLM bool, errw io.Writer) ui.UISessionScope {
-	if fromDesktopShell && parentIsDesktopApp() {
-		return ui.ScopeTokenMinting
+// Every other launch asks a person to approve at the terminal first; when that
+// cannot happen (no terminal, a refusal) it serves the read scope. An agent
+// session is refused outright, and the refusal is audited.
+func uiScope(ctx context.Context, fromDesktopShell, isLLM bool, before parentSnapshot, errw io.Writer) ui.UISessionScope {
+	if fromDesktopShell && before.ok {
+		if after := snapshotParent(); after.ok && after.path == before.path && after.ppid == before.ppid {
+			return ui.ScopeTokenMinting
+		}
 	}
 	if isLLM {
+		recordUIRefusal(ctx, presence.ActionUIAdmin)
+		fmt.Fprintf(errw, "keylatchd: %s scope not granted; serving %s scope\n", ui.ScopeTokenMinting, ui.ScopeStatusOnly)
 		return ui.ScopeStatusOnly
 	}
-	err := requireUIPresence(ctx, presence.ActionUIAdmin, fmt.Sprintf("Open the local UI with %s scope", ui.ScopeTokenMinting))
-	if err != nil {
-		fmt.Fprintf(errw, "keylatchd: %s scope not granted (%v); serving %s scope\n", ui.ScopeTokenMinting, err, ui.ScopeStatusOnly)
+	if err := requireUIPresence(ctx, presence.ActionUIAdmin, fmt.Sprintf("Open the local UI with %s scope", ui.ScopeTokenMinting)); err != nil {
+		fmt.Fprintf(errw, "keylatchd: %s scope not granted; serving %s scope\n", ui.ScopeTokenMinting, ui.ScopeStatusOnly)
 		return ui.ScopeStatusOnly
 	}
 	return ui.ScopeTokenMinting

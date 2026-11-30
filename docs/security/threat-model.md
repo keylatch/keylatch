@@ -130,6 +130,14 @@ determined same-user process.
 - **A modified binary or a changed configuration.** An agent can run its own build
   of Keylatch or edit files that the CLI trusts. Policy files are checked for
   owner and mode, not signed, until the daemon signs policy.
+- **The desktop sidecar's parent check.** `keylatchd --from-desktop-shell`
+  serves the token-minting UI scope without a startup prompt only when its
+  parent runs a file named `keylatch-app` in `keylatchd`'s own directory, read
+  before and after the IPC key. This raises the bar; it is not a boundary,
+  because same-user code can copy both binaries. What stops a same-user process
+  is that issuing each token needs the platform prompt (refused under an agent
+  ancestor), and approving requests needs presence at the broker. Verifying the
+  parent's signature is the stronger option on macOS and Windows.
 - **Hidden agents are `host`, not blocked.** Policy should allow `host` only where
   an evasive agent at that policy's ceiling is acceptable. Service classification
   is advisory until the daemon enrolls units.
