@@ -3,6 +3,7 @@
 package brokertest
 
 import (
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -12,4 +13,10 @@ import (
 func ownGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+}
+
+// canElevate reports whether passwordless sudo works.
+func canElevate() bool {
+	res, err := execCmd(os.Environ(), "", "sudo", "-n", "true")
+	return err == nil && res.Code == 0
 }

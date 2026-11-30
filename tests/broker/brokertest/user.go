@@ -116,7 +116,14 @@ func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, 
 // too, redirected into the command.
 func (u *User) runWindows(env []string, stdin, name string, args ...string) (Result, error) {
 	dir := `C:\Users\Public\kltest`
-	_ = os.MkdirAll(dir, 0o777)
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return Result{}, err
+	}
+	// The account writes its output files here, so it needs modify rights that
+	// the Public folder's inherited access does not promise.
+	if res, err := execCmd(os.Environ(), "", "icacls", dir, "/grant", u.Name+":(OI)(CI)M"); err != nil || res.Code != 0 {
+		return res, fmt.Errorf("grant %s on %s: %v %s", u.Name, dir, err, firstLine(res.Output()))
+	}
 	tag := newPassword()[:8]
 	outF, errF := filepath.Join(dir, tag+".out"), filepath.Join(dir, tag+".err")
 	defer os.Remove(outF)
