@@ -193,6 +193,14 @@ func (p *PolicyStore) replaceFiles(files map[string][]byte) error {
 		return fmt.Errorf("brokerd: %w", err)
 	}
 	if err := os.Rename(filepath.Join(stage, policyFile), filepath.Join(p.Dir, policyFile)); err != nil {
+		// Put the old policy.d back: with the new one in place beside the old
+		// policy.json and signature, the policy would read as tampered with.
+		if moved {
+			_ = os.Rename(live, filepath.Join(stage, policyDir))
+			_ = os.Rename(aside, live)
+		} else {
+			_ = os.RemoveAll(live)
+		}
 		return fmt.Errorf("brokerd: %w", err)
 	}
 	if err := os.Remove(filepath.Join(p.Dir, sigFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
