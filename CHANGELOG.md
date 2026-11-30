@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A log shortened by `keylatch audit export --prune` (or the daemon's retention sweep) verifies again instead of failing with `chain does not verify: first line seq=2, want 1`. Prune writes a MAC-protected checkpoint beside the log (`audit.log.pruned`) recording where it cut, and `audit export`, `audit verify` and `doctor` accept a log that starts after it; `audit verify` reports the sequence number the prune reached. A log that starts after seq 1 without a matching checkpoint still fails. Prune now removes only a leading run of old lines and stops at a line it cannot decode.
 - `keylatch broker status` in in-user mode prints the mode and points to `keylatch gateway status` for scoped tokens, instead of failing with "not running in-process" (exit 2).
 - A command group given a subcommand it does not have (`keylatch policy init`, `keylatch config bogus`) exits with a usage error instead of printing the group help and exit 0, so a script calling a removed command stops. `keylatch mcp` refuses a stray argument.
 - `keylatch run` checks that a connection exists without decrypting it.
