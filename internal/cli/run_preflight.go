@@ -31,7 +31,7 @@ func connectionAbsent(ctx context.Context, b backend.Backend, connection, connPa
 			return false
 		}
 		for _, e := range entries {
-			if namesConnection(e.Meta.Path, connection) {
+			if namesConnection(e.Path, connection) {
 				return false
 			}
 		}
