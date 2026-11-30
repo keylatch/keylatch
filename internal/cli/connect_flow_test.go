@@ -135,7 +135,7 @@ func TestCCConnect_StdinFieldVerifiedAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("describe: %v", err)
 	}
-	for _, want := range []string{"Provider:     ccprobe", "Display Name: CC ccprobe", "Runtime:      gateway_typed", "models.list: List models", "api_key:"} {
+	for _, want := range []string{"Provider:     ccprobe", "Display Name: CC ccprobe", "Runtime:      gateway", "models.list: List models", "api_key:"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("describe missing %q:\n%s", want, desc)
 		}

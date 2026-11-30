@@ -12,7 +12,7 @@ This guide shows three patterns for using Keylatch in Bash/sh scripts. All patte
 ```bash
 keylatch setup                    # first-time setup
 keylatch connect <provider>       # store the credential you want to use
-keylatch gateway up --detach      # required for gateway_typed (default) mode
+keylatch gateway up --detach      # required for gateway (default) mode
 ```
 
 ---
@@ -44,7 +44,7 @@ echo "${response}" | python3 -c "import sys,json; print(json.load(sys.stdin)['ch
 **Run it:**
 
 ```bash
-keylatch run --clean-env --runtime gateway_typed openrouter -- bash call_api.sh
+keylatch run --clean-env --runtime gateway openrouter -- bash call_api.sh
 ```
 
 **With error handling:**
@@ -94,7 +94,7 @@ echo "Found ${model_count} model(s)."
 **Run it:**
 
 ```bash
-keylatch run --clean-env --runtime gateway_typed openrouter -- bash pipeline.sh
+keylatch run --clean-env --runtime gateway openrouter -- bash pipeline.sh
 ```
 
 The `--clean-env` flag gives child processes a minimal environment:

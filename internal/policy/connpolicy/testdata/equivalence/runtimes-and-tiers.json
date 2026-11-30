@@ -1,0 +1,35 @@
+{
+  "schema_version": 2,
+  "description": "Runtime lists as migrated from runtime and tier lists: a request must satisfy the narrowed list.",
+  "connection": "runtimes-and-tiers",
+  "default": "deny",
+  "callers": {
+    "agent": {
+      "allow": true,
+      "runtimes": [
+        "gateway"
+      ]
+    },
+    "host": {
+      "allow": true,
+      "runtimes": [
+        "placeholder",
+        "adapter"
+      ]
+    },
+    "service": {
+      "allow": true,
+      "runtimes": [
+        "contained",
+        "minted"
+      ]
+    },
+    "human": {
+      "allow": true,
+      "runtimes": [
+        "gateway",
+        "raw"
+      ]
+    }
+  }
+}

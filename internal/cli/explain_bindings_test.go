@@ -90,7 +90,7 @@ func TestExplainRunReportsACustomConnectionAndAMissingBinding(t *testing.T) {
 	assert.Equal(t, explain.BindingCustom, rep.Binding.Source)
 	assert.Equal(t, []string{"api.billing.example:443"}, rep.Hosts)
 
-	// A provider whose template declares no bindings cannot be served at D3.
+	// A provider whose template declares no bindings cannot be served by the placeholder runtime.
 	require.NoError(t, registry.InitFromConfig(context.Background(), llmcontext.DefaultLookup))
 	unbound := ""
 	for _, tmpl := range registry.List() {
@@ -104,7 +104,7 @@ func TestExplainRunReportsACustomConnectionAndAMissingBinding(t *testing.T) {
 	assert.Nil(t, rep.Binding)
 	var d3 explain.Rejected
 	for _, r := range rep.Rejected {
-		if r.Tier == "D3" {
+		if r.Runtime == "placeholder" {
 			d3 = r
 		}
 	}
@@ -117,7 +117,7 @@ func TestWriteRunTextShowsTheBindingAndTheFix(t *testing.T) {
 	require.NoError(t, writeRunText(&out, explain.Report{
 		Decision: "deny", ChildLocation: "none", Containment: explain.Containment{Verdict: "not_applicable"},
 		Binding:  &explain.BindingInfo{Source: "custom", Slots: []explain.SlotInfo{{Field: "token"}}},
-		Rejected: []explain.Rejected{{Tier: "D3", TierName: "placeholder_substitution", Why: "no_binding: x", Code: "no_binding", Fix: "keylatch connect x --provider custom"}},
+		Rejected: []explain.Rejected{{Runtime: "placeholder", Why: "no_binding: x", Code: "no_binding", Fix: "keylatch connect x --provider custom"}},
 	}))
 	assert.Contains(t, out.String(), "binding:      custom, 1 slot(s)")
 	assert.Contains(t, out.String(), "fix: keylatch connect x --provider custom")

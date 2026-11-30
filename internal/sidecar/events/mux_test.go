@@ -48,7 +48,7 @@ func TestMuxDropOldest(t *testing.T) {
 	// Fill the buffer beyond capacity (cap=8).
 	for i := 0; i < 10; i++ {
 		mux.Publish(events.Event{
-			Type:    events.EventTypeSecurity,
+			Type:     events.EventTypeSecurity,
 			Security: &events.SecurityEvent{EventID: fmt.Sprintf("security-%d", i)},
 		})
 	}

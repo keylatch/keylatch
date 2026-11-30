@@ -193,14 +193,14 @@ func TestStatusByBareNameInsideSandbox(t *testing.T) {
 	}
 }
 
-func TestRunD2ByBareNameInsideSandbox(t *testing.T) {
+func TestRunGatewayByBareNameInsideSandbox(t *testing.T) {
 	e := setup(t)
 	probe := filepath.Join(e.bin, "probe")
 
 	out, errOut, code := e.sandboxed(t, []string{e.bin},
-		"keylatch", "run", "--tier", "D2", "openrouter", "--", probe, "gateway")
+		"keylatch", "run", "--runtime", "gateway", "openrouter", "--", probe, "gateway")
 	if code != 0 {
-		t.Fatalf("run --tier D2: exit %d stdout=%q stderr=%q", code, out, errOut)
+		t.Fatalf("run gateway: exit %d stdout=%q stderr=%q", code, out, errOut)
 	}
 	if strings.TrimSpace(out) != "gateway-reached|" {
 		t.Fatalf("child output %q: want the gateway body and no provider key", out)
@@ -214,9 +214,9 @@ func TestRunD2ByBareNameInsideSandbox(t *testing.T) {
 		t.Fatal("the gateway never saw the child's request")
 	}
 
-	_, errOut, code = e.sandboxed(t, []string{e.bin}, "keylatch", "run", "--tier", "D6", "openrouter", "--", "true")
-	if code != 2 || !strings.Contains(errOut, "D6") {
-		t.Errorf("D6: exit %d stderr=%q, want refusal", code, errOut)
+	_, errOut, code = e.sandboxed(t, []string{e.bin}, "keylatch", "run", "--runtime", "raw", "openrouter", "--", "true")
+	if code != 2 || !strings.Contains(errOut, "raw") {
+		t.Errorf("raw: exit %d stderr=%q, want refusal", code, errOut)
 	}
 }
 

@@ -78,8 +78,8 @@ func TestProvidersHandler_GET_UsesInjectedLister(t *testing.T) {
 		Category:    "test",
 		DocsURL:     "https://example.com",
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 	}
 	h := &api.WizardHandlers{
@@ -97,7 +97,7 @@ func TestProvidersHandler_GET_UsesInjectedLister(t *testing.T) {
 	assert.Equal(t, "Test Provider", items[0].DisplayName)
 	assert.Equal(t, "test", items[0].Category)
 	assert.Equal(t, "https://example.com", items[0].DocsURL)
-	assert.Equal(t, []string{"gateway_typed"}, items[0].RuntimeModes)
+	assert.Equal(t, []string{"gateway"}, items[0].RuntimeModes)
 }
 
 func TestProvidersHandler_MethodNotAllowed(t *testing.T) {

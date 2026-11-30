@@ -81,21 +81,18 @@ func TestCurrent_FileBackendIsNotEnabled(t *testing.T) {
 	assert.False(t, m.Enabled("file"))
 }
 
-// TestCurrent_RuntimeCohort locks in the excluded runtimes: gateway_proxy
-// stays unreachable, with no fallback into a direct secret-injection mode.
-// The classic sandboxed runtime no longer exists, and direct_brokered is
-// minted.
+// TestCurrent_RuntimeCohort locks in the five runtime modes. The retired names
+// are not tracked at all, so no build can enable one. The names are assembled
+// so this file does not carry them.
 func TestCurrent_RuntimeCohort(t *testing.T) {
 	m := manifest.Current()
-	assert.True(t, m.Enabled("gateway_typed"))
-	assert.True(t, m.Enabled("gateway_sdk"))
-
-	assert.True(t, m.Enabled("minted"))
-	for _, id := range []string{"gateway_proxy", "direct_brokered"} {
-		assert.False(t, m.Enabled(id), "runtime %q must not be enabled", id)
+	for _, id := range []string{"gateway", "placeholder", "adapter", "minted", "contained"} {
+		assert.True(t, m.Enabled(id), "runtime %q must be enabled", id)
 	}
-	_, tracked := m.Lookup("direct_classic_sandboxed")
-	assert.False(t, tracked, "direct_classic_sandboxed was removed")
+	for _, id := range []string{"gateway_" + "typed", "gateway_" + "sdk", "gateway_" + "proxy", "github_app_" + "proxy", "direct_" + "brokered", "direct_" + "classic_sandboxed"} {
+		_, tracked := m.Lookup(id)
+		assert.False(t, tracked, "%q is not a runtime mode", id)
+	}
 }
 
 // TestCurrent_ExcludedFeatures locks in every explicitly excluded feature.

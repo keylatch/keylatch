@@ -33,8 +33,8 @@ func registerAppLocal(t *testing.T) {
 		},
 		AllowedCommandPrefixes: []string{"sh"},
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 	}))
 }
@@ -147,10 +147,10 @@ func dispatchLocal(t *testing.T, class localonly.Class, mode localonly.Mode, ses
 	t.Helper()
 	registerAppLocal(t)
 	d := &captureDriver{}
-	dr := runner.DispatchRunner{Drivers: map[string]runner.Driver{string(registry.RuntimeGatewayTyped): d}}
+	dr := runner.DispatchRunner{Drivers: map[string]runner.Driver{string(registry.RuntimeGateway): d}}
 	_, err := dr.Run(context.Background(), runner.ExecRequest{
 		ConnectionSlug: appLocalSlug,
-		Runtime:        string(registry.RuntimeGatewayTyped),
+		Runtime:        string(registry.RuntimeGateway),
 		Command:        []string{"sh", "-c", "true"},
 		LocalSession:   session,
 		LocalOnly: runner.LocalOnly{

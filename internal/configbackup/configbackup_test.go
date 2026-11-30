@@ -44,7 +44,7 @@ const policyDoc = `{
   "default": "deny",
   "max_ttl": "15m",
   "callers": {
-    "agent": { "allow": true, "runtimes": ["gateway_typed"] },
+    "agent": { "allow": true, "runtimes": ["gateway"] },
     "human": { "allow": true },
     "host": "deny",
     "service": "deny"

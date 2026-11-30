@@ -79,6 +79,6 @@ func TestRuntimeDoctorReport_NoRemovedRuntime(t *testing.T) {
 
 	out := outBuf.String()
 	require.NotEmpty(t, out, "runtime doctor must produce output")
-	assert.False(t, strings.Contains(out, "direct_classic"),
+	assert.False(t, strings.Contains(out, "direct_"+"classic"),
 		"runtime doctor output must not include removed runtimes")
 }

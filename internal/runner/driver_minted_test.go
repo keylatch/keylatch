@@ -107,7 +107,7 @@ func TestMintedRefusesStatic(t *testing.T) {
 		ConnectionSlug: "static", Command: []string{"sh", "-c", "true"},
 	}, func() registry.ConnectionTemplate {
 		tm := mintedTmpl("static")
-		tm.RuntimeSupport = registry.RuntimeSupport{Preferred: registry.RuntimeGatewayTyped, Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped}}
+		tm.RuntimeSupport = registry.RuntimeSupport{Preferred: registry.RuntimeGateway, Supported: []registry.RuntimeMode{registry.RuntimeGateway}}
 		return tm
 	}())
 	assert.True(t, errors.Is(err, runner.ErrUnsupportedRuntime), "a template that does not list minted is refused")

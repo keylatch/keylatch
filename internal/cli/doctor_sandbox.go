@@ -10,7 +10,7 @@ import (
 	"github.com/keylatch/keylatch/internal/contained"
 )
 
-// writeSandboxReport prints what the host lets the contained tier do.
+// writeSandboxReport prints what the host lets the contained runtime do.
 func writeSandboxReport(w io.Writer, r contained.Report, asJSON bool) error {
 	if asJSON {
 		b, err := json.MarshalIndent(struct {
@@ -35,15 +35,15 @@ func writeSandboxReport(w io.Writer, r contained.Report, asJSON bool) error {
 		fmt.Fprintf(w, "  %s %s: %s\n", icon, c.Name, c.Detail)
 	}
 	if r.Supported {
-		fmt.Fprintln(w, "\nThe contained tier (D5) is available.")
+		fmt.Fprintln(w, "\nThe contained runtime is available.")
 	} else {
-		fmt.Fprintln(w, "\nThe contained tier (D5) is unavailable until the failing checks pass; no run falls back to an uncontained one.")
+		fmt.Fprintln(w, "\nThe contained runtime is unavailable until the failing checks pass; no run falls back to an uncontained one.")
 	}
 	return nil
 }
 
 // sandboxExitCode mirrors the doctor exit codes: 0 when every capability is
-// present, 1 when only optional ones are missing, 2 when D5 cannot run.
+// present, 1 when only optional ones are missing, 2 when the contained runtime cannot run.
 func sandboxExitCode(r contained.Report) int {
 	switch {
 	case !r.Supported:

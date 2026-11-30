@@ -220,7 +220,7 @@ func TestRunSessionKeepsProviderKeyOutOfChild(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code, handled := Handle(context.Background(), lookupOf(env),
-		[]string{"run", "--tier", "d2", "openrouter", "--", "sh", "-c", `printf "%s|%s|%s|%s|%s" "$OPENROUTER_API_KEY" "$KEYLATCH_GATEWAY_URL" "$KEYLATCH_GATEWAY_TOKEN" "$KEYLATCH_RUNTIME" "$KEYLATCH_STATE_HINT"`},
+		[]string{"run", "--runtime", "gateway", "openrouter", "--", "sh", "-c", `printf "%s|%s|%s|%s|%s" "$OPENROUTER_API_KEY" "$KEYLATCH_GATEWAY_URL" "$KEYLATCH_GATEWAY_TOKEN" "$KEYLATCH_RUNTIME" "$KEYLATCH_STATE_HINT"`},
 		IO{In: strings.NewReader(""), Out: &out, ErrOut: &errOut})
 	if !handled || code != 0 {
 		t.Fatalf("handled=%v code=%d stderr=%q", handled, code, errOut.String())
@@ -229,13 +229,13 @@ func TestRunSessionKeepsProviderKeyOutOfChild(t *testing.T) {
 	if len(parts) != 5 {
 		t.Fatalf("unexpected child output %q", out.String())
 	}
-	if parts[0] != "" || parts[4] != "" {
-		t.Errorf("provider key or Keylatch configuration reached the child: %q", out.String())
+	if parts[0] != parts[2] || strings.Contains(out.String(), "sk-or-real-provider-key") || parts[4] != "" {
+		t.Errorf("provider key or Keylatch configuration reached the child, or the SDK key variable is not the session token: %q", out.String())
 	}
 	if !strings.HasPrefix(parts[1], "http://127.0.0.1:") || strings.Contains(parts[1], addr) {
 		t.Errorf("gateway URL %q must point at the local forwarder, not %s", parts[1], addr)
 	}
-	if strings.Count(parts[2], ".") != 2 || parts[3] != "gateway_typed" {
+	if strings.Count(parts[2], ".") != 2 || parts[3] != "gateway" {
 		t.Errorf("token %q runtime %q", parts[2], parts[3])
 	}
 }
@@ -279,8 +279,8 @@ func TestRunSessionPolicy(t *testing.T) {
 		req  RunRequest
 		code string
 	}{
-		{"uncontained tier", RunRequest{Connection: "openrouter", Command: []string{"true"}, Tier: TierRaw}, CodeRefused},
-		{"unbuilt tier", RunRequest{Connection: "openrouter", Command: []string{"true"}, Tier: TierPlaceholder}, CodeUnavailable},
+		{"uncontained runtime", RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "raw"}, CodeRefused},
+		{"unbuilt runtime", RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "placeholder"}, CodeUnavailable},
 		{"unknown connection", RunRequest{Connection: "nope", Command: []string{"true"}}, CodeNotFound},
 		{"wrong runtime", RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "minted"}, CodeBadRequest},
 		{"no command", RunRequest{Connection: "openrouter"}, CodeBadRequest},
@@ -328,11 +328,11 @@ func TestClassify(t *testing.T) {
 }
 
 func TestParseRunArgs(t *testing.T) {
-	ra, err := parseRunArgs([]string{"--runtime=gateway_sdk", "--tier", "d2", "--clean-env", "--extra", "A,B", "conn", "--", "cmd", "--flag"})
+	ra, err := parseRunArgs([]string{"--runtime", "gateway", "--clean-env", "--extra", "A,B", "conn", "--", "cmd", "--flag"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ra.connection != "conn" || ra.runtime != "gateway_sdk" || ra.tier != TierGateway || !ra.clean ||
+	if ra.connection != "conn" || ra.runtime != "gateway" || !ra.clean ||
 		strings.Join(ra.extra, ",") != "A,B" || strings.Join(ra.command, " ") != "cmd --flag" {
 		t.Errorf("parsed %+v", ra)
 	}

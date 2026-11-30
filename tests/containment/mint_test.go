@@ -188,7 +188,7 @@ func (e *mintEnv) sandboxed(t *testing.T, env map[string]string, keylatchArgs ..
 
 func (e *mintEnv) runApp(t *testing.T, env map[string]string, script string) (string, string, int) {
 	t.Helper()
-	return e.sandboxed(t, env, "run", "--tier", "D3", "--repo", "example-org/app",
+	return e.sandboxed(t, env, "run", "--runtime", "placeholder", "--repo", "example-org/app",
 		"--permission", "contents=write", "--permission", "pull_requests=write", "github-app", "--", "sh", "-c", script)
 }
 
@@ -272,7 +272,7 @@ func TestMintedRunOutsidePolicyIsRefused(t *testing.T) {
 		{"--repo", "example-org/app", "--permission", "administration=write"},
 	} {
 		out, errOut, code := e.sandboxed(t, map[string]string{"CLAUDECODE": "1"},
-			append(append([]string{"run", "--tier", "D3"}, args...), "github-app", "--", "true")...)
+			append(append([]string{"run", "--runtime", "placeholder"}, args...), "github-app", "--", "true")...)
 		if code == 0 || !strings.Contains(errOut, "denied by policy") {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
 		}

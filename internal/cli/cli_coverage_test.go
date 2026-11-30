@@ -351,17 +351,17 @@ func TestSecurityBlockHook_Default(t *testing.T) {
 // WriteGuardRuntimeError
 // ---------------------------------------------------------------------------
 
-func TestWriteGuardRuntimeError_DirectClassic(t *testing.T) {
+func TestWriteGuardRuntimeError_UnknownMode(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	cli.WriteGuardRuntimeError(&buf, "direct_classic")
-	assert.Contains(t, buf.String(), "direct_classic")
+	cli.WriteGuardRuntimeError(&buf, "no-such-mode")
+	assert.Contains(t, buf.String(), "no-such-mode")
 }
 
-func TestWriteGuardRuntimeError_RemovedRuntimeIsUnsupported(t *testing.T) {
+func TestWriteGuardRuntimeError_UnlistedRuntimeIsUnsupported(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	cli.WriteGuardRuntimeError(&buf, "direct_classic_sandboxed")
+	cli.WriteGuardRuntimeError(&buf, "unlisted_mode")
 	assert.Contains(t, buf.String(), "not a supported runtime mode")
 }
 
@@ -402,7 +402,7 @@ func TestRegister_KeyCommands(t *testing.T) {
 	t.Parallel()
 	root := cli.NewRootCommand()
 	expectedCmds := []string{
-		// v1.0.0: "inject" removed; direct_classic removed.
+		// v1.0.0: "inject" removed.
 		"setup", "connect", "agent", "doctor", "ui", "bootstrap",
 		"list", "status", "run",
 		"gateway", "policy", "grant", "actors", "audit",

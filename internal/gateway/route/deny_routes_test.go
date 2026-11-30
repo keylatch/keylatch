@@ -13,8 +13,8 @@ func TestCompileCarriesDenyRoutesAndForwardHeaders(t *testing.T) {
 	tmpl := registry.ConnectionTemplate{
 		Provider: "svc",
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 		GatewayActions: []registry.GatewayAction{{Name: "list", Method: "GET", UpstreamPath: "/v1/api_keys"}},
 		TestStrategy:   registry.TestStrategy{Endpoint: "https://api.svc.example/v1/ping"},

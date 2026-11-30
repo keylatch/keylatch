@@ -21,11 +21,11 @@ const maxLowLines = 12
 // How serious a widening is, most serious first; also the order of the lines.
 const (
 	sevCaller   = iota // a caller kind newly allowed, or a file whose effect cannot be shown
-	sevTier            // a tier or a command rule added
+	sevTier            // a runtime or a command rule added
 	sevApproval        // an approval made weaker, a pin dropped
 	sevDeny            // a deny removed, default deny or enforcement turned off
 	sevLimit           // a limit raised or dropped
-	sevAddition        // hosts, egress, paths, runtimes, executables or units added
+	sevAddition        // hosts, egress, paths, executables or units added
 )
 
 // DescribeAgainst is Describe for the request as it stands next to the policy
@@ -132,7 +132,7 @@ func policyDiff(current, next map[string][]byte) []string {
 	out = append(out, files)
 	out = append(out, lines...)
 	if len(f) == 0 {
-		out = append(out, "widens: nothing found among caller allowances, tiers, approvals, enforcement mode, default deny, denies, ttl and request limits, hosts, egress, filesystem paths, command rules and host bounds")
+		out = append(out, "widens: nothing found among caller allowances, runtimes, approvals, enforcement mode, default deny, denies, ttl and request limits, hosts, egress, filesystem paths, command rules and host bounds")
 	}
 	return out
 }
@@ -303,7 +303,7 @@ func removedDocument(f *findings, name string, d connpolicy.Document) {
 	}
 }
 
-var approvalStrength = map[string]int{"presence": 4, "ask": 3, "presence_for_D6": 2, "auto_if_contained": 1, "auto": 0}
+var approvalStrength = map[string]int{"presence": 3, "ask": 2, "auto_if_contained": 1, "auto": 0}
 
 func approvalOf(kind callerkind.Kind, r connpolicy.CallerRule) string {
 	if r.Approval == "" {
@@ -312,11 +312,11 @@ func approvalOf(kind callerkind.Kind, r connpolicy.CallerRule) string {
 	return r.Approval
 }
 
-func tiersOf(kind callerkind.Kind, r connpolicy.CallerRule) []string {
-	if len(r.Tiers) == 0 {
-		return connpolicy.DefaultTiers(kind)
+func runtimesOf(kind callerkind.Kind, r connpolicy.CallerRule) []string {
+	if len(r.Runtimes) == 0 {
+		return connpolicy.DefaultRuntimes(kind)
 	}
-	return r.Tiers
+	return r.Runtimes
 }
 
 func added(old, next []string) []string {
@@ -448,11 +448,11 @@ func compareCommands(f *findings, name string, o, n []connpolicy.CommandRule) {
 		seen[k] = true
 		oc, had := old[k]
 		if !had {
-			f.add(sevTier, name, "adds command rule", fmt.Sprintf("%s: tiers %s, approval %q", k, strings.Join(c.Tiers, ","), c.Approval))
+			f.add(sevTier, name, "adds command rule", fmt.Sprintf("%s: runtimes %s, approval %q", k, strings.Join(c.Runtimes, ","), c.Approval))
 			continue
 		}
-		if a := added(oc.Tiers, c.Tiers); len(a) > 0 {
-			f.add(sevTier, name, "gives a command rule tier(s)", fmt.Sprintf("%s: %s", k, strings.Join(a, ",")))
+		if a := added(oc.Runtimes, c.Runtimes); len(a) > 0 {
+			f.add(sevTier, name, "gives a command rule runtime(s)", fmt.Sprintf("%s: %s", k, strings.Join(a, ",")))
 		}
 		if approvalStrength[c.Approval] < approvalStrength[oc.Approval] {
 			f.add(sevApproval, name, "weakens the approval of a command rule", fmt.Sprintf("%s: %q to %q", k, oc.Approval, c.Approval))
@@ -474,16 +474,15 @@ func compareCaller(f *findings, name string, kind callerkind.Kind, o, n connpoli
 	}
 	k := string(kind)
 	if !o.Allow {
-		f.add(sevCaller, name, "allows caller", fmt.Sprintf("%s: tiers %s, approval %s", k, strings.Join(tiersOf(kind, n), ","), approvalOf(kind, n)))
+		f.add(sevCaller, name, "allows caller", fmt.Sprintf("%s: runtimes %s, approval %s", k, strings.Join(runtimesOf(kind, n), ","), approvalOf(kind, n)))
 		return
 	}
-	if a := added(tiersOf(kind, o), tiersOf(kind, n)); len(a) > 0 {
-		f.add(sevTier, name, "gives a caller tier(s)", fmt.Sprintf("%s: %s", k, strings.Join(a, ",")))
+	if a := added(runtimesOf(kind, o), runtimesOf(kind, n)); len(a) > 0 {
+		f.add(sevTier, name, "gives a caller runtime(s)", fmt.Sprintf("%s: %s", k, strings.Join(a, ",")))
 	}
 	if approvalStrength[approvalOf(kind, n)] < approvalStrength[approvalOf(kind, o)] {
 		f.add(sevApproval, name, "weakens the approval of a caller", fmt.Sprintf("%s: %s to %s", k, approvalOf(kind, o), approvalOf(kind, n)))
 	}
-	restriction(f, name, "runtime of caller "+k, o.Runtimes, n.Runtimes)
 	restriction(f, name, "executable of caller "+k, o.Exe, n.Exe)
 	restriction(f, name, "unit of caller "+k, o.Units, n.Units)
 	ttlText(f, name, "ttl of caller "+k, o.TTL, n.TTL)

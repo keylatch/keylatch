@@ -1,6 +1,6 @@
 # Keylatch Makefile
 
-.PHONY: build test lint tool-versionsproduct-language security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
+.PHONY: build test lint tool-versions product-language retired-names security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
 
 ## build: compile all packages
 build:
@@ -147,5 +147,10 @@ product-language:
 	scripts/ci/check-product-language.sh --self-test
 	scripts/ci/check-product-language.sh --all
 
-## ci: full CI pipeline (lint + product language + test + canary meta + hook)
-ci: lint product-language test test-canary-meta test-hook
+## retired-names: no retired runtime or tier names in tracked files
+retired-names:
+	scripts/ci/check-retired-names.sh --self-test
+	scripts/ci/check-retired-names.sh
+
+## ci: full CI pipeline (lint + product language + retired names + test + canary meta + hook)
+ci: lint product-language retired-names test test-canary-meta test-hook

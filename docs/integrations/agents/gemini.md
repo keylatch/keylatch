@@ -50,7 +50,7 @@ Use `keylatch run` to wrap Gemini CLI invocations in scripts that need additiona
 
 ```bash
 # Inject credentials into the subprocess environment
-keylatch run --clean-env --runtime gateway_typed openrouter -- gemini-cli --model gemini-pro
+keylatch run --clean-env --runtime gateway openrouter -- gemini-cli --model gemini-pro
 
 # Run a script that calls Google AI Studio inside keylatch run
 keylatch run --clean-env openrouter -- bash my-gemini-script.sh

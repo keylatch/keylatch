@@ -140,10 +140,10 @@ func TestPolicyMutationNeedsPresence(t *testing.T) {
 func TestPolicyAllowSummaryNamesTheRule(t *testing.T) {
 	policyTestDir(t)
 	seen := presencetest.Record(t)
-	if _, err := runCLI(t, "policy", "allow", "dev", "stripe", "--capability", "inject", "--runtime", "gateway_typed"); err != nil {
+	if _, err := runCLI(t, "policy", "allow", "dev", "stripe", "--capability", "inject", "--runtime", "gateway"); err != nil {
 		t.Fatal(err)
 	}
-	if len(*seen) != 1 || !strings.Contains((*seen)[0], `"dev"`) || !strings.Contains((*seen)[0], `"stripe"`) || !strings.Contains((*seen)[0], "gateway_typed") {
+	if len(*seen) != 1 || !strings.Contains((*seen)[0], `"dev"`) || !strings.Contains((*seen)[0], `"stripe"`) || !strings.Contains((*seen)[0], "gateway") {
 		t.Fatalf("summaries = %q", *seen)
 	}
 }
@@ -173,7 +173,7 @@ func TestPolicyImportAtomic(t *testing.T) {
 
 	// One valid and one invalid file: nothing changes.
 	dir := writeExampleDir(t, "agent-gateway-only.json", "service-only.json")
-	if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte(`{"schema_version": 2, "connection": "x", "callers": {"agent": {"allow": true, "bogus": ["D1"]}}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "broken.json"), []byte(`{"schema_version": 2, "connection": "x", "callers": {"agent": {"allow": true, "bogus": ["x"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := runCLI(t, "policy", "import", dir)
@@ -239,13 +239,13 @@ func TestPolicyDenyNarrowsADocument(t *testing.T) {
 	if _, err := runCLI(t, "policy", "import", writeExampleDir(t, "agent-gateway-only.json")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := runCLI(t, "policy", "check", "openrouter", "--as", "agent", "--runtime", "gateway_typed"); err != nil {
+	if _, err := runCLI(t, "policy", "check", "openrouter", "--as", "agent", "--runtime", "gateway"); err != nil {
 		t.Fatalf("agent should be allowed first: %v", err)
 	}
 	if _, err := runCLI(t, "policy", "deny", "openrouter", "--as", "agent"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := runCLI(t, "policy", "check", "openrouter", "--as", "agent", "--runtime", "gateway_typed")
+	_, err := runCLI(t, "policy", "check", "openrouter", "--as", "agent", "--runtime", "gateway")
 	requireExitCode(t, err, exitcode.PolicyDeny)
 }
 
@@ -266,7 +266,7 @@ func TestPolicyCheckMatchesEnforce(t *testing.T) {
 			target = "some-other-connection"
 		}
 		for _, kind := range connpolicy.Kinds {
-			for _, rt := range []string{"", "gateway_typed", "gateway_sdk", "minted"} {
+			for _, rt := range []string{"", "gateway", "gateway", "minted"} {
 				args := []string{"policy", "check", target, "--as", string(kind), "--json"}
 				if rt != "" {
 					args = append(args, "--runtime", rt)
@@ -312,11 +312,11 @@ func TestAgentRunPolicyKinds(t *testing.T) {
 	if _, err := runCLI(t, "policy", "import", writeExampleDir(t, "agent-gateway-only.json")); err != nil {
 		t.Fatal(err)
 	}
-	d := enforce.Decide(context.Background(), enforce.Request{Connection: "openrouter", Runtime: "gateway_typed", Caller: callerkind.Agent})
+	d := enforce.Decide(context.Background(), enforce.Request{Connection: "openrouter", Runtime: "gateway", Caller: callerkind.Agent})
 	if !d.Allow {
-		t.Fatalf("agent under gateway_typed denied: %s", d.Reason)
+		t.Fatalf("agent under gateway denied: %s", d.Reason)
 	}
-	if d := enforce.Decide(context.Background(), enforce.Request{Connection: "stripe", Runtime: "gateway_typed", Caller: callerkind.Agent}); d.Allow {
+	if d := enforce.Decide(context.Background(), enforce.Request{Connection: "stripe", Runtime: "gateway", Caller: callerkind.Agent}); d.Allow {
 		t.Fatal("agent allowed on a connection with no policy")
 	}
 }

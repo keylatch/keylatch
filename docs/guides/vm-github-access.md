@@ -7,7 +7,7 @@ description: Let an agent in a VM clone, push and open pull requests on GitHub w
 
 An agent in a VM needs `git clone`, `git push` and `gh pr create`, but the VM should not hold a GitHub token. The gateway on the host runs a GitHub App proxy: the VM sends its GitHub traffic through it, the proxy removes whatever `Authorization` the client sent and adds a short-lived GitHub App installation token that never leaves the host. The VM holds only a gateway session token that names what it may do, expires, renews itself and can be revoked by name.
 
-This is the GitHub App proxy, a listener of the gateway process. It is not the generic `gateway_proxy` runtime mode, which is unavailable (see [runtime modes](../runtime-modes.md)), and not the `keylatch proxy up` process in [the CONNECT proxy reference](../proxy.md). Nothing here uses either.
+This is the placeholder listener, a listener of the gateway process: the network form of the placeholder runtime for a machine that reaches a remote gateway. It is not started by `keylatch proxy` and not the local placeholder session keylatchd serves (see [runtime modes](../runtime-modes.md) and [the proxy reference](../proxy.md)).
 
 ## What you need
 

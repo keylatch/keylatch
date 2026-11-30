@@ -205,8 +205,8 @@ func (s Secret) Template() registry.ConnectionTemplate {
 		StoragePathTpl: "{{namespace}}/" + Category + "/{{provider}}",
 		TrustLevel:     registry.TrustLocalOnly,
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewaySDK,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK, registry.RuntimeGatewayProxy},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 		Capabilities:   []registry.Capability{{Name: Capability, Description: "Forward requests to " + s.Hosts[0]}},
 		InjectionRules: []registry.InjectionRule{{Source: ValueField}},

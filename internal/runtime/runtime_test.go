@@ -12,8 +12,7 @@ import (
 )
 
 func TestAllModesCount(t *testing.T) {
-	// Four modes: gateway_typed, gateway_sdk, direct_brokered, gateway_proxy.
-	assert.Len(t, runtime.AllModes, 4, "AllModes must contain exactly 4 runtime modes")
+	assert.Len(t, runtime.AllModes, 5, "AllModes must contain exactly the 5 user-facing runtime modes")
 }
 
 func TestAllModesUnique(t *testing.T) {
@@ -34,9 +33,9 @@ func TestNoUnrestrictedMode(t *testing.T) {
 
 // TestIsRawCredentialMode is the raw-credential session gate's raw-exposure boundary internal/cli's
 // RequireVerifiedSession relies on to decide which `run` invocations need
-// session corroboration. Only direct/brokered modes inject a raw provider
-// secret into the child process; gateway/proxy modes only ever hand over a
-// scoped keylatch session token.
+// session corroboration. Only minted injects a raw provider secret into the
+// child process; the gateway and placeholder modes only ever hand over a
+// scoped keylatch session token or a placeholder.
 func TestIsRawCredentialMode(t *testing.T) {
 	cases := []struct {
 		mode   runtime.RuntimeMode
@@ -44,10 +43,9 @@ func TestIsRawCredentialMode(t *testing.T) {
 		reason string
 	}{
 		{runtime.RuntimeMinted, true, "minted injects a provider-ephemeral credential"},
-		{runtime.RuntimeMode("direct_brokered"), false, "direct_brokered is retired and has no driver"},
-		{runtime.RuntimeGatewayTyped, false, "gateway_typed only ever hands over a keylatch session token"},
-		{runtime.RuntimeGatewaySDK, false, "gateway_sdk only ever hands over a keylatch session token"},
-		{runtime.RuntimeGatewayProxy, false, "gateway_proxy only ever hands over a keylatch session token"},
+		{runtime.RuntimeGateway, false, "gateway only ever hands over a keylatch session token"},
+		{runtime.RuntimePlaceholder, false, "placeholder only ever hands over a placeholder"},
+		{runtime.RuntimeAdapter, false, "adapter only ever hands over a session token"},
 		{runtime.RuntimeMode("bogus"), false, "unknown modes have no registered driver, so no credential of any shape reaches the child"},
 	}
 	for _, tc := range cases {
@@ -56,27 +54,26 @@ func TestIsRawCredentialMode(t *testing.T) {
 }
 
 // TestIsRawCredentialMode_MatchesResolvedShape cross-checks IsRawCredentialMode
-// against the CredentialShape Resolve() actually assigns for the four modes
-// known to the registry package, so the two classifications can never
-// silently drift for those modes.
+// against the CredentialShape Resolve() actually assigns, so the two
+// classifications can never silently drift for the modes a template lists.
 func TestIsRawCredentialMode_MatchesResolvedShape(t *testing.T) {
 	tmpl := buildTmpl(
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewaySDK,
+		registry.RuntimeGateway,
+		registry.RuntimeGateway,
+		registry.RuntimePlaceholder,
+		registry.RuntimeAdapter,
 		registry.RuntimeMinted,
-		registry.RuntimeGatewayProxy,
 	)
 	for _, m := range []runtime.RuntimeMode{
-		runtime.RuntimeGatewayTyped,
-		runtime.RuntimeGatewaySDK,
+		runtime.RuntimeGateway,
+		runtime.RuntimePlaceholder,
+		runtime.RuntimeAdapter,
 		runtime.RuntimeMinted,
-		runtime.RuntimeGatewayProxy,
 	} {
 		dec, err := runtime.Resolve(context.Background(), runtime.ResolveRequest{RequestedMode: m}, tmpl)
 		require.NoError(t, err)
-		wantRaw := dec.CredentialShape != runtime.DeliveryKeylatchSessionToken
+		wantRaw := dec.CredentialShape == runtime.DeliveryProviderEphemeral
 		assert.Equal(t, wantRaw, runtime.IsRawCredentialMode(m),
-			"IsRawCredentialMode(%q) must match whether Resolve() assigns a non-token CredentialShape", m)
+			"IsRawCredentialMode(%q) must match whether Resolve() assigns a provider credential shape", m)
 	}
 }

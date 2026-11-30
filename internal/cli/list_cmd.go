@@ -29,9 +29,7 @@ func usableReason(conn connections.Connection, isLLM bool) (usable string, reaso
 		rm := runtime.RuntimeMode(m)
 		if isLLM {
 			// LLM sessions can only use gateway/brokered modes.
-			switch rm {
-			case runtime.RuntimeGatewayTyped, runtime.RuntimeGatewaySDK,
-				runtime.RuntimeMinted, runtime.RuntimeGatewayProxy:
+			if allowedInLLMSession[rm] {
 				return "yes", ""
 			}
 		} else {

@@ -25,7 +25,7 @@ func TestNewGatewayDriversReturnsOnlyGatewayDrivers(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	assert.Equal(t, []string{"gateway_sdk", "gateway_typed"}, keys)
+	assert.Equal(t, []string{"gateway"}, keys)
 }
 
 func TestNewGatewayDriversRejectsInvalidGatewayAddr(t *testing.T) {

@@ -3,7 +3,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -15,15 +14,6 @@ import (
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/spf13/cobra"
 )
-
-// ErrProxyUnsupported is returned by `proxy up` when gateway_proxy is excluded
-// from the current build's manifest. It binds no listener and writes no PID
-// file in that case — no fake-healthy state is published.
-var ErrProxyUnsupported = errors.New("proxy: gateway_proxy is not supported in this release; " + proxyAlternatives)
-
-// proxyAlternatives names what serves the gateway_proxy use cases today.
-const proxyAlternatives = "for tools that only honour HTTPS_PROXY use a connection with host bindings (tier D3 placeholder substitution), " +
-	"and for GitHub App connections use `keylatch gateway up --proxy-listen`"
 
 // proxyPIDPath returns the proxy PID file path.
 func proxyPIDPath(env llmcontext.Lookup) string {
@@ -106,44 +96,24 @@ func newProxyCmdFull() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "proxy",
 		Short: "Manage the keylatch CONNECT proxy",
-		Long: `Manage the keylatch HTTP CONNECT interception proxy.
+		Long: `Manage the keylatch CONNECT proxy listener.
 
-The proxy intercepts HTTPS CONNECT tunnels and injects credentials into
-outbound provider API calls. It requires local CA trust installation.
+The placeholder runtime serves tools that only honour HTTPS_PROXY (git, gh,
+npm, pip, cargo, docker) from keylatchd: the child holds placeholders and the
+proxy swaps in the real value toward the connection's own hosts. The listener
+'gateway up --proxy-listen' is the network form of the same runtime.
 
-Use 'keylatch proxy up' to start, 'keylatch proxy down' to stop,
-and 'keylatch proxy status' to check the proxy state.
+Use 'keylatch proxy down' to stop a running proxy and 'keylatch proxy status'
+to check its state.
 
 Note: 'keylatch gateway down' does NOT auto-stop the proxy; proxy and gateway
 have independent lifecycles. Stop the proxy explicitly with 'keylatch proxy down'.`,
 	}
-	cmd.AddCommand(newProxyUpCmd())
+
 	cmd.AddCommand(newProxyDownCmd())
 	cmd.AddCommand(newProxyStatusCmd())
 	cmd.AddCommand(newProxyCACmd())
 	cmd.AddCommand(newProxyTokenCmd())
-	return cmd
-}
-
-// newProxyUpCmd returns the `proxy up` subcommand. The generic CONNECT
-// proxy is not part of this release (see the support manifest), so it
-// refuses before any listener or PID file exists and names what to use
-// instead. The flags are kept so existing scripts get this message rather
-// than a flag error.
-func newProxyUpCmd() *cobra.Command {
-	var (
-		port   int
-		detach bool
-	)
-	cmd := &cobra.Command{
-		Use:   "up",
-		Short: "Start the CONNECT proxy listener (not available in this release)",
-		RunE: func(*cobra.Command, []string) error {
-			return NewRuntimeNotAvailable("%v", ErrProxyUnsupported)
-		},
-	}
-	cmd.Flags().IntVar(&port, "port", 8888, "port for the CONNECT proxy listener")
-	cmd.Flags().BoolVar(&detach, "detach", false, "run proxy as a background process")
 	return cmd
 }
 

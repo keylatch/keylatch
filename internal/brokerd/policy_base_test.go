@@ -13,7 +13,7 @@ import (
 func TestAcceptIsRefusedWhenThePolicyChangedSinceItWasRead(t *testing.T) {
 	w := newSessWorld(t, nil)
 	rules := defaultRules(t)
-	read := map[string][]byte{"policy.json": rules, "policy.d/npm.json": []byte(`{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"tiers":["D3"]}}}`)}
+	read := map[string][]byte{"policy.json": rules, "policy.d/npm.json": []byte(`{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"runtimes":["placeholder"]}}}`)}
 	require.NoError(t, w.p.policy.Accept(read, "first"))
 	base := brokerapi.PolicyBase(read)
 
@@ -25,7 +25,7 @@ func TestAcceptIsRefusedWhenThePolicyChangedSinceItWasRead(t *testing.T) {
 	denied := map[string][]byte{"policy.json": rules, "policy.d/npm.json": []byte(`{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":"deny"}}`)}
 	require.NoError(t, w.p.policy.AcceptBase(denied, "deny", base))
 
-	stale := map[string][]byte{"policy.json": rules, "policy.d/npm.json": []byte(`{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"tiers":["D3","D4"]}}}`)}
+	stale := map[string][]byte{"policy.json": rules, "policy.d/npm.json": []byte(`{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"runtimes":["placeholder","adapter"]}}}`)}
 	err = w.p.policy.AcceptBase(stale, "allow", base)
 	require.ErrorIs(t, err, ErrPolicyChanged)
 	assert.Contains(t, err.Error(), "run the command again")

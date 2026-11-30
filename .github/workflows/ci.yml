@@ -191,6 +191,11 @@ jobs:
         run: scripts/ci/check-product-language.sh --self-test
       - name: product language
         run: scripts/ci/check-product-language.sh --all
+      # Retired runtime names stay out of the tree.
+      - name: retired names self-test
+        run: scripts/ci/check-retired-names.sh --self-test
+      - name: retired names
+        run: scripts/ci/check-retired-names.sh
       - name: No home-directory dotfiles
         run: |
           scripts/ci/check-no-home-dotfiles.sh --self-test
@@ -324,7 +329,7 @@ jobs:
 
   containment:
     # Escape suite: hostile commands run in the thin-client sandbox
-    # (bubblewrap) and in the daemon's own sandbox (tier D5). A host that lacks
+    # (bubblewrap) and in the daemon's own sandbox (contained runtime). A host that lacks
     # a capability skips with the reason, so the job installs what it needs.
     needs: changes
     if: needs.changes.outputs.go == 'true'

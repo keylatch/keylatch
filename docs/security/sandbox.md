@@ -13,8 +13,8 @@ The three available runtime modes keep the raw credential value inside the `keyl
 
 | Mode | How isolation works |
 |------|---------------------|
-| `gateway_typed` | Subprocess receives a scoped JWT; gateway forwards to upstream with real key injected server-side |
-| `gateway_sdk` | Same as `gateway_typed` with an OpenAI-compatible base URL |
+| `gateway` | Subprocess receives a scoped JWT; gateway forwards to upstream with real key injected server-side |
+| `gateway` | Same as `gateway` with an OpenAI-compatible base URL |
 | `minted` | Subprocess receives a credential minted for it and limited to one scope, revoked on exit; the stored key is never injected |
 
 In all modes, the subprocess never receives the raw provider API key.
@@ -25,7 +25,7 @@ In all modes, the subprocess never receives the raw provider API key.
 # Start the gateway
 keylatch gateway up --detach
 
-# Run with gateway_typed (default, strongest isolation)
+# Run with gateway (default, strongest isolation)
 keylatch run openrouter -- my-command
 ```
 

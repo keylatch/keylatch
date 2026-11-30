@@ -27,7 +27,7 @@ import (
 // | newRunCmd → GuardRuntime → runner.Get              | root.go:478               | A     | GuardRuntime blocks disallowed modes; gateway path never returns raw value to agent |
 // | newDestroyVersionCmd / newRollbackCmd              | rollback_cmd.go           | B     | explicit IsLLMSession check at handler entry             |
 // | connections.RunTestStrategy → store.Get            | cmd_connect.go            | B     | connect blocked in LLM sessions via IsLLMSession check  |
-// | proxy/server.go → Vault.Get                       | proxy/server.go:156       | C     | gateway_proxy driver starts proxy in parent process;    |
+// | proxy/server.go → Vault.Get                       | proxy/server.go:156       | C     | placeholder listener starts proxy in parent process; |
 // |                                                    |                           |       | parent already passed LLM guard before arriving here    |
 // | runner/process_runner.go → Backend.Get            | runner/process_runner.go:127 | A  | runner invoked only after GuardRuntime passes; gateway  |
 // |                                                    |                           |       | modes never expose raw value to agent stdout            |

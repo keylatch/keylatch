@@ -13,6 +13,7 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 // Where a decided child runs.
@@ -27,7 +28,7 @@ type decision struct {
 	op         string
 	verb       string
 	connection string
-	tier       Tier
+	runtime    runtime.RuntimeMode
 	child      string
 	res        callerkind.Result
 	argv       []string
@@ -67,7 +68,7 @@ func (s *Server) record(ctx context.Context, d decision, outcome audit.Outcome) 
 	}
 	set("verb", d.verb)
 	set("connection", d.connection)
-	set("tier", string(d.tier))
+	set("runtime", string(d.runtime))
 	set("child_location", d.child)
 	set("harness", d.res.Harness)
 	set("run_id", d.runID)
@@ -189,20 +190,20 @@ func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRe
 	resp := s.runSession(ctx, res.Kind, rr, &revoke)
 	d := decision{op: string(OpRunSession), res: res, child: childInCaller}
 	if rr != nil {
-		d.connection, d.argv, d.cwd, d.tier = rr.Connection, rr.Command, rr.CWD, rr.Tier
+		d.connection, d.argv, d.cwd, d.runtime = rr.Connection, rr.Command, rr.CWD, runtime.RuntimeMode(rr.Runtime)
 		if tmpl, err := s.template(ctx, rr.Connection); err == nil {
 			if b, ok := tmpl.Binding(); ok {
 				d.hosts = b.Hosts
 			}
 		}
-		if d.tier == "" {
-			d.tier = s.preferredTier(rr)
+		if d.runtime == "" {
+			d.runtime = s.selectRuntime(ctx, rr)
 		}
 	}
 	outcome := audit.OutcomeOK
 	if resp.OK && resp.Session != nil {
-		d.tier = resp.Session.Tier
-		if d.tier == TierAdapter {
+		d.runtime = runtime.RuntimeMode(resp.Session.Runtime)
+		if d.runtime == runtime.RuntimeAdapter {
 			d.hosts = []string{rr.Target}
 		}
 		d.runID = newRunID()

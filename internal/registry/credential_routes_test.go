@@ -87,7 +87,7 @@ auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/leaky/{{.Account}}"
 trust_level: 0
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 actions:
   %s:
     method: GET

@@ -58,7 +58,7 @@ func TestModesCmd_Text(t *testing.T) {
 	_ = root.Execute()
 
 	output := out.String()
-	if !strings.Contains(output, "gateway_typed") {
-		t.Errorf("expected 'gateway_typed' in modes output, got:\n%s", output)
+	if !strings.Contains(output, "gateway") {
+		t.Errorf("expected 'gateway' in modes output, got:\n%s", output)
 	}
 }

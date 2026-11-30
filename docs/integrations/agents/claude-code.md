@@ -177,7 +177,7 @@ When Claude Code needs to run a script that calls an API, use `keylatch run` as 
 
 ```bash
 # Claude Code invokes this — not raw credential access
-keylatch run --clean-env --runtime gateway_typed openrouter -- node my-script.js
+keylatch run --clean-env --runtime gateway openrouter -- node my-script.js
 ```
 
 The raw credential stays in the vault. The script receives a short-lived gateway token.

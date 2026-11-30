@@ -99,9 +99,9 @@ auth_placement:
 storage_path_tpl: "{{.Namespace}}/ai/` + name + `/{{.Account}}"
 trust_level: 3
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
   supported:
-    - gateway_typed
+    - gateway
 capabilities:
   - name: models.list
     description: List models

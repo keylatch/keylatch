@@ -31,7 +31,7 @@ func (s *Server) approver(p *partition) control.Approver {
 		},
 	}
 	return func(ctx context.Context, req control.ApprovalRequest) (string, error) {
-		return a.Approve(ctx, runapproval.Plan{Connection: req.Connection, Tier: string(req.Tier), Caller: string(req.Caller), Project: req.Project, Argv: req.Argv, Hosts: req.Hosts, TTL: req.TTL}, req.Notify)
+		return a.Approve(ctx, runapproval.Plan{Connection: req.Connection, Runtime: string(req.Runtime), Caller: string(req.Caller), Project: req.Project, Argv: req.Argv, Hosts: req.Hosts, TTL: req.TTL}, req.Notify)
 	}
 }
 

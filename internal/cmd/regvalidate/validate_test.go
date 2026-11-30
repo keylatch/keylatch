@@ -24,7 +24,7 @@ auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/test-provider/{{.Account}}"
 trust_level: 0
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 injection_rules:
   - env_var: TEST_API_KEY
     source: api_key
@@ -67,7 +67,7 @@ secret_fields:
 auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/test-provider/{{.Account}}"
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 `
 	path := writeTemp(t, incomplete)
 	err := regvalidate.ValidateTemplatePath(path)
@@ -109,7 +109,7 @@ auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/test-provider/{{.Account}}"
 trust_level: 0
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 `
 	path := writeTemp(t, withTODO)
 	err := regvalidate.ValidateTemplatePath(path)
@@ -132,7 +132,7 @@ auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/test-provider/{{.Account}}"
 trust_level: 0
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 # TODO: fill in later
 `
 	path := writeTemp(t, withBareTODO)

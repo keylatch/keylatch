@@ -120,8 +120,8 @@ func TestEveryDecisionProducesOneAuditEvent(t *testing.T) {
 		{"unserved verb", func() error { _, err := human.Exec(nil, "bogus", nil); return err }, audit.OutcomeDenied, "human", false},
 		{"bare run", func() error { _, err := human.Exec(nil, "run", []string{"x"}); return err }, audit.OutcomeDenied, "human", false},
 		{"nul byte", func() error { _, err := human.Exec(nil, "status", []string{"a\x00b"}); return err }, audit.OutcomeDenied, "human", false},
-		{"uncontained tier", func() error {
-			_, err := agentClient.RunSession(RunRequest{Connection: "openrouter", Command: []string{"sh", "-c", "x"}, Tier: TierRaw})
+		{"uncontained runtime", func() error {
+			_, err := agentClient.RunSession(RunRequest{Connection: "openrouter", Command: []string{"sh", "-c", "x"}, Runtime: "raw"})
 			return err
 		}, audit.OutcomeDenied, "agent", false},
 		{"unknown connection", func() error {
@@ -195,12 +195,12 @@ func TestEveryDecisionProducesOneAuditEvent(t *testing.T) {
 			session = e
 		}
 	}
-	for _, key := range []string{"tier", "child_location", "argv_sha256", "cwd_sha256", "connection", "run_id"} {
+	for _, key := range []string{"runtime", "child_location", "argv_sha256", "cwd_sha256", "connection", "run_id"} {
 		if session.Extra[key] == nil {
 			t.Errorf("session decision lacks %s: %+v", key, session.Extra)
 		}
 	}
-	if session.Extra["child_location"] != childInCaller || session.Extra["tier"] != string(TierGateway) {
+	if session.Extra["child_location"] != childInCaller || session.Extra["runtime"] != "gateway" {
 		t.Errorf("session decision = %+v", session.Extra)
 	}
 	exits := rec.byAction(audit.ActionRunExited)

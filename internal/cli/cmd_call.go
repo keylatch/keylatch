@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -16,6 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -24,6 +26,26 @@ import (
 
 // callAction is the capability policy sees for `keylatch call`.
 const callAction = "call"
+
+// callPolicyVerdict is the policy check `keylatch call` makes before it reads
+// the credential.
+func callPolicyVerdict(ctx context.Context, decide func(context.Context, enforce.Request) enforce.Decision, connection, namespace string, kind callerkind.Kind, unit string) enforce.Decision {
+	return decide(ctx, gatewayPolicyRequest(connection, namespace, callAction, kind, unit))
+}
+
+// gatewayPolicyRequest is the policy question for a use of a connection
+// that goes through the gateway path (`call` and the MCP proxy): it names
+// the gateway runtime, as the gateway handler does.
+func gatewayPolicyRequest(connection, namespace, action string, kind callerkind.Kind, unit string) enforce.Request {
+	return enforce.Request{
+		Connection: connection,
+		Action:     action,
+		Caller:     kind,
+		Unit:       unit,
+		Namespace:  namespace,
+		Runtime:    string(policy.RuntimeGateway),
+	}
+}
 
 // newCallCmd returns the `call` subcommand.
 //
@@ -177,13 +199,7 @@ Examples:
 
 			// Policy decides before the credential is read.
 			callerInfo := callerkind.Local(llmcontext.DefaultLookup, interactiveStdin())
-			if verdict := enforce.Decide(ctx, enforce.Request{
-				Connection: connectionName,
-				Action:     callAction,
-				Caller:     callerInfo.Kind,
-				Unit:       callerInfo.Unit,
-				Namespace:  namespace,
-			}); !verdict.Allow || verdict.ApprovalRequired {
+			if verdict := callPolicyVerdict(ctx, enforce.Decide, connectionName, namespace, callerInfo.Kind, callerInfo.Unit); !verdict.Allow || verdict.ApprovalRequired {
 				recordCallDenied(ctx, auditLog, connectionName, actionName, callerInfo.Kind, verdict.Reason)
 				printStructuredError(c, useJSON, "policy_denied", verdict.Reason, verdict.SafeFix)
 				os.Exit(exitcode.PolicyDeny)
@@ -196,8 +212,7 @@ Examples:
 				category = "ai"
 			}
 			var cred []byte
-			if len(tmpl.SecretFields) > 0 {
-				sf := tmpl.SecretFields[0]
+			if sf, ok := tmpl.CredentialField(); ok {
 				fieldPath := fmt.Sprintf("%s/%s/%s/%s", namespace, category, connectionName, sf.Name)
 				credBytes, _, readErr := store.Get(ctx, fieldPath)
 				if readErr != nil {

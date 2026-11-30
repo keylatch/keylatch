@@ -3,7 +3,7 @@
 fetch_data.py — Keylatch Python integration reference example.
 
 Run with:
-    keylatch run --clean-env --runtime gateway_typed openrouter -- python3 fetch_data.py
+    keylatch run --clean-env --runtime gateway openrouter -- python3 fetch_data.py
 
 This script demonstrates reading KEYLATCH_GATEWAY_URL and KEYLATCH_GATEWAY_TOKEN
 from the environment (injected by keylatch run) and calling an OpenRouter-compatible

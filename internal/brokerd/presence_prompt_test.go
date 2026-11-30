@@ -19,11 +19,11 @@ func TestPromptLineIsOneLineWithTheRequesterFirst(t *testing.T) {
 // out of the prompt: the part naming it is cut, the rest survives.
 func TestPromptLineKeepsTheOperationWhateverTheRequesterIsCalled(t *testing.T) {
 	who := "Requested by /Users/x/" + strings.Repeat("a", 900) + "/tool (pid 7), started by " + strings.Repeat("b", 900)
-	got := promptLine("policy.change", who+"\nAccept a policy of 3 file(s); it widens host callers to D4")
+	got := promptLine("policy.change", who+"\nAccept a policy of 3 file(s); it widens host callers to adapter")
 	if len(got) > promptMaxLen {
 		t.Fatalf("prompt is %d bytes", len(got))
 	}
-	for _, want := range []string{"Requested by /Users/x/", " - policy.change: Accept a policy of 3 file(s); it widens host callers to D4", "..."} {
+	for _, want := range []string{"Requested by /Users/x/", " - policy.change: Accept a policy of 3 file(s); it widens host callers to adapter", "..."} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("prompt lacks %q: %q", want, got)
 		}

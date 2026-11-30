@@ -32,13 +32,14 @@
 The `--runtime` flag is used with `keylatch run`.
 
 | Mode | LLM sessions | Description |
-|------|-------------|-------------|
-| `gateway_typed` | Allowed | Default. Credential injected via local typed gateway with schema validation. |
-| `gateway_sdk` | Allowed | SDK-compatible credential exchange through the gateway. |
+| `gateway` | Allowed | Default for API-key HTTP services. Credential injected via the local gateway with schema validation; SDK base URL and key variables as well when the template declares SDK routes. |
+| `gateway` | Allowed | SDK-compatible credential exchange through the gateway. |
 | `minted` | Allowed; the mint policy refuses agents | A scoped credential minted for the command and revoked on exit. |
-| `gateway_proxy` | Unavailable | Not in this release; `--runtime gateway_proxy` refuses. Use tier D3 or the GitHub App proxy ([Proxy](proxy.md)). |
+| `placeholder` | Allowed | Placeholders that keylatchd swaps for the real value toward the connection's own hosts (git, `gh`, npm, pip, cargo, docker). Served by keylatchd. |
+| `adapter` | Allowed | A protocol adapter or credential helper authenticates for the child (databases, git credential, ssh-agent). Served by keylatchd. |
+| `contained` | Policy and approval | The real value in a Keylatch sandbox. Only with `--runtime contained`; never selected automatically. |
 
-The gateway modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. No command prints a stored credential value.
+The `gateway`, `placeholder` and `adapter` modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. No command prints a stored credential value.
 
 ---
 
@@ -70,7 +71,7 @@ keylatch mcp proxy remote-docs --url https://mcp.example.com/mcp \
 
 The stdio proxy injects the connection's bound header credential without putting it in the agent configuration. `--namespace` selects the vault namespace. OAuth supports `refresh_token` and `client_credentials`; store the refresh token or client secret in the bound header field. `--oauth-token-url` overrides discovery and `--oauth-scope` selects the requested scope. Every OAuth endpoint must match the field's declared host bindings; redirects are refused. Rotated refresh tokens are saved before the new access token is used. Failed persistence refuses forwarding.
 
-The standard MCP server also exposes `keylatch_explain` with `provider`, optional `account`, `command`, optional `cwd` and `tier`. Prefer an argument array for `command` to preserve spaces within individual arguments. It evaluates the request as an agent without executing it or returning credential values.
+The standard MCP server also exposes `keylatch_explain` with `provider`, optional `account`, `command`, optional `cwd` and `runtime`. Prefer an argument array for `command` to preserve spaces within individual arguments. It evaluates the request as an agent without executing it or returning credential values.
 
 ### `keylatch setup`
 
@@ -175,8 +176,8 @@ Diagnose keylatch configuration and environment.
 keylatch doctor [--json] [--verbose] [--redact-paths] [--category <cats>] [--quiet] [--sandbox]
 ```
 
-`keylatch doctor --sandbox` instead reports what the host lets the contained tier (D5) do: user, mount, PID,
-network and cgroup namespaces, seccomp, Landlock and the cgroup leaf. It exits `2` when D5 cannot run, `1`
+`keylatch doctor --sandbox` instead reports what the host lets the contained runtime do: user, mount, PID,
+network and cgroup namespaces, seccomp, Landlock and the cgroup leaf. It exits `2` when the contained runtime cannot run, `1`
 when only an optional layer is missing and `0` otherwise. See [contained-runtime.md](contained-runtime.md).
 
 **Exit codes:**
@@ -269,10 +270,10 @@ keylatch explain schema
 
 | Flag | Description |
 |------|-------------|
-| `--json` | Output the versioned JSON document (`schema_version`, `decision`, `tier`, `child_location`, `approval`, `hosts`, `scope`, `rejected_tiers`, `residual_risk`) |
+| `--json` | Output the versioned JSON document (`schema_version`, `decision`, `runtime`, `child_location`, `approval`, `hosts`, `scope`, `rejected_runtimes`, `residual_risk`) |
 | `--actor` | Evaluate as this actor instead of the inferred one |
 | `--cwd` | (`run`) Evaluate for this working directory |
-| `--tier` | (`run`) Ask about one delivery tier, D1 to D6 |
+| `--runtime` | (`run`) Ask about one runtime: `gateway`, `placeholder`, `adapter` or `contained` |
 
 See [Host guards and keylatch explain](integrations/host-guards.md) for the schema and a guard hook example.
 
@@ -329,7 +330,7 @@ automatically picked up on next use.
 
 See [External Store References](./backends/external-references.md) for full documentation.
 
-**Custom connections** (`--provider custom`) declare their own binding: `--host`, `--slot`, `--env`, `--placeholder-prefix`, `--placeholder-min-length`. Creating or widening one is human-only and needs presence. `--test-url <https-url>` with `--expect <status>` (default 200) then sends one request through the placeholder tier carrying only a placeholder and fails unless the status matches, so a pass shows the stored value, the slots and the hosts agree. The URL must lie inside the declared hosts, and only a human can use the flag because the request carries the credential. `keylatch explain` reads the same binding for hosts and slots.
+**Custom connections** (`--provider custom`) declare their own binding: `--host`, `--slot`, `--env`, `--placeholder-prefix`, `--placeholder-min-length`. Creating or widening one is human-only and needs presence. `--test-url <https-url>` with `--expect <status>` (default 200) then sends one request through the placeholder runtime carrying only a placeholder and fails unless the status matches, so a pass shows the stored value, the slots and the hosts agree. The URL must lie inside the declared hosts, and only a human can use the flag because the request carries the credential. `keylatch explain` reads the same binding for hosts and slots.
 
 **Local-only fields**
 
@@ -618,16 +619,15 @@ keylatch run <connection> [--runtime <mode>] [--dry-run] [--json] [--clean-env] 
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--runtime` | `gateway_typed` | Runtime mode (see `keylatch modes`) |
+| `--runtime` | the template's mode | Runtime mode: `gateway`, `placeholder`, `adapter`, `minted` or `contained` (see `keylatch modes`). `placeholder`, `adapter` and `contained` are served through a running keylatchd. `adapter` runs the command against a protocol adapter (see [protocol adapters](protocol-adapters.md)). |
 | `--dry-run` | `false` | Show what would be injected and executed without running the command. Exits 0 if the plan is executable, non-zero otherwise (SecretNotFound=6, BootstrapMissing=7, RuntimeNotAvailable=5). |
 | `--json` | `false` | Output dry-run plan as JSON (requires `--dry-run`) |
 | `--clean-env` | `false` | Minimal child environment (PATH, HOME, USER, SHELL, TERM, LANG, and injected vars) |
 | `--extra <var>` | | Preserve a specific variable when using `--clean-env`. Repeatable. |
 | `--allow <prefix>` | | Allow an extra command prefix for this run only (blocked in LLM sessions). Repeatable. |
-| `--tier <D2..D5>` | | Delivery tier, served through a running keylatchd. `D4` runs the command against a protocol adapter (see [protocol adapters](protocol-adapters.md)). |
-| `--target <host:port>` | | `D4`: the database; must match the connection's adapter hosts. |
-| `--db-user <role>` | `postgres` | `D4`: the database role the adapter logs in as. |
-| `--database <name>` | `postgres` | `D4`: the database used when the client names none. |
+| `--target <host:port>` | | `adapter` runtime: the database; must match the connection's adapter hosts. |
+| `--db-user <role>` | `postgres` | `adapter` runtime: the database role the adapter logs in as. |
+| `--database <name>` | `postgres` | `adapter` runtime: the database used when the client names none. |
 
 **`--dry-run` behaviour**
 
@@ -644,13 +644,13 @@ When `--dry-run` is set, keylatch:
   "_schema": "v1",
   "plan": {
     "_schema": "v1",
-    "runtime": "gateway_typed",
+    "runtime": "gateway",
     "provider": "openrouter",
     "connection": "openrouter",
     "env_added": [
       "KEYLATCH_GATEWAY_URL=<resolved: http://127.0.0.1:7878>",
       "KEYLATCH_GATEWAY_TOKEN=<would-be-issued scope:openrouter.*, ttl:1h>",
-      "KEYLATCH_RUNTIME=gateway_typed"
+      "KEYLATCH_RUNTIME=gateway"
     ],
     "env_stripped": ["KEYLATCH_GATEWAY_TOKEN"],
     "argv": ["node", "script.js"],
@@ -663,7 +663,7 @@ When `--dry-run` is set, keylatch:
 ```
 
 Fields:
-- `runtime` — chosen mode name (e.g. `"gateway_typed"`)
+- `runtime` — chosen mode name (e.g. `"gateway"`)
 - `provider` — provider/connection identifier
 - `connection` — connection identifier (same as provider in current MVP)
 - `env_added` — list of env var assignments that would be made (values are redacted placeholders for sensitive vars; gateway token shown as `<would-be-issued scope:..., ttl:...>`)
@@ -678,7 +678,7 @@ Fields:
 keylatch run openrouter -- node script.js
 keylatch run openrouter --dry-run -- node script.js
 keylatch run openrouter --dry-run --json -- node script.js
-keylatch run openrouter --runtime gateway_sdk -- python main.py
+keylatch run openrouter --runtime gateway -- python main.py
 keylatch run aws --runtime minted -- aws s3 ls
 keylatch run openrouter --clean-env -- node script.js
 keylatch run openrouter --clean-env --extra DATABASE_URL -- node script.js
@@ -697,9 +697,9 @@ error[<Class>]: <provider> + <mode>: <reason>. <fix-hint>
 Examples:
 
 ```
-error[RuntimeNotAvailable]: anthropic + gateway_typed: gateway is not running. Try: keylatch gateway up
-error[SecretNotFound]: openrouter + gateway_typed: no credential found for this connection. Try: keylatch connect openrouter --field api_key=@prompt
-error[RuntimeNotAvailable]: openrouter + gateway_sdk: failed to mint session token. Run: keylatch doctor --category runtime
+error[RuntimeNotAvailable]: anthropic + gateway: gateway is not running. Try: keylatch gateway up
+error[SecretNotFound]: openrouter + gateway: no credential found for this connection. Try: keylatch connect openrouter --field api_key=@prompt
+error[RuntimeNotAvailable]: openrouter + gateway: failed to mint session token. Run: keylatch doctor --category runtime
 ```
 
 **Exit codes for runtime errors**
@@ -1276,7 +1276,7 @@ keylatch policy import <dir>
 keylatch policy export <dir> [--force]
 keylatch policy check <connection> --as agent|host|service|human [--runtime <r>] [--action <a>] [--json]
 keylatch policy check <actor> <connection> [-- <cmd...>] [--capability <cap>] [--json]
-keylatch policy allow <connection> --as agent|host|service|human [--tier D3[,D4]] [--runtime <r>] [--ttl <duration>]
+keylatch policy allow <connection> --as agent|host|service|human [--runtime placeholder[,adapter]] [--ttl <duration>]
 keylatch policy allow <actor> <connection> [--capability <cap>] [--command <cmd>] [--ttl <duration>]
 keylatch policy deny <connection> --as agent|host|service|human
 keylatch policy list [--json]
@@ -1291,13 +1291,13 @@ allows. A connection policy document names the caller kinds that may use a
 connection; a kind it does not name is denied.
 
 `allow <connection> --as <kind>` sets the connection's document to allow that
-caller kind, creating the document if there is none. `--tier` adds delivery
-tiers (D1 to D6) to the ones the kind already has, which are its defaults when
-the entry names none; `--runtime` adds a runtime and `--ttl` sets the session
+caller kind, creating the document if there is none. `--runtime` adds runtimes
+(gateway, placeholder, adapter, minted, contained) to the ones the kind already
+has, which are its defaults when the entry names none; `--ttl` sets the session
 cap. Whatever the flags do not set (executables, units, approval, request cap)
 stays as it is, and the command prints what it kept. It is how a host caller, a
 process outside any agent scope that the default policy denies, gets access:
-`keylatch policy allow npm --as host --tier D3`. With the system broker
+`keylatch policy allow npm --as host --runtime placeholder`. With the system broker
 installed the change is made to the broker's signed policy, against the policy
 it was read from (a change accepted in between makes the command stop and ask
 you to run it again), and the presence prompt lists what it widens; `deny` does

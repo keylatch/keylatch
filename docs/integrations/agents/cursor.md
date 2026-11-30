@@ -130,7 +130,7 @@ Status: the hook schemas and deny contracts above follow the vendors' published 
 
 ```bash
 # Run a script with Keylatch-managed credentials
-keylatch run --clean-env --runtime gateway_typed openrouter -- python3 my_script.py
+keylatch run --clean-env --runtime gateway openrouter -- python3 my_script.py
 
 # Dry-run to confirm what would be injected
 keylatch run --dry-run openrouter -- python3 my_script.py

@@ -7,7 +7,7 @@ function makeApproval(expiresInSeconds = 300): Approval {
     token: 'test-token-abc',
     connection: 'my-openrouter',
     actor: 'agent',
-    capability: 'run:D5',
+    capability: 'run:contained',
     summary: 'Command: ["deploy"]\nHosts: ["example.test"]',
     request_hash: 'request-hash',
     digest: 'b'.repeat(64),

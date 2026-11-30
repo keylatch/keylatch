@@ -62,7 +62,7 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			"rotated_to": "/path/to/log.1", "rotated_from": "/path/to/log.1",
 			"prev_file_hmac": "abcdef0123456789",
 			// child-env hygiene keys.
-			"runtime":       "gateway_typed",
+			"runtime":       "gateway",
 			"stripped_vars": "KEYLATCH_BACKEND", "clean_env": false,
 			"preserved_vars": "PATH,HOME", "stripped_count": 5,
 			// sandbox action keys.

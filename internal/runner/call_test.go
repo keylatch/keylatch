@@ -29,8 +29,8 @@ func registerCallTestProvider(t *testing.T, slug string, actions map[string]temp
 		StoragePathTpl: "default/test/" + slug + "/default",
 		TrustLevel:     registry.TrustLocalOnly,
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 		SecretFields: []registry.SecretField{
 			{Name: "api_key", Required: true, Sensitive: true},

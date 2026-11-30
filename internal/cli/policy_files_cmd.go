@@ -430,30 +430,22 @@ func setCallerRule(c *cobra.Command, change, connection string, kind callerkind.
 
 // allowedRule returns the entry that allows a caller kind after an allow with
 // the given flags. Everything the flags do not set stays as it is in the
-// existing entry: executables, units, approval, request cap, and any ttl or
-// runtimes not named. Tiers are added to the ones the kind already had, which
-// are its defaults when the entry named none. The notes list what was kept.
-func allowedRule(kind callerkind.Kind, tiers, runtimes []string, ttl string) func(connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
+// existing entry: executables, units, approval, request cap, and any ttl. The
+// runtimes named are added to the ones the kind already had, which are its
+// defaults when the entry named none. The notes list what was kept.
+func allowedRule(kind callerkind.Kind, runtimes []string, ttl string) func(connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
 	return func(old connpolicy.CallerRule) (connpolicy.CallerRule, []string) {
 		rule := old
 		rule.Allow = true
 		var notes []string
-		if len(tiers) > 0 {
-			have := old.Tiers
-			if old.Allow && len(have) == 0 {
-				have = connpolicy.DefaultTiers(kind)
-			}
-			rule.Tiers = nil
-			for _, t := range connpolicy.AllTiers {
-				if slices.Contains(have, t) || slices.Contains(tiers, t) {
-					rule.Tiers = append(rule.Tiers, t)
-				}
-			}
-		}
 		if len(runtimes) > 0 {
-			rule.Runtimes = slices.Clone(old.Runtimes)
-			for _, r := range runtimes {
-				if !slices.Contains(rule.Runtimes, r) {
+			have := old.Runtimes
+			if old.Allow && len(have) == 0 {
+				have = connpolicy.DefaultRuntimes(kind)
+			}
+			rule.Runtimes = nil
+			for _, r := range connpolicy.AllRuntimes {
+				if slices.Contains(have, r) || slices.Contains(runtimes, r) {
 					rule.Runtimes = append(rule.Runtimes, r)
 				}
 			}
@@ -481,9 +473,6 @@ func allowedRule(kind callerkind.Kind, tiers, runtimes []string, ttl string) fun
 		}
 		if len(runtimes) == 0 && len(old.Runtimes) > 0 {
 			notes = append(notes, "runtimes "+strings.Join(old.Runtimes, ","))
-		}
-		if len(tiers) == 0 && len(old.Tiers) > 0 {
-			notes = append(notes, "tiers "+strings.Join(old.Tiers, ","))
 		}
 		return rule, notes
 	}

@@ -438,7 +438,7 @@ func (b *Broker) writeUserFile(t *testing.T, path, content string) {
 // WritePolicy initializes the user's policy and writes the connection policy
 // document the broker adopts. Under the broker the classifier never answers
 // human and the default policy denies host callers, so a run needs a document
-// that allows the caller class and tier it uses. Call it before Adopt.
+// that allows the caller class and runtime it uses. Call it before Adopt.
 func (b *Broker) WritePolicy(t *testing.T, connection, document string) {
 	t.Helper()
 	if res := b.AsUser(t, installedKeylatch(), "policy", "init"); res.Code != 0 {

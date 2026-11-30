@@ -81,16 +81,16 @@ func TestExamplePolicyDocumentsDecideThroughEnforce(t *testing.T) {
 	decide := func(connection string, kind callerkind.Kind, runtime, unit string) enforce.Decision {
 		return e.Decide(context.Background(), enforce.Request{Connection: connection, Caller: kind, Runtime: runtime, Unit: unit})
 	}
-	assert.True(t, decide("openrouter", callerkind.Agent, "gateway_typed", "").Allow)
+	assert.True(t, decide("openrouter", callerkind.Agent, "gateway", "").Allow)
 	assert.False(t, decide("openrouter", callerkind.Agent, "minted", "").Allow, "an agent gets the gateway runtimes only")
-	assert.False(t, decide("openrouter", callerkind.Host, "gateway_typed", "").Allow)
+	assert.False(t, decide("openrouter", callerkind.Host, "gateway", "").Allow)
 	assert.True(t, decide("stripe", callerkind.Human, "", "").Allow)
-	assert.False(t, decide("stripe", callerkind.Agent, "gateway_typed", "").Allow)
-	assert.True(t, decide("vercel", callerkind.Service, "gateway_typed", "deploy.service").Allow)
-	assert.False(t, decide("vercel", callerkind.Service, "gateway_typed", "other.service").Allow)
+	assert.False(t, decide("stripe", callerkind.Agent, "gateway", "").Allow)
+	assert.True(t, decide("vercel", callerkind.Service, "gateway", "deploy.service").Allow)
+	assert.False(t, decide("vercel", callerkind.Service, "gateway", "other.service").Allow)
 	assert.False(t, decide("vercel", callerkind.Human, "", "").Allow)
 	assert.True(t, decide("anything-else", callerkind.Human, "", "").Allow, "the fallback lets a human use any connection")
-	assert.False(t, decide("anything-else", callerkind.Agent, "gateway_typed", "").Allow)
+	assert.False(t, decide("anything-else", callerkind.Agent, "gateway", "").Allow)
 }
 
 // TestReadmeBackendTable keeps the README backend table identical to the

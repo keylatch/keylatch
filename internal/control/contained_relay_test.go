@@ -36,7 +36,7 @@ func (h *relayHarness) run(t *testing.T, in string, daemon func(r *bufio.Reader,
 		defer func() { _ = far.Close() }()
 		daemon(bufio.NewReader(far), far)
 	}()
-	req := Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Tier: TierContained, Command: []string{"make"}}}
+	req := Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Runtime: "contained", Command: []string{"make"}}}
 	code := relayContained(context.Background(), near, req, nil, IO{In: strings.NewReader(in), Out: &h.out, ErrOut: &h.errOut})
 	_ = near.Close()
 	<-done
@@ -69,7 +69,7 @@ func TestRelayContainedStreamsAnApprovedRunBothWays(t *testing.T) {
 	code := h.run(t, "typed input", func(r *bufio.Reader, conn net.Conn) {
 		readRequest(t, r)
 		_ = writeFrame(conn, Response{More: true, Stderr: []byte("waiting for approval\n")})
-		_ = writeFrame(conn, Response{More: true, Session: &Session{Tier: TierContained, RunID: "run-1"}})
+		_ = writeFrame(conn, Response{More: true, Session: &Session{Runtime: "contained", RunID: "run-1"}})
 		_ = writeFrame(conn, Response{More: true, Stdout: []byte("out-1 ")})
 		_ = writeFrame(conn, Response{More: true, Stderr: []byte("err-1\n")})
 		for {

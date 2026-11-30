@@ -1,5 +1,5 @@
 // Command containedd is a control-socket daemon for the containment tests of
-// tier D5. It runs the real sandbox launcher with a fixed credential and sends
+// the contained runtime. It runs the real sandbox launcher with a fixed credential and sends
 // every egress connection to one local server, so no provider is contacted.
 package main
 

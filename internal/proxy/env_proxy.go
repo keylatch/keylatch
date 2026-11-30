@@ -2,7 +2,7 @@ package proxy
 
 import "strings"
 
-// keylatchProxyEnvVars are the env vars injected for gateway_proxy runtime.
+// keylatchProxyEnvVars are the env vars injected for the placeholder listener.
 var keylatchProxyEnvVars = []string{
 	"KEYLATCH_GATEWAY_URL",
 	"KEYLATCH_SESSION_TOKEN",
@@ -18,7 +18,7 @@ var keylatchProxyEnvVars = []string{
 // process must present it back to the proxy listener as
 // "Proxy-Authorization: Bearer <sessionToken>" on every request; requests
 // without a valid token are rejected with 401. Callers (see
-// internal/runner/driver_proxy.go) obtain this value via
+// the placeholder session code) obtain this value via
 // (*proxy.Server).EnsureToken() — it is NOT the gateway-token-store JWT
 // minted for audit/revocation tracking, which is a separate concern.
 //
@@ -44,7 +44,7 @@ func EnvInject(baseEnv []string, proxyAddr, sessionToken, caPath string) []strin
 		result = InjectCAEnv(result, caPath, true)
 	}
 
-	result = append(result, "KEYLATCH_RUNTIME=gateway_proxy")
+	result = append(result, "KEYLATCH_RUNTIME=placeholder")
 	return result
 }
 

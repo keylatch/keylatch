@@ -361,7 +361,7 @@ func checkNoConnections(env llmcontext.Lookup) Check {
 
 // checkGatewayRunning reports whether the gateway is running.
 //
-// The gateway is an optional runtime feature (gateway_typed mode) —
+// The gateway is an optional runtime feature (gateway runtime) —
 // most installs never start it, so "gateway not running" no longer sets
 // Warn (which forced doctor's exit code to 1 on every normal install that
 // hasn't opted into the gateway). A stale PID file (process no longer
@@ -377,7 +377,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 				Section: "daemon",
 				OK:      true,
 				Detail:  "gateway is not running (gateway.pid not found; optional feature)",
-				Fix:     "Run `keylatch gateway up` to enable gateway_typed runtime mode.",
+				Fix:     "Run `keylatch gateway up` to enable the gateway runtime.",
 				Tags:    []string{"gateway"},
 			}
 		}
@@ -388,7 +388,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 				Section: "daemon",
 				OK:      true,
 				Detail:  "gateway is not running (empty gateway.pid; optional feature)",
-				Fix:     "Run `keylatch gateway up` to enable gateway_typed runtime mode.",
+				Fix:     "Run `keylatch gateway up` to enable the gateway runtime.",
 				Tags:    []string{"gateway"},
 			}
 		}

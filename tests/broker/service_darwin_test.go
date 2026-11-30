@@ -223,7 +223,7 @@ func TestMacServiceCredentials(t *testing.T) {
 	allowSudo(t, b)
 
 	b.SeedUserStore(t, macSvcConnection, macSvcValue, "api.service-test.example", "")
-	b.WritePolicy(t, macSvcConnection, `{"schema_version":2,"connection":"`+macSvcConnection+`","default":"deny","callers":{"host":{"allow":true,"tiers":["D2"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	b.WritePolicy(t, macSvcConnection, `{"schema_version":2,"connection":"`+macSvcConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())
 	}

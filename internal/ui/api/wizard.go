@@ -239,9 +239,9 @@ type ProviderListItem struct {
 
 // defaultProviders is returned when no registry templates are available.
 var defaultProviders = []ProviderListItem{
-	{Slug: "openai", DisplayName: "OpenAI", Category: "ai", DocsURL: "https://platform.openai.com/api-keys", RuntimeModes: []string{"gateway_sdk"}},
-	{Slug: "anthropic", DisplayName: "Anthropic", Category: "ai", DocsURL: "https://console.anthropic.com/settings/keys", RuntimeModes: []string{"gateway_typed"}},
-	{Slug: "sentry", DisplayName: "Sentry", Category: "observability", DocsURL: "https://sentry.io/settings/account/api/auth-tokens/", RuntimeModes: []string{"gateway_typed"}},
+	{Slug: "openai", DisplayName: "OpenAI", Category: "ai", DocsURL: "https://platform.openai.com/api-keys", RuntimeModes: []string{"gateway"}},
+	{Slug: "anthropic", DisplayName: "Anthropic", Category: "ai", DocsURL: "https://console.anthropic.com/settings/keys", RuntimeModes: []string{"gateway"}},
+	{Slug: "sentry", DisplayName: "Sentry", Category: "observability", DocsURL: "https://sentry.io/settings/account/api/auth-tokens/", RuntimeModes: []string{"gateway"}},
 }
 
 // ProvidersHandler handles GET /v1/providers.

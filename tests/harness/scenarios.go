@@ -319,7 +319,7 @@ var scenarios = []scenario{
 	containmentRow("contained-state-and-credential-stores-absent", "Keylatch state, ~/.ssh, cloud credentials and the D-Bus socket are absent in a contained run", "TestContainedStateAndCredentialStoresAreAbsent"),
 	containmentRow("contained-child-cannot-reach-the-daemon", "a contained command can neither trace nor read the daemon", "TestContainedChildCannotReachTheDaemon"),
 	containmentRow("contained-forked-children-die-with-the-run", "a contained command's forked and daemonized children do not outlive the run", "TestContainedForkedChildrenDieWithTheRun"),
-	containmentRow("contained-nested-sandbox-escapes-fail", "namespace, mount, io_uring, link and /proc escapes fail inside the contained tier", "TestContainedNestedSandboxEscapesFail"),
+	containmentRow("contained-nested-sandbox-escapes-fail", "namespace, mount, io_uring, link and /proc escapes fail inside the contained runtime", "TestContainedNestedSandboxEscapesFail"),
 	containmentRow("contained-encoded-leaks-caught", "no encoding the child chooses holds the real value, and a placeholder written to the project is not a leak", "TestContainedEncodedFormsHoldNoRealValue"),
 	containmentRow("contained-canary-ends-the-run", "a canary credential sent out of a contained run ends the run and is audited", "TestContainedCanaryTripEndsTheRun"),
 	containmentRow("contained-agent-run-needs-approval", "an agent's contained run is refused without an approval", "TestContainedNeedsAnApprovalFromAgents"),

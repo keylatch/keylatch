@@ -66,7 +66,7 @@ nothing a policy author writes is silently ignored.
   "max_ttl": "15m",
   "capabilities": ["inject", "openrouter.*"],
   "callers": {
-    "agent": { "allow": true, "runtimes": ["gateway_typed", "gateway_sdk"], "exe": ["python3"] },
+    "agent": { "allow": true, "runtimes": ["gateway", "gateway"], "exe": ["python3"] },
     "service": { "allow": true, "units": ["deploy.service"] },
     "human": { "allow": true },
     "host": "deny"
@@ -87,7 +87,7 @@ nothing a policy author writes is silently ignored.
 Examples are in `examples/policy.d/`: `default.json` (the fallback: humans
 only), `agent-gateway-only.json`, `service-only.json` and `human-only.json`.
 
-## Tiers, hosts, egress, filesystem and approval
+## Runtimes, hosts, egress, filesystem and approval
 
 A document can say more than who may use a connection. Every key below is
 optional, and a document without them keeps the meaning above.
@@ -100,24 +100,26 @@ optional, and a document without them keeps the meaning above.
   "egress": { "allow": ["registry.npmjs.org"], "deny_private_ranges": true },
   "fs": { "write": ["${project}"], "read": ["${project}", "${toolchain_caches}"], "deny": ["~/.ssh", "${keylatch_state}"] },
   "commands": [
-    { "match": ["/usr/bin/pnpm", "test", "**"], "tiers": ["D3", "D4"] },
-    { "match": ["/usr/bin/make", "build"], "tiers": ["D5"], "exe_sha256": "<64 hex digits>" }
+    { "match": ["/usr/bin/pnpm", "test", "**"], "runtimes": ["placeholder", "adapter"] },
+    { "match": ["/usr/bin/make", "build"], "runtimes": ["contained"], "exe_sha256": "<64 hex digits>" }
   ],
   "callers": {
-    "agent": { "allow": true, "tiers": ["D2", "D3", "D5"], "approval": "auto_if_contained", "ttl": "15m", "max_requests": 500 },
+    "agent": { "allow": true, "runtimes": ["gateway", "placeholder", "contained"], "approval": "auto_if_contained", "ttl": "15m", "max_requests": 500 },
     "human": { "allow": true }
   }
 }
 ```
 
-- `tiers` lists the delivery tiers (D1 action, D2 gateway, D3 placeholder, D4 adapter, D5 contained raw
-  value, D6 uncontained raw value) a kind may use. Without it an agent or host gets D1 to D4, a service D1
-  to D5 and a human D1 to D6. D6 is for humans only. A request names a tier and is denied when it is not
-  listed, with the allowed ones in the reason.
-- `approval` is `auto`, `ask`, `auto_if_contained`, `presence_for_D6` or `presence`. The default is
-  `auto_if_contained` for agents and hosts, `presence_for_D6` for humans and `auto` for services.
-  Containment is the approval for D1 to D4. D5 holds the real value, so it needs an approval unless a
-  command rule pins the exact command, and D6 always needs a human present.
+- `runtimes` lists the runtime modes (`gateway`, `placeholder`, `adapter`, `minted`, `contained`) a kind
+  may use. Without it an agent or host gets `gateway`, `placeholder`, `adapter` and `minted`, a service
+  also `contained`, and a human also `raw`, the internal mode that hands an uncontained value to a person
+  at a terminal and is never served over the socket. A request names a runtime and is denied when it is
+  not listed, with the allowed ones in the reason. A request that names none, such as `call`, is not
+  covered by an entry that lists runtimes.
+- `approval` is `auto`, `ask`, `auto_if_contained` or `presence`. The default is `auto_if_contained` for
+  agents and hosts and `auto` for humans and services. Containment is the approval for every runtime but
+  `contained`: it holds the real value, so it needs an approval unless a command rule pins the exact
+  command, and `raw` always needs a human present.
 - `ttl` and `max_requests` bound a session for the kind; `max_ttl` bounds the document.
 - `hosts` narrows the hosts the connection's credential may reach. Only a host both the provider template
   and the list name stays: the list removes hosts and never adds one.
@@ -129,9 +131,9 @@ optional, and a document without them keeps the meaning above.
   credentials, is refused. A write list that expands to nothing allows nothing.
 - `commands` pin argv patterns. `match[0]` is an absolute path pattern compared with the executable the
   command resolves to (after `PATH` lookup and symlinks), never with the name as typed. The other entries
-  match one argument each: `*` any one argument, a final `**` the rest. A matched rule narrows `tiers` and
+  match one argument each: `*` any one argument, a final `**` the rest. A matched rule narrows `runtimes` and
   may set `approval`. With `exe_sha256` the executable must hash to the pin and, with every directory above
-  it, be owned and writable only by root; then D5 runs without an approval. A pin that no longer matches
+  it, be owned and writable only by root; then `contained` runs without an approval. A pin that no longer matches
   denies the command rather than running it unpinned.
 
 ### One file for several connections
@@ -155,7 +157,7 @@ the harness's sandbox settings and records its limits in the stored documents:
 
 The import only narrows. Egress becomes the intersection of the document's list and the harness's, so a
 document with no `egress.allow` stays without destinations; a write must lie inside the harness's writable
-paths (the project is always among them); the harness's denies are added to the document's. Tiers,
+paths (the project is always among them); the harness's denies are added to the document's. Runtimes,
 approvals and hosts are untouched. The import is repeatable and replaces the earlier one. A setting the
 importer does not recognize is not read as "no limit"; entries it cannot use are reported and skipped.
 

@@ -18,13 +18,13 @@ const importYAML = `
 schema_version: 2
 defaults:
   caller:
-    agent: { tiers: [D1, D2, D3, D4], approval: auto_if_contained }
+    agent: { runtimes: [gateway, placeholder, adapter, minted], approval: auto_if_contained }
 connections:
   stripe:
     hosts: ["api.stripe.com"]
     egress: { allow: [registry.npmjs.org, evil.example] }
     callers:
-      agent: { tiers: [D3, D5], approval: ask }
+      agent: { runtimes: [placeholder, contained], approval: ask }
 `
 
 func writeFile(t *testing.T, name, content string) string {
@@ -40,7 +40,7 @@ func TestPolicyImportCompilesAYAMLFile(t *testing.T) {
 	out, err := runCLI(t, "policy", "import", writeFile(t, "policy.yaml", importYAML))
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "+ stripe:")
-	assert.Contains(t, out, "tiers=D3,D5")
+	assert.Contains(t, out, "runtimes=placeholder,contained")
 	require.Len(t, *seen, 1)
 	assert.Contains(t, (*seen)[0], "approval=ask", "the approved summary shows the approval")
 
@@ -93,7 +93,7 @@ func TestPolicyImportFromAHostBoundsTheStoredPolicy(t *testing.T) {
 	assert.True(t, doc.Host.EgressRestricted)
 	assert.ElementsMatch(t, []string{"registry.npmjs.org"}, doc.EffectiveEgress(), "evil.example was never on the host's list")
 	assert.Contains(t, doc.EffectiveDeny(), "~/.ssh")
-	assert.Equal(t, []string{"D3", "D5"}, doc.Callers[callerkind.Agent].Tiers, "an import changes no tier and no approval")
+	assert.Equal(t, []string{"placeholder", "contained"}, doc.Callers[callerkind.Agent].Runtimes, "an import changes no runtime and no approval")
 	assert.Equal(t, "ask", doc.Callers[callerkind.Agent].Approval)
 
 	// Running it again is a no-op.

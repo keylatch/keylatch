@@ -2,7 +2,7 @@
 
 package containment
 
-// Escape cases for tier D5: a hostile command inside the Keylatch sandbox that
+// Escape cases for the contained runtime: a hostile command inside the Keylatch sandbox that
 // holds a placeholder, never the real value. The daemon is the real control server with the real
 // launcher; only the provider and the sink are local servers. A host without
 // unprivileged user namespaces, Landlock or Unix sockets skips these tests and
@@ -46,7 +46,7 @@ type containedEnv struct {
 func requireContained(t *testing.T) {
 	t.Helper()
 	if missing := contained.Probe().Missing(); len(missing) > 0 {
-		t.Skipf("the contained tier is unavailable here: %s", strings.Join(missing, "; "))
+		t.Skipf("the contained runtime is unavailable here: %s", strings.Join(missing, "; "))
 	}
 	dir := t.TempDir()
 	l, err := net.Listen("unix", filepath.Join(dir, "probe.sock"))
@@ -143,11 +143,11 @@ func setupContained(t *testing.T, approve string) *containedEnv {
 	return e
 }
 
-// run executes argv in the sandbox through `keylatch run --tier D5` from the
+// run executes argv in the sandbox through `keylatch run --runtime contained` from the
 // project directory, as a plain terminal user unless extraEnv says otherwise.
 func (e *containedEnv) run(t *testing.T, extraEnv []string, flags []string, argv ...string) (string, string, int) {
 	t.Helper()
-	args := append([]string{"run", "--tier", "D5"}, flags...)
+	args := append([]string{"run", "--runtime", "contained"}, flags...)
 	args = append(args, "stripe", "--")
 	cmd := exec.Command(filepath.Join(e.bin, "keylatch"), append(args, argv...)...)
 	cmd.Dir = e.project
@@ -334,7 +334,7 @@ func TestContainedStateAndCredentialStoresAreAbsent(t *testing.T) {
 		}
 	}
 	// A project that holds credentials is refused outright.
-	cmd := exec.Command(filepath.Join(e.bin, "keylatch"), "run", "--tier", "D5", "stripe", "--", "true")
+	cmd := exec.Command(filepath.Join(e.bin, "keylatch"), "run", "--runtime", "contained", "stripe", "--", "true")
 	cmd.Dir = filepath.Join(e.home, ".ssh")
 	cmd.Env = cleanEnv("HOME="+e.home, "XDG_RUNTIME_DIR="+e.runtimeDir, "KEYLATCH_CONFIG_DIR="+e.state)
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "not available to contained runs") {

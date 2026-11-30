@@ -12,7 +12,7 @@ This guide shows three patterns for using Keylatch in Python scripts. All patter
 ```bash
 keylatch setup                # first-time setup
 keylatch connect <provider>   # store the credential you want to use
-keylatch gateway up --detach  # required for gateway_typed (default) mode
+keylatch gateway up --detach  # required for gateway (default) mode
 ```
 
 ---
@@ -76,7 +76,7 @@ except urllib.error.URLError as exc:
 **Run it:**
 
 ```bash
-keylatch run --clean-env --runtime gateway_typed openrouter -- python3 call_api.py
+keylatch run --clean-env --runtime gateway openrouter -- python3 call_api.py
 ```
 
 **With requests library (if installed):**
@@ -124,7 +124,7 @@ from typing import Generator
 def keylatch_gateway(
     provider: str,
     *,
-    runtime: str = "gateway_typed",
+    runtime: str = "gateway",
     extra_env: dict[str, str] | None = None,
 ) -> Generator[dict[str, str], None, None]:
     """

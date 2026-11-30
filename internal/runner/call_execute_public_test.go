@@ -59,7 +59,7 @@ func TestExecuteAction_CustomHeaderWithoutScheme(t *testing.T) {
 		Category:       "test",
 		AuthPlacement:  registry.AuthPlacement{In: "header", Name: "X-Api-Key"},
 		TrustLevel:     registry.TrustLocalOnly,
-		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGatewayTyped, Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped}},
+		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGateway, Supported: []registry.RuntimeMode{registry.RuntimeGateway}},
 		SecretFields:   []registry.SecretField{{Name: "api_key", Required: true, Sensitive: true}},
 		Actions:        map[string]template.Action{"ping": {Method: "GET", Path: "/ping"}},
 	})

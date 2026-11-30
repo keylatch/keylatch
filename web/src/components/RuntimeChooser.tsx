@@ -8,22 +8,33 @@ interface RuntimeOption {
   description: string
 }
 
-// Only supported modes are rendered. "unrestricted"/"direct_run" are NEVER included.
+// Only the five user-facing modes are rendered. "unrestricted"/"direct_run" and
+// the internal raw mode are NEVER included.
 const RUNTIME_OPTIONS: RuntimeOption[] = [
   {
-    mode: 'gateway_typed',
-    label: 'Gateway (typed)',
-    description: 'Route credentials through the local typed gateway.',
+    mode: 'gateway',
+    label: 'Gateway',
+    description: 'The command gets a session token for the local gateway; the provider key stays in the gateway.',
   },
   {
-    mode: 'gateway_classic',
-    label: 'Gateway (classic)',
-    description: 'Route credentials through the classic gateway.',
+    mode: 'placeholder',
+    label: 'Placeholder',
+    description: "The command holds placeholders that keylatchd replaces toward the connection's own hosts.",
   },
   {
-    mode: 'absent',
-    label: 'Absent',
-    description: 'Credentials are not injected (read-only mode).',
+    mode: 'adapter',
+    label: 'Adapter',
+    description: 'A protocol adapter or credential helper authenticates for the command (databases, git, docker).',
+  },
+  {
+    mode: 'minted',
+    label: 'Minted',
+    description: 'A short-lived credential is minted for the command and revoked when it exits.',
+  },
+  {
+    mode: 'contained',
+    label: 'Contained',
+    description: 'The real value is in a sandboxed process. Last resort; needs policy and approval.',
   },
 ]
 

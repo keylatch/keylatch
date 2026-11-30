@@ -24,7 +24,7 @@ describe("receipt-share worker", () => {
       timestamp: "2026-05-16T12:00:00Z",
       exit_code_class: "success",
       provider_name: "openai",
-      runtime_mode: "gateway_typed",
+      runtime_mode: "gateway",
       agent_name: "claude",
     });
     const req = new Request("https://share.keylatch.dev/v1/receipts", {
@@ -60,7 +60,7 @@ describe("receipt-share worker", () => {
       timestamp: "2026-05-16T12:00:00Z",
       exit_code_class: "success",
       provider_name: "openai",
-      runtime_mode: "gateway_typed",
+      runtime_mode: "gateway",
       agent_name: "claude",
     }));
     const req = new Request("https://share.keylatch.dev/r/testid123");

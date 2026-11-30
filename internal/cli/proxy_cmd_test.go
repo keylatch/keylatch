@@ -3,15 +3,14 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/keylatch/keylatch/internal/gateway"
 )
@@ -240,119 +239,18 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-// TestSecurityRegression_ProxyUpRejectsUnsupported verifies that
-// `proxy up` refuses immediately (gateway_proxy is unavailable) —
-// no listener bound, no PID/state file written, no fake-healthy state
-// published.
-func TestSecurityRegression_ProxyUpRejectsUnsupported(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("KEYLATCH_CONFIG_DIR", dir)
-
-	port := freePort(t)
-	pidPath := proxyPIDPathFromDir(dir)
-
-	cmd := newProxyUpCmd()
-	var out, errOut bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{fmt.Sprintf("--port=%d", port)})
-
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("expected proxy up to refuse; got nil error")
+// TestProxyHasNoUpCommand verifies that the proxy listener is not started by a
+// `proxy up` command: the placeholder runtime serves it, and the command group
+// keeps down, status, ca and token.
+func TestProxyHasNoUpCommand(t *testing.T) {
+	var names []string
+	for _, c := range newProxyCmdFull().Commands() {
+		names = append(names, c.Name())
 	}
-	var cliErr *CLIError
-	if !errors.As(err, &cliErr) {
-		t.Fatalf("expected *CLIError, got %T: %v", err, err)
+	sort.Strings(names)
+	if strings.Join(names, ",") != "ca,down,status,token" {
+		t.Fatalf("proxy subcommands = %v", names)
 	}
-	if cliErr.Class != "RuntimeNotAvailable" {
-		t.Errorf("expected Class=RuntimeNotAvailable, got %q", cliErr.Class)
-	}
-	if !strings.Contains(cliErr.Message, ErrProxyUnsupported.Error()) {
-		t.Errorf("expected message to mention proxy unsupported, got %q", cliErr.Message)
-	}
-
-	if _, statErr := os.Stat(pidPath); !os.IsNotExist(statErr) {
-		t.Error("expected no PID file to be written when proxy is unsupported")
-	}
-
-	// Confirm nothing is actually listening on the requested port.
-	if conn, dialErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond); dialErr == nil {
-		conn.Close()
-		t.Error("expected no listener; connection to proxy port unexpectedly succeeded")
-	}
-}
-
-// TestProxyUp_AlreadyRunning verifies that `proxy up` returns an error if the proxy is already running.
-func TestProxyUp_AlreadyRunning(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("KEYLATCH_CONFIG_DIR", dir)
-
-	pidPath := proxyPIDPathFromDir(dir)
-	if err := gateway.WritePID(pidPath, os.Getpid()); err != nil {
-		t.Fatalf("WritePID: %v", err)
-	}
-	t.Cleanup(func() { _ = gateway.RemovePID(pidPath) })
-
-	port := freePort(t)
-
-	cmd := newProxyUpCmd()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{fmt.Sprintf("--port=%d", port)})
-
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("expected error when proxy already running, got nil")
-	}
-
-	var cliErr *CLIError
-	if !errors.As(err, &cliErr) {
-		t.Errorf("expected *CLIError, got %T: %v", err, err)
-	}
-}
-
-// TestProxyUp_StalePIDFile verifies that `proxy up` refuses before touching
-// an existing stale PID file — gateway_proxy is unsupported, so the
-// stale-cleanup path is never reached.
-func TestProxyUp_StalePIDFile(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("KEYLATCH_CONFIG_DIR", dir)
-
-	// Write a stale PID (guaranteed dead).
-	pidPath := proxyPIDPathFromDir(dir)
-	stalePID := 99999999
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(stalePID)+"\n"), 0o600); err != nil {
-		t.Fatalf("write stale PID: %v", err)
-	}
-
-	port := freePort(t)
-	cmd := newProxyUpCmd()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{fmt.Sprintf("--port=%d", port)})
-
-	err := cmd.Execute()
-	if err == nil {
-		t.Fatal("expected proxy up to refuse; got nil error")
-	}
-
-	// The stale PID file must be left untouched (refusal happens before any
-	// cleanup or listener side effect).
-	pid, _ := gateway.ReadPID(pidPath)
-	if pid != stalePID {
-		t.Errorf("expected stale PID file untouched (%d), got %d", stalePID, pid)
-	}
-}
-
-// TestProxyUp_Detach verifies that `proxy up --detach` returns an error when
-// invoked from a go-run artifact (because detach is not supported in that context).
-// In real builds this would fork a background process; we test the guard only.
-func TestProxyUp_Detach(t *testing.T) {
-	// We cannot test the full detach path from go test (which itself is a temp binary).
-	// We verify that invoking --detach from what looks like a go-run artifact is handled
-	// safely. The actual detach mechanics are covered by the gateway up detach path tests.
-	t.Skip("--detach integration requires a real installed binary; skipped in unit tests")
 }
 
 // --- proxy down tests ---

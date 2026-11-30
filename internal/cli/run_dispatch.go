@@ -16,7 +16,7 @@ func runtimeGuard() runner.GuardFunc {
 	}
 }
 
-// newGatewayDrivers builds the gateway_typed and gateway_sdk drivers.
+// newGatewayDrivers builds the gateway driver.
 // A missing signing key is not fatal here: without one the gateway cannot have
 // been initialized, so the drivers fail at Run with the gateway-not-running error.
 func newGatewayDrivers(env llmcontext.Lookup, modeFlag string) (map[string]runner.Driver, error) {
@@ -40,7 +40,6 @@ func newGatewayDrivers(env llmcontext.Lookup, modeFlag string) (map[string]runne
 	opSettings := runtime.EffectiveSettingsForMode(opMode, mapCustomConfig(opCfg.Custom))
 
 	return map[string]runner.Driver{
-		string(runtime.RuntimeGatewayTyped): runner.NewGatewayTypedDriverWithSettings(gatewaySrv, signingKey, tokenStorePath, opSettings, nil),
-		string(runtime.RuntimeGatewaySDK):   runner.NewGatewaySDKDriverWithSettings(gatewaySrv, signingKey, tokenStorePath, opSettings, nil),
+		string(runtime.RuntimeGateway): runner.NewGatewayDriverWithSettings(gatewaySrv, signingKey, tokenStorePath, opSettings, nil),
 	}, nil
 }

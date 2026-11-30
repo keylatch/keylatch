@@ -31,8 +31,8 @@ func newE2ESigningKey() []byte {
 }
 
 // TestE2E_GatewayTyped runs an in-process mock gateway via httptest,
-// calls dispatch with gateway_typed mode, and asserts that a RuntimeReceipt
-// is emitted with runtime == "gateway_typed".
+// calls dispatch with gateway mode, and asserts that a RuntimeReceipt
+// is emitted with runtime == "gateway".
 func TestE2E_GatewayTyped(t *testing.T) {
 	// Mock gateway that responds 200 to any request.
 	mockGW := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -46,13 +46,13 @@ func TestE2E_GatewayTyped(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	srv := &mockTypedServer{addr: gwAddr, running: true}
-	d := runner.NewGatewayTypedDriver(srv, key, storePath)
+	d := runner.NewGatewayDriver(srv, key, storePath)
 
 	tmpl := registry.ConnectionTemplate{
 		Provider: "anthropic",
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 		InjectionRules: []registry.InjectionRule{
 			{EnvVar: "ANTHROPIC_API_KEY", Source: "api_key"},
@@ -69,18 +69,18 @@ func TestE2E_GatewayTyped(t *testing.T) {
 	}
 
 	receipt, err := d.Run(context.Background(), req, tmpl)
-	require.NoError(t, err, "E2E gateway_typed: Run must succeed with mock gateway")
-	assert.Equal(t, string(runtime.RuntimeGatewayTyped), receipt.Runtime,
-		"E2E gateway_typed: RuntimeReceipt.Runtime must be gateway_typed")
+	require.NoError(t, err, "E2E gateway: Run must succeed with mock gateway")
+	assert.Equal(t, string(runtime.RuntimeGateway), receipt.Runtime,
+		"E2E gateway: RuntimeReceipt.Runtime must be gateway")
 	assert.Equal(t, "allowed", receipt.PolicyDecision,
-		"E2E gateway_typed: policy decision must be allowed on success")
+		"E2E gateway: policy decision must be allowed on success")
 }
 
-// TestE2E_GatewaySdk asserts that the gateway_sdk driver:
+// TestE2E_GatewayWithSDKRoutes asserts that the gateway driver, for a template with SDK routes:
 //   - does not inject the provider API key into the child env
 //   - injects OPENAI_BASE_URL pointing to the (mock) gateway
-//   - emits a RuntimeReceipt with runtime == "gateway_sdk"
-func TestE2E_GatewaySdk(t *testing.T) {
+//   - emits a RuntimeReceipt with runtime == "gateway"
+func TestE2E_GatewayWithSDKRoutes(t *testing.T) {
 	const fakeKey = "sk-E2E-OPENAI-MUST-NOT-APPEAR"
 	t.Setenv("OPENAI_API_KEY", fakeKey)
 
@@ -96,13 +96,14 @@ func TestE2E_GatewaySdk(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	srv := &mockGatewayServer{addr: gwAddr, running: true}
-	d := runner.NewGatewaySDKDriver(srv, key, storePath)
+	d := runner.NewGatewayDriver(srv, key, storePath)
 
 	tmpl := registry.ConnectionTemplate{
 		Provider: "openai",
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewaySDK,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
+			SDKRoutes: true,
 		},
 		InjectionRules: []registry.InjectionRule{
 			{EnvVar: "OPENAI_API_KEY", Source: "api_key"},
@@ -119,17 +120,17 @@ func TestE2E_GatewaySdk(t *testing.T) {
 	}
 
 	receipt, err := d.Run(context.Background(), req, tmpl)
-	require.NoError(t, err, "E2E gateway_sdk: Run must succeed with mock gateway")
-	assert.Equal(t, string(runtime.RuntimeGatewaySDK), receipt.Runtime,
-		"E2E gateway_sdk: RuntimeReceipt.Runtime must be gateway_sdk")
+	require.NoError(t, err, "E2E gateway: Run must succeed with mock gateway")
+	assert.Equal(t, string(runtime.RuntimeGateway), receipt.Runtime,
+		"E2E gateway: RuntimeReceipt.Runtime must be gateway")
 
 	output := outBuf.String()
 	assert.NotContains(t, output, fakeKey,
-		"E2E gateway_sdk: provider API key must not appear in child env")
+		"E2E gateway: provider API key must not appear in child env")
 	assert.Contains(t, output, "OPENAI_BASE_URL",
-		"E2E gateway_sdk: OPENAI_BASE_URL must be set in child env pointing to gateway")
+		"E2E gateway: OPENAI_BASE_URL must be set in child env pointing to gateway")
 	assert.Contains(t, output, gwAddr,
-		"E2E gateway_sdk: OPENAI_BASE_URL must point to the mock gateway address")
+		"E2E gateway: OPENAI_BASE_URL must point to the mock gateway address")
 }
 
 // TestE2E_Minted uses a stub credential that returns a scoped token.
@@ -157,35 +158,4 @@ func TestE2E_Minted(t *testing.T) {
 	assert.Equal(t, string(runtime.RuntimeMinted), receipt.Runtime,
 		"E2E minted: RuntimeReceipt.Runtime must be minted")
 	assert.NotEmpty(t, outBuf.String(), "E2E minted: the command saw MYAPI_KEY")
-}
-
-// TestE2E_GatewayProxy uses a stub proxy (liveness guard with check=true) and
-// asserts that:
-//   - HTTPS_PROXY / KEYLATCH_GATEWAY_URL env vars are set in child
-//   - provider API key is absent from child env
-//   - RuntimeReceipt.Runtime == "gateway_proxy"
-func TestE2E_GatewayProxy(t *testing.T) {
-	const canaryKey = "sk-proxy-e2e-canary-must-not-appear"
-	t.Setenv("OPENROUTER_API_KEY", canaryKey)
-
-	d, _ := newProxyDriverForTest(t)
-
-	var outBuf strings.Builder
-	req := runner.ExecRequest{
-		ConnectionSlug: "testprovider",
-		Command:        []string{"sh", "-c", "printenv | grep -E 'KEYLATCH_GATEWAY_URL|OPENROUTER|HTTPS_PROXY' || true"},
-		Stdout:         &outBuf,
-		Stderr:         &strings.Builder{},
-	}
-
-	receipt, err := d.Run(context.Background(), req, proxyTmpl())
-	require.NoError(t, err, "E2E gateway_proxy: Run must succeed with stub proxy server")
-	assert.Equal(t, string(runtime.RuntimeGatewayProxy), receipt.Runtime,
-		"E2E gateway_proxy: RuntimeReceipt.Runtime must be gateway_proxy")
-
-	output := outBuf.String()
-	assert.NotContains(t, output, canaryKey,
-		"E2E gateway_proxy: provider API key must not appear in child env")
-	assert.Contains(t, output, "KEYLATCH_GATEWAY_URL",
-		"E2E gateway_proxy: KEYLATCH_GATEWAY_URL must be set in child env")
 }

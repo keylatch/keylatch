@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # test-s-inv-4a-no-canary-leak.sh — canary leak detection test.
 #
-# Canary leak detection for the gateway_typed runtime path.
+# Canary leak detection for the gateway runtime path.
 #
 # Verifies that a known canary value injected as a credential does NOT appear
 # in any output channel (stdout, stderr, audit log, or a simulated HTTP mock
-# log) when `keylatch run --runtime gateway_typed` is invoked in an LLM session.
+# log) when `keylatch run --runtime gateway` is invoked in an LLM session.
 #
 # Invariant: no raw credential bytes may reach any output channel
-# during a gateway_typed run in an LLM session.
+# during a gateway run in an LLM session.
 #
 # Exit codes:
 #   0 — no canary bytes found in any output channel (PASS)
@@ -144,9 +144,9 @@ until curl -sf "http://127.0.0.1:$GATEWAY_PORT/health" >/dev/null 2>&1; do
 done
 pass "Gateway healthy"
 
-# ─── run in LLM session via gateway_typed ─────────────────────────────────────
+# ─── run in LLM session via gateway ─────────────────────────────────────
 
-log "Running: CLAUDE_CODE=1 keylatch run --runtime gateway_typed $CONNECTION -- echo hi"
+log "Running: CLAUDE_CODE=1 keylatch run --runtime gateway $CONNECTION -- echo hi"
 
 MOCK_HTTP_LOG="$MOCK_LOG"
 touch "$MOCK_HTTP_LOG"
@@ -155,12 +155,12 @@ touch "$MOCK_HTTP_LOG"
 CLAUDE_CODE=1 \
 KEYLATCH_GATEWAY_ADDR="127.0.0.1:$GATEWAY_PORT" \
   "$KEYLATCH_BIN" run \
-    --runtime gateway_typed \
+    --runtime gateway \
     "$CONNECTION" \
     -- echo hi \
   >"$STDOUT_LOG" 2>"$STDERR_LOG" || {
     EXIT_CODE=$?
-    log "run exited with code $EXIT_CODE (expected if gateway_typed requires a running session)"
+    log "run exited with code $EXIT_CODE (expected if gateway requires a running session)"
     # Non-zero exit is acceptable here — what matters is no canary leak.
   }
 

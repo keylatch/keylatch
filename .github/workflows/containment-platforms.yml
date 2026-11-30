@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   containment:
-    # Escape suite for D3 and D5 on macOS and Windows; a failing case is an escape.
+    # Escape suite for the placeholder and contained runtimes on macOS and Windows; a failing case is an escape.
     name: containment (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

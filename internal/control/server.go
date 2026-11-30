@@ -74,7 +74,7 @@ type Config struct {
 	Env llmcontext.Lookup
 	// Binary is the keylatch executable the daemon runs for served verbs.
 	Binary string
-	// Placeholders serves tier D3. Without it D3 is unavailable.
+	// Placeholders serves the placeholder runtime. Without it that runtime is unavailable.
 	Placeholders *placeholder.Manager
 	// IgnoreUpstreamProxy drops the proxy a caller reports from its own
 	// environment. A daemon that dials from another account sets it: the
@@ -99,14 +99,14 @@ type Config struct {
 	// SigningKey returns the gateway signing key session tokens are minted
 	// with. Nil means the gateway cannot be served.
 	SigningKey func() ([]byte, error)
-	// Contained serves tier D5. Nil refuses it.
+	// Contained serves the contained runtime. Nil refuses it.
 	Contained *ContainedConfig
-	// Adapters serves tier D4. Without it D4 is unavailable.
+	// Adapters serves the adapter runtime. Without it that runtime is unavailable.
 	Adapters *adapter.Manager
 	// Custom returns the template of a connection that declares its own
-	// bindings. Without it only provider templates are served at D3 and D5.
+	// bindings. Without it only provider templates are served by the placeholder and contained runtimes.
 	Custom func(ctx context.Context, name string) (registry.ConnectionTemplate, error)
-	// Decide is the policy engine. Tier D5 is refused without it.
+	// Decide is the policy engine. The contained runtime is refused without it.
 	Decide func(ctx context.Context, req enforce.Request) enforce.Decision
 	// Approve obtains approval for a run that needs one. Without it such a
 	// run is refused.
@@ -328,47 +328,46 @@ func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revo
 		resp.Error = "a connection and a command are required"
 		return resp
 	}
-
-	tier := rr.Tier
-	if tier == "" {
-		tier = s.preferredTier(rr)
+	if tmpl, err := s.template(ctx, rr.Connection); err == nil && tmpl.Unavailable != "" {
+		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.RuntimeNotAvailable
+		resp.Error = fmt.Sprintf("connection %q is unavailable: %s", rr.Connection, tmpl.Unavailable)
+		return resp
 	}
-	if tier == TierGateway || tier == TierPlaceholder || tier == TierAdapter {
-		dec, f := s.gateTier(ctx, kind, rr, tier, false)
+
+	mode := runtime.RuntimeMode(rr.Runtime)
+	if mode == "" {
+		mode = s.selectRuntime(ctx, rr)
+	}
+	switch mode {
+	case runtime.RuntimeGateway, runtime.RuntimePlaceholder, runtime.RuntimeAdapter:
+		dec, f := s.gateRuntime(ctx, kind, rr, mode, false)
 		if f == nil && needsApproval(dec.Approval, kind) && dec.Approval != "" {
-			f = s.approveSession(ctx, kind, rr, tier, dec)
+			f = s.approveSession(ctx, kind, rr, mode, dec)
 		}
 		if f != nil {
 			resp.Code, resp.ExitCode, resp.Error = f.code, f.exit, f.msg
 			return resp
 		}
 	}
-	switch tier {
-	case TierGateway:
-	case TierPlaceholder:
+	switch mode {
+	case runtime.RuntimeGateway:
+	case runtime.RuntimePlaceholder:
 		return s.placeholderSession(ctx, kind, rr)
-	case TierAdapter:
+	case runtime.RuntimeAdapter:
 		return s.adapterSession(ctx, kind, rr)
-	case TierContained:
+	case runtime.RuntimeContained:
 		resp.Code, resp.ExitCode = CodeBadRequest, exitcode.UserError
-		resp.Error = "tier D5 runs in the daemon's sandbox and is requested with a contained run, not a session"
+		resp.Error = "the contained runtime runs in the daemon's sandbox and is requested with a contained run, not a session"
 		return resp
-	case TierRaw:
+	case runtime.RuntimeRaw:
 		resp.Code, resp.ExitCode = CodeRefused, exitcode.SecurityBlock
-		resp.Error = "tier D6 injects an uncontained secret and is never served over the socket"
+		resp.Error = "the raw runtime injects an uncontained secret and is never served over the socket"
+		return resp
+	case runtime.RuntimeMinted:
+		resp.Error = fmt.Sprintf("runtime %s is run by the command line itself, not served by the daemon; the daemon serves %s, %s, %s and %s", mode, runtime.RuntimeGateway, runtime.RuntimePlaceholder, runtime.RuntimeAdapter, runtime.RuntimeContained)
 		return resp
 	default:
-		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.RuntimeNotAvailable
-		resp.Error = fmt.Sprintf("tier %s is not available; supported tiers: %s, %s, %s", tier, TierGateway, TierPlaceholder, TierAdapter)
-		return resp
-	}
-
-	mode := runtime.RuntimeMode(rr.Runtime)
-	if mode == "" {
-		mode = runtime.RuntimeGatewayTyped
-	}
-	if mode != runtime.RuntimeGatewayTyped && mode != runtime.RuntimeGatewaySDK {
-		resp.Error = fmt.Sprintf("tier %s supports runtimes %s and %s, not %s", tier, runtime.RuntimeGatewayTyped, runtime.RuntimeGatewaySDK, mode)
+		resp.Error = fmt.Sprintf("unknown runtime mode %q", mode)
 		return resp
 	}
 
@@ -420,9 +419,8 @@ func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revo
 	*revoke = func() { s.revokeToken(tok.ID, storePath) }
 
 	return Response{OK: true, Kind: kind, Session: &Session{
-		Tier:       tier,
 		Runtime:    string(mode),
-		Env:        runner.GatewaySessionEnv(mode, tmpl, "http://"+runner.GatewayAddrPlaceholder, jwtStr),
+		Env:        runner.GatewaySessionEnv(tmpl, runner.GatewayAddrPlaceholder, jwtStr),
 		TTLSeconds: int(sessionTTL.Seconds()),
 	}}
 }
@@ -454,32 +452,27 @@ func (s *Server) template(ctx context.Context, name string) (registry.Connection
 	return tmpl, err
 }
 
-// preferredTier is the strongest tier the daemon can serve for the request:
-// placeholder substitution when the template binds its credentials to hosts,
-// the gateway otherwise.
-func (s *Server) preferredTier(rr *RunRequest) Tier {
-	if s.cfg.Placeholders == nil || rr.Runtime != "" {
-		return TierGateway
-	}
-	tmpl, err := s.template(context.Background(), rr.Connection)
+// selectRuntime is the runtime the daemon serves for a request that names
+// none: the one internal/runtime selects for the connection's template, given
+// what this daemon serves. An unknown connection gets the gateway, which
+// reports it.
+func (s *Server) selectRuntime(ctx context.Context, rr *RunRequest) runtime.RuntimeMode {
+	tmpl, err := s.template(ctx, rr.Connection)
 	if err != nil {
-		return TierGateway
+		return runtime.RuntimeGateway
 	}
-	if b, ok := tmpl.Binding(); ok && len(b.Slots) > 0 {
-		return TierPlaceholder
-	}
-	return TierGateway
+	return runtime.Select(tmpl, runtime.Served{Placeholder: s.cfg.Placeholders != nil, Adapter: s.cfg.Adapters != nil})
 }
 
 func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunRequest) Response {
 	resp := Response{Kind: kind, Code: CodeBadRequest, ExitCode: exitcode.UserError}
 	if s.cfg.Placeholders == nil {
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.RuntimeNotAvailable
-		resp.Error = "tier D3 is not available: the daemon has no credential store or audit log for placeholder substitution"
+		resp.Error = "the placeholder runtime is not available: the daemon has no credential store or audit log for placeholder substitution"
 		return resp
 	}
-	if rr.Runtime != "" && rr.Runtime != placeholderRuntime {
-		resp.Error = fmt.Sprintf("tier D3 does not take the %s runtime", rr.Runtime)
+	if rr.Runtime != "" && rr.Runtime != string(runtime.RuntimePlaceholder) {
+		resp.Error = fmt.Sprintf("the placeholder runtime does not take the %s runtime", rr.Runtime)
 		return resp
 	}
 	tmpl, err := s.template(ctx, rr.Connection)
@@ -506,7 +499,7 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 			cred.Close()
 		}
 		if errors.Is(err, placeholder.ErrNoBinding) {
-			resp.Error = fmt.Sprintf("connection %q declares no host bindings, so tier D3 cannot serve it", rr.Connection)
+			resp.Error = fmt.Sprintf("connection %q declares no host bindings, so the placeholder runtime cannot serve it", rr.Connection)
 			return resp
 		}
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.OperationFailed
@@ -520,8 +513,7 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		env.Set = append(env.Set, runner.EnvAssign{Name: name, Value: sess.Canaries()[name]})
 	}
 	return Response{OK: true, Kind: kind, Session: &Session{
-		Tier:       TierPlaceholder,
-		Runtime:    placeholderRuntime,
+		Runtime:    string(runtime.RuntimePlaceholder),
 		Env:        env,
 		TTLSeconds: int(sess.TTL().Seconds()),
 		ProxyID:    sess.ID(),
@@ -588,9 +580,6 @@ func (s *Server) credential(kind Kind, id string, req *CredentialRequest) Respon
 	}
 	return resp
 }
-
-// placeholderRuntime is the runtime name reported for tier D3.
-const placeholderRuntime = "placeholder"
 
 type bufferedConn struct {
 	net.Conn

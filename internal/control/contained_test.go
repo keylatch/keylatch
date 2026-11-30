@@ -34,6 +34,7 @@ import (
 	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 const containedSecret = "sk_live_CONTAINED-CANARY-0123456789abcdef"
@@ -327,7 +328,7 @@ func (w *containedWorld) request(command ...string) Request {
 	if len(command) == 0 {
 		command = []string{"make", "test"}
 	}
-	return Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Tier: TierContained, Command: command, CWD: w.project}}
+	return Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Runtime: "contained", Command: command, CWD: w.project}}
 }
 
 func agentRequest(r Request) Request {
@@ -366,7 +367,7 @@ func TestContainedRunRelaysRedactedOutputAndExitStatus(t *testing.T) {
 	res := w.runRaw(w.request("make", "test"), nil)
 
 	require.True(t, res.first.OK, res.first.Error)
-	assert.Equal(t, TierContained, res.first.Session.Tier)
+	assert.Equal(t, "contained", res.first.Session.Runtime)
 	assert.Equal(t, "contained", res.first.Session.Runtime)
 	assert.NotEmpty(t, res.first.Session.RunID)
 	assert.NotContains(t, res.stdout, containedSecret)
@@ -392,7 +393,7 @@ func TestContainedRunRelaysRedactedOutputAndExitStatus(t *testing.T) {
 	decided := w.events(audit.ActionRunDecided)
 	require.Len(t, decided, 1)
 	ex := decided[0].Extra
-	assert.Equal(t, "D5", ex["tier"])
+	assert.Equal(t, "contained", ex["runtime"])
 	assert.Equal(t, "daemon", ex["child_location"])
 	assert.Equal(t, "stripe", ex["connection"])
 	assert.NotEmpty(t, ex["sandbox_sha256"])
@@ -416,7 +417,6 @@ func TestContainedRunDecidesAgainstThePolicyEngine(t *testing.T) {
 	got := w.decided[0]
 	assert.Equal(t, "stripe", got.Connection)
 	assert.Equal(t, "contained", got.Runtime)
-	assert.Equal(t, "D5", got.Tier)
 	assert.Equal(t, []string{"true"}, got.Command)
 	assert.Equal(t, w.project, got.CWD)
 }
@@ -497,7 +497,7 @@ func TestContainedRunApprovalIsBoundToTheRun(t *testing.T) {
 	require.Len(t, w.asked, 1)
 	asked := w.asked[0]
 	assert.Equal(t, "stripe", asked.Connection)
-	assert.Equal(t, TierContained, asked.Tier)
+	assert.Equal(t, runtime.RuntimeContained, asked.Runtime)
 	assert.Equal(t, []string{"pnpm", "test"}, asked.Argv)
 	assert.Equal(t, []string{"api.stripe.com", "files.stripe.com"}, asked.Hosts)
 	assert.Equal(t, containedMaxRun, asked.TTL)
@@ -529,7 +529,7 @@ func TestContainedRunTellsTheCallerWhatToApproveBeforeItStarts(t *testing.T) {
 	assert.Contains(t, string(notice.Stderr), "keylatch approve apv_x")
 	require.NoError(t, readFrame(r, &started, maxFrame))
 	require.NotNil(t, started.Session)
-	assert.Equal(t, TierContained, started.Session.Tier)
+	assert.Equal(t, "contained", started.Session.Runtime)
 	assert.Equal(t, "apv_x", w.events(audit.ActionRunDecided)[0].Extra["approval_id"])
 }
 
@@ -774,11 +774,11 @@ func TestTerminalSizeOfANonTerminal(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestSessionRequestsRefuseTierD5(t *testing.T) {
+func TestSessionRequestsRefuseTheContainedRuntime(t *testing.T) {
 	w := newContainedWorld(t)
 	var resp Response
 	conn := w.connect(context.Background())
-	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Tier: TierContained, Command: []string{"true"}}}))
+	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Runtime: "contained", Command: []string{"true"}}}))
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	assert.False(t, resp.OK)
 	assert.Contains(t, resp.Error, "contained run")
@@ -870,7 +870,7 @@ func TestPlaceholderSessionCarriesACanary(t *testing.T) {
 	w.srv.cfg.Placeholders = mgr
 
 	conn := w.connect(context.Background())
-	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Tier: TierPlaceholder, Command: []string{"true"}}}))
+	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Runtime: "placeholder", Command: []string{"true"}}}))
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	require.True(t, resp.OK, resp.Error)
@@ -900,14 +900,14 @@ func TestPlaceholderSessionServesACustomConnectionFromItsOwnBinding(t *testing.T
 	w.srv.cfg.Placeholders = mgr
 	w.srv.cfg.Custom = customBillingTemplate
 
-	assert.Equal(t, TierPlaceholder, w.srv.preferredTier(&RunRequest{Connection: "billing-internal"}), "a bound custom connection is served at D3 by default")
+	assert.Equal(t, runtime.RuntimePlaceholder, w.srv.selectRuntime(context.Background(), &RunRequest{Connection: "billing-internal"}), "a bound custom connection is served by the placeholder runtime by default")
 
 	conn := w.connect(context.Background())
 	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "billing-internal", Command: []string{"true"}}}))
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	require.True(t, resp.OK, resp.Error)
-	assert.Equal(t, TierPlaceholder, resp.Session.Tier)
+	assert.Equal(t, "placeholder", resp.Session.Runtime)
 	var key string
 	for _, e := range resp.Session.Env.Set {
 		assert.NotContains(t, e.Value, "billing-live-value")
@@ -926,7 +926,7 @@ func TestPlaceholderSessionRefusesAnUnknownConnectionWithoutACustomLookup(t *tes
 	w.srv.cfg.Placeholders = mgr
 
 	conn := w.connect(context.Background())
-	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "billing-internal", Tier: TierPlaceholder, Command: []string{"true"}}}))
+	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "billing-internal", Runtime: "placeholder", Command: []string{"true"}}}))
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	assert.False(t, resp.OK)
@@ -987,7 +987,7 @@ func TestContainedRunHonoursFilesystemLimitsFromThePolicy(t *testing.T) {
 	}
 }
 
-func TestSessionTiersAskThePolicyEngine(t *testing.T) {
+func TestSessionRuntimesAskThePolicyEngine(t *testing.T) {
 	newSessionWorld := func(t *testing.T, dec func(enforce.Request) enforce.Decision) *containedWorld {
 		w := newContainedWorld(t)
 		mgr, err := placeholder.NewManager(placeholder.Config{Resolver: fixedResolver{"secret_key": containedSecret}, Audit: w.audit})
@@ -997,47 +997,47 @@ func TestSessionTiersAskThePolicyEngine(t *testing.T) {
 		w.decide = dec
 		return w
 	}
-	session := func(w *containedWorld, tier Tier) Response {
+	session := func(w *containedWorld, rt string) Response {
 		conn := w.connect(context.Background())
-		require.NoError(t, writeFrame(conn, agentRequest(Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Tier: tier, Command: []string{"true"}}})))
+		require.NoError(t, writeFrame(conn, agentRequest(Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Runtime: rt, Command: []string{"true"}}})))
 		var resp Response
 		require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 		return resp
 	}
 
 	w := newSessionWorld(t, func(r enforce.Request) enforce.Decision {
-		if r.Tier == "D3" {
-			return enforce.Decision{Reason: "agents get D2 only here"}
+		if r.Runtime == "placeholder" {
+			return enforce.Decision{Reason: "agents get the gateway only here"}
 		}
 		return enforce.Decision{Allow: true, Approval: "auto"}
 	})
-	denied := session(w, TierPlaceholder)
+	denied := session(w, "placeholder")
 	assert.False(t, denied.OK)
 	assert.Equal(t, exitcode.PolicyDeny, denied.ExitCode)
-	assert.Contains(t, denied.Error, "agents get D2 only here")
-	assert.Equal(t, "D3", w.decided[0].Tier)
+	assert.Contains(t, denied.Error, "agents get the gateway only here")
+	assert.Equal(t, "placeholder", w.decided[0].Runtime)
 
 	w = newSessionWorld(t, func(enforce.Request) enforce.Decision { return enforce.Decision{Allow: true, Approval: "ask"} })
-	needs := session(w, TierPlaceholder)
+	needs := session(w, "placeholder")
 	assert.False(t, needs.OK)
 	assert.Equal(t, exitcode.ApprovalRequired, needs.ExitCode)
 	assert.Contains(t, needs.Error, "approval refused")
 	approve := w.srv.cfg.Approve
 	w.srv.cfg.Approve = nil
-	assert.Contains(t, session(w, TierPlaceholder).Error, "cannot collect one")
+	assert.Contains(t, session(w, "placeholder").Error, "cannot collect one")
 	w.srv.cfg.Approve = approve
 
 	w.approve = func(r ApprovalRequest) (string, error) {
-		assert.Equal(t, TierPlaceholder, r.Tier)
+		assert.Equal(t, runtime.RuntimePlaceholder, r.Runtime)
 		assert.Equal(t, []string{"true"}, r.Argv)
 		return "apr-3", nil
 	}
-	ok := session(w, TierPlaceholder)
+	ok := session(w, "placeholder")
 	assert.True(t, ok.OK, ok.Error)
 	require.Len(t, w.asked, 2)
 
 	w.approve = func(ApprovalRequest) (string, error) { return "", errors.New("no") }
-	refused := session(w, TierPlaceholder)
+	refused := session(w, "placeholder")
 	assert.Equal(t, exitcode.ApprovalRequired, refused.ExitCode)
 	assert.Contains(t, refused.Error, "approval refused: no")
 }
