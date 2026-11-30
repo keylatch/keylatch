@@ -147,7 +147,10 @@ func TestUnservedVerbAndBareRunRejected(t *testing.T) {
 	for _, tc := range []struct {
 		verb string
 		args []string
-	}{{"setup", nil}, {"run", []string{"openrouter", "--", "true"}}} {
+	}{{"setup", nil}, {"run", []string{"openrouter", "--", "true"}},
+		{"run", []string{"c", "--dry-run=false", "--", "true"}},
+		{"run", []string{"c", "--action=", "--", "true"}},
+		{"run", []string{"c", "--param", "--dry-run", "--", "true"}}} {
 		resp, err := c.Exec(nil, tc.verb, tc.args)
 		if err != nil {
 			t.Fatal(err)
@@ -163,6 +166,17 @@ func TestNoDaemonFallsBackToLocal(t *testing.T) {
 	env := map[string]string{"KEYLATCH_SOCKET": "/tmp/klmissing/none.sock"}
 	if _, handled := Handle(context.Background(), lookupOf(env), []string{"doctor"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
 		t.Fatal("status must run locally when no daemon answers")
+	}
+}
+
+func TestHelpAfterDashDoesNotSkipTheDaemon(t *testing.T) {
+	_, env := startDaemon(t, "")
+	streams := IO{Out: io.Discard, ErrOut: io.Discard}
+	if code, handled := Handle(context.Background(), lookupOf(env), []string{"run", "openai", "--", "tool", "-h"}, streams); !handled || code == 0 {
+		t.Fatalf("a -h after -- belongs to the child; got handled=%v code=%d", handled, code)
+	}
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"run", "-h", "openai", "--", "tool"}, streams); handled {
+		t.Fatal("-h before -- must run locally")
 	}
 }
 
