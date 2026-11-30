@@ -385,7 +385,7 @@ func logServiceState(t *testing.T) {
 // the child as the baseURLEnv variable, to it: what adopt moves. A runner has
 // no keyring and no terminal, so the operator's own config file opts in to the
 // plaintext vault key; bootstrap then creates the vault, the audit log, the
-// keyring and the store config that `secret add` requires.
+// keyring and the store config that `connection add --custom` requires.
 func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv string) {
 	t.Helper()
 	b.writeOperatorConfig(t)
@@ -397,7 +397,7 @@ func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv strin
 	if res.Code != 0 {
 		t.Fatalf("bootstrap the in-user store: exit %d:\n%s", res.Code, res.Output())
 	}
-	args := []string{"secret", "add", name, "--value-stdin", "--host", host, "--header", "Authorization: Bearer {value}"}
+	args := []string{"connection", "add", name, "--custom", "--value-stdin", "--host", host, "--header", "Authorization: Bearer {value}"}
 	if baseURLEnv != "" {
 		args = append(args, "--base-url-env", baseURLEnv)
 	}
@@ -463,15 +463,13 @@ func (b *Broker) writeUserFile(t *testing.T, path, content string) {
 	}
 }
 
-// WritePolicy initializes the user's policy and writes the connection policy
-// document the broker adopts. Under the broker the classifier never answers
-// human and the default policy denies host callers, so a run needs a document
-// that allows the caller class and runtime it uses. Call it before Adopt.
+// WritePolicy writes the connection policy document the broker adopts, beside
+// the default-deny policy SeedUserStore's vault setup created. Under the broker
+// the classifier never answers human and the default policy denies host
+// callers, so a run needs a document that allows the caller class and runtime
+// it uses. Call it after SeedUserStore and before Adopt.
 func (b *Broker) WritePolicy(t *testing.T, connection, document string) {
 	t.Helper()
-	if res := b.AsUser(t, installedKeylatch(), "policy", "init"); res.Code != 0 {
-		t.Fatalf("policy init exited %d:\n%s", res.Code, res.Output())
-	}
 	path := filepath.Join(b.cfgDir, "policy.d", connection+".json")
 	res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", document, path)
 	if runtime.GOOS == "windows" {
