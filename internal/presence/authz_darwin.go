@@ -77,6 +77,11 @@ static int klPeerSession(int pid, int *graphic) {
 	if (kr != KERN_SUCCESS) {
 		return (int)kr;
 	}
+	// A pid that was recycled between the daemon's check and this call names
+	// another process: refuse unless the token is the one asked for.
+	if (audit_token_to_pid(tok) != pid) {
+		return -1;
+	}
 	SecuritySessionId sid = 0;
 	SessionAttributeBits attrs = 0;
 	OSStatus st = SessionGetInfo(audit_token_to_asid(tok), &sid, &attrs);
