@@ -54,6 +54,7 @@ function FirstRunGuard({ children }: { children: React.ReactNode }) {
       })
 
     return () => { controller.abort() }
+    // Runs once on mount: the check is for the first page load only, not for later navigation or session changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: run only on mount
   }, [])
 
@@ -165,7 +166,7 @@ export default function App() {
             <Route
               path="/*"
               element={
-                <AppShell scope={scope} demo={session.demo} isDemo={session.demo}>
+                <AppShell scope={scope} demo={session.demo}>
                   <Routes>
                     <Route index element={<Dashboard />} />
                     <Route path="connections" element={<Connections />} />

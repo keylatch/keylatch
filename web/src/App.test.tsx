@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 vi.mock('./lib/api', async (orig) => ({
@@ -73,6 +73,25 @@ describe('App by session scope', () => {
     await waitFor(() => expect(screen.getAllByRole('link', { name: 'Connections' }).length).toBeGreaterThan(0))
     expect(screen.queryByRole('link', { name: 'Gateway' })).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Tokens' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a setup session', { ok: true, scope: 'setup', demo: false }],
+    ['a demo session', { ok: true, scope: 'admin', demo: true }],
+  ])('redirects a direct visit to /gateway and /tokens to the dashboard on %s', async (_name, status) => {
+    for (const path of ['/gateway', '/tokens']) {
+      cleanup()
+      window.history.pushState({}, '', path)
+      serve(status)
+      render(<App />)
+      await waitFor(() => expect(window.location.pathname).toBe('/'))
+    }
+  })
+
+  it('shows the demo banner on a demo server', async () => {
+    serve({ ok: true, scope: 'admin', demo: true })
+    render(<App />)
+    expect(await screen.findByText(/Demo mode/)).toBeInTheDocument()
   })
 
   it('shows a spinner while the status loads', () => {

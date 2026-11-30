@@ -160,14 +160,13 @@ function SaveIndicator() {
 
 interface AppShellProps {
   children: ReactNode
-  isDemo?: boolean
   /** Session scope from /api/status; a status-only session gets a banner and no page links. */
   scope?: string
-  /** True on a demo server, which mounts no gateway or backend routes. */
+  /** True on a demo server: shows its banner and hides the pages that need gateway routes. */
   demo?: boolean
 }
 
-export function AppShell({ children, isDemo = false, scope = 'admin', demo = false }: AppShellProps) {
+export function AppShell({ children, scope = 'admin', demo = false }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const drawerRef = useRef<HTMLDivElement>(null)
 
@@ -198,7 +197,7 @@ export function AppShell({ children, isDemo = false, scope = 'admin', demo = fal
     <>
       <a href="#main-content" className="skip-link">Skip to main content</a>
 
-      {isDemo && (
+      {demo && (
         <div role="alert" aria-live="polite" className="demo-banner">
           Demo mode — no real credentials are stored
         </div>

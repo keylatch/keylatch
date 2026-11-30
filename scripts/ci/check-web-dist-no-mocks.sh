@@ -2,8 +2,8 @@
 # check-web-dist-no-mocks.sh — fail when the production web bundle contains demo data.
 # The mock data in web/src/lib/mockData.ts must be reachable only behind
 # import.meta.env.DEV, so a production build has to drop it.
-# Usage: scripts/ci/check-web-dist-no-mocks.sh [dist-dir]   (default: web/dist;
-# CI also runs it on internal/ui/web/dist, the copy the server embeds)
+# Usage: scripts/ci/check-web-dist-no-mocks.sh [dist-dir]
+# The default is web/dist; pass internal/ui/web/dist to check the copy the server embeds.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"

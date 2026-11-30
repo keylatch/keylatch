@@ -1,15 +1,17 @@
 // StepInstallCLI — optional CLI install nudge. This page cannot run an installer, so it
-// shows how to install from a terminal, the same in the browser and the desktop app.
-// Pre-releases are published as release downloads only; Homebrew and Scoop carry stable releases.
+// points to the installation guide, the same in the browser and the desktop app.
+// The wording follows docs/installation.md: Homebrew and Scoop carry stable releases only,
+// and a pre-release is installed from its release download.
 
-export const INSTALL_DOC_URL = "https://github.com/keylatch/keylatch/blob/main/docs/installation.md";
+export const INSTALL_DOC_URL = "https://github.com/keylatch/keylatch/blob/main/docs/installation.md#pre-releases";
 export const INSTALL_COMMAND = "brew install keylatch/tap/keylatch";
 
 export function StepInstallCLI() {
   return (
     <div className="space-y-1 text-sm text-muted-foreground">
       <p>
-        Want the CLI? Download a release and run its installer script, as described in the{" "}
+        Want the CLI? Homebrew and Scoop carry stable releases only. To install a pre-release, download it from its
+        release page; the{" "}
         <a
           href={INSTALL_DOC_URL}
           target="_blank"
@@ -17,12 +19,12 @@ export function StepInstallCLI() {
           className="text-foreground underline underline-offset-2 hover:opacity-70 transition-opacity"
         >
           installation guide
-        </a>
-        .
+        </a>{" "}
+        has the steps for Linux, macOS and Windows.
       </p>
       <p>
-        Stable releases are also on Homebrew (
-        <code className="font-mono text-foreground">{INSTALL_COMMAND}</code>) and Scoop.
+        For a stable release on macOS or Linux:{" "}
+        <code className="font-mono text-foreground">{INSTALL_COMMAND}</code>
       </p>
     </div>
   );
