@@ -62,11 +62,12 @@ var validURISegment = regexp.MustCompile(`^[A-Za-z0-9_\-\.]+$`)
 
 // setupHeadlessResult is written to stderr as JSON when --headless is used.
 type setupHeadlessResult struct {
-	OK      bool                `json:"ok"`
-	Backend string              `json:"backend,omitempty"`
-	Policy  string              `json:"policy,omitempty"`
-	Doctor  *setupDoctorSummary `json:"doctor,omitempty"`
-	Error   string              `json:"error,omitempty"`
+	OK       bool                `json:"ok"`
+	Backend  string              `json:"backend,omitempty"`
+	Policy   string              `json:"policy,omitempty"`
+	Doctor   *setupDoctorSummary `json:"doctor,omitempty"`
+	Warnings []string            `json:"warnings,omitempty"`
+	Error    string              `json:"error,omitempty"`
 }
 
 // setupDoctorSummary is the doctor verdict setup ends with.
@@ -258,7 +259,7 @@ Exit codes:
 
 			// Run bootstrap with the chosen backend (non-interactive path:
 			// no passphrase prompt).
-			_, err = bootstrap.Run(ctx, bootstrap.Options{
+			plan, err := bootstrap.Run(ctx, bootstrap.Options{
 				DryRun:          false,
 				Backend:         backend,
 				Env:             llmcontext.DefaultLookup,
@@ -268,6 +269,9 @@ Exit codes:
 				fmt.Fprintf(c.ErrOrStderr(), "bootstrap: %v\n", err)
 				os.Exit(exitcode.OperationFailed)
 				return nil
+			}
+			for _, w := range plan.Warnings {
+				fmt.Fprintf(c.ErrOrStderr(), "warning: %s\n", w)
 			}
 
 			return nil
@@ -323,12 +327,13 @@ func runSetupHeadless(c *cobra.Command, ctx context.Context) error {
 		return fail(exitcode.UserError, "--server must be an https:// URL")
 	}
 
-	if _, err := bootstrap.Run(ctx, bootstrap.Options{
+	plan, err := bootstrap.Run(ctx, bootstrap.Options{
 		DryRun:          false,
 		Backend:         selectedBackend,
 		Env:             llmcontext.DefaultLookup,
 		InsecureFileKEK: insecureFileKEKAllowed(),
-	}); err != nil {
+	})
+	if err != nil {
 		return fail(exitcode.OperationFailed, err.Error())
 	}
 
@@ -347,7 +352,7 @@ func runSetupHeadless(c *cobra.Command, ctx context.Context) error {
 		return fail(exitcode.OperationFailed, err.Error())
 	}
 
-	res := setupHeadlessResult{OK: true, Backend: selectedBackend}
+	res := setupHeadlessResult{OK: true, Backend: selectedBackend, Warnings: plan.Warnings}
 	switch created, err := ensureDefaultPolicy(); {
 	case err != nil:
 		return fail(exitcode.OperationFailed, "write default policy: "+err.Error())
@@ -575,7 +580,7 @@ func setupStep2BackendSetup(c *cobra.Command, ctx context.Context, recommended s
 
 	fmt.Fprintf(c.OutOrStdout(), "  Configuring backend %q...\n", chosen)
 
-	_, err = bootstrap.Run(ctx, bootstrap.Options{
+	plan, err := bootstrap.Run(ctx, bootstrap.Options{
 		DryRun:          false,
 		Backend:         chosen,
 		Env:             llmcontext.DefaultLookup,
@@ -585,6 +590,9 @@ func setupStep2BackendSetup(c *cobra.Command, ctx context.Context, recommended s
 	if err != nil {
 		fmt.Fprintf(c.ErrOrStderr(), "  bootstrap: %v\n", err)
 		return "", fmt.Errorf("bootstrap failed: %w", err)
+	}
+	for _, w := range plan.Warnings {
+		fmt.Fprintf(c.ErrOrStderr(), "  warning: %s\n", w)
 	}
 
 	// On macOS with keychain backend, initialize the keychain so the unlock
