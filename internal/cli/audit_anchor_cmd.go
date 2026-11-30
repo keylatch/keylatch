@@ -116,7 +116,7 @@ log: a log truncated after the anchor was taken fails.`,
 			return failure
 		},
 	}
-	cmd.Flags().String("anchor", "", "file holding the output of 'audit head --json' to check against the log")
+	cmd.Flags().String("anchor", "", "file holding the output of 'audit tail --json' to check against the log")
 	cmd.Flags().Bool("json", false, "output the result as JSON")
 	return cmd
 }
