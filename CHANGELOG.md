@@ -48,9 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** the `keeper`, `lastpass` and `proton-pass` backends, their `KEYLATCH_KEEPER_*`, `KEYLATCH_LASTPASS_*` and `KEYLATCH_PROTON_PASS_*` settings and their doctor install checks. Their vendor CLI sessions can be called directly by an agent, so Keylatch cannot broker them. A config that names one now fails with an error that names the backend and lists the supported managers; see `docs/backends/moving-off-file.md`.
 - `keylatch get`. It never printed a value: it refused in an agent session and otherwise exited 5. Use `keylatch run` or `keylatch call`, which keep the value out of the calling process.
 - The hidden `keylatch token` commands are removed; use `keylatch gateway token`.
+- The UI no longer serves `/v1/receipts`, `/v1/receipts/stream`, `/api/audit/summary` or `/api/agent/*`, and the Dashboard no longer shows an activity feed. Nothing produced receipts and the other routes returned fixed placeholder data; the audit log records runs.
 
 ### Changed
 
+- Standalone `keylatchd` prints the one-time UI URL on a terminal and serves token-minting scope only after a person approves at the terminal; otherwise it serves the read scope. The desktop sidecar is unchanged.
 - **Breaking:** `vault`, `aws-sm`, `doppler`, `infisical`, `op-connect` and `azure-kv` refuse plain `http` to a host that is not loopback, and no backend follows an HTTP redirect with its token.
 - **Breaking:** `vault` ignores the Vault SDK's own environment variables (`VAULT_TOKEN`, `VAULT_HEADERS`, `VAULT_NAMESPACE`, `VAULT_SKIP_VERIFY`, ...); the token comes from `credential_ref` or, with `allow_env_credentials`, from `KEYLATCH_VAULT_TOKEN` or `VAULT_TOKEN`.
 - **Breaking:** `aws-sm`, `gcp-sm` and `azure-kv` without a stored credential refuse to open unless `ambient_credentials` is set; `AWS_ENDPOINT_URL` no longer redirects `aws-sm`.

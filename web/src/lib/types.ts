@@ -97,24 +97,6 @@ export interface ServerStatus {
   demoBanner?: string
 }
 
-// ── Audit ────────────────────────────────────────────────────────────────────
-
-export interface AuditSummary {
-  totalEvents: number
-  lastEventAt?: string
-  errorCount: number
-  deniedCount: number
-}
-
-// ── Agent snippet ─────────────────────────────────────────────────────────────
-
-export interface AgentSnippet {
-  language: 'bash' | 'python' | 'node'
-  /** Snippet text — must never contain a credential value. */
-  snippet: string
-  capabilities: string[]
-}
-
 // ── Doctor / runtime ─────────────────────────────────────────────────────────
 
 export interface DoctorResult {

@@ -241,7 +241,6 @@ func newHelpTopicWizardCmd() *cobra.Command {
 			fmt.Fprintln(c.OutOrStdout(), "  - Connection management (add, remove, test providers)")
 			fmt.Fprintln(c.OutOrStdout(), "  - Approval inbox (approve or deny pending runtime requests)")
 			fmt.Fprintln(c.OutOrStdout(), "  - Agent profile setup (write Claude Code / Codex config snippets)")
-			fmt.Fprintln(c.OutOrStdout(), "  - Runtime receipts (value-free audit of recent run invocations)")
 			fmt.Fprintln(c.OutOrStdout())
 			fmt.Fprintln(c.OutOrStdout(), "Options:")
 			fmt.Fprintln(c.OutOrStdout(), "  keylatch ui --demo      # Explore with sample data (no real credentials)")

@@ -4,7 +4,6 @@ package cli
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -129,13 +128,6 @@ Security notes:
 				return fmt.Errorf("ui: generate signing key: %w", err)
 			}
 
-			// Generate IPC secret for POST /v1/receipts.
-			ipcSecretRaw := make([]byte, 32)
-			if _, err := rand.Read(ipcSecretRaw); err != nil {
-				return fmt.Errorf("ui: generate IPC secret: %w", err)
-			}
-			ipcSecret := hex.EncodeToString(ipcSecretRaw)
-
 			opts := ui.ServerOptions{
 				Bind:              bind,
 				SigningKey:        signingKey,
@@ -143,7 +135,6 @@ Security notes:
 				Demo:              demo,
 				AllowExternalBind: unsafeBindAll,
 				Env:               env,
-				IPCSecret:         ipcSecret,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return LoadGatewaySigningKey(env, create) },

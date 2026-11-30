@@ -4,9 +4,13 @@
 // desktop-shell integration: HMAC-authenticated IPC over a Unix socket,
 // FD-based key ingestion, and LLM-session gating.
 //
-// Normal invocation (backwards-compatible):
+// Standalone invocation:
 //
 //	keylatchd [--port <n>] [--demo] ...
+//
+// A standalone daemon prints the one-time UI URL on a terminal and serves
+// token-minting scope only after a person approves at the terminal; without
+// that approval it serves the read scope.
 //
 // Desktop-shell invocation (from Tauri shell only):
 //
@@ -17,7 +21,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -147,21 +150,15 @@ When run without --from-desktop-shell, behaviour is identical to
 				return fmt.Errorf("keylatchd: generate signing key: %w", err)
 			}
 
-			// Generate IPC secret for POST /v1/receipts.
-			ipcSecretRaw := make([]byte, 32)
-			if _, err := rand.Read(ipcSecretRaw); err != nil {
-				return fmt.Errorf("keylatchd: generate IPC secret: %w", err)
-			}
-			ipcSecret := hex.EncodeToString(ipcSecretRaw)
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+			defer cancel()
 
 			opts := ui.ServerOptions{
 				Bind:       fmt.Sprintf("127.0.0.1:%d", port),
 				SigningKey: signingKey,
-				// The sidecar serves the signed-in desktop window; each token still needs the platform prompt.
-				Scope:     ui.ScopeTokenMinting,
-				Demo:      demo,
-				Env:       env,
-				IPCSecret: ipcSecret,
+				Scope:      uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), cmd.ErrOrStderr()),
+				Demo:       demo,
+				Env:        env,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return cli.LoadGatewaySigningKey(env, create) },
@@ -173,9 +170,6 @@ When run without --from-desktop-shell, behaviour is identical to
 			if err != nil {
 				return fmt.Errorf("keylatchd: ui server: %w", err)
 			}
-
-			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
 
 			// Start audit retention sweep goroutine.
 			// Load config for audit retention settings; fall back to defaults on error.
@@ -234,6 +228,8 @@ When run without --from-desktop-shell, behaviour is identical to
 				})
 			}
 
+			announceBootstrapURL(cmd.OutOrStdout(), srv.BootstrapURL(), stdoutIsTTY())
+			fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: UI scope %s, listening on %s\n", opts.Scope, opts.Bind)
 			return srv.Serve(ctx)
 		},
 	}

@@ -1,25 +1,18 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConnectionCard } from '../components/ConnectionCard'
-import { ReceiptCard } from '../components/ReceiptCard'
 import { ReadinessPillWidget } from '../components/ReadinessPill'
 import { ProviderWizard } from '../components/ProviderWizard'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import type { Connection, Approval } from '../lib/types'
-import { api, DEV_MOCK } from '../lib/api'
-import { fetchReceipts } from '../api/receipts'
-import type { Receipt } from '../api/receipts'
+import { api } from '../lib/api'
 
 /**
  * Dashboard — main screen.
  *
  * - Pending approvals banner (role="alert").
  * - ConnectionCard grid.
- * - Activity timeline: receipt feed wired to /v1/receipts + /v1/receipts/stream SSE.
  * - No secret values rendered (canary-safe).
- * - 5-second polling fallback when EventSource is unavailable.
- * - Polling pauses when document is hidden (Page Visibility API).
  */
 export function Dashboard() {
   const navigate = useNavigate()
@@ -28,17 +21,6 @@ export function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
-
-  const [receipts, setReceipts] = useState<Receipt[]>([])
-  const [receiptsLoading, setReceiptsLoading] = useState(true)
-  const [receiptsError, setReceiptsError] = useState<string | null>(null)
-
-  // Ref to track if the component is still mounted (avoids state updates on unmounted component).
-  const mountedRef = useRef(true)
-  // Ref to the active EventSource so the poll callback can check its readyState.
-  const esRef = useRef<EventSource | null>(null)
-  // Ref to the poll interval ID for stable cleanup reference.
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -62,91 +44,6 @@ export function Dashboard() {
     }
   }, [])
 
-  // ── Receipt feed ──────────────────────────────────────────────────────────
-  useEffect(() => {
-    mountedRef.current = true
-    const abortController = new AbortController()
-
-    // Initial fetch.
-    fetchReceipts(10, { signal: abortController.signal })
-      .then((data) => {
-        if (!mountedRef.current) return
-        setReceipts(data)
-        setReceiptsLoading(false)
-      })
-      .catch(() => {
-        if (!mountedRef.current) return
-        setReceiptsError('Could not load activity. Retrying...')
-        setReceiptsLoading(false)
-      })
-
-    // ── SSE live feed (/v1/receipts/stream) ────────────────────────────────
-    // Skip SSE in mock mode — polling is sufficient and EventSource would
-    // immediately error because the Go server is not running.
-    if (!DEV_MOCK) {
-      const es = new EventSource('/v1/receipts/stream')
-      esRef.current = es
-
-      es.addEventListener('open', () => {
-        if (!mountedRef.current) return
-        setReceiptsError(null)
-      })
-
-      es.addEventListener('receipt', (event: MessageEvent) => {
-        if (!mountedRef.current) return
-        try {
-          const parsed = JSON.parse(event.data) as Receipt
-          const newReceipt: Receipt = { ...parsed, id: crypto.randomUUID() }
-          setReceipts((prev) => [newReceipt, ...prev].slice(0, 10))
-          setReceiptsError(null)
-        } catch {
-          // Ignore malformed SSE data.
-        }
-      })
-
-      es.addEventListener('error', () => {
-        if (!mountedRef.current) return
-        setReceipts((prev) => {
-          if (prev.length === 0) setReceiptsError('Could not load activity. Retrying...')
-          return prev
-        })
-      })
-    }
-
-    // ── Polling fallback (5-second interval) ────────────────────────────────
-    const POLL_INTERVAL_MS = 5000
-
-    const poll = async () => {
-      if (!mountedRef.current) return
-      if (document.visibilityState === 'hidden') return
-      if (esRef.current?.readyState === EventSource.OPEN) return
-
-      fetchReceipts(10, { signal: abortController.signal })
-        .then((data) => {
-          if (!mountedRef.current) return
-          setReceipts(data)
-          setReceiptsError(null)
-        })
-        .catch(() => {
-          if (!mountedRef.current) return
-          setReceiptsError('Could not load activity. Retrying...')
-        })
-    }
-
-    intervalRef.current = setInterval(poll, POLL_INTERVAL_MS)
-
-    return () => {
-      mountedRef.current = false
-      abortController.abort()
-      esRef.current?.close()
-      esRef.current = null
-      if (intervalRef.current !== null) {
-        clearInterval(intervalRef.current)
-        intervalRef.current = null
-      }
-    }
-  }, [])
-
   if (loading) {
     return (
       <div className="flex items-center justify-center py-24" aria-busy="true" aria-label="Loading dashboard">
@@ -164,34 +61,6 @@ export function Dashboard() {
         {error}
       </div>
     )
-  }
-
-  // ── Activity section rendering ────────────────────────────────────────────
-  let activityContent: React.ReactNode
-
-  if (receiptsLoading) {
-    activityContent = (
-      <div className="px-3 py-2.5 text-sm text-muted-foreground" aria-busy="true" aria-label="Loading activity">
-        Loading recent activity…
-      </div>
-    )
-  } else if (receiptsError && receipts.length === 0) {
-    activityContent = (
-      <div role="alert" className="px-3 py-2.5 text-sm text-destructive">
-        {receiptsError}
-      </div>
-    )
-  } else if (receipts.length === 0) {
-    activityContent = (
-      <div className="px-3 py-2.5 text-sm text-muted-foreground">
-        No recent activity
-      </div>
-    )
-  } else {
-    activityContent = receipts.map((r, idx) => (
-      // eslint-disable-next-line react/no-array-index-key
-      <ReceiptCard key={r.id ?? `${r.provider}-${r.capability}-${idx}`} receipt={r} />
-    ))
   }
 
   return (
@@ -239,16 +108,6 @@ export function Dashboard() {
             <ConnectionCard isAddCard onSelect={() => setWizardOpen(true)} />
           </div>
         )}
-      </section>
-
-      {/* Activity timeline (value-free) */}
-      <section aria-label="Recent activity" className="space-y-3">
-        <p className="text-base font-semibold text-foreground">Recent Activity</p>
-        <Card className="divide-y divide-border overflow-hidden">
-          <CardContent className="p-0" role="list" aria-label="Receipt timeline">
-            {activityContent}
-          </CardContent>
-        </Card>
       </section>
 
       {wizardOpen && (

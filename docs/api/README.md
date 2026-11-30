@@ -16,8 +16,6 @@ the `keylatchd` sidecar process (bound to `127.0.0.1:7890` by default).
 | `/v1/providers` | GET | List provider templates with connection status |
 | `/v1/connect` | POST | Store a credential (CSRF required) |
 | `/v1/agent/setup` | POST | Write agent profile config (CSRF required) |
-| `/v1/receipts` | GET, POST | Runtime receipt log (value-free) |
-| `/v1/receipts/stream` | GET | SSE stream of runtime receipts |
 | `/v1/approvals` | GET | List approval requests |
 | `/v1/approvals/stream` | GET | SSE stream of approval requests |
 | `/v1/approvals/{id}` | GET, POST | Get or decide a specific approval |

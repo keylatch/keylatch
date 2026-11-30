@@ -1,6 +1,5 @@
-import type { Receipt } from '../api/receipts'
 import type { DoctorResponse } from '../api/doctor'
-import type { AgentSnippet, Approval, Connection } from './types'
+import type { Approval, Connection } from './types'
 
 /** Marks mock data; scripts/ci/check-web-dist-no-mocks.sh looks for it in production bundles. */
 export const MOCK_SENTINEL = 'keylatch-dev-mock'
@@ -92,55 +91,6 @@ export const mockApprovals: Approval[] = [
     expires_at: addMinutes(4),
   },
 ]
-
-export const mockReceipts: Receipt[] = [
-  {
-    id: 'receipt-01',
-    runtime: 'gateway_typed',
-    provider: 'anthropic',
-    capability: 'messages.create',
-    policy_decision: 'allowed',
-    credential_shape: 'bearer_token',
-    exit_code: 0,
-    ttl: 900_000_000_000,
-  },
-  {
-    id: 'receipt-02',
-    runtime: 'gateway_typed',
-    provider: 'github',
-    capability: 'issues.write',
-    policy_decision: 'allowed',
-    credential_shape: 'fine_grained_pat',
-    exit_code: 0,
-    ttl: 600_000_000_000,
-  },
-  {
-    id: 'receipt-03',
-    runtime: 'gateway_classic',
-    provider: 'stripe',
-    capability: 'customers.read',
-    policy_decision: 'allowed',
-    credential_shape: 'restricted_key',
-    exit_code: 0,
-    ttl: 300_000_000_000,
-  },
-  {
-    id: 'receipt-04',
-    runtime: 'gateway_typed',
-    provider: 'openai',
-    capability: 'responses.create',
-    policy_decision: 'denied',
-    credential_shape: 'project_key',
-    exit_code: 1,
-    ttl: 0,
-  },
-]
-
-export const mockAgentSnippet: AgentSnippet = {
-  language: 'bash',
-  capabilities: ['anthropic:messages.create', 'github:issues.write'],
-  snippet: 'keylatch run claude -- claude "review the issue and open a PR"',
-}
 
 const mockDoctorResponse: DoctorResponse = {
   exit: 0,
@@ -264,22 +214,12 @@ export function mockGet(path: string): unknown | undefined {
     return { op: true, aws_sm: false, hashivault: false }
   }
 
-  if (path === '/api/agent/snippet') {
-    return mockAgentSnippet
-  }
-
   if (path === '/api/connections') {
     return { connections: mockConnections }
   }
 
   if (path === '/api/approvals') {
     return mockApprovals
-  }
-
-  if (path.startsWith('/v1/receipts')) {
-    const url = new URL(path, window.location.origin)
-    const limit = Number(url.searchParams.get('limit') ?? '10')
-    return { receipts: mockReceipts.slice(0, Number.isFinite(limit) ? limit : 10) }
   }
 
   if (path === '/v1/backends') {
