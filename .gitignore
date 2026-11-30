@@ -48,3 +48,15 @@ coverage/
 /CLAUDE.md
 /AGENTS.md
 .agent-handoff.json
+
+# Home-directory dotfiles that sometimes land in the repository root
+/.aws/
+/.bashrc
+/.bash_profile
+/.gitconfig
+/.gitmodules
+/.profile
+/.ripgreprc
+/.rtk
+/.zprofile
+/.zshrc

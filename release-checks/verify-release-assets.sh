@@ -8,6 +8,9 @@
 #   --require-desktop  also require every desktop installer (.dmg, -setup.exe,
 #                      .AppImage, .deb, .rpm), the desktop checksums file, and
 #                      provenance covering each installer
+#   --require-packages require the Linux .deb and .rpm packages even when the
+#                      checksums file does not list them; without the flag they
+#                      are required only when it does
 # Env:   PROVENANCE_SOURCE  "tag" (default) or "main" for provenance produced
 #                           by the attest workflow
 set -euo pipefail
@@ -15,15 +18,17 @@ set -euo pipefail
 
 presence_only=0
 require_desktop=0
+require_packages=0
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --presence-only) presence_only=1 ;;
     --require-desktop) require_desktop=1 ;;
+    --require-packages) require_packages=1 ;;
     *) die "unknown flag: $1" ;;
   esac
   shift
 done
-usage="usage: verify-release-assets.sh [--presence-only] [--require-desktop] <dir> <tag>"
+usage="usage: verify-release-assets.sh [--presence-only] [--require-desktop] [--require-packages] <dir> <tag>"
 dir="${1:?$usage}"
 tag="${2:?$usage}"
 require_tag "$tag"
@@ -37,6 +42,15 @@ for platform in "${RELEASE_PLATFORMS[@]}"; do
   archives+=("keylatch_${version}_${platform}.${ext}")
 done
 checksums="keylatch-${version}_checksums.txt"
+# The Linux .deb and .rpm packages are signed and covered by provenance like
+# the archives. A checksums file that lists them makes all four required.
+if ((require_packages)) || { [[ -f "$dir/$checksums" ]] && grep -qE "  keylatch_${version//./\\.}_linux_(amd64|arm64)\\.(deb|rpm)\$" "$dir/$checksums"; }; then
+  for arch in amd64 arm64; do
+    for ext in deb rpm; do
+      archives+=("keylatch_${version}_linux_${arch}.${ext}")
+    done
+  done
+fi
 # The conformance test build is signed and checksummed like the CLI archives
 # but is not part of the SLSA subject set checked below.
 testendpoint="keylatch-testendpoint_${version}_linux_amd64.tar.gz"
@@ -53,6 +67,7 @@ missing=()
 for kind in '*.dmg' '*-setup.exe' '*.AppImage' '*.deb' '*.rpm'; do
   found=0
   for f in "$dir"/$kind; do
+    [[ "${f#"$dir"/}" == keylatch_*_linux_* ]] && continue # CLI package, checked as an archive
     installers+=("${f#"$dir"/}")
     found=1
   done

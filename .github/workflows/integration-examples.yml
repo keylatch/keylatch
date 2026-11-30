@@ -21,8 +21,8 @@ on:
 # It does NOT require a real Keylatch vault or network access.
 
 concurrency:
-  group: integration-examples-${{ github.ref }}
-  cancel-in-progress: true
+  group: integration-examples-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
