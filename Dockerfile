@@ -29,7 +29,7 @@
 # Kept as its own stage so the (slow) `bun install` layer only rebuilds
 # when web/ changes, independent of Go source changes.
 # -----------------------------------------------------------------------
-FROM oven/bun:1 AS web
+FROM oven/bun:1.4.4 AS web
 
 WORKDIR /src/web
 
