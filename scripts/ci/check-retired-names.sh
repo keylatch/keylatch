@@ -20,12 +20,27 @@ set -euo pipefail
 ALLOW_REL="scripts/ci/retired-names-allow.txt"
 SELF_REL="scripts/ci/check-retired-names.sh"
 
+# The removed top-level commands and their removed subcommands, as the
+# alternatives that may follow the binary name.
+CMDS='agent (install|setup|snippet|uninstall)|scaffold|export|init|ci|install-guard|bootstrap|launch|call|connect|connections|list|status|describe|test|validate|disconnect|rollback|secret (add|list|show|rm|approve|reject)|search|set|local-only|backup|restore|backend (list|login|upgrade-trust|vault|init)|bw-init|op-init|keychain-init|keychain-clear|keychain-list|keychain-repair-acl|bw|bw-list|op|op-list|migrate|keyring|keys|crypto|drill|sync|key (sign|verify|encrypt|decrypt|jwt-sign|allow|revoke|list|agent)|mint|catalog|registry (list|describe|validate|scaffold|reload)|check-expiry|completion|actors|service (enroll|list|revoke|render-unit-lines)|machine (issue|list|revoke)|allow|grant|approve|deny|explain|proxy (up|down|status|ca|token)|env|paths|runtime doctor|modes|security|help-topic|recipes|scope|scan|verify|version|versions|destroy-version|experimental|get|token broker|doctor --repair|audit (since|head|prune)|broker (install|enroll-presence|export-to-user|rotate-keys|revoke|dry-run)|gateway (init|install|systemd|config|token renew)|policy (init|import|export|remove)|config list'
+
+# What may stand before the binary name: a boundary, or an escaped newline, tab
+# or carriage return inside a string literal ("\nkeylatch status").
+BEFORE='(^|[^-A-Za-z0-9_/.]|\\[nrt])'
+
+# A shell variable that holds the binary: $bin, "$KEYLATCH_BIN", ${KL}, "$kl".
+BINVAR='\$\{?[A-Za-z_]*([Bb][Ii][Nn]|[Kk][Ee][Yy][Ll][Aa][Tt][Cc][Hh]|KL|kl)[A-Za-z_]*\}?"?'
+
+TEXT_GLOBS='*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml *.1 *.txt'
+
 # name|extended regex|path globs (empty: every tracked file)
 RULES=(
   'retired mode name|gateway_typed|gateway_sdk|gateway_proxy|github_app_proxy|direct_classic|presence_for_D6|typed_action|gateway_session|'
   'retired --tier flag|--tier\b|'
   'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml'
-  'retired command name|(^|[^-A-Za-z0-9_/.])keylatch (agent (install|setup|snippet|uninstall)|init|ci|install-guard|bootstrap|launch|call|connect|connections|list|status|describe|test|validate|disconnect|rollback|secret (add|list|show|rm|approve|reject)|search|set|local-only|backup|restore|backend (list|login|upgrade-trust|vault|init)|bw-init|op-init|keychain-init|keychain-clear|keychain-list|keychain-repair-acl|bw|bw-list|op|op-list|migrate|keyring|keys|crypto|drill|sync|key (sign|verify|encrypt|decrypt|jwt-sign|allow|revoke|list|agent)|mint|catalog|registry (list|describe|validate|scaffold|reload)|check-expiry|completion|actors|service (enroll|list|revoke|render-unit-lines)|machine (issue|list|revoke)|allow|grant|approve|deny|explain|proxy (up|down|status|ca|token)|env|paths|runtime doctor|modes|security|help-topic|recipes|scope|scan|verify|version|versions|destroy-version|experimental|get|token broker|doctor --repair|audit (since|head|prune)|broker (install|enroll-presence|export-to-user|rotate-keys|revoke|dry-run)|gateway (init|install|systemd|config|token renew)|policy (init|import|export|remove)|config list)\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml *.1 *.txt'
+  "retired command name|${BEFORE}keylatch (${CMDS})\\b|${TEXT_GLOBS}"
+  "retired command name (binary in a shell variable)|${BINVAR} (${CMDS})\\b|*.go *.md *.yaml *.yml *.sh *.txt"
+  "retired top-level command with a flag|${BEFORE}keylatch ((proxy|registry|agent) +-|audit +(-n\\b|--(since|until|head|prune|limit|last|follow|tail|format|output|older-than|keep|days)\\b))|${TEXT_GLOBS}"
 )
 
 die() { echo "check-retired-names: $*" >&2; exit 2; }
@@ -143,6 +158,25 @@ self_test() {
   case_run fail sample.md 'keylatch gateway token renew --file f' "keylatch gateway token renew"
   case_run fail sample.go 'hint := "run keylatch doctor --repair"' "keylatch doctor --repair"
   case_run fail sample.yml 'run: keylatch ci exchange --provider github-actions' "keylatch ci exchange"
+  case_run fail sample.go 'out := "ok\nkeylatch status\n"' "an escaped newline before a retired command"
+  case_run fail sample.go 'out := "ok\tkeylatch list"' "an escaped tab before a retired command"
+  case_run pass sample.go 'out := "ok\nkeylatch connection list\n"' "an escaped newline before a current command"
+  case_run pass sample.go 'out := "ok\nnokeylatch status"' "a letter before the binary name"
+  case_run fail sample.sh '"$bin" status' "a quoted binary variable"
+  case_run fail sample.sh '$bin get openai' "an unquoted binary variable"
+  case_run fail sample.sh '"$KEYLATCH_BIN" list' "KEYLATCH_BIN"
+  case_run fail sample.sh '"${KEYLATCH_BIN}" mint --ttl 1h' "braced KEYLATCH_BIN"
+  case_run fail sample.sh 'out=$("$kl" export)' "a kl variable"
+  case_run pass sample.sh '"$bin" connection list' "a binary variable with a current command"
+  case_run pass sample.sh '"$KEYLATCH_BIN" run openai -- env' "KEYLATCH_BIN with run"
+  case_run pass sample.sh 'git status' "git status"
+  case_run pass sample.sh 'docker "$image" list' "a variable that is not the binary"
+  case_run fail sample.md 'keylatch proxy --port 8080' "bare proxy with a flag"
+  case_run fail sample.md 'keylatch registry --json' "bare registry with a flag"
+  case_run fail sample.md 'keylatch agent --mode run' "bare agent with a flag"
+  case_run fail sample.md 'keylatch audit --since 1h' "audit with a removed flag"
+  case_run pass sample.md 'keylatch audit --json' "audit with a global flag"
+  case_run pass sample.md 'keylatch audit verify' "audit with a subcommand"
   case_run pass sample.md 'keylatch connection add openai' "the new connection command"
   case_run pass sample.md 'keylatch broker status' "a broker command that stayed"
   case_run pass sample.md 'keylatch audit verify' "an audit command that stayed"
