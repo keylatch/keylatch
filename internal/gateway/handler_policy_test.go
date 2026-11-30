@@ -103,7 +103,7 @@ func TestMissingPolicyDenies(t *testing.T) {
 			defer resp.Body.Close()
 			body, _ := io.ReadAll(resp.Body)
 			if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "policy_denied") ||
-				!strings.Contains(string(body), "no policy for openrouter: run `keylatch policy init`") {
+				!strings.Contains(string(body), "no policy for openrouter: run `keylatch setup`") {
 				t.Fatalf("expected 403 policy_denied with the init hint, got %d (body: %s)", resp.StatusCode, body)
 			}
 		})
