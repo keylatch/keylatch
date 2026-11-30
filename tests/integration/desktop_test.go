@@ -115,12 +115,8 @@ func TestDesktopApprovalFlow(t *testing.T) {
 	// 5. Assert WebView navigates to /approvals/<id>.
 }
 
-// TestDesktopOAuthFlow verifies that
-// keylatch://oauth/callback is dispatched correctly.
+// TestDesktopOAuthFlow documents the OAuth state validation expectations.
 func TestDesktopOAuthFlow(t *testing.T) {
-	// This tests the OAuth state store and deep-link dispatch logic.
-	// The actual OS-level URL scheme registration is tested in E2E tests.
-
 	// Test the state validation logic directly.
 	type oauthTest struct {
 		state   string
@@ -135,8 +131,7 @@ func TestDesktopOAuthFlow(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.state, func(t *testing.T) {
-			// The deeplink package's OAuthStateStore is tested at unit level.
-			// Here we just document the integration expectation.
+			// Documents the expectation: an empty state never validates.
 			if tc.state == "" && !tc.wantErr {
 				t.Error("empty state should fail validation")
 			}

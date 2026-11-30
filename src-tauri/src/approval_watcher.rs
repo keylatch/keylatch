@@ -137,14 +137,11 @@ pub fn start<R: Runtime + 'static>(
                                 });
                             }
                             for approval in fresh {
-                                notifier.show(
-                                    Notification::new(
-                                        format!("approval:{}", approval.token),
-                                        "Keylatch: approval requested",
-                                        notification_body(&approval),
-                                    )
-                                    .with_action_url("keylatch://approvals".to_string()),
-                                );
+                                notifier.show(Notification::new(
+                                    format!("approval:{}", approval.token),
+                                    "Keylatch: approval requested",
+                                    notification_body(&approval),
+                                ));
                             }
                         });
                     }
