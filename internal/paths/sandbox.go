@@ -11,7 +11,7 @@ import (
 // package return, so a per-file override that moves one out of ConfigDir is
 // still denied, plus the system broker's state directories.
 //
-// Sockets (ControlSocket, BrokerSocket, SSHAgentSocket) are deliberately not
+// Sockets (ControlSocket, BrokerSocket) are deliberately not
 // denied: the agent reaches the daemons through them and they hold no state.
 func SandboxReadDenies(lookup Lookup) []string {
 	out := []string{
