@@ -10,7 +10,10 @@ import { Connections } from './pages/Connections'
 import { Diagnostics } from './pages/Diagnostics'
 import { Gateway } from './pages/Gateway'
 import { Tokens } from './pages/Tokens'
-import { api, DEV_MOCK, scopeAtLeast } from './lib/api'
+import { api, DEV_MOCK } from './lib/api'
+import { scopeAtLeast } from './lib/scope'
+import { SessionContext, canUseGateway, useSession, type Session } from './lib/session'
+import { Button } from './components/ui/button'
 
 /**
  * FirstRunGuard — on mount checks whether this looks like a fresh install.
@@ -18,13 +21,14 @@ import { api, DEV_MOCK, scopeAtLeast } from './lib/api'
  * Conditions for redirect to /first-run:
  * - Not in mock/dev mode (DEV_MOCK skips the check — mock always has stub connections)
  * - GET /api/connections returns an empty list
- * - GET /api/status returns { demo: false }
+ * - The session is not a demo server
  *
  * Renders children immediately — the guard fires async so it never blocks render.
  */
 function FirstRunGuard({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const { demo } = useSession()
 
   useEffect(() => {
     // Skip in mock mode — stub data always includes connections.
@@ -37,14 +41,11 @@ function FirstRunGuard({ children }: { children: React.ReactNode }) {
 
     const controller = new AbortController()
 
-    Promise.all([
-      api.get<{ connections: unknown[] }>('/api/connections', { signal: controller.signal }),
-      api.get<{ demo: boolean }>('/api/status', { signal: controller.signal }),
-    ])
-      .then(([connData, statusData]) => {
+    api
+      .get<{ connections: unknown[] }>('/api/connections', { signal: controller.signal })
+      .then((connData) => {
         const hasNoConnections = (connData.connections ?? []).length === 0
-        const isNotDemo = !statusData.demo
-        if (hasNoConnections && isNotDemo) {
+        if (hasNoConnections && !demo) {
           navigate('/first-run', { replace: true })
         }
       })
@@ -71,19 +72,58 @@ function StatusOnlyHome() {
   )
 }
 
-/** Reads the session scope from /api/status. A failed read keeps the full shell. */
-function useScope(): string | null {
-  const [scope, setScope] = useState<string | null>(DEV_MOCK ? 'admin' : null)
+type SessionState =
+  | { phase: 'loading' }
+  | { phase: 'error' }
+  | { phase: 'ready'; session: Session }
+
+/** Reads /api/status once. A failed read or an unknown scope is an error, never a wider session. */
+function useSessionState(): [SessionState, () => void] {
+  const [state, setState] = useState<SessionState>(
+    DEV_MOCK ? { phase: 'ready', session: { scope: 'token-minting', demo: false } } : { phase: 'loading' },
+  )
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (DEV_MOCK) return
     const controller = new AbortController()
     api
-      .get<{ scope?: string }>('/api/status', { signal: controller.signal })
-      .then((s) => setScope(s.scope ?? 'admin'))
-      .catch(() => { if (!controller.signal.aborted) setScope('admin') })
+      .get<{ scope?: string; demo?: boolean }>('/api/status', { signal: controller.signal })
+      .then((s) => {
+        if (controller.signal.aborted) return
+        if (typeof s.scope === 'string' && scopeAtLeast(s.scope, 'status-only')) {
+          setState({ phase: 'ready', session: { scope: s.scope, demo: s.demo === true } })
+        } else {
+          setState({ phase: 'error' })
+        }
+      })
+      .catch(() => { if (!controller.signal.aborted) setState({ phase: 'error' }) })
     return () => controller.abort()
-  }, [])
-  return scope
+  }, [attempt])
+  const retry = () => {
+    setState({ phase: 'loading' })
+    setAttempt((n) => n + 1)
+  }
+  return [state, retry]
+}
+
+function SessionLoading() {
+  return (
+    <div className="flex h-screen items-center justify-center" role="status" aria-live="polite">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-primary" aria-hidden="true" />
+      <span className="sr-only">Loading…</span>
+    </div>
+  )
+}
+
+function SessionError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="mx-auto flex h-screen max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
+      <p className="text-sm text-destructive" role="alert">
+        Keylatch could not read the state of this session, so it is not showing any pages.
+      </p>
+      <Button type="button" variant="outline" onClick={onRetry}>Retry</Button>
+    </div>
+  )
 }
 
 /**
@@ -93,8 +133,11 @@ function useScope(): string | null {
  * users are redirected to /first-run. A status-only session gets one page.
  */
 export default function App() {
-  const scope = useScope()
-  if (scope === null) return null
+  const [state, retry] = useSessionState()
+  if (state.phase === 'loading') return <SessionLoading />
+  if (state.phase === 'error') return <SessionError onRetry={retry} />
+  const { session } = state
+  const { scope } = session
 
   if (scope === 'status-only') {
     return (
@@ -114,30 +157,32 @@ export default function App() {
   }
 
   return (
-    <BrowserRouter>
-      <FirstRunGuard>
-        <Routes>
-          <Route path="/first-run/*" element={<FirstRun />} />
-          <Route
-            path="/*"
-            element={
-              <AppShell scope={scope}>
-                <Routes>
-                  <Route index element={<Dashboard />} />
-                  <Route path="connections" element={<Connections />} />
-                  <Route path="approvals" element={<ApprovalInbox />} />
-                  {scopeAtLeast(scope, 'admin') && <Route path="gateway" element={<Gateway />} />}
-                  {scopeAtLeast(scope, 'admin') && <Route path="tokens" element={<Tokens />} />}
-                  <Route path="agent" element={<AgentSetup />} />
-                  <Route path="settings" element={<Settings />} />
-                  <Route path="diagnostics" element={<Diagnostics />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
-              </AppShell>
-            }
-          />
-        </Routes>
-      </FirstRunGuard>
-    </BrowserRouter>
+    <SessionContext.Provider value={session}>
+      <BrowserRouter>
+        <FirstRunGuard>
+          <Routes>
+            <Route path="/first-run/*" element={<FirstRun />} />
+            <Route
+              path="/*"
+              element={
+                <AppShell scope={scope} demo={session.demo} isDemo={session.demo}>
+                  <Routes>
+                    <Route index element={<Dashboard />} />
+                    <Route path="connections" element={<Connections />} />
+                    <Route path="approvals" element={<ApprovalInbox />} />
+                    {canUseGateway(session) && <Route path="gateway" element={<Gateway />} />}
+                    {canUseGateway(session) && <Route path="tokens" element={<Tokens />} />}
+                    <Route path="agent" element={<AgentSetup />} />
+                    <Route path="settings" element={<Settings />} />
+                    <Route path="diagnostics" element={<Diagnostics />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Routes>
+                </AppShell>
+              }
+            />
+          </Routes>
+        </FirstRunGuard>
+      </BrowserRouter>
+    </SessionContext.Provider>
   )
 }

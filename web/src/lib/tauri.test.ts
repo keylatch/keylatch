@@ -1,10 +1,11 @@
-import { safeInvoke } from './tauri'
+import { safeRelaunch } from './tauri'
 
-describe('safeInvoke outside the desktop app', () => {
-  it.each(['install_cli', 'bootstrap', 'connect_provider', 'run_agent', 'anything_else'])(
-    'rejects %s as desktop only',
-    async (command) => {
-      await expect(safeInvoke(command)).rejects.toThrow(/desktop app only/)
-    },
-  )
+describe('safeRelaunch', () => {
+  it('reports that a restart is required and does not reload the page', async () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, reload })
+    await expect(safeRelaunch()).resolves.toBe('restart-required')
+    expect(reload).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
 })

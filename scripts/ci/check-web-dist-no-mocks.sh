@@ -2,22 +2,29 @@
 # check-web-dist-no-mocks.sh — fail when the production web bundle contains demo data.
 # The mock data in web/src/lib/mockData.ts must be reachable only behind
 # import.meta.env.DEV, so a production build has to drop it.
-# Usage: scripts/ci/check-web-dist-no-mocks.sh [dist-dir]   (default: web/dist)
+# Usage: scripts/ci/check-web-dist-no-mocks.sh [dist-dir]   (default: web/dist;
+# CI also runs it on internal/ui/web/dist, the copy the server embeds)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 dist="${1:-$root/web/dist}"
 
-# Strings that exist only in web/src/lib/mockData.ts.
+# Strings that exist only in web/src/lib/mockData.ts. The sentinel is the primary marker.
 markers=(
+  'keylatch-dev-mock'
+  'appr_demo_01'
+  '0.9.0-demo'
+  'demo-request-hash'
   'conn-anthropic-01'
-  'conn-stripe-01'
   'keychain://stripe/billing'
-  'Anthropic production'
 )
 
 if [[ ! -d "$dist" ]]; then
-  echo "check-web-dist-no-mocks: $dist not found; run 'bun run --cwd web build' first" >&2
+  echo "check-web-dist-no-mocks: $dist not found; build the web UI first" >&2
+  exit 2
+fi
+if [[ ! -f "$dist/index.html" ]]; then
+  echo "check-web-dist-no-mocks: $dist/index.html is missing; this is not a built web UI" >&2
   exit 2
 fi
 

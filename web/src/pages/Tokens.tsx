@@ -4,7 +4,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
-import { useTokens, shellSettings, powershellSettings, type IssuedToken } from '@/stores/tokens'
+import { useSession, canMintTokens } from '@/lib/session'
+import { useTokens, MINTING_SCOPE_HINT, shellSettings, powershellSettings, type IssuedToken } from '@/stores/tokens'
 
 const LIFETIMES = [
   { minutes: 10, label: '10 minutes' },
@@ -65,6 +66,7 @@ function IssuedPanel({ issued, onDismiss }: { issued: IssuedToken; onDismiss: ()
 /** Tokens page: issue and revoke the session tokens agents use. */
 export function Tokens() {
   const store = useTokens()
+  const canMint = canMintTokens(useSession())
   const { refresh } = store
   const [actor, setActor] = useState('')
   const [picked, setPicked] = useState<string[]>([])
@@ -94,11 +96,14 @@ export function Tokens() {
         <p className="text-sm text-muted-foreground mt-1">
           Give an agent a short-lived token that works only through the gateway. Issuing one needs your approval on this device.
         </p>
+        {!canMint && (
+          <p className="text-sm text-muted-foreground mt-1" role="status">{MINTING_SCOPE_HINT}</p>
+        )}
       </div>
 
       {store.issued && <IssuedPanel issued={store.issued} onDismiss={store.dismissIssued} />}
 
-      <Card>
+      {canMint && <Card>
         <CardHeader>
           <CardTitle className="text-base">New token</CardTitle>
         </CardHeader>
@@ -156,7 +161,7 @@ export function Tokens() {
             {store.error && <p role="alert" className="text-sm text-destructive">{store.error}</p>}
           </form>
         </CardContent>
-      </Card>
+      </Card>}
 
       <Card>
         <CardHeader>

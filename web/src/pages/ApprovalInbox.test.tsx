@@ -2,9 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { vi } from 'vitest'
 import { ApprovalInbox } from './ApprovalInbox'
 import { api } from '../lib/api'
+import { SessionContext } from '../lib/session'
 import type { Approval } from '../lib/types'
 
-vi.mock('../lib/api', () => ({
+vi.mock('../lib/api', async (orig) => ({
+  ...(await orig<typeof import('../lib/api')>()),
   api: { get: vi.fn(), post: vi.fn() },
   ApiError: class extends Error {},
   DEV_MOCK: true,
@@ -95,4 +97,15 @@ it('keeps the reviewed plan visible while its decision is pending', async () => 
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('hides approve and deny below admin scope', async () => {
+  render(
+    <SessionContext.Provider value={{ scope: 'setup', demo: false }}>
+      <ApprovalInbox />
+    </SessionContext.Provider>,
+  )
+  expect(await screen.findByText(/view requests but not decide/)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Approve request' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Deny request' })).not.toBeInTheDocument()
 })

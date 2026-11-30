@@ -2,6 +2,9 @@ import type { Receipt } from '../api/receipts'
 import type { DoctorResponse } from '../api/doctor'
 import type { AgentSnippet, Approval, Connection } from './types'
 
+/** Marks mock data; scripts/ci/check-web-dist-no-mocks.sh looks for it in production bundles. */
+export const MOCK_SENTINEL = 'keylatch-dev-mock'
+
 const now = new Date()
 
 /** Unified connection shape that satisfies both Connection and ProviderConnection interfaces. */
@@ -239,7 +242,7 @@ export function mockPatch(path: string, body: unknown): unknown | undefined {
 
 export function mockGet(path: string): unknown | undefined {
   if (path === '/api/status') {
-    return { ok: true, kek_loaded: true, scope: 'demo', demo: true }
+    return { ok: true, kek_loaded: true, scope: 'demo', demo: true, source: MOCK_SENTINEL }
   }
 
   if (path.startsWith('/api/settings')) {

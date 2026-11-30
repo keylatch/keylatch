@@ -6,8 +6,8 @@
 // 3. Connect — provider picker + API key
 // 4. Gateway — start the local gateway
 // 5. Done — next steps and optional CLI install
-import { useEffect, useState } from "react";
-import { api, scopeAtLeast } from "@/lib/api";
+import { useState } from "react";
+import { useSession, canMintTokens } from "@/lib/session";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -162,16 +162,10 @@ function StepWelcome({ onNext }: { onNext: () => void }) {
 
 // ── Step 5: Done ─────────────────────────────────────────────────────────────
 
-function StepDone() {
+export function StepDone() {
   const navigate = useNavigate();
-  // /tokens is mounted from admin scope up; hide the shortcut until the session is known to reach it.
-  const [canMint, setCanMint] = useState(false);
-  useEffect(() => {
-    api
-      .get<{ scope?: string }>("/api/status")
-      .then((s) => setCanMint(scopeAtLeast(s.scope ?? "", "admin")))
-      .catch(() => setCanMint(false));
-  }, []);
+  // Issuing a token needs a token-minting session; hide the shortcut otherwise.
+  const canMint = canMintTokens(useSession());
 
   return (
     <div className="space-y-6">

@@ -24,16 +24,9 @@ export interface RequestOptions {
 /** True only in the Vite dev server with VITE_DEV_MOCK=true; always false in a production build. */
 export const DEV_MOCK = import.meta.env.DEV && import.meta.env.VITE_DEV_MOCK === 'true'
 
-const SCOPE_RANK = ['status-only', 'setup', 'admin', 'token-minting']
-
-/** True when the session scope reported by /api/status is at least `need`. Unknown scopes rank lowest. */
-export function scopeAtLeast(have: string, need: string): boolean {
-  return SCOPE_RANK.indexOf(have) >= SCOPE_RANK.indexOf(need)
-}
-
 async function request<T>(method: Method, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
   // Mock mode: return stub data, skip CSRF / network entirely.
-  if (import.meta.env.DEV && DEV_MOCK) {
+  if (DEV_MOCK) {
     const mock = await import('./mockData')
     if (WRITE_METHODS.includes(method)) {
       const patched = mock.mockPatch(path, body)

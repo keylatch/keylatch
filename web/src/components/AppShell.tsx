@@ -14,7 +14,8 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { DEV_MOCK, scopeAtLeast } from '@/lib/api'
+import { DEV_MOCK } from '@/lib/api'
+import { scopeAtLeast } from '@/lib/scope'
 import { Badge } from '@/components/ui/badge'
 import { KeylatchLogo } from './KeylatchLogo'
 import { useSaveStatus } from '@/stores/saveStatus'
@@ -26,6 +27,8 @@ interface NavItemDef {
   end?: boolean
   /** Lowest session scope whose server mounts the routes this page needs. */
   need: string
+  /** The page needs the gateway routes, which a demo server does not mount. */
+  gateway?: boolean
 }
 
 const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
@@ -40,8 +43,8 @@ const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
   {
     label: 'Configure',
     items: [
-      { to: '/gateway', label: 'Gateway', icon: Server, need: 'admin' },
-      { to: '/tokens', label: 'Tokens', icon: KeyRound, need: 'admin' },
+      { to: '/gateway', label: 'Gateway', icon: Server, need: 'admin', gateway: true },
+      { to: '/tokens', label: 'Tokens', icon: KeyRound, need: 'admin', gateway: true },
       { to: '/agent', label: 'Agent Setup', icon: Bot, need: 'setup' },
       { to: '/settings', label: 'Settings', icon: Settings, need: 'setup' },
       { to: '/diagnostics', label: 'Diagnostics', icon: Activity, need: 'setup' },
@@ -71,10 +74,10 @@ function NavItem({ to, label, icon: Icon, end }: NavItemDef) {
   )
 }
 
-function SidebarNav({ scope }: { scope: string }) {
+function SidebarNav({ scope, demo }: { scope: string; demo: boolean }) {
   const groups = NAV_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((i) => scopeAtLeast(scope, i.need)),
+    items: g.items.filter((i) => scopeAtLeast(scope, i.need) && !(demo && i.gateway)),
   })).filter((g) => g.items.length > 0)
   return (
     <nav className="flex-1 overflow-y-auto py-4" aria-label="Main navigation">
@@ -160,9 +163,11 @@ interface AppShellProps {
   isDemo?: boolean
   /** Session scope from /api/status; a status-only session gets a banner and no page links. */
   scope?: string
+  /** True on a demo server, which mounts no gateway or backend routes. */
+  demo?: boolean
 }
 
-export function AppShell({ children, isDemo = false, scope = 'admin' }: AppShellProps) {
+export function AppShell({ children, isDemo = false, scope = 'admin', demo = false }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const drawerRef = useRef<HTMLDivElement>(null)
 
@@ -234,7 +239,7 @@ export function AppShell({ children, isDemo = false, scope = 'admin' }: AppShell
         <div className="flex flex-1 overflow-hidden">
           {/* Sidebar — desktop only */}
           <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-border bg-background overflow-y-auto">
-            <SidebarNav scope={scope} />
+            <SidebarNav scope={scope} demo={demo} />
           </aside>
 
           {/* Main content */}
@@ -280,7 +285,7 @@ export function AppShell({ children, isDemo = false, scope = 'admin' }: AppShell
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <SidebarNav scope={scope} />
+          <SidebarNav scope={scope} demo={demo} />
         </div>
       </div>
     </>
