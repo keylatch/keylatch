@@ -115,8 +115,9 @@ type Request struct {
 	// Target is the privileged request OpPresenceBegin asks the human to approve.
 	Target *Request `json:"target,omitempty"`
 	// Answer is the human's answer to the platform's presence prompt as it
-	// travels: the externalized macOS authorization, the password typed into
-	// the Windows secure prompt, or a Windows Hello signature. Only
+	// travels: a Windows Hello signature. The macOS dialog and the Windows
+	// password prompt are shown by the broker's own helpers and send nothing
+	// with the request. Only
 	// presence.begin takes one. The digest ignores it, and the daemon never
 	// logs or audits it and clears it after use.
 	Answer []byte `json:"answer,omitempty"`

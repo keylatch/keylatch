@@ -16,6 +16,15 @@ import (
 // started by its launchd job under another name. Checking the name before
 // anything else keeps the helper from running any of the daemon's start-up.
 func init() {
+	// The prompt program the helper starts, as root, inside the user's session:
+	// it shows the system's dialog on an authorization of its own.
+	if len(os.Args) == 2 && os.Args[1] == brokerd.MacAuthzPromptArg && os.Geteuid() == 0 {
+		if err := brokerd.RunAuthzPrompt(os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "keylatch authorization prompt:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if filepath.Base(os.Args[0]) != brokerd.MacAuthzArg0 {
 		return
 	}

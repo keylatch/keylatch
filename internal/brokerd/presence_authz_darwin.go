@@ -4,15 +4,17 @@ package brokerd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
-	"sync"
+	"os/exec"
+	"strconv"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -22,17 +24,23 @@ import (
 
 // Presence on macOS is Authorization Services, the platform's own way to ask
 // the person at the console for their password or Touch ID, and it needs no
-// signing. The client creates a fresh authorization and sends its externalized
-// form with the request. The dialog is shown by the system in the session of
-// the process that created it, and a process of the same user cannot answer
-// it.
+// signing. The dialog is shown by the system, in the requester's login
+// session, with text the broker wrote.
 //
-// The daemon runs as _keylatch and does not evaluate the right itself: a
-// helper owned by root does, started on demand by launchd on a socket the
-// helper's own job owns. The helper accepts connections only from the daemon's
-// account, evaluates only the right the installer defined, and refuses unless
-// the requester's login session can show a dialog and the account that
+// The daemon runs as _keylatch and does not show the dialog itself: a helper
+// owned by root does, started on demand by launchd on a socket the helper's own
+// job owns. The helper accepts connections only from the daemon's account and
+// refuses unless the requester's login session can show a dialog. It then
+// starts a small prompt program, as root, inside that user's session
+// (`launchctl asuser`). The prompt program creates its own authorization, which
+// never leaves it, and evaluates the presence right on it with the broker's
+// prompt text; the helper accepts the answer only when the account that
 // authenticated is the requester's own.
+//
+// Nothing the requester holds takes part. It sends no authorization, so a
+// dialog that a process of the same user has open for an authorization of its
+// own, with wording of its own, cannot be taken for the person's approval of
+// the broker's request: the two evaluations share nothing.
 
 // Names of the macOS presence helper.
 const (
@@ -41,29 +49,29 @@ const (
 	// MacAuthzArg0 is the name the helper's job gives the daemon binary, which
 	// then runs as the helper.
 	MacAuthzArg0 = "keylatch-authz-helper"
+	// MacAuthzPromptArg is the argument that makes the daemon binary run as the
+	// prompt program the helper starts inside the user's session.
+	MacAuthzPromptArg = "keylatch-authz-prompt"
 	// authzIdle is how long the helper waits for the next connection before it
 	// exits; launchd starts it again on demand.
 	authzIdle = 30 * time.Second
 
 	authzMaxLine   = 4 << 10
 	authzMaxPrompt = 512
-	authzFormTTL   = 5 * time.Minute
 )
 
 // Errors of the macOS presence check.
 var (
 	// ErrAuthzTimeout means nobody answered the dialog in time.
 	ErrAuthzTimeout = errors.New("brokerd: nobody answered the authorization dialog in time")
-	// ErrAuthzReplayed means an authorization was offered twice.
-	ErrAuthzReplayed = errors.New("brokerd: this authorization was already used")
 )
 
+// authzRequest is what the daemon sends the helper. UID and PID name the
+// requester the daemon identified; the requester sends nothing of its own.
 type authzRequest struct {
-	Form   []byte `json:"form"`
 	Prompt string `json:"prompt"`
-	// UID and PID name the requester the daemon identified.
-	UID uint32 `json:"uid"`
-	PID int    `json:"pid"`
+	UID    uint32 `json:"uid"`
+	PID    int    `json:"pid"`
 }
 
 type authzReply struct {
@@ -80,47 +88,23 @@ const (
 	authzKindTimeout   = "timeout"
 )
 
-// AuthzPresence asks the root helper to evaluate the presence right on the
-// authorization a client sent.
+// AuthzPresence asks the root helper to show the presence dialog to the
+// requester.
 type AuthzPresence struct {
 	// Dial reaches the helper; nil connects to MacAuthzSocket.
 	Dial func(ctx context.Context) (net.Conn, error)
-	// Now overrides time.Now for the replay window.
-	Now func() time.Time
-
-	mu   sync.Mutex
-	seen map[[32]byte]time.Time
 }
 
 // Name implements PresenceMethod. A test presence build says so, so it cannot
 // pass for a release in `keylatch broker status` or doctor.
 func (*AuthzPresence) Name() string { return "authorization-services" + PresenceBuildNote() }
 
-// AnswerKind names what the requester sent, for the audit log.
-func (*AuthzPresence) AnswerKind(s Subject) string {
-	if len(s.Answer) == 0 {
-		return "none"
-	}
-	return "authorization"
-}
+// AnswerKind names the proof, for the audit log.
+func (*AuthzPresence) AnswerKind(Subject) string { return "authorization-dialog" }
 
-// Verify implements PresenceMethod with the authorization the requester sent
-// along with presence.begin.
+// Verify implements PresenceMethod: the person at the console approves action
+// for s in the system's dialog.
 func (p *AuthzPresence) Verify(ctx context.Context, s Subject, action, summary string) error {
-	return p.Check(ctx, s, s.Answer, action, summary)
-}
-
-// Check verifies that the person at the console approved action for s, using
-// the externalized authorization the requester sent. The form is cleared on
-// return.
-func (p *AuthzPresence) Check(ctx context.Context, s Subject, form []byte, action, summary string) error {
-	defer clear(form)
-	if len(form) != presence.AuthorizationFormLen {
-		return fmt.Errorf("%w: the request carries no authorization", ErrPresenceUnavailable)
-	}
-	if !p.firstUse(form) {
-		return ErrAuthzReplayed
-	}
 	dial := p.Dial
 	if dial == nil {
 		dial = func(ctx context.Context) (net.Conn, error) {
@@ -135,11 +119,10 @@ func (p *AuthzPresence) Check(ctx context.Context, s Subject, form []byte, actio
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	line, err := json.Marshal(authzRequest{Form: form, Prompt: promptLine(action, summary), UID: s.UID, PID: s.PID})
+	line, err := json.Marshal(authzRequest{Prompt: promptLine(action, summary), UID: s.UID, PID: s.PID})
 	if err != nil {
 		return err
 	}
-	defer clear(line)
 	if _, err := conn.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("%w: %v", ErrPresenceUnavailable, err)
 	}
@@ -162,30 +145,6 @@ func (p *AuthzPresence) Check(ctx context.Context, s Subject, form []byte, actio
 	return fmt.Errorf("authorization refused: %s", rep.Error)
 }
 
-// firstUse records form and reports false when it was already offered.
-func (p *AuthzPresence) firstUse(form []byte) bool {
-	now := time.Now
-	if p.Now != nil {
-		now = p.Now
-	}
-	sum := sha256.Sum256(form)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.seen == nil {
-		p.seen = map[[32]byte]time.Time{}
-	}
-	for k, t := range p.seen {
-		if now().Sub(t) > authzFormTTL {
-			delete(p.seen, k)
-		}
-	}
-	if _, dup := p.seen[sum]; dup {
-		return false
-	}
-	p.seen[sum] = now()
-	return true
-}
-
 // AuthzHelper is the root-owned half. It serves one request per connection.
 type AuthzHelper struct {
 	// Broker is the user number of the daemon's account: the only account whose
@@ -195,14 +154,16 @@ type AuthzHelper struct {
 	Timeout time.Duration
 
 	// The system calls, replaced in tests.
-	PeerUID    func(net.Conn) (uint32, error)
-	CopyRights func(form []byte, right, prompt string, interact bool) (uid uint32, authenticated bool, err error)
-	Graphics   func(pid int) (bool, error)
+	PeerUID func(net.Conn) (uint32, error)
+	// Evaluate shows the dialog to uid in that user's session and returns who
+	// authenticated.
+	Evaluate func(ctx context.Context, uid uint32, prompt string) (who uint32, authenticated bool, err error)
+	Graphics func(pid int) (bool, error)
 }
 
 // NewAuthzHelper returns the helper for the daemon account, using the system.
 func NewAuthzHelper(broker uint32) *AuthzHelper {
-	return &AuthzHelper{Broker: broker, PeerUID: unixPeerUID, CopyRights: presence.CopyRights, Graphics: presence.SessionHasGraphics}
+	return &AuthzHelper{Broker: broker, PeerUID: unixPeerUID, Evaluate: evaluateInSession, Graphics: presence.SessionHasGraphics}
 }
 
 func unixPeerUID(c net.Conn) (uint32, error) {
@@ -227,10 +188,82 @@ func unixPeerUID(c net.Conn) (uint32, error) {
 	return cred.Uid, nil
 }
 
+// promptResult is what the prompt program prints.
+type promptResult struct {
+	UID           uint32 `json:"uid"`
+	Authenticated bool   `json:"authenticated"`
+	Kind          string `json:"kind,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+// evaluateInSession runs the prompt program as root inside uid's session and
+// reads what it prints. Killing it on timeout takes its process group with it.
+func evaluateInSession(ctx context.Context, uid uint32, prompt string) (uint32, bool, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return 0, false, err
+	}
+	in, err := json.Marshal(struct {
+		Prompt string `json:"prompt"`
+	}{prompt})
+	if err != nil {
+		return 0, false, err
+	}
+	cmd := exec.CommandContext(ctx, "/bin/launchctl", "asuser", strconv.FormatUint(uint64(uid), 10), self, MacAuthzPromptArg) //nolint:gosec // G204: fixed tool, the daemon's own binary and a number
+	cmd.Stdin = bytes.NewReader(in)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return 0, false, ctx.Err()
+	}
+	var res promptResult
+	if jerr := json.Unmarshal(out, &res); jerr != nil {
+		if err != nil {
+			return 0, false, fmt.Errorf("the prompt could not be started in the user's session: %w", err)
+		}
+		return 0, false, errors.New("the prompt program's answer is unreadable")
+	}
+	switch res.Kind {
+	case "":
+		return res.UID, res.Authenticated, nil
+	case authzKindNoSession:
+		return 0, false, presence.ErrAuthzNoSession
+	case authzKindDeclined:
+		return 0, false, presence.ErrAuthzCancelled
+	}
+	return 0, false, errors.New(res.Error)
+}
+
+// evaluateRight is the system call the prompt program makes; tests replace it.
+var evaluateRight = presence.Evaluate
+
+// RunAuthzPrompt is the main of the prompt program: it reads the prompt text
+// on in, evaluates the presence right on an authorization of its own, and prints
+// the result on out. It runs as root inside the requesting user's session.
+func RunAuthzPrompt(in io.Reader, out io.Writer) error {
+	var req struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.NewDecoder(io.LimitReader(in, authzMaxLine)).Decode(&req); err != nil {
+		return err
+	}
+	uid, authenticated, err := evaluateRight(MacPresenceRight, singleLine(req.Prompt), true)
+	res := promptResult{UID: uid, Authenticated: authenticated}
+	switch {
+	case errors.Is(err, presence.ErrAuthzNoSession):
+		res.Kind, res.Error = authzKindNoSession, err.Error()
+	case errors.Is(err, presence.ErrAuthzCancelled):
+		res.Kind, res.Error = authzKindDeclined, err.Error()
+	case err != nil:
+		res.Kind, res.Error = authzKindRefused, err.Error()
+	}
+	return json.NewEncoder(out).Encode(res)
+}
+
 // Serve answers connections on ln until ctx ends. A dialog nobody answered
-// leaves a call into the system that cannot be cancelled, so Serve returns
-// ErrAuthzTimeout and the process exits; launchd starts a fresh helper on the
-// next connection.
+// leaves a prompt program that is killed, and Serve returns ErrAuthzTimeout so
+// the process exits; launchd starts a fresh helper on the next connection.
 func (h *AuthzHelper) Serve(ctx context.Context, ln net.Listener) error {
 	go func() {
 		<-ctx.Done()
@@ -248,13 +281,13 @@ func (h *AuthzHelper) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		if err := h.serveConn(conn); errors.Is(err, ErrAuthzTimeout) {
+		if err := h.serveConn(ctx, conn); errors.Is(err, ErrAuthzTimeout) {
 			return err
 		}
 	}
 }
 
-func (h *AuthzHelper) serveConn(conn net.Conn) error {
+func (h *AuthzHelper) serveConn(ctx context.Context, conn net.Conn) error {
 	defer func() { _ = conn.Close() }()
 	reply := func(r authzReply) { _ = json.NewEncoder(conn).Encode(r) }
 	refuse := func(kind, msg string) error {
@@ -266,16 +299,14 @@ func (h *AuthzHelper) serveConn(conn net.Conn) error {
 		return nil // not the daemon: no answer at all
 	}
 	line, err := bufio.NewReaderSize(io.LimitReader(conn, authzMaxLine), authzMaxLine).ReadBytes('\n')
-	defer clear(line)
 	if err != nil {
 		return nil
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	var req authzRequest
-	if json.Unmarshal(line, &req) != nil || len(req.Form) != presence.AuthorizationFormLen {
+	if json.Unmarshal(line, &req) != nil {
 		return refuse(authzKindRefused, "the request is malformed")
 	}
-	defer clear(req.Form)
 	graphic, err := h.Graphics(req.PID)
 	if err != nil {
 		return refuse(authzKindNoSession, "the login session of the requester could not be read")
@@ -283,39 +314,24 @@ func (h *AuthzHelper) serveConn(conn net.Conn) error {
 	if !graphic {
 		return refuse(authzKindNoSession, "the requester has no login session that can show a dialog")
 	}
-	if h.preAuthorized(req.Form) {
-		return refuse(authzKindRefused, "the authorization was granted before the dialog was shown")
-	}
 	timeout := h.Timeout
 	if timeout <= 0 {
 		timeout = PromptTimeout
 	}
-	type result struct {
-		uid  uint32
-		auth bool
-		err  error
-	}
-	done := make(chan result, 1)
-	form := append([]byte(nil), req.Form...)
-	go func() {
-		defer clear(form)
-		uid, auth, err := h.CopyRights(form, MacPresenceRight, singleLine(req.Prompt), true)
-		done <- result{uid, auth, err}
-	}()
-	select {
-	case r := <-done:
-		switch {
-		case errors.Is(r.err, presence.ErrAuthzNoSession):
-			return refuse(authzKindNoSession, r.err.Error())
-		case r.err != nil:
-			return refuse(authzKindDeclined, r.err.Error())
-		case !grantAccepted(r.auth, r.uid, req.UID):
-			return refuse(authzKindRefused, "the account that authenticated is not the requester's, or the system did not say who authenticated")
-		}
-		reply(authzReply{OK: true})
-		return nil
-	case <-time.After(timeout):
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	who, authenticated, err := h.Evaluate(ctx, req.UID, singleLine(req.Prompt))
+	switch {
+	case ctx.Err() != nil:
 		_ = refuse(authzKindTimeout, "nobody answered the dialog in time")
 		return ErrAuthzTimeout
+	case errors.Is(err, presence.ErrAuthzNoSession):
+		return refuse(authzKindNoSession, err.Error())
+	case err != nil:
+		return refuse(authzKindDeclined, err.Error())
+	case !grantAccepted(authenticated, who, req.UID):
+		return refuse(authzKindRefused, "the account that authenticated is not the requester's, or the system did not say who authenticated")
 	}
+	reply(authzReply{OK: true})
+	return nil
 }

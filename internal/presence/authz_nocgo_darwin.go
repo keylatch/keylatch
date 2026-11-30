@@ -17,26 +17,9 @@ var (
 	ErrAuthzNoSession = errors.New("presence: no login session can show the authorization dialog")
 )
 
-// AuthorizationFormLen is the length of an externalized authorization.
-const AuthorizationFormLen = 32
-
-// Authorization is unavailable in a build without cgo, which cannot reach the
+// Evaluate always fails in a build without cgo, which cannot reach the
 // Security framework.
-type Authorization struct{}
-
-// NewAuthorization reports that the build cannot create an authorization.
-func NewAuthorization() (*Authorization, error) {
-	return nil, errors.Join(ErrUnavailable, errors.New("this build cannot reach Authorization Services"))
-}
-
-// Form returns nothing.
-func (*Authorization) Form() []byte { return nil }
-
-// Free does nothing.
-func (*Authorization) Free() {}
-
-// CopyRights always fails in a build without cgo.
-func CopyRights([]byte, string, string, bool) (uint32, bool, error) {
+func Evaluate(string, string, bool) (uint32, bool, error) {
 	return 0, false, errors.Join(ErrUnavailable, errors.New("this build cannot reach Authorization Services"))
 }
 

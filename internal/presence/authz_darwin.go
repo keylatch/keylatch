@@ -15,40 +15,14 @@ package presence
 #include <sys/codesign.h>
 #include <unistd.h>
 
-#define KL_FORM_LEN 32
-
-// klCreate makes a fresh authorization with no rights and writes its
-// externalized form.
-static OSStatus klCreate(AuthorizationRef *ref, unsigned char *form) {
-	OSStatus st = AuthorizationCreate(NULL, NULL, kAuthorizationFlagDefaults, ref);
-	if (st != errAuthorizationSuccess) {
-		return st;
-	}
-	AuthorizationExternalForm ext;
-	st = AuthorizationMakeExternalForm(*ref, &ext);
-	if (st != errAuthorizationSuccess) {
-		AuthorizationFree(*ref, kAuthorizationFlagDefaults);
-		return st;
-	}
-	memcpy(form, ext.bytes, KL_FORM_LEN);
-	return errAuthorizationSuccess;
-}
-
-static void klRelease(AuthorizationRef ref) {
-	AuthorizationFree(ref, kAuthorizationFlagDestroyRights);
-}
-
-// klCopyRights evaluates right on an authorization another process created.
-// With interact set, the system may show its dialog in the session that
-// created the authorization; prompt is the text above the password field.
-// *authUID receives the account that authenticated, or UINT_MAX when none
-// is recorded.
-static OSStatus klCopyRights(const unsigned char *form, const char *right, const char *prompt, int interact, unsigned *authUID) {
+// klEvaluate evaluates right on a fresh authorization that never leaves this
+// process. With interact set, the system may show its dialog in the session of
+// this process; prompt is the text above the password field. *authUID receives
+// the account that authenticated, or UINT_MAX when none is recorded.
+static OSStatus klEvaluate(const char *right, const char *prompt, int interact, unsigned *authUID) {
 	*authUID = (unsigned)-1;
-	AuthorizationExternalForm ext;
-	memcpy(ext.bytes, form, KL_FORM_LEN);
 	AuthorizationRef ref = NULL;
-	OSStatus st = AuthorizationCreateFromExternalForm(&ext, &ref);
+	OSStatus st = AuthorizationCreate(NULL, NULL, kAuthorizationFlagDefaults, &ref);
 	if (st != errAuthorizationSuccess) {
 		return st;
 	}
@@ -134,50 +108,14 @@ var (
 	ErrAuthzNoSession = errors.New("presence: no login session can show the authorization dialog")
 )
 
-// Authorization is a fresh macOS authorization that holds no rights. Its
-// externalized form goes to the broker with a request; the dialog appears in
-// the session of the process that created it. It must stay alive until the
-// broker has answered.
-type Authorization struct {
-	ref  C.AuthorizationRef
-	form [C.KL_FORM_LEN]byte
-}
-
-// NewAuthorization creates an authorization for one request.
-func NewAuthorization() (*Authorization, error) {
-	a := &Authorization{}
-	if st := C.klCreate(&a.ref, (*C.uchar)(unsafe.Pointer(&a.form[0]))); st != 0 {
-		return nil, fmt.Errorf("%w: Authorization Services returned %d", ErrUnavailable, int(st))
-	}
-	return a, nil
-}
-
-// Form returns the externalized form to send to the broker. The caller must
-// not keep it past Free.
-func (a *Authorization) Form() []byte { return a.form[:] }
-
-// Free destroys the authorization and clears its form.
-func (a *Authorization) Free() {
-	if a.ref != nil {
-		C.klRelease(a.ref)
-		a.ref = nil
-	}
-	clear(a.form[:])
-}
-
-// AuthorizationFormLen is the length of an externalized authorization.
-const AuthorizationFormLen = C.KL_FORM_LEN
-
-// CopyRights evaluates right on the authorization whose externalized form is
-// form, as the process that calls it. It returns the user number of the
-// account that authenticated, and false when the right granted without
-// authenticating anyone (a right an administrator defined with the allow
-// rule). With interact false it never shows a dialog and reports
+// Evaluate evaluates right on an authorization created in this process, which
+// never leaves it, and returns the user number of the account that
+// authenticated and whether the system said so (a right an administrator
+// defined with the allow rule authenticates no one). Run as root inside a login
+// session, it shows the system's dialog in that session with prompt as its
+// text. With interact false it never shows a dialog and reports
 // ErrAuthzNoSession when one would be needed.
-func CopyRights(form []byte, right, prompt string, interact bool) (uid uint32, authenticated bool, err error) {
-	if len(form) != C.KL_FORM_LEN {
-		return 0, false, errors.New("presence: the authorization is not in a known format")
-	}
+func Evaluate(right, prompt string, interact bool) (uid uint32, authenticated bool, err error) {
 	r, p := C.CString(right), C.CString(prompt)
 	defer C.free(unsafe.Pointer(r))
 	defer C.free(unsafe.Pointer(p))
@@ -186,7 +124,7 @@ func CopyRights(form []byte, right, prompt string, interact bool) (uid uint32, a
 	if interact {
 		i = 1
 	}
-	st := int(C.klCopyRights((*C.uchar)(unsafe.Pointer(&form[0])), r, p, C.int(i), &who))
+	st := int(C.klEvaluate(r, p, C.int(i), &who))
 	switch st {
 	case 0:
 		return uint32(who), uint32(who) != authzNoAuthenticatedUser, nil
@@ -232,6 +170,6 @@ func LaunchdListener(name string) (net.Listener, error) {
 	defer C.free(unsafe.Pointer(fds))
 	list := unsafe.Slice(fds, int(count))
 	f := os.NewFile(uintptr(list[0]), name)
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return net.FileListener(f)
 }
