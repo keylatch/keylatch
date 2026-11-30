@@ -74,7 +74,7 @@ func NewBrokerHandle(b *BrokerImpl) BrokerHandle {
 
 `inProcessHandle` delegates directly to the live `BrokerImpl`. Used by:
 
-- `keylatch broker status` — lists live cache entries.
+- `keylatch broker status` — lists live cache entries when the process holds the cache.
 - `keylatch policy check` — simulates an exchange without mutating the cache.
 - `keylatch policy deny` — evicts a cache entry and emits an audit event.
 
@@ -89,8 +89,9 @@ Use the gateway process (keylatch gateway up) to exchange or revoke tokens,
 or run this command from within the same process that constructed the broker.
 ```
 
-CLI commands surface this as exit code 2 (`SecurityBlock`) so callers can
-detect it programmatically.
+`policy deny` and other commands that act on the cache surface this as exit code 2
+(`SecurityBlock`) so callers can detect it. `broker status` instead prints the
+broker mode and daemon state and exits 0, since a CLI never holds the cache.
 
 ## Split-brain: internal/broker vs internal/gateway/broker
 

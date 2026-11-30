@@ -433,13 +433,13 @@ keylatch broker status
 ```
 
 ```text
-Show metadata for all active scoped tokens managed by the in-process broker.
+Show whether the system broker serves you (mode: broker) or keys stay in
+your own account (mode: in-user), and the daemon's state.
 
-No credential values (sk-..., JWT, etc.) are ever included in the output.
-Columns: Provider | Actor-HMAC | Scoped-Token-ID | Expires-At | Inserted-At
-
-Requires the broker to be running in-process. If the broker is owned by a
-separate gateway process, use 'keylatch gateway status' instead.
+When this process holds the broker's token cache it also lists the active
+scoped tokens (Provider | Actor-HMAC | Scoped-Token-ID | Expires-At |
+Inserted-At). The cache normally lives in the gateway: 'keylatch gateway
+status' shows it. No credential values (sk-..., JWT, etc.) are ever printed.
 ```
 
 Examples:
