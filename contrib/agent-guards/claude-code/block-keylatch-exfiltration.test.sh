@@ -293,7 +293,7 @@ run_case "p9 J: sq backslash-newline pinned allowed (no fix needed)"   Bash $'\'
 # and dumps the environment directly -- confirmed live: was exit 0
 # (allowed) when it should be exit 2 (blocked).
 #
-# Root cause: the D2 plan decision bundled $(...), backtick, $'...', and
+# Root cause: an earlier rule bundled $(...), backtick, $'...', and
 # $VAR together as all "unresolvable without execution, accept as gap."
 # That is correct for $(...)/backtick/$VAR (those genuinely need
 # execution) but wrong for $'...' -- ANSI-C quote decoding is a pure
@@ -331,7 +331,7 @@ run_case "p9 L: {env} (no comma, not expansion) allowed"      Bash "{env}"      
 # string), `${1:-env}` deterministically resolves to `env` -- no execution
 # needed. Already correctly blocked at depth>0 via the existing blanket
 # unquoted-$-in-command-word rule; the bypass was top-level (depth 0) only,
-# where D2's dynamic-taint-allowed rule fired instead.
+# where the dynamic-taint-allowed rule fired instead.
 run_case "p9 L: \${1:-env} (positional default) blocked"      Bash '${1:-env}'       2
 run_case "p9 L: \${9:-printenv} (positional default) blocked" Bash '${9:-printenv}'  2
 # Regression coverage: named-variable defaults stay a gap (undecidable --

@@ -8,8 +8,10 @@
 #
 # Exceptions live in scripts/ci/retired-names-allow.txt, one per line:
 #   path # reason
-# A reason is mandatory, and adding an entry needs review. CHANGELOG.md is
-# exempt: it records history.
+#   path::line-pattern # reason
+# The second form excuses only the lines of that file that match the extended
+# regex. A reason is mandatory, and adding an entry needs review. CHANGELOG.md
+# is exempt: it records history.
 set -euo pipefail
 
 ALLOW_REL="scripts/ci/retired-names-allow.txt"
@@ -19,14 +21,15 @@ SELF_REL="scripts/ci/check-retired-names.sh"
 RULES=(
   'retired mode name|gateway_typed|gateway_sdk|gateway_proxy|github_app_proxy|direct_classic|presence_for_D6|typed_action|gateway_session|'
   'retired --tier flag|--tier\b|'
-  'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.json *.ts *.tsx *.rs'
+  'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml'
 )
 
 die() { echo "check-retired-names: $*" >&2; exit 2; }
 
 load_allow() {
   ALLOW_PATHS=()
-  local file="$1" line reason n=0
+  ALLOW_PATTERNS=()
+  local file="$1" line reason entry n=0
   [[ -f "$file" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
     n=$((n + 1))
@@ -34,20 +37,31 @@ load_allow() {
     [[ "$line" == *" # "* ]] || die "$file:$n: entry needs a ' # reason'"
     reason="${line#* # }"
     [[ -n "${reason//[[:space:]]/}" ]] || die "$file:$n: empty reason"
-    ALLOW_PATHS+=("${line%% # *}")
+    entry="${line%% # *}"
+    if [[ "$entry" == *::* ]]; then
+      ALLOW_PATHS+=("${entry%%::*}")
+      ALLOW_PATTERNS+=("${entry#*::}")
+    else
+      ALLOW_PATHS+=("$entry")
+      ALLOW_PATTERNS+=("")
+    fi
   done <"$file"
 }
 
+# allowed PATH CONTENT: true when an entry names the path and either has no
+# line pattern or its pattern matches the content of the hit.
 allowed() {
-  local path="$1" p
-  for p in "${ALLOW_PATHS[@]+"${ALLOW_PATHS[@]}"}"; do
-    [[ "$p" == "$path" ]] && return 0
+  local path="$1" content="$2" i
+  for i in "${!ALLOW_PATHS[@]}"; do
+    [[ "${ALLOW_PATHS[$i]}" == "$path" ]] || continue
+    [[ -z "${ALLOW_PATTERNS[$i]}" ]] && return 0
+    printf '%s\n' "$content" | grep -qE -e "${ALLOW_PATTERNS[$i]}" && return 0
   done
   return 1
 }
 
 scan_all() {
-  local root rule name re globs hit path status=0 spec
+  local root rule name re globs hit path rest status=0 spec
   root="$(git rev-parse --show-toplevel)"
   cd "$root"
   load_allow "$root/$ALLOW_REL"
@@ -65,7 +79,8 @@ scan_all() {
     while IFS= read -r hit; do
       [[ -n "$hit" ]] || continue
       path="${hit%%:*}"
-      allowed "$path" && continue
+      rest="${hit#*:}"
+      allowed "$path" "${rest#*:}" && continue
       echo "$hit  [$name]"
       status=1
     done < <(git grep -nIE -e "$re" -- "${spec[@]}" || true)
@@ -110,7 +125,10 @@ self_test() {
   case_run fail sample.go '// uses D5' "D5"
   case_run fail sample.md 'tier D3 is placeholder' "D3 in markdown"
   case_run fail sample.go '// presence_for_D6' "presence_for_D6"
-  case_run fail sample.md 'run --tier D2' "--tier flag"
+  case_run fail sample.md 'run --tier agent' "--tier flag"
+  case_run fail sample.sh 'echo D4' "D4 in a shell script"
+  case_run fail sample.yml 'run: echo D2' "D2 in a workflow file"
+  case_run fail sample.toml 'tier = "D3"' "D3 in a toml file"
   case_run fail sample.go '// the gateway_session helper' "gateway_session"
   case_run pass sample.md 'use --tiers' "--tiers is a different word"
   case_run pass sample.txt 'D5' "D5 outside the scanned extensions"
@@ -127,6 +145,10 @@ self_test() {
   check fail "allowlist entry without a reason is rejected"
   seed "$ALLOW_REL" 'b.go # other file'
   check fail "allowlist entry is scoped to its path"
+  seed "$ALLOW_REL" 'a.go::gateway_sdk kept # line pattern matches'
+  check pass "line pattern excuses a matching line"
+  seed "$ALLOW_REL" 'a.go::something else # line pattern does not match'
+  check fail "line pattern does not excuse other lines"
 
   [[ $failed -eq 0 ]] || return 1
   echo "check-retired-names: self-test passed"
