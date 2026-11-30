@@ -50,7 +50,29 @@ func startGatewayUp(t *testing.T, args ...string) *runningGateway {
 		default:
 		}
 		return strings.Contains(g.out.String(), "gateway: listening on")
-	}, "the gateway to listen")
+	}, "the gateway to say it listens")
+	select {
+	case err := <-g.done:
+		g.done <- err
+		return g
+	default:
+	}
+	// The line is printed before the server accepts; wait until the address
+	// it names does.
+	addr := "127.0.0.1:" + g.port
+	if _, rest, ok := strings.Cut(g.out.String(), "gateway: listening on "); ok {
+		if f := strings.Fields(rest); len(f) > 0 {
+			addr = f[0]
+		}
+	}
+	caWaitFor(t, func() bool {
+		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	}, "the gateway to accept connections")
 	return g
 }
 
@@ -136,7 +158,13 @@ func TestGatewayUp_BackendCredentialFlagErrors(t *testing.T) {
 
 func TestGatewayUp_UnreadableOperatorConfigFallsBackToLoopback(t *testing.T) {
 	cbGatewayInit(t)
-	cfgPath := filepath.Join(os.Getenv("HOME"), ".config", "keylatch", "config.json")
+	// The operator config is read from the operator's home (the password
+	// database), not $HOME; point it at a home whose config is broken.
+	home := t.TempDir()
+	prevHome := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prevHome })
+	cfgPath := paths.DefaultConfig(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o700))
 	require.NoError(t, os.WriteFile(cfgPath, []byte("{broken"), 0o600))
 	g := startGatewayUp(t)
