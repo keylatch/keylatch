@@ -46,7 +46,7 @@ func (s *Server) keyPresence(uid uint32) func(context.Context, control.Peer, pre
 		if s.presence == nil || s.presence.Method == nil {
 			return ErrPresenceUnavailable
 		}
-		subject := Subject{UID: uid, PID: peer.PID, Start: peer.Start, Exe: peer.Exe, Cgroup: peer.Cgroup}
+		subject := Subject{UID: uid, PID: peer.PID, PIDVersion: peer.PIDVersion, Start: peer.Start, Exe: peer.Exe, Cgroup: peer.Cgroup}
 		if s.presence.locked(subject.lockKey()) {
 			return ErrPresenceLocked
 		}

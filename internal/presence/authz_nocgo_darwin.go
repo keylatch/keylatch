@@ -24,7 +24,7 @@ func Evaluate(string, string, bool) (uint32, bool, error) {
 }
 
 // SessionHasGraphics always fails in a build without cgo.
-func SessionHasGraphics(int) (bool, error) {
+func SessionHasGraphics(int, uint32) (bool, error) {
 	return false, errors.Join(ErrUnavailable, errors.New("this build cannot reach Authorization Services"))
 }
 

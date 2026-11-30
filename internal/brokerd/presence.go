@@ -49,9 +49,12 @@ const (
 
 // Subject is the process presence is asked for: the peer, never the daemon.
 type Subject struct {
-	PID   int
-	Start string
-	UID   uint32
+	PID int
+	// PIDVersion is the requester's PID version where the platform has one
+	// (macOS), zero otherwise.
+	PIDVersion uint32
+	Start      string
+	UID        uint32
 	// Exe is the executable path the platform identification read for the peer,
 	// when it did; Linux reads it from the kernel when asking.
 	Exe string

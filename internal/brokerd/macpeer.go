@@ -81,7 +81,7 @@ func (m MacIdentifier) Identify(c control.Conn) (*Identity, error) {
 	}
 	// An account in the service range is served a release and nothing else,
 	// whether or not a service is enrolled for it.
-	id := &Identity{UID: uid, PID: pid, Start: proc.Start, Exe: proc.Exe, ParentPID: proc.PPID, ServiceOnly: macServiceUID(uid), pin: &macPin{sys: m.Sys, tok: tok}}
+	id := &Identity{UID: uid, PID: pid, PIDVersion: tok.pidVersion(), Start: proc.Start, Exe: proc.Exe, ParentPID: proc.PPID, ServiceOnly: macServiceUID(uid), pin: &macPin{sys: m.Sys, tok: tok}}
 	if m.Code != nil && proc.Exe != "" {
 		// A binary that cannot be read for its signature has no code identity;
 		// rules that need one then fail closed.

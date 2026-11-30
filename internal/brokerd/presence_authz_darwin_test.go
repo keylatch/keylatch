@@ -52,7 +52,7 @@ func newAuthzRig(t *testing.T) *authzRig {
 		Broker:  300,
 		Timeout: time.Second,
 		PeerUID: func(net.Conn) (uint32, error) { return 300, nil },
-		Graphics: func(int) (bool, error) {
+		Graphics: func(int, uint32) (bool, error) {
 			return true, nil
 		},
 		Evaluate: func(_ context.Context, uid uint32, prompt string) (uint32, bool, error) {
@@ -85,7 +85,7 @@ func TestAuthzPresenceShowsTheBrokersPromptToTheRequester(t *testing.T) {
 	r := newAuthzRig(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := r.p.Verify(ctx, Subject{UID: 501, PID: 77}, "policy.accept", "Requested by /usr/bin/x (pid 77)\nAccept 2 policy files"); err != nil {
+	if err := r.p.Verify(ctx, Subject{UID: 501, PID: 77, PIDVersion: 7}, "policy.accept", "Requested by /usr/bin/x (pid 77)\nAccept 2 policy files"); err != nil {
 		t.Fatal(err)
 	}
 	ask := <-r.asked
@@ -101,7 +101,7 @@ func TestAuthzPresenceShowsTheBrokersPromptToTheRequester(t *testing.T) {
 // request carries no authorization, so no authorization of the requester's can
 // take part in the evaluation.
 func TestAuthzRequestCarriesNoAuthorization(t *testing.T) {
-	line, err := json.Marshal(authzRequest{Prompt: "p", UID: 1, PID: 2})
+	line, err := json.Marshal(authzRequest{Prompt: "p", UID: 1, PID: 2, PIDVersion: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestAuthzRequestCarriesNoAuthorization(t *testing.T) {
 	if err := json.Unmarshal(line, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if len(fields) != 3 {
+	if len(fields) != 4 {
 		t.Fatalf("fields = %v", fields)
 	}
 	if got := (&AuthzPresence{}).AnswerKind(Subject{Answer: []byte{1}}); got != "authorization-dialog" {
@@ -124,7 +124,7 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 	t.Run("another account authenticated", func(t *testing.T) {
 		r := newAuthzRig(t)
 		r.h.Evaluate = func(context.Context, uint32, string) (uint32, bool, error) { return 502, true, nil }
-		err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b")
+		err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b")
 		if err == nil || errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("got %v", err)
 		}
@@ -132,15 +132,58 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 	t.Run("the system does not say who authenticated", func(t *testing.T) {
 		r := newAuthzRig(t)
 		r.h.Evaluate = func(context.Context, uint32, string) (uint32, bool, error) { return ^uint32(0), false, nil }
-		err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b")
+		err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b")
 		if err == nil || errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("a grant that names no one = %v", err)
 		}
 	})
+	t.Run("the requester's pid version reaches the session probe", func(t *testing.T) {
+		r := newAuthzRig(t)
+		var gotPID int
+		var gotVersion uint32
+		r.h.Graphics = func(pid int, version uint32) (bool, error) {
+			gotPID, gotVersion = pid, version
+			return true, nil
+		}
+		if err := r.p.Verify(ctx, Subject{UID: 501, PID: 77, PIDVersion: 9}, "a", "b"); err != nil {
+			t.Fatal(err)
+		}
+		if gotPID != 77 || gotVersion != 9 {
+			t.Fatalf("probe asked about pid %d version %d, want 77 and 9", gotPID, gotVersion)
+		}
+	})
+	t.Run("a pid version that no longer matches", func(t *testing.T) {
+		r := newAuthzRig(t)
+		r.h.Graphics = func(_ int, version uint32) (bool, error) {
+			if version != 9 {
+				return false, errors.New("the pid was reused")
+			}
+			return true, nil
+		}
+		if err := r.p.Verify(ctx, Subject{UID: 501, PID: 77, PIDVersion: 8}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+			t.Fatalf("got %v", err)
+		}
+		if r.calls.Load() != 0 {
+			t.Fatal("a dialog was requested for a recycled pid")
+		}
+	})
+	t.Run("a request without a pid version", func(t *testing.T) {
+		r := newAuthzRig(t)
+		r.h.Graphics = func(int, uint32) (bool, error) {
+			t.Error("the session probe ran without a pid version")
+			return true, nil
+		}
+		if err := r.p.Verify(ctx, Subject{UID: 501, PID: 77}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+			t.Fatalf("got %v", err)
+		}
+		if r.calls.Load() != 0 {
+			t.Fatal("a dialog was requested for an unidentified requester")
+		}
+	})
 	t.Run("no login session", func(t *testing.T) {
 		r := newAuthzRig(t)
-		r.h.Graphics = func(int) (bool, error) { return false, nil }
-		if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+		r.h.Graphics = func(int, uint32) (bool, error) { return false, nil }
+		if err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("got %v", err)
 		}
 		if r.calls.Load() != 0 {
@@ -152,7 +195,7 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 		r.h.Evaluate = func(context.Context, uint32, string) (uint32, bool, error) {
 			return 0, false, presence.ErrAuthzNoSession
 		}
-		if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+		if err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -161,7 +204,7 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 		r.h.Evaluate = func(context.Context, uint32, string) (uint32, bool, error) {
 			return 0, false, presence.ErrAuthzCancelled
 		}
-		err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b")
+		err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b")
 		if err == nil || errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("got %v", err)
 		}
@@ -169,14 +212,14 @@ func TestAuthzPresenceRefusals(t *testing.T) {
 	t.Run("not the daemon", func(t *testing.T) {
 		r := newAuthzRig(t)
 		r.h.PeerUID = func(net.Conn) (uint32, error) { return 501, nil }
-		if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+		if err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("the live right is not the installed one", func(t *testing.T) {
 		r := newAuthzRig(t)
 		r.h.RightProblem = errors.New("the right dev.keylatch.presence has class = rule, not the user the installer sets")
-		err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b")
+		err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b")
 		if !errors.Is(err, ErrPresenceUnavailable) || !strings.Contains(err.Error(), "keylatch broker install") {
 			t.Fatalf("got %v", err)
 		}
@@ -201,7 +244,7 @@ func TestOnlyARefusalByThePersonIsADecline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newAuthzRig(t)
 			r.h.Evaluate = func(context.Context, uint32, string) (uint32, bool, error) { return 0, false, evalErr }
-			if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
+			if err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b"); !errors.Is(err, ErrPresenceUnavailable) {
 				t.Fatalf("got %v, want presence unavailable", err)
 			}
 		})
@@ -219,7 +262,7 @@ func TestAuthzUnansweredDialogTimesOutAndTheHelperKeepsServing(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := r.p.Verify(ctx, Subject{UID: 501}, "a", "b"); !errors.Is(err, ErrAuthzTimeout) || !errors.Is(err, ErrPresenceTimeout) {
+	if err := r.p.Verify(ctx, Subject{UID: 501, PIDVersion: 7}, "a", "b"); !errors.Is(err, ErrAuthzTimeout) || !errors.Is(err, ErrPresenceTimeout) {
 		t.Fatalf("got %v", err)
 	}
 	select {
@@ -245,7 +288,7 @@ func TestAuthzCooldownAfterUnansweredPrompts(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	s := Subject{UID: 501}
+	s := Subject{UID: 501, PIDVersion: 7}
 	for i := 0; i < authzUnansweredAfter; i++ {
 		if err := r.p.Verify(ctx, s, "a", "b"); !errors.Is(err, ErrAuthzTimeout) {
 			t.Fatalf("prompt %d: %v", i, err)
@@ -260,7 +303,7 @@ func TestAuthzCooldownAfterUnansweredPrompts(t *testing.T) {
 	}
 	// Another user is not in it.
 	answer.Store(true)
-	if err := r.p.Verify(ctx, Subject{UID: 502}, "a", "b"); err != nil {
+	if err := r.p.Verify(ctx, Subject{UID: 502, PIDVersion: 7}, "a", "b"); err != nil {
 		t.Fatalf("another user: %v", err)
 	}
 	// The helper keeps the count while it sits idle.
@@ -293,7 +336,7 @@ func TestAuthzHelperTakesTheDialogDownWhenTheDaemonHangsUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line, _ := json.Marshal(authzRequest{Prompt: "p", UID: 501, PID: 1})
+	line, _ := json.Marshal(authzRequest{Prompt: "p", UID: 501, PID: 1, PIDVersion: 7})
 	if _, err := conn.Write(append(line, '\n')); err != nil {
 		t.Fatal(err)
 	}

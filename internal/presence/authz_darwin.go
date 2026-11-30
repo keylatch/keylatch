@@ -61,7 +61,7 @@ static OSStatus klEvaluate(const char *right, const char *prompt, int interact, 
 // klPeerSession reports whether the login session of process pid can show
 // windows. The caller runs as root, which is what task_name_for_pid needs to
 // name another account's process. Every failure returns nonzero.
-static int klPeerSession(int pid, int *graphic) {
+static int klPeerSession(int pid, unsigned pidVersion, int *graphic) {
 	if (pid <= 0) {
 		return -1;
 	}
@@ -77,9 +77,9 @@ static int klPeerSession(int pid, int *graphic) {
 	if (kr != KERN_SUCCESS) {
 		return (int)kr;
 	}
-	// A pid that was recycled between the daemon's check and this call names
-	// another process: refuse unless the token is the one asked for.
-	if (audit_token_to_pid(tok) != pid) {
+	// A pid recycled since the daemon identified the requester names another
+	// process: refuse unless the token is the one the daemon saw.
+	if (audit_token_to_pid(tok) != pid || (unsigned)audit_token_to_pidversion(tok) != pidVersion) {
 		return -1;
 	}
 	SecuritySessionId sid = 0;
@@ -156,9 +156,9 @@ func Evaluate(right, prompt string, interact bool) (uid uint32, authenticated bo
 
 // SessionHasGraphics reports whether the login session of process pid can show
 // windows. A process in an SSH login or a background service cannot.
-func SessionHasGraphics(pid int) (bool, error) {
+func SessionHasGraphics(pid int, pidVersion uint32) (bool, error) {
 	var g C.int
-	if st := C.klPeerSession(C.int(pid), &g); st != 0 {
+	if st := C.klPeerSession(C.int(pid), C.uint(pidVersion), &g); st != 0 {
 		return false, fmt.Errorf("presence: the session of process %d could not be read (status %d)", pid, int(st))
 	}
 	return g != 0, nil
