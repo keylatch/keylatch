@@ -1,0 +1,92 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/keylatch/keylatch/internal/crypto/envelope"
+	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/migrate"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDefaultMigrateEnvReadsFromTheHomeDirectory(t *testing.T) {
+	home := cdIsolate(t)
+	env := migrateEnv()
+	assert.Equal(t, home, env.Home)
+	assert.Equal(t, runtime.GOOS, env.GOOS)
+	assert.NotNil(t, env.Run)
+}
+
+func TestExecRunnerReturnsStdoutAndDropsStderr(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell")
+	}
+	out, err := execRunner(t.Context(), "sh", "-c", "echo found; echo leaked-value >&2")
+	require.NoError(t, err)
+	assert.Equal(t, "found\n", string(out))
+
+	_, err = execRunner(t.Context(), "sh", "-c", "exit 3")
+	assert.Error(t, err)
+}
+
+func TestDefaultMigrateStoreReadsAndWritesTheBackend(t *testing.T) {
+	newMigrateVault(t, envelope.XChaCha20Poly1305)
+	t.Setenv("KEYLATCH_ALLOW_UNSUPPORTED_BACKEND", "file")
+	cfg := loadCLIConfig(nil)
+
+	store, err := openMigrateStore(t.Context(), "file", cfg, llmcontext.DefaultLookup)
+	require.NoError(t, err)
+
+	_, err = store.Get(t.Context(), "apps/token")
+	assert.ErrorIs(t, err, migrate.ErrNotFound)
+
+	require.NoError(t, store.Put(t.Context(), "apps/token", []byte("stored-value")))
+	got, err := store.Get(t.Context(), "apps/token")
+	require.NoError(t, err)
+	assert.Equal(t, "stored-value", string(got))
+}
+
+func TestDefaultMigrateStoreReportsAnUnknownBackend(t *testing.T) {
+	cdIsolate(t)
+	_, err := openMigrateStore(t.Context(), "no-such-backend", loadCLIConfig(nil), llmcontext.DefaultLookup)
+	assert.Error(t, err)
+}
+
+func TestBrokerImportStoreRefusesItemsWithoutASourceReference(t *testing.T) {
+	s := &brokerImportStore{existing: map[string]bool{}}
+	assert.ErrorContains(t, s.Put(context.Background(), "apps/a", []byte("v")), "requires a source reference")
+	assert.ErrorContains(t, s.PutPlanned(context.Background(), migrate.PlanItem{Path: "apps/a"}, []byte("v")), "requires a source reference")
+	assert.Empty(t, s.pending)
+
+	require.NoError(t, s.PutPlanned(context.Background(), migrate.PlanItem{Path: "apps/a", Ref: "env:/x#A"}, []byte("v")))
+	require.Len(t, s.pending, 1)
+	assert.Equal(t, "env:/x#A", s.pending[0].Source)
+}
+
+func TestBrokerImportStoreFlushClearsTheValuesItHeld(t *testing.T) {
+	fb := &importBroker{}
+	s := &brokerImportStore{c: fb, existing: map[string]bool{}}
+	val := []byte("secret-value")
+	require.NoError(t, s.PutPlanned(context.Background(), migrate.PlanItem{Path: "apps/a", Ref: "env:/x#A"}, val))
+	held := s.pending[0].Value
+
+	require.NoError(t, s.Flush(context.Background()))
+	assert.Nil(t, s.pending)
+	assert.Equal(t, strings.Repeat("\x00", len(val)), string(held), "the copy sent to the broker is wiped")
+	assert.Equal(t, "secret-value", string(val), "the caller's slice is not the one wiped")
+}
+
+func TestBrokerImportStoreReportsABrokerThatRefuses(t *testing.T) {
+	prevInstalled, prevDial := brokerInstalled, dialBroker
+	brokerInstalled = func(llmcontext.Lookup) bool { return true }
+	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) { return nil, errors.New("no socket") }
+	t.Cleanup(func() { brokerInstalled, dialBroker = prevInstalled, prevDial })
+
+	_, err := openBrokerImportStore(llmcontext.DefaultLookup)
+	assert.Error(t, err)
+}
