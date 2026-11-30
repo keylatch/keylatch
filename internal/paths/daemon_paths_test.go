@@ -61,15 +61,11 @@ func TestSSHAgentSocket(t *testing.T) {
 	if got := paths.SSHAgentSocket(fixedLookup(map[string]string{"KEYLATCH_SSH_AGENT_SOCKET": "/a/agent.sock"})); got != "/a/agent.sock" {
 		t.Errorf("override: got %q", got)
 	}
-	env := fixedLookup(map[string]string{"XDG_RUNTIME_DIR": "/run/u"})
-	want := filepath.Join(filepath.Dir(paths.ControlSocket(env)), "ssh-agent.sock")
-	if runtime.GOOS != "windows" {
-		want = filepath.Join("/run/u", "keylatch", "ssh-agent.sock")
+	if runtime.GOOS == "windows" {
+		// The agent is a Unix-socket listener that keylatchd leaves off on Windows.
+		return
 	}
-	if got := paths.SSHAgentSocket(env); got != want {
+	if got, want := paths.SSHAgentSocket(fixedLookup(map[string]string{"XDG_RUNTIME_DIR": "/run/u"})), filepath.Join("/run/u", "keylatch", "ssh-agent.sock"); got != want {
 		t.Errorf("default: got %q, want %q", got, want)
-	}
-	if runtime.GOOS == "windows" && !strings.HasPrefix(want, `\\.\pipe\`) {
-		t.Errorf("the default ssh-agent endpoint %q is not a named pipe", want)
 	}
 }

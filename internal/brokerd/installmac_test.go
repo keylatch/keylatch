@@ -222,9 +222,7 @@ func TestMacInstallMovesAKeychainRootIntoTheFile(t *testing.T) {
 	if err != nil || hex.EncodeToString(got) != secret {
 		t.Fatalf("root file = %x, %v", got, err)
 	}
-	if info, _ := os.Stat(file); runtime.GOOS != "windows" && info.Mode().Perm() != 0o400 {
-		t.Fatalf("root file mode = %v", info.Mode().Perm())
-	}
+	assertRootFileMode(t, file)
 	if !slices.Contains(owned, file) {
 		t.Fatalf("the root file was not handed to the service account: %v", owned)
 	}
@@ -261,11 +259,26 @@ func TestMacInstallReassertsTheRootFile(t *testing.T) {
 	if _, err := in.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if info, _ := os.Stat(file); runtime.GOOS != "windows" && info.Mode().Perm() != 0o400 {
-		t.Fatalf("root file mode = %v, want 0400", info.Mode().Perm())
-	}
+	assertRootFileMode(t, file)
 	if !slices.Contains(owned, file) {
 		t.Fatalf("the root file's owner was not reasserted: %v", owned)
+	}
+}
+
+// assertRootFileMode checks the root file is read-only. Windows has no POSIX
+// modes, so only the read-only bit is checked there; elsewhere the mode is 0400.
+func assertRootFileMode(t *testing.T, file string) {
+	t.Helper()
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perm := info.Mode().Perm()
+	if perm&0o200 != 0 {
+		t.Fatalf("root file mode = %v, want it not writable", perm)
+	}
+	if runtime.GOOS != "windows" && perm != 0o400 {
+		t.Fatalf("root file mode = %v, want 0400", perm)
 	}
 }
 
