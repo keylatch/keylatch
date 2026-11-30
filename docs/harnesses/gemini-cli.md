@@ -8,7 +8,7 @@ harness: gemini-cli
 Support level: guard plus detection
 
 ```sh
-keylatch agent install gemini-cli
+keylatch setup agent gemini-cli
 ```
 
 | What | Where |

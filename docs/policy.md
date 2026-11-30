@@ -21,10 +21,10 @@ caller kind. The answer comes from the first source that applies:
    allows; only an explicit `"default_deny": false` allows.
 3. **The fallback document**, `policy.d/_default.json` (connection `*`).
 4. Otherwise the request is denied with
-   ``no policy for <connection>: run `keylatch policy init` ``.
+   ``no policy for <connection>: run `keylatch setup` ``.
 
 A policy file that cannot be read denies. A denial can be overridden only by a
-grant that was issued with a human presence proof (`keylatch grant create`);
+grant that was issued with a human presence proof (`keylatch policy allow`);
 a grant written without one is ignored.
 
 `policy.json` patterns match exactly unless they end in `*`: `pnpm test` does
@@ -138,15 +138,15 @@ optional, and a document without them keeps the meaning above.
 
 ### One file for several connections
 
-`keylatch policy import <file.yaml>` compiles a file with `defaults` (caller entries, egress, fs that every
+`keylatch config restore <file.yaml>` compiles a file with `defaults` (caller entries, egress, fs that every
 listed connection starts from), `connections` and `commands` (each naming the connections it applies to) into
 one document per connection. A connection lists only what differs from the defaults; its filesystem denies are
 added to the default denies and never replace them. Keys that define how a connection reaches its secret
-(`secret`, `slots`, `adapter`, `upstream`, `mint`) are refused: they belong to `keylatch connect`.
+(`secret`, `slots`, `adapter`, `upstream`, `mint`) are refused: they belong to `keylatch connection add`.
 
 ### Bounding the policy by the agent's own sandbox
 
-`keylatch policy import --from claude-code|codex|gemini [--settings <file>...] [--connection <name>...]` reads
+`keylatch config restore --from claude-code|codex|gemini [--settings <file>...] [--connection <name>...]` reads
 the harness's sandbox settings and records its limits in the stored documents:
 
 | Harness | Read |
@@ -169,14 +169,14 @@ sandbox, past the checks the daemon makes.
 
 | Command | What it does | Needs a human |
 |---|---|---|
-| `keylatch policy init [--force]` | writes `policy.json` (no rules), `policy.d/_default.json` and `policy.examples/` | only with `--force` over an existing policy |
-| `keylatch policy import <dir>` | validates every `*.json` against the schema, prints the diff, replaces the connection policy atomically | yes; the approval shows the diff |
-| `keylatch policy import <file.yaml>` | compiles the one-file form into one document per connection, then as above | yes |
-| `keylatch policy import --from claude-code\|codex\|gemini` | records the harness's sandbox limits in the stored documents; `--dry-run` shows the diff | yes |
-| `keylatch policy export <dir>` | writes the connection policy documents to a directory | no |
+| `keylatch setup [--force]` | writes `policy.json` (no rules), `policy.d/_default.json` and `policy.examples/` | only with `--force` over an existing policy |
+| `keylatch config restore <dir>` | validates every `*.json` against the schema, prints the diff, replaces the connection policy atomically | yes; the approval shows the diff |
+| `keylatch config restore <file.yaml>` | compiles the one-file form into one document per connection, then as above | yes |
+| `keylatch config restore --from claude-code\|codex\|gemini` | records the harness's sandbox limits in the stored documents; `--dry-run` shows the diff | yes |
+| `keylatch config backup <dir>` | writes the connection policy documents to a directory | no |
 | `keylatch policy check <connection> --as agent\|host\|service\|human [--runtime <r>] [--action <a>] [--json]` | read-only dry run | no |
 | `keylatch policy allow`, `deny`, `remove` | change the rules file or a document | yes |
-| `keylatch grant create`, `revoke` | issue or revoke a grant | yes |
+| `keylatch policy allow`, `revoke` | issue or revoke a grant | yes |
 
 A human at a terminal means an interactive terminal that no agent harness
 owns, plus the platform prompt where one is available. Nothing in the

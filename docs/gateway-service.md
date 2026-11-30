@@ -5,7 +5,7 @@ description: Run the keylatch gateway as a service, configured from the operator
 
 # Running the gateway as a service
 
-`keylatch gateway systemd` manages a user unit, `keylatch-gateway.service`, that runs
+`keylatch gateway up --service` manages a user unit, `keylatch-gateway.service`, that runs
 `keylatch gateway up`. It is meant for a host that serves a VM or container network: the gateway
 starts at boot, listens on the configured address, and opens the vault without a login session.
 
@@ -29,7 +29,7 @@ umask 077
 head -c 32 /dev/urandom > "$XDG_RUNTIME_DIR/kek"
 systemd-creds encrypt --user --name=kek --with-key=tpm2 \
   "$XDG_RUNTIME_DIR/kek" ~/.config/keylatch/gateway/kek.cred
-KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file KEYLATCH_AGE_IDENTITY="$XDG_RUNTIME_DIR/kek" keylatch bootstrap --backend file
+KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file KEYLATCH_AGE_IDENTITY="$XDG_RUNTIME_DIR/kek" keylatch setup --backend file
 shred -u "$XDG_RUNTIME_DIR/kek"
 ```
 
@@ -59,7 +59,7 @@ cat > gateway.json <<'JSON'
 }
 JSON
 keylatch gateway apply -f gateway.json   # prints the difference, restarts the unit if it runs
-keylatch gateway config get              # effective settings; --json for machines
+keylatch gateway status --json              # effective settings; --json for machines
 keylatch gateway status --json           # same, plus nothing secret
 ```
 
@@ -83,24 +83,24 @@ The file becomes:
 - `github_mint` serves `POST /mint/github` for that `github-app` connection and its
   `mint.github_app` policy.
 - `gateway up --listen/--allow-source/--github-mint/--proxy-listen` override the config for one run.
-- The imperative verbs still work: `keylatch gateway config set --listen 10.0.2.2:7878
+- The imperative verbs still work: `keylatch gateway apply -f --listen 10.0.2.2:7878
   --allow-source 10.0.2.0/24 --github-mint github-app` writes the same settings.
-  `keylatch gateway config export` prints the current settings as an apply file.
+  `keylatch gateway status --json` prints the current settings as an apply file.
 
 ## Install
 
 ```bash
 loginctl enable-linger "$USER"        # start the user manager at boot
-keylatch gateway systemd install      # writes the unit; settings come from `gateway apply`
+keylatch gateway up --service      # writes the unit; settings come from `gateway apply`
 systemctl --user enable --now keylatch-gateway.service
-keylatch gateway systemd status
+keylatch gateway status --check-backend
 ```
 
 `install` needs only `--backend-credential` (below); everything else comes from
 `gateway apply`. Its `--listen`, `--allow-source`, `--allow-any-source` and `--github-mint` flags
 still work, validated and written to the config (never into the unit), but are deprecated. The unit's `ExecStart` is `keylatch gateway up` plus the
 `--backend-credential` wiring below. `systemctl --user restart keylatch-gateway.service` applies
-a config change. `keylatch gateway systemd print` shows the unit without writing anything,
+a config change. `keylatch gateway up --service` shows the unit without writing anything,
 `status` reports the unit, its state, the credentials and whether lingering is on, and
 `uninstall` removes the unit but keeps the config and the credentials.
 
@@ -110,7 +110,7 @@ When `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` is set where `install` or `print` runs
 
 ### macOS
 
-`keylatch gateway install` with the same settings flags (`--listen`, `--allow-source`,
+`keylatch gateway up --service` with the same settings flags (`--listen`, `--allow-source`,
 `--allow-any-source`, `--github-mint`) writes the settings to the config and installs a
 LaunchAgent, `io.keylatch.gateway`, that runs `keylatch gateway up`; it starts at login, not at
 boot. macOS has no `systemd-creds`: a `--backend-credential <cred-name>=<ENV_VAR>` secret is read
@@ -133,7 +133,7 @@ Seal that secret as a second systemd credential and let `keylatch` export it at 
 # The secret is read from stdin, so it is not in argv or shell history (Ctrl-D twice to end).
 systemd-creds encrypt --user --name=op-sa --with-key=tpm2 - ~/.config/keylatch/gateway/op-sa.cred
 
-keylatch gateway systemd install \
+keylatch gateway up --service \
   --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
 ```
 
@@ -156,7 +156,7 @@ For 1Password, create a vault, a service account with read access to that vault 
 its token as above. Verify without printing the secret:
 
 ```bash
-keylatch gateway systemd status --check-backend   # decrypts for this call only; `op whoami` for 1Password
+keylatch gateway status --check-backend   # decrypts for this call only; `op whoami` for 1Password
 journalctl --user -u keylatch-gateway -n 20       # "gateway: backend credential op-sa: service account authenticated"
 keylatch doctor                                   # backend.op.auth points here when the shell has no token
 ```
@@ -233,11 +233,11 @@ in an apply file under `connections.github-app.proxies` ([schema](gateway-apply.
 CLI (an empty `mint.github_app` policy is created when missing):
 
 ```bash
-keylatch gateway config add-proxy --connection github-app --listen 10.0.2.2:7879 \
+keylatch gateway apply -f --connection github-app --listen 10.0.2.2:7879 \
   --owner octo --repo app --repo tools
-keylatch gateway config add-proxy --connection github-app --listen 10.0.2.2:7879 \
+keylatch gateway apply -f --connection github-app --listen 10.0.2.2:7879 \
   --owner otherorg --repo service --permission actions=read
-keylatch gateway config remove-proxy --listen 10.0.2.2:7879 --owner otherorg   # or the whole listener
+keylatch gateway apply -f --listen 10.0.2.2:7879 --owner otherorg   # or the whole listener
 ```
 
 - `installations[].permissions` is any GitHub App permission name with `read`, `write` or `admin`;
@@ -253,20 +253,20 @@ keylatch gateway config remove-proxy --listen 10.0.2.2:7879 --owner otherorg   #
 - Listeners must have distinct addresses, different from the gateway's. The default for a new
   listener is up to you; 7879 sits next to the gateway's 7878.
 - The CA is name-constrained to the union of the configured hosts. Adding a new host later makes
-  `keylatch proxy ca print` refuse until you delete `proxy-ca.pem` and `proxy-ca.key` in the
+  `keylatch gateway status` refuse until you delete `proxy-ca.pem` and `proxy-ca.key` in the
   gateway directory and re-trust the new CA in the guests.
 
 ### Mint policy
 
-`POST /mint/github` and `keylatch mint` apply the connection's `mint.github_app` policy. Set it as
+`POST /mint/github` and `keylatch run` apply the connection's `mint.github_app` policy. Set it as
 `connections.NAME.mint_policy` in an apply file, or edit it with:
 
 ```bash
-keylatch gateway config set-mint-policy --connection github-app \
+keylatch gateway apply -f --connection github-app \
   --allow-repo octo/app --allow-repo octo/tools \
   --permission-ceiling contents=write --permission-ceiling pull_requests=write --permission-ceiling metadata=read \
   --max-ttl 1h --caller service --caller host
-keylatch gateway config get          # shows the policy; --json for the machine form
+keylatch gateway status --json          # shows the policy; --json for the machine form
 ```
 
 Only the flags given change; each list flag replaces its list and an empty value clears it
@@ -330,13 +330,13 @@ loginctl enable-linger "$USER"
 # 2. Settings: one file, see docs/gateway-apply.md.
 keylatch gateway apply -f gateway.json
 # 3. Install and start; only the backend credential is a flag.
-keylatch gateway systemd install --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
+keylatch gateway up --service --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
 systemctl --user enable --now keylatch-gateway.service
 # 4. Verify.
-keylatch gateway systemd status --check-backend
+keylatch gateway status --check-backend
 keylatch gateway status --json | head
 ss -ltn | grep -E '7878|7879'
-keylatch proxy ca print | openssl x509 -noout -subject -ext nameConstraints
+keylatch gateway status | openssl x509 -noout -subject -ext nameConstraints
 ```
 
 A later repository or installation change is an edit of `gateway.json` and another
@@ -344,51 +344,17 @@ A later repository or installation change is an edit of `gateway.json` and anoth
 
 ### Tokens that renew themselves
 
-A host token file (for example the `github.mint` token a guest's tooling reads) does not need
-manual rotation. Create it once as renewable and renew it from a user timer; see
-[`gateway token renew`](cli-reference.md#gateway-token-renew) for what renewal can and cannot
-do.
+A token created with `--renewable-for` lives on while it is used. A use after half of its
+lifetime has passed moves its expiry out by a full lifetime, never past the `--renewable-for`
+limit, so a host token file needs no timer and no renewal command:
 
 ```bash
 keylatch gateway token create devbox-mint --allow github.mint --ttl 1h --renewable-for 720h \
   --out ~/.config/devbox/mint-token
 ```
 
-`~/.config/systemd/user/keylatch-token-renew.service`:
-
-```ini
-[Unit]
-Description=Renew keylatch gateway token files
-After=keylatch-gateway.service
-
-[Service]
-Type=oneshot
-ExecStart=%h/.local/bin/keylatch gateway token renew --file %h/.config/devbox/mint-token --if-expiring-within 40m
-```
-
-`~/.config/systemd/user/keylatch-token-renew.timer`:
-
-```ini
-[Unit]
-Description=Renew keylatch gateway token files every 15 minutes
-
-[Timer]
-OnBootSec=1min
-OnUnitActiveSec=15min
-
-[Install]
-WantedBy=timers.target
-```
-
-```bash
-systemctl --user daemon-reload
-systemctl --user enable --now keylatch-token-renew.timer
-```
-
-Adjust the `keylatch` path in `ExecStart` to the binary you run. One `ExecStart=` line per token
-file works (a oneshot service runs them in order). When `renew_until` comes, the renewal fails
-with `renew_window_closed`; create a new token then (`journalctl --user -u
-keylatch-token-renew` shows it).
+A token that is not used for longer than its lifetime expires, and so does one that reaches
+its limit; create a new token then. Revoking a token ends it at once, however it was used.
 
 ### One credential per guest: the session token is the proxy credential
 
@@ -408,7 +374,7 @@ keylatch gateway token create devbox --allow github.proxy --allow github.mint \
 In the guest, use that token wherever the proxy token went: `http://octo:$TOKEN@10.0.2.2:7879`.
 
 The static `proxy-token` file (a never-expiring 64-hex secret) is controlled by
-`proxy_static_token` (in the [apply file](gateway-apply.md) or `keylatch gateway config set
+`proxy_static_token` (in the [apply file](gateway-apply.md) or `keylatch gateway apply -f
 --proxy-static-token true|false|auto`):
 
 | `proxy_static_token` | Static token accepted | Session token accepted |
@@ -417,7 +383,7 @@ The static `proxy-token` file (a never-expiring 64-hex secret) is controlled by
 | `true` | yes; the file is created when missing | yes |
 | `false` | no, even if the file exists | yes |
 
-A new host never creates the file, and `keylatch proxy token print` refuses unless the static
+A new host never creates the file, and `keylatch gateway status` refuses unless the static
 token is in use, so printing it cannot switch it back on. `GET /info` and `gateway status --json`
 list what is accepted in `proxy_caller_auth` (`["session"]` or `["session", "static"]`).
 
@@ -431,7 +397,7 @@ Migrating a guest from the static token:
    delete `proxy-token` from the gateway directory.
 
 State files in the gateway directory: `proxy-ca.pem` (public), `proxy-ca.key` (0600), and on
-hosts that still use it `proxy-token` (0600, `keylatch proxy token print`). Delete them and restart
+hosts that still use it `proxy-token` (0600, `keylatch gateway status`). Delete them and restart
 to rotate; guests must then trust the new CA. The CA key is a plain 0600 file because an unattended service has no
 keyring; the name constraints limit what a stolen key could vouch for.
 
@@ -440,8 +406,8 @@ keyring; the name constraints limit what a stolen key could vouch for.
 | Item | Value |
 |---|---|
 | Proxy | `http://<listen>` of the listener (for example `http://10.0.2.2:7879`): plain HTTP to the proxy, CONNECT for HTTPS. |
-| Proxy auth | `Proxy-Authorization: Basic base64("<owner>:<token>")`, that is `http://<owner>:<token>@10.0.2.2:7879`: the user name is the GitHub account login, the password is the guest's gateway session token with `github.proxy` (kept in a 0600 file in the guest), or the deprecated static token from `keylatch proxy token print`. Bearer `<token>` selects the only installation when there is exactly one. |
-| CA | `keylatch proxy ca print` on the host (PEM, no key), or the `ca.pem` of `GET /info` (check `ca.sha256`). Install it in the guest trust store (for example `/usr/local/share/ca-certificates/keylatch-proxy.crt`, then `update-ca-certificates`) or point git at it with `http.sslCAInfo`. |
+| Proxy auth | `Proxy-Authorization: Basic base64("<owner>:<token>")`, that is `http://<owner>:<token>@10.0.2.2:7879`: the user name is the GitHub account login, the password is the guest's gateway session token with `github.proxy` (kept in a 0600 file in the guest), or the deprecated static token from `keylatch gateway status`. Bearer `<token>` selects the only installation when there is exactly one. |
+| CA | `keylatch gateway status` on the host (PEM, no key), or the `ca.pem` of `GET /info` (check `ca.sha256`). Install it in the guest trust store (for example `/usr/local/share/ca-certificates/keylatch-proxy.crt`, then `update-ca-certificates`) or point git at it with `http.sslCAInfo`. |
 | Through the proxy | Every host of the listener (`github.com`, `api.github.com`, `uploads.github.com`, or the Enterprise equivalents); everything else goes direct. |
 | git | `https://<host>/<owner>/<repo>.git` with no credential helper. Per owner: `git config --global http.https://github.com/<owner>/.proxy http://<owner>:<token>@<proxy>`. Any placeholder credential is replaced. |
 | gh | `GH_TOKEN=<any placeholder>`, `GH_HOST=<host>`, and `HTTPS_PROXY=http://<owner>:<token>@<proxy>` chosen by the repository's owner. |

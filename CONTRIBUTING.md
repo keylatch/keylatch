@@ -137,7 +137,7 @@ validated against `templates/providers/schema.json` (JSON Schema draft-07).
    `secret_fields`, `auth_flow`, `storage_path_tpl`, `trust_level`.
 3. Validate your template:
    ```bash
-   keylatch registry validate templates/providers/my-provider.yaml
+   go test ./internal/cmd/regvalidate
    ```
 4. Run the full provider template validation gate:
    ```bash

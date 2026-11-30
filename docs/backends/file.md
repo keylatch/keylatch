@@ -11,7 +11,7 @@ Keylatch is the layer between a password manager and an agent, not a password ma
 
 ## Support status
 
-`keylatch backend list` lists `file` as **unavailable**: recovery, integrity and migration checks are pending, and only the entries marked `supported` (`op`, `bw`) are certified.
+`keylatch setup vault` lists `file` as **unavailable**: recovery, integrity and migration checks are pending, and only the entries marked `supported` (`op`, `bw`) are certified.
 
 ## Security properties
 
@@ -32,8 +32,8 @@ under a FIPS build). The on-disk `value.enc` contains only ciphertext.
 
 ```bash
 export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
-keylatch bootstrap --backend file   # creates ~/.keylatch/ with 0700, keyring with 0600
-keylatch connect openrouter api_key YOUR_KEY
+keylatch setup --backend file   # creates ~/.keylatch/ with 0700, keyring with 0600
+keylatch connection add openrouter api_key YOUR_KEY
 ```
 
 `bootstrap` initializes:
@@ -79,7 +79,7 @@ This creates a temporary protected item, verifies that a read with authenticatio
 UI disabled fails, then asks for presence to read it and deletes the item.
 Linux and non-cgo builds cannot verify this behavior.
 
-`keylatch bootstrap --kek passphrase` asks for a passphrase even where a keyring
+`keylatch setup --kek passphrase` asks for a passphrase even where a keyring
 exists, and `--kek keystore` never falls back to one. Neither a flag nor an
 environment variable can make keylatch keep the identity in a plaintext file.
 Only the operator's own config file can: with `"allow_insecure_file_kek": true`
@@ -93,15 +93,15 @@ disk". CI runners use `scripts/ci-operator-config.sh` for this.
 
 ### Changing where the key lives
 
-`keylatch keys status [--json]` shows how the key is held and reports
-`plaintext_kek`. `keylatch keys rewrap --to keystore|passphrase` moves it: it
+`keylatch doctor [--json]` shows how the key is held and reports
+`plaintext_kek`. `keylatch config keys rotate --to keystore|passphrase` moves it: it
 re-wraps the vault key under the new key-encryption key, proves that the new key
 alone opens the keyring and reads every secret, and only then overwrites and
 deletes the plaintext identity. It needs a human at a terminal.
 
 ### Unattended hosts: operator-supplied identity
 
-When `KEYLATCH_AGE_IDENTITY` points at a file, `keylatch bootstrap` derives the KEK from
+When `KEYLATCH_AGE_IDENTITY` points at a file, `keylatch setup` derives the KEK from
 it and stores the identity nowhere else (no keyring item, no `identity` file). The file
 must be owner-only (mode 0600 or 0400). Every later command needs the same variable. This
 is how the [gateway service](../gateway-service.md) opens the vault with no login session:
@@ -112,12 +112,12 @@ service only.
 
 Installs created before the keyring change have a plaintext
 `~/.keylatch/keyring/identity`. The next time the vault is opened (or when you
-re-run `keylatch bootstrap`) keylatch copies the identity into the OS keyring,
+re-run `keylatch setup`) keylatch copies the identity into the OS keyring,
 reads it back to verify it, writes `identity.keyring`, overwrites the file
 with random bytes and deletes it.
 Secrets do not need to be re-encrypted. If no keyring is reachable the file
 keeps working, a warning is printed once per command, and `keylatch doctor`
-fails until you move the key with `keylatch keys rewrap --to keystore` or
+fails until you move the key with `keylatch config keys rotate --to keystore` or
 `--to passphrase`.
 
 Older keylatch binaries cannot read the keyring item, so after the move they
@@ -141,7 +141,7 @@ export KEYLATCH_CONFIG_DIR=/custom/path/.keylatch
 To destroy and recreate the cryptographic keyring (e.g. after a KEK rotation):
 
 ```bash
-keylatch bootstrap --backend file --force
+keylatch setup --backend file --force
 ```
 
 This prompts for confirmation before removing the existing keyring. All
@@ -160,13 +160,13 @@ The `file` backend works in headless CI environments:
   run: |
     # A CI runner has no keyring and no terminal; the operator's config allows a plaintext key.
     bash scripts/ci-operator-config.sh
-    keylatch bootstrap --backend file
+    keylatch setup --backend file
   env:
     KEYLATCH_CONFIG_DIR: /tmp/.keylatch
     KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file
 
 - name: store secret
-  run: printf '%s' "$API_KEY" | keylatch connect openrouter api_key=@-
+  run: printf '%s' "$API_KEY" | keylatch connection add openrouter api_key=@-
   env:
     KEYLATCH_CONFIG_DIR: /tmp/.keylatch
     KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file

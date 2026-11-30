@@ -34,7 +34,7 @@ Reports differ on whether the IDE (as opposed to the CLI) runs `PreToolUse` hook
 ## Install
 
 ```bash
-keylatch install-guard antigravity
+keylatch setup agent antigravity
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.
@@ -58,4 +58,4 @@ Status: the hook schemas and deny contracts above follow the vendors' published 
 
 See also: `contrib/agent-guards/antigravity/README.md`
 
-Harness reference: [Antigravity](../../harnesses/antigravity.md), the installer details for `keylatch agent install antigravity`.
+Harness reference: [Antigravity](../../harnesses/antigravity.md), the installer details for `keylatch setup agent antigravity`.

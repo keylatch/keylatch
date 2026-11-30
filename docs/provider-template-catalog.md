@@ -1,6 +1,6 @@
 # Provider Template Catalog
 
-All first-party provider templates shipped with Keylatch. Run `keylatch registry list` to see all registered providers.
+All first-party provider templates shipped with Keylatch. Run `keylatch connection show` to see all registered providers.
 
 ## AI / LLM
 
@@ -14,11 +14,11 @@ All first-party provider templates shipped with Keylatch. Run `keylatch registry
 **Example — OpenRouter:**
 ```bash
 # Interactive prompt (no shell history exposure):
-keylatch connect openrouter
+keylatch connection add openrouter
 keylatch run openrouter -- node script.js
 
 # Or via stdin (CI-safe):
-printf '%s' "$OPENROUTER_API_KEY" | keylatch connect openrouter -f api_key=@-
+printf '%s' "$OPENROUTER_API_KEY" | keylatch connection add openrouter -f api_key=@-
 ```
 
 ## Code hosting
@@ -31,11 +31,11 @@ printf '%s' "$OPENROUTER_API_KEY" | keylatch connect openrouter -f api_key=@-
 **Example — GitHub:**
 ```bash
 # Interactive prompt (no shell history exposure):
-keylatch connect github
+keylatch connection add github
 keylatch run github -- gh repo list
 
 # Or via stdin (CI-safe):
-printf '%s' "$GITHUB_PAT" | keylatch connect github -f api_key=@-
+printf '%s' "$GITHUB_PAT" | keylatch connection add github -f api_key=@-
 ```
 
 > **Note:** The GitHub App installation strategy supports the `minted` runtime: the command gets a GitHub App installation token for one repository, minted from the App key at run time and revoked when the command exits. The `aws` template does the same with STS credentials behind a loopback credential endpoint.
@@ -133,28 +133,28 @@ printf '%s' "$GITHUB_PAT" | keylatch connect github -f api_key=@-
 
 ## Runtime modes per provider
 
-Most providers default to `gateway` — credentials are injected via the local gateway with schema validation. Run `keylatch runtime doctor <provider>` to see all modes available for a specific provider:
+Most providers default to `gateway` — credentials are injected via the local gateway with schema validation. Run `keylatch doctor <provider>` to see all modes available for a specific provider:
 
 ```bash
-keylatch runtime doctor openrouter
-keylatch runtime doctor openrouter --json
+keylatch doctor openrouter
+keylatch doctor openrouter --json
 ```
 
 ## Adding a custom provider
 
-Use the scaffold command to generate a starter template:
+Copy an existing template from `templates/providers/` as the starting point:
 
 ```bash
-keylatch registry scaffold my-provider
+cp templates/providers/core/aws.yaml templates/providers/community/my-provider.yaml
 ```
 
 Then validate against the schema:
 
 ```bash
-keylatch registry validate templates/providers/my-provider.yaml
+go test ./internal/cmd/regvalidate
 ```
 
 See [provider-templates.md](./provider-templates.md) for the full template format reference.
 
 To use a service that has no template with one static API key, you do not need a
-template: add it with `keylatch secret add`. See [custom-secrets.md](./custom-secrets.md).
+template: add it with `keylatch connection add --custom`. See [custom-secrets.md](./custom-secrets.md).

@@ -94,7 +94,7 @@ tags and upgrades are in [Container + CLI](docker.md).
 ## Verify the installation
 
 ```bash
-keylatch version
+keylatch --version
 ```
 
 (`keylatch --version` prints the identical string.)

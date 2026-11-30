@@ -26,7 +26,7 @@ tree) is `host` at best, so policy should allow `host` only where that is accept
 ## Streaming
 
 Served verbs stream. Output reaches the caller as the verb produces it, in frames of at most 32 KiB, and
-standard input is forwarded the same way, so `keylatch call ... < body.json` and interactive verbs behave as
+standard input is forwarded the same way, so `keylatch run ... --action < body.json` and interactive verbs behave as
 they do locally. There is no limit on total output; a slow reader slows the verb instead of growing a buffer.
 A verb that runs longer than five minutes is stopped.
 
@@ -59,7 +59,7 @@ log cannot record a decision, the daemon refuses it: `keylatchd serve` does not 
 
 ## The system broker socket
 
-On Linux, `sudo keylatch broker install` adds a second daemon, `keylatchd broker`, under the `keylatch` OS user
+On Linux, `sudo keylatch setup broker` adds a second daemon, `keylatchd broker`, under the `keylatch` OS user
 (see [the broker guide](guides/broker-linux.md)). It listens on `/run/keylatch/broker.sock` (`KEYLATCH_BROKER_SOCKET`),
 which systemd creates with mode 0666: any local user may connect, and the daemon decides who is admitted.
 
@@ -85,7 +85,7 @@ approver pins that user's public key and consumes an approved decision once. A c
 different user or command. Standalone daemon approvals continue to use the locally configured approver passphrase.
 Shell arguments in review summaries retain newline and control bytes as visible escapes.
 
-`keylatch approve list`, `approve <token>`, `deny <token>` and `deny --all` use broker records when the system
+`keylatch policy approvals`, `approve <token>`, `deny <token>` and `deny --all` use broker records when the system
 broker is installed. Decisions still require a human terminal; the broker performs OS confirmation and signing,
 so no local approver passphrase is requested. Bulk denial authenticates each exact request, even with `--yes`;
 a refusal stops the operation and reports how many requests were already denied. An explicit `KEYLATCH_SOCKET`

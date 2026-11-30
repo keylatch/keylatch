@@ -27,11 +27,11 @@ jobs:
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
 
       - name: Bootstrap Keylatch
-        run: keylatch bootstrap --backend op
+        run: keylatch setup --backend op
 
       - name: Connect the provider by reference
         run: |
-          keylatch connect openrouter --non-interactive \
+          keylatch connection add openrouter --non-interactive \
             --provider-ref api_key=op://CI/OpenRouter/api_key
 
       - name: Verify Keylatch setup

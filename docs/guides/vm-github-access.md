@@ -13,7 +13,7 @@ This is the placeholder listener, a listener of the gateway process: the network
 
 - A Linux host that runs the VM, with `keylatch` installed by any path in [installation](../installation.md). The service steps use systemd user units; on another host run `keylatch gateway up` in a terminal instead.
 - A GitHub App installed on the account that owns the repositories, with its App ID, a private key (PEM) and the installation ID for each account.
-- A backend that holds the key, set up with `keylatch bootstrap` (see the [quickstart](../quickstart.md)).
+- A backend that holds the key, set up with `keylatch setup` (see the [quickstart](../quickstart.md)).
 - A VM that reaches the host over a host-only bridge. The examples use `10.0.2.2` as the host's address on that bridge and `10.0.2.0/24` as the VM subnet.
 
 Replace these placeholders everywhere they appear: `octo` (the GitHub account that owns the repositories), `octo/app` and `octo/tools` (repositories), `123456` (App ID), `7654321` (installation ID), `devbox` (the guest's name), `10.0.2.2` and `10.0.2.0/24` (addresses), and the `op-sa` credential name and path.
@@ -23,8 +23,8 @@ Replace these placeholders everywhere they appear: `octo` (the GitHub account th
 ### 1. Connect the GitHub App
 
 ```bash
-keylatch bootstrap --backend op   # or: bw
-keylatch connect github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < app.pem
+keylatch setup --backend op   # or: bw
+keylatch connection add github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < app.pem
 ```
 
 The private key is read from stdin and stored in the backend. Add one `-f installation_<owner>=<id>` per account the App is installed on. Keep `app.pem` in a private directory (not a synced folder, not world-readable) and remove it afterwards with `shred -u app.pem`.
@@ -65,7 +65,7 @@ keylatch gateway apply -f gateway.json
 - `listen` and the proxy `listen` are IP literals on the host-only bridge address, never a wildcard. A non-loopback listener is refused without `allow_source`; give it the VM subnet and nothing wider. The gateway compares the TCP peer address before authentication.
 - The proxy is limited to `octo/app` and `octo/tools`, with the default permissions (`contents:write`, `pull_requests:write`, `metadata:read`). Add `permissions` to an installation only when the agent needs more.
 - `"proxy_static_token": false` turns off the static `proxy-token` file, so the session token below is the only credential the proxy accepts.
-- `apply` replaces the mint policy of every connection in the file. To change the policy alone, use `keylatch gateway config set-mint-policy --connection github-app --allow-repo octo/app --max-ttl 30m`, and put the same values in the file or the next `apply` resets them. Schema and ownership rules: [gateway desired state](../gateway-apply.md).
+- `apply` replaces the mint policy of every connection in the file. To change the policy alone, use `keylatch gateway apply -f --connection github-app --allow-repo octo/app --max-ttl 30m`, and put the same values in the file or the next `apply` resets them. Schema and ownership rules: [gateway desired state](../gateway-apply.md).
 
 ### 3. Start the gateway
 
@@ -74,7 +74,7 @@ For an unattended host, run it as a service so it starts at boot and opens the v
 ```bash
 systemd-creds encrypt --user --name=op-sa --with-key=tpm2 - ~/.config/keylatch/gateway/op-sa.cred
 loginctl enable-linger "$USER"
-keylatch gateway systemd install --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
+keylatch gateway up --service --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
 systemctl --user enable --now keylatch-gateway.service
 ```
 
@@ -86,7 +86,7 @@ Check it:
 
 ```bash
 keylatch gateway status --json
-keylatch gateway systemd status --check-backend
+keylatch gateway status --check-backend --check-backend
 ```
 
 `proxies` in the status output lists the listener and its repositories, and `proxy_caller_auth` is `["session"]`.
@@ -96,7 +96,7 @@ keylatch gateway systemd status --check-backend
 ```bash
 keylatch gateway token create devbox --allow github.proxy --allow github.mint \
   --ttl 1h --renewable-for 720h --out ./devbox-token
-keylatch proxy ca print > ./keylatch-proxy-ca.pem
+keylatch gateway status > ./keylatch-proxy-ca.pem
 ```
 
 Creating a token with capabilities needs your approval at the host terminal; an agent session on the host cannot do it. `--out` writes only the token, atomically, mode 0600, and prints nothing secret. The token lives for at most an hour unless renewed, so deliver it and start renewal in the VM (below) before it expires. `github.proxy` lets the token authenticate to the proxy; `github.mint` is only needed if the guest also calls `POST /mint/github`. Copy `devbox-token` and `keylatch-proxy-ca.pem` into the VM by the means you already provision it with, then delete the host copies. The CA is public; the token is not.
@@ -164,54 +164,17 @@ git config --global include.path "$HOME/.config/keylatch/git-proxy.conf"
 
 `git config -l` and `git config --show-origin -l` print included values, so do not paste their output anywhere.
 
-### 4. Renew the token from the VM
+### 4. Keep the token in the VM
 
-The token lives for an hour and renews until the `--renewable-for` deadline. Only the holder renews it, and each token renews once, so run renewal in the VM and nowhere else. It needs the `keylatch` binary in the VM, not a vault. Set `KEYLATCH` to its absolute path:
+The token lives for an hour and renews itself while the VM uses it: the gateway moves its expiry out whenever more than half the hour has passed, until the `--renewable-for` deadline. There is nothing to run on a timer, and the VM needs no `keylatch` binary or vault. The token string never changes, so the git include file is written once:
 
 ```bash
-cat > ~/.local/bin/keylatch-renew <<'SH'
-#!/bin/sh
-set -eu
 umask 077
-KEYLATCH=${KEYLATCH:-/usr/local/bin/keylatch}
 DIR="$HOME/.config/keylatch"
-"$KEYLATCH" gateway token renew --file "$DIR/token" --gateway 10.0.2.2:7878 --if-expiring-within 40m
-printf '[http "https://github.com/octo/"]\n\tproxy = http://octo:%s@10.0.2.2:7879\n' "$(cat "$DIR/token")" > "$DIR/git-proxy.conf.new"
-mv "$DIR/git-proxy.conf.new" "$DIR/git-proxy.conf"
-SH
-chmod +x ~/.local/bin/keylatch-renew
-~/.local/bin/keylatch-renew
+printf '[http "https://github.com/octo/"]\n\tproxy = http://octo:%s@10.0.2.2:7879\n' "$(cat "$DIR/token")" > "$DIR/git-proxy.conf"
 ```
 
-The last line runs it once, which writes the git include file. Then run it every 15 minutes from a user timer. `~/.config/systemd/user/keylatch-renew.service`:
-
-```ini
-[Service]
-Type=oneshot
-Environment=KEYLATCH=/usr/local/bin/keylatch
-ExecStart=%h/.local/bin/keylatch-renew
-```
-
-`~/.config/systemd/user/keylatch-renew.timer`:
-
-```ini
-[Timer]
-OnBootSec=1min
-OnUnitActiveSec=15min
-
-[Install]
-WantedBy=timers.target
-```
-
-A user timer runs only while the user manager does, so enable lingering for the VM user to keep it running when nobody is logged in:
-
-```bash
-loginctl enable-linger "$USER"
-systemctl --user daemon-reload
-systemctl --user enable --now keylatch-renew.timer
-```
-
-An expired token cannot renew (`token_invalid`). If the VM was off for longer than the token's lifetime, or the timer did not run for an hour, create a new token on the host and deliver it again. When `--renewable-for` ends, renewal fails with `renew_window_closed`; do the same. What renewal can and cannot do: [`gateway token renew`](../cli-reference.md#gateway-token-renew).
+A token that the VM does not use for longer than its lifetime has expired, and so has one that reached the `--renewable-for` deadline. Create a new token on the host and deliver it again; the git include file is written from it the same way.
 
 ## Verify
 
@@ -251,7 +214,7 @@ On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, ne
 - **The GitHub App key.** Generate a new private key in the App's settings, store it, restart the gateway to drop the cached installation tokens, then delete the old key in GitHub:
 
   ```bash
-  keylatch connect github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < new-app.pem
+  keylatch connection add github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < new-app.pem
   systemctl --user restart keylatch-gateway.service
   ```
 
@@ -264,11 +227,11 @@ On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, ne
 |---|---|
 | `CONNECT tunnel failed, response 407` | The user name is not an installation owner (`unknown_installation`), or the token is missing, expired or revoked. Check `keylatch gateway token list` on the host. |
 | 407 `installation_required` | Bearer auth with several installations on the listener. Use `http://OWNER:TOKEN@...`. |
-| `SSL certificate problem` | The proxy CA is not trusted in the VM, or the host's CA changed. Compare fingerprints and reinstall `keylatch proxy ca print`. `gh` needs the system store or `SSL_CERT_FILE`. |
+| `SSL certificate problem` | The proxy CA is not trusted in the VM, or the host's CA changed. Compare fingerprints and reinstall `keylatch gateway status`. `gh` needs the system store or `SSL_CERT_FILE`. |
 | Connection refused or timeout | The VM's address is outside `allow_source`, the listener is not on the bridge address, or the gateway is not running. `keylatch gateway status --json` on the host. |
 | 403 `owner_mismatch`, `repository_not_allowed`, `route_not_allowed` | The path names another owner, a repository outside the list, or an unsupported route. Edit `gateway.json` and apply it. |
 | 403 `mint_denied` | The request exceeds the mint policy: a repository outside `allow_repos` or a permission above the ceiling. |
-| 503 `credential_unavailable` | The backend was unreachable at mint time. Check the unit and the backend credential: `keylatch gateway systemd status --check-backend`. |
+| 503 `credential_unavailable` | The backend was unreachable at mint time. Check the unit and the backend credential: `keylatch gateway status --check-backend --check-backend`. |
 | `renew_window_closed`, `already_renewed`, `token_invalid` on renewal | The renewal deadline passed, a second copy renewed first, the token was revoked, or it expired because the VM was off or the timer stopped for over an hour. An expired token cannot renew: create a new token on the host. |
 
 ## Related

@@ -32,9 +32,9 @@ The invariants above correspond to the following internal security requirements.
 ## User-facing command reference
 
 ```
-keylatch security          — print the five invariants
+keylatch help security          — print the five invariants
 keylatch audit tail        — watch the audit log live
-keylatch audit since 1h    — review events from the past hour
+keylatch audit tail --since 1h    — review events from the past hour
 keylatch doctor            — system health check
 ```
 

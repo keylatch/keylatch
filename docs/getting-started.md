@@ -40,13 +40,13 @@ go install github.com/keylatch/keylatch/cmd/keylatch@latest
 `bootstrap` creates the local configuration directory (`~/.keylatch/`) with correct permissions, initializes the config file, and sets up the audit log. This must be run before `keylatch run` or `keylatch setup`.
 
 ```bash
-keylatch bootstrap --backend op   # or: bw
+keylatch setup --backend op   # or: bw
 ```
 
 To preview what bootstrap will do without writing anything:
 
 ```bash
-keylatch bootstrap --backend op --dry-run --json
+keylatch setup --backend op --dry-run --json
 ```
 
 ### 2. Run the setup wizard
@@ -90,7 +90,7 @@ The wizard validates the URI format and performs a dry-run resolution to check t
 Then connect a provider using the stored reference:
 
 ```bash
-keylatch connect anthropic --provider-ref api_key=op://Private/Anthropic/api_key
+keylatch connection add anthropic --provider-ref api_key=op://Private/Anthropic/api_key
 ```
 
 ### 3. Choose a backend
@@ -114,7 +114,7 @@ Doctor checks backend availability, config file integrity, audit log permissions
 
 `keylatch run` enforces three sequential pre-flight checks before injecting any credential:
 
-1. **Bootstrap check** (exit 7): `~/.keylatch/keyring.json` must exist. If not, run `keylatch bootstrap`.
+1. **Bootstrap check** (exit 7): `~/.keylatch/keyring.json` must exist. If not, run `keylatch setup`.
 2. **Connection check** (exit 6): A connection for the requested provider must exist. If not, run `keylatch setup <provider>`.
 3. **Runtime check** (exit 5): The requested runtime mode must be available.
 
@@ -128,13 +128,13 @@ Register a credential under a provider name:
 
 ```bash
 # Interactive prompt (recommended — no shell history exposure):
-keylatch connect openrouter
+keylatch connection add openrouter
 
 # Or via stdin (CI-safe):
-printf '%s' "$OPENROUTER_API_KEY" | keylatch connect openrouter -f api_key=@-
+printf '%s' "$OPENROUTER_API_KEY" | keylatch connection add openrouter -f api_key=@-
 
 # Or via --provider-ref (pulls directly from 1Password / AWS Secrets Manager):
-keylatch connect openrouter --provider-ref api_key=op://vault/openrouter/credential
+keylatch connection add openrouter --provider-ref api_key=op://vault/openrouter/credential
 ```
 
 The key is stored encrypted in your chosen backend. Keylatch never writes plaintext to disk.
@@ -142,19 +142,19 @@ The key is stored encrypted in your chosen backend. Keylatch never writes plaint
 After connecting, test the connection:
 
 ```bash
-keylatch test openrouter
+keylatch connection test openrouter
 ```
 
 List all connections:
 
 ```bash
-keylatch list
+keylatch connection list
 ```
 
 Diagnose which runtime modes are available for a provider:
 
 ```bash
-keylatch runtime doctor openrouter
+keylatch doctor openrouter
 ```
 
 This reports which modes are declared in the provider template, which are available given current system state (gateway running? bwrap available?), and why unavailable modes cannot be used. Use `--json` for machine-readable output.
@@ -212,7 +212,7 @@ The local gateway lets agent processes receive a scoped session token instead of
 
 ```bash
 # Initialize (generates the signing key, wrapped by your KEK, under ~/.keylatch/gateway/)
-keylatch gateway init
+keylatch gateway up
 
 # Start in foreground (binds to 127.0.0.1:7878)
 keylatch gateway up
@@ -237,8 +237,8 @@ keylatch gateway down
 Generate an MCP config snippet for your agent:
 
 ```bash
-keylatch agent setup claude-code --mode mcp --dry-run  # preview
-keylatch agent setup claude-code --mode mcp             # write to ~/.claude/mcp.json
+keylatch setup agent claude-code --mode mcp --dry-run  # preview
+keylatch setup agent claude-code --mode mcp             # write to ~/.claude/mcp.json
 ```
 
 Supported agents: `claude-code`, `codex`, `cursor`, `openhands`.
@@ -249,18 +249,18 @@ Supported agents: `claude-code`, `codex`, `cursor`, `openhands`.
 
 ```bash
 # Zsh
-keylatch completion zsh > ~/.zsh/_keylatch
+keylatch setup zsh > ~/.zsh/_keylatch
 echo 'fpath=(~/.zsh $fpath)' >> ~/.zshrc
 echo 'autoload -U compinit && compinit' >> ~/.zshrc
 
 # Bash
-source <(keylatch completion bash)
+source <(keylatch setup bash)
 
 # Fish
-keylatch completion fish > ~/.config/fish/completions/keylatch.fish
+keylatch setup fish > ~/.config/fish/completions/keylatch.fish
 
 # PowerShell
-keylatch completion pwsh | Out-File $PROFILE -Append
+keylatch setup pwsh | Out-File $PROFILE -Append
 ```
 
 ---

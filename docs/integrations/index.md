@@ -49,7 +49,7 @@ keylatch run --clean-env --runtime gateway <provider> -- <command>
 keylatch run --clean-env openrouter -- bash my_script.sh
 
 # Example: call an action directly (dispatches a named provider action)
-keylatch call openrouter list-models
+keylatch run openrouter --action list-models
 ```
 
 ---
@@ -75,7 +75,7 @@ keylatch call openrouter list-models
 | [GitHub Copilot CLI](agents/copilot.md) | GitHub Copilot CLI | `CREDENTIALS_LLM_SESSION` fallback |
 | [OpenCode](agents/opencode.md) | OpenCode | `OPENCODE` env var |
 | [Antigravity](agents/antigravity.md) | Antigravity | `CREDENTIALS_LLM_SESSION` fallback |
-| [Aider](agents/aider.md) | Aider | `keylatch launch -- aider` |
+| [Aider](agents/aider.md) | Aider | `keylatch run --agent -- aider` |
 | [Generic](agents/generic.md) | Any agent | `CREDENTIALS_LLM_SESSION` fallback |
 
 ---

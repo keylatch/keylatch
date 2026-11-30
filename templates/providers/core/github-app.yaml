@@ -1,7 +1,7 @@
 provider: github-app
 display_name: GitHub App
 category: code-hosting
-description: "GitHub App identity. keylatch mint issues installation tokens scoped to one repository; the private key never leaves Keylatch."
+description: "GitHub App identity. keylatch run issues installation tokens scoped to one repository; the private key never leaves Keylatch."
 docs_url: https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app
 docs:
   credentials_url: https://github.com/settings/apps

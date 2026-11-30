@@ -21,7 +21,7 @@ contained     (the real value in a sandbox Keylatch builds; last resort, only on
 
 The modes that hand the child a token or a placeholder are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. `contained` needs a policy that lists it and an approval. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
 
-The runtime a request runs under is the one name that policy, the control socket, the audit log and `keylatch explain` all use.
+The runtime a request runs under is the one name that policy, the control socket, the audit log and `keylatch policy explain` all use.
 
 ---
 

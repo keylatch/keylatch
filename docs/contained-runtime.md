@@ -66,7 +66,7 @@ carries one is refused, the session is suspended or the contained run ended, and
 audit event records the host and where it was seen, never the decoy. A tunnel's contents are
 opaque, so a decoy inside a pass-through TLS connection is not seen; the target name is.
 
-`keylatch scan [path...]` applies the same idea to text: it reports the lines of a file or standard
+`keylatch guard scan [path...]` applies the same idea to text: it reports the lines of a file or standard
 input that hold a known credential format or a Keylatch canary, without printing them, and exits 2
 when it finds any. `--redact` writes the text with the findings replaced instead, so a hook can
 filter a prompt or a tool result before it reaches a model.
@@ -80,7 +80,7 @@ another. Without an approver the daemon refuses the run and says why.
 
 The daemon opens a signed approval request that carries the plan (connection, runtime, caller, project,
 argv, hosts, lifetime) and prints the token to the caller before it starts anything. The person runs
-`keylatch approve <token>` in their own terminal, which shows the plan and asks for presence bound to
+`keylatch policy approvals --approve <token>` in their own terminal, which shows the plan and asks for presence bound to
 the request hash. The daemon starts the run only when the signed decision names that plan; a
 decision is used once and expires with the request.
 

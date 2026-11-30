@@ -91,7 +91,7 @@ before anything is written: a refused file changes nothing.
 
 `apply` keeps everything else: the backend, `gateway.endpoint`, `gateway.max_body`, other
 mint policies (`aws`, `vault`, ...), and the `mint.github_app` policy of a connection that is
-not in the file (`keylatch mint` uses it too). The connection's credentials (app id,
+not in the file (`keylatch run` uses it too). The connection's credentials (app id,
 installation ids, key) stay in the backend; the file holds no secret.
 
 The difference is printed one setting per line, keyed by listener address and owner rather
@@ -107,7 +107,7 @@ than position:
 
 The proxy CA is name-constrained to the configured hosts. When the file adds a host, apply
 says so: remove `proxy-ca.pem` and `proxy-ca.key` in the gateway directory and re-trust the new
-CA in guests if `keylatch proxy ca print` reports a mismatch.
+CA in guests if `keylatch gateway status` reports a mismatch.
 
 ## Migrating from the `gateway config` verbs
 
@@ -115,7 +115,7 @@ The imperative verbs (`gateway config set`, `add-proxy`, `remove-proxy`, `set-mi
 keep working and write the same config. To switch to a file, export what you have and apply it:
 
 ```bash
-keylatch gateway config export > gateway.json
+keylatch gateway status --json > gateway.json
 keylatch gateway apply -f gateway.json      # gateway apply: no changes
 ```
 

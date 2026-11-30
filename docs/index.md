@@ -14,7 +14,7 @@ Keylatch is a zero-trust credential broker for AI agents. It stores your API key
 | AI agents can read raw API keys from the environment | LLM session detection blocks direct access; keys never reach the agent |
 | `.env` files are plaintext on disk | All backends encrypt credentials at rest |
 | No audit trail for AI tool credential use | Tamper-evident HMAC-chained audit log — value-free |
-| Hard to rotate keys across many tools | One `keylatch connect` command updates all tools using that provider |
+| Hard to rotate keys across many tools | One `keylatch connection add` command updates all tools using that provider |
 
 ## Quick start
 
@@ -26,8 +26,8 @@ brew install keylatch/tap/keylatch
 keylatch setup
 
 # Or scriptable setup
-keylatch bootstrap --backend op   # or: bw
-keylatch connect openrouter
+keylatch setup --backend op   # or: bw
+keylatch connection add openrouter
 
 # Preview what would be injected
 keylatch run openrouter --dry-run -- my-ai-tool
@@ -62,7 +62,7 @@ keylatch run openrouter -- my-ai-tool
 |------|-------------|
 | [Operating Modes](./operating-modes.md) | `standard`, `canary`, `custom` — controlling subsystems |
 | [Proxy](./proxy.md) | CONNECT proxy for tools that only speak `HTTP_PROXY` |
-| [Call](./call.md) | Dispatch single provider actions with `keylatch call` |
+| [Call](./call.md) | Dispatch single provider actions with `keylatch run --action` |
 | [Scripting Guide](./scripting.md) | Python, Bash, and Node.js examples using `keylatch run` as a secure envelope |
 
 ### Security

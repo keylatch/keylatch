@@ -2,7 +2,7 @@
 
 **Keylatch keeps API keys out of model context and out of casual agent reach.** It stores credentials in an encrypted backend (1Password or Bitwarden) and injects them into subprocesses at run time. On Linux with systemd, the broker daemon keeps the keys under a separate OS user: agents get capabilities, never keys.
 
-> **In-user mode is not a security boundary.** Without the broker, Keylatch runs as the same user as your agent. Detection, the guard hook and the policy file raise the cost of leaking a key; a determined agent running as you can still read what you can read. On Linux, `sudo keylatch broker install` and `keylatch broker adopt` move the keys out of your account (see [the broker guide](docs/guides/broker-linux.md)). See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for what is and is not protected.
+> **In-user mode is not a security boundary.** Without the broker, Keylatch runs as the same user as your agent. Detection, the guard hook and the policy file raise the cost of leaking a key; a determined agent running as you can still read what you can read. On Linux, `sudo keylatch setup broker` and `keylatch broker adopt` move the keys out of your account (see [the broker guide](docs/guides/broker-linux.md)). See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for what is and is not protected.
 
 ```
 Encrypted store (1Password / Bitwarden / Vault / AWS Secrets Manager / SOPS)
@@ -14,7 +14,7 @@ Encrypted store (1Password / Bitwarden / Vault / AWS Secrets Manager / SOPS)
 ## Using Keylatch with Claude Code?
 
 ```bash
-keylatch install-guard claude-code
+keylatch setup agent claude-code
 ```
 
 This wires a `PreToolUse` hook into Claude Code that blocks credential-access patterns before they run. See [docs/integrations/agents/claude-code.md](docs/integrations/agents/claude-code.md). The guard supports Claude Code only; other agents are detected but have no guard.
@@ -82,7 +82,7 @@ A `go install` build has no embedded browser UI (`keylatch ui` serves a placehol
 
 ```bash
 keylatch setup                              # backend, default-deny policy, doctor report
-keylatch connect openrouter                 # store a credential
+keylatch connection add openrouter                 # store a credential
 keylatch run openrouter --dry-run -- node script.js   # preview what would be injected
 keylatch run openrouter -- node script.js   # run with credentials injected
 keylatch doctor                             # verify the setup
@@ -94,7 +94,7 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 
 ### Backends
 
-`keylatch backend list` prints every backend with its support tier.
+`keylatch setup vault` prints every backend with its support tier.
 
 | Backend | Tier | Notes |
 |---------|------|-------|
@@ -112,11 +112,11 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 | `bws` | community | Bitwarden Secrets Manager, read-only; cloud only; no live suite has passed yet |
 | `keychain` | deprecated | macOS Keychain secrets; reads the value from stdin; the Keychain stays a key store, not a backend |
 
-Set the backend with `keylatch config set backend <name>`; there is no default. Only the supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
+Set the backend with `keylatch config set backend <name>`; there is no default. Only the supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch doctor --paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
 
 ### Runtime modes
 
-`keylatch run` controls how credentials reach a child process. Run `keylatch modes` for what is available now.
+`keylatch run` controls how credentials reach a child process. Run `keylatch help modes` for what is available now.
 
 | Mode | Flag | Description |
 |------|------|-------------|
@@ -139,10 +139,10 @@ Keylatch recognises these agent harnesses:
 | Cursor | `CURSOR_AGENT`, `CURSOR_TRACE_ID` |
 | Gemini CLI | `GEMINI_CLI` |
 | OpenCode | `OPENCODE` |
-| Aider | none (no hook API); start it with `keylatch launch -- aider` |
+| Aider | none (no hook API); start it with `keylatch run --agent -- aider` |
 | GitHub Copilot CLI | none; set `CREDENTIALS_LLM_SESSION=copilot` in your shell rc |
 
-Any tool that sets `CREDENTIALS_LLM_SESSION` to a non-empty value is treated as an agent session. Run `keylatch env` for the full list of variables.
+Any tool that sets `CREDENTIALS_LLM_SESSION` to a non-empty value is treated as an agent session. Run `keylatch doctor --env` for the full list of variables.
 
 > **Detection is a convenience, not a security boundary.** These variables live in the agent's own environment: an agent can unset them, and editor terminals can carry them for a human, in which case Keylatch errs toward restricting. Human-only commands (`approve`, `deny`) additionally need an interactive terminal on stdin. A boundary that holds against a same-user agent needs a broker running outside the agent's account plus proof of human presence; the broker provides that (see [the broker guide](docs/guides/broker-linux.md)).
 
@@ -153,7 +153,7 @@ When a session is detected, no command prints a raw credential value, `keylatch 
 Agent processes receive a short-lived session token and a gateway URL, not the provider key.
 
 ```bash
-keylatch gateway init                       # generate the signing key
+keylatch gateway up                       # generate the signing key
 keylatch gateway up --detach                # listen on 127.0.0.1:7878
 keylatch gateway token create claude-code --allow openrouter.chat --ttl 1h
 keylatch gateway status
@@ -173,22 +173,22 @@ The full reference is [docs/cli-reference.md](docs/cli-reference.md). The common
 
 ```bash
 keylatch setup                               # guided first-time setup
-keylatch bootstrap --backend <op|bw> [--dry-run] [--json]  # scriptable initialisation
+keylatch setup --backend <op|bw> [--dry-run] [--json]  # scriptable initialisation
 keylatch doctor [--json]                     # diagnose configuration and environment
-keylatch connect <provider>                  # store a credential
-keylatch connect <provider> --provider-ref api_key=op://vault/item/field
-keylatch list                                # list connections
-keylatch status                              # dashboard
-keylatch test <connection>                   # test one connection
+keylatch connection add <provider>                  # store a credential
+keylatch connection add <provider> --provider-ref api_key=op://vault/item/field
+keylatch connection list                                # list connections
+keylatch doctor                              # dashboard
+keylatch connection test <connection>                   # test one connection
 keylatch run <connection> -- <cmd>           # run with credentials injected
 keylatch run <connection> --clean-env -- <cmd>
-keylatch call <connection> <action>          # one provider action
-keylatch policy init                         # write the default-deny policy
-keylatch install-guard claude-code           # install the guard hook
+keylatch run <connection> --action <action>          # one provider action
+keylatch setup                         # write the default-deny policy
+keylatch setup agent claude-code           # install the guard hook
 keylatch audit                               # view the audit log
-keylatch backend list                        # backends and support tiers
-keylatch backup                              # encrypted backup (no restore command)
-keylatch completion zsh                      # shell completion
+keylatch setup vault                        # backends and support tiers
+keylatch config backup                              # encrypted backup (no restore command)
+keylatch setup zsh                      # shell completion
 ```
 
 ## Exit codes
@@ -206,13 +206,13 @@ keylatch completion zsh                      # shell completion
 
 ```bash
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch bootstrap --backend op
+keylatch setup --backend op
 ```
 
 Keylatch refuses a backend credential exported in the environment unless
 `backends.<id>.allow_env_credentials` is `true`, so a CI job that exports one sets
 that in its config. On a workstation, store the credential with
-`keylatch backend login <id>` instead; it is kept wrapped by the KEK.
+`keylatch setup vault <id>` instead; it is kept wrapped by the KEK.
 
 Keylatch never needs `BW_SESSION` in your shell, and it removes it (with other
 backend credentials) from the environment of every command it runs.
@@ -238,7 +238,7 @@ Resolve a field from an external store instead of typing it:
 | `hashivault://mount/path[#field]` | HashiCorp Vault |
 
 ```bash
-keylatch connect openrouter --provider-ref api_key=op://Keylatch/openrouter/api_key
+keylatch connection add openrouter --provider-ref api_key=op://Keylatch/openrouter/api_key
 ```
 
 ## Child environment hygiene
@@ -257,7 +257,7 @@ keylatch connect openrouter --provider-ref api_key=op://Keylatch/openrouter/api_
 
 | Deployment | Agent runs in its harness sandbox | Agent has an unrestricted shell as the same user |
 |---|---|---|
-| Same-user install | Partial for gateway and typed-call use: values injected through the gateway or a typed call stay out of the child's environment and output. Keylatch installs no `denyRead` and the Claude Code sandbox reads everywhere by default, so the agent can read Keylatch state unless the harness denies it; `keylatch call` and `keylatch run` read the vault in-process, so denying it breaks them. Requires that Keylatch is not excluded from the sandbox. Remaining risk: misuse of granted capabilities. | Not a boundary: same-user files, the unlocked OS keystore and `ptrace` are reachable. Keylatch makes this a deliberate, detectable attack (detection, canaries, audit). |
+| Same-user install | Partial for gateway and typed-call use: values injected through the gateway or a typed call stay out of the child's environment and output. Keylatch installs no `denyRead` and the Claude Code sandbox reads everywhere by default, so the agent can read Keylatch state unless the harness denies it; `keylatch run --action` and `keylatch run` read the vault in-process, so denying it breaks them. Requires that Keylatch is not excluded from the sandbox. Remaining risk: misuse of granted capabilities. | Not a boundary: same-user files, the unlocked OS keystore and `ptrace` are reachable. Keylatch makes this a deliberate, detectable attack (detection, canaries, audit). |
 
 See [docs/security/threat-model.md](docs/security/threat-model.md) for the full threat model.
 
@@ -294,7 +294,7 @@ Features that are not finished compile only with the `experimental` build tag; s
 - [Configuration](docs/configuration.md), [Environment variables](docs/cli/environment.md)
 - [Operating modes](docs/operating-modes.md), [Runtime modes](docs/runtime-modes.md), [Proxy](docs/proxy.md), [Call](docs/call.md)
 - [Security](docs/security.md), [Threat model](docs/security/threat-model.md), [Verifying releases](docs/verifying-releases.md)
-- [Secure agent setup guide](docs/guides/secure-agent-setup.md), [The Linux broker](docs/guides/broker-linux.md), [The macOS and Windows broker](docs/guides/broker-macos-windows.md), [CI workload identity](docs/guides/ci-workload-identity.md), [Import secrets and rehearse recovery](docs/guides/restore-drill.md), [Sync deploy secrets](docs/guides/sync-deploy-secrets.md), [Service credentials for systemd units](docs/guides/service-credentials-systemd.md), [Machine credentials for remote guests](docs/guides/machine-credentials.md)
+- [Secure agent setup guide](docs/guides/secure-agent-setup.md), [The Linux broker](docs/guides/broker-linux.md), [The macOS and Windows broker](docs/guides/broker-macos-windows.md), [CI workload identity](docs/guides/ci-workload-identity.md), [Service credentials for systemd units](docs/guides/service-credentials-systemd.md), [Machine credentials for remote guests](docs/guides/machine-credentials.md)
 - [Integration guides](docs/integrations/index.md) and [per-agent guides](docs/integrations/agents/)
 - [Desktop app](docs/desktop-app.md), [Desktop parity](docs/desktop-parity.md), [Telemetry](docs/telemetry.md), [Experimental features](docs/experimental.md)
 

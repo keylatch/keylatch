@@ -47,7 +47,7 @@ Check the current gateway state with `keylatch gateway status`.
 
 **5. How do I use Keylatch with Claude Code?**
 
-Run `keylatch setup agent` (or `keylatch agent setup` via the daemon API) to write a Claude Code settings snippet that registers the Keylatch MCP server and sets the required environment variables. After setup, Claude Code passes requests through Keylatch's gateway rather than reading credentials from the environment directly. The `contrib/agent-guards/claude-code/` directory also contains a hook script that blocks direct vault access attempts.
+Run `keylatch setup agent` (or `keylatch setup agent` via the daemon API) to write a Claude Code settings snippet that registers the Keylatch MCP server and sets the required environment variables. After setup, Claude Code passes requests through Keylatch's gateway rather than reading credentials from the environment directly. The `contrib/agent-guards/claude-code/` directory also contains a hook script that blocks direct vault access attempts.
 
 ---
 
@@ -59,21 +59,21 @@ Yes, with the right backend. For 1Password in CI, set `OP_SERVICE_ACCOUNT_TOKEN`
 
 **7. Can I use Keylatch with multiple provider keys at once?**
 
-Yes. Each `keylatch connect` call stores a separate credential under a unique path. You can have multiple providers connected simultaneously:
+Yes. Each `keylatch connection add` call stores a separate credential under a unique path. You can have multiple providers connected simultaneously:
 
 ```bash
 # Interactive (recommended):
-keylatch connect openrouter
-keylatch connect anthropic
-keylatch connect stripe
+keylatch connection add openrouter
+keylatch connection add anthropic
+keylatch connection add stripe
 
 # Or via stdin (CI-safe):
-printf '%s' "$OPENROUTER_API_KEY" | keylatch connect openrouter -f api_key=@-
-printf '%s' "$ANTHROPIC_API_KEY"  | keylatch connect anthropic -f api_key=@-
-printf '%s' "$STRIPE_SECRET_KEY"  | keylatch connect stripe -f secret_key=@-
+printf '%s' "$OPENROUTER_API_KEY" | keylatch connection add openrouter -f api_key=@-
+printf '%s' "$ANTHROPIC_API_KEY"  | keylatch connection add anthropic -f api_key=@-
+printf '%s' "$STRIPE_SECRET_KEY"  | keylatch connection add stripe -f secret_key=@-
 ```
 
-`keylatch run` takes the connection name as its first argument, so each invocation uses exactly the credential you specify. Use `keylatch list` to see all stored connections.
+`keylatch run` takes the connection name as its first argument, so each invocation uses exactly the credential you specify. Use `keylatch connection list` to see all stored connections.
 
 ---
 
@@ -96,14 +96,14 @@ Installs that still use a backend that is no longer supported are covered in [mo
 
 **10. How do I rotate a credential?**
 
-Run `keylatch connect` again with the new value — it overwrites the existing entry and increments the version counter:
+Run `keylatch connection add` again with the new value — it overwrites the existing entry and increments the version counter:
 
 ```bash
 # Interactive (recommended):
-keylatch connect openrouter
+keylatch connection add openrouter
 
 # Or via stdin:
-printf '%s' "$NEW_OPENROUTER_KEY" | keylatch connect openrouter -f api_key=@-
+printf '%s' "$NEW_OPENROUTER_KEY" | keylatch connection add openrouter -f api_key=@-
 ```
 
-To inspect version history: `keylatch versions openrouter api_key`. To roll back: `keylatch rollback openrouter api_key <version>`. The audit log records all write and rotation events without storing the credential values.
+To inspect version history: `keylatch connection rollback openrouter api_key`. To roll back: `keylatch connection rollback openrouter api_key <version>`. The audit log records all write and rotation events without storing the credential values.

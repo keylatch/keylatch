@@ -119,10 +119,10 @@ cannot be opened loses the event but never undoes the action. `release` is
 reserved for a verb that hands a stored value to a caller; none exists.
 
 Audit is required, not best-effort. The broker and the vault refuse any
-operation that carries no audit emitter. `keylatch gateway up`, `keylatch set`
-and `keylatch list --raw` open the audit log first and exit with a security
+operation that carries no audit emitter. `keylatch gateway up`, `keylatch connection add`
+and `keylatch connection list --raw` open the audit log first and exit with a security
 error when it cannot be opened, for example before the keyring exists; run
-`keylatch bootstrap --backend <op|bw>`.
+`keylatch setup --backend <op|bw>`.
 
 ### Cross-File Chain Invariant
 
@@ -177,7 +177,7 @@ verifies the full rotation protocol:
 - **Size**: 32 bytes (256 bits), randomly generated on bootstrap
 - **Purpose**: HMAC key for chain integrity headers
 
-The salt is generated once during `keylatch bootstrap` and never rotated. It is NOT the DEK — it does not decrypt event bodies.
+The salt is generated once during `keylatch setup` and never rotated. It is NOT the DEK — it does not decrypt event bodies.
 
 ---
 

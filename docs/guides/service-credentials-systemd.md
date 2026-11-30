@@ -5,12 +5,12 @@ description: Give a systemd service its secret through the broker, so the unit g
 
 # Service credentials for systemd units
 
-A long-running service needs its secret at start-up, and nobody is at the keyboard to approve it. `keylatch service` enrolls the unit once, with your presence, and from then on the [system broker](broker-linux.md) releases the connection to that unit and to nothing else. It needs the broker: the broker is what can tell a unit from a shell.
+A long-running service needs its secret at start-up, and nobody is at the keyboard to approve it. `keylatch broker service` enrolls the unit once, with your presence, and from then on the [system broker](broker-linux.md) releases the connection to that unit and to nothing else. It needs the broker: the broker is what can tell a unit from a shell.
 
 ## How it works
 
-1. **Enroll** (you, once). `keylatch service enroll` asks the broker to look the unit up through the service manager and record: the unit name, the scope, a SHA-256 over the unit file and its drop-ins, `ExecStart`, and whether a transient unit is allowed. The broker draws a random 256-bit capability, stores only a keyed hash of it, and hands the capability to the command, which seals it with `systemd-creds encrypt` into `/etc/credstore.encrypted/keylatch-<connection>.cred`.
-2. **The unit loads the credential.** `keylatch service render-unit-lines` prints the two lines to add: `LoadCredentialEncrypted=keylatch-<connection>:<path>` and `Environment=KEYLATCH_SERVICE_CONNECTION=<connection>`. systemd decrypts the file into `$CREDENTIALS_DIRECTORY` for that unit.
+1. **Enroll** (you, once). `keylatch broker service add` asks the broker to look the unit up through the service manager and record: the unit name, the scope, a SHA-256 over the unit file and its drop-ins, `ExecStart`, and whether a transient unit is allowed. The broker draws a random 256-bit capability, stores only a keyed hash of it, and hands the capability to the command, which seals it with `systemd-creds encrypt` into `/etc/credstore.encrypted/keylatch-<connection>.cred`.
+2. **The unit loads the credential.** `keylatch broker service add` prints the two lines to add: `LoadCredentialEncrypted=keylatch-<connection>:<path>` and `Environment=KEYLATCH_SERVICE_CONNECTION=<connection>`. systemd decrypts the file into `$CREDENTIALS_DIRECTORY` for that unit.
 3. **The unit runs its command.** Inside the unit, `keylatch run <connection> --runtime service -- <command>` reads the credential file and presents its content to the broker. The broker releases the connection only when all of these hold:
    - the peer's control group is the enrolled unit (read from the kernel, not from the environment);
    - the capability matches;
@@ -25,17 +25,17 @@ A long-running service needs its secret at start-up, and nobody is at the keyboa
 
 ```bash
 sudo systemctl cat app.service
-keylatch service enroll app-db --unit app.service
-keylatch service render-unit-lines app-db --format ini
+keylatch broker service add app-db --unit app.service
+keylatch broker service add app-db --format ini
 ```
 
 Put the printed lines in a drop-in (`systemctl edit app.service`), and start the service with an `ExecStart` such as `keylatch run app-db --runtime service -- /usr/local/bin/app`. Enrolling again replaces the connection's earlier enrollment and capability, so name every unit that should keep receiving it. Check the result with:
 
 ```bash
-keylatch service list --json
+keylatch broker service list --json
 ```
 
-`keylatch doctor` fails for an enrolled unit whose file, drop-in or `ExecStart` changed, and prints the command to enroll it again once you reviewed the change. Remove a unit with `keylatch service revoke app-db --unit app.service`, or every unit of a connection by leaving `--unit` out; delete the credential file when no unit loads it any more.
+`keylatch doctor` fails for an enrolled unit whose file, drop-in or `ExecStart` changed, and prints the command to enroll it again once you reviewed the change. Remove a unit with `keylatch broker service remove app-db --unit app.service`, or every unit of a connection by leaving `--unit` out; delete the credential file when no unit loads it any more.
 
 ## System scope or user scope
 

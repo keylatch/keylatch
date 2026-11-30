@@ -9,8 +9,8 @@ variables:
 run-with-credentials:
   script:
     # Install the checksum-verified release tarball first; see docs/verifying-releases.md.
-    - keylatch bootstrap --backend op
-    - keylatch connect openrouter --non-interactive --provider-ref api_key=op://CI/OpenRouter/api_key
+    - keylatch setup --backend op
+    - keylatch connection add openrouter --non-interactive --provider-ref api_key=op://CI/OpenRouter/api_key
     - keylatch doctor --quiet
     - |
       keylatch run \

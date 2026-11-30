@@ -14,7 +14,7 @@ OpenCode TypeScript plugin with a `tool.execute.before` hook. The plugin is inst
 ## Install
 
 ```bash
-keylatch install-guard opencode
+keylatch setup agent opencode
 ```
 
 ## What It Blocks
@@ -32,4 +32,4 @@ keylatch doctor
 
 See also: `contrib/agent-guards/opencode/README.md`
 
-Harness reference: [OpenCode](../../harnesses/opencode.md), the installer details for `keylatch agent install opencode`.
+Harness reference: [OpenCode](../../harnesses/opencode.md), the installer details for `keylatch setup agent opencode`.
