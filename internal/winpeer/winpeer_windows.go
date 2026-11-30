@@ -165,7 +165,13 @@ func (p *Proc) Close() { _ = windows.CloseHandle(p.h) }
 
 // Alive reports whether the process has not exited. The open handle keeps its
 // pid from being reused, so a live handle is the same process that connected.
+// The exit time is zero while the process runs; reading it needs only the
+// query right the handle was opened with, where waiting on the handle would
+// also need SYNCHRONIZE and report every process as gone without it.
 func (p *Proc) Alive() bool {
-	ev, err := windows.WaitForSingleObject(p.h, 0)
-	return err == nil && ev == uint32(windows.WAIT_TIMEOUT)
+	var created, exited, kernel, usr windows.Filetime
+	if err := windows.GetProcessTimes(p.h, &created, &exited, &kernel, &usr); err != nil {
+		return false
+	}
+	return exited.HighDateTime == 0 && exited.LowDateTime == 0
 }
