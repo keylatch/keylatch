@@ -49,15 +49,8 @@ type ServerOptions struct {
 	// Store is the connection store (optional; nil → empty list in demo/test).
 	Store connections.Store
 
-	// WizardHandlers provides the /v1/ wizard endpoint handlers (optional; nil → stub responses).
+	// WizardHandlers provides the /v1/ wizard endpoint handlers (optional; nil → handlers backed by the provider registry and the server's store).
 	WizardHandlers *api.WizardHandlers
-
-	// ReceiptStore provides the in-memory receipt ring buffer for /v1/receipts (optional; nil → empty).
-	ReceiptStore *api.ReceiptStore
-
-	// IPCSecret is the hex-encoded 32-byte secret used to authenticate POST /v1/receipts
-	// If empty, the no-secret variant is used (test/demo mode only).
-	IPCSecret string
 
 	// SettingsStore holds server-validated settings (optional; nil → one store for the server's lifetime).
 	// approval TTL is server-validated and clamped server-side.
@@ -269,16 +262,9 @@ func (s *Server) registerRoutes() {
 		// Accessible as GET /api/doctor?connection=<provider>&json=true
 		s.mux.HandleFunc("/api/doctor", s.requireSession((&api.DoctorHandler{}).ServeHTTP))
 
-		// Runtime test and doctor (CSRF-protected for POST, session required).
-		runtimeTestHandler := &api.RuntimeTestHandler{Store: s.opts.Store}
+		// Runtime doctor (session required). POST /api/connections/{name}/test is
+		// served by connectionDetailHandler through its RuntimeTester.
 		s.mux.HandleFunc("/api/runtime/doctor/", s.requireSession((&api.DoctorHandler{}).ServeHTTP))
-
-		// Connections test endpoint lives under /api/connections/{name}/test — handled by the
-		// connectionDetail prefix, but we register an explicit sub-path for the runtime test handler.
-		// Note: the mux uses longest-match; "/api/connections/" catches all sub-paths, so we
-		// register the test handler as a suffix inside connectionDetail via its own path match.
-		// For direct test access, also register under /api/connections/ (handled by connectionDetailHandler).
-		_ = runtimeTestHandler // registered via connectionDetailHandler path prefix above
 
 		// Approvals (read + write).
 		approvalBroker := s.opts.ApprovalBroker
@@ -288,17 +274,6 @@ func (s *Server) registerRoutes() {
 		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin)}
 		s.mux.HandleFunc("/api/approvals", s.requireSession(approvalsHandler.ServeHTTP))
 		s.mux.HandleFunc("/api/approvals/", s.requireSession(csrf.Middleware(approvalsHandler).ServeHTTP))
-
-		// Audit summary (read-only).
-		auditHandler := &api.AuditHandler{Logger: s.opts.AuditLogger}
-		s.mux.HandleFunc("/api/audit/", s.requireSession(auditHandler.ServeHTTP))
-
-		// Agent snippet and setup.
-		agentHandler := &api.AgentHandler{
-			Store: s.opts.Store,
-			Env:   s.opts.Env,
-		}
-		s.mux.HandleFunc("/api/agent/", s.requireSession(csrf.Middleware(agentHandler).ServeHTTP))
 
 		// ── /v1/ versioned routes ────────────────────────────────────────────
 		// Aliases for existing endpoints.
@@ -319,10 +294,6 @@ func (s *Server) registerRoutes() {
 		if wizardHandlers.Store == nil && s.opts.Store != nil {
 			wizardHandlers.Store = s.opts.Store
 		}
-		receiptStore := s.opts.ReceiptStore
-		if receiptStore == nil {
-			receiptStore = api.NewReceiptStore(100)
-		}
 		s.mux.HandleFunc("/v1/bootstrap", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.BootstrapHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/backends", s.requireSession(wizardHandlers.BackendsHandler))
 		s.mux.HandleFunc("/v1/providers", s.requireSession(wizardHandlers.ProvidersHandler))
@@ -330,24 +301,6 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/connect", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.ConnectHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/agent/setup", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.AgentSetupHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/health/readiness", s.requireSession(wizardHandlers.ReadinessHandler))
-		// /v1/receipts: GET → ring-buffer list; POST → CLI→keylatchd IPC bridge.
-		// POST needs the IPC secret, and every request must carry a Host that names this
-		// server, so a rebinding page cannot reach it. A non-loopback --listen widens
-		// reachability to the network; the IPC secret is then the only gate.
-		receiptsGetHandler := api.NewReceiptsHandler(receiptStore)
-		receiptsPushHandler := api.NewPushReceiptsHandlerWithSecret(receiptStore, s.opts.IPCSecret)
-		s.mux.HandleFunc("/v1/receipts", func(w http.ResponseWriter, r *http.Request) {
-			switch r.Method {
-			case http.MethodGet:
-				s.requireSession(receiptsGetHandler.ServeHTTP)(w, r)
-			case http.MethodPost:
-				receiptsPushHandler.ServeHTTP(w, r)
-			default:
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			}
-		})
-		s.mux.HandleFunc("/v1/receipts/stream", s.requireSession(api.NewReceiptsStreamHandler(receiptStore).ServeHTTP))
-
 		// /v1/approvals — reuse the existing approvalsHandler logic via a path-rewriting wrapper.
 		// ApprovalsHandler dispatches on the /api/approvals prefix; rewrite /v1/ → /api/ before delegating.
 		v1ApprovalsHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -362,16 +315,16 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/approvals/", s.requireSession(csrf.Middleware(v1ApprovalsHandler).ServeHTTP))
 
 		s.registerGatewayRoutes()
-
-		// SPA fallback: everything else serves the embedded SPA.
-		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
-	} else {
-		// In LLM/status-only scope: all /api/* paths return 404 explicitly
-		// (security invariant: no route information leaks to LLM sessions).
-		s.mux.HandleFunc("/api/", http.NotFound)
-		// SPA fallback for non-API routes.
-		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
 	}
+
+	// An /api/ or /v1/ path that no route above serves is an unknown API route,
+	// not a page, at every scope (and no route information leaks to an LLM
+	// session). The SPA fallback must never answer for them.
+	s.mux.HandleFunc("/api/", http.NotFound)
+	s.mux.HandleFunc("/v1/", http.NotFound)
+
+	// SPA fallback: everything else serves the browser UI.
+	s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
 }
 
 // registerGatewayRoutes mounts the backend routes for setup sessions and the

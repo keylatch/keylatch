@@ -130,7 +130,7 @@ The **Approval Inbox** page (`/approvals`) lists pending agent approval requests
 - A risk label and readiness pill
 - Approve / Deny buttons
 
-Approved requests generate a signed receipt visible on the **Dashboard**.
+Approved requests are recorded in the audit log.
 
 ## Settings
 

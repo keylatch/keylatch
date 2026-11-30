@@ -81,7 +81,6 @@ func TestMuxStart_ApprovalAdapter(t *testing.T) {
 	assert.Equal(t, "/approvals/ap-2", second.Approval.DeepLinkPath)
 	assert.False(t, second.Approval.RequestedAt.Before(before.Add(-time.Second)))
 	assert.Nil(t, second.Security)
-	assert.Nil(t, second.Receipt)
 }
 
 func TestMuxStart_SecurityAdapters(t *testing.T) {
@@ -135,7 +134,7 @@ func TestMuxStart_ContextCancelStopsMux(t *testing.T) {
 	gdWaitClosed(t, sub)
 
 	mux.Stop()
-	mux.Publish(events.Event{Type: events.EventTypeReceipt})
+	mux.Publish(events.Event{Type: events.EventTypeSecurity})
 }
 
 func TestMuxStart_StopEndsAdapters(t *testing.T) {
@@ -151,7 +150,7 @@ func TestMuxStart_StopEndsAdapters(t *testing.T) {
 	mux.Stop()
 	gdWaitClosed(t, sub)
 
-	assert.NotPanics(t, func() { mux.Publish(events.Event{Type: events.EventTypeReceipt}) },
+	assert.NotPanics(t, func() { mux.Publish(events.Event{Type: events.EventTypeSecurity}) },
 		"publishing after Stop must not write to closed subscriber channels")
 }
 
@@ -175,8 +174,8 @@ func TestMuxStart_ClosedUpstreamChannels(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	mux.Publish(events.Event{Type: events.EventTypeReceipt, Receipt: &events.ReceiptEvent{ReceiptID: "r"}})
-	assert.Equal(t, "r", gdRecv(t, sub).Receipt.ReceiptID, "mux keeps working after upstreams close")
+	mux.Publish(events.Event{Type: events.EventTypeSecurity, Security: &events.SecurityEvent{EventID: "r"}})
+	assert.Equal(t, "r", gdRecv(t, sub).Security.EventID, "mux keeps working after upstreams close")
 }
 
 func TestMuxUnsubscribe_UnknownChannelIsNoop(t *testing.T) {
