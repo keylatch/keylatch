@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -34,13 +35,17 @@ func stubParent(t *testing.T, parent, self string, parentErr error) {
 }
 
 func bundle(name string) (self, parent string) {
-	dir := filepath.Join(string(filepath.Separator), "opt", "keylatch-app")
+	// A package installs the app and its sidecar into the same system bin directory.
+	dir := filepath.Join(string(filepath.Separator), "usr", "bin")
 	return filepath.Join(dir, "keylatchd"), filepath.Join(dir, name)
 }
 
 func TestKeylatchdSidecarWithDesktopParentGetsTokenMintingWithoutPrompt(t *testing.T) {
 	calls := stubPresence(t, errors.New("must not be asked"))
-	self, parent := bundle("keylatch-desktop")
+	self, parent := bundle(desktopBinaryName)
+	if runtime.GOOS == "windows" {
+		parent += ".exe"
+	}
 	stubParent(t, parent, self, nil)
 	var errw bytes.Buffer
 	if got := uiScope(context.Background(), true, false, &errw); got != ui.ScopeTokenMinting {
@@ -59,6 +64,9 @@ func TestKeylatchdSidecarFlagWithWrongParentIsPrompted(t *testing.T) {
 	}{
 		"other directory": {filepath.Join(string(filepath.Separator), "tmp", "evil"), nil},
 		"cli in bundle":   {filepath.Join(filepath.Dir(self), "keylatch"), nil},
+		"shell beside it": {filepath.Join(filepath.Dir(self), "bash"), nil},
+		"interpreter":     {filepath.Join(filepath.Dir(self), "python3"), nil},
+		"similar name":    {filepath.Join(filepath.Dir(self), "keylatch-app-helper"), nil},
 		"self":            {self, nil},
 		"unknown parent":  {"", errors.New("no answer")},
 	}

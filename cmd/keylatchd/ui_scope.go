@@ -28,11 +28,17 @@ var (
 	ownExe    = os.Executable
 )
 
+// desktopBinaryName is the desktop app's main binary, pinned by mainBinaryName
+// in src-tauri/tauri.conf.json so it is the same on every platform (Windows
+// adds .exe).
+const desktopBinaryName = "keylatch-app"
+
 // parentIsDesktopApp reports whether the process that started this one is the
-// bundled desktop app: an executable in the directory keylatchd itself runs
-// from, which is where the desktop bundle places its sidecar. The keylatch
-// command line tool shares that directory, so it does not count. Where the
-// parent cannot be determined the answer is no.
+// desktop app itself: the executable named desktopBinaryName, in the directory
+// keylatchd runs from, which is where the desktop bundle places its sidecar.
+// Other programs in that directory (a package puts both in /usr/bin) do not
+// count. Both paths are compared after resolving symlinks. Where the parent
+// cannot be determined the answer is no.
 func parentIsDesktopApp() bool {
 	parent, err := parentExe()
 	if err != nil {
@@ -43,18 +49,15 @@ func parentIsDesktopApp() bool {
 		return false
 	}
 	parent, self = realPath(parent), realPath(self)
-	if filepath.Clean(parent) == filepath.Clean(self) {
-		return false
-	}
-	switch strings.TrimSuffix(strings.ToLower(filepath.Base(parent)), ".exe") {
-	case "keylatch", "keylatchd":
-		return false
-	}
 	pd, sd := filepath.Dir(parent), filepath.Dir(self)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.EqualFold(pd, sd)
+	name := filepath.Base(parent)
+	switch runtime.GOOS {
+	case "windows":
+		return strings.EqualFold(name, desktopBinaryName+".exe") && strings.EqualFold(pd, sd)
+	case "darwin":
+		return strings.EqualFold(name, desktopBinaryName) && strings.EqualFold(pd, sd)
 	}
-	return pd == sd
+	return name == desktopBinaryName && pd == sd
 }
 
 func realPath(p string) string {
