@@ -135,7 +135,7 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 		if err := os.WriteFile(inF, []byte(stdin), 0o644); err != nil { //nolint:gosec // G306: the account must read it; it is removed right after the run
 			return Result{}, err
 		}
-		defer os.Remove(inF)
+		defer func() { _ = os.Remove(inF) }()
 		line += ` < "` + inF + `"`
 	}
 	ps := fmt.Sprintf(`$s = ConvertTo-SecureString $env:KLPW -AsPlainText -Force
