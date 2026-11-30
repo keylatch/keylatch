@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -28,4 +29,17 @@ func TestSetupVaultBitwardenUnlockIsBlockedInAnAgentSession(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, exitcode.SecurityBlock, exitOf(err))
 	assert.Contains(t, errOut, "blocked in LLM session")
+}
+
+func TestSetupVaultBitwardenRefusesAnInsecureServer(t *testing.T) {
+	cdIsolate(t)
+	bin, dir := cdFakeVendor(t, "bw")
+	t.Setenv("KEYLATCH_BW_BIN", bin)
+	t.Setenv("KEYLATCH_BW_SERVER", "http://insecure.example")
+
+	_, errOut, err := caRun(t, strings.NewReader("a-value\n"), "setup", "vault", "bitwarden", "svc", "--from-stdin")
+	require.Error(t, err)
+	assert.Equal(t, exitcode.UserError, exitOf(err))
+	assert.Contains(t, errOut, "server URL must use https://")
+	assert.Empty(t, cdCalls(t, dir), "bw must not run against an insecure server")
 }

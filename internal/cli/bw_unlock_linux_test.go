@@ -146,3 +146,13 @@ func TestReadPasswordFromATerminalAndFromAPipe(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "typed value", string(got))
 }
+
+func TestSetupVaultBitwardenUnlockRefusesAnInsecureServer(t *testing.T) {
+	dir := bwUnlockSetup(t, "pw")
+	t.Setenv("KEYLATCH_BW_SERVER", "http://insecure.example")
+	_, errOut, err := caRun(t, nil, "setup", "vault", "bitwarden")
+	require.Error(t, err)
+	assert.Equal(t, exitcode.UserError, exitOf(err))
+	assert.Contains(t, errOut, "server URL must use https://")
+	assert.Empty(t, cdCalls(t, dir))
+}

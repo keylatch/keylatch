@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/migrate"
 	"github.com/stretchr/testify/assert"
@@ -89,4 +91,32 @@ func TestBrokerImportStoreReportsABrokerThatRefuses(t *testing.T) {
 
 	_, err := openBrokerImportStore(llmcontext.DefaultLookup)
 	assert.Error(t, err)
+}
+
+type listFailsBroker struct{ resp brokerapi.Response }
+
+func (b listFailsBroker) Call(brokerapi.Request) (brokerapi.Response, error) {
+	if b.resp.OK || b.resp.Error != "" || b.resp.Code != "" {
+		return b.resp, nil
+	}
+	return brokerapi.Response{}, errors.New("socket closed")
+}
+
+func TestOpenBrokerImportStoreReportsAListThatFails(t *testing.T) {
+	prevInstalled, prevDial := brokerInstalled, dialBroker
+	brokerInstalled = func(llmcontext.Lookup) bool { return true }
+	t.Cleanup(func() { brokerInstalled, dialBroker = prevInstalled, prevDial })
+
+	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) { return listFailsBroker{}, nil }
+	_, err := openBrokerImportStore(llmcontext.DefaultLookup)
+	require.Error(t, err)
+	assert.Equal(t, exitcode.OperationFailed, codedOf(err))
+	assert.Contains(t, err.Error(), "socket closed")
+
+	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) {
+		return listFailsBroker{resp: brokerapi.Response{Error: "list refused", Code: brokerapi.CodePresenceRequired}}, nil
+	}
+	_, err = openBrokerImportStore(llmcontext.DefaultLookup)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "list refused")
 }
