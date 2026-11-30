@@ -72,6 +72,29 @@ func TestDenyLimiterKeepsABoundOnTheLog(t *testing.T) {
 	}
 }
 
+// A process that never stops asking cannot grow the limiter: the count kept for
+// one refusal and the number of refusals counted are both bounded.
+func TestDenyLimiterBoundsWhatItRemembers(t *testing.T) {
+	var l denyLimiter
+	now := time.Unix(1_800_000_000, 0)
+	l.allow("one\x00r", now)
+	for i := 0; i < 3*denyDropCap; i++ {
+		l.allow("one\x00r", now.Add(time.Second))
+	}
+	if got := l.dropped["one\x00r"]; got != denyDropCap {
+		t.Fatalf("dropped count = %d, want it capped at %d", got, denyDropCap)
+	}
+	// Past the ceiling of one period, new peers are dropped without being counted
+	// beyond the table's bound.
+	later := now.Add(10 * denyEvery)
+	for i := 0; i < 5*denyKeys; i++ {
+		l.allow(strings.Repeat("q", 1+i)+"\x00r", later)
+	}
+	if len(l.dropped) > denyKeys+denyCeiling {
+		t.Fatalf("%d refusals are being counted, want at most about %d", len(l.dropped), denyKeys)
+	}
+}
+
 func TestServiceCallerNamesItsPeerNotItsConnection(t *testing.T) {
 	a := serviceCaller{ServiceSIDs: []string{ServiceSID("a")}}
 	b := serviceCaller{ServiceSIDs: []string{ServiceSID("b")}}

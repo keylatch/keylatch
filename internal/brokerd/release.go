@@ -110,6 +110,10 @@ func (s storeSecrets) credentialPaths(ctx context.Context, connection string) ([
 const (
 	denyEvery   = 30 * time.Second
 	denyCeiling = 100
+	// denyDropCap bounds the count kept for one refusal, and denyKeys the number
+	// of refusals counted at once.
+	denyDropCap = 10_000
+	denyKeys    = 1024
 )
 
 // denyLimiter remembers when each refusal was last recorded.
@@ -133,11 +137,11 @@ func (l *denyLimiter) allow(key string, now time.Time) (bool, int) {
 		l.period, l.written = now, 0
 	}
 	if t, ok := l.last[key]; ok && now.Sub(t) < denyEvery {
-		l.dropped[key]++
+		l.drop(key)
 		return false, 0
 	}
 	if l.written >= denyCeiling {
-		l.dropped[key]++
+		l.drop(key)
 		return false, 0
 	}
 	l.written++
@@ -147,6 +151,18 @@ func (l *denyLimiter) allow(key string, now time.Time) (bool, int) {
 	n := l.dropped[key]
 	l.last[key], l.dropped[key] = now, 0
 	return true, n
+}
+
+// drop counts a refusal that was not recorded. The count stops at denyDropCap
+// per key and the table at denyKeys keys, so a process that never stops cannot
+// grow either.
+func (l *denyLimiter) drop(key string) {
+	if _, ok := l.dropped[key]; !ok && len(l.dropped) >= denyKeys {
+		return
+	}
+	if l.dropped[key] < denyDropCap {
+		l.dropped[key]++
+	}
 }
 
 // denyService records why a release was refused and answers without saying.
