@@ -51,6 +51,30 @@ install -m 0755 keylatch keylatchd "$HOME/.local/bin/"
 Use `arm64` for ARM hosts. [Verifying releases](verifying-releases.md) covers the cosign
 and provenance checks.
 
+## Pre-releases
+
+Homebrew and Scoop carry stable releases only. A pre-release (a tag such as `v0.1.0-rc.1`) is
+published as a GitHub release download, so install it from there with its exact version.
+
+- **Linux**: use `install.sh` as described above, for example `--version 0.1.0-rc.1`.
+- **macOS**: `install.sh` supports Linux only. Use the manual tarball steps above with the
+  `darwin` archive (`keylatch_${VERSION}_darwin_arm64.tar.gz`, or `amd64` on Intel Macs), and
+  check it against the checksums file with `shasum -a 256 --check --ignore-missing`.
+- **Windows**: there is no installer script. Download the `windows` zip and the checksums
+  file from the release, verify the checksum, then unpack it somewhere on your `PATH`.
+
+```powershell
+$Version = "X.Y.Z-rc.N"
+$Base = "https://github.com/keylatch/keylatch/releases/download/v$Version"
+Invoke-WebRequest "$Base/keylatch_${Version}_windows_amd64.zip" -OutFile keylatch.zip
+Invoke-WebRequest "$Base/keylatch-${Version}_checksums.txt" -OutFile checksums.txt
+(Get-FileHash keylatch.zip -Algorithm SHA256).Hash.ToLower()
+Select-String "keylatch_${Version}_windows_amd64.zip" checksums.txt   # the two hashes must match
+Expand-Archive keylatch.zip -DestinationPath "$HOME\keylatch\bin"
+```
+
+[Verifying releases](verifying-releases.md) covers the cosign and provenance checks.
+
 ## Docker
 
 The image runs the keylatch gateway against the Bitwarden or 1Password vault you already use,

@@ -1,3 +1,4 @@
+import { SessionContext } from '@/lib/session'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -133,5 +134,20 @@ describe('Tokens page', () => {
     renderPage()
 
     expect(await screen.findByRole('link', { name: 'Connect one' })).toHaveAttribute('href', '/connections')
+  })
+})
+
+describe('Tokens page by scope', () => {
+  it('is read-only for an admin session that cannot mint', async () => {
+    serve([active])
+    render(
+      <SessionContext.Provider value={{ scope: 'admin', demo: false }}>
+        <MemoryRouter><Tokens /></MemoryRouter>
+      </SessionContext.Provider>,
+    )
+
+    expect(await screen.findByRole('button', { name: /Revoke token/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Issue token' })).not.toBeInTheDocument()
+    expect(screen.getByText(/token-minting/)).toBeInTheDocument()
   })
 })
