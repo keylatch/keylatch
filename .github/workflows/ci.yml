@@ -298,8 +298,6 @@ jobs:
             fi
           fi
           "$RUNNER_TEMP/keylatch" --help
-      - name: validate provider templates
-        run: bash release-checks/provider-template-validate.sh "$RUNNER_TEMP/keylatch"
       # Clean-machine onboarding: exit 7 → bootstrap → exit 6 → setup → exit 5|0.
       - name: bootstrap smoke
         run: bash packaging/ci/test-clean-machine-bootstrap.sh

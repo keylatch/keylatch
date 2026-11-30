@@ -6,9 +6,9 @@
 # Verifies the sequential first-run guard behaviour when no prior state exists:
 #
 #   1. `keylatch run` before bootstrap   → exit 7 + "bootstrap" in output
-#   2. `keylatch setup`              → succeeds (exit 0)
+#   2. `keylatch setup vault file`      → succeeds (exit 0)
 #   3. `keylatch run` after bootstrap    → exit 6 + "setup" in output (no connection yet)
-#   4. `keylatch setup <provider>`       → succeeds via --stdin (exit 0)
+#   4. `keylatch connection add <provider>` → succeeds with the key on stdin (exit 0)
 #   5. `keylatch run` after setup        → exit 2 (raw-credential gate closed: an opt-in in an overridden config dir is ignored)
 #
 # Each step also checks that there is no panic or nil-pointer output.
@@ -115,7 +115,7 @@ if ! printf '%s' "$combined_1" | grep -qi 'bootstrap'; then
 fi
 pass "step 1: exit 7 + 'bootstrap' in output"
 
-# ─── Step 2: keylatch setup → exit 0 ─────────────────────────────────────
+# ─── Step 2: keylatch setup vault file → exit 0 ─────────────────────────────────────
 
 log "Step 2: bootstrap (expect exit 0)..."
 bash "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-operator-config.sh"
@@ -149,9 +149,9 @@ if ! printf '%s' "$combined_3" | grep -qi 'setup'; then
 fi
 pass "step 3: exit 6 + 'setup' in output"
 
-# ─── Step 4: keylatch setup anthropic --stdin → exit 0 ───────────────────────
+# ─── Step 4: keylatch connection add anthropic → exit 0 ──────────────────────
 
-log "Step 4: setup anthropic via --stdin (expect exit 0)..."
+log "Step 4: connection add anthropic with the key on stdin (expect exit 0)..."
 set +e
 combined_4="$(printf '%s' 'sk-ant-fake-key-for-smoke-test' \
   | "$KEYLATCH_BIN" connection add anthropic \
@@ -168,7 +168,7 @@ if [[ "$exit_4" -ne 0 ]]; then
 fi
 pass "step 4: connect succeeded (exit 0)"
 
-# ─── Step 5: keylatch run after setup → exit 2 ──────────────────────────────
+# ─── Step 5: keylatch run after the connection exists → exit 2 ──────────────────────────────
 
 log "Step 5: run after setup (expect exit 2)..."
 # With the connection now present, this raw (minted) run passes the

@@ -4,7 +4,7 @@
 #
 # §8.3 Security scan: verify no credential patterns appear in
 # keylatch vault storage or persistent OS storage. After any write operation
-# (keylatch connection add, keylatch connection add), the vault directory must contain only
+# (keylatch connection add, keylatch setup vault), the vault directory must contain only
 # AEAD ciphertext — never plaintext or base64-encoded secrets.
 #
 # Scans:

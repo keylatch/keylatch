@@ -1,7 +1,7 @@
 name: mint-smoke
 
-# Mints a contents:read token for one test repository with a freshly built
-# keylatch and checks the JSON shape and the scope. It needs a GitHub App
+# Runs a command with a minted contents:read token for one test repository using
+# a freshly built keylatch, and checks the scope and the revocation. It needs a GitHub App
 # installed on that repository only; without the MINT_SMOKE_* secrets the run
 # ends with a notice and no failure.
 on:

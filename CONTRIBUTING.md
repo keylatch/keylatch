@@ -139,9 +139,9 @@ validated against `templates/providers/schema.json` (JSON Schema draft-07).
    ```bash
    go test ./internal/cmd/regvalidate
    ```
-4. Run the full provider template validation gate:
+4. Run the registry tests, which load and check every embedded template:
    ```bash
-   bash release-checks/provider-template-validate.sh
+   go test ./internal/registry/...
    ```
 5. Open a pull request. The CI pipeline runs validation automatically.
 
