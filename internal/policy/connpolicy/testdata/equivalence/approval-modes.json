@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "description": "One approval mode per caller kind, with the default tiers.",
+  "connection": "approval-modes",
+  "default": "deny",
+  "callers": {
+    "agent": { "allow": true, "approval": "auto_if_contained" },
+    "host": { "allow": true, "approval": "ask" },
+    "service": { "allow": true, "approval": "presence_for_D6" },
+    "human": { "allow": true, "approval": "presence_for_D6" },
+    "machine": { "allow": true, "approval": "presence" }
+  }
+}

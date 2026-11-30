@@ -1,0 +1,3 @@
+# Exceptions to scripts/ci/check-retired-names.sh.
+# Format: path # reason
+# Every entry needs a reason, and adding one needs review.

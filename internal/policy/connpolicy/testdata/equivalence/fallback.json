@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "description": "The fallback document: connections without their own document.",
+  "connection": "*",
+  "default": "deny",
+  "callers": {
+    "human": { "allow": true, "tiers": ["D2", "D3"] },
+    "agent": { "allow": true, "runtimes": ["gateway_typed"] },
+    "host": "deny"
+  }
+}

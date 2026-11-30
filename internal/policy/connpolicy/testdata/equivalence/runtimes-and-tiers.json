@@ -1,0 +1,12 @@
+{
+  "schema_version": 2,
+  "description": "Runtime lists together with tier lists: a request must satisfy both.",
+  "connection": "runtimes-and-tiers",
+  "default": "deny",
+  "callers": {
+    "agent": { "allow": true, "runtimes": ["gateway_typed", "gateway_sdk", "placeholder"], "tiers": ["D2"] },
+    "host": { "allow": true, "runtimes": ["placeholder", "adapter"], "tiers": ["D3", "D4"] },
+    "service": { "allow": true, "runtimes": ["contained", "minted"], "tiers": ["D5"] },
+    "human": { "allow": true, "runtimes": ["gateway_typed", "direct_classic"] }
+  }
+}
