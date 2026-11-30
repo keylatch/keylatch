@@ -8,9 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/cmderr"
@@ -60,7 +58,6 @@ func newCallCmd() *cobra.Command {
 	var (
 		rawParams       []string
 		runtimeOverride string
-		listActions     bool
 		useJSON         bool
 		includeHeaders  bool
 		namespace       string
@@ -85,21 +82,8 @@ Examples:
   keylatch run openai --action list-models
   keylatch run openai --action list-files --param purpose=fine-tune
   keylatch run openai --action list-models --json`,
-		Args: func(cmd *cobra.Command, args []string) error {
-			list, _ := cmd.Flags().GetBool("list")
-			if list {
-				if len(args) < 1 {
-					return fmt.Errorf("requires a connection name")
-				}
-				return nil
-			}
-			if len(args) != 2 {
-				return fmt.Errorf("requires exactly 2 arguments: <connection> <action>")
-			}
-			return nil
-		},
 		RunE: func(c *cobra.Command, args []string) error {
-			if remote != "" && !listActions {
+			if remote != "" {
 				return runRemoteCall(c, remote, machineKey, namespace, args, rawParams, useJSON)
 			}
 			ctx := c.Context()
@@ -111,11 +95,6 @@ Examples:
 			}
 
 			connectionName := args[0]
-
-			// --list: show available actions for this connection and exit.
-			if listActions {
-				return runCallList(c, connectionName, useJSON)
-			}
 
 			actionName := args[1]
 
@@ -264,7 +243,6 @@ Examples:
 
 	cmd.Flags().StringArrayVar(&rawParams, "param", nil, "action parameter as key=value (repeat for multiple)")
 	cmd.Flags().StringVar(&runtimeOverride, "runtime", "", "override runtime mode")
-	cmd.Flags().BoolVar(&listActions, "list", false, "list available actions for the connection")
 	cmd.Flags().BoolVar(&useJSON, "json", false, "output as JSON Lines")
 	cmd.Flags().BoolVar(&includeHeaders, "include-headers", false, "append a trailing headers JSON line (Authorization stripped)")
 	cmd.Flags().StringVar(&namespace, "namespace", "default", "vault namespace")
@@ -273,72 +251,6 @@ Examples:
 	cmd.Flags().StringVar(&machineKey, "machine-key", "", "credential file written by 'keylatch broker machine add' (with --remote)")
 	cmd.Flags().BoolVar(&noDaemonStart, "no-daemon-start", false, "do not auto-start keylatchd if not running")
 	return cmd
-}
-
-// runCallList prints the action catalog for the given connection.
-func runCallList(c *cobra.Command, connectionName string, useJSON bool) error {
-	tmpl, err := registry.Get(connectionName)
-	if err != nil {
-		cerr := cmderr.Wrap(
-			fmt.Sprintf("provider %q not found", connectionName),
-			err,
-			"run 'keylatch connection list' to see your connections, or 'keylatch connection add' on a terminal to search for a provider",
-			"KL-3002",
-		)
-		cmderr.Format(c.ErrOrStderr(), cerr)
-		return fmt.Errorf("provider %q not found", connectionName)
-	}
-
-	if len(tmpl.Actions) == 0 {
-		if useJSON {
-			data, _ := json.Marshal(map[string]interface{}{
-				"provider": connectionName,
-				"actions":  []interface{}{},
-			})
-			fmt.Fprintln(c.OutOrStdout(), string(data))
-		} else {
-			fmt.Fprintf(c.OutOrStdout(), "Provider %q has no actions defined.\n", connectionName)
-			fmt.Fprintln(c.OutOrStdout(), "Add an 'actions:' block to the provider template to enable keylatch run --action.")
-		}
-		return nil
-	}
-
-	// Collect and sort action names for deterministic output.
-	names := make([]string, 0, len(tmpl.Actions))
-	for name := range tmpl.Actions {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-
-	if useJSON {
-		type actionEntry struct {
-			Name   string `json:"name"`
-			Method string `json:"method"`
-			Path   string `json:"path"`
-		}
-		entries := make([]actionEntry, 0, len(names))
-		for _, name := range names {
-			a := tmpl.Actions[name]
-			entries = append(entries, actionEntry{Name: name, Method: a.Method, Path: a.Path})
-		}
-		data, _ := json.Marshal(map[string]interface{}{
-			"provider": connectionName,
-			"actions":  entries,
-		})
-		fmt.Fprintln(c.OutOrStdout(), string(data))
-		return nil
-	}
-
-	// Human-readable table.
-	w := tabwriter.NewWriter(c.OutOrStdout(), 0, 0, 3, ' ', 0)
-	fmt.Fprintf(w, "Actions for %s:\n\n", connectionName)
-	fmt.Fprintf(w, "  NAME\tMETHOD\tPATH\n")
-	for _, name := range names {
-		a := tmpl.Actions[name]
-		fmt.Fprintf(w, "  %s\t%s\t%s\n", name, a.Method, a.Path)
-	}
-	w.Flush() //nolint:errcheck // output errors are non-critical
-	return nil
 }
 
 // callResultLine is the JSON Lines output structure for a single action response.
