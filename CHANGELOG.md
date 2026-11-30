@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `keylatch broker status` in in-user mode prints the mode and points to `keylatch gateway status` for scoped tokens, instead of failing with "not running in-process" (exit 2).
 - A command group given a subcommand it does not have (`keylatch policy init`, `keylatch config bogus`) exits with a usage error instead of printing the group help and exit 0, so a script calling a removed command stops. `keylatch mcp` refuses a stray argument.
 - `keylatch run` checks that a connection exists without decrypting it.
 - Gateway SDK mode reaches the gateway under `/sdk/<provider>` with the session token. The token is accepted from `Authorization` or `x-api-key` and is never forwarded upstream. Unsupported auth placements are refused.

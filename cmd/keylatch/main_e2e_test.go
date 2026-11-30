@@ -359,24 +359,19 @@ func TestE2E_Deny_LLMSession_PrintsErrorExactlyOnce(t *testing.T) {
 		"error message must appear exactly once in stderr, got: %s", stderr)
 }
 
-// TestE2E_BrokerStatus_OutOfProcess_PrintsErrorExactlyOnce verifies the same
-// double-print bug is fixed for `broker status` when the broker singleton is
-// not running in-process (the default state for any freshly-invoked CLI).
-// broker_status_cmd.go used to print "error[BrokerOutOfProcess]: ..." itself
-// and then return a *CLIError that main.go printed again as
-// "error[SecurityBlock]: ...". It now returns the *CLIError without
-// printing directly, so "broker not running in-process" appears exactly once.
-func TestE2E_BrokerStatus_OutOfProcess_PrintsErrorExactlyOnce(t *testing.T) {
+// TestE2E_BrokerStatus_WithoutTokenCachePrintsStatus runs `broker status` from
+// a freshly started CLI, which never holds the broker's token cache. It prints
+// the broker mode and exits 0 rather than failing on the missing cache.
+func TestE2E_BrokerStatus_WithoutTokenCachePrintsStatus(t *testing.T) {
 	homeDir := t.TempDir()
-	_, stderr, code := runKeylatch(t,
+	stdout, stderr, code := runKeylatch(t,
 		map[string]string{"HOME": homeDir},
 		"broker", "status")
 
-	assert.Equal(t, 2, code, "expected exit 2 (SecurityBlock)")
-	assert.Equal(t, 1, strings.Count(string(stderr), "broker not running in-process"),
-		"error message must appear exactly once in stderr, got: %s", stderr)
-	assert.Equal(t, 1, strings.Count(string(stderr), "error["),
-		"exactly one formatted error[...] line must appear, got: %s", stderr)
+	assert.Equal(t, 0, code, "stderr: %s", stderr)
+	assert.Contains(t, string(stdout), "mode: ")
+	assert.NotContains(t, string(stderr), "error[")
+	assert.NotContains(t, string(stdout)+string(stderr), "not running in-process")
 }
 
 // TestE2E_BrokerRevoke_OutOfProcess_PrintsErrorExactlyOnce mirrors the broker
