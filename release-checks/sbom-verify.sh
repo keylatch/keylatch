@@ -49,7 +49,7 @@ echo "  OK: all direct modules present in SBOM"
 # shell's Rust crates from src-tauri/Cargo.lock.
 if [[ -f src-tauri/Cargo.lock ]]; then
   echo "==> Checking desktop shell coverage"
-  for crate in tauri tauri-plugin-shell ureq; do
+  for crate in tauri tauri-plugin-process ureq; do
     if ! grep -q "pkg:cargo/${crate}@" "$sbom_file"; then
       echo "  MISSING from SBOM: Rust crate $crate (src-tauri/Cargo.lock)" >&2
       exit 1

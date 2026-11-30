@@ -25,7 +25,7 @@ pub enum Urgency {
     Urgent,    // security-reviewed: 2026-05-14
 }
 
-/// Notification is the value-free notification payload (spec §3.3).
+/// Notification is the value-free notification payload.
 /// NEVER add fields that carry credential values, tokens, or request bodies.
 /// The CI lint rejects any new field without a "// security-reviewed: <date>" comment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn test_notification_struct_fields() {
-        // Verify the Notification struct has only the 6 allowed fields (spec §3.3).
+        // Verify the Notification struct has only the 6 allowed fields.
         // This is enforced by the CI lint; this test documents the expectation.
         let n = Notification::new("test-id", "Approval pending", "Agent requests access");
         assert!(!n.id.is_empty());

@@ -34,7 +34,6 @@ pub fn run() {
             log::info!("single-instance: second launch argv={:?}", argv);
         }))
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         // Wrap every log message through redact().
         .plugin(
@@ -224,8 +223,12 @@ enum Match {
     NotZero,
 }
 
+fn read_env(name: &str) -> Option<String> {
+    std::env::var_os(name).map(|v| v.to_string_lossy().into_owned())
+}
+
 fn is_llm_session() -> bool {
-    llm_session_in(|name| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+    llm_session_in(read_env)
 }
 
 fn llm_session_in(get: impl Fn(&str) -> Option<String>) -> bool {
@@ -244,10 +247,6 @@ mod tests {
 
     fn only(name: &'static str, value: &'static str) -> impl Fn(&str) -> Option<String> {
         move |n| (n == name).then(|| value.to_string())
-    }
-
-    fn only_owned(name: &'static str, value: String) -> impl Fn(&str) -> Option<String> {
-        move |n| (n == name).then(|| value.clone())
     }
 
     macro_rules! signal_test {
@@ -335,15 +334,15 @@ mod tests {
         assert_eq!(from_rust, from_go);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn non_utf8_value_counts_as_set() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStringExt;
-            let raw = std::ffi::OsString::from_vec(vec![0xff, 0xfe]);
-            let value = raw.to_string_lossy().into_owned();
-            assert!(llm_session_in(only_owned("CLAUDECODE", value)));
-        }
+    fn read_env_keeps_non_utf8_values_as_set() {
+        use std::os::unix::ffi::OsStringExt;
+        let name = "KEYLATCH_TEST_NON_UTF8_SIGNAL";
+        std::env::set_var(name, std::ffi::OsString::from_vec(vec![0xff, 0xfe]));
+        let value = read_env(name);
+        std::env::remove_var(name);
+        assert!(value.is_some_and(|v| !v.is_empty()));
     }
 
     #[test]
