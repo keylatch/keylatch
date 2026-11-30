@@ -354,14 +354,13 @@ func logServiceState(t *testing.T) {
 
 // SeedUserStore initializes an isolated file-backend store the way an operator
 // does and adds one custom secret, injected as a bearer header and exposed to
-// the child as the baseURLEnv variable, to it: what adopt moves. The operator's
-// own config file opts in to the plaintext vault key, because a runner has no
-// keyring and no terminal; bootstrap then creates the vault, the audit log and
-// the keyring that `secret add` requires.
+// the child as the baseURLEnv variable, to it: what adopt moves. A runner has
+// no keyring and no terminal, so the operator's own config file opts in to the
+// plaintext vault key; bootstrap then creates the vault, the audit log, the
+// keyring and the store config that `secret add` requires.
 func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv string) {
 	t.Helper()
-	b.writeUserFile(t, paths.DefaultConfig(b.User.Home), `{"version": 1, "allow_insecure_file_kek": true}`)
-	b.writeUserFile(t, filepath.Join(b.cfgDir, "config.json"), `{"version": 1, "backend": "file", "allow_insecure_file_kek": true}`)
+	b.writeOperatorConfig(t)
 	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
 	res, err := b.User.runAs(env, "", installedKeylatch(), "bootstrap", "--backend", "file")
 	if err != nil {
@@ -383,20 +382,56 @@ func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv strin
 	}
 }
 
-// writeUserFile writes a private file as the user, creating its directory.
+// writeOperatorConfig writes the operator config file holding the opt-in to the
+// plaintext vault key. keylatch reads it from the account's home in the user
+// database, not from the environment, so it cannot be redirected into a
+// directory of the suite's. The runner's own account is therefore never
+// overwritten: the suite refuses to run over an existing file and removes the
+// one it wrote when the test ends. The accounts the suite creates are deleted
+// with their home.
+func (b *Broker) writeOperatorConfig(t *testing.T) {
+	t.Helper()
+	path := paths.DefaultConfig(b.User.Home)
+	if b.User.self {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s already exists: the suite will not overwrite the operator config of this account", path)
+		}
+		t.Cleanup(func() { _ = os.Remove(path) })
+	}
+	b.writeUserFile(t, path, `{"version": 1, "allow_insecure_file_kek": true}`)
+}
+
+// writeUserFile writes a private file owned by the user, creating its directory.
 func (b *Broker) writeUserFile(t *testing.T, path, content string) {
 	t.Helper()
-	if b.User.self {
+	switch {
+	case b.User.self:
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatalf("create the directory of %s: %v", path, err)
 		}
 		if err := os.WriteFile(path, []byte(content+"\n"), 0o600); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
-		return
-	}
-	if res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", content, path); res.Code != 0 {
-		t.Fatalf("write %s: %s", path, res.Output())
+	case runtime.GOOS == "windows":
+		// The runner is elevated: write as administrator, then hand the files to
+		// the user, because keylatch only reads an operator file its user owns.
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("create the directory of %s: %v", path, err)
+		}
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+		for _, target := range []string{filepath.Dir(path), path} {
+			for _, args := range [][]string{{target, "/setowner", b.User.Name}, {target, "/grant", b.User.Name + ":F"}} {
+				if res, err := priv("icacls", args...); err != nil || res.Code != 0 {
+					t.Fatalf("hand %s to %s: %v %s", target, b.User.Name, err, firstLine(res.Output()))
+				}
+			}
+		}
+	default:
+		if res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", content, path); res.Code != 0 {
+			t.Fatalf("write %s: %s", path, res.Output())
+		}
 	}
 }
 

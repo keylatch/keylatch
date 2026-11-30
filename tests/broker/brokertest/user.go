@@ -112,11 +112,9 @@ func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, 
 
 // runWindows starts the command under the account's credentials through
 // PowerShell, because Go has no CreateProcessWithLogon wrapper. Output goes
-// through files in a directory every account can write. Stdin is unsupported.
+// through files in a directory every account can write; stdin goes through one
+// too, redirected into the command.
 func (u *User) runWindows(env []string, stdin, name string, args ...string) (Result, error) {
-	if stdin != "" {
-		return Result{}, fmt.Errorf("stdin is not supported for a Windows user")
-	}
 	dir := `C:\Users\Public\kltest`
 	_ = os.MkdirAll(dir, 0o777)
 	tag := newPassword()[:8]
@@ -132,6 +130,14 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 		quoted = append(quoted, `"`+strings.ReplaceAll(a, `"`, `""`)+`"`)
 	}
 	line := strings.Join(set, "&& ") + "&& " + strings.Join(quoted, " ")
+	if stdin != "" {
+		inF := filepath.Join(dir, tag+".in")
+		if err := os.WriteFile(inF, []byte(stdin), 0o644); err != nil { //nolint:gosec // G306: the account must read it; it is removed right after the run
+			return Result{}, err
+		}
+		defer os.Remove(inF)
+		line += ` < "` + inF + `"`
+	}
 	ps := fmt.Sprintf(`$s = ConvertTo-SecureString $env:KLPW -AsPlainText -Force
 $c = New-Object System.Management.Automation.PSCredential('%s', $s)
 $p = Start-Process -FilePath cmd.exe -ArgumentList '/c', '%s' -Credential $c -Wait -PassThru -WorkingDirectory '%s' -RedirectStandardOutput '%s' -RedirectStandardError '%s'
