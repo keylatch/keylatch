@@ -66,7 +66,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/published"
           gh release download "$TAG" --dir "$RUNNER_TEMP/published" \
-            --pattern 'keylatch_*.tar.gz' --pattern 'keylatch_*.zip' --pattern "keylatch-${TAG#v}_checksums.txt"
+            --pattern 'keylatch_*.tar.gz' --pattern 'keylatch_*.zip' \
+            --pattern 'keylatch_*_linux_*.deb' --pattern 'keylatch_*_linux_*.rpm' \
+            --pattern "keylatch-${TAG#v}_checksums.txt"
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
       - name: check for a signature already on the release
         id: signed
@@ -101,7 +103,9 @@ jobs:
         id: hashes
         if: steps.compare.outputs.matched == 'true'
         working-directory: ${{ runner.temp }}/published
-        run: echo "hashes=$(sha256sum keylatch_*.tar.gz keylatch_*.zip keylatch-*_checksums.txt | base64 -w0)" >>"$GITHUB_OUTPUT"
+        run: |
+          shopt -s nullglob
+          echo "hashes=$(sha256sum keylatch_*.tar.gz keylatch_*.zip keylatch_*_linux_*.deb keylatch_*_linux_*.rpm keylatch-*_checksums.txt | base64 -w0)" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: steps.compare.outputs.matched == 'true'
         with:
@@ -179,7 +183,8 @@ jobs:
         run: |
           set -euo pipefail
           . release-checks/lib.sh
-          for f in attest/keylatch_*.tar.gz attest/keylatch_*.zip attest/keylatch-*_checksums.txt attest/*.cdx.json attest/*.spdx.json; do
+          shopt -s nullglob
+          for f in attest/keylatch_*.tar.gz attest/keylatch_*.zip attest/keylatch_*_linux_*.deb attest/keylatch_*_linux_*.rpm attest/keylatch-*_checksums.txt attest/*.cdx.json attest/*.spdx.json; do
             cosign sign-blob --yes --output-signature "${f}.sig" --output-certificate "${f}.pem" "$f"
             cosign_verify_blob "$f"
           done
@@ -235,7 +240,7 @@ jobs:
           existing=$(gh release view "$TAG" --json assets --jq '.assets[].name')
           has() { grep -qxF "$1" <<<"$existing"; }
           files=()
-          for subject in attest/keylatch_*.tar.gz attest/keylatch_*.zip attest/keylatch-*_checksums.txt attest/*.cdx.json attest/*.spdx.json; do
+          for subject in attest/keylatch_*.tar.gz attest/keylatch_*.zip attest/keylatch_*_linux_*.deb attest/keylatch_*_linux_*.rpm attest/keylatch-*_checksums.txt attest/*.cdx.json attest/*.spdx.json; do
             name=$(basename "$subject")
             case "$name" in
               *.cdx.json | *.spdx.json) has "$name" || files+=("$subject") ;;

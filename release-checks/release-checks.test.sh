@@ -106,6 +106,9 @@ expect pass "complete release with Linux packages" assets
 rm "$rel/keylatch_1.2.3_linux_arm64.rpm.sig"
 expect fail "missing package signature" assets
 make_release
+expect pass "no packages and none listed" assets
+expect fail "packages required but absent" bash "$here/verify-release-assets.sh" --presence-only --require-packages "$rel" "$tag"
+make_release
 rm "$rel/keylatch-testendpoint_1.2.3_linux_amd64.tar.gz.sig"
 expect fail "missing test endpoint signature" assets
 make_release
@@ -238,7 +241,7 @@ variant tag-first '.jobs.container-supply-chain.steps |= ([.[] | select(.name | 
 expect fail "user-facing tags created before trivy" order "$wfdir/tag-first.yml"
 variant sign-first '.jobs.container-supply-chain.steps |= ([.[] | select(.name | test("sign container"))] + [.[] | select(.name | test("sign container") | not)])'
 expect fail "image signed before trivy" order "$wfdir/sign-first.yml"
-retag='{"runs-on": "ubuntu-latest", "steps": [{"run": "docker buildx imagetools create --tag ghcr.io/keylatch/keylatch:latest ghcr.io/keylatch/keylatch:1.0.0-amd64"}]}'
+retag='{"runs-on": "ubuntu-latest", "steps": [{"run": "docker buildx imagetools create --tag ghcr.io/keylatch/keylatch:latest ghcr.io/keylatch/keylatch@sha256:0000000000000000000000000000000000000000000000000000000000000000"}]}'
 variant retag-job ".jobs.retag = $retag | .jobs.retag.needs = [\"build-cli\"]"
 expect fail "tag job that does not need the scan job" order "$wfdir/retag-job.yml"
 variant retag-after ".jobs.retag = $retag | .jobs.retag.needs = [\"container-supply-chain\"]"
@@ -256,6 +259,30 @@ expect fail "no trivy scan at all" order "$wfdir/no-scan.yml"
 expect fail "goreleaser publishes a manifest" order "$real_wf" "$wfdir/manifests.goreleaser.yml"
 sed 's/{{ .Version }}-amd64$/{{ .Version }}/' "$real_gr" >"$wfdir/unsuffixed.goreleaser.yml"
 expect fail "goreleaser pushes an unsuffixed tag" order "$real_wf" "$wfdir/unsuffixed.goreleaser.yml"
+variant one-arch 'del(.jobs.container-supply-chain.steps[] | select(.name | test("linux/arm64")))'
+expect fail "no trivy scan for one staging architecture" order "$wfdir/one-arch.yml"
+variant exit-word '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("--exit-code 1", "--exit-code 10")'
+expect fail "exit code 1 must be a whole word" order "$wfdir/exit-word.yml"
+variant exit-comment '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("--exit-code 1", "--exit-code 0 # was --exit-code 1")'
+expect fail "exit code 1 only in a comment" order "$wfdir/exit-comment.yml"
+variant low-severity '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("CRITICAL,HIGH", "CRITICAL")'
+expect fail "trivy severity without HIGH" order "$wfdir/low-severity.yml"
+variant scan-if '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .if) = "false"'
+expect fail "trivy scan with an if" order "$wfdir/scan-if.yml"
+variant tag-if '(.jobs.container-supply-chain.steps[] | select(.name | test("user-facing tags")) | .if) = "always()"'
+expect fail "tag step with an if" order "$wfdir/tag-if.yml"
+variant tag-coe '(.jobs.container-supply-chain.steps[] | select(.name | test("user-facing tags")) | ."continue-on-error") = true'
+expect fail "tag step with continue-on-error" order "$wfdir/tag-coe.yml"
+variant scan-by-tag '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("keylatch@[^\"]*\"", "keylatch:latest\"")'
+expect fail "trivy scans a moving tag" order "$wfdir/scan-by-tag.yml"
+variant tag-from-tags '(.jobs.container-supply-chain.steps[] | select(.name | test("user-facing tags")) | .run) |= sub("keylatch@", "keylatch:")'
+expect fail "user-facing tags built from tags" order "$wfdir/tag-from-tags.yml"
+for tool in crane-copy crane-tag skopeo-copy oras-tag; do
+  variant "tool-$tool" ".jobs.retag = $retag | .jobs.retag.needs = [\"build-cli\"] | .jobs.retag.steps[0].run = \"${tool%-*} ${tool#*-} a b\""
+  expect fail "${tool%-*} ${tool#*-} before the scan" order "$wfdir/tool-$tool.yml"
+done
+variant publish-no-scan '.jobs.publish.needs -= ["container-supply-chain"]'
+expect fail "publish does not need the scan job" order "$wfdir/publish-no-scan.yml"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

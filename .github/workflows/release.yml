@@ -334,25 +334,37 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
           sudo install -m 0755 "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/syft" /usr/local/bin/
+      # The staging digests are resolved once. The scans and the user-facing
+      # tags use these digests, so a staging tag moved after the scan cannot
+      # reach a user-facing tag.
+      - name: resolve the staging image digests
+        id: staging
+        run: |
+          set -euo pipefail
+          version="${{ steps.image.outputs.version }}"
+          for arch in amd64 arm64; do
+            d=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "ghcr.io/keylatch/keylatch:${version}-${arch}" | jq -r .digest)
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::cannot resolve the ${arch} staging digest"; exit 1; }
+            echo "${arch}=${d}" >> "$GITHUB_OUTPUT"
+          done
       - name: trivy scan (linux/amd64 staging image)
         run: |
           trivy image --platform linux/amd64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
-            "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}-amd64"
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.amd64 }}"
       - name: trivy scan (linux/arm64 staging image)
         run: |
           trivy image --platform linux/arm64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
-            "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}-arm64"
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.arm64 }}"
       - name: create the user-facing tags from the scanned images
         run: |
           set -euo pipefail
-          version="${{ steps.image.outputs.version }}"
           tags=()
           for ref in ${{ steps.image.outputs.refs }}; do tags+=(--tag "$ref"); done
           docker buildx imagetools create "${tags[@]}" \
-            "ghcr.io/keylatch/keylatch:${version}-amd64" \
-            "ghcr.io/keylatch/keylatch:${version}-arm64"
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.amd64 }}" \
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.arm64 }}"
       - name: resolve manifest-list digest
         # Users `docker pull` the multi-arch tags, so signing and attesting
         # target the manifest-list digest. :{version} and :latest are created
@@ -587,8 +599,8 @@ jobs:
       - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
       - name: require every signature, SBOM and provenance
         run: |
-          flags=()
-          [[ "$PUBLISH_DESKTOP" == "true" ]] && flags+=(--require-desktop)
+          flags=(--require-packages)
+          if [[ "$PUBLISH_DESKTOP" == "true" ]]; then flags+=(--require-desktop); fi
           bash release-checks/verify-release-assets.sh "${flags[@]}" release-files "$GITHUB_REF_NAME"
       - name: attach artifacts and publish the draft release
         env:

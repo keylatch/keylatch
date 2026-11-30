@@ -41,14 +41,24 @@ while IFS= read -r tmpl; do
 done < <(jq -r '(.dockers // [])[] | .image_templates[]?' <<<"$gr")
 
 wf=$(yq -o=json '.' "$workflow")
-tag_re='imagetools[[:space:]]+create|docker[[:space:]]+(image[[:space:]]+)?tag|docker[[:space:]]+push|docker[[:space:]]+manifest[[:space:]]+(create|push)|--push|buildx[[:space:]]+build.*--output[^|]*push=true'
+tag_re='imagetools[[:space:]]+create|docker[[:space:]]+(image[[:space:]]+)?tag|docker[[:space:]]+push|docker[[:space:]]+manifest[[:space:]]+(create|push)|--push|buildx[[:space:]]+build.*--output[^|]*push=true|crane[[:space:]]+(copy|cp|tag)|skopeo[[:space:]]+copy|oras[[:space:]]+(tag|copy|cp)'
 sign_re='cosign[[:space:]]+(sign|attest)([[:space:]]|$)'
 
-# step_text <job> <index>: the run script plus the action reference of a step.
+# step_text <job> <index>: the run script, without shell comments, plus the
+# action reference of a step.
 step_text() {
-  jq -r --arg j "$1" --argjson i "$2" '.jobs[$j].steps[$i] | ((.run // "") + "\n" + (.uses // ""))' <<<"$wf"
+  jq -r --arg j "$1" --argjson i "$2" '.jobs[$j].steps[$i] | ((.run // "") + "\n" + (.uses // ""))' <<<"$wf" |
+    sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*$//'
 }
 
+# step_has_key <job> <index> <key>: whether the step sets the key at all.
+step_has_key() {
+  jq -e --arg j "$1" --argjson i "$2" --arg k "$3" '.jobs[$j].steps[$i] | has($k)' <<<"$wf" >/dev/null
+}
+
+archs=$(jq -r '(.dockers // [])[] | .goarch' <<<"$gr" | sort -u | tr '\n' ' ')
+[[ -n "${archs// /}" ]] || fail "$goreleaser builds no images"
+scanned_archs=""
 trivy_jobs=()
 while IFS= read -r job; do
   n=$(jq --arg j "$job" '.jobs[$j].steps | length' <<<"$wf")
@@ -57,10 +67,17 @@ while IFS= read -r job; do
     text=$(step_text "$job" "$i")
     grep -qE 'trivy[[:space:]]+image' <<<"$text" || continue
     has=1
-    grep -qE -- '--exit-code[ =]1' <<<"$text" || fail "$job step $i: trivy scan does not fail the job (--exit-code 1 missing)"
+    grep -qE -- '--exit-code[ =]1([[:space:]\\]|$)' <<<"$text" || fail "$job step $i: trivy scan does not fail the job (--exit-code 1 missing)"
     grep -qE '\|\|[[:space:]]*(true|:)' <<<"$text" && fail "$job step $i: trivy scan failure is ignored"
-    [[ "$(jq -r --arg j "$job" --argjson i "$i" '.jobs[$j].steps[$i]["continue-on-error"] // false' <<<"$wf")" == false ]] ||
-      fail "$job step $i: trivy scan has continue-on-error"
+    sev=$(grep -oE -- '--severity[ =][A-Za-z,]+' <<<"$text" || true)
+    { grep -q CRITICAL <<<"$sev" && grep -q HIGH <<<"$sev"; } || fail "$job step $i: trivy scan severity does not include CRITICAL and HIGH"
+    grep -qE 'keylatch@' <<<"$text" || fail "$job step $i: trivy scan does not pin the image by digest"
+    for key in continue-on-error if; do
+      ! step_has_key "$job" "$i" "$key" || fail "$job step $i: trivy scan sets $key"
+    done
+    for arch in $archs; do
+      if grep -qE -- "--platform[ =]linux/${arch}" <<<"$text"; then scanned_archs+=" $arch"; fi
+    done
   done
   if ((has)); then
     [[ "$(jq -r --arg j "$job" '.jobs[$j]["continue-on-error"] // false' <<<"$wf")" == false ]] ||
@@ -69,6 +86,14 @@ while IFS= read -r job; do
   fi
 done < <(jq -r '.jobs | keys[]' <<<"$wf")
 ((${#trivy_jobs[@]} > 0)) || fail "$workflow has no trivy image scan"
+for arch in $archs; do
+  [[ "$scanned_archs " == *" $arch "* ]] || fail "no trivy scan for the linux/$arch staging image"
+done
+# The publish job must wait for every scan.
+for t in "${trivy_jobs[@]}"; do
+  jq -e --arg t "$t" '.jobs.publish.needs | (if type == "array" then . else [.] end) | index($t) != null' <<<"$wf" >/dev/null ||
+    fail "publish does not need the scan job $t"
+done
 
 # ancestors <job>: every job it needs, directly or through other jobs.
 ancestors() {
@@ -110,6 +135,12 @@ while IFS= read -r job; do
       kind="signs or attests an image"
     fi
     [[ -n "$kind" ]] || continue
+    for key in continue-on-error if; do
+      ! step_has_key "$job" "$i" "$key" || fail "$job step $i ($kind) sets $key"
+    done
+    if grep -qE 'imagetools[[:space:]]+create' <<<"$text" && ! grep -qE 'keylatch@' <<<"$text"; then
+      fail "$job step $i builds user-facing tags from tags, not from the scanned digests"
+    fi
     ((scanned || gated_by_needs)) || fail "$job step $i $kind before a trivy scan has passed"
   done
 done < <(jq -r '.jobs | keys[]' <<<"$wf")
