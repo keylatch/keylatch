@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -124,25 +125,26 @@ func TestSealedBlobIsCapabilityNotSecret(t *testing.T) {
 	if err := f.run(t, "enroll", "app-db", "--unit", "a.service", "--unit", "b.service", "--allow-transient"); err != nil {
 		t.Fatalf("enroll: %v\n%s", err, f.out)
 	}
-	if len(f.sealed) != 1 {
-		t.Fatalf("sealed %d times", len(f.sealed))
-	}
-	s := f.sealed[0]
-	if s.scope != "system" || s.connection != "app-db" || s.dest != "/etc/credstore.encrypted/keylatch-app-db.cred" {
-		t.Fatalf("sealed = %+v", s)
-	}
-	if !bytes.Equal(s.capability, capability) || bytes.Contains(s.capability, []byte(serviceCanary)) {
-		t.Fatal("the sealed blob must be exactly the capability")
-	}
 	for _, r := range f.broker.requests {
 		b, _ := json.Marshal(r)
 		if strings.Contains(string(b), serviceCanary) {
 			t.Fatalf("a request carries a secret: %s", b)
 		}
 	}
-	out := f.out.String()
-	if !strings.Contains(out, "LoadCredentialEncrypted=keylatch-app-db:/etc/credstore.encrypted/keylatch-app-db.cred") {
-		t.Fatalf("enroll should print the unit lines:\n%s", out)
+	if runtime.GOOS == "linux" {
+		if len(f.sealed) != 1 {
+			t.Fatalf("sealed %d times", len(f.sealed))
+		}
+		s := f.sealed[0]
+		if s.scope != "system" || s.connection != "app-db" || s.dest != "/etc/credstore.encrypted/keylatch-app-db.cred" {
+			t.Fatalf("sealed = %+v", s)
+		}
+		if !bytes.Equal(s.capability, capability) || bytes.Contains(s.capability, []byte(serviceCanary)) {
+			t.Fatal("the sealed blob must be exactly the capability")
+		}
+		if out := f.out.String(); !strings.Contains(out, "LoadCredentialEncrypted=keylatch-app-db:/etc/credstore.encrypted/keylatch-app-db.cred") {
+			t.Fatalf("enroll should print the unit lines:\n%s", out)
+		}
 	}
 	for _, args := range [][]string{
 		{"enroll", "app-db"},

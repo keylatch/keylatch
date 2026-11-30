@@ -55,7 +55,7 @@ func TestMacIdentifierBuildsAnIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer id.Close()
-	if id.UID != 501 || id.PID != 777 || id.Start != "1790000000.000123" || id.ParentPID != 1 || id.Code != "team=ABCDE12345;id=dev.keylatch.cli" || id.Exe == "" {
+	if id.UID != 501 || id.PID != 777 || id.Start != "1790000000.000123" || id.ParentPID != 1 || id.PIDVersion != 3 || id.Code != "team=ABCDE12345;id=dev.keylatch.cli" || id.Exe == "" {
 		t.Fatalf("identity = %+v", id)
 	}
 	if p := id.Peer(); p.Code != id.Code || p.ParentPID != 1 || p.Exe != id.Exe || p.Verify == nil {

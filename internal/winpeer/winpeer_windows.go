@@ -115,8 +115,9 @@ func tokenSID(h windows.Handle) (string, error) {
 }
 
 func imagePath(h windows.Handle) string {
-	buf := make([]uint16, windows.MAX_LONG_PATH)
-	n := uint32(len(buf))
+	const imagePathChars = windows.MAX_LONG_PATH
+	buf := make([]uint16, imagePathChars)
+	n := uint32(imagePathChars)
 	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
 		return ""
 	}
@@ -163,9 +164,29 @@ func (p *Proc) ParentPID() int { return p.ppid }
 // Close releases the handle.
 func (p *Proc) Close() { _ = windows.CloseHandle(p.h) }
 
+// stillActive is the exit code GetExitCodeProcess reports for a running process.
+const stillActive = 259
+
 // Alive reports whether the process has not exited. The open handle keeps its
 // pid from being reused, so a live handle is the same process that connected.
+// A process counts as alive only when both signals agree: its exit time is
+// still zero and its exit code is STILL_ACTIVE. Either signal alone can be
+// wrong (a process may exit with code 259, and the exit time is documented as
+// undefined while it runs), so an error or any sign of an exit means gone.
+// Both calls need only the query right the handle was opened with; waiting on
+// the handle would also need SYNCHRONIZE, which another account's process may
+// not grant.
 func (p *Proc) Alive() bool {
-	ev, err := windows.WaitForSingleObject(p.h, 0)
-	return err == nil && ev == uint32(windows.WAIT_TIMEOUT)
+	var created, exited, kernel, usr windows.Filetime
+	if err := windows.GetProcessTimes(p.h, &created, &exited, &kernel, &usr); err != nil {
+		return false
+	}
+	if exited.HighDateTime != 0 || exited.LowDateTime != 0 {
+		return false
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(p.h, &code); err != nil {
+		return false
+	}
+	return code == stillActive
 }

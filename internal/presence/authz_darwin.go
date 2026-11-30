@@ -3,16 +3,17 @@
 package presence
 
 /*
-#cgo LDFLAGS: -framework Security -framework CoreFoundation
+#cgo LDFLAGS: -framework Security -framework CoreFoundation -lbsm
 #cgo CFLAGS: -Wno-deprecated-declarations
 #include <Security/Security.h>
 #include <Security/AuthSession.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <bsm/libbsm.h>
 #include <launch.h>
+#include <mach/mach.h>
 #include <pwd.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/codesign.h>
 #include <unistd.h>
 
 // klEvaluate evaluates right on a fresh authorization that never leaves this
@@ -58,10 +59,27 @@ static OSStatus klEvaluate(const char *right, const char *prompt, int interact, 
 }
 
 // klPeerSession reports whether the login session of process pid can show
-// windows.
-static int klPeerSession(int pid, int *graphic) {
+// windows. The caller runs as root, which is what task_name_for_pid needs to
+// name another account's process. Every failure returns nonzero.
+static int klPeerSession(int pid, unsigned pidVersion, int *graphic) {
+	if (pid <= 0) {
+		return -1;
+	}
+	mach_port_t name = MACH_PORT_NULL;
+	kern_return_t kr = task_name_for_pid(mach_task_self(), pid, &name);
+	if (kr != KERN_SUCCESS) {
+		return (int)kr;
+	}
 	audit_token_t tok;
-	if (csops(pid, CS_OPS_AUDITTOKEN, &tok, sizeof tok) != 0) {
+	mach_msg_type_number_t count = TASK_AUDIT_TOKEN_COUNT;
+	kr = task_info(name, TASK_AUDIT_TOKEN, (task_info_t)&tok, &count);
+	mach_port_deallocate(mach_task_self(), name);
+	if (kr != KERN_SUCCESS) {
+		return (int)kr;
+	}
+	// A pid recycled since the daemon identified the requester names another
+	// process: refuse unless the token is the one the daemon saw.
+	if (audit_token_to_pid(tok) != pid || (unsigned)audit_token_to_pidversion(tok) != pidVersion) {
 		return -1;
 	}
 	SecuritySessionId sid = 0;
@@ -138,9 +156,9 @@ func Evaluate(right, prompt string, interact bool) (uid uint32, authenticated bo
 
 // SessionHasGraphics reports whether the login session of process pid can show
 // windows. A process in an SSH login or a background service cannot.
-func SessionHasGraphics(pid int) (bool, error) {
+func SessionHasGraphics(pid int, pidVersion uint32) (bool, error) {
 	var g C.int
-	if st := C.klPeerSession(C.int(pid), &g); st != 0 {
+	if st := C.klPeerSession(C.int(pid), C.uint(pidVersion), &g); st != 0 {
 		return false, fmt.Errorf("presence: the session of process %d could not be read (status %d)", pid, int(st))
 	}
 	return g != 0, nil

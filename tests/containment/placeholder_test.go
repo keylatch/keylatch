@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -277,9 +278,16 @@ python3 -c 'import os,json;print(json.dumps(dict(os.environ)))' 2>&1`
 	if strings.Contains(out, canary) || strings.Contains(errOut, canary) {
 		t.Fatal("the credential reached the child")
 	}
-	for _, want := range []string{"STRIPE_SECRET_KEY=sk_klph_", "HTTPS_PROXY=http://127.0.0.1:", "SSL_CERT_FILE=", "NODE_EXTRA_CA_CERTS=", "REQUESTS_CA_BUNDLE=", "CURL_CA_BUNDLE=", "GIT_SSL_CAINFO=", "AWS_CA_BUNDLE=", "DENO_CERT="} {
+	for _, want := range []string{"STRIPE_SECRET_KEY=sk_klph_", "SSL_CERT_FILE=", "NODE_EXTRA_CA_CERTS=", "REQUESTS_CA_BUNDLE=", "CURL_CA_BUNDLE=", "GIT_SSL_CAINFO=", "AWS_CA_BUNDLE=", "DENO_CERT="} {
 		if !strings.Contains(out, want) {
 			t.Errorf("child environment lacks %q", want)
+		}
+	}
+	// The proxy URL carries the run's own proxy credential: a random nonce that
+	// only authorizes this run's loopback listener, not a provider credential.
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+		if !regexp.MustCompile(`(?m)^` + name + `=http://keylatch:[0-9a-f]{32}@127\.0\.0\.1:[0-9]+$`).MatchString(out) {
+			t.Errorf("child environment lacks %s with the run's proxy credential", name)
 		}
 	}
 	if strings.Count(out, "sk_klph_") < 4 {

@@ -84,6 +84,8 @@ type authzRequest struct {
 	Prompt string `json:"prompt"`
 	UID    uint32 `json:"uid"`
 	PID    int    `json:"pid"`
+	// PIDVersion is the requester's PID version; the helper refuses without it.
+	PIDVersion uint32 `json:"pidversion"`
 }
 
 type authzReply struct {
@@ -150,7 +152,7 @@ func (p *AuthzPresence) Verify(ctx context.Context, s Subject, action, summary s
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	line, err := json.Marshal(authzRequest{Prompt: promptLine(action, summary), UID: s.UID, PID: s.PID})
+	line, err := json.Marshal(authzRequest{Prompt: promptLine(action, summary), UID: s.UID, PID: s.PID, PIDVersion: s.PIDVersion})
 	if err != nil {
 		return err
 	}
@@ -194,7 +196,7 @@ type AuthzHelper struct {
 	// Evaluate shows the dialog to uid in that user's session and returns who
 	// authenticated. Its context ends when the daemon gives up or time runs out.
 	Evaluate func(ctx context.Context, uid uint32, prompt string) (who uint32, authenticated bool, err error)
-	Graphics func(pid int) (bool, error)
+	Graphics func(pid int, pidVersion uint32) (bool, error)
 
 	mu         sync.Mutex
 	unanswered map[uint32]*unansweredRun
@@ -449,7 +451,11 @@ func (h *AuthzHelper) serveConn(ctx context.Context, conn net.Conn) {
 		refuse(authzKindUnavailable, "too many prompts went unanswered; no prompt is shown until "+until.Format("15:04"))
 		return
 	}
-	graphic, err := h.Graphics(req.PID)
+	if req.PIDVersion == 0 {
+		refuse(authzKindNoSession, "the requester's process could not be identified")
+		return
+	}
+	graphic, err := h.Graphics(req.PID, req.PIDVersion)
 	if err != nil {
 		refuse(authzKindNoSession, "the login session of the requester could not be read")
 		return

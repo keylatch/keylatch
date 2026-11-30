@@ -63,16 +63,6 @@ func priv(name string, args ...string) (Result, error) {
 	return execCmd(os.Environ(), "", name, args...)
 }
 
-func canElevate() bool {
-	if runtime.GOOS == "windows" {
-		res, err := execCmd(os.Environ(), "", "whoami", "/groups")
-		// S-1-16-12288 is the High mandatory level: an elevated token.
-		return err == nil && strings.Contains(res.Stdout, "S-1-16-12288")
-	}
-	res, err := execCmd(os.Environ(), "", "sudo", "-n", "true")
-	return err == nil && res.Code == 0
-}
-
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

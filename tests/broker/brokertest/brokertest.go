@@ -14,6 +14,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/paths"
 )
 
 const (
@@ -323,33 +326,112 @@ func (b *Broker) Status(t *testing.T) Status {
 	if err := json.Unmarshal([]byte(res.Stdout), &st); err != nil {
 		t.Fatalf("broker status --json is not JSON: %v\n%s", err, res.Stdout)
 	}
+	if !st.Daemon.Reachable {
+		logServiceState(t)
+	}
 	return st
 }
 
-// SeedUserStore writes an isolated file-backend config and adds one custom
-// secret, injected as a bearer header and exposed to the child as ACME_BASE_URL
-// style variable named by baseURLEnv, to the in-user store: what adopt moves.
+// logServiceState prints what systemd and the journal say about the broker on
+// Linux, so a run that finds it unreachable says why.
+func logServiceState(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for _, c := range [][]string{
+		{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service"},
+		{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service"},
+	} {
+		res, err := priv(c[0], c[1:]...)
+		if err != nil {
+			t.Logf("%s: %v", c[0], err)
+			continue
+		}
+		t.Logf("%s:\n%s", strings.Join(c, " "), res.Output())
+	}
+}
+
+// SeedUserStore initializes an isolated file-backend store the way an operator
+// does and adds one custom secret, injected as a bearer header and exposed to
+// the child as the baseURLEnv variable, to it: what adopt moves. A runner has
+// no keyring and no terminal, so the operator's own config file opts in to the
+// plaintext vault key; bootstrap then creates the vault, the audit log, the
+// keyring and the store config that `secret add` requires.
 func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv string) {
 	t.Helper()
-	cfg := `{"version": 1, "backend": "file", "allow_insecure_file_kek": true}` + "\n"
-	cfgPath := filepath.Join(b.cfgDir, "config.json")
-	if b.User.self {
-		if err := os.WriteFile(cfgPath, []byte(cfg), 0o600); err != nil {
-			t.Fatalf("write user config: %v", err)
-		}
-	} else if res := b.AsUser(t, "sh", "-c", `printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", strings.TrimSpace(cfg), cfgPath); res.Code != 0 {
-		t.Fatalf("write user config: %s", res.Output())
+	b.writeOperatorConfig(t)
+	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
+	res, err := b.User.runAs(env, "", installedKeylatch(), "bootstrap", "--backend", "file")
+	if err != nil {
+		t.Fatalf("bootstrap the in-user store: %v", err)
+	}
+	if res.Code != 0 {
+		t.Fatalf("bootstrap the in-user store: exit %d:\n%s", res.Code, res.Output())
 	}
 	args := []string{"secret", "add", name, "--value-stdin", "--host", host, "--header", "Authorization: Bearer {value}"}
 	if baseURLEnv != "" {
 		args = append(args, "--base-url-env", baseURLEnv)
 	}
-	res, err := b.User.runAs(b.UserEnv, value, installedKeylatch(), args...)
+	res, err = b.User.runAs(env, value, installedKeylatch(), args...)
 	if err != nil {
 		t.Fatalf("seed in-user store: %v", err)
 	}
 	if res.Code != 0 {
 		t.Fatalf("seed in-user store: exit %d:\n%s", res.Code, res.Output())
+	}
+}
+
+// writeOperatorConfig writes the operator config file holding the opt-in to the
+// plaintext vault key. keylatch reads it from the account's home in the user
+// database, not from the environment, so it cannot be redirected into a
+// directory of the suite's. The runner's own account is therefore never
+// overwritten: the suite refuses to run over an existing file and removes the
+// one it wrote when the test ends. The accounts the suite creates are deleted
+// with their home.
+func (b *Broker) writeOperatorConfig(t *testing.T) {
+	t.Helper()
+	path := paths.DefaultConfig(b.User.Home)
+	if b.User.self {
+		if _, err := os.Stat(path); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s already exists: the suite will not overwrite the operator config of this account", path)
+		}
+		t.Cleanup(func() { _ = os.Remove(path) })
+	}
+	b.writeUserFile(t, path, `{"version": 1, "allow_insecure_file_kek": true}`)
+}
+
+// writeUserFile writes a private file owned by the user, creating its directory.
+func (b *Broker) writeUserFile(t *testing.T, path, content string) {
+	t.Helper()
+	switch {
+	case b.User.self:
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("create the directory of %s: %v", path, err)
+		}
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	case runtime.GOOS == "windows":
+		// The runner is elevated: write as administrator, then hand the files to
+		// the user, because keylatch only reads an operator file its user owns.
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("create the directory of %s: %v", path, err)
+		}
+		if err := os.WriteFile(path, []byte(content+"\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+		for _, target := range []string{filepath.Dir(path), path} {
+			for _, args := range [][]string{{target, "/setowner", b.User.Name}, {target, "/grant", b.User.Name + ":F"}} {
+				if res, err := priv("icacls", args...); err != nil || res.Code != 0 {
+					t.Fatalf("hand %s to %s: %v %s", target, b.User.Name, err, firstLine(res.Output()))
+				}
+			}
+		}
+	default:
+		if res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", content, path); res.Code != 0 {
+			t.Fatalf("write %s: %s", path, res.Output())
+		}
 	}
 }
 

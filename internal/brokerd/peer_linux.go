@@ -36,8 +36,10 @@ type system struct {
 // Identify reads the kernel-attested identity of the process on the other end
 // of conn and pins it with a pidfd. SO_PEERPIDFD (Linux 6.5) hands over a pidfd
 // for the exact process that connected; older kernels fall back to
-// pidfd_open(pid), and the start time read afterwards catches a PID that was
-// recycled in between.
+// pidfd_open(pid). That path reads the start time before and after the open and
+// refuses when it changed, so the pidfd is of the process whose start time was
+// recorded. A PID recycled before the first read cannot be told apart from the
+// peer by any means that starts from the PID alone.
 func Identify(c control.Conn) (*Identity, error) {
 	conn, ok := c.(*net.UnixConn)
 	if !ok && c != nil {
@@ -50,8 +52,16 @@ func Identify(c control.Conn) (*Identity, error) {
 	if pid <= 0 {
 		return nil, ErrNoPID
 	}
+	before := ""
 	fd, err := sys.peerPidfd(conn)
 	if err != nil {
+		stat, err := sys.readFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return nil, errors.Join(ErrPeerGone, err)
+		}
+		if before, err = ParseStartTime(string(stat)); err != nil {
+			return nil, err
+		}
 		if fd, err = sys.pidfdOpen(pid); err != nil {
 			return nil, errors.Join(ErrPeerGone, err)
 		}
@@ -66,6 +76,10 @@ func Identify(c control.Conn) (*Identity, error) {
 		id.Close()
 		return nil, err
 	}
+	if before != "" && before != id.Start {
+		id.Close()
+		return nil, ErrPeerGone
+	}
 	if cg, err := sys.readFile("/proc/" + strconv.Itoa(pid) + "/cgroup"); err == nil {
 		id.Cgroup = ParseCgroup(string(cg))
 	}
@@ -79,7 +93,12 @@ func Identify(c control.Conn) (*Identity, error) {
 type pidfdPin struct{ fd int }
 
 func (p *pidfdPin) verify(id *Identity) error {
-	if err := sys.pidfdSignal(p.fd); err != nil {
+	// Signal 0 only asks whether the process is there. A peer of another user
+	// answers EPERM to a daemon without CAP_KILL: the process exists, and the
+	// start time below still catches a recycled PID. ESRCH means it is gone.
+	// A seccomp filter that answers EPERM for every pidfd signal would leave
+	// the start-time check as the only proof of liveness.
+	if err := sys.pidfdSignal(p.fd); err != nil && !errors.Is(err, unix.EPERM) {
 		return errors.Join(ErrPeerGone, err)
 	}
 	stat, err := sys.readFile("/proc/" + strconv.Itoa(id.PID) + "/stat")

@@ -118,7 +118,7 @@ func TestLinuxLaunchedAgentCannotLeaveItsScope(t *testing.T) {
 		t.Fatalf("install the helper: %s", res.Output())
 	}
 	b.AsUser(t, "rm", "-f", filepath.Join(dir, "lost.out"))
-	secret := fmt.Sprintf("kl-scope-escape-%d", time.Now().UnixNano())
+	secret := fmt.Sprintf("default/test/kl-scope-escape-%d/api_key", time.Now().UnixNano())
 
 	// Control: a plain process of the same user is not an agent, so the refusal
 	// asserted below comes from the agent rule and not from the request.
