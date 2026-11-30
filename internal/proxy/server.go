@@ -1,4 +1,4 @@
-// Package proxy implements the gateway_proxy runtime: a local HTTP/HTTPS
+// Package proxy implements the placeholder listener: a local HTTP/HTTPS
 // intercepting proxy that injects provider credentials transparently.
 //
 // Security invariants:
@@ -37,7 +37,7 @@ type ProxyVaultReader interface {
 	Get(ctx context.Context, path string) ([]byte, backend.Meta, error)
 }
 
-// Server is the gateway_proxy local HTTP/HTTPS intercepting proxy.
+// Server is the placeholder listener, a local HTTP/HTTPS intercepting proxy.
 //
 // It binds on Addr, intercepts HTTP requests, strips caller-supplied credentials,
 // fetches provider credentials from Vault, and forwards requests to the upstream

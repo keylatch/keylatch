@@ -11,7 +11,7 @@ and makes the operator config (`~/.config/keylatch/config.json`) match it exactl
 - the listen address and the sources callers may come from;
 - the github-app connection behind `POST /mint/github`, and its mint policy (allowed
   repositories and owners, permission ceiling, callers, lifetime);
-- the GitHub proxy listeners, each with its installations (one per GitHub account), their
+- the placeholder listeners for GitHub, each with its installations (one per GitHub account), their
   repositories and their permissions.
 
 It prints what changes, writes the config atomically (mode 0600), and restarts
@@ -70,7 +70,7 @@ ignored.
 | `github_mint` | The connection `POST /mint/github` is served from; it must be listed under `connections`. Omitted, the endpoint is off. |
 | `proxy_static_token` | Whether the GitHub proxy still accepts the static `proxy-token` file next to session tokens with `github.proxy`. Omitted: only while the file exists. See [one credential per guest](gateway-service.md#one-credential-per-guest-the-session-token-is-the-proxy-credential). |
 | `connections.NAME.mint_policy` | That connection's `mint.github_app` policy. Omitted or `{}` means the defaults: callers `service` and `host`, ceiling `contents:write`, `pull_requests:write`, `metadata:read`, `max_ttl` 1h. `max_ttl` is a duration in whole seconds from `1s` to `1h`. Also accepted: `allow_owners`, `deny_owners`, `placeholder_callers`. |
-| `connections.NAME.proxies[]` | One proxy listener: `listen` (IP literal, distinct from the gateway's and every other listener), `host` (`github.com` by default, `SUBDOMAIN.ghe.com`, or a GitHub Enterprise Server hostname), `installations`. |
+| `connections.NAME.proxies[]` | One placeholder listener: `listen` (IP literal, distinct from the gateway's and every other listener), `host` (`github.com` by default, `SUBDOMAIN.ghe.com`, or a GitHub Enterprise Server hostname), `installations`. |
 | `installations[]` | `owner` (the account login the caller names as its proxy user), `repositories` (`owner/name`, all of that owner), optional `permissions` (default `contents:write`, `pull_requests:write`, `metadata:read`) and `allow_admin_permissions` (needed for `administration`, other organization-level administrative permissions and any `admin` level). |
 
 The same rules as the `gateway config` verbs and `gateway up` apply, and they are checked

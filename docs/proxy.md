@@ -1,18 +1,20 @@
 # Keylatch HTTPS proxies
 
-Keylatch has two proxies a tool can reach through `HTTPS_PROXY`. Neither hands the tool a real
+Keylatch has two proxies a tool can reach through `HTTPS_PROXY`, both parts of the `placeholder` runtime. Neither hands the tool a real
 credential.
 
 | Proxy | Status | Use it for |
 |---|---|---|
-| Tier D3 session proxy | Supported (Linux) | Any tool that honours `HTTPS_PROXY` and a custom CA bundle, for a connection whose template declares host bindings. `keylatch run <connection> -- <command>` picks it automatically. See [placeholder substitution](placeholder-substitution.md). |
-| GitHub App proxy | Supported (Linux, macOS, Windows) | git and `gh` in a sandbox or VM that must not hold a GitHub token. Runs in the gateway process: `keylatch gateway up --proxy-listen`. |
-| Generic CONNECT proxy (`gateway_proxy`, `keylatch proxy up`) | Unavailable | Not in this release. `keylatch proxy up` and `keylatch run --runtime gateway_proxy` refuse and point to the two proxies above. |
+| Placeholder session proxy (the `placeholder` runtime) | Supported (Linux) | Any tool that honours `HTTPS_PROXY` and a custom CA bundle, for a connection whose template declares host bindings. `keylatch run <connection> -- <command>` picks it automatically. See [placeholder substitution](placeholder-substitution.md). |
+| Placeholder listener for GitHub App connections (`keylatch gateway up --proxy-listen`) | Supported (Linux, macOS, Windows) | git and `gh` in a sandbox or VM that must not hold a GitHub token. Runs in the gateway process: `keylatch gateway up --proxy-listen`. |
 
 `keylatch proxy down` and `keylatch proxy status` still work, so a PID file left by an older
 release can be cleaned up.
 
-## GitHub App proxy
+## Placeholder listener for GitHub App connections
+
+The listener is the network form of the `placeholder` runtime: a machine that reaches a remote
+gateway uses it instead of a local daemon.
 
 Configuration, installations, hosts and routes are described in
 [the gateway service guide](gateway-service.md#github-through-the-proxy-the-sandbox-holds-no-github-token).

@@ -121,7 +121,7 @@ func TestProxyServer_HostNotAllowed(t *testing.T) {
 	// Profile with different host than what we'll request.
 	profile := proxy.ProxyProfile{
 		ID:    "test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"allowed.example.com"},
 	}
 	vault := &proxyVaultStub{values: map[string][]byte{}}
@@ -161,7 +161,7 @@ func TestProxyServer_AuthorizationStripped(t *testing.T) {
 	upstreamHost := strings.TrimPrefix(upstream.URL, "http://")
 	profile := proxy.ProxyProfile{
 		ID:    "test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -223,7 +223,7 @@ func TestProxyServer_CredentialInjectedFromVault(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -284,7 +284,7 @@ func TestProxyServer_ServeHTTP_DirectHandler(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "direct",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -345,7 +345,7 @@ func TestProxyServer_TLSCAMintsCert(t *testing.T) {
 	// Test CA construction indirectly via proxy.Server.
 	profile := proxy.ProxyProfile{
 		ID:    "tls-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"example.com"},
 	}
 	srv := &proxy.Server{
@@ -395,7 +395,7 @@ func (k *memKeyring) Set(key string, value []byte) error {
 func TestProxyServer_JSONResponse_HostDenied(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"only-this.example.com"},
 	}
 
@@ -446,7 +446,7 @@ func TestProxyServer_TLSMinVersion_Constant(t *testing.T) {
 func TestProxyServer_RouteNotAllowed(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -497,7 +497,7 @@ func TestProxyServer_VaultError_503(t *testing.T) {
 	upstreamHost := "127.0.0.1:9" // loopback literal: cleartext is allowed, the vault read fails first
 	profile := proxy.ProxyProfile{
 		ID:    "vault-error-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -555,7 +555,7 @@ func TestProxyServer_InjectCred_QueryPlacement(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "query-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -611,7 +611,7 @@ func TestProxyServer_InjectCred_BasicAuthPlacement(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "basic-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -658,7 +658,7 @@ func TestProxyServer_InjectCred_BasicAuthPlacement(t *testing.T) {
 func TestValidateProxyProfile_MissingHosts(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:   "no-hosts",
-		Mode: "gateway_proxy",
+		Mode: "placeholder",
 		SSRF: proxy.ProxySsrf{
 			DenyPrivateRanges:           true,
 			ResolveAndVerifyEachRequest: true,
@@ -674,7 +674,7 @@ func TestValidateProxyProfile_MissingHosts(t *testing.T) {
 func TestValidateProxyProfile_SSRFPrivateRangeRequired(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "no-ssrf",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		SSRF: proxy.ProxySsrf{
 			DenyPrivateRanges:           false, // violation
@@ -690,7 +690,7 @@ func TestValidateProxyProfile_SSRFPrivateRangeRequired(t *testing.T) {
 func TestValidateProxyProfile_InvalidSecretTemplate(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "bad-template",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -714,7 +714,7 @@ func TestValidateProxyProfile_InvalidSecretTemplate(t *testing.T) {
 func TestValidateProxyProfile_ValidProfile(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "valid",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -738,7 +738,7 @@ func TestValidateProxyProfile_ValidProfile(t *testing.T) {
 func TestValidateProxyProfile_InvalidMaskingLevel(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "bad-mask",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -763,7 +763,7 @@ func TestProxyServer_AuditDeny_CalledOnHostDenied(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "audit-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"allowed.example.com"},
 	}
 
@@ -807,7 +807,7 @@ func TestProxyServer_SSRFRejected(t *testing.T) {
 	// Allow "localhost" through the host allowlist but enable SSRF resolution.
 	profile := proxy.ProxyProfile{
 		ID:    "ssrf-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"localhost"},
 		Routes: []proxy.ProxyRoute{
 			{Path: "/"},

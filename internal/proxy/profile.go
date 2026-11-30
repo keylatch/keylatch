@@ -1,4 +1,4 @@
-// Package proxy implements the gateway_proxy runtime profile schema,
+// Package proxy implements the placeholder listener profile schema,
 // TLS CA management, and env injection.
 package proxy
 
@@ -9,10 +9,10 @@ import (
 	"github.com/keylatch/keylatch/internal/policy"
 )
 
-// ProxyProfile describes a gateway_proxy runtime configuration.
+// ProxyProfile describes a placeholder listener configuration.
 type ProxyProfile struct {
 	ID     string       `json:"id"`
-	Mode   string       `json:"mode"` // must be "gateway_proxy"
+	Mode   string       `json:"mode"` // must be "placeholder"
 	Hosts  []string     `json:"hosts"`
 	Routes []ProxyRoute `json:"routes"`
 	TLS    ProxyTLS     `json:"tls"`
@@ -74,7 +74,7 @@ func ParseProxyProfile(data []byte) (ProxyProfile, error) {
 		return ProxyProfile{}, fmt.Errorf("proxy_profile: parse: %w", err)
 	}
 	// Validate Mode field using the canonical runtime mode validator.
-	// gateway_proxy is a valid runtime mode, so this validates correctly without
+	// placeholder is a valid runtime mode, so this validates correctly without
 	// breaking valid profiles.
 	if p.Mode != "" {
 		if err := policy.ValidateRuntimeMode(p.Mode); err != nil {

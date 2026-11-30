@@ -41,14 +41,14 @@ func TestEnvInject_InjectsKeylatchVars(t *testing.T) {
 	}
 	assert.True(t, found, "KEYLATCH_SESSION_TOKEN must be injected")
 
-	// Must contain KEYLATCH_RUNTIME=gateway_proxy.
+	// Must contain KEYLATCH_RUNTIME=placeholder.
 	found = false
 	for _, e := range result {
-		if e == "KEYLATCH_RUNTIME=gateway_proxy" {
+		if e == "KEYLATCH_RUNTIME=placeholder" {
 			found = true
 		}
 	}
-	assert.True(t, found, "KEYLATCH_RUNTIME=gateway_proxy must be injected")
+	assert.True(t, found, "KEYLATCH_RUNTIME=placeholder must be injected")
 }
 
 // TestEnvInject_WithCAPath_InjectsCAVars verifies SSL CA env vars are injected
@@ -104,7 +104,7 @@ func TestEnvInject_StripsPriorKeylatchVars(t *testing.T) {
 func TestParseProxyProfile_ValidJSON(t *testing.T) {
 	data := []byte(`{
 		"id": "test-profile",
-		"mode": "gateway_proxy",
+		"mode": "placeholder",
 		"hosts": ["api.example.com"],
 		"routes": [
 			{"method": "POST", "path": "/v1/"}
@@ -113,7 +113,7 @@ func TestParseProxyProfile_ValidJSON(t *testing.T) {
 	p, err := proxy.ParseProxyProfile(data)
 	require.NoError(t, err)
 	assert.Equal(t, "test-profile", p.ID)
-	assert.Equal(t, "gateway_proxy", p.Mode)
+	assert.Equal(t, "placeholder", p.Mode)
 }
 
 // TestParseProxyProfile_InvalidJSON verifies JSON parse error propagation.
@@ -135,7 +135,7 @@ func TestParseProxyProfile_InvalidMode(t *testing.T) {
 func TestParseProxyProfile_InvalidTLSMode(t *testing.T) {
 	data := []byte(`{
 		"id":"x",
-		"mode":"gateway_proxy",
+		"mode":"placeholder",
 		"hosts":["a.example.com"],
 		"tls":{"mode":"bad_mode","ca_key_storage":"keyring"}
 	}`)
@@ -149,7 +149,7 @@ func TestParseProxyProfile_InvalidTLSMode(t *testing.T) {
 func TestValidateSSRFSafeHost_PrivateIPRejected(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "private-ip",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"192.168.1.1"}, // private range
 		SSRF: proxy.ProxySsrf{
 			DenyPrivateRanges:           true,
@@ -167,7 +167,7 @@ func TestValidateSSRFSafeHost_PrivateIPRejected(t *testing.T) {
 func TestProxyServer_CONNECT_AllowedHost_NoCA_Returns503(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "connect-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 	}
 	srv := &proxy.Server{Profile: profile}
@@ -186,7 +186,7 @@ func TestProxyServer_CONNECT_AllowedHost_NoCA_Returns503(t *testing.T) {
 func TestProxyServer_CONNECT_DeniedHost_Returns403(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "connect-deny-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"allowed.example.com"},
 	}
 	srv := &proxy.Server{Profile: profile}
@@ -214,7 +214,7 @@ func TestProxyServer_ParseSecretRef_NonTemplateValue(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "no-template",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -287,7 +287,7 @@ func TestProxyServer_UpstreamError_503(t *testing.T) {
 
 	profile := proxy.ProxyProfile{
 		ID:    "upstream-error-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{upstreamHost},
 		Routes: []proxy.ProxyRoute{
 			{
@@ -342,7 +342,7 @@ func TestBufferedResponseWriter_WriteResponseTo(t *testing.T) {
 func TestValidateProxyProfile_ResolveAndVerifyRequired(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "no-resolve",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		SSRF: proxy.ProxySsrf{
 			DenyPrivateRanges:           true,
@@ -359,7 +359,7 @@ func TestValidateProxyProfile_ResolveAndVerifyRequired(t *testing.T) {
 func TestProxyServer_JSONError_RouteNotAllowed(t *testing.T) {
 	profile := proxy.ProxyProfile{
 		ID:    "json-route-test",
-		Mode:  "gateway_proxy",
+		Mode:  "placeholder",
 		Hosts: []string{"api.example.com"},
 		Routes: []proxy.ProxyRoute{
 			{Method: "POST", Path: "/v1/"},
