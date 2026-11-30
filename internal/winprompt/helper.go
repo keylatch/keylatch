@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"time"
 )
 
@@ -162,7 +163,9 @@ func (h *Helper) Ask(ctx context.Context, req Request) ([]byte, error) {
 	raw, err := readLine(conn)
 	defer clear(raw)
 	if err != nil {
-		if ctx.Err() != nil {
+		// The connection's deadline is the context's, and it can fire a moment
+		// before the context reports it.
+		if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) {
 			return nil, ErrTimeout
 		}
 		return nil, fmt.Errorf("winprompt: the prompt program did not answer: %w", err)
