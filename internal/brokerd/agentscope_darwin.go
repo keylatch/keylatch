@@ -10,8 +10,8 @@ package brokerd
 #include <sys/proc_info.h>
 
 // The PID version comes from the proc_pidinfo flavor 17, whose record the
-// macOS SDK headers leave out. Its layout has been fixed in the kernel since
-// macOS 10.9: 56 bytes, with the PID version as the int32 at offset 32.
+// macOS SDK headers leave out. The kernel fills a 56-byte record with the PID
+// version as the int32 at offset 32; a shorter reply is refused below.
 #define KL_PIDUNIQIDENTIFIERINFO 17
 
 struct kl_uniqidentifierinfo {
