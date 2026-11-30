@@ -24,22 +24,19 @@ fi
 TMP_VARS="$(mktemp)"
 trap 'rm -f "$TMP_VARS"' EXIT
 
-# Use find to list only non-test .go files, then grep for env reads.
-find "${REPO_ROOT}/internal" "${REPO_ROOT}/cmd" \
-  -name '*.go' ! -name '*_test.go' -print0 2>/dev/null \
-| xargs -0 grep -hE \
-  '(os\.Getenv|os\.LookupEnv)\("KEYLATCH_[A-Z_]+"' \
-  2>/dev/null \
-| grep -oE 'KEYLATCH_[A-Z_]+' \
+# scan prints the lines of non-test .go files that match the pattern. A file
+# set with no match is not an error (grep exits 1 for that); a read error is.
+scan() {
+  grep -rhE --include='*.go' --exclude='*_test.go' "$1" "${REPO_ROOT}/internal" "${REPO_ROOT}/cmd" || [[ $? -eq 1 ]]
+}
+
+scan '(os\.Getenv|os\.LookupEnv)\("KEYLATCH_[A-Z_]+"' \
+| { grep -oE 'KEYLATCH_[A-Z_]+' || true; } \
 | sort -u > "$TMP_VARS"
 
 # Also capture env() / lookup() call patterns used in the paths package.
-find "${REPO_ROOT}/internal" "${REPO_ROOT}/cmd" \
-  -name '*.go' ! -name '*_test.go' -print0 2>/dev/null \
-| xargs -0 grep -hE \
-  'env\("KEYLATCH_[A-Z_]+"\)|lookup\("KEYLATCH_[A-Z_]+"\)' \
-  2>/dev/null \
-| grep -oE 'KEYLATCH_[A-Z_]+' \
+scan 'env\("KEYLATCH_[A-Z_]+"\)|lookup\("KEYLATCH_[A-Z_]+"\)' \
+| { grep -oE 'KEYLATCH_[A-Z_]+' || true; } \
 | sort -u >> "$TMP_VARS"
 
 sort -u "$TMP_VARS" -o "$TMP_VARS"
