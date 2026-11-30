@@ -204,8 +204,8 @@ sdk_path: /api/v1/models        ->  GET  /sdk/openrouter/api/v1/models
 ## Diagnosing mode availability
 
 ```bash
-keylatch doctor <provider>
-keylatch doctor openrouter --json
+keylatch policy explain <provider>
+keylatch policy explain openrouter --json
 ```
 
 The report says, for each mode, whether the provider supports it and whether it is available given

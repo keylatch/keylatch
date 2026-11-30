@@ -7,7 +7,7 @@
 | `--json` | Output in JSON format |
 | `--quiet` | Suppress non-essential output |
 | `--log-level` | Set log verbosity (`debug`, `info`, `warn`, `error`) |
-| `--version` | Print version information and exit (equivalent to the `keylatch --version` subcommand below) |
+| `--version` | Print version information and exit  |
 
 ## Exit codes
 
@@ -929,7 +929,7 @@ A second run with the same file changes nothing. -f - reads the file from stdin.
 Examples:
 
 ```
-keylatch gateway status --json > gateway.json   # start from what is configured today
+keylatch gateway status --json   # the "config" member is what is configured today, in the form apply -f takes
 keylatch gateway apply -f gateway.json --dry-run
 keylatch gateway apply -f gateway.json
 ```
@@ -987,7 +987,9 @@ keylatch gateway status [flags]
 ```
 
 Show whether the gateway is running and its effective settings, without any
-value. On Linux, --check-backend also checks that the service unit can reach
+value. With --json the output also carries "config", the settings in
+the form "gateway apply -f" takes, and, when a proxy listener is configured, the proxy CA
+certificate. On Linux, --check-backend also checks that the service unit can reach
 the backend.
 
 | Flag | Default | Description |

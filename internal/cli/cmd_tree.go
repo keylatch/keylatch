@@ -237,13 +237,15 @@ instead; the gateway settings and credentials are kept.`
 func gatewayStatusWithService(status *cobra.Command) *cobra.Command {
 	run := status.RunE
 	status.Long = `Show whether the gateway is running and its effective settings, without any
-value. On Linux, --check-backend also checks that the service unit can reach
+value. With --json the output also carries "config", the settings in
+the form "gateway apply -f" takes, and, when a proxy listener is configured, the proxy CA
+certificate. On Linux, --check-backend also checks that the service unit can reach
 the backend.`
 	status.Example = `  keylatch gateway status
   keylatch gateway status --json`
 	status.Flags().Bool("check-backend", false, "also check that the installed service unit can reach the backend (Linux)")
 	status.RunE = func(c *cobra.Command, args []string) error {
-		if err := run(c, args); err != nil {
+		if err := printGatewayStatus(c, run, args); err != nil {
 			return err
 		}
 		if check, _ := c.Flags().GetBool("check-backend"); check {

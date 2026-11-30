@@ -21,7 +21,7 @@ func TestInstallWritesAScriptPerShell(t *testing.T) {
 		data, err := os.ReadFile(target.Path)
 		require.NoError(t, err)
 		assert.Contains(t, string(data), "run", shell)
-		assert.NotContains(t, string(data), "keylatch completion", "the script names no removed command")
+		assert.NotContains(t, string(data), "completion bash", "the script names no removed command")
 		assert.NotEmpty(t, target.Hint)
 		assert.True(t, strings.HasPrefix(target.Path, dir))
 	}

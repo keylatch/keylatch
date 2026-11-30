@@ -50,18 +50,18 @@ No command copies values out of the file vault, by design. Move connections by c
    printf '%s' "$KEY" | keylatch connection add openrouter api_key=@-
    ```
 
-   `keylatch setup vault --to` and `keylatch setup vault --to --to op|bw` move secrets that still sit in `.env` files, the Secret Service, the macOS keychain, `gh` or another password manager.
+   `keylatch setup vault --to bw|op|broker --map map.yaml` moves secrets that still sit in `.env` files, the Secret Service, the macOS keychain, `gh` or another password manager.
 
 5. Check the result, then run `keylatch doctor`:
 
    ```bash
    keylatch connection list
-   keylatch setup vault --to --manifest <manifest.json>   # when you wrote one with --manifest-out
+   keylatch connection test   # every connection against its provider
    ```
 
 6. Once every connection works on the new backend, unset `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. The old vault under `~/.keylatch/vault/` is left untouched; remove it yourself when you no longer need it.
 
-`keylatch config keys rotate` and `keylatch config keys rotate` work on an existing file vault whether or not the opt-in is set.
+`keylatch config keys rotate` works on an existing file vault whether or not the opt-in is set.
 
 ## Other opt-in backends
 
@@ -79,5 +79,5 @@ No command copies values out of the file vault, by design. Move connections by c
    keylatch connection add github --provider-ref token=op://Keylatch/github/token
    ```
 
-   `keylatch setup vault --to` and `keylatch setup vault --to --to op|bw` move secrets that still sit in `.env` files, the Secret Service, the macOS keychain, `gh` or another password manager.
+   `keylatch setup vault --to bw|op|broker --map map.yaml` moves secrets that still sit in `.env` files, the Secret Service, the macOS keychain, `gh` or another password manager.
 3. Reinstall the gateway service so its unit no longer refers to the old backend, then run `keylatch doctor`.

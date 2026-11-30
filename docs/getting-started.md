@@ -154,7 +154,7 @@ keylatch connection list
 Diagnose which runtime modes are available for a provider:
 
 ```bash
-keylatch doctor openrouter
+keylatch policy explain openrouter
 ```
 
 This reports which modes are declared in the provider template, which are available given current system state (gateway running? bwrap available?), and why unavailable modes cannot be used. Use `--json` for machine-readable output.

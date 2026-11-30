@@ -133,11 +133,11 @@ printf '%s' "$GITHUB_PAT" | keylatch connection add github -f api_key=@-
 
 ## Runtime modes per provider
 
-Most providers default to `gateway` — credentials are injected via the local gateway with schema validation. Run `keylatch doctor <provider>` to see all modes available for a specific provider:
+Most providers default to `gateway` — credentials are injected via the local gateway with schema validation. Run `keylatch policy explain <provider>` to see all modes available for a specific provider:
 
 ```bash
-keylatch doctor openrouter
-keylatch doctor openrouter --json
+keylatch policy explain openrouter
+keylatch policy explain openrouter --json
 ```
 
 ## Adding a custom provider

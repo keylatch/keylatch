@@ -386,7 +386,7 @@ operator config match it exactly:
 Nothing else in the config changes. The command prints the difference, writes the config
 atomically, and restarts keylatch-gateway.service when it is active and something changed.
 A second run with the same file changes nothing. -f - reads the file from stdin.`,
-		Example: `  keylatch gateway status --json > gateway.json   # start from what is configured today
+		Example: `  keylatch gateway status --json   # the "config" member is what is configured today, in the form apply -f takes
   keylatch gateway apply -f gateway.json --dry-run
   keylatch gateway apply -f gateway.json`,
 		Args: cobra.NoArgs,
