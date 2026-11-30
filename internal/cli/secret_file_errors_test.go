@@ -88,3 +88,31 @@ func TestReadSecretFileReportsMissingAndEmptyFiles(t *testing.T) {
 	_, err = readSecretFile(empty)
 	assert.ErrorContains(t, err, "exactly one line")
 }
+
+func TestSecretFileUnreadableAndUnwritableLocations(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory and file modes do not restrict this account")
+	}
+	dir := t.TempDir()
+
+	locked := filepath.Join(dir, "locked")
+	require.NoError(t, os.Mkdir(locked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	err := writeSecretFile(filepath.Join(locked, "tok"), []byte("fake"))
+	assert.ErrorContains(t, err, "write")
+
+	writeOnly := filepath.Join(dir, "write-only")
+	require.NoError(t, os.WriteFile(writeOnly, []byte("fake\n"), 0o200))
+	_, err = readSecretFile(writeOnly)
+	assert.ErrorContains(t, err, "read")
+}
+
+func TestCheckSecretFileTargetReportsAnUnexaminablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a file used as a directory as not found")
+	}
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	err := checkSecretFileTarget(filepath.Join(blocker, "tok"))
+	assert.ErrorContains(t, err, "check")
+}

@@ -7,11 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend/bw"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -116,4 +119,30 @@ func TestSetupVaultBitwardenUnlockRefusals(t *testing.T) {
 		assert.Equal(t, exitcode.BackendUnavailable, exitOf(err))
 		assert.Contains(t, errOut, "Bitwarden CLI not available")
 	})
+}
+
+func TestSetupVaultBitwardenUnlockUsesTheConfiguredSessionLifetime(t *testing.T) {
+	dir := bwUnlockSetup(t, "pw")
+	cdRespond(t, dir, "unlock---raw", "tok\n", "", 0)
+	cfg := config.Default()
+	cfg.BW = &config.BWConfig{SessionTTL: "2h"}
+	require.NoError(t, config.Save(paths.Config(llmcontext.DefaultLookup), cfg))
+
+	out, errOut, err := caRun(t, nil, "setup", "vault", "bitwarden")
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, "expires in 2h0m0s")
+	assert.Equal(t, 2*time.Hour, configuredBWSessionTTL(cfg))
+	assert.Equal(t, bw.DefaultSessionTTL, configuredBWSessionTTL(config.Config{BW: &config.BWConfig{SessionTTL: "soon"}}))
+}
+
+func TestReadPasswordFromATerminalAndFromAPipe(t *testing.T) {
+	ctl := ccPTY(t)
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = ctl.Write([]byte("typed value\r\n"))
+	}()
+	var out strings.Builder
+	got, err := readPasswordFromTerminal(&out)
+	require.NoError(t, err)
+	assert.Equal(t, "typed value", string(got))
 }
