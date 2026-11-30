@@ -103,9 +103,7 @@ func runMCPProxy(c *cobra.Command, connection, url, namespace string, flags oaut
 			return v, err
 		},
 		Authorize: func(ctx context.Context) error {
-			d := ciScopedEnforce(enforce.Decide)(ctx, enforce.Request{
-				Connection: connection, Namespace: namespace, Caller: caller,
-			})
+			d := ciScopedEnforce(enforce.Decide)(ctx, gatewayPolicyRequest(connection, namespace, "", caller, ""))
 			if !d.Allow || d.ApprovalRequired {
 				return NewPolicyDeny("mcp proxy: %s", denialReason(d))
 			}

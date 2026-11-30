@@ -16,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -24,6 +25,20 @@ import (
 
 // callAction is the capability policy sees for `keylatch call`.
 const callAction = "call"
+
+// gatewayPolicyRequest is the policy question for a use of a connection
+// that goes through the gateway path (`call` and the MCP proxy): it names
+// the gateway runtime, as the gateway handler does.
+func gatewayPolicyRequest(connection, namespace, action string, kind callerkind.Kind, unit string) enforce.Request {
+	return enforce.Request{
+		Connection: connection,
+		Action:     action,
+		Caller:     kind,
+		Unit:       unit,
+		Namespace:  namespace,
+		Runtime:    string(policy.RuntimeGateway),
+	}
+}
 
 // newCallCmd returns the `call` subcommand.
 //
@@ -177,13 +192,7 @@ Examples:
 
 			// Policy decides before the credential is read.
 			callerInfo := callerkind.Local(llmcontext.DefaultLookup, interactiveStdin())
-			if verdict := enforce.Decide(ctx, enforce.Request{
-				Connection: connectionName,
-				Action:     callAction,
-				Caller:     callerInfo.Kind,
-				Unit:       callerInfo.Unit,
-				Namespace:  namespace,
-			}); !verdict.Allow || verdict.ApprovalRequired {
+			if verdict := enforce.Decide(ctx, gatewayPolicyRequest(connectionName, namespace, callAction, callerInfo.Kind, callerInfo.Unit)); !verdict.Allow || verdict.ApprovalRequired {
 				recordCallDenied(ctx, auditLog, connectionName, actionName, callerInfo.Kind, verdict.Reason)
 				printStructuredError(c, useJSON, "policy_denied", verdict.Reason, verdict.SafeFix)
 				os.Exit(exitcode.PolicyDeny)
