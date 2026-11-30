@@ -24,7 +24,7 @@ auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/bare/{{.Account}}"
 trust_level: 0
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 test_strategy:
   kind: http_get
   endpoint: https://api.example.com/v1

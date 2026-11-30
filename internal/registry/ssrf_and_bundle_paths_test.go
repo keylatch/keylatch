@@ -95,11 +95,11 @@ func TestLoadBundle_RejectsBadInput(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "parse bundle")
 
-	_, err = LoadBundle(mxBundle(t, `[{"provider":"x","runtime_support":{"preferred":"direct_classic_sandboxed_v9"}}]`, nil), BundleOpts{AllowUnsigned: true})
+	_, err = LoadBundle(mxBundle(t, `[{"provider":"x","runtime_support":{"preferred":"unknown_mode_v9"}}]`, nil), BundleOpts{AllowUnsigned: true})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid preferred runtime")
 
-	_, err = LoadBundle(mxBundle(t, `[{"provider":"x","runtime_support":{"supported":["gateway_typed","nope"]}}]`, nil), BundleOpts{AllowUnsigned: true})
+	_, err = LoadBundle(mxBundle(t, `[{"provider":"x","runtime_support":{"supported":["gateway","nope"]}}]`, nil), BundleOpts{AllowUnsigned: true})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "supported[1]")
 }

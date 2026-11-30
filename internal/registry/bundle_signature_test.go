@@ -38,8 +38,8 @@ func testBundleJSON(t *testing.T) []byte {
 				Endpoint: "https://example.com/api/v1/test",
 			},
 			RuntimeSupport: RuntimeSupport{
-				Preferred: RuntimeGatewayTyped,
-				Supported: []RuntimeMode{RuntimeGatewayTyped},
+				Preferred: RuntimeGateway,
+				Supported: []RuntimeMode{RuntimeGateway},
 			},
 		},
 	}

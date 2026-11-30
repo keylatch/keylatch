@@ -21,29 +21,35 @@ const (
 )
 
 // RuntimeMode identifies how the CLI interacts with credentials for a provider.
-// Exactly four valid values; deprecated values (direct_run, local_gateway,
-// hosted_gateway) MUST NOT appear in this enum.
+// Exactly five valid values: the user-facing runtime modes.
 type RuntimeMode string
 
 const (
-	RuntimeGatewayTyped RuntimeMode = "gateway_typed"
-	RuntimeGatewaySDK   RuntimeMode = "gateway_sdk"
-	RuntimeGatewayProxy RuntimeMode = "gateway_proxy"
+	// RuntimeGateway gives the child a gateway session token.
+	RuntimeGateway RuntimeMode = "gateway"
+	// RuntimePlaceholder gives the child placeholders that the daemon's proxy
+	// replaces toward the connection's own hosts.
+	RuntimePlaceholder RuntimeMode = "placeholder"
+	// RuntimeAdapter gives the child a session token for a protocol adapter.
+	RuntimeAdapter RuntimeMode = "adapter"
 	// RuntimeMinted hands the child a short-lived, scoped credential that
 	// Keylatch mints with the template's mint strategy and revokes on exit.
 	RuntimeMinted RuntimeMode = "minted"
+	// RuntimeContained runs the child in a Keylatch sandbox with the real value.
+	RuntimeContained RuntimeMode = "contained"
 )
 
 // validRuntimeModes is the closed set of valid RuntimeMode values.
 // Any RuntimeSupport.Supported entry must be in this set.
 var validRuntimeModes = map[RuntimeMode]struct{}{
-	RuntimeGatewayTyped: {},
-	RuntimeGatewaySDK:   {},
-	RuntimeMinted:       {},
-	RuntimeGatewayProxy: {},
+	RuntimeGateway:     {},
+	RuntimePlaceholder: {},
+	RuntimeAdapter:     {},
+	RuntimeMinted:      {},
+	RuntimeContained:   {},
 }
 
-// IsValidRuntimeMode returns true if m is one of the four valid RuntimeMode values.
+// IsValidRuntimeMode returns true if m is one of the five valid RuntimeMode values.
 func IsValidRuntimeMode(m RuntimeMode) bool {
 	_, ok := validRuntimeModes[m]
 	return ok
@@ -78,6 +84,10 @@ const (
 type RuntimeSupport struct {
 	Preferred RuntimeMode   `json:"preferred"          yaml:"preferred"`
 	Supported []RuntimeMode `json:"supported"          yaml:"supported"`
+	// SDKRoutes mounts routes an unmodified provider SDK can use: the gateway
+	// serves them under /sdk/<provider> and the child gets the SDK base URL and
+	// key variables as well as KEYLATCH_GATEWAY_URL.
+	SDKRoutes bool `json:"sdk_routes,omitempty" yaml:"sdk_routes,omitempty"`
 	// backward-compat derived views (computed, not stored)
 	DefaultRuntime   RuntimeMode `json:"default_runtime,omitempty"   yaml:"default_runtime,omitempty"`
 	RuntimeReason    string      `json:"runtime_reason,omitempty"    yaml:"runtime_reason,omitempty"`
@@ -217,7 +227,7 @@ type GatewayAction struct {
 	Name        string `json:"name"                  yaml:"name"`
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	// SDKPath is the exact path the SDK client sends (e.g. "/v1/chat/completions").
-	// When non-empty, gateway_sdk mode registers this as the inbound route path
+	// When non-empty, the gateway registers this as the inbound route path
 	// instead of the synthesised "/sdk/<provider>/v1/<action.Name>" fallback.
 	SDKPath string `json:"sdk_path,omitempty" yaml:"sdk_path,omitempty"`
 	// Method is the HTTP method for this action (default "POST").
@@ -268,6 +278,11 @@ type ConnectionTemplate struct {
 
 	// Multi-account support
 	MultiAccount bool `json:"multi_account,omitempty" yaml:"multi_account,omitempty"`
+
+	// Unavailable, when set, says why no runtime serves the provider. The
+	// template is listed and can hold a credential, but run, the gateway and
+	// the daemon refuse it with this reason.
+	Unavailable string `json:"unavailable,omitempty" yaml:"unavailable,omitempty"`
 
 	// Runtime
 	RuntimeSupport RuntimeSupport `json:"runtime_support"       yaml:"runtime_support"`
@@ -352,4 +367,21 @@ func GetTrustLevel(provider string) (TrustLevel, error) {
 		return 0, err
 	}
 	return t.TrustLevel, nil
+}
+
+// HasSDKRoutes reports whether the gateway mounts SDK routes for the
+// template: a custom endpoint, a template that sets runtime_support.sdk_routes,
+// or a gateway action that names the path an SDK sends. The runner then points
+// the SDK's base URL and key variables at the gateway as well as setting
+// KEYLATCH_GATEWAY_URL.
+func (t ConnectionTemplate) HasSDKRoutes() bool {
+	if t.Custom != nil || t.RuntimeSupport.SDKRoutes {
+		return true
+	}
+	for _, a := range t.GatewayActions {
+		if a.SDKPath != "" {
+			return true
+		}
+	}
+	return false
 }
