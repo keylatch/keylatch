@@ -119,7 +119,7 @@ func (h *Helper) Ask(ctx context.Context, req Request) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	proc, err := h.Sys.Launch(req.Session, SecureDesktop, pipe)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the prompt could not be started on the secure desktop: %v", ErrNoSession, err)
@@ -147,7 +147,7 @@ func (h *Helper) Ask(ctx context.Context, req Request) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ErrTimeout
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}

@@ -37,7 +37,7 @@ func Run(dial func() (net.Conn, error), p Prompter) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	raw, err := readLine(conn)
 	if err != nil {
 		return err
@@ -65,7 +65,7 @@ func Run(dial func() (net.Conn, error), p Prompter) error {
 	default:
 		rep.Error = perr.Error()
 	}
-	line, err := json.Marshal(rep)
+	line, err := json.Marshal(rep) //nolint:gosec // G117: the password is the reply to the prompt, sent over the pipe the service owns
 	defer clear(line)
 	if err != nil {
 		return err
