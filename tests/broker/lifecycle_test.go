@@ -42,12 +42,12 @@ func TestPlatformsAdoptAndGateway(t *testing.T) {
 	b := brokertest.Setup(t)
 	b.RequirePresence(t)
 	const value = "sk-brokertest-adopt-value"
-	b.SeedUserStore(t, "acmeadopt", value, "api.acme.example", "ACME_BASE_URL")
-	b.WritePolicy(t, "acmeadopt", `{"schema_version":2,"connection":"acmeadopt","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	b.SeedUserStore(t, value)
+	b.WritePolicy(t, brokertest.SeededConnection, `{"schema_version":2,"connection":"`+brokertest.SeededConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())
 	}
-	res := b.RunMode(t, "gateway", "acmeadopt", "printenv", "ACME_BASE_URL")
+	res := b.RunMode(t, "gateway", brokertest.SeededConnection, "printenv", brokertest.SeededBaseURLEnv)
 	if res.Code != 0 {
 		t.Fatalf("gateway run exited %d:\n%s", res.Code, res.Output())
 	}

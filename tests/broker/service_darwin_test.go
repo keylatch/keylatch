@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	macSvcConnection = "klmacsvc"
+	macSvcConnection = brokertest.SeededConnection
 	macSvcValue      = "sk-brokertest-mac-service-value"
 	// macSvcDir holds the programs the services run: root's, which is what the
 	// broker demands. macSvcOut is where the services write their answers.
@@ -222,7 +222,7 @@ func TestMacServiceCredentials(t *testing.T) {
 	installMacProbes(t, b, "probe-a", "probe-b", "probe-c", "probe-interp")
 	allowSudo(t, b)
 
-	b.SeedUserStore(t, macSvcConnection, macSvcValue, "api.service-test.example", "")
+	b.SeedUserStore(t, macSvcValue)
 	b.WritePolicy(t, macSvcConnection, `{"schema_version":2,"connection":"`+macSvcConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())

@@ -123,7 +123,11 @@ func Setup(t *testing.T) *Broker {
 			}
 		}
 	}
-	shared.once.Do(func() { shared.err = installShared(t) })
+	shared.once.Do(func() {
+		if shared.err = installShared(t); shared.err != nil && !errors.Is(shared.err, errExisting) {
+			logServiceState(t)
+		}
+	})
 	if shared.err != nil {
 		if errors.Is(shared.err, errExisting) {
 			t.Skip(shared.err.Error())
@@ -233,7 +237,8 @@ func placeBinaries() error {
 	var files []pair
 	switch runtime.GOOS {
 	case "darwin":
-		files = []pair{{shared.keylatch, "/usr/local/bin/keylatch"}, {shared.keylatchd, "/usr/local/libexec/keylatch/keylatchd"}}
+		// The LaunchDaemon runs served verbs with the keylatch beside keylatchd.
+		files = []pair{{shared.keylatch, "/usr/local/bin/keylatch"}, {shared.keylatchd, "/usr/local/libexec/keylatch/keylatchd"}, {shared.keylatch, "/usr/local/libexec/keylatch/keylatch"}}
 	case "windows":
 		d := windowsInstallDir()
 		files = []pair{{shared.keylatch, filepath.Join(d, "keylatch.exe")}, {shared.keylatchd, filepath.Join(d, "keylatchd.exe")}}
@@ -320,6 +325,7 @@ func (b *Broker) Status(t *testing.T) Status {
 	t.Helper()
 	res := b.AsUser(t, installedKeylatch(), "broker", "status", "--json")
 	if res.Code != 0 {
+		logServiceState(t)
 		t.Fatalf("broker status exited %d:\n%s", res.Code, res.Output())
 	}
 	var st Status
@@ -360,17 +366,32 @@ func (b *Broker) RestartBroker(t *testing.T) {
 	t.Fatal("the broker did not answer within 30s of a restart")
 }
 
-// logServiceState prints what systemd and the journal say about the broker on
-// Linux, so a run that finds it unreachable says why.
+// logServiceState prints what the service manager and the daemon's own log say
+// about the broker, so a run that finds it unreachable or not started says why.
 func logServiceState(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		return
+	var cmds [][]string
+	switch runtime.GOOS {
+	case "darwin":
+		cmds = [][]string{
+			{"launchctl", "print", "system/dev.keylatch.broker"},
+			{"ls", "-la", "/var/db/keylatch", "/var/db/keylatch/run"},
+			{"tail", "-n", "100", "/var/db/keylatch/run/broker.log"},
+		}
+	case "windows":
+		cmds = [][]string{
+			{"sc.exe", "queryex", "keylatch"},
+			{"sc.exe", "qc", "keylatch"},
+			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
+				`foreach ($log in 'System', 'Application') { Get-WinEvent -LogName $log -MaxEvents 2000 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message }`},
+		}
+	default:
+		cmds = [][]string{
+			{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service"},
+			{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service"},
+		}
 	}
-	for _, c := range [][]string{
-		{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service"},
-		{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service"},
-	} {
+	for _, c := range cmds {
 		res, err := priv(c[0], c[1:]...)
 		if err != nil {
 			t.Logf("%s: %v", c[0], err)
@@ -380,13 +401,21 @@ func logServiceState(t *testing.T) {
 	}
 }
 
+// SeededConnection is the connection SeedUserStore adds: a catalog provider,
+// because a custom secret can only be added by a person at a terminal who knows
+// the approver passphrase. SeededBaseURLEnv is the variable a gateway run of it
+// hands the child.
+const (
+	SeededConnection = "openai"
+	SeededBaseURLEnv = "OPENAI_BASE_URL"
+)
+
 // SeedUserStore initializes an isolated file-backend store the way an operator
-// does and adds one custom secret, injected as a bearer header and exposed to
-// the child as the baseURLEnv variable, to it: what adopt moves. A runner has
-// no keyring and no terminal, so the operator's own config file opts in to the
-// plaintext vault key; bootstrap then creates the vault, the audit log, the
-// keyring and the store config that `connection add --custom` requires.
-func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv string) {
+// does and connects SeededConnection with value as its key: what adopt moves.
+// A runner has no keyring and no terminal, so the operator's own config file
+// opts in to the plaintext vault key; the vault setup then creates the vault,
+// the audit log, the keyring, the store config and the default-deny policy.
+func (b *Broker) SeedUserStore(t *testing.T, value string) {
 	t.Helper()
 	b.writeOperatorConfig(t)
 	env := append(append([]string{}, b.UserEnv...), backend.AllowUnsupportedEnv+"=file")
@@ -397,16 +426,12 @@ func (b *Broker) SeedUserStore(t *testing.T, name, value, host, baseURLEnv strin
 	if res.Code != 0 {
 		t.Fatalf("bootstrap the in-user store: exit %d:\n%s", res.Code, res.Output())
 	}
-	args := []string{"connection", "add", name, "--custom", "--value-stdin", "--host", host, "--header", "Authorization: Bearer {value}"}
-	if baseURLEnv != "" {
-		args = append(args, "--base-url-env", baseURLEnv)
-	}
-	res, err = b.User.runAs(env, value, installedKeylatch(), args...)
+	res, err = b.User.runAs(env, value, installedKeylatch(), "connection", "add", SeededConnection, "--non-interactive", "--no-test", "--field", "api_key=@-")
 	if err != nil {
 		t.Fatalf("seed in-user store: %v", err)
 	}
 	if res.Code != 0 {
-		t.Fatalf("seed in-user store: exit %d:\n%s", res.Code, res.Output())
+		t.Fatalf("seed in-user store: exit %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
 }
 
