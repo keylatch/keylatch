@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -117,9 +118,15 @@ func TestOpenBrowser_NoLauncherAvailable(t *testing.T) {
 func TestUI_NonLoopbackListenNeedsInsecureListen(t *testing.T) {
 	cbIsolate(t)
 	cbStdoutTTY(t, true)
-	port := cbBusyPort(t)
+	// Hold the port on every interface: a port held only on 127.0.0.1 can
+	// still be bound on 0.0.0.0 on Windows, and the server would then serve
+	// until the test times out.
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
 
-	_, _, err := cbRun(t, "ui", "--no-open", "--listen", "0.0.0.0:"+strconv.Itoa(port))
+	_, _, err = cbRun(t, "ui", "--no-open", "--listen", "0.0.0.0:"+strconv.Itoa(port))
 	var cliErr *CLIError
 	require.ErrorAs(t, err, &cliErr)
 	assert.Equal(t, exitcode.UserError, cliErr.Code)

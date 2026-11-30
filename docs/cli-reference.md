@@ -48,7 +48,7 @@ The `gateway`, `placeholder` and `adapter` modes are permitted in LLM sessions. 
 
 This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Ten commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
 
-<!-- cli-reference:begin -->
+{/* cli-reference:begin */}
 ### `keylatch audit`
 
 Read, verify and export the audit log.
@@ -57,8 +57,10 @@ Read, verify and export the audit log.
 keylatch audit
 ```
 
+```text
 The audit log records every decision Keylatch makes, without a value, in a
 hash-chained append-only file. Pruning old entries is automatic.
+```
 
 Examples:
 
@@ -76,6 +78,7 @@ Export the audit log, and optionally prune what is past retention.
 keylatch audit export [flags]
 ```
 
+```text
 Write the audit events in a time range as JSON Lines. Every line holds the
 event (names and counters, never values) with its file, sequence number and chain
 hash. The chain of each log file that can hold events in the range is verified
@@ -83,6 +86,7 @@ first and nothing is written when it fails. Blocked in LLM sessions.
 
 --prune removes the entries older than the retention period (audit.retain_days,
 365 days by default) after the export. The daemon also prunes on its own.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -107,11 +111,13 @@ Show the latest audit events, or the events since a time.
 keylatch audit tail [flags]
 ```
 
+```text
 Show the last events of the audit log (-n sets how many) and, with --follow,
 keep printing new ones. With --since, show the events of the past duration
 (1h, 24h, 7d, 30d) instead, optionally narrowed by --agent, --outcome
 (ok, denied, error, warn) and --provider. A filter without --since looks at the
 past 24 hours.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -139,9 +145,11 @@ Verify the audit chain, and optionally that an anchor appears in it.
 keylatch audit verify [flags]
 ```
 
+```text
 Verify the HMAC chain of the audit log. With --anchor <file>, also check that the
 sequence number and hash recorded by 'keylatch audit tail --json' appear in the
 log: a log truncated after the anchor was taken fails.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -163,9 +171,11 @@ Inspect and maintain the system broker.
 keylatch broker
 ```
 
+```text
 The system broker keeps keys, secrets, policy and the audit log under its own
 OS user. Install it with 'keylatch setup broker'. Upgrade it together with the
 CLI: a CLI that talks to an older broker sends requests the broker may not know.
+```
 
 Examples:
 
@@ -183,6 +193,7 @@ Move your in-user secrets and policy into the broker.
 keylatch broker adopt
 ```
 
+```text
 Move the secrets, the policy and the audit position of your in-user install into
 the broker. Every secret is checked with a keyed hash after the move; only then
 are your gateway tokens revoked and your in-user key material (the vault
@@ -191,6 +202,7 @@ identity, keyring, signing key and audit salt) shredded.
 The move needs your presence (polkit, your own password). Every upstream key
 that sat in your account is listed afterwards with 'rotate recommended': a
 process of your account could have read it.
+```
 
 Examples:
 
@@ -206,6 +218,7 @@ Issue credentials that let a remote machine call a domain's connections.
 keylatch broker machine
 ```
 
+```text
 Issue, revoke and list machine credentials. A credential is an Ed25519 key pair
 and a certificate signed by the system broker's machine CA; the certificate
 names one domain (namespace), the capabilities the machine holds and its expiry.
@@ -215,6 +228,7 @@ The machine presents the file with 'keylatch run --remote --action <addr> --mach
 <file> <connection> <action>'. The broker serves it over mutual TLS 1.3 on the
 address set with 'keylatch config set gateway.machine_listen <host:port>', checks
 revocation on every request and uses only the certificate's domain.
+```
 
 Examples:
 
@@ -230,9 +244,11 @@ Issue a machine credential.
 keylatch broker machine add --domain <namespace> --name <name> --caps <c1,c2> --ttl <duration> --out <file> [flags]
 ```
 
+```text
 Issue a credential that lets one remote machine call the connections of a
 domain (namespace) with the capabilities you name, until it expires. The private
 key is made on this host and never sent to the broker. Needs your presence.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -256,8 +272,10 @@ List issued machine credentials.
 keylatch broker machine list [flags]
 ```
 
+```text
 List the machine credentials the broker has issued: name, domain, capabilities,
 serial, expiry and whether each was revoked.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -277,8 +295,10 @@ Revoke a machine credential (needs your presence).
 keylatch broker machine remove <name>
 ```
 
+```text
 Revoke a machine credential. The broker checks revocation on every request, so
 the machine loses access at once. Needs your presence.
+```
 
 Examples:
 
@@ -294,8 +314,10 @@ Let systemd units receive a connection.
 keylatch broker service
 ```
 
+```text
 Enrol the service units that may receive a connection's credential from the
 broker, list them and remove them.
+```
 
 Examples:
 
@@ -311,6 +333,7 @@ Let units receive a connection and print the unit lines that load it.
 keylatch broker service add <connection> --unit <unit>... [-- <program> [args...]] [flags]
 ```
 
+```text
 Enroll the named units for a connection. The broker reads each unit's state from
 the service manager, shows you what it is about to allow and asks for your
 presence. Enrolling again replaces the connection's previous enrollment and
@@ -338,6 +361,7 @@ The program is the process that asks the broker, normally keylatch itself:
 
 After enrolling, the unit lines that load the credential are printed; --format
 picks their form.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -361,8 +385,10 @@ List enrolled units and whether they still match their enrollment.
 keylatch broker service list [flags]
 ```
 
+```text
 List the service units enrolled for a connection and whether each still matches
 what was enrolled.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -382,8 +408,10 @@ Stop units receiving a connection.
 keylatch broker service remove <connection> [flags]
 ```
 
+```text
 Stop the units of a connection receiving its credential. With --unit, remove one
 unit; without, every unit of the connection. Needs your presence.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -404,6 +432,7 @@ Show active scoped tokens (no credential values).
 keylatch broker status
 ```
 
+```text
 Show metadata for all active scoped tokens managed by the in-process broker.
 
 No credential values (sk-..., JWT, etc.) are ever included in the output.
@@ -411,6 +440,7 @@ Columns: Provider | Actor-HMAC | Scoped-Token-ID | Expires-At | Inserted-At
 
 Requires the broker to be running in-process. If the broker is owned by a
 separate gateway process, use 'keylatch gateway status' instead.
+```
 
 Examples:
 
@@ -427,10 +457,12 @@ Stop and remove the system broker.
 keylatch broker uninstall [flags]
 ```
 
+```text
 Stop the broker and remove its service. The broker's own state (its keys,
 secrets and audit log) stays on disk; remove it by hand when you no longer need
 it. With --export, first copy every secret the broker holds for you back into an
 in-user install (needs your presence), so Keylatch keeps working without it.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -451,10 +483,12 @@ Bring the installed broker to this CLI's version.
 keylatch broker upgrade
 ```
 
+```text
 Rewrite the broker's service files from this CLI, keep its device root and
 state, and restart it so it runs the new version. Run it together with every CLI
 upgrade: a new CLI that talks to an older broker sends requests the broker does
 not know. Needs root or an administrator.
+```
 
 Examples:
 
@@ -470,9 +504,11 @@ Read and change settings, back up and restore, rotate keys.
 keylatch config
 ```
 
+```text
 Manage the Keylatch configuration file (~/.keylatch/config.json), which holds
 no secret, back up and restore Keylatch's own configuration, and rotate the keys
 that protect the vault. Credentials are added with 'keylatch connection add'.
+```
 
 Examples:
 
@@ -490,6 +526,7 @@ Back up keylatch's configuration (never secret values).
 keylatch config backup [flags]
 ```
 
+```text
 backup writes keylatch's own configuration to a tar archive: settings,
 policy and grants, custom secret registrations, actors, provider templates and
 gateway settings. It holds no secret value: those stay in your vault, and you
@@ -509,11 +546,12 @@ it private or encrypt it with your own tools. The writer refuses if a secret
 scan finds a credential format or a canary in the content.
 
 Put it back with 'keylatch config restore'. See docs/backup.md.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--json` |  | print the file list and counts as JSON |
-| `--output` |  | output file path (default: keylatch-config-<timestamp>.tar in cwd); never overwritten |
+| `--output` |  | output file path (default: keylatch-config-&lt;timestamp&gt;.tar in cwd); never overwritten |
 
 Examples:
 
@@ -530,8 +568,10 @@ Print one setting, or all of them when no key is given.
 keylatch config get [<key>] [flags]
 ```
 
+```text
 Print the value of one configuration key, or every setting when no key is
 given. Only non-secret values are stored in the configuration.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -552,7 +592,9 @@ Rotate the keys that protect the vault.
 keylatch config keys
 ```
 
+```text
 Rotate the keys that protect the vault. The status of the keys shows in 'keylatch doctor'.
+```
 
 Examples:
 
@@ -569,6 +611,7 @@ Rotate the vault key, the keyring term or the broker master key.
 keylatch config keys rotate [flags]
 ```
 
+```text
 Rotate the keys. With the system broker installed this replaces the broker
 master key and rewraps every key it holds. Otherwise it starts a new data key
 term in the keyring and brings the keyring to the current root-of-trust schema.
@@ -576,6 +619,7 @@ With --to keystore or --to passphrase it moves the vault key under the OS
 keyring or a passphrase typed on the terminal instead, generating a fresh key;
 with --to xchacha20-poly1305 or --to aes-256-gcm it re-encrypts every stored value under that cipher.
 Needs a human at a terminal.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -596,6 +640,7 @@ Restore keylatch's configuration from a backup.
 keylatch config restore <archive> [flags]
 ```
 
+```text
 restore puts back a configuration backup written by 'keylatch config backup'. It
 replaces settings, policy, grants, custom secret registrations, actors, provider
 templates and gateway settings, so a human approves it at a terminal.
@@ -615,6 +660,7 @@ values are not part of a backup: run 'keylatch setup vault' and
 
 An old backup of secret values (from earlier versions of 'keylatch config backup') is
 refused. Recover secret values from your vault; see docs/backup.md.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -636,8 +682,10 @@ Set a configuration value.
 keylatch config set <key> <value> [flags]
 ```
 
+```text
 Set a non-secret configuration value. Keys that look like credentials
 (password, secret, token, key, etc.) are rejected — use 'keylatch connection add' instead.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -658,8 +706,10 @@ Add, inspect, test and remove connections.
 keylatch connection
 ```
 
+```text
 A connection is a stored credential for a provider or a custom service, with
 the rules that decide where it may be sent. Commands here never print a value.
+```
 
 Examples:
 
@@ -677,6 +727,7 @@ Connect a provider, a catalog app or a custom service.
 keylatch connection add [provider] [flags]
 ```
 
+```text
 Connect a provider template or an app from the catalog by id.
 
 Without an id on a terminal, an interactive search over the catalog picks one.
@@ -688,6 +739,7 @@ An agent session cannot add a custom secret.
 
 On an existing connection, --local-only FIELD=MODE changes how that field is
 delivered; weakening the delivery needs a human.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -702,7 +754,7 @@ delivered; weakening the delivery needs a human.
 | `--expires-at` |  | RFC3339 time the credential expires (shown by connection list) |
 | `-f`, `--field` |  | supply a field value: -f name=value (repeatable; use @- for stdin) |
 | `--from-env` |  | read secret fields from environment variables (uses SecretField.EnvVar) |
-| `--header` |  | inject as a header, e.g. "Authorization: Bearer {value}" |
+| `--header` |  | inject as a header, e.g. "Authorization: Bearer &#123;value&#125;" |
 | `--host` |  | custom: host[:port] the secret may be sent to (repeatable) |
 | `--json` |  | output as JSON |
 | `--local-only` |  | deliver a field without a stored value: --local-only FIELD=ephemeral\|operation\|contained (repeatable) |
@@ -715,7 +767,7 @@ delivered; weakening the delivery needs a human.
 | `--placeholder-min-length` | `32` | custom: placeholder minimum length |
 | `--placeholder-prefix` |  | custom: placeholder prefix the client library expects |
 | `--provider` |  | provider kind; "custom" declares the connection's own bindings |
-| `--provider-ref` |  | resolve a field from an external store URI: --provider-ref field=op://vault/item/field   Supported: op://vault/item/field  aws-sm://region/secret[#key]  hashivault://mount/path[#field]  bw://<org-or-personal>/<collection>/<item>/<field> |
+| `--provider-ref` |  | resolve a field from an external store URI: --provider-ref field=op://vault/item/field   Supported: op://vault/item/field  aws-sm://region/secret[#key]  hashivault://mount/path[#field]  bw://&lt;org-or-personal&gt;/&lt;collection&gt;/&lt;item&gt;/&lt;field&gt; |
 | `--query` |  | inject as this query parameter |
 | `--ref` |  | catalog apps: take the key from an external store reference (op://..., aws-sm://..., hashivault://...) instead of prompting |
 | `--replace` |  | change an existing secret: new rules (all rule flags again) and, with --value-stdin or --ref, a new value |
@@ -741,9 +793,11 @@ List connections with their status and expiry.
 keylatch connection list [flags]
 ```
 
+```text
 List the connections Keylatch holds, including custom secrets: provider, account,
 status, when each was last tested, when its credential expires and whether it
 is usable in this session. Only metadata is shown, never a value.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -764,8 +818,10 @@ Remove a connection and its stored values.
 keylatch connection remove <connection> [flags]
 ```
 
+```text
 Remove a connection: its secret fields, config fields and metadata. A custom
 secret is removed with its stored value. The removal cannot be undone.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -788,9 +844,11 @@ Restore a connection's previous credential.
 keylatch connection rollback <connection> [flags]
 ```
 
+```text
 Create a new version of each stored field of the connection with the value of
 the version before the current one. Version numbers only increase: rolling back
 adds a version rather than moving a pointer. Needs a human terminal.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -812,9 +870,11 @@ Show a connection's rules and template, never a value.
 keylatch connection show <connection>
 ```
 
+```text
 Show what a connection holds and how it may be used: the fields (masked), the
 provider template, the runtime modes and the actions it offers. A custom secret
 shows its hosts, paths and injection rule. No value is ever printed.
+```
 
 Examples:
 
@@ -831,8 +891,10 @@ Test a connection, or every connection when none is named.
 keylatch connection test [connection] [flags]
 ```
 
+```text
 Test that a connection's credential works against its provider. With no name,
 every connection is checked against its provider schema.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -854,6 +916,7 @@ Diagnose keylatch configuration and environment.
 keylatch doctor [flags]
 ```
 
+```text
 Doctor runs a series of diagnostic checks and reports on the health of
 your keylatch installation.
 
@@ -861,6 +924,7 @@ Exit codes:
   0 — all checks passed (warnings are informational only)
   1 — warnings present but no blocking failures
   2 — at least one check failed (blocking failure)
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -894,10 +958,12 @@ Run the local gateway and manage its tokens.
 keylatch gateway
 ```
 
+```text
 The gateway serves provider requests with a credential the caller never sees.
 'keylatch gateway up' starts it (creating its signing key and settings the first
 time) and 'keylatch gateway apply' changes all of its configuration from a file:
 connections, proxy listeners and mint policy.
+```
 
 Examples:
 
@@ -915,6 +981,7 @@ Make the gateway's settings match a desired-state file.
 keylatch gateway apply [flags]
 ```
 
+```text
 Reads one desired-state file (schema_version 1, see docs/gateway-apply.md) and makes the
 operator config match it exactly:
 
@@ -926,6 +993,7 @@ operator config match it exactly:
 Nothing else in the config changes. The command prints the difference, writes the config
 atomically, and restarts keylatch-gateway.service when it is active and something changed.
 A second run with the same file changes nothing. -f - reads the file from stdin.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -949,8 +1017,10 @@ Stop the gateway, or remove its OS service.
 keylatch gateway down [flags]
 ```
 
+```text
 Stop the running gateway. With --service, stop and remove the OS service
 instead; the gateway settings and credentials are kept.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -972,7 +1042,9 @@ Show gateway logs.
 keylatch gateway logs [flags]
 ```
 
+```text
 Print the gateway's log; with --follow, keep printing new lines.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -993,11 +1065,13 @@ Show gateway running state and effective settings (value-free).
 keylatch gateway status [flags]
 ```
 
+```text
 Show whether the gateway is running and its effective settings, without any
 value. With --json the output also carries "config", the settings in
 the form "gateway apply -f" takes, and, when a proxy listener is configured, the proxy CA
 certificate. On Linux, --check-backend also checks that the service unit can reach
 the backend.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1019,12 +1093,14 @@ Manage gateway tokens.
 keylatch gateway token
 ```
 
+```text
 Gateway tokens are signed, scoped session tokens. A token carries an actor name and the
 capabilities given with --allow, nothing else; the gateway checks it on every request.
 
   keylatch gateway token create devbox-mint --allow github.mint --out ~/.config/devbox/mint-token
   keylatch gateway token list
   keylatch gateway token revoke devbox-mint
+```
 
 Examples:
 
@@ -1042,6 +1118,7 @@ Mint a new gateway token.
 keylatch gateway token create ACTOR [flags]
 ```
 
+```text
 Mint a gateway token for ACTOR with the capabilities given by --allow (none by default).
 
 Where the token goes:
@@ -1057,6 +1134,7 @@ Where the token goes:
 forward, never past DURATION from now, and the actor and capabilities stay the same.
 
 With --out or --save the token is not printed. Any capability needs your approval.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1084,8 +1162,10 @@ List active gateway tokens (no token values).
 keylatch gateway token list [flags]
 ```
 
+```text
 List the gateway tokens with their actor, capabilities, expiry and, for a
 renewable token, the limit it can live to. Never a token value.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1106,6 +1186,7 @@ Revoke gateway tokens by id, accessor (or its listed prefix) or actor.
 keylatch gateway token revoke ID|ACCESSOR|ACTOR [flags]
 ```
 
+```text
 Revoke a gateway token, and the tokens derived from it, by its id, its accessor, the
 accessor prefix 'gateway token list' prints (8 or more characters), or its actor name.
 
@@ -1113,6 +1194,7 @@ When an actor has several active tokens they are listed and nothing is revoked u
 --all (revoke every one) or --keep-newest (revoke all but the most recent) is given.
 A token stored with 'create --save' also loses its backend entry, unless a newer saved
 token of the same actor replaced it.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1135,14 +1217,16 @@ Start the gateway, creating its signing key and settings on first use.
 keylatch gateway up [flags]
 ```
 
+```text
 Start the local gateway. The first run creates the signing key and the gateway
 settings; later runs keep them. With --service, install and start the gateway as
 an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--allow-source` |  | refuse callers whose address is outside this CIDR, before authentication (repeatable; X-Forwarded-For is never read) |
-| `--backend-credential` |  | <cred-name>=<ENV_VAR>, repeatable: export the systemd credential <cred-name> from $CREDENTIALS_DIRECTORY as ENV_VAR (a variable a backend reads a secret from) before the backend opens |
+| `--backend-credential` |  | &lt;cred-name&gt;=&lt;ENV_VAR&gt;, repeatable: export the systemd credential &lt;cred-name&gt; from $CREDENTIALS_DIRECTORY as ENV_VAR (a variable a backend reads a secret from) before the backend opens |
 | `--budget-per-day` |  | per-actor request budget per day (in-memory; resets on gateway restart; 0 = disabled) |
 | `--budget-per-hour` |  | per-actor request budget per hour (in-memory; resets on gateway restart; 0 = disabled) |
 | `--detach` |  | run gateway as a background process |
@@ -1151,7 +1235,7 @@ an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).
 | `--listen` |  | explicit non-loopback bind address, e.g. 0.0.0.0:7878 (Docker; non-LLM sessions only; overrides KEYLATCH_GATEWAY_LISTEN) |
 | `--no-audit` |  | start without an audit log (needs a human at the terminal; foreground only) |
 | `--port` | `7878` | port to listen on |
-| `--proxy-listen` |  | GitHub-injecting CONNECT proxy as <ip:port>=<github-app connection>, repeatable (one listener per installation); needs a matching proxy.github entry in the operator config |
+| `--proxy-listen` |  | GitHub-injecting CONNECT proxy as &lt;ip:port&gt;=&lt;github-app connection&gt;, repeatable (one listener per installation); needs a matching proxy.github entry in the operator config |
 | `--service` |  | install and start the gateway as an OS service instead of running it here |
 | `--unsafe-bind-all` |  | allow non-loopback bind (non-LLM sessions only) |
 
@@ -1171,6 +1255,7 @@ Help for a command, or a reference topic.
 keylatch help [command|topic]
 ```
 
+```text
 Print help for a command, or an inline reference for a topic.
 
 Topics:
@@ -1180,6 +1265,7 @@ Topics:
   backends         Backend capabilities matrix
   providers        Registered providers with category and preferred mode
   troubleshooting  Top issues, the KL- error codes and keylatch doctor
+```
 
 Examples:
 
@@ -1197,9 +1283,11 @@ Decide who may use which connection.
 keylatch policy
 ```
 
+```text
 Policy decides which callers may use which connections, and how: rules, short
 lived grants and the access requests waiting for a decision. The default policy
 (created by 'keylatch setup') lets only a human use a connection.
+```
 
 Examples:
 
@@ -1217,6 +1305,7 @@ Allow a caller kind or an actor to use a connection.
 keylatch policy allow <connection> --as <kind> | <actor> <connection> [flags]
 ```
 
+```text
 With --as, set callers.<kind> of the connection's policy document to allow,
 creating the document if the connection has none. --runtime names runtimes
 (gateway, placeholder, adapter, minted, contained) to add to the ones the kind
@@ -1234,6 +1323,7 @@ Without --as, append an allow rule for an actor to the rules file.
 --ttl makes the allowance short-lived. With --max-requests the allowance is a
 grant that ends after that many uses (and at the end of --ttl, when given); a grant
 takes --capability, --command and --cwd, but not --approval, --runtime or --note.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1263,10 +1353,12 @@ List pending access requests and approve or deny them.
 keylatch policy approvals [--approve <id> | --deny <id>] [flags]
 ```
 
+```text
 List the access requests waiting for a decision, or decide one with --approve
 or --deny. Deciding needs a human at a terminal and the approver passphrase; the
 first time, you are asked to choose one. --deny --all denies every pending
 request (asking first unless --yes).
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1294,11 +1386,13 @@ keylatch policy check <connection> --as agent|host|service|human [--runtime <r>]
   check <actor> <connection> [-- <cmd...>] [flags]
 ```
 
+```text
 Dry-run the decision keylatch would make, with the same code run, call and the
 gateway use. Nothing is changed and no presence is needed.
 
 With --as, the first form asks what a caller of that kind may do with the
 connection. The second form evaluates the rules file for an actor.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1324,10 +1418,12 @@ Deny a caller kind, or remove a rule, a grant or an active token.
 keylatch policy deny <connection> --as <kind> | <id> [flags]
 ```
 
+```text
 Deny a caller kind the use of a connection (--as agent|host|service|human), or
 remove what <id> names: a grant, a policy rule or an active scoped token.
 With --all, revoke every active token, or the tokens of one --actor; you are
 asked to confirm unless --yes is given. Needs a human at a terminal.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1353,9 +1449,11 @@ Explain what policy decides for a connection or a command.
 keylatch policy explain [<connection>] [-- <command> [args...]] [flags]
 ```
 
+```text
 Explain what policy decides for a connection, or, with a command after --, how
 a run of that command would be treated: which rule applies, which runtime mode
 is chosen and why. It changes nothing and reads no value.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1378,9 +1476,11 @@ List policy rules and grants.
 keylatch policy list [flags]
 ```
 
+```text
 List the policy rules, then the grants (short-lived allowances made with
 'policy allow --ttl'). With --json the output is one object with "rules" and
 "grants". Expired and revoked grants are hidden unless asked for.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1403,6 +1503,7 @@ Run a command, an action or an agent with Keylatch credentials.
 keylatch run [<connection>] [-- <command> [args...]] [flags]
 ```
 
+```text
 Run a command with a connection's credentials, call one provider action, or
 start an agent harness in a registered session.
 
@@ -1416,6 +1517,7 @@ start an agent harness in a registered session.
 --runtime overrides the mode the template picks; see 'keylatch help modes'.
 'keylatch setup agent <harness>' offers a shell alias or a wrapper so typing the
 harness name starts it through run --agent.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1457,6 +1559,7 @@ Interactive first-run wizard: configure backend, connect a provider, start daemo
 keylatch setup [flags]
 ```
 
+```text
 setup walks you through the entire keylatch configuration in five steps:
 
   [1/5] Detect platform       — detect OS, recommend the best secret backend
@@ -1479,6 +1582,7 @@ Exit codes:
   1  user error (missing required field, invalid input)
   2  security block (LLM session detected)
   5  operation failed (backend error)
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1486,9 +1590,9 @@ Exit codes:
 | `--backend` |  | manager to connect: op or bw (required with --headless) |
 | `--config` |  | path to keylatch.yaml config file |
 | `--force` |  | re-run setup even if already configured |
-| `--from-env` |  | read field values from KEYLATCH_<FIELD_NAME> environment variables |
+| `--from-env` |  | read field values from KEYLATCH_&lt;FIELD_NAME&gt; environment variables |
 | `--headless` |  | headless mode: no prompts, JSON result on stderr, deterministic exit codes |
-| `--namespace` |  | default vault namespace, or <namespace>=<collection> to place that namespace's items in a Bitwarden organization collection (bw backend; repeatable) |
+| `--namespace` |  | default vault namespace, or &lt;namespace&gt;=&lt;collection&gt; to place that namespace's items in a Bitwarden organization collection (bw backend; repeatable) |
 | `--no-daemon-start` |  | skip gateway start in step 3 (useful in CI or restricted environments) |
 | `--non-interactive` |  | fail instead of prompting when required fields are missing |
 | `--organization-id` |  | Bitwarden organization ID (bw backend) |
@@ -1513,6 +1617,7 @@ Wire an agent harness to Keylatch.
 keylatch setup agent <name> [flags]
 ```
 
+```text
 Wire an agent harness to Keylatch: the pre-tool guard hook, the MCP server and
 the rules block that tells the agent to use 'keylatch run' and never to ask for
 keys. Every file is saved as <name>.keylatch.bak before it changes; --dry-run
@@ -1538,6 +1643,7 @@ Harnesses:
   windsurf     pre_run_command, pre_read_code, pre_write_code, pre_mcp_tool_use hook in ~/.codeium/windsurf/hooks.json
   aider        launch only: keylatch run --agent -- aider
   goose        launch only: keylatch run --agent -- goose
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1548,7 +1654,7 @@ Harnesses:
 | `--force` |  | overwrite existing config (blocked inside LLM sessions) |
 | `--guard` |  | install the pre-tool hook |
 | `--mcp` |  | register the MCP server |
-| `--mcp-proxy` |  | also register a remote MCP server behind 'keylatch mcp proxy', as <connection>=<url>; repeatable |
+| `--mcp-proxy` |  | also register a remote MCP server behind 'keylatch mcp proxy', as &lt;connection&gt;=&lt;url&gt;; repeatable |
 | `--mode` | `mcp` | profile mode: mcp\|run\|gateway |
 | `--namespace` | `default` | vault namespace |
 | `--project` |  | write the current project's files instead of the user's |
@@ -1574,12 +1680,14 @@ Install the system broker and enrol presence.
 keylatch setup broker [flags]
 ```
 
+```text
 Install the system broker (needs root or an administrator): on Linux the
 keylatch system user and the systemd units, on macOS the LaunchDaemon and the
 presence right, on Windows the keylatch service. Then enrol presence where the
 platform supports it (a Windows Hello gesture); on other platforms that step
 does not apply and is skipped. Run it once, then 'keylatch broker adopt' moves
 your secrets into the broker.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1601,6 +1709,7 @@ Write the CI configuration, or exchange the job identity inside a CI job.
 keylatch setup ci [flags]
 ```
 
+```text
 Without exchange flags, write a keylatch.yaml skeleton and print a GitHub
 Actions workflow (with --write, save it to .github/workflows/keylatch-ci.yml).
 Safe to re-run; an existing keylatch.yaml is kept unless --force is given.
@@ -1609,6 +1718,7 @@ Inside a CI job, or with --provider, --audience, --env-file or --token-env, veri
 the job's OIDC token against the ci.trust entries in the operator's config and
 scope the later keylatch commands in the job to the trusted connections. The
 token is never printed.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1635,6 +1745,7 @@ Choose, sign in to or switch the credential vault.
 keylatch setup vault [<vault>] [<service>] [flags]
 ```
 
+```text
 Choose the vault Keylatch keeps credentials in, sign in to it, and move items
 between vaults.
 
@@ -1656,6 +1767,7 @@ between vaults.
 the plan unless --plan names one, then imports it; --dry-run compares and writes
 nothing, --manifest-out records a keyed hash per item and --passphrase-stdin
 reads the recovery passphrase.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1691,6 +1803,7 @@ Start the local browser UI for keylatch.
 keylatch ui [flags]
 ```
 
+```text
 Start a local HTTP server that serves the keylatch browser UI.
 
 The server binds only to 127.0.0.1 by default. A one-time bootstrap URL is
@@ -1715,6 +1828,7 @@ Security notes:
     LLM sessions — non-loopback binds are refused unconditionally.
   - --scope=token-minting must be explicitly requested for token minting.
   - The URL is never printed to a non-terminal stdout.
+```
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -1732,4 +1846,4 @@ Examples:
 keylatch ui
 keylatch ui --listen 127.0.0.1:7890 --no-open
 ```
-<!-- cli-reference:end -->
+{/* cli-reference:end */}
