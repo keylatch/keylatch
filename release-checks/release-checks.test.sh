@@ -97,6 +97,15 @@ expect pass "complete release" assets
 rm "$rel/keylatch_1.2.3_linux_arm64.tar.gz.sig"
 expect fail "missing archive signature" assets
 make_release
+for pkg in amd64.deb amd64.rpm arm64.deb arm64.rpm; do
+  echo "$pkg" >"$rel/keylatch_1.2.3_linux_${pkg}"
+  touch "$rel/keylatch_1.2.3_linux_${pkg}.sig" "$rel/keylatch_1.2.3_linux_${pkg}.pem"
+done
+(cd "$rel" && sha256sum keylatch_1.2.3_linux_*.deb keylatch_1.2.3_linux_*.rpm >>keylatch-1.2.3_checksums.txt)
+expect pass "complete release with Linux packages" assets
+rm "$rel/keylatch_1.2.3_linux_arm64.rpm.sig"
+expect fail "missing package signature" assets
+make_release
 rm "$rel/keylatch-testendpoint_1.2.3_linux_amd64.tar.gz.sig"
 expect fail "missing test endpoint signature" assets
 make_release
@@ -216,6 +225,37 @@ floors "total 80" "default 80" "internal/sec 120" "cmd/tool exempt main package"
 expect fail "floor out of range" threshold
 expect fail "missing profile" bash "$here/coverage-threshold.sh" --floors "$cov/floors.txt" "$cov/absent.out"
 expect pass "checked-in floors file parses" bash -c "bash '$here/coverage-threshold.sh' --floors '$here/coverage-floors.txt' '$cov/profile.out' 2>&1 | grep -q 'matches no package'"
+
+# image-tag-order: no user-facing tag or image signature before trivy passes
+wfdir="$work/wf"
+mkdir -p "$wfdir"
+real_wf="$here/../.github/workflows/release.yml"
+real_gr="$here/../.goreleaser.yml"
+order() { bash "$here/image-tag-order.sh" "$1" "${2:-$real_gr}"; }
+variant() { yq "$2" "$real_wf" >"$wfdir/$1.yml"; }
+expect pass "release workflow scans before tagging and signing" order "$real_wf"
+variant tag-first '.jobs.container-supply-chain.steps |= ([.[] | select(.name | test("user-facing tags"))] + [.[] | select(.name | test("user-facing tags") | not)])'
+expect fail "user-facing tags created before trivy" order "$wfdir/tag-first.yml"
+variant sign-first '.jobs.container-supply-chain.steps |= ([.[] | select(.name | test("sign container"))] + [.[] | select(.name | test("sign container") | not)])'
+expect fail "image signed before trivy" order "$wfdir/sign-first.yml"
+retag='{"runs-on": "ubuntu-latest", "steps": [{"run": "docker buildx imagetools create --tag ghcr.io/keylatch/keylatch:latest ghcr.io/keylatch/keylatch:1.0.0-amd64"}]}'
+variant retag-job ".jobs.retag = $retag | .jobs.retag.needs = [\"build-cli\"]"
+expect fail "tag job that does not need the scan job" order "$wfdir/retag-job.yml"
+variant retag-after ".jobs.retag = $retag | .jobs.retag.needs = [\"container-supply-chain\"]"
+expect pass "tag job that needs the scan job" order "$wfdir/retag-after.yml"
+variant tolerant-scan '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | ."continue-on-error") = true'
+expect fail "trivy scan that cannot fail the job" order "$wfdir/tolerant-scan.yml"
+variant no-exit-code '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("--exit-code 1", "--exit-code 0")'
+expect fail "trivy scan without exit code 1" order "$wfdir/no-exit-code.yml"
+variant no-scan 'del(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")))'
+expect fail "no trivy scan at all" order "$wfdir/no-scan.yml"
+{
+  cat "$real_gr"
+  printf '%s\n' 'docker_manifests:' '  - name_template: ghcr.io/keylatch/keylatch:{{ .Version }}' '    image_templates:' '      - ghcr.io/keylatch/keylatch:{{ .Version }}-amd64'
+} >"$wfdir/manifests.goreleaser.yml"
+expect fail "goreleaser publishes a manifest" order "$real_wf" "$wfdir/manifests.goreleaser.yml"
+sed 's/{{ .Version }}-amd64$/{{ .Version }}/' "$real_gr" >"$wfdir/unsuffixed.goreleaser.yml"
+expect fail "goreleaser pushes an unsuffixed tag" order "$real_wf" "$wfdir/unsuffixed.goreleaser.yml"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

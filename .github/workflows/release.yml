@@ -120,7 +120,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write # goreleaser creates the GH release and uploads archives/checksums
-      packages: write # docker push of multi-arch images/manifests to ghcr.io
+      packages: write # docker push of the per-architecture staging images to ghcr.io
     outputs:
       hashes: ${{ steps.compute-hashes.outputs.hashes }}
     steps:
@@ -160,9 +160,9 @@ jobs:
         id: compute-hashes
         run: |
           set -euo pipefail
-          sha256sum dist/*.tar.gz dist/*.zip dist/*_checksums.txt 2>/dev/null | \
-            base64 -w0 > /tmp/hashes.b64
-          echo "hashes=$(cat /tmp/hashes.b64)" >> "$GITHUB_OUTPUT"
+          sha256sum dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*_checksums.txt 2>/dev/null | \
+            base64 -w0 > "$RUNNER_TEMP/hashes.b64"
+          echo "hashes=$(cat "$RUNNER_TEMP/hashes.b64")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist
@@ -266,11 +266,11 @@ jobs:
           name: sbom
           path: dist/sbom/
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-      - name: sign archives, checksums and SBOMs
+      - name: sign archives, packages, checksums and SBOMs
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(dist/*.tar.gz dist/*.zip dist/*_checksums.txt "dist/sbom/keylatch-${GITHUB_REF_NAME}.cdx.json" "dist/sbom/keylatch-${GITHUB_REF_NAME}.spdx.json")
+          files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*_checksums.txt "dist/sbom/keylatch-${GITHUB_REF_NAME}.cdx.json" "dist/sbom/keylatch-${GITHUB_REF_NAME}.spdx.json")
           for f in "${files[@]}"; do
             [ -f "$f" ] || { echo "::error::missing release file $f"; exit 1; }
             cosign sign-blob --yes \
@@ -289,11 +289,11 @@ jobs:
             dist/**/*.pem
 
   container-supply-chain:
-    # Container-image counterpart to the `sbom` + `cosign-sign` jobs above,
-    # which only cover the CLI archives/blobs. goreleaser's `build-cli` job
-    # already builds and pushes the multi-arch images + manifest list
-    # (see .goreleaser.yml `dockers` / `docker_manifests`); this job scans,
-    # signs, and attests the pushed OCI image itself.
+    # Container-image counterpart to the `sbom` + `cosign-sign` jobs above.
+    # goreleaser's `build-cli` job pushes only the per-architecture staging
+    # tags (:{version}-amd64 and :{version}-arm64). This job scans each one,
+    # and only after both pass creates the user-facing :{version} and :latest
+    # tags from them, then signs and attests the resulting digest.
     needs: [build-cli]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -318,7 +318,7 @@ jobs:
           # mirror that here.
           version="${GITHUB_REF_NAME#v}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          # Pre-releases do not move :latest (docker_manifests skip_push: auto).
+          # Pre-releases do not move :latest.
           refs="ghcr.io/keylatch/keylatch:${version}"
           [[ "$GITHUB_REF_NAME" == *-* ]] || refs="${refs} ghcr.io/keylatch/keylatch:latest"
           echo "refs=${refs}" >> "$GITHUB_OUTPUT"
@@ -334,65 +334,59 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
           sudo install -m 0755 "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/syft" /usr/local/bin/
-      - name: trivy scan (linux/amd64)
+      - name: trivy scan (linux/amd64 staging image)
         run: |
-          # Trivy needs a resolvable single-arch image, so this scans the
-          # concrete per-arch tags rather than the manifest-list digest below.
           trivy image --platform linux/amd64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
             "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}-amd64"
-      - name: trivy scan (linux/arm64)
+      - name: trivy scan (linux/arm64 staging image)
         run: |
           trivy image --platform linux/arm64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
             "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}-arm64"
-      - name: resolve manifest-list digests
-        # Users `docker pull` the multi-arch manifest-list tags (:{version} and
-        # :latest), not the per-arch tags scanned above — so signing/attesting
-        # must target the manifest-list digest for `cosign verify` on those
-        # tags to succeed. `docker buildx imagetools inspect` (no --raw)
-        # prints the manifest list's own "Digest:" line.
+      - name: create the user-facing tags from the scanned images
+        run: |
+          set -euo pipefail
+          version="${{ steps.image.outputs.version }}"
+          tags=()
+          for ref in ${{ steps.image.outputs.refs }}; do tags+=(--tag "$ref"); done
+          docker buildx imagetools create "${tags[@]}" \
+            "ghcr.io/keylatch/keylatch:${version}-amd64" \
+            "ghcr.io/keylatch/keylatch:${version}-arm64"
+      - name: resolve manifest-list digest
+        # Users `docker pull` the multi-arch tags, so signing and attesting
+        # target the manifest-list digest. :{version} and :latest are created
+        # from the same two images and share one digest. `docker buildx
+        # imagetools inspect` (no --raw) prints the manifest list's own
+        # "Digest:" line.
         id: digest
         run: |
           set -euo pipefail
-          # :{version} and :latest reference the same per-arch manifests within
-          # a release, so they normally share one digest — dedupe so we don't
-          # sign/attest the identical digest twice.
-          digests=""
-          for ref in ${{ steps.image.outputs.refs }}; do
-            d=$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/{print $2; exit}')
-            if [ -z "$d" ]; then
-              echo "::error::failed to resolve manifest-list digest for ${ref}"
-              exit 1
-            fi
-            case " ${digests} " in *" ${d} "*) ;; *) digests="${digests:+${digests} }${d}" ;; esac
-          done
-          echo "digests=${digests}" >> "$GITHUB_OUTPUT"
+          d=$(docker buildx imagetools inspect "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}" | awk '/^Digest:/{print $2; exit}')
+          if [ -z "$d" ]; then
+            echo "::error::failed to resolve the manifest-list digest"
+            exit 1
+          fi
+          echo "digest=${d}" >> "$GITHUB_OUTPUT"
       - name: sign container manifest-list (keyless OIDC)
-        run: |
-          set -euo pipefail
-          for d in ${{ steps.digest.outputs.digests }}; do
-            cosign sign --yes "ghcr.io/keylatch/keylatch@${d}"
-          done
+        run: cosign sign --yes "ghcr.io/keylatch/keylatch@${{ steps.digest.outputs.digest }}"
       - name: generate image SBOM (manifest-list digest)
         run: |
           set -euo pipefail
           mkdir -p dist/sbom
-          for d in ${{ steps.digest.outputs.digests }}; do
-            short="${d#sha256:}"
-            syft scan "ghcr.io/keylatch/keylatch@${d}" \
-              --output "cyclonedx-json=dist/sbom/keylatch-image-${GITHUB_REF_NAME}-${short:0:12}.cdx.json"
-          done
+          d="${{ steps.digest.outputs.digest }}"
+          short="${d#sha256:}"
+          syft scan "ghcr.io/keylatch/keylatch@${d}" \
+            --output "cyclonedx-json=dist/sbom/keylatch-image-${GITHUB_REF_NAME}-${short:0:12}.cdx.json"
       - name: attest image SBOM (manifest-list digest)
         run: |
           set -euo pipefail
-          for d in ${{ steps.digest.outputs.digests }}; do
-            short="${d#sha256:}"
-            cosign attest --yes \
-              --predicate "dist/sbom/keylatch-image-${{ github.ref_name }}-${short:0:12}.cdx.json" \
-              --type cyclonedx \
-              "ghcr.io/keylatch/keylatch@${d}"
-          done
+          d="${{ steps.digest.outputs.digest }}"
+          short="${d#sha256:}"
+          cosign attest --yes \
+            --predicate "dist/sbom/keylatch-image-${GITHUB_REF_NAME}-${short:0:12}.cdx.json" \
+            --type cyclonedx \
+            "ghcr.io/keylatch/keylatch@${d}"
       - name: verify manifest-list signature (as pulled by tag)
         run: |
           set -euo pipefail
@@ -548,10 +542,15 @@ jobs:
       - name: collect release artifacts
         run: |
           set -euo pipefail
+          shopt -s nullglob
           mkdir -p release-files
+          # The CLI packages are keylatch_<version>_linux_<arch>.deb and .rpm;
+          # the desktop installers are named Keylatch_* and are handled below.
           find all-artifacts -type f \( \
             -name "keylatch_*.tar.gz" \
             -o -name "keylatch_*.zip" \
+            -o -name "keylatch_*_linux_*.deb" \
+            -o -name "keylatch_*_linux_*.rpm" \
             -o -name "*_checksums.txt" \
             -o -name "*.cdx.json" -o -name "*.spdx.json" \
             -o -name "*.sig" -o -name "*.pem" \
@@ -565,8 +564,11 @@ jobs:
               -name "*.dmg" -o -name "*-setup.exe" \
               -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \
             \) -exec cp {} release-files/ \;
-            (cd release-files && sha256sum -- *.dmg *-setup.exe *.AppImage *.deb *.rpm \
-              >"keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt")
+            (cd release-files && installers=()
+              for f in *.dmg *-setup.exe *.AppImage *.deb *.rpm; do
+                [[ "$f" == keylatch_*_linux_* ]] || installers+=("$f")
+              done
+              sha256sum -- "${installers[@]}" >"keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt")
           fi
           echo "--- collected ---" && ls -1 release-files/
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
@@ -578,6 +580,8 @@ jobs:
           set -euo pipefail
           for f in release-files/*.dmg release-files/*-setup.exe release-files/*.AppImage \
             release-files/*.deb release-files/*.rpm "release-files/keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt"; do
+            # The CLI packages were already signed by the cosign-sign job.
+            [[ ! -f "${f}.sig" ]] || continue
             cosign sign-blob --yes --output-signature "${f}.sig" --output-certificate "${f}.pem" "$f"
           done
       - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
@@ -615,7 +619,7 @@ jobs:
   release-checklist:
     needs: publish
     runs-on: ubuntu-latest
-    if: always()
+    if: ${{ needs.publish.result == 'success' }}
     timeout-minutes: 10
     permissions:
       contents: read

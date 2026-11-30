@@ -37,6 +37,15 @@ for platform in "${RELEASE_PLATFORMS[@]}"; do
   archives+=("keylatch_${version}_${platform}.${ext}")
 done
 checksums="keylatch-${version}_checksums.txt"
+# The Linux .deb and .rpm packages are signed and covered by provenance like
+# the archives. A checksums file that lists them makes all four required.
+if [[ -f "$dir/$checksums" ]] && grep -qE "  keylatch_${version//./\\.}_linux_(amd64|arm64)\\.(deb|rpm)\$" "$dir/$checksums"; then
+  for arch in amd64 arm64; do
+    for ext in deb rpm; do
+      archives+=("keylatch_${version}_linux_${arch}.${ext}")
+    done
+  done
+fi
 # The conformance test build is signed and checksummed like the CLI archives
 # but is not part of the SLSA subject set checked below.
 testendpoint="keylatch-testendpoint_${version}_linux_amd64.tar.gz"
@@ -53,6 +62,7 @@ missing=()
 for kind in '*.dmg' '*-setup.exe' '*.AppImage' '*.deb' '*.rpm'; do
   found=0
   for f in "$dir"/$kind; do
+    [[ "${f#"$dir"/}" == keylatch_*_linux_* ]] && continue # CLI package, checked as an archive
     installers+=("${f#"$dir"/}")
     found=1
   done

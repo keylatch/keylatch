@@ -98,7 +98,7 @@ builds:
 
 archives:
   - id: default
-    ids: [keylatch, keylatchd]
+    ids: [keylatch, keylatchd, docker-credential-keylatch]
     formats: [tar.gz]
     format_overrides:
       - goos: windows
@@ -121,7 +121,7 @@ archives:
 nfpms:
   - id: keylatch-linux
     package_name: keylatch
-    ids: [keylatch, keylatchd]
+    ids: [keylatch, keylatchd, docker-credential-keylatch]
     formats: [deb, rpm]
     vendor: Keylatch
     homepage: https://github.com/keylatch/keylatch
@@ -129,7 +129,7 @@ nfpms:
     description: Brokered credentials for AI agents
     license: Apache-2.0
     bindir: /usr/bin
-    file_name_template: "{{ .ConventionalFileName }}"
+    file_name_template: "keylatch_{{ .Version }}_linux_{{ .Arch }}{{ .ConventionalExtension }}"
     dependencies:
       - systemd
     recommends:
@@ -166,9 +166,12 @@ release:
     by `KEYLATCH_TEST_GITHUB_API_URL`. Do not install it and do not run it with real credentials.
     The checksums list it and it is signed like the other archives.
 
+# The images are pushed only under per-architecture staging tags. The release
+# workflow scans each one and only then creates :{{ .Version }} and :latest
+# from them, so no user-facing tag exists before the scan passes.
 dockers:
   - id: keylatch-linux-amd64
-    ids: [keylatch, keylatchd]
+    ids: [keylatch]
     goos: linux
     goarch: amd64
     image_templates:
@@ -179,7 +182,7 @@ dockers:
     build_flag_templates:
       - --platform=linux/amd64
   - id: keylatch-linux-arm64
-    ids: [keylatch, keylatchd]
+    ids: [keylatch]
     goos: linux
     goarch: arm64
     image_templates:
@@ -189,17 +192,6 @@ dockers:
     use: buildx
     build_flag_templates:
       - --platform=linux/arm64
-
-docker_manifests:
-  - name_template: ghcr.io/keylatch/keylatch:{{ .Version }}
-    image_templates:
-      - ghcr.io/keylatch/keylatch:{{ .Version }}-amd64
-      - ghcr.io/keylatch/keylatch:{{ .Version }}-arm64
-  - name_template: ghcr.io/keylatch/keylatch:latest
-    skip_push: auto
-    image_templates:
-      - ghcr.io/keylatch/keylatch:{{ .Version }}-amd64
-      - ghcr.io/keylatch/keylatch:{{ .Version }}-arm64
 
 # FIPS build template
 # builds:

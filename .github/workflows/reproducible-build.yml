@@ -27,11 +27,33 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: SOURCE_DATE_EPOCH=0 go build -trimpath -ldflags="-s -w" -o keylatch-${{ matrix.os }} ./cmd/keylatch
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.3.14'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      # Same tags, trimpath and ldflags as the release build in
+      # .goreleaser.yml. Linux binaries are static (CGO_ENABLED=0) and macOS
+      # binaries use cgo, as on the release runners. The build date is fixed so
+      # two builds of one commit can match.
+      - name: build keylatch and keylatchd like the release
+        run: |
+          set -euo pipefail
+          bash scripts/sync-embedded-ui.sh
+          cgo=0
+          [[ "$RUNNER_OS" == macOS ]] && cgo=1
+          pkg=github.com/keylatch/keylatch/internal/version
+          mkdir -p "out/${{ matrix.os }}"
+          for bin in keylatch keylatchd; do
+            CGO_ENABLED="$cgo" go build -trimpath \
+              -tags embedded_ui,production,release \
+              -ldflags "-s -w -X '$pkg.Version=0.0.0-reproducible' -X '$pkg.Commit=$GITHUB_SHA' -X '$pkg.BuildDate=1970-01-01T00:00:00Z'" \
+              -o "out/${{ matrix.os }}/$bin" "./cmd/$bin"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: keylatch-build-1-${{ matrix.os }}
-          path: keylatch-${{ matrix.os }}
+          path: out/${{ matrix.os }}/
 
   build-2:
     strategy:
@@ -45,11 +67,33 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: SOURCE_DATE_EPOCH=0 go build -trimpath -ldflags="-s -w" -o keylatch-${{ matrix.os }} ./cmd/keylatch
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.3.14'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      # Same tags, trimpath and ldflags as the release build in
+      # .goreleaser.yml. Linux binaries are static (CGO_ENABLED=0) and macOS
+      # binaries use cgo, as on the release runners. The build date is fixed so
+      # two builds of one commit can match.
+      - name: build keylatch and keylatchd like the release
+        run: |
+          set -euo pipefail
+          bash scripts/sync-embedded-ui.sh
+          cgo=0
+          [[ "$RUNNER_OS" == macOS ]] && cgo=1
+          pkg=github.com/keylatch/keylatch/internal/version
+          mkdir -p "out/${{ matrix.os }}"
+          for bin in keylatch keylatchd; do
+            CGO_ENABLED="$cgo" go build -trimpath \
+              -tags embedded_ui,production,release \
+              -ldflags "-s -w -X '$pkg.Version=0.0.0-reproducible' -X '$pkg.Commit=$GITHUB_SHA' -X '$pkg.BuildDate=1970-01-01T00:00:00Z'" \
+              -o "out/${{ matrix.os }}/$bin" "./cmd/$bin"
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: keylatch-build-2-${{ matrix.os }}
-          path: keylatch-${{ matrix.os }}
+          path: out/${{ matrix.os }}/
 
   compare:
     needs: [build-1, build-2]
@@ -69,8 +113,15 @@ jobs:
           path: build-2/
       - name: compare (${{ matrix.os }})
         run: |
-          chmod +x build-1/keylatch-${{ matrix.os }} build-2/keylatch-${{ matrix.os }}
-          sha256sum build-1/keylatch-${{ matrix.os }} build-2/keylatch-${{ matrix.os }}
-          diff build-1/keylatch-${{ matrix.os }} build-2/keylatch-${{ matrix.os }} \
-            && echo "builds are identical (${{ matrix.os }})" \
-            || { echo "FAIL: builds differ on ${{ matrix.os }}"; exit 1; }
+          set -euo pipefail
+          status=0
+          for bin in keylatch keylatchd; do
+            sha256sum "build-1/$bin" "build-2/$bin"
+            if cmp -s "build-1/$bin" "build-2/$bin"; then
+              echo "$bin builds are identical (${{ matrix.os }})"
+            else
+              echo "FAIL: $bin builds differ on ${{ matrix.os }}"
+              status=1
+            fi
+          done
+          exit "$status"
