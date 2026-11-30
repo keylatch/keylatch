@@ -172,6 +172,9 @@ token is never printed.`,
 			exchanging = false
 		}
 		if exchanging {
+			if p, _ := c.Flags().GetString("provider"); p == "" {
+				return NewUsageError("setup ci: exchanging the job identity needs --provider github-actions or gitlab")
+			}
 			return delegate(c, exchange, nil)
 		}
 		return delegate(c, write, nil)

@@ -218,7 +218,7 @@ func newHelpTopicTroubleshootingCmd() *cobra.Command {
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "6.  Bootstrap fails (KL-0001–0099)")
 			fmt.Fprintln(out, "      Symptom: 'bootstrap: ...' error on first run.")
-			fmt.Fprintln(out, "      Fix:     run 'keylatch setup --dry-run' to diagnose,")
+			fmt.Fprintln(out, "      Fix:     run 'keylatch doctor' to diagnose,")
 			fmt.Fprintln(out, "               then 'keylatch setup' to repair.")
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "7.  No providers registered (KL-0200–0299)")

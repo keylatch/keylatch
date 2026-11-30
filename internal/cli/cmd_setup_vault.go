@@ -38,6 +38,8 @@ between vaults.
   setup vault bitwarden <service>   store a service credential in Bitwarden
                                     (--field names the item field, --from-stdin reads it)
   setup vault 1password [<service>] check 1Password sign-in, or store a credential
+                                    (op --ref NAME stores the 1Password
+                                    service-account credential like a remote vault)
   setup vault <vault>               log in to a remote vault (` + strings.Join(config.RemoteBackendIDs, ", ") + `);
                                     --ref names where the credential is kept
   setup vault file                  create the configuration directory and keyring
@@ -61,6 +63,9 @@ reads the recovery passphrase.`,
 	flagsFrom(cmd, imp, "to", "map", "plan", "passphrase-stdin", "manifest-out")
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if c.Flags().Changed("to") {
+			if !c.Flags().Changed("map") {
+				return NewUsageError("setup vault --to needs --map (the inventory map the plan comes from)")
+			}
 			if !c.Flags().Changed("plan") {
 				return migrateWithPlan(c, inv, imp)
 			}
@@ -76,6 +81,8 @@ reads the recovery passphrase.`,
 				return delegate(c, bwInit, rest)
 			}
 			return delegate(c, unlock, nil)
+		case id == "op" && c.Flags().Changed("ref"):
+			return delegate(c, login, []string{id})
 		case id == "1password" || id == "op":
 			if len(rest) > 0 {
 				return delegate(c, opInit, rest)
@@ -99,9 +106,6 @@ reads the recovery passphrase.`,
 
 // migrateWithPlan makes the inventory plan for --map, then imports it.
 func migrateWithPlan(c *cobra.Command, inv, imp *cobra.Command) error {
-	if !c.Flags().Changed("map") {
-		return NewUsageError("--to needs --map (the inventory map) or --plan (a plan made from it)")
-	}
 	tmp, err := os.CreateTemp("", "keylatch-plan-*.json")
 	if err != nil {
 		return NewInternalError("create the plan file: %v", err)

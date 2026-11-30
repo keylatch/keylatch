@@ -42,17 +42,24 @@ func brokerRemoveCommands() ([][]string, error) {
 		return out, nil
 	case "windows":
 		return [][]string{
-			{"sc.exe", "stop", "keylatch"},
-			{"sc.exe", "delete", "keylatch"},
+			{"sc.exe", "stop", brokerd.WindowsServiceName},
+			{"sc.exe", "delete", brokerd.WindowsServiceName},
+			{"sc.exe", "delete", brokerd.WindowsPromptServiceName},
 		}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
 }
 
+// canRunPrivileged reports whether this process may change system services.
+// Windows reports the refusal when a command runs.
+func canRunPrivileged() bool {
+	return runtime.GOOS == "windows" || brokerEuid() == 0
+}
+
 // runPrivileged runs the commands when this process has the privilege to, and
 // prints them for the person to run as root or administrator otherwise.
 func runPrivileged(c *cobra.Command, cmds [][]string) error {
-	if runtime.GOOS != "windows" && brokerEuid() != 0 {
+	if !canRunPrivileged() {
 		fmt.Fprintln(c.OutOrStdout(), "this needs root; run these as root, or re-run with sudo:")
 		for _, cmd := range cmds {
 			fmt.Fprintf(c.OutOrStdout(), "  %s\n", strings.Join(cmd, " "))
@@ -107,14 +114,25 @@ in-user install (needs your presence), so Keylatch keeps working without it.`,
   sudo keylatch broker uninstall`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if doExport, _ := c.Flags().GetBool("export"); doExport {
-				if err := delegate(c, export, nil); err != nil {
-					return err
-				}
-			}
 			remove, err := brokerRemoveCommands()
 			if err != nil {
 				return err
+			}
+			doExport, _ := c.Flags().GetBool("export")
+			if doExport {
+				if err := delegate(c, export, nil); err != nil {
+					return err
+				}
+				if !canRunPrivileged() {
+					// The export ran as this user; removing the service is the
+					// part that needs root, so it is left to the person.
+					fmt.Fprintln(c.OutOrStdout(), "the secrets are copied into your in-user install; the broker is still installed.")
+					fmt.Fprintln(c.OutOrStdout(), "to remove its service, run these as root:")
+					for _, cmd := range remove {
+						fmt.Fprintf(c.OutOrStdout(), "  %s\n", strings.Join(cmd, " "))
+					}
+					return nil
+				}
 			}
 			return runPrivileged(c, remove)
 		},

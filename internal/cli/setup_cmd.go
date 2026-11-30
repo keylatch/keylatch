@@ -117,6 +117,7 @@ func errNoBackendChosen() error {
 func newSetupCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
+		Args:  cobra.NoArgs,
 		Short: "Interactive first-run wizard: configure backend, connect a provider, start daemon",
 		Long: `setup walks you through the entire keylatch configuration in five steps:
 
@@ -284,7 +285,6 @@ Exit codes:
 	cmd.Flags().String("server", "", "Bitwarden server URL for a self-hosted or Vaultwarden server (bw backend, https only)")
 	cmd.Flags().String("organization-id", "", "Bitwarden organization ID (bw backend)")
 	cmd.Flags().StringArray("namespace", nil, "default vault namespace, or <namespace>=<collection> to place that namespace's items in a Bitwarden organization collection (bw backend; repeatable)")
-	cmd.Flags().Bool("install-guard", false, "headless: also install the Claude Code exfiltration guard")
 	return cmd
 }
 
@@ -355,12 +355,6 @@ func runSetupHeadless(c *cobra.Command, ctx context.Context) error {
 		res.Policy = "created"
 	default:
 		res.Policy = "kept"
-	}
-
-	if installGuard, _ := c.Flags().GetBool("install-guard"); installGuard {
-		if _, err := guard.Install(guard.AgentClaudeCode, guard.InstallOpts{}); err != nil {
-			return fail(exitcode.OperationFailed, "install guard: "+err.Error())
-		}
 	}
 
 	report, err := doctor.Run(ctx, doctor.Options{Env: llmcontext.DefaultLookup, Verbose: true})
@@ -1013,16 +1007,6 @@ func setupStep3SpawnDaemon(c *cobra.Command) {
 		self = "keylatch"
 	}
 
-	initCmd := exec.Command(self, "gateway", "init")
-	initCmd.Stdout = c.OutOrStdout()
-	initCmd.Stderr = c.ErrOrStderr()
-	if err := initCmd.Run(); err != nil {
-		fmt.Fprintf(c.ErrOrStderr(), "  gateway init: %v\n", err)
-		fmt.Fprintln(c.ErrOrStderr(), "  You can retry later with: keylatch gateway up")
-		fmt.Fprintln(c.OutOrStdout())
-		return
-	}
-
 	upCmd := exec.Command(self, "gateway", "up", "--detach")
 	upCmd.Stdout = c.OutOrStdout()
 	upCmd.Stderr = c.ErrOrStderr()
@@ -1094,7 +1078,7 @@ func setupStep4ConnectProvider(c *cobra.Command) {
 	if err != nil {
 		self = "keylatch"
 	}
-	connectCmd := exec.Command(self, "connect", provider) //nolint:gosec // provider is user-supplied input, not a shell command
+	connectCmd := exec.Command(self, "connection", "add", provider) //nolint:gosec // provider is user-supplied input, not a shell command
 	connectCmd.Stdin = os.Stdin
 	connectCmd.Stdout = c.OutOrStdout()
 	connectCmd.Stderr = c.ErrOrStderr()

@@ -96,8 +96,8 @@ func newConnectCmd() *cobra.Command {
 		Short: "Connect a credential provider or catalog app",
 		Long: `Connect a provider template or an app from the catalog by id.
 
-Without an id on a terminal, an interactive search picks one. Find ids with
-'keylatch connection add <query>'. A catalog app is stored as a custom secret that may
+Without an id on a terminal, an interactive search picks one. Without a terminal,
+name the id. A catalog app is stored as a custom secret that may
 only be sent to the app's own API host; see 'keylatch connection add --custom --help'.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {

@@ -221,8 +221,7 @@ The plan must match the map it was made from (--map): an item whose source,
 reference or path the map would not produce is refused before anything is read.
 
 --manifest-out records a keyed hash per item under a key derived from a
-recovery passphrase; 'keylatch setup vault --to' and 'keylatch setup vault --to'
-check a backend against it on any host. The import needs your presence.`,
+recovery passphrase; 'keylatch setup vault --to' checks a backend against it on any host. The import needs your presence.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			planFile, _ := c.Flags().GetString("plan")

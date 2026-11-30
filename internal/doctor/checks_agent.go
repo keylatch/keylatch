@@ -273,11 +273,11 @@ func checkAuditChain(env llmcontext.Lookup) Check {
 		case err != nil:
 			st.OK = false
 			st.Detail = fmt.Sprintf("the audit log cannot be verified: %v", err)
-			st.Fix = "Run `keylatch audit --verify-chain` for the details."
+			st.Fix = "Run `keylatch audit verify` for the details."
 		case report.FirstBadLine != 0:
 			st.OK = false
 			st.Detail = fmt.Sprintf("the audit chain is broken at line %d: %s", report.FirstBadLine, report.FirstBadReason)
-			st.Fix = "Run `keylatch audit --verify-chain` and keep the log as evidence."
+			st.Fix = "Run `keylatch audit verify` and keep the log as evidence."
 		default:
 			st.Detail = fmt.Sprintf("audit chain intact (%d events)", report.TotalLines)
 		}

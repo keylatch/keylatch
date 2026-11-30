@@ -23,7 +23,7 @@ type BlockedConfigKey struct {
 func (e *BlockedConfigKey) Error() string {
 	return fmt.Sprintf(
 		"config key %q looks like a credential (matched %q); "+
-			"use `keylatch connection add` or `keylatch connection add` to store secret values",
+			"use `keylatch connection add` to store secret values",
 		e.Key, e.Matched,
 	)
 }

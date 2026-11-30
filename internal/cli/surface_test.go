@@ -29,6 +29,28 @@ var hiddenTopLevel = []string{"docker-credential", "git-credential", "guard", "h
 
 var hiddenChildren = []string{"guard hook", "guard scan", "mcp proxy"}
 
+// visiblePaths is every visible command path at every level, exactly. A path
+// added, renamed or removed fails TestSurface_FullTree until this list says so.
+var visiblePaths = []string{
+	"audit", "audit export", "audit tail", "audit verify", "broker", "broker adopt", "broker machine",
+	"broker machine add", "broker machine list", "broker machine remove", "broker service",
+	"broker service add", "broker service list", "broker service remove", "broker status",
+	"broker uninstall", "broker upgrade", "config", "config backup", "config get", "config keys",
+	"config keys rotate", "config restore", "config set", "connection", "connection add",
+	"connection list", "connection remove", "connection rollback", "connection show",
+	"connection test", "doctor", "gateway", "gateway apply", "gateway down", "gateway logs",
+	"gateway status", "gateway token", "gateway token create", "gateway token list",
+	"gateway token revoke", "gateway up", "help", "policy", "policy allow", "policy approvals",
+	"policy check", "policy deny", "policy explain", "policy list", "run", "setup", "setup agent",
+	"setup broker", "setup ci", "setup vault", "ui",
+}
+
+// hiddenPaths is every hidden command path at every level, exactly.
+var hiddenPaths = []string{
+	"docker-credential", "git-credential", "guard", "guard hook", "guard scan", "health", "mcp",
+	"mcp proxy",
+}
+
 // oldCommands are the command paths the consolidation removed or renamed. None
 // may resolve; there are no aliases.
 var oldCommands = []string{
@@ -129,6 +151,22 @@ func TestSurface_VisibleTotalIsPinned(t *testing.T) {
 		}
 	})
 	assert.Equal(t, visibleCommandTotal, n, "visible commands, including help")
+}
+
+func TestSurface_FullTree(t *testing.T) {
+	var visible, hidden []string
+	walk(fullTree(), func(path string, c *cobra.Command) {
+		if c.Hidden || hiddenAncestor(c) {
+			hidden = append(hidden, path)
+		} else {
+			visible = append(visible, path)
+		}
+	})
+	sort.Strings(visible)
+	sort.Strings(hidden)
+	assert.Equal(t, visiblePaths, visible, "the visible tree, at every level")
+	assert.Equal(t, hiddenPaths, hidden, "the hidden tree, at every level")
+	assert.Len(t, visible, visibleCommandTotal)
 }
 
 func hiddenAncestor(c *cobra.Command) bool {

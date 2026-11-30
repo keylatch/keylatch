@@ -79,13 +79,12 @@ The connection credential is read from the vault and used as a Bearer token.
 Response bodies are redacted before printing — credential-shaped bytes are
 replaced with [REDACTED:<pattern>].
 
-Use --list to show available actions for a connection.
+'keylatch connection show <connection>' lists the actions a connection offers.
 
 Examples:
   keylatch run openai --action list-models
   keylatch run openai --action list-files --param purpose=fine-tune
-  keylatch run openai --action list-models --json
-  keylatch run openai --action --list`,
+  keylatch run openai --action list-models --json`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			list, _ := cmd.Flags().GetBool("list")
 			if list {
@@ -135,7 +134,7 @@ Examples:
 				cerr := cmderr.Wrap(
 					fmt.Sprintf("provider %q not found in registry", connectionName),
 					err,
-					"run 'keylatch connection show' to see available providers",
+					"run 'keylatch connection list' to see your connections, or 'keylatch connection add' on a terminal to search for a provider",
 					"KL-3002",
 				)
 				cmderr.Format(c.ErrOrStderr(), cerr)
@@ -283,7 +282,7 @@ func runCallList(c *cobra.Command, connectionName string, useJSON bool) error {
 		cerr := cmderr.Wrap(
 			fmt.Sprintf("provider %q not found", connectionName),
 			err,
-			"run 'keylatch connection show' to see available providers",
+			"run 'keylatch connection list' to see your connections, or 'keylatch connection add' on a terminal to search for a provider",
 			"KL-3002",
 		)
 		cmderr.Format(c.ErrOrStderr(), cerr)

@@ -44,12 +44,12 @@ import (
 const DoctorHint = "Run `keylatch doctor` for a health check, or visit keylatch.dev/troubleshoot"
 
 // IsDoctorHintSuppressed returns true for commands where a doctor hint is
-// unhelpful — --help, --version, completion, and the doctor command itself.
+// unhelpful — --help, --version, and the doctor command itself.
 // Exported so cmd/keylatch/main.go can use it.
 func IsDoctorHintSuppressed(c *cobra.Command) bool {
 	name := c.Name()
 	switch name {
-	case "doctor", "help", "completion", "__complete", "__completeNoDesc", "version":
+	case "doctor", "help", "__complete", "__completeNoDesc":
 		return true
 	}
 	// Suppress if --help or --version was requested.

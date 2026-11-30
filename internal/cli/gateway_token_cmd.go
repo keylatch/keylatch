@@ -78,8 +78,8 @@ Where the token goes:
   --save      also stored in the configured backend at default/gateway/ACTOR/token, replacing
               that actor's previous saved token; revoke removes it again
 
---renewable-for DURATION lets the holder exchange the token for a successor with the same
-actor and capabilities ('keylatch gateway token create --file FILE') until DURATION from now.
+--renewable-for DURATION lets the token live on while it is used: use moves its expiry
+forward, never past DURATION from now, and the actor and capabilities stay the same.
 
 With --out or --save the token is not printed. Any capability needs your approval.`,
 		Example: `  keylatch gateway token create devbox-mint --allow github.mint --out ~/.config/devbox/mint-token
@@ -213,7 +213,7 @@ With --out or --save the token is not printed. Any capability needs your approva
 	cmd.Flags().IntVar(&maxUses, "max-uses", 0, "maximum uses (0=unlimited)")
 	cmd.Flags().StringVar(&outPath, "out", "", "write the token alone to this file (atomic, mode 0600) instead of printing it")
 	cmd.Flags().BoolVar(&save, "save", false, "also store the token in the configured backend at default/gateway/ACTOR/token")
-	cmd.Flags().StringVar(&renewFor, "renewable-for", "", "let the holder renew the token (`gateway token renew`) for this long from now, at most 8760h; each renewal keeps the same actor and capabilities")
+	cmd.Flags().StringVar(&renewFor, "renewable-for", "", "let the token live on while it is used, for at most this long from now (up to 8760h); the actor and capabilities stay the same")
 	return cmd
 }
 

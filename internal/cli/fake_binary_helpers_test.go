@@ -47,10 +47,6 @@ func cbFakeMain(mode string, args []string) int {
 		return 0
 	case "fail":
 		return 1
-	case "fail-gateway-init":
-		if strings.HasPrefix(joined, "gateway init") {
-			return 1
-		}
 	case "fail-gateway-up":
 		if strings.HasPrefix(joined, "gateway up") {
 			return 1

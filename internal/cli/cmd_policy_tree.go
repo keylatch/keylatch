@@ -92,7 +92,8 @@ func newPolicyAllowTreeCmd() *cobra.Command {
 		Long: allow.Long + `
 
 --ttl makes the allowance short-lived. With --max-requests the allowance is a
-grant that ends after that many uses (and at the end of --ttl, when given).`,
+grant that ends after that many uses (and at the end of --ttl, when given); a grant
+takes --capability, --command and --cwd, but not --approval, --runtime or --note.`,
 		Example: `  keylatch policy allow npm --as host
   keylatch policy allow ci-bot openai --ttl 1h
   keylatch policy allow ci-bot openai --ttl 15m --max-requests 5`,
@@ -106,6 +107,11 @@ grant that ends after that many uses (and at the end of --ttl, when given).`,
 		}
 		if len(args) != 2 {
 			return NewUsageError("--max-requests makes a grant for one actor: keylatch policy allow <actor> <connection> --max-requests N")
+		}
+		for _, name := range []string{"as", "approval", "runtime", "note"} {
+			if c.Flags().Changed(name) {
+				return NewUsageError("--max-requests makes a grant, which has no --%s; drop --%s, or drop --max-requests to add a rule", name, name)
+			}
 		}
 		if err := create.Flags().Set("actor", args[0]); err != nil {
 			return err
