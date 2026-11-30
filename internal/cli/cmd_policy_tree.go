@@ -14,11 +14,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// delegateTo is delegate with the target's output sent to w.
+// delegateTo is delegate with the target's output sent to w. delegate hands
+// the target the caller's output, so the caller writes to w for the call.
 func delegateTo(from, to *cobra.Command, args []string, w io.Writer) error {
-	to.SetOut(w)
-	err := delegate(from, to, args)
-	return err
+	prev := from.OutOrStdout()
+	from.SetOut(w)
+	defer from.SetOut(prev)
+	return delegate(from, to, args)
 }
 
 // newPolicyTreeCmd returns `policy`: who may use which connection, and the

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,29 +78,6 @@ func brokerSetDocument(c *cobra.Command, lookup llmcontext.Lookup, change, conne
 	files[name] = body
 	_, err = brokerAcceptFiles(lookup, "policy "+change, files, brokerapi.PolicyBase(resp.Bundle.Files))
 	return err
-}
-
-// brokerAuditHead prints the head of the daemon's audit chain.
-func brokerAuditHead(c *cobra.Command, env llmcontext.Lookup) error {
-	bc, err := brokerClient(env)
-	if err != nil {
-		return err
-	}
-	resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpAuditHead})
-	if err != nil {
-		return withExitCodeOperation("audit head", err)
-	}
-	if !resp.OK {
-		return brokerFailure("audit head", resp)
-	}
-	if resp.Head == nil {
-		return withExitCodeOperation("audit head", errors.New("the broker returned no head"))
-	}
-	if asJSON, _ := c.Flags().GetBool("json"); asJSON {
-		return json.NewEncoder(c.OutOrStdout()).Encode(resp.Head)
-	}
-	fmt.Fprintf(c.OutOrStdout(), "seq: %d\nhash: %s\n", resp.Head.Events, resp.Head.Hash)
-	return nil
 }
 
 // brokerPolicyBundle reads the broker's signed policy files by name
