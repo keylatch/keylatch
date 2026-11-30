@@ -132,10 +132,10 @@ func TestRollbackCountsWhatItCannotRestore(t *testing.T) {
 	got := rollback(cmd, fb, context.Background(), []migrateBackup{
 		{ctPath: filepath.Join(blocker, "x"), ct: []byte("c"), nonce: []byte("n")}, // parent is a file
 		{ctPath: ok, ct: []byte("c"), nonce: []byte("n"), binding: []byte("{}")},   // sidecar path is a directory
-	}, []vmeta.Meta{{Path: "", Versions: nil}, metas[0]}, sentinel)
+	}, []vmeta.Meta{{Path: "../escape"}, metas[0]}, sentinel)
 	assert.Equal(t, sentinel, got)
 	assert.Contains(t, errOut.String(), "rolling back 2 value(s)")
-	assert.Contains(t, errOut.String(), "rollback could not restore")
+	assert.Contains(t, errOut.String(), "rollback could not restore 3 file(s)")
 	data, err := os.ReadFile(ok)
 	require.NoError(t, err)
 	assert.Equal(t, "c", string(data), "what can be restored is restored")

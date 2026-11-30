@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -214,4 +215,21 @@ func TestPrintApprovalSummaryShowsNotesAndPlansWithoutControlCharacters(t *testi
 	assert.Contains(t, out, "expires:       2026-01-02T04:04:05Z")
 	assert.NotContains(t, out, "\x1b")
 	assert.NotContains(t, out, "‮")
+}
+
+func TestApproveInitReportsAKeyThatCannotBeSaved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory modes do not restrict this account")
+	}
+	path := approverInitEnv(t)
+	dir := filepath.Dir(path)
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	withHiddenAnswers(t, "a fresh passphrase", "a fresh passphrase")
+
+	r := cdExec(t, newApproveInitCmd(), nil)
+	requireExitCode(t, r.e, exitcode.OperationFailed)
+	assert.Contains(t, r.e.Error(), "KL-4108")
+	_, err := os.Stat(path)
+	assert.True(t, os.IsNotExist(err))
 }

@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/crypto/argon2"
@@ -92,4 +93,27 @@ func TestOpenKeyringAtFallsBackToAPassphraseOnStdin(t *testing.T) {
 	require.NoError(t, err)
 	defer kr.Zero()
 	assert.Equal(t, f.krPath, path)
+}
+
+func TestConfigKeysRotateReportsAKeyringThatCannotBeWritten(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory modes do not restrict this account")
+	}
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	prev := brokerInstalled
+	brokerInstalled = func(llmcontext.Lookup) bool { return false }
+	t.Cleanup(func() { brokerInstalled = prev })
+	dir := filepath.Dir(f.krPath)
+	before, err := keyring.ReadHeader(f.krPath)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	_, _, err = caRun(t, nil, "config", "keys", "rotate")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rotate-term")
+	require.NoError(t, os.Chmod(dir, 0o700))
+	after, err := keyring.ReadHeader(f.krPath)
+	require.NoError(t, err)
+	assert.Equal(t, before.ActiveTerm, after.ActiveTerm)
 }
