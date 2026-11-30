@@ -64,6 +64,10 @@
       "why": "eligible but a different runtime was requested"
     },
     {
+      "runtime": "minted",
+      "why": "runtime minted is not supported in this build"
+    },
+    {
       "runtime": "contained",
       "why": "eligible but a different runtime was requested"
     },

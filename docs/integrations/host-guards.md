@@ -19,7 +19,7 @@ keylatch explain schema
 |---|---|
 | `--actor <name>` | Evaluate as this actor instead of the inferred one |
 | `--cwd <dir>` | Evaluate for this working directory (default: current directory) |
-| `--runtime <mode>` | Ask about one runtime (`gateway`, `placeholder`, `adapter` or `contained`); this can narrow the answer but never relaxes policy |
+| `--runtime <mode>` | Ask about one runtime (`gateway`, `placeholder`, `adapter`, `minted` or `contained`); this can narrow the answer but never relaxes policy |
 
 `explain` exits 0 whenever it produced an answer, including a `deny`. A non-zero exit means it could not evaluate (for example, an unreadable policy file); a guard must treat that as a denial.
 
@@ -30,10 +30,11 @@ keylatch explain schema
 | `gateway` | a scoped, short-lived gateway token and a base URL |
 | `placeholder` | a placeholder that Keylatch swaps for the real value toward the connection's hosts only |
 | `adapter` | a credential-free local endpoint (database proxy, SSH agent, credential helper) |
+| `minted` | a scoped credential Keylatch mints for the command and revokes or lets expire (cloud tokens, GitHub App installation tokens, Vault leases) |
 | `contained` | the real value, inside a sandbox Keylatch builds |
 | `raw` | the real value, in an uncontained process; human-only and never served, so a request cannot pin it |
 
-`explain` picks the strongest runtime that policy, the provider template and this build all allow. A runtime that this build does not implement is listed under `rejected_runtimes` with the reason. `minted` is run by the command line itself and is not evaluated here.
+`explain` picks the strongest runtime that policy, the provider template and this build all allow. A runtime that this build does not implement is listed under `rejected_runtimes` with the reason. `minted` is evaluated like the others: a template that prefers it (AWS, Azure, GCP, Vault, OAuth refresh, GitHub App) supports no other runtime, so it is the one chosen.
 
 ## Output (schema version 1)
 
@@ -70,7 +71,7 @@ keylatch explain schema
 |---|---|
 | `schema_version` | Integer. Changes only when an existing field is removed or changes meaning. New optional fields can appear within a version, so parse leniently. |
 | `decision` | `allow`: runs without a prompt. `approval`: runs only after the approval in `approval`. `deny`: does not run. |
-| `runtime` | The chosen runtime (`gateway`, `placeholder`, `adapter`, `contained` or `raw`), or `null` on `deny`. |
+| `runtime` | The chosen runtime (`gateway`, `placeholder`, `adapter`, `minted`, `contained` or `raw`), or `null` on `deny`. |
 | `child_location` | `caller`: the child stays in the caller's process tree, inside the caller's sandbox if it has one. `keylatch_sandbox`: Keylatch spawns it in its own sandbox. `unsandboxed`: no containment. `none`: nothing runs. |
 | `containment.verdict` | `no_secret_in_child`, `contained_by_keylatch`, `uncontained`, `not_applicable`. |
 | `approval.mode` | `none`, `ask` (a person confirms), `presence` (a person proves presence). |

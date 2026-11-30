@@ -8,7 +8,7 @@
     { "$ref": "#/$defs/policy" }
   ],
   "$defs": {
-    "runtime": { "enum": ["gateway", "placeholder", "adapter", "contained", "raw"] },
+    "runtime": { "enum": ["gateway", "placeholder", "adapter", "minted", "contained", "raw"] },
     "binding": {
       "type": "object",
       "additionalProperties": false,

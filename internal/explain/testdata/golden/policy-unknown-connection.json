@@ -35,6 +35,12 @@
               "why": "connection is not known"
             },
             {
+              "runtime": "minted",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "connection is not known"
+            },
+            {
               "runtime": "contained",
               "status": "unavailable",
               "restricted": false,

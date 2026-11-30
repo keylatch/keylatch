@@ -75,17 +75,19 @@ var runtimes = []string{
 	string(policy.RuntimeGateway),
 	string(policy.RuntimePlaceholder),
 	string(policy.RuntimeAdapter),
+	string(policy.RuntimeMinted),
 	string(policy.RuntimeContained),
 	string(policy.RuntimeRaw),
 }
 
 // requestable lists the runtimes a request may pin.
-var requestable = runtimes[:4]
+var requestable = runtimes[:5]
 
 var residualRisk = map[string]string{
 	string(policy.RuntimeGateway):     "The child holds a scoped, short-lived gateway session token, not the provider key. It can use every action the session allows until the token expires; a misused capability is bounded by scope and audit, not prevented.",
 	string(policy.RuntimePlaceholder): "The child holds a placeholder that Keylatch swaps for the real value only toward the connection's own hosts. A misused capability on those hosts is bounded by scope and audit, not prevented.",
 	string(policy.RuntimeAdapter):     "The child holds a session token that only the adapter accepts, not the database password. It can run every statement the database role allows until the session ends; the role's grants and audit bound that, they do not prevent it.",
+	string(policy.RuntimeMinted):      "The child holds a scoped credential minted for this command, not the stored secret. It can use everything that credential allows until it is revoked or expires; the provider-side policy and audit bound that, they do not prevent it.",
 	string(policy.RuntimeContained):   "The real secret is in the environment of a process Keylatch contains. Code running there can encode the value in ways output masking does not detect, so agent-authored code needs approval.",
 	string(policy.RuntimeRaw):         "The real secret is in an uncontained process running as the user. Anything the child executes can read, store or send it; only a person at a terminal should choose this runtime.",
 }

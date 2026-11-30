@@ -53,6 +53,12 @@
               "why": "runtime adapter is not supported in this build"
             },
             {
+              "runtime": "minted",
+              "status": "unavailable",
+              "restricted": false,
+              "why": "runtime minted is not supported in this build"
+            },
+            {
               "runtime": "contained",
               "status": "allowed",
               "restricted": false,

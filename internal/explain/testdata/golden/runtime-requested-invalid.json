@@ -29,7 +29,7 @@
     "ttl_seconds": null
   },
   "reasons": [
-    "runtime must be one of gateway, placeholder, adapter, contained"
+    "runtime must be one of gateway, placeholder, adapter, minted, contained"
   ],
   "rejected_runtimes": [],
   "residual_risk": "No secret is delivered and no child process is started.",
@@ -39,6 +39,6 @@
   },
   "error": {
     "code": "invalid_request",
-    "message": "runtime must be one of gateway, placeholder, adapter, contained"
+    "message": "runtime must be one of gateway, placeholder, adapter, minted, contained"
   }
 }

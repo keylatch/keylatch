@@ -80,7 +80,7 @@ func newExplainRunCmd() *cobra.Command {
 	}
 	cmd.Flags().String("actor", "", "evaluate as this actor instead of the inferred one")
 	cmd.Flags().String("cwd", "", "evaluate for this working directory (default: current directory)")
-	cmd.Flags().String("runtime", "", "ask about a specific runtime (gateway, placeholder, adapter, contained); never relaxes policy")
+	cmd.Flags().String("runtime", "", "ask about a specific runtime (gateway, placeholder, adapter, minted, contained); never relaxes policy")
 	return cmd
 }
 
