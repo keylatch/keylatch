@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Runtime modes are now exactly five: `gateway`, `placeholder`, `adapter`, `minted` and `contained`. The older runtime names, the delivery tiers D1 to D6 and `--tier` are gone and fail as unknown values. Policy documents use `runtimes` instead of `tiers`, the `presence_for_D6` approval is removed (the human default is `auto`), and audit records and `keylatch explain --json` report `runtime` instead of `tier`. `keylatch proxy up` is removed; npm, pypi and cargo now use `placeholder`. Run `scripts/oneoff/migrate-runtime-names.sh` on existing policy files, then re-sign with `sudo keylatch broker policy push`; upgrade the broker and CLI together.
+- Two policy answers change because the delivery-tier list and the runtime list became one list.
+  - An entry that lists only `runtimes` now allows what it lists in more places. `keylatch call` and the MCP proxy now ask as the `gateway` runtime, and the daemon evaluates the mode it selects instead of no runtime, so an entry that lists `gateway` allows them where it used to deny them.
+  - A former tier list now applies to every request, not only to requests that named a tier. `agent: {allow: true, tiers: [D3]}` used to allow `keylatch call`, because a request with no tier skipped the list; after migration it is `runtimes: [placeholder, minted]` and denies `keylatch call` unless you add `gateway`. The same holds for runs that go straight through the command line.
+  - `scripts/oneoff/migrate-runtime-names.sh` prints a warning for each migrated rule that no longer covers `gateway`, naming the file and the rule.
 
 ### Added
 

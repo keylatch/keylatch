@@ -149,6 +149,18 @@ for f in "${files[@]}"; do
     status=1
     continue
   fi
+  # A rule that had a tiers list is now a runtimes list; keylatch call and the MCP
+  # proxy ask as the gateway runtime, so a rule without gateway no longer allows them.
+  if [[ "$f" == *.yaml || "$f" == *.yml ]]; then inj="$work/in.json"; outj="$work/out.json"; else inj="$f"; outj="$out"; fi
+  jq -r --slurpfile o "$outj" --arg f "$f" '
+    [paths(type == "object" and has("tiers"))]
+    | map(select(.[-2:-1][0] == "callers" or .[-2:-1][0] == "commands"))
+    | .[]
+    | . as $p
+    | ($o[0] | getpath($p)) as $r
+    | select(($r.runtimes? | type) == "array" and (($r.runtimes | index("gateway")) == null))
+    | "\($f): \($p | map(tostring) | join(".")): no longer allows `keylatch call` or the MCP proxy (runtime gateway); add gateway to runtimes if you want them"
+  ' "$inj" >&2 || true
   if cmp -s "$f" "$out" || diff -q <(jq -S . "$f" 2>/dev/null || cat "$f") <(jq -S . "$out" 2>/dev/null || cat "$out") >/dev/null 2>&1; then
     echo "$f: unchanged"
     continue

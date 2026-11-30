@@ -221,9 +221,9 @@ const (
 	// Accepted by the owner: the daemon gates the mode it selects.
 	reasonDaemonRuntimesOnly = "ACCEPTED daemon: the entry lists runtimes; the daemon used to evaluate it with no runtime and deny, and now evaluates the mode it selects"
 	// Follows from call and the MCP proxy naming the gateway runtime.
-	reasonCallRuntimesOnly = "PENDING call and MCP proxy: the entry lists runtimes; the request named no runtime and was denied, and it now names gateway"
+	reasonCallRuntimesOnly = "ACCEPTED call and MCP proxy: the entry lists runtimes; the request named no runtime and was denied, and it now names gateway"
 	// A delivery-tier list became a runtime list.
-	reasonNarrowTierList = "PENDING tier list: the entry's list applied only to requests that named a delivery tier; as a runtime list it applies to every request that names a runtime, and this mode is not on it"
+	reasonNarrowTierList = "ACCEPTED tier list: the entry's list applied only to requests that named a delivery tier; as a runtime list it applies to every request that names a runtime, and this mode is not on it"
 	reasonOther          = "a field other than the allow or deny answer differs"
 )
 
