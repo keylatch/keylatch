@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"crypto/tls"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,5 +153,40 @@ func TestRunRemote_ErrorClassesOfTheClient(t *testing.T) {
 	err = f.run(t, "run", "mach-demo", "--action", "x", "--remote", "127.0.0.1:1", "--machine-key", filepath.Join(t.TempDir(), "absent"))
 	if got := caExitCode(err); got != exitcode.UserError {
 		t.Fatalf("missing key file exit = %d", got)
+	}
+}
+
+func TestRunRemote_ReplyThatIsNotTheListenersAnswer(t *testing.T) {
+	f := newMachineFixture(t)
+	_, key := f.startListener(t, &fakeMachineBackend{}, "apps")
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		want   string
+		code   int
+	}{
+		"not json":           {http.StatusOK, "not json", "unreadable reply (status 200)", exitcode.OperationFailed},
+		"gateway timeout":    {http.StatusGatewayTimeout, `{}`, "Gateway Timeout", exitcode.OperationFailed},
+		"error in a 200":     {http.StatusOK, `{"error":{"code":"odd","message":"refused"}}`, "odd: refused", exitcode.OperationFailed},
+		"unauthorised":       {http.StatusUnauthorized, `{"error":{"code":"unauthenticated","message":"no"}}`, "unauthenticated: no", exitcode.SecurityBlock},
+		"unknown connection": {http.StatusNotFound, `{}`, "Not Found", exitcode.Missing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			prev := remoteHTTP
+			remoteHTTP = func(*tls.Config) *http.Client { return srv.Client() }
+			defer func() { remoteHTTP = prev }()
+			err := f.run(t, "run", "mach-demo", "--action", "list-models", "--remote", srv.Listener.Addr().String(), "--machine-key", key)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if got := caExitCode(err); got != tc.code {
+				t.Fatalf("exit %d, want %d", got, tc.code)
+			}
+		})
 	}
 }
