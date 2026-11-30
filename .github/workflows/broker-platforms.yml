@@ -1,9 +1,13 @@
 name: Broker platforms
 
 # Installs the real system broker on Linux (systemd), macOS and Windows runners
-# and checks it end to end with unsigned builds (the 0.1.0 configuration). The
-# suite is tests/broker (build tag "broker"); a mode is added as its feature
-# is added, and steps that wait for one are named skips there.
+# and checks it end to end with unsigned builds. The suite is tests/broker
+# (build tag "broker"). It covers install, status and upgrade; presence on each
+# platform; adopting a store and running a gateway through the broker; placeholder
+# and adapter runs; that a launched agent is classified as an agent and cannot
+# leave its scope; handle passing for served commands on Windows; service
+# credentials on macOS and Windows; and that the state directory is closed to
+# the user. Tests that cannot run on a hosted runner say why in their skip.
 on:
   push:
     branches: [main]
@@ -17,7 +21,14 @@ on:
       - 'internal/presence/**'
       - 'internal/winprompt/**'
       - 'internal/release/**'
+      - 'internal/control/**'
+      - 'internal/winpipe/**'
+      - 'internal/winpeer/**'
+      - 'internal/callerkind/**'
+      - 'internal/runner/**'
+      - 'internal/policy/**'
       - 'internal/cli/broker_*.go'
+      - 'internal/cli/launch_*'
       - 'packaging/linux/**'
       - 'packaging/macos/**'
       - 'cmd/keylatchd/**'
@@ -44,7 +55,7 @@ permissions:
 
 jobs:
   broker:
-    name: broker (${{ matrix.os }}${{ matrix.signed && ', signed (placeholder)' || '' }})
+    name: broker (${{ matrix.os }}${{ matrix.signed && ', signed build' || '' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     strategy:
