@@ -14,7 +14,7 @@ vi.mock('../lib/api', async (orig) => ({
 
 const approval: Approval = {
   token: 'apv_' + 'a'.repeat(32), connection: 'production', actor: 'agent',
-  capability: 'run:D5', summary: 'Command: ["deploy", "--production"]\nHosts: ["api.example.test"]\nTTL: 5m',
+  capability: 'run:contained', summary: 'Command: ["deploy", "--production"]\nHosts: ["api.example.test"]\nTTL: 5m',
   request_hash: 'request-hash', digest: 'b'.repeat(64), status: 'pending',
   created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 300_000).toISOString(),
 }

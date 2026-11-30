@@ -10,13 +10,16 @@
 // ── Runtime modes ────────────────────────────────────────────────────────────
 
 /**
- * Valid runtime modes for keylatch.
- * "direct_run" and "unrestricted" are intentionally absent from this union.
+ * Valid runtime modes for keylatch: the five user-facing modes.
+ * "raw" is internal and, like "direct_run" and "unrestricted", is intentionally
+ * absent from this union.
  */
 export type RuntimeMode =
-  | 'gateway_typed'
-  | 'gateway_classic'
-  | 'absent'
+  | 'gateway'
+  | 'placeholder'
+  | 'adapter'
+  | 'minted'
+  | 'contained'
 
 // @ts-expect-error -- compile-time guard: 'direct_run' must NOT be assignable to RuntimeMode
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
