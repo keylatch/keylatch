@@ -199,23 +199,25 @@ func SDKBaseURL(tmpl registry.ConnectionTemplate, addr string) string {
 	return base
 }
 
-// sdkBaseURLVar returns the SDK-specific environment variable name for the
-// gateway base URL. Defaults to <PROVIDER>_BASE_URL for unknown providers.
-func sdkBaseURLVar(tmpl registry.ConnectionTemplate) string {
+// sdkBaseURLVar returns the environment variable the provider's SDK reads for
+// its base URL, and whether that redirect is known to work. Only a custom
+// connection's own base URL variable and the SDKs the gateway's end-to-end
+// tests drive (openai, anthropic, openrouter) count. For any other provider no
+// variable is named, because a client such as gh, git or a vendor CLI that
+// reads the key variable would send the session token to the real host.
+func sdkBaseURLVar(tmpl registry.ConnectionTemplate) (string, bool) {
 	if tmpl.Custom != nil && tmpl.Custom.BaseURLEnv != "" {
-		return tmpl.Custom.BaseURLEnv
+		return tmpl.Custom.BaseURLEnv, true
 	}
 	switch tmpl.Provider {
 	case "openai":
-		return "OPENAI_BASE_URL"
+		return "OPENAI_BASE_URL", true
 	case "anthropic":
-		return "ANTHROPIC_BASE_URL"
+		return "ANTHROPIC_BASE_URL", true
 	case "openrouter":
-		return "OPENROUTER_BASE_URL"
-	default:
-		// Convention: <PROVIDER_UPPER>_BASE_URL (e.g. "mistral" → "MISTRAL_BASE_URL")
-		return strings.ToUpper(strings.ReplaceAll(tmpl.Provider, "-", "_")) + "_BASE_URL"
+		return "OPENROUTER_BASE_URL", true
 	}
+	return "", false
 }
 
 // appendOrReplace sets key=value in env, replacing an existing entry if present.

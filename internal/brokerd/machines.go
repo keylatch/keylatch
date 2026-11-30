@@ -336,7 +336,8 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 		src = part.syncStore
 	}
 	// The domain is the certificate's, never the request's.
-	path := connections.SecretFieldPath(rec.Domain, tmpl.Category, c.Connection, tmpl.SecretFields[0].Name)
+	field, _ := tmpl.CredentialField() // a template with no secret field was refused above
+	path := connections.SecretFieldPath(rec.Domain, tmpl.Category, c.Connection, field.Name)
 	cred, _, err := src.Get(ctx, path)
 	if err != nil {
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound

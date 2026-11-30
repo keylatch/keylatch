@@ -40,6 +40,24 @@ func TestGatewayPolicyRequestMatchesGatewayOnlyPolicy(t *testing.T) {
 		}
 	}
 
+	// The functions the call sites use ask with the gateway runtime too.
+	var seen []enforce.Request
+	capture := func(_ context.Context, r enforce.Request) enforce.Decision {
+		seen = append(seen, r)
+		return enforce.Decision{Allow: true}
+	}
+	callPolicyVerdict(context.Background(), capture, "openrouter", "default", callerkind.Agent, "")
+	if err := mcpProxyAuthorize(capture, "openrouter", "default", callerkind.Agent)(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[0].Runtime != "gateway" || seen[1].Runtime != "gateway" || seen[0].Action != callAction {
+		t.Fatalf("call sites asked %+v", seen)
+	}
+	deny := func(context.Context, enforce.Request) enforce.Decision { return enforce.Decision{Reason: "no"} }
+	if mcpProxyAuthorize(deny, "openrouter", "default", callerkind.Agent)(context.Background()) == nil {
+		t.Fatal("a denial must stop the MCP proxy")
+	}
+
 	noRuntime := gatewayPolicyRequest("openrouter", "default", callAction, callerkind.Agent, "")
 	noRuntime.Runtime = ""
 	if d := e.Decide(context.Background(), noRuntime); d.Allow {

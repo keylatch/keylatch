@@ -32,7 +32,7 @@ runtime_support:
 
 capabilities:
   - name: db.query
-    description: Execute SQL queries against a D1 database
+    description: Execute SQL queries against a Cloudflare D1 database
 
 gateway_actions:
   - name: query

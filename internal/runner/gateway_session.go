@@ -28,17 +28,21 @@ type EnvAssign struct {
 // gateway URL, the session token and the runtime name are set. addr is the
 // gateway's host:port, or GatewayAddrPlaceholder.
 //
-// When the template declares SDK routes the child also gets the SDK base URL
-// and the one key variable that holds the template's auth secret carries the
-// session token, because an SDK refuses to start without a key and sends it as
-// its credential header, which the gateway swaps for the real one. The session
-// token is then in OPENAI_API_KEY and the like as well as
-// KEYLATCH_GATEWAY_TOKEN, so a tool that echoes *_API_KEY prints the
-// short-lived session token; the child output guard redacts it from stdout and
-// stderr. Other declared variables (a webhook or signing secret) are stripped
-// and not set. For github the key variable is GITHUB_TOKEN, so gh and git run
-// under the gateway runtime would send the session token to github.com; use
-// the gateway URL for API clients and the placeholder runtime for git and gh.
+// When the template declares SDK routes and the SDK's base-URL variable is
+// known to redirect it (openai, anthropic, openrouter and custom connections),
+// the child also gets that base URL and the one key variable that holds the
+// template's auth secret carries the session token, because an SDK refuses to
+// start without a key and sends it as its credential header, which the gateway
+// swaps for the real one. The session token is then in OPENAI_API_KEY and the
+// like as well as KEYLATCH_GATEWAY_TOKEN, so a tool that echoes *_API_KEY
+// prints the short-lived session token; the child output guard redacts it from
+// stdout and stderr. The auth secret is found from the template's auth
+// placement (see ConnectionTemplate.AuthSecretField); when it cannot be
+// determined no key variable is set. Other declared variables (a webhook or
+// signing secret) are stripped and not set. For every other provider, such as
+// github, no key variable is set to the token, because gh, git and vendor CLIs
+// read those variables and would send the token to the real host; the child
+// uses KEYLATCH_GATEWAY_URL and KEYLATCH_GATEWAY_TOKEN.
 func GatewaySessionEnv(tmpl registry.ConnectionTemplate, addr, jwtStr string) SessionEnv {
 	env := SessionEnv{}
 	for _, rule := range tmpl.InjectionRules {
@@ -46,9 +50,11 @@ func GatewaySessionEnv(tmpl registry.ConnectionTemplate, addr, jwtStr string) Se
 	}
 	env.Set = append(env.Set, EnvAssign{"KEYLATCH_GATEWAY_URL", "http://" + addr})
 	if tmpl.HasSDKRoutes() {
-		env.Set = append(env.Set, EnvAssign{sdkBaseURLVar(tmpl), SDKBaseURL(tmpl, addr)})
-		for _, name := range sdkKeyEnvVars(tmpl) {
-			env.Set = append(env.Set, EnvAssign{name, jwtStr})
+		if baseVar, ok := sdkBaseURLVar(tmpl); ok {
+			env.Set = append(env.Set, EnvAssign{baseVar, SDKBaseURL(tmpl, addr)})
+			for _, name := range sdkKeyEnvVars(tmpl) {
+				env.Set = append(env.Set, EnvAssign{name, jwtStr})
+			}
 		}
 	}
 	return SessionEnv{
@@ -67,16 +73,13 @@ func GatewaySessionEnv(tmpl registry.ConnectionTemplate, addr, jwtStr string) Se
 // webhook signing secret, is stripped and never set to a token. A template that
 // declares no secret fields falls back to the source of its first injection rule.
 func sdkKeyEnvVars(tmpl registry.ConnectionTemplate) []string {
-	var auth string
-	switch {
-	case len(tmpl.SecretFields) > 0:
-		auth = tmpl.SecretFields[0].Name
-	case len(tmpl.InjectionRules) > 0:
-		auth = tmpl.InjectionRules[0].Source
+	auth, ok := tmpl.AuthSecretField()
+	if !ok {
+		return nil
 	}
 	var out []string
 	for _, rule := range tmpl.InjectionRules {
-		if rule.Source == auth {
+		if rule.Source == auth.Name {
 			out = append(out, rule.EnvVar)
 		}
 	}

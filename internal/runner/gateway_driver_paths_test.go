@@ -202,7 +202,8 @@ func TestGatewayDriver_BaseURLVarPerProvider(t *testing.T) {
 	cases := map[string]string{
 		"anthropic":  "ANTHROPIC_BASE_URL",
 		"openrouter": "OPENROUTER_BASE_URL",
-		"my-llm":     "MY_LLM_BASE_URL",
+		// A provider whose SDK is not known to honour a base URL variable gets none.
+		"my-llm": "",
 	}
 	suffix := map[string]string{"openrouter": "/api/v1"}
 	for provider, want := range cases {
@@ -215,6 +216,10 @@ func TestGatewayDriver_BaseURLVarPerProvider(t *testing.T) {
 			Stdin:   strings.NewReader(""),
 		}, registry.ConnectionTemplate{Provider: provider, RuntimeSupport: registry.RuntimeSupport{SDKRoutes: true}})
 		require.NoError(t, err)
+		if want == "" {
+			assert.NotContains(t, out.String(), "/sdk/"+provider, provider)
+			continue
+		}
 		assert.Equal(t, "http://127.0.0.1:18001/sdk/"+provider+suffix[provider], mxEnvOf(out.String())[want], provider)
 	}
 }

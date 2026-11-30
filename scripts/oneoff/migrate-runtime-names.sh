@@ -109,10 +109,16 @@ def rec:
   elif type == "object" then
     with_entries(.value |= rec)
     | (if (.llm_sessions? | type) == "object" then .llm_sessions |= lls else . end)
-    | fixrules | fixapproval
+    | fixapproval
   elif type == "string" then mode
   else . end;
-rec
+# fixrules runs only at the document root, and for the one-file import form on
+# its defaults and on each connection; it is never applied at any other depth.
+def fixroot:
+  fixrules
+  | (if (.defaults? | type) == "object" then .defaults |= fixrules else . end)
+  | (if (.connections? | type) == "object" then .connections |= map_values(if type == "object" then fixrules else . end) else . end);
+rec | fixroot
 JQ
 
 jqrun() { # jqrun in out
@@ -131,7 +137,7 @@ for f in "${files[@]}"; do
       if yq_ok; then
         yq -o=json '.' "$f" >"$work/in.json"
         jqrun "$work/in.json" "$work/out.json"
-        yq -P '.' "$work/out.json" >"$out"
+        yq -p=json -o=yaml '.' "$work/out.json" >"$out"
       else
         echo "$f: skipped, YAML files need yq (mikefarah)" >&2
         status=1
@@ -153,13 +159,20 @@ for f in "${files[@]}"; do
   # proxy ask as the gateway runtime, so a rule without gateway no longer allows them.
   if [[ "$f" == *.yaml || "$f" == *.yml ]]; then inj="$work/in.json"; outj="$work/out.json"; else inj="$f"; outj="$out"; fi
   jq -r --slurpfile o "$outj" --arg f "$f" '
-    [paths(type == "object" and has("tiers"))]
-    | map(select(.[-2:-1][0] == "callers" or .[-2:-1][0] == "commands"))
+    def anchored:
+      (if .[0] == "defaults" then .[1:] elif .[0] == "connections" then .[2:] else . end)
+      | length == 2 and (.[0] == "callers" or .[0] == "commands");
+    . as $in
+    | [paths(type == "object" and has("tiers")) | select(anchored)]
     | .[]
     | . as $p
+    | ($p | map(tostring) | join(".")) as $name
+    | ($in | getpath($p)) as $was
     | ($o[0] | getpath($p)) as $r
-    | select(($r.runtimes? | type) == "array" and (($r.runtimes | index("gateway")) == null))
-    | "\($f): \($p | map(tostring) | join(".")): no longer allows `keylatch call` or the MCP proxy (runtime gateway); add gateway to runtimes if you want them"
+    | (if $was.tiers == [] then "\($f): \($name): an empty tiers list became runtimes [minted]; the rule now allows only minted, which fails safe" else empty end),
+      (if ($r.runtimes? | type) == "array" and (($r.runtimes | index("gateway")) == null)
+       then "\($f): \($name): no longer allows `keylatch call` or the MCP proxy (runtime gateway); add gateway to runtimes if you want them"
+       else empty end)
   ' "$inj" >&2 || true
   if cmp -s "$f" "$out" || diff -q <(jq -S . "$f" 2>/dev/null || cat "$f") <(jq -S . "$out" 2>/dev/null || cat "$out") >/dev/null 2>&1; then
     echo "$f: unchanged"

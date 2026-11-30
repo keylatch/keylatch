@@ -7,7 +7,11 @@
 // verification.
 package registry
 
-import "github.com/keylatch/keylatch/internal/template"
+import (
+	"strings"
+
+	"github.com/keylatch/keylatch/internal/template"
+)
 
 // TrustLevel classifies the provenance of a provider template.
 type TrustLevel int
@@ -367,6 +371,53 @@ func GetTrustLevel(provider string) (TrustLevel, error) {
 		return 0, err
 	}
 	return t.TrustLevel, nil
+}
+
+// AuthSecretField names the secret field that the template's auth placement
+// sends: the field of the slot that sits where auth_placement says (the same
+// header or query name, or a basic credential). With no such slot the field is
+// known only when the template has exactly one secret field. It reports false
+// when it cannot be determined, and callers must then treat the template as
+// having no auth secret rather than guess.
+func (t ConnectionTemplate) AuthSecretField() (SecretField, bool) {
+	find := func(name string) (SecretField, bool) {
+		for _, f := range t.SecretFields {
+			if f.Name == name {
+				return f, true
+			}
+		}
+		return SecretField{}, false
+	}
+	for _, s := range t.Slots {
+		if string(s.In) != t.AuthPlacement.In {
+			continue
+		}
+		if s.In != SlotBasic && !strings.EqualFold(s.Name, t.AuthPlacement.Name) {
+			continue
+		}
+		if f, ok := find(s.Field); ok {
+			return f, true
+		}
+	}
+	if len(t.SecretFields) == 1 {
+		return t.SecretFields[0], true
+	}
+	return SecretField{}, false
+}
+
+// CredentialField is the secret field that `keylatch call` and the machine
+// gateway read to authenticate a request: the auth secret when it can be
+// determined, else the first secret field. Unlike AuthSecretField it does not
+// fail closed, because reading the stored credential for an action does not
+// hand it to a child process.
+func (t ConnectionTemplate) CredentialField() (SecretField, bool) {
+	if f, ok := t.AuthSecretField(); ok {
+		return f, true
+	}
+	if len(t.SecretFields) > 0 {
+		return t.SecretFields[0], true
+	}
+	return SecretField{}, false
 }
 
 // HasSDKRoutes reports whether the gateway mounts SDK routes for the

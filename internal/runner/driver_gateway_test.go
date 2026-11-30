@@ -31,7 +31,8 @@ func (m *mockGatewayServer) Running() bool { return m.running }
 // sdkTmpl returns a minimal OpenAI ConnectionTemplate that declares SDK routes.
 func sdkTmpl() registry.ConnectionTemplate {
 	return registry.ConnectionTemplate{
-		Provider: "openai",
+		Provider:     "openai",
+		SecretFields: []registry.SecretField{{Name: "api_key", EnvVar: "OPENAI_API_KEY"}},
 		RuntimeSupport: registry.RuntimeSupport{
 			Preferred: registry.RuntimeGateway,
 			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
