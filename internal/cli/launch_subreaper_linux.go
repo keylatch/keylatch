@@ -80,6 +80,6 @@ func reapZombies(main int) int {
 // pointer-sized union that holds it.
 func siginfoPID(info *unix.Siginfo) int {
 	off := (3*4 + int(unsafe.Sizeof(uintptr(0))) - 1) &^ (int(unsafe.Sizeof(uintptr(0))) - 1)
-	raw := unsafe.Slice((*byte)(unsafe.Pointer(info)), unsafe.Sizeof(*info))
-	return int(int32(binary.NativeEndian.Uint32(raw[off:])))
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(info)), unsafe.Sizeof(*info)) //nolint:gosec // G103: x/sys/unix has no accessor for si_pid; the slice covers exactly the struct
+	return int(int32(binary.NativeEndian.Uint32(raw[off:])))                 //nolint:gosec // G115: si_pid is a pid_t (int32); this reads its bits
 }

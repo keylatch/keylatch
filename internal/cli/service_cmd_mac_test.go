@@ -164,7 +164,7 @@ func TestMacEnrollCreatesTheServiceThenTheBrokerThenLoadsIt(t *testing.T) {
 		t.Fatalf("enroll: %v\n%s", err, f.out)
 	}
 	created, asked, loaded := m.index("dscl -create /Users/_kl_svc_worker UniqueID"), m.index("broker enroll worker.service"), m.index("launchctl bootstrap")
-	if created < 0 || asked < 0 || loaded < 0 || !(created < asked && asked < loaded) {
+	if created < 0 || asked < 0 || loaded < 0 || created >= asked || asked >= loaded {
 		t.Fatalf("order = %v", m.events)
 	}
 	if m.index("write plist") > asked {
@@ -298,7 +298,7 @@ func TestMacRevokeRemovesTheAccountAndTheLaunchDaemon(t *testing.T) {
 	if err := f.run(t, "revoke", "app-db"); err != nil {
 		t.Fatalf("revoke: %v\n%s", err, f.out)
 	}
-	if !(m.index("broker revoke") < m.index("launchctl bootout") && m.index("launchctl bootout") < m.index("rm plist")) {
+	if m.index("broker revoke") >= m.index("launchctl bootout") || m.index("launchctl bootout") >= m.index("rm plist") {
 		t.Fatalf("order = %v", m.events)
 	}
 	if len(m.accounts) != 0 {
