@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -79,4 +80,115 @@ func TestWrapperScriptRunsTheAgentThroughKeylatch(t *testing.T) {
 	s := wrapperScript("/opt/kl dir/keylatch", "codex")
 	require.Contains(t, s, wrapperMarker)
 	require.Contains(t, s, "run --agent codex --")
+}
+
+func TestWrapperNeverReplacesTheHarness(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("scripts")
+	}
+	d, _ := harness.Resolve("claude-code")
+	name := d.Executables[0]
+	body := "\x7fELF real harness binary\x00\x01"
+
+	t.Run("harness in the wrapper directory", func(t *testing.T) {
+		home := t.TempDir()
+		require.NoError(t, os.MkdirAll(wrapperDir(home), 0o755))
+		real := writeExecutable(t, wrapperDir(home), name, body)
+		plan := planWrapper(d, "/usr/bin/keylatch", home, real)
+		require.NotEmpty(t, plan.skip)
+		require.Empty(t, plan.oldTxt, "a binary is never shown as a diff")
+		require.Error(t, plan.apply(real))
+		got, err := os.ReadFile(real)
+		require.NoError(t, err)
+		require.Equal(t, body, string(got))
+	})
+
+	t.Run("wrapper path is a symlink to the harness", func(t *testing.T) {
+		home, elsewhere := t.TempDir(), t.TempDir()
+		require.NoError(t, os.MkdirAll(wrapperDir(home), 0o755))
+		real := writeExecutable(t, elsewhere, name, body)
+		link := filepath.Join(wrapperDir(home), name)
+		require.NoError(t, os.Symlink(real, link))
+		plan := planWrapper(d, "/usr/bin/keylatch", home, real)
+		require.NotEmpty(t, plan.skip)
+		require.Empty(t, plan.oldTxt)
+		require.Error(t, plan.apply(real))
+		got, err := os.ReadFile(real)
+		require.NoError(t, err)
+		require.Equal(t, body, string(got))
+	})
+
+	t.Run("a foreign file is not overwritten", func(t *testing.T) {
+		home, elsewhere := t.TempDir(), t.TempDir()
+		require.NoError(t, os.MkdirAll(wrapperDir(home), 0o755))
+		real := writeExecutable(t, elsewhere, name, body)
+		other := writeExecutable(t, wrapperDir(home), name, "#!/bin/sh\necho mine\n")
+		plan := planWrapper(d, "/usr/bin/keylatch", home, real)
+		require.NotEmpty(t, plan.skip)
+		require.Error(t, plan.apply(real))
+		got, _ := os.ReadFile(other)
+		require.Equal(t, "#!/bin/sh\necho mine\n", string(got))
+	})
+
+	t.Run("a wrapper of ours is replaced through a rename", func(t *testing.T) {
+		home, elsewhere := t.TempDir(), t.TempDir()
+		require.NoError(t, os.MkdirAll(wrapperDir(home), 0o755))
+		real := writeExecutable(t, elsewhere, name, body)
+		old := writeExecutable(t, wrapperDir(home), name, wrapperScript("/old/keylatch", d.ID))
+		plan := planWrapper(d, "/usr/bin/keylatch", home, real)
+		require.Empty(t, plan.skip)
+		require.Contains(t, plan.oldTxt, "/old/keylatch")
+		require.NoError(t, plan.apply(real))
+		got, _ := os.ReadFile(old)
+		require.Contains(t, string(got), "/usr/bin/keylatch")
+		entries, _ := os.ReadDir(wrapperDir(home))
+		require.Len(t, entries, 1, "no temp file is left behind")
+	})
+}
+
+func TestFindRealExecutableSkipsEmptyAndRelativePATHEntries(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("scripts")
+	}
+	isolatedLaunchEnv(t)
+	cwd := t.TempDir()
+	writeExecutable(t, cwd, "claude", "#!/bin/sh\nexit 0\n")
+	t.Chdir(cwd)
+	t.Setenv("PATH", string(os.PathListSeparator)+"."+string(os.PathListSeparator)+"bin")
+	d, _ := harness.Resolve("claude-code")
+	_, err := resolveAgentExecutable(llmcontext.DefaultLookup, d)
+	require.Error(t, err)
+
+	require.NoError(t, writeAgentRecord(llmcontext.DefaultLookup, map[string]string{"claude-code": "claude"}))
+	_, err = resolveAgentExecutable(llmcontext.DefaultLookup, d)
+	require.Error(t, err, "a relative recorded path is not trusted")
+}
+
+func TestAliasBodyIsSingleQuoted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	self := "/opt/$HOME/`id`/\"k\\l'n/keylatch"
+	t.Setenv("SHELL", "/bin/bash")
+	line := detectShellProfile("/home/u").alias("claude", self, "claude-code")
+	require.True(t, strings.HasPrefix(line, "alias claude='"))
+	body := strings.TrimPrefix(line, "alias claude=")
+	// The shell expands the alias word to the body text, then reads the body as a command line.
+	words, err := exec.Command("sh", "-c", `body=`+body+`; eval "set -- $body"; printf '%s\n' "$@"`).Output()
+	require.NoError(t, err)
+	require.Equal(t, self+"\nrun\n--agent\nclaude-code\n--\n", string(words))
+}
+
+func TestFishAliasQuoting(t *testing.T) {
+	t.Setenv("SHELL", "/usr/bin/fish")
+	line := detectShellProfile("/home/u").alias("claude", `/a b/it's\k/keylatch`, "claude-code")
+	require.Equal(t, `alias claude '\'/a b/it\\\'s\\\\k/keylatch\' run --agent claude-code --'`, line)
+}
+
+func TestWindowsWrapperEscapesPercentAndQuote(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the cmd wrapper is written on Windows")
+	}
+	s := wrapperScript(`C:\100%\k"x\keylatch.exe`, "codex")
+	require.Contains(t, s, `C:\100%%\k""x\keylatch.exe`)
 }

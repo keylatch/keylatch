@@ -74,6 +74,9 @@ func isExecutableFile(path string) bool {
 // Keylatch wrote itself, so it returns the harness and never a wrapper.
 func findRealExecutable(names []string) (string, bool) {
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
 		for _, name := range names {
 			candidates := []string{filepath.Join(dir, name)}
 			if runtime.GOOS == "windows" {
@@ -96,7 +99,7 @@ func findRealExecutable(names []string) (string, bool) {
 // path `setup agent` recorded when it still names a real executable, else the
 // first real match on PATH.
 func resolveAgentExecutable(env llmcontext.Lookup, d harness.Descriptor) (string, error) {
-	if p := readAgentRecord(env)[d.ID]; p != "" && isExecutableFile(p) && !isAgentWrapper(p) {
+	if p := readAgentRecord(env)[d.ID]; filepath.IsAbs(p) && isExecutableFile(p) && !isAgentWrapper(p) {
 		return p, nil
 	}
 	if p, ok := findRealExecutable(d.Executables); ok {
@@ -117,11 +120,11 @@ func detectShellProfile(home string) shellProfile {
 	switch {
 	case shell == "zsh":
 		return shellProfile{"zsh", filepath.Join(home, ".zshrc"), func(n, s, id string) string {
-			return fmt.Sprintf("alias %s=\"%s run --agent %s --\"", n, shQuote(s), id)
+			return fmt.Sprintf("alias %s=%s", n, shQuote(shQuote(s)+" run --agent "+id+" --"))
 		}}
 	case shell == "fish":
 		return shellProfile{"fish", filepath.Join(home, ".config", "fish", "config.fish"), func(n, s, id string) string {
-			return fmt.Sprintf("alias %s \"%s run --agent %s --\"", n, shQuote(s), id)
+			return fmt.Sprintf("alias %s %s", n, fishQuote(fishQuote(s)+" run --agent "+id+" --"))
 		}}
 	case runtime.GOOS == "windows" || shell == "pwsh" || shell == "powershell":
 		file := filepath.Join(home, "Documents", "PowerShell", "Microsoft.PowerShell_profile.ps1")
@@ -133,7 +136,7 @@ func detectShellProfile(home string) shellProfile {
 		}}
 	}
 	return shellProfile{"bash", filepath.Join(home, ".bashrc"), func(n, s, id string) string {
-		return fmt.Sprintf("alias %s=\"%s run --agent %s --\"", n, shQuote(s), id)
+		return fmt.Sprintf("alias %s=%s", n, shQuote(shQuote(s)+" run --agent "+id+" --"))
 	}}
 }
 
@@ -206,6 +209,7 @@ func wrapperPath(home, exeName string) string {
 
 func wrapperScript(self, id string) string {
 	if runtime.GOOS == "windows" {
+		self = strings.NewReplacer("%", "%%", `"`, `""`).Replace(self)
 		return fmt.Sprintf("@echo off\r\nrem %s\r\n\"%s\" run --agent %s -- %%*\r\n", wrapperMarker, self, id)
 	}
 	return fmt.Sprintf("#!/bin/sh\n# %s\nexec '%s' run --agent %s -- \"$@\"\n", wrapperMarker, strings.ReplaceAll(self, "'", `'\''`), id)
@@ -217,30 +221,89 @@ type agentLauncherPlan struct {
 	file   string
 	oldTxt string
 	newTxt string
+	// skip is why the plan must not be offered; empty when it can be applied.
+	skip string
 }
 
 func planAlias(d harness.Descriptor, self, home string) agentLauncherPlan {
 	p := detectShellProfile(home)
 	old, _ := os.ReadFile(p.file)
 	line := p.alias(d.Executables[0], self, d.ID)
-	return agentLauncherPlan{"alias", p.file, string(old), withBlock(string(old), d.ID, managedBlock(d.ID, line))}
+	return agentLauncherPlan{"alias", p.file, string(old), withBlock(string(old), d.ID, managedBlock(d.ID, line)), ""}
 }
 
-func planWrapper(d harness.Descriptor, self, home string) agentLauncherPlan {
+// samePath reports whether a and b name the same file, through symlinks too.
+func samePath(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA == nil && errB == nil && ra == rb {
+		return true
+	}
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
+// wrapperBlocker says why a wrapper cannot be written at file, or "" when it
+// can: the real harness may sit there, or any file that is not a wrapper of ours.
+func wrapperBlocker(file, real string) string {
+	if samePath(file, real) {
+		return file + " is the harness itself"
+	}
+	info, err := os.Lstat(file)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return ""
+	case err != nil:
+		return err.Error()
+	case info.Mode()&os.ModeSymlink != 0, !info.Mode().IsRegular():
+		return file + " is not a plain file Keylatch wrote"
+	case !isAgentWrapper(file):
+		return file + " exists and is not a Keylatch wrapper"
+	}
+	return ""
+}
+
+func planWrapper(d harness.Descriptor, self, home, real string) agentLauncherPlan {
 	file := wrapperPath(home, d.Executables[0])
-	old, _ := os.ReadFile(file)
-	return agentLauncherPlan{"wrapper", file, string(old), wrapperScript(self, d.ID)}
+	plan := agentLauncherPlan{kind: "wrapper", file: file, newTxt: wrapperScript(self, d.ID)}
+	if plan.skip = wrapperBlocker(file, real); plan.skip == "" {
+		old, _ := os.ReadFile(file)
+		plan.oldTxt = string(old)
+	}
+	return plan
 }
 
-func (p agentLauncherPlan) apply() error {
+func (p agentLauncherPlan) apply(real string) error {
 	if err := os.MkdirAll(filepath.Dir(p.file), 0o750); err != nil {
 		return err
 	}
-	mode := os.FileMode(0o600)
-	if p.kind == "wrapper" {
-		mode = 0o700
+	if p.kind != "wrapper" {
+		return os.WriteFile(p.file, []byte(p.newTxt), 0o600)
 	}
-	return os.WriteFile(p.file, []byte(p.newTxt), mode)
+	if why := wrapperBlocker(p.file, real); why != "" {
+		return errors.New(why)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(p.file), ".keylatch-wrapper-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.WriteString(p.newTxt); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o700); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), p.file)
 }
 
 func pathBefore(dir, real string) bool {
@@ -261,6 +324,10 @@ func pathBefore(dir, real string) bool {
 func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) error {
 	env := llmcontext.DefaultLookup
 	out, errOut := c.OutOrStdout(), c.ErrOrStderr()
+	if llmcontext.IsLLMSession(env) {
+		fmt.Fprintln(errOut, "  Not offering a launcher inside an agent session; run this from your own terminal.")
+		return nil
+	}
 	real, ok := findRealExecutable(d.Executables)
 	if !ok {
 		fmt.Fprintf(errOut, "  %s is not on PATH; start it with: keylatch run --agent %s\n", d.Executables[0], d.ID)
@@ -277,12 +344,16 @@ func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) err
 	if abs, e := filepath.Abs(self); e == nil {
 		self = abs
 	}
-	alias, wrapper := planAlias(d, self, home), planWrapper(d, self, home)
+	alias, wrapper := planAlias(d, self, home), planWrapper(d, self, home, real)
 	fmt.Fprintf(out, "\nStart %s through Keylatch so every session is classified as an agent.\n", d.ID)
 	fmt.Fprintf(out, "Real executable: %s (recorded; the launcher never resolves itself)\n", real)
 	fmt.Fprintf(out, "\nAlias (interactive shells only):\n%s\n", unifiedAdd(alias.file, alias.oldTxt, alias.newTxt))
-	fmt.Fprintf(out, "Wrapper on PATH (also IDE extensions and launchers):\n%s\n", unifiedAdd(wrapper.file, wrapper.oldTxt, wrapper.newTxt))
-	if !pathBefore(wrapperDir(home), real) {
+	if wrapper.skip != "" {
+		fmt.Fprintf(out, "No wrapper on PATH offered: %s.\n", wrapper.skip)
+	} else {
+		fmt.Fprintf(out, "Wrapper on PATH (also IDE extensions and launchers):\n%s\n", unifiedAdd(wrapper.file, wrapper.oldTxt, wrapper.newTxt))
+	}
+	if wrapper.skip == "" && !pathBefore(wrapperDir(home), real) {
 		fmt.Fprintf(out, "Note: %s is not before %s on PATH, so a wrapper would not shadow the real %s.\n", wrapperDir(home), filepath.Dir(real), d.Executables[0])
 	}
 	if dryRun {
@@ -292,13 +363,17 @@ func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) err
 		fmt.Fprintln(out, "Not changing anything: no terminal to confirm on. Start it with: keylatch run --agent "+d.ID)
 		return nil
 	}
-	fmt.Fprint(out, "Add [a]lias, [w]rapper, or [n]o? ")
+	if wrapper.skip != "" {
+		fmt.Fprint(out, "Add [a]lias or [n]o? ")
+	} else {
+		fmt.Fprint(out, "Add [a]lias, [w]rapper, or [n]o? ")
+	}
 	answer := strings.ToLower(strings.TrimSpace(readLine()))
 	var plan agentLauncherPlan
 	switch {
 	case strings.HasPrefix(answer, "a"):
 		plan = alias
-	case strings.HasPrefix(answer, "w"):
+	case strings.HasPrefix(answer, "w") && wrapper.skip == "":
 		plan = wrapper
 	default:
 		fmt.Fprintln(out, "Left as is. Start it with: keylatch run --agent "+d.ID)
@@ -309,7 +384,7 @@ func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) err
 	if err := writeAgentRecord(env, rec); err != nil {
 		return NewInternalError("record the %s path: %v", d.ID, err)
 	}
-	if err := plan.apply(); err != nil {
+	if err := plan.apply(real); err != nil {
 		return NewInternalError("write %s: %v", plan.file, err)
 	}
 	fmt.Fprintf(out, "Wrote %s. Open a new shell for it to take effect.\n", plan.file)
@@ -360,4 +435,9 @@ func removeAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) er
 // shQuote quotes s for a POSIX shell word.
 func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// fishQuote quotes s as a fish single-quoted word.
+func fishQuote(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
 }
