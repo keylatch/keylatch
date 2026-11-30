@@ -5,7 +5,7 @@ Priority: optional
 Architecture: amd64
 Installed-Size: 32000
 Depends: libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libappindicator3-1, libayatana-appindicator3-1
-Maintainer: Keylatch Contributors <hello@keylatch.app>
+Maintainer: Keylatch Contributors <hello@keylatch.dev>
 Homepage: https://keylatch.dev
 Description: Secure credential gateway for AI coding tools
  Keylatch controls how AI coding tools access your API keys and secrets.
