@@ -161,3 +161,16 @@ func TestRewrapUndoesTheNewKeyringItemWhenTheKeyringCannotBeWritten(t *testing.T
 	assert.Equal(t, "age-env", f.header(t).KEKType)
 	assert.Equal(t, "sk-test-secret-value", f.readSecret(t, f.kekFromStore(t)))
 }
+
+func TestRewrapOfAPassphraseKeyringNeedsATerminalForTheCurrentPassphrase(t *testing.T) {
+	f := plaintextInstall(t)
+	withInteractiveStdin(t, true)
+	withHiddenAnswers(t, "a sufficiently long passphrase")
+	_, err := runCLI(t, "config", "keys", "rotate", "--to", "passphrase")
+	require.NoError(t, err)
+
+	withInteractiveStdin(t, false)
+	_, err = runCLI(t, "config", "keys", "rotate", "--to", "keystore")
+	require.ErrorIs(t, err, file.ErrPassphraseNeedsTerminal)
+	assert.Equal(t, "passphrase", f.header(t).KEKType)
+}

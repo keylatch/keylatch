@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -119,4 +121,23 @@ func TestOpenBrokerImportStoreReportsAListThatFails(t *testing.T) {
 	_, err = openBrokerImportStore(llmcontext.DefaultLookup)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list refused")
+}
+
+func TestMigrateInventoryReportsASourceThatFails(t *testing.T) {
+	dir := t.TempDir()
+	mapFile := filepath.Join(dir, "ss.yaml")
+	require.NoError(t, os.WriteFile(mapFile, []byte("version: 1\nsources:\n  - {type: secret-service, namespace: apps, service: keylatch-test}\n"), 0o600))
+	prev := migrateEnv
+	migrateEnv = func() migrate.Env {
+		return migrate.Env{Home: dir, GOOS: runtime.GOOS, Run: func(context.Context, string, ...string) ([]byte, error) {
+			return nil, errors.New("secret-tool crashed")
+		}}
+	}
+	t.Cleanup(func() { migrateEnv = prev })
+
+	r := cdExec(t, newMigrateInventoryCmd(), nil, "--map", mapFile)
+	require.Error(t, r.e)
+	assert.Equal(t, exitcode.OperationFailed, codedOf(r.e))
+	assert.Contains(t, r.e.Error(), "secret-tool crashed")
+	assert.NotContains(t, r.out, "apps/")
 }
