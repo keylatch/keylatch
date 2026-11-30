@@ -229,6 +229,7 @@ func brokerOps() map[brokerapi.Op]opCase {
 		brokerapi.OpPresenceBegin:   {why: "is the prompt itself: the human answers it, the proof is bound to the request"},
 		brokerapi.OpStatus:          {why: "version, key id, counts"},
 		brokerapi.OpSecretList:      {why: "paths and versions, never values"},
+		brokerapi.OpConnectionMeta:  {why: "a connection's provider, account and field names, never a value; TestConnectionMetaNeverCarriesAValue"},
 		brokerapi.OpPolicyCheck:     {why: "verification state of the stored policy"},
 		brokerapi.OpPolicyExport:    {why: "the signed policy files, which the user's agents can read from the config anyway"},
 		brokerapi.OpAuditHead:       {why: "hash and count of the audit chain"},

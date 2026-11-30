@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -42,6 +43,12 @@ import (
 type dispatchedStore struct {
 	cfg config.Config
 	env llmcontext.Lookup
+	// brokerPaths is the set of paths the broker holds for this user, listed
+	// once on the first metadata read and kept current by this store's own
+	// writes. A metadata read for a path not in it is answered here, so a
+	// command that looks for every provider's record asks the broker only for
+	// the ones that exist.
+	brokerPaths map[string]bool
 }
 
 // CustomTemplates returns the lookup that builds a custom connection's
@@ -88,11 +95,21 @@ func (s *dispatchedStore) broker() (brokerCaller, bool, error) {
 }
 
 func (s *dispatchedStore) Get(ctx context.Context, path string) ([]byte, backend.Meta, error) {
-	if _, ok, err := s.broker(); ok || err != nil {
-		if err == nil {
-			err = errBrokerRead
+	if bc, ok, err := s.broker(); ok || err != nil {
+		if err != nil {
+			return nil, backend.Meta{}, err
 		}
-		return nil, backend.Meta{}, err
+		if brokerapi.IsConnectionMetaPath(path) {
+			held, err := s.brokerHolds(bc, path)
+			if err != nil {
+				return nil, backend.Meta{}, err
+			}
+			if !held {
+				return nil, backend.Meta{}, backend.ErrNotFound
+			}
+			return brokerConnectionMeta(bc, path)
+		}
+		return nil, backend.Meta{}, errBrokerRead
 	}
 	b, err := dispatch.Select(ctx, s.cfg, s.env)
 	if err != nil {
@@ -101,13 +118,59 @@ func (s *dispatchedStore) Get(ctx context.Context, path string) ([]byte, backend
 	return b.Get(ctx, path)
 }
 
+// brokerHolds reports whether the broker holds path for this user, listing the
+// user's paths on first use.
+func (s *dispatchedStore) brokerHolds(bc brokerCaller, path string) (bool, error) {
+	if s.brokerPaths == nil {
+		resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpSecretList})
+		if err != nil {
+			return false, err
+		}
+		if !resp.OK {
+			return false, brokerFailure("list", resp)
+		}
+		s.brokerPaths = make(map[string]bool, len(resp.Entries))
+		for _, e := range resp.Entries {
+			s.brokerPaths[e.Path] = true
+		}
+	}
+	return s.brokerPaths[path], nil
+}
+
+// brokerConnectionMeta reads a connection's metadata record from the broker,
+// the one record the broker answers a read of: names and states, never a
+// value. It comes back in the JSON shape connections stores, so connection
+// add, list and status read it as they read the in-user record.
+func brokerConnectionMeta(bc brokerCaller, path string) ([]byte, backend.Meta, error) {
+	resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpConnectionMeta, Path: path})
+	if err != nil {
+		return nil, backend.Meta{}, err
+	}
+	if !resp.OK || resp.Connection == nil {
+		if resp.Code == brokerapi.CodeNotFound {
+			return nil, backend.Meta{}, backend.ErrNotFound
+		}
+		return nil, backend.Meta{}, brokerFailure("connection metadata", resp)
+	}
+	b, err := json.Marshal(resp.Connection)
+	if err != nil {
+		return nil, backend.Meta{}, err
+	}
+	return b, backend.Meta{Path: path, Backend: "broker"}, nil
+}
+
 func (s *dispatchedStore) Set(ctx context.Context, path string, value []byte, meta backend.Meta) error {
 	if bc, ok, err := s.broker(); ok || err != nil {
 		if err != nil {
 			return err
 		}
-		_, err = brokerPrivileged(bc, "set", brokerapi.Request{Op: brokerapi.OpSecretSet, Path: path, Value: value})
-		return err
+		if _, err = brokerPrivileged(bc, "set", brokerapi.Request{Op: brokerapi.OpSecretSet, Path: path, Value: value}); err != nil {
+			return err
+		}
+		if s.brokerPaths != nil {
+			s.brokerPaths[path] = true
+		}
+		return nil
 	}
 	b, err := dispatch.Select(ctx, s.cfg, s.env)
 	if err != nil {
@@ -148,8 +211,11 @@ func (s *dispatchedStore) Delete(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
-		_, err = brokerPrivileged(bc, "delete", brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: path})
-		return err
+		if _, err = brokerPrivileged(bc, "delete", brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: path}); err != nil {
+			return err
+		}
+		delete(s.brokerPaths, path)
+		return nil
 	}
 	b, err := dispatch.Select(ctx, s.cfg, s.env)
 	if err != nil {

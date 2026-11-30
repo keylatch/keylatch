@@ -115,6 +115,8 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 		return a.deleteSecret(ctx, res, req)
 	case brokerapi.OpSecretList:
 		return a.listSecrets(ctx)
+	case brokerapi.OpConnectionMeta:
+		return a.connectionMeta(ctx, req)
 	case brokerapi.OpPolicyCheck:
 		st := a.p.policy.Verify()
 		return brokerapi.Response{OK: true, Policy: &st}
@@ -303,6 +305,25 @@ func (a *admin) listSecrets(ctx context.Context) brokerapi.Response {
 		out = append(out, brokerapi.Entry{Path: e.Path, Version: e.Version})
 	}
 	return brokerapi.Response{OK: true, Entries: out}
+}
+
+// connectionMeta answers with one connection's metadata record. The stored
+// bytes are decoded into the allowlisted record and wiped; only the decoded
+// record is sent, so no value crosses even if one sits at a metadata path.
+func (a *admin) connectionMeta(ctx context.Context, req brokerapi.Request) brokerapi.Response {
+	raw, _, err := a.p.store.Get(ctx, req.Path)
+	defer clear(raw)
+	switch {
+	case errors.Is(err, backend.ErrNotFound):
+		return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no connection metadata at %s", req.Path))
+	case err != nil:
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
+	}
+	m, err := brokerapi.DecodeConnectionMeta(req.Path, raw)
+	if err != nil {
+		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+	}
+	return brokerapi.Response{OK: true, Connection: &m}
 }
 
 func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req brokerapi.Request, apply func() error) brokerapi.Response {

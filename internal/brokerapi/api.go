@@ -25,15 +25,18 @@ type Op string
 
 // Broker operations.
 const (
-	OpStatus          Op = "broker.status"
-	OpPresenceBegin   Op = "presence.begin"
-	OpPolicyAccept    Op = "policy.accept"
-	OpPolicyImport    Op = "policy.import"
-	OpPolicyExport    Op = "policy.export"
-	OpPolicyCheck     Op = "policy.check"
-	OpSecretSet       Op = "secret.set"
-	OpSecretDelete    Op = "secret.delete"
-	OpSecretList      Op = "secret.list"
+	OpStatus        Op = "broker.status"
+	OpPresenceBegin Op = "presence.begin"
+	OpPolicyAccept  Op = "policy.accept"
+	OpPolicyImport  Op = "policy.import"
+	OpPolicyExport  Op = "policy.export"
+	OpPolicyCheck   Op = "policy.check"
+	OpSecretSet     Op = "secret.set"
+	OpSecretDelete  Op = "secret.delete"
+	OpSecretList    Op = "secret.list"
+	// OpConnectionMeta returns one connection's metadata record: what the
+	// connection is and which fields it holds, never a value.
+	OpConnectionMeta  Op = "connection.meta"
 	OpAuditHead       Op = "audit.head"
 	OpMigrateImport   Op = "migrate.import"
 	OpMigrateSources  Op = "migrate.import_sources"
@@ -58,7 +61,7 @@ const (
 
 var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
-	OpSecretSet, OpSecretDelete, OpSecretList, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
+	OpSecretSet, OpSecretDelete, OpSecretList, OpConnectionMeta, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
 	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
@@ -182,6 +185,8 @@ type Response struct {
 	Service   *ServiceResult  `json:"service,omitempty"`
 	Machine   *MachineResult  `json:"machine,omitempty"`
 	Approvals []ApprovalEntry `json:"approvals,omitempty"`
+
+	Connection *ConnectionMeta `json:"connection,omitempty"`
 }
 
 // Proof is what the daemon hands back once the human approved a request.
@@ -323,6 +328,13 @@ func (r Request) Validate() error {
 		}
 	case OpSecretDelete:
 		return validPath(r.Path)
+	case OpConnectionMeta:
+		if err := validPath(r.Path); err != nil {
+			return err
+		}
+		if !IsConnectionMetaPath(r.Path) {
+			return errors.New("connection.meta takes a connection's metadata path: <namespace>/<category>/<provider>/meta")
+		}
 	case OpPolicyAccept:
 		if len(r.Base) > 64 {
 			return errors.New("malformed policy base")
