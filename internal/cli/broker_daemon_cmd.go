@@ -233,7 +233,7 @@ holds for you back into it. The broker keeps its copy. Needs your presence.`,
 			defer cleanup()
 			n, err := brokerd.ExportToUser(c.Context(), bc, sink)
 			if err != nil {
-				return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker export-to-user: %w", err))
+				return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker uninstall --export: %w", err))
 			}
 			_ = os.Remove(paths.BrokerAdopted(env))
 			fmt.Fprintf(c.OutOrStdout(), "restored %d secret(s) into your in-user install\n", n)

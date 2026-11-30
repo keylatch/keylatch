@@ -31,6 +31,7 @@ func Register(root *cobra.Command) {
 	}
 	registerExperimentalFeatures(root)
 	applyHelpText(root)
+	rejectUnknownSubcommands(root)
 }
 
 // hiddenCommands are callable plumbing, not part of the visible tree.

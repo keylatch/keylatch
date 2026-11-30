@@ -61,7 +61,7 @@ func (w *world) prepare(name string) {
 	w.t.Helper()
 	switch name {
 	case setupGatewayInit:
-		w.must("gateway", "init")
+		w.initGateway()
 	case setupGatewayToken:
 		// A token with no capability needs no human approval; this row is
 		// about editing its record, not about minting one.
@@ -279,7 +279,7 @@ func TestDumpWorld(t *testing.T) {
 		t.Skip("set HARNESS_DUMP=1 to list the world")
 	}
 	w := newWorld(t, "claude-code")
-	w.must("gateway", "init")
+	w.initGateway()
 	_ = filepath.WalkDir(w.home, func(p string, d fs.DirEntry, err error) error {
 		if err == nil {
 			rel, _ := filepath.Rel(w.home, p)

@@ -27,7 +27,7 @@ func loadDoc(t *testing.T, dir, connection string) connpolicy.Document {
 
 func TestPolicyAllowKindWritesTheConnectionDocument(t *testing.T) {
 	dir := policyTestDir(t)
-	_, err := runCLI(t, "policy", "init")
+	_, err := ensureDefaultPolicy() // what setup creates
 	require.NoError(t, err)
 
 	out, err := runCLI(t, "policy", "allow", "npm", "--as", "host", "--runtime", "placeholder", "--ttl", "10m")

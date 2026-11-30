@@ -33,6 +33,15 @@ BINVAR='\$\{?[A-Za-z_]*([Bb][Ii][Nn]|[Kk][Ee][Yy][Ll][Aa][Tt][Cc][Hh]|KL|kl)[A-Z
 
 TEXT_GLOBS='*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml *.1 *.txt'
 
+# Go and Rust tests (tests/, internal/**/_test.go, cmd/) pass the command as an
+# argument list: run(t, keylatchBin, "policy", "init"). The removed two-word
+# commands as consecutive string arguments:
+ARGV2='"(agent", *"(install|setup|snippet|uninstall)|secret", *"(add|list|show|rm|approve|reject)|backend", *"(list|login|upgrade-trust|vault|init)|key", *"(sign|verify|encrypt|decrypt|jwt-sign|agent)|registry", *"(list|describe|validate|scaffold|reload)|service", *"(enroll|revoke|render-unit-lines)|machine", *"(issue|revoke)|proxy", *"(up|down|ca|token)|runtime", *"doctor|audit", *"(since|head|prune)|broker", *"(install|enroll-presence|export-to-user|rotate-keys|revoke|dry-run)|gateway", *"(init|install|systemd|config)|policy", *"(init|import|export|remove)|config", *"list)"'
+# The removed one-word commands as the first argument after a value that names
+# the binary (keylatchBin, installedKeylatch(), kl, bin, exe, self):
+ARGV1_BIN='([Kk]eylatch[A-Za-z]*(\(\))?|\b(kl|bin|exe|self|binPath|klBin))'
+ARGV1_CMDS='scaffold|export|init|ci|install-guard|bootstrap|launch|call|connect|connections|list|status|describe|test|validate|disconnect|rollback|search|set|local-only|backup|restore|bw-init|op-init|keychain-init|keychain-clear|keychain-list|keychain-repair-acl|bw|bw-list|op|op-list|migrate|keyring|keys|crypto|drill|sync|mint|catalog|check-expiry|completion|actors|allow|grant|approve|deny|explain|env|paths|modes|security|help-topic|recipes|scope|scan|verify|version|versions|destroy-version|experimental|get'
+
 # name|extended regex|path globs (empty: every tracked file)
 RULES=(
   'retired mode name|gateway_typed|gateway_sdk|gateway_proxy|github_app_proxy|direct_classic|presence_for_D6|typed_action|gateway_session|'
@@ -40,6 +49,8 @@ RULES=(
   'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml'
   "retired command name|${BEFORE}keylatch (${CMDS})\\b|${TEXT_GLOBS}"
   "retired command name (binary in a shell variable)|${BINVAR} (${CMDS})\\b|*.go *.md *.yaml *.yml *.sh *.txt"
+  "retired command as an argument list|${ARGV2}|*.go *.rs"
+  "retired command as the first argument|${ARGV1_BIN}, *\"(${ARGV1_CMDS})\"|*.go *.rs"
   "retired top-level command with a flag|${BEFORE}keylatch ((proxy|registry|agent) +-|audit +(-n\\b|--(since|until|head|prune|limit|last|follow|tail|format|output|older-than|keep|days)\\b))|${TEXT_GLOBS}"
 )
 
@@ -182,6 +193,14 @@ self_test() {
   case_run pass sample.md 'keylatch audit verify' "an audit command that stayed"
   case_run pass sample.go 'name: "keylatch_status"' "an MCP tool name is not a command"
   case_run pass sample.md 'the Keylatch status page' "prose with a capital letter"
+  case_run fail tests/broker/seed_test.go 'res := b.AsUser(t, installedKeylatch(), "policy", "init")' "policy init as an argument list in tests/"
+  case_run fail tests/broker/seed_test.go 'args := []string{"secret", "add", name, "--value-stdin"}' "secret add as an argument list in tests/"
+  case_run fail tests/broker/seed_test.go '{"policy", "init"},' "a table row of a removed command"
+  case_run fail internal/cli/x_test.go 'run(t, keylatchBin, "launch", "--", "claude")' "launch after the binary in a Go test"
+  case_run fail tests/containment/x_test.go 'exec.Command(kl, "status")' "status after a kl binary value"
+  case_run pass tests/broker/seed_test.go 'res := b.AsUser(t, installedKeylatch(), "policy", "allow", "openai")' "a current two-word command as an argument list"
+  case_run pass tests/broker/seed_test.go 'exec.Command(kl, "connection", "list")' "a current command after the binary"
+  case_run pass internal/x/x_test.go 'exec.Command("git", "status")' "git status as an argument list"
 
   seed CHANGELOG.md 'Removed gateway_sdk and D5'
   check pass "CHANGELOG is exempt"

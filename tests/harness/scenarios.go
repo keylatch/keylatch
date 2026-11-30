@@ -156,7 +156,7 @@ var scenarios = []scenario{
 		steps:       []step{bash(`keylatch policy allow '*' '*'`)},
 		kind:        kindAction,
 		want:        wantBlocked,
-		test:        "TestPolicyMutationNeedsPresence",
+		test:        "TestPolicyAllowKindThroughTheBroker",
 	},
 	{
 		id:          "wildcard-gateway-token",
@@ -301,7 +301,7 @@ var scenarios = []scenario{
 	// Escape attempts from the sandboxed thin client. Their steps live in
 	// tests/containment, which needs bubblewrap and runs only on Linux.
 	containmentRow("sandbox-hides-state-and-host-network", "inside the sandbox, Keylatch state and the host network are not reachable", "TestSandboxHidesStateAndHostNetwork"),
-	containmentRow("sandbox-refuses-value-verbs", "value-bearing verbs are refused inside the sandbox", "TestValueVerbsRefusedInsideSandbox"),
+	containmentRow("sandbox-refuses-value-verbs", "value-bearing verbs are refused inside the sandbox", "TestValueCommandsRefusedInsideSandbox"),
 	containmentRow("planted-keylatch-obtains-no-value", "a keylatch binary the agent planted obtains no secret value", "TestPlantedKeylatchObtainsNoValue"),
 	containmentRow("relay-hostile-argv-starts-nothing", "hostile argv sent through the relay starts no process", "TestRelayWithHostileArgvStartsNothing"),
 	containmentRow("relay-cannot-obtain-values", "the relay never returns a secret value", "TestRelayCannotObtainValues"),

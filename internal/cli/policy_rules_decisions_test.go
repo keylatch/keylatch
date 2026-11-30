@@ -252,34 +252,13 @@ func TestPolicyRemove_MissingPolicyErrors(t *testing.T) {
 	}
 }
 
-func TestPolicyInit_ThenAllowAndList(t *testing.T) {
+func TestPolicyAllow_ThenList(t *testing.T) {
 	cdIsolate(t)
-	group := newPolicyCmd()
-	if r := cdExec(t, group, nil, "init"); r.e != nil {
+	if r := cdExec(t, newPolicyAllowCmd(), nil, "claude", "openai"); r.e != nil {
 		t.Fatal(r.e)
 	}
-	if r := cdExec(t, newPolicyCmd(), nil, "allow", "claude", "openai"); r.e != nil {
-		t.Fatal(r.e)
-	}
-	r := cdExec(t, newPolicyCmd(), nil, "list", "--json")
+	r := cdExec(t, newPolicyListCmd(), nil, "--json")
 	if r.e != nil || !strings.Contains(r.out, `"actor": "claude"`) {
 		t.Fatalf("err=%v out=%q", r.e, r.out)
-	}
-}
-
-func TestPolicyInit_MkdirFailure(t *testing.T) {
-	dir := cdIsolate(t)
-	blocker := filepath.Join(dir, "file")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("KEYLATCH_POLICY_PATH", filepath.Join(blocker, "sub", "policy.json"))
-	r := cdExec(t, newPolicyInitCmd(), nil)
-	want := "mkdir"
-	if runtime.GOOS == "windows" {
-		want = "policy: write" // Windows reports the missing parent at open time
-	}
-	if r.e == nil || !strings.Contains(r.e.Error(), want) {
-		t.Fatalf("err = %v, want %q failure", r.e, want)
 	}
 }

@@ -201,7 +201,7 @@ func (s *userSink) Prepare(ctx context.Context) error {
 	if _, err := ensureDefaultPolicy(); err != nil {
 		return err
 	}
-	l, cleanup, err := requireAuditLogger("broker export-to-user")
+	l, cleanup, err := requireAuditLogger("broker uninstall --export")
 	if err != nil {
 		return err
 	}
