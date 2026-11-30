@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"os"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
@@ -33,6 +34,16 @@ func callerOf(_ control.Conn, id *Identity) (serviceCaller, error) {
 		exe, _ = executableOfAudit(audit)
 	}
 	return serviceCaller{UID: id.UID, Exe: exe, Audit: audit, ParentPID: id.ParentPID}, nil
+}
+
+// sameFile reports whether two paths name one file.
+func sameFile(a, b string) bool {
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	fb, err := os.Stat(b)
+	return err == nil && os.SameFile(fa, fb)
 }
 
 // bindService finds the enrollment a macOS service proves it holds; see

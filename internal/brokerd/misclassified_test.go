@@ -350,7 +350,7 @@ func assertNoMutation(t *testing.T, h *harness, what string, from int) {
 	}
 }
 
-var nobody = errors.New("nobody is at the machine")
+var errNobody = errors.New("nobody is at the machine")
 
 func TestMisclassifiedCallersGainNothingWithoutPresence(t *testing.T) {
 	for _, row := range misclassifiedCallers() {
@@ -364,7 +364,7 @@ func TestMisclassifiedCallersGainNothingWithoutPresence(t *testing.T) {
 				if c.prep != nil {
 					changed = c.prep(t, h)
 				}
-				h.pres.err = nobody
+				h.pres.err = errNobody
 				mark := h.rec.size()
 				res := row.res(t, h)
 				before := h.rec.count(audit.ActionPresenceDecision)
@@ -492,7 +492,7 @@ func TestMisclassifiedApprovalDecide(t *testing.T) {
 	for _, row := range misclassifiedCallers() {
 		t.Run(row.name, func(t *testing.T) {
 			h := newHarness(t, nil)
-			h.pres.err = nobody
+			h.pres.err = errNobody
 			p, err := h.srv.partition(t.Context(), 1000)
 			if err != nil {
 				t.Fatal(err)
@@ -707,7 +707,7 @@ func TestMisclassifiedCallersOnControlOps(t *testing.T) {
 		for op, c := range controlOps() {
 			t.Run(row.name+"/"+string(op), func(t *testing.T) {
 				h := newHarness(t, nil)
-				h.pres.err = nobody
+				h.pres.err = errNobody
 				p, err := h.srv.partition(t.Context(), 1000)
 				if err != nil {
 					t.Fatal(err)

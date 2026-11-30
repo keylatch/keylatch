@@ -117,14 +117,6 @@ func newMacScopes(table procTable, live func(string) bool, peerToken func(contro
 	return &macScopes{table: table, live: live, peerToken: peerToken, sessions: map[string]*macSession{}}
 }
 
-// peerScope returns the scope to stamp on an identified peer.
-func (m *macScopes) peerScope(c control.Conn, id *Identity) string {
-	start, err := parseMacStart(id.Start)
-	tok, terr := m.peerToken(c)
-	proven := err == nil && terr == nil && tok.pid() == id.PID
-	return m.scope(id.UID, procRef{id.PID, start, tok.pidVersion()}, proven)
-}
-
 // scope returns the scope of the live session of uid the peer belongs to, or ""
 // when the peer is proven to be the user's own. A peer that is not proven, or
 // whose lineage cannot be proven, counts as in the first session by id, so the

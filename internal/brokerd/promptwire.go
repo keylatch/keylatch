@@ -51,7 +51,7 @@ type promptAsker interface {
 // servePromptConn answers one request on conn. peerSID names the account that
 // opened the pipe; anything but the keylatch service's SID gets no answer.
 func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string, error), want string, asker promptAsker) {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if sid, err := peerSID(); err != nil || sid != want {
 		return
 	}
@@ -85,7 +85,7 @@ func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string,
 }
 
 func writePromptReply(conn net.Conn, r promptReply) {
-	b, err := json.Marshal(r)
+	b, err := json.Marshal(r) //nolint:gosec // G117: the password is the reply to the prompt, sent over the pipe the service owns
 	if err != nil {
 		return
 	}
@@ -131,7 +131,7 @@ func (c *PromptClient) Ask(ctx context.Context, session uint32, account, text st
 	if err != nil {
 		return nil, fmt.Errorf("%w: the secure prompt helper is not reachable: %v", ErrPresenceUnavailable, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}

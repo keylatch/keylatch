@@ -757,7 +757,7 @@ func matchMacService(candidates []Enrollment, c serviceCaller, same func(a, b st
 		// The kernel does not tell a daemon of another account where every
 		// process was started from. The running code is then judged by the
 		// requirement against the audit token, which does not depend on it.
-	case c.Exe == "" || !(same(c.Exe, rec.BinaryPath) || rec.ScriptPath != "" && same(c.Exe, rec.ScriptPath)):
+	case c.Exe == "" || (!same(c.Exe, rec.BinaryPath) && (rec.ScriptPath == "" || !same(c.Exe, rec.ScriptPath))):
 		return Enrollment{}, unitRecord{}, "the process is not the program of service " + rec.Unit
 	}
 	return e, rec, ""
@@ -795,14 +795,4 @@ func (s *Server) bindMacService(ctx context.Context, c serviceCaller, res caller
 		}
 	}
 	return e, rec.Unit, nil
-}
-
-// sameFile reports whether two paths name one file.
-func sameFile(a, b string) bool {
-	fa, err := os.Stat(a)
-	if err != nil {
-		return false
-	}
-	fb, err := os.Stat(b)
-	return err == nil && os.SameFile(fa, fb)
 }

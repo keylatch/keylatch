@@ -131,7 +131,7 @@ func (p *AuthzPresence) Check(ctx context.Context, s Subject, form []byte, actio
 	if err != nil {
 		return fmt.Errorf("%w: the authorization helper is not reachable: %v", ErrPresenceUnavailable, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
@@ -255,7 +255,7 @@ func (h *AuthzHelper) Serve(ctx context.Context, ln net.Listener) error {
 }
 
 func (h *AuthzHelper) serveConn(conn net.Conn) error {
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	reply := func(r authzReply) { _ = json.NewEncoder(conn).Encode(r) }
 	refuse := func(kind, msg string) error {
 		reply(authzReply{Kind: kind, Error: msg})

@@ -27,6 +27,14 @@ func bindSessions(cfg *Config, s *Sessions) func(control.Extension) control.Exte
 	return func(next control.Extension) control.Extension { return &macSessionExt{m: m, s: s, next: next} }
 }
 
+// peerScope returns the scope to stamp on an identified peer.
+func (m *macScopes) peerScope(c control.Conn, id *Identity) string {
+	start, err := parseMacStart(id.Start)
+	tok, terr := m.peerToken(c)
+	proven := err == nil && terr == nil && tok.pid() == id.PID
+	return m.scope(id.UID, procRef{id.PID, start, tok.pidVersion()}, proven)
+}
+
 // registered reports whether the session id is in the table and live.
 func (s *Sessions) registered(id string) bool {
 	s.mu.Lock()
