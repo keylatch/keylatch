@@ -200,7 +200,7 @@ func TestPrintApprovalSummaryShowsNotesAndPlansWithoutControlCharacters(t *testi
 		Capability:  "api",
 		RequestHash: "abc",
 		Note:        "deploy\r\nnow",
-		Plan:        "step one\nstep ‮two",
+		Plan:        "step one\nstep \u202etwo",
 		CreatedAt:   time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
 		ExpiresAt:   time.Date(2026, 1, 2, 4, 4, 5, 0, time.UTC),
 	}
@@ -214,7 +214,7 @@ func TestPrintApprovalSummaryShowsNotesAndPlansWithoutControlCharacters(t *testi
 	assert.Contains(t, out, "requested:     2026-01-02T03:04:05Z")
 	assert.Contains(t, out, "expires:       2026-01-02T04:04:05Z")
 	assert.NotContains(t, out, "\x1b")
-	assert.NotContains(t, out, "‮")
+	assert.NotContains(t, out, "\u202e")
 }
 
 func TestApproveInitReportsAKeyThatCannotBeSaved(t *testing.T) {

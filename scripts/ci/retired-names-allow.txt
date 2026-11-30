@@ -25,3 +25,4 @@ internal/backend/bws/bws.go::"secret", "list" # the Bitwarden Secrets Manager CL
 internal/cli/gateway_init_test.go::"gateway", "init" # drives the internal gateway init handler through rootWithGatewayInit, a test-only root
 internal/cli/gateway_lifecycle_cmd_test.go::"gateway", "init" # drives the internal gateway init handler through rootWithGatewayInit, a test-only root
 internal/cli/mcp_signal_linux_test.go::"gateway", "init" # drives the internal gateway init handler through a test-only root
+internal/cli/gateway_init_extra_test.go::"gateway", "init" # drives the internal gateway init handler through rootWithGatewayInit, a test-only root
