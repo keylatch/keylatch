@@ -26,29 +26,64 @@ func stubPresence(t *testing.T, err error) *int {
 	return &calls
 }
 
-func stubParent(t *testing.T, parent, self string, parentErr error) {
+func stubRefusalRecorder(t *testing.T) *int {
 	t.Helper()
-	pp, po := parentExe, ownExe
-	parentExe = func() (string, error) { return parent, parentErr }
-	ownExe = func() (string, error) { return self, nil }
-	t.Cleanup(func() { parentExe, ownExe = pp, po })
+	prev := recordUIRefusal
+	n := 0
+	recordUIRefusal = func(context.Context, presence.Action) { n++ }
+	t.Cleanup(func() { recordUIRefusal = prev })
+	return &n
 }
 
-func bundle(name string) (self, parent string) {
-	// A package installs the app and its sidecar into the same system bin directory.
-	dir := filepath.Join(string(filepath.Separator), "usr", "bin")
-	return filepath.Join(dir, "keylatchd"), filepath.Join(dir, name)
+// stubParents makes parentExe answer with each path in turn (the last one
+// repeats), keylatchd run from self, and the ppid answer with ppids.
+func stubParents(t *testing.T, self string, ppids []int, parents ...string) {
+	t.Helper()
+	pp, po, pn := parentExe, ownExe, ppidNow
+	i, j := 0, 0
+	parentExe = func() (string, error) {
+		p := parents[min(i, len(parents)-1)]
+		i++
+		if p == "" {
+			return "", errors.New("no answer")
+		}
+		return p, nil
+	}
+	ownExe = func() (string, error) { return self, nil }
+	ppidNow = func() int {
+		p := ppids[min(j, len(ppids)-1)]
+		j++
+		return p
+	}
+	t.Cleanup(func() { parentExe, ownExe, ppidNow = pp, po, pn })
+}
+
+// bundle creates keylatchd, the desktop binary and a shell in one directory,
+// as a package installs them into /usr/bin.
+func bundle(t *testing.T) (self, desktop, shell string) {
+	t.Helper()
+	dir := t.TempDir()
+	suffix := ""
+	if runtime.GOOS == "windows" {
+		suffix = ".exe"
+	}
+	mk := func(name string) string {
+		p := filepath.Join(dir, name+suffix)
+		if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	return mk("keylatchd"), mk(desktopBinaryName), mk("bash")
 }
 
 func TestKeylatchdSidecarWithDesktopParentGetsTokenMintingWithoutPrompt(t *testing.T) {
 	calls := stubPresence(t, errors.New("must not be asked"))
-	self, parent := bundle(desktopBinaryName)
-	if runtime.GOOS == "windows" {
-		parent += ".exe"
-	}
-	stubParent(t, parent, self, nil)
+	self, desktop, _ := bundle(t)
+	stubParents(t, self, []int{42}, desktop)
 	var errw bytes.Buffer
-	if got := uiScope(context.Background(), true, false, &errw); got != ui.ScopeTokenMinting {
+	before := snapshotParent()
+	if got := uiScope(context.Background(), true, false, before, &errw); got != ui.ScopeTokenMinting {
 		t.Fatalf("sidecar scope = %s, want token-minting", got)
 	}
 	if *calls != 0 || errw.Len() != 0 {
@@ -57,25 +92,26 @@ func TestKeylatchdSidecarWithDesktopParentGetsTokenMintingWithoutPrompt(t *testi
 }
 
 func TestKeylatchdSidecarFlagWithWrongParentIsPrompted(t *testing.T) {
-	self, _ := bundle("")
-	cases := map[string]struct {
-		parent string
-		err    error
-	}{
-		"other directory": {filepath.Join(string(filepath.Separator), "tmp", "evil"), nil},
-		"cli in bundle":   {filepath.Join(filepath.Dir(self), "keylatch"), nil},
-		"shell beside it": {filepath.Join(filepath.Dir(self), "bash"), nil},
-		"interpreter":     {filepath.Join(filepath.Dir(self), "python3"), nil},
-		"similar name":    {filepath.Join(filepath.Dir(self), "keylatch-app-helper"), nil},
-		"self":            {self, nil},
-		"unknown parent":  {"", errors.New("no answer")},
+	self, desktop, shell := bundle(t)
+	other := filepath.Join(t.TempDir(), filepath.Base(desktop))
+	if err := os.WriteFile(other, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	for name, tc := range cases {
+	cases := map[string]string{
+		"shell beside it":      shell,
+		"other directory":      other,
+		"self":                 self,
+		"unresolvable path":    filepath.Join(filepath.Dir(self), "gone", filepath.Base(desktop)),
+		"unknown parent":       "",
+		"similar name":         filepath.Join(filepath.Dir(self), "keylatch-app-helper"),
+		"missing desktop file": filepath.Join(filepath.Dir(self), "nothing"),
+	}
+	for name, parent := range cases {
 		t.Run(name, func(t *testing.T) {
 			calls := stubPresence(t, presence.ErrNoTTY)
-			stubParent(t, tc.parent, self, tc.err)
+			stubParents(t, self, []int{42}, parent)
 			var errw bytes.Buffer
-			if got := uiScope(context.Background(), true, false, &errw); got != ui.ScopeStatusOnly {
+			if got := uiScope(context.Background(), true, false, snapshotParent(), &errw); got != ui.ScopeStatusOnly {
 				t.Fatalf("scope = %s, want status-only", got)
 			}
 			if *calls != 1 {
@@ -85,19 +121,43 @@ func TestKeylatchdSidecarFlagWithWrongParentIsPrompted(t *testing.T) {
 	}
 }
 
+func TestKeylatchdSidecarParentChangedBetweenReadsIsPrompted(t *testing.T) {
+	self, desktop, shell := bundle(t)
+	cases := map[string]struct {
+		ppids   []int
+		parents []string
+	}{
+		"exe swapped to a shell": {[]int{42}, []string{desktop, shell}},
+		"ppid changed":           {[]int{42, 43}, []string{desktop, desktop}},
+		"second read fails":      {[]int{42}, []string{desktop, ""}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			calls := stubPresence(t, presence.ErrNoTTY)
+			stubParents(t, self, tc.ppids, tc.parents...)
+			before := snapshotParent()
+			if !before.ok {
+				t.Fatal("first read should pass")
+			}
+			if got := uiScope(context.Background(), true, false, before, &bytes.Buffer{}); got != ui.ScopeStatusOnly || *calls != 1 {
+				t.Fatalf("scope %s after %d prompts", got, *calls)
+			}
+		})
+	}
+}
+
 func TestKeylatchdSidecarFlagWithWrongParentCanBeApproved(t *testing.T) {
 	calls := stubPresence(t, nil)
-	self, _ := bundle("")
-	stubParent(t, filepath.Join(string(filepath.Separator), "tmp", "x"), self, nil)
-	if got := uiScope(context.Background(), true, false, &bytes.Buffer{}); got != ui.ScopeTokenMinting || *calls != 1 {
+	self, _, shell := bundle(t)
+	stubParents(t, self, []int{42}, shell)
+	if got := uiScope(context.Background(), true, false, snapshotParent(), &bytes.Buffer{}); got != ui.ScopeTokenMinting || *calls != 1 {
 		t.Fatalf("scope %s after %d prompts", got, *calls)
 	}
 }
 
 func TestKeylatchdStandaloneNeedsPresenceForTokenMinting(t *testing.T) {
 	calls := stubPresence(t, nil)
-	var errw bytes.Buffer
-	if got := uiScope(context.Background(), false, false, &errw); got != ui.ScopeTokenMinting {
+	if got := uiScope(context.Background(), false, false, parentSnapshot{}, &bytes.Buffer{}); got != ui.ScopeTokenMinting {
 		t.Fatalf("approved standalone scope = %s, want token-minting", got)
 	}
 	if *calls != 1 {
@@ -110,28 +170,33 @@ func TestKeylatchdStandaloneFallsBackToReadWhenPresenceFails(t *testing.T) {
 		"no terminal":  presence.ErrNoTTY,
 		"agent":        presence.ErrAgentTerminal,
 		"declined":     presence.ErrDenied,
-		"unclassified": errors.New("boom"),
+		"unclassified": errors.New("boom secret detail"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			stubPresence(t, err)
 			var errw bytes.Buffer
-			if got := uiScope(context.Background(), false, false, &errw); got != ui.ScopeStatusOnly {
+			if got := uiScope(context.Background(), false, false, parentSnapshot{}, &errw); got != ui.ScopeStatusOnly {
 				t.Fatalf("scope = %s, want status-only", got)
 			}
-			if !strings.Contains(errw.String(), "not granted") {
-				t.Fatalf("no explanation written: %q", errw.String())
+			out := errw.String()
+			if !strings.Contains(out, "not granted") || strings.Contains(out, "boom") || strings.Contains(out, "terminal") {
+				t.Fatalf("stderr must be neutral: %q", out)
 			}
 		})
 	}
 }
 
-func TestKeylatchdLLMSessionIsNotPrompted(t *testing.T) {
+func TestKeylatchdLLMSessionIsRefusedAndAudited(t *testing.T) {
 	calls := stubPresence(t, nil)
-	if got := uiScope(context.Background(), false, true, &bytes.Buffer{}); got != ui.ScopeStatusOnly {
+	refusals := stubRefusalRecorder(t)
+	if got := uiScope(context.Background(), false, true, parentSnapshot{}, &bytes.Buffer{}); got != ui.ScopeStatusOnly {
 		t.Fatalf("LLM scope = %s, want status-only", got)
 	}
 	if *calls != 0 {
 		t.Fatal("an LLM session was prompted")
+	}
+	if *refusals != 1 {
+		t.Fatalf("refusal recorded %d times, want 1", *refusals)
 	}
 }
 

@@ -83,9 +83,12 @@ descriptor numbered in the KEYLATCH_IPC_KEY_FD environment variable —
 never via a file path or command-line flag.
 
 The key must arrive on a pipe or socket; a device or regular file is refused.
-Token-minting scope without a prompt goes only to a sidecar whose parent is
-the bundled desktop app. Any other launch asks a person to approve at the
-terminal first, and serves the read scope when that does not happen.`,
+A sidecar whose parent runs a file named keylatch-app in keylatchd's own
+directory skips the startup prompt for token-minting scope. That check raises
+the bar; it is not a boundary, because same-user code can copy both binaries.
+Issuing each token still needs the platform prompt, and approving requests
+needs presence at the broker. Any other launch asks a person to approve at
+the terminal first, and serves the read scope when that does not happen.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var level slog.Level
 			switch strings.ToLower(logLevel) {
@@ -135,7 +138,10 @@ terminal first, and serves the read scope when that does not happen.`,
 
 			// Read HMAC key from inherited FD.
 			var hmacKey []byte
+			var parentBefore parentSnapshot
 			if fromDesktopShell {
+				// Read the parent before the key, which blocks, and again after.
+				parentBefore = snapshotParent()
 				if ipcSocket == "" {
 					return fmt.Errorf("keylatchd: --ipc-socket is required with --from-desktop-shell")
 				}
@@ -158,7 +164,7 @@ terminal first, and serves the read scope when that does not happen.`,
 			opts := ui.ServerOptions{
 				Bind:       fmt.Sprintf("127.0.0.1:%d", port),
 				SigningKey: signingKey,
-				Scope:      uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), cmd.ErrOrStderr()),
+				Scope:      uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), parentBefore, cmd.ErrOrStderr()),
 				Demo:       demo,
 				Env:        env,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
