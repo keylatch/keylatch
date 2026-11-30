@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const fakeStat = "4242 (agent) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 555 1000 100 18446744073709551615"
@@ -63,6 +65,16 @@ func TestPidReuseRejected(t *testing.T) {
 	stat, signalErr = fakeStat, errors.New("no such process")
 	if err := id.Verify(); !errors.Is(err, ErrPeerGone) {
 		t.Fatalf("Verify after exit = %v, want ErrPeerGone", err)
+	}
+
+	// A live process of another user refuses signal 0 with EPERM; that is not an exit.
+	stat, signalErr = fakeStat, unix.EPERM
+	if err := id.Verify(); err != nil {
+		t.Fatalf("Verify of a live peer of another user = %v, want nil", err)
+	}
+	stat = "4242 (other) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 556 1000 100 18446744073709551615"
+	if err := id.Verify(); !errors.Is(err, ErrPeerGone) {
+		t.Fatalf("Verify of a recycled PID that answers EPERM = %v, want ErrPeerGone", err)
 	}
 
 	id.Close()

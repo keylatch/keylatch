@@ -79,7 +79,10 @@ func Identify(c control.Conn) (*Identity, error) {
 type pidfdPin struct{ fd int }
 
 func (p *pidfdPin) verify(id *Identity) error {
-	if err := sys.pidfdSignal(p.fd); err != nil {
+	// Signal 0 only asks whether the process is there. A peer of another user
+	// answers EPERM to a daemon without CAP_KILL: the process exists, and the
+	// start time below still catches a recycled PID. ESRCH means it is gone.
+	if err := sys.pidfdSignal(p.fd); err != nil && !errors.Is(err, unix.EPERM) {
 		return errors.Join(ErrPeerGone, err)
 	}
 	stat, err := sys.readFile("/proc/" + strconv.Itoa(id.PID) + "/stat")
