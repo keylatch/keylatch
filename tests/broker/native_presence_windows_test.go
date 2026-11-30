@@ -106,7 +106,7 @@ func mustServiceSID(t *testing.T) []byte {
 // no session that can show it, and in both cases refuses within the prompt's
 // timeout.
 func unansweredPromptIsRefused(t *testing.T, b *brokertest.Broker) {
-	b.SeedUserStore(t, "acmepresence", "sk-brokertest-presence-value", "api.acme.example", "ACME_BASE_URL")
+	b.SeedUserStore(t, "sk-brokertest-presence-value")
 	start := time.Now()
 	res := b.Adopt(t)
 	if res.Code == 0 {

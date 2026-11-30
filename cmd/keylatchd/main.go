@@ -336,7 +336,17 @@ func siblingKeylatch() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("keylatchd: locate keylatch executable: %w; pass --keylatch-bin", err)
 	}
-	sibling := filepath.Join(filepath.Dir(self), "keylatch")
+	return keylatchNextTo(self, runtime.GOOS)
+}
+
+// keylatchNextTo returns the keylatch executable in the directory of self, the
+// running keylatchd. On Windows it carries the .exe suffix.
+func keylatchNextTo(self, goos string) (string, error) {
+	name := "keylatch"
+	if goos == "windows" {
+		name += ".exe"
+	}
+	sibling := filepath.Join(filepath.Dir(self), name)
 	if info, err := os.Stat(sibling); err != nil || info.IsDir() {
 		return "", fmt.Errorf("keylatchd: no keylatch executable next to %s; pass --keylatch-bin", self)
 	}

@@ -122,7 +122,7 @@ func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 	t.Helper()
 	b.RequirePresence(t)
 	// SeedUserStore writes the isolated file-backend config the CLI reads.
-	b.SeedUserStore(t, "acmeseed", "seed-value-not-used", "api.acme.example", "")
+	b.SeedUserStore(t, "seed-value-not-used")
 	cfgDir := ""
 	for _, kv := range b.UserEnv {
 		if v, ok := strings.CutPrefix(kv, "KEYLATCH_CONFIG_DIR="); ok {
@@ -353,7 +353,7 @@ func TestPlatformsLinuxAdapter(t *testing.T) {
 	b := brokertest.Setup(t)
 	b.RequirePresence(t)
 	const value = "db-brokertestREALpassword0123456789"
-	b.SeedUserStore(t, "acmeseed", "seed-value-not-used", "api.acme.example", "")
+	b.SeedUserStore(t, "seed-value-not-used")
 	var cfgDir string
 	for _, kv := range b.UserEnv {
 		if v, ok := strings.CutPrefix(kv, "KEYLATCH_CONFIG_DIR="); ok {

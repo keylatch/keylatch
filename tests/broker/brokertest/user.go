@@ -45,7 +45,9 @@ func createUser(name string) (*User, error) {
 		cmds = [][]string{{"net", "user", name, u.Password, "/add", "/y"}}
 	case "darwin":
 		u.Home = "/Users/" + name
-		cmds = [][]string{{"sysadminctl", "-addUser", name, "-password", u.Password, "-home", u.Home}}
+		// sysadminctl records the home but leaves the directory to the first
+		// login; createhomedir makes it now, owned by the account.
+		cmds = [][]string{{"sysadminctl", "-addUser", name, "-password", u.Password, "-home", u.Home}, {"createhomedir", "-c", "-u", name}}
 	default:
 		u.Home = "/home/" + name
 		cmds = [][]string{{"useradd", "-m", "-s", "/bin/sh", name}}

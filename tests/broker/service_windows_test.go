@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	svcConnection = "klsvcwin"
+	svcConnection = brokertest.SeededConnection
 	svcValue      = "sk-brokertest-service-value"
 )
 
@@ -121,7 +121,7 @@ func TestWindowsServiceCredentials(t *testing.T) {
 	probe := filepath.Join(dir, "probe.exe")
 	installProbe(t, b, dir, probe)
 
-	b.SeedUserStore(t, svcConnection, svcValue, "api.service-test.example", "")
+	b.SeedUserStore(t, svcValue)
 	b.WritePolicy(t, svcConnection, `{"schema_version":2,"connection":"`+svcConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["gateway"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
 	if res := b.Adopt(t); res.Code != 0 {
 		t.Fatalf("broker adopt exited %d:\n%s", res.Code, res.Output())
