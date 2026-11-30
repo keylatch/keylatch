@@ -3,10 +3,16 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/exitcode"
 )
 
 func TestMacAddCreatesAccountThenEnrolls(t *testing.T) {
@@ -79,4 +85,67 @@ func TestMacRemoveKeepsAServiceEnrolledForAnotherConnection(t *testing.T) {
 	if !strings.Contains(f.out.String(), "enrolled for another connection") {
 		t.Fatalf("output:\n%s", f.out)
 	}
+}
+
+func TestMacAddAgainReplacesTheServiceTheBrokerListsAsYours(t *testing.T) {
+	f, m := macFixture(t)
+	require.NoError(t, f.run(t, enrollWorker...), f.out.String())
+	m.enrolled = []string{"app-db worker.service"}
+	m.events = nil
+	again := []string{"add", "app-db", "--unit", "worker.service", "--", "/usr/local/libexec/worker2", "--serve"}
+	require.NoError(t, f.run(t, again...), f.out.String())
+	assert.Contains(t, m.plist(t, "worker"), "/usr/local/libexec/worker2", "the LaunchDaemon runs the new program")
+	assert.True(t, m.has("broker enroll worker.service"))
+}
+
+func TestMacAddRefusesAnAccountThatIsNotAnEnrollment(t *testing.T) {
+	f, m := macFixture(t)
+	require.NoError(t, f.run(t, enrollWorker...), f.out.String())
+	m.events = nil
+	err := f.run(t, enrollWorker...)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exists and is not one of yours")
+	assert.Contains(t, err.Error(), "sudo dscl . -delete /Users/_kl_svc_worker")
+	assert.Empty(t, m.events, "nothing is touched")
+}
+
+func TestMacAddStopsWhenTheProgramCannotBePinned(t *testing.T) {
+	f, m := macFixture(t)
+	macPinOf = func(context.Context, []string) (string, error) { return "", errors.New("unsigned") }
+	err := f.run(t, enrollWorker...)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read the code requirement of /usr/local/libexec/worker: unsigned")
+	assert.Equal(t, exitcode.OperationFailed, caExitCode(err))
+	assert.Empty(t, m.events)
+}
+
+func TestMacAddReportsAFailureToCreateTheAccount(t *testing.T) {
+	f, m := macFixture(t)
+	m.failOn = "-create"
+	err := f.run(t, enrollWorker...)
+	require.Error(t, err)
+	assert.Equal(t, exitcode.OperationFailed, caExitCode(err))
+	assert.False(t, m.has("broker enroll"), "the broker is not asked about a service that was not created")
+}
+
+func TestMacAddRefusesAProgramTheBrokerWouldNotEnroll(t *testing.T) {
+	f, m := macFixture(t)
+	prev := macCheckProgram
+	macCheckProgram = func([]string) error { return errors.New("the program is writable by others") }
+	t.Cleanup(func() { macCheckProgram = prev })
+	err := f.run(t, enrollWorker...)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the program is writable by others")
+	assert.Equal(t, exitcode.UserError, caExitCode(err))
+	assert.Empty(t, m.events)
+}
+
+func TestMacRemoveReportsAServiceThatCouldNotBeDeleted(t *testing.T) {
+	f, m := macFixture(t)
+	m.enrolled = []string{"app-db worker.service"}
+	m.failOn = "rm"
+	err := f.run(t, "remove", "app-db")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "worker.service")
+	assert.True(t, m.has("broker revoke"), "the broker revoked before the cleanup failed")
 }
