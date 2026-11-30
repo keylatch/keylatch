@@ -152,6 +152,15 @@ func LoadBundle(path string, opts BundleOpts) (Bundle, error) {
 	return parseBundleData(data, accessor, true)
 }
 
+// validateTemplateRuntime accepts the five modes a template may name. raw is
+// internal and human-only, so a template can never list it.
+func validateTemplateRuntime(s string) error {
+	if s == string(policy.RuntimeRaw) {
+		return fmt.Errorf("runtime %q is not a valid runtime mode; valid values: gateway, placeholder, adapter, minted, contained", s)
+	}
+	return policy.ValidateRuntimeMode(s)
+}
+
 // parseBundleData decodes the bundle JSON and returns a Bundle.
 // Validates runtime modes in all community bundle templates.
 func parseBundleData(data []byte, accessor string, signed bool) (Bundle, error) {
@@ -162,12 +171,12 @@ func parseBundleData(data []byte, accessor string, signed bool) (Bundle, error) 
 	// Validate runtime modes in every template.
 	for i, tmpl := range templates {
 		if tmpl.RuntimeSupport.Preferred != "" {
-			if err := policy.ValidateRuntimeMode(string(tmpl.RuntimeSupport.Preferred)); err != nil {
+			if err := validateTemplateRuntime(string(tmpl.RuntimeSupport.Preferred)); err != nil {
 				return Bundle{}, fmt.Errorf("bundle template %d: invalid preferred runtime: %w", i, err)
 			}
 		}
 		for j, s := range tmpl.RuntimeSupport.Supported {
-			if err := policy.ValidateRuntimeMode(string(s)); err != nil {
+			if err := validateTemplateRuntime(string(s)); err != nil {
 				return Bundle{}, fmt.Errorf("bundle template %d supported[%d]: invalid runtime: %w", i, j, err)
 			}
 		}
