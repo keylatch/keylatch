@@ -63,7 +63,7 @@ const (
 // Errors of the macOS presence check.
 var (
 	// ErrAuthzTimeout means nobody answered the dialog in time.
-	ErrAuthzTimeout = errors.New("brokerd: nobody answered the authorization dialog in time")
+	ErrAuthzTimeout = fmt.Errorf("%w: nobody answered the authorization dialog in time", ErrPresenceTimeout)
 )
 
 // authzRequest is what the daemon sends the helper. UID and PID name the

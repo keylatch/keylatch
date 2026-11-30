@@ -23,7 +23,7 @@ var (
 	// ErrPromptCancelled means the person closed the prompt.
 	ErrPromptCancelled = errors.New("brokerd: the password prompt was cancelled")
 	// ErrPromptTimeout means nobody answered the prompt in time.
-	ErrPromptTimeout = errors.New("brokerd: nobody answered the password prompt in time")
+	ErrPromptTimeout = fmt.Errorf("%w: nobody answered the password prompt in time", ErrPresenceTimeout)
 )
 
 const promptMaxLine = 16 << 10

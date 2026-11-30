@@ -199,6 +199,10 @@ func (p *Proofs) Consume(id string, uid uint32, digest string) error {
 	return nil
 }
 
+// ErrPresenceTimeout means nobody answered a presence prompt in time. The
+// platform methods wrap it; it never counts as a decline.
+var ErrPresenceTimeout = errors.New("brokerd: the presence prompt was not answered in time")
+
 // PromptTimeout bounds how long the daemon waits for the human to answer.
 const PromptTimeout = 2 * time.Minute
 
@@ -221,8 +225,14 @@ type Presence struct {
 
 type declines struct {
 	n     int
+	last  time.Time
 	until time.Time
 }
+
+// declineDecay is how long a decline counts toward a lockout: declines spread
+// further apart than this never add up, so a prompt that goes unanswered now
+// and then cannot, over a day, lock the user out.
+const declineDecay = LockoutFor
 
 func (p *Presence) now() time.Time {
 	if p.Proofs != nil {
@@ -239,34 +249,41 @@ func (p *Presence) locked(key string) bool {
 	return d != nil && p.now().Before(d.until)
 }
 
-// outcome counts a prompt's answer: an approval clears the count, a decline or
-// no answer adds to it, and the last one that reaches LockoutAfter starts the
-// lockout. An unavailable method is not a decline.
+// outcome counts a prompt's answer: an approval clears the count, a refusal by
+// the person adds to it, and the one that reaches LockoutAfter within
+// declineDecay of the one before starts the lockout. A prompt nobody answered
+// in time is not a refusal, and neither is a method that is unavailable: on
+// Windows and macOS the count is the whole user's, so an unanswered prompt must
+// not add up to a lockout.
 func (p *Presence) outcome(key string, err error) (lockedNow bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.fails == nil {
-		p.fails = map[string]*declines{}
-	}
 	now := p.now()
 	for k, e := range p.fails {
-		if k != key && !e.until.IsZero() && now.After(e.until) {
+		if k != key && now.After(e.until) && now.Sub(e.last) > declineDecay {
 			delete(p.fails, k)
 		}
-	}
-	d := p.fails[key]
-	if d == nil {
-		d = &declines{}
-		p.fails[key] = d
 	}
 	switch {
 	case err == nil:
 		delete(p.fails, key)
-	case errors.Is(err, ErrPresenceUnavailable):
+	case errors.Is(err, ErrPresenceUnavailable), errors.Is(err, ErrPresenceTimeout), errors.Is(err, context.DeadlineExceeded):
 	default:
+		if p.fails == nil {
+			p.fails = map[string]*declines{}
+		}
+		d := p.fails[key]
+		if d == nil {
+			d = &declines{}
+			p.fails[key] = d
+		}
+		if now.Sub(d.last) > declineDecay {
+			d.n = 0
+		}
 		d.n++
+		d.last = now
 		if d.n >= LockoutAfter {
-			d.n, d.until = 0, p.now().Add(LockoutFor)
+			d.n, d.until = 0, now.Add(LockoutFor)
 			return true
 		}
 	}
