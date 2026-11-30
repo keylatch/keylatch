@@ -58,7 +58,7 @@ type Identity struct {
 // Peer is the identity as the control server sees it.
 func (i *Identity) Peer() control.Peer {
 	return control.Peer{
-		UID: i.UID, PID: i.PID, Cgroup: i.Cgroup, Start: i.Start, SID: i.SID,
+		UID: i.UID, PID: i.PID, Cgroup: i.Cgroup, Start: i.Start, SID: i.SID, Session: i.Session,
 		Exe: i.Exe, Code: i.Code, ParentPID: i.ParentPID, Verify: i.Verify,
 	}
 }

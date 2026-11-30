@@ -115,6 +115,15 @@ func unansweredPromptIsRefused(t *testing.T, b *brokertest.Broker) {
 	if took := time.Since(start); took > 3*time.Minute {
 		t.Fatalf("the refusal took %v, longer than the prompt's timeout", took)
 	}
+	// The prompt reached the helper: the refusal is an unanswered or cancelled
+	// prompt, not the broker failing to see the requester's session.
+	out := res.Output()
+	if strings.Contains(out, "not in an interactive session") {
+		t.Fatalf("the broker did not pass the requester's session to the prompt helper:\n%s", out)
+	}
+	if !strings.Contains(out, "nobody answered the password prompt") && !strings.Contains(out, "password prompt was cancelled") {
+		t.Fatalf("the refusal is neither a timeout nor a cancel:\n%s", out)
+	}
 	if strings.Contains(res.Output(), "sk-brokertest-presence-value") {
 		t.Fatal("the secret value reached the output")
 	}
