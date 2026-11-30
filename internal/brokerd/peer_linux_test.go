@@ -100,6 +100,15 @@ func TestIdentifyRefusals(t *testing.T) {
 	if _, err := Identify(nil); !errors.Is(err, ErrPeerGone) {
 		t.Fatalf("a process that cannot be pinned = %v, want ErrPeerGone", err)
 	}
+	// The PID is recycled while the pidfd is opened by number: the start time differs.
+	sys.pidfdOpen = func(int) (int, error) {
+		stat = "4242 (other) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 556 1000 100 18446744073709551615"
+		return 5, nil
+	}
+	if _, err := Identify(nil); !errors.Is(err, ErrPeerGone) {
+		t.Fatalf("a PID recycled during pidfd_open = %v, want ErrPeerGone", err)
+	}
+	stat = fakeStat
 	sys.pidfdOpen = func(int) (int, error) { return 5, nil }
 	stat = "garbage"
 	if _, err := Identify(nil); err == nil {
