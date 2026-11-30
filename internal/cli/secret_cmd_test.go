@@ -34,7 +34,7 @@ func secretFixture(t *testing.T) *caFixture {
 }
 
 func secretAddArgs(extra ...string) []string {
-	return append([]string{"secret", "add", "acme", "--host", "api.acme.example", "--path", "/v1",
+	return append([]string{"connection", "add", "acme", "--custom", "--host", "api.acme.example", "--path", "/v1",
 		"--method", "get", "--header", "Authorization: Bearer {value}"}, extra...)
 }
 
@@ -66,17 +66,17 @@ func TestSecretAddRejectsBadInput(t *testing.T) {
 	}{
 		{"neither value nor ref", secretAddArgs()},
 		{"both value and ref", secretAddArgs("--value-stdin", "--ref", "op://v/i/f")},
-		{"no injection rule", []string{"secret", "add", "acme", "--value-stdin", "--host", "api.acme.example"}},
-		{"two injection rules", []string{"secret", "add", "acme", "--value-stdin", "--host", "api.acme.example", "--query", "k", "--basic", "u"}},
-		{"no host", []string{"secret", "add", "acme", "--value-stdin", "--query", "k"}},
-		{"ip host", []string{"secret", "add", "acme", "--value-stdin", "--host", "127.0.0.1", "--query", "k"}},
-		{"private suffix host", []string{"secret", "add", "acme", "--value-stdin", "--host", "db.internal", "--query", "k"}},
-		{"ip as second host", []string{"secret", "add", "acme", "--value-stdin", "--host", "api.acme.example", "--host", "10.0.0.1", "--query", "k"}},
-		{"wildcard host", []string{"secret", "add", "acme", "--value-stdin", "--host", "*.co.uk", "--query", "k"}},
-		{"wildcard under a real domain", []string{"secret", "add", "acme", "--value-stdin", "--host", "*.acme.example", "--query", "k"}},
-		{"bad name", []string{"secret", "add", "Acme_Prod", "--value-stdin", "--host", "api.acme.example", "--query", "k"}},
-		{"name of a provider template", []string{"secret", "add", "openrouter", "--value-stdin", "--host", "api.acme.example", "--query", "k"}},
-		{"header without placeholder", []string{"secret", "add", "acme", "--value-stdin", "--host", "api.acme.example", "--header", "Authorization: Bearer abc"}},
+		{"no injection rule", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "api.acme.example"}},
+		{"two injection rules", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "api.acme.example", "--query", "k", "--basic", "u"}},
+		{"no host", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--query", "k"}},
+		{"ip host", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "127.0.0.1", "--query", "k"}},
+		{"private suffix host", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "db.internal", "--query", "k"}},
+		{"ip as second host", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "api.acme.example", "--host", "10.0.0.1", "--query", "k"}},
+		{"wildcard host", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "*.co.uk", "--query", "k"}},
+		{"wildcard under a real domain", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "*.acme.example", "--query", "k"}},
+		{"bad name", []string{"connection", "add", "Acme_Prod", "--custom", "--value-stdin", "--host", "api.acme.example", "--query", "k"}},
+		{"name of a provider template", []string{"connection", "add", "openrouter", "--custom", "--value-stdin", "--host", "api.acme.example", "--query", "k"}},
+		{"header without placeholder", []string{"connection", "add", "acme", "--custom", "--value-stdin", "--host", "api.acme.example", "--header", "Authorization: Bearer abc"}},
 		{"bad base url env", secretAddArgs("--value-stdin", "--base-url-env", "PATH")},
 	}
 	for _, tc := range cases {

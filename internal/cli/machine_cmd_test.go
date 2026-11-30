@@ -132,8 +132,8 @@ func TestMachineHumanOnly(t *testing.T) {
 	f := newMachineFixture(t)
 	t.Setenv("CLAUDECODE", "1")
 	for _, args := range [][]string{
-		{"machine", "issue", "--domain", "apps", "--name", "ci-1", "--out", filepath.Join(t.TempDir(), "x")},
-		{"machine", "revoke", "ci-1"},
+		{"broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--out", filepath.Join(t.TempDir(), "x")},
+		{"broker", "machine", "remove", "ci-1"},
 		{"config", "set", "gateway.machine_listen", "127.0.0.1:7443"},
 	} {
 		if err := f.run(t, args...); err == nil {

@@ -20,6 +20,7 @@ import (
 func newMCPCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
+		Args:  cobra.NoArgs,
 		Short: "Start the keylatch MCP server",
 		RunE: func(c *cobra.Command, args []string) error {
 			cfg := loadCLIConfig(c)
