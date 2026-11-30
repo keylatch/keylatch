@@ -281,8 +281,8 @@ jobs:
           # XDG_CONFIG_HOME would point keylatch at the runner's own config
           # directory instead of the throwaway home.
           kl() { env -u XDG_CONFIG_HOME KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
-          kl bootstrap --backend file --dry-run --json
-          kl bootstrap --backend file
+          kl setup vault file --dry-run --json
+          kl setup vault file
           DOCTOR_DIR=$(mktemp -d)
           DOCTOR_JSON=$RUNNER_TEMP/doctor.json
           doctor_exit=0
@@ -453,8 +453,8 @@ jobs:
           # XDG_CONFIG_HOME would point keylatch at the runner's own config
           # directory instead of the throwaway home.
           kl() { env -u XDG_CONFIG_HOME KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
-          kl bootstrap --backend file --dry-run --json
-          kl bootstrap --backend file
+          kl setup vault file --dry-run --json
+          kl setup vault file
           DOCTOR_DIR=$(mktemp -d)
           DOCTOR_JSON=$RUNNER_TEMP/doctor.json
           doctor_exit=0
