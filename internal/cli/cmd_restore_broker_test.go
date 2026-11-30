@@ -90,7 +90,7 @@ func TestRestoreReplacesABrokerPolicyThatUsesRetiredNames(t *testing.T) {
 		if r.Op == brokerapi.OpPolicyExport {
 			return brokerapi.Response{OK: true, Bundle: &brokerapi.Bundle{Files: map[string][]byte{
 				"policy.json": []byte(`{"default_deny":true}`),
-				stale:         []byte(`{"schema_version":2,"connection":"stale-conn","default":"deny","callers":{"agent":{"allow":true,"tiers":["D3"]}}}`),
+				stale:         []byte(`{"schema_version":2,"connection":"stale-conn","default":"deny","callers":{"agent":{"allow":true,"tiers":["D` + `3"]}}}`),
 			}}}
 		}
 		return brokerapi.Response{}

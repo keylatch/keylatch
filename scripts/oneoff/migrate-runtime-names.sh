@@ -3,7 +3,8 @@
 # gateway, placeholder, adapter, minted and contained. It is not part of the
 # binary: the binary refuses the old names as unknown and carries no migration.
 #
-#   migrate-runtime-names.sh [--dry-run] [--config-dir DIR] [--stage DIR] [FILE...]
+#   migrate-runtime-names.sh [--dry-run] [--config-dir DIR] [FILE...]
+#   migrate-runtime-names.sh [--dry-run] --archive OLD.tar [--out NEW.tar]
 #
 # Without FILE it rewrites, under the config directory
 # (KEYLATCH_CONFIG_DIR, else $XDG_CONFIG_HOME/keylatch, else ~/.config/keylatch):
@@ -24,22 +25,35 @@
 #   - llm_sessions keys are renamed and, where two old names merge, the
 #     stricter answer wins.
 #
-# --stage DIR also writes the migrated policy.d files to DIR/policy.d, ready
-# for `sudo keylatch broker policy push` (it asks for your presence). YAML files
-# go through yq (mikefarah) and lose their comments; the .bak keeps the original.
+# YAML files go through yq (mikefarah) and lose their comments; the .bak keeps
+# the original.
+#
+# --archive OLD.tar migrates a `keylatch config backup` archive instead of local
+# files: config.json, gateway/config.json, policy.json and policy.d/*.json inside
+# it are migrated the same way, the manifest sizes and SHA-256 hashes are
+# recomputed, and the result is written to NEW.tar (default: OLD-migrated.tar,
+# never overwritten). OLD.tar is not changed. With a broker installed the archive
+# holds the broker's signed policy, so this is the route for a broker host:
+#   1. before upgrading:  keylatch config backup --output old.tar
+#   2. upgrade keylatch and the broker
+#   3. migrate-runtime-names.sh --archive old.tar --out new.tar
+#   4. sudo keylatch config restore --dry-run new.tar, then without --dry-run
+#      (the broker signs the policy after you approve with your presence)
 # The old names below are assembled from pieces so the repository guard that
 # bans them does not match this file.
 set -euo pipefail
 
 dry=0
 cfg="${KEYLATCH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/keylatch}"
-stage=""
+arc=""
+out_arc=""
 files=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) dry=1 ;;
     --config-dir) cfg="$2"; shift ;;
-    --stage) stage="$2"; shift ;;
+    --archive) arc="$2"; shift ;;
+    --out) out_arc="$2"; shift ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) files+=("$1") ;;
@@ -47,21 +61,44 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
+[[ -z "$out_arc" || -n "$arc" ]] || { echo "--out needs --archive" >&2; exit 2; }
+[[ -z "$arc" || ${#files[@]} -eq 0 ]] || { echo "--archive cannot be combined with FILE arguments" >&2; exit 2; }
 
-if [[ ${#files[@]} -eq 0 ]]; then
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+
+arcdir="$work/arc"
+if [[ -n "$arc" ]]; then
+  [[ -f "$arc" ]] || { echo "$arc: no such file" >&2; exit 2; }
+  : "${out_arc:=${arc%.tar}-migrated.tar}"
+  if [[ $dry -eq 0 && -e "$out_arc" ]]; then echo "$out_arc already exists; choose another --out" >&2; exit 2; fi
+  mkdir "$arcdir"
+  tar -tf "$arc" | grep -Eq '(^|/)\.\.(/|$)|^/' && { echo "$arc: refused, an entry path escapes the archive" >&2; exit 2; }
+  tar -xf "$arc" -C "$arcdir" --no-same-owner --no-same-permissions
+  [[ -z "$(find "$arcdir" ! -type d ! -type f)" ]] || { echo "$arc: refused, it holds an entry that is not a regular file" >&2; exit 2; }
+  [[ -f "$arcdir/manifest.json" ]] || { echo "$arc: not a keylatch configuration backup (no manifest.json)" >&2; exit 2; }
+  jq -e '.format == "keylatch-config-backup" and .format_version == 1' "$arcdir/manifest.json" >/dev/null \
+    || { echo "$arc: not a keylatch configuration backup this script reads" >&2; exit 2; }
+  while IFS=$'\t' read -r n sz h; do
+    [[ -f "$arcdir/$n" && "$(wc -c <"$arcdir/$n" | tr -d ' ')" == "$sz" && "$(sha256 "$arcdir/$n")" == "$h" ]] \
+      || { echo "$arc: $n does not match its SHA-256 in the manifest; the archive is damaged" >&2; exit 2; }
+  done < <(jq -r '.files[] | [.name, .size, .sha256] | @tsv' "$arcdir/manifest.json")
+  for f in "$arcdir"/config.json "$arcdir"/gateway/config.json "$arcdir"/policy.json "$arcdir"/policy.d/*.json; do
+    [[ -f "$f" ]] && files+=("$f")
+  done
+elif [[ ${#files[@]} -eq 0 ]]; then
   for f in "$cfg"/policy.d/*.json "$cfg"/policy.json "$cfg"/config.json "$cfg"/config.yaml "$cfg"/config.yml; do
     [[ -f "$f" ]] && files+=("$f")
   done
 fi
-[[ ${#files[@]} -gt 0 ]] || { echo "nothing to migrate under $cfg"; exit 0; }
+[[ ${#files[@]} -gt 0 ]] || { echo "nothing to migrate under ${arc:-$cfg}"; exit 0; }
 
 # The retired names.
 gt="gateway_""typed"; gs="gateway_""sdk"; gp="gateway_""proxy"; ga="github_app_""proxy"
 dc="direct_""classic"; pf="presence_for_""D""6"
 d2="D""2"; d3="D""3"; d4="D""4"; d5="D""5"; d6="D""6"
-
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
 
 cat >"$work/migrate.jq" <<'JQ'
 def mode:
@@ -118,7 +155,7 @@ def fixroot:
   fixrules
   | (if (.defaults? | type) == "object" then .defaults |= fixrules else . end)
   | (if (.connections? | type) == "object" then .connections |= map_values(if type == "object" then fixrules else . end) else . end);
-rec | fixroot
+rec | if type == "object" then fixroot else . end
 JQ
 
 jqrun() { # jqrun in out
@@ -132,6 +169,7 @@ yq_ok() { command -v yq >/dev/null && yq --version 2>&1 | grep -qi mikefarah; }
 status=0
 for f in "${files[@]}"; do
   out="$work/out.$$"
+  name="$f"; [[ -z "$arc" ]] || name="$arc:${f#"$arcdir"/}"
   case "$f" in
     *.yaml|*.yml)
       if yq_ok; then
@@ -139,7 +177,7 @@ for f in "${files[@]}"; do
         jqrun "$work/in.json" "$work/out.json"
         yq -p=json -o=yaml '.' "$work/out.json" >"$out"
       else
-        echo "$f: skipped, YAML files need yq (mikefarah)" >&2
+        echo "$name: skipped, YAML files need yq (mikefarah)" >&2
         status=1
         continue
       fi
@@ -150,7 +188,7 @@ for f in "${files[@]}"; do
       ;;
   esac
   if jq -e 'any(.. | objects; has("__manual"))' "$out" >/dev/null 2>&1; then
-    echo "$f: NOT migrated; fix by hand:" >&2
+    echo "$name: NOT migrated; fix by hand:" >&2
     jq -r '.. | objects | select(has("__manual")) | .__manual' "$out" >&2
     status=1
     continue
@@ -158,7 +196,7 @@ for f in "${files[@]}"; do
   # A rule that had a tiers list is now a runtimes list; keylatch run and --action the MCP
   # proxy ask as the gateway runtime, so a rule without gateway no longer allows them.
   if [[ "$f" == *.yaml || "$f" == *.yml ]]; then inj="$work/in.json"; outj="$work/out.json"; else inj="$f"; outj="$out"; fi
-  jq -r --slurpfile o "$outj" --arg f "$f" '
+  jq -r --slurpfile o "$outj" --arg f "$name" '
     def anchored:
       (if .[0] == "defaults" then .[1:] elif .[0] == "connections" then .[2:] else . end)
       | length == 2 and (.[0] == "callers" or .[0] == "commands");
@@ -175,18 +213,32 @@ for f in "${files[@]}"; do
        else empty end)
   ' "$inj" >&2 || true
   if cmp -s "$f" "$out" || diff -q <(jq -S . "$f" 2>/dev/null || cat "$f") <(jq -S . "$out" 2>/dev/null || cat "$out") >/dev/null 2>&1; then
-    echo "$f: unchanged"
+    echo "$name: unchanged"
     continue
   fi
-  echo "== $f"
-  diff -u "$f" "$out" || true
+  echo "== $name"
+  diff -u --label "$name" --label "$name (migrated)" "$f" "$out" || true
   if [[ $dry -eq 0 ]]; then
-    [[ -e "$f.bak" ]] || cp -p "$f" "$f.bak"
+    [[ -n "$arc" || -e "$f.bak" ]] || cp -p "$f" "$f.bak"
     cat "$out" >"$f"
   fi
-  if [[ -n "$stage" && "$f" == */policy.d/*.json ]]; then
-    mkdir -p "$stage/policy.d"
-    cp "$out" "$stage/policy.d/$(basename "$f")"
-  fi
 done
+
+if [[ -n "$arc" && $dry -eq 0 && $status -eq 0 ]]; then
+  # Rebuild the manifest over the migrated files and write the archive the way
+  # `keylatch config backup` does: the manifest first, then each file in name order.
+  names=()
+  while IFS= read -r n; do names+=("$n"); done < <(jq -r '.files[].name' "$arcdir/manifest.json" | LC_ALL=C sort)
+  : >"$work/entries.tsv"
+  for n in "${names[@]}"; do
+    printf '%s\t%s\t%s\n' "$n" "$(wc -c <"$arcdir/$n" | tr -d ' ')" "$(sha256 "$arcdir/$n")" >>"$work/entries.tsv"
+  done
+  jq --rawfile e "$work/entries.tsv" '
+    .files = [$e | split("\n")[] | select(length > 0) | split("\t") | {name: .[0], size: (.[1] | tonumber), sha256: .[2]}]' \
+    "$arcdir/manifest.json" >"$work/manifest.new"
+  mv "$work/manifest.new" "$arcdir/manifest.json"
+  (umask 077; tar -cf "$out_arc" --format=ustar --owner=0 --group=0 --numeric-owner -C "$arcdir" manifest.json "${names[@]}")
+  chmod 600 "$out_arc"
+  echo "wrote $out_arc; check it with: sudo keylatch config restore --dry-run $out_arc"
+fi
 exit $status

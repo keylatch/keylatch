@@ -145,8 +145,27 @@ leave everything else in the document as it is and print what they kept.
 `keylatch config backup` carries the policy documents together with the rest of the configuration, and
 `keylatch config restore <archive>` puts them back as a set: it validates every document against the
 schema, shows the diff with `--dry-run`, and replaces the connection policy atomically. With the system
-broker installed, the restored documents go through the same signed policy push as `policy allow`, so the
+broker installed, the restored documents go through the same signed policy change as `policy allow`, so the
 approval shows what changes. A document that fails validation stops the restore before anything is written.
+
+### Moving a policy that uses the older runtime names
+
+A policy written before the five runtime modes uses `tiers` or the older mode names. The
+binary does not read it: the broker still holds and exports the signed files, but each connection whose
+document it cannot read is denied. `config restore` replaces such a document, so the way back is a migrated
+backup. With the system broker installed:
+
+1. Before upgrading, with the old CLI: `keylatch config backup --output old.tar`.
+2. Upgrade the CLI and the broker together (`sudo keylatch broker upgrade`).
+3. `scripts/oneoff/migrate-runtime-names.sh --archive old.tar --out new.tar` migrates the policy documents,
+   `policy.json`, `config.json` and `gateway/config.json` in the archive, recomputes the manifest, and
+   leaves `old.tar` as it was. It warns for each rule that no longer allows the `gateway` runtime.
+4. `sudo keylatch config restore --dry-run new.tar`, then the same without `--dry-run`. You approve with
+   your system password or Touch ID and the broker signs the policy.
+
+If you upgraded before taking the backup, run step 1 with the new CLI: the broker still exports its stored
+policy, so steps 3 and 4 work the same. Without a broker, run the script on the files under the
+configuration directory (`scripts/oneoff/migrate-runtime-names.sh`, which keeps a `.bak` of each).
 
 ## Commands
 
