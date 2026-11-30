@@ -252,3 +252,15 @@ func codedOf(err error) int {
 	}
 	return 0
 }
+
+func TestSetupVaultMoveReportsAManifestThatCannotBeWritten(t *testing.T) {
+	f := newMigrateFixture(t)
+	presencetest.Approve(t)
+	manifest := filepath.Join(t.TempDir(), "missing", "manifest.json")
+
+	out, err := runMigrateCLI(t, "a long recovery passphrase\n", "--to", "bw", "--map", f.mapFile, "--plan", f.plan,
+		"--manifest-out", manifest, "--passphrase-stdin")
+	require.Error(t, err, out)
+	_, statErr := os.Stat(manifest)
+	assert.True(t, os.IsNotExist(statErr))
+}

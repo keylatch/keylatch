@@ -125,3 +125,14 @@ func TestSecretAddStopsWhenTheValueCannotBeStored(t *testing.T) {
 	require.NoError(t, loadErr)
 	assert.Empty(t, secrets, "no rule may be saved for a value that was not stored")
 }
+
+func TestSecretAddRefusesWhenTheAuditLogCannotBeOpened(t *testing.T) {
+	f := secretFixture(t)
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	t.Setenv("KEYLATCH_AUDIT_PATH", filepath.Join(blocker, "audit.log"))
+
+	_, err := addAcme(t, secretTestValue)
+	require.Error(t, err)
+	assert.False(t, valueExists(t, f, customsecret.ValuePath("acme")), "an unaudited write would not be recorded, so none is made")
+}

@@ -221,3 +221,60 @@ func TestRotateCipherReportsAVaultItCannotOpen(t *testing.T) {
 	assert.Contains(t, err.Error(), "open backend")
 	assert.Equal(t, envelope.XChaCha20Poly1305, v.keyringAlgorithm(t))
 }
+
+func TestRotateCipherReportsMetadataItCannotReadOrUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes do not block access on Windows")
+	}
+	if u, err := user.Current(); err == nil && u.Uid == "0" {
+		t.Skip("root ignores file modes")
+	}
+	metaDir := func(v *migrateVault) string { return filepath.Join(v.vaultDir, "metadata") }
+
+	t.Run("unreadable record", func(t *testing.T) {
+		v := newMigrateVault(t, envelope.XChaCha20Poly1305)
+		v.rotate(t, "alpha")
+		var record string
+		require.NoError(t, filepath.WalkDir(metaDir(v), func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && filepath.Ext(p) == ".json" {
+				record = p
+			}
+			return err
+		}))
+		require.NotEmpty(t, record)
+		require.NoError(t, os.Chmod(record, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(record, 0o600) })
+
+		out, err := runMigrate(t, envelope.AES256GCM)
+		require.Error(t, err, out)
+		assert.Contains(t, err.Error(), "list metadata")
+		assert.Equal(t, envelope.XChaCha20Poly1305, v.keyringAlgorithm(t))
+	})
+
+	t.Run("metadata cannot be updated", func(t *testing.T) {
+		v := newMigrateVault(t, envelope.XChaCha20Poly1305)
+		v.rotate(t, "alpha")
+		var dirs []string
+		require.NoError(t, filepath.WalkDir(metaDir(v), func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				dirs = append(dirs, p)
+			}
+			return err
+		}))
+		for _, d := range dirs {
+			require.NoError(t, os.Chmod(d, 0o500))
+		}
+		t.Cleanup(func() {
+			for _, d := range dirs {
+				_ = os.Chmod(d, 0o700)
+			}
+		})
+
+		out, err := runMigrate(t, envelope.AES256GCM)
+		require.Error(t, err, out)
+		assert.Contains(t, err.Error(), "update metadata")
+		assert.Contains(t, out, "rolling back 1 value(s)")
+		assert.Equal(t, envelope.XChaCha20Poly1305, v.keyringAlgorithm(t))
+		assert.Equal(t, "alpha", v.readVersion(t, 1), "the value is readable again after the rollback")
+	})
+}
