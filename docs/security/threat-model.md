@@ -209,7 +209,7 @@ about the broker only, and each links to the test that holds it.
 | The service runs with a strict filesystem view, no capabilities, a system call filter and a score under 2.0 in `systemd-analyze security`; the socket is activated by systemd. | [`TestBrokerServiceIsHardened`](../../packaging/linux/units_test.go), [`TestBrokerdSystemdHardening`](../../tests/integration/broker_hardening_test.go) |
 | The wire protocol decodes strictly and survives arbitrary input. | [`FuzzBrokerRequest`](../../internal/brokerapi/fuzz_test.go), [`FuzzControlFrame`](../../internal/control/fuzz_test.go), [`FuzzPeerIdentity`](../../internal/brokerd/identity_test.go) |
 
-Values reach a command only through brokered tiers: the gateway the daemon hosts
+Values reach a command only through brokered runtimes: the gateway the daemon hosts
 for each user (the provider key is added by the daemon, never handed to the child)
 and the placeholder proxy. No client verb returns a stored value to a caller the
 daemon classifies as `agent` or `host`, and with no presence proof the daemon

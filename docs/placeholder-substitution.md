@@ -1,4 +1,4 @@
-# Placeholder substitution (tier D3)
+# Placeholder substitution
 
 `keylatch run <connection> -- <command>` gives the child a worthless placeholder in the
 variable its tool reads (for example `STRIPE_SECRET_KEY=sk_klph_...`) and points `HTTPS_PROXY` at a
@@ -6,7 +6,7 @@ forwarder that reaches the daemon's session proxy. The CA variables `SSL_CERT_FI
 `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `AWS_CA_BUNDLE` and
 `DENO_CERT` point at a temporary bundle holding the system roots and the session CA.
 
-The tier is chosen automatically when the provider template declares host bindings.
+The runtime is chosen automatically when the provider template declares host bindings.
 
 ## Guarantees
 

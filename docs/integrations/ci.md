@@ -34,7 +34,7 @@ steps:
       OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
 
   - name: Run script with credentials
-    run: keylatch run --clean-env --runtime gateway_typed openrouter -- python3 my_script.py
+    run: keylatch run --clean-env --runtime gateway openrouter -- python3 my_script.py
     env:
       OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
 ```
@@ -52,7 +52,7 @@ run_with_credentials:
   script:
     - keylatch bootstrap --backend op
     - keylatch connect openrouter --non-interactive --provider-ref api_key=op://CI/OpenRouter/api_key
-    - keylatch run --clean-env --runtime gateway_typed openrouter -- python3 my_script.py
+    - keylatch run --clean-env --runtime gateway openrouter -- python3 my_script.py
   # OP_SERVICE_ACCOUNT_TOKEN is a masked CI/CD variable
 ```
 

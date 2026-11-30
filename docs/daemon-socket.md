@@ -34,14 +34,14 @@ A verb that runs longer than five minutes is stopped.
 
 Every decision on the socket writes one value-free event, whether it allows or refuses:
 
-- `run.decided`: `op`, `verb`, `connection`, `tier`, `child_location` (`caller` when the client starts the child,
+- `run.decided`: `op`, `verb`, `connection`, `runtime`, `child_location` (`caller` when the client starts the child,
   `daemon` when the daemon does), `caller_kind`, `harness`, `argv_sha256`, `cwd_sha256`, `hosts`, `run_id`, and
   `reason` for a refusal.
 - `run.exited`: `run_id`, `exit`, `duration_ms` and `bytes_relayed`. For a session the client started, the exit
   status is what the client reports; a run whose client never reports is closed as `expired`.
 - `approval.requested`, `approval.granted` and `approval.denied` are reserved for decisions that wait on an
   approval; the daemon serves none yet.
-- A contained run (tier D5, see [contained-runtime.md](contained-runtime.md)) is decided and recorded the same
+- A contained run (the contained runtime, see [contained-runtime.md](contained-runtime.md)) is decided and recorded the same
   way, with `child_location` `daemon`, `sandbox_sha256` (a digest of the command, project, paths, hosts and
   limits, never of the environment) and `approval_id` when an approval was collected. Its `run.exited` adds the
   number of redactions, and `egress.denied`, `contained.leak_suspected` and `sandbox.degraded` events record what
@@ -49,7 +49,7 @@ Every decision on the socket writes one value-free event, whether it allows or r
 
 ## Contained runs
 
-A client asks for tier D5 with one `contained` request that stays open for the run. The daemon answers with a
+A client asks for the contained runtime with one `contained` request that stays open for the run. The daemon answers with a
 first frame that says the run started, then streams the child's output in frames, and the client sends frames
 for standard input, terminal resizes and signals. The final frame carries the exit status. The daemon starts the
 child in its own sandbox, so the client holds no value and the host sandbox around the client needs no change.

@@ -6,10 +6,10 @@ All first-party provider templates shipped with Keylatch. Run `keylatch registry
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Anthropic | `anthropic` | api_key | gateway_typed |
-| Google AI (Gemini) | `google-ai` | api_key | gateway_typed |
-| OpenAI | `openai` | api_key | gateway_typed |
-| OpenRouter | `openrouter` | api_key | gateway_typed |
+| Anthropic | `anthropic` | api_key | gateway |
+| Google AI (Gemini) | `google-ai` | api_key | gateway |
+| OpenAI | `openai` | api_key | gateway |
+| OpenRouter | `openrouter` | api_key | gateway |
 
 **Example — OpenRouter:**
 ```bash
@@ -25,8 +25,8 @@ printf '%s' "$OPENROUTER_API_KEY" | keylatch connect openrouter -f api_key=@-
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| GitHub | `github` | api_key / oauth | gateway_typed |
-| GitLab | `gitlab` | api_key | gateway_typed |
+| GitHub | `github` | api_key / oauth | gateway |
+| GitLab | `gitlab` | api_key | gateway |
 
 **Example — GitHub:**
 ```bash
@@ -44,96 +44,96 @@ printf '%s' "$GITHUB_PAT" | keylatch connect github -f api_key=@-
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Cloudflare | `cloudflare` | api_key | gateway_typed |
-| Vercel | `vercel` | api_key | gateway_typed |
+| Cloudflare | `cloudflare` | api_key | gateway |
+| Vercel | `vercel` | api_key | gateway |
 
 ## Communication
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Slack | `slack` | oauth | gateway_typed |
-| Twilio | `twilio` | api_key | gateway_typed |
+| Slack | `slack` | oauth | gateway |
+| Twilio | `twilio` | api_key | gateway |
 
 ## CRM
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| HubSpot | `hubspot` | oauth | gateway_typed |
-| Salesforce | `salesforce` | oauth | gateway_typed |
+| HubSpot | `hubspot` | oauth | gateway |
+| Salesforce | `salesforce` | oauth | gateway |
 
 ## Data / Databases
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Supabase | `supabase` | api_key | gateway_typed |
+| Supabase | `supabase` | api_key | gateway |
 
 ## Email
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Mailchimp | `mailchimp` | api_key | gateway_typed |
-| Mailgun | `mailgun` | api_key | gateway_typed |
-| Postmark | `postmark` | api_key | gateway_typed |
-| SendGrid | `sendgrid` | api_key | gateway_typed |
+| Mailchimp | `mailchimp` | api_key | gateway |
+| Mailgun | `mailgun` | api_key | gateway |
+| Postmark | `postmark` | api_key | gateway |
+| SendGrid | `sendgrid` | api_key | gateway |
 
 ## Identity / Auth
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Auth0 | `auth0` | oauth | gateway_typed |
-| Okta | `okta` | oauth | gateway_typed |
+| Auth0 | `auth0` | oauth | gateway |
+| Okta | `okta` | oauth | gateway |
 
 ## Observability
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Datadog | `datadog` | api_key | gateway_typed |
-| Honeycomb | `honeycomb` | api_key | gateway_typed |
-| PostHog | `posthog` | api_key | gateway_typed |
-| Sentry | `sentry` | api_key | gateway_typed |
+| Datadog | `datadog` | api_key | gateway |
+| Honeycomb | `honeycomb` | api_key | gateway |
+| PostHog | `posthog` | api_key | gateway |
+| Sentry | `sentry` | api_key | gateway |
 
 ## Payments
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Stripe | `stripe` | api_key | gateway_typed |
+| Stripe | `stripe` | api_key | gateway |
 
 ## Storage
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Dropbox | `dropbox` | oauth | gateway_typed |
-| Google Workspace | `google-workspace` | oauth | gateway_typed |
+| Dropbox | `dropbox` | oauth | unavailable |
+| Google Workspace | `google-workspace` | oauth | unavailable |
 
 ## Support
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Intercom | `intercom` | oauth | gateway_typed |
-| Zendesk | `zendesk` | api_key | gateway_typed |
+| Intercom | `intercom` | oauth | gateway |
+| Zendesk | `zendesk` | api_key | gateway |
 
 ## Automation
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Make | `make` | api_key | gateway_typed |
-| n8n | `n8n` | api_key | gateway_typed |
-| Zapier | `zapier` | api_key | gateway_typed |
+| Make | `make` | api_key | gateway |
+| n8n | `n8n` | api_key | gateway |
+| Zapier | `zapier` | api_key | gateway |
 
 ## Work management
 
 | Provider | ID | Auth | Default Runtime |
 |----------|----|------|-----------------|
-| Airtable | `airtable` | api_key | gateway_typed |
-| Atlassian (Jira/Confluence) | `atlassian` | oauth | gateway_typed |
-| Linear | `linear` | api_key | gateway_typed |
-| Notion | `notion` | oauth | gateway_typed |
+| Airtable | `airtable` | api_key | gateway |
+| Atlassian (Jira/Confluence) | `atlassian` | oauth | gateway |
+| Linear | `linear` | api_key | gateway |
+| Notion | `notion` | oauth | gateway |
 
 ---
 
 ## Runtime modes per provider
 
-Most providers default to `gateway_typed` — credentials are injected via the local gateway with schema validation. Run `keylatch runtime doctor <provider>` to see all modes available for a specific provider:
+Most providers default to `gateway` — credentials are injected via the local gateway with schema validation. Run `keylatch runtime doctor <provider>` to see all modes available for a specific provider:
 
 ```bash
 keylatch runtime doctor openrouter

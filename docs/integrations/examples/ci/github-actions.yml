@@ -41,6 +41,6 @@ jobs:
         run: |
           keylatch run \
             --clean-env \
-            --runtime gateway_typed \
+            --runtime gateway \
             openrouter \
             -- python3 docs/integrations/examples/python/fetch_data.py

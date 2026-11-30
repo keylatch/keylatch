@@ -85,7 +85,7 @@ keylatch run openrouter -- echo hello
 
 Keylatch retrieves the stored API key from the backend, injects it as `OPENROUTER_API_KEY` into the subprocess environment, and executes `echo hello`. The key is never echoed to stdout, stderr, or logs.
 
-The default runtime mode is `gateway_typed`, which routes through the local gateway. If the gateway is not running, start it first:
+The default runtime mode is `gateway`, which routes through the local gateway. If the gateway is not running, start it first:
 
 ```bash
 keylatch gateway up --detach
@@ -132,5 +132,5 @@ Use `keylatch doctor --json` for machine-readable output.
 
 - [Gateway setup](getting-started.md#gateway) — start and manage the local credential gateway
 - [Agent setup](getting-started.md#agent-setup) — write agent profiles for Claude Code and others
-- [Runtime modes](architecture/modes.md) — understand `gateway_typed`, `gateway_sdk`, `minted`, and more
+- [Runtime modes](architecture/modes.md) — understand `gateway`, `gateway`, `minted`, and more
 - [Provider catalog](providers/index.md) — all 35 supported providers with connect examples

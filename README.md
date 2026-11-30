@@ -120,11 +120,13 @@ Set the backend with `keylatch config set backend <name>`; there is no default. 
 
 | Mode | Flag | Description |
 |------|------|-------------|
-| `gateway_typed` | `--runtime gateway_typed` | Default. The child gets a session token and a gateway URL; the gateway holds the real key. |
-| `gateway_sdk` | `--runtime gateway_sdk` | Same exchange for SDKs that accept a custom base URL. |
+| `gateway` | `--runtime gateway` | Default for API-key HTTP services. The child gets a session token and a gateway URL, plus the SDK base URL and key variables when the provider template declares SDK routes; the gateway holds the real key. |
+| `placeholder` | `--runtime placeholder` | For tools with no base-URL setting (git over https, `gh`, npm, pip, cargo, docker). The child gets worthless placeholders and `HTTPS_PROXY`; keylatchd swaps in the real value only toward the connection's own hosts. Picked when the template has host-bound slots. |
+| `adapter` | `--runtime adapter` | For non-HTTP protocols and credential helpers (Postgres, MySQL, Redis, git credential, ssh-agent, docker credential). The child gets a local endpoint or helper; keylatchd authenticates upstream. |
 | `minted` | `--runtime minted` | A credential limited to one scope, minted for the command and revoked when it exits (GitHub App installation tokens, AWS STS sessions). |
+| `contained` | `--runtime contained` | Last resort, only on request and under policy and approval: the real value in a sandbox Keylatch builds, for tools that must hold it (certificate pinning, request signing). |
 
-`gateway_proxy` (a generic CONNECT proxy) is not available in this release. For tools that only honour `HTTPS_PROXY`, use a connection with host bindings (tier D3, [placeholder substitution](docs/placeholder-substitution.md)); for git and `gh`, use the GitHub App proxy under `keylatch gateway up --proxy-listen` ([docs/proxy.md](docs/proxy.md)). See [docs/runtime-modes.md](docs/runtime-modes.md).
+The template picks the mode and `--runtime` overrides it. For git and `gh` on a machine that reaches a remote gateway, `keylatch gateway up --proxy-listen` is the network form of the placeholder runtime ([docs/proxy.md](docs/proxy.md)). See [docs/runtime-modes.md](docs/runtime-modes.md).
 
 ### LLM session guard
 

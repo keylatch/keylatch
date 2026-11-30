@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Runtime modes are now exactly five: `gateway`, `placeholder`, `adapter`, `minted` and `contained`. The older runtime names, the delivery tiers D1 to D6 and `--tier` are gone and fail as unknown values. Policy documents use `runtimes` instead of `tiers`, the `presence_for_D6` approval is removed (the human default is `auto`), and audit records and `keylatch explain --json` report `runtime` instead of `tier`. `keylatch proxy up` is removed; npm, pypi and cargo now use `placeholder`. Run `scripts/oneoff/migrate-runtime-names.sh` on existing policy files, then re-sign with `sudo keylatch broker policy push`; upgrade the broker and CLI together.
+
 ### Added
 
 - `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops` are supported backends and open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. Each passes a live compliance suite in CI against a Vault dev server, a Secrets Manager emulator and files written by the `sops` tool. `docs/backends.md` lists what supported requires and why each other backend is not supported.

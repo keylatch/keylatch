@@ -171,7 +171,7 @@ keylatch run openrouter -- node script.js
 
 Keylatch resolves the connection, injects the credential into the subprocess environment, and exits when the subprocess exits.
 
-**In an LLM session** (Claude Code, Codex, Cursor): the default `gateway_typed` mode is allowed. No command prints a raw credential value.
+**In an LLM session** (Claude Code, Codex, Cursor): the default `gateway` mode is allowed. No command prints a raw credential value.
 
 ### Runtime modes
 
@@ -180,7 +180,7 @@ Keylatch resolves the connection, injects the credential into the subprocess env
 keylatch run openrouter -- node script.js
 
 # SDK-compatible gateway
-keylatch run openrouter --runtime gateway_sdk -- python main.py
+keylatch run openrouter --runtime gateway -- python main.py
 
 # Scoped credential minted for the command and revoked on exit
 keylatch run aws --runtime minted -- aws s3 ls
