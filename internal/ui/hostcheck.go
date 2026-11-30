@@ -24,11 +24,11 @@ type hostGuard struct {
 	port  int          // configured port; 0 means the port is chosen at listen time
 	bound atomic.Int32 // actual port once listening
 	hosts map[string]bool
-	anyIP bool // wildcard bind: any IP literal is a valid way to reach the server
+	// anyIP is set for a wildcard bind (0.0.0.0, ::, or an empty host). Host then
+	// accepts any IP literal: the server cannot know which interface address a
+	// client dials, and DNS rebinding works through names, not IP literals.
+	anyIP bool
 }
-
-// IsLoopbackBind reports whether addr (host:port or bare host) is loopback.
-func IsLoopbackBind(addr string) bool { return isLoopbackBind(addr) }
 
 func newHostGuard(bind string) *hostGuard {
 	host, portStr, err := net.SplitHostPort(bind)
@@ -40,9 +40,9 @@ func newHostGuard(bind string) *hostGuard {
 		"localhost": true, "127.0.0.1": true, "::1": true,
 	}}
 	host = normalizeHost(host)
-	if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
 		g.anyIP = true
-	} else if host != "" {
+	} else {
 		g.hosts[host] = true
 	}
 	return g
@@ -69,11 +69,20 @@ func (g *hostGuard) allowed(hostport string) bool {
 	if want == 0 {
 		want = int(g.bound.Load())
 	}
-	if want != 0 {
-		got, err := strconv.Atoi(portStr)
-		if portStr == "" || err != nil || got != want {
+	if want == 0 {
+		return false // port not chosen yet: fail closed
+	}
+	// An empty port means the scheme default, which is 80 for http. https
+	// needs TLS, which this server does not terminate, so 443 is never implied.
+	got := 80
+	if portStr != "" {
+		var err error
+		if got, err = strconv.Atoi(portStr); err != nil {
 			return false
 		}
+	}
+	if got != want {
+		return false
 	}
 	if g.hosts[host] {
 		return true
@@ -90,7 +99,7 @@ func (g *hostGuard) middleware(next http.Handler) http.Handler {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 		default:
-			if origin := r.Header.Get("Origin"); origin != "" && !g.originAllowed(origin) {
+			if origin := r.Header.Get("Origin"); origin != "" && !g.originAllowed(origin, r.Host) {
 				http.Error(w, "forbidden: cross-origin request", http.StatusForbidden)
 				return
 			}
@@ -99,10 +108,28 @@ func (g *hostGuard) middleware(next http.Handler) http.Handler {
 	})
 }
 
-func (g *hostGuard) originAllowed(origin string) bool {
+func (g *hostGuard) originAllowed(origin, host string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return false
 	}
-	return g.allowed(u.Host)
+	if !g.allowed(u.Host) {
+		return false
+	}
+	// Same origin: the Origin must name exactly the address the request used.
+	return canonicalHostPort(u.Host, u.Scheme) == canonicalHostPort(host, "http")
+}
+
+func canonicalHostPort(hostport, scheme string) string {
+	h, p, err := net.SplitHostPort(hostport)
+	if err != nil {
+		h, p = hostport, ""
+	}
+	if p == "" {
+		p = "80"
+		if scheme == "https" {
+			p = "443"
+		}
+	}
+	return net.JoinHostPort(normalizeHost(h), p)
 }

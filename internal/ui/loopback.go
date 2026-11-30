@@ -24,3 +24,6 @@ func isLoopbackBind(addr string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// IsLoopbackBind reports whether addr (host:port or bare host) is a loopback address.
+func IsLoopbackBind(addr string) bool { return isLoopbackBind(addr) }

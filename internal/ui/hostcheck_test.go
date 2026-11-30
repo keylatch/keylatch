@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,25 +90,88 @@ func TestHostGuard_SameOriginAndNativeWritesPass(t *testing.T) {
 	t.Parallel()
 	srv := newGuardedServer(t, "127.0.0.1:7890", false)
 	// The desktop webview loads http://127.0.0.1:<port> and sends it as Origin.
-	for _, origin := range []string{"http://127.0.0.1:7890", "http://localhost:7890", "http://[::1]:7890", ""} {
-		rec := serve(srv, http.MethodPost, "/__bootstrap", "127.0.0.1:7890", origin)
-		assert.NotEqual(t, http.StatusForbidden, rec.Code, "Origin %q", origin)
-		assert.NotEqual(t, http.StatusMisdirectedRequest, rec.Code, "Origin %q", origin)
+	for _, c := range [][2]string{
+		{"127.0.0.1:7890", "http://127.0.0.1:7890"},
+		{"localhost:7890", "http://localhost:7890"},
+		{"LOCALHOST.:7890", "http://localhost:7890"},
+		{"[::1]:7890", "http://[::1]:7890"},
+		{"127.0.0.1:7890", ""},
+	} {
+		rec := serve(srv, http.MethodPost, "/__bootstrap", c[0], c[1])
+		assert.NotEqual(t, http.StatusForbidden, rec.Code, "%v", c)
+		assert.NotEqual(t, http.StatusMisdirectedRequest, rec.Code, "%v", c)
 	}
+}
+
+func TestHostGuard_OriginMustEqualRequestHost(t *testing.T) {
+	t.Parallel()
+	loop := newGuardedServer(t, "127.0.0.1:7890", false)
+	// localhost and 127.0.0.1 are both valid hosts but different origins.
+	assert.Equal(t, http.StatusForbidden, serve(loop, http.MethodPost, "/__bootstrap", "127.0.0.1:7890", "http://localhost:7890").Code)
+	assert.Equal(t, http.StatusForbidden, serve(loop, http.MethodPost, "/__bootstrap", "localhost:7890", "http://127.0.0.1:7890").Code)
+
+	wild := newGuardedServer(t, "0.0.0.0:7890", true)
+	assert.Equal(t, http.StatusForbidden, serve(wild, http.MethodPost, "/__bootstrap", "10.1.2.3:7890", "http://10.9.9.9:7890").Code)
+	assert.NotEqual(t, http.StatusForbidden, serve(wild, http.MethodPost, "/__bootstrap", "10.1.2.3:7890", "http://10.1.2.3:7890").Code)
+}
+
+func TestHostGuard_EmptyHostBindIsWildcard(t *testing.T) {
+	t.Parallel()
+	srv := newGuardedServer(t, ":7890", true)
+	assert.Equal(t, http.StatusOK, serve(srv, http.MethodGet, "/health", "10.1.2.3:7890", "").Code)
+	assert.Equal(t, http.StatusOK, serve(srv, http.MethodGet, "/health", "localhost:7890", "").Code)
+	assert.Equal(t, http.StatusMisdirectedRequest, serve(srv, http.MethodGet, "/health", "evil.example:7890", "").Code)
+}
+
+func TestHostGuard_DefaultPort(t *testing.T) {
+	t.Parallel()
+	srv := newGuardedServer(t, "127.0.0.1:80", false)
+	assert.Equal(t, http.StatusOK, serve(srv, http.MethodGet, "/health", "127.0.0.1", "").Code)
+	assert.NotEqual(t, http.StatusForbidden, serve(srv, http.MethodPost, "/__bootstrap", "127.0.0.1", "http://127.0.0.1").Code)
+	other := newGuardedServer(t, "127.0.0.1:7890", false)
+	assert.Equal(t, http.StatusMisdirectedRequest, serve(other, http.MethodGet, "/health", "127.0.0.1", "").Code)
+}
+
+func TestHostGuard_EphemeralPortFailsClosedUntilBound(t *testing.T) {
+	t.Parallel()
+	srv := newGuardedServer(t, "127.0.0.1:0", false)
+	assert.Equal(t, http.StatusMisdirectedRequest, serve(srv, http.MethodGet, "/health", "127.0.0.1:0", "").Code)
+	assert.Equal(t, http.StatusMisdirectedRequest, serve(srv, http.MethodGet, "/health", "127.0.0.1:7890", "").Code)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- srv.ServeWithReady(ctx, func(a string) error { ready <- a; return nil }) }()
+	addr := <-ready
+	_, port, _ := net.SplitHostPort(addr)
+
+	assert.Equal(t, http.StatusOK, serve(srv, http.MethodGet, "/health", "127.0.0.1:"+port, "").Code)
+	assert.Equal(t, http.StatusMisdirectedRequest, serve(srv, http.MethodGet, "/health", "127.0.0.1:1", "").Code)
+	assert.Equal(t, http.StatusMisdirectedRequest, serve(srv, http.MethodGet, "/health", "evil.example:"+port, "").Code)
+
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/health", nil)
+	require.NoError(t, err)
+	req.Host = "evil.example:" + port
+	req.Close = true
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusMisdirectedRequest, resp.StatusCode)
+	resp, err = http.Get("http://" + addr + "/health") //nolint:noctx // local test server
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	http.DefaultClient.CloseIdleConnections()
+	cancel()
+	require.NoError(t, <-done)
 }
 
 func TestHostGuard_CrossOriginReadIsNotBlockedByOrigin(t *testing.T) {
 	t.Parallel()
 	srv := newGuardedServer(t, "127.0.0.1:7890", false)
 	assert.Equal(t, http.StatusOK, serve(srv, http.MethodGet, "/health", "127.0.0.1:7890", "https://evil.example").Code)
-}
-
-func TestHostGuard_EphemeralPortUsesBoundPort(t *testing.T) {
-	t.Parallel()
-	srv := newGuardedServer(t, "127.0.0.1:0", false)
-	srv.guard.setBoundPort(43210)
-	assert.Equal(t, http.StatusOK, serve(srv, http.MethodGet, "/health", "127.0.0.1:43210", "").Code)
-	assert.Equal(t, http.StatusMisdirectedRequest, serve(srv, http.MethodGet, "/health", "127.0.0.1:7890", "").Code)
 }
 
 func TestMetrics_RequiresSession(t *testing.T) {
