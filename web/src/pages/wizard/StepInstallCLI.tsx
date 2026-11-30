@@ -1,9 +1,24 @@
-// StepInstallCLI — optional CLI install nudge, no competing buttons.
+// StepInstallCLI — optional CLI install nudge. The browser UI cannot install anything,
+// so it shows the package-manager command; the desktop app is the only place that installs.
 import { useState } from "react";
 import { safeInvoke as invoke } from "@/lib/tauri";
 
+export const INSTALL_COMMAND = "brew install keylatch/tap/keylatch";
+
+const isDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
 export function StepInstallCLI() {
   const [status, setStatus] = useState<"idle" | "installing" | "ok" | "error">("idle");
+
+  if (!isDesktop()) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        Want the CLI? Install it with{" "}
+        <code className="font-mono text-foreground">{INSTALL_COMMAND}</code>, then run{" "}
+        <code className="font-mono text-foreground">keylatch --help</code>.
+      </p>
+    );
+  }
 
   const install = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -35,7 +50,7 @@ export function StepInstallCLI() {
         {status === "installing" ? "Installing…" : "Install keylatch CLI"}
       </a>
       {status === "error" && (
-        <span className="ml-2 text-destructive">Failed — try again later.</span>
+        <span className="ml-2 text-destructive">Failed — install it with {INSTALL_COMMAND} instead.</span>
       )}
     </p>
   );

@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { DEV_MOCK } from '@/lib/api'
+import { DEV_MOCK, scopeAtLeast } from '@/lib/api'
 import { Badge } from '@/components/ui/badge'
 import { KeylatchLogo } from './KeylatchLogo'
 import { useSaveStatus } from '@/stores/saveStatus'
@@ -24,25 +24,27 @@ interface NavItemDef {
   label: string
   icon: React.ElementType
   end?: boolean
+  /** Lowest session scope whose server mounts the routes this page needs. */
+  need: string
 }
 
 const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
   {
     label: 'Overview',
     items: [
-      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/connections', label: 'Connections', icon: Plug },
-      { to: '/approvals', label: 'Approvals', icon: InboxIcon },
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, need: 'setup' },
+      { to: '/connections', label: 'Connections', icon: Plug, need: 'setup' },
+      { to: '/approvals', label: 'Approvals', icon: InboxIcon, need: 'setup' },
     ],
   },
   {
     label: 'Configure',
     items: [
-      { to: '/gateway', label: 'Gateway', icon: Server },
-      { to: '/tokens', label: 'Tokens', icon: KeyRound },
-      { to: '/agent', label: 'Agent Setup', icon: Bot },
-      { to: '/settings', label: 'Settings', icon: Settings },
-      { to: '/diagnostics', label: 'Diagnostics', icon: Activity },
+      { to: '/gateway', label: 'Gateway', icon: Server, need: 'admin' },
+      { to: '/tokens', label: 'Tokens', icon: KeyRound, need: 'admin' },
+      { to: '/agent', label: 'Agent Setup', icon: Bot, need: 'setup' },
+      { to: '/settings', label: 'Settings', icon: Settings, need: 'setup' },
+      { to: '/diagnostics', label: 'Diagnostics', icon: Activity, need: 'setup' },
     ],
   },
 ]
@@ -69,11 +71,15 @@ function NavItem({ to, label, icon: Icon, end }: NavItemDef) {
   )
 }
 
-function SidebarNav() {
+function SidebarNav({ scope }: { scope: string }) {
+  const groups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => scopeAtLeast(scope, i.need)),
+  })).filter((g) => g.items.length > 0)
   return (
     <nav className="flex-1 overflow-y-auto py-4" aria-label="Main navigation">
       <div className="space-y-6 px-3">
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label}>
             <p className="mb-1 px-3 text-xs font-semibold text-muted-foreground">
               {group.label}
@@ -152,9 +158,11 @@ function SaveIndicator() {
 interface AppShellProps {
   children: ReactNode
   isDemo?: boolean
+  /** Session scope from /api/status; a status-only session gets a banner and no page links. */
+  scope?: string
 }
 
-export function AppShell({ children, isDemo = false }: AppShellProps) {
+export function AppShell({ children, isDemo = false, scope = 'admin' }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const drawerRef = useRef<HTMLDivElement>(null)
 
@@ -191,6 +199,12 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
         </div>
       )}
 
+      {scope === 'status-only' && (
+        <div role="status" className="demo-banner">
+          Status-only session — this view is read-only, and settings and credentials are not available here.
+        </div>
+      )}
+
       {/* Outer shell: column layout */}
       <div className="h-screen overflow-hidden flex flex-col">
         {/* Full-width topbar */}
@@ -220,7 +234,7 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
         <div className="flex flex-1 overflow-hidden">
           {/* Sidebar — desktop only */}
           <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-border bg-background overflow-y-auto">
-            <SidebarNav />
+            <SidebarNav scope={scope} />
           </aside>
 
           {/* Main content */}
@@ -266,7 +280,7 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <SidebarNav />
+          <SidebarNav scope={scope} />
         </div>
       </div>
     </>

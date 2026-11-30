@@ -1,33 +1,21 @@
 import { invoke } from '@tauri-apps/api/core'
 import { relaunch } from '@tauri-apps/plugin-process'
 
-const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-const USE_MOCKS = env?.VITE_KEYLATCH_MOCKS === '1'
+const inTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
-type MockPayload = Record<string, unknown> | undefined
-
-export async function safeInvoke<T>(command: string, payload?: MockPayload): Promise<T> {
-  if (USE_MOCKS || !('__TAURI_INTERNALS__' in window)) {
-    return mockInvoke<T>(command)
+/** Calls a desktop command. Outside the desktop app there is nothing to call, so it throws. */
+export async function safeInvoke<T>(command: string, payload?: Record<string, unknown>): Promise<T> {
+  if (!inTauri()) {
+    throw new Error(`"${command}" is available in the desktop app only`)
   }
-
   return invoke<T>(command, payload)
 }
 
-/** Restarts the Tauri app. In mock/browser mode, reloads the page instead. */
+/** Restarts the desktop app. In a browser, reloads the page instead. */
 export async function safeRelaunch(): Promise<void> {
-  if (USE_MOCKS || !('__TAURI_INTERNALS__' in window)) {
+  if (!inTauri()) {
     setTimeout(() => window.location.reload(), 800)
     return
   }
   await relaunch()
-}
-
-function mockInvoke<T>(command: string): T {
-  switch (command) {
-    case 'install_cli':
-      return { ok: true } as T
-    default:
-      throw new Error(`Unsupported mock Tauri command: ${command}`)
-  }
 }

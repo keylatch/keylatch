@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { Dashboard } from './pages/Dashboard'
@@ -10,7 +10,7 @@ import { Connections } from './pages/Connections'
 import { Diagnostics } from './pages/Diagnostics'
 import { Gateway } from './pages/Gateway'
 import { Tokens } from './pages/Tokens'
-import { api, DEV_MOCK } from './lib/api'
+import { api, DEV_MOCK, scopeAtLeast } from './lib/api'
 
 /**
  * FirstRunGuard — on mount checks whether this looks like a fresh install.
@@ -59,13 +59,60 @@ function FirstRunGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+/** What a status-only session sees: the server mounts no other page for it. */
+function StatusOnlyHome() {
+  return (
+    <div className="space-y-2">
+      <h1 className="text-xl font-semibold text-foreground">Status</h1>
+      <p className="text-sm text-muted-foreground">
+        This session can report status only. Open the UI from a terminal outside an agent session to manage connections.
+      </p>
+    </div>
+  )
+}
+
+/** Reads the session scope from /api/status. A failed read keeps the full shell. */
+function useScope(): string | null {
+  const [scope, setScope] = useState<string | null>(DEV_MOCK ? 'admin' : null)
+  useEffect(() => {
+    if (DEV_MOCK) return
+    const controller = new AbortController()
+    api
+      .get<{ scope?: string }>('/api/status', { signal: controller.signal })
+      .then((s) => setScope(s.scope ?? 'admin'))
+      .catch(() => { if (!controller.signal.aborted) setScope('admin') })
+    return () => controller.abort()
+  }, [])
+  return scope
+}
+
 /**
  * App — root router.
  *
  * Route guard: if the server reports a fresh state (no connections),
- * users are redirected to /first-run.
+ * users are redirected to /first-run. A status-only session gets one page.
  */
 export default function App() {
+  const scope = useScope()
+  if (scope === null) return null
+
+  if (scope === 'status-only') {
+    return (
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="*"
+            element={
+              <AppShell scope={scope}>
+                <StatusOnlyHome />
+              </AppShell>
+            }
+          />
+        </Routes>
+      </BrowserRouter>
+    )
+  }
+
   return (
     <BrowserRouter>
       <FirstRunGuard>
@@ -74,13 +121,13 @@ export default function App() {
           <Route
             path="/*"
             element={
-              <AppShell>
+              <AppShell scope={scope}>
                 <Routes>
                   <Route index element={<Dashboard />} />
                   <Route path="connections" element={<Connections />} />
                   <Route path="approvals" element={<ApprovalInbox />} />
-                  <Route path="gateway" element={<Gateway />} />
-                  <Route path="tokens" element={<Tokens />} />
+                  {scopeAtLeast(scope, 'admin') && <Route path="gateway" element={<Gateway />} />}
+                  {scopeAtLeast(scope, 'admin') && <Route path="tokens" element={<Tokens />} />}
                   <Route path="agent" element={<AgentSetup />} />
                   <Route path="settings" element={<Settings />} />
                   <Route path="diagnostics" element={<Diagnostics />} />
