@@ -171,6 +171,17 @@ func brokerOps() map[brokerapi.Op]opCase {
 		brokerapi.OpSecretDelete: secretCase(brokerapi.OpSecretDelete, "app/keep", func() brokerapi.Request {
 			return brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: "app/keep"}
 		}),
+		brokerapi.OpSecretExpiry: {humanOnly: true, req: func() brokerapi.Request {
+			at := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+			return brokerapi.Request{Op: brokerapi.OpSecretExpiry, Path: "app/expiring", ExpiresAt: &at}
+		}, prep: func(t *testing.T, h *harness) func() bool {
+			putSecret(t, h, "app/expiring")
+			return func() bool {
+				p, _ := h.srv.partition(t.Context(), 1000)
+				at, _ := p.store.ExpiresAt(t.Context(), "app/expiring")
+				return at != nil
+			}
+		}},
 		brokerapi.OpMigrateImport: secretCase(brokerapi.OpMigrateImport, "app/mig", func() brokerapi.Request {
 			return brokerapi.Request{Op: brokerapi.OpMigrateImport, Nonce: nonce, Items: []brokerapi.Item{{Path: "app/mig", Value: []byte("v")}}}
 		}),
@@ -229,6 +240,7 @@ func brokerOps() map[brokerapi.Op]opCase {
 		brokerapi.OpPresenceBegin:   {why: "is the prompt itself: the human answers it, the proof is bound to the request"},
 		brokerapi.OpStatus:          {why: "version, key id, counts"},
 		brokerapi.OpSecretList:      {why: "paths and versions, never values"},
+		brokerapi.OpConnectionMeta:  {why: "a connection's provider, account and field names, never a value; TestConnectionMetaNeverCarriesAValue"},
 		brokerapi.OpPolicyCheck:     {why: "verification state of the stored policy"},
 		brokerapi.OpPolicyExport:    {why: "the signed policy files, which the user's agents can read from the config anyway"},
 		brokerapi.OpAuditHead:       {why: "hash and count of the audit chain"},
@@ -448,6 +460,8 @@ func TestHumanOnlyHandlersRefuseWithoutAuthorize(t *testing.T) {
 			resp = a.setSecret(t.Context(), host, req)
 		case brokerapi.OpSecretDelete:
 			resp = a.deleteSecret(t.Context(), host, req)
+		case brokerapi.OpSecretExpiry:
+			resp = a.setExpiry(t.Context(), host, req)
 		case brokerapi.OpPolicyAccept, brokerapi.OpPolicyImport:
 			resp = a.changePolicy(t.Context(), host, req, func() error { return nil })
 		case brokerapi.OpMigrateImport, brokerapi.OpMigrateSources:

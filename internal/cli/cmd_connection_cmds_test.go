@@ -10,7 +10,6 @@ import (
 
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
 	"github.com/keylatch/keylatch/internal/customsecret"
-	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 )
@@ -82,7 +81,9 @@ func TestConnectionRemoveDeletesAProvider(t *testing.T) {
 	assert.NotContains(t, list, `"provider":"openai"`)
 }
 
-func TestConnectionAddExpiryNeedsAStoredField(t *testing.T) {
+// --expires-at needs a connection name and an RFC3339 time. Recording it on a
+// freshly stored value is covered by TestConnectionAddRecordsAnExpiryInUser.
+func TestConnectionAddExpiryArguments(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
 	_, _, err := caRun(t, nil, "connection", "add", "--expires-at", "2031-01-01T00:00:00Z")
 	require.Error(t, err)
@@ -91,11 +92,6 @@ func TestConnectionAddExpiryNeedsAStoredField(t *testing.T) {
 	_, _, err = caRun(t, nil, "connection", "add", "openai", "--expires-at", "next week")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--expires-at must be RFC3339")
-
-	_, _, err = caRun(t, strings.NewReader(connectionTestKey), "connection", "add", "openai", "--no-test", "-f", "api_key=@-", "--expires-at", "2031-01-01T00:00:00Z")
-	require.Error(t, err)
-	assert.Equal(t, exitcode.OperationFailed, caExitCode(err))
-	assert.Contains(t, err.Error(), "stores no field to attach an expiry to")
 }
 
 func TestConnectionAddRecordsTheExpiryOfAVersionedField(t *testing.T) {

@@ -158,7 +158,8 @@ func Adopt(ctx context.Context, src Source, d Daemon, rd io.Reader) (AdoptResult
 type Sink interface {
 	// Prepare makes the in-user install able to hold keys again.
 	Prepare(ctx context.Context) error
-	Put(ctx context.Context, path string, value []byte) error
+	// Put stores one exported secret, with its expiry when it has one.
+	Put(ctx context.Context, it brokerapi.Item) error
 }
 
 // ExportToUser copies every secret back into an in-user install after a
@@ -179,7 +180,7 @@ func ExportToUser(ctx context.Context, d Daemon, sink Sink) (int, error) {
 		return 0, fmt.Errorf("prepare the in-user install: %w", err)
 	}
 	for i, it := range resp.Items {
-		if err := sink.Put(ctx, it.Path, it.Value); err != nil {
+		if err := sink.Put(ctx, it); err != nil {
 			return i, fmt.Errorf("restore %s: %w", it.Path, err)
 		}
 		clear(it.Value)

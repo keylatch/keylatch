@@ -534,12 +534,24 @@ func (b *Broker) AsUser(t *testing.T, name string, args ...string) Result {
 	return res
 }
 
-// AsUserBeforeBroker runs a command as the user against the in-user store, as
-// if the broker were not installed yet: how a test fills the store that adopt
-// then moves.
-func (b *Broker) AsUserBeforeBroker(t *testing.T, name string, args ...string) Result {
+// AsUserWithEnv runs a command as the user with extra environment entries: how
+// a test hands a command a secret it reads from the environment, since
+// keylatch refuses secrets on the command line.
+func (b *Broker) AsUserWithEnv(t *testing.T, extra []string, name string, args ...string) Result {
 	t.Helper()
-	res, err := b.User.runAs(b.beforeBrokerEnv(), "", name, args...)
+	res, err := b.User.runAs(append(append([]string{}, b.UserEnv...), extra...), "", name, args...)
+	if err != nil {
+		t.Fatalf("run %s as %s: %v", name, b.User.Name, err)
+	}
+	return res
+}
+
+// AsUserBeforeBroker runs a command as the user, with extra environment
+// entries, against the in-user store, as if the broker were not installed yet:
+// how a test fills the store that adopt then moves.
+func (b *Broker) AsUserBeforeBroker(t *testing.T, extra []string, name string, args ...string) Result {
+	t.Helper()
+	res, err := b.User.runAs(append(b.beforeBrokerEnv(), extra...), "", name, args...)
 	if err != nil {
 		t.Fatalf("run %s as %s: %v", name, b.User.Name, err)
 	}

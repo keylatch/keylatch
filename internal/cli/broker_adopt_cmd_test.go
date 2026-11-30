@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
@@ -20,13 +22,14 @@ import (
 
 const adoptedPath = "default/ai/openai/apikey"
 
-// adoptFixture is an in-user install with a policy file, and a broker that
-// confirms what it was sent with the keyed hash. With the broker installed the
-// CLI's store routes to the broker, so the stored secrets of the in-user
-// install are not listed here; the secrets are exercised with the source alone.
+// adoptFixture is an in-user install with one stored secret and a policy
+// file, and a broker that confirms what it was sent with the keyed hash. The
+// secret is stored before the broker is installed; adopt reads it from the
+// user's own store, not through the broker.
 func adoptFixture(t *testing.T) (*caFixture, *fakeBroker) {
 	t.Helper()
 	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	require.NoError(t, newDispatchedStore(f.cfg, f.env).Set(context.Background(), adoptedPath, []byte(caSecret("adopted")), backend.Meta{}))
 	require.NoError(t, os.WriteFile(paths.Policy(llmcontext.DefaultLookup), []byte(`{"default_deny":true}`), 0o600))
 	b := &fakeBroker{handler: func(r brokerapi.Request) brokerapi.Response {
 		switch r.Op {
@@ -47,7 +50,16 @@ func TestBrokerAdoptMovesTheInUserInstall(t *testing.T) {
 	f, b := adoptFixture(t)
 	out, errOut, err := caRun(t, nil, "broker", "adopt")
 	require.NoError(t, err, errOut)
-	assert.Contains(t, out, "1 policy file(s); 0 gateway token(s) revoked")
+	assert.Contains(t, out, "adopted 1 secret(s), 1 verified; 1 policy file(s); 0 gateway token(s) revoked")
+	var moved []string
+	for _, c := range b.calls {
+		if c.Op == brokerapi.OpMigrateImport {
+			for _, it := range c.Items {
+				moved = append(moved, it.Path)
+			}
+		}
+	}
+	assert.Equal(t, []string{adoptedPath}, moved, "the in-user secret is listed and sent to the broker")
 	assert.Contains(t, out, "shredded identity")
 	assert.Contains(t, b.ops(), brokerapi.OpMigrateImport)
 	assert.Contains(t, b.ops(), brokerapi.OpPolicyAccept)
@@ -65,6 +77,7 @@ func TestBrokerAdoptJSON(t *testing.T) {
 	var res brokerd.AdoptResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res), out)
 	assert.Equal(t, 1, res.PolicyFiles)
+	assert.Equal(t, 1, res.Secrets)
 	assert.Contains(t, res.Shredded, "identity")
 }
 

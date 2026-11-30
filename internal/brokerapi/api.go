@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Op names a broker operation. Every name contains a dot, so none collides
@@ -25,15 +26,21 @@ type Op string
 
 // Broker operations.
 const (
-	OpStatus          Op = "broker.status"
-	OpPresenceBegin   Op = "presence.begin"
-	OpPolicyAccept    Op = "policy.accept"
-	OpPolicyImport    Op = "policy.import"
-	OpPolicyExport    Op = "policy.export"
-	OpPolicyCheck     Op = "policy.check"
-	OpSecretSet       Op = "secret.set"
-	OpSecretDelete    Op = "secret.delete"
-	OpSecretList      Op = "secret.list"
+	OpStatus        Op = "broker.status"
+	OpPresenceBegin Op = "presence.begin"
+	OpPolicyAccept  Op = "policy.accept"
+	OpPolicyImport  Op = "policy.import"
+	OpPolicyExport  Op = "policy.export"
+	OpPolicyCheck   Op = "policy.check"
+	OpSecretSet     Op = "secret.set"
+	OpSecretDelete  Op = "secret.delete"
+	OpSecretList    Op = "secret.list"
+	// OpSecretExpiry records when the credential at a path expires. It
+	// carries no value and needs presence.
+	OpSecretExpiry Op = "secret.expiry" //nolint:gosec // G101: an operation name, not a credential
+	// OpConnectionMeta returns one connection's metadata record: what the
+	// connection is and which fields it holds, never a value.
+	OpConnectionMeta  Op = "connection.meta"
 	OpAuditHead       Op = "audit.head"
 	OpMigrateImport   Op = "migrate.import"
 	OpMigrateSources  Op = "migrate.import_sources"
@@ -58,7 +65,7 @@ const (
 
 var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
-	OpSecretSet, OpSecretDelete, OpSecretList, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
+	OpSecretSet, OpSecretDelete, OpSecretList, OpSecretExpiry, OpConnectionMeta, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
 	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
@@ -89,7 +96,7 @@ const (
 // presence proof bound to the request.
 func Privileged(op Op) bool {
 	switch op {
-	case OpPolicyAccept, OpPolicyImport, OpSecretSet, OpSecretDelete, OpMigrateImport, OpMigrateSources, OpMigrateExport, OpRotateKeys,
+	case OpPolicyAccept, OpPolicyImport, OpSecretSet, OpSecretDelete, OpSecretExpiry, OpMigrateImport, OpMigrateSources, OpMigrateExport, OpRotateKeys,
 		OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke, OpMachineListen:
 		return true
 	}
@@ -117,6 +124,8 @@ type Request struct {
 
 	Path  string `json:"path,omitempty"`
 	Value []byte `json:"value,omitempty"`
+	// ExpiresAt is the time a secret.expiry records for the credential at Path.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Files is the policy a policy.accept or a bundle carries: relative name to
 	// file content.
 	Files map[string][]byte `json:"files,omitempty"`
@@ -146,6 +155,8 @@ type Item struct {
 	Value []byte `json:"value"`
 	// Source is the client's source reference, never the secret value.
 	Source string `json:"source,omitempty"`
+	// ExpiresAt is when the credential expires, when its source recorded it.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Bundle is a signed policy: the files, who signed them and the signature.
@@ -182,6 +193,8 @@ type Response struct {
 	Service   *ServiceResult  `json:"service,omitempty"`
 	Machine   *MachineResult  `json:"machine,omitempty"`
 	Approvals []ApprovalEntry `json:"approvals,omitempty"`
+
+	Connection *ConnectionMeta `json:"connection,omitempty"`
 }
 
 // Proof is what the daemon hands back once the human approved a request.
@@ -323,6 +336,20 @@ func (r Request) Validate() error {
 		}
 	case OpSecretDelete:
 		return validPath(r.Path)
+	case OpSecretExpiry:
+		if err := validPath(r.Path); err != nil {
+			return err
+		}
+		if r.ExpiresAt == nil || r.ExpiresAt.IsZero() {
+			return errors.New("secret.expiry needs the time the credential expires")
+		}
+	case OpConnectionMeta:
+		if err := validPath(r.Path); err != nil {
+			return err
+		}
+		if !IsConnectionMetaPath(r.Path) {
+			return errors.New("connection.meta takes a connection's metadata path: <namespace>/<category>/<provider>/meta")
+		}
 	case OpPolicyAccept:
 		if len(r.Base) > 64 {
 			return errors.New("malformed policy base")
@@ -435,6 +462,10 @@ func (r Request) Digest() string {
 	field([]byte(r.Path))
 	sum := sha256.Sum256(r.Value)
 	field(sum[:])
+	if r.ExpiresAt != nil {
+		field([]byte("expires_at"))
+		field([]byte(r.ExpiresAt.UTC().Format(time.RFC3339Nano)))
+	}
 	digestFiles(field, r.Files)
 	if r.Base != "" {
 		field([]byte("base"))
@@ -452,6 +483,10 @@ func (r Request) Digest() string {
 		}
 		s := sha256.Sum256(it.Value)
 		field(s[:])
+		if it.ExpiresAt != nil {
+			field([]byte("expires_at"))
+			field([]byte(it.ExpiresAt.UTC().Format(time.RFC3339Nano)))
+		}
 	}
 	field(r.Nonce)
 	field([]byte(r.OldAuditHead))
@@ -495,6 +530,12 @@ func (r Request) Describe() (action, summary string) {
 		return "secret.set", fmt.Sprintf("Store a %d-byte secret at %q (request %s)", len(r.Value), r.Path, short)
 	case OpSecretDelete:
 		return "secret.delete", fmt.Sprintf("Delete the secret at %q (request %s)", r.Path, short)
+	case OpSecretExpiry:
+		at := ""
+		if r.ExpiresAt != nil {
+			at = r.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		return "secret.expiry", fmt.Sprintf("Record that the secret at %q expires at %s (request %s)", r.Path, at, short)
 	case OpPolicyAccept:
 		return "policy.change", fmt.Sprintf("Accept a policy of %d file(s) (request %s)", len(r.Files), short)
 	case OpPolicyImport:
@@ -504,6 +545,15 @@ func (r Request) Describe() (action, summary string) {
 		}
 		return "policy.change", fmt.Sprintf("Import a policy bundle of %d file(s) from another host (request %s)", n, short)
 	case OpMigrateImport:
+		dated := 0
+		for _, it := range r.Items {
+			if it.ExpiresAt != nil {
+				dated++
+			}
+		}
+		if dated > 0 {
+			return "broker.adopt", fmt.Sprintf("Move %d secret(s) from your account into the broker, %d with the date it expires (request %s)", len(r.Items), dated, short)
+		}
 		return "broker.adopt", fmt.Sprintf("Move %d secret(s) from your account into the broker (request %s)", len(r.Items), short)
 	case OpMigrateSources:
 		items := slices.Clone(r.Items)

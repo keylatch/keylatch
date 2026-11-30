@@ -137,7 +137,7 @@ func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 			t.Fatalf("write %s: %s", path, res.Output())
 		}
 	}
-	if res := b.AsUserBeforeBroker(t, keylatchBin, "connection", "add", "npm", "--non-interactive", "--no-test", "--field", "token="+value); res.Code != 0 {
+	if res := b.AsUserBeforeBroker(t, []string{"NPM_TOKEN=" + value}, keylatchBin, "connection", "add", "npm", "--non-interactive", "--no-test", "--from-env"); res.Code != 0 {
 		t.Fatalf("connect npm exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
 	write(cfgDir+"/policy.d/npm.json", `{"schema_version":2,"connection":"npm","default":"deny","callers":{"host":{"allow":true,"runtimes":["placeholder"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
@@ -360,12 +360,9 @@ func TestPlatformsLinuxAdapter(t *testing.T) {
 			cfgDir = v
 		}
 	}
-	for _, c := range [][]string{
-		{"connection", "add", "supabase", "--non-interactive", "--no-test", "--field", "service_role_key=srk-unused", "--field", "url=https://abc.supabase.co", "--field", "db_password=" + value},
-	} {
-		if res := b.AsUserBeforeBroker(t, keylatchBin, c...); res.Code != 0 {
-			t.Fatalf("keylatch %s exited %d:\n%s", c[0], res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
-		}
+	secrets := []string{"SUPABASE_SERVICE_ROLE_KEY=srk-unused", "SUPABASE_DB_PASSWORD=" + value}
+	if res := b.AsUserBeforeBroker(t, secrets, keylatchBin, "connection", "add", "supabase", "--non-interactive", "--no-test", "--from-env", "--field", "url=https://abc.supabase.co"); res.Code != 0 {
+		t.Fatalf("connect supabase exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
 	doc := `{"schema_version":2,"connection":"supabase","default":"deny","callers":{"host":{"allow":true,"runtimes":["adapter"]},"human":{"allow":true},"agent":"deny","service":"deny"}}`
 	if res := b.AsUser(t, "sh", "-c", `printf '%s\n' "$1" > "$2"`, "sh", doc, cfgDir+"/policy.d/supabase.json"); res.Code != 0 {

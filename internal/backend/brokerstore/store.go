@@ -62,6 +62,10 @@ type record struct {
 	Nonce      []byte    `json:"nonce"`
 	CT         []byte    `json:"ct"`
 	Retired    bool      `json:"retired,omitempty"`
+	// ExpiresAt is when the person said the credential expires. It is plain
+	// metadata, outside the ciphertext. A new value is a new credential and
+	// starts without one.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Store is one partition's secret store.
@@ -116,6 +120,37 @@ func (s *Store) Put(_ context.Context, p string, value []byte) (int, error) {
 		return 0, err
 	}
 	return version, s.write(rec)
+}
+
+// SetExpiry records when the credential at p expires. The value is not read.
+func (s *Store) SetExpiry(_ context.Context, p string, at time.Time) error {
+	if err := validPath(p); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.read(p)
+	if err != nil {
+		return err
+	}
+	at = at.UTC()
+	rec.ExpiresAt = &at
+	return s.write(rec)
+}
+
+// ExpiresAt returns when the credential at p expires, or nil when no expiry
+// was recorded. The value is not read.
+func (s *Store) ExpiresAt(_ context.Context, p string) (*time.Time, error) {
+	if err := validPath(p); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.read(p)
+	if err != nil {
+		return nil, err
+	}
+	return rec.ExpiresAt, nil
 }
 
 // Get returns the plaintext at p. The caller wipes it.
