@@ -84,6 +84,7 @@ type Server struct {
 	mux     *http.ServeMux
 	httpSrv *http.Server
 	Metrics *MetricsCollector
+	guard   *hostGuard
 }
 
 // New creates a new UI Server. Returns an error if the bind address is invalid
@@ -132,6 +133,7 @@ func New(opts ServerOptions) (*Server, error) {
 		session: sess,
 		mux:     http.NewServeMux(),
 		Metrics: NewMetricsCollector(),
+		guard:   newHostGuard(opts.Bind),
 	}
 	token.SetMintHook(func() { srv.Metrics.TokenMintsTotal.Add(1) })
 	token.SetRevokeHook(func() { srv.Metrics.TokenRevokesTotal.Add(1) })
@@ -139,7 +141,7 @@ func New(opts ServerOptions) (*Server, error) {
 
 	srv.httpSrv = &http.Server{
 		Addr:              opts.Bind,
-		Handler:           chain(srv.mux, SecurityHeaders, StrictCSP),
+		Handler:           chain(srv.mux, srv.guard.middleware, SecurityHeaders, StrictCSP),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -172,6 +174,9 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(address string) 
 	ln, err := net.Listen("tcp", s.opts.Bind)
 	if err != nil {
 		return fmt.Errorf("ui: listen on %s: %w", s.opts.Bind, err)
+	}
+	if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
+		s.guard.setBoundPort(tcp.Port)
 	}
 	if ready != nil {
 		if err := ready(ln.Addr().String()); err != nil {
@@ -208,7 +213,8 @@ func (s *Server) registerRoutes() {
 	// running version and a fixed "ok" status. Matches the gateway's
 	// /health endpoint contract (no debug info leaked, no values).
 	s.mux.HandleFunc("/health", s.handleHealth)
-	s.mux.Handle("/metrics", s.Metrics)
+	// Metrics carry request and token counts; they need the session like every other data route.
+	s.mux.HandleFunc("/metrics", s.requireSession(s.Metrics.ServeHTTP))
 
 	// Bootstrap exchange: one-time token → HttpOnly cookie + 303 redirect.
 	// rate-limited to 5 failed attempts per IP before 429.
@@ -325,7 +331,9 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/agent/setup", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.AgentSetupHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/health/readiness", s.requireSession(wizardHandlers.ReadinessHandler))
 		// /v1/receipts: GET → ring-buffer list; POST → CLI→keylatchd IPC bridge.
-		// POST is loopback-only by virtue of the server binding to 127.0.0.1:7890.
+		// POST needs the IPC secret, and every request must carry a Host that names this
+		// server, so a rebinding page cannot reach it. A non-loopback --listen widens
+		// reachability to the network; the IPC secret is then the only gate.
 		receiptsGetHandler := api.NewReceiptsHandler(receiptStore)
 		receiptsPushHandler := api.NewPushReceiptsHandlerWithSecret(receiptStore, s.opts.IPCSecret)
 		s.mux.HandleFunc("/v1/receipts", func(w http.ResponseWriter, r *http.Request) {

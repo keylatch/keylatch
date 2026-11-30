@@ -130,6 +130,17 @@ func TestMetricsEndpoint(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	bootstrap := httptest.NewRecorder()
+	srv.TestServeHTTP(bootstrap, httptest.NewRequest(http.MethodGet, srv.BootstrapURL()[len("http://127.0.0.1:0"):], nil))
+	require.Equal(t, http.StatusSeeOther, bootstrap.Code)
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	for _, c := range bootstrap.Result().Cookies() {
+		req.AddCookie(c)
+	}
+	rec = httptest.NewRecorder()
+	srv.TestServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Header().Get("Content-Type"), "text/plain")
 	assert.Contains(t, rec.Body.String(), "keylatch_daemon_uptime_seconds")

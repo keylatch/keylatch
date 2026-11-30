@@ -1092,11 +1092,20 @@ paths:
       description: |
         Returns a Prometheus text-format exposition with a single `keylatch_ui_up` gauge, always set to 1.
 
-        No authentication required. Suitable for Prometheus scrape jobs configured against the UI server.
+        Requires a valid session cookie. A request whose `Host` does not name the server gets 421.
 
         **Stability:** Unstable — subject to change pre-1.0.
-      security: []
+      security:
+        - sessionCookie: []
       responses:
+        "401":
+          description: Missing or invalid session cookie.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "421":
+          description: The `Host` header does not name this server.
         "200":
           description: Prometheus text-format metrics exposition.
           content:

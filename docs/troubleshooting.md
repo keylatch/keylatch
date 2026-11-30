@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Solutions to the top 10 user issues and a KL-error-code index.
+description: Solutions to the top user issues and a KL-error-code index.
 ---
 
 # Troubleshooting
@@ -158,6 +158,16 @@ npx --yes @stoplight/spectral-cli lint docs/api/openapi.yaml
 
 Read the reported rule violations and fix them in `docs/api/openapi.yaml`. See
 `docs/api/README.md` for the full list of rules applied.
+
+---
+
+### 11. UI answers 421 or 403 behind a proxy, port-forward or Docker
+
+**Symptom:** the UI returns `421 misdirected request`, or a write returns `403 forbidden: cross-origin request`.
+
+**Cause:** the UI only accepts a `Host` that names its listen address (`127.0.0.1`, `localhost`, `[::1]`, the `--listen` host) and only accepts a write whose `Origin` matches that `Host`. A reverse proxy or port-forward that rewrites `Host`, or a hostname that is not the listen host, is refused.
+
+**Fix:** reach the UI by the address it listens on. For Docker, publish the port on loopback and open `http://127.0.0.1:7890`. To bind a non-loopback address, set `--listen` (or `KEYLATCH_UI_LISTEN`) and pass `--insecure-listen`; the UI serves plain HTTP, so the session cookie is sent in cleartext on that network. A wildcard bind accepts IP-literal hosts only.
 
 ---
 

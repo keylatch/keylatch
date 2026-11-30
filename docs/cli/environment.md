@@ -198,7 +198,7 @@ field and the `KEYLATCH_*` var are empty.
 |----------|---------|-------------------|-----------|
 | `KEYLATCH_RECEIPTS_PATH` | Path to the run receipts file | No | Never |
 | `KEYLATCH_UI_ADDR` | Override the UI server listen address | No | Never |
-| `KEYLATCH_UI_LISTEN` | Explicit non-loopback bind address for `keylatch ui` (e.g. `0.0.0.0:7890`), for Docker/container reachability. Opt-in only — an alternative to `--unsafe-bind-all` that lets the operator pick the exact advertised address. Precedence: `--listen` flag > `KEYLATCH_UI_LISTEN` > default (`--unsafe-bind-all` → `0.0.0.0:<port>`, else `127.0.0.1:<port>`). Still refused (fail-closed) when an LLM session is detected — see `internal/ui/bind_resolve.go`. | No | Never |
+| `KEYLATCH_UI_LISTEN` | Explicit non-loopback bind address for `keylatch ui` (e.g. `0.0.0.0:7890`), for Docker/container reachability. Opt-in only, and a non-loopback value also needs `--insecure-listen` because the UI serves plain HTTP. An alternative to `--unsafe-bind-all` that lets the operator pick the exact advertised address. Precedence: `--listen` flag > `KEYLATCH_UI_LISTEN` > default (`--unsafe-bind-all` → `0.0.0.0:<port>`, else `127.0.0.1:<port>`). Still refused (fail-closed) when an LLM session is detected — see `internal/ui/bind_resolve.go`. | No | Never |
 
 ---
 

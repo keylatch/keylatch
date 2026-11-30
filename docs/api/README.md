@@ -59,6 +59,15 @@ npx --yes @stoplight/spectral-cli lint docs/api/openapi.yaml
 
 A zero-exit means the spec is valid OpenAPI 3.1 and passes all built-in rules.
 
+## Host and Origin policy
+
+Every route, including `/health`, answers `421` when the `Host` header is not
+the server's own address: `127.0.0.1`, `localhost` or `[::1]` on the listen
+port, plus the `--listen` host (any IP literal for a wildcard bind). A write
+(anything but GET, HEAD, OPTIONS) with an `Origin` header must carry the same
+origin as its `Host`, otherwise it gets `403`. Requests without `Origin`, such
+as native clients, are not refused on that ground. `/metrics` needs the session.
+
 ## Authentication
 
 - **Session cookie** (`KEYLATCH_SESSION`): required on all endpoints except
