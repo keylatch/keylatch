@@ -166,7 +166,15 @@ func (p *PolicyStore) replaceFiles(files map[string][]byte) error {
 			return fmt.Errorf("brokerd: %w", err)
 		}
 	}
-	defer func() { _ = os.RemoveAll(stage); _ = os.RemoveAll(aside) }()
+	// The old policy.d stays where it is when it could not be put back, so a
+	// person can recover it.
+	keepAside := false
+	defer func() {
+		_ = os.RemoveAll(stage)
+		if !keepAside {
+			_ = os.RemoveAll(aside)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Join(stage, policyDir), 0o700); err != nil {
 		return fmt.Errorf("brokerd: %w", err)
 	}
@@ -186,9 +194,15 @@ func (p *PolicyStore) replaceFiles(files map[string][]byte) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("brokerd: %w", err)
 	}
+	inconsistent := func(cause, restore error) error {
+		keepAside = true
+		return fmt.Errorf("brokerd: the policy was left inconsistent (%w; putting the old one back failed: %v); reinstall it with keylatch policy import", cause, restore)
+	}
 	if err := os.Rename(filepath.Join(stage, policyDir), live); err != nil {
 		if moved {
-			_ = os.Rename(aside, live)
+			if rerr := os.Rename(aside, live); rerr != nil {
+				return inconsistent(err, rerr)
+			}
 		}
 		return fmt.Errorf("brokerd: %w", err)
 	}
@@ -196,10 +210,15 @@ func (p *PolicyStore) replaceFiles(files map[string][]byte) error {
 		// Put the old policy.d back: with the new one in place beside the old
 		// policy.json and signature, the policy would read as tampered with.
 		if moved {
-			_ = os.Rename(live, filepath.Join(stage, policyDir))
-			_ = os.Rename(aside, live)
-		} else {
-			_ = os.RemoveAll(live)
+			rerr := os.Rename(live, filepath.Join(stage, policyDir))
+			if rerr == nil {
+				rerr = os.Rename(aside, live)
+			}
+			if rerr != nil {
+				return inconsistent(err, rerr)
+			}
+		} else if rerr := os.RemoveAll(live); rerr != nil {
+			return inconsistent(err, rerr)
 		}
 		return fmt.Errorf("brokerd: %w", err)
 	}

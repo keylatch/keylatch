@@ -5,6 +5,7 @@ package brokerd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,6 +41,29 @@ func TestReplaceFilesRollsBackWhenPolicyJSONCannotBeReplaced(t *testing.T) {
 	}
 	if _, serr := os.Stat(filepath.Join(dir, policyDir, "other.json")); serr == nil {
 		t.Fatal("a file of the new policy.d was left behind")
+	}
+}
+
+// With no policy.d before, a failed policy.json leaves none after: the new
+// directory is taken out again, not left beside nothing.
+func TestReplaceFilesLeavesNoNewPolicyDirWhenThereWasNoneBefore(t *testing.T) {
+	dir := t.TempDir()
+	p := &PolicyStore{Dir: dir}
+	if err := os.MkdirAll(filepath.Join(dir, policyFile, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := p.replaceFiles(map[string][]byte{
+		policyFile:                 []byte(`{"default_deny":true}`),
+		policyDir + "/github.json": []byte(`{"new":true}`),
+	})
+	if err == nil {
+		t.Fatal("replaceFiles succeeded although policy.json could not be replaced")
+	}
+	if strings.Contains(err.Error(), "inconsistent") {
+		t.Fatalf("a clean rollback was reported as inconsistent: %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(dir, policyDir)); serr == nil {
+		t.Fatal("a policy.d of the refused policy was left behind")
 	}
 }
 

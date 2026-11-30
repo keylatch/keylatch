@@ -117,9 +117,8 @@ type Request struct {
 	// Answer is the human's answer to the platform's presence prompt as it
 	// travels: a Windows Hello signature. The macOS dialog and the Windows
 	// password prompt are shown by the broker's own helpers and send nothing
-	// with the request. Only
-	// presence.begin takes one. The digest ignores it, and the daemon never
-	// logs or audits it and clears it after use.
+	// with the request. Only presence.begin takes one. The digest ignores it,
+	// and the daemon never logs or audits it and clears it after use.
 	Answer []byte `json:"answer,omitempty"`
 
 	Path  string `json:"path,omitempty"`
