@@ -108,31 +108,26 @@ jobs:
       - name: Smoke-test keylatch setup agent command
         run: |
           set -euo pipefail
-          TMPDIR_TEST=$(mktemp -d)
-          cd "${TMPDIR_TEST}"
+          # setup agent writes the harness's hook, MCP server and rules into
+          # the user's harness configuration; each run gets its own HOME.
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent claude-code </dev/null
+          jq -e '.hooks.PreToolUse[].hooks[].command | select(test("guard hook --harness claude-code"))' "$H/.claude/settings.json" >/dev/null
+          jq -e '.mcpServers.keylatch' "$H/.claude.json" >/dev/null
+          grep -q "keylatch connection list" "$H/.claude/CLAUDE.md"
+          echo "setup agent claude-code: OK"
 
-          # Test shell project
-          keylatch setup agent claude-code
-          test -f .keylatch/integration.yml
-          test -f scripts/keylatch-setup.sh
-          grep -q "agent: claude-code" .keylatch/integration.yml
-          echo "init integration --agent claude-code: OK"
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent gemini </dev/null
+          grep -q "guard hook" "$H/.gemini/settings.json"
+          test -s "$H/.gemini/GEMINI.md"
+          echo "setup agent gemini: OK"
 
-          # Test Python project detection
-          TMPDIR_PY=$(mktemp -d)
-          cd "${TMPDIR_PY}"
-          touch pyproject.toml
-          keylatch setup agent gemini
-          test -f scripts/keylatch_setup.py
-          echo "init integration Python detection: OK"
-
-          # Test Node project detection
-          TMPDIR_NODE=$(mktemp -d)
-          cd "${TMPDIR_NODE}"
-          echo '{"name":"test"}' > package.json
-          keylatch setup agent cursor
-          test -f scripts/keylatchSetup.ts
-          echo "init integration Node detection: OK"
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent cursor </dev/null
+          grep -q "guard hook" "$H/.cursor/hooks.json"
+          test -s "$H/.cursor/mcp.json"
+          echo "setup agent cursor: OK"
 
       - name: Smoke-test keylatch doctor I3 check (no markers)
         run: |
