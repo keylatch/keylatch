@@ -19,7 +19,7 @@
 #     A tier list never limited minted, so minted stays allowed. An entry whose
 #     intersection is empty is denied; a command rule that would be empty stops
 #     the migration of that file for you to decide;
-#   - the approval mode that ended in D6 becomes auto, which the human default
+#   - the retired presence approval mode becomes auto, which the human default
 #     now is;
 #   - llm_sessions keys are renamed and, where two old names merge, the
 #     stricter answer wins.
@@ -57,7 +57,7 @@ fi
 
 # The retired names.
 gt="gateway_""typed"; gs="gateway_""sdk"; gp="gateway_""proxy"; ga="github_app_""proxy"
-dc="direct_""classic"; pf="presence_for_""D6"
+dc="direct_""classic"; pf="presence_for_""D""6"
 d2="D""2"; d3="D""3"; d4="D""4"; d5="D""5"; d6="D""6"
 
 work="$(mktemp -d)"
@@ -90,6 +90,15 @@ def fixrule:
     elif ($f | length) > 0 then . + {runtimes: $f}
     elif has("allow") then {allow: false}
     else . + {"__manual": "the tiers and runtimes of this command rule have nothing in common; decide what it should allow"} end;
+# Only the policy rule objects are rewritten: the entries of callers.<kind> and
+# of commands[]. Any other object that happens to have a tiers key is left alone.
+def fixrules:
+  (if (.callers? | type) == "object"
+   then .callers |= with_entries(.value |= (if type == "object" then fixrule else . end))
+   else . end)
+  | (if (.commands? | type) == "array"
+     then .commands |= map(if type == "object" then fixrule else . end)
+     else . end);
 def fixapproval:
   if (.approval? | type) == "string" and .approval == $pf then .approval = "auto" else . end;
 def rec:
@@ -100,7 +109,7 @@ def rec:
   elif type == "object" then
     with_entries(.value |= rec)
     | (if (.llm_sessions? | type) == "object" then .llm_sessions |= lls else . end)
-    | fixrule | fixapproval
+    | fixrules | fixapproval
   elif type == "string" then mode
   else . end;
 rec
