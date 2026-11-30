@@ -94,3 +94,20 @@ func TestGatewayStatus_UnreadableOperatorConfig(t *testing.T) {
 	require.NoError(t, err, "the text form does not need the operator config")
 	assert.NotContains(t, out, "proxy CA")
 }
+
+func TestGatewayStatus_ProxyCAThatCannotBeCreatedIsLeftOut(t *testing.T) {
+	home, _ := systemdTestEnv(t)
+	saveProxyOperatorConfig(t, home)
+	blocker := filepath.Join(t.TempDir(), "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(blocker, "gw"))
+
+	out, err := runGatewayStatusCLI(t)
+	require.NoError(t, err, "status still answers")
+	assert.Contains(t, out, "gateway: stopped")
+	assert.NotContains(t, out, "proxy CA")
+
+	out, err = runGatewayStatusCLI(t, "--json")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "proxy_ca_pem")
+}

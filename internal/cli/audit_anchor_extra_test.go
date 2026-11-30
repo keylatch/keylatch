@@ -255,3 +255,24 @@ func TestAuditTail_AFilterWithoutSinceLooksAtThePastDay(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "1 event(s) in the past 24h.", "the three-day-old denial is outside the window")
 }
+
+func TestAuditPrune_DaysFlagOverridesRetentionAndReportsTheOutcome(t *testing.T) {
+	f := caNewVault(t, envelope.XChaCha20Poly1305)
+	old := audit.Event{Timestamp: time.Now().Add(-10 * 24 * time.Hour), Action: audit.ActionList, Outcome: audit.OutcomeOK, Backend: "file"}
+	caLogEvents(t, append([]audit.Event{old}, caSampleEvents()...)...)
+
+	res := cdExec(t, newAuditRetentionCmd(), nil, "--days", "30")
+	require.NoError(t, res.e)
+	assert.Contains(t, res.out, "audit prune: nothing to prune")
+
+	res = cdExec(t, newAuditRetentionCmd(), nil, "--days", "7")
+	require.NoError(t, res.e)
+	assert.Contains(t, res.out, "audit prune: removed 1 entries older than 7 days")
+
+	blocker := filepath.Join(f.root, "blocker")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	t.Setenv("KEYLATCH_CONFIG_DIR", filepath.Join(blocker, "sub"))
+	res = cdExec(t, newAuditRetentionCmd(), nil, "--days", "7")
+	require.Error(t, res.e)
+	assert.Contains(t, res.e.Error(), "audit: mkdir config dir")
+}

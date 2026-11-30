@@ -26,11 +26,18 @@ import (
 // and stores its credential in the vault; policy allows its use.
 func callProvider(t *testing.T, slug string, srv *httptest.Server) {
 	t.Helper()
+	callProviderIn(t, slug, "test", srv)
+}
+
+// callProviderIn is callProvider for a template of the given category; an
+// empty category is stored under "ai".
+func callProviderIn(t *testing.T, slug, category string, srv *httptest.Server) {
+	t.Helper()
 	f := caNewVault(t, envelope.XChaCha20Poly1305)
 	require.NoError(t, registry.Register(registry.ConnectionTemplate{
 		Provider:    slug,
 		DisplayName: "Call test provider " + slug,
-		Category:    "test",
+		Category:    category,
 		AuthFlow:    "api_key",
 		AuthPlacement: registry.AuthPlacement{
 			In: "header", Name: "Authorization", Scheme: "Bearer",
@@ -54,7 +61,11 @@ func callProvider(t *testing.T, slug string, srv *httptest.Server) {
 	}))
 	t.Cleanup(func() { _ = registry.InitFromConfig(context.Background(), func(string) string { return "" }) })
 
-	path := "default/test/" + slug + "/api_key"
+	stored := category
+	if stored == "" {
+		stored = "ai"
+	}
+	path := "default/" + stored + "/" + slug + "/api_key"
 	require.NoError(t, newDispatchedStore(f.cfg, os.Getenv).Set(context.Background(), path, []byte(callTestCredential), backend.Meta{Path: path, Backend: "vault", Version: 1}))
 
 	dir := t.TempDir()
@@ -156,4 +167,14 @@ func TestPrintStructuredError_HumanAndJSONForms(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(out.String()), &doc))
 	assert.Equal(t, map[string]string{"code": "policy_denied", "message": "no", "hint": "ask a human"}, doc.Error)
+}
+
+func TestCall_EmptyNamespaceAndCategoryFallBackToTheDefaults(t *testing.T) {
+	up, srv := newCallUpstream(t, func(w http.ResponseWriter) { _, _ = w.Write([]byte("ok")) })
+	callProviderIn(t, "calltest-defaults", "", srv)
+
+	res := cdExec(t, newCallCmd(), nil, "calltest-defaults", "list-models", "--no-daemon-start", "--namespace", "")
+	require.NoError(t, res.e)
+	assert.Equal(t, "ok\n", res.out)
+	assert.Equal(t, []string{"Bearer " + callTestCredential}, up.auth, "the credential came from default/ai/<connection>")
 }

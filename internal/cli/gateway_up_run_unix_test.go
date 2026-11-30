@@ -381,3 +381,22 @@ func TestGatewayUp_ConfiguredMaxBodyRejectsLargerRequests(t *testing.T) {
 	assert.NotEqual(t, http.StatusRequestEntityTooLarge, post(10), "a body within the limit is not refused for its size")
 	require.NoError(t, g.stop(t))
 }
+
+func TestGatewayUp_ListensWhereTheOperatorConfigSays(t *testing.T) {
+	cbGatewayInit(t)
+	home := os.Getenv("HOME")
+	prevHome := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prevHome })
+
+	listen := freeLoopbackAddr(t)
+	cfg, err := config.Load(paths.DefaultConfig(home))
+	require.NoError(t, err)
+	cfg.Gateway = &config.GatewayConfig{Service: &config.GatewayServiceConfig{Listen: listen}}
+	require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+
+	g := startGatewayUp(t)
+	assert.Contains(t, g.out.String(), "gateway: listening on "+listen, "the configured address wins over the --port default")
+	waitListening(t, listen)
+	require.NoError(t, g.stop(t))
+}
