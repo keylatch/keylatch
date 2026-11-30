@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/backend/credref"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,4 +168,61 @@ func TestSetupVaultKeychainIsUnavailableOffDarwin(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, exitcode.BackendUnavailable, exitOf(err))
 	assert.Contains(t, errOut, "keychain backend unavailable")
+}
+
+func TestSetupVaultRemoteLoginStoresTheCredentialWrapped(t *testing.T) {
+	testutil.SetupHermeticConfig(t)
+	testutil.SetupTestKeyring(t)
+	testutil.ClearLLMSessionEnv(t)
+	withInteractiveStdin(t, true)
+	withHiddenAnswers(t, "s.vault-token-value", "", "")
+
+	out, errOut, err := caRun(t, nil, "setup", "vault", "vault", "--ref", "prod-vault")
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, `credential stored as "prod-vault"`)
+	assert.NotContains(t, out+errOut, "s.vault-token-value")
+	raw, err := os.ReadFile(credref.Path(llmcontext.DefaultLookup, "prod-vault"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "s.vault-token-value", "the credential must not be stored in the clear")
+}
+
+func TestSetupVaultOnePasswordWithARefIsALoginNotAServiceCredential(t *testing.T) {
+	testutil.SetupHermeticConfig(t)
+	testutil.ClearLLMSessionEnv(t)
+	withInteractiveStdin(t, true)
+
+	_, _, err := caRun(t, nil, "setup", "vault", "op", "--ref", "team-op")
+	require.Error(t, err)
+	assert.Equal(t, exitcode.UserError, codedOf(err))
+	assert.Contains(t, err.Error(), "backend login:")
+}
+
+func TestSetupVaultBitwardenStoresAServiceCredential(t *testing.T) {
+	cdIsolate(t)
+	bin, dir := cdFakeVendor(t, "bw")
+	t.Setenv("KEYLATCH_BW_BIN", bin)
+	t.Setenv("BW_SESSION", "cd-session-"+strings.Repeat("s", 10))
+	cdRespond(t, dir, "get-item", "", "Not found.", 1)
+	secret := cdFakeSecret()
+
+	out, errOut, err := caRun(t, strings.NewReader(secret+"\n"), "setup", "vault", "bitwarden", "svc", "--from-stdin", "--field", "token")
+	require.NoError(t, err, errOut)
+	assert.Contains(t, out, "Pushed svc to Bitwarden")
+	assert.NotContains(t, out+errOut, secret)
+	calls := cdCalls(t, dir)
+	require.GreaterOrEqual(t, len(calls), 2)
+	assert.Equal(t, "create item", calls[1])
+}
+
+func TestSetupVaultMoveReportsAPlanFileThatCannotBeCreated(t *testing.T) {
+	f := newMigrateFixture(t)
+	missing := filepath.Join(t.TempDir(), "missing")
+	t.Setenv("TMPDIR", missing)
+	t.Setenv("TMP", missing)
+	t.Setenv("TEMP", missing)
+
+	_, err := runMigrateCLI(t, "", "--to", "bw", "--map", f.mapFile)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "create the plan file")
+	assert.Zero(t, f.store.puts)
 }
