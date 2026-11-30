@@ -29,39 +29,6 @@ func auditKeysForRead(command string) (*auditKeys, error) {
 	return keys, nil
 }
 
-func newAuditHeadCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "head",
-		Short: "Print the sequence number, hash and key id of the audit log's last entry",
-		Long: `Print the head of the audit log: the sequence number and chain hash of its
-last entry, when it was written and which chain key produced the hash. Keep the
-output (for example in a ticket or another machine) and pass it to
-'keylatch audit verify --anchor' later to detect entries removed from the end.`,
-		Args: cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			if brokerInstalled(llmcontext.DefaultLookup) {
-				return brokerAuditHead(c, llmcontext.DefaultLookup)
-			}
-			keys, err := auditKeysForRead("audit head")
-			if err != nil {
-				return err
-			}
-			defer keys.zero()
-			head, err := audit.ReadHead(paths.Audit(os.Getenv), keys.seed)
-			if err != nil {
-				return fmt.Errorf("audit head: %w", err)
-			}
-			if asJSON, _ := c.Flags().GetBool("json"); asJSON {
-				return json.NewEncoder(c.OutOrStdout()).Encode(head)
-			}
-			fmt.Fprintf(c.OutOrStdout(), "seq: %d\nhash: %s\ntime: %s\nkey_id: %s\n", head.Seq, head.Hash, head.Time.Format(time.RFC3339), head.KeyID)
-			return nil
-		},
-	}
-	cmd.Flags().Bool("json", false, "output {seq, hash, time, key_id} as JSON")
-	return cmd
-}
-
 func newAuditVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify",

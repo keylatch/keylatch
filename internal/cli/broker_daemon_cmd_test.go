@@ -112,32 +112,6 @@ func TestBrokerNotInstalled(t *testing.T) {
 	}
 }
 
-func TestAuditHeadThroughBroker(t *testing.T) {
-	f := &fakeBroker{}
-	useFakeBroker(t, f)
-	f.handler = func(r brokerapi.Request) brokerapi.Response {
-		if r.Op == brokerapi.OpAuditHead {
-			return brokerapi.Response{OK: true, Head: &brokerapi.AuditHead{Hash: "feedbeef", Events: 9}}
-		}
-		return brokerapi.Response{}
-	}
-
-	out, err := run(t, newAuditHeadCmd(), "--json")
-	if err != nil || !strings.Contains(out, "feedbeef") {
-		t.Fatalf("audit head --json: %v (%s)", err, out)
-	}
-	if out, err = run(t, newAuditHeadCmd()); err != nil || !strings.Contains(out, "seq: 9") {
-		t.Fatalf("audit head: %v (%s)", err, out)
-	}
-
-	f.handler = func(brokerapi.Request) brokerapi.Response {
-		return brokerapi.Response{Code: brokerapi.CodeRefused, Error: "the stored policy is tampered"}
-	}
-	if _, err := run(t, newAuditHeadCmd()); err == nil {
-		t.Fatal("a refused audit head must fail")
-	}
-}
-
 func TestBrokerStatusReportsTheDaemon(t *testing.T) {
 	f := &fakeBroker{handler: func(r brokerapi.Request) brokerapi.Response {
 		return brokerapi.Response{OK: true, Status: &brokerapi.Status{Version: "1.2.3", KeyID: "abcd", Policy: "signed", Presence: "polkit", Secrets: 4}}
