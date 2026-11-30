@@ -1,6 +1,6 @@
 # Keylatch Makefile
 
-.PHONY: build test lint product-language security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
+.PHONY: build test lint tool-versionsproduct-language security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
 
 ## build: compile all packages
 build:
@@ -10,9 +10,18 @@ build:
 test:
 	go test ./...
 
-## lint: vet all packages
+# mise.toml is the one source of the golangci-lint version; `make tool-versions` checks CI against it.
+GOLANGCI_LINT_VERSION ?= v$(shell sed -n 's/^golangci-lint[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml)
+
+## tool-versions: fail when the CI workflows pin a different golangci-lint than mise.toml (BUN=1 adds the bun pins)
+tool-versions:
+	scripts/ci/check-tool-versions.sh --self-test
+	scripts/ci/check-tool-versions.sh $(if $(BUN),--bun)
+
+## lint: vet all packages and run golangci-lint with the CI version and config
 lint:
 	go vet ./...
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run --config=.golangci.yml --timeout=10m
 
 ## coverage: run the tests with the CI profile and check the coverage floors
 coverage:

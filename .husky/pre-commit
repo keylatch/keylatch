@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-. "$(dirname -- "$0")/_/husky.sh"
+# Keep home-directory dotfiles out of the repository.
+scripts/ci/check-no-home-dotfiles.sh || exit 1
 
 # Run go vet on staged Go files.
 go vet ./... || exit 1

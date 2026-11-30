@@ -152,11 +152,19 @@ for the schema.
 ## Pre-commit Hooks
 
 The hook scripts live in `.husky/` and run through
-[Husky](https://typicode.github.io/husky/). The repository does not install
-Husky or commitlint for you, so the hooks are optional locally; CI runs the
-same checks on every pull request.
+[Husky](https://typicode.github.io/husky/). Run `bun install` once at the
+repository root: its `prepare` script installs Husky and commitlint and points
+`core.hooksPath` at `.husky/`. CI runs the same checks on every pull request.
+
+`make lint` runs `go vet` and golangci-lint at the version and with the config
+CI uses (`.golangci.yml`, 10 minute timeout). `mise.toml` is the one source of
+the version: the `Makefile` reads it, and `make tool-versions` fails when
+`.github/workflows/ci.yml` pins a different one (`make tool-versions BUN=1`
+also checks the bun pins). The first `make lint` builds golangci-lint from
+source and needs network access; `mise install` gives you the prebuilt binary.
 
 The `pre-commit` hook runs:
+- `scripts/ci/check-no-home-dotfiles.sh`, which fails when a home-directory dotfile such as `.bashrc` is staged at the repository root
 - `go vet ./...`
 - a check that the `KEYLATCH_CANARY_` sentinel does not appear in production Go files
 - provider template validation for staged files in `templates/providers/`
