@@ -250,7 +250,6 @@ func TestOPCommands_MissingCLIIsBackendUnavailable(t *testing.T) {
 		args []string
 	}{
 		{"op-init", newOPInitCmd, []string{"svc", "--from-stdin"}},
-		{"op-list", newOPListCmd, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -262,71 +261,6 @@ func TestOPCommands_MissingCLIIsBackendUnavailable(t *testing.T) {
 			}
 			if !strings.Contains(r.err, "1Password CLI not available") {
 				t.Fatalf("stderr %q missing install hint", r.err)
-			}
-		})
-	}
-}
-
-func TestOPList_TableIsValueFree(t *testing.T) {
-	cdIsolate(t)
-	bin, dir := cdFakeVendor(t, "op")
-	t.Setenv("KEYLATCH_OP_BIN", bin)
-	secret := cdFakeSecret()
-	items := `[{"id":"uuid-1","title":"openai","updated_at":"2026-01-02T03:04:05Z","fields":[{"label":"api_key","value":"` + secret + `"}]},` +
-		`{"id":"uuid-2","title":"github","fields":[{"label":"token","value":"` + secret + `"}]}]`
-	cdRespond(t, dir, "item-list", items, "", 0)
-
-	r := cdExec(t, newOPListCmd(), nil)
-	if r.e != nil {
-		t.Fatalf("op-list: %v", r.e)
-	}
-	for _, want := range []string{"CONNECTION/FIELD", "default/openai/api_key", "2026-01-02T03:04:05Z", "default/github/token"} {
-		if !strings.Contains(r.out, want) {
-			t.Errorf("output missing %q:\n%s", want, r.out)
-		}
-	}
-	cdAssertNoSecret(t, r, secret)
-	if strings.Contains(r.out, "uuid-1") {
-		t.Errorf("accessor UUIDs must not be printed:\n%s", r.out)
-	}
-	if calls := cdCalls(t, dir); len(calls) != 1 || calls[0] != "item list --vault=Keylatch --tags=keylatch --format=json" {
-		t.Errorf("unexpected list invocation %q", calls)
-	}
-}
-
-func TestOPList_Outcomes(t *testing.T) {
-	cases := []struct {
-		name    string
-		stdout  string
-		stderr  string
-		code    int
-		wantOut string
-		wantErr string
-		errText string
-	}{
-		{name: "empty vault", stdout: "[]", wantOut: "No Keylatch-managed items found in vault Keylatch"},
-		{name: "signed out", stderr: "session expired", code: 1, wantErr: "exit 4", errText: "eval $(op signin)"},
-		{name: "vendor failure", stderr: "nope", code: 3, wantErr: "op exited 3", errText: "Error:"},
-		{name: "garbage json", stdout: "not json", wantErr: "decode response", errText: "Error:"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cdIsolate(t)
-			bin, dir := cdFakeVendor(t, "op")
-			t.Setenv("KEYLATCH_OP_BIN", bin)
-			cdRespond(t, dir, "item-list", tc.stdout, tc.stderr, tc.code)
-			r := cdExec(t, newOPListCmd(), nil)
-			if tc.wantErr == "" {
-				if r.e != nil || !strings.Contains(r.out, tc.wantOut) {
-					t.Fatalf("err=%v out=%q, want %q", r.e, r.out, tc.wantOut)
-				}
-				return
-			}
-			if r.e == nil || !strings.Contains(r.e.Error(), tc.wantErr) {
-				t.Fatalf("err = %v, want containing %q", r.e, tc.wantErr)
-			}
-			if !strings.Contains(r.err, tc.errText) {
-				t.Fatalf("stderr %q missing %q", r.err, tc.errText)
 			}
 		})
 	}
@@ -487,59 +421,6 @@ func TestBWInit_PromptReadsNonTerminalStdin(t *testing.T) {
 	}
 }
 
-func TestBWList_Outcomes(t *testing.T) {
-	secret := cdFakeSecret()
-	cases := []struct {
-		name    string
-		stdout  string
-		stderr  string
-		code    int
-		server  string
-		wantOut []string
-		wantErr string
-		errText string
-	}{
-		{
-			name: "items listed without values",
-			stdout: `[{"id":"i1","name":"openai","revisionDate":"2026-02-03T04:05:06.000Z","fields":[{"name":"api_key","value":"` + secret + `","type":1}]},` +
-				`{"id":"i2","name":"github","fields":[{"name":"token","value":"` + secret + `","type":1}]}]`,
-			wantOut: []string{"CONNECTION/FIELD", "default/openai/api_key", "2026-02-03T04:05:06Z", "default/github/token"},
-		},
-		{name: "empty", stdout: "[]", wantOut: []string{"No Keylatch-managed items found in Bitwarden"}},
-		{name: "locked", stderr: "You are not logged in.", code: 1, wantErr: "exit 4", errText: "set BW_SESSION"},
-		{name: "vendor failure", stderr: "x", code: 4, wantErr: "bw exited 4", errText: "Error:"},
-		{name: "plain http server", server: "http://bw.invalid", wantErr: "http://bw.invalid", errText: "Error:"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cdIsolate(t)
-			bin, dir := cdFakeVendor(t, "bw")
-			t.Setenv("KEYLATCH_BW_BIN", bin)
-			t.Setenv("KEYLATCH_BW_SERVER", tc.server)
-			cdRespond(t, dir, "list-items", tc.stdout, tc.stderr, tc.code)
-			r := cdExec(t, newBWListCmd(), nil)
-			cdAssertNoSecret(t, r, secret)
-			if tc.wantErr == "" {
-				if r.e != nil {
-					t.Fatalf("bw-list: %v", r.e)
-				}
-				for _, w := range tc.wantOut {
-					if !strings.Contains(r.out, w) {
-						t.Errorf("output missing %q:\n%s", w, r.out)
-					}
-				}
-				return
-			}
-			if r.e == nil || !strings.Contains(r.e.Error(), tc.wantErr) {
-				t.Fatalf("err = %v, want containing %q", r.e, tc.wantErr)
-			}
-			if !strings.Contains(r.err, tc.errText) {
-				t.Fatalf("stderr %q missing %q", r.err, tc.errText)
-			}
-		})
-	}
-}
-
 func TestBWCommands_MissingCLIIsBackendUnavailable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("PATH isolation differs on Windows")
@@ -549,14 +430,6 @@ func TestBWCommands_MissingCLIIsBackendUnavailable(t *testing.T) {
 		cdEmptyPath(t)
 		r := cdExec(t, newBWInitCmd(), nil, "svc", "--from-stdin")
 		if r.e == nil || !strings.Contains(r.e.Error(), "exit 4") || !strings.Contains(r.err, "Bitwarden CLI not available") {
-			t.Fatalf("err=%v stderr=%q", r.e, r.err)
-		}
-	})
-	t.Run("bw-list", func(t *testing.T) {
-		cdIsolate(t)
-		cdEmptyPath(t)
-		r := cdExec(t, newBWListCmd(), nil)
-		if r.e == nil || !strings.Contains(r.e.Error(), "exit 4") || !strings.Contains(r.err, "brew install bitwarden-cli") {
 			t.Fatalf("err=%v stderr=%q", r.e, r.err)
 		}
 	})
