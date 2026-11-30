@@ -51,12 +51,8 @@ func TestStoreReadsConnectionMetadataThroughTheBroker(t *testing.T) {
 	}
 	// The broker listed the user's paths once and was asked only for the
 	// record that exists.
-	asked := map[brokerapi.Op]int{}
-	for _, r := range b.requests {
-		asked[r.Op]++
-	}
-	if asked[brokerapi.OpSecretList] != 1 || asked[brokerapi.OpConnectionMeta] != 1 {
-		t.Fatalf("requests = %v, want one list and one metadata read", asked)
+	if l, m := countOps(b.requests, brokerapi.OpSecretList), countOps(b.requests, brokerapi.OpConnectionMeta); l != 1 || m != 1 {
+		t.Fatalf("%d listings and %d metadata reads, want one of each", l, m)
 	}
 	// A record this store writes is read back in the same command.
 	if err := st.Set(ctx, "default/ai/github/meta", []byte(`{}`), backend.Meta{}); err != nil {
@@ -79,12 +75,30 @@ func TestStoreReadsConnectionMetadataThroughTheBroker(t *testing.T) {
 		return brokerapi.Response{Code: brokerapi.CodeUnavailable, Error: "down"}
 	}
 	b.answer = down
-	if _, _, err := st.Get(ctx, "default/ai/openai/meta"); err == nil || errors.Is(err, backend.ErrNotFound) {
-		t.Fatalf("a failed metadata read = %v", err)
+	if _, _, err := st.Get(ctx, "default/ai/openai/meta"); !errors.Is(err, backend.ErrUnavailable) {
+		t.Fatalf("a failed metadata read = %v, want unavailable", err)
 	}
 	unlisted, b2 := brokerStoreFixture(t)
 	b2.answer = down
-	if _, _, err := unlisted.Get(ctx, "default/ai/openai/meta"); err == nil || errors.Is(err, backend.ErrNotFound) {
-		t.Fatalf("a failed listing = %v", err)
+	if _, _, err := unlisted.Get(ctx, "default/ai/openai/meta"); !errors.Is(err, backend.ErrUnavailable) {
+		t.Fatalf("a failed listing = %v, want unavailable", err)
 	}
+	// The failed listing answers the rest of the scan; the broker is not asked
+	// again for every provider.
+	if _, _, err := unlisted.Get(ctx, "default/ai/github/meta"); !errors.Is(err, backend.ErrUnavailable) {
+		t.Fatalf("the next read after a failed listing = %v", err)
+	}
+	if n := countOps(b2.requests, brokerapi.OpSecretList); n != 1 {
+		t.Fatalf("the broker was listed %d times, want once", n)
+	}
+}
+
+func countOps(reqs []brokerapi.Request, op brokerapi.Op) int {
+	n := 0
+	for _, r := range reqs {
+		if r.Op == op {
+			n++
+		}
+	}
+	return n
 }

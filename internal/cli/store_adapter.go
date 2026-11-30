@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/childstore"
@@ -44,12 +45,20 @@ type dispatchedStore struct {
 	cfg config.Config
 	env llmcontext.Lookup
 	// brokerPaths is the set of paths the broker holds for this user, listed
-	// once on the first metadata read and kept current by this store's own
-	// writes. A metadata read for a path not in it is answered here, so a
-	// command that looks for every provider's record asks the broker only for
-	// the ones that exist.
-	brokerPaths map[string]bool
+	// on a metadata read at most once every brokerListTTL and kept current by
+	// this store's own writes. A metadata read for a path not in it is answered
+	// here, so a command that looks for every provider's record asks the
+	// broker only for the ones that exist. brokerListErr is the failure of the
+	// last listing, kept as long as a listing would be.
+	brokerPaths   map[string]bool
+	brokerListed  time.Time
+	brokerListErr error
 }
+
+// brokerListTTL is how long one listing of the broker's paths answers
+// metadata reads: long enough for one command's scan, short enough that a
+// long-running process sees connections added since.
+const brokerListTTL = 2 * time.Second
 
 // CustomTemplates returns the lookup that builds a custom connection's
 // template from the binding it stored. It reads the binding and the field
@@ -121,20 +130,31 @@ func (s *dispatchedStore) Get(ctx context.Context, path string) ([]byte, backend
 // brokerHolds reports whether the broker holds path for this user, listing the
 // user's paths on first use.
 func (s *dispatchedStore) brokerHolds(bc brokerCaller, path string) (bool, error) {
-	if s.brokerPaths == nil {
-		resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpSecretList})
-		if err != nil {
-			return false, err
-		}
-		if !resp.OK {
-			return false, brokerFailure("list", resp)
-		}
-		s.brokerPaths = make(map[string]bool, len(resp.Entries))
-		for _, e := range resp.Entries {
-			s.brokerPaths[e.Path] = true
-		}
+	if s.brokerListed.IsZero() || time.Since(s.brokerListed) > brokerListTTL {
+		s.brokerPaths, s.brokerListErr = listBrokerPaths(bc)
+		s.brokerListed = time.Now()
+	}
+	if s.brokerListErr != nil {
+		return false, s.brokerListErr
 	}
 	return s.brokerPaths[path], nil
+}
+
+// listBrokerPaths lists the paths the broker holds for this user. A failure
+// is backend.ErrUnavailable, so a scan reports it instead of finding nothing.
+func listBrokerPaths(bc brokerCaller) (map[string]bool, error) {
+	resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpSecretList})
+	if err == nil && !resp.OK {
+		err = brokerFailure("list", resp)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: the system broker did not list your connections: %w", backend.ErrUnavailable, err)
+	}
+	held := make(map[string]bool, len(resp.Entries))
+	for _, e := range resp.Entries {
+		held[e.Path] = true
+	}
+	return held, nil
 }
 
 // brokerConnectionMeta reads a connection's metadata record from the broker,
@@ -143,14 +163,17 @@ func (s *dispatchedStore) brokerHolds(bc brokerCaller, path string) (bool, error
 // add, list and status read it as they read the in-user record.
 func brokerConnectionMeta(bc brokerCaller, path string) ([]byte, backend.Meta, error) {
 	resp, err := bc.Call(brokerapi.Request{Op: brokerapi.OpConnectionMeta, Path: path})
-	if err != nil {
-		return nil, backend.Meta{}, err
-	}
-	if !resp.OK || resp.Connection == nil {
+	if err == nil && !resp.OK {
 		if resp.Code == brokerapi.CodeNotFound {
 			return nil, backend.Meta{}, backend.ErrNotFound
 		}
-		return nil, backend.Meta{}, brokerFailure("connection metadata", resp)
+		err = brokerFailure("connection metadata", resp)
+	}
+	if err == nil && resp.Connection == nil {
+		err = fmt.Errorf("the system broker answered without the record")
+	}
+	if err != nil {
+		return nil, backend.Meta{}, fmt.Errorf("%w: %w", backend.ErrUnavailable, err)
 	}
 	b, err := json.Marshal(resp.Connection)
 	if err != nil {

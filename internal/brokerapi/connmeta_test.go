@@ -20,18 +20,19 @@ func TestIsConnectionMetaPath(t *testing.T) {
 
 func TestDecodeConnectionMetaRefusesAForeignRecord(t *testing.T) {
 	for name, tc := range map[string]struct{ path, raw string }{
-		"not JSON":           {"default/ai/openai/meta", "sk-plain-value"},
-		"another provider":   {"default/ai/openai/meta", `{"provider":"github","namespace":"default"}`},
-		"another namespace":  {"default/ai/openai/meta", `{"provider":"openai","namespace":"work"}`},
-		"a field path":       {"default/ai/openai/api_key", `{"provider":"openai","namespace":"default"}`},
-		"a value as account": {"default/ai/openai/meta", `{"provider":"openai","namespace":"default","account":"a b"}`},
+		"not JSON":            {"default/ai/openai/meta", "sk-plain-value"},
+		"another provider":    {"default/ai/openai/meta", `{"provider":"github","namespace":"default"}`},
+		"another namespace":   {"default/ai/openai/meta", `{"provider":"openai","namespace":"work"}`},
+		"a field path":        {"default/ai/openai/api_key", `{"provider":"openai","namespace":"default"}`},
+		"a field path name":   {"default/ai/openai/meta", `{"provider":"openai","namespace":"default","fields":["a b"]}`},
+		"a control character": {"default/ai/openai/meta", "{\"provider\":\"openai\",\"namespace\":\"default\",\"account\":\"a\\u0007b\"}"},
 	} {
 		if _, err := DecodeConnectionMeta(tc.path, []byte(tc.raw)); err == nil {
 			t.Errorf("%s: decoded", name)
 		}
 	}
-	m, err := DecodeConnectionMeta("default/ai/openai/meta", []byte(`{"provider":"openai","namespace":"default","fields":["api_key"],"extra":"dropped"}`))
-	if err != nil || m.Provider != "openai" || len(m.Fields) != 1 {
+	m, err := DecodeConnectionMeta("default/ai/openai/meta", []byte(`{"provider":"openai","namespace":"default","account":"work laptop","fields":["api_key"],"extra":"dropped"}`))
+	if err != nil || m.Provider != "openai" || len(m.Fields) != 1 || m.Account != "work laptop" {
 		t.Fatalf("a real record: %+v, %v", m, err)
 	}
 }
