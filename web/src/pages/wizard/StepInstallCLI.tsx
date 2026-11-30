@@ -1,17 +1,24 @@
 // StepInstallCLI — optional CLI install nudge. This page cannot run an installer, so it
-// points to the installation guide, the same in the browser and the desktop app.
-// The wording follows docs/installation.md: Homebrew and Scoop carry stable releases only,
-// and a pre-release is installed from its release download.
+// shows the package-manager commands and points to the installation guide, the same in the
+// browser and the desktop app. The wording follows docs/installation.md: releases are on
+// Homebrew and Scoop, and a pre-release (a hyphenated tag) is installed from its release download.
 
-export const INSTALL_DOC_URL = "https://github.com/keylatch/keylatch/blob/main/docs/installation.md#pre-releases";
+export const INSTALL_DOC_URL = "https://github.com/keylatch/keylatch/blob/main/docs/installation.md";
 export const INSTALL_COMMAND = "brew install keylatch/tap/keylatch";
+export const SCOOP_COMMAND = "scoop bucket add keylatch https://github.com/keylatch/scoop; scoop install keylatch";
 
 export function StepInstallCLI() {
   return (
     <div className="space-y-1 text-sm text-muted-foreground">
+      <p>Want the CLI too? Install it with your package manager.</p>
       <p>
-        Want the CLI? Homebrew and Scoop carry stable releases only. To install a pre-release, download it from its
-        release page; the{" "}
+        macOS or Linux: <code className="font-mono text-foreground">{INSTALL_COMMAND}</code>
+      </p>
+      <p>
+        Windows: <code className="font-mono text-foreground">{SCOOP_COMMAND}</code>
+      </p>
+      <p>
+        The{" "}
         <a
           href={INSTALL_DOC_URL}
           target="_blank"
@@ -20,11 +27,7 @@ export function StepInstallCLI() {
         >
           installation guide
         </a>{" "}
-        has the steps for Linux, macOS and Windows.
-      </p>
-      <p>
-        For a stable release on macOS or Linux:{" "}
-        <code className="font-mono text-foreground">{INSTALL_COMMAND}</code>
+        also covers Linux release downloads and pre-releases.
       </p>
     </div>
   );
