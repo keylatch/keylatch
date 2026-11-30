@@ -95,6 +95,9 @@ func stateOf(t *testing.T, b *brokertest.Broker) daemonState {
 // the presence check, not from some other failure.
 func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 	b := brokertest.Setup(t)
+	// Every refused prompt below counts toward the presence lockout of this
+	// user, so the broker starts over for the tests that follow.
+	t.Cleanup(func() { b.RestartBroker(t) })
 	out := filepath.Join(t.TempDir(), "machine.pem")
 	withoutPresence(t, b, func() {
 		before := stateOf(t, b)
