@@ -145,7 +145,7 @@ log: a log truncated after the anchor was taken fails.
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--anchor` |  | file holding the output of 'audit head --json' to check against the log |
+| `--anchor` |  | file holding the output of 'audit tail --json' to check against the log |
 | `--json` |  | output the result as JSON |
 
 Examples:
