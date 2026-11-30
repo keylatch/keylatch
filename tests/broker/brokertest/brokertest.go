@@ -383,7 +383,7 @@ func logServiceState(t *testing.T) {
 			{"sc.exe", "queryex", "keylatch"},
 			{"sc.exe", "qc", "keylatch"},
 			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
-				`Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Service Control Manager'} -MaxEvents 20 | Format-List TimeCreated, Message; Get-WinEvent -FilterHashtable @{LogName='Application'} -MaxEvents 20 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Format-List TimeCreated, ProviderName, Message`},
+				`foreach ($log in 'System', 'Application') { Get-WinEvent -LogName $log -MaxEvents 2000 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message }`},
 		}
 	default:
 		cmds = [][]string{
