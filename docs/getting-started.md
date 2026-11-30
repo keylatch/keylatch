@@ -35,19 +35,15 @@ go install github.com/keylatch/keylatch/cmd/keylatch@latest
 
 ## First-time setup
 
-### 1. Bootstrap
+### 1. Create the local configuration
 
-`bootstrap` creates the local configuration directory (`~/.keylatch/`) with correct permissions, initializes the config file, and sets up the audit log. This must be run before `keylatch run` or `keylatch setup`.
-
-```bash
-keylatch setup --backend op   # or: bw
-```
-
-To preview what bootstrap will do without writing anything:
+`keylatch setup --headless` creates the local configuration directory (`~/.keylatch/`) with correct permissions, initializes the config file, and sets up the audit log. Run it, or the interactive wizard in step 2, before `keylatch run`.
 
 ```bash
-keylatch setup --backend op --dry-run --json
+keylatch setup --headless --backend op   # or: bw
 ```
+
+`keylatch doctor` shows what is in place and what is missing without changing anything.
 
 ### 2. Run the setup wizard
 
@@ -114,7 +110,7 @@ Doctor checks backend availability, config file integrity, audit log permissions
 
 `keylatch run` enforces three sequential pre-flight checks before injecting any credential:
 
-1. **Bootstrap check** (exit 7): `~/.keylatch/keyring.json` must exist. If not, run `keylatch setup`.
+1. **Setup check** (exit 7): `~/.keylatch/keyring.json` must exist. If not, run `keylatch setup`.
 2. **Connection check** (exit 6): A connection for the requested provider must exist. If not, run `keylatch setup <provider>`.
 3. **Runtime check** (exit 5): The requested runtime mode must be available.
 
@@ -247,21 +243,7 @@ Supported agents: `claude-code`, `codex`, `cursor`, `openhands`.
 
 ## Shell completions
 
-```bash
-# Zsh
-keylatch setup zsh > ~/.zsh/_keylatch
-echo 'fpath=(~/.zsh $fpath)' >> ~/.zshrc
-echo 'autoload -U compinit && compinit' >> ~/.zshrc
-
-# Bash
-source <(keylatch setup bash)
-
-# Fish
-keylatch setup fish > ~/.config/fish/completions/keylatch.fish
-
-# PowerShell
-keylatch setup pwsh | Out-File $PROFILE -Append
-```
+The guided `keylatch setup` writes the completion script for your shell into `<config>/completions` and prints the line to add to your shell profile. Add that line once; new shells then complete commands, flags and connection names.
 
 ---
 

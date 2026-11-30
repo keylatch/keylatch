@@ -7,7 +7,7 @@ description: Let an agent in a VM clone, push and open pull requests on GitHub w
 
 An agent in a VM needs `git clone`, `git push` and `gh pr create`, but the VM should not hold a GitHub token. The gateway on the host runs a GitHub App proxy: the VM sends its GitHub traffic through it, the proxy removes whatever `Authorization` the client sent and adds a short-lived GitHub App installation token that never leaves the host. The VM holds only a gateway session token that names what it may do, expires, renews itself and can be revoked by name.
 
-This is the placeholder listener, a listener of the gateway process: the network form of the placeholder runtime for a machine that reaches a remote gateway. It is not started by `keylatch proxy` and not the local placeholder session keylatchd serves (see [runtime modes](../runtime-modes.md) and [the proxy reference](../proxy.md)).
+This is the placeholder listener, a listener of the gateway process: the network form of the placeholder runtime for a machine that reaches a remote gateway. It is not a separate command and not the local placeholder session keylatchd serves (see [runtime modes](../runtime-modes.md) and [the proxy reference](../proxy.md)).
 
 ## What you need
 
@@ -23,7 +23,7 @@ Replace these placeholders everywhere they appear: `octo` (the GitHub account th
 ### 1. Connect the GitHub App
 
 ```bash
-keylatch setup --backend op   # or: bw
+keylatch setup --headless --backend op   # or: bw
 keylatch connection add github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < app.pem
 ```
 
@@ -65,7 +65,7 @@ keylatch gateway apply -f gateway.json
 - `listen` and the proxy `listen` are IP literals on the host-only bridge address, never a wildcard. A non-loopback listener is refused without `allow_source`; give it the VM subnet and nothing wider. The gateway compares the TCP peer address before authentication.
 - The proxy is limited to `octo/app` and `octo/tools`, with the default permissions (`contents:write`, `pull_requests:write`, `metadata:read`). Add `permissions` to an installation only when the agent needs more.
 - `"proxy_static_token": false` turns off the static `proxy-token` file, so the session token below is the only credential the proxy accepts.
-- `apply` replaces the mint policy of every connection in the file. To change the policy alone, use `keylatch gateway apply -f --connection github-app --allow-repo octo/app --max-ttl 30m`, and put the same values in the file or the next `apply` resets them. Schema and ownership rules: [gateway desired state](../gateway-apply.md).
+- `apply` replaces the mint policy of every connection in the file. To change the policy alone, edit its `mint_policy` in the file and apply it again. Schema and ownership rules: [gateway desired state](../gateway-apply.md).
 
 ### 3. Start the gateway
 
@@ -86,7 +86,7 @@ Check it:
 
 ```bash
 keylatch gateway status --json
-keylatch gateway status --check-backend --check-backend
+keylatch gateway status --check-backend
 ```
 
 `proxies` in the status output lists the listener and its repositories, and `proxy_caller_auth` is `["session"]`.
@@ -96,7 +96,7 @@ keylatch gateway status --check-backend --check-backend
 ```bash
 keylatch gateway token create devbox --allow github.proxy --allow github.mint \
   --ttl 1h --renewable-for 720h --out ./devbox-token
-keylatch gateway status > ./keylatch-proxy-ca.pem
+keylatch gateway status --json | jq -r .proxy_ca_pem > ./keylatch-proxy-ca.pem
 ```
 
 Creating a token with capabilities needs your approval at the host terminal; an agent session on the host cannot do it. `--out` writes only the token, atomically, mode 0600, and prints nothing secret. The token lives for at most an hour unless renewed, so deliver it and start renewal in the VM (below) before it expires. `github.proxy` lets the token authenticate to the proxy; `github.mint` is only needed if the guest also calls `POST /mint/github`. Copy `devbox-token` and `keylatch-proxy-ca.pem` into the VM by the means you already provision it with, then delete the host copies. The CA is public; the token is not.
@@ -227,11 +227,11 @@ On the host, `keylatch audit` shows each mint (`via: proxy`) and each denial, ne
 |---|---|
 | `CONNECT tunnel failed, response 407` | The user name is not an installation owner (`unknown_installation`), or the token is missing, expired or revoked. Check `keylatch gateway token list` on the host. |
 | 407 `installation_required` | Bearer auth with several installations on the listener. Use `http://OWNER:TOKEN@...`. |
-| `SSL certificate problem` | The proxy CA is not trusted in the VM, or the host's CA changed. Compare fingerprints and reinstall `keylatch gateway status`. `gh` needs the system store or `SSL_CERT_FILE`. |
+| `SSL certificate problem` | The proxy CA is not trusted in the VM, or the host's CA changed. Compare fingerprints and reinstall the CA from `keylatch gateway status --json`. `gh` needs the system store or `SSL_CERT_FILE`. |
 | Connection refused or timeout | The VM's address is outside `allow_source`, the listener is not on the bridge address, or the gateway is not running. `keylatch gateway status --json` on the host. |
 | 403 `owner_mismatch`, `repository_not_allowed`, `route_not_allowed` | The path names another owner, a repository outside the list, or an unsupported route. Edit `gateway.json` and apply it. |
 | 403 `mint_denied` | The request exceeds the mint policy: a repository outside `allow_repos` or a permission above the ceiling. |
-| 503 `credential_unavailable` | The backend was unreachable at mint time. Check the unit and the backend credential: `keylatch gateway status --check-backend --check-backend`. |
+| 503 `credential_unavailable` | The backend was unreachable at mint time. Check the unit and the backend credential: `keylatch gateway status --check-backend`. |
 | `renew_window_closed`, `already_renewed`, `token_invalid` on renewal | The renewal deadline passed, a second copy renewed first, the token was revoked, or it expired because the VM was off or the timer stopped for over an hour. An expired token cannot renew: create a new token on the host. |
 
 ## Related

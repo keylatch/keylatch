@@ -4,7 +4,7 @@
 It reads a stored credential from the vault, sends the request as a Bearer token, and
 returns the response — with credential-shaped bytes automatically redacted.
 
-## When to use `call` vs `run`
+## Running a command or one action
 
 | | `keylatch run` | `keylatch run --action` |
 |---|---|---|
@@ -14,13 +14,16 @@ returns the response — with credential-shaped bytes automatically redacted.
 | **Actions** | Any command in the provider's allowlist | Named actions in the provider's `actions:` catalog |
 | **LLM sessions** | Allowed (no raw credentials returned) | Allowed (response redacted before output) |
 
-Use `call` when you want to make a single, named API call to a provider without spawning
-a subprocess. Use `run` when you need to inject credentials into a long-running process.
+Use `run --action` when you want to make a single, named API call to a provider without
+spawning a subprocess. Use `run -- <command>` when you need to inject credentials into a
+long-running process.
+
+To see which actions a connection offers, run `keylatch connection show <connection>`.
 
 ## Usage
 
 ```
-keylatch run <connection> --action <action> [--param key=value]... [--runtime <mode>] [--list] [--json] [--include-headers]
+keylatch run <connection> --action <action> [--param key=value]... [--runtime <mode>] [--json] [--include-headers]
 ```
 
 ### Arguments
@@ -36,7 +39,6 @@ keylatch run <connection> --action <action> [--param key=value]... [--runtime <m
 |------|---------|-------------|
 | `--param key=value` | | Action parameter. Repeat for multiple params. |
 | `--runtime <mode>` | | Override the runtime mode for this call. |
-| `--list` | `false` | List available actions for the connection and exit. |
 | `--json` | `false` | Output as JSON Lines (`{"status_code":200,"duration_ms":42,"body":{...}}`). |
 | `--include-headers` | `false` | Append a trailing headers JSON line (Authorization header stripped). |
 | `--namespace` | `default` | Vault namespace to read credentials from. |
@@ -192,7 +194,7 @@ go test ./internal/cmd/regvalidate
 Then verify the action appears:
 
 ```bash
-keylatch run your-provider --action --list
+keylatch connection show your-provider
 ```
 
 ## Security
@@ -209,5 +211,5 @@ keylatch run your-provider --action --list
 ## See also
 
 - [`keylatch run`](cli-reference.md#keylatch-run) — inject credentials into a subprocess
-- [`keylatch connection show`](cli-reference.md) — list all registered providers
+- [`keylatch connection show`](cli-reference.md) — the actions a connection offers
 - [Provider templates](provider-templates.md) — how to write a provider template

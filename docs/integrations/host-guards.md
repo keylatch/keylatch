@@ -8,14 +8,13 @@ description: Let an agent harness hook judge `keylatch run` by Keylatch's own co
 A host guard is a hook in an agent harness (a Claude Code `PreToolUse` hook, a Cursor `beforeShellExecution` hook and so on) that decides whether a shell command may run. For `keylatch run <connection> -- <command>` the guard cannot tell from the command text alone where the child will run or whether the secret reaches it. `keylatch policy explain` answers that without running anything.
 
 ```
-keylatch policy explain [--json] run <connection> -- <command> [args...]
-keylatch policy explain [--json] policy [connection]
-keylatch policy explain
+keylatch policy explain [--json] <connection> -- <command> [args...]   # how a run would be treated
+keylatch policy explain [--json] [<connection>]                         # what policy decides, per caller
 ```
 
 `explain` reads the policy file and the provider templates. It never opens a vault, never prints a secret value, and echoes the command only as an executable name, an argument count and a SHA-256 digest.
 
-| Flag (`run`) | Meaning |
+| Flag | Meaning |
 |---|---|
 | `--actor <name>` | Evaluate as this actor instead of the inferred one |
 | `--cwd <dir>` | Evaluate for this working directory (default: current directory) |
@@ -38,7 +37,7 @@ keylatch policy explain
 
 ## Output (schema version 1)
 
-`keylatch policy explain --json run ...` prints one JSON document. The JSON Schema ships with the binary (`keylatch policy explain`) and lives at [`internal/explain/schema_v1.json`](https://github.com/keylatch/keylatch/blob/main/internal/explain/schema_v1.json).
+`keylatch policy explain --json <connection> -- <command>` prints one JSON document. Its JSON Schema lives at [`internal/explain/schema_v1.json`](https://github.com/keylatch/keylatch/blob/main/internal/explain/schema_v1.json).
 
 ```json
 {
@@ -82,7 +81,7 @@ keylatch policy explain
 | `reasons`, `rejected_runtimes`, `residual_risk` | Human-readable explanation. Do not parse them; use the enumerated fields. |
 | `error` | Present only when the request could not be evaluated: `unknown_connection`, `invalid_request` or `runtime_unavailable`. `decision` is then `deny`. |
 
-`keylatch policy explain --json policy [connection]` prints `{"kind": "policy", ...}` with, per caller (`human-shell`, `llm-session` and every literal actor named in a rule) and connection, a `status` for each runtime: `allowed`, `approval`, `denied` or `unavailable`. Rules limited by command or working directory are flagged `restricted`; confirm those with `explain run`.
+`keylatch policy explain --json [<connection>]` prints `{"kind": "policy", ...}` with, per caller (`human-shell`, `llm-session` and every literal actor named in a rule) and connection, a `status` for each runtime: `allowed`, `approval`, `denied` or `unavailable`. Rules limited by command or working directory are flagged `restricted`; confirm those with `explain run`.
 
 A connection with no binding cannot be served by the `placeholder` runtime. Its `placeholder` entry in `rejected_runtimes` (and its `policy` status) carries `code: "no_binding"` and a `fix`, the `keylatch connection add <name> --provider custom --host <api-host:443> --slot ... --env ...` command that adds one. Runtime selection then falls through to `contained` with an approval, or to a deny; it never falls back to an uncontained value.
 
@@ -120,7 +119,7 @@ conn=${BASH_REMATCH[2]}
 read -r -a argv <<<"${BASH_REMATCH[3]}"
 
 # CLAUDECODE=1 makes explain treat the caller as an agent even if the hook's own environment lacks the marker.
-report=$(CLAUDECODE=1 "$KEYLATCH_BIN" explain --json run --actor claude-code --cwd "$PWD" "$conn" -- "${argv[@]}") \
+report=$(CLAUDECODE=1 "$KEYLATCH_BIN" policy explain --json --actor claude-code --cwd "$PWD" "$conn" -- "${argv[@]}") \
   || deny "keylatch policy explain failed"
 
 IFS=$'\t' read -r decision runtime location reason < <(
@@ -143,4 +142,4 @@ Never list `keylatch` in a harness sandbox's excluded commands: an excluded `key
 
 ## Versioning
 
-Consumers should check `schema_version` and fail closed on a value they do not know. `keylatch policy explain` prints the schema for the binary in use, so a guard can validate the document it receives.
+Consumers should check `schema_version` and fail closed on a value they do not know. The schema file in the repository matches the release it was tagged with, so a guard can validate the document it receives.

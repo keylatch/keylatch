@@ -26,8 +26,8 @@ jobs:
         run: |
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Bootstrap Keylatch
-        run: keylatch setup --backend op
+      - name: Set up Keylatch
+        run: keylatch setup --headless --backend op
 
       - name: Connect the provider by reference
         run: |

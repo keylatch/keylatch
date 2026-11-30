@@ -47,7 +47,7 @@ Check the current gateway state with `keylatch gateway status`.
 
 **5. How do I use Keylatch with Claude Code?**
 
-Run `keylatch setup agent` (or `keylatch setup agent` via the daemon API) to write a Claude Code settings snippet that registers the Keylatch MCP server and sets the required environment variables. After setup, Claude Code passes requests through Keylatch's gateway rather than reading credentials from the environment directly. The `contrib/agent-guards/claude-code/` directory also contains a hook script that blocks direct vault access attempts.
+Run `keylatch setup agent claude-code` to install the pre-tool guard hook, register the Keylatch MCP server and add the rules block that tells the agent to use `keylatch run`. After setup, Claude Code passes requests through Keylatch's gateway rather than reading credentials from the environment directly. The `contrib/agent-guards/claude-code/` directory also contains a hook script that blocks direct vault access attempts.
 
 ---
 

@@ -84,18 +84,19 @@ determined same-user process.
   [`TestClassifyKinds`](../../internal/callerkind/callerkind_test.go),
   [`TestRunTokenCarriesCallerKind`](../../internal/runner/enforce_dispatch_test.go),
   [`TestStoreEditCannotRelaxAnAgentToken`](../../internal/gateway/token/caller_kind_test.go).
-- **Privileged commands need a human.** `backup`, `grant create` and `revoke`,
+- **Privileged commands need a human.** `config restore`, `policy allow` and `policy deny`,
   `gateway token create` with any `--allow`, `config set` for policy, gateway,
-  backend and guard keys, `ui` above the read scope, `policy` mutations, `keys
-  rewrap` and `install-guard --uninstall` need an interactive terminal that no
-  harness owns, plus polkit, Touch ID or the account password, or Windows Hello
-  where available. No environment variable changes the outcome, and the backup
-  passphrase is read from the terminal only.
+  backend and guard keys, `ui` above the read scope and `config keys rotate`
+  need an interactive terminal that no harness owns, plus polkit, Touch ID or
+  the account password, or Windows Hello where available. No environment
+  variable changes the outcome. `config backup` needs neither: the archive holds
+  no secret value and no key material.
   Tests:
   [`TestRequireNeedsTTY`, `TestRequireDeniedByPlatform`, `TestNoEnvOverride`](../../internal/presence/presence_test.go),
-  [`TestTokenCreateNeedsPresence`, `TestUIAdminNeedsPresence`, `TestConfigSetPolicyKeyNeedsPresence`, `TestGuardUninstallNeedsPresence`](../../internal/cli/presence_wiring_test.go),
-  [`TestBackupNeedsPresence`, `TestBackupPassphraseFileRemoved`](../../internal/cli/presence_wiring_test.go),
-  [`TestPolicyMutationNeedsPresence`](../../internal/cli/policy_files_cmd_test.go).
+  [`TestTokenCreateNeedsPresence`, `TestUIAdminNeedsPresence`, `TestConfigSetPolicyKeyNeedsPresence`, `TestGrantRevokeNeedsPresence`](../../internal/cli/presence_wiring_test.go),
+  [`TestRestoreWithoutPresenceIsRefused`](../../internal/cli/cmd_restore_test.go),
+  [`TestRewrapNeedsPresence`](../../internal/cli/keys_cmd_test.go),
+  [`TestBackupCmdNeedsNoPresenceOrPassphrase`](../../internal/cli/cmd_backup_test.go).
 - **The UI's one-time URL does not leak through captured output.** It goes to a
   terminal or the OS browser opener, never to a pipe.
   Test:

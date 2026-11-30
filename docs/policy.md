@@ -136,47 +136,28 @@ optional, and a document without them keeps the meaning above.
   it, be owned and writable only by root; then `contained` runs without an approval. A pin that no longer matches
   denies the command rather than running it unpinned.
 
-### One file for several connections
+### Writing documents, backing them up and restoring them
 
-`keylatch config restore <file.yaml>` compiles a file with `defaults` (caller entries, egress, fs that every
-listed connection starts from), `connections` and `commands` (each naming the connections it applies to) into
-one document per connection. A connection lists only what differs from the defaults; its filesystem denies are
-added to the default denies and never replace them. Keys that define how a connection reaches its secret
-(`secret`, `slots`, `adapter`, `upstream`, `mint`) are refused: they belong to `keylatch connection add`.
+`keylatch policy allow <connection> --as <kind>` creates a connection's document when it has none and
+sets the entry for that caller kind; `keylatch policy deny <connection> --as <kind>` takes it away. Both
+leave everything else in the document as it is and print what they kept.
 
-### Bounding the policy by the agent's own sandbox
-
-`keylatch config restore --from claude-code|codex|gemini [--settings <file>...] [--connection <name>...]` reads
-the harness's sandbox settings and records its limits in the stored documents:
-
-| Harness | Read |
-|---|---|
-| Claude Code | `sandbox.network.allowedDomains`, `sandbox.filesystem.allowWrite/denyRead/denyWrite`, `sandbox.excludedCommands`, `permissions.deny` entries of the form `Read(path)` and `Edit(path)` |
-| Codex | `sandbox_mode`, `[sandbox_workspace_write] writable_roots` and `network_access` in `config.toml` |
-| Gemini CLI | `excludedCommands` and `network.allowedDomains` under `sandbox` or `tools.sandbox` |
-
-The import only narrows. Egress becomes the intersection of the document's list and the harness's, so a
-document with no `egress.allow` stays without destinations; a write must lie inside the harness's writable
-paths (the project is always among them); the harness's denies are added to the document's. Runtimes,
-approvals and hosts are untouched. The import is repeatable and replaces the earlier one. A setting the
-importer does not recognize is not read as "no limit"; entries it cannot use are reported and skipped.
-
-It fails, naming the entries, when the harness excludes `keylatch`, a wildcard, or a program that can start
-it (a shell, `env`, `xargs`, `sudo`, an interpreter): such an entry lets an agent run Keylatch outside its
-sandbox, past the checks the daemon makes.
+`keylatch config backup` carries the policy documents together with the rest of the configuration, and
+`keylatch config restore <archive>` puts them back as a set: it validates every document against the
+schema, shows the diff with `--dry-run`, and replaces the connection policy atomically. With the system
+broker installed, the restored documents go through the same signed policy push as `policy allow`, so the
+approval shows what changes. A document that fails validation stops the restore before anything is written.
 
 ## Commands
 
 | Command | What it does | Needs a human |
 |---|---|---|
 | `keylatch setup [--force]` | writes `policy.json` (no rules), `policy.d/_default.json` and `policy.examples/` | only with `--force` over an existing policy |
-| `keylatch config restore <dir>` | validates every `*.json` against the schema, prints the diff, replaces the connection policy atomically | yes; the approval shows the diff |
-| `keylatch config restore <file.yaml>` | compiles the one-file form into one document per connection, then as above | yes |
-| `keylatch config restore --from claude-code\|codex\|gemini` | records the harness's sandbox limits in the stored documents; `--dry-run` shows the diff | yes |
-| `keylatch config backup <dir>` | writes the connection policy documents to a directory | no |
+| `keylatch config restore <archive> [--dry-run]` | validates every file, prints the diff, replaces settings and the connection policy atomically | yes; the approval shows the diff |
+| `keylatch config backup [--output <file>]` | writes the connection policy documents, with the rest of the configuration, to an archive | no |
 | `keylatch policy check <connection> --as agent\|host\|service\|human [--runtime <r>] [--action <a>] [--json]` | read-only dry run | no |
-| `keylatch policy allow`, `deny`, `remove` | change the rules file or a document | yes |
-| `keylatch policy allow`, `revoke` | issue or revoke a grant | yes |
+| `keylatch policy allow <connection> --as <kind>`, `keylatch policy deny <connection> --as <kind>` | change a connection's policy document | yes |
+| `keylatch policy allow <actor> <connection>`, `keylatch policy deny <id>` | issue a grant or a rule, or revoke one | yes |
 
 A human at a terminal means an interactive terminal that no agent harness
 owns, plus the platform prompt where one is available. Nothing in the

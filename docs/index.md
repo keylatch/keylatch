@@ -26,7 +26,7 @@ brew install keylatch/tap/keylatch
 keylatch setup
 
 # Or scriptable setup
-keylatch setup --backend op   # or: bw
+keylatch setup --headless --backend op   # or: bw
 keylatch connection add openrouter
 
 # Preview what would be injected

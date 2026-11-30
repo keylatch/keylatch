@@ -228,12 +228,12 @@ keylatch run --dry-run --json openrouter -- python3 call_provider.py
 
 ## CI environments
 
-In CI, use a service account or a one-time token rather than an interactive session. Export the service account token as a CI secret, then bootstrap:
+In CI, use a service account or a one-time token rather than an interactive session. Export the service account token as a CI secret, then run setup:
 
 ```bash
 # CI step — configure backend and run
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch setup --backend op
+keylatch setup --headless --backend op
 
 keylatch gateway up --detach
 keylatch run --clean-env --runtime gateway openrouter -- python3 call_provider.py  # gateway is the default; stated explicitly for clarity

@@ -77,9 +77,9 @@ job:
     - keylatch run github-app -- gh api /repos/acme/app
 ```
 
-## What the exchange writes
+## What `setup ci` writes in a job
 
-`ci exchange` never prints a token or a secret. It writes a session record (provider, repository, ref, environment, connections, expiry; no secret) under `$RUNNER_TEMP/keylatch`, appends `KEYLATCH_CI_SESSION=<path>` to `$GITHUB_ENV` or `--env-file`, and prints one JSON line without values to standard error, which is the job log:
+`keylatch setup ci` never prints a token or a secret. It writes a session record (provider, repository, ref, environment, connections, expiry; no secret) under `$RUNNER_TEMP/keylatch`, appends `KEYLATCH_CI_SESSION=<path>` to `$GITHUB_ENV` or `--env-file`, and prints one JSON line without values to standard error, which is the job log:
 
 ```json
 {"event":"ci.exchange","outcome":"ok","provider":"github-actions","repository":"acme/app","ref":"refs/heads/main","connections":["github-app"],"expires":"2026-10-16T12:00:00Z"}

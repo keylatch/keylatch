@@ -11,7 +11,7 @@ A build VM or a remote runner needs to call a provider as one of your connection
 
 1. **Issue** (you, with presence). `keylatch broker machine add --domain apps --name ci-1 --caps call --ttl 24h --out ci-1.pem` makes an Ed25519 key pair on this host, sends only the public key to the broker, and writes the private key, the certificate and the CA certificate to `ci-1.pem` with mode 0600. The certificate is signed by the broker's machine CA and carries the name, the domain (a namespace) and the capabilities as extensions, and expires after `--ttl` (a minute to a year). Copy the file to the guest.
 2. **Listen** (you, with presence). `keylatch config set gateway.machine_listen 10.0.0.5:7443` makes the broker serve TLS 1.3 on that address. A wildcard address (`0.0.0.0`, `::` or no host) is refused unless you also pass `--allow-wildcard`. The listener accepts only client certificates signed by the machine CA.
-3. **Call** (the guest). `keylatch run --remote --action 10.0.0.5:7443 --machine-key ci-1.pem openai list-models` sends the connection and the action over mutual TLS. The response is redacted before it is printed.
+3. **Call** (the guest). `keylatch run openai --action list-models --remote 10.0.0.5:7443 --machine-key ci-1.pem` sends the connection and the action over mutual TLS. The response is redacted before it is printed.
 
 ## What the broker enforces
 

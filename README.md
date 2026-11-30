@@ -172,23 +172,22 @@ keylatch ui --no-open  # print the URL only
 The full reference is [docs/cli-reference.md](docs/cli-reference.md). The common commands:
 
 ```bash
-keylatch setup                               # guided first-time setup
-keylatch setup --backend <op|bw> [--dry-run] [--json]  # scriptable initialisation
-keylatch doctor [--json]                     # diagnose configuration and environment
-keylatch connection add <provider>                  # store a credential
+keylatch setup                                  # guided first-time setup; also writes shell completion
+keylatch setup --headless --backend <op|bw>     # scriptable initialisation
+keylatch setup agent claude-code                # install the guard hook
+keylatch setup vault                            # vaults and their support tiers
+keylatch connection add <provider>              # store a credential
 keylatch connection add <provider> --provider-ref api_key=op://vault/item/field
-keylatch connection list                                # list connections
-keylatch doctor                              # dashboard
-keylatch connection test <connection>                   # test one connection
-keylatch run <connection> -- <cmd>           # run with credentials injected
+keylatch connection list                        # list connections
+keylatch connection test <connection>           # test one connection
+keylatch run <connection> -- <cmd>              # run with credentials injected
 keylatch run <connection> --clean-env -- <cmd>
-keylatch run <connection> --action <action>          # one provider action
-keylatch setup                         # write the default-deny policy
-keylatch setup agent claude-code           # install the guard hook
-keylatch audit                               # view the audit log
-keylatch setup vault                        # backends and support tiers
-keylatch config backup                              # encrypted backup (no restore command)
-keylatch setup zsh                      # shell completion
+keylatch run <connection> --action <action>     # one provider action
+keylatch doctor [--json]                        # diagnose configuration and environment
+keylatch audit tail                             # view the audit log
+keylatch audit verify                           # check the audit hash chain
+keylatch config backup                          # back up settings and policy (no secret values)
+keylatch config restore <archive>               # put a backup back
 ```
 
 ## Exit codes
@@ -206,7 +205,7 @@ keylatch setup zsh                      # shell completion
 
 ```bash
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch setup --backend op
+keylatch setup --headless --backend op
 ```
 
 Keylatch refuses a backend credential exported in the environment unless

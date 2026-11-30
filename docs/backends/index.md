@@ -50,8 +50,8 @@ asked on a terminal; only the operator's config can allow a plaintext identity f
 ```bash
 export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file   # required: file is not a supported manager
 keylatch config set backend file
-keylatch setup --backend file   # creates ~/.keylatch/vault/ with mode 0700 and initializes keyring
-keylatch connection add openrouter api_key YOUR_KEY
+keylatch setup vault file   # creates ~/.keylatch/vault/ with mode 0700 and initializes keyring
+keylatch connection add openrouter
 ```
 
 Override the vault directory:
@@ -80,7 +80,7 @@ Delegates all storage to 1Password via the `op` CLI (version 2+). Keylatch write
 ```bash
 op signin
 keylatch config set backend op
-keylatch connection add openrouter api_key YOUR_KEY
+keylatch connection add openrouter
 ```
 
 CI / non-interactive:
@@ -88,7 +88,7 @@ CI / non-interactive:
 ```bash
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
 export KEYLATCH_BACKEND=op
-keylatch connection add openrouter api_key YOUR_KEY
+keylatch connection add openrouter
 ```
 
 | Env var | Purpose |
@@ -109,7 +109,7 @@ Delegates storage to the Bitwarden CLI (`bw`). Works with hosted Bitwarden and s
 ```bash
 keylatch setup vault bitwarden
 keylatch config set backend bw
-keylatch connection add openrouter api_key YOUR_KEY
+keylatch connection add openrouter
 ```
 
 | Env var | Purpose |
@@ -126,7 +126,7 @@ keylatch connection add openrouter api_key YOUR_KEY
 **Organization collections.** To keep items in an organization's shared collections, give each namespace a collection:
 
 ```bash
-keylatch setup --backend bw --organization-id <org-id> --server https://vault.example.com \
+keylatch setup --headless --backend bw --organization-id <org-id> --server https://vault.example.com \
   --namespace work=Work/infra --namespace ops=Ops
 ```
 
@@ -275,7 +275,7 @@ vault file in the runner at all — credentials are fetched from a managed secre
 store on demand and never written to disk by keylatch.
 
 **Note**: `KEYLATCH_PASSPHRASE` has no effect on the `file` backend.
-The passphrase env var is not read during bootstrap or credential access.
+The passphrase env var is not read during setup or credential access.
 
 ---
 
@@ -287,7 +287,7 @@ Remote backends (`op`, `opconnect`, `vault`, `awssm`, `gcpsm`, `azurekv`, `doppl
 keylatch setup vault vault     # prompts on the terminal, stores it wrapped by the KEK
 ```
 
-`backend login` is human-only: it needs an interactive terminal, refuses agent sessions, asks a human to approve the change before it prompts, and takes the value from the prompt, never from a flag or a pipe. It sets `backends.<id>.credential_ref` in the config. The backend reads the stored credential first; a stale variable in the environment does not override it.
+`setup vault <vault>` is human-only: it needs an interactive terminal, refuses agent sessions, asks a human to approve the change before it prompts, and takes the value from the prompt, never from a flag or a pipe. It sets `backends.<id>.credential_ref` in the config. The backend reads the stored credential first; a stale variable in the environment does not override it.
 
 Credentials exported in the environment (`VAULT_TOKEN`, `AWS_ACCESS_KEY_ID`, `DOPPLER_TOKEN`, ...) are refused with an explanation unless the config sets `backends.<id>.allow_env_credentials` to `true`; `keylatch doctor` warns while it is on. Every command Keylatch runs for you (`keylatch run`, the gateway runtimes, the MCP `keylatch_run` tool) starts with these variables and all `KEYLATCH_*` variables removed from its environment, whatever the parent exported.
 
@@ -306,7 +306,7 @@ To migrate credentials from one backend to another:
 
 1. Export from the current backend (or note the values).
 2. `keylatch config set backend <new>`.
-3. Re-connect with `keylatch connection add <provider> <field> <value>`.
+3. Re-connect with `keylatch connection add <provider>`.
 
 There is no automated migration — credential values must be re-entered or scripted.
 

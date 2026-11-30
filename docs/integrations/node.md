@@ -5,7 +5,7 @@ description: Node.js and TypeScript integration patterns for using Keylatch in s
 
 # Node.js / TypeScript Integration
 
-This guide shows integration patterns for Node.js and TypeScript. All patterns assume Keylatch is installed and bootstrapped.
+This guide shows integration patterns for Node.js and TypeScript. All patterns assume Keylatch is installed and set up.
 
 ## Prerequisites
 

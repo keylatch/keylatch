@@ -119,10 +119,9 @@ cannot be opened loses the event but never undoes the action. `release` is
 reserved for a verb that hands a stored value to a caller; none exists.
 
 Audit is required, not best-effort. The broker and the vault refuse any
-operation that carries no audit emitter. `keylatch gateway up`, `keylatch connection add`
-and `keylatch connection list --raw` open the audit log first and exit with a security
-error when it cannot be opened, for example before the keyring exists; run
-`keylatch setup --backend <op|bw>`.
+operation that carries no audit emitter. `keylatch gateway up` and `keylatch connection add`
+open the audit log first and exit with a security error when it cannot be opened, for example before the keyring exists; run
+`keylatch setup --headless --backend <op|bw>`.
 
 ### Cross-File Chain Invariant
 
@@ -156,7 +155,7 @@ lines themselves.
   OR it may be a `rotation-continued` sentinel with `prev_file_hmac` in `Extra`.
 - `VerifyChain` verifies the intra-file chain from line 1 → last line.
 - Cross-file verification is the responsibility of the auditor tool
-  (`keylatch audit --verify-chain` checks the current file only).
+  (`keylatch audit verify` checks the current file only).
 
 ### Test Coverage
 

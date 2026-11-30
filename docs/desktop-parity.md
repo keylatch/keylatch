@@ -18,7 +18,7 @@ remains `cli-only` is labelled Advanced in its rationale or is a developer or sc
 |---------|------------|-----------------------|--------|-----------|
 | Doctor and diagnostics | `keylatch doctor` | Diagnostics (`/diagnostics`) | parity | |
 | Setup wizard | `keylatch setup` | First-run wizard (`/first-run`) | parity | Backend choice and check, provider connect and gateway start in one flow; the backend list comes from the server, so a backend appears when this build enables it |
-| Choose a vault backend | `keylatch setup --backend <name>` | Wizard step 2, Settings, Credential backend | parity | The app sets the backend up, saves it and then checks it. The local `file` backend still needs a terminal when this machine has no OS keyring and no plaintext-identity opt-in, because a passphrase is typed at a prompt |
+| Choose a vault backend | `keylatch setup vault <vault>` | Wizard step 2, Settings, Credential backend | parity | The app sets the backend up, saves it and then checks it. The local `file` backend still needs a terminal when this machine has no OS keyring and no plaintext-identity opt-in, because a passphrase is typed at a prompt |
 | Check the vault backend | `keylatch doctor` | Gateway (`/gateway`), Check backend | parity | The app opens the backend and reads from it; the full doctor report stays on Diagnostics |
 | Connect a provider | `keylatch connection add` | Connections, Add Provider; wizard step 3 | parity | |
 | List connections | `keylatch connection list` | Connections (`/connections`) | parity | |
@@ -38,44 +38,31 @@ remains `cli-only` is labelled Advanced in its rationale or is a developer or sc
 | Revoke a session token | `keylatch gateway token revoke` | Tokens (`/tokens`), Revoke | parity | |
 | Copy the agent settings | `keylatch gateway token create` | Tokens (`/tokens`), Copy settings | parity | The gateway URL and token as shell or PowerShell variables, shown once |
 | Gateway logs | `keylatch gateway logs` | none | cli-only | Advanced: log inspection; a start that fails shows the gateway's last lines in the app |
-| Gateway as a service | `keylatch gateway up --service`, `keylatch gateway up --service` | none | cli-only | Advanced: unattended and boot-time operation is a host administration task |
+| Gateway as a service | `keylatch gateway up --service`, `keylatch gateway down --service` | none | cli-only | Advanced: unattended and boot-time operation is a host administration task |
 | Gateway listen and source settings | `keylatch gateway apply -f` | none | cli-only | Advanced: the app uses the configured address and shows it; changing it can widen exposure and needs a terminal |
-| Policy | `keylatch setup` | none | cli-only | Advanced: the app creates the default-deny policy when none exists; editing or replacing a policy needs presence in a terminal |
-| Proxy | `keylatch proxy` | none | cli-only | Low-level plumbing |
-| Call | `keylatch run --action` | none | cli-only | A scripting primitive |
+| Policy | `keylatch policy list`, `keylatch policy allow`, `keylatch policy deny` | none | cli-only | Advanced: the app creates the default-deny policy when none exists; editing or replacing a policy needs presence in a terminal |
+| Run an action | `keylatch run --action` | none | cli-only | A scripting primitive |
 | Broker | `keylatch broker` | none | cli-only | A background service operation |
-| Run | `keylatch run` | none | cli-only | Shell command wrapping |
+| Run a command | `keylatch run` | none | cli-only | Shell command wrapping |
 | Allow | `keylatch policy allow` | none | cli-only | Policy allowlist management |
-| Status | `keylatch doctor` | Dashboard (`/`) | parity | |
-| Agent setup | `keylatch agent` | Agent Setup (`/agent`) | parity | |
-| Registry | `keylatch registry` | none | cli-only | A developer workflow |
-| Runtime doctor | `keylatch doctor` | Diagnostics, section filter | parity | |
-| Audit | `keylatch audit` | none | cli-only | Log inspection and verification |
-| Security | `keylatch help security` | none | cli-only | A sysadmin and CI workflow |
+| Dashboard | `keylatch doctor` | Dashboard (`/`) | parity | |
+| Diagnostic sections | `keylatch doctor --category` | Diagnostics, section filter | parity | |
+| Audit | `keylatch audit tail`, `keylatch audit verify`, `keylatch audit export` | none | cli-only | Log inspection and verification |
+| Security model | `keylatch help security` | none | cli-only | A sysadmin and CI workflow |
 | Verify | `cosign verify-blob` | none | cli-only | Release verification with cosign |
-| Keyring | `keylatch doctor` | none | cli-only | Low-level debugging |
-| Grant | `keylatch policy allow` | none | cli-only | Capability grant management |
-| Actors | `keylatch policy allow` | none | cli-only | An administrative view |
 | Migrate | `keylatch setup vault --to` | none | cli-only | A one-time operation |
+| Rotate keys | `keylatch config keys rotate` | none | cli-only | Key maintenance for the vault |
 | Rollback | `keylatch connection rollback` | none | cli-only | A CLI and CI operation |
-| Backup | `keylatch config backup` | none | cli-only | A CLI or scheduled operation |
-| Token broker | `keylatch gateway token` | none | cli-only | Advanced: broker token lifecycle for scripts |
-| MCP | `keylatch mcp` | none | cli-only | A developer feature |
+| Backup and restore | `keylatch config backup`, `keylatch config restore` | none | cli-only | A CLI or scheduled operation; restore replaces policy and needs a terminal |
 | Paths | `keylatch doctor --paths` | none | cli-only | Terminal-native |
 | Env | `keylatch doctor --env` | none | cli-only | Terminal-native |
 | Completion | `keylatch setup` | none | cli-only | Terminal-native |
-| Install guard | `keylatch setup agent` | none | cli-only | One-time guard installation |
-| Bootstrap | `keylatch setup` | Wizard step 2 | parity | |
+| Agent guard | `keylatch setup agent` | none | cli-only | One-time guard installation |
 | UI | `keylatch ui` | launches the browser UI | cli-only | The CLI entry point |
-| Init | `keylatch setup` | none | cli-only | One-time project initialization |
-| Versions | `keylatch connection rollback` | none | cli-only | Version management for pinned credentials |
-| Destroy version | `keylatch connection remove` | none | cli-only | Destructive; CLI only for safety |
 | Check expiry | `keylatch connection list` | none | cli-only | An automation use case |
-| Backend | `keylatch setup vault` | Wizard step 2, Settings | parity | |
-| Set | `keylatch connection add` | Settings | parity | |
-| Validate | `keylatch connection test` | none | cli-only | Template validation |
-| 1Password commands | `keylatch connection list` | Connections, reference browser | parity | The reference browser gives the same discovery |
-| Bitwarden commands | `keylatch connection list` | Connections, reference browser | parity | The reference browser gives the same discovery |
+| Test a connection | `keylatch connection test` | none | cli-only | Checks a stored credential against its provider |
+| 1Password commands | `keylatch setup vault 1password` | Connections, reference browser | parity | The reference browser gives the same discovery |
+| Bitwarden commands | `keylatch setup vault bitwarden` | Connections, reference browser | parity | The reference browser gives the same discovery |
 
 ## Desktop-only feature
 

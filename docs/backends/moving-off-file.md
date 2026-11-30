@@ -40,14 +40,14 @@ No command copies values out of the file vault, by design. Move connections by c
 3. Pick the manager. Nothing migrates when the backend changes: connections stored in `file` stop being visible until you switch back.
 
    ```bash
-   keylatch setup --backend op      # or: --backend bw
+   keylatch setup --headless --backend op      # or: --backend bw
    ```
 
 4. Connect each provider again. Either keep the secret in the manager and let Keylatch resolve it, or supply the value from the provider's own console:
 
    ```bash
    keylatch connection add github --provider-ref token=op://Keylatch/github/token
-   printf '%s' "$KEY" | keylatch connection add openrouter api_key=@-
+   printf '%s' "$KEY" | keylatch connection add openrouter -f api_key=@-
    ```
 
    `keylatch setup vault --to bw|op|broker --map map.yaml` moves secrets that still sit in `.env` files, the Secret Service, the macOS keychain, `gh` or another password manager.
@@ -65,17 +65,17 @@ No command copies values out of the file vault, by design. Move connections by c
 
 ## Other opt-in backends
 
-`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect`and `bws` are not yet supported; [backends.md](../backends.md#support-status) gives the reason for each. They keep working as a configured backend while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names them, as described above. To move off one, connect the provider again against a supported backend (steps above). To keep the secret where it is, store only a reference: `keylatch connection add <provider> --provider-ref <field>=aws-sm://...` or `hashivault://...` resolves it at use time without making that store the backend; see [external references](external-references.md).
+`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not certified yet; [backends.md](../backends.md#support-status) gives the reason for each. They keep working as a configured backend while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names them, as described above. To move off one, connect the provider again against a supported backend (steps above). To keep the secret where it is, store only a reference: `keylatch connection add <provider> --provider-ref <field>=aws-sm://...` or `hashivault://...` resolves it at use time without making that store the backend; see [external references](external-references.md).
 
 ## Backends that cannot be enabled
 
 `keychain` is refused outright, and `keeper`, `lastpass` and `proton-pass` were removed: no environment variable or config value turns them on, and a service that still names one stops at start with the message above. Nothing in your old store is deleted.
 
-1. Switch the backend: `keylatch setup --backend op` (or `--backend bw`), after `op signin` or `bw login` and `keylatch setup vault bitwarden`.
+1. Switch the backend: `keylatch setup --headless --backend op` (or `--backend bw`), after `op signin` or `bw login` and `keylatch setup vault bitwarden`.
 2. Connect each provider again from the provider's console or from a manager reference:
 
    ```bash
-   printf '%s' "$KEY" | keylatch connection add openrouter api_key=@-
+   printf '%s' "$KEY" | keylatch connection add openrouter -f api_key=@-
    keylatch connection add github --provider-ref token=op://Keylatch/github/token
    ```
 

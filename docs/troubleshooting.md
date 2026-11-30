@@ -87,14 +87,14 @@ Or set `gateway.endpoint` in `~/.keylatch/config.json`:
 
 ---
 
-### 6. Bootstrap fails (KL-0001–0099)
+### 6. Setup fails (KL-0001–0099)
 
-**Symptom:** `bootstrap: ...` error on first run.
+**Symptom:** a `setup` error on first run.
 
 **Fix:**
 ```bash
-keylatch setup --backend op --dry-run  # diagnose without making changes (or --backend bw)
-keylatch setup --backend op            # repair
+keylatch doctor                                # diagnose without making changes
+keylatch setup --headless --backend op         # repair (or --backend bw)
 ```
 
 If the issue persists, check that `~/.keylatch/` is writable and that you have
@@ -108,7 +108,7 @@ network access for provider template download.
 
 **Fix:**
 ```bash
-keylatch setup --backend op  # loads embedded provider templates
+keylatch setup --headless --backend op  # loads embedded provider templates
 # templates are read when a command starts; restart keylatchd to pick up a change
 ```
 

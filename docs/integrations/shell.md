@@ -5,7 +5,7 @@ description: Bash and POSIX sh integration patterns for using Keylatch in script
 
 # Shell Integration
 
-This guide shows three patterns for using Keylatch in Bash/sh scripts. All patterns assume Keylatch is installed and bootstrapped (`keylatch setup` has been run).
+This guide shows three patterns for using Keylatch in Bash/sh scripts. All patterns assume Keylatch is installed and set up (`keylatch setup` has been run).
 
 ## Prerequisites
 
@@ -185,7 +185,7 @@ keylatch run openrouter --action list-models
 keylatch run openrouter --action list-models --json
 
 # See what actions are available for a provider
-keylatch run openrouter --action --list
+keylatch connection show openrouter
 ```
 
 Note: `keylatch run --action` dispatches named actions from the provider's action catalog, not arbitrary endpoints. It is useful for provider-specific operations, not general HTTP calls.

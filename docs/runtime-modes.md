@@ -94,7 +94,7 @@ The GCP and Azure endpoints end when the command exits, its context is canceled,
 token expires. Every token response requires a successful audit write. They refuse other hosts,
 session paths, identity selectors, scopes and resources; they do not refresh indefinitely.
 Fetched tokens remain valid until provider expiry, and the output guard masks them if the child
-prints them. `keylatch run` still returns the scoped token directly. SDK default credential chains
+prints them. SDK default credential chains
 may prefer credentials already present in the user's home directory; select metadata or managed
 identity credentials explicitly when that distinction matters. These endpoints provide SDK
 compatibility, not filesystem isolation.
@@ -103,15 +103,12 @@ GCP, Azure and OAuth tokens cannot be revoked by Keylatch; they end at their exp
 `max_ttl` short. Vault leases and GitHub tokens are revoked on exit. For every provider the policy
 lists `callers` (service and host by default; agent sessions never).
 
-`keylatch run <connection> --scope <key>=<value>` mints the same credentials without running a
-command and prints them as JSON: `--scope repo=` and `--scope <permission>=<level>` for
-`github-app`, `--scope scope=` (repeatable) for `gcp` and `oauth-refresh`, `--scope resource=` for
-`azure`, `--scope path=` for `hashicorp-vault`, and `--scope role_arn=` plus `--scope duration=`
-(seconds) for `aws`. AWS always uses the operator's session policy and role; only its duration
-can be reduced, down to 900 seconds. Its JSON `data` contains `access_key_id`, `secret_access_key`
-and `session_token`, and `scope` records the role, duration and session policy. A scope can narrow what the policy allows and never
-widen it. A Vault lease printed this way is not revoked, because the credential is handed to the
-caller; it ends within the hour.
+`keylatch run <connection> --runtime minted -- <command>` mints the credentials and gives them to the
+command; `--dry-run` shows what would be injected without minting anything. The connection's `mint`
+policy sets the scope: for `github-app` the repositories and permissions, for `gcp` and `oauth-refresh`
+the scopes, for `azure` the resource, for `hashicorp-vault` the path, and for `aws` the role and the
+session policy. AWS always uses the operator's session policy and role; only its duration can be
+reduced, down to 900 seconds.
 
 ```json
 {

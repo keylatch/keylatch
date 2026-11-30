@@ -55,7 +55,7 @@ written to disk in plaintext or base64 form by the `file` backend, and a CI scan
 
 Every read, write, injection and gateway operation is appended to `audit.log` in the Keylatch
 config directory (mode `0600`). Events are HMAC-chained so edits are detectable with
-`keylatch audit --verify-chain`, and they never include secret values. The event types are:
+`keylatch audit verify`, and they never include secret values. The event types are:
 
 | Group | Events |
 |-------|--------|
@@ -72,9 +72,9 @@ config directory (mode `0600`). Events are HMAC-chained so edits are detectable 
 | Runs and approvals | `run.decided`, `run.exited`, `approval.requested`, `approval.granted`, `approval.denied` |
 
 ```bash
-keylatch audit                 # summary of the log
-keylatch audit --verify-chain  # check the hash chain
-keylatch audit --json          # machine-readable
+keylatch audit tail            # the latest events
+keylatch audit verify          # check the hash chain
+keylatch audit tail --json     # machine-readable
 ```
 
 ## Gateway security middlewares

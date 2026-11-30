@@ -106,7 +106,7 @@ and is recognised by its `guard hook --harness claude-code` ending, so running t
 | `--dry-run` | print a unified diff and write nothing |
 | `--project` | install into `.claude/settings.json` in the current directory instead |
 
-An entry written by an earlier version (a script path under `~/.keylatch/hooks`) is replaced where it stood. `keylatch setup agent claude-code --uninstall` removes the guard from every settings file.
+An entry written by an earlier version (a script path under `~/.keylatch/hooks`) is replaced where it stood. `keylatch setup agent claude-code --remove` removes the guard from every settings file.
 
 ### Verify installation
 
@@ -136,7 +136,7 @@ The example shows a list with the `keylatch` entries removed and an unrelated en
 
 `keylatch doctor` reads the managed settings, the user settings (`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json`), and the project (`.claude/settings.json`) and local (`.claude/settings.local.json`) settings of `$CLAUDE_PROJECT_DIR` or the working directory. Managed settings are `managed-settings.json` plus `managed-settings.d/*.json` in `/etc/claude-code` (Linux), `/Library/Application Support/ClaudeCode` (macOS) or `C:\Program Files\ClaudeCode` (Windows); doctor tells you to ask the administrator to change those.
 
-The `host.sandbox.keylatch_excluded` check warns for known subcommands that start no child process chosen by their arguments (such as `call` or `doctor`, whose own probes are fixed). `run`, `launch` and unknown subcommands fail, as do the exclusion patterns that can reach them: "keylatch", "keylatch:*", "keylatch run:*", "keylatch run --agent:*", leading global flags ("keylatch --quiet run:*"), wildcards in the subcommand ("keylatch r*"), and quoted or absolute paths, including Windows `.exe` paths. The program name is matched case-insensitively on macOS and Windows. The detail names the project directory and the files checked, and any file it could not read.
+The `host.sandbox.keylatch_excluded` check warns for known subcommands that start no child process chosen by their arguments (such as `doctor`, whose own probes are fixed). `run` and unknown subcommands fail, as do the exclusion patterns that can reach them: "keylatch", "keylatch:*", "keylatch run:*", "keylatch run --agent:*", leading global flags ("keylatch --quiet run:*"), wildcards in the subcommand ("keylatch r*"), and quoted or absolute paths, including Windows `.exe` paths. The program name is matched case-insensitively on macOS and Windows. The detail names the project directory and the files checked, and any file it could not read.
 
 ## How Keylatch protects credentials during agent sessions
 
@@ -151,7 +151,7 @@ When Claude Code runs inside a Keylatch-managed session:
 ## Example project setup
 
 ```bash
-# 1. Bootstrap Keylatch
+# 1. Set up Keylatch
 keylatch setup
 
 # 2. Connect your API provider

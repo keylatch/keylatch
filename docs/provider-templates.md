@@ -64,7 +64,7 @@ validate:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `name` | yes | Field identifier (used in `keylatch connection add <provider> <name>`) |
+| `name` | yes | Field identifier (used in `keylatch connection add <provider> -f <name>=...`) |
 | `description` | yes | Human-readable description shown in connect wizard |
 | `env_var` | yes | Environment variable injected into the subprocess by `keylatch run` |
 

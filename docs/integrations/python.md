@@ -5,7 +5,7 @@ description: Python integration patterns for using Keylatch in scripts and autom
 
 # Python Integration
 
-This guide shows three patterns for using Keylatch in Python scripts. All patterns assume Keylatch is installed and bootstrapped.
+This guide shows three patterns for using Keylatch in Python scripts. All patterns assume Keylatch is installed and set up.
 
 ## Prerequisites
 

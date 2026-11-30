@@ -1,6 +1,6 @@
 # Provider Template Catalog
 
-All first-party provider templates shipped with Keylatch. Run `keylatch connection show` to see all registered providers.
+All first-party provider templates shipped with Keylatch. Run `keylatch help providers` to see all registered providers.
 
 ## AI / LLM
 

@@ -23,8 +23,8 @@ See [examples/ci/github-actions.yml](examples/ci/github-actions.yml) for the com
 
 ```yaml
 steps:
-  - name: Bootstrap Keylatch (1Password)
-    run: keylatch setup --backend op
+  - name: Set up Keylatch (1Password)
+    run: keylatch setup --headless --backend op
     env:
       OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
 
@@ -50,7 +50,7 @@ See [examples/ci/gitlab-ci.yml](examples/ci/gitlab-ci.yml) for the complete pipe
 ```yaml
 run_with_credentials:
   script:
-    - keylatch setup --backend op
+    - keylatch setup --headless --backend op
     - keylatch connection add openrouter --non-interactive --provider-ref api_key=op://CI/OpenRouter/api_key
     - keylatch run --clean-env --runtime gateway openrouter -- python3 my_script.py
   # OP_SERVICE_ACCOUNT_TOKEN is a masked CI/CD variable
