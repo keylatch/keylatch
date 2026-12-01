@@ -56,22 +56,28 @@ func TestMacOSKeychainReadableIsSilentForOwnItems(t *testing.T) {
 	require.NoError(t, oskeystore.Readable(ctx, s, it))
 }
 
-func TestMacOSKeychainForeignBinaryIsDeniedWithoutAPrompt(t *testing.T) {
-	s, path := openThrowaway(t)
-	ctx := context.Background()
-	require.NoError(t, s.Set(ctx, "dev.keylatch.test", "guarded", []byte("v")))
-
+// foreignStatus runs testdata/foreignreader, a binary no access list trusts, and returns the OSStatus it printed.
+func foreignStatus(t *testing.T, mode, keychain string, it oskeystore.Item) int {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "foreignreader")
 	build := exec.Command("go", "build", "-o", bin, "./testdata/foreignreader")
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, string(out))
-
-	out, err = exec.Command(bin, path, "dev.keylatch.test", "guarded").Output()
+	out, err = exec.Command(bin, mode, keychain, it.Service, it.Account).Output()
 	require.NoError(t, err)
 	status, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	require.NoError(t, err)
+	return status
+}
+
+func TestMacOSKeychainForeignBinaryIsDeniedWithoutAPrompt(t *testing.T) {
+	s, path := openThrowaway(t)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "guarded"}
+	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
 	// errSecInteractionNotAllowed: the item's access list does not trust this binary and the prompt was refused.
-	require.Equal(t, -25308, status)
+	// That kSecUseAuthenticationUIFail applies to file-based items is unverified; this is the check.
+	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
 }
 
 func TestMacOSDataProtectionLegacyReadsAsAbsent(t *testing.T) {
@@ -119,17 +125,77 @@ func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
 	require.ErrorIs(t, err, oskeystore.ErrNotFound)
 }
 
-func TestMacOSPasswordPromptSetReplacesAPlainItem(t *testing.T) {
+func TestMacOSPasswordPromptSetNeverOverwritesAnItem(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
 	ctx := context.Background()
 	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "swap"}
 	require.NoError(t, plain.Set(ctx, it.Service, it.Account, []byte("old")))
-	require.NoError(t, oskeystore.Readable(ctx, plain, it))
 
-	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("new")))
-	got, err := oskeystore.ProtectionOf(ctx, s, it)
+	require.ErrorIs(t, s.Set(ctx, it.Service, it.Account, []byte("new")), oskeystore.ErrExists)
+	got, err := plain.Get(ctx, it.Service, it.Account)
 	require.NoError(t, err)
-	require.Equal(t, oskeystore.ProtectionPasswordOnRead, got)
+	require.Equal(t, []byte("old"), got)
+
+	// Re-creating through the staging copy is how an item changes its access list.
+	require.NoError(t, oskeystore.Reown(ctx, s, it))
+	pr, err := oskeystore.ProtectionOf(ctx, s, it)
+	require.NoError(t, err)
+	require.Equal(t, oskeystore.ProtectionPasswordOnRead, pr)
 	require.ErrorIs(t, oskeystore.Readable(ctx, plain, it), oskeystore.ErrDenied)
+}
+
+func TestMacOSPlainStoreNeverCreatesTheProtectedIdentity(t *testing.T) {
+	plain, _ := openThrowaway(t)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	require.Error(t, plain.Set(ctx, it.Service, it.Account, []byte("v")))
+	accounts, err := plain.List(ctx, it.Service)
+	require.NoError(t, err)
+	require.Empty(t, accounts)
+}
+
+// The foreign-process tests state what the macOS access list is expected to do; each expectation is
+// unverified until it runs on a Mac, and a failure is a finding, not a flaky test.
+func TestMacOSForeignBinaryCannotReadOrReopenTheProtectedItem(t *testing.T) {
+	plain, path := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
+
+	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
+	require.NotEqual(t, 0, foreignStatus(t, "open-access", path, it), "a foreign process rewrote the access list")
+	pr, err := oskeystore.ProtectionOf(ctx, s, it)
+	require.NoError(t, err)
+	require.Equal(t, oskeystore.ProtectionPasswordOnRead, pr)
+}
+
+// Delete is not guarded by the password, so a foreign process may remove the item (the vault then reports
+// the identity as missing: a denial of service, not a disclosure). Whatever the status, no foreign
+// process may leave behind an item that reads as password-on-read, or one that reads without a prompt
+// under the protected service.
+func TestMacOSForeignDeleteAndPlantedItemAreNeverTrusted(t *testing.T) {
+	plain, path := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
+
+	status := foreignStatus(t, "delete", path, it)
+	t.Logf("foreign delete of the protected item: OSStatus %d", status)
+	if status == 0 {
+		require.ErrorIs(t, oskeystore.Readable(ctx, plain, it), oskeystore.ErrNotFound)
+	} else {
+		require.ErrorIs(t, oskeystore.Readable(ctx, plain, it), oskeystore.ErrDenied)
+		// Clear the way for the planting check; deleting our own item may itself be refused without a prompt.
+		if err := s.Delete(ctx, it.Service, it.Account); err != nil {
+			t.Skipf("cannot remove the protected item without a prompt: %v", err)
+		}
+	}
+
+	require.Equal(t, 0, foreignStatus(t, "add", path, it), "a foreign process could not plant an item")
+	pr, err := oskeystore.ProtectionOf(ctx, s, it)
+	require.NoError(t, err)
+	require.NotEqual(t, oskeystore.ProtectionPasswordOnRead, pr, "a planted item must not look protected")
 }

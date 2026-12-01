@@ -9,6 +9,7 @@ package oskeystore
 #import <Security/Security.h>
 #include <stdlib.h>
 #include <string.h>
+#include "keychainscope.h"
 #include "zerofree.h"
 
 // The legacy access-list API is the only one that makes the OS ask for the keychain password on every
@@ -24,22 +25,64 @@ static NSMutableDictionary *kpQuery(const char *service, const char *account, co
 	return query;
 }
 
+// The authorizations whose entries must ask for the keychain password: reading, exporting, changing the
+// access list, and the catch-all that authorizes everything.
 static CFTypeRef kpGuardedTag(int index) {
 	switch (index) {
 	case 0: return kSecACLAuthorizationDecrypt;
 	case 1: return kSecACLAuthorizationExportClear;
 	case 2: return kSecACLAuthorizationExportWrapped;
 	case 3: return kSecACLAuthorizationChangeACL;
+	case 4: return kSecACLAuthorizationAny;
 	}
 	return NULL;
 }
 
-// Returns an access object that trusts no application and, for decrypt, export and ACL changes,
-// asks for the keychain password. Returns NULL, with *status set, when any step fails.
-// An empty trusted list is passed on purpose: NULL would trust every application.
+// Collects, without duplicates, the entries of access that authorize any guarded tag. *hasDecrypt tells
+// whether one of them authorizes decrypt. The caller releases the array.
+static CFMutableArrayRef kpGuardedEntries(SecAccessRef access, int *hasDecrypt) {
+	CFMutableArrayRef all = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	*hasDecrypt = 0;
+	for (int tag = 0; all != NULL && tag < 5; tag++) {
+		CFArrayRef entries = SecAccessCopyMatchingACLList(access, kpGuardedTag(tag));
+		if (entries == NULL) continue;
+		for (CFIndex i = 0; i < CFArrayGetCount(entries); i++) {
+			const void *entry = CFArrayGetValueAtIndex(entries, i);
+			if (!CFArrayContainsValue(all, CFRangeMake(0, CFArrayGetCount(all)), entry)) CFArrayAppendValue(all, entry);
+			if (tag == 0) *hasDecrypt = 1;
+		}
+		CFRelease(entries);
+	}
+	return all;
+}
+
+// Reads one entry: whether it asks for the keychain password, whether it trusts any application (a NULL
+// list) and whether it lists applications. Whether an entry created with an empty list reads back as NULL
+// or as an empty array is unverified; a NULL reads as "any application", so it would show as weakened.
+static OSStatus kpEntryState(SecACLRef entry, int *prompts, int *anyApp, int *listed) {
+	CFArrayRef apps = NULL;
+	CFStringRef name = NULL;
+	SecKeychainPromptSelector selector = 0;
+	OSStatus status = SecACLCopyContents(entry, &apps, &name, &selector);
+	if (status == errSecSuccess) {
+		*prompts = (selector & kSecKeychainPromptRequirePassphase) != 0;
+		*anyApp = apps == NULL;
+		*listed = apps != NULL && CFArrayGetCount(apps) > 0;
+	}
+	if (apps != NULL) CFRelease(apps);
+	if (name != NULL) CFRelease(name);
+	return status;
+}
+
+// Returns an access object that trusts no application and asks for the keychain password for every
+// authorization that reads, exports or changes the item or its access list. Every such entry is read back and
+// must trust no one and ask for the password, or the call fails before anything is written. Returns NULL,
+// with *status set, when any step fails. An empty trusted list is passed on purpose: NULL would trust every
+// application. That an empty list means "trust none" for SecAccessCreate is unverified.
 static SecAccessRef kpNewAccess(const char *label, OSStatus *status) {
 	SecAccessRef access = NULL;
-	int decryptEntries = 0;
+	CFMutableArrayRef guarded = NULL;
+	int hasDecrypt = 0;
 	CFStringRef description = CFStringCreateWithCString(NULL, label, kCFStringEncodingUTF8);
 	CFArrayRef noApps = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
 	if (description == NULL || noApps == NULL) {
@@ -47,26 +90,28 @@ static SecAccessRef kpNewAccess(const char *label, OSStatus *status) {
 	} else {
 		*status = SecAccessCreate(description, noApps, &access);
 	}
-	for (int tag = 0; tag < 4 && *status == errSecSuccess; tag++) {
-		CFArrayRef entries = SecAccessCopyMatchingACLList(access, kpGuardedTag(tag));
-		if (entries == NULL) continue;
-		for (CFIndex i = 0; i < CFArrayGetCount(entries) && *status == errSecSuccess; i++) {
-			SecACLRef entry = (SecACLRef)CFArrayGetValueAtIndex(entries, i);
-			CFArrayRef apps = NULL;
-			CFStringRef name = NULL;
-			SecKeychainPromptSelector selector = 0;
-			*status = SecACLCopyContents(entry, &apps, &name, &selector);
-			if (*status == errSecSuccess) {
-				*status = SecACLSetContents(entry, apps != NULL ? apps : noApps, name != NULL ? name : description,
-					(SecKeychainPromptSelector)(selector | kSecKeychainPromptRequirePassphase));
-				if (*status == errSecSuccess && tag == 0) decryptEntries++;
-			}
-			if (apps != NULL) CFRelease(apps);
-			if (name != NULL) CFRelease(name);
-		}
-		CFRelease(entries);
+	if (*status == errSecSuccess) {
+		guarded = kpGuardedEntries(access, &hasDecrypt);
+		if (guarded == NULL) *status = errSecAllocate;
+		else if (!hasDecrypt) *status = errSecInternalComponent;
 	}
-	if (*status == errSecSuccess && decryptEntries == 0) *status = errSecInternalComponent;
+	for (CFIndex i = 0; guarded != NULL && i < CFArrayGetCount(guarded) && *status == errSecSuccess; i++) {
+		SecACLRef entry = (SecACLRef)CFArrayGetValueAtIndex(guarded, i);
+		CFArrayRef apps = NULL;
+		CFStringRef name = NULL;
+		SecKeychainPromptSelector selector = 0;
+		*status = SecACLCopyContents(entry, &apps, &name, &selector);
+		if (*status == errSecSuccess) {
+			*status = SecACLSetContents(entry, noApps, name != NULL ? name : description,
+				(SecKeychainPromptSelector)(selector | kSecKeychainPromptRequirePassphase));
+		}
+		if (apps != NULL) CFRelease(apps);
+		if (name != NULL) CFRelease(name);
+		int prompts = 0, anyApp = 1, listed = 0;
+		if (*status == errSecSuccess) *status = kpEntryState(entry, &prompts, &anyApp, &listed);
+		if (*status == errSecSuccess && (!prompts || anyApp || listed)) *status = errSecInternalComponent;
+	}
+	if (guarded != NULL) CFRelease(guarded);
 	if (description != NULL) CFRelease(description);
 	if (noApps != NULL) CFRelease(noApps);
 	if (*status != errSecSuccess && access != NULL) {
@@ -76,40 +121,48 @@ static SecAccessRef kpNewAccess(const char *label, OSStatus *status) {
 	return access;
 }
 
-// Adds the item with the password-on-read access. An existing item is deleted first and added again,
-// never updated: an update would keep the access list it was created with.
+// Adds the item with the password-on-read access. It never overwrites: an existing item returns
+// errSecDuplicateItem, because a delete followed by a failed add would lose the value, and an update would
+// keep the access list the item was created with. Callers that replace an item stage it first (Reown).
 static int kpSet(const char *service, const char *account, const char *label, const void *keychain, const void *input, int inputLen) {
 	@autoreleasepool {
 		OSStatus status = errSecSuccess;
+		SecKeychainRef scope = klScope(keychain, &status);
+		if (scope == NULL) return (int)status;
 		SecAccessRef access = kpNewAccess(label, &status);
-		if (access == NULL) return (int)status;
+		if (access == NULL) {
+			CFRelease(scope);
+			return (int)status;
+		}
 		NSData *data = [NSData dataWithBytesNoCopy:(void *)input length:(NSUInteger)inputLen freeWhenDone:NO];
 		NSMutableDictionary *add = kpQuery(service, account, NULL);
 		add[(__bridge id)kSecValueData] = data;
 		add[(__bridge id)kSecAttrLabel] = [NSString stringWithUTF8String:label];
 		add[(__bridge id)kSecAttrSynchronizable] = @NO;
 		add[(__bridge id)kSecAttrAccess] = (__bridge id)access;
-		if (keychain != NULL) add[(__bridge id)kSecUseKeychain] = (__bridge id)(CFTypeRef)keychain;
+		add[(__bridge id)kSecUseKeychain] = (__bridge id)(CFTypeRef)scope;
 		status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
-		if (status == errSecDuplicateItem) {
-			status = SecItemDelete((__bridge CFDictionaryRef)kpQuery(service, account, keychain));
-			if (status == errSecSuccess || status == errSecItemNotFound) status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
-		}
 		CFRelease(access);
+		CFRelease(scope);
 		return (int)status;
 	}
 }
 
-// Counts the ACL entries that authorize decrypt: all of them, those that ask for the keychain password,
-// and those that trust any application. Reads the item reference only, never its value.
-static int kpInspect(const char *service, const char *account, const void *keychain, int *entries, int *prompting, int *anyApp) {
+// Counts the ACL entries that authorize a guarded tag: all of them, those that ask for the keychain password,
+// those that trust any application, and those that list applications. entries is 0 when none authorizes decrypt.
+// Reads the item reference only, never its value; that returning the reference shows no prompt is unverified.
+static int kpInspect(const char *service, const char *account, const void *keychain, int *entries, int *prompting, int *anyApp, int *listed) {
 	@autoreleasepool {
-		NSMutableDictionary *query = kpQuery(service, account, keychain);
+		OSStatus status = errSecSuccess;
+		SecKeychainRef scope = klScope(keychain, &status);
+		if (scope == NULL) return (int)status;
+		NSMutableDictionary *query = kpQuery(service, account, scope);
 		query[(__bridge id)kSecReturnRef] = @YES;
 		query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 		query[(__bridge id)kSecUseAuthenticationUI] = (__bridge id)kSecUseAuthenticationUIFail;
 		CFTypeRef result = NULL;
-		OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+		status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+		CFRelease(scope);
 		if (status != errSecSuccess) return (int)status;
 		if (result == NULL || CFGetTypeID(result) != SecKeychainItemGetTypeID()) {
 			if (result != NULL) CFRelease(result);
@@ -119,21 +172,21 @@ static int kpInspect(const char *service, const char *account, const void *keych
 		status = SecKeychainItemCopyAccess((SecKeychainItemRef)result, &access);
 		CFRelease(result);
 		if (status != errSecSuccess) return (int)status;
-		CFArrayRef list = SecAccessCopyMatchingACLList(access, kSecACLAuthorizationDecrypt);
-		for (CFIndex i = 0; list != NULL && i < CFArrayGetCount(list) && status == errSecSuccess; i++) {
-			CFArrayRef apps = NULL;
-			CFStringRef name = NULL;
-			SecKeychainPromptSelector selector = 0;
-			status = SecACLCopyContents((SecACLRef)CFArrayGetValueAtIndex(list, i), &apps, &name, &selector);
+		int hasDecrypt = 0;
+		CFMutableArrayRef guarded = kpGuardedEntries(access, &hasDecrypt);
+		if (guarded == NULL) status = errSecAllocate;
+		for (CFIndex i = 0; guarded != NULL && i < CFArrayGetCount(guarded) && status == errSecSuccess; i++) {
+			int prompts = 0, any = 0, list = 0;
+			status = kpEntryState((SecACLRef)CFArrayGetValueAtIndex(guarded, i), &prompts, &any, &list);
 			if (status == errSecSuccess) {
 				(*entries)++;
-				if (selector & kSecKeychainPromptRequirePassphase) (*prompting)++;
-				if (apps == NULL) (*anyApp)++;
+				if (prompts) (*prompting)++;
+				if (any) (*anyApp)++;
+				if (list) (*listed)++;
 			}
-			if (apps != NULL) CFRelease(apps);
-			if (name != NULL) CFRelease(name);
 		}
-		if (list != NULL) CFRelease(list);
+		if (!hasDecrypt) *entries = 0;
+		if (guarded != NULL) CFRelease(guarded);
 		CFRelease(access);
 		return (int)status;
 	}
@@ -148,10 +201,12 @@ import (
 
 // passwordPromptKeychain is the login keychain with one difference: items it creates carry an access
 // list that makes the OS ask for the keychain password on every read, including the creator's.
-// Read, delete and list are the login keychain's own.
+// Read, delete and list are the login keychain's own. Set never overwrites an item (ErrExists).
 type passwordPromptKeychain struct{ loginKeychain }
 
 func platformPasswordPrompt() (Store, error) { return &passwordPromptKeychain{}, nil }
+
+func (*passwordPromptKeychain) ReadsNeedPassword() bool { return true }
 
 func (s *passwordPromptKeychain) Set(ctx context.Context, service, account string, value []byte) error {
 	if err := checkNames(service, account); err != nil {
@@ -178,10 +233,10 @@ func (s *passwordPromptKeychain) Protection(ctx context.Context, service, accoun
 		svc, acct := C.CString(service), C.CString(account)
 		defer C.free(unsafe.Pointer(svc))
 		defer C.free(unsafe.Pointer(acct))
-		var entries, prompting, anyApp C.int
-		if err := osStatusError("inspect", int(C.kpInspect(svc, acct, s.keychain, &entries, &prompting, &anyApp))); err != nil {
+		var entries, prompting, anyApp, listed C.int
+		if err := osStatusError("inspect", int(C.kpInspect(svc, acct, s.keychain, &entries, &prompting, &anyApp, &listed))); err != nil {
 			return ProtectionUnknown, err
 		}
-		return classifyProtection(service, int(entries), int(prompting), int(anyApp)), nil
+		return classifyProtection(service, int(entries), int(prompting), int(anyApp), int(listed)), nil
 	}, func(Protection) {})
 }

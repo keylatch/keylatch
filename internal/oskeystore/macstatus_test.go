@@ -94,21 +94,31 @@ func TestApprovalAdvice(t *testing.T) {
 
 func TestClassifyProtection(t *testing.T) {
 	for _, c := range []struct {
-		service                    string
-		entries, prompting, anyApp int
-		want                       Protection
+		service                            string
+		entries, prompting, anyApp, listed int
+		want                               Protection
 	}{
-		{ServiceProtectedVaultIdentity, 0, 0, 0, ProtectionUnknown},
-		{ServiceProtectedVaultIdentity, 2, 2, 0, ProtectionPasswordOnRead},
-		{ServiceProtectedVaultIdentity, 2, 1, 0, ProtectionWeakened},
-		{ServiceProtectedVaultIdentity, 1, 1, 1, ProtectionWeakened},
-		{ServiceProtectedVaultIdentity, 1, 0, 0, ProtectionWeakened},
-		{ServiceVaultIdentity, 1, 0, 0, ProtectionDefault},
-		{ServiceVaultIdentity, 1, 0, 1, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 0, 0, 0, 0, ProtectionUnknown},
+		{ServiceProtectedVaultIdentity, 2, 2, 0, 0, ProtectionPasswordOnRead},
+		{ServiceProtectedVaultIdentity, 2, 1, 0, 0, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 1, 1, 1, 0, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 1, 1, 0, 1, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 1, 0, 0, 1, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 1, 0, 0, 0, ProtectionWeakened},
+		{ServiceVaultIdentity, 1, 0, 0, 1, ProtectionDefault},
+		{ServiceVaultIdentity, 1, 0, 0, 0, ProtectionDefault},
+		{ServiceVaultIdentity, 1, 0, 1, 0, ProtectionWeakened},
+		{ServiceVaultIdentity, 1, 1, 0, 0, ProtectionPasswordOnRead},
 	} {
-		if got := classifyProtection(c.service, c.entries, c.prompting, c.anyApp); got != c.want {
+		if got := classifyProtection(c.service, c.entries, c.prompting, c.anyApp, c.listed); got != c.want {
 			t.Errorf("%+v: got %q", c, got)
 		}
+	}
+}
+
+func TestDuplicateItemStatusIsErrExists(t *testing.T) {
+	if err := osStatusError("write", statusDuplicateItem); !errors.Is(err, ErrExists) {
+		t.Fatalf("err = %v", err)
 	}
 }
 
