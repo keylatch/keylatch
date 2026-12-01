@@ -482,6 +482,14 @@ func (l *Listener) Close() error {
 	return windows.CloseHandle(l.next)
 }
 
+// clientAccess is what a client opens a pipe with: read and write on the data
+// stream, the attributes the pipe calls read and set, and SYNCHRONIZE and
+// READ_CONTROL. GENERIC_READ|GENERIC_WRITE would also ask for the extended
+// attributes and FILE_APPEND_DATA, which on a pipe is the right to create an
+// instance: a pipe that grants clients only these rights refuses that open.
+const clientAccess = windows.FILE_READ_DATA | windows.FILE_WRITE_DATA | windows.FILE_READ_ATTRIBUTES | windows.FILE_WRITE_ATTRIBUTES |
+	windows.SYNCHRONIZE | windows.READ_CONTROL
+
 // Dial connects to the pipe at name, waiting up to timeout for a free instance.
 // The connection allows the server to identify the client but not to
 // impersonate it.
@@ -492,7 +500,7 @@ func Dial(name string, timeout time.Duration) (*Conn, error) {
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING,
+		h, err := windows.CreateFile(p, clientAccess, 0, nil, windows.OPEN_EXISTING,
 			windows.FILE_FLAG_OVERLAPPED|windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
 		if err == nil {
 			return newConn(h, name)

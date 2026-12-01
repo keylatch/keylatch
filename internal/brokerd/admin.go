@@ -102,6 +102,9 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 			current = map[string][]byte{}
 		}
 		subject := subjectOf(peer.PID, peer.Start, peer.UID)
+		// The PID version is how the macOS prompt helper knows the requester
+		// is still the process that asked.
+		subject.PIDVersion = peer.PIDVersion
 		subject.Exe, subject.Cgroup = peer.Exe, peer.Cgroup
 		subject.Answer = req.Answer
 		subject.Session = peer.Session
