@@ -1,0 +1,51 @@
+package oskeystore
+
+import (
+	"errors"
+	"slices"
+	"testing"
+)
+
+func TestOSStatusError(t *testing.T) {
+	if osStatusError("get", 0) != nil {
+		t.Fatal("0 must be success")
+	}
+	if !errors.Is(osStatusError("get", -25300), ErrNotFound) {
+		t.Fatal("-25300 must be not found")
+	}
+	for _, s := range []int{-25308, -128, -25293} {
+		if err := osStatusError("get", s); !errors.Is(err, ErrDenied) {
+			t.Fatalf("%d: %v", s, err)
+		}
+	}
+	for _, s := range []int{-25294, -25291} {
+		err := osStatusError("get", s)
+		var u *UnavailableError
+		if !errors.As(err, &u) || !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("%d: %v", s, err)
+		}
+	}
+	err := osStatusError("set", -50)
+	if err == nil || errors.Is(err, ErrNotFound) || errors.Is(err, ErrDenied) || errors.Is(err, ErrUnavailable) {
+		t.Fatalf("other status: %v", err)
+	}
+}
+
+func TestKeychainLabel(t *testing.T) {
+	if got := keychainLabel(ServiceVaultIdentity, "vault-1"); got != "Keylatch: vault identity vault-1" {
+		t.Fatal(got)
+	}
+	if got := keychainLabel("x", "a"); got != "Keylatch: item a" {
+		t.Fatal(got)
+	}
+}
+
+func TestPackedAccounts(t *testing.T) {
+	got := packedAccounts([]byte("a\x00b\nc\x00"))
+	if !slices.Equal(got, []string{"a", "b\nc"}) {
+		t.Fatalf("%q", got)
+	}
+	if len(packedAccounts(nil)) != 0 {
+		t.Fatal("empty input must give no accounts")
+	}
+}

@@ -33,7 +33,13 @@ func privateSecretBus(t *testing.T) (context.Context, string, []string) {
 	require.NoError(t, err)
 	startSecretProcess(t, bus)
 	scanner := bufio.NewScanner(stdout)
-	require.True(t, scanner.Scan(), "private bus did not publish its address")
+	if !scanner.Scan() {
+		// Sandboxes that forbid unix sockets cannot start the bus; CI must not skip.
+		if os.Getenv("CI") == "" {
+			t.Skip("private bus did not start")
+		}
+		t.Fatal("private bus did not publish its address")
+	}
 	return ctx, scanner.Text(), childEnv
 }
 
