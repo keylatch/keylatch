@@ -87,6 +87,7 @@
         "guides/service-credentials-systemd",
         "guides/ci-workload-identity",
         "guides/vm-github-access",
+        "guides/egress-sessions",
         "architecture/modes"
       ]
     },

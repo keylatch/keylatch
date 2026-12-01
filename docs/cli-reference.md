@@ -46,7 +46,7 @@ The `gateway`, `placeholder` and `adapter` modes are permitted in LLM sessions. 
 
 ## Commands
 
-This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Ten commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
+This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Eleven commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
 
 {/* cli-reference:begin */}
 ### `keylatch audit`
@@ -953,6 +953,92 @@ keylatch doctor
 keylatch doctor --json
 keylatch doctor --fix
 keylatch doctor --paths
+```
+
+### `keylatch egress`
+
+Run and inspect per-job egress sessions.
+
+```
+keylatch egress
+```
+
+```text
+An egress session gives one job a network path with an allowlist, a lifetime
+and a credential cap. Allowlisted hosts get an opaque tunnel; hosts a provider
+binding names get their placeholder swapped for the real credential. The job
+reaches the session only through a unix socket.
+```
+
+Examples:
+
+```
+keylatch egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
+keylatch egress inspect --control unix:/run/keylatch/job-control.sock
+```
+
+#### `keylatch egress inspect`
+
+Print a running egress session's stats, policy or a host check as JSON.
+
+```
+keylatch egress inspect --control unix:<path> [--check <host[:port]> [--resolve]] [--policy] [flags]
+```
+
+```text
+Ask a running session on its control socket. By default it prints the stats
+document. With --policy it prints the policy in force: the allowlist, the hosts
+that get a credential, the lifetime and the blocked ranges. With --check it
+prints what a connection to host[:port] would meet; --resolve adds the
+session's own name resolution and the blocked addresses, without connecting.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--check` |  | host[:port] to check against the policy |
+| `--control` |  | unix:&lt;path&gt; of the session's control socket |
+| `--policy` |  | print the policy in force |
+| `--resolve` |  | with --check, resolve the name and report blocked addresses |
+
+Examples:
+
+```
+keylatch egress inspect --control unix:/run/keylatch/job-control.sock
+keylatch egress inspect --control unix:/run/keylatch/job-control.sock --policy
+keylatch egress inspect --control unix:/run/keylatch/job-control.sock --check registry.npmjs.org --resolve
+```
+
+#### `keylatch egress serve`
+
+Serve one egress session until it ends.
+
+```
+keylatch egress serve --policy <file> --listen unix:<path> --control unix:<path> [flags]
+```
+
+```text
+Read the policy file, open the session and serve it in the foreground, for a
+service manager to supervise. The job's connections arrive on --listen; the
+supervisor reads stats, switches the allowlist and closes the session on
+--control. The session ends at its TTL, on a close request, on SIGINT or
+SIGTERM, or when a placeholder or decoy is sent where it must not go.
+
+One JSON line with the session id and expiry is printed when the sockets are
+ready, and the final stats document when the session ends. The session
+refuses to start without an audit log. Exit status is 3 when the session was
+suspended. Needs Linux or macOS.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--control` |  | unix:&lt;path&gt; of the control socket |
+| `--listen` |  | unix:&lt;path&gt; the job's connections arrive on |
+| `--policy` |  | policy file (YAML or JSON) |
+
+Examples:
+
+```
+keylatch egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
 ```
 
 ### `keylatch gateway`
