@@ -2,11 +2,16 @@ package brokerd
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 )
@@ -34,10 +39,54 @@ const (
 	// PromptServiceArg is the argument the service's command line carries, so
 	// the daemon binary runs as the helper instead of the broker.
 	PromptServiceArg = "keylatch-prompt-service"
-	// PromptPipe is the helper's pipe. Only SYSTEM and the keylatch broker service can
-	// open it.
-	PromptPipe = `\\.\pipe\keylatch-prompt`
+	// PromptPipeFile names the file in the administrator directory that holds
+	// the random part of the helper's pipe name. Only the system, the
+	// administrators and the keylatch service can read it, so no user can
+	// create the helper's pipe before the helper does.
+	PromptPipeFile = "prompt-pipe"
 )
+
+// promptPipePrefix starts the helper's pipe name; a per-install random part
+// from PromptPipeFile ends it.
+const promptPipePrefix = `\\.\pipe\keylatch-prompt-`
+
+// PromptPipeName returns the helper's pipe name recorded in adminDir.
+func PromptPipeName(adminDir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(adminDir, PromptPipeFile)) //nolint:gosec // G304: the administrator directory's own file
+	if err != nil {
+		return "", fmt.Errorf("brokerd: read the helper's pipe name: %w; set the broker up again", err)
+	}
+	return promptPipeFrom(b)
+}
+
+func promptPipeFrom(b []byte) (string, error) {
+	name := strings.TrimSpace(string(b))
+	if !promptPipeToken.MatchString(name) {
+		return "", errors.New("brokerd: the helper's pipe name is malformed; set the broker up again")
+	}
+	return promptPipePrefix + name, nil
+}
+
+var promptPipeToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// ensurePromptPipeName records a random part of the helper's pipe name in
+// adminDir, whose access list closes it to users, unless one is recorded.
+func ensurePromptPipeName(host WinHost, adminDir string) (bool, error) {
+	path := filepath.Join(adminDir, PromptPipeFile)
+	if b, err := host.ReadFile(path); err == nil {
+		if _, err := promptPipeFrom(b); err == nil {
+			return false, nil
+		}
+	}
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return false, err
+	}
+	if err := host.WriteFile(path, []byte(hex.EncodeToString(b)+"\n")); err != nil {
+		return false, fmt.Errorf("brokerd: record the helper's pipe name: %w", err)
+	}
+	return true, nil
+}
 
 // PromptPipeSDDL is the security descriptor of the helper's pipe: SYSTEM, and
 // the keylatch broker service with read and write on the data stream. No user can open
@@ -90,6 +139,10 @@ type WinHost interface {
 	RootStore(adminDir string) keys.RootStore
 	// ResolveSID returns the SID of an account name.
 	ResolveSID(account string) (string, error)
+	// ReadFile and WriteFile read and write a file in a directory SecureDir
+	// made, whose access list the file inherits.
+	ReadFile(path string) ([]byte, error)
+	WriteFile(path string, data []byte) error
 }
 
 // WindowsInstaller puts the broker on a Windows host: the state directory with
@@ -164,6 +217,13 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 			return res, fmt.Errorf("create the service: %w", err)
 		}
 		res.Written = append(res.Written, "service "+WindowsServiceName)
+	}
+	created, err = ensurePromptPipeName(in.Host, admin)
+	if err != nil {
+		return res, err
+	}
+	if created {
+		res.Written = append(res.Written, "the helper's pipe name")
 	}
 	if err := in.installPromptHelper(&res, daemon, svcSID); err != nil {
 		return res, err

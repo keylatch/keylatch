@@ -213,15 +213,21 @@ func TestWindowsIdentifierAdmitsAServiceForRelease(t *testing.T) {
 	}
 	id.Close()
 
-	// A service whose process token this account may not read is still served
-	// the release, on the token of the connection alone; a process outside
-	// session 0 whose token cannot be read is not.
-	sys = &fakeWinSys{pid: 704, session: 0, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1", exe: probeExe}}
+	// A service whose process token this account may not read is described by
+	// the system helper and served as that service; one the helper cannot
+	// describe is not served at all, and neither is a process outside session
+	// 0 whose token cannot be read.
+	sys = &fakeWinSys{pid: 704, session: 0, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1", created: 1},
+		desc: &ProcessIdentity{SID: svc, Session: 0, PPID: 600, Created: 1, Exe: probeExe}}
 	id, err = winIdentifier(t, sys).Identify(nil)
-	if err != nil || !id.ServiceOnly || id.SID != "" || id.Exe != probeExe {
+	if err != nil || !id.ServiceOnly || id.SID != svc || id.Exe != probeExe {
 		t.Fatalf("an unreadable token in session 0 = %+v, %v", id, err)
 	}
 	id.Close()
+	sys = &fakeWinSys{pid: 704, session: 0, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1", created: 1}}
+	if id, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrNotDescribed) || !sys.proc.closed {
+		t.Fatalf("an undescribed process in session 0 = %+v, %v", id, err)
+	}
 	sys = &fakeWinSys{pid: 705, session: 2, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1"}}
 	if id, err := winIdentifier(t, sys).Identify(nil); err == nil || !sys.proc.closed {
 		t.Fatalf("an unreadable token in a user session = %+v, %v", id, err)

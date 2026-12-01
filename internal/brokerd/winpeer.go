@@ -3,6 +3,7 @@ package brokerd
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -33,6 +34,8 @@ type winSystem interface {
 	// Client returns the process id and logon session of the pipe client
 	// (GetNamedPipeClientProcessId, GetNamedPipeClientSessionId).
 	Client(control.Conn) (pid int, session uint32, err error)
+	// Accepted is when the server saw the client connect, as a FILETIME count.
+	Accepted(control.Conn) uint64
 	Open(pid int) (winProc, error)
 	// Token returns the account SID, enabled groups and logon session of the
 	// pipe client's token, read on the connection once the request has begun
@@ -85,17 +88,25 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 	if err != nil {
 		return nil, errors.Join(ErrPeerGone, err)
 	}
+	// The client's process existed when it connected. A process with its pid
+	// that was created later is another one, which took the pid after the
+	// client exited: it is not the client, whoever holds the connection now.
+	if accepted := w.Sys.Accepted(c); accepted == 0 || proc.Created() > accepted {
+		proc.Close()
+		return nil, fmt.Errorf("%w: the process with the client's pid was created after the client connected", ErrPeerGone)
+	}
 	sid, err := proc.SID()
 	groups, exe, ppid := proc.Groups(), proc.Exe(), proc.ParentPID()
-	if errors.Is(err, errTokenDenied) && session != 0 {
-		// The broker service may not open another account's process. The
-		// system helper, which may, reads its token, named by its pid and
-		// creation time; a pid that names another process by then is not
-		// described.
+	if errors.Is(err, errTokenDenied) {
+		// The broker service may not open another account's process, nor
+		// read a service's token. The system helper, which may, reads the
+		// token, named by its pid and creation time; a pid that names another
+		// process by then is not described.
 		d, derr := w.Sys.Describe(pid, proc.Created())
 		if derr != nil {
 			proc.Close()
-			return nil, fmt.Errorf("%w: %v", ErrNotDescribed, derr)
+			slog.Warn("the system helper did not describe a client", "pid", pid, "error", derr)
+			return nil, ErrNotDescribed
 		}
 		if d.Session != session {
 			proc.Close()
@@ -104,15 +115,11 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 		sid, groups, exe, ppid, err = d.SID, d.Groups, d.Exe, d.PPID, nil
 	}
 	switch {
-	case errors.Is(err, errTokenDenied) && session == 0:
-		// A service's token is not readable by every account. The token of the
-		// connection, read once the request is in, names the account.
-		return w.identifyService(pid, "", proc)
 	case err != nil:
 		proc.Close()
 		return nil, fmt.Errorf("brokerd: read the peer's token: %w", err)
 	case session == 0 && len(serviceSIDs(sid, groups)) > 0:
-		return w.identifyService(pid, sid, proc)
+		return w.identifyService(pid, sid, proc, exe, ppid)
 	}
 	if session == 0 {
 		proc.Close()
@@ -160,15 +167,15 @@ var errTokenDenied = errors.New("brokerd: the process token cannot be read")
 // identifyService identifies a process in session 0, where services run, that
 // may be a service. It has no account of its own in the broker's partitions and
 // is marked service-only, so the daemon serves it the release of a credential
-// and nothing else. sid is empty when the process token could not be read; the
-// release then rests on the token of the connection alone.
-func (w WindowsIdentifier) identifyService(pid int, sid string, proc winProc) (*Identity, error) {
+// and nothing else. sid, exe and ppid come from its process token, read here
+// or by the system helper.
+func (w WindowsIdentifier) identifyService(pid int, sid string, proc winProc, exe string, ppid int) (*Identity, error) {
 	start, err := proc.Start()
 	if err != nil {
 		proc.Close()
 		return nil, errors.Join(ErrPeerGone, err)
 	}
-	id := &Identity{PID: pid, Start: start, SID: sid, ServiceOnly: true, Exe: proc.Exe(), ParentPID: proc.ParentPID(), pin: &winPin{proc: proc}}
+	id := &Identity{PID: pid, Start: start, SID: sid, ServiceOnly: true, Exe: exe, ParentPID: ppid, pin: &winPin{proc: proc}}
 	if err := id.Verify(); err != nil {
 		id.Close()
 		return nil, err

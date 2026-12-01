@@ -22,6 +22,9 @@ func NewWindowsHost() WinHost { return unsupportedHost{} }
 
 type unsupportedHost struct{}
 
+func (unsupportedHost) ReadFile(string) ([]byte, error) { return nil, ErrUnsupported }
+func (unsupportedHost) WriteFile(string, []byte) error  { return ErrUnsupported }
+
 var errNotWindows = errors.New("brokerd: the Windows installer only runs on Windows")
 
 func (unsupportedHost) Elevated() bool                        { return false }

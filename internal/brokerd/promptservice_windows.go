@@ -34,9 +34,13 @@ func ServePromptHelper(ctx context.Context) error {
 		return err
 	}
 	want := ServiceSID(WindowsServiceName)
-	ln, err := winpipe.Listen(PromptPipe, PromptPipeSDDL(want))
+	pipe, err := PromptPipeName(AdminDir(DefaultStateRoot))
 	if err != nil {
-		return fmt.Errorf("brokerd: listen on %s: %w", PromptPipe, err)
+		return err
+	}
+	ln, err := winpipe.Listen(pipe, PromptPipeSDDL(want))
+	if err != nil {
+		return fmt.Errorf("brokerd: listen on the helper's pipe: %w", err)
 	}
 	defer func() { _ = ln.Close() }()
 	asker := &winprompt.Helper{Sys: winprompt.WinSystem{Exe: self}}
@@ -51,12 +55,21 @@ func ServePromptHelper(ctx context.Context) error {
 	}
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for {
-		next := make(chan accepted, 1)
+	// The helper is idle once no connection is open and none has been for
+	// promptIdle: a prompt the person leaves open keeps it serving.
+	finished := make(chan struct{})
+	open := 0
+	next := make(chan accepted, 1)
+	accept := func() {
 		go func() {
 			c, err := ln.Accept()
 			next <- accepted{c, err}
 		}()
+	}
+	accept()
+	idle := time.NewTimer(promptIdle)
+	defer idle.Stop()
+	for {
 		select {
 		case a := <-next:
 			if a.err != nil {
@@ -66,13 +79,24 @@ func ServePromptHelper(ctx context.Context) error {
 				return a.err
 			}
 			c := a.c
+			open++
+			idle.Stop()
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer func() { finished <- struct{}{} }()
 				servePromptConn(ctx, c, c.ClientSID, want, asker, describeProcess)
 			}()
-		case <-time.After(promptIdle):
-			return nil
+			accept()
+		case <-finished:
+			open--
+			if open == 0 {
+				idle.Reset(promptIdle)
+			}
+		case <-idle.C:
+			if open == 0 {
+				return nil
+			}
 		case <-ctx.Done():
 			return nil
 		}
@@ -80,10 +104,10 @@ func ServePromptHelper(ctx context.Context) error {
 }
 
 // newPromptClient returns the service's way to the helper: it connects to the
-// pipe only after confirming that a system process owns it, and starts the
-// helper through the service control manager.
-func newPromptClient() *PromptClient {
-	return &PromptClient{Dial: dialPromptHelper, Start: startPromptHelper}
+// pipe named in adminDir only after confirming that the system owns it, and
+// starts the helper through the service control manager.
+func newPromptClient(adminDir string) *PromptClient {
+	return &PromptClient{Dial: func(ctx context.Context) (net.Conn, error) { return dialPromptHelper(ctx, adminDir) }, Start: startPromptHelper}
 }
 
 // describeProcess is the helper's description of a process, which it may open
@@ -100,8 +124,12 @@ func describeProcess(pid uint32, created uint64) (ProcessIdentity, error) {
 // system owns it. The keylatch service may not open a system process to ask
 // who serves the pipe; the owner the helper sets is the system's, which no
 // account but an administrator could set for a pipe of its own.
-func dialPromptHelper(ctx context.Context) (net.Conn, error) {
-	conn, err := winpipe.Dial(PromptPipe, 2*time.Second)
+func dialPromptHelper(_ context.Context, adminDir string) (net.Conn, error) {
+	pipe, err := PromptPipeName(adminDir)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := winpipe.Dial(pipe, 2*time.Second)
 	if err != nil {
 		return nil, err
 	}

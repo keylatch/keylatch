@@ -28,6 +28,23 @@ type fakeWinHost struct {
 	failSvc  error
 	failRun  error
 	access   map[string]string
+	files    map[string][]byte
+}
+
+func (h *fakeWinHost) ReadFile(path string) ([]byte, error) {
+	b, ok := h.files[path]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return b, nil
+}
+
+func (h *fakeWinHost) WriteFile(path string, data []byte) error {
+	if h.files == nil {
+		h.files = map[string][]byte{}
+	}
+	h.files[path] = data
+	return nil
 }
 
 func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
@@ -199,5 +216,28 @@ func TestEnrollWindows(t *testing.T) {
 	}
 	if err := (DirKeys{Dir: dir}).EnrollNamed(`..\evil`, pem); err == nil {
 		t.Fatal("a key name escaped the directory")
+	}
+}
+
+// The installer records a random part of the helper's pipe name in the
+// administrator directory, once; a later install keeps it.
+func TestWindowsInstallRecordsTheHelpersPipeName(t *testing.T) {
+	h := &fakeWinHost{elevated: true}
+	admin := t.TempDir()
+	if created, err := ensurePromptPipeName(h, admin); err != nil || !created {
+		t.Fatalf("first install: %v, %v", created, err)
+	}
+	first := string(h.files[filepath.Join(admin, PromptPipeFile)])
+	name, err := promptPipeFrom([]byte(first))
+	if err != nil || !strings.HasPrefix(name, promptPipePrefix) || len(name) != len(promptPipePrefix)+32 {
+		t.Fatalf("pipe name %q, %v", name, err)
+	}
+	if created, err := ensurePromptPipeName(h, admin); err != nil || created || string(h.files[filepath.Join(admin, PromptPipeFile)]) != first {
+		t.Fatalf("a second install replaced the name: %v, %v", created, err)
+	}
+	for _, bad := range []string{"", "short", strings.Repeat("g", 32), `..\\x`} {
+		if _, err := promptPipeFrom([]byte(bad)); err == nil {
+			t.Errorf("%q was accepted as a pipe name", bad)
+		}
 	}
 }

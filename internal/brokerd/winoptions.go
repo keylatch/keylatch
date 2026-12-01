@@ -28,7 +28,7 @@ func (o *Options) applyWindows(root keys.RootStore, identify func(*AccountMap) f
 	}
 	if o.Presence == nil {
 		o.Presence = &WindowsPresence{
-			Prompt: &PromptPresence{Check: &PasswordCheck{Accounts: accounts}, Client: newPromptClient()},
+			Prompt: &PromptPresence{Check: &PasswordCheck{Accounts: accounts}, Client: newPromptClient(AdminDir(o.StateRoot))},
 			Hello:  &HelloPresence{Keys: DirKeys{Dir: filepath.Join(AdminDir(o.StateRoot), "presence"), NameOf: accounts.SID}},
 		}
 	}

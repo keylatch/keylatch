@@ -37,6 +37,14 @@ func (windowsHost) Binary(name string) (string, error) {
 
 // SecureDir creates path and replaces its DACL with sddl, protected so nothing
 // is inherited from ProgramData.
+func (windowsHost) ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path) //nolint:gosec // G304: a file in a directory the installer secured
+}
+
+func (windowsHost) WriteFile(path string, data []byte) error {
+	return os.WriteFile(path, data, 0o600)
+}
+
 func (windowsHost) SecureDir(path, sddl string) error {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err

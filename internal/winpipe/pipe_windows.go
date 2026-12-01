@@ -45,7 +45,15 @@ type Conn struct {
 	rwake, wwake  windows.Handle // set when a deadline changes or the conn closes
 	rdl, wdl      atomic.Int64   // deadlines as unix nanoseconds, 0 for none
 	local, remote addr
+	// accepted is when the server saw the client connect, as a FILETIME
+	// count; 0 on a client-side connection.
+	accepted uint64
 }
+
+// Accepted is when the server saw the client connect, as a FILETIME count.
+// The client's process was created before then, so a process created after
+// it that holds the client's pid is another process.
+func (c *Conn) Accepted() uint64 { return c.accepted }
 
 type addr string
 
@@ -495,7 +503,14 @@ func (l *Listener) Accept() (*Conn, error) {
 		_ = windows.CloseHandle(h)
 		return nil, err
 	}
-	return newConn(h, l.name)
+	var now windows.Filetime
+	windows.GetSystemTimePreciseAsFileTime(&now)
+	c, err := newConn(h, l.name)
+	if err != nil {
+		return nil, err
+	}
+	c.accepted = uint64(now.HighDateTime)<<32 | uint64(now.LowDateTime)
+	return c, nil
 }
 
 // Close stops the listener. Connections already accepted stay open.

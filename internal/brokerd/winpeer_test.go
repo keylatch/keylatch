@@ -171,6 +171,7 @@ type fakeWinSys struct {
 	tokGroup   []string
 	tokSession uint32
 	tokErr     error
+	accepted   uint64
 	desc       *ProcessIdentity
 	descErr    error
 	described  []describedKey
@@ -192,6 +193,15 @@ func (f *fakeWinSys) Describe(pid int, created uint64) (ProcessIdentity, error) 
 }
 
 func (f *fakeWinSys) Client(control.Conn) (int, uint32, error) { return f.pid, f.session, f.cliErr }
+
+// Accepted is a connection time after every fake process was created, unless
+// a test sets one.
+func (f *fakeWinSys) Accepted(control.Conn) uint64 {
+	if f.accepted != 0 {
+		return f.accepted
+	}
+	return ^uint64(0)
+}
 func (f *fakeWinSys) Open(int) (winProc, error) {
 	if f.openErr != nil {
 		return nil, f.openErr
@@ -265,6 +275,27 @@ func TestWindowsIdentifierTakesTheAccountFromTheProcess(t *testing.T) {
 	sys.desc.SID, sys.tokSID = sidSystem, sidSystem
 	if _, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrNotUser) {
 		t.Fatalf("a system process = %v, want ErrNotUser", err)
+	}
+}
+
+// A process that holds the client's pid but was created after the client
+// connected is another process that took the pid: it is not identified, so a
+// process of the job that connects and exits cannot hand its connection to
+// one outside the job.
+func TestWindowsIdentifierRefusesAProcessCreatedAfterTheConnection(t *testing.T) {
+	for name, sys := range map[string]*fakeWinSys{"readable process": goodWin(), "described process": deniedWin()} {
+		sys.accepted = sys.proc.created - 1
+		if _, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrPeerGone) || !sys.proc.closed {
+			t.Errorf("%s created after the connection = %v, want ErrPeerGone", name, err)
+		}
+		if len(sys.described) != 0 {
+			t.Errorf("%s: the helper was asked about a process that is not the client", name)
+		}
+	}
+	sys := goodWin()
+	sys.accepted = sys.proc.created + 1
+	if _, err := winIdentifier(t, sys).Identify(nil); err != nil {
+		t.Fatalf("a process created before it connected: %v", err)
 	}
 }
 
