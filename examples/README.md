@@ -4,4 +4,4 @@ All credential values in these examples have been updated to use safe stdin/prov
 
 Do not use these values as actual credentials — they will be rejected by any real provider.
 
-For real setup instructions, see [Getting Started](../docs/getting-started.md).
+For real setup instructions, see [Quickstart](../docs/quickstart.md).

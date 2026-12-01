@@ -1,42 +1,22 @@
 ---
 title: Keylatch
-description: Zero-trust credential vault CLI — give AI tools session tokens, not raw API keys.
+description: Your secrets stay in the vault you already use, and agents get short-lived session tokens, never your keys.
 ---
 
 # Keylatch
 
-Keylatch is a zero-trust credential broker for AI agents. It stores your API keys in an encrypted backend and gives AI tools short-lived session tokens — never the raw credentials.
+Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
 
-## Why Keylatch
+Start with [Which setup do I need?](which-setup.md), then follow the [quickstart](quickstart.md) for one of three install paths: [Container + CLI](docker.md), CLI only, or the [desktop app](desktop-app.md).
 
-| Problem | Keylatch solution |
-|---------|------------------|
-| AI agents can read raw API keys from the environment | LLM session detection blocks direct access; keys never reach the agent |
-| `.env` files are plaintext on disk | All backends encrypt credentials at rest |
-| No audit trail for AI tool credential use | Tamper-evident HMAC-chained audit log — value-free |
-| Hard to rotate keys across many tools | One `keylatch connection add` command updates all tools using that provider |
+## What keylatch does
 
-## Quick start
-
-```bash
-# Install
-brew install keylatch/tap/keylatch
-
-# Set up (guided wizard)
-keylatch setup
-
-# Or scriptable setup
-keylatch setup --headless --backend op   # or: bw
-keylatch connection add openrouter
-
-# Preview what would be injected
-keylatch run openrouter --dry-run -- my-ai-tool
-
-# Run a command with injected credentials
-keylatch run openrouter -- my-ai-tool
-```
-
----
+- **Vault references.** A connection points at an item in your vault, or keylatch stores the key there for you. The value is read when a request needs it, never copied into the agent's environment. Supported vaults are 1Password (`op`), Bitwarden (`bw`), HashiCorp Vault (`vault`), AWS Secrets Manager (`aws-sm`) and SOPS files (`sops`); `keylatch setup vault` lists every vault with its support tier.
+- **Gateway.** `keylatch gateway up` starts a local gateway. It holds the vault connection, checks each request, and sends the real key only to the provider it belongs to.
+- **Session tokens.** Agents and the processes they run get a short-lived token and the gateway URL, scoped to the capabilities you allow. Tokens expire and can be revoked.
+- **Policy.** A default-deny policy decides which callers may use which connection and run mode. `keylatch policy` manages it.
+- **Audit.** A tamper-evident, HMAC-chained log records every read, write and injection without the value. `keylatch audit tail` and `keylatch audit verify` read it.
+- **Guard.** `keylatch setup agent` wires a pre-tool hook into agent harnesses that blocks credential-access patterns, and `keylatch doctor` reports what is protected and what is not. In-user mode is not a security boundary: [Security](security.md) and the [threat model](security/threat-model.md) state what each mode protects.
 
 ## Documentation
 
@@ -44,9 +24,11 @@ keylatch run openrouter -- my-ai-tool
 
 | Page | Description |
 |------|-------------|
-| [Installation](./installation.md) | Homebrew, Scoop, manual tarball, Linux, Docker |
-| [Quickstart](./quickstart.md) | From zero to first verified run in 5 minutes |
-| [Getting Started](./getting-started.md) | Guided walkthrough with concepts |
+| [Which setup do I need?](./which-setup.md) | Pick Container + CLI, CLI only or App, and a vault |
+| [Installation](./installation.md) | The three install paths |
+| [Quickstart](./quickstart.md) | Each path to an agent holding a session token |
+| [What keylatch keeps](./what-keylatch-keeps.md) | What keylatch itself stores |
+| [Advanced](./advanced.md) | Run modes, broker, CI, service and machine credentials, key operations, MCP |
 | [CLI Reference](./cli-reference.md) | Every command, flag, and exit code |
 
 ### Configuration

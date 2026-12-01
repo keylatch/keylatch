@@ -1,136 +1,109 @@
 ---
 title: Quickstart
+description: Install keylatch as a container with the CLI, as the CLI alone, or as the desktop app, and give an agent a session token.
 since: 0.1.0
 ---
 
 # Quickstart
 
-Get from zero to a working credential injection in five steps.
+Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
 
----
+Pick one install path; each ends with an agent holding a session token. [Which setup do I need?](which-setup.md) helps you choose. What the gateway, policy and audit do is described once in [What keylatch does](index.md#what-keylatch-does).
 
-## Step 1 — Install
+| Path | Pick it for |
+|------|-------------|
+| Container + CLI (below) | Servers, VMs and many agents |
+| [CLI only](#cli-only) | One machine and a terminal |
+| [App](#app) | A UI |
 
-```bash
-brew install keylatch/tap/keylatch
-```
+## Container + CLI
 
-Verify the installation:
+The gateway runs in a container; the CLI inside it sets it up and issues tokens. This section is the short form of [Container + CLI](docker.md), which has the 1Password recipe, tags and upgrades.
 
-```bash
-keylatch --version
-```
+1. **Install.** Get the compose recipe for a pinned release.
 
-Other platforms: binary download, Scoop (Windows), or Docker — see [README.md](../README.md#install).
+   ```bash
+   KEYLATCH_VERSION=0.1.0
+   mkdir keylatch-gateway && cd keylatch-gateway
+   curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${KEYLATCH_VERSION}/examples/docker/compose.yaml"
+   export KEYLATCH_VERSION
+   ```
 
----
+2. **Choose the vault.** Create the Docker secrets for your Bitwarden API key and master password as described in [Container + CLI](docker.md#2-create-the-docker-secrets), then set keylatch up against that vault.
 
-## Step 2 — Set up
+   ```bash
+   docker compose run --rm keylatch setup --headless --backend bw
+   docker compose run --rm keylatch gateway up
+   ```
 
-```bash
-keylatch setup --headless --backend op   # or: bw
-```
+3. **Connect a provider.** The key is stored as an item in your vault, not in the container.
 
-`keylatch setup` creates `~/.keylatch/` with mode `0700` and writes a default `config.json`. It initializes the encrypted vault directory (`~/.keylatch/vault/`), generates a salt for key derivation, and verifies the chosen backend is reachable. Safe to run multiple times — it is idempotent.
+   ```bash
+   docker compose up -d
+   docker compose exec -it keylatch /keylatch connection add openrouter
+   docker compose restart keylatch
+   ```
 
-This step is required. Running `keylatch run` on a machine that has not been set up exits with code 7 and the message `"keylatch not bootstrapped — run: keylatch setup"`.
+4. **Start the gateway and give the agent a session token.**
 
-**Single-command setup** (CI and scripted environments):
+   ```bash
+   docker compose exec -it keylatch /keylatch gateway token create my-agent --allow openrouter.chat.completion --ttl 1h
+   ```
 
-```bash
-keylatch setup --headless --backend op   # or: bw
-```
+   keylatch asks you to type `yes`, then prints the token once. Give it to the agent as `KEYLATCH_GATEWAY_TOKEN`, with the gateway URL as `KEYLATCH_GATEWAY_URL`.
 
-**Interactive wizard** (recommended for first-time users):
+## CLI only
 
-```bash
-keylatch setup
-```
+1. **Install.**
 
-The wizard prompts for your storage preference at the start:
+   ```bash
+   brew install keylatch/tap/keylatch
+   keylatch --version
+   ```
 
-```
-Store credentials locally (AEAD) or reference from a password manager? [local/reference/q]
-```
+   Scoop, release downloads and `go install` are in [Installation](installation.md#cli-only).
 
-Choose `local` for AEAD-encrypted local storage, or `reference` to store a URI that resolves at runtime via 1Password (`op://`), AWS Secrets Manager (`aws-sm://`), or HashiCorp Vault (`hashivault://`).
+2. **Choose the vault.** There is no default vault: pick a supported one, `op` for 1Password or `bw` for Bitwarden. `keylatch setup vault` lists every vault with its support tier.
 
----
+   ```bash
+   keylatch setup --headless --backend op
+   ```
 
-## Step 3 — Connect a provider
+   `keylatch setup` without flags is the guided version: it detects your platform, confirms the backend, starts the gateway, connects a first provider and offers to open the UI. Running `keylatch run` before setup exits with code 7 and the message `"keylatch not bootstrapped — run: keylatch setup"`.
 
-```bash
-# Interactive prompt (recommended — no shell history exposure):
-keylatch connection add openrouter
+3. **Connect a provider.**
 
-# Or via stdin (CI-safe):
-printf '%s' "$OPENROUTER_API_KEY" | keylatch connection add openrouter -f api_key=@-
-```
+   ```bash
+   keylatch connection add openrouter
+   keylatch connection test openrouter
+   ```
 
-This stores your key under the encrypted path `default/ai/openrouter/api_key` in your configured backend. The value is AEAD-encrypted before write — it is never persisted in plaintext. Keylatch reads the `openrouter` provider template to know which fields to expect and how to inject them.
+   Without a provider name, `keylatch connection add` searches the catalog. To resolve a key from your vault instead of typing it, pass a reference, for example `--provider-ref api_key=op://Private/openrouter/api_key`; to read it from standard input, use `printf '%s' "$OPENROUTER_API_KEY" | keylatch connection add openrouter -f api_key=@-`. `keylatch policy explain openrouter` shows which run modes the connection supports.
 
-To see all available providers:
+4. **Start the gateway and give the agent a session token.**
 
-```bash
-keylatch connection show
-```
+   ```bash
+   keylatch gateway up --detach
+   keylatch run openrouter --clean-env -- my-agent
+   ```
 
----
+   The agent process gets a short-lived session token and the gateway URL, not the provider key. To hand a token to an agent you start yourself, run `keylatch gateway token create my-agent --allow openrouter.chat --ttl 1h`. The default run mode is `gateway`; [Runtime modes](runtime-modes.md) describes the others. `keylatch gateway status` shows the gateway and `keylatch gateway down` stops it.
 
-## Step 4 — Run a command with credential injection
+Check the setup with `keylatch doctor`; it exits 0 when all checks pass, 1 on warnings and 2 on blocking failures, and `--json` prints machine-readable output. To wire an agent harness (guard hook, MCP server and rules), run `keylatch setup agent claude-code --dry-run` to preview and `keylatch setup agent claude-code` to write. The guided `keylatch setup` also writes the shell completion script and prints the line to add to your shell profile.
 
-```bash
-keylatch run openrouter -- echo hello
-```
+## App
 
-Keylatch retrieves the stored API key from the backend, injects it as `OPENROUTER_API_KEY` into the subprocess environment, and executes `echo hello`. The key is never echoed to stdout, stderr, or logs.
+1. **Install.** Download the installer for macOS, Windows or Linux from the [releases page](https://github.com/keylatch/keylatch/releases) and verify it as described in [Desktop app](desktop-app.md#install). If a release does not list installers, run `keylatch ui` from the CLI to open the same UI in your browser.
 
-The default runtime mode is `gateway`, which routes through the local gateway. If the gateway is not running, start it first:
+2. **Choose the vault.** The first-run wizard lists the vaults this build enables. Choosing one prepares it, saves it as the configured vault and checks it by reading from it.
 
-```bash
-keylatch gateway up --detach
-```
+3. **Connect a provider.** Add a provider on the **Connections** page, or in the wizard. Store the key directly or pick it from your vault with a reference.
 
-For a mode that does not require the gateway, use `minted` with a connection whose template mints credentials, such as `aws` or `github-app`:
-
-```bash
-keylatch run aws --runtime minted -- aws s3 ls
-```
-
-See [Runtime Modes](architecture/modes.md) for the full five-mode explanation and when to use each.
-
----
-
-## Step 5 — Verify your setup
-
-```bash
-keylatch doctor
-```
-
-`doctor` prints four sections:
-
-| Section | What it checks |
-|---------|----------------|
-| **Environment** | `KEYLATCH_BACKEND`, config path, vault directory permissions |
-| **Daemon** | Whether `keylatchd` / the gateway process is running |
-| **Backends** | Reachability and authentication state for the configured backend |
-| **Providers** | Registered provider templates and connection status |
-
-Exit codes:
-
-| Code | Meaning |
-|------|---------|
-| `0` | All checks passed |
-| `1` | One or more warnings (non-fatal) |
-| `2` | One or more critical failures |
-
-Use `keylatch doctor --json` for machine-readable output.
-
----
+4. **Start the gateway and give the agent a session token.** Use **Start gateway** on the **Gateway** page, then issue a token on the **Tokens** page and approve it on the system prompt. The token is shown once as agent settings you can copy: `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`. Details are in [Desktop app](desktop-app.md#gateway-and-session-tokens).
 
 ## What's next
 
-- [Gateway setup](getting-started.md#gateway) — start and manage the local credential gateway
-- [Agent setup](getting-started.md#agent-setup) — write agent profiles for Claude Code and others
-- [Runtime modes](architecture/modes.md) — understand `gateway`, `gateway`, `minted`, and more
-- [Provider catalog](providers/index.md) — all 35 supported providers with connect examples
+- [What keylatch does](index.md#what-keylatch-does) and [Advanced](advanced.md)
+- [Runtime modes](runtime-modes.md) for the five ways credentials reach a process
+- [Provider catalog](providers/index.md) for the supported providers and connect examples
+- [CLI reference](cli-reference.md)

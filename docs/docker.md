@@ -93,7 +93,7 @@ docker compose exec -it keylatch /keylatch connection add openrouter
 docker compose restart keylatch
 ```
 
-`connect` asks for the key and stores it as an item in your Bitwarden vault, not in the
+`connection add` asks for the key and stores it as an item in your Bitwarden vault, not in the
 container. To use an item you already have, pass a reference instead:
 `--provider-ref api_key=bw://personal/-/OpenRouter/api_key`. The gateway reads its connections
 at start, so restart it after adding one.
