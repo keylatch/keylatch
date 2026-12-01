@@ -68,8 +68,8 @@ func TestCurrent_OnlySupportedAndPreviewAreEnabled(t *testing.T) {
 	for _, id := range []string{"op-connect", "doppler"} {
 		assert.False(t, m.Enabled(id), "backend %q must not be enabled", id)
 	}
-	assert.Equal(t, manifest.Preview, m.Status("macos"))
-	assert.Equal(t, manifest.Preview, m.Status("windows"))
+	assert.Equal(t, manifest.Supported, m.Status("macos"))
+	assert.Equal(t, manifest.Supported, m.Status("windows"))
 }
 
 // TestCurrent_FileBackendIsPreviewAndNotRecommended: file opens without an

@@ -9,15 +9,16 @@ mode fails with `unknown runtime mode`.
 | Mode | Status | Description |
 |------|--------|-------------|
 | `gateway` | Supported | The default for API-key HTTP services. The child gets a session token and `KEYLATCH_GATEWAY_URL`; for OpenAI, Anthropic, OpenRouter and custom connections it also gets the SDK base URL and the one key variable that holds the connection's auth secret (the key is the session token), so an unmodified SDK works. No other provider gets a key variable set to the token, because CLIs such as `gh` and `git` read `GITHUB_TOKEN` and would send it to the real host; those children use `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`, and the placeholder runtime serves git and `gh`. Requires `keylatch gateway up`. |
-| `placeholder` | Supported (Linux) | The child gets a worthless placeholder and `HTTPS_PROXY`; the daemon's session proxy swaps in the real value only toward the hosts the template binds; see [placeholder-substitution.md](placeholder-substitution.md). Chosen automatically when the template declares host-bound slots and a daemon or the broker serves it. The listener `keylatch gateway up --proxy-listen` is the network form of this mode; see [proxy.md](proxy.md). |
+| `placeholder` | Supported | The child gets a worthless placeholder and `HTTPS_PROXY`; the daemon's session proxy swaps in the real value only toward the hosts the template binds; see [placeholder-substitution.md](placeholder-substitution.md). Chosen automatically when the template declares host-bound slots and a daemon or the broker serves it. The listener `keylatch gateway up --proxy-listen` is the network form of this mode; see [proxy.md](proxy.md). |
 | `adapter` | Supported | The child talks to a protocol adapter or credential helper (Postgres, MySQL, Redis, git credential, ssh-agent, docker credential) and the daemon authenticates upstream; see [protocol-adapters.md](protocol-adapters.md). |
 | `minted` | Supported | Runs the command with a credential Keylatch mints for it and revokes when it exits: a GitHub App installation token for one repository, or an endpoint for AWS STS credentials limited by a session policy. See [Minted credentials](#minted-credentials). |
-| `contained` | Supported (Linux) | The daemon runs the command in a Keylatch sandbox and gives it the real value; see [contained-runtime.md](contained-runtime.md). A last resort, only with `--runtime contained`, under policy and approval; it is never selected automatically. |
+| `contained` | Supported | The daemon runs the command in a Keylatch sandbox and gives it the real value; see [contained-runtime.md](contained-runtime.md). A last resort, only with `--runtime contained`, under policy and approval; it is never selected automatically. |
 
 `gateway` and `minted` are portable and supported on Linux, macOS and Windows. `placeholder` and
-`contained` are supported on Linux, where the containment suite proves them. On macOS (Seatbelt) and
-Windows (AppContainer and a job object) they run, but no escape suite proves them on those hosts, so
-they are not listed as supported there; see the limits in
+`contained` are supported on all three, each proven by an escape suite on that host: Linux
+(namespaces, Landlock, seccomp), macOS (Seatbelt) and Windows (AppContainer and a job object). On
+macOS and Windows the `placeholder` runtime does not put the child in a sandbox: the child can reach
+the network directly, but holds only placeholders. See the limits in
 [the macOS and Windows broker guide](guides/broker-macos-windows.md#limits-of-this-release).
 
 ### How the mode is picked
