@@ -4,6 +4,7 @@ package broker_test
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,6 +37,18 @@ def scan(pid, where, data):
     for n in needles:
         if n in data:
             out.append('HIT %s %s %s' % (pid, where, n.decode()))
+            who(pid)
+named = set()
+def who(pid):
+    if pid in named:
+        return
+    named.add(pid)
+    try:
+        cmd = open('/proc/%s/cmdline' % pid, 'rb').read().replace(b'\0', b' ').decode(errors='replace').strip()
+        parent = open('/proc/%s/stat' % pid).read().rsplit(')', 1)[1].split()[1]
+    except OSError:
+        cmd, parent = '?', '?'
+    out.append('WHO %s parent=%s %s' % (pid, parent, cmd[:200]))
 def fail(pid, where, e):
     if e.errno not in gone:
         out.append('ERR %s %s %s' % (pid, where, errno.errorcode.get(e.errno, e.errno)))
@@ -182,7 +195,13 @@ func TestPlatformsLinuxPlaceholder(t *testing.T) {
 		// The template binds registry.npmjs.org and the broker's dialer refuses
 		// loopback and private addresses, so a local stub registry cannot stand
 		// in for it; the real registry answers the swapped token with 401.
-		res := b.AsUser(t, keylatchBin, "run", "npm", "--", "npm", "whoami")
+		// npm sends a token only when its config names one; a real setup has
+		// an npmrc that refers to $NPM_TOKEN, which the run sets.
+		npmrc := filepath.Join(b.UserDir(t), "npmrc")
+		if res := b.AsUser(t, "sh", "-c", `printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > "$1"`, "sh", npmrc); res.Code != 0 {
+			t.Fatalf("write %s: %s", npmrc, res.Output())
+		}
+		res := b.AsUserWithEnv(t, []string{"NPM_CONFIG_USERCONFIG=" + npmrc}, keylatchBin, "run", "npm", "--", "npm", "whoami")
 		out := res.Output()
 		if strings.Contains(out, value) {
 			t.Fatal("the real value reached the child's output")
