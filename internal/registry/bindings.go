@@ -51,6 +51,14 @@ type PlaceholderShape struct {
 	MinLength int    `json:"min_length"       yaml:"min_length"`
 }
 
+// FieldPlaceholder overrides the template's placeholder shape for one secret
+// field. An opt-in field gets a placeholder only when a session asks for it
+// by name.
+type FieldPlaceholder struct {
+	PlaceholderShape `yaml:",inline"`
+	OptIn            bool `json:"opt_in,omitempty" yaml:"opt_in,omitempty"`
+}
+
 // AdapterKind names a protocol adapter that authenticates upstream on behalf of the child.
 type AdapterKind string
 
@@ -89,8 +97,10 @@ type Binding struct {
 	Hosts    []string
 	Slots    []Slot
 	Shape    PlaceholderShape
-	Adapter  Adapter
-	EnvClass EnvClassSpec
+	// FieldPlaceholders holds per-field shape overrides and opt-in fields.
+	FieldPlaceholders map[string]FieldPlaceholder
+	Adapter           Adapter
+	EnvClass          EnvClassSpec
 	// Env maps a secret field to the environment variable the child reads it from.
 	Env map[string]string
 }
@@ -118,6 +128,8 @@ func (t ConnectionTemplate) Binding() (Binding, bool) {
 		Shape:    t.PlaceholderShape,
 		Adapter:  t.Adapter,
 		EnvClass: t.EnvClass,
+
+		FieldPlaceholders: t.FieldPlaceholders,
 	}, true
 }
 
@@ -155,6 +167,18 @@ func (b Binding) SlotsFor(field, authority string) []Slot {
 	}
 	return out
 }
+
+// ShapeFor returns the placeholder shape of a secret field: its own entry, else
+// the template's.
+func (b Binding) ShapeFor(field string) PlaceholderShape {
+	if fp, ok := b.FieldPlaceholders[field]; ok {
+		return fp.PlaceholderShape
+	}
+	return b.Shape
+}
+
+// OptIn reports whether a field gets a placeholder only on request.
+func (b Binding) OptIn(field string) bool { return b.FieldPlaceholders[field].OptIn }
 
 // Wrap builds a placeholder from a random token that satisfies the shape.
 func (p PlaceholderShape) Wrap(token string) string {
@@ -240,7 +264,7 @@ func RequiresBindings(provider string) bool {
 // must declare hosts, slots, a placeholder shape and an environment class.
 func ValidateBindings(t ConnectionTemplate) error {
 	declared := len(t.Hosts) > 0 || len(t.Slots) > 0 || t.Adapter.Kind != "" ||
-		t.PlaceholderShape != (PlaceholderShape{}) || t.EnvClass.Default != ""
+		t.PlaceholderShape != (PlaceholderShape{}) || t.EnvClass.Default != "" || len(t.FieldPlaceholders) > 0
 	required := RequiresBindings(t.Provider)
 	if !declared && !required {
 		return nil
@@ -310,6 +334,14 @@ func ValidateBindings(t ConnectionTemplate) error {
 		}
 		if err := subsetOf(t.Adapter.Hosts, t.Hosts); err != nil {
 			return fail("adapter: %v", err)
+		}
+	}
+	for name, fp := range t.FieldPlaceholders {
+		if _, ok := fields[name]; !ok {
+			return fail("field_placeholders: unknown secret field %q", name)
+		}
+		if fp.MinLength < len(fp.Prefix) {
+			return fail("field_placeholders.%s.min_length shorter than prefix", name)
 		}
 	}
 	if t.PlaceholderShape.MinLength < 0 || t.PlaceholderShape.MinLength < len(t.PlaceholderShape.Prefix) {

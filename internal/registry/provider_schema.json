@@ -301,6 +301,19 @@
         "min_length": { "type": "integer", "minimum": 0 }
       }
     },
+    "field_placeholders": {
+      "type": "object",
+      "description": "Per secret field placeholder shape; opt_in fields get a placeholder only when a session asks for them.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prefix":     { "type": "string" },
+          "min_length": { "type": "integer", "minimum": 0 },
+          "opt_in":     { "type": "boolean" }
+        }
+      }
+    },
     "adapter": {
       "type": "object",
       "required": ["kind", "field", "hosts"],

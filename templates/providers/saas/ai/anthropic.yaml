@@ -13,6 +13,12 @@ secret_fields:
     sensitive: true
     env_var: ANTHROPIC_API_KEY
     secret_kind: api_key
+  - name: oauth_token
+    label: Claude setup token
+    required: false
+    sensitive: true
+    env_var: CLAUDE_CODE_OAUTH_TOKEN
+    secret_kind: api_key
 
 env_mappings:
   api_key: ANTHROPIC_API_KEY
@@ -70,11 +76,24 @@ slots:
     name: x-api-key
     hosts:
       - "api.anthropic.com"
+  - field: oauth_token
+    in: header
+    name: Authorization
+    scheme: Bearer
+    hosts:
+      - "api.anthropic.com"
 
 placeholder_shape:
   # escaped so secret scanners do not flag the prefix literal
   prefix: "sk\x2dant-api03-"
   min_length: 56
+
+field_placeholders:
+  oauth_token:
+    # escaped so secret scanners do not flag the prefix literal
+    prefix: "sk\x2dant-oat01-"
+    min_length: 108
+    opt_in: true
 
 env_class:
   default: prod

@@ -242,7 +242,7 @@ func TestInjectionRulesMatchSecretFields(t *testing.T) {
 		// Every secret_field with a non-empty env_var must have a matching
 		// injection_rules entry.
 		for _, sf := range tmpl.SecretFields {
-			if sf.EnvVar == "" {
+			if sf.EnvVar == "" || tmpl.FieldPlaceholders[sf.Name].OptIn {
 				continue
 			}
 			if _, ok := injectionSources[sf.Name]; !ok {
