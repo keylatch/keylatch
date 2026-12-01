@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 
@@ -28,13 +31,20 @@ func TestPolicyAllowMaxRequestsIssuesAGrantThatListAndDenyManage(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
 	seen := presencetest.Record(t)
 
-	out, errOut, err := caRun(t, nil, "policy", "allow", "ci-bot", "openai", "--ttl", "15m", "--max-requests", "5", "--command", "make *", "--cwd", "/work/*")
+	// An absolute program and directory, so the scope is valid on every OS:
+	// Windows accepts no bare program name and no slash-rooted directory.
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "tool")
+	require.NoError(t, os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755))
+	command, cwd := prog+" *", filepath.Join(dir, "*")
+
+	out, errOut, err := caRun(t, nil, "policy", "allow", "ci-bot", "openai", "--ttl", "15m", "--max-requests", "5", "--command", command, "--cwd", cwd)
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "max uses:      5")
 	assert.Contains(t, out, "expires at:")
 	id := grantIDLine.FindStringSubmatch(out)[1]
 	require.Len(t, *seen, 1)
-	assert.Contains(t, (*seen)[0], `Grant "ci-bot" inject on "openai" for 15m0s (command "make *", cwd "/work/*", max uses 5)`)
+	assert.Contains(t, (*seen)[0], fmt.Sprintf(`Grant "ci-bot" inject on "openai" for 15m0s (command %q, cwd %q, max uses 5)`, command, cwd))
 
 	out, _, err = caRun(t, nil, "policy", "list")
 	require.NoError(t, err)

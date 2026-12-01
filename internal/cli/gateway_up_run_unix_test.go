@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/config"
+	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
@@ -198,9 +200,20 @@ func TestGatewayUp_BackendCredentialFlagErrors(t *testing.T) {
 	assert.Contains(t, err.Error(), "use <cred-name>=<ENV_VAR>")
 	assert.Equal(t, exitcode.UserError, caExitCode(err))
 
+	// Without CREDENTIALS_DIRECTORY, macOS reads the login Keychain instead;
+	// a fake security tool that finds nothing keeps the real one out of it.
+	origRunner, origResolve := opSARunner, resolveBinFunc
+	opSARunner = &kexec.MockRunner{}
+	resolveBinFunc = func(string) string { return "/usr/bin/security" }
+	t.Cleanup(func() { opSARunner, resolveBinFunc = origRunner, origResolve })
+	want := "CREDENTIALS_DIRECTORY is not set"
+	if runtime.GOOS == "darwin" {
+		want = "no Keychain item"
+	}
+
 	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--backend-credential", "tok=OP_SERVICE_ACCOUNT_TOKEN")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CREDENTIALS_DIRECTORY is not set")
+	assert.Contains(t, err.Error(), want)
 	assert.Equal(t, exitcode.BackendUnavailable, caExitCode(err))
 }
 
@@ -408,8 +421,23 @@ func TestGatewayUpDetach_ChildThatWritesNoPIDStillReportsStarted(t *testing.T) {
 	assert.NotContains(t, out, "pid:")
 }
 
+// editOperatorConfig loads the config setup wrote under cfgDir, applies edit
+// and saves it both there and as the operator config of home. The two are
+// one file on Linux; elsewhere the operator config sits in ~/.keylatch while
+// the tests keep the user config under ~/.config/keylatch.
+func editOperatorConfig(t *testing.T, cfgDir, home string, edit func(*config.Config)) {
+	t.Helper()
+	cfg, err := config.Load(filepath.Join(cfgDir, "config.json"))
+	require.NoError(t, err)
+	edit(&cfg)
+	require.NoError(t, config.Save(filepath.Join(cfgDir, "config.json"), cfg))
+	if op := paths.DefaultConfig(home); op != filepath.Join(cfgDir, "config.json") {
+		require.NoError(t, config.Save(op, cfg))
+	}
+}
+
 func TestGatewayUp_ServesTheProxyListenersOfTheOperatorConfig(t *testing.T) {
-	cbGatewayInit(t)
+	cfgDir := cbGatewayInit(t)
 	home := os.Getenv("HOME")
 	prevHome := operatorHome
 	operatorHome = func() (string, error) { return home, nil }
@@ -417,13 +445,12 @@ func TestGatewayUp_ServesTheProxyListenersOfTheOperatorConfig(t *testing.T) {
 
 	proxyAddr := freeLoopbackAddr(t)
 	// The operator config is the file setup wrote; add the proxy to it.
-	cfg, err := config.Load(paths.DefaultConfig(home))
-	require.NoError(t, err)
 	proxied := proxyTestConfig([]string{"octo/a"}, nil)
 	cp := proxied.Connections["github-app"]
 	cp.Proxy.GitHub[0].Listen = proxyAddr
-	cfg.Connections = map[string]config.ConnectionPolicy{"github-app": cp}
-	require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+	editOperatorConfig(t, cfgDir, home, func(cfg *config.Config) {
+		cfg.Connections = map[string]config.ConnectionPolicy{"github-app": cp}
+	})
 
 	g := startGatewayUp(t)
 	select {
@@ -464,17 +491,16 @@ func TestGatewayUp_ConfiguredMaxBodyRejectsLargerRequests(t *testing.T) {
 }
 
 func TestGatewayUp_ListensWhereTheOperatorConfigSays(t *testing.T) {
-	cbGatewayInit(t)
+	cfgDir := cbGatewayInit(t)
 	home := os.Getenv("HOME")
 	prevHome := operatorHome
 	operatorHome = func() (string, error) { return home, nil }
 	t.Cleanup(func() { operatorHome = prevHome })
 
 	listen := freeLoopbackAddr(t)
-	cfg, err := config.Load(paths.DefaultConfig(home))
-	require.NoError(t, err)
-	cfg.Gateway = &config.GatewayConfig{Service: &config.GatewayServiceConfig{Listen: listen}}
-	require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+	editOperatorConfig(t, cfgDir, home, func(cfg *config.Config) {
+		cfg.Gateway = &config.GatewayConfig{Service: &config.GatewayServiceConfig{Listen: listen}}
+	})
 
 	g := startGatewayUp(t)
 	assert.Contains(t, g.out.String(), "gateway: listening on "+listen, "the configured address wins over the --port default")

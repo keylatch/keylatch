@@ -93,7 +93,7 @@ Grants written by an agent session are never honoured.`,
 	cmd.Flags().StringVar(&actorName, "actor", "", "actor name (required)")
 	cmd.Flags().StringVar(&capability, "capability", "inject", "capability to grant")
 	cmd.Flags().StringVar(&ttlStr, "ttl", "1h", "time-to-live (e.g. 30m, 2h)")
-	cmd.Flags().StringVar(&cmdGlob, "command", "", "restrict to this command (program name or absolute path, then arguments); end with a separate * to allow further arguments")
+	cmd.Flags().StringVar(&cmdGlob, "command", "", "restrict to this command (program name or absolute path, then arguments; Windows needs the absolute path); end with a separate * to allow further arguments")
 	cmd.Flags().StringVar(&cwdGlob, "cwd", "", "restrict to this working directory, or <dir>/* for it and its subdirectories")
 	cmd.Flags().IntVar(&maxUses, "max-uses", 0, "maximum number of uses (0 = unlimited)")
 	return cmd

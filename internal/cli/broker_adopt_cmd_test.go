@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -129,7 +130,11 @@ func TestBrokerUninstallExportRestoresSecretsAndNeedsRootToRemoveTheService(t *t
 	assert.Contains(t, out, "restored 1 secret(s) into your in-user install")
 	assert.Contains(t, out, "the broker is still installed")
 	assert.Contains(t, out, "to remove its service, run these as root:")
-	assert.Contains(t, out, "systemctl")
+	steps, err := brokerRemoveCommands()
+	require.NoError(t, err)
+	for _, step := range steps {
+		assert.Contains(t, out, strings.Join(step, " "), "the removal steps for this OS are printed")
+	}
 }
 
 func TestBrokerExportToUserReportsARefusal(t *testing.T) {

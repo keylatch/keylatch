@@ -42,7 +42,10 @@ func resolveProgram(name string) (string, error) {
 	if filepath.IsAbs(name) {
 		return realExecutable(name)
 	}
-	if strings.ContainsAny(name, `/\`) || runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" {
+		return "", fmt.Errorf("grant: program %q must be an absolute path; Windows has no trusted search path for a bare name", name)
+	}
+	if strings.ContainsAny(name, `/\`) {
 		return "", fmt.Errorf("grant: program %q must be a bare name or an absolute path", name)
 	}
 	for _, dir := range commandSearchPath {
