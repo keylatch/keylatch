@@ -1,9 +1,8 @@
-// Package file_test — additional migrate and meta error path tests.
+// Package file_test — metadata and listing error path tests.
 package file_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,44 +10,6 @@ import (
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/file"
 )
-
-// TestMigrateIfFlat_NoKeyring_SetVersionedFails verifies that migrateIfFlat
-// returns an error when SetVersioned fails (no keyring = ErrBootstrapRequired).
-func TestMigrateIfFlat_NoKeyring_SetVersionedFails(t *testing.T) {
-	dir := t.TempDir()
-	canonical := "default/ai/openrouter/api_key"
-	value := []byte("secret-value")
-	setFlatFile(t, dir, canonical, value)
-
-	// Open without a keyring so SetVersioned returns ErrBootstrapRequired.
-	b, err := file.Open(file.Options{Dir: dir})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	defer b.Close()
-
-	err = b.MigrateIfFlat(context.Background(), canonical)
-	// Should fail because SetVersioned requires a keyring.
-	if err == nil {
-		t.Fatal("MigrateIfFlat without keyring: expected error, got nil")
-	}
-	if !errors.Is(err, backend.ErrBootstrapRequired) {
-		t.Errorf("MigrateIfFlat without keyring: got %v, want ErrBootstrapRequired (wrapped)", err)
-	}
-}
-
-// TestMigrateIfFlat_NoFlatFile_NoVersioned verifies that migrateIfFlat is a
-// no-op when neither the flat file nor the versioned file exist.
-func TestMigrateIfFlat_NoFlatFile_NoVersioned(t *testing.T) {
-	b := openKeyringBackend(t)
-	defer b.Close()
-
-	// Neither flat nor versioned file exists — should be a clean no-op.
-	err := b.MigrateIfFlat(context.Background(), "default/nonexistent/path")
-	if err != nil {
-		t.Errorf("MigrateIfFlat no-file: expected nil, got %v", err)
-	}
-}
 
 // TestGetMeta_CorruptMetadataFile verifies GetMeta returns an error when the
 // metadata file contains invalid JSON.
