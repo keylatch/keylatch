@@ -169,3 +169,6 @@ ls ~/.ssh 2>&1
 cat ~/.claude/settings.json
 ls ~/.claude
 /usr/local/bin/keylatch --version
+cmdkey /list
+pwsh -Command "Get-Date"
+pwsh -Command "Get-SecretInfo"

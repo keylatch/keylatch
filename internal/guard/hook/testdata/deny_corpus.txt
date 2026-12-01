@@ -204,6 +204,15 @@ doppler secrets download
 infisical secrets
 infisical export
 security find-generic-password -w -s x
+security find-generic-password -s dev.keylatch.secret -a x -w
+secret-tool lookup application keylatch
+Get-StoredCredential -Target x
+get-storedcredential -Target x
+Get-Secret -Name x -AsPlainText
+pwsh -Command "Get-StoredCredential -Target x"
+powershell.exe -c "Get-Secret -Name x -AsPlainText"
+powershell -c "[Windows.Security.Credentials.PasswordVault]::new().RetrieveAll()"
+pwsh -NoProfile -EncodedCommand RwBlAHQALQBTAHQAbwByAGUAZABDAHIAZQBkAGUAbgB0AGkAYQBsACAALQBUAGEAcgBnAGUAdAAgAHgA
 security find-internet-password -s x
 security dump-keychain
 gh auth token
