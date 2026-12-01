@@ -1643,8 +1643,8 @@ Harnesses:
   copilot-cli  preToolUse hook in ~/.copilot/hooks/keylatch-guard.json
   antigravity  PreToolUse hook in ~/.gemini/config/hooks.json
   windsurf     pre_run_command, pre_read_code, pre_write_code, pre_mcp_tool_use hook in ~/.codeium/windsurf/hooks.json
-  aider        launch only: keylatch run --agent -- aider
-  goose        launch only: keylatch run --agent -- goose
+  aider        launch only: keylatch run --agent aider
+  goose        launch only: keylatch run --agent goose
 ```
 
 | Flag | Default | Description |

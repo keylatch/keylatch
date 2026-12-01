@@ -63,7 +63,7 @@ func TestHarnessDocsMatchRegistry(t *testing.T) {
 			assert.Contains(t, page, "guard hook --harness "+d.Adapter)
 			assert.Contains(t, page, filepath.ToSlash(d.MCP.File[strings.LastIndex(d.MCP.File, "/")+1:]), "%s page names its MCP file", d.ID)
 		} else {
-			assert.Contains(t, page, "keylatch run --agent -- "+d.Executables[0])
+			assert.Contains(t, page, "keylatch run --agent "+d.ID)
 		}
 	}
 	entries, err := os.ReadDir(filepath.Join("..", "..", "docs", "harnesses"))

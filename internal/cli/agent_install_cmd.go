@@ -149,7 +149,7 @@ func harnessTable() string {
 		case harness.SupportGuard:
 			fmt.Fprintf(&b, "  %-12s %s hook in %s\n", d.ID, strings.Join(d.Hook.Events, ", "), d.HookDisplay())
 		case harness.SupportLaunchOnly:
-			fmt.Fprintf(&b, "  %-12s launch only: keylatch run --agent -- %s\n", d.ID, d.Executables[0])
+			fmt.Fprintf(&b, "  %-12s launch only: keylatch run --agent %s\n", d.ID, d.ID)
 		}
 	}
 	return b.String()
@@ -208,9 +208,8 @@ func harnessPresent(d harness.Descriptor, env harness.Env) bool {
 }
 
 func launchOnlyUsage(w io.Writer, d harness.Descriptor) {
-	exe := d.Executables[0]
 	fmt.Fprintf(w, "%s has no hook mechanism, so Keylatch edits none of its files.\n", d.Name)
-	fmt.Fprintf(w, "Start it through Keylatch instead:\n\n  keylatch run --agent -- %s\n\n", exe)
+	fmt.Fprintf(w, "Start it through Keylatch instead:\n\n  keylatch run --agent %s\n\n", d.ID)
 	fmt.Fprintln(w, "The session runs as a registered agent: Keylatch serves it placeholders and gateway")
 	fmt.Fprintln(w, "credentials, never the stored values.")
 }

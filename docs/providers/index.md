@@ -1,6 +1,5 @@
 ---
 title: Provider Index
-since: 0.1.0
 ---
 
 # Provider Index
