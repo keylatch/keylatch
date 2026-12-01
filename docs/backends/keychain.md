@@ -16,7 +16,7 @@ keylatch connection add openrouter
 
 | System | Store | Notes |
 |--------|-------|-------|
-| macOS | The login keychain, through Security.framework | Needs a release build or a build with cgo (`CGO_ENABLED=1`). A build without cgo reports the backend as unavailable. The `security` tool is never run for secret values, so a value never appears in an argument list. |
+| macOS | The login keychain, through Security.framework | Needs a release build or a build with cgo (`CGO_ENABLED=1`). A build without cgo reports the backend as unavailable. The keychain vault, the vault identity, the file key and gateway credentials never go through the `security` tool, so their values never appear in an argument list. The broker's System-keychain root on macOS still uses it. |
 | Linux and BSD | The Secret Service (GNOME Keyring, KWallet) over an encrypted D-Bus session | Needs a desktop login session with a Secret Service. |
 | Windows | Credential Manager, as generic credentials kept on this machine only | A value can be at most 2560 bytes. A larger value is refused with an error, never split. |
 
