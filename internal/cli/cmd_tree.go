@@ -196,7 +196,7 @@ func gatewayUpWithInit(up *cobra.Command) *cobra.Command {
 settings; later runs keep them. With --service, install and start the gateway as
 an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).`
 	up.Example = `  keylatch gateway up
-  keylatch gateway up --listen 127.0.0.1:7878 --detach
+  keylatch gateway up --detach
   keylatch gateway up --service`
 	up.Flags().Bool("service", false, "install and start the gateway as an OS service instead of running it here")
 	up.RunE = func(c *cobra.Command, args []string) error {

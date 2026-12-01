@@ -295,8 +295,8 @@ func TestNewGitHubProxy_RefusesOpenBindAndBadInput(t *testing.T) {
 		SigningKey: make([]byte, 32), TokenStorePath: filepath.Join(t.TempDir(), "tokens.json")}
 
 	_, err := newGitHubProxy(base)
-	require.Error(t, err, "bridge address without --allow-source")
-	assert.Contains(t, err.Error(), "allow-source")
+	require.Error(t, err, "bridge address without allow_source")
+	assert.Contains(t, err.Error(), "allow_source")
 
 	ok := base
 	ok.AllowSources = []netip.Prefix{netip.MustParsePrefix("10.0.2.0/24")}

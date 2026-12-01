@@ -103,7 +103,7 @@ func TestSystemdInstall_BackendCredentials(t *testing.T) {
 	installFakeUserManager(t)
 	opCred := filepath.Join(home, "gw", "op-sa.cred")
 	dpCred := filepath.Join(home, "gw", "doppler.cred")
-	base := []string{"print", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary}
+	base := []string{"print", "--binary", binary}
 
 	out, err := runSystemd(t, append(base, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+opCred, "--backend-credential", "doppler=DOPPLER_TOKEN:"+dpCred)...)
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestSystemdInstall_BackendCredentialRefusals(t *testing.T) {
 	_, binary := systemdTestEnv(t)
 	installFakeUserManager(t)
 	for _, bad := range []string{"op-sa=OP_SERVICE_ACCOUNT_TOKEN", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:op.cred", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:/tmp/a b.cred", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:/tmp/%d.cred", "x=LD_PRELOAD:/tmp/x.cred", "kek=BW_SESSION:/tmp/x.cred"} {
-		_, err := runSystemd(t, "print", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary, "--backend-credential", bad)
+		_, err := runSystemd(t, "print", "--binary", binary, "--backend-credential", bad)
 		assert.Error(t, err, bad)
 	}
 }
@@ -132,7 +132,7 @@ func TestSystemdInstall_BackendCredentialRefusals(t *testing.T) {
 func TestSystemdInstall_WarnsWhenBackendCredentialMissing(t *testing.T) {
 	home, binary := systemdTestEnv(t)
 	installFakeUserManager(t)
-	out, err := runSystemd(t, "install", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+filepath.Join(home, "gw", "op-sa.cred"))
+	out, err := runSystemd(t, "install", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+filepath.Join(home, "gw", "op-sa.cred"))
 	require.NoError(t, err)
 	assert.Contains(t, out, "backend credential op-sa missing")
 }
@@ -143,7 +143,7 @@ func TestSystemdStatus_CheckBackendDecryptsForOneCallAndHidesToken(t *testing.T)
 	cred := filepath.Join(home, "gw", "op-sa.cred")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cred), 0o700))
 	require.NoError(t, os.WriteFile(cred, []byte("sealed"), 0o600))
-	_, err := runSystemd(t, "install", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+cred)
+	_, err := runSystemd(t, "install", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+cred)
 	require.NoError(t, err)
 	fake.outputs["loginctl"] = "yes\n"
 

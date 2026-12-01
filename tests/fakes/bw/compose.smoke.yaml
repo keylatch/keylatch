@@ -6,11 +6,12 @@
 services:
   keylatch:
     image: ${KEYLATCH_IMAGE:-keylatch:dev}
-    # Narrower than the recipe's /24, so the smoke test can call from an
-    # address on the same network that the allowlist refuses.
-    command: ["gateway", "up", "--listen", "172.30.0.2:7878", "--allow-source", "172.30.0.16/28"]
     restart: "no"
     environment:
+      # Narrower than the recipe's /24, so the smoke test can call from an
+      # address on the same network that the allowlist refuses. The listen
+      # address comes from the recipe.
+      KEYLATCH_GATEWAY_ALLOW_SOURCE: 172.30.0.16/28
       # The fake's state stands in for the Bitwarden server, so it lives
       # outside the container and survives a restart, as a real vault does.
       FAKE_BW_STATE: /fakebw/state.json

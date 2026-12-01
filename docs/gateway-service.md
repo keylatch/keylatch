@@ -82,7 +82,7 @@ The file becomes:
   authentication and never reads `X-Forwarded-For`.
 - `github_mint` serves `POST /mint/github` for that `github-app` connection and its
   `mint.github_app` policy.
-- `gateway up --listen/--allow-source/--github-mint/--proxy-listen` override the config for one run.
+- `KEYLATCH_GATEWAY_LISTEN` and `KEYLATCH_GATEWAY_ALLOW_SOURCE` (comma-separated CIDRs) set the listen address and the allowed sources of a gateway whose config sets none, as the container recipes do; `gateway up --proxy-listen` overrides the proxy listeners for one run.
 - `keylatch gateway apply -f gateway.json` writes these settings from one file.
   `keylatch gateway status --json` prints the current settings in the form that file takes.
 

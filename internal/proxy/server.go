@@ -206,7 +206,7 @@ func isLoopbackAddr(addr string) bool {
 // Graceful shutdown on ctx cancel.
 //
 // Unlike internal/ui and internal/gateway, the CONNECT proxy has no
-// --listen/--unsafe-bind-all opt-in and is loopback-only, unconditionally.
+// listen/--unsafe-bind-all opt-in and is loopback-only, unconditionally.
 // Rationale (docker-server-security hardening pass): the proxy transparently
 // injects live provider credentials into whatever host the caller CONNECTs
 // to, gated only by a flat host allowlist (Profile.Hosts) — there is no

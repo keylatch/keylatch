@@ -24,6 +24,20 @@ import (
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
 )
 
+// configureGateway writes the gateway.service settings the operator config
+// would hold after `gateway apply`, in a fresh operator home.
+func configureGateway(t *testing.T, st gatewaySettings) {
+	t.Helper()
+	home := t.TempDir()
+	prevHome := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prevHome })
+	cfg, path, err := operatorConfigForEdit()
+	require.NoError(t, err)
+	require.NoError(t, storeGatewaySettings(&cfg, st))
+	require.NoError(t, config.Save(path, cfg))
+}
+
 type runningGateway struct {
 	out, errOut *caSyncBuffer
 	done        chan error
@@ -50,7 +64,29 @@ func startGatewayUp(t *testing.T, args ...string) *runningGateway {
 		default:
 		}
 		return strings.Contains(g.out.String(), "gateway: listening on")
-	}, "the gateway to listen")
+	}, "the gateway to say it listens")
+	select {
+	case err := <-g.done:
+		g.done <- err
+		return g
+	default:
+	}
+	// The line is printed before the server accepts; wait until the address
+	// it names does.
+	addr := "127.0.0.1:" + g.port
+	if _, rest, ok := strings.Cut(g.out.String(), "gateway: listening on "); ok {
+		if f := strings.Fields(rest); len(f) > 0 {
+			addr = f[0]
+		}
+	}
+	caWaitFor(t, func() bool {
+		conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	}, "the gateway to accept connections")
 	return g
 }
 
@@ -70,7 +106,7 @@ func (g *runningGateway) stop(t *testing.T) error {
 
 func TestGatewayUp_ServesUntilInterruptedAndCleansUpItsPIDFile(t *testing.T) {
 	cbGatewayInit(t)
-	g := startGatewayUp(t, "--allow-source", "127.0.0.0/8", "--budget-per-hour", "5", "--budget-per-day", "50")
+	g := startGatewayUp(t, "--budget-per-hour", "5", "--budget-per-day", "50")
 
 	pidPath := paths.GatewayPID(os.Getenv)
 	data, err := os.ReadFile(pidPath)
@@ -91,12 +127,45 @@ func TestGatewayUp_ServesUntilInterruptedAndCleansUpItsPIDFile(t *testing.T) {
 func TestGatewayUp_LLMSessionNeverGetsAnExposedBind(t *testing.T) {
 	cbGatewayInit(t)
 	t.Setenv("CLAUDECODE", "1")
-	g := startGatewayUp(t, "--unsafe-bind-all", "--listen", "0.0.0.0:7001")
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", "0.0.0.0:7001")
+	g := startGatewayUp(t, "--unsafe-bind-all")
 
 	assert.Contains(t, g.errOut.String(), "LLM session detected — --unsafe-bind-all ignored")
-	assert.Contains(t, g.errOut.String(), "LLM session detected — --listen/KEYLATCH_GATEWAY_LISTEN ignored")
+	assert.Contains(t, g.errOut.String(), "LLM session detected — the listen address (operator config or KEYLATCH_GATEWAY_LISTEN) ignored")
 	assert.Contains(t, g.out.String(), "gateway: listening on 127.0.0.1:"+g.port)
 	require.NoError(t, g.stop(t))
+}
+
+func TestGatewayUp_LLMSessionIgnoresTheConfiguredListen(t *testing.T) {
+	cbGatewayInit(t)
+	t.Setenv("CLAUDECODE", "1")
+	configureGateway(t, gatewaySettings{Listen: "10.0.2.2:7001", AllowSource: []string{"10.0.2.0/24"}})
+	g := startGatewayUp(t)
+
+	assert.Contains(t, g.errOut.String(), "LLM session detected — the listen address (operator config or KEYLATCH_GATEWAY_LISTEN) ignored")
+	assert.Contains(t, g.out.String(), "gateway: listening on 127.0.0.1:"+g.port)
+	require.NoError(t, g.stop(t))
+}
+
+func TestGatewayUp_ListenComesFromTheEnvironmentOutsideAnLLMSession(t *testing.T) {
+	cbGatewayInit(t)
+	t.Setenv("CLAUDECODE", "")
+	addr := freeLoopbackAddr(t)
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", addr)
+	t.Setenv("KEYLATCH_GATEWAY_ALLOW_SOURCE", "127.0.0.0/8, ::1/128")
+	g := startGatewayUp(t)
+
+	assert.Contains(t, g.out.String(), "gateway: listening on "+addr)
+	require.NoError(t, g.stop(t))
+}
+
+func TestGatewayUp_RemovedSettingFlagsAreRefused(t *testing.T) {
+	cbGatewayInit(t)
+	for _, args := range [][]string{{"--listen", "127.0.0.1:7878"}, {"--allow-source", "10.0.0.0/8"}, {"--allow-any-source"}, {"--github-mint", "gh-app"}} {
+		_, _, err := cbRun(t, append([]string{"gateway", "up"}, args...)...)
+		require.Error(t, err, args)
+		assert.Contains(t, err.Error(), "unknown flag", args)
+	}
 }
 
 func TestGatewayUp_NoAuditWithPresenceServesAndSaysSo(t *testing.T) {
@@ -110,11 +179,12 @@ func TestGatewayUp_NoAuditWithPresenceServesAndSaysSo(t *testing.T) {
 func TestGatewayUp_GitHubMintNeedsTheAuditLog(t *testing.T) {
 	cbGatewayInit(t)
 	presencetest.Approve(t)
+	configureGateway(t, gatewaySettings{GitHubMint: "gh-app"})
 	_, port, err := net.SplitHostPort(freeLoopbackAddr(t))
 	require.NoError(t, err)
-	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--no-audit", "--github-mint", "gh-app")
+	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--no-audit")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--github-mint needs the audit log")
+	assert.Contains(t, err.Error(), "github_mint needs the audit log")
 }
 
 func TestGatewayUp_BackendCredentialFlagErrors(t *testing.T) {
@@ -136,7 +206,13 @@ func TestGatewayUp_BackendCredentialFlagErrors(t *testing.T) {
 
 func TestGatewayUp_UnreadableOperatorConfigFallsBackToLoopback(t *testing.T) {
 	cbGatewayInit(t)
-	cfgPath := filepath.Join(os.Getenv("HOME"), ".config", "keylatch", "config.json")
+	// The operator config is read from the operator's home (the password
+	// database), not $HOME; point it at a home whose config is broken.
+	home := t.TempDir()
+	prevHome := operatorHome
+	operatorHome = func() (string, error) { return home, nil }
+	t.Cleanup(func() { operatorHome = prevHome })
+	cfgPath := paths.DefaultConfig(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o700))
 	require.NoError(t, os.WriteFile(cfgPath, []byte("{broken"), 0o600))
 	g := startGatewayUp(t)
@@ -160,22 +236,25 @@ func detachedGateway(t *testing.T, extra ...string) (out string, childArgs strin
 	return out, string(data), err
 }
 
-func TestGatewayUpDetach_StartsTheChildWithTheValidatedFlagsAndReportsItsPID(t *testing.T) {
+func TestGatewayUpDetach_StartsTheChildWithItsFlagsAndReportsItsPID(t *testing.T) {
 	if _, err := exec.LookPath("true"); err != nil {
 		t.Skip("needs a POSIX userland")
 	}
 	out, childArgs, err := detachedGateway(t,
-		"--port", "7911", "--unsafe-bind-all", "--listen", "127.0.0.1:7912", "--budget-per-hour", "3", "--budget-per-day", "9",
-		"--allow-source", "10.0.0.0/8", "--github-mint", "gh-app", "--backend-credential", "tok=OP_SERVICE_ACCOUNT_TOKEN",
+		"--port", "7911", "--unsafe-bind-all", "--budget-per-hour", "3", "--budget-per-day", "9",
+		"--backend-credential", "tok=OP_SERVICE_ACCOUNT_TOKEN",
 		"--proxy-listen", "127.0.0.1:7913=gh-app")
 	require.NoError(t, err)
 	assert.Contains(t, out, "gateway: started in background (pid: 4242)")
-	for _, want := range []string{"gateway up", "--port=7911", "--unsafe-bind-all", "--listen=127.0.0.1:7912", "--budget-per-hour=3",
-		"--budget-per-day=9", "--allow-source=10.0.0.0/8", "--github-mint=gh-app", "--backend-credential=tok=OP_SERVICE_ACCOUNT_TOKEN",
+	for _, want := range []string{"gateway up", "--port=7911", "--unsafe-bind-all", "--budget-per-hour=3",
+		"--budget-per-day=9", "--backend-credential=tok=OP_SERVICE_ACCOUNT_TOKEN",
 		"--proxy-listen=127.0.0.1:7913=gh-app"} {
 		assert.Contains(t, childArgs, want)
 	}
 	assert.NotContains(t, childArgs, "--detach", "the child must run in the foreground of its own session")
+	for _, removed := range []string{"--listen", "--allow-source", "--github-mint"} {
+		assert.NotContains(t, childArgs, removed, "the child reads its settings from the operator config")
+	}
 }
 
 func TestGatewayDown_RefusesAPIDItCannotVerify(t *testing.T) {
@@ -292,10 +371,12 @@ func TestGatewayUp_RefusesConnectionsThatCannotMint(t *testing.T) {
 	_, port, err := net.SplitHostPort(freeLoopbackAddr(t))
 	require.NoError(t, err)
 
-	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--github-mint", "openai")
+	configureGateway(t, gatewaySettings{GitHubMint: "openai"})
+	_, _, err = cbRun(t, "gateway", "up", "--port", port)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is not a connection type that can mint")
 
+	configureGateway(t, gatewaySettings{})
 	_, proxyPort, err := net.SplitHostPort(freeLoopbackAddr(t))
 	require.NoError(t, err)
 	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--proxy-listen", "127.0.0.1:"+proxyPort+"=openai")

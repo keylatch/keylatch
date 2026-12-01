@@ -8,7 +8,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/spf13/cobra"
 	"maps"
 	"net"
 	"os"
@@ -23,8 +22,8 @@ import (
 	"github.com/keylatch/keylatch/internal/version"
 )
 
-// gatewaySettings is what `gateway up` serves: the operator config, overridden
-// by command-line flags for ad-hoc runs.
+// gatewaySettings is what `gateway up` serves, read from the operator config
+// that `gateway apply` writes.
 type gatewaySettings struct {
 	Listen         string
 	AllowSource    []string
@@ -71,7 +70,7 @@ func (s gatewaySettings) validate() error {
 	}
 	host, _, _ := net.SplitHostPort(s.Listen)
 	if !net.ParseIP(host).IsLoopback() && len(s.AllowSource) == 0 && !s.AllowAnySource {
-		return fmt.Errorf("listen address %q is not loopback: pass --allow-source <CIDR> (config allow_source, for example the VM network) or, to accept any caller that can reach it, --allow-any-source (allow_any_source)", s.Listen)
+		return fmt.Errorf("listen address %q is not loopback: set allow_source (CIDRs, for example the VM network) or, to accept any caller that can reach it, allow_any_source", s.Listen)
 	}
 	return nil
 }
@@ -187,8 +186,7 @@ type caInfo struct {
 	PEM    string `json:"pem"`
 }
 
-// buildGatewayInfo describes cfg with the flag overrides already applied in
-// settings. The CA is read from its public certificate file when present.
+// buildGatewayInfo describes cfg with the effective settings in settings. The CA is read from its public certificate file when present.
 func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcontext.Lookup) gatewayInfo {
 	info := gatewayInfo{
 		Schema: 1, Version: version.Version,
@@ -228,77 +226,4 @@ func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcon
 func (i gatewayInfo) json() []byte {
 	b, _ := json.MarshalIndent(i, "", "  ")
 	return append(b, '\n')
-}
-
-// gatewaySettingsFlags are the setting flags shared by the installers. They
-// overlay the operator config; `install` writes the overlay back to it.
-type gatewaySettingsFlags struct {
-	listen, githubMint string
-	sources            []string
-	anySource          bool
-}
-
-func (f *gatewaySettingsFlags) bind(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.listen, "listen", "", "gateway address:port, an IP literal on the network the callers are on; written to the operator config (gateway.service.listen)")
-	cmd.Flags().StringArrayVar(&f.sources, "allow-source", nil, "CIDR callers must come from, repeatable; written to the operator config (required for a non-loopback listen)")
-	cmd.Flags().BoolVar(&f.anySource, "allow-any-source", false, "accept a non-loopback listen without allow-source")
-	cmd.Flags().StringVar(&f.githubMint, "github-mint", "", "github-app connection to serve POST /mint/github from; written to the operator config")
-	// The settings belong in the desired-state file; the flags keep working
-	// for existing scripts but are no longer the documented path.
-	for _, n := range []string{"listen", "allow-source", "allow-any-source", "github-mint"} {
-		_ = cmd.Flags().MarkDeprecated(n, "set it in the file for `keylatch gateway apply -f FILE` instead (docs/gateway-apply.md)")
-	}
-}
-
-func (f *gatewaySettingsFlags) changed(c *cobra.Command) bool {
-	for _, n := range []string{"listen", "allow-source", "allow-any-source", "github-mint"} {
-		if c.Flags().Changed(n) {
-			return true
-		}
-	}
-	return false
-}
-
-// effective is the operator config with the changed flags laid over it,
-// validated when any flag was given.
-func (f *gatewaySettingsFlags) effective(c *cobra.Command) (gatewaySettings, config.Config, string, error) {
-	cfg, path, err := operatorConfigForEdit()
-	if err != nil {
-		return gatewaySettings{}, cfg, "", NewPolicyDeny("the operator config cannot be read: %v", err)
-	}
-	s := settingsFromConfig(cfg)
-	if c.Flags().Changed("listen") {
-		s.Listen = f.listen
-	}
-	if c.Flags().Changed("allow-source") {
-		s.AllowSource = slices.Clone(f.sources)
-	}
-	if c.Flags().Changed("allow-any-source") {
-		s.AllowAnySource = f.anySource
-	}
-	if c.Flags().Changed("github-mint") {
-		s.GitHubMint = f.githubMint
-	}
-	if f.changed(c) {
-		if err := storeGatewaySettings(&cfg, s); err != nil {
-			return gatewaySettings{}, cfg, "", NewUsageError("%v", err)
-		}
-	}
-	return s, cfg, path, nil
-}
-
-// persist writes the flags into the operator config when any was given.
-func (f *gatewaySettingsFlags) persist(c *cobra.Command) error {
-	if !f.changed(c) {
-		return nil
-	}
-	_, cfg, path, err := f.effective(c)
-	if err != nil {
-		return err
-	}
-	if err := config.Save(path, cfg); err != nil {
-		return fmt.Errorf("write the gateway settings: %w", err)
-	}
-	fmt.Fprintf(c.OutOrStdout(), "wrote gateway settings to %s\n", path)
-	return nil
 }

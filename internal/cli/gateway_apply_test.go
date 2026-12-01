@@ -162,7 +162,7 @@ func TestGatewayApply_Refusals(t *testing.T) {
 		"future version":  {`{"schema_version": 2}`, "schema_version"},
 		"unknown key":     {`{"schema_version": 1, "lisen": "10.0.2.2:7878"}`, "lisen"},
 		"wildcard":        {`{"schema_version": 1, "listen": "0.0.0.0:7878", "allow_any_source": true}`, "every interface"},
-		"open listen":     {`{"schema_version": 1, "listen": "10.0.2.2:7878"}`, "allow-source"},
+		"open listen":     {`{"schema_version": 1, "listen": "10.0.2.2:7878"}`, "allow_source"},
 		"bare repo":       {`{"schema_version": 1, "connections": {"g": {"proxies": [{"listen": "127.0.0.1:7879", "installations": [{"owner": "octo", "repositories": ["app"]}]}]}}}`, "repositories"},
 		"foreign repo":    {`{"schema_version": 1, "connections": {"g": {"proxies": [{"listen": "127.0.0.1:7879", "installations": [{"owner": "octo", "repositories": ["evil/app"]}]}]}}}`, "another owner"},
 		"admin":           {`{"schema_version": 1, "connections": {"g": {"proxies": [{"listen": "127.0.0.1:7879", "installations": [{"owner": "octo", "repositories": ["octo/app"], "permissions": {"administration": "write"}}]}]}}}`, "allow_admin_permissions"},
@@ -217,8 +217,8 @@ func TestGatewayConfigExport_RoundTripsThroughApply(t *testing.T) {
 	assert.Equal(t, "gateway apply: no changes\n", out)
 }
 
-// After apply, the installer needs only the backend credential; the old
-// settings flags still work but say where the setting belongs now.
+// After apply, the installer needs only the backend credential; the gateway's
+// settings are not installer flags.
 func TestGatewaySystemdInstall_AfterApplyNeedsOnlyTheBackendCredential(t *testing.T) {
 	home, binary := systemdTestEnv(t)
 	installFakeUserManager(t)
@@ -229,10 +229,10 @@ func TestGatewaySystemdInstall_AfterApplyNeedsOnlyTheBackendCredential(t *testin
 	out, err := runSystemd(t, "print", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+cred)
 	require.NoError(t, err)
 	assert.Contains(t, out, "ExecStart="+binary+" gateway up --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN\n")
-	assert.NotContains(t, out, "deprecated")
 
-	out, err = runSystemd(t, "print", "--binary", binary, "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24")
-	require.NoError(t, err)
-	assert.Contains(t, out, "--listen has been deprecated")
-	assert.Contains(t, out, "gateway apply")
+	for _, flag := range []string{"--listen", "--allow-source", "--allow-any-source", "--github-mint"} {
+		_, err = runSystemd(t, "print", "--binary", binary, flag, "10.0.2.2:7878")
+		require.Error(t, err, flag)
+		assert.Contains(t, err.Error(), "unknown flag", flag)
+	}
 }
