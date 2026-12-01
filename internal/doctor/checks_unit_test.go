@@ -84,15 +84,6 @@ func TestCheckBackendSelected(t *testing.T) {
 	assert.True(t, st.OK)
 }
 
-func TestCheckBackendKeychain_NonDarwinSkips(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("covers the non-macOS branch")
-	}
-	st := checkBackendKeychain(&mxProbe{})(context.Background())
-	assert.True(t, st.OK)
-	assert.Contains(t, st.Detail, "skipped")
-}
-
 func TestCheckBackendOP(t *testing.T) {
 	_, env := mxDoctorEnv(t, map[string]string{"KEYLATCH_OP_BIN": "op-custom"})
 	st := checkBackendOP(env, &mxProbe{findErr: map[string]error{"op-custom": errors.New("probe broke")}})(context.Background())

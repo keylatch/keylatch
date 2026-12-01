@@ -192,10 +192,7 @@ func gatewayCredential(ctx context.Context, name string) (string, error) {
 		return "", gatewayCredentialErr(name, err)
 	}
 	if slices.Contains(inbox, name) {
-		err := oskeystore.Move(ctx, store,
-			oskeystore.Item{Service: oskeystore.ServiceGatewayCredential, Account: name},
-			oskeystore.Legacy{Store: store, Item: oskeystore.Item{Service: oskeystore.LegacyServiceBackend, Account: name}})
-		if err != nil && !errors.Is(err, oskeystore.ErrLegacyKept) {
+		if err := moveGatewayInbox(ctx, store, name); err != nil {
 			return "", gatewayCredentialErr(name, err)
 		}
 	}
@@ -209,6 +206,17 @@ func gatewayCredential(ctx context.Context, name string) (string, error) {
 		return "", fmt.Errorf("the keychain item for backend credential %s is empty; store it again as shown in %s", name, credentialDoc)
 	}
 	return tok, nil
+}
+
+// moveGatewayInbox moves the inbox item for name into keylatch's own item, replacing a stored value.
+func moveGatewayInbox(ctx context.Context, store oskeystore.Store, name string) error {
+	err := oskeystore.Move(ctx, store,
+		oskeystore.Item{Service: oskeystore.ServiceGatewayCredential, Account: name},
+		oskeystore.Legacy{Store: store, Item: oskeystore.Item{Service: oskeystore.LegacyServiceBackend, Account: name}})
+	if errors.Is(err, oskeystore.ErrLegacyKept) {
+		return nil
+	}
+	return err
 }
 
 func gatewayCredentialErr(name string, err error) error {

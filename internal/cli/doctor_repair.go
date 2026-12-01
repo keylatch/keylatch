@@ -2,12 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
 
+	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/doctor"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/oskeystore"
+	"github.com/keylatch/keylatch/internal/paths"
 )
 
 // repairableChecks maps the doctor check Names with a safe, idempotent
@@ -15,10 +19,17 @@ import (
 // narrow: many failure classes (missing bootstrap, wrong backend selected, an
 // external CLI not installed) have no safe automated fix, and "repairing"
 // them would mean guessing user intent.
-var repairableChecks = map[string]string{}
+var repairableChecks = map[string]string{
+	"keychain.items": "Move and re-own Keylatch's keychain items for this binary (one macOS prompt per item)?",
+}
 
 // repairs runs the repair of one check; the keys match repairableChecks.
-var repairs = map[string]func(ctx context.Context, stdout, stderr io.Writer, env llmcontext.Lookup) error{}
+var repairs = map[string]func(ctx context.Context, stdout, stderr io.Writer, env llmcontext.Lookup) error{
+	"keychain.items": repairKeychainItems,
+}
+
+// identityStoreForRepair is replaced in tests.
+var identityStoreForRepair = kek.DefaultIdentityStore
 
 // runDoctorRepair implements `keylatch doctor --fix`: it runs the repairs of
 // repairableChecks and prints the check's own Fix hint for everything else.
@@ -63,4 +74,75 @@ func runDoctorRepair(ctx context.Context, stdout, stderr io.Writer, report docto
 		return report
 	}
 	return fresh
+}
+
+// repairKeychainItems finishes interrupted re-owns, moves what older releases
+// left under other names, and re-creates every item this binary cannot read
+// without a prompt. A failure on one item is reported and the rest continue.
+func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmcontext.Lookup) error {
+	store, err := openOSKeystore()
+	if err != nil {
+		return err
+	}
+	var failed []error
+	fail := func(what string, err error) {
+		if errors.Is(err, oskeystore.ErrDenied) {
+			err = fmt.Errorf("%w; run `keylatch doctor --fix` from Terminal on this Mac, not over SSH", err)
+		}
+		fmt.Fprintf(stderr, "  %s: %v\n", what, err)
+		failed = append(failed, fmt.Errorf("%s: %w", what, err))
+	}
+
+	if n, err := oskeystore.ResumeReown(ctx, store); err != nil {
+		fail("finish interrupted re-owns", err)
+	} else if n > 0 {
+		fmt.Fprintf(stdout, "  finished %d interrupted re-own(s)\n", n)
+	}
+
+	if n, err := kek.MigrateLegacyKeychain(ctx, store); err != nil {
+		fail("move the old vault keys", err)
+	} else if n > 0 {
+		fmt.Fprintf(stdout, "  moved %d old vault key item(s)\n", n)
+	}
+
+	vi := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env), Store: identityStoreForRepair()}
+	if loc, _, err := vi.Location(); err == nil && loc == kek.IdentityInKeyring {
+		if id, err := vi.Load(); err != nil {
+			fail("move the vault identity", err)
+		} else {
+			clear(id)
+		}
+	}
+
+	inbox, err := store.List(ctx, oskeystore.LegacyServiceBackend)
+	if err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
+		fail("list gateway credentials", err)
+	}
+	for _, name := range inbox {
+		if err := moveGatewayInbox(ctx, store, name); err != nil {
+			fail("move gateway credential "+name, err)
+			continue
+		}
+		fmt.Fprintf(stdout, "  moved gateway credential %s\n", name)
+	}
+
+	for _, svc := range []string{oskeystore.ServiceSecret, oskeystore.ServiceVaultIdentity, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential} {
+		accounts, err := store.List(ctx, svc)
+		if err != nil {
+			fail("list "+svc, err)
+			continue
+		}
+		for _, a := range accounts {
+			item := oskeystore.Item{Service: svc, Account: a}
+			if !errors.Is(oskeystore.Readable(ctx, store, item), oskeystore.ErrDenied) {
+				continue
+			}
+			if err := oskeystore.Reown(ctx, store, item); err != nil {
+				fail("re-own "+svc+" item", err)
+				continue
+			}
+			fmt.Fprintf(stdout, "  re-owned %s item\n", svc)
+		}
+	}
+	return errors.Join(failed...)
 }

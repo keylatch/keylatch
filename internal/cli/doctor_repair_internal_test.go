@@ -9,13 +9,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/doctor"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/oskeystore"
+	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
+	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var noEnv = func(string) string { return "" }
@@ -123,4 +130,122 @@ func TestRunDoctorRepair_ConfirmedRepairRerunsDoctor(t *testing.T) {
 
 	assert.Contains(t, stdout.String(), "repaired test.check")
 	assert.NotEqual(t, report, got, "the report is the fresh doctor run")
+}
+
+func TestRepairableChecks_OnlyKeychainItems(t *testing.T) {
+	assert.Len(t, repairableChecks, 1)
+	assert.Contains(t, repairableChecks["keychain.items"], "Move and re-own Keylatch's keychain items for this binary (one macOS prompt per item)?")
+	assert.Contains(t, repairs, "keychain.items")
+}
+
+type countingIdentityStore struct {
+	*testutil.MemoryIdentityStore
+	loads int
+}
+
+func (c *countingIdentityStore) Load(account string) ([]byte, error) {
+	c.loads++
+	return c.MemoryIdentityStore.Load(account)
+}
+
+// repairEnv points the vault identity at a keyring reference held in a counting store.
+func repairEnv(t *testing.T) (llmcontext.Lookup, *countingIdentityStore) {
+	t.Helper()
+	dir := t.TempDir()
+	idPath := filepath.Join(dir, "identity")
+	store := &countingIdentityStore{MemoryIdentityStore: testutil.NewMemoryIdentityStore()}
+	require.NoError(t, store.Store("vault-0123456789abcdef", []byte("identity-bytes")))
+	require.NoError(t, os.WriteFile(idPath+".keyring", []byte(`{"store":"memory","account":"vault-0123456789abcdef"}`), 0o600))
+	prev := identityStoreForRepair
+	identityStoreForRepair = func() kek.IdentityStore { return store }
+	t.Cleanup(func() { identityStoreForRepair = prev })
+	return func(k string) string {
+		if k == "KEYLATCH_KEYRING_IDENTITY_PATH" {
+			return idPath
+		}
+		return ""
+	}, store
+}
+
+func TestRepairKeychainItems_MovesAndReowns(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	env, ids := repairEnv(t)
+
+	// A file key an older release left, a gateway credential in the inbox, an interrupted
+	// re-own, and an item another build created.
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceVaultKEK, "file-account", []byte("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")))
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte("sa-token")))
+	require.NoError(t, f.Set(ctx, "dev.keylatch.reown", oskeystore.ServiceSecret+"\nlost/item", []byte("rescued")))
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceSecret, "other/item", []byte("old-build")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
+	f.ApprovePrompts(true)
+
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, repairKeychainItems(ctx, &stdout, &stderr, env))
+	assert.Empty(t, stderr.String())
+	assert.Equal(t, 1, ids.loads, "the vault identity is loaded once to finish its own move")
+
+	got, err := f.Get(ctx, oskeystore.ServiceSecret, "lost/item")
+	require.NoError(t, err)
+	assert.Equal(t, "rescued", string(got), "the interrupted re-own finished")
+	got, err = f.Get(ctx, oskeystore.ServiceGatewayCredential, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, "sa-token", string(got))
+	got, err = f.Get(ctx, oskeystore.ServiceFileKEK, oskeystore.FileKEKAccount)
+	require.NoError(t, err)
+	assert.NotEmpty(t, got)
+	assert.NoError(t, oskeystore.Readable(ctx, f, oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"}), "the foreign item is ours again")
+	for _, svc := range []string{oskeystore.LegacyServiceVaultKEK, oskeystore.LegacyServiceBackend, "dev.keylatch.reown"} {
+		left, err := f.List(ctx, svc)
+		require.NoError(t, err)
+		assert.Empty(t, left, svc)
+	}
+	assert.Contains(t, stdout.String(), "moved gateway credential op-sa")
+	assert.Contains(t, stdout.String(), "re-owned "+oskeystore.ServiceSecret+" item")
+}
+
+func TestRepairKeychainItems_ReportsEachFailureAndContinues(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	env, _ := repairEnv(t)
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte("sa-token")))
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceSecret, "other/item", []byte("old-build")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
+	f.ApprovePrompts(true)
+	f.FailNext("list", oskeystore.ErrDenied) // the interrupted re-own scan
+
+	var stdout, stderr bytes.Buffer
+	err := repairKeychainItems(ctx, &stdout, &stderr, env)
+	require.Error(t, err)
+	assert.Contains(t, stderr.String(), "finish interrupted re-owns")
+	assert.Contains(t, stderr.String(), "from Terminal on this Mac, not over SSH")
+	assert.Contains(t, stdout.String(), "moved gateway credential op-sa", "later steps still ran")
+	assert.Contains(t, stdout.String(), "re-owned "+oskeystore.ServiceSecret+" item")
+}
+
+func TestRepairKeychainItems_UnavailableKeychain(t *testing.T) {
+	prev := openOSKeystore
+	openOSKeystore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "no keychain here"} }
+	t.Cleanup(func() { openOSKeystore = prev })
+	err := repairKeychainItems(context.Background(), io.Discard, io.Discard, noEnv)
+	require.EqualError(t, err, "no keychain here")
+}
+
+func TestRepairKeychainItems_AReownThatFailsKeepsTheValue(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	env, _ := repairEnv(t)
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceSecret, "other/item", []byte("old-build")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
+	f.ApprovePrompts(true)
+	f.FailNext("set", errors.New("keychain locked"))
+
+	var stdout, stderr bytes.Buffer
+	err := repairKeychainItems(ctx, &stdout, &stderr, env)
+	require.Error(t, err)
+	assert.Contains(t, stderr.String(), "re-own "+oskeystore.ServiceSecret+" item: keychain locked")
 }

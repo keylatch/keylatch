@@ -937,7 +937,7 @@ Exit codes:
 | `--agents` |  | report, for every supported agent harness, whether it is installed here and whether its Keylatch hook, MCP server and rules are in place |
 | `--category` |  | comma-separated list of categories to run (e.g. environment,backends) |
 | `--env` |  | list the environment variables Keylatch reads and the agent session signals it recognises |
-| `--fix` |  | attempt automated repair for checks with a safe, idempotent fix (currently: keychain ACL only); prints 'no automated repair' for everything else |
+| `--fix` |  | attempt automated repair for checks with a safe, idempotent fix (currently: moving and re-owning macOS keychain items); prints 'no automated repair' for everything else |
 | `--json` |  | output as JSON (v1 schema: _schema, exit, checks, summary) |
 | `--paths` |  | show the well-known Keylatch paths |
 | `--quiet` |  | suppress table output; only exits with the appropriate code |
