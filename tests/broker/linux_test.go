@@ -3,6 +3,8 @@
 package broker_test
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -236,12 +238,26 @@ func TestPlatformsLinuxPlaceholder(t *testing.T) {
 	})
 }
 
+// runtimeSecret returns prefix followed by 40 random hex digits, a value no
+// source file and no other process holds until the test hands it out.
+func runtimeSecret(t *testing.T, prefix string) string {
+	t.Helper()
+	b := make([]byte, 20)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return prefix + hex.EncodeToString(b)
+}
+
 // TestPlatformsLinuxPlaceholderValueNeverInUserProcesses starts two placeholder
 // runs that keep sending requests through the swap proxy and scans, as root,
 // every process of the user while they run.
 func TestPlatformsLinuxPlaceholderValueNeverInUserProcesses(t *testing.T) {
 	b := brokertest.Setup(t)
-	const value = "npm_brokertestESCAPEvalue9876543210fedcba"
+	// The value is made at run time: a literal in this file would also sit in
+	// the memory of the go command that built the test, which the scan reads
+	// as a process of the user.
+	value := runtimeSecret(t, "npm_brokertestESCAPE")
 	npmFixture(t, b, value)
 	if res := b.AsUser(t, "sh", "-c", "command -v curl"); res.Code != 0 {
 		t.Fatal("curl is not installed: the run cannot send a request through the swap proxy")
@@ -254,11 +270,19 @@ func TestPlatformsLinuxPlaceholderValueNeverInUserProcesses(t *testing.T) {
 	scan := func(needles ...string) string {
 		args := append([]string{"-c", scanProcs, uid, strconv.Itoa(os.Getpid())}, needles...)
 		res := b.Privileged(t, "python3", args...)
+		// The scan reports each needle it found, so its output is redacted
+		// before it is printed.
+		redacted := func(out string) string {
+			for _, n := range needles {
+				out = strings.ReplaceAll(out, n, "<needle>")
+			}
+			return out
+		}
 		if res.Code != 0 {
-			t.Fatalf("scan exited %d:\n%s", res.Code, res.Output())
+			t.Fatalf("scan exited %d:\n%s", res.Code, redacted(res.Output()))
 		}
 		if strings.Contains(res.Stdout, "ERR ") {
-			t.Fatalf("the scan could not read every process, so it proves nothing:\n%s", res.Stdout)
+			t.Fatalf("the scan could not read every process, so it proves nothing:\n%s", redacted(res.Stdout))
 		}
 		return res.Stdout
 	}
