@@ -3,6 +3,7 @@ package oskeystore
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -18,10 +19,10 @@ func TestOSStatusError(t *testing.T) {
 			t.Fatalf("%d: %v", s, err)
 		}
 	}
-	for _, s := range []int{-25294, -25291} {
+	for _, s := range []int{-25294, -25291, -25307} {
 		err := osStatusError("get", s)
 		var u *UnavailableError
-		if !errors.As(err, &u) || !errors.Is(err, ErrUnavailable) {
+		if !errors.As(err, &u) || !errors.Is(err, ErrUnavailable) || !strings.Contains(u.Reason, "no default keychain in this session") {
 			t.Fatalf("%d: %v", s, err)
 		}
 	}

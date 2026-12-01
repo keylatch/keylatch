@@ -10,6 +10,7 @@ const (
 	statusAuthFailed         = -25293
 	statusNoSuchKeychain     = -25294
 	statusNotAvailable       = -25291
+	statusNoDefaultKeychain  = -25307
 	statusMissingEntitlement = -34018
 )
 
@@ -22,7 +23,7 @@ func osStatusError(op string, status int) error {
 		return ErrNotFound
 	case statusInteractionBlocked, statusUserCanceled, statusAuthFailed:
 		return fmt.Errorf("%w: approve the prompt in the macOS login session (not over SSH) (OSStatus %d)", ErrDenied, status)
-	case statusNoSuchKeychain, statusNotAvailable:
+	case statusNoSuchKeychain, statusNotAvailable, statusNoDefaultKeychain:
 		return &UnavailableError{Reason: fmt.Sprintf("no default keychain in this session (OSStatus %d)", status)}
 	}
 	return fmt.Errorf("oskeystore: macOS keychain %s failed (OSStatus %d)", op, status)
