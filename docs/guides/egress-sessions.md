@@ -41,7 +41,7 @@ YAML, or JSON. Unknown keys are an error.
 ```yaml
 version: 1
 ttl: 2h                  # 1m to 8h, default 2h; must cover the job's wall clock
-max_substitutions: 2000  # requests that get a credential, per provider; default 2000
+max_substitutions: 2000  # requests that get a credential, all providers together; default 2000
 allow:                   # host[:port]; the port defaults to 443
   - registry.npmjs.org
   - api.anthropic.com
@@ -51,10 +51,10 @@ credentials:
       oauth_token: claude-oauth-token   # a file; a relative path resolves under $CREDENTIALS_DIRECTORY
 ```
 
-- `allow` entries are exact hosts, or `*.suffix` for the labels below a suffix. A bare `*`, a wildcard over a public suffix such as `*.com`, and a public suffix itself are refused. A bare host means port 443; write `host:8443` for another port. There is no plain HTTP, no private-range allowance and no deny list.
-- `credentials` names a provider with host bindings and, for each secret field, the file that holds the value. The field must have a slot in the provider's bindings and an environment variable the job reads the placeholder from. Two providers cannot bind the same host. A bound host must also be on `allow`; the session never opens a host the allowlist does not name.
+- `allow` entries are exact hosts, or `*.suffix` for the labels below a suffix. A bare `*`, a wildcard over a public suffix such as `*.com`, and a public suffix itself are refused. A bare host means port 443; write `host:8443` for another port. Write internationalised names in their ASCII (`xn--`) form; a non-ASCII pattern never matches. There is no plain HTTP, no private-range allowance and no deny list.
+- `credentials` names a provider with host bindings and, for each secret field, the file that holds the value. The field must have a slot in the provider's bindings and an environment variable the job reads the placeholder from. Two providers cannot bind the same host. A bound host must also be on `allow`; a policy that binds a host the allowlist does not name is refused when it loads.
 - A credential file must be a regular file that group and others cannot read (mode 0600 or 0400). It is read again for every substituted request, so a rotated file takes effect without a restart, and no value is kept in memory between requests.
-- `max_substitutions` counts requests that carry a real credential. When it is reached, further requests to credential hosts get 429 `placeholder_unavailable`; tunnels keep working, because the cap bounds credential use and not traffic. The cap applies to each provider listed under `credentials`.
+- `max_substitutions` counts requests that carry a real credential. When it is reached, further requests to credential hosts get 429 `placeholder_unavailable`; tunnels keep working, because the cap bounds credential use and not traffic. One cap covers every provider listed under `credentials`.
 
 ### Claude setup tokens
 
