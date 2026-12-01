@@ -2,13 +2,14 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend/credref"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -159,15 +160,21 @@ func TestSetupVaultOnePasswordStoresACredentialThroughTheOpCLI(t *testing.T) {
 	assert.True(t, created)
 }
 
-func TestSetupVaultKeychainIsUnavailableOffDarwin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("darwin uses the real login keychain")
-	}
-	cdIsolate(t)
-	_, errOut, err := caRun(t, nil, "setup", "vault", "keychain")
+func TestSetupVaultKeychainGoesThroughBootstrap(t *testing.T) {
+	dir := cdIsolate(t)
+
+	withOSKeychain(t, errors.New("no D-Bus session bus in this session"))
+	_, _, err := caRun(t, nil, "setup", "vault", "keychain")
 	require.Error(t, err)
-	assert.Equal(t, exitcode.BackendUnavailable, exitOf(err))
-	assert.Contains(t, errOut, "keychain backend unavailable")
+	assert.Contains(t, err.Error(), "no D-Bus session bus in this session")
+	assert.NoFileExists(t, filepath.Join(dir, "config.json"))
+
+	withOSKeychain(t, nil)
+	_, errOut, err := caRun(t, nil, "setup", "vault", "keychain")
+	require.NoError(t, err, errOut)
+	cfg, err := config.Load(filepath.Join(dir, "config.json"))
+	require.NoError(t, err)
+	assert.Equal(t, "keychain", cfg.Backend)
 }
 
 func TestSetupVaultRemoteLoginStoresTheCredentialWrapped(t *testing.T) {

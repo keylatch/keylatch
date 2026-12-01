@@ -64,13 +64,37 @@ func TestRun_UnknownBackend(t *testing.T) {
 	assert.Contains(t, err.Error(), "file")
 }
 
-func TestRun_KeychainRejectedOffMacOS(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("keychain is valid on macOS")
-	}
-	_, err := bootstrap.Run(context.Background(), bootstrap.Options{IdentityStore: testutil.NewMemoryIdentityStore(), Backend: "keychain", Env: mxEnv(t.TempDir(), nil)})
+func TestRun_KeychainNeedsAReachableOSKeychain(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	opts := bootstrap.Options{IdentityStore: testutil.NewMemoryIdentityStore(), Backend: "keychain", Env: mxEnv(dir, nil)}
+
+	_, err := bootstrap.Run(context.Background(), opts)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "macOS-only")
+	assert.Contains(t, err.Error(), "the OS keychain is not available here: no OS keychain in this test run")
+	assert.NoFileExists(t, filepath.Join(dir, ".keylatch", "config.json"), "nothing is written when the keychain is unreachable")
+
+	old := bootstrap.ProbeOSKeychain
+	t.Cleanup(func() { bootstrap.ProbeOSKeychain = old })
+	bootstrap.ProbeOSKeychain = func(context.Context) error { return nil }
+	_, err = bootstrap.Run(context.Background(), opts)
+	require.NoError(t, err)
+}
+
+func TestRun_KeychainRefusesTheLegacyDatabase(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".keylatch"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".keylatch", "keylatch.keychain-db"), nil, 0o600))
+	old := bootstrap.ProbeOSKeychain
+	t.Cleanup(func() { bootstrap.ProbeOSKeychain = old })
+	bootstrap.ProbeOSKeychain = func(context.Context) error { return nil }
+
+	_, err := bootstrap.Run(context.Background(), bootstrap.Options{IdentityStore: testutil.NewMemoryIdentityStore(), Backend: "keychain", Env: mxEnv(dir, nil)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "moving-off-file.md#legacy-macos-keychain-database")
 }
 
 func TestRun_DryRunTouchesNothing(t *testing.T) {

@@ -92,18 +92,30 @@ func setupSecurityBlockMessage(env llmcontext.Lookup) string {
 	return b.String()
 }
 
-// recommendedBackend returns the supported manager setup proposes and a short
-// description. It prefers one that is already installed (Bitwarden, then
-// 1Password) and returns empty strings when none is: setup never picks a
-// backend the user did not name.
-func recommendedBackend(lookPath func(string) (string, error)) (name, desc string) {
+// probeOSKeychain reports why the OS keychain cannot be used in this session, or nil.
+func probeOSKeychain() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return bootstrap.ProbeOSKeychain(ctx)
+}
+
+// recommendedBackend returns the backend setup proposes and a short
+// description. It prefers a password manager that is already installed
+// (Bitwarden, then 1Password), then this computer's OS keychain when it is
+// reachable. When nothing qualifies the name is empty and the description is
+// the reason the OS keychain is unavailable: setup never picks a backend the
+// user did not name, and never recommends file.
+func recommendedBackend(lookPath func(string) (string, error), probe func() error) (name, desc string) {
 	if _, err := lookPath("bw"); err == nil {
 		return "bw", "Bitwarden CLI (detected)"
 	}
 	if _, err := lookPath("op"); err == nil {
 		return "op", "1Password CLI (detected)"
 	}
-	return "", ""
+	if err := probe(); err != nil {
+		return "", err.Error()
+	}
+	return "keychain", "OS keychain (no password manager found)"
 }
 
 // errNoBackendChosen names the backends a setup run can connect.
@@ -485,9 +497,9 @@ func setupStep1DetectPlatform(c *cobra.Command, advanced bool) (string, error) {
 		return configuredBackend, nil
 	}
 
-	recommended, recDesc := recommendedBackend(exec.LookPath)
+	recommended, recDesc := recommendedBackend(exec.LookPath, probeOSKeychain)
 	if recommended == "" {
-		fmt.Fprintf(c.OutOrStdout(), "  No 1Password or Bitwarden CLI found. Backends: %s (pass --backend).\n", strings.Join(backend.SelectableManagers(), ", "))
+		fmt.Fprintf(c.OutOrStdout(), "  No 1Password or Bitwarden CLI found, and the OS keychain is unavailable: %s\n  Backends: %s (pass --backend).\n", recDesc, strings.Join(backend.SelectableManagers(), ", "))
 	} else {
 		fmt.Fprintf(c.OutOrStdout(), "  Recommended backend: %s (%s)\n", recommended, recDesc)
 	}
@@ -802,9 +814,14 @@ func setupPromptBasicBackend(c *cobra.Command, recommended string) string {
 	fmt.Fprintln(c.OutOrStdout(), "  Which password manager do you want to connect?")
 	fmt.Fprintln(c.OutOrStdout(), "    1) 1Password (1password-cli required, "+detectCLI("op")+")")
 	fmt.Fprintln(c.OutOrStdout(), "    2) Bitwarden (bitwarden-cli required, "+detectCLI("bw")+")")
+	keychainLine := "    3) OS keychain on this computer (preview)"
+	if err := probeOSKeychain(); err != nil {
+		keychainLine += " - unavailable here: " + err.Error()
+	}
+	fmt.Fprintln(c.OutOrStdout(), keychainLine)
 	fmt.Fprintln(c.OutOrStdout())
 
-	defaultChoice := map[string]string{"op": "1", "bw": "2"}[recommended]
+	defaultChoice := map[string]string{"op": "1", "bw": "2", "keychain": "3"}[recommended]
 	if defaultChoice != "" {
 		fmt.Fprintf(c.OutOrStdout(), "  Choose [%s]: ", defaultChoice)
 	} else {
@@ -821,8 +838,10 @@ func setupPromptBasicBackend(c *cobra.Command, recommended string) string {
 		return "op"
 	case "2":
 		return "bw"
+	case "3":
+		return "keychain"
 	default:
-		fmt.Fprintln(c.OutOrStdout(), "  No supported manager chosen.")
+		fmt.Fprintln(c.OutOrStdout(), "  No backend chosen.")
 		return ""
 	}
 }
@@ -830,8 +849,8 @@ func setupPromptBasicBackend(c *cobra.Command, recommended string) string {
 // setupPromptAdvancedBackend shows all available backend options (--advanced mode).
 func setupPromptAdvancedBackend(c *cobra.Command, recommended string) string {
 	fmt.Fprintln(c.OutOrStdout(), "  Advanced backend options:")
-	fmt.Fprintln(c.OutOrStdout(), "    (only op and bw are supported; the others need KEYLATCH_ALLOW_UNSUPPORTED_BACKEND)")
-	fmt.Fprintln(c.OutOrStdout(), "    2)  keychain        — macOS Keychain (macOS only)")
+	fmt.Fprintln(c.OutOrStdout(), "    (op and bw are supported; keychain and file are preview; the others need KEYLATCH_ALLOW_UNSUPPORTED_BACKEND)")
+	fmt.Fprintln(c.OutOrStdout(), "    2)  keychain        — this computer's OS keychain (preview)")
 	fmt.Fprintln(c.OutOrStdout(), "    3)  op              — 1Password CLI")
 	fmt.Fprintln(c.OutOrStdout(), "    4)  bw              — Bitwarden CLI")
 	fmt.Fprintln(c.OutOrStdout(), "    5)  vault           — HashiCorp Vault (credential storage — not `keylatch setup vault`, which is root-of-trust key-wrapping)")
@@ -843,6 +862,7 @@ func setupPromptAdvancedBackend(c *cobra.Command, recommended string) string {
 	fmt.Fprintln(c.OutOrStdout(), "    11) op-connect      — 1Password Connect")
 	fmt.Fprintln(c.OutOrStdout(), "    12) bws             — Bitwarden Secrets Manager (read-only)")
 	fmt.Fprintln(c.OutOrStdout(), "    13) sops            — SOPS file encrypted to age (read-only)")
+	fmt.Fprintln(c.OutOrStdout(), "    14) file            — Keylatch's own encrypted files (not recommended: keylatch holds the secrets)")
 	fmt.Fprintln(c.OutOrStdout())
 
 	// Advanced port, audit, and key configuration are owned by dedicated
@@ -853,6 +873,7 @@ func setupPromptAdvancedBackend(c *cobra.Command, recommended string) string {
 		"5": "vault", "6": "aws-sm", "7": "gcp-sm",
 		"8": "azure-kv", "9": "doppler", "10": "infisical",
 		"11": "op-connect", "12": "bws", "13": "sops",
+		"14": "file",
 	}
 	fmt.Fprintf(c.OutOrStdout(), "  Choose backend [recommended: %s, enter number]: ", recommended)
 	choice := strings.TrimSpace(readLine())

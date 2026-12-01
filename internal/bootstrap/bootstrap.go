@@ -15,16 +15,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 
 	backendpkg "github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/argon2"
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
 	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/oskeystore"
 	"github.com/keylatch/keylatch/internal/paths"
 )
 
@@ -32,7 +33,7 @@ import (
 type Options struct {
 	DryRun  bool
 	JSON    bool
-	Backend string // required: "op" | "bw"; others only with the unsupported-backend opt-in
+	Backend string // required: a backend id; one that needs an opt-in only with KEYLATCH_ALLOW_UNSUPPORTED_BACKEND
 	Env     llmcontext.Lookup
 	// Force re-initializes the keyring even if one already exists.
 	// Used by `keylatch setup --force`. Prompts for confirmation unless
@@ -53,6 +54,17 @@ type Options struct {
 	Passphrase func() ([]byte, error)
 	// IdentityStore overrides the OS keyring; nil selects the platform default.
 	IdentityStore kek.IdentityStore
+}
+
+// ProbeOSKeychain reports why this session cannot use the OS keychain, or nil.
+// The error is the user-facing reason and is meant to be printed as is.
+// It is a variable so tests can replace it.
+var ProbeOSKeychain = func(ctx context.Context) error {
+	s, err := oskeystore.Default()
+	if err != nil {
+		return err
+	}
+	return oskeystore.Probe(ctx, s)
 }
 
 const (
@@ -88,7 +100,7 @@ func (e *UnknownBackend) Error() string {
 
 // Run executes or plans the bootstrap steps. It is idempotent — running on a
 // directory that already exists produces only noop steps.
-func Run(_ context.Context, opts Options) (Plan, error) {
+func Run(ctx context.Context, opts Options) (Plan, error) {
 	// Enforce caller confirmation contract: library callers must not set Force=true
 	// without also setting Confirm=true, which documents that they have obtained user
 	// consent before calling. The CLI sets Confirm=true only after the prompt passes.
@@ -114,13 +126,16 @@ func Run(_ context.Context, opts Options) (Plan, error) {
 	}
 	backendName = canonicalBackend
 
-	// keychain is macOS-only.
-	if backendName == "keychain" && runtime.GOOS != "darwin" {
-		return Plan{}, fmt.Errorf("keychain backend is macOS-only; use op or bw on %s", runtime.GOOS)
-	}
-
 	if err := backendpkg.CheckSupported(backendName); err != nil {
 		return Plan{}, err
+	}
+	if backendName == "keychain" {
+		if err := keychain.CheckLegacyDB(""); err != nil {
+			return Plan{}, err
+		}
+		if err := ProbeOSKeychain(ctx); err != nil {
+			return Plan{}, fmt.Errorf("the OS keychain is not available here: %w", err)
+		}
 	}
 
 	var plan Plan

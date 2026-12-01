@@ -153,22 +153,31 @@ func TestRecommendedBackend(t *testing.T) {
 			return "", errors.New("not found")
 		}
 	}
+	reachable := func() error { return nil }
+	unreachable := func() error { return errors.New("no D-Bus session bus in this session") }
+	notCalled := func() error {
+		t.Error("the OS keychain must not be probed when a password manager is installed")
+		return nil
+	}
 	for _, tc := range []struct {
-		name string
-		have []string
-		want string
+		name     string
+		have     []string
+		probe    func() error
+		want     string
+		wantDesc string
 	}{
-		{"nothing installed recommends nothing", nil, ""},
-		{"bitwarden is preferred", []string{"bw", "op"}, "bw"},
-		{"1password when it is the only manager", []string{"op"}, "op"},
+		{"nothing installed recommends the OS keychain", nil, reachable, "keychain", "OS keychain (no password manager found)"},
+		{"nothing installed and no keychain recommends nothing, with the reason", nil, unreachable, "", "no D-Bus session bus in this session"},
+		{"bitwarden is preferred", []string{"bw", "op"}, notCalled, "bw", "Bitwarden CLI (detected)"},
+		{"1password when it is the only manager", []string{"op"}, notCalled, "op", "1Password CLI (detected)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, desc := recommendedBackend(installed(tc.have...))
-			if got != tc.want {
-				t.Errorf("backend = %q, want %q", got, tc.want)
+			got, desc := recommendedBackend(installed(tc.have...), tc.probe)
+			if got != tc.want || desc != tc.wantDesc {
+				t.Errorf("recommendedBackend = %q, %q; want %q, %q", got, desc, tc.want, tc.wantDesc)
 			}
-			if (desc == "") != (tc.want == "") {
-				t.Errorf("description %q does not match backend %q", desc, tc.want)
+			if got == "file" {
+				t.Error("file is never recommended")
 			}
 		})
 	}
