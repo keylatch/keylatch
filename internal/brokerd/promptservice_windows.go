@@ -307,19 +307,27 @@ func startPromptHelper(ctx context.Context, h windows.Handle, token string) erro
 	return windows.StartService(h, 1, &arg)
 }
 
-// stopPromptHelper asks the helper to stop and waits until it has.
+// stopPromptHelper asks the helper to stop and waits until it has. A helper
+// still starting cannot take the request yet, so it is asked again once it
+// runs; one already stopping is waited for.
 func stopPromptHelper(ctx context.Context, h windows.Handle) error {
 	var st windows.SERVICE_STATUS
-	err := windows.ControlService(h, windows.SERVICE_CONTROL_STOP, &st)
-	if err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) && !errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) {
-		return fmt.Errorf("stop the helper: %w", err)
-	}
+	asked := false
 	for {
 		if err := windows.QueryServiceStatus(h, &st); err != nil {
 			return err
 		}
-		if st.CurrentState == windows.SERVICE_STOPPED {
+		switch st.CurrentState {
+		case windows.SERVICE_STOPPED:
 			return nil
+		case windows.SERVICE_RUNNING, windows.SERVICE_PAUSED:
+			if !asked {
+				err := windows.ControlService(h, windows.SERVICE_CONTROL_STOP, &st)
+				if err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) && !errors.Is(err, windows.ERROR_SERVICE_CANNOT_ACCEPT_CTRL) && !errors.Is(err, windows.ERROR_INVALID_SERVICE_CONTROL) {
+					return fmt.Errorf("stop the helper: %w", err)
+				}
+				asked = err == nil
+			}
 		}
 		select {
 		case <-ctx.Done():

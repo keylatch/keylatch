@@ -55,6 +55,7 @@ import (
 var buildVersion = "dev"
 
 func main() {
+	runPromptParts()
 	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}
