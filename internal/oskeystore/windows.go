@@ -112,6 +112,9 @@ func (credentialStore) Set(ctx context.Context, service, account string, value [
 	if err := checkWindowsNames(service, account); err != nil {
 		return err
 	}
+	if err := checkCredentialLimits(service, account); err != nil {
+		return err
+	}
 	if len(value) > maxCredentialBlob {
 		return fmt.Errorf("%w: Credential Manager holds at most %d bytes", ErrTooLarge, maxCredentialBlob)
 	}
