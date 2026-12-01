@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -13,7 +12,6 @@ import (
 
 const (
 	keychainService = "keylatch-vault-kek"
-	itemLabel       = "Keylatch vault KEK"
 
 	// A locked macOS keychain or Secret Service collection may show an unlock
 	// prompt, so allow time for a human to answer it.
@@ -42,10 +40,7 @@ func DefaultIdentityStore() IdentityStore {
 	case "darwin":
 		return newMacOSIdentityStore()
 	case "linux", "freebsd", "openbsd", "netbsd":
-		if !sessionBusConfigured(os.Getenv) {
-			return nil
-		}
-		return newSecretServiceIdentityStore()
+		return newOSIdentityStore("secret-service", nil, nil)
 	case "windows":
 		return platformIdentityStore()
 	}
