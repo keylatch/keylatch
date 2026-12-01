@@ -196,6 +196,10 @@ func TestDesignatedRequirement(t *testing.T) {
 	if err != nil || got != `identifier "dev.keylatch.broker" and anchor apple generic` {
 		t.Fatalf("requirement = %q, %v", got, err)
 	}
+	adhoc := &scriptRunner{out: map[string]string{"/usr/bin/codesign -d -r-": "Executable=/x\n# designated => cdhash H\"0123456789abcdef0123456789abcdef01234567\"\n"}}
+	if got, err := (&Codesign{Run: adhoc}).DesignatedRequirement(context.Background(), "/x"); err != nil || got != `cdhash H"0123456789abcdef0123456789abcdef01234567"` {
+		t.Fatalf("the implicit requirement of an ad-hoc signature = %q, %v", got, err)
+	}
 	none := &Codesign{Run: &scriptRunner{out: map[string]string{"/usr/bin/codesign": "Executable=/x\n"}}}
 	if _, err := none.DesignatedRequirement(context.Background(), "/x"); err == nil {
 		t.Fatal("no requirement was reported as one")
