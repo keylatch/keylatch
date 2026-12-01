@@ -112,6 +112,9 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 			{"machine credential", []string{"broker", "machine", "add", "--domain", "app", "--name", "m", "--caps", "call", "--ttl", "1h", "--out", out}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				if tc.name == "service enrolment" && runtime.GOOS == "darwin" {
+					t.Skip("on macOS enrolment creates the service's account with sudo before the broker is asked; TestMacServiceCredentials covers its presence gate")
+				}
 				res := b.AsUser(t, b.Keylatch, tc.args...)
 				text := strings.ToLower(res.Output())
 				if res.Code == 0 {
