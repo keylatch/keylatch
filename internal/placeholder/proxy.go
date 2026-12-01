@@ -135,10 +135,10 @@ func (s *Session) inactive(w http.ResponseWriter, host string) bool {
 	switch {
 	case suspended:
 		writeError(w, http.StatusForbidden, "session_suspended", "this keylatch session was suspended after a placeholder was sent where it is not allowed")
-		s.note(Observation{Host: host, Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: "suspended"})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: "suspended"})
 	case closed || expired:
 		writeError(w, http.StatusForbidden, "session_ended", "this keylatch session has ended")
-		s.note(Observation{Host: host, Status: http.StatusForbidden, Outcome: OutcomeExpired})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeExpired})
 	default:
 		return false
 	}
@@ -146,7 +146,7 @@ func (s *Session) inactive(w http.ResponseWriter, host string) bool {
 }
 
 func (s *Session) denyEgress(w http.ResponseWriter, host, reason string, substituted bool) {
-	s.note(Observation{Host: host, Substituted: substituted, Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
+	s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: substituted, Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
 	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": s.connection, "host": host, "reason": reason,
 	}})
@@ -217,7 +217,7 @@ func (s *Session) mitm(conn net.Conn, host, port string) {
 				_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 					"provider": s.connection, "host": host, "reason": "sni_mismatch",
 				}})
-				s.note(Observation{Host: host, Outcome: OutcomeRefused, Reason: "sni_mismatch"})
+				s.note(Observation{Host: host, Authority: net.JoinHostPort(host, port), Outcome: OutcomeRefused, Reason: "sni_mismatch"})
 				return nil, errors.New("SNI does not match the CONNECT target")
 			}
 			return s.ca.leaf(host)
@@ -228,9 +228,27 @@ func (s *Session) mitm(conn net.Conn, host, port string) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+	authority := net.JoinHostPort(host, port)
 	serveConn(tc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.request(w, r, host, port)
+		s.request(&authWriter{ResponseWriter: w, authority: authority}, r, host, port)
 	}))
+}
+
+// authWriter carries the tunnel's authority to the observation sites.
+type authWriter struct {
+	http.ResponseWriter
+	authority string
+}
+
+func (a *authWriter) Unwrap() http.ResponseWriter { return a.ResponseWriter }
+
+func (a *authWriter) Flush() { _ = http.NewResponseController(a.ResponseWriter).Flush() }
+
+func authorityOf(w http.ResponseWriter) string {
+	if a, ok := w.(*authWriter); ok {
+		return a.authority
+	}
+	return ""
 }
 
 func hostMatches(reqHost, host, port string) bool {
@@ -448,7 +466,7 @@ func (s *Session) noteRedirect(from string, resp *http.Response) {
 
 // misuse blocks the request, suspends the session and records the event.
 func (s *Session) misuse(w http.ResponseWriter, host string, f finding) {
-	s.note(Observation{Host: host, Status: http.StatusForbidden, Outcome: OutcomeMisuse, Reason: f.where})
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeMisuse, Reason: f.where})
 	s.suspend(w, audit.Event{Action: audit.ActionPlaceholderMisuse, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": s.connection, "field": f.field, "host": host, "where": f.where, "session_id_hmac": s.id,
 	}}, "placeholder_misuse", "keylatch: a placeholder was sent where it is not allowed; the session is suspended")
@@ -458,7 +476,7 @@ func (s *Session) misuse(w http.ResponseWriter, host string, f finding) {
 // the session and records the event. The first such request is the last.
 func (s *Session) trip(w http.ResponseWriter, host, where string) {
 	host = string(s.decoyed.Redact([]byte(host))) // the decoy may be the host name itself
-	s.note(Observation{Host: host, Status: http.StatusForbidden, Outcome: OutcomeCanary, Reason: where})
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeCanary, Reason: where})
 	ev := audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"connection": s.connection, "host": host, "where": where, "session_id_hmac": s.id,
 	}}
@@ -556,7 +574,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 	authority := net.JoinHostPort(host, port)
 	if strings.Contains(r.RequestURI, "://") {
 		writeError(w, http.StatusBadRequest, "bad_request", "absolute-form request target inside a tunnel")
-		s.note(Observation{Host: host, Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "absolute_form"})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "absolute_form"})
 		return
 	}
 	if where := s.canaryHead(r); where != "" {
@@ -569,7 +587,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 			return
 		}
 		writeError(w, http.StatusMisdirectedRequest, "misdirected_request", "the request authority differs from the tunnel's host")
-		s.note(Observation{Host: host, Status: http.StatusMisdirectedRequest, Outcome: OutcomeRefused, Reason: "misdirected"})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusMisdirectedRequest, Outcome: OutcomeRefused, Reason: "misdirected"})
 		return
 	}
 
@@ -580,7 +598,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 	}
 	if isUpgrade(r) {
 		writeError(w, http.StatusNotImplemented, "websocket_unsupported", "keylatch cannot substitute inside upgraded connections; use a typed action or a contained run")
-		s.note(Observation{Host: host, Status: http.StatusNotImplemented, Outcome: OutcomeRefused, Reason: "upgrade"})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusNotImplemented, Outcome: OutcomeRefused, Reason: "upgrade"})
 		return
 	}
 
@@ -597,21 +615,21 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 				status, outcome = http.StatusTooManyRequests, OutcomeExhausted
 			}
 			writeError(w, status, "placeholder_unavailable", "keylatch: "+err.Error())
-			s.note(Observation{Host: host, Status: status, Outcome: outcome})
+			s.note(Observation{Host: host, Authority: authorityOf(w), Status: status, Outcome: outcome})
 			return
 		}
 		for _, e := range p.entries() {
 			v, err := s.resolve(r.Context(), e.field)
 			if err != nil {
 				writeError(w, http.StatusServiceUnavailable, "credential_unavailable", "keylatch: the credential could not be read")
-				s.note(Observation{Host: host, Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "credential_unavailable"})
+				s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "credential_unavailable"})
 				return
 			}
 			real[e.field] = v
 		}
 		if err := s.announce(host, p); err != nil {
 			writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "keylatch: the audit log is not writable")
-			s.note(Observation{Host: host, Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "audit_unavailable"})
+			s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "audit_unavailable"})
 			return
 		}
 	}
@@ -632,11 +650,11 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 			return
 		}
 		writeError(w, http.StatusBadGateway, "upstream_error", "keylatch: the upstream request failed")
-		s.note(Observation{Host: host, Substituted: !p.empty(), Status: http.StatusBadGateway, Outcome: OutcomeUpstreamError})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: !p.empty(), Status: http.StatusBadGateway, Outcome: OutcomeUpstreamError})
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
-	s.note(Observation{Host: host, Substituted: !p.empty(), Status: resp.StatusCode, Outcome: OutcomeForwarded})
+	s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: !p.empty(), Status: resp.StatusCode, Outcome: OutcomeForwarded})
 	if !p.empty() {
 		s.noteRedirect(authority, resp)
 	}
@@ -653,7 +671,7 @@ func (s *Session) checkBody(w http.ResponseWriter, r *http.Request, host string)
 		data, err := io.ReadAll(io.LimitReader(r.Body, bufferedBody+1))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "the request body could not be read")
-			s.note(Observation{Host: host, Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "bad_body"})
+			s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "bad_body"})
 			return nil, false
 		}
 		if s.finder.in(data) {
@@ -804,7 +822,8 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 			}
 		}
 		if err != nil {
-			if masked != nil {
+			// After an upstream error the held tail is dropped, never released.
+			if masked != nil && err == io.EOF {
 				_ = masked.Close()
 			}
 			_ = rc.Flush()
@@ -813,8 +832,7 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 	}
 }
 
-// flushWriter pushes writes to the client at once when each is set, so streamed
-// responses are not held back.
+// flushWriter pushes each write to the client at once when each is set.
 type flushWriter struct {
 	w    io.Writer
 	rc   *http.ResponseController

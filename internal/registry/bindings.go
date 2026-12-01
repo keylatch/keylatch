@@ -51,9 +51,7 @@ type PlaceholderShape struct {
 	MinLength int    `json:"min_length"       yaml:"min_length"`
 }
 
-// FieldPlaceholder overrides the template's placeholder shape for one secret
-// field. An opt-in field gets a placeholder only when a session asks for it
-// by name.
+// FieldPlaceholder overrides the placeholder shape of one secret field; an opt-in field is issued only on request.
 type FieldPlaceholder struct {
 	PlaceholderShape `yaml:",inline"`
 	OptIn            bool `json:"opt_in,omitempty" yaml:"opt_in,omitempty"`
@@ -168,8 +166,7 @@ func (b Binding) SlotsFor(field, authority string) []Slot {
 	return out
 }
 
-// ShapeFor returns the placeholder shape of a secret field: its own entry, else
-// the template's.
+// ShapeFor returns a field's own placeholder shape, else the template's.
 func (b Binding) ShapeFor(field string) PlaceholderShape {
 	if fp, ok := b.FieldPlaceholders[field]; ok {
 		return fp.PlaceholderShape

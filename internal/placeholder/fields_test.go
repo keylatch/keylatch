@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -156,7 +157,7 @@ func TestSubstitutionCapIsSessionWideAcrossFields(t *testing.T) {
 		assert.Contains(t, body, "placeholder_unavailable")
 	}
 	assert.Len(t, h.up.requests(), 3, "refused requests never reach the upstream")
-	assert.Equal(t, Observation{Host: "api.stripe.com", Status: 429, Outcome: OutcomeExhausted}, obs.last(t))
+	assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Status: 429, Outcome: OutcomeExhausted}, obs.last(t))
 
 	resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/public", nil, nil)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "the cap bounds credential use, not traffic")
@@ -176,9 +177,9 @@ func TestObserveOutcomes(t *testing.T) {
 		h, obs := twoFieldHarness(t, nil)
 		c := h.client(false)
 		h.do(c, "GET", "https://api.stripe.com/v1/x", nil, map[string]string{"X-Api-Key": h.sess.Placeholders()["secret_key"]})
-		assert.Equal(t, []Observation{{Host: "api.stripe.com", Substituted: true, Status: 200, Outcome: OutcomeForwarded}}, obs.all())
+		assert.Equal(t, []Observation{{Host: "api.stripe.com", Authority: "api.stripe.com:443", Substituted: true, Status: 200, Outcome: OutcomeForwarded}}, obs.all())
 		h.do(c, "GET", "https://api.stripe.com/v1/public", nil, nil)
-		assert.Equal(t, Observation{Host: "api.stripe.com", Status: 200, Outcome: OutcomeForwarded}, obs.last(t))
+		assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Status: 200, Outcome: OutcomeForwarded}, obs.last(t))
 		assert.Len(t, obs.all(), 2, "one observation per request")
 	})
 	t.Run("refused", func(t *testing.T) {
@@ -197,7 +198,7 @@ func TestObserveOutcomes(t *testing.T) {
 	t.Run("misuse", func(t *testing.T) {
 		h, obs := twoFieldHarness(t, nil)
 		h.do(h.client(false), "GET", "https://api.stripe.com/v1/"+h.sess.Placeholders()["secret_key"], nil, nil)
-		assert.Equal(t, Observation{Host: "api.stripe.com", Status: 403, Outcome: OutcomeMisuse, Reason: "path"}, obs.last(t))
+		assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Status: 403, Outcome: OutcomeMisuse, Reason: "path"}, obs.last(t))
 		assert.Len(t, obs.all(), 1)
 	})
 	t.Run("canary", func(t *testing.T) {
@@ -215,7 +216,7 @@ func TestObserveOutcomes(t *testing.T) {
 		})
 		resp, _ := h.do(h.client(false), "GET", "https://api.stripe.com/v1/x", nil, map[string]string{"X-Api-Key": h.sess.Placeholders()["secret_key"]})
 		assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
-		assert.Equal(t, Observation{Host: "api.stripe.com", Substituted: true, Status: 502, Outcome: OutcomeUpstreamError}, obs.last(t))
+		assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Substituted: true, Status: 502, Outcome: OutcomeUpstreamError}, obs.last(t))
 	})
 	t.Run("expired", func(t *testing.T) {
 		h, obs := twoFieldHarness(t, nil)
@@ -228,7 +229,7 @@ func TestObserveOutcomes(t *testing.T) {
 		h.sess.mu.Unlock()
 		resp, _ = h.do(c, "GET", "https://api.stripe.com/v1/x", nil, map[string]string{"X-Api-Key": ph})
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-		assert.Equal(t, Observation{Host: "api.stripe.com", Status: 403, Outcome: OutcomeExpired}, obs.last(t))
+		assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Status: 403, Outcome: OutcomeExpired}, obs.last(t))
 	})
 }
 
@@ -244,7 +245,7 @@ func TestSNIMismatchIsObserved(t *testing.T) {
 	require.NoError(t, err)
 	tlsHandshakeWithSNI(t, conn, "other.example")
 	require.Eventually(t, func() bool { return len(obs.all()) > 0 }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, Observation{Host: "api.stripe.com", Outcome: OutcomeRefused, Reason: "sni_mismatch"}, obs.last(t))
+	assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Outcome: OutcomeRefused, Reason: "sni_mismatch"}, obs.last(t))
 }
 
 func TestAnthropicApiKeyConnectionIssuesNoSetupTokenPlaceholder(t *testing.T) {
@@ -273,4 +274,53 @@ func tlsHandshakeWithSNI(t *testing.T, conn net.Conn, name string) {
 	t.Helper()
 	tc := tls.Client(conn, &tls.Config{ServerName: name, InsecureSkipVerify: true}) //nolint:gosec // the handshake is expected to fail
 	require.Error(t, tc.Handshake())
+}
+
+func TestSubstitutionCapIsSharedByEverySessionOfAManager(t *testing.T) {
+	m, err := NewManager(Config{Resolver: &staticResolver{}, Audit: &memAudit{}, MaxSubstitutions: 3, MaxUses: 100})
+	require.NoError(t, err)
+	t.Cleanup(m.Close)
+	a, err := m.Open(OpenRequest{Template: twoFieldTemplate()})
+	require.NoError(t, err)
+	b, err := m.Open(OpenRequest{Template: twoFieldTemplate()})
+	require.NoError(t, err)
+
+	require.NoError(t, a.consume(a.entries))
+	require.NoError(t, b.consume(b.entries))
+	require.NoError(t, a.consume(a.entries))
+	assert.ErrorIs(t, b.consume(b.entries), errExhausted)
+	assert.ErrorIs(t, a.consume(a.entries), errExhausted)
+	assert.EqualValues(t, 3, m.subs.Load(), "a refused request is not counted")
+}
+
+type brokenReader struct {
+	chunks []string
+	err    error
+}
+
+func (r *brokenReader) Read(p []byte) (int, error) {
+	if len(r.chunks) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.chunks[0])
+	r.chunks = r.chunks[1:]
+	return n, nil
+}
+
+func TestSwapReaderDropsTheHeldTailOnAReadError(t *testing.T) {
+	real := "REALSECRETVALUE"
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"broken stream": {errors.New("reset"), "hello "},
+		"clean end":     {io.EOF, "hello REALSE"},
+	} {
+		sr := newSwapReader(&brokenReader{chunks: []string{"hello ", "REALSE"}, err: tc.err}, []swap{{old: []byte(real), new: []byte("PH")}})
+		got, err := io.ReadAll(sr)
+		assert.Equal(t, tc.want, string(got), name)
+		if tc.err != io.EOF {
+			assert.Error(t, err)
+		}
+	}
 }

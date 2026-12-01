@@ -145,13 +145,9 @@ const (
 	ActionEgressDenied      Action = "egress.denied"
 	ActionProxySession      Action = "proxy.session"
 
-	// ActionEgressSession records the life of a per-job egress session: opened,
-	// closed, expired, suspended and cap_reached, with its totals. Extra
-	// carries counters and the session's HMAC'd id, never a value.
+	// ActionEgressSession records a per-job egress session's life and totals; never a value.
 	ActionEgressSession Action = "egress.session"
-	// ActionEgressPolicy records a live allowlist change: the new version, the
-	// hosts added and removed and how many connections it closed. Host
-	// patterns are not secrets.
+	// ActionEgressPolicy records a live allowlist change with its added and removed hosts.
 	ActionEgressPolicy Action = "egress.policy"
 
 	// ActionAdapterConnection records a protocol adapter connection: opened,

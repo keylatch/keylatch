@@ -309,8 +309,7 @@ type ConnectionTemplate struct {
 	Hosts            []string         `json:"hosts,omitempty"             yaml:"hosts,omitempty"`
 	Slots            []Slot           `json:"slots,omitempty"             yaml:"slots,omitempty"`
 	PlaceholderShape PlaceholderShape `json:"placeholder_shape,omitempty" yaml:"placeholder_shape,omitempty"`
-	// FieldPlaceholders overrides the placeholder shape per secret field and
-	// marks fields a session must request by name.
+	// FieldPlaceholders overrides the placeholder shape per secret field and marks opt-in fields.
 	FieldPlaceholders map[string]FieldPlaceholder `json:"field_placeholders,omitempty" yaml:"field_placeholders,omitempty"`
 	Adapter           Adapter                     `json:"adapter,omitempty"           yaml:"adapter,omitempty"`
 	EnvClass          EnvClassSpec                `json:"env_class,omitempty"         yaml:"env_class,omitempty"`

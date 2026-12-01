@@ -47,8 +47,7 @@ type Config struct {
 	// MaxUses bounds the requests a placeholder may be substituted into; zero
 	// selects 500.
 	MaxUses int
-	// MaxSubstitutions bounds the requests one session may substitute into, all
-	// fields together; zero leaves only the per-placeholder limit.
+	// MaxSubstitutions bounds substituting requests across every session of the Manager; zero leaves the per-placeholder limit.
 	MaxSubstitutions int
 	Upstream         Upstream
 }

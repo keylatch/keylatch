@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -32,27 +33,24 @@ type OpenRequest struct {
 	Decoys *canary.Set
 	// OnCanary is told of a decoy trip after the session is suspended, and then owns its audit event.
 	OnCanary func(host, where string)
-	// Fields limits the session to these secret fields. Empty means every slot
-	// field except those the template marks opt-in; a name without a slot is an error.
+	// Fields limits the session to these secret fields; empty means every non-opt-in slot field.
 	Fields []string
-	// Observe is told once about every request the session handled, from the
-	// goroutine that handled it, so it must be safe for concurrent use.
+	// Observe is told once per request from the handling goroutine, so it must be concurrency-safe.
 	Observe func(Observation)
 }
 
 // Observation describes one request or tunnel setup the session handled.
 type Observation struct {
 	Host string
+	// Authority is host:port of the tunnel the request arrived in; empty before one exists.
+	Authority string
 	// Substituted is true when a credential was swapped into the request.
 	Substituted bool
-	// Status is the status the client received; zero when the connection was
-	// refused before an HTTP answer.
+	// Status is the status the client received; zero when refused before an HTTP answer.
 	Status int
-	// Outcome is one of forwarded, refused, misuse, canary, exhausted, expired
-	// or upstream_error.
+	// Outcome is one of the Outcome constants.
 	Outcome string
-	// Reason says why a refusal happened (for example not_bound, ip_literal,
-	// plain_http, sni_mismatch); empty otherwise.
+	// Reason says why a refusal happened, for example not_bound or sni_mismatch.
 	Reason string
 }
 
@@ -97,6 +95,7 @@ type Session struct {
 	expires    time.Time
 	timer      *time.Timer
 	onClose    func(*Session)
+	shared     *atomic.Int64
 	// decoys are the session's canary values. Seeing one in a request means
 	// the child sent a credential it was never given.
 	decoys   canary.Set
@@ -116,6 +115,8 @@ type Session struct {
 // Manager opens and tracks sessions.
 type Manager struct {
 	cfg Config
+	// subs counts substituting requests of every session, for MaxSubstitutions.
+	subs atomic.Int64
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -215,6 +216,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		redirects:  map[string]time.Time{},
 		announced:  map[string]bool{},
 		onClose:    m.forget,
+		shared:     &m.subs,
 	}
 	if err := s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": id,
@@ -257,6 +259,9 @@ func (m *Manager) Close() {
 		s.Close("daemon_stopped")
 	}
 }
+
+// CloseIdle drops the session's idle upstream connections, for a caller whose destination policy changed.
+func (s *Session) CloseIdle() { s.transport.CloseIdleConnections() }
 
 // Connection is the provider the session substitutes credentials for.
 func (s *Session) Connection() string { return s.connection }
@@ -388,13 +393,14 @@ func (s *Session) consume(es []*entry) error {
 	if time.Now().After(s.expires) {
 		return errExpired
 	}
-	if s.cfg.MaxSubstitutions > 0 && s.subs >= s.cfg.MaxSubstitutions {
-		return errExhausted
-	}
 	for _, e := range es {
 		if e.maxUses > 0 && e.uses >= e.maxUses {
 			return errExhausted
 		}
+	}
+	if s.cfg.MaxSubstitutions > 0 && s.shared.Add(1) > int64(s.cfg.MaxSubstitutions) {
+		s.shared.Add(-1)
+		return errExhausted
 	}
 	for _, e := range es {
 		e.uses++

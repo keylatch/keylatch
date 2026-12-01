@@ -19,13 +19,12 @@ func replaceAll(s string, swaps []swap) string {
 	return s
 }
 
-// swapReader applies swaps to a stream, holding back only a tail that could
-// still become a value, so a value split across two reads is replaced and a
-// stream is not delayed.
+// swapReader applies swaps to a stream, holding back only a tail that could still become a value.
 type swapReader struct {
 	r     io.Reader
 	swaps []swap
 	carry []byte
+	buf   []byte
 	out   []byte
 	err   error
 }
@@ -34,8 +33,7 @@ func newSwapReader(r io.Reader, swaps []swap) *swapReader {
 	return &swapReader{r: r, swaps: swaps}
 }
 
-// pendingTail is the length of the longest suffix of data that is a proper
-// prefix of a value to swap.
+// pendingTail is the length of the longest suffix of data that is a proper prefix of a value.
 func (s *swapReader) pendingTail(data []byte) int {
 	longest := 0
 	for _, w := range s.swaps {
@@ -54,8 +52,16 @@ func (s *swapReader) Read(p []byte) (int, error) {
 		if s.err != nil {
 			return 0, s.err
 		}
-		chunk := make([]byte, 32<<10)
+		if s.buf == nil {
+			s.buf = make([]byte, 32<<10)
+		}
+		chunk := s.buf
 		n, err := s.r.Read(chunk)
+		if err != nil && err != io.EOF {
+			// A broken stream must not release the held tail: it may be a prefix of the real value.
+			s.out, s.carry, s.err = nil, nil, err
+			continue
+		}
 		data := append(s.carry, chunk[:n]...)
 		for _, w := range s.swaps {
 			if len(w.old) > 0 {
