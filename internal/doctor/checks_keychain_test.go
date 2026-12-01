@@ -155,9 +155,10 @@ func TestCheckKeychainItems(t *testing.T) {
 
 func TestCheckKeychainItemsLeavesTheVaultIdentityToItsOwnCheck(t *testing.T) {
 	ctx := context.Background()
-	f := oskeystoretest.NewFake()
+	f, prompt := oskeystoretest.NewPair()
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceVaultIdentity, "vault-0123456789abcdef", []byte("v")))
+	require.NoError(t, prompt.Set(ctx, oskeystore.ServiceProtectedVaultIdentity, "vault-0123456789abcdef", []byte("v")))
 	for _, svc := range []string{oskeystore.ServiceVaultIdentity, oskeystore.ServiceProtectedVaultIdentity} {
-		require.NoError(t, f.Set(ctx, svc, "vault-0123456789abcdef", []byte("v")))
 		f.Foreign(oskeystore.Item{Service: svc, Account: "vault-0123456789abcdef"})
 	}
 	useKeystore(t, f, nil)
@@ -242,6 +243,18 @@ func TestCheckKeychainVaultIdentity(t *testing.T) {
 		assert.Contains(t, st.Detail, "1 vault identity not protected by macOS under "+oskeystore.ServiceVaultIdentity)
 		assert.Contains(t, st.Detail, "1 vault identity not protected by macOS under "+oskeystore.LegacyServiceVaultKEK, "the file key does not count")
 		assert.Zero(t, f.ValueReads())
+		assert.Contains(t, st.Fix, "Keychain Access", "how to remove an old copy that stays")
+	})
+	t.Run("an interrupted re-own", func(t *testing.T) {
+		plain, p := oskeystoretest.NewPair()
+		set(t, p, protectedItem.Service, acct)
+		set(t, plain, oskeystore.ReownService, protectedItem.Service+"\n"+acct)
+		set(t, plain, oskeystore.ReownService, oskeystore.ServiceSecret+"\nother")
+		use(t, plain, p)
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.True(t, st.Warn)
+		assert.Contains(t, st.Detail, "1 interrupted re-own(s) of the vault identity")
+		assert.Contains(t, st.Fix, "keylatch doctor --fix")
 	})
 	t.Run("keychain unavailable or failing", func(t *testing.T) {
 		useKeystore(t, nil, &oskeystore.UnavailableError{Reason: "no keychain here"})

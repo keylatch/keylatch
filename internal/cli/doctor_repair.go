@@ -104,6 +104,16 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 		fmt.Fprintf(stdout, "  finished %d interrupted re-own(s)\n", n)
 	}
 
+	// The vault identity is finished through its own password-on-read store, never the plain one.
+	if n, err := protectVaultIdentities(ctx); n > 0 {
+		fmt.Fprintf(stdout, "  protected %d vault identity item(s)\n", n)
+		if err != nil {
+			fail("protect the vault identity", err)
+		}
+	} else if err != nil && !errors.Is(err, oskeystore.ErrUnavailable) {
+		fail("protect the vault identity", err)
+	}
+
 	if n, err := kek.MigrateLegacyKeychain(ctx, store); err != nil {
 		fail("move the old vault keys", err)
 	} else if n > 0 {
