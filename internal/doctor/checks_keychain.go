@@ -21,10 +21,12 @@ const (
 	keychainItemsFix = "Run `keylatch doctor --fix` from Terminal on this Mac."
 )
 
-// openOSKeystore and keychainItemsApply are replaced in tests.
+// openOSKeystore, keychainItemsApply and probeNeedsSelection are replaced in tests.
 var (
 	openOSKeystore     = oskeystore.Default
 	keychainItemsApply = func() bool { return runtime.GOOS == "darwin" }
+	// Where the store is the Secret Service, probing connects to the session bus and may start the service.
+	probeNeedsSelection = func() bool { return runtime.GOOS != "darwin" && runtime.GOOS != "windows" }
 )
 
 // keychainItemServices are the services whose items keylatch keeps in the OS keychain.
@@ -47,6 +49,10 @@ func selectedBackend(env llmcontext.Lookup) string {
 func checkBackendKeychain(env llmcontext.Lookup) Check {
 	return func(ctx context.Context) Status {
 		st := Status{Name: "backend.keychain", Section: "backends", OK: true, Tags: []string{"backend", "keychain"}}
+		if probeNeedsSelection() && selectedBackend(env) != "keychain" {
+			st.Detail = "skipped: the OS keychain is not the selected backend"
+			return st
+		}
 		store, err := openOSKeystore()
 		if err == nil {
 			err = oskeystore.Probe(ctx, store)

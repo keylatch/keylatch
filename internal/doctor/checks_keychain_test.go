@@ -17,10 +17,11 @@ import (
 
 func useKeystore(t *testing.T, store oskeystore.Store, err error) {
 	t.Helper()
-	prev, prevApply := openOSKeystore, keychainItemsApply
+	prev, prevApply, prevSelect := openOSKeystore, keychainItemsApply, probeNeedsSelection
 	openOSKeystore = func() (oskeystore.Store, error) { return store, err }
 	keychainItemsApply = func() bool { return true }
-	t.Cleanup(func() { openOSKeystore, keychainItemsApply = prev, prevApply })
+	probeNeedsSelection = func() bool { return false }
+	t.Cleanup(func() { openOSKeystore, keychainItemsApply, probeNeedsSelection = prev, prevApply, prevSelect })
 }
 
 func TestCheckBackendKeychain_Reachable(t *testing.T) {
@@ -47,6 +48,25 @@ func TestCheckBackendKeychain_UnavailableWarnsOnlyWhenSelected(t *testing.T) {
 	assert.True(t, st.Warn)
 	assert.Equal(t, "no D-Bus session bus in this session", st.Detail)
 	assert.NotEmpty(t, st.Fix)
+}
+
+func TestCheckBackendKeychain_SkipsTheProbeUnlessSelected(t *testing.T) {
+	_, env := mxDoctorEnv(t, nil)
+	useKeystore(t, nil, nil)
+	probeNeedsSelection = func() bool { return true }
+	opened := 0
+	openOSKeystore = func() (oskeystore.Store, error) { opened++; return oskeystoretest.NewFake(), nil }
+
+	st := checkBackendKeychain(env)(context.Background())
+	assert.True(t, st.OK)
+	assert.False(t, st.Warn)
+	assert.Contains(t, st.Detail, "skipped")
+	assert.Zero(t, opened, "the store must not be opened")
+
+	mxWriteConfig(t, env, func(c *config.Config) { c.Backend = "keychain" })
+	st = checkBackendKeychain(env)(context.Background())
+	assert.Contains(t, st.Detail, "OS keychain reachable")
+	assert.Equal(t, 1, opened)
 }
 
 func TestCheckBackendKeychain_ProbeFailureIsReported(t *testing.T) {
