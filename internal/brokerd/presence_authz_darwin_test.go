@@ -24,6 +24,7 @@ type authzRig struct {
 	h      *AuthzHelper
 	sock   string
 	served chan error
+	start  sync.Once
 	asked  chan authzAsk
 	calls  atomic.Int32
 	mu     sync.Mutex
@@ -68,9 +69,11 @@ func newAuthzRig(t *testing.T) *authzRig {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go func() { r.served <- r.h.Serve(ctx, ln) }()
-	r.p = &AuthzPresence{Dial: func(ctx context.Context) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	// The helper starts serving on the first dial, so a test's changes to it
+	// before it asks are in place before the helper reads them.
+	r.p = &AuthzPresence{Dial: func(dctx context.Context) (net.Conn, error) {
+		r.start.Do(func() { go func() { r.served <- r.h.Serve(ctx, ln) }() })
+		return (&net.Dialer{}).DialContext(dctx, "unix", sock)
 	}}
 	return r
 }
