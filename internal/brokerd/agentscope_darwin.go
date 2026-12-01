@@ -62,6 +62,11 @@ func (libprocTable) Info(pid int) (procInfo, error) {
 		return procInfo{}, err
 	}
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if errors.Is(err, syscall.EIO) {
+		// The sysctl answers an empty record for a pid with no process,
+		// which x/sys reports as EIO.
+		return procInfo{}, fmt.Errorf("process %d is gone: %w", pid, fs.ErrNotExist)
+	}
 	if err != nil {
 		var errno syscall.Errno
 		if errors.As(err, &errno) {
@@ -95,7 +100,7 @@ func pidVersion(pid int) (uint32, error) {
 }
 
 func procError(pid int, errno syscall.Errno) error {
-	if errno == syscall.ESRCH || errno == syscall.ENOENT {
+	if errno == syscall.ESRCH {
 		return fmt.Errorf("process %d is gone: %w", pid, fs.ErrNotExist)
 	}
 	return fmt.Errorf("read process %d: %w", pid, errno)
