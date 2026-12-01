@@ -52,7 +52,7 @@ keylatch connection add openrouter
 
 | Platform | Store |
 |----------|-------|
-| macOS | login keychain, generic password with service `dev.keylatch.vault-identity`; every load asks for Touch ID or the account password through LocalAuthentication |
+| macOS | login keychain, generic password with service `dev.keylatch.protected-vault-identity`; macOS asks for the login keychain password on every read, enforced by the OS (no Touch ID) |
 | Linux / BSD | Secret Service (GNOME Keyring, KWallet) over an encrypted D-Bus session, attributes `application=keylatch`, `purpose=kek` |
 | Windows | DPAPI (current user) with a random entropy blob, stored under `%LOCALAPPDATA%\keylatch\kek` |
 | Containers, headless hosts, Linux without a Secret Service session | a passphrase, when setup runs in a terminal; otherwise none: setup fails closed |
@@ -60,22 +60,26 @@ keylatch connection add openrouter
 On Linux and BSD, Keylatch talks directly to Secret Service over D-Bus using
 its encrypted session protocol; no helper process receives the identity.
 On macOS, release builds use Security.framework directly. A non-cgo build has no
-macOS keystore provider and requires a passphrase. Keylatch itself asks for Touch ID or the
-account password before each load of the identity, in the macOS login session; the prompt cannot
-appear over SSH, so there the load fails with a message that says so. Identities that older
-releases kept under other names are moved after that check; the new copy must read back
-correctly before the old item is removed. A failed or interrupted move
-keeps the old copy and reports an error rather than silently weakening access.
+macOS keystore provider and requires a passphrase. The identity item carries an access
+list that makes macOS ask for the login keychain password before any process, Keylatch
+included, reads it. The OS enforces this, not Keylatch, and the dialog takes the password only,
+not Touch ID. Each keylatch process that opens the vault asks once and keeps the identity in
+memory for its lifetime. The prompt appears in the macOS login session only: over SSH the vault
+cannot be opened, so run any keylatch command once at the Mac, or move the key off the keychain
+with `keylatch config keys rotate --to passphrase` from there. Identities that older releases
+kept under other names, or in an item without the password requirement, are moved on first use
+or with `keylatch doctor --fix`; the new copy must read back correctly before the old item is
+removed. A failed or interrupted move keeps the old copy and reports an error rather than
+silently weakening access, and the old value is not used until the move succeeds.
 Keylatch never falls back to a plaintext file on its own: without a
 reachable store, setup run from a terminal asks for a passphrase and wraps
 the key under it (Argon2id; asked on the terminal on every use, never read from
 a file, a pipe or the environment), and with no terminal setup and
 `keylatch setup vault file` stop with an error that says so. A keyring item
 in Secret Service is readable by other processes running as your user while the
-keyring is unlocked. On macOS, Keylatch asks for the
-user-presence check itself before it reads the identity, and another program that reads the
-item triggers a keychain prompt. Neither store turns an in-user agent process into
-a separate security principal.
+keyring is unlocked. On macOS, any program that reads the
+identity item triggers the keychain password prompt. Neither store turns an in-user agent
+process into a separate security principal.
 
 `keylatch setup vault file --kek passphrase` asks for a passphrase even where a keyring
 exists, and `--kek keystore` never falls back to one. Neither a flag nor an

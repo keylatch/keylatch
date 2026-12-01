@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On macOS the vault identity is now protected by the keychain itself: macOS asks for the login keychain password whenever any process reads it, replacing Keylatch's own Touch ID check. Existing identities are moved on first use or with `keylatch doctor --fix`, and can no longer be opened over SSH.
+
 - The OS keychain (macOS Keychain, Linux Secret Service, Windows Credential Manager) is a selectable vault in preview, and `file` is selectable again without an opt-in. The keychain vault, the vault identity, the file key and gateway credentials no longer go through the `security` tool (the broker's System-keychain root on macOS still does), and keylatch moves the vault key and gateway credentials older releases stored in the macOS keychain on first use or with `keylatch doctor --fix`. The keychain database older releases created is no longer read.
 
 - **Breaking:** the command line is consolidated to ten commands and `help`: `setup`, `connection`, `run`, `gateway`, `broker`, `policy`, `audit`, `doctor`, `config` and `ui`. `guard`, `git-credential`, `docker-credential`, `health` and `mcp` stay as hidden plumbing. Old names are unknown commands; there are no aliases. The version is `keylatch --version`; there is no `version` command, and `completion` is gone (`keylatch setup` writes the completion script for your shell). Old to new:

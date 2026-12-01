@@ -143,6 +143,10 @@ determined same-user process.
   is advisory until the daemon enrolls units.
 - **Backend credentials in the environment.** A backend session or token passed to
   a child process through its environment is visible to it.
+- **A process injected into keylatch can ride an approved keychain prompt.** The macOS
+  password dialog for the vault identity names the requesting binary. A process injected into
+  `keylatch` is that binary, so if the user types the password when keylatch opens the vault,
+  the injected code can read the identity in the same window.
 
 ## Backends that keep the secrets on this computer
 
@@ -152,9 +156,9 @@ The [`keychain`](../backends/keychain.md) and [`file`](../backends/file.md) back
 |---|---|---|
 | **Protected at rest from** | Other OS users, disk and backup theft, stray `.env` files | The same, as long as the key stays in the OS keyring or under a passphrase |
 | **Same-user process** | **Not protected on Linux and Windows:** any process of your user can read an unlocked Secret Service or Credential Manager. On macOS another program that reads an item triggers a prompt naming that program; **Always Allow** removes the protection for it | The same exposure: the vault identity sits in the same OS keyring, so a process that can read it and the vault files decrypts every secret. A plaintext identity, which only the operator's config can enable, leaves the secrets readable by anything that reads the files |
-| **Per-read presence prompt** | None | None for secrets; on macOS Keylatch asks for Touch ID or the account password before it loads the vault identity (enforced by Keylatch, in the login session) |
+| **Per-read presence prompt** | None | None for secrets; on macOS the OS asks for the login keychain password before any process, Keylatch included, reads the vault identity |
 | **Sync, sharing, recovery** | None. A config backup does not hold the values; losing the machine or the keychain loses them | None, for the same reason |
-| **Unsigned macOS builds** | Each upgrade asks once per item for keychain access, because the access list follows the code signature; `keylatch doctor --fix` re-owns the items | The same for the vault identity item |
+| **Unsigned macOS builds** | Each upgrade asks once per item for keychain access, because the access list follows the code signature; `keylatch doctor --fix` re-owns the items | The identity is prompted on every read anyway, so an upgrade changes nothing for it |
 
 The guard denies an agent's direct reads of these stores (`security find-generic-password`, `secret-tool lookup` and the PowerShell credential commands), which raises the cost of a leak but does not stop a determined same-user process.
 

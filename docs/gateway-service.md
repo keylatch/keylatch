@@ -110,8 +110,12 @@ When `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` is set where `gateway up --service` ru
 
 `keylatch gateway up --service` installs a
 LaunchAgent, `io.keylatch.gateway`, that runs `keylatch gateway up`; it starts at login, not at
-boot. macOS has no `systemd-creds`: a `--backend-credential <cred-name>=<ENV_VAR>` secret is read
-at start from the login Keychain, as described next.
+boot. The unit waits 300 seconds before it restarts a gateway that exited, so a keychain prompt nobody
+answers does not come back every few seconds. A gateway on the `file` vault asks for the login keychain
+password at each start, in your login session; a gateway nobody sits at should use
+`KEYLATCH_AGE_IDENTITY` instead, as described in [the file backend](backends/file.md). A gateway on the
+`keychain` vault never loads the vault identity. macOS has no `systemd-creds`: a
+`--backend-credential <cred-name>=<ENV_VAR>` secret is read at start from the login Keychain, as described next.
 
 ### macOS backend credentials
 
