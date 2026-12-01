@@ -133,6 +133,10 @@ func mustPrefixes(s ...string) []netip.Prefix {
 	return out
 }
 
+// BlockedRanges returns the networks a destination may not resolve into unless
+// the policy names the address.
+func BlockedRanges() []netip.Prefix { return slices.Clone(blockedRanges) }
+
 // Blocked reports whether addr is in a range a contained child may not reach
 // unless the policy names it.
 func Blocked(addr netip.Addr) bool {
