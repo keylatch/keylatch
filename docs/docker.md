@@ -82,8 +82,9 @@ docker compose logs keylatch
 
 The log ends with `gateway: listening on 172.30.0.2:7878`. The gateway listens only on the
 `agents` network and refuses callers outside `172.30.0.0/24` before authentication. A wildcard
-listen address is refused, which is why the recipe uses a fixed address. No port is published
-to the host.
+listen address is refused, which is why the recipe uses a fixed address. The recipe sets both
+in `compose.yaml`: `KEYLATCH_GATEWAY_LISTEN` is the address and `KEYLATCH_GATEWAY_ALLOW_SOURCE`
+the allowed callers. No port is published to the host.
 
 ### 5. Add a connection
 

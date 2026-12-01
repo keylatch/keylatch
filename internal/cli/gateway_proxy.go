@@ -267,7 +267,7 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		return nil, NewUsageError("gateway up: --proxy-listen connection %q is not a connection type that can mint (use a github-app connection)", p.Connection)
 	}
 	if !isLoopbackListen(p.Listen) && len(p.AllowSources) == 0 {
-		return nil, NewUsageError("gateway up: --proxy-listen %s is not loopback: --allow-source is required so the proxy is not reachable from other networks", p.Listen)
+		return nil, NewUsageError("gateway up: --proxy-listen %s is not loopback: allow_source is required (set it in the file for `keylatch gateway apply -f FILE`) so the proxy is not reachable from other networks", p.Listen)
 	}
 	res, err := proxyGitHubSettings(p.Config, p.Connection, p.Listen)
 	if err != nil {

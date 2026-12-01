@@ -206,11 +206,9 @@ Paste the secret, then press Ctrl-D twice (or pipe it from a password manager).`
 type gatewaySystemdFlags struct {
 	binary      string
 	backendCred []string
-	settings    gatewaySettingsFlags
 }
 
 func (f *gatewaySystemdFlags) bind(cmd *cobra.Command) {
-	f.settings.bind(cmd)
 	cmd.Flags().StringVar(&f.binary, "binary", "", "absolute path of the keylatch binary (default: the running binary)")
 	cmd.Flags().StringArrayVar(&f.backendCred, "backend-credential", nil, "<cred-name>=<ENV_VAR>:<file.cred>, repeatable: a systemd-creds sealed secret exported as ENV_VAR from $CREDENTIALS_DIRECTORY at start (the name must match systemd-creds --name)")
 }
@@ -261,9 +259,6 @@ func newGatewaySystemdPrintCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, _, _, err := f.settings.effective(c); err != nil {
-				return err
-			}
 			unit, err := spec.render()
 			if err != nil {
 				return err
@@ -283,7 +278,7 @@ func newGatewaySystemdInstallCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Write the user unit (and, with settings flags, the gateway settings into the operator config)",
+		Short: "Write the user unit",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			env := llmcontext.DefaultLookup
@@ -293,9 +288,6 @@ func newGatewaySystemdInstallCmd() *cobra.Command {
 			}
 			unit, err := spec.render()
 			if err != nil {
-				return err
-			}
-			if err := f.settings.persist(c); err != nil {
 				return err
 			}
 			unitDir, err := systemdUserUnitDir()

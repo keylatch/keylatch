@@ -57,22 +57,21 @@ func (s gatewayLaunchdSpec) render() string {
 `
 }
 
-// gatewayServiceFlags are the flags `gateway install` takes: the shared
-// settings (written to the operator config) and the backend credential wiring.
+// gatewayServiceFlags are the flags `gateway install` takes: the binary and
+// the backend credential wiring. The gateway's settings come from the operator
+// config (`gateway apply`).
 type gatewayServiceFlags struct {
 	binary      string
 	backendCred []string
-	settings    gatewaySettingsFlags
 }
 
 func (f *gatewayServiceFlags) bind(cmd *cobra.Command) {
-	f.settings.bind(cmd)
 	cmd.Flags().StringVar(&f.binary, "binary", "", "absolute path of the keylatch binary (default: the running binary)")
 	cmd.Flags().StringArrayVar(&f.backendCred, "backend-credential", nil, "<cred-name>=<ENV_VAR>, repeatable: read the secret from the login Keychain (service \"keylatch-backend\", account <cred-name>) at start and export it as ENV_VAR")
 }
 
 func (f *gatewayServiceFlags) used(c *cobra.Command) bool {
-	for _, n := range []string{"listen", "allow-source", "allow-any-source", "github-mint", "backend-credential", "binary"} {
+	for _, n := range []string{"backend-credential", "binary"} {
 		if c.Flags().Changed(n) {
 			return true
 		}
@@ -98,7 +97,7 @@ func (f *gatewayServiceFlags) launchdSpec(home string) (gatewayLaunchdSpec, erro
 // installGatewayLaunchd writes and loads the gateway LaunchAgent.
 func installGatewayLaunchd(c *cobra.Command, f *gatewayServiceFlags) error {
 	if runtime.GOOS != "darwin" {
-		return NewUsageError("gateway install --listen: the LaunchAgent is macOS only; on Linux use `keylatch gateway up --service`")
+		return NewUsageError("gateway install: the LaunchAgent is macOS only; on Linux use `keylatch gateway up --service`")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -106,9 +105,6 @@ func installGatewayLaunchd(c *cobra.Command, f *gatewayServiceFlags) error {
 	}
 	spec, err := f.launchdSpec(home)
 	if err != nil {
-		return err
-	}
-	if err := f.settings.persist(c); err != nil {
 		return err
 	}
 	plistPath := filepath.Join(home, "Library", "LaunchAgents", gatewayLaunchdLabel+".plist")

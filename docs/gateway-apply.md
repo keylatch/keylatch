@@ -121,5 +121,4 @@ keylatch gateway apply -f gateway.json      # gateway apply: no changes
 
 From then on edit `gateway.json` and run `apply`; a repository change is one edit and one
 command instead of a series of `config` commands. `gateway systemd install` needs only
-`--backend-credential`; its `--listen`, `--allow-source`, `--allow-any-source` and
-`--github-mint` flags still work but are deprecated in favour of the file.
+`--backend-credential`; the listen address, sources and mint connection are set only in the file.

@@ -1230,14 +1230,11 @@ an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--allow-source` |  | refuse callers whose address is outside this CIDR, before authentication (repeatable; X-Forwarded-For is never read) |
 | `--backend-credential` |  | &lt;cred-name&gt;=&lt;ENV_VAR&gt;, repeatable: export the systemd credential &lt;cred-name&gt; from $CREDENTIALS_DIRECTORY as ENV_VAR (a variable a backend reads a secret from) before the backend opens |
 | `--budget-per-day` |  | per-actor request budget per day (in-memory; resets on gateway restart; 0 = disabled) |
 | `--budget-per-hour` |  | per-actor request budget per hour (in-memory; resets on gateway restart; 0 = disabled) |
 | `--detach` |  | run gateway as a background process |
 | `--force` |  | when the gateway appears to be running, verify process identity and recover from a stale PID file if it doesn't match a keylatch process |
-| `--github-mint` |  | serve POST /mint/github using this github-app connection and its mint.github_app policy |
-| `--listen` |  | explicit non-loopback bind address, e.g. 0.0.0.0:7878 (Docker; non-LLM sessions only; overrides KEYLATCH_GATEWAY_LISTEN) |
 | `--no-audit` |  | start without an audit log (needs a human at the terminal; foreground only) |
 | `--port` | `7878` | port to listen on |
 | `--proxy-listen` |  | GitHub-injecting CONNECT proxy as &lt;ip:port&gt;=&lt;github-app connection&gt;, repeatable (one listener per installation); needs a matching proxy.github entry in the operator config |
@@ -1248,7 +1245,7 @@ Examples:
 
 ```
 keylatch gateway up
-keylatch gateway up --listen 127.0.0.1:7878 --detach
+keylatch gateway up --detach
 keylatch gateway up --service
 ```
 

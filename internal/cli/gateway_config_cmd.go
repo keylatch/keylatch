@@ -21,8 +21,8 @@ func newGatewayConfigCmd() *cobra.Command {
 		Short: "Show and edit what the gateway serves (listen, sources, mint, proxy listeners)",
 		Long: `The gateway reads its settings from the operator config file: gateway.service
 (listen, allow_source, allow_any_source, github_mint) and, per connection,
-connections.<name>.proxy.github (one entry per proxy listener). 'gateway up' flags
-override them for ad-hoc runs. Changing a setting needs a service restart, not a reinstall.`,
+connections.<name>.proxy.github (one entry per proxy listener); 'gateway apply -f FILE' writes
+them from one file. Changing a setting needs a service restart, not a reinstall.`,
 	}
 	cmd.AddCommand(newGatewayConfigGetCmd(), newGatewayConfigSetCmd(), newGatewayConfigAddProxyCmd(), newGatewayConfigRemoveProxyCmd(), newGatewayConfigSetMintPolicyCmd(), newGatewayConfigExportCmd())
 	return cmd

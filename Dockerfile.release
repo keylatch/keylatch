@@ -84,8 +84,9 @@ ENV KEYLATCH_GATEWAY_PID=/tmp/keylatch-gateway.pid
 VOLUME ["/home/nonroot/.keylatch"]
 
 # Documentation only. 7878 = gateway. The listen address comes from the
-# config (`gateway config set --listen`) or the --listen flag; a wildcard
-# address is refused.
+# operator config (`gateway apply`) or KEYLATCH_GATEWAY_LISTEN, and the
+# allowed callers from allow_source or KEYLATCH_GATEWAY_ALLOW_SOURCE; a
+# wildcard address is refused.
 EXPOSE 7878
 
 USER nonroot:nonroot

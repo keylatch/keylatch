@@ -24,22 +24,18 @@ func TestGatewayInstall_IsMacOnly(t *testing.T) {
 	require.NoError(t, res.e)
 	assert.Contains(t, res.out, "gateway install is not supported on this platform")
 
-	res = cdExec(t, newGatewayInstallCmd(), nil, "--listen", "127.0.0.1:7878")
+	res = cdExec(t, newGatewayInstallCmd(), nil, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN")
 	require.Error(t, res.e)
 	assert.Contains(t, res.e.Error(), "the LaunchAgent is macOS only")
 	assert.Equal(t, exitcode.UserError, caExitCode(res.e), "a usage error")
 }
 
-func TestGatewayServiceFlags_UsedOnlyWhenASettingIsGiven(t *testing.T) {
+func TestGatewayServiceFlags_UsedOnlyWhenAnOptionIsGiven(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
 		want bool
 	}{
 		{nil, false},
-		{[]string{"--listen", "127.0.0.1:7878"}, true},
-		{[]string{"--allow-source", "10.0.0.0/8"}, true},
-		{[]string{"--allow-any-source"}, true},
-		{[]string{"--github-mint", "gh"}, true},
 		{[]string{"--backend-credential", "a=OP_SERVICE_ACCOUNT_TOKEN"}, true},
 		{[]string{"--binary", "/usr/bin/keylatch"}, true},
 	} {
