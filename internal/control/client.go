@@ -85,7 +85,7 @@ func newClient(lookup llmcontext.Lookup, signals []string, ticket string) (*Clie
 	conn, err := c.dial()
 	if err != nil {
 		if c.broker && errors.Is(err, ErrNoDaemon) {
-			return nil, ErrBrokerUnreachable
+			return nil, fmt.Errorf("%w (%v)", ErrBrokerUnreachable, err)
 		}
 		return nil, err
 	}
