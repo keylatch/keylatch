@@ -98,7 +98,7 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 	// Every refused prompt below counts toward the presence lockout of this
 	// user, so the broker starts over for the tests that follow.
 	t.Cleanup(func() { b.RestartBroker(t) })
-	out := filepath.Join(t.TempDir(), "machine.pem")
+	out := filepath.Join(b.UserDir(t), "machine.pem")
 	withoutPresence(t, b, func() {
 		before := stateOf(t, b)
 		for _, tc := range []struct {
@@ -108,7 +108,7 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 			{"key rotation", []string{"config", "keys", "rotate"}},
 			{"adopt (setup scope)", []string{"broker", "adopt"}},
 			{"export", []string{"broker", "uninstall", "--export"}},
-			{"service enrolment", []string{"broker", "service", "add", "app", "--unit", "keylatch-test.service"}},
+			{"service enrolment", []string{"broker", "service", "add", "app", "--unit", testUnit()}},
 			{"machine credential", []string{"broker", "machine", "add", "--domain", "app", "--name", "m", "--caps", "call", "--ttl", "1h", "--out", out}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -142,7 +142,7 @@ func TestMisclassifiedHostWithPresenceIsServed(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		waitPolkit(t, b, true)
 	}
-	out := filepath.Join(t.TempDir(), "machine.pem")
+	out := filepath.Join(b.UserDir(t), "machine.pem")
 	res := b.AsUser(t, b.Keylatch, "broker", "machine", "add", "--domain", "app", "--name", "mpos", "--caps", "call", "--ttl", "1h", "--out", out)
 	if res.Code != 0 {
 		t.Fatalf("machine issue with presence:\n%s", res.Output())
@@ -151,4 +151,14 @@ func TestMisclassifiedHostWithPresenceIsServed(t *testing.T) {
 	if _, err := os.Stat(out); err != nil {
 		t.Fatalf("no credential was written: %v", err)
 	}
+}
+
+// testUnit is a service name the platform accepts for an enrolment that the
+// test expects to be refused for want of presence, not for its name: macOS
+// takes lowercase letters, digits and underscores only.
+func testUnit() string {
+	if runtime.GOOS == "darwin" {
+		return "keylatch_test.service"
+	}
+	return "keylatch-test.service"
 }

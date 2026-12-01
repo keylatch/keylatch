@@ -534,6 +534,13 @@ func (b *Broker) AsUser(t *testing.T, name string, args ...string) Result {
 	return res
 }
 
+// UserDir returns a fresh directory the user owns, for files a command run as
+// the user writes and the test then checks.
+func (b *Broker) UserDir(t *testing.T) string {
+	t.Helper()
+	return b.User.freshConfigDir(t)
+}
+
 // AsUserWithEnv runs a command as the user with extra environment entries: how
 // a test hands a command a secret it reads from the environment, since
 // keylatch refuses secrets on the command line.
@@ -609,8 +616,10 @@ func (b *Broker) AssertStateUnreadable(t *testing.T) {
 		t.Fatalf("the state directory %s does not exist: the check would prove nothing", state)
 	}
 	if runtime.GOOS == "windows" {
+		// The command runs from a batch file, where a quoted dir is not the
+		// cmd built-in; Git's dir.exe may answer instead, in its own words.
 		res := b.AsUser(t, "cmd", "/c", "dir", state)
-		if res.Code == 0 || !strings.Contains(res.Output(), "Access is denied") {
+		if out := strings.ToLower(res.Output()); res.Code == 0 || (!strings.Contains(out, "access is denied") && !strings.Contains(out, "permission denied")) {
 			t.Fatalf("the user was not refused with access denied on %s (exit %d): %s", state, res.Code, firstLine(res.Output()))
 		}
 		return
