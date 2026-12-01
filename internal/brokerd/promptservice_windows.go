@@ -128,6 +128,10 @@ func newPromptClient() *PromptClient {
 // promptPipe is the pipe the service last started the helper on. Every
 // request of the service goes through the one helper, so there is one.
 type promptPipe struct {
+	// starting lets one request at a time start the helper, so no request
+	// stops a helper another one started.
+	starting sync.Mutex
+
 	mu   sync.Mutex
 	name string
 }
@@ -148,16 +152,36 @@ func (p *promptPipe) dial(context.Context) (net.Conn, error) {
 	return dialPromptHelper(name)
 }
 
-// start starts the helper on a new pipe, unless another request did since
-// this one found no helper. A helper that runs on a pipe the service does
-// not know, as after the service restarted, is stopped and started again.
+// start makes the helper listen on a pipe the service knows and returns once
+// it does. A helper the service started on the pipe it knows is waited for,
+// never stopped, so requests it is serving go on. A helper on a pipe the
+// service does not know, as after the service restarted, or one stopping, is
+// stopped and started again on a new pipe.
 func (p *promptPipe) start(ctx context.Context) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.name != "" {
-		if conn, err := dialPromptHelper(p.name); err == nil {
+	p.starting.Lock()
+	defer p.starting.Unlock()
+	known := p.current()
+	if known != "" {
+		if conn, err := dialPromptHelper(known); err == nil {
 			_ = conn.Close()
 			return nil
+		}
+	}
+	h, closeService, err := openPromptService()
+	if err != nil {
+		return err
+	}
+	defer closeService()
+	var st windows.SERVICE_STATUS
+	if err := windows.QueryServiceStatus(h, &st); err != nil {
+		return err
+	}
+	switch {
+	case known != "" && (st.CurrentState == windows.SERVICE_RUNNING || st.CurrentState == windows.SERVICE_START_PENDING):
+		return waitForPromptPipe(ctx, known)
+	case st.CurrentState != windows.SERVICE_STOPPED:
+		if err := stopPromptHelper(ctx, h); err != nil {
+			return err
 		}
 	}
 	token, err := newPromptPipeToken()
@@ -168,11 +192,29 @@ func (p *promptPipe) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := startPromptHelper(ctx, token); err != nil {
+	if err := startPromptHelper(ctx, h, token); err != nil {
 		return err
 	}
+	p.mu.Lock()
 	p.name = name
-	return nil
+	p.mu.Unlock()
+	return waitForPromptPipe(ctx, name)
+}
+
+// waitForPromptPipe returns once the helper listens on name.
+func waitForPromptPipe(ctx context.Context, name string) error {
+	for {
+		conn, err := dialPromptHelper(name)
+		if err == nil {
+			_ = conn.Close()
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the helper did not start: %w", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // describeProcess is the helper's description of a process, which it may open
@@ -205,25 +247,33 @@ func dialPromptHelper(pipe string) (net.Conn, error) {
 	return conn, nil
 }
 
-// startPromptHelper starts the helper on the pipe token names, with only the
-// rights the keylatch service has on it: connect to the manager, and start,
-// stop and query that one service. A helper already running serves a pipe
-// whose name the service no longer has; it is stopped first.
-func startPromptHelper(ctx context.Context, token string) error {
+// openPromptService opens the helper's service with only the rights the
+// keylatch service has on it: connect to the manager, and start, stop and
+// query that one service.
+func openPromptService() (windows.Handle, func(), error) {
 	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	defer func() { _ = windows.CloseServiceHandle(scm) }()
 	name, err := windows.UTF16PtrFromString(WindowsPromptServiceName)
 	if err != nil {
-		return err
+		_ = windows.CloseServiceHandle(scm)
+		return 0, nil, err
 	}
 	h, err := windows.OpenService(scm, name, windows.SERVICE_START|windows.SERVICE_STOP|windows.SERVICE_QUERY_STATUS)
 	if err != nil {
-		return err
+		_ = windows.CloseServiceHandle(scm)
+		return 0, nil, err
 	}
-	defer func() { _ = windows.CloseServiceHandle(h) }()
+	return h, func() {
+		_ = windows.CloseServiceHandle(h)
+		_ = windows.CloseServiceHandle(scm)
+	}, nil
+}
+
+// startPromptHelper starts the helper on the pipe token names. A helper that
+// started meanwhile on a pipe the service does not know is stopped first.
+func startPromptHelper(ctx context.Context, h windows.Handle, token string) error {
 	arg, err := windows.UTF16PtrFromString(token)
 	if err != nil {
 		return err
