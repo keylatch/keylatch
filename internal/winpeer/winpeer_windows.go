@@ -18,10 +18,14 @@ var ErrTokenDenied = errors.New("winpeer: the process token cannot be read")
 var ErrDenyOnlyUser = errors.New("winpeer: the token's user SID is for deny only")
 
 // Proc is an open handle to a process. Holding the handle keeps the process
-// object alive, so its pid cannot be reused while the handle is open.
+// object alive, so its pid cannot be reused while the handle is open. A
+// process of another account that this account may not open has no handle: it
+// is known from the process list by its pid and creation time.
 type Proc struct {
-	h   windows.Handle
-	sid string
+	h       windows.Handle
+	pid     uint32
+	created uint64
+	sid     string
 	// groups are the SIDs of the token's enabled groups.
 	groups []string
 	// denied is set when the process token could not be opened for reading: a
@@ -32,9 +36,15 @@ type Proc struct {
 	ppid   int
 }
 
-// Open opens the process pid and reads its token SID and creation time.
+// Open opens the process pid and reads its token SID and creation time. A
+// process this account may not open is described from the process list
+// instead, without its token.
 func Open(pid int) (*Proc, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a PID is non-negative
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		// Another account's process: the broker service may not open it.
+		return openListed(pid)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -49,16 +59,25 @@ func Open(pid int) (*Proc, error) {
 		_ = windows.CloseHandle(h)
 		return nil, err
 	}
+	c := uint64(created.HighDateTime)<<32 | uint64(created.LowDateTime)
 	return &Proc{
-		h:      h,
-		sid:    sid,
-		groups: groups,
-		denied: denied,
-		start:  strconv.FormatUint(uint64(created.HighDateTime)<<32|uint64(created.LowDateTime), 10),
-		exe:    imagePath(h),
-		ppid:   parentOf(uint32(pid)), //nolint:gosec // G115: see above
+		h:       h,
+		pid:     uint32(pid), //nolint:gosec // G115: see above
+		created: c,
+		sid:     sid,
+		groups:  groups,
+		denied:  denied,
+		start:   strconv.FormatUint(c, 10),
+		exe:     imagePath(h),
+		ppid:    parentOf(uint32(pid)), //nolint:gosec // G115: see above
 	}, nil
 }
+
+// PID is the process id.
+func (p *Proc) PID() uint32 { return p.pid }
+
+// Created is the process creation time as a FILETIME count.
+func (p *Proc) Created() uint64 { return p.created }
 
 // SIDOf returns the account SID of the process pid.
 func SIDOf(pid uint32) (string, error) {
@@ -161,8 +180,12 @@ func (p *Proc) Exe() string { return p.exe }
 // ParentPID is the parent process id, 0 when unknown.
 func (p *Proc) ParentPID() int { return p.ppid }
 
-// Close releases the handle.
-func (p *Proc) Close() { _ = windows.CloseHandle(p.h) }
+// Close releases the handle, if there is one.
+func (p *Proc) Close() {
+	if p.h != 0 {
+		_ = windows.CloseHandle(p.h)
+	}
+}
 
 // stillActive is the exit code GetExitCodeProcess reports for a running process.
 const stillActive = 259
@@ -176,7 +199,14 @@ const stillActive = 259
 // Both calls need only the query right the handle was opened with; waiting on
 // the handle would also need SYNCHRONIZE, which another account's process may
 // not grant.
+//
+// A process known from the process list is alive while the list still names a
+// process with its pid and creation time.
 func (p *Proc) Alive() bool {
+	if p.h == 0 {
+		l, err := listProcess(p.pid)
+		return err == nil && l.created == p.created
+	}
 	var created, exited, kernel, usr windows.Filetime
 	if err := windows.GetProcessTimes(p.h, &created, &exited, &kernel, &usr); err != nil {
 		return false

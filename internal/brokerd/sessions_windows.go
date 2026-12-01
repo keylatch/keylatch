@@ -113,15 +113,20 @@ func (j *winJobs) scope(uid uint32, pid int) string {
 		return ""
 	}
 	slices.Sort(jobs)
-	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a PID is non-negative
-	if err != nil {
-		return j.handles[jobs[0]].cgroup
+	// The broker service may not open another account's process; it reads
+	// the jobs it created instead, which list their processes' pids.
+	inJob := func(job windows.Handle) (bool, error) {
+		ids, err := jobProcessIDs(job)
+		return slices.Contains(ids, uint32(pid)), err //nolint:gosec // G115: a PID is non-negative
 	}
-	defer func() { _ = windows.CloseHandle(proc) }()
+	if proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)); err == nil { //nolint:gosec // G115: see above
+		defer func() { _ = windows.CloseHandle(proc) }()
+		inJob = func(job windows.Handle) (bool, error) { return IsProcessInJob(proc, job) }
+	}
 	unproven := ""
 	for _, id := range jobs {
 		job := j.handles[id]
-		in, err := IsProcessInJob(proc, job.h)
+		in, err := inJob(job.h)
 		switch {
 		case err != nil:
 			if unproven == "" {

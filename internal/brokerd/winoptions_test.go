@@ -76,7 +76,7 @@ func newWindowsRig(t *testing.T) *windowsRig {
 			},
 			Client: &PromptClient{Dial: func(ctx context.Context) (net.Conn, error) {
 				client, server := net.Pipe()
-				go servePromptConn(ctx, server, func() (string, error) { return serviceSID, nil }, serviceSID, asker)
+				go servePromptConn(ctx, server, func() (string, error) { return serviceSID, nil }, serviceSID, asker, nil)
 				return client, nil
 			}},
 		},

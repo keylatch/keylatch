@@ -17,6 +17,12 @@ import (
 // requester's session (read from the verified pipe client), the account and the
 // text to show; the helper shows the prompt on the secure desktop of that
 // session and sends back the typed password, which the service checks itself.
+//
+// The same helper describes processes the service may not open. The service
+// names a process by its pid and creation time, and nothing else; the helper,
+// which may open any process, answers with that process's account, groups,
+// logon session, parent, creation time and image, or an error when the pid
+// names another process now.
 
 // Errors of the prompt exchange.
 var (
@@ -28,16 +34,39 @@ var (
 
 const promptMaxLine = 16 << 10
 
-// promptRequest is the line the service sends the helper.
+// promptRequest is the line the service sends the helper. Op is empty for a
+// prompt and opIdentify for a process description.
 type promptRequest struct {
-	Session uint32 `json:"session"`
-	Account string `json:"account"`
-	Text    string `json:"text"`
+	Op      string `json:"op,omitempty"`
+	Session uint32 `json:"session,omitempty"`
+	Account string `json:"account,omitempty"`
+	Text    string `json:"text,omitempty"`
+	PID     uint32 `json:"pid,omitempty"`
+	Created uint64 `json:"created,omitempty"`
 }
+
+// opIdentify asks the helper to describe the process PID created at Created.
+const opIdentify = "identify"
+
+// ProcessIdentity is what the system helper reads about a process the service
+// may not open.
+type ProcessIdentity struct {
+	SID     string   `json:"sid"`
+	Groups  []string `json:"groups,omitempty"`
+	Session uint32   `json:"session"`
+	PPID    int      `json:"ppid"`
+	Created uint64   `json:"created"`
+	Exe     string   `json:"exe,omitempty"`
+}
+
+// processDescriber is what the helper describes a process with
+// (winpeer.Describe on Windows).
+type processDescriber func(pid uint32, created uint64) (ProcessIdentity, error)
 
 // promptReply is the helper's answer.
 type promptReply struct {
-	Password []byte `json:"password,omitempty"`
+	Password []byte           `json:"password,omitempty"`
+	Identity *ProcessIdentity `json:"identity,omitempty"`
 	// Kind says why there is no password: no-session, timeout, cancelled or error.
 	Kind  string `json:"kind,omitempty"`
 	Error string `json:"error,omitempty"`
@@ -50,7 +79,7 @@ type promptAsker interface {
 
 // servePromptConn answers one request on conn. peerSID names the account that
 // opened the pipe; anything but the keylatch broker service's SID gets no answer.
-func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string, error), want string, asker promptAsker) {
+func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string, error), want string, asker promptAsker, describe processDescriber) {
 	defer func() {
 		// The reply must reach the service before the pipe is disconnected,
 		// which a bare Close does not wait for.
@@ -74,6 +103,14 @@ func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string,
 		writePromptReply(conn, promptReply{Kind: "error", Error: "the request is malformed"})
 		return
 	}
+	if req.Op == opIdentify {
+		writePromptReply(conn, identifyReply(req, describe))
+		return
+	}
+	if req.Op != "" {
+		writePromptReply(conn, promptReply{Kind: "error", Error: "unknown operation"})
+		return
+	}
 	pw, err := asker.Ask(ctx, winprompt.Request{Session: req.Session, Account: req.Account, Text: req.Text})
 	defer clear(pw)
 	rep := promptReply{Password: pw}
@@ -89,6 +126,22 @@ func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string,
 		rep.Kind, rep.Error = "error", err.Error()
 	}
 	writePromptReply(conn, rep)
+}
+
+// identifyReply describes the process a request names, taking only its pid and
+// creation time from the request.
+func identifyReply(req promptRequest, describe processDescriber) promptReply {
+	if describe == nil || req.PID == 0 || req.Created == 0 {
+		return promptReply{Kind: "error", Error: "a process is named by its pid and creation time"}
+	}
+	id, err := describe(req.PID, req.Created)
+	if err != nil {
+		return promptReply{Kind: "error", Error: err.Error()}
+	}
+	if id.SID == "" || id.Created != req.Created {
+		return promptReply{Kind: "error", Error: "the process was not described"}
+	}
+	return promptReply{Identity: &id}
 }
 
 func writePromptReply(conn net.Conn, r promptReply) {
@@ -175,6 +228,42 @@ func (c *PromptClient) Ask(ctx context.Context, session uint32, account, text st
 		return nil, ErrPromptCancelled
 	}
 	return nil, fmt.Errorf("%w: %s", ErrPresenceUnavailable, rep.Error)
+}
+
+// Identify asks the helper to describe the process pid created at created.
+// Any failure to reach the helper or to describe that process is an error, so
+// a process that cannot be described is not identified.
+func (c *PromptClient) Identify(ctx context.Context, pid uint32, created uint64) (ProcessIdentity, error) {
+	conn, err := c.connect(ctx)
+	if err != nil {
+		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper is not reachable: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	line, err := json.Marshal(promptRequest{Op: opIdentify, PID: pid, Created: created})
+	if err != nil {
+		return ProcessIdentity{}, err
+	}
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		return ProcessIdentity{}, fmt.Errorf("brokerd: ask the system helper: %w", err)
+	}
+	raw, err := readPromptLine(conn)
+	if err != nil {
+		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper did not answer: %w", err)
+	}
+	var rep promptReply
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		return ProcessIdentity{}, errors.New("brokerd: the system helper's answer is unreadable")
+	}
+	if rep.Identity == nil {
+		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper did not describe process %d: %s", pid, rep.Error)
+	}
+	if rep.Identity.Created != created || rep.Identity.SID == "" {
+		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper described another process than %d", pid)
+	}
+	return *rep.Identity, nil
 }
 
 // connect reaches the helper, starting its service first when it is not

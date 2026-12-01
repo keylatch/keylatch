@@ -20,6 +20,8 @@ type winProc interface {
 	Groups() []string
 	Exe() string
 	ParentPID() int
+	// Created is the process creation time as a FILETIME count.
+	Created() uint64
 	// Alive reports whether the process is still running.
 	Alive() bool
 	Close()
@@ -32,11 +34,33 @@ type winSystem interface {
 	// (GetNamedPipeClientProcessId, GetNamedPipeClientSessionId).
 	Client(control.Conn) (pid int, session uint32, err error)
 	Open(pid int) (winProc, error)
+	// Token returns the account SID, enabled groups and logon session of the
+	// pipe client's token, read on the connection once the request has begun
+	// to arrive.
+	Token(control.Conn) (sid string, groups []string, session uint32, err error)
+	// Describe has the system helper, which may open any process, describe
+	// the process pid created at created: its token's account, groups and
+	// logon session, its parent and its image.
+	Describe(pid int, created uint64) (ProcessIdentity, error)
 }
 
 // ErrNotInteractive means the client does not run in an interactive logon
 // session.
 var ErrNotInteractive = errors.New("brokerd: the peer is not in an interactive logon session")
+
+// describedKey names one process for its lifetime: its pid and creation time.
+type describedKey struct {
+	pid     int
+	created uint64
+}
+
+// ErrTokenSession means the token a client connected with is not its process's
+// own: another account, or another logon session.
+var ErrTokenSession = errors.New("brokerd: the client did not connect with its own token")
+
+// ErrNotDescribed means the system helper could not describe the client
+// process, so it has no proven account.
+var ErrNotDescribed = errors.New("brokerd: the client process could not be described")
 
 // ErrNotUser means the peer's token belongs to an account that is not a user of
 // the broker.
@@ -62,6 +86,23 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 		return nil, errors.Join(ErrPeerGone, err)
 	}
 	sid, err := proc.SID()
+	groups, exe, ppid := proc.Groups(), proc.Exe(), proc.ParentPID()
+	if errors.Is(err, errTokenDenied) && session != 0 {
+		// The broker service may not open another account's process. The
+		// system helper, which may, reads its token, named by its pid and
+		// creation time; a pid that names another process by then is not
+		// described.
+		d, derr := w.Sys.Describe(pid, proc.Created())
+		if derr != nil {
+			proc.Close()
+			return nil, fmt.Errorf("%w: %v", ErrNotDescribed, derr)
+		}
+		if d.Session != session {
+			proc.Close()
+			return nil, fmt.Errorf("%w: the process is of logon session %d, its connection of session %d", ErrTokenSession, d.Session, session)
+		}
+		sid, groups, exe, ppid, err = d.SID, d.Groups, d.Exe, d.PPID, nil
+	}
 	switch {
 	case errors.Is(err, errTokenDenied) && session == 0:
 		// A service's token is not readable by every account. The token of the
@@ -70,7 +111,7 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 	case err != nil:
 		proc.Close()
 		return nil, fmt.Errorf("brokerd: read the peer's token: %w", err)
-	case session == 0 && len(serviceSIDs(sid, proc.Groups())) > 0:
+	case session == 0 && len(serviceSIDs(sid, groups)) > 0:
 		return w.identifyService(pid, sid, proc)
 	}
 	if session == 0 {
@@ -80,6 +121,19 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 	if !IsUserSID(sid) {
 		proc.Close()
 		return nil, fmt.Errorf("%w: %s", ErrNotUser, sid)
+	}
+	// The process token is the account. The token the client connected with
+	// must agree with it, account and logon session, so a client that
+	// connects while impersonating another account is refused rather than
+	// served as either.
+	tokSID, _, tokSession, err := w.Sys.Token(c)
+	switch {
+	case err != nil:
+		proc.Close()
+		return nil, fmt.Errorf("%w: %v", ErrTokenSession, err)
+	case tokSID != sid || tokSession != session:
+		proc.Close()
+		return nil, fmt.Errorf("%w: the client connected as %s in session %d, its process runs as %s in session %d", ErrTokenSession, tokSID, tokSession, sid, session)
 	}
 	start, err := proc.Start()
 	if err != nil {
@@ -91,7 +145,7 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 		proc.Close()
 		return nil, err
 	}
-	id := &Identity{UID: uid, PID: pid, Start: start, SID: sid, Session: session, Exe: proc.Exe(), ParentPID: proc.ParentPID(), pin: &winPin{proc: proc}}
+	id := &Identity{UID: uid, PID: pid, Start: start, SID: sid, Session: session, Exe: exe, ParentPID: ppid, pin: &winPin{proc: proc}}
 	if err := id.Verify(); err != nil {
 		id.Close()
 		return nil, err

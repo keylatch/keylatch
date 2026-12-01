@@ -102,15 +102,23 @@ var ErrDenyOnlyUser = errors.New("winpipe: the token's user SID is for deny only
 // ClientToken is ClientSID with the SIDs of the token's enabled groups as well.
 // A SID that only denies access, the user SID included, is not counted.
 func (c *Conn) ClientToken() (string, []string, error) {
+	sid, groups, _, err := c.ClientTokenSession()
+	return sid, groups, err
+}
+
+// ClientTokenSession is ClientToken with the terminal session the token
+// belongs to. A client may connect with any token it holds, so this names who
+// the client claims to be, which the caller checks against its process.
+func (c *Conn) ClientTokenSession() (string, []string, uint32, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.closed.Load() {
-		return "", nil, errClosed
+		return "", nil, 0, errClosed
 	}
 	runtime.LockOSThread()
 	if r, _, e := procImpersonate.Call(uintptr(c.h)); r == 0 {
 		runtime.UnlockOSThread()
-		return "", nil, e
+		return "", nil, 0, e
 	}
 	defer func() {
 		// A thread that could not revert stays locked, so it ends with the
@@ -122,19 +130,19 @@ func (c *Conn) ClientToken() (string, []string, error) {
 	th := windows.CurrentThread()
 	var tok windows.Token
 	if err := windows.OpenThreadToken(th, windows.TOKEN_QUERY, true, &tok); err != nil {
-		return "", nil, err
+		return "", nil, 0, err
 	}
 	defer func() { _ = tok.Close() }()
 	user, err := tok.GetTokenUser()
 	if err != nil {
-		return "", nil, err
+		return "", nil, 0, err
 	}
 	if user.User.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY != 0 {
-		return "", nil, ErrDenyOnlyUser
+		return "", nil, 0, ErrDenyOnlyUser
 	}
 	g, err := tok.GetTokenGroups()
 	if err != nil {
-		return "", nil, err
+		return "", nil, 0, err
 	}
 	var groups []string
 	for _, e := range g.AllGroups() {
@@ -142,7 +150,12 @@ func (c *Conn) ClientToken() (string, []string, error) {
 			groups = append(groups, e.Sid.String())
 		}
 	}
-	return user.User.Sid.String(), groups, nil
+	var session uint32
+	var n uint32
+	if err := windows.GetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), uint32(unsafe.Sizeof(session)), &n); err != nil {
+		return "", nil, 0, err
+	}
+	return user.User.Sid.String(), groups, session, nil
 }
 
 // OwnerSID returns the owner of the pipe a connection is open on. A client can

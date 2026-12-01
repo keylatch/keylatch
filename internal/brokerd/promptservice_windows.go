@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/keylatch/keylatch/internal/winpeer"
 	"github.com/keylatch/keylatch/internal/winpipe"
 	"github.com/keylatch/keylatch/internal/winprompt"
 )
@@ -23,7 +25,9 @@ const (
 )
 
 // ServePromptHelper runs the helper until ctx ends or it has been idle: it
-// answers prompt requests from the keylatch broker service on PromptPipe.
+// answers prompt and process requests from the keylatch broker service on
+// PromptPipe. Each connection is served on its own, so a prompt that waits for
+// the person does not hold up the description of a process.
 func ServePromptHelper(ctx context.Context) error {
 	self, err := os.Executable()
 	if err != nil {
@@ -45,6 +49,8 @@ func ServePromptHelper(ctx context.Context) error {
 		c   *winpipe.Conn
 		err error
 	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		next := make(chan accepted, 1)
 		go func() {
@@ -60,7 +66,11 @@ func ServePromptHelper(ctx context.Context) error {
 				return a.err
 			}
 			c := a.c
-			servePromptConn(ctx, c, c.ClientSID, want, asker)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				servePromptConn(ctx, c, c.ClientSID, want, asker, describeProcess)
+			}()
 		case <-time.After(promptIdle):
 			return nil
 		case <-ctx.Done():
@@ -76,36 +86,28 @@ func newPromptClient() *PromptClient {
 	return &PromptClient{Dial: dialPromptHelper, Start: startPromptHelper}
 }
 
-// processSID returns the SID of the account a process runs as.
-func processSID(pid uint32) (string, error) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+// describeProcess is the helper's description of a process, which it may open
+// as the system.
+func describeProcess(pid uint32, created uint64) (ProcessIdentity, error) {
+	d, err := winpeer.Describe(pid, created)
 	if err != nil {
-		return "", err
+		return ProcessIdentity{}, err
 	}
-	defer func() { _ = windows.CloseHandle(h) }()
-	var tok windows.Token
-	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
-		return "", err
-	}
-	defer func() { _ = tok.Close() }()
-	u, err := tok.GetTokenUser()
-	if err != nil {
-		return "", err
-	}
-	return u.User.Sid.String(), nil
+	return ProcessIdentity{SID: d.SID, Groups: d.Groups, Session: d.Session, PPID: d.PPID, Created: d.Created, Exe: d.Exe}, nil
 }
 
+// dialPromptHelper connects to the helper's pipe and accepts it only when the
+// system owns it. The keylatch service may not open a system process to ask
+// who serves the pipe; the owner the helper sets is the system's, which no
+// account but an administrator could set for a pipe of its own.
 func dialPromptHelper(ctx context.Context) (net.Conn, error) {
 	conn, err := winpipe.Dial(PromptPipe, 2*time.Second)
 	if err != nil {
 		return nil, err
 	}
-	pid, err := conn.ServerProcess()
-	if err == nil {
-		var sid string
-		if sid, err = processSID(pid); err == nil && sid != systemSID {
-			err = fmt.Errorf("the pipe is served by %s, not by the system", sid)
-		}
+	owner, err := conn.OwnerSID()
+	if err == nil && owner != systemSID {
+		err = fmt.Errorf("the pipe is owned by %s, not by the system", owner)
 	}
 	if err != nil {
 		_ = conn.Close()

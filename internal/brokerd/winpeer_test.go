@@ -145,6 +145,7 @@ type fakeWinProc struct {
 	sid, start, exe string
 	groups          []string
 	ppid            int
+	created         uint64
 	dead            bool
 	sidErr          error
 	startErr        error
@@ -157,14 +158,37 @@ func (p *fakeWinProc) Groups() []string       { return p.groups }
 func (p *fakeWinProc) Exe() string            { return p.exe }
 func (p *fakeWinProc) ParentPID() int         { return p.ppid }
 func (p *fakeWinProc) Alive() bool            { return !p.dead }
+func (p *fakeWinProc) Created() uint64        { return p.created }
 func (p *fakeWinProc) Close()                 { p.closed = true }
 
 type fakeWinSys struct {
-	pid     int
-	session uint32
-	cliErr  error
-	proc    *fakeWinProc
-	openErr error
+	pid        int
+	session    uint32
+	cliErr     error
+	proc       *fakeWinProc
+	openErr    error
+	tokSID     string
+	tokGroup   []string
+	tokSession uint32
+	tokErr     error
+	desc       *ProcessIdentity
+	descErr    error
+	described  []describedKey
+}
+
+func (f *fakeWinSys) Token(control.Conn) (string, []string, uint32, error) {
+	return f.tokSID, f.tokGroup, f.tokSession, f.tokErr
+}
+
+func (f *fakeWinSys) Describe(pid int, created uint64) (ProcessIdentity, error) {
+	f.described = append(f.described, describedKey{pid, created})
+	if f.descErr != nil {
+		return ProcessIdentity{}, f.descErr
+	}
+	if f.desc == nil {
+		return ProcessIdentity{}, errors.New("no system helper")
+	}
+	return *f.desc, nil
 }
 
 func (f *fakeWinSys) Client(control.Conn) (int, uint32, error) { return f.pid, f.session, f.cliErr }
@@ -185,7 +209,86 @@ func winIdentifier(t *testing.T, sys *fakeWinSys) WindowsIdentifier {
 }
 
 func goodWin() *fakeWinSys {
-	return &fakeWinSys{pid: 4242, session: 2, proc: &fakeWinProc{sid: sidAlice, start: "133700000000000000", exe: `C:\Program Files\Keylatch\keylatch.exe`, ppid: 100}}
+	return &fakeWinSys{
+		pid: 4242, session: 2,
+		proc:   &fakeWinProc{sid: sidAlice, start: "133700000000000000", created: 133700000000000000, exe: `C:\Program Files\Keylatch\keylatch.exe`, ppid: 100},
+		tokSID: sidAlice, tokSession: 2,
+	}
+}
+
+// deniedWin is a client process the broker service may not open, which the
+// system helper describes.
+func deniedWin() *fakeWinSys {
+	sys := goodWin()
+	sys.proc.sid, sys.proc.sidErr, sys.proc.exe, sys.proc.ppid = "", errTokenDenied, "", 0
+	sys.desc = &ProcessIdentity{SID: sidAlice, Session: 2, PPID: 100, Created: sys.proc.created, Exe: `C:\Program Files\Keylatch\keylatch.exe`}
+	return sys
+}
+
+// The broker service may not open another account's process. The system
+// helper describes it, named by pid and creation time, and its token's
+// account is the identity; the token the client connected with only has to
+// agree with it.
+func TestWindowsIdentifierTakesTheAccountFromTheProcess(t *testing.T) {
+	sys := deniedWin()
+	id, err := winIdentifier(t, sys).Identify(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id.SID != sidAlice || id.UID != firstAccountID || id.PID != 4242 || id.ParentPID != 100 || id.Exe == "" || id.Start == "" {
+		t.Fatalf("identity = %+v", id)
+	}
+	if len(sys.described) != 1 || sys.described[0] != (describedKey{4242, 133700000000000000}) {
+		t.Fatalf("described %v, want the client by pid and creation time", sys.described)
+	}
+
+	// A process the helper cannot describe has no proven account.
+	sys = deniedWin()
+	sys.descErr = errors.New("the helper did not start")
+	if _, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrNotDescribed) {
+		t.Fatalf("an undescribed process = %v, want ErrNotDescribed", err)
+	}
+	// A process of another logon session than its connection.
+	sys = deniedWin()
+	sys.desc.Session = 3
+	if _, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrTokenSession) {
+		t.Fatalf("a process of another session = %v, want ErrTokenSession", err)
+	}
+	// A process gone by the time it was described.
+	sys = deniedWin()
+	sys.proc.dead = true
+	if _, err := winIdentifier(t, sys).Identify(nil); err == nil {
+		t.Fatal("a client whose process is gone was identified")
+	}
+	// A process of an account that is not a user.
+	sys = deniedWin()
+	sys.desc.SID, sys.tokSID = sidSystem, sidSystem
+	if _, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrNotUser) {
+		t.Fatalf("a system process = %v, want ErrNotUser", err)
+	}
+}
+
+// The token a client connects with never names its account: a client that
+// connects while impersonating another account, or a token of another logon
+// session, is refused, whether or not the broker could open its process.
+func TestWindowsIdentifierRefusesAConnectionTokenThatDisagrees(t *testing.T) {
+	for name, sys := range map[string]*fakeWinSys{"readable process": goodWin(), "described process": deniedWin()} {
+		other := *sys
+		other.tokSID = sidBob
+		if _, err := winIdentifier(t, &other).Identify(nil); !errors.Is(err, ErrTokenSession) {
+			t.Errorf("%s, token of another account = %v, want ErrTokenSession", name, err)
+		}
+		session := *sys
+		session.tokSession = sys.session + 1
+		if _, err := winIdentifier(t, &session).Identify(nil); !errors.Is(err, ErrTokenSession) {
+			t.Errorf("%s, token of another session = %v, want ErrTokenSession", name, err)
+		}
+		unread := *sys
+		unread.tokErr = errors.New("the client sent nothing")
+		if _, err := winIdentifier(t, &unread).Identify(nil); err == nil {
+			t.Errorf("%s, unreadable token: identified", name)
+		}
+	}
 }
 
 func TestWindowsIdentifierBuildsAnIdentity(t *testing.T) {

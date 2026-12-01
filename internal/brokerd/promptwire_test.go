@@ -34,9 +34,65 @@ func helperClient(t *testing.T, asker promptAsker, peer string) *PromptClient {
 	t.Helper()
 	return &PromptClient{Dial: func(ctx context.Context) (net.Conn, error) {
 		client, server := net.Pipe()
-		go servePromptConn(ctx, server, func() (string, error) { return peer, nil }, serviceSID, asker)
+		go servePromptConn(ctx, server, func() (string, error) { return peer, nil }, serviceSID, asker, nil)
 		return client, nil
 	}}
+}
+
+// describingClient is helperClient with a describer for process requests.
+func describingClient(t *testing.T, peer string, describe processDescriber) *PromptClient {
+	t.Helper()
+	return &PromptClient{Dial: func(ctx context.Context) (net.Conn, error) {
+		client, server := net.Pipe()
+		go servePromptConn(ctx, server, func() (string, error) { return peer, nil }, serviceSID, &fakeAsker{}, describe)
+		return client, nil
+	}}
+}
+
+// The helper describes a process named by pid and creation time, and only
+// for the broker service; a description of another process is refused.
+func TestPromptClientIdentifiesAProcessThroughTheHelper(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var asked []describedKey
+	describe := func(pid uint32, created uint64) (ProcessIdentity, error) {
+		asked = append(asked, describedKey{int(pid), created})
+		return ProcessIdentity{SID: "S-1-5-21-1-2-3-1001", Session: 2, PPID: 100, Created: created, Exe: `C:\\x.exe`}, nil
+	}
+	got, err := describingClient(t, serviceSID, describe).Identify(ctx, 4242, 133700000000000000)
+	if err != nil || got.SID != "S-1-5-21-1-2-3-1001" || got.Session != 2 || got.PPID != 100 || got.Created != 133700000000000000 {
+		t.Fatalf("Identify = %+v, %v", got, err)
+	}
+	if len(asked) != 1 || asked[0] != (describedKey{4242, 133700000000000000}) {
+		t.Fatalf("the helper was asked %v", asked)
+	}
+
+	// A pid that names another process now is not described.
+	gone := func(uint32, uint64) (ProcessIdentity, error) {
+		return ProcessIdentity{}, errors.New("the pid names another process now")
+	}
+	if _, err := describingClient(t, serviceSID, gone).Identify(ctx, 4242, 1); err == nil {
+		t.Fatal("a reused pid was described")
+	}
+	// A description of another creation time is not taken.
+	other := func(_ uint32, created uint64) (ProcessIdentity, error) {
+		return ProcessIdentity{SID: "S-1-5-21-1-2-3-1001", Session: 2, Created: created + 1}, nil
+	}
+	if _, err := describingClient(t, serviceSID, other).Identify(ctx, 4242, 1); err == nil {
+		t.Fatal("a description of another process was taken")
+	}
+	// Anyone but the broker service gets no answer.
+	if _, err := describingClient(t, "S-1-5-21-1-2-3-1001", describe).Identify(ctx, 4242, 1); err == nil {
+		t.Fatal("the helper described a process for a user")
+	}
+	// A helper without a describer, and a request without a creation time,
+	// describe nothing.
+	if _, err := describingClient(t, serviceSID, nil).Identify(ctx, 4242, 1); err == nil {
+		t.Fatal("a helper without a describer described a process")
+	}
+	if _, err := describingClient(t, serviceSID, describe).Identify(ctx, 4242, 0); err == nil {
+		t.Fatal("a process was described without its creation time")
+	}
 }
 
 func TestPromptClientReturnsThePasswordTheHelperCollected(t *testing.T) {
@@ -101,7 +157,7 @@ func TestPromptClientStartsTheHelperWhenItIsNotRunning(t *testing.T) {
 				return nil, errors.New("pipe not found")
 			}
 			client, server := net.Pipe()
-			go servePromptConn(ctx, server, func() (string, error) { return serviceSID, nil }, serviceSID, a)
+			go servePromptConn(ctx, server, func() (string, error) { return serviceSID, nil }, serviceSID, a, nil)
 			return client, nil
 		},
 	}

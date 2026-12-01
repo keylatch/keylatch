@@ -41,9 +41,10 @@ const (
 
 // PromptPipeSDDL is the security descriptor of the helper's pipe: SYSTEM, and
 // the keylatch broker service with read and write on the data stream. No user can open
-// it.
+// it. The system is the owner, set explicitly, so the service can check who
+// created the pipe without opening the helper's process.
 func PromptPipeSDDL(keylatchServiceSID string) string {
-	return "D:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
+	return "O:SYD:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
 }
 
 // PromptServiceSDDL is the security descriptor of the helper's service: SYSTEM
