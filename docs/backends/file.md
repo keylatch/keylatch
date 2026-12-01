@@ -64,13 +64,28 @@ macOS keystore provider and requires a passphrase. The identity item carries an 
 list that makes macOS ask for the login keychain password before any process, Keylatch
 included, reads it. The OS enforces this, not Keylatch, and the dialog takes the password only,
 not Touch ID. Each keylatch process that opens the vault asks once and keeps the identity in
-memory for its lifetime. The prompt appears in the macOS login session only: over SSH the vault
-cannot be opened, so run any keylatch command once at the Mac, or move the key off the keychain
-with `keylatch config keys rotate --to passphrase` from there. Identities that older releases
-kept under other names, or in an item without the password requirement, are moved on first use
-or with `keylatch doctor --fix`; the new copy must read back correctly before the old item is
-removed. A failed or interrupted move keeps the old copy and reports an error rather than
-silently weakening access, and the old value is not used until the move succeeds.
+memory for its lifetime; the gateway holds it for as long as it runs. A command that moves an
+older identity asks once more, for the read-back. The prompt appears in the macOS login session
+only: over SSH the vault cannot be opened, so run `keylatch doctor --fix` or any keylatch command
+once at the Mac, or move the key off the keychain with `keylatch config keys rotate --to passphrase`
+from there. Setup run without a login session cannot read the new item back; it removes the item
+and, from a terminal, asks for a passphrase instead.
+Keylatch reads the identity only from an item that still asks for the password. If the item was
+created by something else, or its requirement was removed (for example in Keychain Access), Keylatch
+refuses to read it and `keylatch doctor` reports it; `keylatch doctor --fix` re-creates it with
+the requirement. Identities that older releases kept under other names, or in an item without the
+requirement, are moved on first use or with `keylatch doctor --fix`; the new copy must read back
+correctly before the old item is removed. A failed or interrupted move keeps the old copy and
+reports an error rather than silently weakening access, and the old value is not used until the
+move succeeds. If the old copy cannot be removed afterwards, Keylatch warns once and
+`keylatch doctor` reports it: delete the old item in Keychain Access. Keylatch uses the login
+(default) keychain only, never another keychain on the search list.
+The password prompt does not stop a process that starts keylatch itself or runs code inside it:
+the dialog names keylatch, not whoever started it, and the 0.1.0 release builds are neither signed
+nor hardened. A process of your user may also delete the item, in which case the vault reports the
+identity as missing until it is restored; macOS does not ask before a delete (unverified).
+The old vault key of keyrings that record the key type `keychain` is a different item
+(`dev.keylatch.file-kek`) with the default access list, and the password prompt does not cover it.
 Keylatch never falls back to a plaintext file on its own: without a
 reachable store, setup run from a terminal asks for a passphrase and wraps
 the key under it (Argon2id; asked on the terminal on every use, never read from
@@ -78,7 +93,8 @@ a file, a pipe or the environment), and with no terminal setup and
 `keylatch setup vault file` stop with an error that says so. A keyring item
 in Secret Service is readable by other processes running as your user while the
 keyring is unlocked. On macOS, any program that reads the
-identity item triggers the keychain password prompt. Neither store turns an in-user agent
+identity item triggers the keychain password prompt, but a process that can start or inject into
+keylatch still gets the identity once you type the password. Neither store turns an in-user agent
 process into a separate security principal.
 
 `keylatch setup vault file --kek passphrase` asks for a passphrase even where a keyring

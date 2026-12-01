@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- On macOS the vault identity is now protected by the keychain itself: macOS asks for the login keychain password whenever any process reads it, replacing Keylatch's own Touch ID check. Existing identities are moved on first use or with `keylatch doctor --fix`, and can no longer be opened over SSH.
+- On macOS the vault identity is now protected by the keychain itself: macOS asks for the login keychain password whenever any process reads it, replacing Keylatch's own Touch ID check. Existing identities are moved on first use or with `keylatch doctor --fix`, and can no longer be opened over SSH. Keylatch refuses to read an identity item that no longer asks for the password, and `keylatch doctor` reports it. The gateway LaunchAgent waits 300 seconds before it restarts a gateway on the `file` vault; re-run `keylatch gateway up --service` to update an installed one.
 
 - The OS keychain (macOS Keychain, Linux Secret Service, Windows Credential Manager) is a selectable vault in preview, and `file` is selectable again without an opt-in. The keychain vault, the vault identity, the file key and gateway credentials no longer go through the `security` tool (the broker's System-keychain root on macOS still does), and keylatch moves the vault key and gateway credentials older releases stored in the macOS keychain on first use or with `keylatch doctor --fix`. The keychain database older releases created is no longer read.
 

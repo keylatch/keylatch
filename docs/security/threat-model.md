@@ -143,10 +143,17 @@ determined same-user process.
   is advisory until the daemon enrolls units.
 - **Backend credentials in the environment.** A backend session or token passed to
   a child process through its environment is visible to it.
-- **A process injected into keylatch can ride an approved keychain prompt.** The macOS
-  password dialog for the vault identity names the requesting binary. A process injected into
-  `keylatch` is that binary, so if the user types the password when keylatch opens the vault,
-  the injected code can read the identity in the same window.
+- **The macOS keychain password prompt for the vault identity has limits.** macOS asks
+  for the login keychain password before any process reads the identity, and the dialog takes
+  the password only, not Touch ID. It does not stop a process of your user that starts `keylatch`
+  itself, or injects code into it: the 0.1.0 release builds are unsigned and not hardened, so
+  library injection is possible (unverified), and the dialog names keylatch, not the process that
+  started it. Protection ends at the prompt: the identity then stays in keylatch's memory for the
+  process lifetime, and the gateway holds it for as long as it runs. Each process asks once. An item
+  whose password requirement was removed or that another program created is not read, and
+  `keylatch doctor` reports it; a same-user process can still delete the item, which makes the vault
+  report the identity as missing. Keylatch does not claim protection against a process that can launch
+  or inject into keylatch.
 
 ## Backends that keep the secrets on this computer
 
@@ -155,10 +162,10 @@ The [`keychain`](../backends/keychain.md) and [`file`](../backends/file.md) back
 | | `keychain` | `file` (not recommended: keylatch holds the secrets) |
 |---|---|---|
 | **Protected at rest from** | Other OS users, disk and backup theft, stray `.env` files | The same, as long as the key stays in the OS keyring or under a passphrase |
-| **Same-user process** | **Not protected on Linux and Windows:** any process of your user can read an unlocked Secret Service or Credential Manager. On macOS another program that reads an item triggers a prompt naming that program; **Always Allow** removes the protection for it | The same exposure: the vault identity sits in the same OS keyring, so a process that can read it and the vault files decrypts every secret. A plaintext identity, which only the operator's config can enable, leaves the secrets readable by anything that reads the files |
+| **Same-user process** | **Not protected on Linux and Windows:** any process of your user can read an unlocked Secret Service or Credential Manager. On macOS another program that reads an item triggers a prompt naming that program; **Always Allow** removes the protection for it | On Linux and Windows the same exposure: the vault identity sits in the same OS keyring, so a process that can read it and the vault files decrypts every secret. On macOS reading the identity needs the keychain password, which does not stop a process that starts or injects into keylatch itself. A plaintext identity, which only the operator's config can enable, leaves the secrets readable by anything that reads the files |
 | **Per-read presence prompt** | None | None for secrets; on macOS the OS asks for the login keychain password before any process, Keylatch included, reads the vault identity |
 | **Sync, sharing, recovery** | None. A config backup does not hold the values; losing the machine or the keychain loses them | None, for the same reason |
-| **Unsigned macOS builds** | Each upgrade asks once per item for keychain access, because the access list follows the code signature; `keylatch doctor --fix` re-owns the items | The identity is prompted on every read anyway, so an upgrade changes nothing for it |
+| **Unsigned macOS builds** | Each upgrade asks once per item for keychain access, because the access list follows the code signature; `keylatch doctor --fix` re-owns the items | The identity is prompted on every read anyway, so an upgrade changes nothing for it; the old file key item of keyrings that record the key type `keychain` has the default access list and is not covered by that prompt |
 
 The guard denies an agent's direct reads of these stores (`security find-generic-password`, `secret-tool lookup` and the PowerShell credential commands), which raises the cost of a leak but does not stop a determined same-user process.
 

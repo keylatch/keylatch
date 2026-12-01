@@ -106,6 +106,9 @@ func TestMacOSPasswordPromptItemIsDeniedToItsCreator(t *testing.T) {
 	require.Equal(t, []string{it.Account}, accounts)
 }
 
+// This is the first check to run on a Mac: whether an entry created with an empty application list reads
+// back as an empty array (password-on-read) or as NULL (which reads as any application, so weakened) is
+// unverified, and so is the Protection of a plain item.
 func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
