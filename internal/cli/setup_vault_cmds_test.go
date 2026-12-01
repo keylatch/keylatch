@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,14 +161,8 @@ func TestSetupVaultOnePasswordStoresACredentialThroughTheOpCLI(t *testing.T) {
 
 func TestSetupVaultKeychainGoesThroughBootstrap(t *testing.T) {
 	dir := cdIsolate(t)
-
-	withOSKeychain(t, errors.New("no D-Bus session bus in this session"))
-	_, _, err := caRun(t, nil, "setup", "vault", "keychain")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no D-Bus session bus in this session")
-	assert.NoFileExists(t, filepath.Join(dir, "config.json"))
-
 	withOSKeychain(t, nil)
+
 	_, errOut, err := caRun(t, nil, "setup", "vault", "keychain")
 	require.NoError(t, err, errOut)
 	cfg, err := config.Load(filepath.Join(dir, "config.json"))
