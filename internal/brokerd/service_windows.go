@@ -2,9 +2,12 @@ package brokerd
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 )
 
 // IsWindowsService reports whether the process was started by the service
@@ -15,8 +18,14 @@ func IsWindowsService() bool {
 }
 
 // RunService runs fn as the Windows service name. fn's context ends when the
-// service control manager asks the service to stop.
+// service control manager asks the service to stop. A service has no console,
+// so its log goes to the Application event log under the service's name, where
+// an administrator reads it.
 func RunService(name string, fn func(ctx context.Context, args []string) error) error {
+	if l, err := eventlog.Open(name); err == nil {
+		defer func() { _ = l.Close() }()
+		slog.SetDefault(slog.New(slog.NewTextHandler(eventWriter{l}, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	}
 	return svc.Run(name, &serviceHandler{run: fn})
 }
 
@@ -45,16 +54,37 @@ func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeReques
 				cancel()
 				select {
 				case err := <-done:
-					_ = err // stopping: there is nowhere to report the daemon's exit error
+					if err != nil {
+						slog.Error("the service stopped with an error", "error", err)
+					}
 				case <-time.After(stopGrace):
 				}
 				return false, 0
 			}
 		case err := <-done:
 			if err != nil {
+				slog.Error("the service stopped with an error", "error", err)
 				return true, 1
 			}
 			return false, 0
 		}
 	}
+}
+
+// eventWriter writes each log line it is given as one event, at the level the
+// line names.
+type eventWriter struct{ l *eventlog.Log }
+
+func (w eventWriter) Write(p []byte) (int, error) {
+	line := strings.TrimSpace(string(p))
+	var err error
+	switch {
+	case strings.Contains(line, " level=ERROR "):
+		err = w.l.Error(1, line)
+	case strings.Contains(line, " level=WARN "):
+		err = w.l.Warning(1, line)
+	default:
+		err = w.l.Info(1, line)
+	}
+	return len(p), err
 }

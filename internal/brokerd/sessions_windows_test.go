@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
@@ -78,12 +80,48 @@ func TestScopeFollowsJobMembership(t *testing.T) {
 	}
 }
 
+// unreadableJobs makes the jobs of ids answer no question about their
+// processes until the test ends, as a job whose list cannot be read.
+func unreadableJobs(t *testing.T, j *winJobs, ids ...string) {
+	t.Helper()
+	// A process handle is not a job: every job query on it fails.
+	notAJob, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(os.Getpid())) //nolint:gosec // G115: a PID is non-negative
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.mu.Lock()
+	real := map[string]windows.Handle{}
+	for _, id := range ids {
+		job := j.handles[id]
+		real[id], job.h = job.h, notAJob
+		j.handles[id] = job
+	}
+	j.mu.Unlock()
+	t.Cleanup(func() {
+		j.mu.Lock()
+		for id, h := range real {
+			job := j.handles[id]
+			job.h = h
+			j.handles[id] = job
+		}
+		j.mu.Unlock()
+		_ = windows.CloseHandle(notAJob)
+	})
+}
+
+// A peer the broker may not open is tested against the pids its jobs list:
+// one they do not list is outside them. When no list can be read the peer
+// is unproven, and unproven is an agent of the user's session, never a host.
 func TestScopeFailsClosedWhenMembershipIsUnknown(t *testing.T) {
 	j, peer := newTestJobs(t)
 	if got := j.scope(testUID, 0x7ffffff0); got != "" {
 		t.Fatalf("without a session an unreadable peer has scope %q, want none", got)
 	}
 	register(t, j, peer, "session-one")
+	if got := j.scope(testUID, 0x7ffffff0); got != "" {
+		t.Fatalf("a peer its user's job does not list has scope %q, want none", got)
+	}
+	unreadableJobs(t, j, "session-one")
 	if got := j.scope(testUID, 0x7ffffff0); got != jobScope(testUID, "session-one") {
 		t.Fatalf("an unreadable peer of a user with a live session has scope %q, want the session's", got)
 	}
@@ -221,6 +259,7 @@ func TestUnprovenPeerFallsBackToTheFirstSession(t *testing.T) {
 	j, peer := newTestJobs(t)
 	register(t, j, peer, "session-b")
 	register(t, j, peer, "session-a")
+	unreadableJobs(t, j, "session-a", "session-b")
 	if got := j.scope(testUID, 0x7ffffff0); got != jobScope(testUID, "session-a") {
 		t.Fatalf("the fallback scope is %q, want the first session by id", got)
 	}

@@ -310,7 +310,7 @@ func TestWindowsCallerComesFromTheConnectionToken(t *testing.T) {
 func TestWindowsServiceOnlyConnection(t *testing.T) {
 	r := newWinSvcRig(t)
 	r.enroll(t, "probe.service")
-	sys := &fakeWinSys{pid: 700, session: 0, proc: &fakeWinProc{sid: ServiceSID("probe"), start: "1337", exe: r.exe}}
+	sys := &fakeWinSys{pid: 700, session: 0, proc: &fakeWinProc{sid: ServiceSID("probe"), start: "1337", exe: r.exe}, tokSID: ServiceSID("probe")}
 	user := ServiceSID("probe")
 	ask := func(frame any) string {
 		t.Helper()

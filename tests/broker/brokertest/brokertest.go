@@ -384,6 +384,10 @@ func logServiceState(t *testing.T) {
 			{"sc.exe", "qc", "keylatch"},
 			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
 				`foreach ($log in 'System', 'Application') { Get-WinEvent -LogName $log -MaxEvents 2000 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'keylatch' } | Select-Object -First 20 | Format-List TimeCreated, ProviderName, Message }`},
+			// The broker and the helper log to the Application log under their
+			// service names; the line they logged is the event's data.
+			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
+				`Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='keylatch' or @Name='keylatch-prompt']]]" -MaxEvents 100 -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.ProviderName, (($_.Properties | ForEach-Object { $_.Value }) -join ' ') }`},
 		}
 	default:
 		cmds = [][]string{
