@@ -93,7 +93,7 @@ func openAgentJob(name string) (windows.Handle, error) {
 	if err != nil {
 		return 0, err
 	}
-	r, _, callErr := procOpenJobObject.Call(jobObjectAssignProcess, 0, uintptr(unsafe.Pointer(n)))
+	r, _, callErr := procOpenJobObject.Call(jobObjectAssignProcess, 0, uintptr(unsafe.Pointer(n))) //nolint:gosec // G103: a pointer converted inside the Call expression, as syscall requires
 	if r == 0 {
 		return 0, fmt.Errorf("open the broker's job object %s: %w", name, callErr)
 	}
@@ -127,7 +127,7 @@ func joinAndResume(job windows.Handle, pid int) error {
 		return fmt.Errorf("assign the agent to the broker's job object: %w", err)
 	}
 	if r, _, _ := procNtResumeProcess.Call(uintptr(proc)); r != 0 {
-		return fmt.Errorf("resume the agent process: NTSTATUS %#x", uint32(r))
+		return fmt.Errorf("resume the agent process: NTSTATUS %#x", r)
 	}
 	return nil
 }
