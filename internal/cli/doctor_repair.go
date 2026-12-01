@@ -20,16 +20,21 @@ import (
 // external CLI not installed) have no safe automated fix, and "repairing"
 // them would mean guessing user intent.
 var repairableChecks = map[string]string{
-	"keychain.items": "Move and re-own Keylatch's keychain items for this binary (one macOS prompt per item)?",
+	"keychain.items":          "Move and re-own Keylatch's keychain items for this binary (one macOS prompt per item)?",
+	"keychain.vault_identity": "Protect the vault identity with the login keychain password (one macOS prompt per item)?",
 }
 
 // repairs runs the repair of one check; the keys match repairableChecks.
 var repairs = map[string]func(ctx context.Context, stdout, stderr io.Writer, env llmcontext.Lookup) error{
-	"keychain.items": repairKeychainItems,
+	"keychain.items":          repairKeychainItems,
+	"keychain.vault_identity": repairVaultIdentity,
 }
 
-// identityStoreForRepair is replaced in tests.
-var identityStoreForRepair = kek.DefaultIdentityStore
+// identityStoreForRepair and protectVaultIdentities are replaced in tests.
+var (
+	identityStoreForRepair = kek.DefaultIdentityStore
+	protectVaultIdentities = kek.ProtectVaultIdentities
+)
 
 // runDoctorRepair implements `keylatch doctor --fix`: it runs the repairs of
 // repairableChecks and prints the check's own Fix hint for everything else.
@@ -126,7 +131,8 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 		fmt.Fprintf(stdout, "  moved gateway credential %s\n", name)
 	}
 
-	for _, svc := range []string{oskeystore.ServiceSecret, oskeystore.ServiceVaultIdentity, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential} {
+	// The vault identity items are not re-owned here: the plain store would re-create them without the keychain password.
+	for _, svc := range []string{oskeystore.ServiceSecret, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential} {
 		accounts, err := store.List(ctx, svc)
 		if err != nil {
 			fail("list "+svc, err)
@@ -145,4 +151,20 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 		}
 	}
 	return errors.Join(failed...)
+}
+
+// repairVaultIdentity moves the vault identity into the item macOS protects with the keychain password
+// and re-creates one whose password requirement was removed.
+func repairVaultIdentity(ctx context.Context, stdout, stderr io.Writer, _ llmcontext.Lookup) error {
+	n, err := protectVaultIdentities(ctx)
+	if n > 0 {
+		fmt.Fprintf(stdout, "  protected %d vault identity item(s)\n", n)
+	}
+	if errors.Is(err, oskeystore.ErrDenied) {
+		err = fmt.Errorf("%w; run `keylatch doctor --fix` from Terminal on this Mac, not over SSH", err)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "  protect the vault identity: %v\n", err)
+	}
+	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -21,18 +22,23 @@ const (
 	keychainItemsFix = "Run `keylatch doctor --fix` from Terminal on this Mac."
 )
 
-// openOSKeystore, keychainItemsApply and probeNeedsSelection are replaced in tests.
+// openOSKeystore, openPasswordPromptStore, keychainItemsApply and probeNeedsSelection are replaced in tests.
 var (
-	openOSKeystore     = oskeystore.Default
-	keychainItemsApply = func() bool { return runtime.GOOS == "darwin" }
+	openOSKeystore          = oskeystore.Default
+	openPasswordPromptStore = oskeystore.PasswordPromptStore
+	keychainItemsApply      = func() bool { return runtime.GOOS == "darwin" }
 	// Where the store is the Secret Service, probing connects to the session bus and may start the service.
 	probeNeedsSelection = func() bool { return runtime.GOOS != "darwin" && runtime.GOOS != "windows" }
 )
 
-// keychainItemServices are the services whose items keylatch keeps in the OS keychain.
+// keychainItemServices are the services whose items keylatch keeps in the OS keychain and may re-create
+// through the plain store. The vault identity services are left out: re-creating that item through the plain
+// store would drop the keychain password it requires; keychain.vault_identity looks after it.
 var keychainItemServices = []string{
-	oskeystore.ServiceSecret, oskeystore.ServiceVaultIdentity, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential,
+	oskeystore.ServiceSecret, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential,
 }
+
+var vaultIdentityAccount = regexp.MustCompile(`^vault-[0-9a-f]{16}$`)
 
 // selectedBackend returns the canonical name of the configured backend, or "".
 func selectedBackend(env llmcontext.Lookup) string {
@@ -139,6 +145,75 @@ func checkKeychainItems() Check {
 		}
 		if len(problems) == 0 {
 			st.Detail = "keychain items are in place and readable by this binary"
+			return st
+		}
+		st.Warn = true
+		st.Detail = strings.Join(problems, "; ")
+		st.Fix = keychainItemsFix
+		return st
+	}
+}
+
+// checkKeychainVaultIdentity reports, with metadata only, whether macOS asks for the keychain password
+// before it releases the vault identity, and whether any copy of it sits in an unprotected item.
+func checkKeychainVaultIdentity() Check {
+	return func(ctx context.Context) Status {
+		st := Status{Name: "keychain.vault_identity", Section: "backends", OK: true, Tags: []string{"backend", "keychain"}}
+		if !keychainItemsApply() {
+			st.Detail = "not applicable on this platform"
+			return st
+		}
+		plain, err := openOSKeystore()
+		if err != nil {
+			st.Detail = "OS keychain unavailable here: " + err.Error()
+			return st
+		}
+		protected, err := openPasswordPromptStore()
+		if err != nil {
+			st.Detail = "OS keychain unavailable here: " + err.Error()
+			return st
+		}
+		held, err := protected.List(ctx, oskeystore.ServiceProtectedVaultIdentity)
+		if err != nil {
+			st.Detail = "cannot list the keychain: " + err.Error()
+			return st
+		}
+		var problems []string
+		counts := map[oskeystore.Protection]int{}
+		for _, a := range held {
+			p, err := oskeystore.ProtectionOf(ctx, protected, oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: a})
+			if err != nil {
+				p = oskeystore.ProtectionUnknown
+			}
+			counts[p]++
+		}
+		for _, p := range []oskeystore.Protection{oskeystore.ProtectionWeakened, oskeystore.ProtectionDefault, oskeystore.ProtectionUnknown} {
+			if counts[p] > 0 {
+				problems = append(problems, fmt.Sprintf("%d vault identity item(s) are %s", counts[p], p))
+			}
+		}
+		for _, svc := range []string{oskeystore.ServiceVaultIdentity, oskeystore.LegacyServiceVaultKEK} {
+			accounts, err := plain.List(ctx, svc)
+			if err != nil {
+				st.Detail = "cannot list the keychain: " + err.Error()
+				return st
+			}
+			n := 0
+			for _, a := range accounts {
+				if svc == oskeystore.ServiceVaultIdentity || vaultIdentityAccount.MatchString(a) {
+					n++
+				}
+			}
+			if n > 0 {
+				problems = append(problems, fmt.Sprintf("%d vault identity not protected by macOS under %s", n, svc))
+			}
+		}
+		if len(problems) == 0 {
+			if counts[oskeystore.ProtectionPasswordOnRead] == 0 {
+				st.Detail = "no vault identity in the macOS keychain"
+				return st
+			}
+			st.Detail = fmt.Sprintf("%d vault identity item(s): %s (enforced by macOS)", counts[oskeystore.ProtectionPasswordOnRead], oskeystore.ProtectionPasswordOnRead)
 			return st
 		}
 		st.Warn = true

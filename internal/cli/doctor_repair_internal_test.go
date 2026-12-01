@@ -132,10 +132,75 @@ func TestRunDoctorRepair_ConfirmedRepairRerunsDoctor(t *testing.T) {
 	assert.NotEqual(t, report, got, "the report is the fresh doctor run")
 }
 
-func TestRepairableChecks_OnlyKeychainItems(t *testing.T) {
-	assert.Len(t, repairableChecks, 1)
+func TestRepairableChecks_OnlyKeychainChecks(t *testing.T) {
+	assert.Len(t, repairableChecks, 2)
 	assert.Contains(t, repairableChecks["keychain.items"], "Move and re-own Keylatch's keychain items for this binary (one macOS prompt per item)?")
 	assert.Contains(t, repairs, "keychain.items")
+	assert.Equal(t, "Protect the vault identity with the login keychain password (one macOS prompt per item)?", repairableChecks["keychain.vault_identity"])
+	assert.Contains(t, repairs, "keychain.vault_identity")
+}
+
+func TestRepairVaultIdentity(t *testing.T) {
+	prev := protectVaultIdentities
+	t.Cleanup(func() { protectVaultIdentities = prev })
+
+	protectVaultIdentities = func(context.Context) (int, error) { return 2, nil }
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, repairVaultIdentity(context.Background(), &stdout, &stderr, noEnv))
+	assert.Contains(t, stdout.String(), "protected 2 vault identity item(s)")
+
+	protectVaultIdentities = func(context.Context) (int, error) { return 0, oskeystore.ErrDenied }
+	stdout.Reset()
+	err := repairVaultIdentity(context.Background(), &stdout, &stderr, noEnv)
+	require.ErrorIs(t, err, oskeystore.ErrDenied)
+	assert.Contains(t, stderr.String(), "from Terminal on this Mac, not over SSH")
+	assert.Empty(t, stdout.String())
+
+	protectVaultIdentities = func(context.Context) (int, error) { return 0, errors.New("boom") }
+	stderr.Reset()
+	require.EqualError(t, repairVaultIdentity(context.Background(), &stdout, &stderr, noEnv), "boom")
+	assert.Contains(t, stderr.String(), "protect the vault identity: boom")
+}
+
+// setRecorder records the services written through the plain store.
+type setRecorder struct {
+	oskeystore.Store
+	sets []string
+}
+
+func (r *setRecorder) Set(ctx context.Context, service, account string, value []byte) error {
+	r.sets = append(r.sets, service)
+	return r.Store.Set(ctx, service, account, value)
+}
+
+func (r *setRecorder) Readable(ctx context.Context, service, account string) error {
+	return oskeystore.Readable(ctx, r.Store, oskeystore.Item{Service: service, Account: account})
+}
+
+func TestRepairKeychainItems_NeverRecreatesAnIdentityThroughThePlainStore(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	rec := &setRecorder{Store: f}
+	withKeystore(t, rec)
+	env, _ := repairEnv(t)
+	protected := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0123456789abcdef"}
+	plain := oskeystore.Item{Service: oskeystore.ServiceVaultIdentity, Account: "vault-0123456789abcdef"}
+	for _, it := range []oskeystore.Item{protected, plain} {
+		require.NoError(t, f.Set(ctx, it.Service, it.Account, []byte("v")))
+		f.Foreign(it)
+	}
+	f.PromptOnRead(protected)
+	rec.sets = nil
+
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, repairKeychainItems(ctx, &stdout, &stderr, env))
+	assert.Empty(t, rec.sets, "nothing was written through the plain store")
+	assert.ErrorIs(t, f.Readable(ctx, protected.Service, protected.Account), oskeystore.ErrDenied)
+	assert.ErrorIs(t, f.Readable(ctx, plain.Service, plain.Account), oskeystore.ErrDenied)
+	p, err := oskeystore.ProtectionOf(ctx, f, protected)
+	require.NoError(t, err)
+	assert.Equal(t, oskeystore.ProtectionPasswordOnRead, p)
+	assert.Zero(t, f.Prompts())
 }
 
 type countingIdentityStore struct {
