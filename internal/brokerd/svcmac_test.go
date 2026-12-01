@@ -755,7 +755,7 @@ func newMacBindRig(t *testing.T) *macBindRig {
 		Unit: "worker.service", SHA256: info.SHA256, ExecStart: info.ExecStart, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256,
 		Account: info.Account, AccountUID: info.AccountUID, CodeRequirement: info.CodeRequirement,
 	}
-	if err := r.h.srv.services().put(Enrollment{Connection: "app-db", Scope: "system", Owner: 501, Units: []unitRecord{r.rec}}); err != nil {
+	if err := r.h.srv.services().put(Enrollment{Connection: "app-db", Scope: "system", Owner: 501, Units: []unitRecord{r.rec}}, false); err != nil {
 		t.Fatal(err)
 	}
 	r.ok = func(_ []byte, req string) error { r.asked = append(r.asked, req); return nil }
@@ -839,7 +839,7 @@ func TestBindMacService(t *testing.T) {
 		info := r.units.info["worker.service"]
 		info.CodeRequirement = ""
 		r.units.info["worker.service"] = info
-		if err := r.h.srv.services().put(Enrollment{Connection: "app-db", Scope: "system", Owner: 501, Units: []unitRecord{r.rec}}); err != nil {
+		if err := r.h.srv.services().put(Enrollment{Connection: "app-db", Scope: "system", Owner: 501, Units: []unitRecord{r.rec}}, false); err != nil {
 			t.Fatal(err)
 		}
 		r.ok = func([]byte, string) error { t.Fatal("a requirement was checked for a service with none"); return nil }

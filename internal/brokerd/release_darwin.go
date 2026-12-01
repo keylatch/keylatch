@@ -11,6 +11,10 @@ import (
 	"github.com/keylatch/keylatch/internal/control"
 )
 
+// capabilityBound: a release names its service by account and program,
+// not by a capability, so each enrolled unit stands alone.
+const capabilityBound = false
+
 // platformUnits is the service manager the broker asks about enrolled
 // services: the accounts, LaunchDaemons and programs of macOS.
 func platformUnits() UnitInspector { return newMacInspector() }

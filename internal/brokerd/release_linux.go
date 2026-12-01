@@ -11,6 +11,11 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 )
 
+// capabilityBound: a release proves its enrollment with the capability
+// sealed for the units, so the units of an enrollment share one and
+// enrolling again replaces them all.
+const capabilityBound = true
+
 // platformUnits is the service manager the broker asks about enrolled units.
 func platformUnits() UnitInspector { return systemctlInspector{} }
 
