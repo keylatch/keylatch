@@ -181,7 +181,11 @@ func (s macSvc) answer(t *testing.T) string {
 // restart runs the service again and returns its new answer.
 func (s macSvc) restart(t *testing.T, b *brokertest.Broker) string {
 	t.Helper()
-	_ = os.Remove(s.out)
+	// The answer of the previous run must go, or it would be read as this
+	// run's; the directory is root's.
+	if res := b.Privileged(t, "rm", "-f", s.out); res.Code != 0 {
+		t.Fatalf("remove the previous answer of %s: %s", s.name, res.Output())
+	}
 	if res := b.Privileged(t, "launchctl", "kickstart", "-k", "system/"+s.label()); res.Code != 0 {
 		t.Fatalf("start %s: %s", s.name, res.Output())
 	}
