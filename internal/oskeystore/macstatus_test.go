@@ -73,3 +73,21 @@ func TestCheckNames(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestApprovalAdvice(t *testing.T) {
+	if got := ApprovalAdvice("darwin"); !strings.Contains(got, "macOS login session") {
+		t.Fatal(got)
+	}
+	for _, goos := range []string{"linux", "freebsd", "windows"} {
+		got := ApprovalAdvice(goos)
+		if strings.Contains(got, "macOS") || strings.Contains(got, "Mac") {
+			t.Fatalf("%s: %q", goos, got)
+		}
+	}
+	if got := ApprovalAdvice("linux"); !strings.Contains(got, "Secret Service") || !strings.Contains(got, "locked") {
+		t.Fatal(got)
+	}
+	if got := ApprovalAdvice("windows"); !strings.Contains(got, "Credential Manager") {
+		t.Fatal(got)
+	}
+}

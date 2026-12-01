@@ -224,7 +224,7 @@ func gatewayCredentialErr(name string, err error) error {
 	case errors.Is(err, oskeystore.ErrNotFound):
 		return fmt.Errorf("no keychain item for backend credential %s; store it as shown in %s", name, credentialDoc)
 	case errors.Is(err, oskeystore.ErrDenied):
-		return fmt.Errorf("the keychain needs approval to read backend credential %s: approve the prompt in the macOS login session (not over SSH), or run `keylatch doctor --fix` from Terminal on this Mac", name)
+		return fmt.Errorf("the keychain needs approval to read backend credential %s: %s", name, oskeystore.ApprovalAdvice(runtime.GOOS))
 	}
 	return fmt.Errorf("read backend credential %s from the keychain: %w", name, err)
 }

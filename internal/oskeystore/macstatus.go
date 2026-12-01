@@ -29,6 +29,17 @@ func osStatusError(op string, status int) error {
 	return fmt.Errorf("oskeystore: macOS keychain %s failed (OSStatus %d)", op, status)
 }
 
+// ApprovalAdvice tells the user how to resolve an ErrDenied on the given GOOS.
+func ApprovalAdvice(goos string) string {
+	switch goos {
+	case "darwin":
+		return "approve the prompt in the macOS login session (not over SSH), or run `keylatch doctor --fix` from Terminal on this Mac"
+	case "windows":
+		return "Windows Credential Manager refused access; run keylatch as the Windows user that stored the item"
+	}
+	return "the Secret Service prompt was dismissed or the collection is locked; unlock it in the desktop session and retry"
+}
+
 // keychainLabel names an item in the label the user sees in prompts and Keychain Access.
 func keychainLabel(service, account string) string {
 	use := "item"

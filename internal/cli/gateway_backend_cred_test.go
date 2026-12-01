@@ -252,7 +252,7 @@ func TestGatewayCredential_Refusals(t *testing.T) {
 	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceGatewayCredential, Account: "foreign"})
 	_, err = gatewayCredential(ctx, "foreign")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "approve the prompt in the macOS login session")
+	assert.Contains(t, err.Error(), oskeystore.ApprovalAdvice(runtime.GOOS))
 
 	f.FailNext("list", errors.New("boom"))
 	_, err = gatewayCredential(ctx, "x")
