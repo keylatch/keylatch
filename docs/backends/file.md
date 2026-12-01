@@ -68,7 +68,7 @@ memory for its lifetime; the gateway holds it for as long as it runs. A command 
 older identity asks once more, for the read-back. The prompt appears in the macOS login session
 only: over SSH the vault cannot be opened, so run `keylatch doctor --fix` or any keylatch command
 once at the Mac, or move the key off the keychain with `keylatch config keys rotate --to passphrase`
-from there. Setup run without a login session cannot read the new item back; it removes the item
+from there. A failed or cancelled prompt at setup, or no login session, means the new item cannot be read back; setup removes the item
 and, from a terminal, asks for a passphrase instead.
 Keylatch reads the identity only from an item that still asks for the password. If the item was
 created by something else, or its requirement was removed (for example in Keychain Access), Keylatch
