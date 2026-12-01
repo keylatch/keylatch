@@ -46,7 +46,7 @@ func keychainLabel(service, account string) string {
 	switch service {
 	case ServiceSecret:
 		use = "secret"
-	case ServiceVaultIdentity:
+	case ServiceVaultIdentity, ServiceProtectedVaultIdentity:
 		use = "vault identity"
 	case ServiceFileKEK:
 		use = "file key"
@@ -67,4 +67,18 @@ func packedAccounts(b []byte) []string {
 		}
 	}
 	return out
+}
+
+// classifyProtection turns the decrypt entries of an access list into a Protection: how many there are,
+// how many ask for the keychain password and how many trust any application.
+func classifyProtection(service string, entries, prompting, anyApp int) Protection {
+	switch {
+	case entries == 0:
+		return ProtectionUnknown
+	case prompting == entries && anyApp == 0:
+		return ProtectionPasswordOnRead
+	case prompting > 0 || anyApp > 0 || service == ServiceProtectedVaultIdentity:
+		return ProtectionWeakened
+	}
+	return ProtectionDefault
 }

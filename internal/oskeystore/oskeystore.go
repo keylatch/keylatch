@@ -27,10 +27,12 @@ var (
 )
 
 const (
-	ServiceSecret            = "dev.keylatch.secret" //nolint:gosec // G101: a service name, not a secret
-	ServiceVaultIdentity     = "dev.keylatch.vault-identity"
-	ServiceFileKEK           = "dev.keylatch.file-kek"
-	ServiceGatewayCredential = "dev.keylatch.gateway-credential" //nolint:gosec // G101: a service name, not a secret
+	ServiceSecret        = "dev.keylatch.secret" //nolint:gosec // G101: a service name, not a secret
+	ServiceVaultIdentity = "dev.keylatch.vault-identity"
+	// ServiceProtectedVaultIdentity holds the macOS vault identity in an item the OS only releases after the keychain password.
+	ServiceProtectedVaultIdentity = "dev.keylatch.protected-vault-identity"
+	ServiceFileKEK                = "dev.keylatch.file-kek"
+	ServiceGatewayCredential      = "dev.keylatch.gateway-credential" //nolint:gosec // G101: a service name, not a secret
 
 	// Items older releases created through the security tool; read only to move them.
 	LegacyServiceVaultKEK = "keylatch-vault-kek"
@@ -110,36 +112,44 @@ type Legacy struct {
 // Move copies from into to (overwriting), reads it back, compares in constant time,
 // then deletes from. A failed copy or check leaves from untouched; a failed delete returns ErrLegacyKept.
 func Move(ctx context.Context, s Store, to Item, from Legacy) error {
+	back, err := move(ctx, s, to, from)
+	zero(back)
+	return err
+}
+
+// move is Move that also returns the verified read-back, so a caller needs no second read of to.
+// The copy is returned with ErrLegacyKept too; the caller zeroes it.
+func move(ctx context.Context, s Store, to Item, from Legacy) ([]byte, error) {
 	if from.Store == s && from.Item == to {
-		return nil
+		return nil, nil
 	}
 	v, err := from.Store.Get(ctx, from.Item.Service, from.Item.Account)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer zero(v)
 	existed := !errors.Is(Readable(ctx, s, to), ErrNotFound)
 	if err := s.Set(ctx, to.Service, to.Account, v); err != nil {
-		return err
+		return nil, err
 	}
 	back, err := s.Get(ctx, to.Service, to.Account)
 	if err != nil {
 		dropUnverified(ctx, s, to, existed)
 		// ErrNotFound must not escape: GetOrMigrate would read it as "no legacy item here".
 		if errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("oskeystore: read back %s: %s", to.Service, err)
+			return nil, fmt.Errorf("oskeystore: read back %s: %s", to.Service, err)
 		}
-		return fmt.Errorf("oskeystore: read back %s: %w", to.Service, err)
+		return nil, fmt.Errorf("oskeystore: read back %s: %w", to.Service, err)
 	}
-	defer zero(back)
 	if subtle.ConstantTimeCompare(v, back) != 1 {
+		zero(back)
 		dropUnverified(ctx, s, to, existed)
-		return fmt.Errorf("oskeystore: read back of %s differs from the value written", to.Service)
+		return nil, fmt.Errorf("oskeystore: read back of %s differs from the value written", to.Service)
 	}
 	if err := from.Store.Delete(ctx, from.Item.Service, from.Item.Account); err != nil && !errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %v", ErrLegacyKept, err)
+		return back, fmt.Errorf("%w: %v", ErrLegacyKept, err)
 	}
-	return nil
+	return back, nil
 }
 
 // dropUnverified removes a target Move created and could not verify, so a later move retries the old item.
@@ -150,7 +160,8 @@ func dropUnverified(ctx context.Context, s Store, to Item, existed bool) {
 	}
 }
 
-// GetOrMigrate returns item; when it is missing it first moves the first legacy item that exists.
+// GetOrMigrate returns item; when it is missing it first moves the first legacy item that exists
+// and returns the verified copy of the move, without reading the target again.
 // ErrLegacyKept from the move is not an error for the read.
 func GetOrMigrate(ctx context.Context, s Store, item Item, legacy ...Legacy) ([]byte, error) {
 	v, err := s.Get(ctx, item.Service, item.Account)
@@ -158,14 +169,17 @@ func GetOrMigrate(ctx context.Context, s Store, item Item, legacy ...Legacy) ([]
 		return v, err
 	}
 	for _, l := range legacy {
-		err := Move(ctx, s, item, l)
+		back, err := move(ctx, s, item, l)
 		if errors.Is(err, ErrNotFound) {
 			continue
 		}
 		if err != nil && !errors.Is(err, ErrLegacyKept) {
 			return nil, err
 		}
-		return s.Get(ctx, item.Service, item.Account)
+		if back == nil {
+			return s.Get(ctx, item.Service, item.Account)
+		}
+		return back, nil
 	}
 	return nil, ErrNotFound
 }
@@ -260,6 +274,47 @@ func Readable(ctx context.Context, s Store, item Item) error {
 	v, err := s.Get(ctx, item.Service, item.Account)
 	zero(v)
 	return err
+}
+
+// Protection says how the OS guards an item's value, read from metadata only.
+type Protection string
+
+const (
+	// ProtectionPasswordOnRead: the OS asks for the keychain password on every read, whichever process reads.
+	ProtectionPasswordOnRead Protection = "password-on-read"
+	// ProtectionDefault: the creating binary reads it without a prompt.
+	ProtectionDefault Protection = "default"
+	// ProtectionWeakened: the password requirement was removed, or any app may read.
+	ProtectionWeakened Protection = "weakened"
+	ProtectionUnknown  Protection = "unknown"
+)
+
+type protector interface {
+	Protection(ctx context.Context, service, account string) (Protection, error)
+}
+
+// ProtectionOf reports how item is guarded; a store that cannot tell reports ProtectionUnknown.
+// The value is never read and no prompt is shown.
+func ProtectionOf(ctx context.Context, s Store, item Item) (Protection, error) {
+	p, ok := s.(protector)
+	if !ok {
+		return ProtectionUnknown, nil
+	}
+	return p.Protection(ctx, item.Service, item.Account)
+}
+
+// PasswordPromptStore returns the macOS login keychain store whose items the OS only releases after the
+// keychain password, on every read. Set replaces an item by delete and add, so an old access list never survives.
+// Elsewhere it returns an *UnavailableError.
+func PasswordPromptStore() (Store, error) {
+	if err := e2eDisabled(); err != nil {
+		return nil, err
+	}
+	s, err := platformPasswordPrompt()
+	if err != nil {
+		return nil, asUnavailable(err)
+	}
+	return s, nil
 }
 
 // DataProtectionLegacy is the read-and-delete view of the macOS data protection keychain,

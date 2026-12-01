@@ -3,6 +3,7 @@ package oskeystore_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
@@ -450,5 +451,124 @@ func TestResumeReownFailures(t *testing.T) {
 	f.FailNext("get", errors.New("boom"))
 	if n, err := oskeystore.ResumeReown(ctx, f); err == nil || n != 0 {
 		t.Fatalf("Get failure: %d, %v", n, err)
+	}
+}
+
+func TestGetOrMigrateReadsTheTargetOnceAfterAMove(t *testing.T) {
+	f, l := seeded(t, "secret")
+	got, err := oskeystore.GetOrMigrate(ctx, f, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	// One read of the old item, one read-back of the new one; no further read.
+	if n := f.ValueReads(); n != 2 {
+		t.Fatalf("value reads = %d, want 2", n)
+	}
+}
+
+func TestGetOrMigrateReturnsTheCopyWhenTheOldItemStays(t *testing.T) {
+	f, l := seeded(t, "secret")
+	f.FailNext("delete", errors.New("locked"))
+	got, err := oskeystore.GetOrMigrate(ctx, f, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestGetOrMigrateAskedOncePerMoveOnAPromptingStore(t *testing.T) {
+	_, l := seeded(t, "secret")
+	p := oskeystoretest.NewPromptFake()
+	got, err := oskeystore.GetOrMigrate(ctx, p, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if p.Prompts() != 1 {
+		t.Fatalf("prompts = %d, want 1", p.Prompts())
+	}
+}
+
+func TestGetOrMigrateDeniedReadBackKeepsLegacyAndReturnsNothing(t *testing.T) {
+	f, l := seeded(t, "secret")
+	p := oskeystoretest.NewPromptFake()
+	p.DenyPrompts(true)
+	got, err := oskeystore.GetOrMigrate(ctx, p, target, l)
+	if !errors.Is(err, oskeystore.ErrDenied) || got != nil {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := f.Get(ctx, legacy.Service, legacy.Account); err != nil {
+		t.Fatalf("legacy lost: %v", err)
+	}
+	if accounts, _ := p.List(ctx, target.Service); len(accounts) != 0 {
+		t.Fatalf("unverified copy kept: %v", accounts)
+	}
+}
+
+func TestMoveFailedReadBackKeepsAnExistingTarget(t *testing.T) {
+	f, l := seeded(t, "new")
+	p := oskeystoretest.NewPromptFake()
+	if err := p.Set(ctx, target.Service, target.Account, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	p.DenyPrompts(true)
+	if err := oskeystore.Move(ctx, p, target, l); !errors.Is(err, oskeystore.ErrDenied) {
+		t.Fatalf("err = %v", err)
+	}
+	p.DenyPrompts(false)
+	got, err := p.Get(ctx, target.Service, target.Account)
+	if err != nil || string(got) != "new" {
+		// The prompting store replaces on Set, so the item holds the new value; what matters is that it stays.
+		t.Fatalf("target = %q, %v", got, err)
+	}
+	if _, err := f.Get(ctx, legacy.Service, legacy.Account); err != nil {
+		t.Fatalf("legacy lost: %v", err)
+	}
+}
+
+func TestProtectionOf(t *testing.T) {
+	f := oskeystoretest.NewFake()
+	if got, err := oskeystore.ProtectionOf(ctx, plainStore{f}, target); err != nil || got != oskeystore.ProtectionUnknown {
+		t.Fatalf("store that cannot tell: %q, %v", got, err)
+	}
+	_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+	if got, err := oskeystore.ProtectionOf(ctx, f, target); err != nil || got != oskeystore.ProtectionDefault {
+		t.Fatalf("plain item: %q, %v", got, err)
+	}
+	f.PromptOnRead(target)
+	if got, _ := oskeystore.ProtectionOf(ctx, f, target); got != oskeystore.ProtectionPasswordOnRead {
+		t.Fatalf("prompting item: %q", got)
+	}
+	f.SetProtection(target, oskeystore.ProtectionWeakened)
+	if got, _ := oskeystore.ProtectionOf(ctx, f, target); got != oskeystore.ProtectionWeakened {
+		t.Fatalf("set protection: %q", got)
+	}
+	if _, err := oskeystore.ProtectionOf(ctx, f, oskeystore.Item{Service: "x", Account: "y"}); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("missing item: %v", err)
+	}
+}
+
+// plainStore hides the optional methods of the store it wraps.
+type plainStore struct{ s oskeystore.Store }
+
+func (p plainStore) Name() string { return p.s.Name() }
+func (p plainStore) Get(c context.Context, svc, a string) ([]byte, error) {
+	return p.s.Get(c, svc, a)
+}
+func (p plainStore) Set(c context.Context, svc, a string, v []byte) error {
+	return p.s.Set(c, svc, a, v)
+}
+func (p plainStore) Delete(c context.Context, svc, a string) error        { return p.s.Delete(c, svc, a) }
+func (p plainStore) List(c context.Context, svc string) ([]string, error) { return p.s.List(c, svc) }
+
+func TestPasswordPromptStoreExistsOnlyOnMacOS(t *testing.T) {
+	s, err := oskeystore.PasswordPromptStore()
+	if runtime.GOOS == "darwin" && err == nil {
+		if s == nil {
+			t.Fatal("nil store")
+		}
+		return
+	}
+	var u *oskeystore.UnavailableError
+	if !errors.As(err, &u) || !errors.Is(err, oskeystore.ErrUnavailable) || u.Reason == "" {
+		t.Fatalf("err = %#v", err)
 	}
 }

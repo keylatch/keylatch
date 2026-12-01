@@ -86,3 +86,50 @@ func TestMacOSCodeSigningOfATestBinary(t *testing.T) {
 	// Go's linker ad-hoc signs arm64 binaries; amd64 test binaries are unsigned.
 	require.Contains(t, []oskeystore.SigningKind{oskeystore.SigningAdHoc, oskeystore.SigningUnsigned}, oskeystore.CodeSigning().Kind)
 }
+
+// Nothing here answers a prompt: a read that would ask fails instead, so the tests run unattended.
+func TestMacOSPasswordPromptItemIsDeniedToItsCreator(t *testing.T) {
+	plain, _ := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
+	require.ErrorIs(t, oskeystore.Readable(ctx, s, it), oskeystore.ErrDenied)
+	accounts, err := s.List(ctx, it.Service)
+	require.NoError(t, err)
+	require.Equal(t, []string{it.Account}, accounts)
+}
+
+func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
+	plain, _ := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	protected := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	open := oskeystore.Item{Service: "dev.keylatch.test", Account: "plain"}
+	require.NoError(t, s.Set(ctx, protected.Service, protected.Account, []byte("v")))
+	require.NoError(t, plain.Set(ctx, open.Service, open.Account, []byte("v")))
+
+	got, err := oskeystore.ProtectionOf(ctx, s, protected)
+	require.NoError(t, err)
+	require.Equal(t, oskeystore.ProtectionPasswordOnRead, got)
+	got, err = oskeystore.ProtectionOf(ctx, s, open)
+	require.NoError(t, err)
+	require.Equal(t, oskeystore.ProtectionDefault, got)
+	_, err = oskeystore.ProtectionOf(ctx, s, oskeystore.Item{Service: "dev.keylatch.test", Account: "none"})
+	require.ErrorIs(t, err, oskeystore.ErrNotFound)
+}
+
+func TestMacOSPasswordPromptSetReplacesAPlainItem(t *testing.T) {
+	plain, _ := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "swap"}
+	require.NoError(t, plain.Set(ctx, it.Service, it.Account, []byte("old")))
+	require.NoError(t, oskeystore.Readable(ctx, plain, it))
+
+	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("new")))
+	got, err := oskeystore.ProtectionOf(ctx, s, it)
+	require.NoError(t, err)
+	require.Equal(t, oskeystore.ProtectionPasswordOnRead, got)
+	require.ErrorIs(t, oskeystore.Readable(ctx, plain, it), oskeystore.ErrDenied)
+}

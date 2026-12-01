@@ -91,3 +91,29 @@ func TestApprovalAdvice(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestClassifyProtection(t *testing.T) {
+	for _, c := range []struct {
+		service                    string
+		entries, prompting, anyApp int
+		want                       Protection
+	}{
+		{ServiceProtectedVaultIdentity, 0, 0, 0, ProtectionUnknown},
+		{ServiceProtectedVaultIdentity, 2, 2, 0, ProtectionPasswordOnRead},
+		{ServiceProtectedVaultIdentity, 2, 1, 0, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 1, 1, 1, ProtectionWeakened},
+		{ServiceProtectedVaultIdentity, 1, 0, 0, ProtectionWeakened},
+		{ServiceVaultIdentity, 1, 0, 0, ProtectionDefault},
+		{ServiceVaultIdentity, 1, 0, 1, ProtectionWeakened},
+	} {
+		if got := classifyProtection(c.service, c.entries, c.prompting, c.anyApp); got != c.want {
+			t.Errorf("%+v: got %q", c, got)
+		}
+	}
+}
+
+func TestPasswordPromptLabel(t *testing.T) {
+	if got := keychainLabel(ServiceProtectedVaultIdentity, "vault-1"); got != "Keylatch: vault identity vault-1" {
+		t.Fatalf("label = %q", got)
+	}
+}
