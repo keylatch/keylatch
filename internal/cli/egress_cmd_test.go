@@ -196,3 +196,14 @@ func TestEgressRunsInProcess(t *testing.T) {
 		assert.Equal(t, control.RouteLocal, control.RouteOf(args[0], args[1:]), args)
 	}
 }
+
+func TestEgressServeHostFailuresAreNotUsageErrors(t *testing.T) {
+	dir := egressDir(t)
+	capturedAudit(t)
+	err := runEgress(t.Context(), &lockedBuffer{}, "serve", "--policy", egressPolicy(t, dir),
+		"--listen", "unix:"+filepath.Join(dir, "missing", "l.sock"), "--control", "unix:"+filepath.Join(dir, "c.sock"))
+	require.Error(t, err)
+	assert.Equal(t, exitcode.RuntimeNotAvailable, exitCodeOf(t, err))
+	_, statErr := os.Stat(filepath.Join(dir, "c.sock"))
+	assert.True(t, os.IsNotExist(statErr))
+}

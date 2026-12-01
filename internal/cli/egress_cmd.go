@@ -80,17 +80,19 @@ suspended. Needs Linux or macOS.`,
 			}
 			defer cleanup()
 
+			// Signals count from here on, so one during start-up still removes the sockets.
+			ctx, stop := signal.NotifyContext(c.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
 			srv, err := session.New(session.Options{Policy: pol, Listen: listenPath, Control: controlPath, Audit: audit.AsEmitter(l)})
 			if err != nil {
-				return NewUsageError("egress serve: %v", err)
+				// The flags and the policy already passed, so what is left is the host: sockets, credential files, audit.
+				return NewRuntimeNotAvailable("egress serve: %v", err)
 			}
 			out := c.OutOrStdout()
 			if err := writeJSONLine(out, map[string]any{"event": "ready", "session": srv.ID(), "expires_at": srv.ExpiresAt()}); err != nil {
 				srv.Close("output closed")
 				return err
 			}
-			ctx, stop := signal.NotifyContext(c.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
 			stats := srv.Serve(ctx)
 			if err := writeJSONLine(out, stats); err != nil {
 				return err
