@@ -220,7 +220,7 @@ func (p *plantingStore) Readable(ctx context.Context, service, account string) e
 	err := p.Fake.Readable(ctx, service, account)
 	if service == kekItem.Service && !p.looked {
 		p.looked = true
-		_ = p.Fake.Set(ctx, service, account, []byte(p.value))
+		_ = p.Set(ctx, service, account, []byte(p.value))
 	}
 	return err
 }

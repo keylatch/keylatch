@@ -72,7 +72,7 @@ func TestMoveReadBackMismatchRemovesNewTarget(t *testing.T) {
 	_, l := seeded(t, "secret")
 	dst := &mismatchStore{Fake: oskeystoretest.NewFake()}
 	_ = oskeystore.Move(ctx, dst, target, l)
-	if _, err := dst.Fake.Get(ctx, target.Service, target.Account); !errors.Is(err, oskeystore.ErrNotFound) {
+	if _, err := dst.Get(ctx, target.Service, target.Account); !errors.Is(err, oskeystore.ErrNotFound) {
 		t.Fatalf("unverified target left: %v", err)
 	}
 }
@@ -84,7 +84,7 @@ func TestMoveReadBackMismatchKeepsExistingTarget(t *testing.T) {
 	if err := oskeystore.Move(ctx, dst, target, l); err == nil {
 		t.Fatal("mismatch accepted")
 	}
-	if _, err := dst.Fake.Get(ctx, target.Service, target.Account); err != nil {
+	if _, err := dst.Get(ctx, target.Service, target.Account); err != nil {
 		t.Fatalf("existing target lost: %v", err)
 	}
 }
