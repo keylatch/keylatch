@@ -21,9 +21,21 @@ var (
 )
 
 // useKeystore serves f as the plain store and returns the fake that serves as the password-on-read store.
+// resetHeldIdentities forgets the identities the process holds, so tests do not see each other's.
+func resetHeldIdentities() {
+	heldIdentities.Lock()
+	defer heldIdentities.Unlock()
+	for a := range heldIdentities.byAccount {
+		dropHeldLocked(a)
+	}
+}
+
+// useKeystore opens f as the plain store and returns its password-on-read view; both share one keychain.
 func useKeystore(t *testing.T, f *oskeystoretest.Fake) *oskeystoretest.Fake {
 	t.Helper()
-	protected := oskeystoretest.NewPromptFake()
+	protected := f.PromptView()
+	resetHeldIdentities()
+	t.Cleanup(resetHeldIdentities)
 	prev, prevPrompt := openOSKeystore, openPasswordPromptStore
 	openOSKeystore = func() (oskeystore.Store, error) { return f, nil }
 	openPasswordPromptStore = func() (oskeystore.Store, error) { return protected, nil }
@@ -132,8 +144,11 @@ func TestMigrateLegacyKeychain(t *testing.T) {
 	assert.Equal(t, 1, protected.Prompts(), "one read-back of the protected item")
 	_, err = protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, vault)
 	require.NoError(t, err)
-	_, err = f.Get(bg, oskeystore.ServiceProtectedVaultIdentity, vault)
-	assert.ErrorIs(t, err, oskeystore.ErrNotFound, "the identity never lands in the plain store")
+	got, err := oskeystore.ProtectionOf(bg, f, oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: vault})
+	require.NoError(t, err)
+	assert.Equal(t, oskeystore.ProtectionPasswordOnRead, got, "the identity is never created with a default access list")
+	_, err = f.Get(bg, oskeystore.ServiceVaultIdentity, vault)
+	assert.ErrorIs(t, err, oskeystore.ErrNotFound)
 	_, err = f.Get(bg, kekItem.Service, kekItem.Account)
 	require.NoError(t, err, "the file key stays in the plain store")
 	left, err := f.List(bg, oskeystore.LegacyServiceVaultKEK)
@@ -162,7 +177,8 @@ func TestMigrateLegacyKeychain_DeniedPromptKeepsTheOldIdentityAndDropsTheCopy(t 
 	assert.Empty(t, held)
 }
 
-func TestMigrateLegacyKeychain_NoProtectedStoreLeavesTheIdentity(t *testing.T) {
+// Where the OS has no password-protected store (Linux, Windows) the identity keeps moving to the plain service.
+func TestMigrateLegacyKeychain_WithoutAProtectedStoreTheIdentityMovesToThePlainService(t *testing.T) {
 	const vault = "vault-0123456789abcdef"
 	f := oskeystoretest.NewFake()
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, vault, keyText)
@@ -171,7 +187,24 @@ func TestMigrateLegacyKeychain_NoProtectedStoreLeavesTheIdentity(t *testing.T) {
 	openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "none"} }
 
 	moved, err := MigrateLegacyKeychain(bg, f)
-	require.ErrorIs(t, err, oskeystore.ErrUnavailable)
+	require.NoError(t, err)
+	assert.Equal(t, 2, moved)
+	_, err = f.Get(bg, oskeystore.ServiceVaultIdentity, vault)
+	assert.NoError(t, err)
+	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, vault)
+	assert.ErrorIs(t, err, oskeystore.ErrNotFound)
+}
+
+func TestMigrateLegacyKeychain_AFailingProtectedStoreLeavesTheIdentity(t *testing.T) {
+	const vault = "vault-0123456789abcdef"
+	f := oskeystoretest.NewFake()
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, vault, keyText)
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
+	useKeystore(t, f)
+	openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, errors.New("boom") }
+
+	moved, err := MigrateLegacyKeychain(bg, f)
+	require.ErrorContains(t, err, "boom")
 	assert.Equal(t, 1, moved, "the file key still moves")
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, vault)
 	assert.NoError(t, err)

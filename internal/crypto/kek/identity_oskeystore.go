@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sync"
 
@@ -22,9 +23,35 @@ const (
 	msgPasswordNeeded = "the vault identity needs the login keychain password, typed at this Mac; it cannot be asked over SSH: " +
 		"open the vault once at the Mac, or move the key with `keylatch config keys rotate --to passphrase` from there"
 	// A denied move into the protected item: the old copy is kept and nothing is returned from it.
-	msgNotYetProtected = "the vault identity is not yet protected by macOS; run any keylatch command once at the Mac, " +
-		"or `keylatch doctor --fix` from Terminal there"
+	msgNotYetProtected = "the vault identity is not yet protected by macOS; run `keylatch doctor --fix` from Terminal at the Mac"
+	// An item at the protected service that macOS would release without the password: never read.
+	msgWrongProtection = "the vault identity item in the macOS keychain does not ask for the keychain password, " +
+		"so it was not read; run `keylatch doctor --fix` from Terminal at the Mac"
 )
+
+// heldIdentities keeps an identity read from the protected item for the rest of the process, so one
+// process asks for the keychain password once however many stores it opens. The lock is held across a
+// read so concurrent loads share one prompt.
+var heldIdentities = struct {
+	sync.Mutex
+	byAccount map[string][]byte
+}{byAccount: map[string][]byte{}}
+
+// dropHeldLocked zeroes and forgets the identity of account; the caller holds heldIdentities.
+func dropHeldLocked(account string) {
+	zero(heldIdentities.byAccount[account])
+	delete(heldIdentities.byAccount, account)
+}
+
+var legacyKeptWarned sync.Once
+
+// warnLegacyKept says once per process that a migration left the old, unprotected copy in place.
+func warnLegacyKept(err error) {
+	legacyKeptWarned.Do(func() {
+		slog.Warn("an old copy of the vault identity is still in the keychain and readable without the keychain password; "+
+			"run `keylatch doctor --fix` from Terminal at the Mac, or delete the old item in Keychain Access", "error", err)
+	})
+}
 
 // osIdentityStore keeps the vault identity as one OS keychain item per account,
 // stored as the hex text earlier releases wrote.
@@ -34,12 +61,9 @@ type osIdentityStore struct {
 	service string
 	// legacy lists the items older releases kept this account in.
 	legacy func(account string) []oskeystore.Legacy
-	// prompting: every read of store asks for a password, so a value read is kept for the process
-	// and a denied read gets a message that says what to do.
+	// prompting: every read of store asks for a password, so an item is read only when macOS enforces that,
+	// a value read is kept for the process and a denied read gets a message that says what to do.
 	prompting bool
-
-	mu    sync.Mutex
-	cache map[string][]byte
 }
 
 func newSecretServiceIdentityStore() IdentityStore {
@@ -67,7 +91,6 @@ func newMacIdentityStore() IdentityStore {
 		service:   oskeystore.ServiceProtectedVaultIdentity,
 		legacy:    func(account string) []oskeystore.Legacy { return macOSLegacyIdentities(plain, account) },
 		prompting: true,
-		cache:     map[string][]byte{},
 	}
 }
 
@@ -99,16 +122,25 @@ func (s *osIdentityStore) Load(account string) ([]byte, error) {
 	if err := validAccount(account); err != nil {
 		return nil, err
 	}
-	// Held across the read so concurrent loads share one prompt.
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if held, ok := s.cache[account]; ok {
-		return slices.Clone(held), nil
+	heldIdentities.Lock()
+	defer heldIdentities.Unlock()
+	if s.prompting {
+		if held, ok := heldIdentities.byAccount[account]; ok {
+			return slices.Clone(held), nil
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
-	text, err := oskeystore.GetOrMigrate(ctx, s.store, s.item(account), s.legacies(account)...)
+	if s.prompting {
+		if err := s.requireProtected(ctx, account); err != nil {
+			return nil, err
+		}
+	}
+	text, kept, err := oskeystore.GetOrMigrateKept(ctx, s.store, s.item(account), s.legacies(account)...)
 	defer zero(text)
+	if kept != nil {
+		warnLegacyKept(kept)
+	}
 	if err != nil {
 		if errors.Is(err, oskeystore.ErrNotFound) {
 			return nil, ErrIdentityNotFound
@@ -120,9 +152,22 @@ func (s *osIdentityStore) Load(account string) ([]byte, error) {
 		return nil, err
 	}
 	if s.prompting {
-		s.cache[account] = slices.Clone(identity)
+		heldIdentities.byAccount[account] = slices.Clone(identity)
 	}
 	return identity, nil
+}
+
+// requireProtected refuses to read an item macOS would release without the keychain password: a default or
+// weakened item, or one whose state cannot be told. A missing item passes, so an older copy can move in.
+func (s *osIdentityStore) requireProtected(ctx context.Context, account string) error {
+	p, err := oskeystore.ProtectionOf(ctx, s.store, s.item(account))
+	switch {
+	case errors.Is(err, oskeystore.ErrNotFound), err == nil && p == oskeystore.ProtectionPasswordOnRead:
+		return nil
+	case err != nil:
+		return fmt.Errorf("%s: check the protection of the vault identity: %w", s.name, err)
+	}
+	return fmt.Errorf("%s: %s (it is %s)", s.name, msgWrongProtection, p)
 }
 
 // loadError explains a denied read. The item existing means the password was refused or cannot be
@@ -142,8 +187,13 @@ func (s *osIdentityStore) Store(account string, identity []byte) error {
 	if err := validAccount(account); err != nil {
 		return err
 	}
-	text := []byte(hex.EncodeToString(identity))
+	text := make([]byte, hex.EncodedLen(len(identity)))
+	hex.Encode(text, identity)
 	defer zero(text)
+	// A value held for this account is stale once the item is written; the next load reads the item itself.
+	heldIdentities.Lock()
+	defer heldIdentities.Unlock()
+	dropHeldLocked(account)
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
 	if err := s.store.Set(ctx, s.service, account, text); err != nil {
@@ -156,6 +206,11 @@ func (s *osIdentityStore) Delete(account string) error {
 	if err := validAccount(account); err != nil {
 		return err
 	}
+	// Forgotten first and again after the deletes, so a delete that fails midway never leaves a held copy.
+	heldIdentities.Lock()
+	defer heldIdentities.Unlock()
+	defer dropHeldLocked(account)
+	dropHeldLocked(account)
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
 	found := false
@@ -171,10 +226,6 @@ func (s *osIdentityStore) Delete(account string) error {
 		}
 		found = true
 	}
-	s.mu.Lock()
-	zero(s.cache[account])
-	delete(s.cache, account)
-	s.mu.Unlock()
 	if !found {
 		return ErrIdentityNotFound
 	}

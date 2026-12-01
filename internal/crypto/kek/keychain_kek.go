@@ -1,21 +1,19 @@
 package kek
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
+	"log/slog"
 	"slices"
-	"strings"
+	"sync"
 
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
 	"github.com/keylatch/keylatch/internal/oskeystore"
 )
-
-// vaultAccountPattern matches the accounts the vault identity uses under the legacy service.
-var vaultAccountPattern = regexp.MustCompile(`^vault-[0-9a-f]{16}$`)
 
 // keychainKEK wraps with a key held as an OS keychain item.
 type keychainKEK struct {
@@ -32,30 +30,44 @@ func KeychainKEK() (KEK, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
 	item := oskeystore.Item{Service: oskeystore.ServiceFileKEK, Account: oskeystore.FileKEKAccount}
-	text, err := oskeystore.GetOrMigrate(ctx, store, item)
+	text, kept, err := oskeystore.GetOrMigrateKept(ctx, store, item)
 	if errors.Is(err, oskeystore.ErrNotFound) {
 		legacy, lerr := legacyFileKEK(ctx, store)
 		if lerr != nil {
 			return nil, fmt.Errorf("%w: %v", ErrKEKUnavailable, lerr)
 		}
 		if len(legacy) > 0 {
-			text, err = oskeystore.GetOrMigrate(ctx, store, item, legacy...)
+			text, kept, err = oskeystore.GetOrMigrateKept(ctx, store, item, legacy...)
 		}
 	}
 	defer zero(text)
+	if kept != nil {
+		warnFileKeyKept(kept)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: keychain key: %v", ErrKEKUnavailable, err)
 	}
 	return newKeychainKEK(text)
 }
 
+var fileKeyKeptWarned sync.Once
+
+// warnFileKeyKept says once per process that a migration left the old copy of the file key in place.
+func warnFileKeyKept(err error) {
+	fileKeyKeptWarned.Do(func() {
+		slog.Warn("an old copy of the vault key is still in the keychain; run `keylatch doctor --fix` from Terminal at the Mac, "+
+			"or delete the old item in Keychain Access", "error", err)
+	})
+}
+
 func newKeychainKEK(text []byte) (KEK, error) {
-	hexKey := strings.TrimSpace(string(text))
+	hexKey := bytes.TrimSpace(text)
 	if len(hexKey) < 64 {
 		return nil, fmt.Errorf("%w: keychain key has unexpected length", ErrKEKUnavailable)
 	}
-	key, err := hex.DecodeString(hexKey[:64])
-	if err != nil {
+	key := make([]byte, 32)
+	if _, err := hex.Decode(key, hexKey[:64]); err != nil {
+		zero(key)
 		return nil, fmt.Errorf("%w: keychain key is not hex-encoded", ErrKEKUnavailable)
 	}
 	return &keychainKEK{wrappingKey: key}, nil
@@ -68,7 +80,7 @@ func legacyFileKEK(ctx context.Context, store oskeystore.Store) ([]oskeystore.Le
 	if err != nil {
 		return nil, err
 	}
-	candidates := slices.DeleteFunc(slices.Clone(accounts), func(a string) bool { return a == "" || vaultAccountPattern.MatchString(a) })
+	candidates := slices.DeleteFunc(slices.Clone(accounts), func(a string) bool { return a == "" || oskeystore.IsVaultIdentityAccount(a) })
 	switch len(candidates) {
 	case 0:
 		return nil, nil
@@ -79,7 +91,8 @@ func legacyFileKEK(ctx context.Context, store oskeystore.Store) ([]oskeystore.Le
 }
 
 // MigrateLegacyKeychain moves every item older releases left under the legacy vault key service:
-// vault identities to the protected identity item, the file key to its own item.
+// vault identities to the protected identity item (or the plain identity service where the OS has no
+// password-protected store), the file key to its own item.
 // It reports how many items now live under the current names; a failure on one item does not stop the rest.
 func MigrateLegacyKeychain(ctx context.Context, s oskeystore.Store) (moved int, err error) {
 	accounts, err := s.List(ctx, oskeystore.LegacyServiceVaultKEK)
@@ -88,19 +101,20 @@ func MigrateLegacyKeychain(ctx context.Context, s oskeystore.Store) (moved int, 
 	}
 	var errs []error
 	var fileKeys []string
-	var protected oskeystore.Store
+	var identities oskeystore.Store
+	var identityService string
 	for _, a := range accounts {
 		switch {
 		case a == "":
-		case vaultAccountPattern.MatchString(a):
-			if protected == nil {
-				if protected, err = openPasswordPromptStore(); err != nil {
+		case oskeystore.IsVaultIdentityAccount(a):
+			if identities == nil {
+				if identities, identityService, err = identityTarget(s); err != nil {
 					errs = append(errs, fmt.Errorf("move vault identity %q: %w", a, err))
 					continue
 				}
 			}
-			n, err := moveLegacy(ctx, protected,
-				oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: a},
+			n, err := moveLegacy(ctx, identities,
+				oskeystore.Item{Service: identityService, Account: a},
 				oskeystore.Legacy{Store: s, Item: oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: a}})
 			moved += n
 			if err != nil {
@@ -124,10 +138,24 @@ func MigrateLegacyKeychain(ctx context.Context, s oskeystore.Store) (moved int, 
 	return moved, errors.Join(errs...)
 }
 
-// ProtectVaultIdentities moves every vault identity kept in a plain login keychain item (the current
-// plain service and the legacy one) into the item macOS protects with the keychain password, and
-// re-creates protected items whose password requirement was removed. It reports how many identities
-// are now protected; a failure on one does not stop the rest.
+// identityTarget is where a legacy vault identity moves: the password-on-read store where the OS has
+// one, else the plain store under the plain identity service.
+func identityTarget(plain oskeystore.Store) (oskeystore.Store, string, error) {
+	protected, err := openPasswordPromptStore()
+	switch {
+	case errors.Is(err, oskeystore.ErrUnavailable):
+		return plain, oskeystore.ServiceVaultIdentity, nil
+	case err != nil:
+		return nil, "", err
+	}
+	return protected, oskeystore.ServiceProtectedVaultIdentity, nil
+}
+
+// ProtectVaultIdentities finishes interrupted re-owns of the vault identity, moves every vault identity
+// kept in a plain login keychain item (the current plain service and the legacy one) into the item macOS
+// protects with the keychain password, and re-creates protected items that no longer ask for it
+// (weakened, default or of unknown state). It reports how many identities are now protected; a failure on
+// one does not stop the rest.
 func ProtectVaultIdentities(ctx context.Context) (int, error) {
 	plain, err := openOSKeystore()
 	if err != nil {
@@ -139,6 +167,11 @@ func ProtectVaultIdentities(ctx context.Context) (int, error) {
 	}
 	var done int
 	var errs []error
+	resumed, err := oskeystore.ResumeReown(ctx, protected)
+	done += resumed
+	if err != nil {
+		errs = append(errs, fmt.Errorf("finish interrupted re-owns of the vault identity: %w", err))
+	}
 	for _, service := range []string{oskeystore.ServiceVaultIdentity, oskeystore.LegacyServiceVaultKEK} {
 		accounts, err := plain.List(ctx, service)
 		if err != nil {
@@ -146,7 +179,7 @@ func ProtectVaultIdentities(ctx context.Context) (int, error) {
 			continue
 		}
 		for _, a := range accounts {
-			if service == oskeystore.LegacyServiceVaultKEK && !vaultAccountPattern.MatchString(a) {
+			if service == oskeystore.LegacyServiceVaultKEK && !oskeystore.IsVaultIdentityAccount(a) {
 				continue
 			}
 			n, err := moveLegacy(ctx, protected,
@@ -165,7 +198,12 @@ func ProtectVaultIdentities(ctx context.Context) (int, error) {
 	}
 	for _, a := range held {
 		item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: a}
-		if p, err := oskeystore.ProtectionOf(ctx, protected, item); err != nil || p != oskeystore.ProtectionWeakened {
+		p, err := oskeystore.ProtectionOf(ctx, protected, item)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("check the protection of vault identity %q: %w", a, err))
+			continue
+		}
+		if p == oskeystore.ProtectionPasswordOnRead {
 			continue
 		}
 		if err := oskeystore.Reown(ctx, protected, item); err != nil {

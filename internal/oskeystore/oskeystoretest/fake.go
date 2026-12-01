@@ -67,6 +67,9 @@ func NewPair() (plain, prompt *Fake) {
 	return &Fake{name: "fake", state: s}, &Fake{name: "fake", state: s, promptStore: true}
 }
 
+// PromptView returns the password-on-read view of the keychain f is a view of.
+func (f *Fake) PromptView() *Fake { return &Fake{name: f.name, state: f.state, promptStore: true} }
+
 // ReadsNeedPassword is true for the password-on-read view.
 func (f *Fake) ReadsNeedPassword() bool { return f.promptStore }
 
