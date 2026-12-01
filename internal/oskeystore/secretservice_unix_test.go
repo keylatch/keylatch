@@ -1,6 +1,6 @@
 //go:build linux || freebsd || openbsd || netbsd
 
-package kek
+package oskeystore
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -44,8 +44,8 @@ func newFakeService() *fakeService {
 	return &fakeService{items: map[dbus.ObjectPath]fakeItem{}, collection: "/org/freedesktop/secrets/collection/login"}
 }
 
-func (f *fakeService) store() *secretServiceIdentityStore {
-	return &secretServiceIdentityStore{connect: func(context.Context) (secretBus, error) { return f, nil }}
+func (f *fakeService) store() *secretServiceStore {
+	return &secretServiceStore{connect: func(context.Context) (secretBus, error) { return f, nil }}
 }
 
 func (f *fakeService) close() {}
@@ -85,7 +85,7 @@ func (f *fakeService) call(_ context.Context, path dbus.ObjectPath, method strin
 		want := args[0].(map[string]string)
 		unlocked, locked := []dbus.ObjectPath{}, []dbus.ObjectPath{}
 		for p, it := range f.items {
-			if it.attrs["account"] != want["account"] || it.attrs["application"] != want["application"] || it.attrs["purpose"] != want["purpose"] {
+			if !matches(it.attrs, want) {
 				continue
 			}
 			if it.locked && f.locked {
@@ -107,7 +107,7 @@ func (f *fakeService) call(_ context.Context, path dbus.ObjectPath, method strin
 		}
 		attrs := props[itemIface+".Attributes"].Value().(map[string]string)
 		for p, it := range f.items {
-			if args[2] == true && it.attrs["account"] == attrs["account"] {
+			if args[2] == true && matches(it.attrs, attrs) {
 				delete(f.items, p)
 			}
 		}
@@ -119,6 +119,12 @@ func (f *fakeService) call(_ context.Context, path dbus.ObjectPath, method strin
 		it := f.items[path]
 		sv, err := f.session().seal(it.secret)
 		return []any{sv}, err
+	case "org.freedesktop.DBus.Properties.Get":
+		it, ok := f.items[path]
+		if !ok || args[0] != itemIface || args[1] != "Attributes" {
+			return nil, errors.New("unexpected property read")
+		}
+		return []any{dbus.MakeVariant(it.attrs)}, nil
 	case itemIface + ".Delete":
 		delete(f.items, path)
 		return []any{noPrompt}, nil
@@ -135,94 +141,144 @@ func (f *fakeService) prompt(context.Context, dbus.ObjectPath) (bool, error) {
 	return false, nil
 }
 
-func identity(b byte) []byte { return bytes.Repeat([]byte{b}, identitySize) }
+func matches(have, want map[string]string) bool {
+	for k, v := range want {
+		if have[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func val(b byte) []byte { return bytes.Repeat([]byte{b}, 64) }
+
+var ctx = context.Background()
 
 func TestSecretService_RoundTripUsesTheEncryptedSession(t *testing.T) {
 	f := newFakeService()
 	s := f.store()
 
-	require.NoError(t, s.Store("vault-01", identity(0xab)))
+	require.NoError(t, s.Set(ctx, ServiceVaultIdentity, "vault-01", val(0xab)))
 	assert.False(t, f.sawPlain, "the secret crossed the bus in the clear")
-	got, err := s.Load("vault-01")
+	got, err := s.Get(ctx, ServiceVaultIdentity, "vault-01")
 	require.NoError(t, err)
-	assert.Equal(t, identity(0xab), got)
+	assert.Equal(t, val(0xab), got)
 	assert.Equal(t, 2, f.closed, "every operation closes its session")
 
-	require.NoError(t, s.Store("vault-01", identity(0xcd)))
-	got, err = s.Load("vault-01")
+	require.NoError(t, s.Set(ctx, ServiceVaultIdentity, "vault-01", val(0xcd)))
+	got, err = s.Get(ctx, ServiceVaultIdentity, "vault-01")
 	require.NoError(t, err)
-	assert.Equal(t, identity(0xcd), got)
+	assert.Equal(t, val(0xcd), got)
+	assert.Len(t, f.items, 1, "Set replaces the item")
 
-	require.NoError(t, s.Delete("vault-01"))
-	_, err = s.Load("vault-01")
-	require.ErrorIs(t, err, ErrIdentityNotFound)
-	require.ErrorIs(t, s.Delete("vault-01"), ErrIdentityNotFound)
+	require.NoError(t, s.Delete(ctx, ServiceVaultIdentity, "vault-01"))
+	_, err = s.Get(ctx, ServiceVaultIdentity, "vault-01")
+	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, s.Delete(ctx, ServiceVaultIdentity, "vault-01"), ErrNotFound)
 }
 
 func TestSecretService_ItemAttributesMatchEarlierInstalls(t *testing.T) {
 	f := newFakeService()
-	require.NoError(t, f.store().Store("vault-01", identity(1)))
+	s := f.store()
+	require.NoError(t, s.Set(ctx, ServiceVaultIdentity, "vault-01", val(1)))
+	require.NoError(t, s.Set(ctx, ServiceSecret, "a/b", val(2)))
+	require.NoError(t, s.Set(ctx, "other.service", "x", val(3)))
+	var seen []map[string]string
 	for _, it := range f.items {
-		assert.Equal(t, map[string]string{"application": "keylatch", "purpose": "kek", "account": "vault-01"}, it.attrs)
-		assert.Equal(t, hexOf(identity(1)), string(it.secret), "the secret is the hex text earlier versions stored")
+		seen = append(seen, it.attrs)
+		if it.attrs["account"] == "vault-01" {
+			assert.Equal(t, val(1), it.secret, "the secret is stored as given")
+		}
 	}
+	assert.ElementsMatch(t, []map[string]string{
+		{"application": "keylatch", "purpose": "kek", "account": "vault-01"},
+		{"application": "keylatch", "purpose": "secret", "account": "a/b"},
+		{"application": "keylatch", "purpose": "other.service", "account": "x"},
+	}, seen)
 }
 
-func hexOf(b []byte) string {
-	const digits = "0123456789abcdef"
-	var sb strings.Builder
-	for _, c := range b {
-		sb.WriteByte(digits[c>>4])
-		sb.WriteByte(digits[c&15])
+func TestSecretService_ReadsItemsEarlierReleasesWrote(t *testing.T) {
+	f := newFakeService()
+	f.items["/item/old"] = fakeItem{
+		attrs:  map[string]string{"application": "keylatch", "purpose": "kek", "account": "vault-01"},
+		secret: []byte("00ff"),
 	}
-	return sb.String()
+	got, err := f.store().Get(ctx, ServiceVaultIdentity, "vault-01")
+	require.NoError(t, err)
+	assert.Equal(t, "00ff", string(got))
 }
 
-func TestSecretService_LockedCollectionAsksTheUser(t *testing.T) {
+func TestSecretService_ListIsSortedScopedAndNeverPrompts(t *testing.T) {
 	f := newFakeService()
 	s := f.store()
-	require.NoError(t, s.Store("vault-01", identity(7)))
+	for _, a := range []string{"b", "a", "c"} {
+		require.NoError(t, s.Set(ctx, ServiceSecret, a, val(1)))
+	}
+	require.NoError(t, s.Set(ctx, ServiceFileKEK, "default", val(2)))
 
 	f.locked = true
 	for k, it := range f.items {
 		it.locked = true
 		f.items[k] = it
 	}
-	got, err := s.Load("vault-01")
+	got, err := s.List(ctx, ServiceSecret)
 	require.NoError(t, err)
-	assert.Equal(t, identity(7), got)
+	assert.Equal(t, []string{"a", "b", "c"}, got)
+	assert.False(t, f.prompted, "List must not unlock or prompt")
+
+	none, err := s.List(ctx, ServiceGatewayCredential)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
+
+func TestSecretService_LockedCollectionAsksTheUser(t *testing.T) {
+	f := newFakeService()
+	s := f.store()
+	require.NoError(t, s.Set(ctx, ServiceVaultIdentity, "vault-01", val(7)))
+
+	f.locked = true
+	for k, it := range f.items {
+		it.locked = true
+		f.items[k] = it
+	}
+	got, err := s.Get(ctx, ServiceVaultIdentity, "vault-01")
+	require.NoError(t, err)
+	assert.Equal(t, val(7), got)
 	assert.True(t, f.prompted)
 
 	f.locked, f.prompted, f.dismiss = true, false, true
-	_, err = s.Load("vault-01")
+	_, err = s.Get(ctx, ServiceVaultIdentity, "vault-01")
 	require.ErrorContains(t, err, "dismissed")
-	require.ErrorContains(t, s.Store("vault-02", identity(8)), "dismissed")
+	require.ErrorIs(t, err, ErrDenied)
+	require.ErrorIs(t, s.Set(ctx, ServiceVaultIdentity, "vault-02", val(8)), ErrDenied)
 }
 
-func TestSecretService_RefusesBadServerKeyAndBadItems(t *testing.T) {
+func TestSecretService_RefusesBadServerKey(t *testing.T) {
 	f := newFakeService()
 	f.badSrvKey = true
-	require.ErrorContains(t, f.store().Store("vault-01", identity(1)), "out of range")
-
-	f = newFakeService()
-	require.NoError(t, f.store().Store("vault-01", identity(1)))
-	for k, it := range f.items {
-		it.secret = []byte("not-hex")
-		f.items[k] = it
-	}
-	_, err := f.store().Load("vault-01")
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, ErrIdentityNotFound)
+	require.ErrorContains(t, f.store().Set(ctx, ServiceSecret, "a", val(1)), "out of range")
 }
 
-func TestSecretService_RejectsUnsafeAccounts(t *testing.T) {
+func TestSecretService_RejectsInvalidNames(t *testing.T) {
 	f := newFakeService()
 	s := f.store()
-	require.Error(t, s.Store("a -w leak\nadd", identity(1)))
-	_, err := s.Load("A B")
+	require.Error(t, s.Set(ctx, ServiceSecret, "a\x00b", val(1)))
+	_, err := s.Get(ctx, ServiceSecret, "")
 	require.Error(t, err)
-	require.Error(t, s.Delete(""))
+	require.Error(t, s.Delete(ctx, "", "a"))
+	_, err = s.List(ctx, "")
+	require.Error(t, err)
 	assert.Zero(t, f.nextItem)
+}
+
+func TestSecretService_ListRejectsMalformedAttributes(t *testing.T) {
+	f := newFakeService()
+	require.NoError(t, f.store().Set(ctx, ServiceSecret, "a", val(1)))
+	s := &secretServiceStore{connect: func(context.Context) (secretBus, error) {
+		return malformedService{f, "org.freedesktop.DBus.Properties.Get", []any{dbus.MakeVariant("nope")}}, nil
+	}}
+	_, err := s.List(ctx, ServiceSecret)
+	require.ErrorContains(t, err, "malformed")
 }
 
 type failingService struct {
@@ -242,35 +298,42 @@ func TestSecretService_EveryStepReportsItsFailure(t *testing.T) {
 		method string
 		op     string
 	}{
-		{serviceIface + ".OpenSession", "load"},
-		{serviceIface + ".ReadAlias", "store"},
-		{serviceIface + ".Unlock", "store"},
-		{serviceIface + ".SearchItems", "load"},
-		{collectionIface + ".CreateItem", "store"},
-		{itemIface + ".GetSecret", "load"},
+		{serviceIface + ".OpenSession", "get"},
+		{serviceIface + ".ReadAlias", "set"},
+		{serviceIface + ".Unlock", "set"},
+		{serviceIface + ".SearchItems", "get"},
+		{serviceIface + ".SearchItems", "list"},
+		{collectionIface + ".CreateItem", "set"},
+		{itemIface + ".GetSecret", "get"},
+		{"org.freedesktop.DBus.Properties.Get", "list"},
 		{itemIface + ".Delete", "delete"},
 	} {
-		t.Run(tc.method, func(t *testing.T) {
+		t.Run(tc.method+"/"+tc.op, func(t *testing.T) {
 			base := newFakeService()
-			require.NoError(t, base.store().Store("vault-01", identity(1)))
-			s := &secretServiceIdentityStore{connect: func(context.Context) (secretBus, error) { return failingService{base, tc.method}, nil }}
+			require.NoError(t, base.store().Set(ctx, ServiceSecret, "a", val(1)))
+			s := &secretServiceStore{connect: func(context.Context) (secretBus, error) { return failingService{base, tc.method}, nil }}
 			var err error
 			switch tc.op {
-			case "store":
-				err = s.Store("vault-02", identity(2))
-			case "load":
-				_, err = s.Load("vault-01")
+			case "set":
+				err = s.Set(ctx, ServiceSecret, "b", val(2))
+			case "get":
+				_, err = s.Get(ctx, ServiceSecret, "a")
+			case "list":
+				_, err = s.List(ctx, ServiceSecret)
 			case "delete":
-				err = s.Delete("vault-01")
+				err = s.Delete(ctx, ServiceSecret, "a")
 			}
 			require.ErrorContains(t, err, "bus refused "+tc.method)
 		})
 	}
 }
 
-func TestSecretService_ConnectionFailureIsReported(t *testing.T) {
-	s := &secretServiceIdentityStore{connect: func(context.Context) (secretBus, error) { return nil, errors.New("no bus") }}
-	_, err := s.Load("vault-01")
+func TestSecretService_ConnectionFailureIsUnavailable(t *testing.T) {
+	s := &secretServiceStore{connect: func(context.Context) (secretBus, error) { return nil, errors.New("no bus") }}
+	_, err := s.Get(ctx, ServiceSecret, "a")
+	var u *UnavailableError
+	require.ErrorAs(t, err, &u)
+	require.ErrorIs(t, err, ErrUnavailable)
 	require.ErrorContains(t, err, "no bus")
 }
 
@@ -346,28 +409,28 @@ func TestSecretService_RejectsMalformedReplies(t *testing.T) {
 	} {
 		t.Run(method, func(t *testing.T) {
 			base := newFakeService()
-			require.NoError(t, base.store().Store("vault-01", identity(1)))
-			s := &secretServiceIdentityStore{connect: func(context.Context) (secretBus, error) {
+			require.NoError(t, base.store().Set(ctx, ServiceSecret, "a", val(1)))
+			s := &secretServiceStore{connect: func(context.Context) (secretBus, error) {
 				return malformedService{base, method, []any{42}}, nil
 			}}
 			var err error
 			switch method {
 			case serviceIface + ".ReadAlias", serviceIface + ".Unlock", collectionIface + ".CreateItem":
-				err = s.Store("vault-02", identity(2))
+				err = s.Set(ctx, ServiceSecret, "b", val(2))
 			case itemIface + ".Delete":
-				err = s.Delete("vault-01")
+				err = s.Delete(ctx, ServiceSecret, "a")
 			default:
-				_, err = s.Load("vault-01")
+				_, err = s.Get(ctx, ServiceSecret, "a")
 			}
 			require.Error(t, err)
-			assert.NotErrorIs(t, err, ErrIdentityNotFound)
+			assert.NotErrorIs(t, err, ErrNotFound)
 		})
 	}
 	base := newFakeService()
-	s := &secretServiceIdentityStore{connect: func(context.Context) (secretBus, error) {
+	s := &secretServiceStore{connect: func(context.Context) (secretBus, error) {
 		return malformedService{base, serviceIface + ".OpenSession", []any{dbus.MakeVariant("not a public key"), dbus.ObjectPath("/session/1")}}, nil
 	}}
-	_, err := s.Load("vault-01")
+	_, err := s.Get(ctx, ServiceSecret, "a")
 	require.ErrorContains(t, err, "no public key")
 }
 
@@ -393,4 +456,24 @@ func TestSessionBusConfigured(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bus"), nil, 0o600))
 	assert.True(t, sessionBusConfigured(lookup(map[string]string{"XDG_RUNTIME_DIR": dir})))
 	assert.False(t, sessionBusConfigured(lookup(nil)))
+}
+
+func TestPlatformDefaultNeedsASessionBus(t *testing.T) {
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	_, err := Default()
+	var u *UnavailableError
+	require.ErrorAs(t, err, &u)
+	require.ErrorIs(t, err, ErrUnavailable)
+	assert.Contains(t, u.Reason, "no D-Bus session bus")
+
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+	store, err := Default()
+	require.NoError(t, err)
+	assert.Equal(t, "secret-service", store.Name())
+}
+
+func TestPurposeMappingIsStable(t *testing.T) {
+	got := []string{purposeFor(ServiceVaultIdentity), purposeFor(ServiceSecret), purposeFor(ServiceFileKEK), purposeFor(ServiceGatewayCredential), purposeFor("x")}
+	assert.True(t, slices.Equal(got, []string{"kek", "secret", "file-kek", "gateway-credential", "x"}))
 }

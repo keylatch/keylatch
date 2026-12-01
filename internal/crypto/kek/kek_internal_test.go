@@ -6,7 +6,6 @@ package kek
 //   - opKEKWithRunner — runner error, bad hex key
 //   - extractBWField — bad JSON, field not found, field found
 //   - parseHexKey — wrong length, invalid hex chars
-//   - keychainKEKWithRunner (darwin only) — short hex, invalid hex, valid round-trip
 //   - trust_adapter type mapping — "keychain", "op", "bw", "age-env", unknown type
 //   - trust_adapter unsupported capability methods
 
@@ -591,23 +590,23 @@ func TestRunManagerCLI_BoundsOutput(t *testing.T) {
 	}
 }
 
-func TestExecIdentityRunner_BoundsOutput(t *testing.T) {
+func TestRunBounded_BoundsOutput(t *testing.T) {
 	// Not t.Parallel(): mutates the package-level maxSubprocessOutput var.
 	orig := maxSubprocessOutput
 	maxSubprocessOutput = 1024
 	defer func() { maxSubprocessOutput = orig }()
 
 	bin := writeFakeManagerCLI(t, "secret-tool", "head -c 4096 /dev/zero\n")
-	_, _, err := execIdentityRunner(context.Background(), nil, bin)
+	_, _, err := runBounded(context.Background(), nil, bin)
 	if err == nil || !strings.Contains(err.Error(), "byte limit") {
 		t.Fatalf("expected an output-limit error for a 4KiB payload against a 1KiB bound, got %v", err)
 	}
 }
 
-func TestExecIdentityRunner_PassesStdin(t *testing.T) {
+func TestRunBounded_PassesStdin(t *testing.T) {
 	t.Parallel()
 	bin := writeFakeManagerCLI(t, "secret-tool", "cat\n")
-	out, _, err := execIdentityRunner(context.Background(), []byte("identity-bytes"), bin)
+	out, _, err := runBounded(context.Background(), []byte("identity-bytes"), bin)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

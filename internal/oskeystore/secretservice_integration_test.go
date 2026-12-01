@@ -1,6 +1,6 @@
 //go:build linux
 
-package kek
+package oskeystore
 
 import (
 	"bufio"
@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +33,13 @@ func privateSecretBus(t *testing.T) (context.Context, string, []string) {
 	require.NoError(t, err)
 	startSecretProcess(t, bus)
 	scanner := bufio.NewScanner(stdout)
-	require.True(t, scanner.Scan(), "private bus did not publish its address")
+	if !scanner.Scan() {
+		// Sandboxes that forbid unix sockets cannot start the bus; CI must not skip.
+		if os.Getenv("CI") == "" {
+			t.Skip("private bus did not start")
+		}
+		t.Fatal("private bus did not publish its address")
+	}
 	return ctx, scanner.Text(), childEnv
 }
 
@@ -47,41 +52,13 @@ func startSecretProcess(t *testing.T, cmd *exec.Cmd) {
 	})
 }
 
-func TestSecretServiceKEKRoundTrip(t *testing.T) {
-	keyringBin, err := exec.LookPath("gnome-keyring-daemon")
-	if err != nil {
-		t.Skip("gnome-keyring-daemon is unavailable")
-	}
-	ctx, address, childEnv := privateSecretBus(t)
-	keyring := exec.CommandContext(ctx, keyringBin, "--foreground", "--unlock", "--components=secrets")
-	keyring.Env = append(childEnv, "DBUS_SESSION_BUS_ADDRESS="+address)
-	keyring.Stdin = strings.NewReader("private test keyring password")
-	startSecretProcess(t, keyring)
-	probe, err := dbus.Connect(address)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = probe.Close() })
-	require.Eventually(t, func() bool {
-		var ready bool
-		err := probe.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, secretsName).Store(&ready)
-		return err == nil && ready
-	}, 5*time.Second, 20*time.Millisecond, "private Secret Service did not start")
-	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
-	store := DefaultIdentityStore()
-	require.NotNil(t, store)
-	require.Equal(t, "secret-service", store.Name())
-	want := identity(0x42)
-	require.NoError(t, store.Store("vault-private", want))
-	got, err := store.Load("vault-private")
-	require.NoError(t, err)
-	require.Equal(t, want, got)
-	require.NoError(t, store.Store("vault-private", identity(0x43)))
-	got, err = store.Load("vault-private")
-	require.NoError(t, err)
-	require.Equal(t, identity(0x43), got)
-	require.NoError(t, store.Delete("vault-private"))
-	_, err = store.Load("vault-private")
-	require.ErrorIs(t, err, ErrIdentityNotFound)
-}
+// Exported for the external contract test, which cannot import this package's internals.
+var (
+	PrivateSecretBus   = privateSecretBus
+	StartSecretProcess = startSecretProcess
+)
+
+const SecretsName = secretsName
 
 type privatePrompt struct {
 	conn        *dbus.Conn

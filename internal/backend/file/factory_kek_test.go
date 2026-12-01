@@ -221,7 +221,7 @@ func TestFileFactory_KEKTypeSelection_FailsClosed(t *testing.T) {
 			name    string
 			kf      keyring.KeyringFile
 			wantSub string
-		}{"keychain off macOS", keyring.KeyringFile{SchemaVersion: keyring.SchemaVersion, KEKType: "keychain"}, "only available on macOS"})
+		}{"keychain without an OS keychain item", keyring.KeyringFile{SchemaVersion: keyring.SchemaVersion, KEKType: "keychain"}, "KEK unavailable"})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
