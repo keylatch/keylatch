@@ -113,7 +113,7 @@ func TestAgentInstallLaunchOnlyHarnessEditsNothing(t *testing.T) {
 	out, errOut, code := runCLI(t, "", "setup", "agent", "aider")
 	require.Equal(t, 0, code, errOut)
 	assert.Contains(t, out, "has no hook mechanism, so Keylatch edits none of its files.")
-	assert.Contains(t, out, "keylatch run --agent -- aider")
+	assert.Contains(t, out, "keylatch run --agent aider")
 	assert.Empty(t, readTree(t, home))
 
 	out, errOut, code = runCLI(t, "", "setup", "agent", "aider", "--remove")

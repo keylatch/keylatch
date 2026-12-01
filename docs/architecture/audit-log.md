@@ -1,6 +1,5 @@
 ---
 title: Audit Log Architecture
-since: 1.0.0
 ---
 
 # Audit Log Architecture

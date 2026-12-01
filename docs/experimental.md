@@ -1,6 +1,5 @@
 ---
 title: Experimental Features
-since: 1.0.0
 ---
 
 # Experimental features

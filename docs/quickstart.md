@@ -1,7 +1,6 @@
 ---
 title: Quickstart
 description: Install keylatch as a container with the CLI, as the CLI alone, or as the browser UI, and give an agent a session token.
-since: 0.1.0
 ---
 
 # Quickstart

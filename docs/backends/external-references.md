@@ -1,6 +1,5 @@
 ---
 title: External Store References
-since: 0.9.0
 ---
 
 # External Store References

@@ -1,6 +1,5 @@
 ---
 title: Environment Variables
-since: 1.0.0
 ---
 
 # Keylatch Environment Variables

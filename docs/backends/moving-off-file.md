@@ -1,6 +1,5 @@
 ---
 title: Moving off the file backend
-since: 1.0.0
 ---
 
 # Moving off the file backend

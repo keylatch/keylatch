@@ -1,6 +1,5 @@
 ---
 title: FAQ
-since: 0.1.0
 ---
 
 # FAQ

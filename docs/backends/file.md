@@ -1,6 +1,5 @@
 ---
 title: File Backend
-since: 0.1.0
 ---
 
 # File Backend (`file`)
