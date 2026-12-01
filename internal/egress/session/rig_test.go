@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,11 +41,21 @@ var realToken = "sk" + "-ant-oat01-" + strings.Repeat("R", 96)
 type fakeAudit struct {
 	mu     sync.Mutex
 	events []audit.Event
+	failOn audit.Action
+}
+
+func (f *fakeAudit) failing(a audit.Action) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failOn = a
 }
 
 func (f *fakeAudit) Emit(_ context.Context, e audit.Event) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failOn != "" && e.Action == f.failOn {
+		return audit.ErrUnavailable
+	}
 	f.events = append(f.events, e)
 	return nil
 }
@@ -72,7 +83,7 @@ type fixedResolver struct{}
 
 func (fixedResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
 	switch host {
-	case "api.anthropic.com", "registry.test", "other.test":
+	case "api.anthropic.com", "api.openai.com", "registry.test", "other.test":
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}
 	return nil, fmt.Errorf("no such host %s", host)
@@ -84,6 +95,7 @@ type upstream struct {
 	pool *x509.CertPool
 	mu   sync.Mutex
 	seen []http.Header
+	open atomic.Int64
 }
 
 func newUpstream(t *testing.T) *upstream {
@@ -92,7 +104,7 @@ func newUpstream(t *testing.T) *upstream {
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "registry.test"},
-		DNSNames:  []string{"api.anthropic.com", "registry.test", "other.test"},
+		DNSNames:  []string{"api.anthropic.com", "api.openai.com", "registry.test", "other.test"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true,
@@ -111,6 +123,14 @@ func newUpstream(t *testing.T) *upstream {
 		w.Header().Set("X-Echo", auth)
 		_, _ = io.WriteString(w, "auth="+auth+" b64="+b64(strings.TrimPrefix(auth, "Bearer ")))
 	}))
+	u.srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		switch st {
+		case http.StateNew:
+			u.open.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			u.open.Add(-1)
+		}
+	}
 	u.srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	u.srv.StartTLS()
 	t.Cleanup(u.srv.Close)
@@ -162,6 +182,9 @@ type rig struct {
 type rigOptions struct {
 	ttl     time.Duration
 	maxSubs int
+	// openai adds a second credential provider.
+	openai bool
+	audit  *fakeAudit
 }
 
 const policyTemplate = `version: 1
@@ -184,14 +207,23 @@ func newRig(t *testing.T, ro rigOptions) *rig {
 	if ro.maxSubs == 0 {
 		ro.maxSubs = 2000
 	}
-	require.NoError(t, os.WriteFile(policyFile, fmt.Appendf(nil, policyTemplate, ro.maxSubs, tokenFile), 0o600))
+	body := fmt.Sprintf(policyTemplate, ro.maxSubs, tokenFile)
+	if ro.openai {
+		body = strings.Replace(body, "  - api.anthropic.com\n", "  - api.anthropic.com\n  - api.openai.com\n", 1) +
+			"  - provider: openai\n    fields:\n      api_key: " + tokenFile + "\n"
+	}
+	require.NoError(t, os.WriteFile(policyFile, []byte(body), 0o600))
 	lookup := embeddedLookup(t)
 	pol, err := session.LoadPolicy(policyFile, session.LoadOptions{Lookup: lookup})
 	require.NoError(t, err)
 
 	up := newUpstream(t)
 	upAddr := up.srv.Listener.Addr().String()
-	r := &rig{t: t, up: up, audit: &fakeAudit{}, listen: filepath.Join(dir, "l.sock"), control: filepath.Join(dir, "c.sock"), done: make(chan session.Stats, 1)}
+	fa := ro.audit
+	if fa == nil {
+		fa = &fakeAudit{}
+	}
+	r := &rig{t: t, up: up, audit: fa, listen: filepath.Join(dir, "l.sock"), control: filepath.Join(dir, "c.sock"), done: make(chan session.Stats, 1)}
 	srv, err := session.New(session.Options{
 		Policy: pol, Listen: r.listen, Control: r.control, Audit: r.audit, Lookup: lookup,
 		Resolver: fixedResolver{}, UpstreamRoots: up.pool, AllowPrivate: []string{"127.0.0.1/32"}, TTL: ro.ttl,

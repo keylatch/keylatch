@@ -10,14 +10,10 @@ import (
 	"time"
 )
 
-// maxSocketPath is the shortest sun_path limit across supported platforms
-// (104 on macOS and the BSDs, 108 on Linux) minus the terminating NUL.
+// maxSocketPath is the shortest sun_path limit (macOS 104) minus the NUL.
 const maxSocketPath = 103
 
-// listenUnix binds a unix socket that only the current user can reach. The
-// socket is bound in a fresh 0700 directory, narrowed to 0600 and renamed into
-// place, so it is never connectable by others, not even briefly. A path that
-// holds a socket nobody answers on is replaced; any other file is refused.
+// listenUnix binds a 0600 socket via a private staging directory, replacing only a stale socket.
 func listenUnix(path string) (net.Listener, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {

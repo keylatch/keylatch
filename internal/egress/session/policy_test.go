@@ -80,7 +80,8 @@ func TestLoadPolicyRejections(t *testing.T) {
 		"unknown field":       "version: 1\ncredentials: [{provider: alpha, fields: {nope: /x}}]\n",
 		"field w/o env var":   "version: 1\ncredentials: [{provider: gamma, fields: {bare: /x}}]\n",
 		"duplicate provider":  "version: 1\ncredentials: [{provider: alpha, fields: {token: /x}}, {provider: alpha, fields: {token: /y}}]\n",
-		"overlapping hosts":   "version: 1\ncredentials: [{provider: alpha, fields: {token: /x}}, {provider: beta, fields: {token: /y}}]\n",
+		"unlisted bound host": "version: 1\nallow: [other.test]\ncredentials: [{provider: alpha, fields: {token: /x}}]\n",
+		"overlapping hosts":   "version: 1\nallow: [api.alpha.test, '*.alpha.test']\ncredentials: [{provider: alpha, fields: {token: /x}}, {provider: beta, fields: {token: /y}}]\n",
 		"empty credential":    "version: 1\ncredentials: [{provider: alpha, fields: {token: ''}}]\n",
 		"escaping credential": "version: 1\ncredentials: [{provider: alpha, fields: {token: ../x}}]\n",
 		"not a mapping":       "- 1\n",
@@ -100,7 +101,7 @@ func TestLoadPolicyRejections(t *testing.T) {
 
 func TestLoadPolicyResolvesCredentialPaths(t *testing.T) {
 	dir := t.TempDir()
-	p, err := LoadPolicy(writePolicy(t, "version: 1\ncredentials:\n  - {provider: alpha, fields: {token: sub/tok}}\n  - {provider: gamma, fields: {token: /abs/../abs/tok}}\n"),
+	p, err := LoadPolicy(writePolicy(t, "version: 1\nallow: [api.alpha.test, api.gamma.test]\ncredentials:\n  - {provider: alpha, fields: {token: sub/tok}}\n  - {provider: gamma, fields: {token: /abs/../abs/tok}}\n"),
 		LoadOptions{Lookup: testLookup, CredentialsDir: dir})
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(dir, "sub", "tok"), p.Credentials[0].Fields["token"])

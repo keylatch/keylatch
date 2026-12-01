@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -69,7 +70,6 @@ func TestSetPolicySwitchesDecisions(t *testing.T) {
 	_, err := p.DialContext(context.Background(), "tcp", "api.example.com:443")
 	require.ErrorIs(t, err, errDenied)
 	assert.Equal(t, []string{"api.example.com:not_allowed"}, d.all())
-	assert.Equal(t, []string{"other.example.com"}, p.CurrentPolicy().Allow)
 }
 
 func TestSetPolicyBeforeFirstUseAndPrivateRanges(t *testing.T) {
@@ -240,4 +240,29 @@ func TestOnTunnelNotCalledForRefusedTunnel(t *testing.T) {
 	out := request(t, p, "CONNECT evil.example.com:443 HTTP/1.1\r\nHost: evil.example.com:443\r\n\r\n", "")
 	assert.Contains(t, out, "403")
 	assert.False(t, called)
+}
+
+func TestClosingTheClientSideClosesTheUpstreamToo(t *testing.T) {
+	upSide := make(chan net.Conn, 1)
+	p, _, _ := newProxy(t, Policy{Allow: []string{"api.example.com"}})
+	p.Dial = func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		upSide <- b
+		return a, nil
+	}
+	client, server := net.Pipe()
+	go p.ServeConn(server)
+	_ = client.SetDeadline(time.Now().Add(5 * time.Second))
+	_, err := io.WriteString(client, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n")
+	require.NoError(t, err)
+	_, err = io.ReadFull(client, make([]byte, len("HTTP/1.1 200 Connection Established\r\n\r\n")))
+	require.NoError(t, err)
+	up := <-upSide
+
+	require.NoError(t, server.Close()) // what a policy switch does to the guest side
+	_ = up.SetReadDeadline(time.Now().Add(time.Second))
+	_, err = up.Read(make([]byte, 1))
+	require.Error(t, err)
+	var ne net.Error
+	assert.False(t, errors.As(err, &ne) && ne.Timeout(), "the upstream connection was still open: %v", err)
 }

@@ -20,8 +20,7 @@ const (
 // maxStatEntries bounds the host and denied tables; overflow only reaches totals.
 const maxStatEntries = 1024
 
-// Stats is the per-job audit document: counters and host names, never a
-// placeholder, decoy or credential.
+// Stats is the per-job audit document; it never holds a placeholder, decoy or credential.
 type Stats struct {
 	Schema        string         `json:"schema"`
 	Session       string         `json:"session"`

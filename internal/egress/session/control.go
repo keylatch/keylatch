@@ -119,8 +119,7 @@ type PolicyChangeReply struct {
 	Closed  int      `json:"closed"`
 }
 
-// Info returns what the job needs to use the session: the CA to trust and the
-// variables to set. It carries placeholders and decoys, never a credential.
+// Info returns what the job needs to use the session; placeholders and decoys, never a credential.
 func (s *Server) Info() Info {
 	in := Info{Session: s.id, OpenedAt: s.openedAt, ExpiresAt: s.expiresAt, Env: map[string]string{}}
 	var pem []byte
@@ -211,8 +210,7 @@ func (s *Server) Check(ctx context.Context, hostport string, resolve bool) Check
 
 var errSessionClosed = errors.New("the session has ended")
 
-// SetPolicy replaces the allowlist and closes every open connection whose host
-// is no longer on it, interception included.
+// SetPolicy replaces the allowlist and closes every open connection whose host left it.
 func (s *Server) SetPolicy(allow []string) (PolicyChangeReply, error) {
 	clean, err := cleanAllow(allow)
 	if err != nil {
@@ -231,13 +229,26 @@ func (s *Server) SetPolicy(allow []string) (PolicyChangeReply, error) {
 	s.mu.Unlock()
 	added, removed := diff(old, clean)
 
+	oldVersion := s.version0()
 	s.proxy.SetPolicy(egress.Policy{Allow: clean, AllowPrivate: s.opts.AllowPrivate})
 	s.mu.Lock()
 	s.allow = slices.Clone(clean)
 	s.version++
 	version := s.version
 	s.mu.Unlock()
-	closed := s.sweep()
+	stale := s.stale()
+
+	// The change is audited before any connection is closed; without the record it is undone.
+	if err := s.emit(audit.Event{Action: audit.ActionEgressPolicy, Outcome: audit.OutcomeOK, Extra: map[string]any{
+		"session_id_hmac": s.id, "version": version, "allow": clean, "added": added, "removed": removed, "closed": len(stale),
+	}}); err != nil {
+		s.proxy.SetPolicy(egress.Policy{Allow: old, AllowPrivate: s.opts.AllowPrivate})
+		s.mu.Lock()
+		s.allow, s.version = old, oldVersion
+		s.mu.Unlock()
+		return PolicyChangeReply{}, fmt.Errorf("audit log: %w", err)
+	}
+	closed := s.closeConns(stale)
 
 	s.mu.Lock()
 	if len(s.changes) < maxStatEntries {
@@ -246,10 +257,13 @@ func (s *Server) SetPolicy(allow []string) (PolicyChangeReply, error) {
 		s.truncated = true
 	}
 	s.mu.Unlock()
-	_ = s.emit(audit.Event{Action: audit.ActionEgressPolicy, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"session_id_hmac": s.id, "version": version, "allow": clean, "added": added, "removed": removed, "closed": closed,
-	}})
 	return PolicyChangeReply{Version: version, Added: added, Removed: removed, Closed: closed}, nil
+}
+
+func (s *Server) version0() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.version
 }
 
 func diff(old, now []string) (added, removed []string) {
@@ -269,22 +283,31 @@ func diff(old, now []string) (added, removed []string) {
 	return added, removed
 }
 
-// sweep closes the registered connections the allowlist no longer admits and
-// returns how many it closed.
-func (s *Server) sweep() int {
+// stale lists the registered connections the allowlist no longer admits.
+func (s *Server) stale() []*trackedConn {
 	s.mu.Lock()
 	conns := slices.Collect(maps.Keys(s.conns))
 	s.mu.Unlock()
+	return slices.DeleteFunc(conns, func(c *trackedConn) bool { return s.proxy.Allowed(c.host, c.port) })
+}
+
+// closeConns closes both sides of each connection and returns how many it closed.
+func (s *Server) closeConns(conns []*trackedConn) int {
 	closed := 0
 	for _, c := range conns {
-		if s.proxy.Allowed(c.host, c.port) || !c.closed.CompareAndSwap(false, true) {
+		if !c.closed.CompareAndSwap(false, true) {
 			continue
 		}
-		_ = c.Conn.Close()
+		_ = c.Close()
 		closed++
 		s.closedBy.Add(1)
 		if st := c.stat.Load(); st != nil {
 			st.closedByPolicy.Add(1)
+		}
+	}
+	if closed > 0 {
+		for _, ps := range s.sessions {
+			ps.sess.CloseIdle()
 		}
 	}
 	return closed
@@ -411,8 +434,7 @@ func (s *Server) handle(line []byte) []byte {
 	}
 }
 
-// Call sends one request to the control socket at path and returns the answer.
-// A response with ok false comes back as an error.
+// Call sends one request to the control socket; a response with ok false is an error.
 func Call(ctx context.Context, path string, req Request) (Response, error) {
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", path)

@@ -1,8 +1,4 @@
-// Package session runs one job's egress: a unix socket whose connections are
-// tunnelled to allowlisted hosts, or terminated and given the real credential
-// when the host is one a provider binding names. The socket is the session's
-// only identity, and a second socket lets the job's supervisor read stats,
-// switch the allowlist and end the session.
+// Package session runs one job's egress over unix sockets: allowlisted tunnels, credential swap for bound hosts, live policy and stats.
 package session
 
 import (
@@ -46,8 +42,7 @@ type Policy struct {
 // Credential binds secret fields of one provider to the files that hold them.
 type Credential struct {
 	Provider string `yaml:"provider"`
-	// Fields maps a secret field to its file; a relative path resolves under
-	// the credentials directory.
+	// Fields maps a secret field to its file; a relative path resolves under the credentials directory.
 	Fields map[string]string `yaml:"fields"`
 }
 
@@ -58,8 +53,7 @@ type TemplateLookup func(provider string) (registry.ConnectionTemplate, error)
 type LoadOptions struct {
 	// Lookup resolves providers; nil uses the registry.
 	Lookup TemplateLookup
-	// CredentialsDir resolves relative credential paths (systemd's
-	// $CREDENTIALS_DIRECTORY).
+	// CredentialsDir resolves relative credential paths ($CREDENTIALS_DIRECTORY).
 	CredentialsDir string
 }
 
@@ -137,6 +131,12 @@ func (p *Policy) Validate(o LoadOptions) error {
 		if err != nil {
 			return fmt.Errorf("credentials: %s: %w", c.Provider, err)
 		}
+		for _, h := range hosts {
+			probe := strings.Replace(h, "*.", "probe.", 1)
+			if !slices.ContainsFunc(p.Allow, func(a string) bool { return registry.MatchAuthority(a, probe) }) {
+				return fmt.Errorf("credentials: %s is bound to %s, which is not on allow", c.Provider, h)
+			}
+		}
 		for j, other := range bound {
 			if hostsOverlap(hosts, other) {
 				return fmt.Errorf("credentials: %s and %s bind the same host", c.Provider, p.Credentials[j].Provider)
@@ -147,8 +147,7 @@ func (p *Policy) Validate(o LoadOptions) error {
 	return nil
 }
 
-// validate checks one provider's fields against its template and returns the
-// hosts those fields are bound to.
+// validate checks one provider's fields against its template and returns their bound hosts.
 func (c *Credential) validate(lookup TemplateLookup, dir string) ([]string, error) {
 	tmpl, err := lookup(c.Provider)
 	if err != nil {

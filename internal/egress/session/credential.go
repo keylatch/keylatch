@@ -12,8 +12,7 @@ import (
 
 const maxCredentialFile = 64 << 10
 
-// fileCredential reads each field from its file at the moment a request needs
-// it, so a rotated file takes effect and no value outlives its use.
+// fileCredential reads each field from its file per use, so rotation applies and nothing is cached.
 type fileCredential struct {
 	files map[string]string
 }
@@ -50,8 +49,7 @@ func (c *fileCredential) Value(_ context.Context, field string) ([]byte, error) 
 // Close implements placeholder.Credential; nothing is cached.
 func (c *fileCredential) Close() {}
 
-// check opens every file without reading it, so a missing or loose file stops
-// the session before it serves anything.
+// check opens every file unread, so a missing or loose one stops the session before it serves.
 func (c *fileCredential) check() error {
 	for field, path := range c.files {
 		f, err := openCredential(path)

@@ -62,16 +62,14 @@ type Proxy struct {
 	// tunnel's content is opaque, so only its target is checked.
 	Canary   func([]byte) bool
 	OnCanary func(host, where string)
-	// OnTunnel is told, after the client got its 200, about every opaque tunnel
-	// the proxy established.
+	// OnTunnel is told of each opaque tunnel once the client got its 200.
 	OnTunnel func(host, port string)
 
 	current atomic.Pointer[policyState]
 	once    sync.Once
 }
 
-// policyState is one immutable policy with its parsed private ranges, swapped
-// as a whole so readers never see a half-applied change.
+// policyState is one immutable policy, swapped whole so readers never see a half-applied change.
 type policyState struct {
 	Policy
 	privateNets []netip.Prefix
@@ -103,18 +101,10 @@ func (p *Proxy) init() {
 	})
 }
 
-// SetPolicy replaces the policy for every later decision. It is safe to call
-// while connections are being served; connections already open are not touched.
+// SetPolicy replaces the policy for later decisions; open connections are not touched.
 func (p *Proxy) SetPolicy(pol Policy) {
 	p.init()
 	p.current.Store(newPolicyState(pol))
-}
-
-// CurrentPolicy returns a copy of the policy now in force.
-func (p *Proxy) CurrentPolicy() Policy {
-	p.init()
-	st := p.current.Load()
-	return Policy{Allow: slices.Clone(st.Allow), AllowPrivate: slices.Clone(st.AllowPrivate)}
 }
 
 // blockedRanges are never reachable unless the policy names them: private,
@@ -133,8 +123,7 @@ func mustPrefixes(s ...string) []netip.Prefix {
 	return out
 }
 
-// BlockedRanges returns the networks a destination may not resolve into unless
-// the policy names the address.
+// BlockedRanges returns the networks a destination may not resolve into unless the policy names it.
 func BlockedRanges() []netip.Prefix { return slices.Clone(blockedRanges) }
 
 // Blocked reports whether addr is in a range a contained child may not reach
@@ -232,17 +221,13 @@ func (p *Proxy) DialContext(ctx context.Context, _, addr string) (net.Conn, erro
 // CheckResult is the outcome of Check.
 type CheckResult struct {
 	Allowed bool
-	// Reason is empty when Allowed; otherwise bad_host, ip_literal, not_allowed,
-	// resolve_failed or blocked_range.
+	// Reason is empty when Allowed: bad_host, ip_literal, not_allowed, resolve_failed or blocked_range.
 	Reason string
-	// Addresses is everything the proxy resolved; Blocked is the part of it a
-	// dial would refuse.
+	// Addresses is everything resolved; Blocked is the part a dial would refuse.
 	Addresses, Blocked []netip.Addr
 }
 
-// Check reports what connecting to host:port would do, without dialing and
-// without telling OnDeny. With resolve it also performs the proxy's own lookup
-// and applies the blocked ranges.
+// Check reports what connecting to host:port would do, without dialing or telling OnDeny.
 func (p *Proxy) Check(ctx context.Context, host, port string, resolve bool) CheckResult {
 	p.init()
 	h, pt, err := NormalizeAuthority(net.JoinHostPort(host, port))
@@ -373,10 +358,7 @@ func splitHostPort(authority, defaultPort string) (host, port string, ok bool) {
 	return h, pt, err == nil
 }
 
-// NormalizeAuthority returns the canonical host and port of a CONNECT target or
-// allowlist probe: IDNA (ASCII) lower-case host without a trailing dot, an IP
-// literal in canonical form, and a decimal port 1-65535 without leading zeros.
-// A missing or empty port is 443.
+// NormalizeAuthority returns the canonical IDNA host and port 1-65535 of a target; an empty port is 443.
 func NormalizeAuthority(hostport string) (host, port string, err error) {
 	return normalizeAuthority(hostport, "443")
 }
@@ -484,9 +466,12 @@ func (p *Proxy) tunnel(conn net.Conn, r *bufio.Reader, req *http.Request) {
 	done := make(chan struct{}, 2)
 	go func() {
 		// Bytes the client sent behind the CONNECT head are already buffered.
-		_, _ = io.Copy(up, io.MultiReader(io.LimitReader(r, int64(r.Buffered())), conn))
-		if tc, ok := up.(interface{ CloseWrite() error }); ok {
+		_, err := io.Copy(up, io.MultiReader(io.LimitReader(r, int64(r.Buffered())), conn))
+		if tc, ok := up.(interface{ CloseWrite() error }); ok && err == nil {
 			_ = tc.CloseWrite()
+		} else if err != nil {
+			// The client side broke or was closed on purpose; do not wait for the upstream to idle out.
+			_ = up.Close()
 		}
 		done <- struct{}{}
 	}()

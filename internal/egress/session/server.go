@@ -48,16 +48,14 @@ const (
 type Options struct {
 	// Policy is a policy as LoadPolicy returned it.
 	Policy Policy
-	// Listen and Control are the unix socket paths of the job's connections and
-	// of the supervisor's control channel.
+	// Listen and Control are the unix socket paths of the job and of the supervisor.
 	Listen, Control string
 	// Audit receives every decision; the session refuses to start without it.
 	Audit audit.Emitter
 	// Lookup resolves provider templates; nil uses the registry.
 	Lookup TemplateLookup
 
-	// The fields below stand local servers in for provider hosts in tests and
-	// are not reachable from a policy file.
+	// The fields below let tests stand local servers in for provider hosts; a policy file cannot set them.
 	Resolver      egress.Resolver
 	Dial          func(ctx context.Context, network, addr string) (net.Conn, error)
 	UpstreamRoots *x509.CertPool
@@ -135,8 +133,7 @@ func (noResolver) Resolve(context.Context, string, string) ([]byte, error) {
 	return nil, errors.New("session: credentials come from files only")
 }
 
-// New validates the policy, opens the placeholder sessions and binds both
-// sockets. Nothing is served until Serve.
+// New validates the policy, opens the placeholder sessions and binds both sockets.
 func New(opts Options) (*Server, error) {
 	if opts.Audit == nil {
 		return nil, errors.New("session: an audit log is required")
@@ -326,8 +323,7 @@ func (s *Server) ID() string { return s.id }
 // ExpiresAt is when the session ends by itself.
 func (s *Server) ExpiresAt() time.Time { return s.expiresAt }
 
-// Serve accepts connections until the session ends or ctx is done, then
-// returns the final stats. Cancelling ctx closes the session.
+// Serve accepts connections until the session ends or ctx is done, then returns the final stats.
 func (s *Server) Serve(ctx context.Context) Stats {
 	s.wg.Add(2)
 	go s.acceptLoop()
@@ -348,8 +344,7 @@ func (s *Server) Close(reason string) Stats {
 	return s.Stats()
 }
 
-// drain lets an answer in flight reach its caller, then closes the control
-// connections and waits for the handlers.
+// drain lets an in-flight answer reach its caller, then closes control connections.
 func (s *Server) drain() {
 	deadline := time.Now().Add(2 * time.Second)
 	for s.inflight.Load() > 0 && time.Now().Before(deadline) {
@@ -368,8 +363,7 @@ func (s *Server) drain() {
 	}
 }
 
-// finish ends the session once: it stops both listeners, closes every
-// connection and placeholder session, records the totals and removes the sockets.
+// finish ends the session once: stops listeners, closes connections, records totals, removes sockets.
 func (s *Server) finish(state, reason string) {
 	s.finishOnce.Do(func() {
 		s.mu.Lock()
@@ -449,8 +443,7 @@ type peekedConn struct {
 
 func (c *peekedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// trackedConn counts the bytes of one guest connection and lets the server
-// close it when the allowlist drops its host.
+// trackedConn counts a guest connection's bytes and lets the server close it on a policy change.
 type trackedConn struct {
 	net.Conn
 	in, out    atomic.Int64
@@ -563,8 +556,7 @@ func (s *Server) serveConn(raw net.Conn) {
 	s.allowed.Add(1)
 	st.connections.Add(1)
 
-	// The line is rebuilt from the normalised authority, so no later hop reads a
-	// spelling this check did not see.
+	// The line is rebuilt from the normalised authority so no later hop reads another spelling.
 	head := "CONNECT " + authority + " HTTP/1.1\r\n"
 	pc := &peekedConn{Conn: tc, r: io.MultiReader(strings.NewReader(head), r)}
 	if bound != nil {
@@ -600,10 +592,7 @@ func unescapedContains(m *redactor.Matcher, v string) bool {
 // refuse answers a connection with an error, closes it and counts the denial.
 func (s *Server) refuse(conn net.Conn, status int, code, msg, host, reason string) {
 	if reason != "" {
-		s.noteDenied(host, reason)
-		if reason != "session_ended" {
-			s.emitDenied(host, reason)
-		}
+		s.denyAudited(host, reason)
 	}
 	body := fmt.Sprintf(`{"error":%q,"message":%q}`, code, msg)
 	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -627,8 +616,7 @@ func (s *Server) unregister(tc *trackedConn) {
 	s.mu.Unlock()
 }
 
-// hostFor returns the counters of a destination; past the table's cap the
-// counters are kept in the totals only.
+// hostFor returns a destination's counters; past the table cap they reach only the totals.
 func (s *Server) hostFor(authority, mode string) *hostStat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -645,7 +633,7 @@ func (s *Server) hostFor(authority, mode string) *hostStat {
 }
 
 // noteDenied records a refusal in the denied table and the totals.
-func (s *Server) noteDenied(host, reason string) {
+func (s *Server) noteDenied(host, reason string) (first bool) {
 	host = s.scrub(host)
 	s.deniedTotal.Add(1)
 	s.mu.Lock()
@@ -655,17 +643,17 @@ func (s *Server) noteDenied(host, reason string) {
 	if !ok {
 		if len(s.denied) >= maxStatEntries {
 			s.truncated = true
-			return
+			return false
 		}
 		d = &deniedStat{}
 		s.denied[k] = d
 	}
 	d.count++
 	d.last = time.Now().UTC()
+	return d.count == 1
 }
 
-// scrub makes a guest-supplied string safe to keep: printable, short and free
-// of any placeholder or decoy value.
+// scrub makes a guest string safe to keep: printable, short, free of placeholders and decoys.
 func (s *Server) scrub(v string) string {
 	v = strings.ToValidUTF8(v, "?")
 	v = strings.Map(func(r rune) rune {
@@ -684,11 +672,16 @@ func (s *Server) scrub(v string) string {
 }
 
 // proxyDenied handles a refusal the egress proxy made while dialing.
-func (s *Server) proxyDenied(host, reason string) {
-	s.noteDenied(host, reason)
-	s.emitDenied(host, reason)
+func (s *Server) proxyDenied(host, reason string) { s.denyAudited(host, reason) }
+
+// denyAudited counts a refusal and audits the first one per host and reason; the stats carry the repeats.
+func (s *Server) denyAudited(host, reason string) {
+	if s.noteDenied(host, reason) && reason != "session_ended" {
+		s.emitDenied(host, reason)
+	}
 }
 
+// emitDenied cannot fail the refusal it records, so an audit error is dropped.
 func (s *Server) emitDenied(host, reason string) {
 	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": "egress", "host": s.scrub(host), "reason": reason,
@@ -709,7 +702,7 @@ func (s *Server) canaryTripped(host, where string) {
 
 // observe is told about every request an intercepting session handled.
 func (s *Server) observe(o placeholder.Observation) {
-	st := s.interceptStat(o.Host)
+	st := s.interceptStat(o.Authority)
 	if o.Status != 0 {
 		s.requests.Add(1)
 		if st != nil {
@@ -739,14 +732,11 @@ func (s *Server) observe(o placeholder.Observation) {
 	}
 }
 
-func (s *Server) interceptStat(host string) *hostStat {
+func (s *Server) interceptStat(authority string) *hostStat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := strings.ToLower(host)
-	for _, st := range s.hosts {
-		if st.mode == "intercept" && strings.HasPrefix(st.host, h+":") {
-			return st
-		}
+	if st, ok := s.hosts[authority]; ok && st.mode == "intercept" {
+		return st
 	}
 	return nil
 }

@@ -3,6 +3,7 @@
 package session_test
 
 import (
+	"bufio"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -144,6 +146,8 @@ func TestSetPolicyClosesOpenTunnelsAndInterceptions(t *testing.T) {
 	is := intercept.secure("api.anthropic.com", r.sessionPool())
 	_, _ = is.get("/", nil)
 
+	require.Eventually(t, func() bool { return r.up.open.Load() == 2 }, 2*time.Second, 10*time.Millisecond, "a tunnel and a pooled upstream connection")
+
 	allow := []string{"other.test"}
 	resp := r.call(session.Request{Method: session.MethodSetPolicy, Allow: &allow})
 	var reply session.PolicyChangeReply
@@ -160,6 +164,7 @@ func TestSetPolicyClosesOpenTunnelsAndInterceptions(t *testing.T) {
 		var ne net.Error
 		assert.False(t, errors.As(err, &ne) && ne.Timeout(), "%s was not closed within a second: %v", name, err)
 	}
+	assert.Eventually(t, func() bool { return r.up.open.Load() == 0 }, 2*time.Second, 10*time.Millisecond, "the upstream sides close with the guest sides")
 	assert.Equal(t, http.StatusForbidden, r.dial().connect("registry.test:443"), "a new CONNECT meets the new list")
 	assert.Equal(t, http.StatusOK, r.dial().connect("other.test:443"))
 
@@ -199,6 +204,7 @@ func TestTTLExpiryEndsEverything(t *testing.T) {
 	}
 	assert.Equal(t, session.StateExpired, final.State)
 	require.NotNil(t, final.ClosedAt)
+	assert.Eventually(t, func() bool { return r.up.open.Load() == 0 }, 2*time.Second, 10*time.Millisecond, "the upstream connection closes at expiry")
 	_ = s.conn.SetReadDeadline(time.Now().Add(time.Second))
 	_, err := s.conn.Read(make([]byte, 1))
 	assert.Error(t, err)
@@ -434,4 +440,125 @@ func TestMalformedRequestLinesAreRefused(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, line[:min(len(line), 20)])
 	}
+}
+
+func TestSubstitutionCapIsSharedAcrossProviders(t *testing.T) {
+	r := newRig(t, rigOptions{maxSubs: 2, openai: true})
+	hdr := func(ph string) map[string]string { return map[string]string{"Authorization": "Bearer " + ph} }
+	g := r.dial()
+	require.Equal(t, http.StatusOK, g.connect("api.anthropic.com:443"))
+	resp, _ := g.secure("api.anthropic.com", r.sessionPool()).get("/", hdr(r.info.Env[tokenVar]))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	o := r.dial()
+	require.Equal(t, http.StatusOK, o.connect("api.openai.com:443"))
+	os := o.secure("api.openai.com", r.sessionPool())
+	resp, _ = os.get("/", hdr(r.info.Env["OPENAI_API_KEY"]))
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp, _ = os.get("/", hdr(r.info.Env["OPENAI_API_KEY"]))
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "two providers share one cap")
+	a := r.dial()
+	require.Equal(t, http.StatusOK, a.connect("api.anthropic.com:443"))
+	resp, _ = a.secure("api.anthropic.com", r.sessionPool()).get("/", hdr(r.info.Env[tokenVar]))
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+	st := r.stats()
+	assert.EqualValues(t, 2, st.Totals.Substitutions)
+	assert.True(t, st.Totals.CapReached)
+}
+
+func TestRepeatedDenialsAreAuditedOnceAndCounted(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	for range 5 {
+		assert.Equal(t, http.StatusForbidden, r.dial().connect("evil.test:443"))
+	}
+	assert.Equal(t, http.StatusForbidden, r.dial().connect("other-evil.test:443"))
+	assert.Len(t, r.audit.byAction(audit.ActionEgressDenied), 2, "one event per host and reason")
+	st := r.stats()
+	counts := map[string]int64{}
+	for _, d := range st.Denied {
+		counts[d.Host] = d.Count
+	}
+	assert.EqualValues(t, 5, counts["evil.test"])
+	assert.EqualValues(t, 1, counts["other-evil.test"])
+	assert.EqualValues(t, 6, st.Totals.Denied)
+}
+
+func TestConnectsRacingASetPolicyEndUpClosedOrRefused(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	var (
+		mu   sync.Mutex
+		held []net.Conn
+		stop = make(chan struct{})
+		wg   sync.WaitGroup
+	)
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				c, err := net.Dial("unix", r.listen)
+				if err != nil {
+					return
+				}
+				_, _ = io.WriteString(c, "CONNECT registry.test:443 HTTP/1.1\r\nHost: registry.test:443\r\n\r\n")
+				br := bufio.NewReader(c)
+				_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+				resp, err := http.ReadResponse(br, nil)
+				if err != nil || resp.StatusCode != http.StatusOK {
+					_ = c.Close()
+					continue
+				}
+				_ = c.SetReadDeadline(time.Time{})
+				mu.Lock()
+				held = append(held, c)
+				mu.Unlock()
+			}
+		}()
+	}
+	time.Sleep(100 * time.Millisecond)
+	allow := []string{"other.test"}
+	r.call(session.Request{Method: session.MethodSetPolicy, Allow: &allow})
+	time.Sleep(100 * time.Millisecond)
+	close(stop)
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, held, "some tunnels opened before the switch")
+	for i, c := range held {
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, err := c.Read(make([]byte, 1))
+		var ne net.Error
+		assert.False(t, errors.As(err, &ne) && ne.Timeout(), "tunnel %d outlived the switch", i)
+		_ = c.Close()
+	}
+}
+
+func TestSetPolicyIsUndoneWhenItCannotBeAudited(t *testing.T) {
+	fa := &fakeAudit{}
+	r := newRig(t, rigOptions{audit: fa})
+	g := r.dial()
+	require.Equal(t, http.StatusOK, g.connect("registry.test:443"))
+	s := g.secure("registry.test", r.up.pool)
+
+	fa.failing(audit.ActionEgressPolicy)
+	allow := []string{"other.test"}
+	_, err := session.Call(t.Context(), r.control, session.Request{Method: session.MethodSetPolicy, Allow: &allow})
+	require.Error(t, err)
+
+	var view session.PolicyView
+	require.NoError(t, r.call(session.Request{Method: session.MethodPolicy}).Decode(&view))
+	assert.Equal(t, 1, view.Version)
+	assert.Contains(t, view.Allow, "registry.test")
+	resp, _ := s.get("/", nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "the open tunnel was not closed")
+	assert.Equal(t, http.StatusOK, r.dial().connect("registry.test:443"))
+	assert.Empty(t, r.stats().PolicyChanges)
 }
