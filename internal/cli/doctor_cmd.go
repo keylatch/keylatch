@@ -221,7 +221,7 @@ Exit codes:
 	cmd.Flags().Bool("json", false, "output as JSON (v1 schema: _schema, exit, checks, summary)")
 	cmd.Flags().Bool("verbose", false, "show all checks, including passing ones")
 	cmd.Flags().Bool("redact-paths", false, "hash path values in output (for support bundles)")
-	cmd.Flags().Bool("fix", false, "attempt automated repair for checks with a safe, idempotent fix (currently: keychain ACL only); prints 'no automated repair' for everything else")
+	cmd.Flags().Bool("fix", false, "attempt automated repair for checks with a safe, idempotent fix (currently: moving and re-owning macOS keychain items); prints 'no automated repair' for everything else")
 	cmd.Flags().Bool("yes", false, "skip the interactive confirmation prompt for --fix (required when combined with --quiet --fix)")
 	cmd.Flags().Bool("quiet", false, "suppress table output; only exits with the appropriate code")
 	cmd.Flags().String("category", "", "comma-separated list of categories to run (e.g. environment,backends)")

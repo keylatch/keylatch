@@ -1,54 +1,31 @@
 package cli
 
-// doctor_repair_internal_test.go tests runDoctorRepair's branching logic
-// directly. Internal test package (cli, not cli_test) so it can call
-// the unexported runDoctorRepair/repairableChecks.
-//
-// IMPORTANT: none of these tests exercise the actual keychain-repair
-// success path. RepairACL reads/writes the LOGIN keychain's
-// "keylatch-keychain"/"unlock" item with no path scoping (not the
-// project's custom keychain-db) — overriding HOME or KEYLATCH_CONFIG_DIR
-// does NOT sandbox it away from the real login keychain. Per the hard
-// constraint against running `security` against a real login keychain in
-// tests, only the safe branches (healthy check skipped, non-repairable
-// check message, and declined-confirmation) are covered here.
+// Internal test package so the tests can reach runDoctorRepair and the
+// repairableChecks/repairs tables.
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/doctor"
+	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/oskeystore"
+	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
+	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// envWithBackend writes a config.json with the given backend to a temp
-// KEYLATCH_CONFIG_DIR and returns an env Lookup pointing at it — used to
-// control keychainACLRepairApplies's gate deterministically instead of
-// depending on whatever config happens to exist on the machine running the
-// test (fix must not accidentally read the real config).
-func envWithBackend(t *testing.T, backendName string) func(string) string {
-	t.Helper()
-	dir := t.TempDir()
-	require.NoError(t, config.Save(filepath.Join(dir, "config.json"), config.Config{
-		Version:          1,
-		Backend:          backendName,
-		DefaultNamespace: "default",
-	}))
-	return func(k string) string {
-		if k == "KEYLATCH_CONFIG_DIR" {
-			return dir
-		}
-		return ""
-	}
-}
+var noEnv = func(string) string { return "" }
 
 // withMockedStdin temporarily replaces the shared readLine() scanner with
 // one reading from input, restoring it on test cleanup.
@@ -67,125 +44,208 @@ func withMockedStdin(t *testing.T, input string) {
 	}
 }
 
-// TestRunDoctorRepair_HealthyCheck_Skipped verifies that a passing check
-// (OK, no Warn) is left alone — no message, no repair attempt.
+// registerRepair adds a repairable check for one test.
+func registerRepair(t *testing.T, name string, fn func(ctx context.Context, stdout, stderr io.Writer, env llmcontext.Lookup) error) {
+	t.Helper()
+	repairableChecks[name] = "Repair " + name + "?"
+	repairs[name] = fn
+	t.Cleanup(func() {
+		delete(repairableChecks, name)
+		delete(repairs, name)
+	})
+}
+
 func TestRunDoctorRepair_HealthyCheck_Skipped(t *testing.T) {
-	report := doctor.Report{
-		Checks: []doctor.Status{
-			{Name: "bootstrap.keyring", OK: true},
-		},
-	}
+	report := doctor.Report{Checks: []doctor.Status{{Name: "bootstrap.keyring", OK: true}}}
 
 	var stdout, stderr bytes.Buffer
-	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, func(string) string { return "" }, true)
+	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, noEnv, true)
 
 	assert.Empty(t, stdout.String())
 	assert.Empty(t, stderr.String())
 	assert.Equal(t, report, got, "healthy-only report must be returned unchanged")
 }
 
-// TestRunDoctorRepair_NonRepairableCheck_PrintsNoAutomatedRepair verifies
-// that a failing/warning check with no known repair prints the "no
-// automated repair" message with its existing Fix hint, and does not
-// attempt any repair.
-func TestRunDoctorRepair_NonRepairableCheck_PrintsNoAutomatedRepair(t *testing.T) {
-	report := doctor.Report{
-		Checks: []doctor.Status{
-			{
-				Name:   "backend.file",
-				OK:     false,
-				Detail: "vault_dir not found",
-				Fix:    "Run `keylatch setup` to create the vault directory.",
-			},
-		},
-	}
+func TestRunDoctorRepair_NonRepairableCheck_PrintsTheFixHint(t *testing.T) {
+	report := doctor.Report{Checks: []doctor.Status{
+		{Name: "backend.file", OK: false, Detail: "vault_dir not found", Fix: "Run `keylatch setup` to create the vault directory."},
+		{Name: "backend.kek", OK: true, Warn: true},
+	}}
 
 	var stdout, stderr bytes.Buffer
-	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, func(string) string { return "" }, true)
+	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, noEnv, true)
 
-	assert.Contains(t, stdout.String(), "no automated repair")
-	assert.Contains(t, stdout.String(), "backend.file")
-	assert.Contains(t, stdout.String(), "keylatch setup")
+	assert.Contains(t, stdout.String(), "[no automated repair] backend.file: run: Run `keylatch setup`")
+	assert.Contains(t, stdout.String(), "[no automated repair] backend.kek\n")
 	assert.Empty(t, stderr.String())
 	assert.Equal(t, report, got, "no repair attempted -> report unchanged")
 }
 
-// TestRunDoctorRepair_RepairableCheck_DeclinedPrompt verifies that without
-// --yes, declining the confirmation prompt skips the repair entirely (the
-// unsafe repairKeychainACL call is never reached). Uses a config with
-// backend=keychain so the active-backend gate lets the prompt appear at
-// all (this test's whole point is the decline path, not the gate).
-func TestRunDoctorRepair_RepairableCheck_DeclinedPrompt(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("keychain backend is darwin-only; the active-backend gate always skips it elsewhere")
-	}
+func TestRunDoctorRepair_DeclinedPromptSkipsTheRepair(t *testing.T) {
 	withMockedStdin(t, "n\n")
-
-	report := doctor.Report{
-		Checks: []doctor.Status{
-			{
-				Name:   "acl.keychain_unlock",
-				OK:     true,
-				Warn:   true,
-				Detail: "keychain ACL: mismatch",
-				Fix:    "Run `keylatch doctor --fix` to repair the ACL.",
-			},
-		},
-	}
+	called := false
+	registerRepair(t, "test.check", func(context.Context, io.Writer, io.Writer, llmcontext.Lookup) error {
+		called = true
+		return nil
+	})
+	report := doctor.Report{Checks: []doctor.Status{{Name: "test.check", OK: true, Warn: true}}}
 
 	var stdout, stderr bytes.Buffer
-	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, envWithBackend(t, "keychain"), false /* yes=false: prompts */)
+	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, noEnv, false)
 
-	assert.Contains(t, stdout.String(), "Repair acl.keychain_unlock")
-	assert.Contains(t, stdout.String(), "skipped acl.keychain_unlock")
-	assert.Empty(t, stderr.String())
-	assert.Equal(t, report, got, "declined repair -> report unchanged, no re-run")
+	assert.False(t, called)
+	assert.Contains(t, stdout.String(), "Repair test.check? [y/N]:")
+	assert.Contains(t, stdout.String(), "skipped test.check")
+	assert.Equal(t, report, got)
 }
 
-// TestRunDoctorRepair_KeychainACLCheck_SkippedWhenBackendNotKeychain is the
-// Regression test: the ACL check itself only gates on
-// whether a keychain-db file happens to exist on disk (checks_optional.go),
-// not on whether keychain is the actively selected backend. A user who
-// switched backends but has a leftover keychain-db file must not have
-// --repair silently open and repair that orphaned keychain's ACL. No prompt
-// should appear at all — the gate must short-circuit before the confirmation
-// step.
-func TestRunDoctorRepair_KeychainACLCheck_SkippedWhenBackendNotKeychain(t *testing.T) {
-	report := doctor.Report{
-		Checks: []doctor.Status{
-			{
-				Name:   "acl.keychain_unlock",
-				OK:     true,
-				Warn:   true,
-				Detail: "keychain ACL: mismatch",
-				Fix:    "Run `keylatch doctor --fix` to repair the ACL.",
-			},
-		},
-	}
+func TestRunDoctorRepair_FailedRepairIsReportedNotFatal(t *testing.T) {
+	registerRepair(t, "test.check", func(context.Context, io.Writer, io.Writer, llmcontext.Lookup) error {
+		return errors.New("boom")
+	})
+	report := doctor.Report{Checks: []doctor.Status{{Name: "test.check", OK: true, Warn: true}}}
 
 	var stdout, stderr bytes.Buffer
-	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, envWithBackend(t, "file"), true /* yes=true — must still not repair */)
+	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, noEnv, true)
 
-	assert.NotContains(t, stdout.String(), "Repair acl.keychain_unlock", "must not prompt when keychain isn't the active backend")
-	assert.Contains(t, stdout.String(), "no automated repair")
-	assert.Contains(t, stdout.String(), "unrelated to your active backend")
-	assert.Empty(t, stderr.String())
-	assert.Equal(t, report, got, "gated repair -> report unchanged, no re-run")
+	assert.Contains(t, stderr.String(), "repair test.check failed: boom")
+	assert.NotContains(t, stdout.String(), "repaired test.check")
+	assert.Equal(t, report, got, "failed repair -> no re-run")
 }
 
-// TestKeychainACLRepairApplies_NonDarwin verifies the repair never applies
-// on non-darwin platforms even if the config claims backend=keychain
-// (which itself would be invalid there — checkBackendSelected would FAIL
-// it — but the repair gate must not assume that check already ran).
-func TestKeychainACLRepairApplies_NonDarwin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("this test is for non-darwin platforms only")
+func TestRunDoctorRepair_ConfirmedRepairRerunsDoctor(t *testing.T) {
+	withMockedStdin(t, "y\n")
+	registerRepair(t, "test.check", func(context.Context, io.Writer, io.Writer, llmcontext.Lookup) error { return nil })
+	dir := t.TempDir()
+	env := func(k string) string {
+		if k == "KEYLATCH_CONFIG_DIR" {
+			return dir
+		}
+		return ""
 	}
-	assert.False(t, keychainACLRepairApplies(envWithBackend(t, "keychain")))
+	report := doctor.Report{Checks: []doctor.Status{{Name: "test.check", OK: true, Warn: true}}}
+
+	var stdout, stderr bytes.Buffer
+	got := runDoctorRepair(context.Background(), &stdout, &stderr, report, env, false)
+
+	assert.Contains(t, stdout.String(), "repaired test.check")
+	assert.NotEqual(t, report, got, "the report is the fresh doctor run")
 }
 
-// TestRepairableChecks_OnlyKeychainACL documents and locks in the
-// intentionally narrow repair scope.
-func TestRepairableChecks_OnlyKeychainACL(t *testing.T) {
-	assert.Equal(t, map[string]bool{"acl.keychain_unlock": true}, repairableChecks)
+func TestRepairableChecks_OnlyKeychainItems(t *testing.T) {
+	assert.Len(t, repairableChecks, 1)
+	assert.Contains(t, repairableChecks["keychain.items"], "Move and re-own Keylatch's keychain items for this binary (one macOS prompt per item)?")
+	assert.Contains(t, repairs, "keychain.items")
+}
+
+type countingIdentityStore struct {
+	*testutil.MemoryIdentityStore
+	loads int
+}
+
+func (c *countingIdentityStore) Load(account string) ([]byte, error) {
+	c.loads++
+	return c.MemoryIdentityStore.Load(account)
+}
+
+// repairEnv points the vault identity at a keyring reference held in a counting store.
+func repairEnv(t *testing.T) (llmcontext.Lookup, *countingIdentityStore) {
+	t.Helper()
+	dir := t.TempDir()
+	idPath := filepath.Join(dir, "identity")
+	store := &countingIdentityStore{MemoryIdentityStore: testutil.NewMemoryIdentityStore()}
+	require.NoError(t, store.Store("vault-0123456789abcdef", []byte("identity-bytes")))
+	require.NoError(t, os.WriteFile(idPath+".keyring", []byte(`{"store":"memory","account":"vault-0123456789abcdef"}`), 0o600))
+	prev := identityStoreForRepair
+	identityStoreForRepair = func() kek.IdentityStore { return store }
+	t.Cleanup(func() { identityStoreForRepair = prev })
+	return func(k string) string {
+		if k == "KEYLATCH_KEYRING_IDENTITY_PATH" {
+			return idPath
+		}
+		return ""
+	}, store
+}
+
+func TestRepairKeychainItems_MovesAndReowns(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	env, ids := repairEnv(t)
+
+	// A file key an older release left, a gateway credential in the inbox, an interrupted
+	// re-own, and an item another build created.
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceVaultKEK, "file-account", []byte("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")))
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte("sa-token")))
+	require.NoError(t, f.Set(ctx, "dev.keylatch.reown", oskeystore.ServiceSecret+"\nlost/item", []byte("rescued")))
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceSecret, "other/item", []byte("old-build")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
+	f.ApprovePrompts(true)
+
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, repairKeychainItems(ctx, &stdout, &stderr, env))
+	assert.Empty(t, stderr.String())
+	assert.Equal(t, 1, ids.loads, "the vault identity is loaded once to finish its own move")
+
+	got, err := f.Get(ctx, oskeystore.ServiceSecret, "lost/item")
+	require.NoError(t, err)
+	assert.Equal(t, "rescued", string(got), "the interrupted re-own finished")
+	got, err = f.Get(ctx, oskeystore.ServiceGatewayCredential, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, "sa-token", string(got))
+	got, err = f.Get(ctx, oskeystore.ServiceFileKEK, oskeystore.FileKEKAccount)
+	require.NoError(t, err)
+	assert.NotEmpty(t, got)
+	assert.NoError(t, oskeystore.Readable(ctx, f, oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"}), "the foreign item is ours again")
+	for _, svc := range []string{oskeystore.LegacyServiceVaultKEK, oskeystore.LegacyServiceBackend, "dev.keylatch.reown"} {
+		left, err := f.List(ctx, svc)
+		require.NoError(t, err)
+		assert.Empty(t, left, svc)
+	}
+	assert.Contains(t, stdout.String(), "moved gateway credential op-sa")
+	assert.Contains(t, stdout.String(), "re-owned "+oskeystore.ServiceSecret+" item")
+}
+
+func TestRepairKeychainItems_ReportsEachFailureAndContinues(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	env, _ := repairEnv(t)
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte("sa-token")))
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceSecret, "other/item", []byte("old-build")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
+	f.ApprovePrompts(true)
+	f.FailNext("list", oskeystore.ErrDenied) // the interrupted re-own scan
+
+	var stdout, stderr bytes.Buffer
+	err := repairKeychainItems(ctx, &stdout, &stderr, env)
+	require.Error(t, err)
+	assert.Contains(t, stderr.String(), "finish interrupted re-owns")
+	assert.Contains(t, stderr.String(), "from Terminal on this Mac, not over SSH")
+	assert.Contains(t, stdout.String(), "moved gateway credential op-sa", "later steps still ran")
+	assert.Contains(t, stdout.String(), "re-owned "+oskeystore.ServiceSecret+" item")
+}
+
+func TestRepairKeychainItems_UnavailableKeychain(t *testing.T) {
+	prev := openOSKeystore
+	openOSKeystore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "no keychain here"} }
+	t.Cleanup(func() { openOSKeystore = prev })
+	err := repairKeychainItems(context.Background(), io.Discard, io.Discard, noEnv)
+	require.EqualError(t, err, "no keychain here")
+}
+
+func TestRepairKeychainItems_AReownThatFailsKeepsTheValue(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	env, _ := repairEnv(t)
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceSecret, "other/item", []byte("old-build")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
+	f.ApprovePrompts(true)
+	f.FailNext("set", errors.New("keychain locked"))
+
+	var stdout, stderr bytes.Buffer
+	err := repairKeychainItems(ctx, &stdout, &stderr, env)
+	require.Error(t, err)
+	assert.Contains(t, stderr.String(), "re-own "+oskeystore.ServiceSecret+" item: keychain locked")
 }

@@ -7,11 +7,15 @@ since: 0.1.0
 
 The `file` backend is Keylatch's own encrypted store. It keeps credentials in `~/.keylatch/vault/` as AEAD-encrypted blobs on the local filesystem. No external services or binaries are required.
 
-Keylatch is the layer between a password manager and an agent, not a password manager, so `file` is not a supported backend. It is not a default, setup does not offer it, and it opens only when you name it in `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` (a notice on stderr says what is unproven). Existing installs keep working that way until you move to `op` or `bw`; see [moving off the file backend](moving-off-file.md). The tests use it as a fixture.
+**Not recommended: keylatch holds the secrets.** Keylatch is the layer between a password manager and an agent, not a password manager. With `file`, Keylatch itself keeps the secrets, in its own files. They are encrypted under a key whose identity sits in the same OS keyring (or behind a passphrase on a headless terminal), so any process running as you that can read that keyring and the vault files can decrypt every secret. A plaintext identity, which only the operator's config can enable, leaves them readable by anything that reads the files. There is no sync, sharing or recovery, and a config backup does not contain the values.
+
+For that reason setup never recommends `file` and lists it last in the advanced menu with the reason. Prefer a password manager (`op`, `bw`) or, on this computer only, the [OS keychain](keychain.md); to leave `file`, see [moving off the file backend](moving-off-file.md).
 
 ## Support status
 
-`keylatch setup vault` lists `file` as **unavailable**: recovery, integrity and migration checks are pending, and only the entries marked `supported` (`op`, `bw`) are certified.
+`keylatch setup vault` lists `file` as **preview**. It is selectable without an opt-in, `keylatch doctor` warns while it is selected, and the listing from `keylatch setup vault` and doctor show "not recommended: keylatch holds the secrets". Recovery, integrity and migration checks are pending, and only the entries marked `supported` (`op`, `bw`, `vault`, `aws-sm`, `sops`) are certified.
+
+`KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file` is still accepted and does nothing, so existing installs, CI and scripts that set it keep working unchanged.
 
 ## Security properties
 
@@ -31,7 +35,6 @@ under a FIPS build). The on-disk `value.enc` contains only ciphertext.
 ## Setup
 
 ```bash
-export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
 keylatch setup vault file   # creates ~/.keylatch/ with 0700, keyring with 0600
 keylatch connection add openrouter
 ```
@@ -50,34 +53,30 @@ keylatch connection add openrouter
 
 | Platform | Store |
 |----------|-------|
-| macOS | data protection keychain, generic password with service `keylatch-vault-kek`, requiring user presence |
+| macOS | login keychain, generic password with service `dev.keylatch.vault-identity`; every load asks for Touch ID or the account password through LocalAuthentication |
 | Linux / BSD | Secret Service (GNOME Keyring, KWallet) over an encrypted D-Bus session, attributes `application=keylatch`, `purpose=kek` |
 | Windows | DPAPI (current user) with a random entropy blob, stored under `%LOCALAPPDATA%\keylatch\kek` |
 | Containers, headless hosts, Linux without a Secret Service session | a passphrase, when setup runs in a terminal; otherwise none: setup fails closed |
 
 On Linux and BSD, Keylatch talks directly to Secret Service over D-Bus using
 its encrypted session protocol; no helper process receives the identity.
-On macOS, release builds use Security.framework directly and create the item
-with `kSecAccessControlUserPresence`. A non-cgo build has no macOS keystore
-provider and requires a passphrase. Existing login-keychain identities are
-migrated after an interactive presence check; the protected copy must read back
-correctly before the legacy item is removed. A failed or interrupted migration
-keeps the legacy copy and reports an error rather than silently weakening access.
+On macOS, release builds use Security.framework directly. A non-cgo build has no
+macOS keystore provider and requires a passphrase. Keylatch itself asks for Touch ID or the
+account password before each load of the identity, in the macOS login session; the prompt cannot
+appear over SSH, so there the load fails with a message that says so. Identities that older
+releases kept under other names are moved after that check; the new copy must read back
+correctly before the old item is removed. A failed or interrupted move
+keeps the old copy and reports an error rather than silently weakening access.
 Keylatch never falls back to a plaintext file on its own: without a
 reachable store, setup run from a terminal asks for a passphrase and wraps
 the key under it (Argon2id; asked on the terminal on every use, never read from
 a file, a pipe or the environment), and with no terminal setup and
 `keylatch setup vault file` stop with an error that says so. A keyring item
 in Secret Service is readable by other processes running as your user while the
-keyring is unlocked. macOS protected items additionally require the operating
-system's user-presence check. Neither store turns an in-user agent process into
+keyring is unlocked. On macOS, Keylatch asks for the
+user-presence check itself before it reads the identity, and another program that reads the
+item triggers a keychain prompt. Neither store turns an in-user agent process into
 a separate security principal.
-
-On an interactive macOS test machine, run
-`KEYLATCH_TEST_NATIVE_KEYCHAIN=1 go test -count=1 -run '^TestNativeIdentityRequiresUserPresence$' ./internal/crypto/kek`.
-This creates a temporary protected item, verifies that a read with authentication
-UI disabled fails, then asks for presence to read it and deletes the item.
-Linux and non-cgo builds cannot verify this behavior.
 
 `keylatch setup vault file --kek passphrase` asks for a passphrase even where a keyring
 exists, and `--kek keystore` never falls back to one. Neither a flag nor an
@@ -126,7 +125,6 @@ can no longer open the vault.
 ## Configuration
 
 ```bash
-export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
 keylatch config set backend file
 
 # Override the vault directory
@@ -163,13 +161,11 @@ The `file` backend works in headless CI environments:
     keylatch setup vault file
   env:
     KEYLATCH_CONFIG_DIR: /tmp/.keylatch
-    KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file
 
 - name: store secret
   run: printf '%s' "$API_KEY" | keylatch connection add openrouter -f api_key=@-
   env:
     KEYLATCH_CONFIG_DIR: /tmp/.keylatch
-    KEYLATCH_ALLOW_UNSUPPORTED_BACKEND: file
 ```
 
 CI runners usually have no OS keyring, so the plaintext identity file is the
@@ -215,5 +211,6 @@ keylatch doctor --json    # machine-readable output
 ## Related
 
 - [Backends overview](index.md)
+- [OS keychain backend](keychain.md)
 - [Security model](../security.md)
 - [Bootstrap reference](../cli-reference.md)

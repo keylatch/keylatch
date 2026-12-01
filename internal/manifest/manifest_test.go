@@ -44,10 +44,9 @@ func TestCurrent_EveryEntryHasValidFields(t *testing.T) {
 func TestCurrent_BackendTiers(t *testing.T) {
 	m := manifest.Current()
 	tiers := map[manifest.Status][]string{
-		manifest.Supported:   {"bw", "op", "vault", "aws-sm", "sops"},
-		manifest.Unavailable: {"file"},
-		manifest.Community:   {"gcp-sm", "azure-kv", "doppler", "infisical", "op-connect", "bws"},
-		manifest.Deprecated:  {"keychain"},
+		manifest.Supported: {"bw", "op", "vault", "aws-sm", "sops"},
+		manifest.Preview:   {"keychain", "file"},
+		manifest.Community: {"gcp-sm", "azure-kv", "doppler", "infisical", "op-connect", "bws"},
 	}
 	total := 0
 	for status, ids := range tiers {
@@ -63,22 +62,28 @@ func TestCurrent_BackendTiers(t *testing.T) {
 // deprecated backends are listed but never enabled by the manifest.
 func TestCurrent_OnlySupportedAndPreviewAreEnabled(t *testing.T) {
 	m := manifest.Current()
-	for _, id := range []string{"op", "bw", "vault", "aws-sm", "sops", "linux", "macos", "windows"} {
+	for _, id := range []string{"op", "bw", "vault", "aws-sm", "sops", "keychain", "file", "linux", "macos", "windows"} {
 		assert.True(t, m.Enabled(id), "%q must be enabled", id)
 	}
-	for _, id := range []string{"file", "op-connect", "keychain", "doppler"} {
+	for _, id := range []string{"op-connect", "doppler"} {
 		assert.False(t, m.Enabled(id), "backend %q must not be enabled", id)
 	}
 	assert.Equal(t, manifest.Preview, m.Status("macos"))
 	assert.Equal(t, manifest.Preview, m.Status("windows"))
 }
 
-// TestCurrent_FileBackendIsNotEnabled: the file backend is not a manager, so
-// it opens only through the explicit opt-in.
-func TestCurrent_FileBackendIsNotEnabled(t *testing.T) {
+// TestCurrent_FileBackendIsPreviewAndNotRecommended: file opens without an
+// opt-in and its note carries the reason it is not recommended.
+func TestCurrent_FileBackendIsPreviewAndNotRecommended(t *testing.T) {
 	m := manifest.Current()
-	assert.Equal(t, manifest.Unavailable, m.Status("file"))
-	assert.False(t, m.Enabled("file"))
+	e, ok := m.Lookup("file")
+	require.True(t, ok)
+	assert.Equal(t, manifest.Preview, e.Status)
+	assert.True(t, m.Enabled("file"))
+	assert.False(t, e.OptIn)
+	assert.Equal(t, "not recommended: keylatch holds the secrets", e.Note)
+	managers := m.ByCategory(manifest.CategoryManager)
+	assert.Equal(t, "file", managers[len(managers)-1].ID, "file is listed last")
 }
 
 // TestCurrent_RuntimeCohort locks in the five runtime modes. The retired names
@@ -143,15 +148,12 @@ func TestEntryString(t *testing.T) {
 	assert.Equal(t, "op: supported (example)", e.String())
 }
 
-// neverOptInBackends are platform-gated; none may be opened by any opt-in.
-var neverOptInBackends = []string{"keychain"}
-
-func TestCurrent_PlatformGatedBackendCannotBeOptedInto(t *testing.T) {
+func TestCurrent_OptInMarkerOnlyOnDisabledManagers(t *testing.T) {
 	m := manifest.Current()
-	for _, id := range neverOptInBackends {
+	for _, id := range []string{"keychain", "file"} {
 		e, ok := m.Lookup(id)
 		require.True(t, ok, id)
-		assert.False(t, e.OptIn, "%s must not carry the opt-in marker", id)
+		assert.False(t, e.OptIn, "%s is enabled and needs no opt-in marker", id)
 		assert.False(t, m.OptInAllowed(id), id)
 	}
 	for _, e := range m.Entries {
@@ -160,5 +162,5 @@ func TestCurrent_PlatformGatedBackendCannotBeOptedInto(t *testing.T) {
 			assert.False(t, m.Enabled(e.ID), "%s: an enabled entry needs no marker", e.ID)
 		}
 	}
-	assert.True(t, m.OptInAllowed("file"))
+	assert.True(t, m.OptInAllowed("gcp-sm"))
 }

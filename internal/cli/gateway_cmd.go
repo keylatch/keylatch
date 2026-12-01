@@ -59,9 +59,7 @@ settings (listen address, allowed sources, GitHub mint, proxy listeners) from th
 config that 'keylatch gateway apply -f FILE' writes. It starts at login, not at boot.
 
 macOS has no systemd-creds. A --backend-credential <cred-name>=<ENV_VAR> secret is read at start
-from the login Keychain (service "keylatch-backend", account <cred-name>); store it with
-  security add-generic-password -s keylatch-backend -a <cred-name> -w
-(the secret is prompted for, not passed on the command line).`,
+from the login Keychain. How to store it: docs/gateway-service.md#macos-backend-credentials`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if f.used(c) {
 				return installGatewayLaunchd(c, &f)

@@ -435,27 +435,6 @@ func TestBWCommands_MissingCLIIsBackendUnavailable(t *testing.T) {
 	})
 }
 
-func TestKeychainCommands_UnavailableOffDarwin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("darwin uses the real login keychain")
-	}
-	t.Cleanup(dispatch.ClearCached)
-	t.Run("init", func(t *testing.T) {
-		cdIsolate(t)
-		r := cdExec(t, newKeychainInitCmd(), nil, "svc")
-		if r.e == nil || !strings.Contains(r.e.Error(), "exit 4") || !strings.Contains(r.err, "keychain backend unavailable") {
-			t.Fatalf("err=%v stderr=%q", r.e, r.err)
-		}
-	})
-	t.Run("init verify-acl", func(t *testing.T) {
-		cdIsolate(t)
-		r := cdExec(t, newKeychainInitCmd(), nil, "--verify-acl")
-		if r.e == nil || strings.Contains(r.out, "ACL OK") {
-			t.Fatalf("verify-acl must not report OK without a keychain: err=%v out=%q", r.e, r.out)
-		}
-	})
-}
-
 func TestLoadCLIConfig_FallsBackToDefaultOnBadFile(t *testing.T) {
 	dir := cdIsolate(t)
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{not json"), 0o600); err != nil {

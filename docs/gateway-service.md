@@ -29,7 +29,7 @@ umask 077
 head -c 32 /dev/urandom > "$XDG_RUNTIME_DIR/kek"
 systemd-creds encrypt --user --name=kek --with-key=tpm2 \
   "$XDG_RUNTIME_DIR/kek" ~/.config/keylatch/gateway/kek.cred
-KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file KEYLATCH_AGE_IDENTITY="$XDG_RUNTIME_DIR/kek" keylatch setup vault file
+KEYLATCH_AGE_IDENTITY="$XDG_RUNTIME_DIR/kek" keylatch setup vault file
 shred -u "$XDG_RUNTIME_DIR/kek"
 ```
 
@@ -111,8 +111,22 @@ When `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` is set where `gateway up --service` ru
 `keylatch gateway up --service` installs a
 LaunchAgent, `io.keylatch.gateway`, that runs `keylatch gateway up`; it starts at login, not at
 boot. macOS has no `systemd-creds`: a `--backend-credential <cred-name>=<ENV_VAR>` secret is read
-at start from the login Keychain (service `keylatch-backend`, account `<cred-name>`), stored with
-`security add-generic-password -s keylatch-backend -a <cred-name> -w` (the secret is prompted for).
+at start from the login Keychain, as described next.
+
+### macOS backend credentials
+
+Store the secret once, in Terminal. `security` prompts for the value, so it never appears in a command line:
+
+```sh
+security add-generic-password -s keylatch-backend -a <cred-name> -w
+```
+
+That item is an inbox. At the next start, `keylatch gateway up` moves it into an item that only Keylatch's own
+service name (`dev.keylatch.gateway-credential`) holds, then deletes the inbox item. macOS asks once for
+permission to read the inbox item and names Keylatch in the prompt; choose **Allow**. Under the LaunchAgent the
+prompt appears in your login session at the first start after you store a new value. Storing a newer value in the
+inbox replaces the kept one the same way. Over SSH the prompt cannot show, so the start fails with a message that
+says so; run the gateway once from Terminal on the Mac, or run `keylatch doctor --fix` there.
 
 ### Windows
 

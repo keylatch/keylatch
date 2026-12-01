@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/bw"
-	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/kek"
 	kexec "github.com/keylatch/keylatch/internal/exec"
@@ -69,7 +67,7 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  "no backend configured",
-				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(backend.SupportedManagers(), ", "),
+				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(backend.SelectableManagers(), ", "),
 				Tags:    []string{"backend"},
 			}
 		}
@@ -94,81 +92,12 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend"},
 			}
 		}
-		if canonical == "keychain" && runtime.GOOS != "darwin" {
-			return Status{
-				Name:    "backend.selected",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("backend=keychain is macOS-only; current platform=%s/%s", runtime.GOOS, runtime.GOARCH),
-				Fix:     "Use `keylatch config set backend op` (or bw) on this platform.",
-				Tags:    []string{"backend"},
-			}
-		}
 		return Status{
 			Name:    "backend.selected",
 			Section: "backends",
 			OK:      true,
 			Detail:  fmt.Sprintf("backend=%s platform_supported=true", canonical),
 			Tags:    []string{"backend"},
-		}
-	}
-}
-
-// checkBackendKeychain checks macOS keychain availability.
-// This check is informational — keychain being absent only fails when it is
-// the selected backend. Otherwise it is always OK (possibly Warn).
-func checkBackendKeychain(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		if runtime.GOOS != "darwin" {
-			return Status{
-				Name:    "backend.keychain",
-				Section: "backends",
-				OK:      true,
-				Detail:  "keychain backend is macOS-only; skipped on this platform",
-				Tags:    []string{"backend", "keychain"},
-			}
-		}
-		p, ok, _ := probe.Find(ctx, "/usr/bin/security")
-		if !ok {
-			// Try by name.
-			p, ok, _ = probe.Find(ctx, "security")
-		}
-		if !ok {
-			// Security binary not present — warn but do not fail overall
-			// unless keychain is the selected backend.
-			return Status{
-				Name:    "backend.keychain",
-				Section: "backends",
-				OK:      true,
-				Warn:    true,
-				Detail:  "security binary not found; macOS Keychain unavailable",
-				Fix:     "macOS Keychain is a system binary and should be present on macOS.",
-				Tags:    []string{"backend", "keychain"},
-			}
-		}
-		keychainDB, kerr := keychain.DefaultDBPath()
-		if kerr != nil {
-			keychainDB = ""
-		} else if _, err := os.Stat(keychainDB); err != nil {
-			keychainDB = ""
-		}
-		if keychainDB != "" {
-			return Status{
-				Name:    "backend.keychain",
-				Section: "backends",
-				OK:      true,
-				Detail:  fmt.Sprintf("security_bin=%s keychain_initialized=true path=%s", p, keychainDB),
-				Tags:    []string{"backend", "keychain"},
-			}
-		}
-		return Status{
-			Name:    "backend.keychain",
-			Section: "backends",
-			OK:      true,
-			Warn:    true,
-			Detail:  fmt.Sprintf("security_bin=%s keychain_initialized=false", p),
-			Fix:     "Run `keylatch setup vault` to initialise the dedicated keychain.",
-			Tags:    []string{"backend", "keychain"},
 		}
 	}
 }
@@ -487,13 +416,19 @@ func checkBackendFile(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend", "file"},
 			}
 		}
-		return Status{
+		st := Status{
 			Name:    "backend.file",
 			Section: "backends",
 			OK:      true,
 			Detail:  fmt.Sprintf("vault_dir=%s exists mode=%04o", vaultDir, info.Mode().Perm()),
 			Tags:    []string{"backend", "file"},
 		}
+		if selectedBackend(env) == "file" {
+			st.Warn = true
+			st.Detail += "; not recommended: keylatch holds the secrets"
+			st.Fix = "Keylatch keeps the secrets in its own encrypted files, under a key held in the same OS keyring or a passphrase. See " + fileBackendDoc + " for what that does and does not protect, and how to move to a password manager or the OS keychain."
+		}
+		return st
 	}
 }
 

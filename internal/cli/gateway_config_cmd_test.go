@@ -14,7 +14,6 @@ import (
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/config"
-	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -236,32 +235,15 @@ func TestGatewayLaunchd_CarriesTheUnsupportedBackendOptIn(t *testing.T) {
 	home, binary := systemdTestEnv(t)
 	f := gatewayServiceFlags{binary: binary}
 
-	t.Setenv(backend.AllowUnsupportedEnv, "file")
+	t.Setenv(backend.AllowUnsupportedEnv, "gcp-sm")
 	spec, err := f.launchdSpec(home)
 	require.NoError(t, err)
-	assert.Contains(t, spec.render(), "<key>EnvironmentVariables</key><dict><key>"+backend.AllowUnsupportedEnv+"</key><string>file</string></dict>")
+	assert.Contains(t, spec.render(), "<key>EnvironmentVariables</key><dict><key>"+backend.AllowUnsupportedEnv+"</key><string>gcp-sm</string></dict>")
 
 	t.Setenv(backend.AllowUnsupportedEnv, "")
 	spec, err = f.launchdSpec(home)
 	require.NoError(t, err)
 	assert.NotContains(t, spec.render(), "EnvironmentVariables")
-}
-
-func TestKeychainSecret_ReadsViaSecurityTool(t *testing.T) {
-	r := &kexec.MockRunner{Responses: map[string]kexec.MockResponse{
-		"/usr/bin/security|find-generic-password|-s|keylatch-backend|-a|op-sa|-w": {Stdout: []byte("ops_secret\n")},
-	}}
-	origRunner, origResolve := opSARunner, resolveBinFunc
-	opSARunner, resolveBinFunc = r, func(string) string { return "/usr/bin/security" }
-	t.Cleanup(func() { opSARunner, resolveBinFunc = origRunner, origResolve })
-
-	tok, err := keychainSecret("op-sa")
-	require.NoError(t, err)
-	assert.Equal(t, "ops_secret", tok)
-	_, err = keychainSecret("missing")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "security add-generic-password")
-	assert.NotContains(t, err.Error(), "ops_secret")
 }
 
 func TestGatewayConfig_SetMintPolicy(t *testing.T) {
