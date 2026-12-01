@@ -122,6 +122,9 @@ var safeLogFields = map[string][]string{
 	"proxy.substituted":  {"provider", "field", "host", "count"},
 	"egress.denied":      {"provider", "host", "reason"},
 	"proxy.session":      {"provider", "reason", "hosts", "substitutions", "session_id_hmac"},
+	// per-job egress sessions: counters, host patterns and the HMAC'd id.
+	"egress.session": {"reason", "session_id_hmac", "hosts", "connections", "denied", "intercepted", "substitutions", "bytes_in", "bytes_out"},
+	"egress.policy":  {"session_id_hmac", "version", "allow", "added", "removed", "closed"},
 	// protocol adapter connections: names only, never a token or a password.
 	"adapter.connection": {"provider", "adapter", "host", "reason", "connections", "session_id_hmac"},
 
@@ -250,6 +253,7 @@ func AllActions() []string {
 		"broker.dry_run_requested", "broker.token_revoked",
 		// placeholder proxy actions.
 		"placeholder.misuse", "proxy.substituted", "egress.denied", "proxy.session",
+		"egress.session", "egress.policy",
 		"adapter.connection",
 		"mint",
 		"run", "call", "release", "connect", "set", "policy.change",
