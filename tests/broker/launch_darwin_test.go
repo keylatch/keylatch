@@ -125,7 +125,10 @@ func TestMacLaunchedAgentIsAnAgent(t *testing.T) {
 
 	probes := map[string]string{}
 	for _, line := range strings.Split(strings.ReplaceAll(res.Output(), "\r", ""), "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "PROBE "); ok {
+		// The terminal script provides may put control characters before
+		// the first line, so the marker is found anywhere in the line.
+		if i := strings.Index(line, "PROBE "); i >= 0 {
+			rest := strings.TrimSpace(line[i+len("PROBE "):])
 			label, _, _ := strings.Cut(rest, ":")
 			probes[label] = rest
 		}
