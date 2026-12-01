@@ -7,9 +7,16 @@ description: Your secrets stay in the vault you already use, and agents get shor
 
 Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
 
-Start with [Which setup do I need?](which-setup.md), then follow the [quickstart](quickstart.md) for one of three install paths: [Container + CLI](docker.md), CLI only, or the [desktop app](desktop-app.md).
+Start with [Which setup do I need?](which-setup.md), then follow the [quickstart](quickstart.md) for one of three install paths: [Container + CLI](docker.md), CLI only, or the [browser UI](quickstart.md#app) described in [Desktop app](desktop-app.md).
 
 ## What keylatch does
+
+```text
+Vault (1Password, Bitwarden, HashiCorp Vault, AWS Secrets Manager, SOPS)
+  -> keylatch core (policy + audit)
+    -> keylatch run injects scoped values into a process
+      -> (gateway modes) local gateway -> provider API
+```
 
 - **Vault references.** A connection points at an item in your vault, or keylatch stores the key there for you. The value is read when a request needs it, never copied into the agent's environment. Supported vaults are 1Password (`op`), Bitwarden (`bw`), HashiCorp Vault (`vault`), AWS Secrets Manager (`aws-sm`) and SOPS files (`sops`); `keylatch setup vault` lists every vault with its support tier.
 - **Gateway.** `keylatch gateway up` starts a local gateway. It holds the vault connection, checks each request, and sends the real key only to the provider it belongs to.
@@ -52,7 +59,7 @@ Start with [Which setup do I need?](which-setup.md), then follow the [quickstart
 | Page | Description |
 |------|-------------|
 | [Verifying Releases](./verifying-releases.md) | Cosign verification, SLSA provenance, SBOM |
-| [Approval](./approval.md) | Approval inbox — reviewing and granting pending requests |
+| [Approval](./approval.md) | Pending approval requests: listing, approving and denying with `keylatch policy approvals` |
 | [Architecture: Registry Signing](./architecture/registry-signing.md) | How provider templates are signed and verified |
 
 ### Architecture
@@ -81,7 +88,7 @@ How to integrate Keylatch with agents, languages, and CI systems. Start at the [
 
 | Page | Description |
 |------|-------------|
-| [Desktop App](./desktop-app.md) | Desktop app (Tauri) — tray icon, approval inbox, first-run wizard. Ships for Linux; on macOS and Windows use the CLI's `keylatch ui` |
+| [Desktop App](./desktop-app.md) | The browser UI (`keylatch ui`) and the desktop shell around it: first-run wizard, connections, gateway and tokens |
 | [Desktop Parity](./desktop-parity.md) | Feature parity matrix between CLI and desktop app |
 | [Telemetry](./telemetry.md) | Keylatch sends no telemetry |
 | [Experimental Features](./experimental.md) | Features behind the experimental gate |

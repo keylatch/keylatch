@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install Keylatch as a container with the CLI, as the CLI alone, or as the desktop app.
+description: Install Keylatch as a container with the CLI, as the CLI alone, or as the browser UI.
 ---
 
 # Installation
@@ -13,7 +13,7 @@ There are three install paths. [Which setup do I need?](which-setup.md) helps yo
 |------|---------|------|
 | Container + CLI | Pull the image and use the compose recipe | [Container + CLI](docker.md) |
 | CLI only | Homebrew, Scoop, a release download or `go install` | [Quickstart](quickstart.md#cli-only) |
-| App | A desktop installer from the releases page | [Desktop app](desktop-app.md) |
+| App | The CLI, then `keylatch ui` | [Quickstart](quickstart.md#app) |
 
 ## Container + CLI
 
@@ -33,7 +33,7 @@ tags and upgrades are in [Container + CLI](docker.md).
 
 ## CLI only
 
-### macOS — Homebrew
+### macOS and Linux — Homebrew
 
 ```bash
 brew install keylatch/tap/keylatch
@@ -144,4 +144,4 @@ Next: [Quickstart](quickstart.md#cli-only).
 
 ## App
 
-Download the installer for macOS (`.dmg`), Windows (`-setup.exe`) or Linux (`.AppImage`, `.deb`, `.rpm`) from the [releases page](https://github.com/keylatch/keylatch/releases) and verify it as described in [Desktop app](desktop-app.md#install). The app and the CLI share the same configuration and vault; installing the app does not install the `keylatch` command. Until a release lists the installers, `keylatch ui` serves the same UI in your browser.
+The App path is the browser UI: install the CLI as above, then run `keylatch ui` to open it against the same gateway. The desktop app shares the configuration and vault of the CLI; see [Desktop app](desktop-app.md).

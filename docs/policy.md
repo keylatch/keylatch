@@ -5,13 +5,13 @@ so for the kind of process asking.
 
 ## One decision point
 
-`run`, `call` and the gateway all ask the same function, `enforce.Decide`
+`run`, `run --action` and the gateway all ask the same function, `enforce.Decide`
 (`internal/policy/enforce`). None of them re-implements a check, so one request
 gets one answer wherever it is made. `keylatch policy check` asks it too, so a
 dry run is always the real answer.
 
 A request carries the connection, the capability asked for (`inject` for `run`,
-`call` for `call`, the route capability at the gateway), the runtime, and the
+`call` for `run --action`, the route capability at the gateway), the runtime, and the
 caller kind. The answer comes from the first source that applies:
 
 1. **The connection's policy document**, `policy.d/<connection>.json`, decides
@@ -33,7 +33,7 @@ not allow `pnpm test -- rm`.
 ## Caller kinds
 
 `internal/callerkind` is the one classifier. The control socket, the ssh-agent
-socket, key operations, the mint policy, `run`, `call` and the gateway all take
+socket, key operations, the mint policy, `run`, `run --action` and the gateway all take
 the kind from it.
 
 | Kind | Evidence |
@@ -76,7 +76,7 @@ nothing a policy author writes is silently ignored.
 
 - A caller kind with no entry is denied; `default` can only be `deny`.
 - `runtimes` limits the runtimes the kind may use. A request with no runtime,
-  such as `call`, is not covered by an entry that lists runtimes.
+  such as `run --action`, is not covered by an entry that lists runtimes.
 - `exe` limits the executables a `run` may start, matched against the command as
   written: `python3` does not cover `/tmp/x/python3`. It is not checked for
   requests without a command, such as gateway calls.
@@ -114,7 +114,7 @@ optional, and a document without them keeps the meaning above.
   may use. Without it an agent or host gets `gateway`, `placeholder`, `adapter` and `minted`, a service
   also `contained`, and a human also `raw`, the internal mode that hands an uncontained value to a person
   at a terminal and is never served over the socket. A request names a runtime and is denied when it is
-  not listed, with the allowed ones in the reason. A request that names none, such as `call`, is not
+  not listed, with the allowed ones in the reason. A request that names none, such as `run --action`, is not
   covered by an entry that lists runtimes.
 - `approval` is `auto`, `ask`, `auto_if_contained` or `presence`. The default is `auto_if_contained` for
   agents and hosts and `auto` for humans and services. Containment is the approval for every runtime but

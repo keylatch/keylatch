@@ -4,7 +4,7 @@ Keylatch enforces five user-facing security properties at runtime:
 
 | # | Invariant | What it means |
 |---|-----------|---------------|
-| 1 | Agents use secrets only through brokered actions | An agent uses a secret through `run`, `call`, the gateway or `mint`, under policy and with audit, and never receives the credential. The protection differs by mode, stated below. |
+| 1 | Agents use secrets only through brokered actions | An agent uses a secret through `run`, `run --action`, the gateway or a minted credential, under policy and with audit, and never receives the credential. The protection differs by mode, stated below. |
 | 2 | Every secret use is logged | Every read, write, decrypt, and policy-check is written to the append-only HMAC-chained audit log. |
 | 3 | Revoking access is instant | Removing a grant or connection takes effect on the next request — no TTL propagation delay. |
 | 4 | Approvals expire automatically | Gateway tokens and approval JWTs have mandatory TTLs. Unlimited-TTL tokens are rejected. |

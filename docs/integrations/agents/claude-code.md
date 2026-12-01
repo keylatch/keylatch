@@ -165,7 +165,7 @@ keylatch setup agent claude-code --project
 keylatch gateway up --detach
 
 # 5. Mint a scoped token for Claude Code
-keylatch gateway token create claude-code --allow openrouter.chat --ttl 1h
+keylatch gateway token create claude-code --allow openrouter.chat.completion --ttl 1h
 
 # 6. Verify everything is set up
 keylatch doctor

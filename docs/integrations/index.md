@@ -75,7 +75,7 @@ keylatch run openrouter --action list-models
 | [GitHub Copilot CLI](agents/copilot.md) | GitHub Copilot CLI | `CREDENTIALS_LLM_SESSION` fallback |
 | [OpenCode](agents/opencode.md) | OpenCode | `OPENCODE` env var |
 | [Antigravity](agents/antigravity.md) | Antigravity | `CREDENTIALS_LLM_SESSION` fallback |
-| [Aider](agents/aider.md) | Aider | `keylatch run --agent -- aider` |
+| [Aider](agents/aider.md) | Aider | `keylatch run --agent aider` |
 | [Generic](agents/generic.md) | Any agent | `CREDENTIALS_LLM_SESSION` fallback |
 
 ---

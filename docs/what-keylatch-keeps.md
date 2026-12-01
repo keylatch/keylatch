@@ -25,7 +25,7 @@ With the `file` backend keylatch holds the secrets itself, as encrypted files on
 
 ## The broker store
 
-When you install the broker (`sudo keylatch setup broker`) and adopt your secrets (`keylatch broker adopt`), the secrets of the in-user install move into the broker's own store. That store, the policy and the audit log then belong to the broker's OS user, and a process running as you cannot read them. This is how the broker works today; see [The Linux broker](guides/broker-linux.md) and [The macOS and Windows broker](guides/broker-macos-windows.md).
+When you install the broker (`sudo keylatch setup broker`) and adopt your secrets (`keylatch broker adopt`), the secrets of the in-user install move into the broker's own store. That store, the policy and the audit log then belong to the broker's OS user, and a process running as you cannot read them. See [The Linux broker](guides/broker-linux.md) and [The macOS and Windows broker](guides/broker-macos-windows.md).
 
 ## What it does not keep
 

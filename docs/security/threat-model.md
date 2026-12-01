@@ -17,7 +17,7 @@ holds every key under a separate OS user.
 
 An agent running in any harness can never read environment variables, API keys
 or secret-manager contents. It can use secrets only through brokered actions
-(`run`, `call`, the gateway, `mint`), under policy, with audit.
+(`run`, `run --action`, the gateway, minted credentials), under policy, with audit.
 
 What that promise means depends on the mode:
 
@@ -65,7 +65,7 @@ determined same-user process.
   [`TestPassphraseKEKRequiresTTY`](../../internal/cli/keys_cmd_test.go),
   [`TestRewrapRemovesIdentityFile`](../../internal/cli/keys_cmd_test.go),
   [`TestRewrapVerifiesBeforeDelete`](../../internal/cli/keys_cmd_test.go).
-- **Deny by default, one decision point.** `run`, `call` and the gateway ask the
+- **Deny by default, one decision point.** `run`, `run --action` and the gateway ask the
   same function; with no policy they deny. A caller kind a connection's policy
   does not name is denied, and a grant overrides a denial only if a human issued
   it with presence. See [policy](../policy.md).

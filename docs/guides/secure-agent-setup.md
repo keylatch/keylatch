@@ -51,7 +51,7 @@ The hook blocks the common ways an agent reads credentials. Other agents are det
 
 ```bash
 keylatch gateway up --detach
-keylatch gateway token create claude-code --allow openrouter.chat --ttl 1h
+keylatch gateway token create claude-code --allow openrouter.chat.completion --ttl 1h
 keylatch run openrouter --clean-env -- claude
 ```
 

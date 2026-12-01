@@ -14,7 +14,7 @@ The [quickstart](docs/quickstart.md) takes you from nothing to an agent holding 
 
 ## Get started
 
-Three paths reach the same result: the gateway holds the vault connection and the agent gets a session token. [Which setup do I need?](#which-setup-do-i-need) helps you choose. What the gateway, policy and audit do is described once in the [docs home](docs/index.md#what-keylatch-does).
+Three paths reach the same result: the gateway holds the vault connection and the agent gets a session token. [Which setup do I need?](#which-setup-do-i-need) helps you choose. What the gateway, policy and audit do is described in the [docs home](docs/index.md#what-keylatch-does).
 
 ### Container + CLI
 
@@ -49,9 +49,13 @@ keylatch run openrouter --clean-env -- my-agent
 
 ### App
 
-For a UI. Download the desktop installer for macOS, Windows or Linux from the [releases page](https://github.com/keylatch/keylatch/releases), verify it as described in [Desktop app](docs/desktop-app.md#install), and open it. Final releases that include the desktop app attach a notarized universal `.dmg` for macOS, a signed `-setup.exe` for Windows, and an `.AppImage`, `.deb` and `.rpm` for Linux; the app does not update itself.
+For a UI. Install the CLI as in the CLI-only path, then open the browser UI against the same gateway:
 
-The first-run wizard chooses a vault, connects a provider and starts the gateway. On the **Tokens** page, issue a token and copy the agent settings (`KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`) into your agent's shell. `keylatch ui` opens the same UI in your browser.
+```bash
+keylatch ui --scope token-minting
+```
+
+The first-run wizard chooses a vault, connects a provider and starts the gateway. On the **Tokens** page, issue a token and copy the agent settings (`KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`) into your agent's shell. Anything above the default read scope needs a human at a terminal. [Desktop app](docs/desktop-app.md) describes the desktop shell around the same UI.
 
 ## Which setup do I need?
 
@@ -127,6 +131,12 @@ Each page says which credential reaches the process.
 | `minted` | `--runtime minted` | A credential limited to one scope, minted for the command and revoked when it exits (GitHub App installation tokens, AWS STS sessions). |
 | `contained` | `--runtime contained` | Last resort, only on request and under policy and approval: the real value in a sandbox Keylatch builds, for tools that must hold it (certificate pinning, request signing). |
 
+Preview what a run would inject, without running it:
+
+```bash
+keylatch run openrouter --dry-run -- node script.js
+```
+
 The template picks the mode and `--runtime` overrides it. For git and `gh` on a machine that reaches a remote gateway, `keylatch gateway up --proxy-listen` is the network form of the placeholder runtime ([docs/proxy.md](docs/proxy.md)).
 
 ### Local gateway
@@ -136,7 +146,7 @@ Agent processes receive a short-lived session token and a gateway URL, not the p
 ```bash
 keylatch gateway up                       # generate the signing key
 keylatch gateway up --detach              # listen on 127.0.0.1:7878
-keylatch gateway token create claude-code --allow openrouter.chat --ttl 1h
+keylatch gateway token create claude-code --allow openrouter.chat.completion --ttl 1h
 keylatch gateway status
 keylatch gateway down
 ```

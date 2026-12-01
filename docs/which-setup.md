@@ -1,13 +1,13 @@
 ---
 title: Which setup do I need?
-description: Choose between Container + CLI, CLI only and the desktop app, pick a vault, and find the Advanced pages.
+description: Choose between Container + CLI, CLI only and the browser UI, pick a vault, and find the Advanced pages.
 ---
 
 # Which setup do I need?
 
 Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
 
-All three paths give the same result: the gateway holds the vault connection, and the agent gets a session token. What the gateway does is described once in [What keylatch does](index.md#what-keylatch-does).
+All three paths give the same result: the gateway holds the vault connection, and the agent gets a session token. What the gateway does is described in [What keylatch does](index.md#what-keylatch-does).
 
 ## Pick a path
 
@@ -15,7 +15,7 @@ All three paths give the same result: the gateway holds the vault connection, an
 |-----------|----|------------|
 | Container + CLI | You run agents on servers or VMs, or many agents share one gateway | [Container + CLI](docker.md) |
 | CLI only | You have one machine and a terminal | [Quickstart](quickstart.md#cli-only) |
-| App | You want a UI | [Desktop app](desktop-app.md) |
+| App | You want a UI: the browser UI that `keylatch ui` opens, described in [Desktop app](desktop-app.md) | [Quickstart](quickstart.md#app) |
 
 [Installation](installation.md) has the install steps for each path, and the [quickstart](quickstart.md) takes each one to an agent holding a session token.
 

@@ -330,6 +330,6 @@ The `External Stores` section shows the binary check result for each scheme foun
 
 ## Related
 
-- [CLI reference — `keylatch connection add`](../cli-reference.md#connect)
-- [Doctor reference](../cli-reference.md#doctor)
+- [CLI reference — `keylatch connection add`](../cli-reference.md#keylatch-connection-add)
+- [Doctor reference](../cli-reference.md#keylatch-doctor)
 - [Security model](../security.md)

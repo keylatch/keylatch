@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: Install keylatch as a container with the CLI, as the CLI alone, or as the desktop app, and give an agent a session token.
+description: Install keylatch as a container with the CLI, as the CLI alone, or as the browser UI, and give an agent a session token.
 since: 0.1.0
 ---
 
@@ -8,7 +8,7 @@ since: 0.1.0
 
 Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
 
-Pick one install path; each ends with an agent holding a session token. [Which setup do I need?](which-setup.md) helps you choose. What the gateway, policy and audit do is described once in [What keylatch does](index.md#what-keylatch-does).
+Pick one install path; each ends with an agent holding a session token. [Which setup do I need?](which-setup.md) helps you choose. What the gateway, policy and audit do is described in [What keylatch does](index.md#what-keylatch-does).
 
 | Path | Pick it for |
 |------|-------------|
@@ -33,20 +33,20 @@ The gateway runs in a container; the CLI inside it sets it up and issues tokens.
 
    ```bash
    docker compose run --rm keylatch setup --headless --backend bw
-   docker compose run --rm keylatch gateway up
    ```
 
-3. **Connect a provider.** The key is stored as an item in your vault, not in the container.
+3. **Start the container and connect a provider.** Create the gateway key, start the container, then store the provider key as an item in your vault, not in the container.
 
    ```bash
+   docker compose run --rm keylatch gateway up
    docker compose up -d
    docker compose exec -it keylatch /keylatch connection add openrouter
-   docker compose restart keylatch
    ```
 
-4. **Start the gateway and give the agent a session token.**
+4. **Restart the gateway and give the agent a session token.** The gateway reads its connections at start.
 
    ```bash
+   docker compose restart keylatch
    docker compose exec -it keylatch /keylatch gateway token create my-agent --allow openrouter.chat.completion --ttl 1h
    ```
 
@@ -87,13 +87,19 @@ The gateway runs in a container; the CLI inside it sets it up and issues tokens.
    keylatch run openrouter --clean-env -- my-agent
    ```
 
-   The agent process gets a short-lived session token and the gateway URL, not the provider key. To hand a token to an agent you start yourself, run `keylatch gateway token create my-agent --allow openrouter.chat --ttl 1h`. The default run mode is `gateway`; [Runtime modes](runtime-modes.md) describes the others. `keylatch gateway status` shows the gateway and `keylatch gateway down` stops it.
+   The agent process gets a short-lived session token and the gateway URL, not the provider key. To hand a token to an agent you start yourself, run `keylatch gateway token create my-agent --allow openrouter.chat.completion --ttl 1h`. The default run mode is `gateway`; [Runtime modes](runtime-modes.md) describes the others. `keylatch gateway status` shows the gateway and `keylatch gateway down` stops it.
 
 Check the setup with `keylatch doctor`; it exits 0 when all checks pass, 1 on warnings and 2 on blocking failures, and `--json` prints machine-readable output. To wire an agent harness (guard hook, MCP server and rules), run `keylatch setup agent claude-code --dry-run` to preview and `keylatch setup agent claude-code` to write. The guided `keylatch setup` also writes the shell completion script and prints the line to add to your shell profile.
 
 ## App
 
-1. **Install.** Download the installer for macOS, Windows or Linux from the [releases page](https://github.com/keylatch/keylatch/releases) and verify it as described in [Desktop app](desktop-app.md#install). If a release does not list installers, run `keylatch ui` from the CLI to open the same UI in your browser.
+The App path is the browser UI, `keylatch ui`, against the same gateway as the CLI. [Desktop app](desktop-app.md) describes the desktop shell around the same UI.
+
+1. **Install.** Install the CLI as in [Installation](installation.md#cli-only), then open the UI. Anything above the default read scope needs a human at a terminal.
+
+   ```bash
+   keylatch ui --scope token-minting
+   ```
 
 2. **Choose the vault.** The first-run wizard lists the vaults this build enables. Choosing one prepares it, saves it as the configured vault and checks it by reading from it.
 

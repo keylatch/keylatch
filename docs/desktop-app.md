@@ -20,7 +20,7 @@ Every installer also has a keyless cosign signature (`.sig`, `.pem`) and is cove
 - **Windows:** run the setup program. SmartScreen can still warn about a newly signed publisher until it builds reputation; check that the publisher shown is the Keylatch signer before you continue.
 - **Debian, Ubuntu:** `sudo apt install ./Keylatch_<version>_amd64.deb`. **Fedora, RHEL:** `sudo dnf install ./Keylatch-<version>-1.x86_64.rpm`. **AppImage:** `chmod +x Keylatch_<version>_amd64.AppImage` and run it; it needs WebKitGTK 4.1 on the host.
 
-The desktop app and the CLI share the same configuration and vault. Installing the app does not install the `keylatch` command; install the CLI separately (see the [README](../README.md#install)).
+The desktop app and the CLI share the same configuration and vault. Installing the app does not install the `keylatch` command; install the CLI separately (see [Installation](installation.md#cli-only)).
 
 ### Build from source
 

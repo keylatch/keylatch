@@ -56,7 +56,7 @@ keylatch connection add openai.api_key
 keylatch run openai -- ./script.sh
 keylatch config restore ./policy.d
 keylatch audit tail --json
-keylatch run --agent -- claude
+keylatch run --agent claude-code
 ```
 
 - `connection add`, `policy allow`, `policy deny` and `config restore` change policy or secrets, so the daemon asks for presence first. The text in the prompt is built by the daemon from the request, not supplied by the client, and the proof is bound to that request: it works once, within 60 seconds, for that request only.
