@@ -226,11 +226,24 @@ func TestGatewayLaunchd_UnitHoldsNoSettings(t *testing.T) {
 	}
 	assert.Contains(t, plist, "<key>RunAtLoad</key><true/>")
 	assert.Contains(t, plist, "<key>KeepAlive</key><true/>")
-	assert.Contains(t, plist, "<key>ThrottleInterval</key><integer>300</integer>", "an unanswered keychain prompt must not restart the gateway every ten seconds")
+	assert.NotContains(t, plist, "ThrottleInterval", "a gateway without a file vault never waits on a keychain prompt")
 
 	f.backendCred = []string{"x=LD_PRELOAD"}
 	_, err = f.launchdSpec(home)
 	assert.Error(t, err)
+}
+
+func TestGatewayLaunchd_SlowsRestartsOnlyForTheFileVault(t *testing.T) {
+	home, binary := systemdTestEnv(t)
+	f := gatewayServiceFlags{binary: binary}
+	for backendName, want := range map[string]bool{"file": true, "keychain": false, "op": false, "": false} {
+		cfg := config.Default()
+		cfg.Backend = backendName
+		require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+		spec, err := f.launchdSpec(home)
+		require.NoError(t, err)
+		assert.Equal(t, want, strings.Contains(spec.render(), "<key>ThrottleInterval</key><integer>300</integer>"), backendName)
+	}
 }
 
 func TestGatewayLaunchd_CarriesTheUnsupportedBackendOptIn(t *testing.T) {
