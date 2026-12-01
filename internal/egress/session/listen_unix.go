@@ -41,12 +41,12 @@ func listenUnix(path string) (net.Listener, error) {
 	if err := clearStale(path); err != nil {
 		return nil, err
 	}
-	stage, err := os.MkdirTemp(dir, ".s")
+	scratch, err := os.MkdirTemp(dir, ".s")
 	if err != nil {
 		return nil, fmt.Errorf("create socket staging directory: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(stage) }()
-	staged := filepath.Join(stage, "s")
+	defer func() { _ = os.RemoveAll(scratch) }()
+	staged := filepath.Join(scratch, "s")
 	ln, err := net.Listen("unix", staged)
 	if err != nil {
 		return nil, err
