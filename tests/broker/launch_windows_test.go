@@ -126,9 +126,10 @@ func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {
 	if res := b.Privileged(t, "cmd.exe", "/c", "copy", "/Y", self, agent); res.Code != 0 {
 		t.Fatalf("install the harness: %s", res.Output())
 	}
-	// run --agent finds the harness on PATH; the PATH goes in as an
-	// environment entry, so no command line nests another one's quotes.
-	res := b.AsUserWithEnv(t, []string{"PATH=" + dir + ";" + os.Getenv("PATH")}, keylatch, "run", "--agent", "claude-code", "--", "-test.run=^TestWindowsProbeHarness$", "-kl.probe")
+	// run --agent finds the harness on PATH and needs a terminal; the PATH goes
+	// in as an environment entry, so no command line nests another one's
+	// quotes, and stdin is the console of the command's window.
+	res := b.AsUserAtConsole(t, []string{"PATH=" + dir + ";" + os.Getenv("PATH")}, keylatch, "run", "--agent", "claude-code", "--", "-test.run=^TestWindowsProbeHarness$", "-kl.probe")
 	t.Logf("run --agent exited %d:\n%s", res.Code, res.Output())
 
 	refused := `code="` + brokerapi.CodeRefused + `"`

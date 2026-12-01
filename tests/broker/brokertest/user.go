@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/keylatch/keylatch/internal/backend"
 )
 
 // User is an account commands run as. The macOS and Windows runner accounts are
@@ -91,6 +93,9 @@ func minimalEnv(cfgDir string, home string) []string {
 		"HOME=" + home, "USERPROFILE=" + home,
 		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
 		"KEYLATCH_CONFIG_DIR=" + cfgDir,
+		// The user's own store is the file backend, which needs this opt-in in
+		// every keylatch process that opens it, adopt included.
+		backend.AllowUnsupportedEnv + "=file",
 	}
 	for _, k := range []string{"SystemRoot", "LANG"} {
 		if v := os.Getenv(k); v != "" {
@@ -100,7 +105,12 @@ func minimalEnv(cfgDir string, home string) []string {
 	return env
 }
 
-// runAs runs a command as u with env. stdin is passed for unix users only.
+// consoleStdin, as the stdin of a Windows run, gives the command the console
+// of its window instead of a file.
+const consoleStdin = "\x00console"
+
+// runAs runs a command as u with env. stdin is the command's input, or
+// consoleStdin for the console of a Windows command's window.
 func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, error) {
 	switch {
 	case u.self:
@@ -150,7 +160,11 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 		quoted = append(quoted, `"`+batchEscape(strings.ReplaceAll(a, `"`, `""`))+`"`)
 	}
 	command := strings.Join(quoted, " ")
-	if stdin != "" {
+	if stdin == consoleStdin {
+		// The console Start-Process opens for the batch: what a command that
+		// needs a terminal reads from.
+		command += " < CON"
+	} else if stdin != "" {
 		inF := filepath.Join(dir, tag+".in")
 		if err := os.WriteFile(inF, []byte(stdin), 0o644); err != nil { //nolint:gosec // G306: the account must read it; it is removed right after the run
 			return Result{}, err

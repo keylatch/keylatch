@@ -44,12 +44,19 @@ func (c *Client) dialPipe() (Conn, error) {
 		}
 		who = "this account"
 	}
-	pid, err := conn.ServerProcess()
-	if err == nil {
-		var sid string
-		if sid, err = processSID(pid); err == nil && sid != want {
-			err = fmt.Errorf("pipe served by %s", sid)
+	var sid string
+	if c.broker {
+		// A user may not open the service's process, so the broker pipe is
+		// known by its owner, which the service sets to itself.
+		sid, err = conn.OwnerSID()
+	} else {
+		var pid uint32
+		if pid, err = conn.ServerProcess(); err == nil {
+			sid, err = processSID(pid)
 		}
+	}
+	if err == nil && sid != want {
+		err = fmt.Errorf("pipe served by %s", sid)
 	}
 	if err != nil {
 		_ = conn.Close()

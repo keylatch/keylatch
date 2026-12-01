@@ -33,6 +33,9 @@ func TestServiceSIDMatchesWindows(t *testing.T) {
 func TestSecurityDescriptors(t *testing.T) {
 	svc := ServiceSID("keylatch")
 	pipe := PipeSDDL(svc)
+	if !strings.HasPrefix(pipe, "O:"+svc+"D:P") {
+		t.Errorf("the pipe descriptor %q does not make the service its owner", pipe)
+	}
 	for _, want := range []string{"(D;;GA;;;NU)", "(A;;GA;;;SY)", "(A;;GA;;;" + svc + ")", "(A;;0x120183;;;IU)", "D:P"} {
 		if !strings.Contains(pipe, want) {
 			t.Errorf("pipe descriptor %q lacks %s", pipe, want)

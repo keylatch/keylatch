@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/callerkind"
@@ -59,6 +60,8 @@ func socketPair(t *testing.T) (server, client *net.UnixConn) {
 	}
 	return conns[0], conns[1]
 }
+
+func (execSource) ExpiresAt(context.Context, string) (*time.Time, error) { return nil, nil }
 
 // runExec sends one exec request through a socket pair, so no listening socket
 // is needed, and returns the verb's stdout and the closing frame.

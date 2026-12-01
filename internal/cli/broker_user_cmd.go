@@ -43,6 +43,15 @@ func newUserSource(c *cobra.Command, env llmcontext.Lookup) *userSource {
 // broker write; both move, and a versioned entry's expiry moves with it.
 func (s *userSource) Secrets(ctx context.Context) ([]brokerapi.Item, error) {
 	store, err := dispatch.Select(ctx, s.cfg, s.env)
+	if errors.Is(err, dispatch.ErrNoBackend) {
+		// An account that never set up a vault has no secrets to move. One
+		// whose config lost its vault but still holds key files is not that:
+		// adopt would shred the keys of a store it never read.
+		if left := inUserLeftovers(s.env); len(left) > 0 {
+			return nil, fmt.Errorf("%w; the in-user key files (%s) are still here, so set the vault in your config and run adopt again", err, strings.Join(left, ", "))
+		}
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

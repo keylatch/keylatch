@@ -108,7 +108,7 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 			{"key rotation", []string{"config", "keys", "rotate"}},
 			{"adopt (setup scope)", []string{"broker", "adopt"}},
 			{"export", []string{"broker", "uninstall", "--export"}},
-			{"service enrolment", []string{"broker", "service", "add", "app", "--unit", testUnit()}},
+			{"service enrolment", append([]string{"broker", "service", "add", "app", "--unit", testUnit()}, serviceProgram()...)},
 			{"machine credential", []string{"broker", "machine", "add", "--domain", "app", "--name", "m", "--caps", "call", "--ttl", "1h", "--out", out}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -124,7 +124,7 @@ func TestMisclassifiedHostGainsNothingWithoutPresence(t *testing.T) {
 				}
 			})
 		}
-		if _, err := os.Stat(out); err == nil {
+		if written(t, b, out) {
 			t.Error("a machine credential was written")
 		}
 		if after := stateOf(t, b); after != before {
@@ -148,9 +148,30 @@ func TestMisclassifiedHostWithPresenceIsServed(t *testing.T) {
 		t.Fatalf("machine issue with presence:\n%s", res.Output())
 	}
 	t.Cleanup(func() { b.AsUser(t, b.Keylatch, "broker", "machine", "remove", "mpos") })
-	if _, err := os.Stat(out); err != nil {
-		t.Fatalf("no credential was written: %v", err)
+	if !written(t, b, out) {
+		t.Fatalf("no credential was written at %s", out)
 	}
+}
+
+// serviceProgram is what an enrolment names after --: macOS pins the program a
+// service runs, by its absolute path; the other platforms take none.
+func serviceProgram() []string {
+	if runtime.GOOS == "darwin" {
+		return []string{"--", "/usr/bin/true"}
+	}
+	return nil
+}
+
+// written reports whether the file a command run as the test user wrote
+// exists. The user's directory is closed to the runner, so it is checked
+// with privilege where the user is another account.
+func written(t *testing.T, b *brokertest.Broker, path string) bool {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		_, err := os.Stat(path)
+		return err == nil
+	}
+	return b.Privileged(t, "test", "-e", path).Code == 0
 }
 
 // testUnit is a service name the platform accepts for an enrolment that the

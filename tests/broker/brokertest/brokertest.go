@@ -541,6 +541,20 @@ func (b *Broker) UserDir(t *testing.T) string {
 	return b.User.freshConfigDir(t)
 }
 
+// AsUserAtConsole is AsUserWithEnv for a command that needs a terminal on
+// Windows, such as run --agent: its stdin is the console of its window.
+func (b *Broker) AsUserAtConsole(t *testing.T, extra []string, name string, args ...string) Result {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Fatal("AsUserAtConsole runs Windows commands; Linux and macOS give a command a terminal with script")
+	}
+	res, err := b.User.runAs(append(append([]string{}, b.UserEnv...), extra...), consoleStdin, name, args...)
+	if err != nil {
+		t.Fatalf("run %s as %s: %v", name, b.User.Name, err)
+	}
+	return res
+}
+
 // AsUserWithEnv runs a command as the user with extra environment entries: how
 // a test hands a command a secret it reads from the environment, since
 // keylatch refuses secrets on the command line.
