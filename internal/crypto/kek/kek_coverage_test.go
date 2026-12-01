@@ -167,20 +167,6 @@ func TestBWKEK_NoBWSession(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// KeychainKEK — no real keychain access in CI
-// ---------------------------------------------------------------------------
-
-func TestKeychainKEK_ErrorPath(t *testing.T) {
-	t.Parallel()
-	// Without a real keychain service name, it should error.
-	_, err := kek.KeychainKEK("test-service-nonexistent-xyz")
-	if err == nil {
-		t.Skip("Keychain access succeeded; skipping error path test")
-	}
-	assert.ErrorIs(t, err, kek.ErrKEKUnavailable)
-}
-
-// ---------------------------------------------------------------------------
 // Sentinel error constants
 // ---------------------------------------------------------------------------
 

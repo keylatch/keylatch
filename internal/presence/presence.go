@@ -163,6 +163,24 @@ func Require(ctx context.Context, action Action, summary string) (Proof, error) 
 	return r.Require(ctx, action, summary)
 }
 
+// Platform runs only the default Requirer's platform confirmation (Touch ID, the account
+// password, polkit, Windows Hello). It needs no terminal, so it also works for a daemon or an
+// agent-run command; it returns ErrUnavailable when this host has no such method.
+func Platform(ctx context.Context, action Action, summary string) error {
+	defaultMu.RLock()
+	r := defaultR
+	defaultMu.RUnlock()
+	if r.Platform == nil {
+		return fmt.Errorf("%w: no platform method on this host", ErrUnavailable)
+	}
+	err := r.Platform.Confirm(ctx, action, summary)
+	switch {
+	case err == nil, errors.Is(err, ErrUnavailable):
+		return err
+	}
+	return fmt.Errorf("%w: %s: %v", ErrDenied, r.Platform.Name(), err)
+}
+
 // SetDefault replaces the default Requirer and returns a function that
 // restores the previous one. It exists for tests and panics outside them.
 func SetDefault(r *Requirer) (restore func()) {
@@ -183,6 +201,8 @@ func SetDefault(r *Requirer) (restore func()) {
 // Actions the CLI gates.
 const (
 	ActionBackendLogin Action = "backend.login"
+	// ActionVaultIdentity approves reading the vault identity from the OS keychain.
+	ActionVaultIdentity Action = "vault.identity"
 	// ActionConfigRestore approves replacing keylatch's configuration with a
 	// backup, bound to the list of changed files the human was shown.
 	ActionConfigRestore Action = "config.restore"

@@ -1,6 +1,6 @@
 //go:build linux || freebsd || openbsd || netbsd
 
-package kek
+package oskeystore
 
 import (
 	"context"
@@ -10,12 +10,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -31,7 +32,10 @@ const (
 	dhAlgorithm      = "dh-ietf1024-sha256-aes128-cbc-pkcs7"
 	noPrompt         = dbus.ObjectPath("/")
 	dhPrimeBytes     = 128
-	secretContentTyp = "text/plain"
+	secretContentTyp = "application/octet-stream"
+
+	// A prompt may wait for a person, so a single call gets this long unless ctx ends sooner.
+	opTimeout = 60 * time.Second
 )
 
 // oakleyGroup2 is the 1024-bit MODP group of RFC 2409, the one the Secret
@@ -59,22 +63,31 @@ type secretValue struct {
 	ContentType string
 }
 
-// secretServiceIdentityStore keeps the identity in the freedesktop Secret
-// Service (GNOME Keyring, KWallet) over D-Bus. Secrets cross the bus only
-// inside the service's encrypted session, never in the clear, and no helper
-// process or argument list ever carries them.
-type secretServiceIdentityStore struct {
+// secretServiceStore keeps items in the freedesktop Secret Service (GNOME Keyring, KWallet) over
+// D-Bus. Secrets cross the bus only inside the service's encrypted session, never in the clear.
+type secretServiceStore struct {
 	connect func(context.Context) (secretBus, error)
 }
 
-func newSecretServiceIdentityStore() IdentityStore {
-	return &secretServiceIdentityStore{connect: connectSessionBus}
+func (*secretServiceStore) Name() string { return "secret-service" }
+
+// purposeFor keeps the attribute layout earlier releases wrote for the vault identity (purpose=kek).
+func purposeFor(service string) string {
+	switch service {
+	case ServiceVaultIdentity:
+		return "kek"
+	case ServiceSecret:
+		return "secret"
+	case ServiceFileKEK:
+		return "file-kek"
+	case ServiceGatewayCredential:
+		return "gateway-credential"
+	}
+	return service
 }
 
-func (*secretServiceIdentityStore) Name() string { return "secret-service" }
-
-func attrsFor(account string) map[string]string {
-	return map[string]string{"application": "keylatch", "purpose": "kek", "account": account}
+func attrsFor(service, account string) map[string]string {
+	return map[string]string{"application": "keylatch", "purpose": purposeFor(service), "account": account}
 }
 
 type secretSession struct {
@@ -83,10 +96,10 @@ type secretSession struct {
 	key  []byte
 }
 
-func (s *secretServiceIdentityStore) open(ctx context.Context) (*secretSession, error) {
+func (s *secretServiceStore) open(ctx context.Context) (*secretSession, error) {
 	bus, err := s.connect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("secret service: %w", err)
+		return nil, &UnavailableError{Reason: "no Secret Service on the session bus: " + err.Error()}
 	}
 	priv, err := rand.Int(rand.Reader, new(big.Int).Sub(oakleyGroup2, big.NewInt(3)))
 	if err != nil {
@@ -127,7 +140,7 @@ func (s *secretServiceIdentityStore) open(ctx context.Context) (*secretSession, 
 func (ss *secretSession) close() {
 	clear(ss.key)
 	defer ss.bus.close()
-	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 	defer cancel()
 	_, _ = ss.bus.call(ctx, ss.path, sessionIface+".Close")
 }
@@ -199,7 +212,7 @@ func resolve(ctx context.Context, bus secretBus, prompt dbus.ObjectPath) error {
 		return err
 	}
 	if dismissed {
-		return errors.New("secret service: the prompt was dismissed")
+		return fmt.Errorf("secret service: the prompt was dismissed: %w", ErrDenied)
 	}
 	return nil
 }
@@ -225,10 +238,10 @@ func (ss *secretSession) unlock(ctx context.Context, paths ...dbus.ObjectPath) (
 	return paths, nil
 }
 
-// find returns the items of account, unlocking them when the service holds
+// find returns the items of service and account, unlocking them when the service holds
 // them locked.
-func (ss *secretSession) find(ctx context.Context, account string) ([]dbus.ObjectPath, error) {
-	body, err := ss.bus.call(ctx, secretsPath, serviceIface+".SearchItems", attrsFor(account))
+func (ss *secretSession) find(ctx context.Context, service, account string) ([]dbus.ObjectPath, error) {
+	body, err := ss.bus.call(ctx, secretsPath, serviceIface+".SearchItems", attrsFor(service, account))
 	if err != nil {
 		return nil, fmt.Errorf("secret service: search: %w", err)
 	}
@@ -246,24 +259,33 @@ func (ss *secretSession) find(ctx context.Context, account string) ([]dbus.Objec
 	return append(unlocked, more...), nil
 }
 
-func (s *secretServiceIdentityStore) Load(account string) ([]byte, error) {
-	if err := validAccount(account); err != nil {
+func (s *secretServiceStore) begin(ctx context.Context) (*secretSession, context.Context, context.CancelFunc, error) {
+	ctx, cancel := context.WithTimeout(ctx, opTimeout)
+	ss, err := s.open(ctx)
+	if err != nil {
+		cancel()
+		return nil, nil, nil, err
+	}
+	return ss, ctx, cancel, nil
+}
+
+func (s *secretServiceStore) Get(ctx context.Context, service, account string) ([]byte, error) {
+	if err := checkNames(service, account); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
-	defer cancel()
-	ss, err := s.open(ctx)
+	ss, ctx, cancel, err := s.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer cancel()
 	defer ss.close()
 
-	items, err := ss.find(ctx, account)
+	items, err := ss.find(ctx, service, account)
 	if err != nil {
 		return nil, err
 	}
 	if len(items) == 0 {
-		return nil, ErrIdentityNotFound
+		return nil, ErrNotFound
 	}
 	body, err := ss.bus.call(ctx, items[0], itemIface+".GetSecret", ss.path)
 	if err != nil {
@@ -273,24 +295,18 @@ func (s *secretServiceIdentityStore) Load(account string) ([]byte, error) {
 	if err := dbus.Store(body, &sv); err != nil {
 		return nil, fmt.Errorf("secret service: read: %w", err)
 	}
-	plain, err := ss.open(sv)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(plain)
-	return decodeIdentity(plain)
+	return ss.open(sv)
 }
 
-func (s *secretServiceIdentityStore) Store(account string, identity []byte) error {
-	if err := validAccount(account); err != nil {
+func (s *secretServiceStore) Set(ctx context.Context, service, account string, value []byte) error {
+	if err := checkNames(service, account); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
-	defer cancel()
-	ss, err := s.open(ctx)
+	ss, ctx, cancel, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
+	defer cancel()
 	defer ss.close()
 
 	body, err := ss.bus.call(ctx, secretsPath, serviceIface+".ReadAlias", "default")
@@ -299,21 +315,19 @@ func (s *secretServiceIdentityStore) Store(account string, identity []byte) erro
 	}
 	var collection dbus.ObjectPath
 	if err := dbus.Store(body, &collection); err != nil || !collection.IsValid() || collection == noPrompt {
-		return errors.New("secret service: there is no default collection to store the identity in")
+		return &UnavailableError{Reason: "the Secret Service has no default collection to store items in"}
 	}
 	if _, err := ss.unlock(ctx, collection); err != nil {
 		return err
 	}
 
-	text := []byte(hex.EncodeToString(identity))
-	defer clear(text)
-	sv, err := ss.seal(text)
+	sv, err := ss.seal(value)
 	if err != nil {
 		return err
 	}
 	props := map[string]dbus.Variant{
-		itemIface + ".Label":      dbus.MakeVariant(itemLabel),
-		itemIface + ".Attributes": dbus.MakeVariant(attrsFor(account)),
+		itemIface + ".Label":      dbus.MakeVariant("Keylatch: " + purposeFor(service) + " " + account),
+		itemIface + ".Attributes": dbus.MakeVariant(attrsFor(service, account)),
 	}
 	body, err = ss.bus.call(ctx, collection, collectionIface+".CreateItem", props, sv, true)
 	if err != nil {
@@ -326,24 +340,23 @@ func (s *secretServiceIdentityStore) Store(account string, identity []byte) erro
 	return resolve(ctx, ss.bus, prompt)
 }
 
-func (s *secretServiceIdentityStore) Delete(account string) error {
-	if err := validAccount(account); err != nil {
+func (s *secretServiceStore) Delete(ctx context.Context, service, account string) error {
+	if err := checkNames(service, account); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
-	defer cancel()
-	ss, err := s.open(ctx)
+	ss, ctx, cancel, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
+	defer cancel()
 	defer ss.close()
 
-	items, err := ss.find(ctx, account)
+	items, err := ss.find(ctx, service, account)
 	if err != nil {
 		return err
 	}
 	if len(items) == 0 {
-		return ErrIdentityNotFound
+		return ErrNotFound
 	}
 	for _, item := range items {
 		body, err := ss.bus.call(ctx, item, itemIface+".Delete")
@@ -359,6 +372,49 @@ func (s *secretServiceIdentityStore) Delete(account string) error {
 		}
 	}
 	return nil
+}
+
+// List reads item attributes only, so a locked collection never prompts.
+func (s *secretServiceStore) List(ctx context.Context, service string) ([]string, error) {
+	if err := checkNames(service, "-"); err != nil {
+		return nil, err
+	}
+	ss, ctx, cancel, err := s.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	defer ss.close()
+
+	query := map[string]string{"application": "keylatch", "purpose": purposeFor(service)}
+	body, err := ss.bus.call(ctx, secretsPath, serviceIface+".SearchItems", query)
+	if err != nil {
+		return nil, fmt.Errorf("secret service: search: %w", err)
+	}
+	var unlocked, locked []dbus.ObjectPath
+	if err := dbus.Store(body, &unlocked, &locked); err != nil {
+		return nil, fmt.Errorf("secret service: search: %w", err)
+	}
+	accounts := []string{}
+	for _, item := range append(unlocked, locked...) {
+		body, err := ss.bus.call(ctx, item, "org.freedesktop.DBus.Properties.Get", itemIface, "Attributes")
+		if err != nil {
+			return nil, fmt.Errorf("secret service: read attributes: %w", err)
+		}
+		var v dbus.Variant
+		if err := dbus.Store(body, &v); err != nil {
+			return nil, fmt.Errorf("secret service: read attributes: %w", err)
+		}
+		attrs, ok := v.Value().(map[string]string)
+		if !ok {
+			return nil, errors.New("secret service: malformed item attributes")
+		}
+		if a := attrs["account"]; a != "" && !slices.Contains(accounts, a) {
+			accounts = append(accounts, a)
+		}
+	}
+	slices.Sort(accounts)
+	return accounts, nil
 }
 
 // sessionBusConfigured reports whether a session bus is reachable: an
@@ -416,7 +472,7 @@ func (c *dbusConn) prompt(ctx context.Context, path dbus.ObjectPath) (bool, erro
 		return false, err
 	}
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
+		cleanup, cancel := context.WithTimeout(context.Background(), opTimeout)
 		defer cancel()
 		_ = c.conn.RemoveMatchSignalContext(cleanup, match...)
 	}()
@@ -445,10 +501,17 @@ func (c *dbusConn) prompt(ctx context.Context, path dbus.ObjectPath) (bool, erro
 			}
 			return dismissed, nil
 		case <-ctx.Done():
-			dismissCtx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
+			dismissCtx, cancel := context.WithTimeout(context.Background(), opTimeout)
 			defer cancel()
 			_, _ = c.call(dismissCtx, path, promptIface+".Dismiss")
 			return false, fmt.Errorf("secret service: no answer to the prompt: %w", ctx.Err())
 		}
 	}
+}
+
+func platformDefault() (Store, error) {
+	if !sessionBusConfigured(os.Getenv) {
+		return nil, &UnavailableError{Reason: "no D-Bus session bus in this session (a headless login or a container); the OS keychain needs a desktop session with a Secret Service such as GNOME Keyring or KWallet"}
+	}
+	return &secretServiceStore{connect: connectSessionBus}, nil
 }

@@ -27,10 +27,10 @@ var (
 )
 
 const (
-	ServiceSecret            = "dev.keylatch.secret"
+	ServiceSecret            = "dev.keylatch.secret" //nolint:gosec // G101: a service name, not a secret
 	ServiceVaultIdentity     = "dev.keylatch.vault-identity"
 	ServiceFileKEK           = "dev.keylatch.file-kek"
-	ServiceGatewayCredential = "dev.keylatch.gateway-credential"
+	ServiceGatewayCredential = "dev.keylatch.gateway-credential" //nolint:gosec // G101: a service name, not a secret
 
 	// Items older releases created through the security tool; read only to move them.
 	LegacyServiceVaultKEK = "keylatch-vault-kek"
@@ -163,8 +163,8 @@ func Reown(ctx context.Context, s Store, item Item) error {
 		return err
 	}
 	defer zero(v)
-	stage := stagingItem(item)
-	if err := s.Set(ctx, stage.Service, stage.Account, v); err != nil {
+	held := stagingItem(item)
+	if err := s.Set(ctx, held.Service, held.Account, v); err != nil {
 		return err
 	}
 	if err := s.Delete(ctx, item.Service, item.Account); err != nil && !errors.Is(err, ErrNotFound) {
@@ -181,7 +181,7 @@ func Reown(ctx context.Context, s Store, item Item) error {
 	if subtle.ConstantTimeCompare(v, back) != 1 {
 		return fmt.Errorf("oskeystore: read back of %s differs from the value written", item.Service)
 	}
-	if err := s.Delete(ctx, stage.Service, stage.Account); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := s.Delete(ctx, held.Service, held.Account); err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("oskeystore: remove staging copy: %w", err)
 	}
 	return nil

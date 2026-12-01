@@ -1,3 +1,5 @@
+//go:build !(linux || freebsd || openbsd || netbsd || darwin || windows)
+
 package oskeystore
 
 func platformDefault() (Store, error) {

@@ -263,3 +263,120 @@ func TestDataProtectionLegacyAndSigningOffMac(t *testing.T) {
 		t.Fatal("empty signing kind")
 	}
 }
+
+func TestAbsentLegacySourceAnswersNotFoundEverywhere(t *testing.T) {
+	s := oskeystore.DataProtectionLegacy()
+	if s.Name() == "" {
+		t.Fatal("empty name")
+	}
+	if err := s.Set(ctx, "a", "b", []byte("v")); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("Set: %v", err)
+	}
+	if err := s.Delete(ctx, "a", "b"); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := s.List(ctx, "a"); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("List: %v", err)
+	}
+}
+
+func TestUnavailableErrorWithoutReasonNamesTheSentinel(t *testing.T) {
+	e := &oskeystore.UnavailableError{}
+	if e.Error() != oskeystore.ErrUnavailable.Error() || !errors.Is(e, oskeystore.ErrUnavailable) {
+		t.Fatalf("%q", e.Error())
+	}
+	if errors.Is(e, oskeystore.ErrDenied) {
+		t.Fatal("matches an unrelated sentinel")
+	}
+}
+
+func TestReownFailuresKeepTheValue(t *testing.T) {
+	for _, op := range []string{"set", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			f := oskeystoretest.NewFake()
+			_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+			f.FailNext(op, errors.New("boom"))
+			if err := oskeystore.Reown(ctx, f, target); err == nil {
+				t.Fatal("expected failure")
+			}
+			got, err := f.Get(ctx, target.Service, target.Account)
+			if err != nil || string(got) != "v" {
+				t.Fatalf("item = %q, %v", got, err)
+			}
+		})
+	}
+	t.Run("read back differs", func(t *testing.T) {
+		f := &mismatchStore{Fake: oskeystoretest.NewFake()}
+		_ = f.Fake.Set(ctx, target.Service, target.Account, []byte("v"))
+		if err := oskeystore.Reown(ctx, f, target); err == nil {
+			t.Fatal("mismatch accepted")
+		}
+	})
+	t.Run("staging copy cannot be removed", func(t *testing.T) {
+		f := oskeystoretest.NewFake()
+		_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+		g := &failNthDelete{Fake: f, n: 2}
+		if err := oskeystore.Reown(ctx, g, target); err == nil {
+			t.Fatal("expected failure")
+		}
+		if n, err := oskeystore.ResumeReown(ctx, f); err != nil || n != 1 {
+			t.Fatalf("resume = %d, %v", n, err)
+		}
+	})
+}
+
+type failNthDelete struct {
+	*oskeystoretest.Fake
+	n, calls int
+}
+
+func (s *failNthDelete) Delete(ctx context.Context, svc, acct string) error {
+	s.calls++
+	if s.calls == s.n {
+		return errors.New("locked")
+	}
+	return s.Fake.Delete(ctx, svc, acct)
+}
+
+func TestResumeReownFailures(t *testing.T) {
+	const staging = "dev.keylatch.reown"
+	stage := target.Service + "\n" + target.Account
+
+	f := oskeystoretest.NewFake()
+	f.FailNext("list", errors.New("boom"))
+	if _, err := oskeystore.ResumeReown(ctx, f); err == nil {
+		t.Fatal("List failure swallowed")
+	}
+
+	f = oskeystoretest.NewFake()
+	_ = f.Set(ctx, staging, "no-separator", []byte("v"))
+	if n, err := oskeystore.ResumeReown(ctx, f); err != nil || n != 0 {
+		t.Fatalf("stray entry: %d, %v", n, err)
+	}
+
+	f = oskeystoretest.NewFake()
+	_ = f.Set(ctx, staging, stage, []byte("v"))
+	f.FailNext("set", errors.New("boom"))
+	n, err := oskeystore.ResumeReown(ctx, f)
+	if err == nil || n != 0 {
+		t.Fatalf("Set failure: %d, %v", n, err)
+	}
+	if _, err := f.Get(ctx, staging, stage); err != nil {
+		t.Fatalf("staging copy lost: %v", err)
+	}
+
+	f = oskeystoretest.NewFake()
+	_ = f.Set(ctx, staging, stage, []byte("v"))
+	_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+	f.FailNext("delete", errors.New("boom"))
+	if n, err := oskeystore.ResumeReown(ctx, f); err == nil || n != 0 {
+		t.Fatalf("Delete failure: %d, %v", n, err)
+	}
+
+	f = oskeystoretest.NewFake()
+	_ = f.Set(ctx, staging, stage, []byte("v"))
+	f.FailNext("get", errors.New("boom"))
+	if n, err := oskeystore.ResumeReown(ctx, f); err == nil || n != 0 {
+		t.Fatalf("Get failure: %d, %v", n, err)
+	}
+}
