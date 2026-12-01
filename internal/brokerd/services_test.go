@@ -520,3 +520,35 @@ func TestDenyLimiterBoundsItsMemory(t *testing.T) {
 		t.Fatalf("the limiter holds %d keys", len(l.last))
 	}
 }
+
+// Where a release proves its enrollment with a capability, enrolling again
+// replaces the connection's units; where it names the service by account and
+// program, enrolling a unit replaces only that unit and keeps the others.
+func TestServiceStoreKeepsTheOtherUnitsWhenAsked(t *testing.T) {
+	s := newServiceStore(t.TempDir(), nil)
+	one := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "a.service", SHA256: "1"}}}
+	two := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "b.service", SHA256: "2"}}}
+	again := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "a.service", SHA256: "3"}}}
+	units := func() map[string]string {
+		got := map[string]string{}
+		e, _ := s.get(7, "app-db")
+		for _, u := range e.Units {
+			got[u.Unit] = u.SHA256
+		}
+		return got
+	}
+	for _, e := range []Enrollment{one, two, again} {
+		if err := s.put(e, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := units(); len(got) != 2 || got["a.service"] != "3" || got["b.service"] != "2" {
+		t.Fatalf("units kept = %v, want a.service replaced and b.service kept", got)
+	}
+	if err := s.put(two, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := units(); len(got) != 1 || got["b.service"] != "2" {
+		t.Fatalf("units replaced = %v, want b.service alone", got)
+	}
+}

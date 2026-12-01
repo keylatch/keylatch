@@ -10,6 +10,10 @@ import (
 	"github.com/keylatch/keylatch/internal/control"
 )
 
+// capabilityBound: a release names its service by account and program,
+// not by a capability, so each enrolled unit stands alone.
+const capabilityBound = false
+
 func platformUnits() UnitInspector { return systemctlInspector{} }
 
 func callerOf(_ control.Conn, id *Identity) (serviceCaller, error) {

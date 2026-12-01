@@ -174,13 +174,24 @@ func (s *serviceStore) get(owner uint32, connection string) (Enrollment, bool) {
 	return e, ok
 }
 
-func (s *serviceStore) put(e Enrollment) error {
+// put records e. With keep, the units of the earlier enrollment that e does
+// not name stay enrolled, so enrolling a unit replaces only that unit's
+// record; without it e replaces the earlier enrollment whole.
+func (s *serviceStore) put(e Enrollment, keep bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.load(); err != nil {
 		return err
 	}
-	s.m[enrollmentKey(e.Owner, e.Connection)] = e
+	key := enrollmentKey(e.Owner, e.Connection)
+	if prev, ok := s.m[key]; ok && keep {
+		for _, r := range prev.Units {
+			if !slices.ContainsFunc(e.Units, func(n unitRecord) bool { return n.Unit == r.Unit }) {
+				e.Units = append(e.Units, r)
+			}
+		}
+	}
+	s.m[key] = e
 	return s.save()
 }
 
@@ -323,7 +334,7 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	now := a.s.cfg.Now().UTC()
-	if err := svc.put(Enrollment{Connection: sr.Connection, Scope: sr.Scope, Owner: a.p.uid, AllowTransient: sr.AllowTransient, CapHash: hash, Units: records, Enrolled: now}); err != nil {
+	if err := svc.put(Enrollment{Connection: sr.Connection, Scope: sr.Scope, Owner: a.p.uid, AllowTransient: sr.AllowTransient, CapHash: hash, Units: records, Enrolled: now}, !capabilityBound); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	for _, r := range records {
