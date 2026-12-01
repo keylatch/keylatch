@@ -50,6 +50,7 @@ func (s gatewayLaunchdSpec) render() string {
 ` + args.String() + `    </array>
 ` + env + `    <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>300</integer>
     <key>StandardOutPath</key><string>` + log + `</string>
     <key>StandardErrorPath</key><string>` + log + `</string>
 </dict>

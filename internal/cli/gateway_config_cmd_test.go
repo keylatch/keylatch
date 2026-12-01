@@ -225,6 +225,8 @@ func TestGatewayLaunchd_UnitHoldsNoSettings(t *testing.T) {
 		assert.NotContains(t, plist, absent)
 	}
 	assert.Contains(t, plist, "<key>RunAtLoad</key><true/>")
+	assert.Contains(t, plist, "<key>KeepAlive</key><true/>")
+	assert.Contains(t, plist, "<key>ThrottleInterval</key><integer>300</integer>", "an unanswered keychain prompt must not restart the gateway every ten seconds")
 
 	f.backendCred = []string{"x=LD_PRELOAD"}
 	_, err = f.launchdSpec(home)
