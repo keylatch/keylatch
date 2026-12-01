@@ -18,7 +18,6 @@ func newSetupVaultCmd() *cobra.Command {
 		bwInit  = newBWInitCmd()
 		signin  = newOPSigninCmd()
 		opInit  = newOPInitCmd()
-		keychn  = newKeychainInitCmd()
 		login   = newBackendLoginCmd()
 		boot    = newBootstrapCmd()
 		imp     = newMigrateImportCmd()
@@ -32,8 +31,7 @@ func newSetupVaultCmd() *cobra.Command {
 between vaults.
 
   setup vault                       list the vaults and their support tier
-  setup vault keychain              create or verify the dedicated macOS keychain
-                                    (--verify-acl re-checks it after a binary change)
+  setup vault keychain              keep credentials in this computer's OS keychain
   setup vault bitwarden             unlock Bitwarden or Vaultwarden (--ttl sets how long)
   setup vault bitwarden <service>   store a service credential in Bitwarden
                                     (--field names the item field, --from-stdin reads it)
@@ -58,7 +56,6 @@ reads the recovery passphrase.`,
 	flagsFrom(cmd, bwInit, "field", "from-stdin")
 	flagsFrom(cmd, unlock, "ttl")
 	flagsFrom(cmd, login, "ref")
-	flagsFrom(cmd, keychn, "verify-acl")
 	flagsFrom(cmd, boot, "kek", "force", "dry-run", "json")
 	flagsFrom(cmd, imp, "to", "map", "plan", "passphrase-stdin", "manifest-out")
 	cmd.RunE = func(c *cobra.Command, args []string) error {
@@ -88,8 +85,6 @@ reads the recovery passphrase.`,
 				return delegate(c, opInit, rest)
 			}
 			return delegate(c, signin, nil)
-		case id == "keychain":
-			return delegate(c, keychn, nil)
 		case slices.Contains(config.RemoteBackendIDs, config.BackendID(id)):
 			return delegate(c, login, []string{id})
 		}

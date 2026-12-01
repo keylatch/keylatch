@@ -4,7 +4,7 @@ title: Backends
 
 # Backends
 
-Keylatch has 16 credential store backends. Five are supported: `op`, `bw`, `vault`, `aws-sm` and `sops`. The others open only with `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` or not at all; [backends.md](../backends.md) gives the reason for each and what "supported" requires.
+Keylatch has 16 credential store backends. Five are supported: `op`, `bw`, `vault`, `aws-sm` and `sops`. Two are preview and open without an opt-in: `keychain` (this computer's OS keychain) and `file` (not recommended: keylatch holds the secrets). The others open only with `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` or not at all; [backends.md](../backends.md) gives the reason for each and what "supported" requires.
 
 Set the active backend:
 
@@ -20,8 +20,8 @@ keylatch config set backend op
 
 | Backend | Config key | Platform | Encrypted | Biometric | Team sharing | Offline | Required binary |
 |---------|-----------|----------|:---------:|:---------:|:------------:|:-------:|-----------------|
-| Encrypted file | `file` | All | Yes (XChaCha20) | No | No | Yes | — |
-| macOS Keychain | `keychain` | macOS | Yes (system) | Yes (Touch ID) | No | Yes | — |
+| OS keychain | `keychain` | macOS, Linux, Windows | Yes (system) | No | No | Yes | — |
+| Encrypted file (not recommended) | `file` | All | Yes (XChaCha20) | No | No | Yes | — |
 | 1Password | `op` | All | Yes | Yes | Yes | No | `op` v2+ |
 | Bitwarden | `bw` | All | Yes | No | Yes | Partial | `bw` |
 | HashiCorp Vault | `vault` | All | Yes | No | Yes | No | `vault` |
@@ -38,16 +38,26 @@ keylatch config set backend op
 
 ## Setup
 
-### `file` — Encrypted file (unsupported, opt-in)
+### `keychain` — OS keychain (preview)
 
-Stores credentials in `~/.keylatch/vault/` as XChaCha20-Poly1305 AEAD-encrypted blobs.
-The encryption key (DEK) is wrapped by a KEK derived from a vault identity held in the
-OS keyring (macOS Keychain or Secret Service). Hosts without a keyring use a passphrase
-asked on a terminal; only the operator's config can allow a plaintext identity file. See
-[File backend](file.md#where-the-vault-identity-lives).
+Keeps each secret as one item in this computer's credential store: the macOS login keychain, the Linux Secret Service, or Windows Credential Manager. It has no sync, sharing or recovery, and a config backup does not contain its values. It is unavailable, with the reason, in a headless Linux session, a container, a macOS build without cgo and a Windows service account; it never falls back to a file. See [OS keychain backend](keychain.md).
 
 ```bash
-export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file   # required: file is not a supported manager
+keylatch setup vault keychain
+keylatch connection add openrouter
+```
+
+---
+
+### `file` — Encrypted file (preview, not recommended)
+
+Not recommended: keylatch holds the secrets. It stores credentials in `~/.keylatch/vault/` as XChaCha20-Poly1305 AEAD-encrypted blobs (AES-256-GCM in FIPS builds compiled with `-tags=fips`) and requires no external services. The encryption key (DEK) is wrapped by a KEK derived from a vault identity held in the
+OS keyring (macOS Keychain or Secret Service). Hosts without a keyring use a passphrase
+asked on a terminal; only the operator's config can allow a plaintext identity file. The identity sits in the
+same OS keyring, so any process of your user that can read the keyring and the vault files can decrypt
+every secret. See [File backend](file.md#where-the-vault-identity-lives).
+
+```bash
 keylatch config set backend file
 keylatch setup vault file   # creates ~/.keylatch/vault/ with mode 0700 and initializes keyring
 keylatch connection add openrouter
@@ -59,16 +69,8 @@ Override the vault directory:
 export KEYLATCH_VAULT_PATH=/custom/path/vault
 ```
 
-The `file` backend is not a supported manager; existing installs may keep it with the opt-in above. The vault is encrypted at rest
-(XChaCha20-Poly1305; AES-256-GCM in FIPS builds compiled with `-tags=fips`) and
-requires no external services. See [backends/file.md](file.md) for full security
+`KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file` is accepted and does nothing. See [backends/file.md](file.md) for full security
 invariants.
-
----
-
-### `keychain` — macOS Keychain (deprecated)
-
-Deprecated and refused: Keylatch no longer opens it, and `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` cannot enable it. The macOS Keychain stays only as a key store for the file backend's vault identity. Migrate to `op` or `bw`; see [moving off a refused backend](moving-off-file.md).
 
 ---
 
@@ -243,7 +245,7 @@ A missing file is reported as a configuration error, not as a missing secret. A 
 
 ## Headless CI — using the encrypted vault without a prompt
 
-The `file` backend (opt-in only, see above) derives its KEK from a vault identity in the OS keyring, or from a
+The `file` backend (not recommended, see above) derives its KEK from a vault identity in the OS keyring, or from a
 plaintext identity file when the operator's config allows one (`scripts/ci-operator-config.sh`
 does that on CI runners). No passphrase is required then. In CI you have two options:
 

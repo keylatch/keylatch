@@ -109,8 +109,10 @@ jobs:
           cache: true
       - name: Install private keyring test dependencies
         run: sudo apt-get update && sudo apt-get install -y dbus gnome-keyring
-      - name: Verify Secret Service identity storage
-        run: go test -p 2 -race -count=1 -run '^TestSecretService' ./internal/crypto/kek
+      - name: Verify Secret Service storage
+        run: go test -p 2 -race -count=1 -run '^TestSecretService' ./internal/oskeystore/... ./internal/backend/keychain/...
+      - name: Build the macOS binary without cgo
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
 
   lint:
     needs: changes
@@ -280,7 +282,7 @@ jobs:
           bash scripts/ci-operator-config.sh
           # XDG_CONFIG_HOME would point keylatch at the runner's own config
           # directory instead of the throwaway home.
-          kl() { env -u XDG_CONFIG_HOME KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
+          kl() { env -u XDG_CONFIG_HOME KEYLATCH_E2E_NO_OS_KEYRING=1 KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
           kl setup vault file --dry-run --json
           kl setup vault file
           DOCTOR_DIR=$(mktemp -d)
@@ -443,16 +445,22 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/go-test
+      # The tests make a keychain file of their own and never touch the runner's login keychain.
+      - name: OS keychain store on a throwaway keychain
+        run: KEYLATCH_TEST_MACOS_KEYCHAIN=1 go test -race -count=1 ./internal/oskeystore/...
+      - name: OS keychain store without cgo
+        run: CGO_ENABLED=0 go test -count=1 ./internal/oskeystore/...
       # Run on the same runner: a macOS runner is the scarce resource.
+      # The e2e build and KEYLATCH_E2E_NO_OS_KEYRING keep the smoke from waiting on a prompt nobody can answer.
       - name: build
-        run: go build -buildvcs=false -o "$RUNNER_TEMP/keylatch" ./cmd/keylatch
+        run: go build -buildvcs=false -tags keylatch_e2e -o "$RUNNER_TEMP/keylatch" ./cmd/keylatch
       - name: smoke
         run: |
           SMOKE_HOME=$(mktemp -d)
           bash scripts/ci-operator-config.sh
           # XDG_CONFIG_HOME would point keylatch at the runner's own config
           # directory instead of the throwaway home.
-          kl() { env -u XDG_CONFIG_HOME KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
+          kl() { env -u XDG_CONFIG_HOME KEYLATCH_E2E_NO_OS_KEYRING=1 KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
           kl setup vault file --dry-run --json
           kl setup vault file
           DOCTOR_DIR=$(mktemp -d)
@@ -489,6 +497,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/go-test
+      - name: OS keychain store on Credential Manager
+        shell: bash
+        env:
+          KEYLATCH_TEST_OS_KEYSTORE: "1"
+        run: go test -race -count=1 ./internal/oskeystore/... ./internal/backend/keychain/...
       - name: integration (mock backend)
         shell: bash
         run: go test -tags=integration -race -count=1 ./internal/integration/...

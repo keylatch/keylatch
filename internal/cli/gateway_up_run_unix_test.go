@@ -20,8 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/config"
-	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
 )
@@ -201,14 +201,11 @@ func TestGatewayUp_BackendCredentialFlagErrors(t *testing.T) {
 	assert.Equal(t, exitcode.UserError, caExitCode(err))
 
 	// Without CREDENTIALS_DIRECTORY, macOS reads the login Keychain instead;
-	// a fake security tool that finds nothing keeps the real one out of it.
-	origRunner, origResolve := opSARunner, resolveBinFunc
-	opSARunner = &kexec.MockRunner{}
-	resolveBinFunc = func(string) string { return "/usr/bin/security" }
-	t.Cleanup(func() { opSARunner, resolveBinFunc = origRunner, origResolve })
+	// an empty fake store keeps the real one out of it.
+	withKeystore(t, oskeystoretest.NewFake())
 	want := "CREDENTIALS_DIRECTORY is not set"
 	if runtime.GOOS == "darwin" {
-		want = "no Keychain item"
+		want = "no keychain item for backend credential tok"
 	}
 
 	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--backend-credential", "tok=OP_SERVICE_ACCOUNT_TOKEN")

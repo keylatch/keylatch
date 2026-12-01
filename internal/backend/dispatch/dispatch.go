@@ -98,8 +98,8 @@ func selectBackend(ctx context.Context, cfg config.Config, env llmcontext.Lookup
 		name = env("KEYLATCH_BACKEND")
 	}
 	if name == "" {
-		return nil, fmt.Errorf("%w: run 'keylatch setup' and pick a manager (supported: %s)",
-			ErrNoBackend, strings.Join(backend.SupportedManagers(), ", "))
+		return nil, fmt.Errorf("%w: run 'keylatch setup' and pick a manager (one of: %s)",
+			ErrNoBackend, strings.Join(backend.SelectableManagers(), ", "))
 	}
 	canonicalName, ok := backend.CanonicalName(name)
 	if !ok {

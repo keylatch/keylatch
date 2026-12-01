@@ -7,12 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/store"
 	"github.com/spf13/cobra"
@@ -110,8 +110,17 @@ func TestSetupFromEnv_UsesKeylatchBackend(t *testing.T) {
 // PATH means no default, and a service-account token skips the live op probe.
 func setupMenuEnv(t *testing.T) {
 	t.Helper()
+	withOSKeychain(t, errors.New("no OS keychain in this test run"))
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test-token")
+}
+
+// withOSKeychain makes the OS keychain probe fail with err, or pass when err is nil.
+func withOSKeychain(t *testing.T, err error) {
+	t.Helper()
+	old := bootstrap.ProbeOSKeychain
+	t.Cleanup(func() { bootstrap.ProbeOSKeychain = old })
+	bootstrap.ProbeOSKeychain = func(context.Context) error { return err }
 }
 
 func TestSetupInteractive_BasicMenuChoices(t *testing.T) {
@@ -203,15 +212,62 @@ func TestSetupInteractive_BootstrapFailureSurfaces(t *testing.T) {
 	assert.Contains(t, stderr, "bootstrap:")
 }
 
-func TestSetupInteractive_KeychainUnavailableOffLinux(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("keychain is available on macOS")
-	}
+func TestSetupInteractive_KeychainUnavailableNamesTheReason(t *testing.T) {
 	cbIsolate(t)
+	withOSKeychain(t, errors.New("no D-Bus session bus in this session"))
 	cbScriptStdin(t, "\n")
 	_, _, err := cbRun(t, "setup", "--backend", "keychain", "--no-daemon-start")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "macOS-only")
+	assert.Contains(t, err.Error(), "no D-Bus session bus in this session")
+}
+
+func TestSetupInteractive_RecommendsTheOSKeychainWhenNoManagerIsInstalled(t *testing.T) {
+	cfgDir := cbIsolate(t)
+	t.Setenv("PATH", t.TempDir())
+	withOSKeychain(t, nil)
+	// storage, accept the recommendation, mode, provider, open UI
+	cbScriptStdin(t, "local\n\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--no-daemon-start")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Recommended backend: keychain (OS keychain (no password manager found))")
+	assert.Contains(t, out, "Use recommended backend [keychain]? (Y/n)")
+	assert.Equal(t, "keychain", cbLoadConfig(t, cfgDir).Backend)
+}
+
+func TestSetupInteractive_BasicMenuOffersTheOSKeychain(t *testing.T) {
+	cfgDir := cbIsolate(t)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test-token")
+	withOSKeychain(t, nil)
+	// storage, decline the recommendation, pick the OS keychain, mode, provider, open UI
+	cbScriptStdin(t, "local\nn\n3\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--no-daemon-start")
+	require.NoError(t, err)
+	assert.Contains(t, out, "3) OS keychain on this computer (preview)")
+	assert.NotContains(t, out, "unavailable here")
+	assert.Equal(t, "keychain", cbLoadConfig(t, cfgDir).Backend)
+}
+
+func TestSetupInteractive_BasicMenuShowsWhyTheOSKeychainIsUnavailable(t *testing.T) {
+	cbIsolate(t)
+	setupMenuEnv(t)
+	cbScriptStdin(t, "local\n3\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--no-daemon-start")
+	require.Error(t, err)
+	assert.Contains(t, out, "3) OS keychain on this computer (preview) - unavailable here: no OS keychain in this test run")
+	assert.Contains(t, err.Error(), "no OS keychain in this test run")
+}
+
+func TestSetupInteractive_AdvancedMenuListsFileLastAsNotRecommended(t *testing.T) {
+	cfgDir := cbIsolate(t)
+	setupMenuEnv(t)
+	// storage, advanced backend menu: file, mode, provider, open UI
+	cbScriptStdin(t, "local\n14\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--advanced", "--no-daemon-start")
+	require.NoError(t, err)
+	assert.Contains(t, out, "14) file            — Keylatch's own encrypted files (not recommended: keylatch holds the secrets)")
+	assert.Contains(t, out, "keychain and file are preview")
+	assert.Equal(t, "file", cbLoadConfig(t, cfgDir).Backend)
 }
 
 func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {

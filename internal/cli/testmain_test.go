@@ -1,10 +1,13 @@
 package cli_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/doctor"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/presence"
@@ -36,6 +39,8 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
+	// No test depends on the machine's OS keychain; the ones about it install their own probe.
+	bootstrap.ProbeOSKeychain = func(context.Context) error { return errors.New("no OS keychain in this test run") }
 	managed, err := os.MkdirTemp("", "managed-settings")
 	if err != nil {
 		panic(err)

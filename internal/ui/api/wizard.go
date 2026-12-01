@@ -16,13 +16,13 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/harness"
-	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
@@ -145,9 +145,10 @@ func (h *WizardHandlers) BackendsHandler(w http.ResponseWriter, r *http.Request)
 	}
 
 	names := backend.Default.List()
+	supported := backend.SupportedManagers()
 	items := make([]BackendListItem, 0, len(names))
 	for _, name := range names {
-		if !manifest.Current().Enabled(name) {
+		if !slices.Contains(supported, name) {
 			continue // only supported managers are offered
 		}
 		meta, ok := backendMeta[name]

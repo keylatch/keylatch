@@ -109,7 +109,7 @@ func LoadKeyringKEK(krPath string) (kek.KEK, error) {
 
 	switch kekType {
 	case "keychain":
-		return kek.KeychainKEK("keylatch-vault-kek")
+		return kek.KeychainKEK()
 	case "passphrase":
 		// The passphrase is read from a terminal and nowhere else: not from
 		// a file, a pipe or the environment, which anything that can run

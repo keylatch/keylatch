@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend/credref"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -159,15 +159,15 @@ func TestSetupVaultOnePasswordStoresACredentialThroughTheOpCLI(t *testing.T) {
 	assert.True(t, created)
 }
 
-func TestSetupVaultKeychainIsUnavailableOffDarwin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("darwin uses the real login keychain")
-	}
-	cdIsolate(t)
+func TestSetupVaultKeychainGoesThroughBootstrap(t *testing.T) {
+	dir := cdIsolate(t)
+	withOSKeychain(t, nil)
+
 	_, errOut, err := caRun(t, nil, "setup", "vault", "keychain")
-	require.Error(t, err)
-	assert.Equal(t, exitcode.BackendUnavailable, exitOf(err))
-	assert.Contains(t, errOut, "keychain backend unavailable")
+	require.NoError(t, err, errOut)
+	cfg, err := config.Load(filepath.Join(dir, "config.json"))
+	require.NoError(t, err)
+	assert.Equal(t, "keychain", cfg.Backend)
 }
 
 func TestSetupVaultRemoteLoginStoresTheCredentialWrapped(t *testing.T) {

@@ -8,13 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
-	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/customsecret"
 	kexec "github.com/keylatch/keylatch/internal/exec"
@@ -101,140 +99,6 @@ func checkExternalSOPS(probe kexec.Probe) Check {
 			OK:      true,
 			Detail:  fmt.Sprintf("sops_bin=%s version=%s", p, ver),
 			Tags:    []string{"external", "sops"},
-		}
-	}
-}
-
-// checkACLKeychainUnlock verifies the keychain ACL is correctly configured.
-func checkACLKeychainUnlock() Check {
-	return func(ctx context.Context) Status {
-		if runtime.GOOS != "darwin" {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Detail:  "keychain ACL check: skipped (not macOS)",
-				Tags:    []string{"acl"},
-			}
-		}
-
-		keychainDB, err := keychain.DefaultDBPath()
-		if err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Warn:    true,
-				Detail:  fmt.Sprintf("keychain ACL check: cannot resolve home: %v", err),
-				Tags:    []string{"acl"},
-			}
-		}
-		if _, err := os.Stat(keychainDB); err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Detail:  "keychain ACL check: skipped (keychain not initialised)",
-				Tags:    []string{"acl"},
-			}
-		}
-
-		kb, err := keychain.Open(keychain.Options{})
-		if err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Warn:    true,
-				Detail:  fmt.Sprintf("keychain ACL: could not open keychain backend: %v", err),
-				Fix:     "Run `keylatch doctor --fix` to repair the ACL (re-check with `keylatch setup vault --verify-acl`).",
-				Tags:    []string{"acl"},
-			}
-		}
-
-		if err := kb.VerifyACL(ctx); err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Warn:    true,
-				Detail:  fmt.Sprintf("keychain ACL: %v", err),
-				Fix:     "Run `keylatch doctor --fix` to repair the ACL (re-check with `keylatch setup vault --verify-acl`).",
-				Tags:    []string{"acl"},
-			}
-		}
-		return Status{
-			Name:    "acl.keychain_unlock",
-			Section: "providers",
-			OK:      true,
-			Detail:  "keychain ACL: ok",
-			Tags:    []string{"acl"},
-		}
-	}
-}
-
-// checkKeychainDBPermissions verifies the keychain-db file is not
-// world/group-readable. `security create-keychain` creates the file
-// using the process's umask-derived default permissions, which can be as
-// loose as 0644 depending on the caller's umask — the db is only
-// password-protected, not filesystem-protected, unless the file mode is
-// tightened. Informational tier (OK, no Warn): loose permissions do not fail
-// the whole doctor run, matching the pattern where an optional/repairable
-// condition is surfaced without being exit-code-blocking.
-func checkKeychainDBPermissions() Check {
-	return func(_ context.Context) Status {
-		const checkName = "keychain.db_permissions"
-		const section = "providers"
-
-		if runtime.GOOS != "darwin" {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  "keychain-db permissions check: skipped (not macOS)",
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		keychainDB, err := keychain.DefaultDBPath()
-		if err != nil {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  fmt.Sprintf("keychain-db permissions check: cannot resolve home: %v", err),
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		info, statErr := os.Stat(keychainDB)
-		if statErr != nil {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  "keychain-db permissions check: skipped (keychain not initialised)",
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  fmt.Sprintf("keychain-db permissions are %04o (expected 0600) — the file is readable by more than its owner", perm),
-				Fix:     fmt.Sprintf("chmod 600 %s", keychainDB),
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		return Status{
-			Name:    checkName,
-			Section: section,
-			OK:      true,
-			Detail:  "keychain-db permissions: ok (0600)",
-			Tags:    []string{"acl", "permissions"},
 		}
 	}
 }
@@ -738,7 +602,9 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("environment", checkOperatingMode(env)),
 		plain("backends", checkBackendSelected(env)),
 		plain("backends", checkBackendTier(env)),
-		plain("backends", checkBackendKeychain(probe)),
+		plain("backends", checkBackendKeychain(env)),
+		plain("backends", checkKeychainLegacyDB()),
+		plain("backends", checkKeychainItems()),
 		plain("backends", checkBackendOP(env, probe)),
 		plain("backends", checkBackendOPAuth(env, probe, runner)),
 		plain("backends", checkBackendBW(env, probe)),
@@ -753,8 +619,6 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("external", checkExternalOP(env, probe, runner)),
 		plain("external", checkExternalAWSSM(env, probe)),
 		plain("external", checkExternalHashiVault(env, probe)),
-		plain("providers", checkACLKeychainUnlock()),
-		plain("providers", checkKeychainDBPermissions()),
 		plain("environment", checkHostSandboxKeylatchExcluded(env)),
 		plain("environment", checkCosignInstalled(probe)),
 		// Soft checks.

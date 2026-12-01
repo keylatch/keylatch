@@ -1,6 +1,8 @@
 // Package backendtest provides the compliance test harness for Backend
 // implementations. All concrete backends (file, keychain) invoke
-// RunBackendComplianceTests from their own _test.go files.
+// RunBackendComplianceTests from their own _test.go files; keychain runs it
+// against oskeystoretest.Fake and runs RunLiveCompliance against the real OS
+// keychain when KEYLATCH_TEST_OS_KEYSTORE is set.
 package backendtest
 
 import (

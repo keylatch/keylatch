@@ -113,7 +113,7 @@ See [docs/security/threat-model.md](docs/security/threat-model.md) for the full 
 
 ### Keychain and file limits
 
-The `keychain` backend is deprecated: the macOS Keychain stays a key store, not a backend. The `file` backend is Keylatch's own encrypted store, not a password manager: it is unavailable by default, and recovery, integrity and migration are unproven. A vault identity kept in the OS keyring can be read by other processes running as your user while the keyring is unlocked. See [docs/backends/file.md](docs/backends/file.md).
+The `keychain` backend keeps secrets in this computer's OS keychain (macOS Keychain, Secret Service, Windows Credential Manager), with no sync or recovery. The `file` backend is Keylatch's own encrypted store, not a password manager, and is not recommended. Both are preview. A vault identity kept in the OS keyring can be read by other processes running as your user while the keyring is unlocked. See [docs/backends/file.md](docs/backends/file.md).
 
 ## Advanced
 
@@ -217,7 +217,6 @@ keylatch connection add openrouter --provider-ref api_key=op://Keylatch/openrout
 |---------|------|-------|
 | `bw` | supported | Bitwarden CLI, including Vaultwarden servers |
 | `op` | supported | 1Password CLI |
-| `file` | unavailable | Keylatch own encrypted store, not a password manager: a test fixture and an opt-in for existing installs; recovery, integrity and migration are unproven |
 | `vault` | supported | HashiCorp Vault KV v1/v2, token or AppRole; live suite against a Vault dev server |
 | `aws-sm` | supported | AWS Secrets Manager; live suite against an emulator |
 | `sops` | supported | SOPS files encrypted to age, read-only; decrypted in memory by the daemon |
@@ -227,9 +226,10 @@ keylatch connection add openrouter --provider-ref api_key=op://Keylatch/openrout
 | `infisical` | community | Infisical; no live suite has passed yet |
 | `op-connect` | community | 1Password Connect server; no live suite has passed yet |
 | `bws` | community | Bitwarden Secrets Manager, read-only; cloud only; no live suite has passed yet |
-| `keychain` | deprecated | macOS Keychain secrets; reads the value from stdin; the Keychain stays a key store, not a backend |
+| `keychain` | preview | This computer's OS keychain (macOS Keychain, Secret Service, Windows Credential Manager); no sync or recovery |
+| `file` | preview | Not recommended: Keylatch holds the secrets in its own encrypted files |
 
-Set the backend with `keylatch config set backend op`; there is no default. Only the supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch doctor --paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
+Set the backend with `keylatch config set backend op`; there is no default. The supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) and the preview ones (`keychain`, `file`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch doctor --paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
 
 ### CLI
 

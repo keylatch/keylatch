@@ -67,7 +67,7 @@ type gatewayServiceFlags struct {
 
 func (f *gatewayServiceFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.binary, "binary", "", "absolute path of the keylatch binary (default: the running binary)")
-	cmd.Flags().StringArrayVar(&f.backendCred, "backend-credential", nil, "<cred-name>=<ENV_VAR>, repeatable: read the secret from the login Keychain (service \"keylatch-backend\", account <cred-name>) at start and export it as ENV_VAR")
+	cmd.Flags().StringArrayVar(&f.backendCred, "backend-credential", nil, "<cred-name>=<ENV_VAR>, repeatable: read the secret from the login Keychain at start and export it as ENV_VAR (see docs/gateway-service.md#macos-backend-credentials)")
 }
 
 func (f *gatewayServiceFlags) used(c *cobra.Command) bool {

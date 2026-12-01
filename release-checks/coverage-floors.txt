@@ -23,6 +23,7 @@ internal/gateway/... 85
 internal/broker/... 85
 internal/policy/... 85
 internal/crypto/... 85
+internal/oskeystore/... 85
 internal/audit/... 85
 internal/vault/... 85
 internal/ui/session 85

@@ -22,7 +22,7 @@ var (
 	ErrLocked = errors.New("backend locked")
 
 	// ErrACLMismatch indicates a keychain ACL mismatch: the stored binary path
-	// or code-signing identity differs from the current binary.
+	// or code-signing identity differs from the current binary, or any denied prompt.
 	// → exit 4 (BackendUnavailable) with a fix hint
 	ErrACLMismatch = errors.New("ACL mismatch")
 

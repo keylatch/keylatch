@@ -1,0 +1,54 @@
+//go:build darwin && cgo
+
+package oskeystore
+
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc -Wno-deprecated-declarations
+#cgo LDFLAGS: -framework Foundation -framework Security
+#import <Foundation/Foundation.h>
+#import <Security/Security.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int klCreateKeychain(const char *path, const char *password, void **keychain) {
+	SecKeychainRef created = NULL;
+	OSStatus status = SecKeychainCreate(path, (UInt32)strlen(password), password, false, NULL, &created);
+	if (status != errSecSuccess) return (int)status;
+	SecKeychainSettings settings = {SEC_KEYCHAIN_SETTINGS_VERS1, FALSE, FALSE, INT_MAX};
+	status = SecKeychainSetSettings(created, &settings);
+	if (status == errSecSuccess) status = SecKeychainUnlock(created, (UInt32)strlen(password), password, TRUE);
+	if (status != errSecSuccess) {
+		SecKeychainDelete(created);
+		CFRelease(created);
+		return (int)status;
+	}
+	*keychain = (void *)created;
+	return 0;
+}
+
+static int klDeleteKeychain(void *keychain) {
+	OSStatus status = SecKeychainDelete((SecKeychainRef)keychain);
+	CFRelease((CFTypeRef)keychain);
+	return (int)status;
+}
+*/
+import "C"
+
+import (
+	"fmt"
+	"unsafe"
+)
+
+// newTestKeychain returns a store bound to a throwaway keychain file, so tests never touch the login keychain.
+// cgo is not allowed in _test.go files, which is why this lives in a regular file; only tests call it.
+func newTestKeychain(path string) (*loginKeychain, func(), error) {
+	p, pw := C.CString(path), C.CString("keylatch-test")
+	defer C.free(unsafe.Pointer(p))
+	defer C.free(unsafe.Pointer(pw))
+	var kc unsafe.Pointer
+	if status := int(C.klCreateKeychain(p, pw, &kc)); status != 0 {
+		return nil, nil, fmt.Errorf("create test keychain: OSStatus %d", status)
+	}
+	return &loginKeychain{keychain: kc}, func() { C.klDeleteKeychain(kc) }, nil
+}
