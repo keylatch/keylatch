@@ -35,10 +35,11 @@ keylatch policy approvals
 
 Approve a pending secret-access request by token.
 
-```
-keylatch policy approvals --approve apv_<token>
-keylatch policy approvals --approve apv_<token> --reason "reviewed and looks fine"
-keylatch policy approvals --approve apv_<token> --json
+```bash
+TOKEN=apv_example
+keylatch policy approvals --approve "$TOKEN"
+keylatch policy approvals --approve "$TOKEN" --reason "reviewed and looks fine"
+keylatch policy approvals --approve "$TOKEN" --json
 ```
 
 | Flag | Description |
@@ -59,7 +60,7 @@ keylatch policy approvals --approve apv_<token> --json
 **Error: expired token**
 
 If a request's TTL has elapsed, `approve` exits 1 with:
-```
+```text
 approval "apv_..." expired at <timestamp> and was auto-denied
 Ask the agent to re-submit.
 ```
@@ -89,10 +90,11 @@ Entries past their TTL are shown with `STATUS=expired` — they can no longer be
 
 Deny a pending secret-access request by token.
 
-```
-keylatch policy approvals --deny apv_<token>
-keylatch policy approvals --deny apv_<token> --reason "wrong environment"
-keylatch policy approvals --deny apv_<token> --json
+```bash
+TOKEN=apv_example
+keylatch policy approvals --deny "$TOKEN"
+keylatch policy approvals --deny "$TOKEN" --reason "wrong environment"
+keylatch policy approvals --deny "$TOKEN" --json
 ```
 
 | Flag | Description |

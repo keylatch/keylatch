@@ -43,9 +43,12 @@
       "group": "Get started",
       "pages": [
         "index",
+        "which-setup",
         "installation",
         "quickstart",
-        "desktop-app"
+        "docker",
+        "desktop-app",
+        "what-keylatch-keeps"
       ]
     },
     {
@@ -76,9 +79,14 @@
     {
       "group": "Advanced",
       "pages": [
+        "advanced",
         "guides/secure-agent-setup",
         "guides/broker-linux",
         "guides/broker-macos-windows",
+        "guides/machine-credentials",
+        "guides/service-credentials-systemd",
+        "guides/ci-workload-identity",
+        "guides/vm-github-access",
         "architecture/modes"
       ]
     },
@@ -201,6 +209,10 @@
     {
       "source": "/integration/agents/generic.md",
       "destination": "/integrations/agents/generic"
+    },
+    {
+      "source": "/getting-started",
+      "destination": "/quickstart"
     }
   ],
   "footerSocials": {

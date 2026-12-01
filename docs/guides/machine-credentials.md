@@ -34,6 +34,6 @@ Names are unique among active credentials; revoke one before issuing the same na
 ## Limits
 
 - The guest must trust the broker's address: the server certificate names the host given to `gateway.machine_listen` and `localhost`, so connect to that address.
-- Only `call` is served remotely. A guest cannot read, set or list secrets.
+- Only actions are served remotely (`keylatch run --remote --action`). A guest cannot read, set or list secrets.
 - Run the listener on a private network or behind a firewall; the certificate check is the only gate.
 - The machine CA key is held by the broker, wrapped like its other keys.

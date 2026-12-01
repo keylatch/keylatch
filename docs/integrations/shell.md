@@ -11,7 +11,7 @@ This guide shows three patterns for using Keylatch in Bash/sh scripts. All patte
 
 ```bash
 keylatch setup                    # first-time setup
-keylatch connection add <provider>       # store the credential you want to use
+keylatch connection add openrouter       # store the credential you want to use
 keylatch gateway up --detach      # required for gateway (default) mode
 ```
 
@@ -168,7 +168,7 @@ keylatch run --clean-env openrouter -- bash gen_dotenv.sh
 ```bash
 if [[ -z "${KEYLATCH_GATEWAY_TOKEN:-}" ]]; then
   echo "ERROR: This script must be run inside keylatch run." >&2
-  echo "Usage: keylatch run --clean-env <provider> -- bash $0" >&2
+  echo "Usage: keylatch run --clean-env openrouter -- bash $0" >&2
   exit 1
 fi
 ```

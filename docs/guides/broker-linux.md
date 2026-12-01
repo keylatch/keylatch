@@ -56,12 +56,12 @@ keylatch connection add openai.api_key
 keylatch run openai -- ./script.sh
 keylatch config restore ./policy.d
 keylatch audit tail --json
-keylatch run --agent -- claude
+keylatch run --agent claude-code
 ```
 
-- `set` and `policy import` change policy or secrets, so the daemon asks for presence first. The text in the prompt is built by the daemon from the request, not supplied by the client, and the proof is bound to that request: it works once, within 60 seconds, for that request only.
-- `run`, `call`, `status`, `list`, `doctor`, `describe`, `explain` and `policy check` are served by the daemon. `get`, `export` and `backup` are not available through the broker; `mint` is served by the daemon for a human caller.
-- `launch` registers a new agent session with the daemon and starts the harness in a transient systemd scope, `keylatch-agent-<id>.scope`. The daemon classifies every process in that scope as an agent from its control group alone, so clearing the environment does not hide it. A process that leaves the scope (for example with `systemd-run --user --scope`) is classified as `host`, never `human` or `service`.
+- `connection add`, `policy allow`, `policy deny` and `config restore` change policy or secrets, so the daemon asks for presence first. The text in the prompt is built by the daemon from the request, not supplied by the client, and the proof is bound to that request: it works once, within 60 seconds, for that request only.
+- `run`, `run --action`, `connection list`, `connection show`, `doctor`, `policy explain` and `policy check` are served by the daemon. The broker never returns a stored value to the CLI.
+- `run --agent` registers a new agent session with the daemon and starts the harness in a transient systemd scope, `keylatch-agent-<id>.scope`. The daemon classifies every process in that scope as an agent from its control group alone, so clearing the environment does not hide it. A process that leaves the scope (for example with `systemd-run --user --scope`) is classified as `host`, never `human` or `service`.
 
 If the broker socket exists but the daemon does not answer, Keylatch says so and stops. It does not fall back to local key files, which are not where the keys are any more.
 
@@ -100,8 +100,8 @@ The broker speaks the control socket's JSON frames, extended with the broker ope
 
 ## Limits of this release
 
-- The `file` backend's metadata flags on `set` (`--expires-at`, `--owner`, and so on) are not stored by the broker; `set` refuses them instead of dropping them.
-- Secrets reach a command through `run` (the daemon hosts a gateway for each partition and issues the session token) and through the verbs the daemon runs for the user (`call`, `mint`, `status`, `list`, `describe`, `explain`, `doctor`). Those run as the `keylatch` user against the partition's configuration and read the partition's store over a descriptor the daemon passes them; they can read and list, never write. In the CLI, `connect`, `disconnect` and deletes write through the daemon's presence-gated operations, and stored values are never returned to the CLI process, so `connect` skips its live test.
+- The `file` backend's metadata flags on `connection add` (`--expires-at`, and so on) are not stored by the broker; the command refuses them instead of dropping them.
+- Secrets reach a command through `run` (the daemon hosts a gateway for each partition and issues the session token) and through the commands the daemon runs for the user (`run --action`, `connection list`, `connection show`, `policy explain`, `doctor`). Those run as the `keylatch` user against the partition's configuration and read the partition's store over a descriptor the daemon passes them; they can read and list, never write. In the CLI, `connection add`, `connection remove` and deletes write through the daemon's presence-gated operations, and stored values are never returned to the CLI process, so `connection add` skips its live test.
 - The broker decides every run against the partition's signed policy with the same policy engine the in-user daemon uses. It serves the `gateway`, `placeholder` (placeholders) and `adapter` (protocol adapters) runtimes. The `contained` runtime is served by the in-user daemon (`keylatchd serve`) and is refused as unavailable through the broker; set `KEYLATCH_SOCKET` to the in-user daemon's socket to use it.
 - The swap proxy and the protocol adapters run in the broker account. The real value and the session CA key stay in the broker's memory; the child holds a placeholder and trusts the session CA certificate only. Each run's proxy is reached through a loopback listener the client opens on its own free port, so runs can overlap.
 - A host caller (a process outside any agent scope) is not a human to the broker, and the default policy denies it. To use `placeholder` or `adapter` under the broker, run `keylatch policy allow <connection> --as host --runtime placeholder` (or `adapter`). It edits the broker's signed policy and asks for your presence. `keylatch broker adopt` prints the command for each adopted connection that has no host rule (run it only for connections you use from your own shell), and a refused host run names it. A refused agent run points at `keylatch policy check <connection> --as agent` instead.

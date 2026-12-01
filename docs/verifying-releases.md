@@ -55,7 +55,7 @@ go install github.com/sigstore/cosign/v2/cmd/cosign@latest
 Download an archive and the checksums file from the [releases page](https://github.com/keylatch/keylatch/releases):
 
 ```bash
-VERSION=0.9.8   # without the leading v
+VERSION=0.1.0   # without the leading v
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch_${VERSION}_darwin_arm64.tar.gz"
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-${VERSION}_checksums.txt"
 
@@ -148,8 +148,10 @@ Desktop installers ship only for final releases, not for `-alpha`, `-beta` or `-
 ## One-command checks from a source checkout
 
 ```bash
-release-checks/cosign-verify.sh v<VERSION>
-release-checks/verify-release-assets.sh <directory with every release asset> v<VERSION>
+VERSION=0.1.0
+ASSETS=./release-assets   # a directory with every release asset
+release-checks/cosign-verify.sh "v${VERSION}"
+release-checks/verify-release-assets.sh "$ASSETS" "v${VERSION}"
 ```
 
 `verify-release-assets.sh` needs cosign and slsa-verifier and fails on any missing or invalid file.

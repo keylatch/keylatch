@@ -22,7 +22,7 @@ To see which actions a connection offers, run `keylatch connection show <connect
 
 ## Usage
 
-```
+```text
 keylatch run <connection> --action <action> [--param key=value]... [--runtime <mode>] [--json] [--include-headers]
 ```
 

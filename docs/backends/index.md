@@ -10,7 +10,7 @@ Keylatch has 16 credential store backends. Five are supported: `op`, `bw`, `vaul
 Set the active backend:
 
 ```bash
-keylatch config set backend <name>
+keylatch config set backend op
 ```
 
 `KEYLATCH_BACKEND=<name>` selects a backend only while `backend` is unset in `config.json`; the config value wins. `keylatch setup vault` prints every backend with its support tier.
@@ -126,7 +126,8 @@ keylatch connection add openrouter
 **Organization collections.** To keep items in an organization's shared collections, give each namespace a collection:
 
 ```bash
-keylatch setup --headless --backend bw --organization-id <org-id> --server https://vault.example.com \
+ORG_ID=00000000-0000-0000-0000-000000000000
+keylatch setup --headless --backend bw --organization-id "$ORG_ID" --server https://vault.example.com \
   --namespace work=Work/infra --namespace ops=Ops
 ```
 

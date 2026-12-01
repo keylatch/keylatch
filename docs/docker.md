@@ -93,7 +93,7 @@ docker compose exec -it keylatch /keylatch connection add openrouter
 docker compose restart keylatch
 ```
 
-`connect` asks for the key and stores it as an item in your Bitwarden vault, not in the
+`connection add` asks for the key and stores it as an item in your Bitwarden vault, not in the
 container. To use an item you already have, pass a reference instead:
 `--provider-ref api_key=bw://personal/-/OpenRouter/api_key`. The gateway reads its connections
 at start, so restart it after adding one.
@@ -107,7 +107,7 @@ docker compose exec -it keylatch /keylatch gateway token create my-agent --allow
 keylatch asks you to type `yes` to approve the token. It prints the token once; give it to the
 agent as `KEYLATCH_GATEWAY_TOKEN`. Tokens expire (at most 1 hour), can be limited with
 `--max-uses` and revoked with `gateway token revoke`. See
-[`gateway token create`](cli-reference.md#gateway-token-create).
+[`gateway token create`](cli-reference.md#keylatch-gateway-token-create).
 
 ### 7. Point the agent at the gateway
 
@@ -118,7 +118,7 @@ The agent never receives the key.
 
 ### Known limitation: the Host header
 
-Today the gateway accepts a request only when its `Host` header is a loopback address or the
+The gateway accepts a request only when its `Host` header is a loopback address or the
 provider's own host. A caller on a container network reaches the gateway by its network
 address, so it must set `Host` to the provider host, for example:
 
@@ -127,14 +127,14 @@ curl http://172.30.0.2:7878/sdk/openrouter/api/v1/models \
   -H "Authorization: Bearer $KEYLATCH_GATEWAY_TOKEN" -H "Host: openrouter.ai"
 ```
 
-Without it the gateway answers `400 substitution_blocked`. This goes away once the gateway also
-accepts its own listen address.
+Without it the gateway answers `400 substitution_blocked`. The gateway does not accept its own listen
+address as `Host`.
 
 ## 1Password
 
 The container uses a
 [1Password service account](https://developer.1password.com/docs/service-accounts/) with access
-to one vault. The image does not bundle `op` yet. `Dockerfile.op` adds it from 1Password's own
+to one vault. The image does not bundle `op`. `Dockerfile.op` adds it from 1Password's own
 image in two lines:
 
 ```dockerfile
@@ -168,7 +168,7 @@ The token reaches the container as the file named by `KEYLATCH_OP_SERVICE_ACCOUN
 keylatch reads it for each `op` call and passes it to `op` in that process's environment only.
 
 **1Password Connect** is not usable in the image: this build refuses the `op-connect` backend.
-Teams on 1Password Connect cannot use the container today.
+Teams on 1Password Connect cannot use the container.
 
 ## What the container keeps
 

@@ -43,9 +43,9 @@ We acknowledge receipt within 2 business days and aim to provide a patch timelin
 
 | Version | Supported |
 |---------|-----------|
-| v0.10.0 and later: the latest minor release | Yes |
-| v0.10.0 and later: the one previous minor release | Yes (security fixes only) |
-| Anything before v0.10.0 | No |
+| The latest minor release | Yes |
+| The previous minor release | Yes (security fixes only) |
+| Anything older | No |
 
 ## Artifact Signing
 
@@ -58,21 +58,23 @@ provenance covers every archive. Homebrew and Scoop are updated only after that.
 Not every past release meets this bar. **v0.9.7 was published with no signatures, SBOMs or
 provenance**; see the [v0.9.7 advisory](docs/security/advisory-v0.9.7-unsigned-release.md).
 [Verifying releases](docs/verifying-releases.md) lists what each release carries and how to
-verify it. To check the checksums file of version `<version>` (without the leading `v`):
+verify it. To check the checksums file of a version (without the leading `v`):
 
 ```bash
+VERSION=0.1.0
 cosign verify-blob \
   --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  --certificate keylatch-<version>_checksums.txt.pem \
-  --signature keylatch-<version>_checksums.txt.sig \
-  keylatch-<version>_checksums.txt
+  --certificate "keylatch-${VERSION}_checksums.txt.pem" \
+  --signature "keylatch-${VERSION}_checksums.txt.sig" \
+  "keylatch-${VERSION}_checksums.txt"
 ```
 
 Then check the archive against the verified checksums file:
 
 ```bash
-sha256sum --check --ignore-missing keylatch-<version>_checksums.txt
+VERSION=0.1.0
+sha256sum --check --ignore-missing "keylatch-${VERSION}_checksums.txt"
 ```
 
 ## Security Advisories
@@ -86,8 +88,8 @@ Keylatch encrypts with `xchacha20-poly1305`. `keylatch doctor --json` reports th
 
 ## Provider Registry Signing
 
-Provider template bundles shipped inside the binary are covered by the release signature. Signed
-bundles with separate `.sig` files are not published yet.
+Provider template bundles shipped inside the binary are covered by the release signature. Bundles
+are not signed separately.
 
 ## Scope
 
@@ -105,4 +107,4 @@ The following are out of scope:
 - Issues requiring physical access to the machine
 - Social engineering attacks
 - An agent that runs as your own user reading files you own while Keylatch runs in in-user mode,
-  which is a documented limit until the broker daemon ships
+  which is a documented limit unless the broker holds the keys outside your account

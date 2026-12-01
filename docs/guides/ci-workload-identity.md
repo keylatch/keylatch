@@ -55,7 +55,7 @@ permissions:
 steps:
   - uses: keylatch/keylatch/actions/setup@<commit sha>
     with:
-      version: v0.13.0
+      version: v0.1.0
       audience: keylatch-ci
   - run: keylatch run github-app -- gh api /repos/acme/app
 ```

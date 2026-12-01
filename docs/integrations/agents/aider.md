@@ -8,7 +8,7 @@ description: Using Keylatch with Aider.
 Aider has no pre-tool hook API, so there is no guard to install. Keylatch protects Aider sessions by launching it under a session ticket:
 
 ```bash
-keylatch run --agent -- aider
+keylatch run --agent aider
 ```
 
 Every process below the launcher is treated as an agent session, so values reach commands only through `keylatch run`.
