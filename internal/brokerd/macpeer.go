@@ -211,14 +211,17 @@ func (c *Codesign) Satisfies(ctx context.Context, pid int, exe, requirement stri
 }
 
 // DesignatedRequirement returns the designated requirement of the binary at
-// path, the text enrollment pins.
+// path, the text enrollment pins. An ad-hoc signature, which the Go linker
+// gives every binary it builds for macOS, has an implicit requirement naming
+// its cdhash, which codesign prints as a comment; it pins that one build.
 func (c *Codesign) DesignatedRequirement(ctx context.Context, path string) (string, error) {
 	out, err := c.Run.Run(ctx, nil, codesignBin, "-d", "-r-", path)
 	if err != nil {
 		return "", err
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if req, ok := strings.CutPrefix(strings.TrimSpace(line), "designated => "); ok {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "# ")
+		if req, ok := strings.CutPrefix(line, "designated => "); ok {
 			return req, nil
 		}
 	}
