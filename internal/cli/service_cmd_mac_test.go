@@ -110,13 +110,18 @@ func macFixture(t *testing.T) (*serviceFixture, *macFake) {
 		t.Fatal(err)
 	}
 	prevPrep, prevEnroll, prevRevoke, prevSvc, prevPin := platformPrepare, platformEnroll, platformRevoke, macServices, macPinOf
+	prevCheck := macCheckProgram
 	platformPrepare, platformEnroll, platformRevoke = macPrepare, macEnrolled, macRevoke
 	macServices = func() brokerd.MacServices { return brokerd.MacServices{Run: m, Root: m.root} }
 	macPinOf = func(context.Context, []string) (string, error) {
 		return `pinned to the code requirement cdhash H"ab12"`, nil
 	}
+	// The programs the tests name do not exist; on macOS the real check
+	// would look for them on disk.
+	macCheckProgram = nil
 	t.Cleanup(func() {
 		platformPrepare, platformEnroll, platformRevoke, macServices, macPinOf = prevPrep, prevEnroll, prevRevoke, prevSvc, prevPin
+		macCheckProgram = prevCheck
 	})
 	f.broker.answer = func(req brokerapi.Request) brokerapi.Response {
 		switch req.Op {

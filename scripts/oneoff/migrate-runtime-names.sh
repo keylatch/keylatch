@@ -61,6 +61,9 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
+# A native Windows jq ends its lines with CRLF. Drop the CR so the names,
+# sizes and hashes read back, and the files written, match byte for byte.
+jq() { command jq "$@" | tr -d '\r'; }
 [[ -z "$out_arc" || -n "$arc" ]] || { echo "--out needs --archive" >&2; exit 2; }
 [[ -z "$arc" || ${#files[@]} -eq 0 ]] || { echo "--archive cannot be combined with FILE arguments" >&2; exit 2; }
 
