@@ -2,11 +2,14 @@ package brokerd
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/rsa"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 )
@@ -34,16 +37,40 @@ const (
 	// PromptServiceArg is the argument the service's command line carries, so
 	// the daemon binary runs as the helper instead of the broker.
 	PromptServiceArg = "keylatch-prompt-service"
-	// PromptPipe is the helper's pipe. Only SYSTEM and the keylatch broker service can
-	// open it.
-	PromptPipe = `\\.\pipe\keylatch-prompt`
 )
+
+// promptPipePrefix starts the helper's pipe name. The service picks a random
+// rest each time it starts the helper and hands it over as the start
+// argument, so no user knows the name before the helper has made the pipe,
+// and no user can make it first.
+const promptPipePrefix = `\\.\pipe\keylatch-prompt-`
+
+var promptPipeToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// newPromptPipeToken returns a random rest of the helper's pipe name.
+func newPromptPipeToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// promptPipeFrom returns the helper's pipe name for a start argument, which
+// must be one newPromptPipeToken made.
+func promptPipeFrom(token string) (string, error) {
+	if !promptPipeToken.MatchString(token) {
+		return "", errors.New("brokerd: the helper was not started with a pipe name")
+	}
+	return promptPipePrefix + token, nil
+}
 
 // PromptPipeSDDL is the security descriptor of the helper's pipe: SYSTEM, and
 // the keylatch broker service with read and write on the data stream. No user can open
-// it.
+// it. The system is the owner, set explicitly, so the service can check who
+// created the pipe without opening the helper's process.
 func PromptPipeSDDL(keylatchServiceSID string) string {
-	return "D:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
+	return "O:SYD:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
 }
 
 // PromptServiceSDDL is the security descriptor of the helper's service: SYSTEM

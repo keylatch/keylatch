@@ -3,6 +3,7 @@
 package brokerd
 
 import (
+	"errors"
 	"fmt"
 	"unsafe"
 
@@ -84,4 +85,27 @@ func IsProcessInJob(process, job windows.Handle) (bool, error) {
 		return false, err
 	}
 	return in != 0, nil
+}
+
+// jobProcessIDs lists the pids of the processes in job and in the jobs nested
+// in it. The broker created the job, so it may query it, whether or not it may
+// open the processes in it. The reply is two ULONG counts and then the pids as
+// ULONG_PTRs.
+func jobProcessIDs(job windows.Handle) ([]uint32, error) {
+	ptr := int(unsafe.Sizeof(uintptr(0)))
+	slots := 64
+	for range 8 {
+		size := jobListHeader + slots*ptr
+		buf := make([]byte, size)
+		err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&buf[0])), uint32(size), nil) //nolint:gosec // G115: size is small
+		if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
+			return nil, err
+		}
+		ids, assigned, complete := parseJobProcessIDs(buf, ptr)
+		if err == nil && complete {
+			return ids, nil
+		}
+		slots = int(assigned) + 16
+	}
+	return nil, errors.New("brokerd: the job's process list kept growing")
 }

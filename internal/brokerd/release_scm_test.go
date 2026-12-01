@@ -203,7 +203,7 @@ func TestMatchService(t *testing.T) {
 func TestWindowsIdentifierAdmitsAServiceForRelease(t *testing.T) {
 	svc := ServiceSID("probe")
 	// A virtual account is its own SID, and runs in session 0.
-	sys := &fakeWinSys{pid: 700, session: 0, proc: &fakeWinProc{sid: svc, start: "1337", exe: probeExe, ppid: 600}}
+	sys := &fakeWinSys{pid: 700, session: 0, proc: &fakeWinProc{sid: svc, start: "1337", exe: probeExe, ppid: 600}, tokSID: svc}
 	id, err := winIdentifier(t, sys).Identify(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -213,15 +213,27 @@ func TestWindowsIdentifierAdmitsAServiceForRelease(t *testing.T) {
 	}
 	id.Close()
 
-	// A service whose process token this account may not read is still served
-	// the release, on the token of the connection alone; a process outside
-	// session 0 whose token cannot be read is not.
-	sys = &fakeWinSys{pid: 704, session: 0, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1", exe: probeExe}}
+	// A service that connects with another account's token is not served.
+	sys = &fakeWinSys{pid: 700, session: 0, proc: &fakeWinProc{sid: svc, start: "1337", exe: probeExe, ppid: 600}, tokSID: "S-1-5-18"}
+	if id, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrTokenSession) || !sys.proc.closed {
+		t.Fatalf("a service with another account's token = %+v, %v", id, err)
+	}
+
+	// A service whose process token this account may not read is described by
+	// the system helper and served as that service; one the helper cannot
+	// describe is not served at all, and neither is a process outside session
+	// 0 whose token cannot be read.
+	sys = &fakeWinSys{pid: 704, session: 0, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1", created: 1},
+		desc: &ProcessIdentity{SID: svc, Session: 0, PPID: 600, Created: 1, Exe: probeExe}, tokSID: svc}
 	id, err = winIdentifier(t, sys).Identify(nil)
-	if err != nil || !id.ServiceOnly || id.SID != "" || id.Exe != probeExe {
+	if err != nil || !id.ServiceOnly || id.SID != svc || id.Exe != probeExe {
 		t.Fatalf("an unreadable token in session 0 = %+v, %v", id, err)
 	}
 	id.Close()
+	sys = &fakeWinSys{pid: 704, session: 0, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1", created: 1}}
+	if id, err := winIdentifier(t, sys).Identify(nil); !errors.Is(err, ErrNotDescribed) || !sys.proc.closed {
+		t.Fatalf("an undescribed process in session 0 = %+v, %v", id, err)
+	}
 	sys = &fakeWinSys{pid: 705, session: 2, proc: &fakeWinProc{sidErr: errTokenDenied, start: "1"}}
 	if id, err := winIdentifier(t, sys).Identify(nil); err == nil || !sys.proc.closed {
 		t.Fatalf("an unreadable token in a user session = %+v, %v", id, err)
@@ -234,7 +246,7 @@ func TestWindowsIdentifierAdmitsAServiceForRelease(t *testing.T) {
 	}
 
 	// A service SID in the groups of another account counts as well.
-	sys = &fakeWinSys{pid: 701, session: 0, proc: &fakeWinProc{sid: sidSystem, groups: []string{"S" + "-1-5-6", svc}, start: "1", exe: probeExe}}
+	sys = &fakeWinSys{pid: 701, session: 0, proc: &fakeWinProc{sid: sidSystem, groups: []string{"S" + "-1-5-6", svc}, start: "1", exe: probeExe}, tokSID: sidSystem}
 	id, err = winIdentifier(t, sys).Identify(nil)
 	if err != nil || id.UID != 0 || !id.ServiceOnly {
 		t.Fatalf("a service SID in the groups = %+v, %v", id, err)
@@ -261,7 +273,7 @@ func TestWindowsIdentifierAdmitsAServiceForRelease(t *testing.T) {
 	}
 
 	// The service is pinned like a user: an exited process no longer matches.
-	sys = &fakeWinSys{pid: 703, session: 0, proc: &fakeWinProc{sid: svc, start: "1", exe: probeExe}}
+	sys = &fakeWinSys{pid: 703, session: 0, proc: &fakeWinProc{sid: svc, start: "1", exe: probeExe}, tokSID: svc}
 	id, err = winIdentifier(t, sys).Identify(nil)
 	if err != nil {
 		t.Fatal(err)

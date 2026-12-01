@@ -16,21 +16,23 @@ func IsWindowsService() bool {
 
 // RunService runs fn as the Windows service name. fn's context ends when the
 // service control manager asks the service to stop.
-func RunService(name string, fn func(ctx context.Context) error) error {
+func RunService(name string, fn func(ctx context.Context, args []string) error) error {
 	return svc.Run(name, &serviceHandler{run: fn})
 }
 
-type serviceHandler struct{ run func(context.Context) error }
+type serviceHandler struct {
+	run func(ctx context.Context, args []string) error
+}
 
 // stopGrace bounds how long a stop request waits for the daemon to wind down.
 const stopGrace = 20 * time.Second
 
-func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- h.run(ctx) }()
+	go func() { done <- h.run(ctx, args) }()
 	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for {
 		select {

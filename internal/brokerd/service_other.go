@@ -13,7 +13,7 @@ import (
 func IsWindowsService() bool { return false }
 
 // RunService is unavailable off Windows.
-func RunService(string, func(context.Context) error) error {
+func RunService(string, func(ctx context.Context, args []string) error) error {
 	return errors.New("brokerd: Windows services only exist on Windows")
 }
 

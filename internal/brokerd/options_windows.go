@@ -7,7 +7,7 @@ import (
 func (o *Options) applyPlatform() error {
 	host := NewWindowsHost()
 	err := o.applyWindows(host.RootStore(AdminDir(o.StateRoot)), func(a *AccountMap) func(control.Conn) (*Identity, error) {
-		return WindowsIdentifier{Sys: windowsSystem{}, Accounts: a}.Identify
+		return WindowsIdentifier{Sys: newWindowsSystem(), Accounts: a}.Identify
 	})
 	if err != nil {
 		return err

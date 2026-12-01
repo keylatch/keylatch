@@ -201,3 +201,25 @@ func TestEnrollWindows(t *testing.T) {
 		t.Fatal("a key name escaped the directory")
 	}
 }
+
+// The helper's pipe name ends in a random part the service picks for each
+// start of the helper; the helper takes nothing else as its pipe.
+func TestHelperPipeNamesAreRandomAndChecked(t *testing.T) {
+	a, err := newPromptPipeToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := newPromptPipeToken()
+	if err != nil || a == b {
+		t.Fatalf("two pipe names %q and %q, %v", a, b, err)
+	}
+	name, err := promptPipeFrom(a)
+	if err != nil || name != promptPipePrefix+a {
+		t.Fatalf("pipe name %q, %v", name, err)
+	}
+	for _, bad := range []string{"", "short", strings.Repeat("g", 32), strings.Repeat("A", 32), `..\\x`} {
+		if _, err := promptPipeFrom(bad); err == nil {
+			t.Errorf("%q was taken as a pipe name", bad)
+		}
+	}
+}

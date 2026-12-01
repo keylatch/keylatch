@@ -223,23 +223,29 @@ func refuse(conn net.Conn, code string, exit int, msg string) {
 }
 
 func (s *Server) handle(ctx context.Context, conn control.Conn) {
+	// The request is served from serve, which replays what identification
+	// needed to read first; the peer is identified on conn itself.
+	serve, err := primeConn(conn)
+	if err != nil {
+		return
+	}
 	id, err := s.cfg.Identify(conn)
 	if err != nil {
-		refuse(conn, control.CodeRefused, exitcode.SecurityBlock, "the daemon could not identify the calling process: "+err.Error())
+		refuse(serve, control.CodeRefused, exitcode.SecurityBlock, "the daemon could not identify the calling process: "+err.Error())
 		return
 	}
 	defer id.Close()
 	if id.ServiceOnly || !s.cfg.Allow(id.UID) {
-		s.serveServiceOnly(ctx, conn, id)
+		s.serveServiceOnly(ctx, serve, id)
 		return
 	}
 	p, err := s.partition(ctx, id.UID)
 	if err != nil {
 		slog.Error("partition unavailable", "uid", id.UID, "error", err)
-		refuse(conn, control.CodeUnavailable, exitcode.OperationFailed, "the user's partition is unavailable")
+		refuse(serve, control.CodeUnavailable, exitcode.OperationFailed, "the user's partition is unavailable")
 		return
 	}
-	p.ctl.ServeConn(ctx, conn, id.Peer())
+	p.ctl.ServeConn(ctx, serve, id.Peer())
 }
 
 // PartitionDir returns the directory holding uid's state.
