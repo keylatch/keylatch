@@ -176,10 +176,17 @@ func (p *promptPipe) start(ctx context.Context) error {
 	if err := windows.QueryServiceStatus(h, &st); err != nil {
 		return err
 	}
-	switch {
-	case known != "" && (st.CurrentState == windows.SERVICE_RUNNING || st.CurrentState == windows.SERVICE_START_PENDING):
-		return waitForPromptPipe(ctx, known)
-	case st.CurrentState != windows.SERVICE_STOPPED:
+	if known != "" && (st.CurrentState == windows.SERVICE_RUNNING || st.CurrentState == windows.SERVICE_START_PENDING) {
+		// A helper stopping for being idle still shows as running for a
+		// moment after it closed its pipe: once it shows as stopping, it is
+		// started again below.
+		err := waitForPromptPipe(ctx, h, known)
+		if !errors.Is(err, errHelperStopping) {
+			return err
+		}
+		st.CurrentState = windows.SERVICE_STOP_PENDING
+	}
+	if st.CurrentState != windows.SERVICE_STOPPED {
 		if err := stopPromptHelper(ctx, h); err != nil {
 			return err
 		}
@@ -198,16 +205,28 @@ func (p *promptPipe) start(ctx context.Context) error {
 	p.mu.Lock()
 	p.name = name
 	p.mu.Unlock()
-	return waitForPromptPipe(ctx, name)
+	return waitForPromptPipe(ctx, h, name)
 }
 
-// waitForPromptPipe returns once the helper listens on name.
-func waitForPromptPipe(ctx context.Context, name string) error {
+// errHelperStopping means the helper stopped, or is stopping, while a request
+// waited for its pipe.
+var errHelperStopping = errors.New("the helper is stopping")
+
+// waitForPromptPipe returns once the helper listens on name, or
+// errHelperStopping once the helper's service is stopping or stopped.
+func waitForPromptPipe(ctx context.Context, h windows.Handle, name string) error {
 	for {
 		conn, err := dialPromptHelper(name)
 		if err == nil {
 			_ = conn.Close()
 			return nil
+		}
+		var st windows.SERVICE_STATUS
+		if qerr := windows.QueryServiceStatus(h, &st); qerr != nil {
+			return qerr
+		}
+		if st.CurrentState == windows.SERVICE_STOPPED || st.CurrentState == windows.SERVICE_STOP_PENDING {
+			return errHelperStopping
 		}
 		select {
 		case <-ctx.Done():
