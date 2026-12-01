@@ -13,6 +13,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,6 +23,8 @@ var (
 	ErrUnavailable = errors.New("oskeystore: OS keychain unavailable")
 	ErrDenied      = errors.New("oskeystore: access denied or needs a prompt the session cannot show")
 	ErrTooLarge    = errors.New("oskeystore: value exceeds the store's limit")
+	// ErrExists: a store that never overwrites refused to write over an item.
+	ErrExists = errors.New("oskeystore: item already exists")
 	// ErrLegacyKept: the value moved and was verified, but the old item could not be deleted.
 	ErrLegacyKept = errors.New("oskeystore: moved, but the old item could not be removed")
 )
@@ -164,9 +167,16 @@ func dropUnverified(ctx context.Context, s Store, to Item, existed bool) {
 // and returns the verified copy of the move, without reading the target again.
 // ErrLegacyKept from the move is not an error for the read.
 func GetOrMigrate(ctx context.Context, s Store, item Item, legacy ...Legacy) ([]byte, error) {
-	v, err := s.Get(ctx, item.Service, item.Account)
+	v, _, err := GetOrMigrateKept(ctx, s, item, legacy...)
+	return v, err
+}
+
+// GetOrMigrateKept is GetOrMigrate that also returns the ErrLegacyKept of the move, so a caller can
+// tell the user an old copy is still readable. kept is nil when nothing was left behind.
+func GetOrMigrateKept(ctx context.Context, s Store, item Item, legacy ...Legacy) (v []byte, kept, err error) {
+	v, err = s.Get(ctx, item.Service, item.Account)
 	if !errors.Is(err, ErrNotFound) {
-		return v, err
+		return v, nil, err
 	}
 	for _, l := range legacy {
 		back, err := move(ctx, s, item, l)
@@ -174,26 +184,40 @@ func GetOrMigrate(ctx context.Context, s Store, item Item, legacy ...Legacy) ([]
 			continue
 		}
 		if err != nil && !errors.Is(err, ErrLegacyKept) {
-			return nil, err
+			return nil, nil, err
+		}
+		if err != nil {
+			kept = err
 		}
 		if back == nil {
-			return s.Get(ctx, item.Service, item.Account)
+			v, err = s.Get(ctx, item.Service, item.Account)
+			return v, kept, err
 		}
-		return back, nil
+		return back, kept, nil
 	}
-	return nil, ErrNotFound
+	return nil, nil, ErrNotFound
 }
 
 // Reown re-creates item from this process so its access list trusts the running binary.
 // It goes through a staging copy, so an interruption never loses the value.
 func Reown(ctx context.Context, s Store, item Item) error {
+	if item.Service == ServiceProtectedVaultIdentity && !guardsReads(s) {
+		return errors.New("oskeystore: the protected vault identity is only re-created through the password-on-read store")
+	}
 	v, err := s.Get(ctx, item.Service, item.Account)
 	if err != nil {
 		return err
 	}
 	defer zero(v)
 	held := stagingItem(item)
-	if err := s.Set(ctx, held.Service, held.Account, v); err != nil {
+	err = s.Set(ctx, held.Service, held.Account, v)
+	if errors.Is(err, ErrExists) {
+		// A store that never overwrites kept a copy of an earlier run; the live item was just read, so the copy is redundant.
+		if err = s.Delete(ctx, held.Service, held.Account); err == nil || errors.Is(err, ErrNotFound) {
+			err = s.Set(ctx, held.Service, held.Account, v)
+		}
+	}
+	if err != nil {
 		return err
 	}
 	if err := s.Delete(ctx, item.Service, item.Account); err != nil && !errors.Is(err, ErrNotFound) {
@@ -216,7 +240,10 @@ func Reown(ctx context.Context, s Store, item Item) error {
 	return nil
 }
 
-// ResumeReown finishes re-owns an earlier run interrupted and reports how many it finished.
+// ResumeReown finishes the re-owns an earlier run interrupted and reports how many it finished.
+// A password-on-read store resumes only the vault identity; any other store resumes the other
+// services and leaves the vault identity to the password-on-read store, so no copy is ever
+// re-created with a default access list. Staging rows for anything else are left alone.
 func ResumeReown(ctx context.Context, s Store) (int, error) {
 	accounts, err := s.List(ctx, ReownService)
 	if err != nil {
@@ -226,7 +253,7 @@ func ResumeReown(ctx context.Context, s Store) (int, error) {
 	var errs []error
 	for _, acct := range accounts {
 		svc, a, ok := strings.Cut(acct, "\n")
-		if !ok {
+		if !ok || !resumable(s, svc, a) {
 			continue
 		}
 		if err := resumeOne(ctx, s, Item{Service: svc, Account: a}, acct); err != nil {
@@ -236,6 +263,21 @@ func ResumeReown(ctx context.Context, s Store) (int, error) {
 		done++
 	}
 	return done, errors.Join(errs...)
+}
+
+// resumable allows only the services and account shapes keylatch itself re-owns, so a planted staging
+// row cannot make keylatch create an item of the attacker's choosing.
+func resumable(s Store, service, account string) bool {
+	if guardsReads(s) {
+		return service == ServiceProtectedVaultIdentity && IsVaultIdentityAccount(account)
+	}
+	switch service {
+	case ServiceSecret, ServiceGatewayCredential:
+		return checkNames(service, account) == nil
+	case ServiceFileKEK:
+		return account == FileKEKAccount
+	}
+	return false
 }
 
 func resumeOne(ctx context.Context, s Store, item Item, stageAccount string) error {
@@ -259,6 +301,20 @@ func resumeOne(ctx context.Context, s Store, item Item, stageAccount string) err
 
 func stagingItem(item Item) Item {
 	return Item{Service: ReownService, Account: item.Service + "\n" + item.Account}
+}
+
+// vaultIdentityAccount is the shape of the accounts the vault identity uses.
+var vaultIdentityAccount = regexp.MustCompile(`^vault-[0-9a-f]{16}$`)
+
+// IsVaultIdentityAccount reports whether account has the shape of a vault identity account.
+func IsVaultIdentityAccount(account string) bool { return vaultIdentityAccount.MatchString(account) }
+
+// passwordGuarded marks a store whose items the OS only releases after the keychain password.
+type passwordGuarded interface{ ReadsNeedPassword() bool }
+
+func guardsReads(s Store) bool {
+	g, ok := s.(passwordGuarded)
+	return ok && g.ReadsNeedPassword()
 }
 
 type readabler interface {

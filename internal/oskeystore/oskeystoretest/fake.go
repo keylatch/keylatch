@@ -12,46 +12,63 @@ import (
 	"github.com/keylatch/keylatch/internal/oskeystore"
 )
 
-// Fake is an in-memory store. The zero value is not usable; call NewFake.
+// Fake is an in-memory store. The zero value is not usable; call NewFake, NewPromptFake or NewPair.
 type Fake struct {
 	// MaxValue rejects larger values with ErrTooLarge when above zero.
 	MaxValue int
 
+	*state
+	name        string
+	promptStore bool
+}
+
+// state is what the views of one keychain share.
+type state struct {
 	mu       sync.Mutex
-	name     string
 	items    map[oskeystore.Item][]byte
 	foreign  map[oskeystore.Item]bool
 	approve  bool
 	failNext map[string][]error
 	reads    int
 
-	prompting   map[oskeystore.Item]bool
-	protection  map[oskeystore.Item]oskeystore.Protection
-	promptStore bool
-	deny        bool
-	prompts     int
+	prompting  map[oskeystore.Item]bool
+	protection map[oskeystore.Item]oskeystore.Protection
+	deny       bool
+	prompts    int
 }
 
-// NewFake returns an empty store named "fake".
-func NewFake() *Fake {
-	return &Fake{
-		name:     "fake",
-		items:    map[oskeystore.Item][]byte{},
-		foreign:  map[oskeystore.Item]bool{},
-		failNext: map[string][]error{},
-
+func newState() *state {
+	return &state{
+		items:      map[oskeystore.Item][]byte{},
+		foreign:    map[oskeystore.Item]bool{},
+		failNext:   map[string][]error{},
 		prompting:  map[oskeystore.Item]bool{},
 		protection: map[oskeystore.Item]oskeystore.Protection{},
 	}
 }
 
+// NewFake returns an empty store named "fake".
+func NewFake() *Fake { return &Fake{name: "fake", state: newState()} }
+
 // NewPromptFake returns a store that behaves like the macOS password-on-read store: every item Set
-// creates asks for the keychain password on each Get, and Set replaces an item rather than updating it.
+// creates asks for the keychain password on each Get, and Set refuses to overwrite an item.
 func NewPromptFake() *Fake {
 	f := NewFake()
 	f.promptStore = true
 	return f
 }
+
+// NewPair returns the plain and the password-on-read view of one keychain, as the macOS stores are:
+// both see the same items, List, Delete and Get, and differ in what Set creates. The plain view updates
+// an item in place, keeping its access list, and refuses the protected vault identity service; the
+// password-on-read view creates items that prompt on every read and refuses to overwrite.
+func NewPair() (plain, prompt *Fake) {
+	s := newState()
+	return &Fake{name: "fake", state: s}, &Fake{name: "fake", state: s, promptStore: true}
+}
+
+// ReadsNeedPassword is true for the password-on-read view.
+func (f *Fake) ReadsNeedPassword() bool { return f.promptStore }
 
 // PromptOnRead makes item ask for a password on every read: Readable gives ErrDenied and Get counts a prompt.
 func (f *Fake) PromptOnRead(item oskeystore.Item) {
@@ -178,10 +195,14 @@ func (f *Fake) Set(ctx context.Context, service, account string, value []byte) e
 		return oskeystore.ErrTooLarge
 	}
 	it := oskeystore.Item{Service: service, Account: account}
-	if f.promptStore {
-		delete(f.foreign, it)
+	_, exists := f.items[it]
+	switch {
+	case f.promptStore && exists:
+		return oskeystore.ErrExists
+	case f.promptStore:
 		f.prompting[it] = true
-		delete(f.protection, it)
+	case service == oskeystore.ServiceProtectedVaultIdentity:
+		return errors.New("oskeystoretest: the plain store never creates the protected vault identity")
 	}
 	f.items[it] = slices.Clone(value)
 	return nil
