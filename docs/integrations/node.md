@@ -11,7 +11,7 @@ This guide shows integration patterns for Node.js and TypeScript. All patterns a
 
 ```bash
 keylatch setup                # first-time setup
-keylatch connection add <provider>   # store the credential
+keylatch connection add openrouter   # store the credential
 keylatch gateway up --detach  # required for gateway (default) mode
 ```
 

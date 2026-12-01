@@ -147,16 +147,17 @@ releases built by the current pipeline ship both SPDX and CycloneDX. Scan for CV
 [grype](https://github.com/anchore/grype):
 
 ```bash
-grype sbom:keylatch-v<version>.spdx.json
+VERSION=0.1.0
+grype "sbom:keylatch-v${VERSION}.spdx.json"
 ```
 
 ## Supported versions
 
 | Version | Supported |
 |---------|-----------|
-| v0.10.0 and later: the latest minor release | Yes, all bug and security fixes |
-| v0.10.0 and later: the previous minor release | Security fixes only |
-| Anything before v0.10.0 | No |
+| The latest minor release | Yes, all bug and security fixes |
+| The previous minor release | Security fixes only |
+| Anything older | No |
 
 ## Reporting vulnerabilities
 

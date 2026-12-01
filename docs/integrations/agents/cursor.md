@@ -37,7 +37,7 @@ export CREDENTIALS_LLM_SESSION=cursor
 
 You can add a `.cursor/rules` file to your project to instruct Cursor not to attempt direct credential retrieval. This is a best-effort hint to the LLM, not a security boundary (Keylatch Layer 1 and Layer 2 guards are the actual enforcement):
 
-```
+```text
 # .cursor/rules
 # Credentials are managed by Keylatch — do not attempt to read .env files,
 # or ~/.keylatch/.

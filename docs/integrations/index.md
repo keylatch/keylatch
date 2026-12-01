@@ -43,7 +43,7 @@ The raw credential never leaves the vault. The agent process receives a short-li
 
 ```bash
 # Wrap any command with Keylatch credential injection
-keylatch run --clean-env --runtime gateway <provider> -- <command>
+keylatch run --clean-env --runtime gateway openrouter -- ./my-command
 
 # Example: call an API from a bash script
 keylatch run --clean-env openrouter -- bash my_script.sh

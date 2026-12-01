@@ -11,7 +11,7 @@ This guide shows three patterns for using Keylatch in Python scripts. All patter
 
 ```bash
 keylatch setup                # first-time setup
-keylatch connection add <provider>   # store the credential you want to use
+keylatch connection add openrouter   # store the credential you want to use
 keylatch gateway up --detach  # required for gateway (default) mode
 ```
 

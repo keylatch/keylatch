@@ -112,7 +112,7 @@ For any AI tool:
 
 ```bash
 # Generic pattern — works for any tool
-keylatch run --clean-env --runtime gateway <provider> -- my-ai-tool
+keylatch run --clean-env --runtime gateway openrouter -- my-ai-tool
 ```
 
 4. Optionally install a guard script (if your tool supports pre-command hooks):

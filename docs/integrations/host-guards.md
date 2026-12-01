@@ -7,7 +7,7 @@ description: Let an agent harness hook judge `keylatch run` by Keylatch's own co
 
 A host guard is a hook in an agent harness (a Claude Code `PreToolUse` hook, a Cursor `beforeShellExecution` hook and so on) that decides whether a shell command may run. For `keylatch run <connection> -- <command>` the guard cannot tell from the command text alone where the child will run or whether the secret reaches it. `keylatch policy explain` answers that without running anything.
 
-```
+```text
 keylatch policy explain [--json] <connection> -- <command> [args...]   # how a run would be treated
 keylatch policy explain [--json] [<connection>]                         # what policy decides, per caller
 ```

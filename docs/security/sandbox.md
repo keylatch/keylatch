@@ -36,7 +36,7 @@ Agent harnesses such as Claude Code let you exempt commands from their sandbox. 
 ## Diagnosing mode availability
 
 ```bash
-keylatch policy explain <provider>
+keylatch policy explain openrouter
 ```
 
 Reports which modes the provider template supports and which are available given the current system state (gateway running, and so on).

@@ -26,7 +26,7 @@ The desktop app and the CLI share the same configuration and vault. Installing t
 
 ```bash
 bash scripts/sync-embedded-ui.sh
-bash scripts/build-desktop-sidecar.sh <rust-target-triple>   # e.g. x86_64-unknown-linux-gnu
+bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu   # the Rust target triple of this machine
 cd src-tauri && cargo tauri build
 ```
 

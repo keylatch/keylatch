@@ -168,7 +168,7 @@ Detection is a label, not a security boundary; see
 
 Credentials are stored at the four-segment path:
 
-```
+```text
 <namespace>/<category>/<provider>/<field>
 ```
 
@@ -201,7 +201,7 @@ sdk_path: /api/v1/models        ->  GET  /sdk/openrouter/api/v1/models
 ## Diagnosing mode availability
 
 ```bash
-keylatch policy explain <provider>
+keylatch policy explain openrouter
 keylatch policy explain openrouter --json
 ```
 

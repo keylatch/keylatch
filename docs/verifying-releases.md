@@ -148,8 +148,10 @@ Desktop installers ship only for final releases, not for `-alpha`, `-beta` or `-
 ## One-command checks from a source checkout
 
 ```bash
-release-checks/cosign-verify.sh v<VERSION>
-release-checks/verify-release-assets.sh <directory with every release asset> v<VERSION>
+VERSION=0.1.0
+ASSETS=./release-assets   # a directory with every release asset
+release-checks/cosign-verify.sh "v${VERSION}"
+release-checks/verify-release-assets.sh "$ASSETS" "v${VERSION}"
 ```
 
 `verify-release-assets.sh` needs cosign and slsa-verifier and fails on any missing or invalid file.

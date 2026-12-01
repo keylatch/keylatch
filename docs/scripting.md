@@ -25,7 +25,7 @@ For a full list of which variables are injected and which are blocked, see [CLI 
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connection add <provider>
+keylatch connection add openrouter
 
 # 3. Start the local gateway
 keylatch gateway up --detach

@@ -42,7 +42,7 @@ keylatch connection add anthropic --provider-ref api_key=op://Private/Anthropic/
 
 ### URI format
 
-```
+```text
 op://<vault>/<item>/<field>
 ```
 
@@ -100,7 +100,7 @@ If `op` is not signed in:
 
 ### URI format
 
-```
+```text
 aws-sm://<region>/<secret-id>
 aws-sm://<region>/<secret-id>#<json-key>
 ```
@@ -178,7 +178,7 @@ If `aws` is not configured:
 
 ### URI format
 
-```
+```text
 hashivault://<mount>/<path>
 hashivault://<mount>/<path>#<field>
 ```
@@ -242,7 +242,7 @@ Reference any existing Bitwarden item, in the personal vault or in any organizat
 
 ### URI format
 
-```
+```text
 bw://<org-or-personal>/<collection>/<item>/<field>
 ```
 
@@ -267,7 +267,7 @@ keylatch connection add stripe \
 
 At connect time Keylatch looks the item up, fails if the name is ambiguous or the field is missing, and stores the ID-based form instead of the name:
 
-```
+```text
 bw://<organization-id>/-/<item-id>/api%20key
 ```
 
