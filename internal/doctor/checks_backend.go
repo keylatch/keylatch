@@ -94,16 +94,6 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend"},
 			}
 		}
-		if canonical == "keychain" && runtime.GOOS != "darwin" {
-			return Status{
-				Name:    "backend.selected",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("backend=keychain is macOS-only; current platform=%s/%s", runtime.GOOS, runtime.GOARCH),
-				Fix:     "Use `keylatch config set backend op` (or bw) on this platform.",
-				Tags:    []string{"backend"},
-			}
-		}
 		return Status{
 			Name:    "backend.selected",
 			Section: "backends",

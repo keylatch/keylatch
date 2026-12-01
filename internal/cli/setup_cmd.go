@@ -18,7 +18,6 @@ import (
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/bw"
 	"github.com/keylatch/keylatch/internal/backend/dispatch"
-	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/doctor"
@@ -593,26 +592,6 @@ func setupStep2BackendSetup(c *cobra.Command, ctx context.Context, recommended s
 	}
 	for _, w := range plan.Warnings {
 		fmt.Fprintf(c.ErrOrStderr(), "  warning: %s\n", w)
-	}
-
-	// On macOS with keychain backend, initialize the keychain so the unlock
-	// password is stored in the login keychain. Without this, every subsequent
-	// `keylatch connection add` fails with "keychain: read unlock password: security exited 44".
-	if chosen == "keychain" && runtime.GOOS == "darwin" {
-		fmt.Fprintf(c.OutOrStdout(), "  Initialising keychain backend...\n")
-
-		// Open directly with defaults — avoids dispatch caching issues since
-		// Open() fills KeychainPath/LockPath/SecurityBin/Runner/Env from defaults.
-		kb, kbErr := keychain.Open(keychain.Options{})
-		if kbErr != nil {
-			fmt.Fprintf(c.ErrOrStderr(), "  Error: keychain open: %v\n", kbErr)
-			return "", fmt.Errorf("keychain open: %w", kbErr)
-		}
-		if initErr := kb.Init(ctx, "default"); initErr != nil {
-			fmt.Fprintf(c.ErrOrStderr(), "  Error: keychain-init: %v\n", initErr)
-			fmt.Fprintln(c.ErrOrStderr(), "  macOS Keychain may be locked or unavailable in this terminal.")
-			return "", fmt.Errorf("keychain init: %w", initErr)
-		}
 	}
 
 	// Bitwarden backend requires an unlocked vault before secrets can be

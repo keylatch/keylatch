@@ -81,7 +81,7 @@ func TestCheckBackendSelected(t *testing.T) {
 
 	mxWriteConfig(t, env, func(c *config.Config) { c.Backend = "keychain" })
 	st = checkBackendSelected(env)(context.Background())
-	assert.Equal(t, runtime.GOOS == "darwin", st.OK)
+	assert.True(t, st.OK)
 }
 
 func TestCheckBackendKeychain_NonDarwinSkips(t *testing.T) {
@@ -91,9 +91,6 @@ func TestCheckBackendKeychain_NonDarwinSkips(t *testing.T) {
 	st := checkBackendKeychain(&mxProbe{})(context.Background())
 	assert.True(t, st.OK)
 	assert.Contains(t, st.Detail, "skipped")
-	st = checkACLKeychainUnlock()(context.Background())
-	assert.True(t, st.OK)
-	assert.Contains(t, st.Detail, "skipped (not macOS)")
 }
 
 func TestCheckBackendOP(t *testing.T) {

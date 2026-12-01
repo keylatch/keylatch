@@ -1752,8 +1752,7 @@ Choose the vault Keylatch keeps credentials in, sign in to it, and move items
 between vaults.
 
   setup vault                       list the vaults and their support tier
-  setup vault keychain              create or verify the dedicated macOS keychain
-                                    (--verify-acl re-checks it after a binary change)
+  setup vault keychain              keep credentials in this computer's OS keychain
   setup vault bitwarden             unlock Bitwarden or Vaultwarden (--ttl sets how long)
   setup vault bitwarden <service>   store a service credential in Bitwarden
                                     (--field names the item field, --from-stdin reads it)
@@ -1786,7 +1785,6 @@ reads the recovery passphrase.
 | `--ref` |  | name to store the credential under (default: the backend id) |
 | `--to` |  | target backend: bw, op or broker (required) |
 | `--ttl` | `0s` | how long the session remains valid (default: bw.session_ttl, else 1h; at most 8h) |
-| `--verify-acl` |  | verify the keychain ACL instead of initializing |
 
 Examples:
 
