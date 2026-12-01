@@ -40,7 +40,8 @@ layers work toward that:
 
 | Backend | Encryption |
 |---------|-----------|
-| `file` | XChaCha20-Poly1305. The key-encryption key is held in the OS keyring when one is available; otherwise it is a plaintext file next to the vault (`keylatch doctor` reports this). |
+| `keychain` | The OS credential store holds one item per secret (macOS login keychain, Linux Secret Service, Windows Credential Manager). Values are protected at rest from other OS users and from disk and backup theft; any process of your user can read an unlocked Linux or Windows store, and on macOS another program that reads an item triggers a prompt naming it. No sync or recovery. |
+| `file` | Not recommended: keylatch holds the secrets. XChaCha20-Poly1305 under a key-encryption key held in the OS keyring when one is available (any process of your user that can read the keyring and the vault files can decrypt every secret); otherwise it is a plaintext file next to the vault (`keylatch doctor` reports this). No sync or recovery. |
 | `bw` | The `bw` CLI holds the secrets; Keylatch stores references. |
 | `op` | The `op` CLI holds the secrets; Keylatch stores references. |
 | `vault` | Vault holds the secrets. Keylatch reads them over `https` (plain http only to loopback) with the token from `credential_ref`; the Vault SDK's own environment variables are ignored. |

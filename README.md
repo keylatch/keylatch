@@ -100,7 +100,6 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 |---------|------|-------|
 | `bw` | supported | Bitwarden CLI, including Vaultwarden servers |
 | `op` | supported | 1Password CLI |
-| `file` | unavailable | Keylatch own encrypted store, not a password manager: a test fixture and an opt-in for existing installs; recovery, integrity and migration are unproven |
 | `vault` | supported | HashiCorp Vault KV v1/v2, token or AppRole; live suite against a Vault dev server |
 | `aws-sm` | supported | AWS Secrets Manager; live suite against an emulator |
 | `sops` | supported | SOPS files encrypted to age, read-only; decrypted in memory by the daemon |
@@ -110,9 +109,10 @@ A step-by-step walk-through lives in [docs/guides/secure-agent-setup.md](docs/gu
 | `infisical` | community | Infisical; no live suite has passed yet |
 | `op-connect` | community | 1Password Connect server; no live suite has passed yet |
 | `bws` | community | Bitwarden Secrets Manager, read-only; cloud only; no live suite has passed yet |
-| `keychain` | deprecated | macOS Keychain secrets; reads the value from stdin; the Keychain stays a key store, not a backend |
+| `keychain` | preview | This computer's OS keychain (macOS Keychain, Secret Service, Windows Credential Manager); no sync or recovery |
+| `file` | preview | Not recommended: Keylatch holds the secrets in its own encrypted files |
 
-Set the backend with `keylatch config set backend <name>`; there is no default. Only the supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch doctor --paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
+Set the backend with `keylatch config set backend <name>`; there is no default. The supported backends (`op`, `bw`, `vault`, `aws-sm`, `sops`) and the preview ones (`keychain`, `file`) open without `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<name>`; [docs/backends.md](docs/backends.md) says what supported requires and why each other backend is not. `KEYLATCH_BACKEND` is read only when `backend` is unset in `config.json`: the config value wins. The configuration directory is `~/.config/keylatch` on Linux and `~/.keylatch` on macOS and Windows; `keylatch doctor --paths` prints the locations, and [docs/configuration.md](docs/configuration.md) lists every key.
 
 ### Runtime modes
 
