@@ -49,3 +49,15 @@ func TestPackedAccounts(t *testing.T) {
 		t.Fatal("empty input must give no accounts")
 	}
 }
+
+func TestKeychainLabelNamesEveryUse(t *testing.T) {
+	for service, want := range map[string]string{
+		ServiceSecret:            "Keylatch: secret a",
+		ServiceFileKEK:           "Keylatch: file key a",
+		ServiceGatewayCredential: "Keylatch: gateway credential a",
+	} {
+		if got := keychainLabel(service, "a"); got != want {
+			t.Fatalf("%s: %q", service, got)
+		}
+	}
+}
