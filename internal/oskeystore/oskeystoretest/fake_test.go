@@ -51,3 +51,26 @@ func TestFakeForeignAndFailNext(t *testing.T) {
 		t.Fatalf("FailNext fired twice: %v", err)
 	}
 }
+
+func TestFakeSetKeepsForeignUntilDeleted(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	it := oskeystore.Item{Service: "s", Account: "a"}
+	_ = f.Set(ctx, "s", "a", []byte("v"))
+	f.Foreign(it)
+	if err := f.Set(ctx, "s", "a", []byte("w")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Readable(ctx, "s", "a"); !errors.Is(err, oskeystore.ErrDenied) {
+		t.Fatalf("Set over a foreign item made it ours: %v", err)
+	}
+	if err := f.Delete(ctx, "s", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Set(ctx, "s", "a", []byte("w")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Readable(ctx, "s", "a"); err != nil {
+		t.Fatalf("recreated item still foreign: %v", err)
+	}
+}

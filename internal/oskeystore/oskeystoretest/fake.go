@@ -37,7 +37,7 @@ func NewFake() *Fake {
 }
 
 // Foreign marks item as owned by another binary: Get needs a prompt and Readable returns ErrDenied.
-// Re-creating the item (Set after Delete, or Set over it) makes it ours.
+// Set over it keeps it foreign, as an update keeps the old access list; only Delete then Set makes it ours.
 func (f *Fake) Foreign(item oskeystore.Item) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -128,7 +128,6 @@ func (f *Fake) Set(ctx context.Context, service, account string, value []byte) e
 	}
 	it := oskeystore.Item{Service: service, Account: account}
 	f.items[it] = slices.Clone(value)
-	delete(f.foreign, it)
 	return nil
 }
 
