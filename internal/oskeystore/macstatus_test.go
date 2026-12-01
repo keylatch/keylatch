@@ -61,3 +61,14 @@ func TestKeychainLabelNamesEveryUse(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckNames(t *testing.T) {
+	for _, c := range [][2]string{{"", "a"}, {"s", ""}, {"s", "a\x00"}, {"s", "\xff"}} {
+		if checkNames(c[0], c[1]) == nil {
+			t.Fatalf("%q accepted", c)
+		}
+	}
+	if err := checkNames("s", "ünï/a\nb"); err != nil {
+		t.Fatal(err)
+	}
+}

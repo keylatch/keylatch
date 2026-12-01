@@ -95,8 +95,8 @@ func (s *dpapiIdentityStore) Delete(account string) error {
 }
 
 func dpapiTransform(in, entropy []byte, protect bool) ([]byte, error) {
-	inBlob := windows.DataBlob{Size: uint32(len(in)), Data: &in[0]}
-	entBlob := windows.DataBlob{Size: uint32(len(entropy)), Data: &entropy[0]}
+	inBlob := windows.DataBlob{Size: uint32(len(in)), Data: &in[0]}            //nolint:gosec // G115: identities and entropy are a few dozen bytes
+	entBlob := windows.DataBlob{Size: uint32(len(entropy)), Data: &entropy[0]} //nolint:gosec // G115: identities and entropy are a few dozen bytes
 	var out windows.DataBlob
 	var err error
 	if protect {
@@ -107,8 +107,8 @@ func dpapiTransform(in, entropy []byte, protect bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data))) }()
+	defer func() { _, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data))) }() //nolint:gosec // G103: the output buffer is freed with the API that allocated it
 	res := make([]byte, out.Size)
-	copy(res, unsafe.Slice(out.Data, out.Size))
+	copy(res, unsafe.Slice(out.Data, out.Size)) //nolint:gosec // G103: copies the API-allocated output
 	return res, nil
 }

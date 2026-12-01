@@ -27,10 +27,10 @@ var (
 )
 
 const (
-	ServiceSecret            = "dev.keylatch.secret"
+	ServiceSecret            = "dev.keylatch.secret" //nolint:gosec // G101: a service name, not a secret
 	ServiceVaultIdentity     = "dev.keylatch.vault-identity"
 	ServiceFileKEK           = "dev.keylatch.file-kek"
-	ServiceGatewayCredential = "dev.keylatch.gateway-credential"
+	ServiceGatewayCredential = "dev.keylatch.gateway-credential" //nolint:gosec // G101: a service name, not a secret
 
 	// Items older releases created through the security tool; read only to move them.
 	LegacyServiceVaultKEK = "keylatch-vault-kek"

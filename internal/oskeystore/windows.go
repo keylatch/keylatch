@@ -92,11 +92,11 @@ func (credentialStore) Get(ctx context.Context, service, account string) ([]byte
 		return nil, err
 	}
 	var cred *credential
-	if r, _, e := procCredRead.Call(uintptr(unsafe.Pointer(target)), credTypeGeneric, 0, uintptr(unsafe.Pointer(&cred))); r == 0 {
+	if r, _, e := procCredRead.Call(uintptr(unsafe.Pointer(target)), credTypeGeneric, 0, uintptr(unsafe.Pointer(&cred))); r == 0 { //nolint:gosec // G103: the call takes a pointer to a Go string buffer
 		return nil, credError("read", e)
 	}
-	defer freeCredential(unsafe.Pointer(cred))
-	blob := unsafe.Slice(cred.CredentialBlob, cred.CredentialBlobSize)
+	defer freeCredential(unsafe.Pointer(cred))                         //nolint:gosec // G103: Credential Manager returns a C array
+	blob := unsafe.Slice(cred.CredentialBlob, cred.CredentialBlobSize) //nolint:gosec // G103: Credential Manager returns a C array
 	out := slices.Clone(blob)
 	clear(blob)
 	if out == nil {
@@ -126,14 +126,14 @@ func (credentialStore) Set(ctx context.Context, service, account string, value [
 	cred := credential{
 		Type:               credTypeGeneric,
 		TargetName:         target,
-		CredentialBlobSize: uint32(len(value)),
+		CredentialBlobSize: uint32(len(value)), //nolint:gosec // G115: the length is at most maxCredentialBlob
 		Persist:            credPersistMachine,
 		UserName:           user,
 	}
 	if len(value) > 0 {
 		cred.CredentialBlob = &value[0]
 	}
-	if r, _, e := procCredWrite.Call(uintptr(unsafe.Pointer(&cred)), 0); r == 0 {
+	if r, _, e := procCredWrite.Call(uintptr(unsafe.Pointer(&cred)), 0); r == 0 { //nolint:gosec // G103: the call takes a pointer to the credential
 		return credError("write", e)
 	}
 	return nil
@@ -150,7 +150,7 @@ func (credentialStore) Delete(ctx context.Context, service, account string) erro
 	if err != nil {
 		return err
 	}
-	if r, _, e := procCredDel.Call(uintptr(unsafe.Pointer(target)), credTypeGeneric, 0); r == 0 {
+	if r, _, e := procCredDel.Call(uintptr(unsafe.Pointer(target)), credTypeGeneric, 0); r == 0 { //nolint:gosec // G103: the call takes a pointer to the target name
 		return credError("delete", e)
 	}
 	return nil
@@ -169,18 +169,18 @@ func (credentialStore) List(ctx context.Context, service string) ([]string, erro
 	}
 	var count uint32
 	var creds **credential
-	r, _, e := procCredEnum.Call(uintptr(unsafe.Pointer(filter)), 0, uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&creds)))
+	r, _, e := procCredEnum.Call(uintptr(unsafe.Pointer(filter)), 0, uintptr(unsafe.Pointer(&count)), uintptr(unsafe.Pointer(&creds))) //nolint:gosec // G103: the call takes pointers to its out parameters
 	if r == 0 {
 		if errors.Is(e, windows.ERROR_NOT_FOUND) {
 			return []string{}, nil
 		}
 		return nil, credError("list", e)
 	}
-	defer freeCredential(unsafe.Pointer(creds))
+	defer freeCredential(unsafe.Pointer(creds)) //nolint:gosec // G103: the buffer is freed through the API that allocated it
 	accounts := []string{}
-	for _, c := range unsafe.Slice(creds, count) {
+	for _, c := range unsafe.Slice(creds, count) { //nolint:gosec // G103: Credential Manager returns a C array
 		// Enumeration returns the values too; they are wiped without being read.
-		clear(unsafe.Slice(c.CredentialBlob, c.CredentialBlobSize))
+		clear(unsafe.Slice(c.CredentialBlob, c.CredentialBlobSize)) //nolint:gosec // G103: the blob is wiped in place
 		if acct, ok := strings.CutPrefix(windows.UTF16PtrToString(c.TargetName), service+"/"); ok {
 			accounts = append(accounts, acct)
 		}
