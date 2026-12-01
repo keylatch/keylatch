@@ -1,8 +1,8 @@
 package kek
 
 import (
-	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -126,14 +126,15 @@ func MigrateLegacyKeychain(ctx context.Context, s oskeystore.Store) (moved int, 
 func moveLegacy(ctx context.Context, s oskeystore.Store, target oskeystore.Item, account string) (int, error) {
 	from := oskeystore.Legacy{Store: s, Item: oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: account}}
 	if err := oskeystore.Readable(ctx, s, target); errors.Is(err, oskeystore.ErrNotFound) {
-		err := oskeystore.Move(ctx, s, target, from)
-		if err == nil {
+		err := oskeystore.Move(ctx, createOnly{s}, target, from)
+		switch {
+		case err == nil:
 			return 1, nil
-		}
-		if errors.Is(err, oskeystore.ErrLegacyKept) {
+		case errors.Is(err, oskeystore.ErrLegacyKept):
 			return 1, err
+		case !errors.Is(err, errTargetAppeared):
+			return 0, fmt.Errorf("move keychain item %q: %w", account, err)
 		}
-		return 0, fmt.Errorf("move keychain item %q: %w", account, err)
 	}
 	have, err := s.Get(ctx, target.Service, target.Account)
 	if err != nil {
@@ -145,13 +146,29 @@ func moveLegacy(ctx context.Context, s oskeystore.Store, target oskeystore.Item,
 		return 0, fmt.Errorf("read old keychain item %q: %w", account, err)
 	}
 	defer zero(old)
-	if !bytes.Equal(have, old) {
+	if subtle.ConstantTimeCompare(have, old) != 1 {
 		return 0, fmt.Errorf("old keychain item %q differs from the current one; kept", account)
 	}
 	if err := s.Delete(ctx, from.Item.Service, account); err != nil {
 		return 0, fmt.Errorf("remove old keychain item %q: %w", account, err)
 	}
 	return 1, nil
+}
+
+var errTargetAppeared = errors.New("the keychain item appeared during the move")
+
+// createOnly refuses to write over an item another process created after the caller looked.
+type createOnly struct{ oskeystore.Store }
+
+func (c createOnly) Readable(ctx context.Context, service, account string) error {
+	return oskeystore.Readable(ctx, c.Store, oskeystore.Item{Service: service, Account: account})
+}
+
+func (c createOnly) Set(ctx context.Context, service, account string, value []byte) error {
+	if err := oskeystore.Readable(ctx, c.Store, oskeystore.Item{Service: service, Account: account}); !errors.Is(err, oskeystore.ErrNotFound) {
+		return errTargetAppeared
+	}
+	return c.Store.Set(ctx, service, account, value)
 }
 
 // Wrap encrypts dek using XChaCha20-Poly1305 keyed by the keychain key.

@@ -208,3 +208,48 @@ func TestMigrateLegacyKeychain_FailedMove(t *testing.T) {
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
 	assert.Zero(t, moved)
 }
+
+// plantingStore creates the target right after the first look found nothing, as another process would.
+type plantingStore struct {
+	*oskeystoretest.Fake
+	value  string
+	looked bool
+}
+
+func (p *plantingStore) Readable(ctx context.Context, service, account string) error {
+	err := p.Fake.Readable(ctx, service, account)
+	if service == kekItem.Service && !p.looked {
+		p.looked = true
+		_ = p.Fake.Set(ctx, service, account, []byte(p.value))
+	}
+	return err
+}
+
+func TestMigrateLegacyKeychain_DoesNotOverwriteAnItemThatAppeared(t *testing.T) {
+	other := hex.EncodeToString(bytes.Repeat([]byte{9}, 32))
+	f := oskeystoretest.NewFake()
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
+	p := &plantingStore{Fake: f, value: other}
+	useKeystore(t, f)
+
+	moved, err := MigrateLegacyKeychain(bg, p)
+	require.ErrorContains(t, err, "differs")
+	assert.Zero(t, moved)
+	got, _ := f.Get(bg, kekItem.Service, kekItem.Account)
+	assert.Equal(t, other, string(got), "the item that appeared is kept")
+	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, "keylatch")
+	assert.NoError(t, err, "the old item is kept")
+}
+
+func TestMigrateLegacyKeychain_AppearedEqualItemRemovesTheOldOne(t *testing.T) {
+	f := oskeystoretest.NewFake()
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
+	p := &plantingStore{Fake: f, value: keyText}
+	useKeystore(t, f)
+
+	moved, err := MigrateLegacyKeychain(bg, p)
+	require.NoError(t, err)
+	assert.Equal(t, 1, moved)
+	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, "keylatch")
+	assert.ErrorIs(t, err, oskeystore.ErrNotFound)
+}
