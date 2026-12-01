@@ -32,7 +32,40 @@ type OpenRequest struct {
 	Decoys *canary.Set
 	// OnCanary is told of a decoy trip after the session is suspended, and then owns its audit event.
 	OnCanary func(host, where string)
+	// Fields limits the session to these secret fields. Empty means every slot
+	// field except those the template marks opt-in; a name without a slot is an error.
+	Fields []string
+	// Observe is told once about every request the session handled, from the
+	// goroutine that handled it, so it must be safe for concurrent use.
+	Observe func(Observation)
 }
+
+// Observation describes one request or tunnel setup the session handled.
+type Observation struct {
+	Host string
+	// Substituted is true when a credential was swapped into the request.
+	Substituted bool
+	// Status is the status the client received; zero when the connection was
+	// refused before an HTTP answer.
+	Status int
+	// Outcome is one of forwarded, refused, misuse, canary, exhausted, expired
+	// or upstream_error.
+	Outcome string
+	// Reason says why a refusal happened (for example not_bound, ip_literal,
+	// plain_http, sni_mismatch); empty otherwise.
+	Reason string
+}
+
+// Observation outcomes.
+const (
+	OutcomeForwarded     = "forwarded"
+	OutcomeRefused       = "refused"
+	OutcomeMisuse        = "misuse"
+	OutcomeCanary        = "canary"
+	OutcomeExhausted     = "exhausted"
+	OutcomeExpired       = "expired"
+	OutcomeUpstreamError = "upstream_error"
+)
 
 // Credential supplies and later wipes the values of one session.
 type Credential interface {
@@ -69,6 +102,7 @@ type Session struct {
 	decoys   canary.Set
 	decoyed  *redactor.Matcher
 	onCanary func(host, where string)
+	observe  func(Observation)
 
 	mu        sync.Mutex
 	conns     map[net.Conn]struct{}
@@ -121,18 +155,29 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		return nil, err
 	}
 
+	for _, f := range req.Fields {
+		if !slices.ContainsFunc(b.Slots, func(s registry.Slot) bool { return s.Field == f }) {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownField, f)
+		}
+	}
 	var entries []*entry
 	var hosts []string
 	for _, slot := range b.Slots {
+		if len(req.Fields) > 0 && !slices.Contains(req.Fields, slot.Field) || len(req.Fields) == 0 && b.OptIn(slot.Field) {
+			continue
+		}
 		hosts = append(hosts, slot.Hosts...)
 		if slices.ContainsFunc(entries, func(e *entry) bool { return e.field == slot.Field }) {
 			continue
 		}
-		v, err := newValue(b.Shape)
+		v, err := newValue(b.ShapeFor(slot.Field))
 		if err != nil {
 			return nil, err
 		}
 		entries = append(entries, &entry{field: slot.Field, value: v, maxUses: m.cfg.MaxUses})
+	}
+	if len(entries) == 0 {
+		return nil, ErrNoBinding
 	}
 	ca, err := newSessionCA(id, hosts, m.cfg.TTL)
 	if err != nil {
@@ -153,6 +198,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	s := &Session{
 		decoys:     decoys,
 		onCanary:   req.OnCanary,
+		observe:    req.Observe,
 		decoyed:    redactor.NewMatcher(stringsToBytes(decoys.Values)...),
 		id:         id,
 		connection: req.Template.Provider,
@@ -297,6 +343,16 @@ func (s *Session) Close(reason string) {
 	}})
 }
 
+func (s *Session) note(o Observation) {
+	if s.observe == nil {
+		return
+	}
+	if !s.decoyed.Empty() {
+		o.Host = string(s.decoyed.Redact([]byte(o.Host))) // a decoy may be the host name itself
+	}
+	s.observe(o)
+}
+
 func (s *Session) emit(ev audit.Event) error {
 	ev.Timestamp = time.Now().UTC()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -331,6 +387,9 @@ func (s *Session) consume(es []*entry) error {
 	defer s.mu.Unlock()
 	if time.Now().After(s.expires) {
 		return errExpired
+	}
+	if s.cfg.MaxSubstitutions > 0 && s.subs >= s.cfg.MaxSubstitutions {
+		return errExhausted
 	}
 	for _, e := range es {
 		if e.maxUses > 0 && e.uses >= e.maxUses {
