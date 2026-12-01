@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/backend"
@@ -63,10 +65,14 @@ func CheckLegacyDB(path string) error {
 			return err
 		}
 	}
-	if _, err := os.Stat(path); err == nil {
+	_, err := os.Stat(path)
+	switch {
+	case err == nil:
 		return &LegacyDBError{Path: path}
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
 	}
-	return nil
+	return fmt.Errorf("cannot tell whether the old keychain database exists at %s: %w", path, err)
 }
 
 func (k *KeychainBackend) Name() string { return "keychain" }
@@ -114,7 +120,7 @@ func (k *KeychainBackend) wrap(op, path string, err error) error {
 	case errors.Is(err, oskeystore.ErrNotFound):
 		return backend.ErrNotFound
 	case errors.Is(err, oskeystore.ErrDenied):
-		return fmt.Errorf("%w: the OS keychain needs approval for %s in the macOS login session (not over SSH); run `keylatch doctor --fix` from Terminal on this Mac", backend.ErrACLMismatch, path)
+		return fmt.Errorf("%w: the OS keychain needs approval for %s: %s", backend.ErrACLMismatch, path, oskeystore.ApprovalAdvice(runtime.GOOS))
 	case errors.Is(err, oskeystore.ErrTooLarge):
 		return fmt.Errorf("keychain %s %s: the value is larger than this OS keychain holds (Windows Credential Manager stores up to 2560 bytes)", op, path)
 	case errors.Is(err, oskeystore.ErrUnavailable):

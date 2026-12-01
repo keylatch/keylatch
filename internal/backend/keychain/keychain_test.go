@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -74,7 +75,7 @@ func TestErrorMapping(t *testing.T) {
 	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "p"})
 	_, _, err = b.Get(ctx, "p")
 	require.ErrorIs(t, err, backend.ErrACLMismatch)
-	assert.Contains(t, err.Error(), "keylatch doctor --fix")
+	assert.Contains(t, err.Error(), oskeystore.ApprovalAdvice(runtime.GOOS))
 
 	f.FailNext("list", &oskeystore.UnavailableError{Reason: "no session bus"})
 	_, err = b.List(ctx, "")
@@ -183,4 +184,19 @@ func TestVersionedMethodsAreUnsupported(t *testing.T) {
 	assert.ErrorIs(t, err, backend.ErrNotSupported)
 	assert.ErrorIs(t, b.SetVersioned(ctx, "p", 1, nil), backend.ErrNotSupported)
 	assert.ErrorIs(t, b.DeleteVersioned(ctx, "p", 1), backend.ErrNotSupported)
+}
+
+func TestCheckLegacyDBOnlyAbsentMeansNone(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, CheckLegacyDB(filepath.Join(dir, "none.keychain-db")))
+
+	file := filepath.Join(dir, "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	err := CheckLegacyDB(filepath.Join(file, "db"))
+	require.Error(t, err)
+	var legacy *LegacyDBError
+	assert.False(t, errors.As(err, &legacy))
+	assert.Contains(t, err.Error(), "cannot tell whether the old keychain database exists")
+
+	require.ErrorAs(t, CheckLegacyDB(file), &legacy)
 }
