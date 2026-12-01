@@ -19,9 +19,6 @@ const (
 	fileBackendDoc   = "docs/backends/moving-off-file.md"
 	legacyDBDoc      = "docs/backends/moving-off-file.md#legacy-macos-keychain-database"
 	keychainItemsFix = "Run `keylatch doctor --fix` from Terminal on this Mac."
-
-	// reownStagingService holds the copy of an item being re-owned (the name oskeystore uses).
-	reownStagingService = "dev.keylatch.reown"
 )
 
 // openOSKeystore and keychainItemsApply are replaced in tests.
@@ -109,7 +106,7 @@ func checkKeychainItems() Check {
 			return st
 		}
 		var problems []string
-		for _, svc := range []string{oskeystore.LegacyServiceVaultKEK, oskeystore.LegacyServiceBackend, reownStagingService} {
+		for _, svc := range []string{oskeystore.LegacyServiceVaultKEK, oskeystore.LegacyServiceBackend, oskeystore.ReownService} {
 			accounts, err := store.List(ctx, svc)
 			if err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
 				st.Detail = "cannot list the keychain: " + err.Error()

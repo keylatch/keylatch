@@ -38,8 +38,8 @@ const (
 
 	FileKEKAccount = "default"
 
-	// Holds the copy of an item being re-owned; never shown as a user-facing service.
-	reownService = "dev.keylatch.reown"
+	// ReownService holds the copy of an item being re-owned; never shown as a user-facing service.
+	ReownService = "dev.keylatch.reown"
 )
 
 // Store is one OS credential store. Get, Set and Delete act on one item;
@@ -189,7 +189,7 @@ func Reown(ctx context.Context, s Store, item Item) error {
 
 // ResumeReown finishes re-owns an earlier run interrupted and reports how many it finished.
 func ResumeReown(ctx context.Context, s Store) (int, error) {
-	accounts, err := s.List(ctx, reownService)
+	accounts, err := s.List(ctx, ReownService)
 	if err != nil {
 		return 0, err
 	}
@@ -211,7 +211,7 @@ func ResumeReown(ctx context.Context, s Store) (int, error) {
 
 func resumeOne(ctx context.Context, s Store, item Item, stageAccount string) error {
 	if err := Readable(ctx, s, item); errors.Is(err, ErrNotFound) {
-		v, err := s.Get(ctx, reownService, stageAccount)
+		v, err := s.Get(ctx, ReownService, stageAccount)
 		if err != nil {
 			return err
 		}
@@ -222,14 +222,14 @@ func resumeOne(ctx context.Context, s Store, item Item, stageAccount string) err
 	} else if err != nil && !errors.Is(err, ErrDenied) {
 		return err
 	}
-	if err := s.Delete(ctx, reownService, stageAccount); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := s.Delete(ctx, ReownService, stageAccount); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	return nil
 }
 
 func stagingItem(item Item) Item {
-	return Item{Service: reownService, Account: item.Service + "\n" + item.Account}
+	return Item{Service: ReownService, Account: item.Service + "\n" + item.Account}
 }
 
 type readabler interface {
