@@ -9,6 +9,7 @@ package oskeystore
 #import <Security/Security.h>
 #include <stdlib.h>
 #include <string.h>
+#include "zerofree.h"
 
 // keychain is NULL for the user's default search list, or one SecKeychainRef to confine the call to.
 static NSMutableDictionary *klQuery(const char *service, const char *account, const void *keychain) {
@@ -105,13 +106,6 @@ static int klList(const char *service, const void *keychain, void **output, int 
 		if (result != NULL) CFRelease(result);
 		return (int)status;
 	}
-}
-
-static void klFree(void *data, int length) {
-	if (data == NULL) return;
-	volatile unsigned char *bytes = (volatile unsigned char *)data;
-	for (int i = 0; i < length; i++) bytes[i] = 0;
-	free(data);
 }
 */
 import "C"

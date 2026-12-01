@@ -10,13 +10,16 @@ package oskeystore
 #import <LocalAuthentication/LocalAuthentication.h>
 #include <stdlib.h>
 #include <string.h>
+#include "zerofree.h"
 
 // operation 0 reads, 1 deletes. The LAContext lets an item with a user-presence access control
 // ask for Touch ID or the account password; the timer ends a prompt nobody answers.
 static int klDataProtection(int operation, const char *service, const char *account, void **output, int *outputLen) {
 	@autoreleasepool {
 		LAContext *authentication = [[LAContext alloc] init];
-		authentication.localizedReason = @"Move the Keylatch vault identity to the login keychain";
+		authentication.localizedReason = operation == 0
+			? @"Move the Keylatch vault identity to the login keychain"
+			: @"Remove the old Keylatch vault identity from the data protection keychain";
 		dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0));
 		dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), DISPATCH_TIME_FOREVER, 0);
 		dispatch_source_set_event_handler(timer, ^{ [authentication invalidate]; });
@@ -58,13 +61,6 @@ static int klDataProtection(int operation, const char *service, const char *acco
 		return (int)status;
 	}
 }
-
-static void klDataProtectionFree(void *data, int length) {
-	if (data == NULL) return;
-	volatile unsigned char *bytes = (volatile unsigned char *)data;
-	for (int i = 0; i < length; i++) bytes[i] = 0;
-	free(data);
-}
 */
 import "C"
 
@@ -79,7 +75,7 @@ type dataProtectionStore struct{ absentStore }
 
 func (dataProtectionStore) Name() string { return "macos-data-protection" }
 
-func (dataProtectionStore) call(operation int, service, account string) ([]byte, error) {
+func (dataProtectionStore) call(operation int, verb, service, account string) ([]byte, error) {
 	if err := checkNames(service, account); err != nil {
 		return nil, err
 	}
@@ -89,11 +85,11 @@ func (dataProtectionStore) call(operation int, service, account string) ([]byte,
 	var out unsafe.Pointer
 	var n C.int
 	status := int(C.klDataProtection(C.int(operation), svc, acct, &out, &n))
-	defer C.klDataProtectionFree(out, n)
+	defer C.klFree(out, n)
 	if status == statusMissingEntitlement {
 		return nil, ErrNotFound
 	}
-	if err := osStatusError("data protection read", status); err != nil {
+	if err := osStatusError("data protection "+verb, status); err != nil {
 		return nil, err
 	}
 	if out == nil {
@@ -103,11 +99,11 @@ func (dataProtectionStore) call(operation int, service, account string) ([]byte,
 }
 
 func (s dataProtectionStore) Get(ctx context.Context, service, account string) ([]byte, error) {
-	return bounded(ctx, func() ([]byte, error) { return s.call(0, service, account) }, zero)
+	return bounded(ctx, func() ([]byte, error) { return s.call(0, "read", service, account) }, zero)
 }
 
 func (s dataProtectionStore) Delete(ctx context.Context, service, account string) error {
-	_, err := bounded(ctx, func() ([]byte, error) { return s.call(1, service, account) }, zero)
+	_, err := bounded(ctx, func() ([]byte, error) { return s.call(1, "delete", service, account) }, zero)
 	return err
 }
 
