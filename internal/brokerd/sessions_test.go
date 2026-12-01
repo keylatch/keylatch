@@ -4,6 +4,7 @@ package brokerd
 
 import (
 	"errors"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,23 @@ const (
 	agentID    = "agent-abc12345"
 	agentScope = "/user.slice/user-1000.slice/user@1000.service/app.slice/keylatch-agent-" + agentID + ".scope"
 )
+
+type fakeProc struct {
+	ppid  int
+	start uint64
+}
+
+// fakeProcs is a /proc replacement: pid -> parent and start time.
+func fakeProcs(s *Sessions, procs map[int]fakeProc) {
+	s.blind = false
+	s.stat = func(pid int) (int, uint64, error) {
+		p, ok := procs[pid]
+		if !ok {
+			return 0, 0, fs.ErrNotExist
+		}
+		return p.ppid, p.start, nil
+	}
+}
 
 func newSessions() (*Sessions, *time.Time) {
 	now := time.Unix(1_800_000_000, 0)
