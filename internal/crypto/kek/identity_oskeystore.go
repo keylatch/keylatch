@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
+	"github.com/keylatch/keylatch/internal/presence"
 )
 
 // openOSKeystore is replaced in tests.
@@ -21,13 +22,13 @@ type osIdentityStore struct {
 	// confirm runs before an identity this process did not store is read.
 	confirm func(ctx context.Context, account string) error
 	// legacy lists the items older releases kept this account in.
-	legacy func(account string) []oskeystore.Legacy
+	legacy func(store oskeystore.Store, account string) []oskeystore.Legacy
 
 	mu     sync.Mutex
 	stored map[string]bool
 }
 
-func newOSIdentityStore(name string, confirm func(context.Context, string) error, legacy func(string) []oskeystore.Legacy) IdentityStore {
+func newOSIdentityStore(name string, confirm func(context.Context, string) error, legacy func(oskeystore.Store, string) []oskeystore.Legacy) IdentityStore {
 	store, err := openOSKeystore()
 	if err != nil {
 		return nil
@@ -41,11 +42,28 @@ func (s *osIdentityStore) item(account string) oskeystore.Item {
 	return oskeystore.Item{Service: oskeystore.ServiceVaultIdentity, Account: account}
 }
 
+// confirmVaultIdentity asks for Touch ID or the account password; the keychain itself cannot enforce
+// presence on a file-based item, so the check runs here before every read of an identity.
+func confirmVaultIdentity(ctx context.Context, account string) error {
+	err := presence.Platform(ctx, presence.ActionVaultIdentity, "Use the Keylatch vault identity "+account)
+	if errors.Is(err, presence.ErrUnavailable) {
+		return errors.New("the vault identity needs Touch ID or the account password in the macOS login session")
+	}
+	return err
+}
+
+// macOSLegacyIdentities lists where earlier releases kept an identity: the login keychain item the
+// security tool wrote, then the data protection keychain.
+func macOSLegacyIdentities(store oskeystore.Store, account string) []oskeystore.Legacy {
+	item := oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: account}
+	return []oskeystore.Legacy{{Store: store, Item: item}, {Store: oskeystore.DataProtectionLegacy(), Item: item}}
+}
+
 func (s *osIdentityStore) legacies(account string) []oskeystore.Legacy {
 	if s.legacy == nil {
 		return nil
 	}
-	return s.legacy(account)
+	return s.legacy(s.store, account)
 }
 
 func (s *osIdentityStore) Load(account string) ([]byte, error) {

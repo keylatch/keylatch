@@ -12,9 +12,10 @@ import (
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
 	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
+	"github.com/keylatch/keylatch/internal/presence"
 )
 
-func osStoreForTest(t *testing.T, fake *oskeystoretest.Fake, confirm func(context.Context, string) error, legacy func(string) []oskeystore.Legacy) IdentityStore {
+func osStoreForTest(t *testing.T, fake *oskeystoretest.Fake, confirm func(context.Context, string) error, legacy func(oskeystore.Store, string) []oskeystore.Legacy) IdentityStore {
 	t.Helper()
 	prev := openOSKeystore
 	openOSKeystore = func() (oskeystore.Store, error) { return fake, nil }
@@ -81,7 +82,9 @@ func TestOSIdentityStore_MovesAndDeletesLegacyItems(t *testing.T) {
 	fake := oskeystoretest.NewFake()
 	old := oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: "vault-01"}
 	require.NoError(t, fake.Set(context.Background(), old.Service, old.Account, []byte(hex.EncodeToString(idBytes(9)))))
-	legacy := func(string) []oskeystore.Legacy { return []oskeystore.Legacy{{Store: fake, Item: old}} }
+	legacy := func(oskeystore.Store, string) []oskeystore.Legacy {
+		return []oskeystore.Legacy{{Store: fake, Item: old}}
+	}
 	s := osStoreForTest(t, fake, nil, legacy)
 
 	got, err := s.Load("vault-01")
@@ -97,7 +100,9 @@ func TestOSIdentityStore_DeleteRemovesLegacyCopies(t *testing.T) {
 	fake := oskeystoretest.NewFake()
 	old := oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: "vault-01"}
 	require.NoError(t, fake.Set(context.Background(), old.Service, old.Account, []byte("x")))
-	s := osStoreForTest(t, fake, nil, func(string) []oskeystore.Legacy { return []oskeystore.Legacy{{Store: fake, Item: old}} })
+	s := osStoreForTest(t, fake, nil, func(oskeystore.Store, string) []oskeystore.Legacy {
+		return []oskeystore.Legacy{{Store: fake, Item: old}}
+	})
 	require.NoError(t, s.Delete("vault-01"))
 	_, err := fake.Get(context.Background(), old.Service, old.Account)
 	require.ErrorIs(t, err, oskeystore.ErrNotFound)
@@ -126,4 +131,39 @@ func TestOSIdentityStore_UnavailableKeystoreYieldsNoStore(t *testing.T) {
 	openOSKeystore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "none"} }
 	t.Cleanup(func() { openOSKeystore = prev })
 	assert.Nil(t, newOSIdentityStore("secret-service", nil, nil))
+}
+
+func TestMacOSLegacyIdentitiesNameTheLoginAndDataProtectionItems(t *testing.T) {
+	fake := oskeystoretest.NewFake()
+	got := macOSLegacyIdentities(fake, "vault-01")
+	require.Len(t, got, 2)
+	assert.Equal(t, oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: "vault-01"}, got[0].Item)
+	assert.Same(t, fake, got[0].Store)
+	_, err := got[1].Store.Get(context.Background(), got[1].Item.Service, got[1].Item.Account)
+	assert.ErrorIs(t, err, oskeystore.ErrNotFound)
+}
+
+func TestConfirmVaultIdentityFailsClosedWithoutAPlatformMethod(t *testing.T) {
+	restore := presence.SetDefault(&presence.Requirer{})
+	t.Cleanup(restore)
+	err := confirmVaultIdentity(context.Background(), "vault-01")
+	require.ErrorContains(t, err, "Touch ID or the account password")
+}
+
+type stubMethod struct{ err error }
+
+func (stubMethod) Name() string { return "stub" }
+func (m stubMethod) Confirm(context.Context, presence.Action, string) error {
+	return m.err
+}
+
+func TestConfirmVaultIdentityPassesAndRefuses(t *testing.T) {
+	restore := presence.SetDefault(&presence.Requirer{Platform: stubMethod{}})
+	t.Cleanup(restore)
+	require.NoError(t, confirmVaultIdentity(context.Background(), "vault-01"))
+
+	restore()
+	restore = presence.SetDefault(&presence.Requirer{Platform: stubMethod{err: errors.New("cancelled")}})
+	t.Cleanup(restore)
+	require.ErrorIs(t, confirmVaultIdentity(context.Background(), "vault-01"), presence.ErrDenied)
 }
