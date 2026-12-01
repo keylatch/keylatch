@@ -167,7 +167,7 @@ the residual risks above.
 A credential supplied as a CLI argument, a command substitution or a shell-profile
 export lands in `~/.bash_history`, `ps` output or session logs.
 
-Keylatch never accepts a credential value as a positional argument: `connect`
+Keylatch never accepts a credential value as a positional argument: `connection add`
 prompts on stdin or reads a `--provider-ref`; stored credentials are encrypted at
 rest; the audit log records that a credential was used, never its value.
 

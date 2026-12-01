@@ -174,7 +174,7 @@ The `file` backend works in headless CI environments:
 
 CI runners usually have no OS keyring, so the plaintext identity file is the
 KEK source there and must be opted into. The identity file must persist between the setup step and any subsequent
-`connect`/`run` steps (use a shared volume or artifact cache if needed).
+`connection add` and `run` steps (use a shared volume or artifact cache if needed).
 
 `KEYLATCH_PASSPHRASE` has **no effect** on the `file` backend. The passphrase
 env var is not read during setup or credential access.
