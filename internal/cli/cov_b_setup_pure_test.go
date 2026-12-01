@@ -220,14 +220,14 @@ func TestReadFieldFromStdin_PreservesInternalNewlines(t *testing.T) {
 	}
 }
 
-func TestErrNoBackendChosen_NamesSupportedManagers(t *testing.T) {
+func TestErrNoBackendChosen_NamesSelectableManagers(t *testing.T) {
 	msg := errNoBackendChosen().Error()
-	for _, want := range []string{"--backend", "bw", "op"} {
+	for _, want := range []string{"--backend", "bw", "op", "keychain"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("message %q does not contain %q", msg, want)
 		}
 	}
-	if strings.Contains(msg, "file") {
-		t.Errorf("message %q must not offer file", msg)
+	if !strings.HasSuffix(msg, ", file") {
+		t.Errorf("message %q must list file last", msg)
 	}
 }

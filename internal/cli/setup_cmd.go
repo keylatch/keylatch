@@ -107,9 +107,9 @@ func recommendedBackend(lookPath func(string) (string, error)) (name, desc strin
 	return "", ""
 }
 
-// errNoBackendChosen names the supported managers a setup run can connect.
+// errNoBackendChosen names the backends a setup run can connect.
 func errNoBackendChosen() error {
-	return fmt.Errorf("no backend chosen: pass --backend with one of: %s", strings.Join(backend.SupportedManagers(), ", "))
+	return fmt.Errorf("no backend chosen: pass --backend with one of: %s", strings.Join(backend.SelectableManagers(), ", "))
 }
 
 // newSetupCmd returns the `keylatch setup` wizard command.
@@ -488,7 +488,7 @@ func setupStep1DetectPlatform(c *cobra.Command, advanced bool) (string, error) {
 
 	recommended, recDesc := recommendedBackend(exec.LookPath)
 	if recommended == "" {
-		fmt.Fprintf(c.OutOrStdout(), "  No 1Password or Bitwarden CLI found. Supported managers: %s (pass --backend).\n", strings.Join(backend.SupportedManagers(), ", "))
+		fmt.Fprintf(c.OutOrStdout(), "  No 1Password or Bitwarden CLI found. Backends: %s (pass --backend).\n", strings.Join(backend.SelectableManagers(), ", "))
 	} else {
 		fmt.Fprintf(c.OutOrStdout(), "  Recommended backend: %s (%s)\n", recommended, recDesc)
 	}
@@ -554,7 +554,7 @@ func setupStep2BackendSetup(c *cobra.Command, ctx context.Context, recommended s
 	}
 
 	if chosen == "" {
-		return "", fmt.Errorf("no password manager chosen: run setup again and pick one of: %s", strings.Join(backend.SupportedManagers(), ", "))
+		return "", fmt.Errorf("no password manager chosen: run setup again and pick one of: %s", strings.Join(backend.SelectableManagers(), ", "))
 	}
 	canonical, ok := backend.CanonicalName(chosen)
 	if !ok {

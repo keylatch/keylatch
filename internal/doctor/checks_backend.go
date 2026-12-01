@@ -69,7 +69,7 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  "no backend configured",
-				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(backend.SupportedManagers(), ", "),
+				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(backend.SelectableManagers(), ", "),
 				Tags:    []string{"backend"},
 			}
 		}

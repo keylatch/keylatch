@@ -70,7 +70,6 @@ func Current() Manifest {
 			// Managers — backend registry IDs; support follows the backend support policy.
 			{ID: "bw", Category: CategoryManager, Status: Supported, Note: "Bitwarden CLI, including Vaultwarden servers"},
 			{ID: "op", Category: CategoryManager, Status: Supported, Note: "1Password CLI"},
-			{ID: "file", Category: CategoryManager, Status: Unavailable, Note: "Keylatch own encrypted store, not a password manager: a test fixture and an opt-in for existing installs; recovery, integrity and migration are unproven", OptIn: true},
 			{ID: "vault", Category: CategoryManager, Status: Supported, Note: "HashiCorp Vault KV v1 and v2, token or AppRole; live suite against a Vault dev server in CI; Vault SDK environment variables are ignored"},
 			{ID: "aws-sm", Category: CategoryManager, Status: Supported, Note: "AWS Secrets Manager; static key pair, or the SDK chain only with ambient_credentials; live suite against moto in CI"},
 			{ID: "sops", Category: CategoryManager, Status: Supported, Note: "SOPS files encrypted to age, read-only, decrypted in memory by the daemon; live suite against files written by the sops tool in CI"},
@@ -80,7 +79,8 @@ func Current() Manifest {
 			{ID: "infisical", Category: CategoryManager, Status: Community, Note: "Infisical; no live suite has passed yet (it needs a self-hosted server with Postgres and Redis, and no job runs one); Set updates an existing secret", OptIn: true},
 			{ID: "op-connect", Category: CategoryManager, Status: Community, Note: "1Password Connect server; Set updates the existing item and an ambiguous title is an error, but no live suite has passed yet (the nightly job needs a Connect server); the op CLI stays the 1Password path", OptIn: true},
 			{ID: "bws", Category: CategoryManager, Status: Community, Note: "Bitwarden Secrets Manager, read-only, machine-account token held by Keylatch; cloud only, no live suite has passed yet (the nightly job needs a test project)", OptIn: true},
-			{ID: "keychain", Category: CategoryManager, Status: Deprecated, Note: "macOS Keychain secrets; the Keychain stays as a key store, not as a backend"},
+			{ID: "keychain", Category: CategoryManager, Status: Preview, Note: "this computer's OS keychain (macOS Keychain, Secret Service, Windows Credential Manager); no sync or recovery; Windows values up to 2560 bytes; macOS needs a cgo build"},
+			{ID: "file", Category: CategoryManager, Status: Preview, Note: "not recommended: keylatch holds the secrets"},
 
 			// Runtimes — internal/runtime, internal/runner driver mode names.
 			{ID: "gateway", Category: CategoryRuntime, Status: Supported, Note: "the child holds a gateway session token; typed gateway actions and, where a provider template declares them, SDK routes reached through the SDK base URL; certified provider contract"},

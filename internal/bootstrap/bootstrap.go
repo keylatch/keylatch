@@ -104,7 +104,7 @@ func Run(_ context.Context, opts Options) (Plan, error) {
 
 	backendName := opts.Backend
 	if backendName == "" {
-		return Plan{}, fmt.Errorf("bootstrap: no backend chosen: pass --backend (supported: %s)", strings.Join(backendpkg.SupportedManagers(), ", "))
+		return Plan{}, fmt.Errorf("bootstrap: no backend chosen: pass --backend (one of: %s)", strings.Join(backendpkg.SelectableManagers(), ", "))
 	}
 
 	// Validate backend.
