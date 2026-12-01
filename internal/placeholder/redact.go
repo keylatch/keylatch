@@ -19,23 +19,34 @@ func replaceAll(s string, swaps []swap) string {
 	return s
 }
 
-// swapReader applies swaps to a stream, holding back enough of the tail that
-// a value split across two reads is still replaced.
+// swapReader applies swaps to a stream, holding back only a tail that could
+// still become a value, so a value split across two reads is replaced and a
+// stream is not delayed.
 type swapReader struct {
 	r     io.Reader
 	swaps []swap
-	keep  int
 	carry []byte
 	out   []byte
 	err   error
 }
 
 func newSwapReader(r io.Reader, swaps []swap) *swapReader {
-	keep := 0
-	for _, w := range swaps {
-		keep = max(keep, len(w.old)-1)
+	return &swapReader{r: r, swaps: swaps}
+}
+
+// pendingTail is the length of the longest suffix of data that is a proper
+// prefix of a value to swap.
+func (s *swapReader) pendingTail(data []byte) int {
+	longest := 0
+	for _, w := range s.swaps {
+		for l := min(len(w.old)-1, len(data)); l > longest; l-- {
+			if bytes.HasSuffix(data, w.old[:l]) {
+				longest = l
+				break
+			}
+		}
 	}
-	return &swapReader{r: r, swaps: swaps, keep: keep}
+	return longest
 }
 
 func (s *swapReader) Read(p []byte) (int, error) {
@@ -55,7 +66,7 @@ func (s *swapReader) Read(p []byte) (int, error) {
 			s.out, s.carry, s.err = data, nil, err
 			continue
 		}
-		cut := max(len(data)-s.keep, 0)
+		cut := len(data) - s.pendingTail(data)
 		s.out = data[:cut]
 		s.carry = append([]byte(nil), data[cut:]...)
 	}

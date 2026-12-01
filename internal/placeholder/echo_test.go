@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/url"
@@ -164,4 +165,50 @@ func TestEchoMaskingKeepsLargeBodiesIntact(t *testing.T) {
 	assert.True(t, bytes.HasPrefix([]byte(body), []byte(filler)))
 	assert.True(t, bytes.HasSuffix([]byte(body), []byte(filler)))
 	assert.Equal(t, 2*len(filler)+len(redactor.Marker), len(body))
+}
+
+func TestMaskedStreamIsDeliveredAsItArrives(t *testing.T) {
+	h := echoHarness(t)
+	release := make(chan struct{})
+	h.up.fn = func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: one\n\n"))
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = w.Write([]byte("data: " + base64.StdEncoding.EncodeToString([]byte(echoSecret)) + "\n\n"))
+	}
+	req, err := http.NewRequest("GET", "https://api.stripe.com/events", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+h.placeholder())
+	resp, err := h.client(false).Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	first := make([]byte, len("data: one\n\n"))
+	_, err = io.ReadFull(resp.Body, first)
+	require.NoError(t, err, "the first event arrives while the stream is still open")
+	assert.Equal(t, "data: one\n\n", string(first))
+
+	close(release)
+	rest, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "data: "+redactor.Marker+"\n\n", string(rest))
+}
+
+func TestSwapReaderHoldsBackOnlyAPossibleValuePrefix(t *testing.T) {
+	swaps := []swap{{old: []byte("SECRETVALUE"), new: []byte("P")}}
+	pr, pw := io.Pipe()
+	r := newSwapReader(pr, swaps)
+	go func() {
+		_, _ = pw.Write([]byte("plain text SECR"))
+		_, _ = pw.Write([]byte("ETVALUE tail"))
+		_ = pw.Close()
+	}()
+	buf := make([]byte, 64)
+	n, err := r.Read(buf)
+	require.NoError(t, err)
+	assert.Equal(t, "plain text ", string(buf[:n]), "only the possible start of the value waits")
+	rest, err := io.ReadAll(r)
+	require.NoError(t, err)
+	assert.Equal(t, "P tail", string(rest))
 }

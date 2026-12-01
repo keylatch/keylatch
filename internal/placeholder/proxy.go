@@ -786,7 +786,9 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 		src = newSwapReader(resp.Body, swaps)
 	}
 	rc := http.NewResponseController(w)
-	out := &flushWriter{w: w, rc: rc}
+	// A body of known length is buffered by the server, so a tail the masker held
+	// back does not become a chunk of its own; only a stream needs every write pushed.
+	out := &flushWriter{w: w, rc: rc, each: resp.ContentLength < 0}
 	var dst io.Writer = out
 	var masked *redactor.Writer
 	if !mask.Empty() {
@@ -805,21 +807,23 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 			if masked != nil {
 				_ = masked.Close()
 			}
+			_ = rc.Flush()
 			return
 		}
 	}
 }
 
-// flushWriter pushes every write to the client at once so streamed responses
-// are not held back.
+// flushWriter pushes writes to the client at once when each is set, so streamed
+// responses are not held back.
 type flushWriter struct {
-	w  io.Writer
-	rc *http.ResponseController
+	w    io.Writer
+	rc   *http.ResponseController
+	each bool
 }
 
 func (f *flushWriter) Write(p []byte) (int, error) {
 	n, err := f.w.Write(p)
-	if err == nil {
+	if err == nil && f.each {
 		_ = f.rc.Flush()
 	}
 	return n, err
