@@ -68,6 +68,75 @@ func TestMoveReadBackMismatchKeepsLegacy(t *testing.T) {
 	}
 }
 
+func TestMoveReadBackMismatchRemovesNewTarget(t *testing.T) {
+	_, l := seeded(t, "secret")
+	dst := &mismatchStore{Fake: oskeystoretest.NewFake()}
+	_ = oskeystore.Move(ctx, dst, target, l)
+	if _, err := dst.Fake.Get(ctx, target.Service, target.Account); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("unverified target left: %v", err)
+	}
+}
+
+func TestMoveReadBackMismatchKeepsExistingTarget(t *testing.T) {
+	_, l := seeded(t, "secret")
+	dst := &mismatchStore{Fake: oskeystoretest.NewFake()}
+	_ = dst.Fake.Set(ctx, target.Service, target.Account, []byte("current"))
+	if err := oskeystore.Move(ctx, dst, target, l); err == nil {
+		t.Fatal("mismatch accepted")
+	}
+	if _, err := dst.Fake.Get(ctx, target.Service, target.Account); err != nil {
+		t.Fatalf("existing target lost: %v", err)
+	}
+}
+
+// dropStore accepts writes and forgets them while drop is set.
+type dropStore struct {
+	*oskeystoretest.Fake
+	drop bool
+}
+
+func (d *dropStore) Set(ctx context.Context, svc, acct string, v []byte) error {
+	if d.drop {
+		return nil
+	}
+	return d.Fake.Set(ctx, svc, acct, v)
+}
+
+func TestMoveReadBackNotFoundIsNotReportedAsNotFound(t *testing.T) {
+	f, l := seeded(t, "secret")
+	d := &dropStore{Fake: f, drop: true}
+	err := oskeystore.Move(ctx, d, target, l)
+	if err == nil || errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := oskeystore.GetOrMigrate(ctx, d, target, l); err == nil || errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("GetOrMigrate err = %v", err)
+	}
+	if _, err := f.Get(ctx, legacy.Service, legacy.Account); err != nil {
+		t.Fatalf("legacy lost: %v", err)
+	}
+	d.drop = false
+	got, err := oskeystore.GetOrMigrate(ctx, d, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("retry = %q, %v", got, err)
+	}
+}
+
+func TestMoveReadBackFailureRemovesNewTarget(t *testing.T) {
+	f, l := seeded(t, "secret")
+	f.FailNext("get", nil)
+	f.FailNext("get", errors.New("read failed"))
+	if err := oskeystore.Move(ctx, f, target, l); err == nil {
+		t.Fatal("read-back failure accepted")
+	}
+	if err := oskeystore.Readable(ctx, f, target); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("unverified target left: %v", err)
+	}
+	if got, err := oskeystore.GetOrMigrate(ctx, f, target, l); err != nil || string(got) != "secret" {
+		t.Fatalf("retry = %q, %v", got, err)
+	}
+}
+
 func TestMoveDeleteFailureReturnsErrLegacyKept(t *testing.T) {
 	f, l := seeded(t, "secret")
 	f.FailNext("delete", errors.New("locked"))
@@ -146,7 +215,10 @@ func TestReown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := oskeystore.Readable(ctx, f, target); err != nil {
-		t.Fatalf("still foreign: %v", err)
+		t.Fatalf("still foreign (Reown must delete, then create): %v", err)
+	}
+	if got, err := f.Get(ctx, target.Service, target.Account); err != nil || string(got) != "v" {
+		t.Fatalf("value = %q, %v", got, err)
 	}
 	if accts, _ := f.List(ctx, "dev.keylatch.reown"); len(accts) != 0 {
 		t.Fatalf("staging left: %q", accts)

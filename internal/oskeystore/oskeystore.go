@@ -118,21 +118,36 @@ func Move(ctx context.Context, s Store, to Item, from Legacy) error {
 		return err
 	}
 	defer zero(v)
+	existed := !errors.Is(Readable(ctx, s, to), ErrNotFound)
 	if err := s.Set(ctx, to.Service, to.Account, v); err != nil {
 		return err
 	}
 	back, err := s.Get(ctx, to.Service, to.Account)
 	if err != nil {
+		dropUnverified(ctx, s, to, existed)
+		// ErrNotFound must not escape: GetOrMigrate would read it as "no legacy item here".
+		if errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("oskeystore: read back %s: %s", to.Service, err)
+		}
 		return fmt.Errorf("oskeystore: read back %s: %w", to.Service, err)
 	}
 	defer zero(back)
 	if subtle.ConstantTimeCompare(v, back) != 1 {
+		dropUnverified(ctx, s, to, existed)
 		return fmt.Errorf("oskeystore: read back of %s differs from the value written", to.Service)
 	}
 	if err := from.Store.Delete(ctx, from.Item.Service, from.Item.Account); err != nil && !errors.Is(err, ErrNotFound) {
 		return fmt.Errorf("%w: %v", ErrLegacyKept, err)
 	}
 	return nil
+}
+
+// dropUnverified removes a target Move created and could not verify, so a later move retries the old item.
+// A target that existed before the write is left as it is.
+func dropUnverified(ctx context.Context, s Store, to Item, existed bool) {
+	if !existed {
+		_ = s.Delete(ctx, to.Service, to.Account)
+	}
 }
 
 // GetOrMigrate returns item; when it is missing it first moves the first legacy item that exists.
