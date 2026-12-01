@@ -17,9 +17,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/net/idna"
 
 	"github.com/keylatch/keylatch/internal/registry"
 )
@@ -57,9 +62,31 @@ type Proxy struct {
 	// tunnel's content is opaque, so only its target is checked.
 	Canary   func([]byte) bool
 	OnCanary func(host, where string)
+	// OnTunnel is told, after the client got its 200, about every opaque tunnel
+	// the proxy established.
+	OnTunnel func(host, port string)
 
+	current atomic.Pointer[policyState]
+	once    sync.Once
+}
+
+// policyState is one immutable policy with its parsed private ranges, swapped
+// as a whole so readers never see a half-applied change.
+type policyState struct {
+	Policy
 	privateNets []netip.Prefix
-	once        sync.Once
+}
+
+func newPolicyState(pol Policy) *policyState {
+	st := &policyState{Policy: Policy{Allow: slices.Clone(pol.Allow), AllowPrivate: slices.Clone(pol.AllowPrivate)}}
+	for _, s := range pol.AllowPrivate {
+		if pf, err := netip.ParsePrefix(s); err == nil {
+			st.privateNets = append(st.privateNets, pf)
+		} else if a, err := netip.ParseAddr(s); err == nil {
+			st.privateNets = append(st.privateNets, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	return st
 }
 
 func (p *Proxy) init() {
@@ -70,14 +97,24 @@ func (p *Proxy) init() {
 		if p.Dial == nil {
 			p.Dial = (&net.Dialer{Timeout: dialTimeout}).DialContext
 		}
-		for _, s := range p.Policy.AllowPrivate {
-			if pf, err := netip.ParsePrefix(s); err == nil {
-				p.privateNets = append(p.privateNets, pf)
-			} else if a, err := netip.ParseAddr(s); err == nil {
-				p.privateNets = append(p.privateNets, netip.PrefixFrom(a, a.BitLen()))
-			}
+		if p.current.Load() == nil {
+			p.current.Store(newPolicyState(p.Policy))
 		}
 	})
+}
+
+// SetPolicy replaces the policy for every later decision. It is safe to call
+// while connections are being served; connections already open are not touched.
+func (p *Proxy) SetPolicy(pol Policy) {
+	p.init()
+	p.current.Store(newPolicyState(pol))
+}
+
+// CurrentPolicy returns a copy of the policy now in force.
+func (p *Proxy) CurrentPolicy() Policy {
+	p.init()
+	st := p.current.Load()
+	return Policy{Allow: slices.Clone(st.Allow), AllowPrivate: slices.Clone(st.AllowPrivate)}
 }
 
 // blockedRanges are never reachable unless the policy names them: private,
@@ -110,8 +147,13 @@ func Blocked(addr netip.Addr) bool {
 
 // Allowed reports whether the policy lets a child connect to host:port.
 func (p *Proxy) Allowed(host, port string) bool {
-	authority := net.JoinHostPort(strings.ToLower(strings.TrimSuffix(host, ".")), port)
-	for _, pat := range p.Policy.Allow {
+	p.init()
+	h, pt, err := NormalizeAuthority(net.JoinHostPort(host, port))
+	if err != nil {
+		return false
+	}
+	authority := net.JoinHostPort(h, pt)
+	for _, pat := range p.current.Load().Allow {
 		if registry.MatchAuthority(pat, authority) {
 			return true
 		}
@@ -131,6 +173,12 @@ var errDenied = errors.New("destination not allowed")
 // permitted one. Dialing by address leaves nothing to rebind.
 func (p *Proxy) connect(ctx context.Context, host, port string) (net.Conn, error) {
 	p.init()
+	nh, np, nerr := NormalizeAuthority(net.JoinHostPort(host, port))
+	if nerr != nil {
+		p.deny(host, "bad_host")
+		return nil, errDenied
+	}
+	host, port = nh, np
 	if _, err := netip.ParseAddr(host); err == nil {
 		// A literal address is reachable only when the policy names it exactly.
 		if !p.Allowed(host, port) {
@@ -177,8 +225,59 @@ func (p *Proxy) DialContext(ctx context.Context, _, addr string) (net.Conn, erro
 	return p.connect(ctx, host, port)
 }
 
+// CheckResult is the outcome of Check.
+type CheckResult struct {
+	Allowed bool
+	// Reason is empty when Allowed; otherwise bad_host, ip_literal, not_allowed,
+	// resolve_failed or blocked_range.
+	Reason string
+	// Addresses is everything the proxy resolved; Blocked is the part of it a
+	// dial would refuse.
+	Addresses, Blocked []netip.Addr
+}
+
+// Check reports what connecting to host:port would do, without dialing and
+// without telling OnDeny. With resolve it also performs the proxy's own lookup
+// and applies the blocked ranges.
+func (p *Proxy) Check(ctx context.Context, host, port string, resolve bool) CheckResult {
+	p.init()
+	h, pt, err := NormalizeAuthority(net.JoinHostPort(host, port))
+	if err != nil {
+		return CheckResult{Reason: "bad_host"}
+	}
+	if !p.Allowed(h, pt) {
+		if _, perr := netip.ParseAddr(h); perr == nil {
+			return CheckResult{Reason: "ip_literal"}
+		}
+		return CheckResult{Reason: "not_allowed"}
+	}
+	res := CheckResult{Allowed: true}
+	if !resolve {
+		return res
+	}
+	addrs, err := p.addresses(ctx, h)
+	if err != nil {
+		res.Allowed, res.Reason = false, "resolve_failed"
+		return res
+	}
+	permitted := 0
+	for _, a := range addrs {
+		a = a.Unmap()
+		res.Addresses = append(res.Addresses, a)
+		if p.privateAllowed(a) || !Blocked(a) {
+			permitted++
+		} else {
+			res.Blocked = append(res.Blocked, a)
+		}
+	}
+	if permitted == 0 {
+		res.Allowed, res.Reason = false, "blocked_range"
+	}
+	return res
+}
+
 func (p *Proxy) privateAllowed(a netip.Addr) bool {
-	for _, pf := range p.privateNets {
+	for _, pf := range p.current.Load().privateNets {
 		if pf.Contains(a.Unmap()) {
 			return true
 		}
@@ -266,15 +365,87 @@ func unescape(s string) string {
 }
 
 func splitHostPort(authority, defaultPort string) (host, port string, ok bool) {
-	h, pt, err := net.SplitHostPort(authority)
-	if err != nil {
-		if strings.Contains(authority, ":") && !strings.HasPrefix(authority, "[") {
-			return "", "", false
+	h, pt, err := normalizeAuthority(authority, defaultPort)
+	return h, pt, err == nil
+}
+
+// NormalizeAuthority returns the canonical host and port of a CONNECT target or
+// allowlist probe: IDNA (ASCII) lower-case host without a trailing dot, an IP
+// literal in canonical form, and a decimal port 1-65535 without leading zeros.
+// A missing or empty port is 443.
+func NormalizeAuthority(hostport string) (host, port string, err error) {
+	return normalizeAuthority(hostport, "443")
+}
+
+var errBadAuthority = errors.New("invalid authority")
+
+func normalizeAuthority(hostport, defaultPort string) (string, string, error) {
+	hostport = strings.TrimSpace(hostport)
+	var h, pt string
+	switch {
+	case strings.HasPrefix(hostport, "["):
+		end := strings.LastIndexByte(hostport, ']')
+		if end < 0 {
+			return "", "", errBadAuthority
 		}
-		h, pt = strings.Trim(authority, "[]"), defaultPort
+		h = hostport[1:end]
+		if rest := hostport[end+1:]; rest != "" {
+			if rest[0] != ':' {
+				return "", "", errBadAuthority
+			}
+			pt = rest[1:]
+		}
+	case strings.Count(hostport, ":") > 1:
+		return "", "", errBadAuthority
+	default:
+		h, pt, _ = strings.Cut(hostport, ":")
 	}
-	h = strings.ToLower(strings.TrimSuffix(h, "."))
-	return h, pt, h != "" && pt != ""
+	if pt == "" {
+		pt = defaultPort
+	}
+	n, err := parsePort(pt)
+	if err != nil {
+		return "", "", err
+	}
+	h, err = normalizeHost(h)
+	if err != nil {
+		return "", "", err
+	}
+	return h, strconv.Itoa(n), nil
+}
+
+func parsePort(s string) (int, error) {
+	if len(s) > 5 {
+		return 0, errBadAuthority
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return 0, errBadAuthority
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 65535 {
+		return 0, errBadAuthority
+	}
+	return n, nil
+}
+
+func normalizeHost(h string) (string, error) {
+	if a, err := netip.ParseAddr(h); err == nil {
+		if a.Zone() != "" {
+			return "", errBadAuthority
+		}
+		return a.String(), nil
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" || strings.ContainsAny(h, ":/@ \t\r\n*") {
+		return "", errBadAuthority
+	}
+	ascii, err := idna.Lookup.ToASCII(h)
+	if err != nil || ascii == "" || len(ascii) > 253 {
+		return "", errBadAuthority
+	}
+	return ascii, nil
 }
 
 func reply(conn net.Conn, status int, msg string) {
@@ -286,6 +457,7 @@ func reply(conn net.Conn, status int, msg string) {
 func (p *Proxy) tunnel(conn net.Conn, r *bufio.Reader, req *http.Request) {
 	host, port, ok := splitHostPort(req.Host, "443")
 	if !ok {
+		p.deny(req.Host, "bad_host")
 		reply(conn, http.StatusBadRequest, "invalid CONNECT target")
 		return
 	}
@@ -301,6 +473,9 @@ func (p *Proxy) tunnel(conn net.Conn, r *bufio.Reader, req *http.Request) {
 	defer func() { _ = up.Close() }()
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
+	}
+	if p.OnTunnel != nil {
+		p.OnTunnel(host, port)
 	}
 	done := make(chan struct{}, 2)
 	go func() {
