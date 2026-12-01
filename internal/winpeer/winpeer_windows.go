@@ -73,9 +73,6 @@ func Open(pid int) (*Proc, error) {
 	}, nil
 }
 
-// PID is the process id.
-func (p *Proc) PID() uint32 { return p.pid }
-
 // Created is the process creation time as a FILETIME count.
 func (p *Proc) Created() uint64 { return p.created }
 

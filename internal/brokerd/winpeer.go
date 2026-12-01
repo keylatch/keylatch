@@ -114,18 +114,17 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 		}
 		sid, groups, exe, ppid, err = d.SID, d.Groups, d.Exe, d.PPID, nil
 	}
-	switch {
-	case err != nil:
+	if err != nil {
 		proc.Close()
 		return nil, fmt.Errorf("brokerd: read the peer's token: %w", err)
-	case session == 0 && len(serviceSIDs(sid, groups)) > 0:
-		return w.identifyService(pid, sid, proc, exe, ppid)
 	}
-	if session == 0 {
+	service := session == 0 && len(serviceSIDs(sid, groups)) > 0
+	switch {
+	case service:
+	case session == 0:
 		proc.Close()
 		return nil, ErrNotInteractive
-	}
-	if !IsUserSID(sid) {
+	case !IsUserSID(sid):
 		proc.Close()
 		return nil, fmt.Errorf("%w: %s", ErrNotUser, sid)
 	}
@@ -141,6 +140,9 @@ func (w WindowsIdentifier) Identify(c control.Conn) (*Identity, error) {
 	case tokSID != sid || tokSession != session:
 		proc.Close()
 		return nil, fmt.Errorf("%w: the client connected as %s in session %d, its process runs as %s in session %d", ErrTokenSession, tokSID, tokSession, sid, session)
+	}
+	if service {
+		return w.identifyService(pid, sid, proc, exe, ppid)
 	}
 	start, err := proc.Start()
 	if err != nil {

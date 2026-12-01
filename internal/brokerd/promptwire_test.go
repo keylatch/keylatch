@@ -95,6 +95,48 @@ func TestPromptClientIdentifiesAProcessThroughTheHelper(t *testing.T) {
 	}
 }
 
+// A helper that closes a connection without answering, as one stopping for
+// being idle just as the request arrives does, is asked once more; one that
+// never answers is not asked a third time.
+func TestPromptClientAsksAgainWhenTheHelperDropsTheRequest(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	describe := func(_ uint32, created uint64) (ProcessIdentity, error) {
+		return ProcessIdentity{SID: "S-1-5-21-1-2-3-1001", Session: 2, Created: created}, nil
+	}
+	dials := 0
+	c := &PromptClient{Dial: func(ctx context.Context) (net.Conn, error) {
+		dials++
+		client, server := net.Pipe()
+		if dials == 1 {
+			go func() {
+				_, _ = readPromptLine(server)
+				_ = server.Close()
+			}()
+			return client, nil
+		}
+		go servePromptConn(ctx, server, func() (string, error) { return serviceSID, nil }, serviceSID, &fakeAsker{}, describe)
+		return client, nil
+	}}
+	if got, err := c.Identify(ctx, 4242, 7); err != nil || got.Created != 7 || dials != 2 {
+		t.Fatalf("Identify = %+v, %v after %d dials", got, err, dials)
+	}
+
+	dials = 0
+	dropping := &PromptClient{Dial: func(context.Context) (net.Conn, error) {
+		dials++
+		client, server := net.Pipe()
+		go func() {
+			_, _ = readPromptLine(server)
+			_ = server.Close()
+		}()
+		return client, nil
+	}}
+	if _, err := dropping.Identify(ctx, 4242, 7); err == nil || dials != 2 {
+		t.Fatalf("a helper that never answers = %v after %d dials", err, dials)
+	}
+}
+
 func TestPromptClientReturnsThePasswordTheHelperCollected(t *testing.T) {
 	a := &fakeAsker{pw: "hunter2"}
 	c := helperClient(t, a, serviceSID)

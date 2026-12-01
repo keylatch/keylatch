@@ -109,9 +109,9 @@ const describeSlots = 4
 // knownMax bounds the kept descriptions; the set starts over when it is full.
 const knownMax = 4096
 
-func newWindowsSystem(adminDir string) *windowsSystem {
+func newWindowsSystem() *windowsSystem {
 	return &windowsSystem{
-		helper: newPromptClient(adminDir), slots: make(chan struct{}, describeSlots),
+		helper: newPromptClient(), slots: make(chan struct{}, describeSlots),
 		known: map[describedKey]ProcessIdentity{}, inFlight: map[describedKey]*describing{},
 	}
 }

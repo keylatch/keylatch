@@ -28,23 +28,6 @@ type fakeWinHost struct {
 	failSvc  error
 	failRun  error
 	access   map[string]string
-	files    map[string][]byte
-}
-
-func (h *fakeWinHost) ReadFile(path string) ([]byte, error) {
-	b, ok := h.files[path]
-	if !ok {
-		return nil, os.ErrNotExist
-	}
-	return b, nil
-}
-
-func (h *fakeWinHost) WriteFile(path string, data []byte) error {
-	if h.files == nil {
-		h.files = map[string][]byte{}
-	}
-	h.files[path] = data
-	return nil
 }
 
 func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
@@ -219,25 +202,24 @@ func TestEnrollWindows(t *testing.T) {
 	}
 }
 
-// The installer records a random part of the helper's pipe name in the
-// administrator directory, once; a later install keeps it.
-func TestWindowsInstallRecordsTheHelpersPipeName(t *testing.T) {
-	h := &fakeWinHost{elevated: true}
-	admin := t.TempDir()
-	if created, err := ensurePromptPipeName(h, admin); err != nil || !created {
-		t.Fatalf("first install: %v, %v", created, err)
+// The helper's pipe name ends in a random part the service picks for each
+// start of the helper; the helper takes nothing else as its pipe.
+func TestHelperPipeNamesAreRandomAndChecked(t *testing.T) {
+	a, err := newPromptPipeToken()
+	if err != nil {
+		t.Fatal(err)
 	}
-	first := string(h.files[filepath.Join(admin, PromptPipeFile)])
-	name, err := promptPipeFrom([]byte(first))
-	if err != nil || !strings.HasPrefix(name, promptPipePrefix) || len(name) != len(promptPipePrefix)+32 {
+	b, err := newPromptPipeToken()
+	if err != nil || a == b {
+		t.Fatalf("two pipe names %q and %q, %v", a, b, err)
+	}
+	name, err := promptPipeFrom(a)
+	if err != nil || name != promptPipePrefix+a {
 		t.Fatalf("pipe name %q, %v", name, err)
 	}
-	if created, err := ensurePromptPipeName(h, admin); err != nil || created || string(h.files[filepath.Join(admin, PromptPipeFile)]) != first {
-		t.Fatalf("a second install replaced the name: %v, %v", created, err)
-	}
-	for _, bad := range []string{"", "short", strings.Repeat("g", 32), `..\\x`} {
-		if _, err := promptPipeFrom([]byte(bad)); err == nil {
-			t.Errorf("%q was accepted as a pipe name", bad)
+	for _, bad := range []string{"", "short", strings.Repeat("g", 32), strings.Repeat("A", 32), `..\\x`} {
+		if _, err := promptPipeFrom(bad); err == nil {
+			t.Errorf("%q was taken as a pipe name", bad)
 		}
 	}
 }

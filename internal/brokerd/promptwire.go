@@ -78,7 +78,9 @@ type promptAsker interface {
 }
 
 // servePromptConn answers one request on conn. peerSID names the account that
-// opened the pipe; anything but the keylatch broker service's SID gets no answer.
+// opened the pipe; anything but the keylatch broker service's SID gets no
+// answer. Windows names a pipe client only after the server has read from
+// it, so the request is read first and acted on only after the check.
 func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string, error), want string, asker promptAsker, describe processDescriber) {
 	defer func() {
 		// The reply must reach the service before the pipe is disconnected,
@@ -88,9 +90,6 @@ func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string,
 		}
 		_ = conn.Close()
 	}()
-	if sid, err := peerSID(); err != nil || sid != want {
-		return
-	}
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	line, err := readPromptLine(conn)
 	defer clear(line)
@@ -98,6 +97,9 @@ func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string,
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	if sid, err := peerSID(); err != nil || sid != want {
+		return
+	}
 	var req promptRequest
 	if json.Unmarshal(line, &req) != nil {
 		writePromptReply(conn, promptReply{Kind: "error", Error: "the request is malformed"})
@@ -187,27 +189,14 @@ func (c *PromptClient) Ask(ctx context.Context, session uint32, account, text st
 	if session == 0 {
 		return nil, fmt.Errorf("%w: the requester is not in an interactive session", ErrPresenceUnavailable)
 	}
-	conn, err := c.connect(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("%w: the secure prompt helper is not reachable: %v", ErrPresenceUnavailable, err)
-	}
-	defer func() { _ = conn.Close() }()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-	line, err := json.Marshal(promptRequest{Session: session, Account: account, Text: text})
-	if err != nil {
-		return nil, err
-	}
-	if _, err := conn.Write(append(line, '\n')); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrPresenceUnavailable, err)
-	}
-	raw, err := readPromptLine(conn)
+	raw, err := c.exchange(ctx, promptRequest{Session: session, Account: account, Text: text})
 	defer clear(raw)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ErrPromptTimeout
-		}
+	switch {
+	case errors.Is(err, errHelperUnreachable):
+		return nil, fmt.Errorf("%w: the secure prompt helper is not reachable: %v", ErrPresenceUnavailable, err)
+	case err != nil && ctx.Err() != nil:
+		return nil, ErrPromptTimeout
+	case err != nil:
 		return nil, fmt.Errorf("%w: the secure prompt helper did not answer: %v", ErrPresenceUnavailable, err)
 	}
 	var rep promptReply
@@ -234,24 +223,9 @@ func (c *PromptClient) Ask(ctx context.Context, session uint32, account, text st
 // Any failure to reach the helper or to describe that process is an error, so
 // a process that cannot be described is not identified.
 func (c *PromptClient) Identify(ctx context.Context, pid uint32, created uint64) (ProcessIdentity, error) {
-	conn, err := c.connect(ctx)
+	raw, err := c.exchange(ctx, promptRequest{Op: opIdentify, PID: pid, Created: created})
 	if err != nil {
-		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper is not reachable: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-	line, err := json.Marshal(promptRequest{Op: opIdentify, PID: pid, Created: created})
-	if err != nil {
-		return ProcessIdentity{}, err
-	}
-	if _, err := conn.Write(append(line, '\n')); err != nil {
 		return ProcessIdentity{}, fmt.Errorf("brokerd: ask the system helper: %w", err)
-	}
-	raw, err := readPromptLine(conn)
-	if err != nil {
-		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper did not answer: %w", err)
 	}
 	var rep promptReply
 	if err := json.Unmarshal(raw, &rep); err != nil {
@@ -264,6 +238,50 @@ func (c *PromptClient) Identify(ctx context.Context, pid uint32, created uint64)
 		return ProcessIdentity{}, fmt.Errorf("brokerd: the system helper described another process than %d", pid)
 	}
 	return *rep.Identity, nil
+}
+
+// errHelperUnreachable means no connection to the helper could be made.
+var errHelperUnreachable = errors.New("the helper is not reachable")
+
+// exchange sends req to the helper and returns its answer. A helper that
+// closes the connection before answering, as one stopping for being idle
+// just as the request arrives does, is asked once more. The caller clears
+// the answer.
+func (c *PromptClient) exchange(ctx context.Context, req promptRequest) ([]byte, error) {
+	line, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	line = append(line, '\n')
+	for attempt := 0; ; attempt++ {
+		raw, answering, err := c.exchangeOnce(ctx, line)
+		if err == nil || answering || attempt > 0 || ctx.Err() != nil || errors.Is(err, errHelperUnreachable) {
+			return raw, err
+		}
+	}
+}
+
+// exchangeOnce is one request; answering reports whether the helper had
+// started its answer.
+func (c *PromptClient) exchangeOnce(ctx context.Context, line []byte) ([]byte, bool, error) {
+	conn, err := c.connect(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %v", errHelperUnreachable, err)
+	}
+	defer func() { _ = conn.Close() }()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if _, err := conn.Write(line); err != nil {
+		return nil, false, err
+	}
+	raw, err := readPromptLine(conn)
+	if err != nil {
+		answering := len(raw) > 0
+		clear(raw)
+		return nil, answering, err
+	}
+	return raw, true, nil
 }
 
 // connect reaches the helper, starting its service first when it is not

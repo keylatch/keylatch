@@ -62,7 +62,7 @@ Windows), so run it through the service manager, not from a shell.
 				Out:         cmd.OutOrStdout(),
 			}
 			if service || brokerd.IsWindowsService() {
-				return brokerd.RunService(brokerd.WindowsServiceName, func(ctx context.Context) error { return brokerd.Run(ctx, opts) })
+				return brokerd.RunService(brokerd.WindowsServiceName, func(ctx context.Context, _ []string) error { return brokerd.Run(ctx, opts) })
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
 			defer stop()

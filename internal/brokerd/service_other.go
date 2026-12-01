@@ -13,7 +13,7 @@ import (
 func IsWindowsService() bool { return false }
 
 // RunService is unavailable off Windows.
-func RunService(string, func(context.Context) error) error {
+func RunService(string, func(ctx context.Context, args []string) error) error {
 	return errors.New("brokerd: Windows services only exist on Windows")
 }
 
@@ -21,9 +21,6 @@ func RunService(string, func(context.Context) error) error {
 func NewWindowsHost() WinHost { return unsupportedHost{} }
 
 type unsupportedHost struct{}
-
-func (unsupportedHost) ReadFile(string) ([]byte, error) { return nil, ErrUnsupported }
-func (unsupportedHost) WriteFile(string, []byte) error  { return ErrUnsupported }
 
 var errNotWindows = errors.New("brokerd: the Windows installer only runs on Windows")
 

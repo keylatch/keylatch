@@ -28,8 +28,6 @@ func (userHost) StartService(string) error             { return nil }
 func (userHost) SetServiceAccess(string, string) error { return nil }
 func (userHost) RootStore(string) keys.RootStore       { return keys.SealedFile{} }
 func (userHost) ResolveSID(string) (string, error)     { return "", errors.New("none") }
-func (userHost) ReadFile(string) ([]byte, error)       { return nil, errors.New("none") }
-func (userHost) WriteFile(string, []byte) error        { return errors.New("none") }
 
 func withUserHost(t *testing.T) {
 	t.Helper()
