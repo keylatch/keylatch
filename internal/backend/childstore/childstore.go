@@ -143,6 +143,10 @@ func answer(ctx context.Context, src Source, req request) reply {
 		metas := make([]meta.Meta, 0, len(es))
 		for _, e := range es {
 			at, err := src.ExpiresAt(ctx, e.Path)
+			if errors.Is(err, backend.ErrNotFound) {
+				// Deleted since it was listed.
+				continue
+			}
 			if err != nil {
 				return failure(err)
 			}

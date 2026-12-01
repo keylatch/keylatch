@@ -40,11 +40,14 @@ func (f fakeSource) ExpiresAt(_ context.Context, p string) (*time.Time, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	if p != "default/ai/demo/api_key" {
-		return nil, nil
+	switch p {
+	case "default/ai/demo/api_x":
+		at := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+		return &at, nil
+	case "default/ai/gone/x":
+		return nil, backend.ErrNotFound
 	}
-	at := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
-	return &at, nil
+	return nil, nil
 }
 
 // The child lists each secret's expiry beside its path, and never a value.
@@ -54,12 +57,18 @@ func TestChildListsExpiries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(metas) != 1 || metas[0].Path != "default/ai/demo/api_x" || metas[0].ExpiresAt != nil {
-		t.Fatalf("metas = %+v", metas)
+	want := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	if len(metas) != 1 || metas[0].Path != "default/ai/demo/api_x" || metas[0].ExpiresAt == nil || !metas[0].ExpiresAt.Equal(want) {
+		t.Fatalf("metas = %+v, want the expiry of default/ai/demo/api_x", metas)
 	}
 	metas, err = s.ListMeta(context.Background(), "default/ai/demo/")
-	if err != nil || len(metas) != 1 {
-		t.Fatalf("metas = %+v, %v", metas, err)
+	if err != nil || len(metas) != 1 || metas[0].ExpiresAt != nil {
+		t.Fatalf("metas = %+v, %v; want one entry without an expiry", metas, err)
+	}
+	// A secret deleted between the listing and its expiry read is left out.
+	metas, err = s.ListMeta(context.Background(), "default/ai/gone/")
+	if err != nil || len(metas) != 0 {
+		t.Fatalf("metas = %+v, %v; want none", metas, err)
 	}
 	if _, err := connect(t, fakeSource{err: errors.New("down")}).ListMeta(context.Background(), ""); err == nil {
 		t.Fatal("a failing source listed metadata")

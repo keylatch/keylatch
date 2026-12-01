@@ -6,13 +6,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"github.com/keylatch/keylatch/internal/backend"
 	"os"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/keylatch/keylatch/internal/backend"
 )
 
 // User is an account commands run as. The macOS and Windows runner accounts are
@@ -108,7 +109,8 @@ func minimalEnv(cfgDir string, home string) []string {
 // of its window instead of a file.
 const consoleStdin = "\x00console"
 
-// runAs runs a command as u with env. stdin is passed for unix users only.
+// runAs runs a command as u with env. stdin is the command's input, or
+// consoleStdin for the console of a Windows command's window.
 func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, error) {
 	switch {
 	case u.self:
