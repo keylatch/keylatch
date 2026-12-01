@@ -43,6 +43,10 @@ func newUserSource(c *cobra.Command, env llmcontext.Lookup) *userSource {
 // broker write; both move, and a versioned entry's expiry moves with it.
 func (s *userSource) Secrets(ctx context.Context) ([]brokerapi.Item, error) {
 	store, err := dispatch.Select(ctx, s.cfg, s.env)
+	if errors.Is(err, dispatch.ErrNoBackend) {
+		// An account that never set up a vault has no secrets to move.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

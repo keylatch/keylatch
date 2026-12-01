@@ -145,6 +145,24 @@ func (c *Conn) ClientToken() (string, []string, error) {
 	return user.User.Sid.String(), groups, nil
 }
 
+// OwnerSID returns the owner of the pipe a connection is open on. A client can
+// read it with no right on the server's process; another account that creates
+// a pipe of the same name first cannot make the owner a SID it does not hold.
+func (c *Conn) OwnerSID() (string, error) {
+	sd, err := windows.GetSecurityInfo(c.h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return "", err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return "", err
+	}
+	if owner == nil {
+		return "", errors.New("winpipe: the pipe has no owner")
+	}
+	return owner.String(), nil
+}
+
 // ServerProcess returns the process id of the server of a client-side connection.
 func (c *Conn) ServerProcess() (uint32, error) {
 	var pid uint32

@@ -19,8 +19,10 @@ const pipeClientMask = "0x120183"
 // service have full access, interactive users and services (which ask for the
 // release of a credential) can read and write, and network logons are refused
 // outright. A service the broker does not know is refused after it connects.
+// The service is the pipe's owner, set explicitly, so a client can check who
+// created the pipe without opening the service's process.
 func PipeSDDL(serviceSID string) string {
-	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")(A;;" + pipeClientMask + ";;;IU)(A;;" + pipeClientMask + ";;;SU)"
+	return "O:" + serviceSID + "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")(A;;" + pipeClientMask + ";;;IU)(A;;" + pipeClientMask + ";;;SU)"
 }
 
 // DirSDDL is the security descriptor of the state directory: protected from

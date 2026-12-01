@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/vault/meta"
@@ -33,6 +34,36 @@ func (f fakeSource) List(_ context.Context, prefix string) ([]backend.Entry, err
 		return nil, f.err
 	}
 	return []backend.Entry{{Meta: backend.Meta{Path: prefix + "x"}, Exists: true}}, nil
+}
+
+func (f fakeSource) ExpiresAt(_ context.Context, p string) (*time.Time, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if p != "default/ai/demo/api_key" {
+		return nil, nil
+	}
+	at := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
+	return &at, nil
+}
+
+// The child lists each secret's expiry beside its path, and never a value.
+func TestChildListsExpiries(t *testing.T) {
+	s := connect(t, fakeSource{})
+	metas, err := s.ListMeta(context.Background(), "default/ai/demo/api_")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != 1 || metas[0].Path != "default/ai/demo/api_x" || metas[0].ExpiresAt != nil {
+		t.Fatalf("metas = %+v", metas)
+	}
+	metas, err = s.ListMeta(context.Background(), "default/ai/demo/")
+	if err != nil || len(metas) != 1 {
+		t.Fatalf("metas = %+v, %v", metas, err)
+	}
+	if _, err := connect(t, fakeSource{err: errors.New("down")}).ListMeta(context.Background(), ""); err == nil {
+		t.Fatal("a failing source listed metadata")
+	}
 }
 
 func connect(t *testing.T, src Source) *Store {
@@ -80,9 +111,6 @@ func TestChildStoreReadsAndNeverWrites(t *testing.T) {
 	}
 	if st.SetMeta(ctx, "p", meta.Meta{}) == nil || st.SetVersioned(ctx, "p", 1, nil) == nil || st.DeleteVersioned(ctx, "p", 1) == nil {
 		t.Fatal("versioned writes were accepted")
-	}
-	if _, err := st.ListMeta(ctx, ""); err == nil {
-		t.Fatal("ListMeta")
 	}
 	if _, err := st.GetVersioned(ctx, "p", 1); err == nil {
 		t.Fatal("GetVersioned")

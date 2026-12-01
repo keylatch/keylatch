@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -131,3 +132,4 @@ func (fakeSource) Get(_ context.Context, p string) ([]byte, backend.Meta, error)
 }
 
 func (fakeSource) List(context.Context, string) ([]backend.Entry, error) { return nil, nil }
+func (fakeSource) ExpiresAt(context.Context, string) (*time.Time, error) { return nil, nil }

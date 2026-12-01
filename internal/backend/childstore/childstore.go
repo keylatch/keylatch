@@ -1,7 +1,7 @@
 // Package childstore lets a verb the broker runs for a user read that user's
 // partition without holding any key. The broker passes the child one end of a
 // socket pair on a fixed descriptor and answers reads from its own store; the
-// child can read and list, never write or delete.
+// child can read and list, with each secret's expiry, never write or delete.
 package childstore
 
 import (
@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/vault/meta"
@@ -50,10 +51,12 @@ func descriptorFrom(raw string) (int, bool) {
 // ErrReadOnly is returned for a write through a child's store.
 var ErrReadOnly = errors.New("childstore: the broker store is read-only here; writes go through the broker")
 
-// Source is what the broker answers reads from.
+// Source is what the broker answers reads from. ExpiresAt is when the
+// credential at a path expires, nil when none was recorded; it reads no value.
 type Source interface {
 	Get(ctx context.Context, path string) ([]byte, backend.Meta, error)
 	List(ctx context.Context, prefix string) ([]backend.Entry, error)
+	ExpiresAt(ctx context.Context, path string) (*time.Time, error)
 }
 
 type request struct {
@@ -69,6 +72,7 @@ type reply struct {
 	Value    []byte          `json:"value,omitempty"`
 	Meta     backend.Meta    `json:"meta,omitempty"`
 	Entries  []backend.Entry `json:"entries,omitempty"`
+	Metas    []meta.Meta     `json:"metas,omitempty"`
 }
 
 // Serve answers requests on conn until it closes or ctx ends.
@@ -131,6 +135,20 @@ func answer(ctx context.Context, src Source, req request) reply {
 			return failure(err)
 		}
 		return reply{OK: true, Entries: es}
+	case "list_meta":
+		es, err := src.List(ctx, req.Prefix)
+		if err != nil {
+			return failure(err)
+		}
+		metas := make([]meta.Meta, 0, len(es))
+		for _, e := range es {
+			at, err := src.ExpiresAt(ctx, e.Path)
+			if err != nil {
+				return failure(err)
+			}
+			metas = append(metas, meta.Meta{Path: e.Path, Backend: "broker", CurrentVersion: e.Version, ExpiresAt: at})
+		}
+		return reply{OK: true, Metas: metas}
 	}
 	return reply{Error: "unknown operation"}
 }
@@ -227,8 +245,15 @@ func (*Store) GetMeta(context.Context, string) (meta.Meta, error) {
 	return meta.Meta{}, backend.ErrNotSupported
 }
 func (*Store) SetMeta(context.Context, string, meta.Meta) error { return backend.ErrNotSupported }
-func (*Store) ListMeta(context.Context, string) ([]meta.Meta, error) {
-	return nil, backend.ErrNotSupported
+
+// ListMeta lists the path, version and expiry of each secret under prefix:
+// value-free metadata, which the verbs the broker runs show.
+func (s *Store) ListMeta(_ context.Context, prefix string) ([]meta.Meta, error) {
+	rep, err := s.roundTrip(request{Op: "list_meta", Prefix: prefix})
+	if err != nil {
+		return nil, err
+	}
+	return rep.Metas, nil
 }
 func (*Store) GetVersioned(context.Context, string, int) ([]byte, error) {
 	return nil, backend.ErrNotSupported

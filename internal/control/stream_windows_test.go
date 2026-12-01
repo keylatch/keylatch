@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/childstore"
@@ -24,6 +25,7 @@ func (canarySource) Get(context.Context, string) ([]byte, backend.Meta, error) {
 }
 
 func (canarySource) List(context.Context, string) ([]backend.Entry, error) { return nil, nil }
+func (canarySource) ExpiresAt(context.Context, string) (*time.Time, error) { return nil, nil }
 
 // TestStoreHandleChild is the process the tests below start: it reads one value
 // through the handle named in the environment and prints the outcome.
