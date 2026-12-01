@@ -20,12 +20,15 @@ var (
 	keyText = hex.EncodeToString(bytes.Repeat([]byte{7}, 32))
 )
 
-func useKeystore(t *testing.T, f *oskeystoretest.Fake) {
+// useKeystore serves f as the plain store and returns the fake that serves as the password-on-read store.
+func useKeystore(t *testing.T, f *oskeystoretest.Fake) *oskeystoretest.Fake {
 	t.Helper()
-	prev, prevConfirm := openOSKeystore, vaultIdentityConfirm
+	protected := oskeystoretest.NewPromptFake()
+	prev, prevPrompt := openOSKeystore, openPasswordPromptStore
 	openOSKeystore = func() (oskeystore.Store, error) { return f, nil }
-	vaultIdentityConfirm = func(context.Context, string) error { return nil }
-	t.Cleanup(func() { openOSKeystore, vaultIdentityConfirm = prev, prevConfirm })
+	openPasswordPromptStore = func() (oskeystore.Store, error) { return protected, nil }
+	t.Cleanup(func() { openOSKeystore, openPasswordPromptStore = prev, prevPrompt })
+	return protected
 }
 
 func setItem(t *testing.T, f *oskeystoretest.Fake, service, account, value string) {
@@ -121,18 +124,18 @@ func TestMigrateLegacyKeychain(t *testing.T) {
 	f := oskeystoretest.NewFake()
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, vault, keyText)
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
-	useKeystore(t, f)
-	confirmed := 0
-	vaultIdentityConfirm = func(context.Context, string) error { confirmed++; return nil }
+	protected := useKeystore(t, f)
 
 	moved, err := MigrateLegacyKeychain(bg, f)
 	require.NoError(t, err)
 	assert.Equal(t, 2, moved)
-	assert.Equal(t, 1, confirmed)
-	_, err = f.Get(bg, oskeystore.ServiceVaultIdentity, vault)
+	assert.Equal(t, 1, protected.Prompts(), "one read-back of the protected item")
+	_, err = protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, vault)
 	require.NoError(t, err)
+	_, err = f.Get(bg, oskeystore.ServiceProtectedVaultIdentity, vault)
+	assert.ErrorIs(t, err, oskeystore.ErrNotFound, "the identity never lands in the plain store")
 	_, err = f.Get(bg, kekItem.Service, kekItem.Account)
-	require.NoError(t, err)
+	require.NoError(t, err, "the file key stays in the plain store")
 	left, err := f.List(bg, oskeystore.LegacyServiceVaultKEK)
 	require.NoError(t, err)
 	assert.Empty(t, left)
@@ -140,19 +143,36 @@ func TestMigrateLegacyKeychain(t *testing.T) {
 	moved, err = MigrateLegacyKeychain(bg, f)
 	require.NoError(t, err)
 	assert.Zero(t, moved)
-	assert.Equal(t, 1, confirmed, "nothing to confirm when nothing is left")
 }
 
-func TestMigrateLegacyKeychain_RefusedConfirmationMovesNoIdentity(t *testing.T) {
+func TestMigrateLegacyKeychain_DeniedPromptKeepsTheOldIdentityAndDropsTheCopy(t *testing.T) {
 	const vault = "vault-0123456789abcdef"
 	f := oskeystoretest.NewFake()
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, vault, keyText)
-	useKeystore(t, f)
-	vaultIdentityConfirm = func(context.Context, string) error { return errors.New("declined") }
+	protected := useKeystore(t, f)
+	protected.DenyPrompts(true)
 
 	moved, err := MigrateLegacyKeychain(bg, f)
-	require.ErrorContains(t, err, "declined")
+	require.ErrorIs(t, err, oskeystore.ErrDenied)
 	assert.Zero(t, moved)
+	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, vault)
+	assert.NoError(t, err)
+	held, err := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
+	require.NoError(t, err)
+	assert.Empty(t, held)
+}
+
+func TestMigrateLegacyKeychain_NoProtectedStoreLeavesTheIdentity(t *testing.T) {
+	const vault = "vault-0123456789abcdef"
+	f := oskeystoretest.NewFake()
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, vault, keyText)
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
+	useKeystore(t, f)
+	openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "none"} }
+
+	moved, err := MigrateLegacyKeychain(bg, f)
+	require.ErrorIs(t, err, oskeystore.ErrUnavailable)
+	assert.Equal(t, 1, moved, "the file key still moves")
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, vault)
 	assert.NoError(t, err)
 }
@@ -252,4 +272,100 @@ func TestMigrateLegacyKeychain_AppearedEqualItemRemovesTheOldOne(t *testing.T) {
 	assert.Equal(t, 1, moved)
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, "keylatch")
 	assert.ErrorIs(t, err, oskeystore.ErrNotFound)
+}
+
+func TestProtectVaultIdentities(t *testing.T) {
+	const (
+		plainOnly = "vault-0000000000000001"
+		sameBoth  = "vault-0000000000000002"
+		diffBoth  = "vault-0000000000000003"
+		legacy    = "vault-0000000000000004"
+		weak      = "vault-0000000000000005"
+	)
+	other := hex.EncodeToString(bytes.Repeat([]byte{9}, 32))
+	f := oskeystoretest.NewFake()
+	protected := useKeystore(t, f)
+	for _, a := range []string{plainOnly, sameBoth, diffBoth} {
+		setItem(t, f, oskeystore.ServiceVaultIdentity, a, keyText)
+	}
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, legacy, keyText)
+	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
+	require.NoError(t, protected.Set(bg, oskeystore.ServiceProtectedVaultIdentity, sameBoth, []byte(keyText)))
+	require.NoError(t, protected.Set(bg, oskeystore.ServiceProtectedVaultIdentity, diffBoth, []byte(other)))
+	require.NoError(t, protected.Set(bg, oskeystore.ServiceProtectedVaultIdentity, weak, []byte(keyText)))
+	protected.SetProtection(oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: weak}, oskeystore.ProtectionWeakened)
+
+	done, err := ProtectVaultIdentities(bg)
+	require.ErrorContains(t, err, "differs")
+	assert.Equal(t, 4, done, "plain moved, legacy moved, equal duplicate removed, weakened re-created")
+
+	for _, a := range []string{plainOnly, sameBoth, legacy, weak} {
+		got, err := protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, a)
+		require.NoError(t, err, a)
+		assert.Equal(t, keyText, string(got), a)
+	}
+	got, _ := protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, diffBoth)
+	assert.Equal(t, other, string(got), "a differing protected item is never overwritten")
+	left, err := f.List(bg, oskeystore.ServiceVaultIdentity)
+	require.NoError(t, err)
+	assert.Equal(t, []string{diffBoth}, left, "only the differing plain copy is kept")
+	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, "keylatch")
+	assert.NoError(t, err, "a file key is not a vault identity")
+	p, err := oskeystore.ProtectionOf(bg, protected, oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: weak})
+	require.NoError(t, err)
+	assert.Equal(t, oskeystore.ProtectionPasswordOnRead, p)
+
+	done, err = ProtectVaultIdentities(bg)
+	require.ErrorContains(t, err, "differs")
+	assert.Zero(t, done)
+}
+
+func TestProtectVaultIdentities_Failures(t *testing.T) {
+	t.Run("no plain store", func(t *testing.T) {
+		useKeystore(t, oskeystoretest.NewFake())
+		openOSKeystore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "none"} }
+		_, err := ProtectVaultIdentities(bg)
+		require.ErrorIs(t, err, oskeystore.ErrUnavailable)
+	})
+	t.Run("no protected store", func(t *testing.T) {
+		useKeystore(t, oskeystoretest.NewFake())
+		openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "none"} }
+		_, err := ProtectVaultIdentities(bg)
+		require.ErrorIs(t, err, oskeystore.ErrUnavailable)
+	})
+	t.Run("denied prompt keeps the plain identity", func(t *testing.T) {
+		f := oskeystoretest.NewFake()
+		protected := useKeystore(t, f)
+		protected.DenyPrompts(true)
+		setItem(t, f, oskeystore.ServiceVaultIdentity, "vault-0000000000000001", keyText)
+		done, err := ProtectVaultIdentities(bg)
+		require.ErrorIs(t, err, oskeystore.ErrDenied)
+		assert.Zero(t, done)
+		_, err = f.Get(bg, oskeystore.ServiceVaultIdentity, "vault-0000000000000001")
+		assert.NoError(t, err)
+	})
+	t.Run("listing fails", func(t *testing.T) {
+		f := oskeystoretest.NewFake()
+		useKeystore(t, f)
+		f.FailNext("list", errors.New("boom"))
+		f.FailNext("list", errors.New("boom"))
+		_, err := ProtectVaultIdentities(bg)
+		require.ErrorContains(t, err, "boom")
+	})
+	t.Run("listing the protected items fails", func(t *testing.T) {
+		protected := useKeystore(t, oskeystoretest.NewFake())
+		protected.FailNext("list", errors.New("boom"))
+		_, err := ProtectVaultIdentities(bg)
+		require.ErrorContains(t, err, "boom")
+	})
+	t.Run("re-creating a weakened item fails", func(t *testing.T) {
+		protected := useKeystore(t, oskeystoretest.NewFake())
+		it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000001"}
+		require.NoError(t, protected.Set(bg, it.Service, it.Account, []byte(keyText)))
+		protected.SetProtection(it, oskeystore.ProtectionWeakened)
+		protected.FailNext("get", errors.New("boom"))
+		done, err := ProtectVaultIdentities(bg)
+		require.ErrorContains(t, err, "boom")
+		assert.Zero(t, done)
+	})
 }

@@ -5,90 +5,137 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
-	"github.com/keylatch/keylatch/internal/presence"
 )
 
-// openOSKeystore is replaced in tests.
-var openOSKeystore = oskeystore.Default
+// openOSKeystore and openPasswordPromptStore are replaced in tests.
+var (
+	openOSKeystore          = oskeystore.Default
+	openPasswordPromptStore = oskeystore.PasswordPromptStore
+)
+
+const (
+	// A denied read of an item that exists: cancelled, wrong password, or no session to ask in.
+	msgPasswordNeeded = "the vault identity needs the login keychain password, typed at this Mac; it cannot be asked over SSH: " +
+		"open the vault once at the Mac, or move the key with `keylatch config keys rotate --to passphrase` from there"
+	// A denied move into the protected item: the old copy is kept and nothing is returned from it.
+	msgNotYetProtected = "the vault identity is not yet protected by macOS; run any keylatch command once at the Mac, " +
+		"or `keylatch doctor --fix` from Terminal there"
+)
 
 // osIdentityStore keeps the vault identity as one OS keychain item per account,
 // stored as the hex text earlier releases wrote.
 type osIdentityStore struct {
-	store oskeystore.Store
-	name  string
-	// confirm runs before an identity this process did not store is read.
-	confirm func(ctx context.Context, account string) error
+	store   oskeystore.Store
+	name    string
+	service string
 	// legacy lists the items older releases kept this account in.
-	legacy func(store oskeystore.Store, account string) []oskeystore.Legacy
+	legacy func(account string) []oskeystore.Legacy
+	// prompting: every read of store asks for a password, so a value read is kept for the process
+	// and a denied read gets a message that says what to do.
+	prompting bool
 
-	mu     sync.Mutex
-	stored map[string]bool
+	mu    sync.Mutex
+	cache map[string][]byte
 }
 
-func newOSIdentityStore(name string, confirm func(context.Context, string) error, legacy func(oskeystore.Store, string) []oskeystore.Legacy) IdentityStore {
+func newSecretServiceIdentityStore() IdentityStore {
 	store, err := openOSKeystore()
 	if err != nil {
 		return nil
 	}
-	return &osIdentityStore{store: store, name: name, confirm: confirm, legacy: legacy, stored: map[string]bool{}}
+	return &osIdentityStore{store: store, name: "secret-service", service: oskeystore.ServiceVaultIdentity}
+}
+
+// newMacIdentityStore keeps identities in the login keychain behind the keychain password. Either store
+// being unavailable gives nil, which leads to the passphrase identity.
+func newMacIdentityStore() IdentityStore {
+	plain, err := openOSKeystore()
+	if err != nil {
+		return nil
+	}
+	protected, err := openPasswordPromptStore()
+	if err != nil {
+		return nil
+	}
+	return &osIdentityStore{
+		store:     protected,
+		name:      "macos-keychain",
+		service:   oskeystore.ServiceProtectedVaultIdentity,
+		legacy:    func(account string) []oskeystore.Legacy { return macOSLegacyIdentities(plain, account) },
+		prompting: true,
+		cache:     map[string][]byte{},
+	}
 }
 
 func (s *osIdentityStore) Name() string { return s.name }
 
 func (s *osIdentityStore) item(account string) oskeystore.Item {
-	return oskeystore.Item{Service: oskeystore.ServiceVaultIdentity, Account: account}
+	return oskeystore.Item{Service: s.service, Account: account}
 }
 
-// confirmVaultIdentity asks for Touch ID or the account password; the keychain itself cannot enforce
-// presence on a file-based item, so the check runs here before every read of an identity.
-func confirmVaultIdentity(ctx context.Context, account string) error {
-	err := presence.Platform(ctx, presence.ActionVaultIdentity, "Use the Keylatch vault identity "+account)
-	if errors.Is(err, presence.ErrUnavailable) {
-		return errors.New("the vault identity needs Touch ID or the account password in the macOS login session")
+// macOSLegacyIdentities lists where earlier releases kept an identity: the plain login keychain item
+// of the previous layout, the one the security tool wrote, then the data protection keychain.
+func macOSLegacyIdentities(plain oskeystore.Store, account string) []oskeystore.Legacy {
+	old := oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: account}
+	return []oskeystore.Legacy{
+		{Store: plain, Item: oskeystore.Item{Service: oskeystore.ServiceVaultIdentity, Account: account}},
+		{Store: plain, Item: old},
+		{Store: oskeystore.DataProtectionLegacy(), Item: old},
 	}
-	return err
-}
-
-// macOSLegacyIdentities lists where earlier releases kept an identity: the login keychain item the
-// security tool wrote, then the data protection keychain.
-func macOSLegacyIdentities(store oskeystore.Store, account string) []oskeystore.Legacy {
-	item := oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: account}
-	return []oskeystore.Legacy{{Store: store, Item: item}, {Store: oskeystore.DataProtectionLegacy(), Item: item}}
 }
 
 func (s *osIdentityStore) legacies(account string) []oskeystore.Legacy {
 	if s.legacy == nil {
 		return nil
 	}
-	return s.legacy(s.store, account)
+	return s.legacy(account)
 }
 
 func (s *osIdentityStore) Load(account string) ([]byte, error) {
 	if err := validAccount(account); err != nil {
 		return nil, err
 	}
+	// Held across the read so concurrent loads share one prompt.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if held, ok := s.cache[account]; ok {
+		return slices.Clone(held), nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
-	s.mu.Lock()
-	ours := s.stored[account]
-	s.mu.Unlock()
-	if !ours && s.confirm != nil {
-		if err := s.confirm(ctx, account); err != nil {
-			return nil, err
-		}
-	}
 	text, err := oskeystore.GetOrMigrate(ctx, s.store, s.item(account), s.legacies(account)...)
 	defer zero(text)
 	if err != nil {
 		if errors.Is(err, oskeystore.ErrNotFound) {
 			return nil, ErrIdentityNotFound
 		}
-		return nil, fmt.Errorf("%s: %w", s.name, err)
+		return nil, s.loadError(ctx, account, err)
 	}
-	return decodeIdentity(text)
+	identity, err := decodeIdentity(text)
+	if err != nil {
+		return nil, err
+	}
+	if s.prompting {
+		s.cache[account] = slices.Clone(identity)
+	}
+	return identity, nil
+}
+
+// loadError explains a denied read. The item existing means the password was refused or cannot be
+// asked; the item missing means moving an older copy into it failed, and that copy is still in place.
+func (s *osIdentityStore) loadError(ctx context.Context, account string, err error) error {
+	if !s.prompting || !errors.Is(err, oskeystore.ErrDenied) {
+		return fmt.Errorf("%s: %w", s.name, err)
+	}
+	msg := msgPasswordNeeded
+	if errors.Is(oskeystore.Readable(ctx, s.store, s.item(account)), oskeystore.ErrNotFound) {
+		msg = msgNotYetProtected
+	}
+	return fmt.Errorf("%s: %w: %s", s.name, err, msg)
 }
 
 func (s *osIdentityStore) Store(account string, identity []byte) error {
@@ -99,12 +146,9 @@ func (s *osIdentityStore) Store(account string, identity []byte) error {
 	defer zero(text)
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
-	if err := s.store.Set(ctx, oskeystore.ServiceVaultIdentity, account, text); err != nil {
+	if err := s.store.Set(ctx, s.service, account, text); err != nil {
 		return fmt.Errorf("%s: %w", s.name, err)
 	}
-	s.mu.Lock()
-	s.stored[account] = true
-	s.mu.Unlock()
 	return nil
 }
 
@@ -127,11 +171,12 @@ func (s *osIdentityStore) Delete(account string) error {
 		}
 		found = true
 	}
+	s.mu.Lock()
+	zero(s.cache[account])
+	delete(s.cache, account)
+	s.mu.Unlock()
 	if !found {
 		return ErrIdentityNotFound
 	}
-	s.mu.Lock()
-	delete(s.stored, account)
-	s.mu.Unlock()
 	return nil
 }

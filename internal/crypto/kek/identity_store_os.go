@@ -21,9 +21,9 @@ func DefaultIdentityStore() IdentityStore {
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return newOSIdentityStore("macos-keychain", confirmVaultIdentity, macOSLegacyIdentities)
+		return newMacIdentityStore()
 	case "linux", "freebsd", "openbsd", "netbsd":
-		return newOSIdentityStore("secret-service", nil, nil)
+		return newSecretServiceIdentityStore()
 	case "windows":
 		return platformIdentityStore()
 	}

@@ -146,39 +146,3 @@ func TestNoEnvOverride(t *testing.T) {
 		}
 	}
 }
-
-type platformStub struct{ err error }
-
-func (platformStub) Name() string { return "stub" }
-func (p platformStub) Confirm(context.Context, presence.Action, string) error {
-	return p.err
-}
-
-func TestPlatformRunsOnlyThePlatformMethod(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		name    string
-		r       *presence.Requirer
-		wantErr error
-	}{
-		{"approved without a terminal", &presence.Requirer{Platform: platformStub{}, Terminal: func() bool { return false }}, nil},
-		{"no method", &presence.Requirer{}, presence.ErrUnavailable},
-		{"method unavailable", &presence.Requirer{Platform: platformStub{err: presence.ErrUnavailable}}, presence.ErrUnavailable},
-		{"refused", &presence.Requirer{Platform: platformStub{err: errors.New("cancelled")}}, presence.ErrDenied},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			restore := presence.SetDefault(tc.r)
-			defer restore()
-			err := presence.Platform(ctx, presence.ActionVaultIdentity, "Use the identity")
-			if tc.wantErr == nil {
-				if err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("err = %v, want %v", err, tc.wantErr)
-			}
-		})
-	}
-}
