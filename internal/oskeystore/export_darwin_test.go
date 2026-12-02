@@ -22,3 +22,6 @@ func UsesDefaultKeychain(s Store) bool {
 	}
 	return s.(*loginKeychain).keychain == nil
 }
+
+// DisableUserInteraction makes keychain calls of this process fail instead of showing a dialog.
+var DisableUserInteraction = disableUserInteraction

@@ -11,12 +11,37 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
 	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
 )
+
+// No test of this package may wait on a dialog: a call that would prompt fails with errSecInteractionNotAllowed.
+func init() {
+	if os.Getenv("KEYLATCH_TEST_MACOS_KEYCHAIN") == "1" && os.Getenv("KEYLATCH_TEST_MACOS_INTERACTIVE") != "1" {
+		if err := oskeystore.DisableUserInteraction(); err != nil {
+			panic(err)
+		}
+	}
+}
+
+// runChild runs a helper process for at most a minute; a child that outlives it was waiting on a prompt.
+func runChild(t *testing.T, name string, args ...string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatalf("%s did not finish within a minute: a keychain prompt was probably waiting", filepath.Base(name))
+	}
+	require.NoError(t, err, string(out))
+	return out
+}
 
 // The tests create a keychain file of their own; they never read or write the login keychain.
 func openThrowaway(t *testing.T) (oskeystore.Store, string) {
@@ -61,11 +86,8 @@ func TestMacOSKeychainReadableIsSilentForOwnItems(t *testing.T) {
 func foreignStatus(t *testing.T, mode, keychain string, it oskeystore.Item) int {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "foreignreader")
-	build := exec.Command("go", "build", "-o", bin, "./testdata/foreignreader")
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
-	out, err = exec.Command(bin, mode, keychain, it.Service, it.Account).Output()
-	require.NoError(t, err)
+	runChild(t, "go", "build", "-o", bin, "./testdata/foreignreader")
+	out := runChild(t, bin, mode, keychain, it.Service, it.Account)
 	status, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	require.NoError(t, err)
 	return status
@@ -141,6 +163,20 @@ func TestMacOSPasswordPromptSetNeverOverwritesAnItem(t *testing.T) {
 	got, err := plain.Get(ctx, it.Service, it.Account)
 	require.NoError(t, err)
 	require.Equal(t, []byte("old"), got)
+
+}
+
+// Reown reads the new item back, which is a password prompt: a person at a Mac runs this one with
+// KEYLATCH_TEST_MACOS_INTERACTIVE=1 and types the keychain password of the throwaway keychain.
+func TestMacOSReownMakesAnItemPasswordOnReadInteractive(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_MACOS_INTERACTIVE") != "1" {
+		t.Skip("set KEYLATCH_TEST_MACOS_INTERACTIVE=1 and KEYLATCH_TEST_MACOS_KEYCHAIN=1 at a Mac to answer the prompt")
+	}
+	plain, _ := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "swap"}
+	require.NoError(t, plain.Set(ctx, it.Service, it.Account, []byte("old")))
 
 	// Re-creating through the staging copy is how an item changes its access list.
 	require.NoError(t, oskeystore.Reown(ctx, s, it))

@@ -27,6 +27,11 @@ static int klCreateKeychain(const char *path, const char *password, void **keych
 	return 0;
 }
 
+// Makes every later call of this process fail with errSecInteractionNotAllowed instead of showing a dialog.
+static int klDisableUserInteraction(void) {
+	return (int)SecKeychainSetUserInteractionAllowed(false);
+}
+
 static int klDeleteKeychain(void *keychain) {
 	OSStatus status = SecKeychainDelete((SecKeychainRef)keychain);
 	CFRelease((CFTypeRef)keychain);
@@ -62,4 +67,12 @@ func promptStoreOn(s Store) Store {
 // promptStoreWithoutGUI is promptStoreOn for a session that cannot show a dialog.
 func promptStoreWithoutGUI(s Store) Store {
 	return &passwordPromptKeychain{loginKeychain: *s.(*loginKeychain), graphic: func() bool { return false }}
+}
+
+// disableUserInteraction keeps every keychain call of a test process from waiting on a dialog nobody answers.
+func disableUserInteraction() error {
+	if status := int(C.klDisableUserInteraction()); status != 0 {
+		return fmt.Errorf("disable keychain user interaction: OSStatus %d", status)
+	}
+	return nil
 }
