@@ -2,6 +2,7 @@ package kek
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,8 +21,7 @@ var (
 
 const (
 	// A denied read of an item that exists: cancelled, wrong password, or no session to ask in.
-	msgPasswordNeeded = "the vault identity needs the login keychain password, typed at this Mac; it cannot be asked over SSH: " +
-		"open the vault once at the Mac, or move the key with `keylatch config keys rotate --to passphrase` from there"
+	msgPasswordNeeded = "the vault identity needs the login keychain password, typed at this Mac; it cannot be asked over SSH: " + oskeystore.SSHAdvice
 	// A denied move into the protected item: the old copy is kept and nothing is returned from it.
 	msgNotYetProtected = "the vault identity is not yet protected by macOS; run `keylatch doctor --fix` from Terminal at the Mac"
 	// An item at the protected service that macOS would release without the password: never read.
@@ -118,43 +118,145 @@ func (s *osIdentityStore) legacies(account string) []oskeystore.Legacy {
 	return s.legacy(account)
 }
 
+// Load returns the identity. An old-format copy is returned where it is, never moved: nothing is written
+// into the protected item until a vault has opened with the value (see VaultIdentity.KEK).
 func (s *osIdentityStore) Load(account string) ([]byte, error) {
+	identity, pending, err := s.loadForOpen(account)
+	pending.discard()
+	return identity, err
+}
+
+// loadForOpen is Load that also returns the pending move of an old-format copy; nil when the identity
+// came from the protected item.
+func (s *osIdentityStore) loadForOpen(account string) ([]byte, *pendingMove, error) {
 	if err := validAccount(account); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	heldIdentities.Lock()
 	defer heldIdentities.Unlock()
 	if s.prompting {
 		if held, ok := heldIdentities.byAccount[account]; ok {
-			return slices.Clone(held), nil
+			return slices.Clone(held), nil, nil
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
 	if s.prompting {
 		if err := s.requireProtected(ctx, account); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	text, kept, err := oskeystore.GetOrMigrateKept(ctx, s.store, s.item(account), s.legacies(account)...)
-	defer zero(text)
-	if kept != nil {
-		warnLegacyKept(kept)
+	item := s.item(account)
+	text, err := s.store.Get(ctx, item.Service, item.Account)
+	var old oskeystore.Legacy
+	fromOld := false
+	if errors.Is(err, oskeystore.ErrNotFound) {
+		text, old, err = s.readOld(ctx, account)
+		fromOld = err == nil
 	}
 	if err != nil {
+		zero(text)
 		if errors.Is(err, oskeystore.ErrNotFound) {
-			return nil, ErrIdentityNotFound
+			return nil, nil, ErrIdentityNotFound
 		}
-		return nil, s.loadError(ctx, account, err)
+		return nil, nil, s.loadError(ctx, account, err)
 	}
 	identity, err := decodeIdentity(text)
 	if err != nil {
-		return nil, err
+		zero(text)
+		return nil, nil, err
 	}
+	if fromOld {
+		return identity, &pendingMove{store: s, account: account, from: old, text: text}, nil
+	}
+	zero(text)
 	if s.prompting {
 		heldIdentities.byAccount[account] = slices.Clone(identity)
 	}
-	return identity, nil
+	return identity, nil, nil
+}
+
+// readOld reads the first old-format copy that exists, without writing anywhere.
+func (s *osIdentityStore) readOld(ctx context.Context, account string) ([]byte, oskeystore.Legacy, error) {
+	for _, l := range s.legacies(account) {
+		v, err := l.Store.Get(ctx, l.Item.Service, l.Item.Account)
+		if errors.Is(err, oskeystore.ErrNotFound) {
+			continue
+		}
+		return v, l, err
+	}
+	return nil, oskeystore.Legacy{}, oskeystore.ErrNotFound
+}
+
+// pendingMove is an old-format identity copy that is still to be moved into the protected item once a
+// vault has opened with exactly its bytes.
+type pendingMove struct {
+	mu      sync.Mutex
+	store   *osIdentityStore
+	account string
+	from    oskeystore.Legacy
+	text    []byte
+}
+
+// discard zeroes the copy without moving it; safe on nil.
+func (p *pendingMove) discard() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	zero(p.text)
+	p.text = nil
+}
+
+// confirm moves the copy, once: create-only, read back and compare, then delete the old copy only while
+// it still holds the same bytes. A failure is a warning, never an error, and leaves the old copy.
+func (p *pendingMove) confirm() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.text == nil {
+		return
+	}
+	defer func() { zero(p.text); p.text = nil }()
+	if err := p.move(); err != nil {
+		slog.Warn("the vault opened, but its identity could not be moved into the protected keychain item; the old copy was kept; "+
+			"run `keylatch doctor --fix` from Terminal at the Mac", "error", err)
+	}
+}
+
+func (p *pendingMove) move() error {
+	s := p.store
+	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
+	defer cancel()
+	target := s.item(p.account)
+	if err := (createOnly{Store: s.store}).Set(ctx, target.Service, target.Account, p.text); err != nil {
+		if errors.Is(err, errTargetAppeared) || errors.Is(err, oskeystore.ErrExists) {
+			return nil // another process protected it first; its value is not overwritten
+		}
+		return err
+	}
+	back, err := s.store.Get(ctx, target.Service, target.Account)
+	if err != nil {
+		_ = s.store.Delete(ctx, target.Service, target.Account)
+		return fmt.Errorf("read back %s: %w", target.Service, err)
+	}
+	defer zero(back)
+	if subtle.ConstantTimeCompare(p.text, back) != 1 {
+		_ = s.store.Delete(ctx, target.Service, target.Account)
+		return fmt.Errorf("read back of %s differs from the value written", target.Service)
+	}
+	if identity, err := decodeIdentity(p.text); err == nil && s.prompting {
+		heldIdentities.Lock()
+		heldIdentities.byAccount[p.account] = identity
+		heldIdentities.Unlock()
+	}
+	if err := oskeystore.DeleteIfUnchanged(ctx, p.from.Store, p.from.Item, p.text); err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
+		warnLegacyKept(err)
+	}
+	return nil
 }
 
 // requireProtected refuses to read an item macOS would release without the keychain password: a default or

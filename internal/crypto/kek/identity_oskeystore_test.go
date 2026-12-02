@@ -161,10 +161,29 @@ func TestMacIdentityStore_DeniedReadSaysWhatToDo(t *testing.T) {
 	assert.ErrorContains(t, err, "login keychain password, typed at this Mac")
 	assert.ErrorContains(t, err, "cannot be asked over SSH")
 	assert.ErrorContains(t, err, "config keys rotate --to passphrase")
+	assert.ErrorContains(t, err, oskeystore.SSHAdvice)
 	assert.NotErrorIs(t, err, ErrIdentityNotFound)
 }
 
-func TestMacIdentityStore_MovesEachLegacySourceOnce(t *testing.T) {
+// openingVault returns a vault identity whose reference names account and a keyring wrapped under wrapWith,
+// so unwrapping through the KEK it returns is the vault opening.
+func openingVault(t *testing.T, s IdentityStore, account string, wrapWith []byte) (VaultIdentity, []byte, []byte) {
+	t.Helper()
+	v := VaultIdentity{Path: t.TempDir() + "/identity", Store: s}
+	require.NoError(t, writeFileAtomic(v.RefPath(), []byte(`{"store":"`+s.Name()+`","account":"`+account+`"}`)))
+	salt := bytes.Repeat([]byte{5}, 32)
+	signer, err := IdentityKEK(wrapWith, salt)
+	require.NoError(t, err)
+	wrapped, err := signer.Wrap(bytes.Repeat([]byte{3}, 32))
+	require.NoError(t, err)
+	return v, salt, wrapped
+}
+
+func protectedItem(account string) oskeystore.Item {
+	return oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: account}
+}
+
+func TestMacIdentityStore_LoadReturnsAnOldCopyWithoutMovingIt(t *testing.T) {
 	const account = "vault-01"
 	for name, old := range map[string]oskeystore.Item{
 		"plain identity item": {Service: oskeystore.ServiceVaultIdentity, Account: account},
@@ -178,18 +197,162 @@ func TestMacIdentityStore_MovesEachLegacySourceOnce(t *testing.T) {
 			got, err := s.Load(account)
 			require.NoError(t, err)
 			assert.Equal(t, idBytes(9), got)
-			_, err = plain.Get(bg, old.Service, old.Account)
-			require.ErrorIs(t, err, oskeystore.ErrNotFound)
-			assert.Equal(t, 1, protected.Prompts(), "the read-back is the only prompt")
-			p, err := oskeystore.ProtectionOf(bg, protected, oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: account})
+			assert.ErrorIs(t, protected.Readable(bg, protectedItem(account).Service, account), oskeystore.ErrNotFound, "nothing is written into the protected item")
+			raw, err := plain.Get(bg, old.Service, old.Account)
 			require.NoError(t, err)
-			assert.Equal(t, oskeystore.ProtectionPasswordOnRead, p)
-
-			_, err = s.Load(account)
-			require.NoError(t, err)
-			assert.Equal(t, 1, protected.Prompts())
+			assert.Equal(t, idText(9), string(raw), "the old copy stays")
+			assert.Zero(t, protected.Prompts())
 		})
 	}
+}
+
+func TestMacIdentityStore_OldCopyMovesOnlyAfterTheVaultOpens(t *testing.T) {
+	const account = "vault-01"
+	for name, old := range map[string]oskeystore.Item{
+		"plain identity item": {Service: oskeystore.ServiceVaultIdentity, Account: account},
+		"security tool item":  {Service: oskeystore.LegacyServiceVaultKEK, Account: account},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain := oskeystoretest.NewFake()
+			setItem(t, plain, old.Service, old.Account, idText(9))
+			s, protected := macStore(t, plain)
+			v, salt, wrapped := openingVault(t, s, account, idBytes(9))
+
+			k, err := v.KEK(salt)
+			require.NoError(t, err)
+			assert.ErrorIs(t, protected.Readable(bg, protectedItem(account).Service, account), oskeystore.ErrNotFound, "deriving the key moves nothing")
+
+			dek, err := k.Unwrap(wrapped)
+			require.NoError(t, err)
+			assert.Len(t, dek, 32)
+			back, err := protected.Get(bg, protectedItem(account).Service, account)
+			require.NoError(t, err)
+			assert.Equal(t, idText(9), string(back))
+			_, err = plain.Get(bg, old.Service, old.Account)
+			assert.ErrorIs(t, err, oskeystore.ErrNotFound, "the old copy goes after the move verified")
+			p, err := oskeystore.ProtectionOf(bg, protected, protectedItem(account))
+			require.NoError(t, err)
+			assert.Equal(t, oskeystore.ProtectionPasswordOnRead, p)
+			prompts := protected.Prompts()
+
+			_, err = k.Unwrap(wrapped)
+			require.NoError(t, err)
+			again, err := v.Load()
+			require.NoError(t, err)
+			assert.Equal(t, idBytes(9), again)
+			assert.Equal(t, prompts, protected.Prompts(), "moved once; the process holds the identity")
+		})
+	}
+}
+
+func TestMacIdentityStore_PlantedOldCopyThatDoesNotOpenTheVaultStaysUnprotected(t *testing.T) {
+	const account = "vault-01"
+	plain := oskeystoretest.NewFake()
+	setItem(t, plain, oskeystore.ServiceVaultIdentity, account, idText(0x66))
+	s, protected := macStore(t, plain)
+	v, salt, wrapped := openingVault(t, s, account, idBytes(9))
+
+	k, err := v.KEK(salt)
+	require.NoError(t, err)
+	_, err = k.Unwrap(wrapped)
+	require.Error(t, err)
+	ZeroKEK(k)
+
+	assert.ErrorIs(t, protected.Readable(bg, protectedItem(account).Service, account), oskeystore.ErrNotFound)
+	held, err := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
+	require.NoError(t, err)
+	assert.Empty(t, held)
+	raw, err := plain.Get(bg, oskeystore.ServiceVaultIdentity, account)
+	require.NoError(t, err)
+	assert.Equal(t, idText(0x66), string(raw), "the old copy is untouched")
+	assert.Zero(t, protected.Prompts())
+}
+
+func TestMacIdentityStore_MoveFailureAfterOpenIsNotFatal(t *testing.T) {
+	const account = "vault-01"
+	for name, arrange := range map[string]func(plain, protected *oskeystoretest.Fake){
+		"the protected write fails": func(_, protected *oskeystoretest.Fake) {
+			protected.FailNext("set", errors.New("no default keychain"))
+		},
+		"the read-back is denied": func(_, protected *oskeystoretest.Fake) {
+			protected.DenyPrompts(true)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain := oskeystoretest.NewFake()
+			setItem(t, plain, oskeystore.ServiceVaultIdentity, account, idText(9))
+			s, protected := macStore(t, plain)
+			v, salt, wrapped := openingVault(t, s, account, idBytes(9))
+
+			k, err := v.KEK(salt)
+			require.NoError(t, err)
+			arrange(plain, protected)
+			dek, err := k.Unwrap(wrapped)
+			require.NoError(t, err, "the vault still opens")
+			assert.Len(t, dek, 32)
+
+			raw, err := plain.Get(bg, oskeystore.ServiceVaultIdentity, account)
+			require.NoError(t, err)
+			assert.Equal(t, idText(9), string(raw), "the old copy is kept")
+			held, err := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
+			require.NoError(t, err)
+			assert.Empty(t, held, "an unverified protected copy is dropped")
+		})
+	}
+}
+
+func TestMacIdentityStore_MoveNeverOverwritesAnItemThatAppeared(t *testing.T) {
+	const account = "vault-01"
+	plain := oskeystoretest.NewFake()
+	setItem(t, plain, oskeystore.ServiceVaultIdentity, account, idText(9))
+	s, protected := macStore(t, plain)
+	v, salt, wrapped := openingVault(t, s, account, idBytes(9))
+	k, err := v.KEK(salt)
+	require.NoError(t, err)
+	require.NoError(t, protected.Set(bg, oskeystore.ServiceProtectedVaultIdentity, account, []byte(idText(2))))
+
+	_, err = k.Unwrap(wrapped)
+	require.NoError(t, err)
+	got, err := protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, account)
+	require.NoError(t, err)
+	assert.Equal(t, idText(2), string(got))
+	_, err = plain.Get(bg, oskeystore.ServiceVaultIdentity, account)
+	assert.NoError(t, err, "the old copy stays")
+}
+
+func TestMacIdentityStore_ProtectedItemIsUsedAsBefore(t *testing.T) {
+	const account = "vault-01"
+	plain := oskeystoretest.NewFake()
+	setItem(t, plain, oskeystore.ServiceVaultIdentity, account, idText(0x66))
+	s, protected := macStore(t, plain)
+	require.NoError(t, s.Store(account, idBytes(9)))
+	v, salt, wrapped := openingVault(t, s, account, idBytes(9))
+
+	k, err := v.KEK(salt)
+	require.NoError(t, err)
+	_, err = k.Unwrap(wrapped)
+	require.NoError(t, err)
+	raw, err := plain.Get(bg, oskeystore.ServiceVaultIdentity, account)
+	require.NoError(t, err)
+	assert.Equal(t, idText(0x66), string(raw), "an old copy next to a protected item is left to doctor")
+	got, err := protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, account)
+	require.NoError(t, err)
+	assert.Equal(t, idText(9), string(got))
+}
+
+func TestMacIdentityStore_DeniedReadOfAnOldCopyKeepsItAndSaysWhatToDo(t *testing.T) {
+	plain := oskeystoretest.NewFake()
+	setItem(t, plain, oskeystore.ServiceVaultIdentity, "vault-01", idText(9))
+	s, protected := macStore(t, plain)
+	plain.FailNext("get", oskeystore.ErrDenied)
+
+	got, err := s.Load("vault-01")
+	require.ErrorIs(t, err, oskeystore.ErrDenied)
+	assert.Nil(t, got)
+	assert.ErrorContains(t, err, "not yet protected by macOS")
+	_, err = plain.Get(bg, oskeystore.ServiceVaultIdentity, "vault-01")
+	assert.NoError(t, err, "the old item stays")
+	assert.ErrorIs(t, protected.Readable(bg, oskeystore.ServiceProtectedVaultIdentity, "vault-01"), oskeystore.ErrNotFound)
 }
 
 func TestMacIdentityStore_MovesTheDataProtectionItem(t *testing.T) {
@@ -204,39 +367,6 @@ func TestMacIdentityStore_MovesTheDataProtectionItem(t *testing.T) {
 	_, err := legacy[2].Store.Get(bg, legacy[2].Item.Service, legacy[2].Item.Account)
 	assert.ErrorIs(t, err, oskeystore.ErrNotFound, "no data protection keychain off macOS")
 	assert.Equal(t, oskeystore.LegacyServiceVaultKEK, legacy[2].Item.Service)
-}
-
-func TestMacIdentityStore_DeniedMoveKeepsTheOldItemAndReturnsNothing(t *testing.T) {
-	plain := oskeystoretest.NewFake()
-	setItem(t, plain, oskeystore.ServiceVaultIdentity, "vault-01", idText(9))
-	s, protected := macStore(t, plain)
-	protected.DenyPrompts(true)
-
-	got, err := s.Load("vault-01")
-	require.ErrorIs(t, err, oskeystore.ErrDenied)
-	assert.Nil(t, got)
-	assert.ErrorContains(t, err, "not yet protected by macOS")
-	assert.ErrorContains(t, err, "keylatch doctor --fix")
-	_, err = plain.Get(bg, oskeystore.ServiceVaultIdentity, "vault-01")
-	assert.NoError(t, err, "the old item stays")
-	held, err := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
-	require.NoError(t, err)
-	assert.Empty(t, held, "the unverified protected copy is dropped")
-
-	protected.DenyPrompts(false)
-	got, err = s.Load("vault-01")
-	require.NoError(t, err, "the next run moves it")
-	assert.Equal(t, idBytes(9), got)
-}
-
-func TestMacIdentityStore_FailedMoveReturnsNoBytes(t *testing.T) {
-	plain := oskeystoretest.NewFake()
-	setItem(t, plain, oskeystore.ServiceVaultIdentity, "vault-01", idText(9))
-	s, protected := macStore(t, plain)
-	protected.FailNext("set", errors.New("no default keychain"))
-	got, err := s.Load("vault-01")
-	require.ErrorContains(t, err, "no default keychain")
-	assert.Nil(t, got)
 }
 
 func TestMacIdentityStore_DeleteRemovesEveryCopy(t *testing.T) {

@@ -243,7 +243,8 @@ func TestMacOSPasswordPromptStoreReadFailsFastWithoutAGUISession(t *testing.T) {
 
 	_, err := s.Get(ctx, it.Service, it.Account)
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
-	require.Contains(t, err.Error(), "no GUI session: run this from the macOS login session, not over SSH")
+	require.Contains(t, err.Error(), "no GUI session: "+oskeystore.SSHAdvice)
+	require.Contains(t, err.Error(), "run this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`")
 
 	second := oskeystore.Item{Service: it.Service, Account: "vault-1111111111111111"}
 	require.NoError(t, s.Set(ctx, second.Service, second.Account, []byte("v")))

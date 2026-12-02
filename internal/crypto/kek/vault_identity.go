@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 )
 
 const identitySize = 32
@@ -115,31 +116,75 @@ func (v VaultIdentity) Provision(insecure bool) error {
 // plaintext file is never consulted, so a stale or planted file cannot
 // override the keyring item.
 func (v VaultIdentity) Load() ([]byte, error) {
-	ref, ok, err := v.readRef()
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return readIdentityFile(v.Path)
-	}
-	if v.Store == nil || v.Store.Name() != ref.Store {
-		return nil, fmt.Errorf("%w: vault identity is held in %s, which is not reachable from this session", ErrKEKUnavailable, ref.Store)
-	}
-	identity, err := v.Store.Load(ref.Account)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrKEKUnavailable, ref.Store, err)
-	}
-	return identity, nil
+	identity, pending, err := v.load()
+	pending.discard()
+	return identity, err
 }
 
-// KEK derives the wrapping key for a keyring with the given salt.
+// load is Load that also returns the pending move of an old-format keyring copy, nil otherwise.
+func (v VaultIdentity) load() ([]byte, *pendingMove, error) {
+	ref, ok, err := v.readRef()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		identity, err := readIdentityFile(v.Path)
+		return identity, nil, err
+	}
+	if v.Store == nil || v.Store.Name() != ref.Store {
+		return nil, nil, fmt.Errorf("%w: vault identity is held in %s, which is not reachable from this session", ErrKEKUnavailable, ref.Store)
+	}
+	var identity []byte
+	var pending *pendingMove
+	if s, ok := v.Store.(*osIdentityStore); ok {
+		identity, pending, err = s.loadForOpen(ref.Account)
+	} else {
+		identity, err = v.Store.Load(ref.Account)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %s: %v", ErrKEKUnavailable, ref.Store, err)
+	}
+	return identity, pending, nil
+}
+
+// KEK derives the wrapping key for a keyring with the given salt. It is the one place every opener of the
+// vault goes through: an identity found only in an old-format keychain item is moved into the protected item
+// when the returned KEK first unwraps a key, which proves the vault opens with exactly those bytes.
 func (v VaultIdentity) KEK(salt []byte) (KEK, error) {
-	identity, err := v.Load()
+	identity, pending, err := v.load()
 	if err != nil {
 		return nil, err
 	}
 	defer zero(identity)
-	return IdentityKEK(identity, salt)
+	k, err := IdentityKEK(identity, salt)
+	if err != nil || pending == nil {
+		if err != nil {
+			pending.discard()
+		}
+		return k, err
+	}
+	return &confirmingKEK{KEK: k, pending: pending}, nil
+}
+
+// confirmingKEK moves a pending old-format identity into the protected item after its first successful unwrap.
+type confirmingKEK struct {
+	KEK
+	pending *pendingMove
+	once    sync.Once
+}
+
+func (c *confirmingKEK) Unwrap(wrapped []byte) ([]byte, error) {
+	dek, err := c.KEK.Unwrap(wrapped)
+	if err == nil {
+		c.once.Do(c.pending.confirm)
+	}
+	return dek, err
+}
+
+// Zero wipes the derived key and drops a move that never happened.
+func (c *confirmingKEK) Zero() {
+	ZeroKEK(c.KEK)
+	c.pending.discard()
 }
 
 // MigrateToKeyring moves a plaintext identity into the OS keyring, verifies

@@ -2,6 +2,7 @@ package oskeystore
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -74,8 +75,19 @@ func TestCheckNames(t *testing.T) {
 	}
 }
 
+func TestSSHAdviceNamesTheLoginSessionAndTheExistingRotateFlag(t *testing.T) {
+	want := "run this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
+	if SSHAdvice != want {
+		t.Fatal(SSHAdvice)
+	}
+	err := osStatusError("get", statusInteractionBlocked)
+	if !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), SSHAdvice) {
+		t.Fatal(err)
+	}
+}
+
 func TestApprovalAdvice(t *testing.T) {
-	if got := ApprovalAdvice("darwin"); !strings.Contains(got, "macOS login session") {
+	if got := ApprovalAdvice("darwin"); !strings.Contains(got, "macOS login session") || !strings.Contains(got, SSHAdvice) {
 		t.Fatal(got)
 	}
 	for _, goos := range []string{"linux", "freebsd", "windows"} {
@@ -125,5 +137,20 @@ func TestDuplicateItemStatusIsErrExists(t *testing.T) {
 func TestPasswordPromptLabel(t *testing.T) {
 	if got := keychainLabel(ServiceProtectedVaultIdentity, "vault-1"); got != "Keylatch: vault identity vault-1" {
 		t.Fatalf("label = %q", got)
+	}
+}
+
+func TestDocsGiveTheSameSSHAdvice(t *testing.T) {
+	for _, doc := range []string{"backends/keychain.md", "backends/file.md", "security/threat-model.md"} {
+		b, err := os.ReadFile("../../docs/" + doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(strings.Fields(string(b)), " ")
+		for _, want := range []string{"from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q", doc, want)
+			}
+		}
 	}
 }
