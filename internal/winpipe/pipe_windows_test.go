@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -327,5 +329,74 @@ func TestCloseWhenReadLetsGoOfAClientThatStays(t *testing.T) {
 	_ = s.CloseWhenRead()
 	if took := time.Since(start); took > closeWait+flushTimeout {
 		t.Fatalf("the server waited %v for a client that stayed", took)
+	}
+}
+
+// A server that serves each client on its own goroutine while it accepts the
+// next, as the daemons do, answers every client of a run of requests. The
+// server reports each step that fails, so a lost reply names the step.
+func TestAcceptAnswersEveryClientInTurn(t *testing.T) {
+	l, name := listen(t)
+	var mu sync.Mutex
+	var steps []string
+	report := func(i int, format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		steps = append(steps, fmt.Sprintf("conn %d: ", i)+fmt.Sprintf(format, args...))
+	}
+	go func() {
+		for i := 0; ; i++ {
+			c, err := l.Accept()
+			if err != nil {
+				report(i, "accept: %v", err)
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				br := bufio.NewReader(c)
+				_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+				if _, err := br.Peek(1); err != nil {
+					report(i, "peek: %v", err)
+					return
+				}
+				_ = c.SetReadDeadline(time.Time{})
+				if _, err := c.ClientSID(); err != nil {
+					report(i, "client account: %v", err)
+				}
+				line, err := br.ReadString('\n')
+				if err != nil {
+					report(i, "request: %q %v", line, err)
+					return
+				}
+				if _, err := c.Write([]byte("reply " + line)); err != nil {
+					report(i, "reply: %v", err)
+					return
+				}
+				if err := c.CloseWhenRead(); err != nil {
+					report(i, "close: %v", err)
+				}
+			}()
+		}
+	}()
+	for i := range 200 {
+		start := time.Now()
+		c, err := Dial(name, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		want := fmt.Sprintf("request %d\n", i)
+		_, err = c.Write([]byte(want))
+		var got string
+		if err == nil {
+			got, err = bufio.NewReader(c).ReadString('\n')
+		}
+		_ = c.Close()
+		if err != nil || got != "reply "+want {
+			mu.Lock()
+			seen := strings.Join(steps, "\n")
+			mu.Unlock()
+			t.Fatalf("request %d after %v: reply %q, %v; the server saw:\n%s", i, time.Since(start), got, err, seen)
+		}
 	}
 }

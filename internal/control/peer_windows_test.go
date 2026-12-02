@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -248,17 +250,40 @@ func TestDialPipeAcceptsAServerOfThisAccount(t *testing.T) {
 }
 
 // Every client of a run of requests gets its reply: the server disconnects
-// only after the client has read it.
+// only after the client has read it. A failure shows what the server logged.
 func TestServePipeAnswersEveryClient(t *testing.T) {
+	var log lockedLog
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	ln, name := testPipe(t)
 	serve(t, ln)
 	for i := range 200 {
+		start := time.Now()
 		resp, err := ask(t, name)
 		if err != nil {
-			t.Fatalf("request %d got no reply: %v", i, err)
+			t.Fatalf("request %d got no reply after %v: %v\nserver log:\n%s", i, time.Since(start), err, log.String())
 		}
 		if resp.Code != CodeBadRequest {
 			t.Fatalf("request %d: reply = %+v, want a bad_request answer", i, resp)
 		}
 	}
+}
+
+// lockedLog collects the server's log lines across its goroutines.
+type lockedLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
