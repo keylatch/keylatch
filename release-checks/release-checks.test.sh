@@ -290,5 +290,32 @@ done
 variant publish-no-scan '.jobs.publish.needs -= ["container-supply-chain"]'
 expect fail "publish does not need the scan job" order "$wfdir/publish-no-scan.yml"
 
+# presence-marker-scan: no release binary built with the test presence tag
+pdist="$work/presence-dist"
+presence_dist() {
+  rm -rf "$pdist"
+  local d
+  for d in keylatch_windows_amd64_v1/keylatch.exe keylatchd_windows_amd64_v1/keylatchd.exe \
+    keylatchd_darwin_amd64_v1/keylatchd keylatchd_darwin_arm64_v8.0/keylatchd; do
+    mkdir -p "$pdist/$(dirname "$d")"
+    printf 'MZ\0release binary\0' >"$pdist/$d"
+  done
+}
+presence() { bash "$here/presence-marker-scan.sh" "$pdist"; }
+presence_dist
+expect pass "release binaries without markers" presence
+printf '\0C:\\ProgramData\\keylatch-ci-presence\0' >>"$pdist/keylatchd_windows_amd64_v1/keylatchd.exe"
+expect fail "windows daemon with the answer directory" presence
+presence_dist
+printf '\0 (test presence build)\0' >>"$pdist/keylatchd_darwin_arm64_v8.0/keylatchd"
+expect fail "darwin daemon with the presence note" presence
+presence_dist
+printf '\0test presence build\0' >>"$pdist/keylatchd_darwin_arm64_v8.0/keylatchd"
+expect pass "doctor's phrase without the note" presence
+presence_dist
+rm "$pdist/keylatch_windows_amd64_v1/keylatch.exe"
+expect fail "a windows binary is missing" presence
+expect fail "no dist directory" bash "$here/presence-marker-scan.sh" "$work/no-such-dist"
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

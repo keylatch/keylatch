@@ -57,6 +57,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Its own step, so the release depends on it even if the full run below
+      # is ever narrowed: no release daemon may contain the code of the test
+      # presence build, which answers presence without a person.
+      - name: release daemons have no test presence code
+        run: go test -count=1 -run '^TestReleaseDaemonHasNoTestPresence$' ./internal/release
       - name: Run tests with coverage
         env:
           KEYLATCH_BACKEND: file
@@ -156,6 +161,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEYLATCH_DARWIN_BINARIES: ${{ runner.temp }}/darwin-binaries
+      # The release is still a draft: refuse it if a Windows or macOS binary
+      # was built with the test presence tag.
+      - name: refuse test presence builds
+        run: bash release-checks/presence-marker-scan.sh dist
       - name: compute artifact hashes for SLSA provenance
         id: compute-hashes
         run: |
