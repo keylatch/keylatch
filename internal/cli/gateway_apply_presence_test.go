@@ -78,6 +78,7 @@ func TestGatewayApply_CredentialChangeNeedsPresence(t *testing.T) {
 		edit   func(string) string
 		fields string
 	}{
+		{"listen", applyExample, swap(`"10.0.2.2:7878"`, `"10.0.2.3:7878"`), "listen"},
 		{"allow_source", applyExample, swap(`"10.0.2.9/24"`, `"10.0.2.9/24", "10.0.3.0/24"`), "allow_source"},
 		{"allow_any_source", applyLoopback, swap(`"listen": "127.0.0.1:7878"`, `"listen": "10.0.2.2:7878", "allow_any_source": true`), "allow_any_source"},
 		{"github_mint", applyExample, func(s string) string {
@@ -166,36 +167,24 @@ func TestGatewayApply_AgentSessionIsRefusedBeforeAsking(t *testing.T) {
 	}
 }
 
-func TestGatewayApply_NeedsNoPresenceWithoutACredentialChange(t *testing.T) {
-	cases := map[string]struct {
-		edit    func(string) string
-		changed bool
-		reason  string
-	}{
-		"identical file":         {func(s string) string { return s }, false, ""},
-		"reordered and reformat": {reformatApplyExample, false, ""},
-		"listen address only":    {func(s string) string { return strings.Replace(s, `"10.0.2.2:7878"`, `"10.0.2.3:7878"`, 1) }, true, "not_needed"},
-	}
-	for name, tc := range cases {
+func TestGatewayApply_ReorderedFileNeedsNoPresence(t *testing.T) {
+	for name, edit := range map[string]func(string) string{
+		"identical file":       func(s string) string { return s },
+		"reordered and spaced": reformatApplyExample,
+	} {
 		t.Run(name, func(t *testing.T) {
 			cfgPath, mgr, events := applyPresenceEnv(t, applyExample)
 			before := readFile(t, cfgPath)
 			asked := presencetest.Record(t)
 			caSetLLMSession(t) // would be refused if a presence proof were wanted
 
-			out, err := runApplyAsIs(t, "", "-f", writeApplyFile(t, tc.edit(applyExample)))
+			out, err := runApplyAsIs(t, "", "-f", writeApplyFile(t, edit(applyExample)))
 			require.NoError(t, err, out)
+			assert.Contains(t, out, "no changes")
 			assert.Empty(t, *asked)
-			reasons, _ := applyDecisions(events())
-			if !tc.changed {
-				assert.Equal(t, before, readFile(t, cfgPath))
-				assert.Contains(t, out, "no changes")
-				assert.Empty(t, reasons, "nothing happened, nothing to record")
-				return
-			}
-			assert.NotEqual(t, before, readFile(t, cfgPath))
-			assert.Equal(t, []any{tc.reason}, reasons)
-			assert.False(t, withoutRestart(mgr))
+			assert.Equal(t, before, readFile(t, cfgPath))
+			assert.Empty(t, mgr.calls)
+			assert.Empty(t, events(), "nothing happened, nothing to record")
 		})
 	}
 }

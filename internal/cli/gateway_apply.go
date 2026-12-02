@@ -403,11 +403,10 @@ Nothing else in the config changes. The command prints the difference, writes th
 atomically, and restarts keylatch-gateway.service when it is active and something changed.
 A second run with the same file changes nothing. -f - reads the file from stdin.
 
-A change to any of those settings except listen (sources, the mint policy, listeners,
-installations, repositories, permissions, allow_private_host) needs a human at a terminal to
-approve it, and an AI session is refused. A file that changes none of them, or changes nothing,
-is written without asking, and --dry-run never asks. Approval reads the terminal, so use a file
-rather than -f - for such a change.`,
+Any change to those settings (listen, sources, the mint policy, listeners, installations,
+repositories, permissions, allow_private_host) needs a human at a terminal to approve it, and
+an AI session is refused. A file that changes nothing is not asked about, and --dry-run never
+asks. Approval reads the terminal, so use a file rather than -f - for a change.`,
 		Example: `  keylatch gateway status --json   # the "config" member is what is configured today, in the form apply -f takes
   keylatch gateway apply -f gateway.json --dry-run
   keylatch gateway apply -f gateway.json`,
@@ -473,36 +472,26 @@ rather than -f - for such a change.`,
 	return cmd
 }
 
-// credentialFields names the settings in diff that decide who may reach a
-// credential, and what a minted credential may do: everything apply manages
-// except the gateway's own listen address. The names carry no values.
-func credentialFields(diff []string) []string {
-	var keys []string
-	for _, l := range diff {
-		key, _, _ := strings.Cut(l[len("- "):], " = ")
-		if key != "listen" {
-			keys = append(keys, key)
-		}
+// changedSettings names the settings in diff, without their values.
+func changedSettings(diff []string) []string {
+	keys := make([]string, len(diff))
+	for i, l := range diff {
+		keys[i], _, _ = strings.Cut(l[len("- "):], " = ")
 	}
 	return sortedUnique(keys)
 }
 
-// authorizeGatewayApply decides whether the change in diff may be written. A
-// change to a credential-bearing setting needs a human at the terminal; an
-// agent session is turned away without being asked. Every decision is audited,
-// with the names of the settings and never their values.
+// authorizeGatewayApply decides whether the non-empty change in diff may be
+// written. Every setting apply manages decides who may reach a credential or
+// what one may do, so a change needs a human at the terminal; an agent session
+// is turned away without being asked. Every decision is audited, with the
+// names of the settings and never their values.
 func authorizeGatewayApply(ctx context.Context, file string, diff []string) error {
-	fields := credentialFields(diff)
+	fields := changedSettings(diff)
 	record := func(outcome audit.Outcome, decision string) {
-		extra := map[string]any{"change": "gateway.apply", "reason": decision, "caller_kind": callerKindOfProcess()}
-		if len(fields) > 0 {
-			extra["after"] = strings.Join(fields, ", ")
-		}
-		recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: extra})
-	}
-	if len(fields) == 0 {
-		record(audit.OutcomeOK, "not_needed")
-		return nil
+		recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: map[string]any{
+			"change": "gateway.apply", "reason": decision, "caller_kind": callerKindOfProcess(), "after": strings.Join(fields, ", "),
+		}})
 	}
 	env := llmcontext.DefaultLookup
 	if llmcontext.IsLLMSession(env) {

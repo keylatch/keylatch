@@ -1000,11 +1000,10 @@ Nothing else in the config changes. The command prints the difference, writes th
 atomically, and restarts keylatch-gateway.service when it is active and something changed.
 A second run with the same file changes nothing. -f - reads the file from stdin.
 
-A change to any of those settings except listen (sources, the mint policy, listeners,
-installations, repositories, permissions, allow_private_host) needs a human at a terminal to
-approve it, and an AI session is refused. A file that changes none of them, or changes nothing,
-is written without asking, and --dry-run never asks. Approval reads the terminal, so use a file
-rather than -f - for such a change.
+Any change to those settings (listen, sources, the mint policy, listeners, installations,
+repositories, permissions, allow_private_host) needs a human at a terminal to approve it, and
+an AI session is refused. A file that changes nothing is not asked about, and --dry-run never
+asks. Approval reads the terminal, so use a file rather than -f - for a change.
 ```
 
 | Flag | Default | Description |
