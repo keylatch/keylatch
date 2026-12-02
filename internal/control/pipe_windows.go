@@ -65,9 +65,9 @@ func (s *Server) ServePipe(ctx context.Context, ln *winpipe.Listener) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// CloseWrite flushes the reply before the pipe is disconnected; a
-			// bare Close discards what the client has not read yet.
-			defer func() { _ = conn.CloseWrite(); _ = conn.Close() }()
+			// The pipe is disconnected only once the client has read the
+			// reply; a bare Close discards what the client has not read yet.
+			defer func() { _ = conn.CloseWhenRead(); _ = conn.Close() }()
 			s.servePipeConn(ctx, conn, self)
 		}()
 	}

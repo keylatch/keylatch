@@ -246,3 +246,19 @@ func TestDialPipeAcceptsAServerOfThisAccount(t *testing.T) {
 	}
 	_ = conn.Close()
 }
+
+// Every client of a run of requests gets its reply: the server disconnects
+// only after the client has read it.
+func TestServePipeAnswersEveryClient(t *testing.T) {
+	ln, name := testPipe(t)
+	serve(t, ln)
+	for i := range 200 {
+		resp, err := ask(t, name)
+		if err != nil {
+			t.Fatalf("request %d got no reply: %v", i, err)
+		}
+		if resp.Code != CodeBadRequest {
+			t.Fatalf("request %d: reply = %+v, want a bad_request answer", i, resp)
+		}
+	}
+}

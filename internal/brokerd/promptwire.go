@@ -85,9 +85,7 @@ func servePromptConn(ctx context.Context, conn net.Conn, peerSID func() (string,
 	defer func() {
 		// The reply must reach the service before the pipe is disconnected,
 		// which a bare Close does not wait for.
-		if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		}
+		endReply(conn)
 		_ = conn.Close()
 	}()
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))

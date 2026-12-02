@@ -268,3 +268,64 @@ func TestSingleInstanceListenerIsBusyOnceConnected(t *testing.T) {
 		t.Fatal("a single-instance listener accepted twice")
 	}
 }
+
+// A reply the server ends with CloseWhenRead reaches a client that reads it
+// late, and the server closes as soon as the client has closed its end.
+func TestCloseWhenReadKeepsTheReplyForALateReader(t *testing.T) {
+	l, name := listen(t)
+	for i := range 50 {
+		srv := make(chan *Conn, 1)
+		go func() {
+			c, _ := l.Accept()
+			srv <- c
+		}()
+		c, err := Dial(name, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := <-srv
+		closed := make(chan time.Duration, 1)
+		go func() {
+			_, _ = s.Write([]byte("reply\n"))
+			start := time.Now()
+			_ = s.CloseWhenRead()
+			closed <- time.Since(start)
+		}()
+		if i%10 == 0 {
+			time.Sleep(200 * time.Millisecond)
+		}
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || line != "reply\n" {
+			t.Fatalf("round %d: reply = %q, %v", i, line, err)
+		}
+		_ = c.Close()
+		if took := <-closed; took >= closeWait {
+			t.Fatalf("round %d: the server waited %v after the client closed", i, took)
+		}
+	}
+}
+
+// A client that keeps its end open does not hold the server past closeWait.
+func TestCloseWhenReadLetsGoOfAClientThatStays(t *testing.T) {
+	l, name := listen(t)
+	srv := make(chan *Conn, 1)
+	go func() {
+		c, _ := l.Accept()
+		srv <- c
+	}()
+	c, err := Dial(name, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s := <-srv
+	go func() { _, _ = io.Copy(io.Discard, c) }()
+	start := time.Now()
+	if _, err := s.Write([]byte("reply\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.CloseWhenRead()
+	if took := time.Since(start); took > closeWait+flushTimeout {
+		t.Fatalf("the server waited %v for a client that stayed", took)
+	}
+}
