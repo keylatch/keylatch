@@ -53,5 +53,13 @@ func newTestKeychain(path string) (*loginKeychain, func(), error) {
 	return &loginKeychain{keychain: kc}, func() { C.klDeleteKeychain(kc) }, nil
 }
 
-// promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s.
-func promptStoreOn(s Store) Store { return &passwordPromptKeychain{*s.(*loginKeychain)} }
+// promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s. It reports a GUI
+// session, so a runner without one still exercises the access list; the tests never read a value through it.
+func promptStoreOn(s Store) Store {
+	return &passwordPromptKeychain{loginKeychain: *s.(*loginKeychain), graphic: func() bool { return true }}
+}
+
+// promptStoreWithoutGUI is promptStoreOn for a session that cannot show a dialog.
+func promptStoreWithoutGUI(s Store) Store {
+	return &passwordPromptKeychain{loginKeychain: *s.(*loginKeychain), graphic: func() bool { return false }}
+}

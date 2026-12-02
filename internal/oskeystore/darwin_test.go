@@ -202,3 +202,31 @@ func TestMacOSForeignDeleteAndPlantedItemAreNeverTrusted(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, oskeystore.ProtectionPasswordOnRead, pr, "a planted item must not look protected")
 }
+
+// Without a GUI session every call of the password-on-read store fails before the keychain is asked, so
+// nothing can wait on a dialog; the item stays untouched.
+func TestMacOSPasswordPromptStoreFailsFastWithoutAGUISession(t *testing.T) {
+	plain, _ := openThrowaway(t)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	require.NoError(t, oskeystore.PromptStoreOn(plain).Set(ctx, it.Service, it.Account, []byte("v")))
+	s := oskeystore.PromptStoreWithoutGUI(plain)
+
+	_, err := s.Get(ctx, it.Service, it.Account)
+	require.ErrorIs(t, err, oskeystore.ErrDenied)
+	require.Contains(t, err.Error(), "not over SSH")
+	require.ErrorIs(t, s.Set(ctx, it.Service, "vault-1111111111111111", []byte("v")), oskeystore.ErrDenied)
+	require.ErrorIs(t, s.Delete(ctx, it.Service, it.Account), oskeystore.ErrDenied)
+
+	accounts, err := s.List(ctx, it.Service)
+	require.NoError(t, err)
+	require.Equal(t, []string{it.Account}, accounts, "the item was not changed and no second item was written")
+}
+
+// The runner's answer is only logged: whether a hosted macOS runner has a GUI session is unverified.
+func TestMacOSSessionGUIAnswerIsReadable(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_MACOS_KEYCHAIN") != "1" {
+		t.Skip("set KEYLATCH_TEST_MACOS_KEYCHAIN=1 to run against macOS")
+	}
+	t.Logf("session has graphic access: %v", oskeystore.SessionHasGUI())
+}

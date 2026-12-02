@@ -15,6 +15,9 @@ const (
 	statusMissingEntitlement = -34018
 )
 
+// errNoGUISession is what a keychain call that could show a dialog returns when the session has no UI.
+var errNoGUISession = fmt.Errorf("%w: approve the prompt in the macOS login session (not over SSH) (no GUI session)", ErrDenied)
+
 // osStatusError maps a Security.framework status to this package's errors; the message never holds a value.
 func osStatusError(op string, status int) error {
 	switch status {
