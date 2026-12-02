@@ -72,12 +72,18 @@ from there. A failed or cancelled prompt at setup, or no login session, means th
 and, from a terminal, asks for a passphrase instead.
 Keylatch reads the identity only from an item that still asks for the password. If the item was
 created by something else, or its requirement was removed (for example in Keychain Access), Keylatch
-refuses to read it and `keylatch doctor` reports it. `keylatch doctor --fix` re-creates it with
-the requirement only after the value in it opens the vault keyring that the `.keyring` reference
-names for that account. An item that cannot be read without a prompt, or whose value does not open
-that keyring, may have been planted by another program: `doctor --fix` deletes it, prints the account
-and the reason (never the value), and does not re-protect it. See
-[Restoring the vault identity](#restoring-the-vault-identity). Identities that older releases kept under other names, or in an item without the
+refuses to read it and `keylatch doctor` reports it. `keylatch doctor --fix` writes a vault identity into
+the protected item only after the value, as it is about to be written, opens the vault keyring that the
+`.keyring` reference names for that account. This holds for re-protecting an item, finishing an interrupted
+re-own, and moving an older copy. A value that is malformed or does not decrypt that keyring is deleted
+(only if it still holds the same value), and doctor prints the account and the reason, never the value; see
+[Restoring the vault identity](#restoring-the-vault-identity). The check proves the item matches the keyring
+on disk, not that it is authentic: a process of your user that can rewrite the keyring, its reference and the
+item together is outside what this repair can detect. `doctor --fix` keeps an item as it is, and says so,
+when it cannot tell: the keychain needs the password to read it (approve the prompt from the macOS login
+session), it belongs to another vault or profile (run it with that vault's configuration), the keyring
+or its reference cannot be read or opened for a reason other than a wrong key (fix what `keylatch doctor`
+reports about the keyring), or reading failed. Identities that older releases kept under other names, or in an item without the
 requirement, are moved on first use or with `keylatch doctor --fix`; the new copy must read back
 correctly before the old item is removed. A failed or interrupted move keeps the old copy and
 reports an error rather than silently weakening access, and the old value is not used until the
@@ -240,9 +246,11 @@ keylatch doctor --json    # machine-readable output
 
 ## Restoring the vault identity
 
-`keylatch doctor --fix` deletes a vault identity item in the macOS keychain that it cannot verify and
-prints `removed vault identity item <account>: <reason>`. The vault then reports the identity as missing
-until it is restored. Keylatch cannot recreate it: the identity is the key that opens the vault keyring.
+`keylatch doctor --fix` deletes a vault identity item in the macOS keychain whose value definitively does not
+open the vault keyring, and prints `removed vault identity item <account>: <reason>`. The vault then reports
+the identity as missing until it is restored. Keylatch cannot recreate it: the identity is the key that opens
+the vault keyring. An item doctor could not check is kept and reported as `kept vault identity item <account>`
+with the next step.
 
 - If you kept a copy of the identity, put it back in the item for that account, then run `keylatch doctor`.
 - If the vault keyring is also wrapped under a passphrase, `keylatch config keys rotate` needs a working

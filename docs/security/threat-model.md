@@ -151,8 +151,10 @@ determined same-user process.
   started it. Protection ends at the prompt: the identity then stays in keylatch's memory for the
   process lifetime, and the gateway holds it for as long as it runs. Each process asks once. An item
   whose password requirement was removed or that another program created is not read, and
-  `keylatch doctor` reports it, and `keylatch doctor --fix` re-protects such an item only when its value opens
-  the vault keyring and otherwise deletes it as possibly planted; a same-user process can still delete the item, which makes the vault
+  `keylatch doctor` reports it, and `keylatch doctor --fix` re-protects, finishes or moves a vault identity only when its value opens
+  the vault keyring, deletes a value that definitively fails it, and keeps and reports one it cannot check. The check shows the item
+  matches the keyring on disk, not that it is authentic: a same-user process that rewrites the keyring, its reference and the item
+  together is not detected; a same-user process can still delete the item, which makes the vault
   report the identity as missing. Keylatch does not claim protection against a process that can launch
   or inject into keylatch.
 
