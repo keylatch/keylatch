@@ -153,6 +153,17 @@ func (s *Session) denyEgress(w http.ResponseWriter, host, reason string, substit
 	writeError(w, http.StatusForbidden, "egress_denied", "keylatch: "+host+" is not reachable from this session")
 }
 
+// denyRoute refuses a request that would carry the real credential to a route
+// the template does not allow, before the upstream or the use counter is touched.
+func (s *Session) denyRoute(w http.ResponseWriter, host string) {
+	const reason = "route_not_allowed"
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
+	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		"provider": s.connection, "host": host, "reason": reason,
+	}})
+	writeError(w, http.StatusForbidden, reason, "keylatch: this route is not available with the connection's credential")
+}
+
 // bound reports whether the session may substitute toward the authority.
 func (s *Session) bound(authority string) bool {
 	if !s.binding.AllowsHost(authority) {
@@ -655,6 +666,11 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 	if isUpgrade(r) {
 		writeError(w, http.StatusNotImplemented, "websocket_unsupported", "keylatch cannot substitute inside upgraded connections; use a typed action or a contained run")
 		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusNotImplemented, Outcome: OutcomeRefused, Reason: "upgrade"})
+		return
+	}
+
+	if !p.empty() && !s.template.PermitsRoute(r.Method, r.URL) {
+		s.denyRoute(w, host)
 		return
 	}
 

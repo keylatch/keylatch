@@ -173,6 +173,22 @@ ProtectHome=true
 
 `LoadCredentialEncrypted=` decrypts the token into `$CREDENTIALS_DIRECTORY`, readable only by the service, which is why the policy can name it as the relative path `claude-oauth-token`. Stopping the unit sends SIGTERM and the session closes and prints its final stats.
 
+## Routes a credential may use
+
+A request that would carry the real credential must match the template's route lists: `allow_routes` (when set, the only routes allowed) and `deny_routes` (always refused). Entries are `METHOD /path`; `*` matches within one segment and a final `**` matches the rest. The path is matched after normalisation, ignoring the query, case and a trailing slash; a path with `.` or `..` segments, `//`, a backslash, `;`, or percent-encoding beyond the default is refused. A refusal is `403 route_not_allowed`, is audited as `egress.denied`, never reaches the provider and does not use a substitution. Requests that carry no placeholder are not affected.
+
+The Anthropic template allows only the inference routes:
+
+```yaml
+allow_routes:
+  - POST /v1/messages
+  - POST /v1/messages/count_tokens
+  - GET /v1/models
+  - GET /v1/models/*
+```
+
+The Admin API (`/v1/organizations/**`), key routes and OAuth token routes are refused. To allow another route, add a `METHOD /path` entry to the template's `allow_routes` and run `keylatch gateway egress serve` again; the new entry applies to the next session.
+
 ## Credentials the job chooses
 
 On a host that gets a credential, the session forwards a request only when it carries this session's placeholder in the bound position. A request with no placeholder is refused (`no_placeholder`). A request carrying a credential the job chose itself (for example an `x-api-key` the job made up) is refused (`guest_credential`), a header listed twice or two credential headers are refused (`multiple_credentials`), and a credential header the template knows beside a placeholder is dropped. Otherwise a job could upload data into an account of its own through a host that is allowed on purpose.

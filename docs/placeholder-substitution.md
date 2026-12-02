@@ -31,6 +31,22 @@ The connection's `mint.github_app` policy in the operator's `config.json` decide
 
 Git asks `keylatch git-credential` for a password. The helper answers with the session's placeholder for hosts the template's git adapter names and with nothing for any other host; it never holds a real token. The session sets the helper for those hosts, clears other configured helpers and disables terminal prompts.
 
+## Routes a credential may use
+
+A request that would carry the real credential must match the template's route lists: `allow_routes` (when set, the only routes allowed) and `deny_routes` (always refused). Entries are `METHOD /path`; `*` matches within one segment and a final `**` matches the rest. The path is matched after normalisation, ignoring the query, case and a trailing slash; a path with `.` or `..` segments, `//`, a backslash, `;`, or percent-encoding beyond the default is refused. A refusal is `403 route_not_allowed`, is audited as `egress.denied`, never reaches the provider and does not use a substitution. Requests that carry no placeholder are not affected.
+
+The Anthropic template allows only the inference routes:
+
+```yaml
+allow_routes:
+  - POST /v1/messages
+  - POST /v1/messages/count_tokens
+  - GET /v1/models
+  - GET /v1/models/*
+```
+
+The Admin API (`/v1/organizations/**`), key routes and OAuth token routes are refused. To allow another route, add a `METHOD /path` entry to the template's `allow_routes` and run `keylatch gateway egress serve` again; the new entry applies to the next session.
+
 ## Limits
 
 - Tools must honour `HTTPS_PROXY` and a custom CA bundle; tools that pin certificates fail closed.

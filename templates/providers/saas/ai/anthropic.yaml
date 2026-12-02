@@ -55,6 +55,13 @@ actions:
     method: GET
     path: /v1/models
 
+# Inference only: key, admin and OAuth routes never carry the credential.
+allow_routes:
+  - POST /v1/messages
+  - POST /v1/messages/count_tokens
+  - GET /v1/models
+  - GET /v1/models/*
+
 allowed_command_prefixes:
   - "node "
   - "python3 "
