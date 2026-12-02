@@ -160,9 +160,11 @@ func TestTestAnswerIsRefusedWhenOthersControlIt(t *testing.T) {
 }
 
 // A deny entry only narrows access, so it does not make the answer unsafe.
+// It denies Guests, which the runner's account is not in; denying Users would
+// deny the runner itself, which is a member.
 func TestTestAnswerWithADenyEntryIsRead(t *testing.T) {
 	dir := answerDir(t, adminOnlySDDL, "s3cret")
-	setSecurity(t, filepath.Join(dir, testAnswerFile), "O:BAD:P(D;;FA;;;BU)(A;;FA;;;SY)(A;;FA;;;BA)")
+	setSecurity(t, filepath.Join(dir, testAnswerFile), "O:BAD:P(D;;FA;;;BG)(A;;FA;;;SY)(A;;FA;;;BA)")
 	pw, err := testAnswer{dir: dir, fallback: &fixedPrompter{}}.Prompt(context.Background(), "", "")
 	if err != nil || string(pw) != "s3cret" {
 		t.Fatalf("Prompt = %q, %v", pw, err)
