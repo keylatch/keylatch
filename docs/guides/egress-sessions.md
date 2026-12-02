@@ -66,6 +66,8 @@ The Anthropic template has an opt-in `oauth_token` field for a Claude setup toke
 - Each socket is created with mode 0600 inside a private directory, and the parent directory must exist and not be writable by group or others. An existing path is replaced only if it is a socket nobody answers on.
 - The listening socket is the session's only identity. There is no proxy token to hand to the job: whoever can open the socket is the job. If a VM monitor bridges the socket to the guest, it must run as the same user as `egress serve`.
 - A unix socket path is limited to 103 bytes. Keep the directory short.
+- Put the control socket in a directory the job cannot reach, apart from the listen socket's. A VM monitor that bridges a vsock to a unix path connects to `<vsock base>_<port>`; never name the control socket like that, or the guest can reach it.
+- The socket directory must be owned by the user that runs `egress serve` and not writable by group or others. Do not loosen the 0600 mode when the monitor runs as another user; run the monitor as the same user instead.
 
 ## What the job needs
 
@@ -170,6 +172,16 @@ ProtectHome=true
 ```
 
 `LoadCredentialEncrypted=` decrypts the token into `$CREDENTIALS_DIRECTORY`, readable only by the service, which is why the policy can name it as the relative path `claude-oauth-token`. Stopping the unit sends SIGTERM and the session closes and prints its final stats.
+
+## Credentials the job chooses
+
+On a host that gets a credential, the session forwards a request only when it carries this session's placeholder in the bound position. A request with no placeholder is refused (`no_placeholder`). A request carrying a credential the job chose itself (for example an `x-api-key` the job made up) is refused (`guest_credential`), a header listed twice or two credential headers are refused (`multiple_credentials`), and a credential header the template knows beside a placeholder is dropped. Otherwise a job could upload data into an account of its own through a host that is allowed on purpose.
+
+## Treat stats as data, and allowed hosts as open channels
+
+- Host names in `stats` and in the audit log come from the job. They are shortened and cleaned, but a consumer must treat them as untrusted text, not as markup or commands.
+- Every allowlisted host is a channel the job can send data through: an opaque tunnel is not inspected, and a bound host accepts whatever the real credential allows. Allow only what the job needs.
+- After the denied table holds 1024 entries, new (host, reason) pairs are still audited from a separate budget of 256, and `totals.denied_untracked` counts the refusals that did not fit.
 
 ## Limits
 
