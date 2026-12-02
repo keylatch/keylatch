@@ -66,9 +66,9 @@ included, reads it. The OS enforces this, not Keylatch, and the dialog takes the
 not Touch ID. Each keylatch process that opens the vault asks once and keeps the identity in
 memory for its lifetime; the gateway holds it for as long as it runs. A command that moves an
 older identity asks once more, for the read-back. The prompt appears in the macOS login session
-only: over SSH the vault cannot be opened and the command fails at once. Run it from the macOS
-login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`
-(done at the Mac, since moving the key needs the current key first). A failed or cancelled prompt at setup, or no login session, means the new item cannot be read back; setup removes the item
+only: over SSH the vault cannot be opened and the command fails at once, saying: run this at the Mac, or
+there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase` (the
+rotate needs the current key, so it is run at the Mac too). A failed or cancelled prompt at setup, or no login session, means the new item cannot be read back; setup removes the item
 and, from a terminal, asks for a passphrase instead.
 Keylatch reads the identity only from an item that still asks for the password. If the item was
 created by something else, or its requirement was removed (for example in Keychain Access), Keylatch

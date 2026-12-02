@@ -53,11 +53,11 @@ The access list of an item is tied to the code signature of the program that cre
 
 To answer all the prompts in one go, run `keylatch doctor --fix` from Terminal on the Mac. It moves what older releases left under other names, then re-creates every item this binary cannot read without a prompt, so the access list trusts the running binary. Each item can still show one prompt while it is being moved.
 
-The prompts need the macOS login session. Over SSH they cannot appear, so the command fails at once with a message that says what to do instead of waiting: run this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`. Both are done at the Mac: moving the key needs the current key first.
+The prompts need the macOS login session. Over SSH they cannot appear, so opening the vault fails at once with a message that says what to do instead of waiting: run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`. The rotate needs the current key, so it is run at the Mac too. Other keychain items only say to approve the prompt in the macOS login session.
 
 ### Background reads after an upgrade
 
-After an upgrade changes keylatch's code signature, a background (non-interactive) keychain read, such as the gateway opening the vault, may show one macOS "allow access" dialog. If nobody answers, the call gives up when its time limit is reached: 60 seconds for the vault identity and the file key (`identityStoreTimeout`), and 5 seconds for each `keylatch doctor` keychain check (`keychainBound`), which is then reported as skipped. The keychain call itself cannot be cancelled, so it is abandoned, not stopped; answering the dialog later changes nothing for the command that gave up.
+After an upgrade changes keylatch's code signature, a background (non-interactive) keychain read, such as the gateway opening the vault, may show one macOS "allow access" dialog. If nobody answers, the call gives up when its time limit is reached: each keychain step gives up after 60 seconds (`identityStoreTimeout`), and each `keylatch doctor` keychain check after 5 seconds (`keychainBound`), which is then reported as skipped. The move of an old identity into the protected item has its own 60 seconds, separate from the read, and runs inside the first successful unwrap of the vault key. The keychain call itself cannot be cancelled: it keeps running in the background and its result is discarded, so answering the dialog later changes nothing for the command that gave up.
 
 ## Items from older releases
 
