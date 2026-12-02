@@ -14,6 +14,7 @@ import (
 	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -262,4 +263,25 @@ func listedCommands(help string) []string {
 	}
 	sort.Strings(names)
 	return slices.Compact(names)
+}
+
+// setupFlags are the guided setup's own flags. They are pinned for the same
+// reason as the commands: a new flag on the first command a person runs has to
+// be argued for.
+var setupFlags = []string{
+	"advanced", "backend", "broker", "config", "force", "from-env", "headless", "namespace",
+	"no-daemon-start", "non-interactive", "organization-id", "server", "stdin-field",
+}
+
+func TestSurface_SetupFlags(t *testing.T) {
+	setup, _, err := fullTree().Find([]string{"setup"})
+	require.NoError(t, err)
+	var got []string
+	setup.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
+		if !f.Hidden {
+			got = append(got, f.Name)
+		}
+	})
+	sort.Strings(got)
+	assert.Equal(t, setupFlags, got)
 }
