@@ -500,7 +500,7 @@ func TestSetupBroker_AnInstalledBrokerIsLeftAlone(t *testing.T) {
 }
 
 func TestSetupBroker_UnsupportedPlatformIsSkipped(t *testing.T) {
-	useBrokerHost(t, brokerProbes{goos: "plan9"})
+	useBrokerHost(t, brokerProbes{goos: "solaris"})
 	c, out, errOut := brokerSetupCmd("yes")
 
 	require.NoError(t, setupStepBroker(c, true))
