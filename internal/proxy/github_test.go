@@ -154,7 +154,6 @@ func newHarnessHost(t *testing.T, host string, repos ...string) *harness {
 	require.NoError(t, err)
 	h.ca = ca
 	h.srv = &proxy.Server{
-		Profile:           proxy.ProxyProfile{Hosts: inj.Hosts()},
 		CA:                ca,
 		GitHub:            set,
 		Token:             proxyToken,
@@ -589,7 +588,9 @@ func TestGitHubInjector_EnterpriseServerLayout(t *testing.T) {
 	inj, err := proxy.NewGitHubInjector("ghe.example.com", []string{"acme/widgets"}, (&fakeMinter{now: time.Now}).mint)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ghe.example.com"}, inj.Hosts())
-	assert.Equal(t, "https://ghe.example.com/api/v3", inj.APIBase())
+	base, err := proxy.GitHubAPIBase("ghe.example.com")
+	require.NoError(t, err)
+	assert.Equal(t, "https://ghe.example.com/api/v3", base)
 	for _, tc := range []struct{ host, method, path, scheme, refusal string }{
 		{"ghe.example.com", "GET", "/acme/widgets.git/info/refs", "basic", ""},
 		{"ghe.example.com", "POST", "/acme/widgets/git-receive-pack", "basic", ""},
@@ -618,7 +619,9 @@ func TestGitHubInjector_DataResidencyLayout(t *testing.T) {
 	inj, err := proxy.NewGitHubInjector("octocorp.ghe.com", []string{"acme/widgets"}, (&fakeMinter{now: time.Now}).mint)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"octocorp.ghe.com", "api.octocorp.ghe.com", "uploads.octocorp.ghe.com"}, inj.Hosts())
-	assert.Equal(t, "https://api.octocorp.ghe.com", inj.APIBase())
+	base, err := proxy.GitHubAPIBase("octocorp.ghe.com")
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.octocorp.ghe.com", base)
 	for _, tc := range []struct{ host, method, path, scheme, refusal string }{
 		{"octocorp.ghe.com", "GET", "/acme/widgets.git/info/refs", "basic", ""},
 		{"api.octocorp.ghe.com", "GET", "/repos/acme/widgets/issues", "bearer", ""},

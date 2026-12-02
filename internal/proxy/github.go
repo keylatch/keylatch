@@ -97,12 +97,6 @@ func (g *GitHubInjector) IsGitHubHost(host string) bool {
 	return slices.Contains(g.layout.hosts(), strings.ToLower(host))
 }
 
-// APIBase is the REST API root of the configured host, where App tokens are minted.
-func (g *GitHubInjector) APIBase() string { return g.layout.apiBase() }
-
-// Owner is the account this installation belongs to (lower case).
-func (g *GitHubInjector) Owner() string { return g.owner }
-
 func (g *GitHubInjector) repoAllowed(owner, name string) bool {
 	_, ok := g.repos[strings.ToLower(owner+"/"+strings.TrimSuffix(name, ".git"))]
 	return ok

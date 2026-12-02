@@ -209,12 +209,18 @@ it runs in the same process and unit.
     `uploads.SUBDOMAIN.ghe.com` (the `api.` form is documented by GitHub; `uploads.` follows it).
   - GitHub Enterprise Server `HOST`: everything on `HOST`; REST under `/api/v3`, GraphQL at
     `/api/graphql`, uploads under `/api/uploads`. The App token is minted at `https://HOST/api/v3`.
+    The listener resolves `HOST` itself and refuses a name that resolves to a private, loopback
+    or link-local address (403 `destination_refused`), so a GitHub Enterprise Server on an
+    internal network is not reachable through it.
   - git paths (`/<owner>/<repo>[.git]/info/refs`, `/git-upload-pack`, `/git-receive-pack`) get
     `Authorization: Basic base64("x-access-token:<token>")`; API hosts get `Bearer <token>`.
 - A path that names another owner than the selected installation answers 403
   `{"error":"owner_mismatch"}`; a repository outside its list answers 403
   `repository_not_allowed`; an unsupported route 403 `route_not_allowed`; all before anything is
-  sent upstream. GraphQL and uploads use the selected installation's token. `/app`,
+  sent upstream. The repository list restricts the `/repos/{owner}/{repo}` REST routes, git paths
+  and uploads only. GraphQL (which `gh` uses) and other REST routes such as `/repositories/{id}`,
+  `/search/code` and `/orgs/...` are limited by what the installation itself may reach, not by the
+  list: scope the GitHub App installation to the repositories it may reach. GraphQL and uploads use the selected installation's token. `/app`,
   `/installation` and `/applications` are refused, as are encoded or non-canonical paths.
 - Redirects from GitHub go back to the caller; the proxy never replays the token elsewhere. A
   request inside a tunnel whose `Host` names another host is refused with 421, and a token that
@@ -459,4 +465,4 @@ mismatch (one owner's proxy user asking for another owner's repository) is `owne
   deprecated. A CONNECT tunnel authenticated just before revocation or expiry stays open until
   the client closes it (the proxy's idle timeout is 60 seconds). Branch protection stays the merge gate.
 - The CA key is a 0600 file on the host, constrained to the configured hosts.
-- Exercised with real `git` and `gh` against a local fake GitHub (HTTP/2 upstream, TLS signed by a test CA). Not exercised against real GitHub, GitHub Enterprise Server, GHE.com or TPM2.
+- Exercised with real `git` and `gh` against a local fake GitHub (HTTP/2 upstream, TLS signed by a test CA). Not exercised against real GitHub, GitHub Enterprise Server, GHE.com or TPM2. A GitHub Enterprise Server host that resolves to a private, loopback or link-local address is refused by the egress guard (403 `destination_refused`).
