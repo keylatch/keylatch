@@ -798,6 +798,8 @@ func (s *Session) announce(host string, p *plan) error {
 	return nil
 }
 
+var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
+
 func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[string]string, body io.Reader) *http.Request {
 	h := r.Header.Clone()
 	for _, name := range hopByHop {
@@ -816,6 +818,12 @@ func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[
 	}
 	for _, name := range p.drop {
 		h.Del(name)
+	}
+	if !p.empty() {
+		// a method override would turn an allowed route into another call at the provider
+		for _, name := range methodOverrideHeaders {
+			h.Del(name)
+		}
 	}
 	for _, hs := range p.headers {
 		if vals := h[hs.name]; hs.idx < len(vals) {

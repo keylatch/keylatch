@@ -58,7 +58,7 @@ credentials:
 
 ### Claude setup tokens
 
-The Anthropic template has an opt-in `oauth_token` field for a Claude setup token. Its placeholder looks like a setup token (`sk-ant-oat01-` prefix, 108 characters) and the session sends the real token as `Authorization: Bearer`. A connection that only has `api_key` never receives an `oauth_token` placeholder.
+The Anthropic template has an opt-in `oauth_token` field for a Claude setup token. Its placeholder looks like a setup token (the `sk-ant-` family prefix with an `oat` kind marker, 108 characters) and the session sends the real token as `Authorization: Bearer`. A connection that only has `api_key` never receives an `oauth_token` placeholder.
 
 ## Sockets
 

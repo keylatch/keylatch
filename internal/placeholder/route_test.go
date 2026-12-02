@@ -60,6 +60,8 @@ func TestRefusedRouteNeverReachesUpstreamOrUsesTheCap(t *testing.T) {
 		{"backslash", "GET", "/v1/models%5c..%5coauth"},
 		{"path parameter", "GET", "/v1/models;/../oauth/token"},
 		{"suffix", "POST", "/v1/messages.json"},
+		{"encoded slash dots", "POST", "/v1/messages%2F..%2Fkeys"},
+		{"lowercase method", "post", "/v1/messages"},
 	}
 	h := routedHarness(t, inferenceRoutes, nil)
 	c := h.client(false)
@@ -129,5 +131,28 @@ func TestTemplateWithoutRouteListsAllowsEveryRoute(t *testing.T) {
 	hdr := map[string]string{"Authorization": "Bearer " + h.placeholder()}
 	if resp, body := h.do(h.client(false), "GET", "https://api.stripe.com/v1/anything/../x", nil, hdr); resp.StatusCode != 200 {
 		t.Errorf("%d %q", resp.StatusCode, body)
+	}
+}
+
+func TestMethodOverrideHeadersAreStrippedFromSubstitutingRequests(t *testing.T) {
+	h := routedHarness(t, inferenceRoutes, nil)
+	hdr := map[string]string{
+		"Authorization": "Bearer " + h.placeholder(), "X-HTTP-Method-Override": "DELETE",
+		"X-HTTP-Method": "DELETE", "X-Method-Override": "DELETE", "X-Other": "kept",
+	}
+	if resp, body := h.do(h.client(false), "GET", "https://api.stripe.com/v1/models", nil, hdr); resp.StatusCode != 200 {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	got := h.up.requests()
+	if len(got) != 1 {
+		t.Fatalf("upstream saw %d requests", len(got))
+	}
+	for _, name := range methodOverrideHeaders {
+		if v := got[0].Header.Get(name); v != "" {
+			t.Errorf("%s reached the provider: %q", name, v)
+		}
+	}
+	if got[0].Header.Get("X-Other") != "kept" {
+		t.Error("an unrelated header was dropped")
 	}
 }

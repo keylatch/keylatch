@@ -40,7 +40,7 @@ func RouteDenied(entries []string, method, urlPath string) bool {
 
 // PermitsRoute reports whether a request to u may carry the credential: its
 // path must be canonical, match no deny_routes entry and, when allow_routes is
-// set, match one of its entries. The query is ignored.
+// set, match one of its entries with the same method spelling. The query is ignored.
 func (t ConnectionTemplate) PermitsRoute(method string, u *url.URL) bool {
 	if len(t.AllowRoutes) == 0 && len(t.DenyRoutes) == 0 {
 		return true
@@ -49,7 +49,15 @@ func (t ConnectionTemplate) PermitsRoute(method string, u *url.URL) bool {
 	if !ok || RouteDenied(t.DenyRoutes, method, p) {
 		return false
 	}
-	return len(t.AllowRoutes) == 0 || RouteDenied(t.AllowRoutes, method, p)
+	if len(t.AllowRoutes) == 0 {
+		return true
+	}
+	for _, e := range t.AllowRoutes {
+		if routeMatchesAs(e, method, p, true) {
+			return true
+		}
+	}
+	return false
 }
 
 // CanonicalRoutePath returns the decoded path of u, or false when it holds
@@ -82,8 +90,14 @@ func CanonicalRoutePath(u *url.URL) (string, bool) {
 }
 
 func routeMatches(entry, method, urlPath string) bool {
+	return routeMatchesAs(entry, method, urlPath, false)
+}
+
+// routeMatchesAs matches the entry's method case-insensitively, or exactly
+// (no wildcard) when exact is set, as allow_routes needs.
+func routeMatchesAs(entry, method, urlPath string, exact bool) bool {
 	if m, rest, ok := strings.Cut(entry, " "); ok {
-		if m != "*" && !strings.EqualFold(m, method) {
+		if exact && m != method || !exact && m != "*" && !strings.EqualFold(m, method) {
 			return false
 		}
 		entry = rest

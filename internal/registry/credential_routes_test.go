@@ -163,7 +163,7 @@ func TestAnthropicAllowsOnlyInferenceRoutes(t *testing.T) {
 	}
 	for _, r := range []string{
 		"GET /v1/organizations/o/api_keys", "POST /v1/oauth/token", "GET /v1/messages", "DELETE /v1/models/x",
-		"POST /v1/messages/../organizations", "POST /v1/messages//count_tokens", "POST /v1/messages/%2e%2e/x", "GET /v1/models/a/b",
+		"POST /v1/messages/../organizations", "POST /v1/messages//count_tokens", "post /v1/messages", "get /v1/models", "POST /v1/messages/%2e%2e/x", "GET /v1/models/a/b",
 	} {
 		method, target, _ := strings.Cut(r, " ")
 		assert.False(t, permit(method, target), r)
@@ -171,7 +171,9 @@ func TestAnthropicAllowsOnlyInferenceRoutes(t *testing.T) {
 }
 
 func TestAllowRoutesValidation(t *testing.T) {
-	build := func(extra string) []byte { return []byte(fmt.Sprintf(exposingTemplate, "list-models", "/v1/models", extra)) }
+	build := func(extra string) []byte {
+		return []byte(fmt.Sprintf(exposingTemplate, "list-models", "/v1/models", extra))
+	}
 	require.NoError(t, ValidateTemplateBytes(build("allow_routes:\n  - GET /v1/models")))
 	require.Error(t, ValidateTemplateBytes(build("allow_routes:\n  - /v1/models")), "an entry needs a method")
 	require.Error(t, ValidateTemplateBytes(build("allow_routes:\n  - POST /v1/other")), "an exposed action must be allowed")
