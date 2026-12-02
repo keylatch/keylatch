@@ -13,7 +13,7 @@ import (
 // maxSocketPath is the shortest sun_path limit (macOS 104) minus the NUL.
 const maxSocketPath = 103
 
-// listenUnix binds a 0600 socket via a private staging directory, replacing only a stale socket.
+// listenUnix binds a 0600 socket via a private staging directory, replacing only a stale socket in a directory we own.
 func listenUnix(path string) (net.Listener, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
@@ -33,6 +33,9 @@ func listenUnix(path string) (net.Listener, error) {
 	}
 	if info.Mode().Perm()&0o022 != 0 {
 		return nil, fmt.Errorf("socket directory %s is writable by group or others", dir)
+	}
+	if !ownedByUs(info) {
+		return nil, fmt.Errorf("socket directory %s is not owned by the current user", dir)
 	}
 	if err := clearStale(path); err != nil {
 		return nil, err
@@ -54,7 +57,8 @@ func listenUnix(path string) (net.Listener, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("chmod socket: %w", err)
 	}
-	if err := os.Rename(staged, path); err != nil {
+	// A link, unlike a rename, never replaces a file that appeared since the stale check.
+	if err := os.Link(staged, path); err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("move socket into place: %w", err)
 	}

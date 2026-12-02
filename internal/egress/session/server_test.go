@@ -5,6 +5,7 @@ package session
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -216,4 +217,54 @@ func (r *recordingAudit) first(a audit.Action) audit.Event {
 		}
 	}
 	return audit.Event{}
+}
+
+func TestDeniedTableOverflowStillAuditsNewPairsWithinABudget(t *testing.T) {
+	s := &Server{denied: map[deniedKey]*deniedStat{}, overflowSeen: map[deniedKey]struct{}{}}
+	for i := range maxStatEntries {
+		assert.True(t, s.noteDenied(fmt.Sprintf("h%d.test", i), "not_allowed"))
+	}
+	assert.False(t, s.noteDenied("h0.test", "not_allowed"), "a tracked pair is audited once")
+	assert.True(t, s.noteDenied("late.test", "not_allowed"), "a new pair after the table filled is still audited")
+	assert.False(t, s.noteDenied("late.test", "not_allowed"), "and only once")
+	for i := 1; i < overflowAuditBudget; i++ {
+		assert.True(t, s.noteDenied(fmt.Sprintf("late%d.test", i), "not_allowed"))
+	}
+	assert.False(t, s.noteDenied("beyond.test", "not_allowed"), "the extra budget is bounded")
+	assert.EqualValues(t, overflowAuditBudget+2, s.deniedLost, "refusals that fit no table are counted")
+	assert.True(t, s.truncated)
+}
+
+func TestSocketsOfAnotherOwnerAreNotRemoved(t *testing.T) {
+	dir := privateDir(t)
+	s, err := New(Options{
+		Policy: Policy{Version: 1, Allow: []string{"a.example.com"}},
+		Listen: filepath.Join(dir, "l.sock"), Control: filepath.Join(dir, "c.sock"), Audit: nopAudit{},
+	})
+	require.NoError(t, err)
+	// Something else takes the path over while the session runs.
+	require.NoError(t, os.Remove(filepath.Join(dir, "l.sock")))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "l.sock"), []byte("not ours"), 0o600))
+	s.Close("test")
+	data, err := os.ReadFile(filepath.Join(dir, "l.sock"))
+	require.NoError(t, err)
+	assert.Equal(t, "not ours", string(data))
+	_, err = os.Stat(filepath.Join(dir, "c.sock"))
+	assert.True(t, os.IsNotExist(err), "its own socket is still removed")
+}
+
+func TestCredentialSymlinkAndLooseDirectoryAreRefused(t *testing.T) {
+	dir := privateDir(t)
+	real := filepath.Join(dir, "real")
+	require.NoError(t, os.WriteFile(real, []byte("x"), 0o600))
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink(real, link))
+	assert.Error(t, (&fileCredential{files: map[string]string{"t": link}}).check(), "a symbolic link is refused")
+	assert.NoError(t, (&fileCredential{files: map[string]string{"t": real}}).check())
+
+	loose := filepath.Join(dir, "loose")
+	require.NoError(t, os.Mkdir(loose, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(loose, "tok"), []byte("x"), 0o600))
+	require.NoError(t, os.Chmod(loose, 0o770))
+	assert.ErrorContains(t, (&fileCredential{files: map[string]string{"t": filepath.Join(loose, "tok")}}).check(), "credential directory")
 }

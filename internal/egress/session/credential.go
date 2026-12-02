@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 )
 
@@ -63,9 +64,18 @@ func (c *fileCredential) check() error {
 
 // openCredential opens a regular file that no other user can read.
 func openCredential(path string) (*os.File, error) {
-	f, err := os.Open(path)
+	if runtime.GOOS != "windows" {
+		dir, err := os.Stat(filepath.Dir(path))
+		if err != nil {
+			return nil, fmt.Errorf("session: credential directory: %w", err)
+		}
+		if dir.Mode().Perm()&0o022 != 0 || !ownedByUsOrRoot(dir) {
+			return nil, fmt.Errorf("session: credential directory %s must be owned by this user or root and not writable by others", filepath.Dir(path))
+		}
+	}
+	f, err := openNoFollow(path)
 	if err != nil {
-		return nil, fmt.Errorf("session: credential file: %w", err)
+		return nil, fmt.Errorf("session: credential file (symbolic links are refused): %w", err)
 	}
 	info, err := f.Stat()
 	if err != nil {

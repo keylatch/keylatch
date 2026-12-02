@@ -38,6 +38,8 @@ const (
 	maxRequestLine = 8 << 10
 	// maxConns bounds the connections served at once.
 	maxConns = 4096
+	// overflowAuditBudget is how many (host, reason) pairs are audited after the denied table is full.
+	overflowAuditBudget = 256
 	// suspendGrace lets the refusal that ended the session reach the client first.
 	suspendGrace = 300 * time.Millisecond
 	// drainTimeout bounds how long Serve waits for handlers after the session ended.
@@ -88,6 +90,7 @@ type Server struct {
 	ln, ctl   net.Listener
 	lnPath    string
 	ctlPath   string
+	sockets   map[string]os.FileInfo
 	openedAt  time.Time
 	expiresAt time.Time
 	timer     *time.Timer
@@ -105,6 +108,8 @@ type Server struct {
 	conns         map[*trackedConn]struct{}
 	hosts         map[string]*hostStat
 	denied        map[deniedKey]*deniedStat
+	overflowSeen  map[deniedKey]struct{}
+	deniedLost    int64
 	changes       []PolicyChange
 	truncated     bool
 	ctlConns      map[net.Conn]struct{}
@@ -177,7 +182,7 @@ func New(opts Options) (*Server, error) {
 		opts: opts, id: id, ttl: pol.TTL, maxSubs: pol.MaxSubstitutions,
 		state: StateOpen, version: 1, allow: slices.Clone(pol.Allow),
 		conns: map[*trackedConn]struct{}{}, hosts: map[string]*hostStat{},
-		denied: map[deniedKey]*deniedStat{}, ctlConns: map[net.Conn]struct{}{},
+		denied: map[deniedKey]*deniedStat{}, overflowSeen: map[deniedKey]struct{}{}, ctlConns: map[net.Conn]struct{}{},
 		done: make(chan struct{}), sem: make(chan struct{}, maxConns),
 		changes: []PolicyChange{},
 	}
@@ -234,6 +239,12 @@ func New(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("session: control socket: %w", err)
 	}
 	s.lnPath, s.ctlPath = opts.Listen, opts.Control
+	s.sockets = map[string]os.FileInfo{}
+	for _, p := range []string{s.lnPath, s.ctlPath} {
+		if fi, err := os.Lstat(p); err == nil {
+			s.sockets[p] = fi
+		}
+	}
 	s.openedAt = time.Now().UTC()
 	s.expiresAt = s.openedAt.Add(s.ttl)
 	if err := s.emitSession("opened", audit.OutcomeOK, len(s.allow)); err != nil {
@@ -295,7 +306,8 @@ func (s *Server) closeSessions(reason string) {
 
 func (s *Server) removeSockets(paths ...string) {
 	for _, p := range paths {
-		if p != "" {
+		// Only the socket this server bound is removed, never a file another process put there since.
+		if fi, err := os.Lstat(p); err == nil && p != "" && (s.sockets == nil || os.SameFile(fi, s.sockets[p])) {
 			_ = os.Remove(p)
 		}
 	}
@@ -643,6 +655,12 @@ func (s *Server) noteDenied(host, reason string) (first bool) {
 	if !ok {
 		if len(s.denied) >= maxStatEntries {
 			s.truncated = true
+			s.deniedLost++
+			// A new pair still gets one audit event, from a small separate budget.
+			if _, seen := s.overflowSeen[k]; !seen && len(s.overflowSeen) < overflowAuditBudget {
+				s.overflowSeen[k] = struct{}{}
+				return true
+			}
 			return false
 		}
 		d = &deniedStat{}
@@ -770,7 +788,8 @@ func (s *Server) Stats() Stats {
 		Schema: StatsSchema, Session: s.id, State: s.state, CloseReason: s.closeReason,
 		OpenedAt: s.openedAt, ExpiresAt: s.expiresAt, PolicyVersion: s.version,
 		Totals: Totals{
-			Connections: s.connections.Load(), Allowed: s.allowed.Load(), Denied: s.deniedTotal.Load(),
+			DeniedUntracked: s.deniedLost,
+			Connections:     s.connections.Load(), Allowed: s.allowed.Load(), Denied: s.deniedTotal.Load(),
 			Intercepted: s.intercepted.Load(), Tunnels: s.tunnels.Load(), Requests: s.requests.Load(),
 			Substitutions: s.substitutions.Load(), MaxSubstitutions: s.maxSubs, CapReached: s.capReached.Load(),
 			BytesIn: s.bytesIn.Load(), BytesOut: s.bytesOut.Load(), ClosedByPolicy: s.closedBy.Load(),

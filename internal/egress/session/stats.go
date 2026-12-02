@@ -39,9 +39,11 @@ type Stats struct {
 
 // Totals are the session-wide counters. Bytes are counted on the guest side.
 type Totals struct {
-	Connections      int64 `json:"connections"`
-	Allowed          int64 `json:"allowed"`
-	Denied           int64 `json:"denied"`
+	Connections int64 `json:"connections"`
+	Allowed     int64 `json:"allowed"`
+	Denied      int64 `json:"denied"`
+	// DeniedUntracked counts refusals that did not fit the denied table.
+	DeniedUntracked  int64 `json:"denied_untracked"`
 	Intercepted      int64 `json:"intercepted"`
 	Tunnels          int64 `json:"tunnels"`
 	Requests         int64 `json:"requests"`
