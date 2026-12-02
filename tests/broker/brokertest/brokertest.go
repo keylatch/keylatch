@@ -594,24 +594,40 @@ func (b *Broker) beforeBrokerEnv() []string {
 // (partitions, service credentials).
 func (b *Broker) AsOther(t *testing.T, name string, args ...string) Result {
 	t.Helper()
-	shared.userMu.Lock()
-	if shared.other == nil {
-		u, err := createUser("kltestother")
-		if err != nil {
-			shared.userMu.Unlock()
-			t.Fatalf("%v", err)
-		}
-		shared.users = append(shared.users, u)
-		shared.other = u
-	}
-	other := shared.other
-	shared.userMu.Unlock()
+	other := b.Other(t)
 	env := minimalEnv(other.freshConfigDir(t), other.Home)
 	res, err := other.runAs(env, "", name, args...)
 	if err != nil {
 		t.Fatalf("run %s as %s: %v", name, other.Name, err)
 	}
 	return res
+}
+
+// Other is the second standard user, created on first use.
+func (b *Broker) Other(t *testing.T) *User {
+	t.Helper()
+	shared.userMu.Lock()
+	defer shared.userMu.Unlock()
+	if shared.other == nil {
+		u, err := createUser("kltestother")
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
+		shared.users = append(shared.users, u)
+		shared.other = u
+	}
+	return shared.other
+}
+
+// AnswerPresenceAs answers the Windows secure prompt with u's password for the
+// rest of the calling test, so a test can show that another account's password
+// grants nothing.
+func (b *Broker) AnswerPresenceAs(t *testing.T, u *User) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Fatal("AnswerPresenceAs answers the Windows secure prompt")
+	}
+	b.requireWindowsPresence(t, u)
 }
 
 // Privileged runs a command as root (sudo) or, on Windows, directly.
@@ -670,7 +686,7 @@ done`
 const polkitRule = "/etc/polkit-1/rules.d/49-keylatch-test.rules"
 
 // RequirePresence makes privileged requests approvable for the calling test, or
-// skips.
+// skips where no presence method can be answered.
 //
 // Linux: it installs, as root, a polkit rule that answers YES for the single
 // action dev.keylatch.privileged and only for the user the suite runs as, and
@@ -686,10 +702,13 @@ const polkitRule = "/etc/polkit-1/rules.d/49-keylatch-test.rules"
 // authorization to its root helper, so this proves the plumbing, not human
 // presence.
 //
-// Windows: skips. The password is typed into a prompt on the secure desktop,
-// which a hosted runner has no one to answer, and the client has no seam that
-// would let a test answer for it; the password check itself is covered by the
-// service's own tests against a throwaway account.
+// Windows: it puts the user's password where a test presence build's prompt
+// program reads its answer, in a directory only SYSTEM and Administrators
+// control, and removes it when the test ends. A hosted runner has no one to
+// answer the prompt on the secure desktop. Everything after the prompt is the
+// release path: the helper's pipes, and the service's LogonUserW check of the
+// password against the requester's account, so this proves the password check,
+// not human presence.
 func (b *Broker) RequirePresence(t *testing.T) {
 	t.Helper()
 	switch runtime.GOOS {
@@ -697,7 +716,8 @@ func (b *Broker) RequirePresence(t *testing.T) {
 		b.requireMacPresence(t)
 		return
 	case "windows":
-		t.Skip("no test presence path on Windows: the password prompt runs on the secure desktop and has no one to answer it on a hosted runner")
+		b.requireWindowsPresence(t, b.User)
+		return
 	}
 	if !HasPolkit() {
 		if inCI() {
@@ -726,8 +746,12 @@ func (b *Broker) RequirePresence(t *testing.T) {
 // the test ends. It does nothing where no rule is installed.
 func (b *Broker) DropPresence(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		b.dropMacPresence(t)
+		return
+	case "windows":
+		b.dropWindowsPresence(t)
 		return
 	}
 	if runtime.GOOS != "linux" || !HasPolkit() {

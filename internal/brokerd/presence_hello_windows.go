@@ -80,7 +80,7 @@ type WindowsPresence struct {
 }
 
 // Name implements PresenceMethod.
-func (*WindowsPresence) Name() string { return "windows-account" }
+func (*WindowsPresence) Name() string { return "windows-account" + PresenceBuildNote() }
 
 // AnswerKind names the proof, for the audit log: the kind, never the content.
 func (*WindowsPresence) AnswerKind(s Subject) string {
