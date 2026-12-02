@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"slices"
 	"strconv"
 	"sync"
@@ -188,6 +189,7 @@ func (j *winJobs) register(peer control.Peer, res callerkind.Result, id, cgroup 
 	}
 	name := agentJobName(id)
 	job, err := newAgentJob(name, peer.SID)
+	slog.Info("an agent session's job object", "job", name, "account", peer.SID, "pid", peer.PID, "error", err)
 	if err != nil {
 		j.s.EndBy(peer, id)
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)

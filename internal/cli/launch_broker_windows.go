@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -95,6 +96,13 @@ func openAgentJob(name string) (windows.Handle, error) {
 	}
 	r, _, callErr := procOpenJobObject.Call(jobObjectAssignProcess, 0, uintptr(unsafe.Pointer(n))) //nolint:gosec // G103: a pointer converted inside the Call expression, as syscall requires
 	if r == 0 {
+		if errors.Is(callErr, windows.ERROR_ACCESS_DENIED) {
+			// The job's access list names the account the broker identified;
+			// saying which account asked shows a mismatch at once.
+			if u, err := windows.GetCurrentProcessToken().GetTokenUser(); err == nil {
+				return 0, fmt.Errorf("open the broker's job object %s as %s: %w", name, u.User.Sid, callErr)
+			}
+		}
 		return 0, fmt.Errorf("open the broker's job object %s: %w", name, callErr)
 	}
 	return windows.Handle(r), nil

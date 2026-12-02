@@ -335,7 +335,7 @@ func TestAuthzHelperTakesTheDialogDownWhenTheDaemonHangsUp(t *testing.T) {
 		close(cancelled)
 		return 0, false, ctx.Err()
 	}
-	conn, err := net.Dial("unix", r.sock)
+	conn, err := r.p.Dial(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
