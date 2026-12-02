@@ -382,7 +382,12 @@ func PasswordPromptStore() (Store, error) {
 // DataProtectionLegacy is the read-and-delete view of the macOS data protection keychain,
 // used only to move the old vault identity item. errSecMissingEntitlement reads as ErrNotFound.
 // Everywhere else every call returns ErrNotFound.
-func DataProtectionLegacy() Store { return dataProtectionLegacy() }
+func DataProtectionLegacy() Store {
+	if testGuard() != nil {
+		return absentStore{}
+	}
+	return dataProtectionLegacy()
+}
 
 type SigningKind string
 
