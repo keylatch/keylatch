@@ -21,22 +21,38 @@ func systemSudo() string {
 // systemPowerShell has no meaning outside Windows.
 func systemPowerShell() string { return "" }
 
-// adminOnlyWritable reports that the file behind path and its directory belong
-// to root and that no one else can write to either.
-func adminOnlyWritable(path string) bool {
+// elevatedEnv is everything the privileged install inherits: a fixed PATH and
+// nothing from the account that asked for it.
+func elevatedEnv(string) []string {
+	return []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+}
+
+// trustedExecutable resolves path and reports that root owns the file and
+// every directory above it and that no one else can write to any of them.
+func trustedExecutable(path string) (string, bool) {
+	return trustedChain(path, func(uid uint32) bool { return uid == 0 }, "/")
+}
+
+// trustedChain is trustedExecutable with the owners that count as the
+// administrator decided by admin, and the walk up ending at stop (the root of
+// the file system for the real check). The resolved path is returned, so the caller
+// runs the file that was checked and not a link someone can retarget.
+func trustedChain(path string, admin func(uid uint32) bool, stop string) (string, bool) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return false
+		return "", false
 	}
-	for _, p := range []string{resolved, filepath.Dir(resolved)} {
+	for p := resolved; ; p = filepath.Dir(p) {
 		info, err := os.Stat(p)
 		if err != nil {
-			return false
+			return "", false
 		}
 		st, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || st.Uid != 0 || info.Mode().Perm()&0o022 != 0 {
-			return false
+		if !ok || !admin(st.Uid) || info.Mode().Perm()&0o022 != 0 {
+			return "", false
+		}
+		if p == stop || p == filepath.Dir(p) {
+			return resolved, true
 		}
 	}
-	return true
 }

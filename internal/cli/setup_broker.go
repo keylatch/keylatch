@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -37,11 +38,19 @@ type brokerSetupHost struct {
 	// directory can shadow.
 	sudo       func() string
 	powershell func() string
-	// trusted reports that only the administrator can change the executable,
-	// so running it with more rights hands nobody anything.
-	trusted    func(path string) bool
+	// trusted resolves path to the file it really names and reports that only
+	// the administrator can change that file and every directory above it, so
+	// running it with more rights hands nobody anything. The resolved path is
+	// the one that is run.
+	trusted    func(path string) (string, bool)
 	executable func() (string, error)
-	installed  func(llmcontext.Lookup) bool
+	// llmSession reports an AI session; terminal reports that standard input
+	// is a person's terminal, where the password prompt can be answered.
+	llmSession func() bool
+	terminal   func() bool
+	// childEnv is the whole environment of the privileged child.
+	childEnv  func(self string) []string
+	installed func(llmcontext.Lookup) bool
 	// installHere installs in this process, writing to out; it is used when
 	// already elevated.
 	installHere func(c *cobra.Command, out io.Writer) error
@@ -68,8 +77,11 @@ var setupBrokerHost = brokerSetupHost{
 	},
 	sudo:       systemSudo,
 	powershell: systemPowerShell,
-	trusted:    adminOnlyWritable,
+	trusted:    trustedExecutable,
 	executable: os.Executable,
+	llmSession: func() bool { return llmcontext.IsLLMSession(llmcontext.DefaultLookup) },
+	terminal:   func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
+	childEnv:   elevatedEnv,
 	installed:  func(lookup llmcontext.Lookup) bool { return brokerInstalled(lookup) },
 	installHere: func(c *cobra.Command, out io.Writer) error {
 		return delegateTo(c, newSetupBrokerCmd(), nil, out)
@@ -86,46 +98,62 @@ func (h brokerSetupHost) laterCommand() string {
 	return "sudo keylatch setup broker"
 }
 
-// blocker names what stops setup from installing the broker on this machine,
-// or returns "" when it can.
-func (h brokerSetupHost) blocker() string {
-	if h.goos == "linux" && !h.systemd() {
-		return "systemd is not running here"
+// consentBlocker names why no person can approve the install here, or returns
+// "". An AI session never approves it, and sudo's password prompt needs a
+// terminal; with neither, a cached sudo ticket would install without consent.
+func (h brokerSetupHost) consentBlocker() string {
+	if h.llmSession() {
+		return "an AI session is running this command, and only you can approve the install"
 	}
-	if h.elevated() {
-		return ""
-	}
-	if h.goos == "windows" {
-		if h.powershell() == "" {
-			return "PowerShell is not available to ask for administrator rights"
-		}
-	} else if h.sudo() == "" {
-		return "sudo is not installed"
-	}
-	if self, err := h.executable(); err != nil || !h.trusted(self) {
-		return "keylatch is installed where other users can change it, so setup does not run it with more rights"
+	if h.goos != "windows" && !h.elevated() && !h.terminal() {
+		return "there is no terminal to ask for your password"
 	}
 	return ""
 }
 
-// install runs `keylatch setup broker` with the privilege it needs: in this
-// process when already elevated, through sudo on Linux and macOS, through a
-// UAC prompt on Windows. Its output goes to out.
-func (h brokerSetupHost) install(c *cobra.Command, out io.Writer) error {
+// prepare returns the resolved path of the executable the install runs, or
+// the reason setup cannot install the broker on this machine. The executable
+// must be one only the administrator can change, whether it is run through
+// sudo or registered as a service by an already elevated setup.
+func (h brokerSetupHost) prepare() (self, reason string) {
+	if h.goos == "linux" && !h.systemd() {
+		return "", "systemd is not running here"
+	}
+	if !h.elevated() {
+		if h.goos == "windows" {
+			if h.powershell() == "" {
+				return "", "PowerShell is not available to ask for administrator rights"
+			}
+		} else if h.sudo() == "" {
+			return "", "sudo is not installed"
+		}
+	}
+	exe, err := h.executable()
+	if err == nil {
+		var ok bool
+		if self, ok = h.trusted(exe); ok {
+			return self, ""
+		}
+	}
+	return "", "keylatch is installed where other users can change it, so setup does not run it with more rights"
+}
+
+// install runs `keylatch setup broker` for the executable prepare resolved,
+// with the privilege it needs: in this process when already elevated, through
+// sudo on Linux and macOS (always asking for the password), through a UAC
+// prompt on Windows. The privileged child gets a fixed environment, not the
+// caller's. Its output goes to out.
+func (h brokerSetupHost) install(c *cobra.Command, out io.Writer, self string) error {
 	if h.elevated() {
 		return h.installHere(c, out)
-	}
-	self, err := h.executable()
-	if err != nil {
-		return err
 	}
 	var cmd *exec.Cmd
 	if h.goos == "windows" {
 		cmd = exec.CommandContext(c.Context(), h.powershell(), "-NoProfile", "-NonInteractive", "-Command", setupBrokerElevateScript) //nolint:gosec // the tool is a fixed system path and the script holds no input
-		cmd.Env = append(os.Environ(), setupBrokerExeVar+"="+self)
 	} else {
-		cmd = exec.CommandContext(c.Context(), h.sudo(), self, "setup", "broker") //nolint:gosec // the tool is a fixed system path and blocker checked the binary
+		cmd = exec.CommandContext(c.Context(), h.sudo(), "-k", self, "setup", "broker") //nolint:gosec // the tool is a fixed system path and prepare checked the binary
 	}
+	cmd.Env = h.childEnv(self)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.InOrStdin(), out, c.ErrOrStderr()
 	return h.run(cmd)
 }
@@ -175,7 +203,15 @@ func setupStepBroker(c *cobra.Command, interactive bool) error {
 		fmt.Fprintln(out, "The system broker is installed.")
 		return nil
 	}
-	if reason := h.blocker(); reason != "" {
+	if reason := h.consentBlocker(); reason != "" {
+		if mode == setupBrokerYes {
+			return NewUsageError("setup: --broker=yes needs you at the keyboard: %s; run it yourself: %s", reason, h.laterCommand())
+		}
+		printBrokerLater(out, h, reason)
+		return nil
+	}
+	self, reason := h.prepare()
+	if reason != "" {
 		if mode == setupBrokerYes {
 			return withExitCode(exitcode.OperationFailed, fmt.Errorf("setup: the system broker cannot be installed from here: %s; run later: %s", reason, h.laterCommand()))
 		}
@@ -188,7 +224,7 @@ func setupStepBroker(c *cobra.Command, interactive bool) error {
 			return nil
 		}
 	}
-	if err := h.install(c, out); err != nil {
+	if err := h.install(c, out, self); err != nil {
 		if mode == setupBrokerYes {
 			return withExitCode(exitcode.OperationFailed, fmt.Errorf("setup: the system broker was not installed: %w; run later: %s", err, h.laterCommand()))
 		}

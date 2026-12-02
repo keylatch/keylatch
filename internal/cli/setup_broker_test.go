@@ -33,8 +33,11 @@ func init() {
 		systemd:     func() bool { return false },
 		sudo:        func() string { return "" },
 		powershell:  func() string { return "" },
-		trusted:     func(string) bool { return false },
+		trusted:     func(string) (string, bool) { return "", false },
 		executable:  func() (string, error) { return "/usr/bin/keylatch", nil },
+		llmSession:  func() bool { return false },
+		terminal:    func() bool { return true },
+		childEnv:    func(string) []string { return nil },
 		installed:   func(llmcontext.Lookup) bool { return false },
 		installHere: func(*cobra.Command, io.Writer) error { panic(brokerHostReached) },
 		run:         func(*exec.Cmd) error { panic(brokerHostReached) },
@@ -55,6 +58,9 @@ type brokerProbes struct {
 	powershell bool
 	// untrusted says another user can change the keylatch binary.
 	untrusted bool
+	// llm says an AI session runs the command; noTerminal says standard
+	// input is not a terminal.
+	llm, noTerminal bool
 	// installs says the broker exists once the install ran.
 	installs bool
 	// runErr is the failure of the privileged command.
@@ -68,7 +74,14 @@ type brokerRecorder struct {
 	done bool
 }
 
-const brokerInstallerOutput = "installer output\n"
+const (
+	brokerInstallerOutput = "installer output\n"
+	// brokerLinkPath is what the system reports as the executable; the trust
+	// check resolves it to brokerResolvedPath, the file that is run.
+	brokerLinkPath     = "/home/user/bin/keylatch"
+	brokerResolvedPath = "/opt/keylatch/bin/keylatch"
+	brokerChildMarker  = "CHILD_ENV=fixed"
+)
 
 // useBrokerHost replaces the machine probes and the install for one test, so
 // nothing touches the real system.
@@ -93,9 +106,19 @@ func useBrokerHost(t *testing.T, p brokerProbes) *brokerRecorder {
 			}
 			return ""
 		},
-		trusted:    func(string) bool { return !p.untrusted },
-		executable: func() (string, error) { return "/usr/bin/keylatch", nil },
-		installed:  func(llmcontext.Lookup) bool { return rec.done },
+		trusted: func(path string) (string, bool) {
+			if p.untrusted {
+				return "", false
+			}
+			return brokerResolvedPath, true
+		},
+		executable: func() (string, error) { return brokerLinkPath, nil },
+		llmSession: func() bool { return p.llm },
+		terminal:   func() bool { return !p.noTerminal },
+		childEnv: func(self string) []string {
+			return []string{brokerChildMarker, setupBrokerExeVar + "=" + self}
+		},
+		installed: func(llmcontext.Lookup) bool { return rec.done },
 		installHere: func(_ *cobra.Command, out io.Writer) error {
 			rec.here++
 			rec.done = p.installs
@@ -171,7 +194,8 @@ func TestSetupBroker_SudoRunsFromItsFixedPath(t *testing.T) {
 
 			require.Len(t, rec.cmds, 1)
 			assert.Equal(t, "/usr/bin/sudo", rec.cmds[0].Path)
-			assert.Equal(t, []string{"/usr/bin/keylatch", "setup", "broker"}, rec.cmds[0].Args[1:])
+			assert.Equal(t, []string{"-k", brokerResolvedPath, "setup", "broker"}, rec.cmds[0].Args[1:], "sudo always asks for the password and runs the file that was checked")
+			assert.Equal(t, []string{brokerChildMarker, setupBrokerExeVar + "=" + brokerResolvedPath}, rec.cmds[0].Env)
 		})
 	}
 }
@@ -181,6 +205,7 @@ func TestSetupBroker_WindowsPathReachesPowerShellAsData(t *testing.T) {
 		t.Run(exe, func(t *testing.T) {
 			rec := useBrokerHost(t, windowsProbes)
 			setupBrokerHost.executable = func() (string, error) { return exe, nil }
+			setupBrokerHost.trusted = func(path string) (string, bool) { return path, true }
 			withPickerInput(t, "\n")
 			c, _, _ := brokerSetupCmd("")
 
@@ -196,6 +221,7 @@ func TestSetupBroker_WindowsPathReachesPowerShellAsData(t *testing.T) {
 			assert.Contains(t, script, "-Verb RunAs -Wait -PassThru")
 			assert.Contains(t, script, "exit $p.ExitCode")
 			assert.True(t, slices.Contains(cmd.Env, setupBrokerExeVar+"="+exe))
+			assert.True(t, slices.Contains(cmd.Env, brokerChildMarker))
 		})
 	}
 }
@@ -291,14 +317,62 @@ func TestSetupBroker_MissingPrerequisitesPrintTheCommandAndContinue(t *testing.T
 	}
 }
 
-func TestSetupBroker_ElevatedRunNeedsNoSudoAndNoTrustedBinary(t *testing.T) {
+func TestSetupBroker_ElevatedRunStillNeedsATrustedBinary(t *testing.T) {
 	rec := useBrokerHost(t, brokerProbes{goos: "darwin", elevated: true, untrusted: true, installs: true})
 	withPickerInput(t, "\n")
-	c, _, _ := brokerSetupCmd("")
+	c, out, _ := brokerSetupCmd("")
 
 	require.NoError(t, setupStepBroker(c, true))
 
+	assert.Zero(t, rec.here, "an elevated setup must not register a service from a path others can change")
+	assert.Contains(t, out.String(), "other users can change it")
+	assert.Contains(t, out.String(), "Install it later with: sudo keylatch setup broker")
+}
+
+func TestSetupBroker_NoOneApprovesFromAnAISessionOrWithoutATerminal(t *testing.T) {
+	cases := map[string]brokerProbes{
+		"linux AI session":    {goos: "linux", systemd: true, sudo: true, llm: true},
+		"darwin AI session":   {goos: "darwin", sudo: true, llm: true},
+		"windows AI session":  {goos: "windows", powershell: true, llm: true},
+		"elevated AI session": {goos: "linux", systemd: true, elevated: true, llm: true},
+		"linux no terminal":   {goos: "linux", systemd: true, sudo: true, noTerminal: true},
+		"darwin no terminal":  {goos: "darwin", sudo: true, noTerminal: true},
+	}
+	for name, p := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := useBrokerHost(t, p)
+			withPickerInput(t, "")
+			c, _, errOut := brokerSetupCmd("yes")
+
+			err := setupStepBroker(c, false)
+
+			var cliErr *CLIError
+			require.ErrorAs(t, err, &cliErr)
+			assert.Contains(t, err.Error(), "run it yourself: ")
+			assert.Empty(t, rec.cmds)
+			assert.Zero(t, rec.here)
+			assert.Empty(t, errOut.String())
+
+			c, out, _ := brokerSetupCmd("auto")
+			require.NoError(t, setupStepBroker(c, true))
+			assert.Empty(t, rec.cmds)
+			assert.Zero(t, rec.here)
+			assert.Contains(t, out.String(), "Install it later with:")
+			assert.NotContains(t, out.String(), "[Y/n]")
+		})
+	}
+}
+
+func TestSetupBroker_ElevatedOrWindowsNeedNoTerminal(t *testing.T) {
+	rec := useBrokerHost(t, brokerProbes{goos: "linux", systemd: true, elevated: true, noTerminal: true, installs: true})
+	c, _, _ := brokerSetupCmd("yes")
+	require.NoError(t, setupStepBroker(c, false))
 	assert.Equal(t, 1, rec.here)
+
+	rec = useBrokerHost(t, brokerProbes{goos: "windows", powershell: true, noTerminal: true, installs: true})
+	c, _, _ = brokerSetupCmd("yes")
+	require.NoError(t, setupStepBroker(c, false))
+	assert.Len(t, rec.cmds, 1)
 }
 
 func TestSetupBroker_ScriptedAutoPrintsTheCommandOnlyWhenAsked(t *testing.T) {

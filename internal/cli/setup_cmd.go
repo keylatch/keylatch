@@ -146,7 +146,10 @@ is missing, setup prints the command to run later and continues. --broker=yes
 installs without asking, --broker=no skips, --broker=auto (the default) asks a
 person and otherwise prints the command (only when --broker is given). A closed
 input counts as No, and a keylatch binary that other users can change is never
-run with more rights. --broker=yes cannot be combined with --headless.
+run with more rights (the binary and every directory above it must belong to
+the administrator). sudo always asks for your password, so --broker=yes needs a
+terminal and refuses to run from an AI session; it cannot be combined with
+--headless.
 
 Non-interactive / headless usage:
 
