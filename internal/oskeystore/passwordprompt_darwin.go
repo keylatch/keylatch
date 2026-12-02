@@ -206,8 +206,12 @@ import "C"
 
 import (
 	"context"
+	"fmt"
 	"unsafe"
 )
+
+// errNoGUISession is what a keychain call that could show a dialog returns when the session has no UI.
+var errNoGUISession = fmt.Errorf("%w: approve the prompt in the macOS login session (not over SSH) (no GUI session)", ErrDenied)
 
 // passwordPromptKeychain is the login keychain with one difference: items it creates carry an access
 // list that makes the OS ask for the keychain password on every read, including the creator's.
