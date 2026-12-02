@@ -73,7 +73,7 @@ func newHelpTopicModesCmd() *cobra.Command {
 			fmt.Fprintln(w, "placeholder\tNo (keylatchd)\tAllowed\tPlaceholders keylatchd swaps for the real value toward the connection's own hosts (git, gh, npm, pip, cargo, docker)")
 			fmt.Fprintln(w, "adapter\tNo (keylatchd)\tAllowed\tProtocol adapters and credential helpers (Postgres, MySQL, Redis, git credential, ssh-agent)")
 			fmt.Fprintln(w, "minted\tNo\tPolicy\tScoped credential minted for the command, revoked on exit — no gateway needed")
-			fmt.Fprintln(w, "contained\tNo (keylatchd)\tPolicy and approval\tThe real value in a Keylatch sandbox; only with --runtime contained")
+			fmt.Fprintln(w, "contained\tNo (keylatchd)\tPolicy and approval\tA Keylatch sandbox holding placeholders; only with --runtime contained")
 			_ = w.Flush()
 			fmt.Fprintln(c.OutOrStdout())
 			fmt.Fprintln(c.OutOrStdout(), "Trust hierarchy (highest to lowest):")

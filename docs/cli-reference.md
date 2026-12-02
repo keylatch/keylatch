@@ -37,7 +37,7 @@ The `--runtime` flag is used with `keylatch run`.
 | `minted` | Allowed; the mint policy refuses agents | A scoped credential minted for the command and revoked on exit. |
 | `placeholder` | Allowed | Placeholders that keylatchd swaps for the real value toward the connection's own hosts (git, `gh`, npm, pip, cargo, docker). Served by keylatchd. |
 | `adapter` | Allowed | A protocol adapter or credential helper authenticates for the child (databases, git credential, ssh-agent). Served by keylatchd. |
-| `contained` | Policy and approval | The real value in a Keylatch sandbox. Only with `--runtime contained`; never selected automatically. |
+| `contained` | Policy and approval | A Keylatch sandbox that holds placeholders; the real value appears only on the wire to the bound hosts. Only with `--runtime contained`; never selected automatically. |
 
 The `gateway`, `placeholder` and `adapter` modes are permitted in LLM sessions. Raw credential values are never returned to the agent process in any mode. No command prints a stored credential value.
 

@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -150,20 +151,23 @@ func realPath(p string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
-// inProcessField names a required secret field the template injects that no
-// slot carries on the wire: the egress proxy has nowhere to substitute it, so
-// only the tool itself could use the real value.
-func inProcessField(tmpl registry.ConnectionTemplate, b registry.Binding) (string, bool) {
+// unservedField names a required secret field the template injects that no
+// slot carries on the wire, and why the contained runtime cannot serve it: a
+// protocol adapter carries it, or only the tool itself could use the value.
+func unservedField(tmpl registry.ConnectionTemplate, b registry.Binding) (field, why string, found bool) {
 	for _, rule := range tmpl.InjectionRules {
-		carried := slices.ContainsFunc(b.Slots, func(s registry.Slot) bool { return s.Field == rule.Source }) && !b.OptIn(rule.Source)
-		if carried {
+		if slices.ContainsFunc(b.Slots, func(s registry.Slot) bool { return s.Field == rule.Source }) && !b.OptIn(rule.Source) {
 			continue
 		}
-		if slices.ContainsFunc(tmpl.SecretFields, func(f registry.SecretField) bool { return f.Name == rule.Source && f.Required && f.Sensitive }) {
-			return rule.Source, true
+		if !slices.ContainsFunc(tmpl.SecretFields, func(f registry.SecretField) bool { return f.Name == rule.Source && f.Required && f.Sensitive }) {
+			continue
 		}
+		if b.Adapter.Kind != "" && b.Adapter.Field == rule.Source {
+			return rule.Source, "a protocol adapter carries it, and the contained runtime does not run protocol adapters; use the adapter runtime", true
+		}
+		return rule.Source, "only the tool itself could use it (request signing or verification, certificate pinning), and the contained runtime hands the child placeholders only, substituting values on the wire", true
 	}
-	return "", false
+	return "", "", false
 }
 
 // planContained validates a request and prepares the sandbox, without starting
@@ -204,8 +208,8 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	if !ok || len(b.Slots) == 0 {
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so the contained runtime cannot hand the child a placeholder for it", rr.Connection)
 	}
-	if field, found := inProcessField(tmpl, b); found {
-		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q needs its %s value inside the tool (request signing or verification, certificate pinning), and the contained runtime hands the child placeholders only, substituting values on the wire, so it cannot serve it", rr.Connection, field)
+	if field, why, found := unservedField(tmpl, b); found {
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q cannot run contained: its required %s value is not carried in a header, query or basic slot, so %s", rr.Connection, field, why)
 	}
 	roots, err := systemRoots(s.cfg.Env)
 	if err != nil {
@@ -296,6 +300,10 @@ func (s *Server) readOnlyPaths(cc *ContainedConfig, policyRead, policyDeny []str
 // caBundlePath is where the run's CA bundle sits inside the child's home.
 const caBundlePath = ".keylatch/ca-bundle.pem"
 
+// foldedEnvNames is true where environment names ignore case, so a caller's
+// lower-case spelling of a credential variable is the same variable.
+var foldedEnvNames = goruntime.GOOS == "windows"
+
 // containedEnv builds the child's whole environment. Nothing of the caller's
 // carries over except terminal settings and names it asked for. The session's
 // changes replace every credential variable by its placeholder and point
@@ -316,7 +324,11 @@ func containedEnv(rr *RunRequest, sess runner.SessionEnv, home string) []string 
 		}
 	}
 	for _, name := range sess.Strip {
-		delete(set, name)
+		for have := range set {
+			if have == name || foldedEnvNames && strings.EqualFold(have, name) {
+				delete(set, have)
+			}
+		}
 	}
 	for _, a := range sess.Set {
 		set[a.Name] = a.Value

@@ -118,7 +118,7 @@ optional, and a document without them keeps the meaning above.
   covered by an entry that lists runtimes.
 - `approval` is `auto`, `ask`, `auto_if_contained` or `presence`. The default is `auto_if_contained` for
   agents and hosts and `auto` for humans and services. Containment is the approval for every runtime but
-  `contained`: it holds the real value, so it needs an approval unless a command rule pins the exact
+  `contained`: it runs a sandbox with the egress path open to the bound hosts, so it needs an approval unless a command rule pins the exact
   command, and `raw` always needs a human present.
 - `ttl` and `max_requests` bound a session for the kind; `max_ttl` bounds the document.
 - `hosts` narrows the hosts the connection's credential may reach. Only a host both the provider template

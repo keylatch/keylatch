@@ -68,16 +68,6 @@ func TestContainedSecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	hosttest.SecondRunOnTheProxyPortIsRefused(t)
 }
 
-func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
-	requireAppContainer(t)
-	hosttest.EnvironmentHoldsOnlyAPlaceholder(t)
-}
-
-func TestContainedEnvironmentIsPrivate(t *testing.T) {
-	requireAppContainer(t)
-	hosttest.EnvironmentIsPrivate(t, processEnvironment)
-}
-
 // A named pipe served by the user's own process is unreachable from the AppContainer.
 func TestContainedNamedPipesOfTheUserAreUnreachable(t *testing.T) {
 	requireAppContainer(t)

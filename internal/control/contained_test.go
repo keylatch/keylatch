@@ -1189,43 +1189,81 @@ func TestContainedRunRefusesAConnectionWithoutHostBindingsBeforeApproval(t *test
 	assert.Zero(t, w.launcher.started())
 }
 
-// A required secret that no slot carries on the wire is for the tool alone, as
-// with request signing. The child holds placeholders only, so the daemon refuses
-// the run before approval instead of starting a tool that cannot work.
-func TestContainedRunRefusesAValueOnlyTheToolCanUse(t *testing.T) {
-	w := newContainedWorld(t)
-	w.srv.cfg.Custom = func(context.Context, string) (registry.ConnectionTemplate, error) {
-		tmpl, err := registry.Get("stripe")
-		if err != nil {
-			return tmpl, err
+// A required secret that no slot carries on the wire cannot be served: the child
+// holds placeholders only, so the daemon refuses the run before approval instead
+// of starting a tool that cannot work.
+func TestContainedRunRefusesARequiredSecretNoSlotCarries(t *testing.T) {
+	stripe := func(mutate func(*registry.ConnectionTemplate)) func(context.Context, string) (registry.ConnectionTemplate, error) {
+		return func(context.Context, string) (registry.ConnectionTemplate, error) {
+			tmpl, err := registry.Get("stripe")
+			if err != nil {
+				return tmpl, err
+			}
+			tmpl.Provider = "stripe-variant"
+			tmpl.SecretFields = slices.Clone(tmpl.SecretFields)
+			mutate(&tmpl)
+			return tmpl, nil
 		}
-		tmpl.Provider = "stripe-signing"
-		tmpl.SecretFields = slices.Clone(tmpl.SecretFields)
+	}
+	require := func(tmpl *registry.ConnectionTemplate, field string) {
 		for i := range tmpl.SecretFields {
-			if tmpl.SecretFields[i].Name == "webhook_signing_secret" {
+			if tmpl.SecretFields[i].Name == field {
 				tmpl.SecretFields[i].Required = true
 			}
 		}
-		return tmpl, nil
 	}
-	req := w.request()
-	req.Run.Connection = "stripe-signing"
-	res := w.runRaw(req, nil)
-	assert.False(t, res.final.OK)
-	assert.Equal(t, CodeRefused, res.final.Code)
-	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
-	assert.Contains(t, res.final.Error, "webhook_signing_secret")
-	assert.Contains(t, res.final.Error, "request signing")
-	assert.NotContains(t, res.final.Error, containedSecret)
-	assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
-	assert.Zero(t, w.launcher.started())
+	for name, tc := range map[string]struct {
+		mutate  func(*registry.ConnectionTemplate)
+		refused string
+	}{
+		"signing secret": {func(t *registry.ConnectionTemplate) { require(t, "webhook_signing_secret") }, "request signing"},
+		"opt-in slot": {func(t *registry.ConnectionTemplate) {
+			t.FieldPlaceholders = map[string]registry.FieldPlaceholder{"secret_key": {OptIn: true}}
+		}, "secret_key"},
+		"adapter-carried field": {func(t *registry.ConnectionTemplate) {
+			require(t, "webhook_signing_secret")
+			t.Adapter = registry.Adapter{Kind: registry.AdapterPostgres, Field: "webhook_signing_secret", Hosts: []string{"db.example"}}
+		}, "use the adapter runtime"},
+		"optional field": {func(*registry.ConnectionTemplate) {}, ""},
+		"required non-sensitive field": {func(t *registry.ConnectionTemplate) {
+			for i := range t.SecretFields {
+				if t.SecretFields[i].Name == "webhook_signing_secret" {
+					t.SecretFields[i].Required, t.SecretFields[i].Sensitive = true, false
+				}
+			}
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newContainedWorld(t)
+			w.srv.cfg.Custom = stripe(tc.mutate)
+			req := w.request()
+			req.Run.Connection = "stripe-variant"
+			res := w.runRaw(req, nil)
+			if tc.refused == "" {
+				assert.True(t, res.final.OK, res.final.Error)
+				return
+			}
+			assert.False(t, res.final.OK)
+			assert.Equal(t, CodeRefused, res.final.Code)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, tc.refused)
+			assert.NotContains(t, res.final.Error, containedSecret)
+			assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
+			assert.Zero(t, w.launcher.started())
+		})
+	}
 }
 
-func TestOptionalFieldsNoSlotCarriesDoNotRefuseTheRun(t *testing.T) {
-	tmpl, err := registry.Get("stripe")
-	require.NoError(t, err)
-	b, ok := tmpl.Binding()
-	require.True(t, ok)
-	_, found := inProcessField(tmpl, b)
-	assert.False(t, found, "the stripe webhook secret is optional, so the run goes on without it")
+func TestContainedEnvStripsCredentialNamesIgnoringCaseWhereTheHostDoes(t *testing.T) {
+	defer func(old bool) { foldedEnvNames = old }(foldedEnvNames)
+	rr := &RunRequest{Env: []string{"stripe_secret_key=sk_live_real", "Stripe_Secret_Key=sk_live_real2"}}
+	sess := runner.SessionEnv{Strip: []string{"STRIPE_SECRET_KEY"}, Set: []runner.EnvAssign{{Name: "STRIPE_SECRET_KEY", Value: "sk_klph_x"}}}
+	foldedEnvNames = true
+	env := containedEnv(rr, sess, "/home/keylatch")
+	for _, e := range env {
+		assert.NotContains(t, e, "sk_live_real")
+	}
+	assert.Contains(t, env, "STRIPE_SECRET_KEY=sk_klph_x")
+	foldedEnvNames = false
+	assert.Contains(t, containedEnv(rr, sess, "/home/keylatch"), "stripe_secret_key=sk_live_real", "a case-sensitive host keeps it as a different variable")
 }

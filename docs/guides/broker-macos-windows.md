@@ -115,7 +115,7 @@ Limits of this check:
 
 ## Contained commands
 
-The contained runtime (`keylatch run --runtime contained <connection> -- <command>`) runs a command in a sandbox that hands it the real secret value and gives it no way out except through the daemon's egress proxy. See [the contained runtime](../contained-runtime.md). The mechanism depends on the platform:
+The contained runtime (`keylatch run --runtime contained <connection> -- <command>`) runs a command in a sandbox that hands it placeholders only, never the real value, and gives it no way out except through the daemon's egress proxy. See [the contained runtime](../contained-runtime.md). The mechanism depends on the platform:
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
