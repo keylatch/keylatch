@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -32,7 +33,39 @@ type OpenRequest struct {
 	Decoys *canary.Set
 	// OnCanary is told of a decoy trip after the session is suspended, and then owns its audit event.
 	OnCanary func(host, where string)
+	// Fields limits the session to these secret fields; empty means every non-opt-in slot field.
+	Fields []string
+	// RequirePlaceholder refuses every request that does not carry the placeholder in a bound slot.
+	RequirePlaceholder bool
+	// Observe is told once per request from the handling goroutine, so it must be concurrency-safe.
+	Observe func(Observation)
 }
+
+// Observation describes one request or tunnel setup the session handled.
+type Observation struct {
+	Host string
+	// Authority is host:port of the tunnel the request arrived in; empty before one exists.
+	Authority string
+	// Substituted is true when a credential was swapped into the request.
+	Substituted bool
+	// Status is the status the client received; zero when refused before an HTTP answer.
+	Status int
+	// Outcome is one of the Outcome constants.
+	Outcome string
+	// Reason says why a refusal happened, for example not_bound or sni_mismatch.
+	Reason string
+}
+
+// Observation outcomes.
+const (
+	OutcomeForwarded     = "forwarded"
+	OutcomeRefused       = "refused"
+	OutcomeMisuse        = "misuse"
+	OutcomeCanary        = "canary"
+	OutcomeExhausted     = "exhausted"
+	OutcomeExpired       = "expired"
+	OutcomeUpstreamError = "upstream_error"
+)
 
 // Credential supplies and later wipes the values of one session.
 type Credential interface {
@@ -51,24 +84,27 @@ type entry struct {
 
 // Session is one child's placeholders, CA and proxy.
 type Session struct {
-	id         string
-	connection string
-	binding    registry.Binding
-	cfg        Config
-	credential Credential
-	ca         *sessionCA
-	entries    []*entry
-	finder     *finder
-	transport  *http.Transport
-	chain      *url.URL
-	expires    time.Time
-	timer      *time.Timer
-	onClose    func(*Session)
+	id                 string
+	connection         string
+	binding            registry.Binding
+	cfg                Config
+	credential         Credential
+	ca                 *sessionCA
+	entries            []*entry
+	finder             *finder
+	transport          *http.Transport
+	chain              *url.URL
+	expires            time.Time
+	timer              *time.Timer
+	onClose            func(*Session)
+	shared             *atomic.Int64
+	requirePlaceholder bool
 	// decoys are the session's canary values. Seeing one in a request means
 	// the child sent a credential it was never given.
 	decoys   canary.Set
 	decoyed  *redactor.Matcher
 	onCanary func(host, where string)
+	observe  func(Observation)
 
 	mu        sync.Mutex
 	conns     map[net.Conn]struct{}
@@ -82,6 +118,8 @@ type Session struct {
 // Manager opens and tracks sessions.
 type Manager struct {
 	cfg Config
+	// subs counts substituting requests of every session, for MaxSubstitutions.
+	subs atomic.Int64
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -121,18 +159,29 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		return nil, err
 	}
 
+	for _, f := range req.Fields {
+		if !slices.ContainsFunc(b.Slots, func(s registry.Slot) bool { return s.Field == f }) {
+			return nil, fmt.Errorf("%w: %q", ErrUnknownField, f)
+		}
+	}
 	var entries []*entry
 	var hosts []string
 	for _, slot := range b.Slots {
+		if len(req.Fields) > 0 && !slices.Contains(req.Fields, slot.Field) || len(req.Fields) == 0 && b.OptIn(slot.Field) {
+			continue
+		}
 		hosts = append(hosts, slot.Hosts...)
 		if slices.ContainsFunc(entries, func(e *entry) bool { return e.field == slot.Field }) {
 			continue
 		}
-		v, err := newValue(b.Shape)
+		v, err := newValue(b.ShapeFor(slot.Field))
 		if err != nil {
 			return nil, err
 		}
 		entries = append(entries, &entry{field: slot.Field, value: v, maxUses: m.cfg.MaxUses})
+	}
+	if len(entries) == 0 {
+		return nil, ErrNoBinding
 	}
 	ca, err := newSessionCA(id, hosts, m.cfg.TTL)
 	if err != nil {
@@ -151,24 +200,27 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	}
 
 	s := &Session{
-		decoys:     decoys,
-		onCanary:   req.OnCanary,
-		decoyed:    redactor.NewMatcher(stringsToBytes(decoys.Values)...),
-		id:         id,
-		connection: req.Template.Provider,
-		binding:    b,
-		cfg:        m.cfg,
-		credential: req.Credential,
-		ca:         ca,
-		entries:    entries,
-		finder:     newFinder(values),
-		transport:  m.cfg.Upstream.transport(chain),
-		chain:      chain,
-		expires:    time.Now().Add(m.cfg.TTL),
-		conns:      map[net.Conn]struct{}{},
-		redirects:  map[string]time.Time{},
-		announced:  map[string]bool{},
-		onClose:    m.forget,
+		decoys:             decoys,
+		onCanary:           req.OnCanary,
+		observe:            req.Observe,
+		decoyed:            redactor.NewMatcher(stringsToBytes(decoys.Values)...),
+		id:                 id,
+		connection:         req.Template.Provider,
+		binding:            b,
+		cfg:                m.cfg,
+		credential:         req.Credential,
+		ca:                 ca,
+		entries:            entries,
+		finder:             newFinder(values),
+		transport:          m.cfg.Upstream.transport(chain),
+		chain:              chain,
+		expires:            time.Now().Add(m.cfg.TTL),
+		conns:              map[net.Conn]struct{}{},
+		redirects:          map[string]time.Time{},
+		announced:          map[string]bool{},
+		onClose:            m.forget,
+		shared:             &m.subs,
+		requirePlaceholder: req.RequirePlaceholder,
 	}
 	if err := s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": id,
@@ -211,6 +263,9 @@ func (m *Manager) Close() {
 		s.Close("daemon_stopped")
 	}
 }
+
+// CloseIdle drops the session's idle upstream connections, for a caller whose destination policy changed.
+func (s *Session) CloseIdle() { s.transport.CloseIdleConnections() }
 
 // Connection is the provider the session substitutes credentials for.
 func (s *Session) Connection() string { return s.connection }
@@ -297,6 +352,16 @@ func (s *Session) Close(reason string) {
 	}})
 }
 
+func (s *Session) note(o Observation) {
+	if s.observe == nil {
+		return
+	}
+	if !s.decoyed.Empty() {
+		o.Host = string(s.decoyed.Redact([]byte(o.Host))) // a decoy may be the host name itself
+	}
+	s.observe(o)
+}
+
 func (s *Session) emit(ev audit.Event) error {
 	ev.Timestamp = time.Now().UTC()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -336,6 +401,10 @@ func (s *Session) consume(es []*entry) error {
 		if e.maxUses > 0 && e.uses >= e.maxUses {
 			return errExhausted
 		}
+	}
+	if s.cfg.MaxSubstitutions > 0 && s.shared.Add(1) > int64(s.cfg.MaxSubstitutions) {
+		s.shared.Add(-1)
+		return errExhausted
 	}
 	for _, e := range es {
 		e.uses++

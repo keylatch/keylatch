@@ -46,8 +46,10 @@ type Config struct {
 	TTL time.Duration
 	// MaxUses bounds the requests a placeholder may be substituted into; zero
 	// selects 500.
-	MaxUses  int
-	Upstream Upstream
+	MaxUses int
+	// MaxSubstitutions bounds substituting requests across every session of the Manager; zero leaves the per-placeholder limit.
+	MaxSubstitutions int
+	Upstream         Upstream
 }
 
 var (
@@ -55,6 +57,8 @@ var (
 	errNoAudit    = errors.New("placeholder: no audit log is configured")
 	// ErrNoBinding is returned when a template declares no slots to substitute.
 	ErrNoBinding = errors.New("placeholder: the connection declares no host bindings")
+	// ErrUnknownField is returned when OpenRequest.Fields names a field the template has no slot for.
+	ErrUnknownField = errors.New("placeholder: field has no slot in the connection's bindings")
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)

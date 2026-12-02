@@ -18,12 +18,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The command surface is fixed: ten commands and help, five hidden plumbing
-// commands, 57 visible commands in all. The numbers are pinned on purpose: a
+// The command surface is fixed: eleven commands and help, five hidden plumbing
+// commands, 60 visible commands in all. The numbers are pinned on purpose: a
 // new command has to be argued for, not slipped in.
-const visibleCommandTotal = 57
+const visibleCommandTotal = 60
 
-var topLevelCommands = []string{"audit", "broker", "config", "connection", "doctor", "gateway", "help", "policy", "run", "setup", "ui"}
+var topLevelCommands = []string{"audit", "broker", "config", "connection", "doctor", "egress", "gateway", "help", "policy", "run", "setup", "ui"}
 
 var hiddenTopLevel = []string{"docker-credential", "git-credential", "guard", "health", "mcp"}
 
@@ -38,7 +38,7 @@ var visiblePaths = []string{
 	"broker uninstall", "broker upgrade", "config", "config backup", "config get", "config keys",
 	"config keys rotate", "config restore", "config set", "connection", "connection add",
 	"connection list", "connection remove", "connection rollback", "connection show",
-	"connection test", "doctor", "gateway", "gateway apply", "gateway down", "gateway logs",
+	"connection test", "doctor", "egress", "egress inspect", "egress serve", "gateway", "gateway apply", "gateway down", "gateway logs",
 	"gateway status", "gateway token", "gateway token create", "gateway token list",
 	"gateway token revoke", "gateway up", "help", "policy", "policy allow", "policy approvals",
 	"policy check", "policy deny", "policy explain", "policy list", "run", "setup", "setup agent",
@@ -128,7 +128,7 @@ func TestSurface_TopLevelCommands(t *testing.T) {
 	}
 	sort.Strings(visible)
 	sort.Strings(hidden)
-	assert.Equal(t, topLevelCommands, visible, "ten commands plus help, and no others")
+	assert.Equal(t, topLevelCommands, visible, "eleven commands plus help, and no others")
 	assert.Equal(t, hiddenTopLevel, hidden, "the hidden plumbing is exactly this set")
 }
 
@@ -225,7 +225,7 @@ func TestSurface_BuiltBinaryHelp(t *testing.T) {
 	help, err := run("--help")
 	require.NoError(t, err, help)
 	listed := listedCommands(help)
-	assert.Equal(t, topLevelCommands, listed, "keylatch --help lists the ten commands and help only")
+	assert.Equal(t, topLevelCommands, listed, "keylatch --help lists the eleven commands and help only")
 	assert.NotContains(t, listed, "completion", "the binary adds no completion command")
 
 	for _, gone := range []string{"completion", "version", "connect", "launch", "call", "status"} {

@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/egress"
+	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
@@ -30,6 +32,9 @@ const (
 	// substitution after a response sent the caller there.
 	redirectWindow = 30 * time.Second
 )
+
+// keylatchHeaderPrefix marks headers meant for keylatch itself; none leaves the session.
+const keylatchHeaderPrefix = "X-Keylatch-"
 
 var hopByHop = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization",
@@ -110,15 +115,8 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 }
 
 func splitTarget(hostport string) (host, port string, ok bool) {
-	h, p, err := net.SplitHostPort(hostport)
-	if err != nil {
-		if strings.Contains(hostport, ":") {
-			return "", "", false
-		}
-		h, p = hostport, "443"
-	}
-	h = strings.ToLower(strings.TrimSuffix(h, "."))
-	return h, p, h != "" && p != ""
+	h, p, err := egress.NormalizeAuthority(hostport)
+	return h, p, err == nil
 }
 
 func (s *Session) route(w http.ResponseWriter, r *http.Request) {
@@ -130,22 +128,25 @@ func (s *Session) route(w http.ResponseWriter, r *http.Request) {
 }
 
 // inactive answers a request that arrives after the session ended.
-func (s *Session) inactive(w http.ResponseWriter) bool {
+func (s *Session) inactive(w http.ResponseWriter, host string) bool {
 	s.mu.Lock()
 	closed, suspended, expired := s.closed, s.suspended, time.Now().After(s.expires)
 	s.mu.Unlock()
 	switch {
 	case suspended:
 		writeError(w, http.StatusForbidden, "session_suspended", "this keylatch session was suspended after a placeholder was sent where it is not allowed")
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: "suspended"})
 	case closed || expired:
 		writeError(w, http.StatusForbidden, "session_ended", "this keylatch session has ended")
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeExpired})
 	default:
 		return false
 	}
 	return true
 }
 
-func (s *Session) denyEgress(w http.ResponseWriter, host, reason string) {
+func (s *Session) denyEgress(w http.ResponseWriter, host, reason string, substituted bool) {
+	s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: substituted, Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
 	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": s.connection, "host": host, "reason": reason,
 	}})
@@ -170,12 +171,13 @@ func (s *Session) Binds(authority string) bool {
 }
 
 func (s *Session) connect(w http.ResponseWriter, r *http.Request) {
-	if s.inactive(w) {
+	host, port, ok := splitTarget(r.Host)
+	if s.inactive(w, host) {
 		return
 	}
-	host, port, ok := splitTarget(r.Host)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "bad_target", "invalid CONNECT target")
+		s.note(Observation{Host: r.Host, Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "bad_host"})
 		return
 	}
 	if s.decoyed.Contains([]byte(r.Host)) {
@@ -183,11 +185,11 @@ func (s *Session) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if net.ParseIP(host) != nil {
-		s.denyEgress(w, host, "ip_literal")
+		s.denyEgress(w, host, "ip_literal", false)
 		return
 	}
 	if !s.bound(net.JoinHostPort(host, port)) {
-		s.denyEgress(w, host, "not_bound")
+		s.denyEgress(w, host, "not_bound", false)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
@@ -215,6 +217,7 @@ func (s *Session) mitm(conn net.Conn, host, port string) {
 				_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 					"provider": s.connection, "host": host, "reason": "sni_mismatch",
 				}})
+				s.note(Observation{Host: host, Authority: net.JoinHostPort(host, port), Outcome: OutcomeRefused, Reason: "sni_mismatch"})
 				return nil, errors.New("SNI does not match the CONNECT target")
 			}
 			return s.ca.leaf(host)
@@ -225,17 +228,32 @@ func (s *Session) mitm(conn net.Conn, host, port string) {
 		return
 	}
 	_ = conn.SetDeadline(time.Time{})
+	authority := net.JoinHostPort(host, port)
 	serveConn(tc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.request(w, r, host, port)
+		s.request(&authWriter{ResponseWriter: w, authority: authority}, r, host, port)
 	}))
 }
 
-func hostMatches(reqHost, host, port string) bool {
-	h, p, err := net.SplitHostPort(reqHost)
-	if err != nil {
-		h, p = reqHost, "443"
+// authWriter carries the tunnel's authority to the observation sites.
+type authWriter struct {
+	http.ResponseWriter
+	authority string
+}
+
+func (a *authWriter) Unwrap() http.ResponseWriter { return a.ResponseWriter }
+
+func (a *authWriter) Flush() { _ = http.NewResponseController(a.ResponseWriter).Flush() }
+
+func authorityOf(w http.ResponseWriter) string {
+	if a, ok := w.(*authWriter); ok {
+		return a.authority
 	}
-	return strings.ToLower(strings.TrimSuffix(h, ".")) == host && p == port
+	return ""
+}
+
+func hostMatches(reqHost, host, port string) bool {
+	h, p, ok := splitTarget(reqHost)
+	return ok && h == host && p == port
 }
 
 // finding is a placeholder seen where it must not be.
@@ -255,6 +273,8 @@ type querySub struct {
 }
 
 type plan struct {
+	// drop lists guest-supplied credential headers that never leave the session.
+	drop    []string
 	headers []headerSub
 	query   []querySub
 }
@@ -375,6 +395,54 @@ func (s *Session) plan(r *http.Request, authority string) (*plan, *finding) {
 	return p, nil
 }
 
+// credentialHeaders returns the lower-cased names of the headers the binding reads a credential from toward the authority.
+func (s *Session) credentialHeaders(authority string) []string {
+	var names []string
+	for _, slot := range s.binding.Slots {
+		if !slices.ContainsFunc(slot.Hosts, func(h string) bool { return registry.MatchAuthority(h, authority) }) {
+			continue
+		}
+		switch slot.In {
+		case registry.SlotHeader:
+			names = append(names, strings.ToLower(slot.Name))
+		case registry.SlotBasic:
+			names = append(names, "authorization")
+		}
+	}
+	return names
+}
+
+// guestCredentials decides what a credential the guest supplied itself may do: without a placeholder it is
+// refused, beside one it is dropped, and two of them are refused. The reason is empty when the request may go on.
+func (s *Session) guestCredentials(r *http.Request, authority string, p *plan) (drop []string, reason string) {
+	known := s.credentialHeaders(authority)
+	placeheld := map[string]bool{}
+	for _, h := range p.headers {
+		placeheld[strings.ToLower(h.name)] = true
+	}
+	for name, values := range r.Header {
+		lower := strings.ToLower(name)
+		if !slices.Contains(known, lower) {
+			continue
+		}
+		if len(values) > 1 {
+			return nil, "multiple_credentials"
+		}
+		if !placeheld[lower] {
+			drop = append(drop, name)
+		}
+	}
+	switch {
+	case len(drop) > 1:
+		return nil, "multiple_credentials"
+	case p.empty() && len(drop) > 0:
+		return nil, "guest_credential"
+	case p.empty() && s.requirePlaceholder:
+		return nil, "no_placeholder"
+	}
+	return drop, ""
+}
+
 func (s *Session) queryEntry(name, value, authority string) *entry {
 	for _, e := range s.entries {
 		if e.value != value {
@@ -448,6 +516,7 @@ func (s *Session) noteRedirect(from string, resp *http.Response) {
 
 // misuse blocks the request, suspends the session and records the event.
 func (s *Session) misuse(w http.ResponseWriter, host string, f finding) {
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeMisuse, Reason: f.where})
 	s.suspend(w, audit.Event{Action: audit.ActionPlaceholderMisuse, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": s.connection, "field": f.field, "host": host, "where": f.where, "session_id_hmac": s.id,
 	}}, "placeholder_misuse", "keylatch: a placeholder was sent where it is not allowed; the session is suspended")
@@ -457,6 +526,7 @@ func (s *Session) misuse(w http.ResponseWriter, host string, f finding) {
 // the session and records the event. The first such request is the last.
 func (s *Session) trip(w http.ResponseWriter, host, where string) {
 	host = string(s.decoyed.Redact([]byte(host))) // the decoy may be the host name itself
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeCanary, Reason: where})
 	ev := audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"connection": s.connection, "host": host, "where": where, "session_id_hmac": s.id,
 	}}
@@ -548,12 +618,13 @@ func isUpgrade(r *http.Request) bool {
 }
 
 func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port string) {
-	if s.inactive(w) {
+	if s.inactive(w, host) {
 		return
 	}
 	authority := net.JoinHostPort(host, port)
 	if strings.Contains(r.RequestURI, "://") {
 		writeError(w, http.StatusBadRequest, "bad_request", "absolute-form request target inside a tunnel")
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "absolute_form"})
 		return
 	}
 	if where := s.canaryHead(r); where != "" {
@@ -566,6 +637,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 			return
 		}
 		writeError(w, http.StatusMisdirectedRequest, "misdirected_request", "the request authority differs from the tunnel's host")
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusMisdirectedRequest, Outcome: OutcomeRefused, Reason: "misdirected"})
 		return
 	}
 
@@ -574,8 +646,15 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 		s.misuse(w, host, *f)
 		return
 	}
+	drop, reason := s.guestCredentials(r, authority, p)
+	if reason != "" {
+		s.denyEgress(w, host, reason, false)
+		return
+	}
+	p.drop = drop
 	if isUpgrade(r) {
 		writeError(w, http.StatusNotImplemented, "websocket_unsupported", "keylatch cannot substitute inside upgraded connections; use a typed action or a contained run")
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusNotImplemented, Outcome: OutcomeRefused, Reason: "upgrade"})
 		return
 	}
 
@@ -587,23 +666,26 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 	real := map[string]string{}
 	if !p.empty() {
 		if err := s.consume(p.entries()); err != nil {
-			status := http.StatusForbidden
+			status, outcome := http.StatusForbidden, OutcomeExpired
 			if errors.Is(err, errExhausted) {
-				status = http.StatusTooManyRequests
+				status, outcome = http.StatusTooManyRequests, OutcomeExhausted
 			}
 			writeError(w, status, "placeholder_unavailable", "keylatch: "+err.Error())
+			s.note(Observation{Host: host, Authority: authorityOf(w), Status: status, Outcome: outcome})
 			return
 		}
 		for _, e := range p.entries() {
 			v, err := s.resolve(r.Context(), e.field)
 			if err != nil {
 				writeError(w, http.StatusServiceUnavailable, "credential_unavailable", "keylatch: the credential could not be read")
+				s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "credential_unavailable"})
 				return
 			}
 			real[e.field] = v
 		}
 		if err := s.announce(host, p); err != nil {
 			writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "keylatch: the audit log is not writable")
+			s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "audit_unavailable"})
 			return
 		}
 	}
@@ -620,13 +702,15 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 			return
 		}
 		if errors.Is(err, errForbiddenTarget) {
-			s.denyEgress(w, host, "restricted_destination")
+			s.denyEgress(w, host, "restricted_destination", !p.empty())
 			return
 		}
 		writeError(w, http.StatusBadGateway, "upstream_error", "keylatch: the upstream request failed")
+		s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: !p.empty(), Status: http.StatusBadGateway, Outcome: OutcomeUpstreamError})
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
+	s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: !p.empty(), Status: resp.StatusCode, Outcome: OutcomeForwarded})
 	if !p.empty() {
 		s.noteRedirect(authority, resp)
 	}
@@ -643,6 +727,7 @@ func (s *Session) checkBody(w http.ResponseWriter, r *http.Request, host string)
 		data, err := io.ReadAll(io.LimitReader(r.Body, bufferedBody+1))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "bad_request", "the request body could not be read")
+			s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "bad_body"})
 			return nil, false
 		}
 		if s.finder.in(data) {
@@ -703,10 +788,18 @@ func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[
 		h.Del(name)
 	}
 	h.Del("Accept-Encoding")
+	for name := range h {
+		if len(name) >= len(keylatchHeaderPrefix) && strings.EqualFold(name[:len(keylatchHeaderPrefix)], keylatchHeaderPrefix) {
+			delete(h, name)
+		}
+	}
 	for _, c := range r.Header.Values("Connection") {
 		for _, tok := range strings.Split(c, ",") {
 			h.Del(strings.TrimSpace(tok))
 		}
+	}
+	for _, name := range p.drop {
+		h.Del(name)
 	}
 	for _, hs := range p.headers {
 		if vals := h[hs.name]; hs.idx < len(vals) {
@@ -736,12 +829,19 @@ func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[
 }
 
 // relay copies the response to the client with the real credential replaced
-// by its placeholder in the headers and the body.
+// by its placeholder and every other encoding of it masked, in the headers and
+// the body.
 func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, real map[string]string) {
 	var swaps []swap
+	var secrets [][]byte
 	for _, e := range p.entries() {
 		swaps = append(swaps, swap{old: []byte(real[e.field]), new: []byte(e.value)})
+		secrets = append(secrets, []byte(real[e.field]))
 	}
+	for _, h := range p.headers {
+		secrets = append(secrets, []byte(h.rebuild(real[h.e.field])))
+	}
+	mask := redactor.NewMatcher(secrets...)
 	for k, vv := range resp.Header {
 		if slices.ContainsFunc(hopByHop, func(h string) bool { return strings.EqualFold(h, k) }) {
 			continue
@@ -750,7 +850,11 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 			continue
 		}
 		for _, v := range vv {
-			w.Header().Add(k, replaceAll(v, swaps))
+			v = replaceAll(v, swaps)
+			if !mask.Empty() {
+				v = string(mask.Redact([]byte(v)))
+			}
+			w.Header().Add(k, v)
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
@@ -759,28 +863,56 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 		src = newSwapReader(resp.Body, swaps)
 	}
 	rc := http.NewResponseController(w)
+	// A body of known length is buffered by the server, so a tail the masker held
+	// back does not become a chunk of its own; only a stream needs every write pushed.
+	out := &flushWriter{w: w, rc: rc, each: resp.ContentLength < 0}
+	var dst io.Writer = out
+	var masked *redactor.Writer
+	if !mask.Empty() {
+		masked = mask.NewWriter(out)
+		dst = masked
+	}
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := src.Read(buf)
 		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+			if _, werr := dst.Write(buf[:n]); werr != nil {
 				return
 			}
-			_ = rc.Flush()
 		}
 		if err != nil {
+			// After an upstream error the held tail is dropped, never released.
+			if masked != nil && err == io.EOF {
+				_ = masked.Close()
+			}
+			_ = rc.Flush()
 			return
 		}
 	}
 }
 
+// flushWriter pushes each write to the client at once when each is set.
+type flushWriter struct {
+	w    io.Writer
+	rc   *http.ResponseController
+	each bool
+}
+
+func (f *flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err == nil && f.each {
+		_ = f.rc.Flush()
+	}
+	return n, err
+}
+
 // plain handles a non-CONNECT request. Credentials are never sent in clear, so
 // the only job is to refuse it and flag a placeholder that tried to leave.
 func (s *Session) plain(w http.ResponseWriter, r *http.Request) {
-	if s.inactive(w) {
+	host := strings.ToLower(r.URL.Hostname())
+	if s.inactive(w, host) {
 		return
 	}
-	host := strings.ToLower(r.URL.Hostname())
 	if where := s.canaryHead(r); where != "" {
 		s.trip(w, host, "plain_http:"+where)
 		return
@@ -801,5 +933,5 @@ func (s *Session) plain(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.denyEgress(w, host, "plain_http")
+	s.denyEgress(w, host, "plain_http", false)
 }

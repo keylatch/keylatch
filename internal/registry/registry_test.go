@@ -38,7 +38,8 @@ func TestCoreV1TemplatesRequiredFields(t *testing.T) {
 
 			// EnvMappings must be non-empty when any SecretField has EnvVar set.
 			for _, sf := range tmpl.SecretFields {
-				if sf.EnvVar != "" {
+				// An opt-in field is delivered only to sessions that ask for it.
+				if sf.EnvVar != "" && !tmpl.FieldPlaceholders[sf.Name].OptIn {
 					assert.NotEmpty(t, tmpl.EnvMappings, "env_mappings must be non-empty when secret_field.env_var is set")
 					_, ok := tmpl.EnvMappings[sf.Name]
 					assert.True(t, ok, "env_mappings must contain key %q matching secret field name", sf.Name)

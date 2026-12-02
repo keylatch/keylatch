@@ -92,6 +92,9 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			"operation": "backup", "method": "tty", "digest": "abcdef0123456789",
 			// contained-run keys.
 			"run_id": "0123456789abcdef", "files": 2,
+			// egress session keys.
+			"denied": 1, "intercepted": 1, "bytes_in": int64(1), "bytes_out": int64(1),
+			"allow": "registry.npmjs.org", "added": "registry.npmjs.org", "removed": "example.com", "closed": 1,
 			// protocol adapter connection keys.
 			"adapter": "postgres", "connections": 1,
 			// service release keys.
