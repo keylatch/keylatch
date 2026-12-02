@@ -131,6 +131,10 @@ func TestWindowsLaunchedAgentIsInTheBrokersJob(t *testing.T) {
 	// quotes, and stdin is the console of the command's window.
 	res := b.AsUserAtConsole(t, []string{"PATH=" + dir + ";" + os.Getenv("PATH")}, keylatch, "run", "--agent", "claude-code", "--", "-test.run=^TestWindowsProbeHarness$", "-kl.probe")
 	t.Logf("run --agent exited %d:\n%s", res.Code, res.Output())
+	if res.Code != 0 {
+		// The broker logs the account it granted the session's job to.
+		brokertest.LogServiceState(t)
+	}
 
 	refused := `code="` + brokerapi.CodeRefused + `"`
 	for _, label := range []string{"harness", "child"} {

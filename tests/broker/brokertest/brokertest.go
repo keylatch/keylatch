@@ -125,7 +125,7 @@ func Setup(t *testing.T) *Broker {
 	}
 	shared.once.Do(func() {
 		if shared.err = installShared(t); shared.err != nil && !errors.Is(shared.err, errExisting) {
-			logServiceState(t)
+			LogServiceState(t)
 		}
 	})
 	if shared.err != nil {
@@ -325,7 +325,7 @@ func (b *Broker) Status(t *testing.T) Status {
 	t.Helper()
 	res := b.AsUser(t, installedKeylatch(), "broker", "status", "--json")
 	if res.Code != 0 {
-		logServiceState(t)
+		LogServiceState(t)
 		t.Fatalf("broker status exited %d:\n%s", res.Code, res.Output())
 	}
 	var st Status
@@ -333,7 +333,7 @@ func (b *Broker) Status(t *testing.T) Status {
 		t.Fatalf("broker status --json is not JSON: %v\n%s", err, res.Stdout)
 	}
 	if !st.Daemon.Reachable {
-		logServiceState(t)
+		LogServiceState(t)
 	}
 	return st
 }
@@ -362,13 +362,13 @@ func (b *Broker) RestartBroker(t *testing.T) {
 			return
 		}
 	}
-	logServiceState(t)
+	LogServiceState(t)
 	t.Fatal("the broker did not answer within 30s of a restart")
 }
 
-// logServiceState prints what the service manager and the daemon's own log say
+// LogServiceState prints what the service manager and the daemon's own log say
 // about the broker, so a run that finds it unreachable or not started says why.
-func logServiceState(t *testing.T) {
+func LogServiceState(t *testing.T) {
 	t.Helper()
 	var cmds [][]string
 	switch runtime.GOOS {

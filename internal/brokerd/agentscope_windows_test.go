@@ -19,7 +19,7 @@ import (
 
 func TestAgentJobSDDLGrantsTheUserOnlyAssign(t *testing.T) {
 	got := agentJobSDDL("S-1-5-80-1", "S-1-5-21-1-2-3-1001")
-	want := "O:S-1-5-80-1D:P(A;;GA;;;SY)(A;;GA;;;S-1-5-80-1)(A;;0x1;;;S-1-5-21-1-2-3-1001)"
+	want := "O:S-1-5-80-1D:P(A;;GA;;;SY)(A;;GA;;;S-1-5-80-1)(A;;0x1;;;S-1-5-21-1-2-3-1001)S:(ML;;NW;;;ME)"
 	if got != want {
 		t.Fatalf("sddl = %s, want %s", got, want)
 	}
@@ -48,6 +48,19 @@ func TestAgentJobIsOwnedByTheService(t *testing.T) {
 	}
 	if !strings.Contains(sd.String(), "D:P") {
 		t.Fatalf("the DACL inherits: %s", sd.String())
+	}
+}
+
+// The job carries a medium label whatever the creator's integrity level, so a
+// user's medium process may assign to it and a low one may not.
+func TestAgentJobIsLabelledMedium(t *testing.T) {
+	job := testJob(t)
+	sd, err := windows.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.LABEL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sd.String(); !strings.Contains(got, "(ML;;NW;;;ME)") {
+		t.Fatalf("label = %s, want a medium no-write-up label", got)
 	}
 }
 
