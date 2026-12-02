@@ -36,9 +36,9 @@ import (
 //   - connections.Test  → cmd_connect.go                  → (a) connect is blocked in LLM sessions
 //   - connections.RunTestStrategy → cmd_connect.go        → same
 //   - validate.CheckField → cmd_connect.go               → same (connect blocked)
-//   - connections.Store.Get in proxy/server.go           → (c) proxy server; the placeholder listener
-//     starts the proxy in the parent CLI process, not the child; the parent process must already
-//     have passed the LLM guard in DispatchRunner.Run before arriving here
+//   - the GitHub listener in proxy/                      → (c) mints GitHub App tokens and never reads
+//     the vault; it starts in the parent CLI process, which must already have passed the LLM
+//     guard in DispatchRunner.Run before arriving here
 //
 // Any new callers MUST add a guard. If the call site is not value-bearing
 // (e.g. reading metadata), prefer backend.GetMeta over backend.Get.

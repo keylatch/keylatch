@@ -39,7 +39,8 @@ const (
 	// RuntimeMinted hands the child a short-lived, scoped credential that
 	// Keylatch mints with the template's mint strategy and revokes on exit.
 	RuntimeMinted RuntimeMode = "minted"
-	// RuntimeContained runs the child in a Keylatch sandbox with the real value.
+	// RuntimeContained runs the child in a Keylatch sandbox that holds placeholders;
+	// the egress side substitutes the real value toward the bound hosts.
 	RuntimeContained RuntimeMode = "contained"
 )
 

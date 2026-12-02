@@ -28,7 +28,9 @@ type Upstream struct {
 	Lookup func(ctx context.Context, host string) ([]net.IP, error)
 }
 
-var errForbiddenTarget = errors.New("placeholder: destination is not reachable from a session")
+// ErrForbiddenTarget is what a dial through an Upstream returns, wrapped, for a
+// destination that is not reachable from a session.
+var ErrForbiddenTarget = errors.New("placeholder: destination is not reachable from a session")
 
 var forbiddenNames = []string{"localhost", "ip6-localhost", "ip6-loopback", "metadata.google.internal", "metadata"}
 
@@ -76,11 +78,11 @@ func (u Upstream) lookup(ctx context.Context, host string) ([]net.IP, error) {
 // so a name cannot answer differently between the check and the connection.
 func (u Upstream) resolve(ctx context.Context, host string) ([]net.IP, error) {
 	if forbiddenName(host) {
-		return nil, fmt.Errorf("%w: %s", errForbiddenTarget, host)
+		return nil, fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if deniedIP(ip) {
-			return nil, fmt.Errorf("%w: %s", errForbiddenTarget, host)
+			return nil, fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 		}
 		return []net.IP{ip}, nil
 	}
@@ -93,7 +95,7 @@ func (u Upstream) resolve(ctx context.Context, host string) ([]net.IP, error) {
 	}
 	for _, ip := range ips {
 		if deniedIP(ip) {
-			return nil, fmt.Errorf("%w: %s resolves to a restricted address", errForbiddenTarget, host)
+			return nil, fmt.Errorf("%w: %s resolves to a restricted address", ErrForbiddenTarget, host)
 		}
 	}
 	return ips, nil
@@ -137,11 +139,11 @@ func (u Upstream) guardedDial(ctx context.Context, network, addr string) (net.Co
 // only the upstream proxy can resolve is left to it.
 func (u Upstream) checkChained(ctx context.Context, host string) error {
 	if forbiddenName(host) {
-		return fmt.Errorf("%w: %s", errForbiddenTarget, host)
+		return fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if deniedIP(ip) {
-			return fmt.Errorf("%w: %s", errForbiddenTarget, host)
+			return fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 		}
 		return nil
 	}
@@ -151,7 +153,7 @@ func (u Upstream) checkChained(ctx context.Context, host string) error {
 	}
 	for _, ip := range ips {
 		if deniedIP(ip) {
-			return fmt.Errorf("%w: %s resolves to a restricted address", errForbiddenTarget, host)
+			return fmt.Errorf("%w: %s resolves to a restricted address", ErrForbiddenTarget, host)
 		}
 	}
 	return nil
@@ -178,6 +180,11 @@ func parseChain(raw string) (*url.URL, error) {
 	}
 	return u, nil
 }
+
+// Transport is the HTTP transport for a listener that dials provider hosts
+// directly, through the same guarded dial as a session. It does not follow
+// redirects: a 3xx goes back to the caller.
+func (u Upstream) Transport() *http.Transport { return u.transport(nil) }
 
 func (u Upstream) transport(chain *url.URL) *http.Transport {
 	t := &http.Transport{

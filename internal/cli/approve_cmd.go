@@ -78,7 +78,7 @@ Unsigned approvals are never accepted.`,
 			printApprovalSummary(c.ErrOrStderr(), ar)
 
 			// The human must be present and the approval covers exactly what was
-			// shown; a contained run holds the real value, so it has its own action.
+			// shown; a contained run opens an egress path to the bound hosts, so it has its own action.
 			action := presence.ActionApprove
 			if strings.HasPrefix(ar.Capability, "run:") {
 				action = presence.ActionRunApprove

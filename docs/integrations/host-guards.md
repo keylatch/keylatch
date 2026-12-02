@@ -30,7 +30,7 @@ keylatch policy explain [--json] [<connection>]                         # what p
 | `placeholder` | a placeholder that Keylatch swaps for the real value toward the connection's hosts only |
 | `adapter` | a credential-free local endpoint (database proxy, SSH agent, credential helper) |
 | `minted` | a scoped credential Keylatch mints for the command and revokes or lets expire (cloud tokens, GitHub App installation tokens, Vault leases) |
-| `contained` | the real value, inside a sandbox Keylatch builds |
+| `contained` | a placeholder, inside a sandbox Keylatch builds; the real value appears only on the wire to the bound hosts |
 | `raw` | the real value, in an uncontained process; human-only and never served, so a request cannot pin it |
 
 `explain` picks the strongest runtime that policy, the provider template and this build all allow. A runtime that this build does not implement is listed under `rejected_runtimes` with the reason. `minted` is evaluated like the others: a template that prefers it (AWS, Azure, GCP, Vault, OAuth refresh, GitHub App) supports no other runtime, so it is the one chosen.
@@ -89,7 +89,7 @@ A connection with no binding cannot be served by the `placeholder` runtime. Its 
 
 ## Residual risk
 
-A `deny`-free answer does not mean the run cannot misuse a capability it legitimately holds. `gateway` and `placeholder` children can use the connection's allowed actions until the session ends; policy scope, rate and audit bound that, they do not prevent it. `contained` and `raw` put the real value in a process that can encode it past output masking. The `residual_risk` field states the applicable limit for the chosen runtime.
+A `deny`-free answer does not mean the run cannot misuse a capability it legitimately holds. `gateway` and `placeholder` children can use the connection's allowed actions until the session ends; policy scope, rate and audit bound that, they do not prevent it. `raw` puts the real value in a process that can encode it past output masking; `contained` children hold placeholders only, but can use the credential toward the bound hosts while the run lasts. The `residual_risk` field states the applicable limit for the chosen runtime.
 
 ## Guard adapter example (Claude Code)
 

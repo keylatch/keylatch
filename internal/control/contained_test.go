@@ -1188,3 +1188,102 @@ func TestContainedRunRefusesAConnectionWithoutHostBindingsBeforeApproval(t *test
 	assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
 	assert.Zero(t, w.launcher.started())
 }
+
+// A required secret that no slot carries on the wire cannot be served: the child
+// holds placeholders only, so the daemon refuses the run before approval instead
+// of starting a tool that cannot work.
+func TestContainedRunRefusesARequiredSecretNoSlotCarries(t *testing.T) {
+	stripe := func(mutate func(*registry.ConnectionTemplate)) func(context.Context, string) (registry.ConnectionTemplate, error) {
+		return func(context.Context, string) (registry.ConnectionTemplate, error) {
+			tmpl, err := registry.Get("stripe")
+			if err != nil {
+				return tmpl, err
+			}
+			tmpl.Provider = "stripe-variant"
+			tmpl.SecretFields = slices.Clone(tmpl.SecretFields)
+			mutate(&tmpl)
+			return tmpl, nil
+		}
+	}
+	require := func(tmpl *registry.ConnectionTemplate, field string) {
+		for i := range tmpl.SecretFields {
+			if tmpl.SecretFields[i].Name == field {
+				tmpl.SecretFields[i].Required = true
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		mutate  func(*registry.ConnectionTemplate)
+		refused string
+	}{
+		"signing secret": {func(t *registry.ConnectionTemplate) { require(t, "webhook_signing_secret") }, "request signing"},
+		"opt-in slot": {func(t *registry.ConnectionTemplate) {
+			t.FieldPlaceholders = map[string]registry.FieldPlaceholder{"secret_key": {OptIn: true}}
+		}, "its slot is opt-in"},
+		"adapter-carried field": {func(t *registry.ConnectionTemplate) {
+			require(t, "webhook_signing_secret")
+			t.Adapter = registry.Adapter{Kind: registry.AdapterPostgres, Field: "webhook_signing_secret", Hosts: []string{"db.example"}}
+		}, "use the adapter runtime"},
+		"optional field": {func(*registry.ConnectionTemplate) {}, ""},
+		"required non-sensitive field": {func(t *registry.ConnectionTemplate) {
+			for i := range t.SecretFields {
+				if t.SecretFields[i].Name == "webhook_signing_secret" {
+					t.SecretFields[i].Required, t.SecretFields[i].Sensitive = true, false
+				}
+			}
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newContainedWorld(t)
+			w.srv.cfg.Custom = stripe(tc.mutate)
+			req := w.request()
+			req.Run.Connection = "stripe-variant"
+			res := w.runRaw(req, nil)
+			if tc.refused == "" {
+				assert.True(t, res.final.OK, res.final.Error)
+				return
+			}
+			assert.False(t, res.final.OK)
+			assert.Equal(t, CodeRefused, res.final.Code)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, tc.refused)
+			assert.NotContains(t, res.final.Error, containedSecret)
+			assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
+			assert.Zero(t, w.launcher.started())
+		})
+	}
+}
+
+func TestContainedEnvStripsCredentialNamesIgnoringCaseWhereTheHostDoes(t *testing.T) {
+	defer func(old bool) { foldedEnvNames = old }(foldedEnvNames)
+	rr := &RunRequest{Env: []string{"stripe_secret_key=sk_live_real", "Stripe_Secret_Key=sk_live_real2"}}
+	sess := runner.SessionEnv{Strip: []string{"STRIPE_SECRET_KEY"}, Set: []runner.EnvAssign{{Name: "STRIPE_SECRET_KEY", Value: "sk_klph_x"}}}
+	foldedEnvNames = true
+	env := containedEnv(rr, sess, "/home/keylatch")
+	for _, e := range env {
+		assert.NotContains(t, e, "sk_live_real")
+	}
+	assert.Contains(t, env, "STRIPE_SECRET_KEY=sk_klph_x")
+	foldedEnvNames = false
+	assert.Contains(t, containedEnv(rr, sess, "/home/keylatch"), "stripe_secret_key=sk_live_real", "a case-sensitive host keeps it as a different variable")
+}
+
+// No spelling of a name the daemon sets survives beside it where names ignore
+// case: the caller cannot shadow PATH, the CA bundle or the runtime marker.
+func TestContainedEnvKeepsOneSpellingOfEachNameWhereTheHostIgnoresCase(t *testing.T) {
+	defer func(old bool) { foldedEnvNames = old }(foldedEnvNames)
+	foldedEnvNames = true
+	rr := &RunRequest{Env: []string{"path=C:\\evil", "ssl_cert_file=C:\\evil.pem", "keylatch_runtime=raw", "Home=C:\\evil", "lc_all=C"}}
+	env := containedEnv(rr, runner.SessionEnv{}, "/home/keylatch")
+	seen := map[string]int{}
+	for _, e := range env {
+		name, value, _ := strings.Cut(e, "=")
+		seen[strings.ToUpper(name)]++
+		assert.NotContains(t, value, "evil", e)
+	}
+	for name, n := range seen {
+		assert.Equal(t, 1, n, "%s appears %d times", name, n)
+	}
+	assert.Contains(t, env, "KEYLATCH_RUNTIME=contained")
+	assert.Contains(t, env, "lc_all=C", "a terminal setting the caller asked for still passes")
+}

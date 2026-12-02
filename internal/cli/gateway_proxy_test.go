@@ -255,7 +255,7 @@ func TestNewGitHubProxy_MintsOneMultiRepoTokenAndInjectsIt(t *testing.T) {
 		APIBase: gh.URL, Upstream: up,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"github.com", "api.github.com", "uploads.github.com"}, srv.Profile.Hosts)
+	assert.Equal(t, []string{"github.com", "api.github.com", "uploads.github.com"}, srv.GitHub.Hosts())
 
 	front := httptest.NewServer(http.HandlerFunc(srv.ServeHTTP))
 	defer front.Close()

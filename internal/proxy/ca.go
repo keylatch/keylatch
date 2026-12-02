@@ -1,107 +1,83 @@
 package proxy
 
 import (
-	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"math/big"
-	"net"
 	"sync"
 	"time"
 )
 
-// tlsCA holds a CA certificate and key used to mint per-host leaf certificates
-// for HTTPS CONNECT interception.
-type tlsCA struct {
+// CA is the certificate authority the listener signs per-host leaf
+// certificates with, so it can terminate the TLS of a tunnel.
+type CA struct {
 	cert  *x509.Certificate
-	key   crypto.PrivateKey
+	key   *ecdsa.PrivateKey
 	mu    sync.Mutex
 	cache map[string]*tls.Certificate
 }
 
-// newTLSCA wraps an existing CA cert+key into a tlsCA.
-func newTLSCA(cert *x509.Certificate, key crypto.PrivateKey) *tlsCA {
-	return &tlsCA{
-		cert:  cert,
-		key:   key,
-		cache: make(map[string]*tls.Certificate),
-	}
+func newCA(cert *x509.Certificate, key *ecdsa.PrivateKey) *CA {
+	return &CA{cert: cert, key: key, cache: map[string]*tls.Certificate{}}
 }
 
-// CertForHost returns (or creates) a TLS leaf certificate for host, signed by
-// the CA. Certificates are cached per hostname to avoid repeated signing.
-func (ca *tlsCA) CertForHost(host string) (*tls.Certificate, error) {
+// maxCachedLeaves bounds the leaf certificates held; a full cache is dropped
+// whole before the next insert.
+const maxCachedLeaves = 1000
+
+// CertForHost returns a TLS leaf certificate for host signed by the CA,
+// issuing it on first use and reissuing it once it has expired.
+func (ca *CA) CertForHost(host string) (*tls.Certificate, error) {
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 
 	if cert, ok := ca.cache[host]; ok {
-		// Serve cached cert only if it has not expired.
-		if cert.Leaf != nil && time.Now().Before(cert.Leaf.NotAfter) {
+		if time.Now().Before(cert.Leaf.NotAfter) {
 			return cert, nil
 		}
 		delete(ca.cache, host)
 	}
 
-	// Generate a new ephemeral ECDSA key for the leaf.
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("proxy_ca: generate leaf key for %q: %w", host, err)
+		return nil, fmt.Errorf("proxy ca: generate leaf key for %q: %w", host, err)
 	}
-
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return nil, fmt.Errorf("proxy_ca: generate serial for %q: %w", host, err)
+		return nil, fmt.Errorf("proxy ca: generate serial for %q: %w", host, err)
 	}
-
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject: pkix.Name{
-			CommonName: host,
-		},
-		DNSNames:    []string{host},
-		NotBefore:   time.Now().Add(-1 * time.Minute),
-		NotAfter:    time.Now().Add(24 * time.Hour),
-		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Subject:      pkix.Name{CommonName: host},
+		DNSNames:     []string{host},
+		NotBefore:    time.Now().Add(-time.Minute),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-
-	// TLS clients match an IP-literal host against IP SANs only.
-	if ip := net.ParseIP(host); ip != nil {
-		tmpl.DNSNames = nil
-		tmpl.IPAddresses = []net.IP{ip}
-	}
-
-	ecKey, ok := ca.key.(*ecdsa.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("proxy_ca: CA private key must be *ecdsa.PrivateKey")
-	}
-
-	certDER, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &leafKey.PublicKey, ecKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &leafKey.PublicKey, ca.key)
 	if err != nil {
-		return nil, fmt.Errorf("proxy_ca: sign leaf cert for %q: %w", host, err)
+		return nil, fmt.Errorf("proxy ca: sign leaf certificate for %q: %w", host, err)
 	}
-
-	leaf, err := x509.ParseCertificate(certDER)
+	leaf, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, fmt.Errorf("proxy_ca: parse leaf cert for %q: %w", host, err)
+		return nil, fmt.Errorf("proxy ca: parse leaf certificate for %q: %w", host, err)
 	}
+	cert := &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: leafKey, Leaf: leaf}
+	if len(ca.cache) > maxCachedLeaves {
+		ca.cache = map[string]*tls.Certificate{}
+	}
+	ca.cache[host] = cert
+	return cert, nil
+}
 
-	tlsCert := &tls.Certificate{
-		Certificate: [][]byte{certDER},
-		PrivateKey:  leafKey,
-		Leaf:        leaf,
-	}
-
-	// S4: cap cache size to prevent unbounded growth from many distinct hostnames.
-	// If the cache has grown beyond 1000 entries, flush it entirely before inserting.
-	if len(ca.cache) > 1000 {
-		ca.cache = make(map[string]*tls.Certificate)
-	}
-	ca.cache[host] = tlsCert
-	return tlsCert, nil
+// CertPEM returns the CA certificate (public part only) as PEM.
+func (ca *CA) CertPEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})
 }

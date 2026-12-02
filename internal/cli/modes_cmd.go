@@ -79,8 +79,8 @@ Exits non-zero if any preferred mode is unavailable.`,
 					"High — the root credential never reaches the command",
 					"A mint strategy for the connection", true, "", ""),
 				entry("contained",
-					"The tool needs the real value in its own process (certificate pinning, WebSockets, request signing); last resort, only with --runtime contained, policy and approval.",
-					"Medium — the real value is in a sandboxed process",
+					"The command must stay inside a sandbox (no direct network, host files or other processes); the child holds placeholders keylatchd replaces toward the connection's own hosts; only with --runtime contained, policy and approval.",
+					"High — the real value never reaches the child, which runs sandboxed",
 					"keylatchd serve", daemonRunning, "keylatchd not running", "keylatchd serve"),
 			}
 
