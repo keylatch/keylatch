@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/crypto/kek"
+	"github.com/keylatch/keylatch/internal/crypto/keyring"
 	"github.com/keylatch/keylatch/internal/doctor"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/oskeystore"
@@ -105,7 +106,7 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 	}
 
 	// The vault identity is finished through its own password-on-read store, never the plain one.
-	if n, err := protectVaultIdentities(ctx); n > 0 {
+	if n, err := protectIdentities(ctx, stdout, env); n > 0 {
 		fmt.Fprintf(stdout, "  protected %d vault identity item(s)\n", n)
 		if err != nil {
 			fail("protect the vault identity", err)
@@ -165,8 +166,8 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 
 // repairVaultIdentity moves the vault identity into the item macOS protects with the keychain password
 // and re-creates one whose password requirement was removed.
-func repairVaultIdentity(ctx context.Context, stdout, stderr io.Writer, _ llmcontext.Lookup) error {
-	n, err := protectVaultIdentities(ctx)
+func repairVaultIdentity(ctx context.Context, stdout, stderr io.Writer, env llmcontext.Lookup) error {
+	n, err := protectIdentities(ctx, stdout, env)
 	if n > 0 {
 		fmt.Fprintf(stdout, "  protected %d vault identity item(s)\n", n)
 	}
@@ -177,4 +178,39 @@ func repairVaultIdentity(ctx context.Context, stdout, stderr io.Writer, _ llmcon
 		fmt.Fprintf(stderr, "  protect the vault identity: %v\n", err)
 	}
 	return err
+}
+
+// protectIdentities runs protectVaultIdentities and tells the user about every item it deleted instead of
+// re-protecting; the value is never printed.
+func protectIdentities(ctx context.Context, stdout io.Writer, env llmcontext.Lookup) (int, error) {
+	n, removed, err := protectVaultIdentities(ctx, vaultIdentityCheck(env))
+	for _, r := range removed {
+		fmt.Fprintf(stdout, "  removed vault identity item %s: %s. Restore the vault identity from a copy you kept: %s\n", r.Account, r.Reason, restoreIdentityDoc)
+	}
+	return n, err
+}
+
+const restoreIdentityDoc = "docs/backends/file.md#restoring-the-vault-identity"
+
+// vaultIdentityCheck accepts a keychain value only when it opens the vault keyring whose reference names the account.
+func vaultIdentityCheck(env llmcontext.Lookup) kek.IdentityCheck {
+	return func(account string, identity []byte) error {
+		vi := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env)}
+		if ref, ok, err := vi.ReferencedAccount(); err != nil || !ok || ref != account {
+			return errors.New("no vault keyring refers to this account")
+		}
+		krPath := paths.ResolveKeyringPath(env)
+		header, err := keyring.ReadHeader(krPath)
+		if err != nil {
+			return errors.New("the vault keyring cannot be read to check it")
+		}
+		k, err := kek.IdentityKEK(identity, header.Salt)
+		if err != nil {
+			return errors.New("its value is not a usable vault identity")
+		}
+		if _, err := keyring.Open(krPath, k); err != nil {
+			return errors.New("its value does not open the vault keyring")
+		}
+		return nil
+	}
 }

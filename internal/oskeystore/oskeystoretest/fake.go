@@ -87,11 +87,15 @@ func (f *Fake) DenyPrompts(deny bool) {
 	f.deny = deny
 }
 
-// SetProtection fixes what Protection reports for item.
+// SetProtection fixes what Protection reports for item. An item that is not password-on-read is read
+// without a prompt, as the OS releases it.
 func (f *Fake) SetProtection(item oskeystore.Item, p oskeystore.Protection) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.protection[item] = p
+	if p != oskeystore.ProtectionPasswordOnRead {
+		delete(f.prompting, item)
+	}
 }
 
 // Prompts counts the Get calls that asked for a password, answered or not.

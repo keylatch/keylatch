@@ -151,21 +151,36 @@ func identityTarget(plain oskeystore.Store) (oskeystore.Store, string, error) {
 	return protected, oskeystore.ServiceProtectedVaultIdentity, nil
 }
 
+// IdentityCheck reports whether identity opens the vault keyring whose reference names account.
+// Its error says why not and never holds the identity.
+type IdentityCheck func(account string, identity []byte) error
+
+// RemovedIdentity is an item at the protected vault identity service that could not be verified and was
+// deleted; Reason never holds the value.
+type RemovedIdentity struct {
+	Account string
+	Reason  string
+}
+
 // ProtectVaultIdentities finishes interrupted re-owns of the vault identity, moves every vault identity
 // kept in a plain login keychain item (the current plain service and the legacy one) into the item macOS
 // protects with the keychain password, and re-creates protected items that no longer ask for it
-// (weakened, default or of unknown state). It reports how many identities are now protected; a failure on
+// (weakened, default or of unknown state), but only when check shows the value opens the vault keyring.
+// An item that cannot be read, or whose value does not open it, may be planted: it is deleted, not
+// re-protected, and listed in removed. It reports how many identities are now protected; a failure on
 // one does not stop the rest.
-func ProtectVaultIdentities(ctx context.Context) (int, error) {
+func ProtectVaultIdentities(ctx context.Context, check IdentityCheck) (done int, removed []RemovedIdentity, err error) {
+	if check == nil {
+		return 0, nil, errors.New("kek: no way to verify a vault identity item")
+	}
 	plain, err := openOSKeystore()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	protected, err := openPasswordPromptStore()
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	var done int
 	var errs []error
 	resumed, err := oskeystore.ResumeReown(ctx, protected)
 	done += resumed
@@ -194,7 +209,7 @@ func ProtectVaultIdentities(ctx context.Context) (int, error) {
 	held, err := protected.List(ctx, oskeystore.ServiceProtectedVaultIdentity)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("list %s: %w", oskeystore.ServiceProtectedVaultIdentity, err))
-		return done, errors.Join(errs...)
+		return done, removed, errors.Join(errs...)
 	}
 	for _, a := range held {
 		item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: a}
@@ -206,13 +221,48 @@ func ProtectVaultIdentities(ctx context.Context) (int, error) {
 		if p == oskeystore.ProtectionPasswordOnRead {
 			continue
 		}
+		if reason := unverifiedReason(ctx, protected, item, check); reason != "" {
+			if err := protected.Delete(ctx, item.Service, item.Account); err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
+				errs = append(errs, fmt.Errorf("remove the unverified vault identity item %q (%s): %w", a, reason, err))
+				continue
+			}
+			removed = append(removed, RemovedIdentity{Account: a, Reason: reason})
+			continue
+		}
 		if err := oskeystore.Reown(ctx, protected, item); err != nil {
 			errs = append(errs, fmt.Errorf("protect vault identity %q again: %w", a, err))
 			continue
 		}
 		done++
 	}
-	return done, errors.Join(errs...)
+	return done, removed, errors.Join(errs...)
+}
+
+// unverifiedReason returns why the value of item cannot be trusted, or "" when it opens the vault keyring.
+// The item is read only when this process may do so without a prompt.
+func unverifiedReason(ctx context.Context, s oskeystore.Store, item oskeystore.Item, check IdentityCheck) string {
+	switch err := oskeystore.Readable(ctx, s, item); {
+	case errors.Is(err, oskeystore.ErrNotFound):
+		return "the item vanished while it was checked"
+	case errors.Is(err, oskeystore.ErrDenied):
+		return "it cannot be read without a prompt, so another program may have created it"
+	case err != nil:
+		return "reading it failed"
+	}
+	text, err := s.Get(ctx, item.Service, item.Account)
+	defer zero(text)
+	if err != nil {
+		return "reading it failed"
+	}
+	identity, err := decodeIdentity(text)
+	defer zero(identity)
+	if err != nil {
+		return "its value is not a vault identity"
+	}
+	if err := check(item.Account, identity); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // moveLegacy moves one legacy item into target. When the target already exists the legacy copy is only
