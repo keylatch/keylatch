@@ -28,6 +28,7 @@ func openThrowaway(t *testing.T) (oskeystore.Store, string) {
 	store, cleanup, err := oskeystore.NewTestKeychain(path)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
+	require.False(t, oskeystore.UsesDefaultKeychain(store), "the test store must never be the runner's login keychain")
 	return store, path
 }
 
@@ -97,6 +98,7 @@ func TestMacOSCodeSigningOfATestBinary(t *testing.T) {
 func TestMacOSPasswordPromptItemIsDeniedToItsCreator(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
+	require.False(t, oskeystore.UsesDefaultKeychain(s))
 	ctx := context.Background()
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))

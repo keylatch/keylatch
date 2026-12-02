@@ -13,3 +13,12 @@ var PromptStoreWithoutGUI = promptStoreWithoutGUI
 
 // SessionHasGUI asks the OS whether this process runs in a session that can show a dialog.
 var SessionHasGUI = sessionHasGUI
+
+// UsesDefaultKeychain reports whether a store from NewTestKeychain or PromptStoreOn resolves to the user's
+// default keychain instead of a throwaway one.
+func UsesDefaultKeychain(s Store) bool {
+	if p, ok := s.(*passwordPromptKeychain); ok {
+		return p.keychain == nil
+	}
+	return s.(*loginKeychain).keychain == nil
+}

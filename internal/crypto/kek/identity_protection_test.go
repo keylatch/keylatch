@@ -254,3 +254,16 @@ func TestProtectVaultIdentitiesNeedsACheck(t *testing.T) {
 	_, _, err := ProtectVaultIdentities(bg, nil)
 	require.Error(t, err)
 }
+
+// A test of this package must never reach the runner's keychain, even where the macOS keychain tests are enabled.
+func TestOSKeystoreOpenersRefuseUnderTests(t *testing.T) {
+	t.Setenv("KEYLATCH_TEST_MACOS_KEYCHAIN", "1")
+	t.Setenv("KEYLATCH_TEST_OS_KEYSTORE", "")
+	_, err := oskeystore.Default()
+	require.ErrorIs(t, err, oskeystore.ErrUnavailable)
+	assert.ErrorContains(t, err, "tests must not reach the OS keychain")
+	_, err = oskeystore.PasswordPromptStore()
+	require.ErrorIs(t, err, oskeystore.ErrUnavailable)
+	_, err = oskeystore.DataProtectionLegacy().Get(bg, oskeystore.LegacyServiceVaultKEK, "vault-0000000000000000")
+	require.ErrorIs(t, err, oskeystore.ErrNotFound)
+}

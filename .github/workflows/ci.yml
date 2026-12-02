@@ -446,8 +446,22 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/go-test
       # The tests make a keychain file of their own and never touch the runner's login keychain.
+      # Nothing here answers a dialog: they read access lists and let a foreign reader be refused.
+      - name: Password-on-read access list on a throwaway keychain
+        env:
+          CGO_ENABLED: "1"
+          KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
+        run: go test -race -count=1 -v -run '^TestMacOSProtectionOfSeparatesProtectedFromPlainItems$' ./internal/oskeystore/
       - name: OS keychain store on a throwaway keychain
-        run: KEYLATCH_TEST_MACOS_KEYCHAIN=1 go test -race -count=1 ./internal/oskeystore/...
+        env:
+          CGO_ENABLED: "1"
+          KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
+        run: go test -race -count=1 ./internal/oskeystore/...
+      - name: Vault identity stores with the OS keychain guarded
+        env:
+          CGO_ENABLED: "1"
+          KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
+        run: go test -race -count=1 ./internal/crypto/kek/...
       - name: OS keychain store without cgo
         run: CGO_ENABLED=0 go test -count=1 ./internal/oskeystore/...
       # Run on the same runner: a macOS runner is the scarce resource.
