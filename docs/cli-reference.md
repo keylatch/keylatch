@@ -955,92 +955,6 @@ keylatch doctor --fix
 keylatch doctor --paths
 ```
 
-### `keylatch egress`
-
-Run and inspect per-job egress sessions.
-
-```
-keylatch egress
-```
-
-```text
-An egress session gives one job a network path with an allowlist, a lifetime
-and a credential cap. Allowlisted hosts get an opaque tunnel; hosts a provider
-binding names get their placeholder swapped for the real credential. The job
-reaches the session only through a unix socket.
-```
-
-Examples:
-
-```
-keylatch egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
-keylatch egress inspect --control unix:/run/keylatch/job-control.sock
-```
-
-#### `keylatch egress inspect`
-
-Print a running egress session's stats, policy or a host check as JSON.
-
-```
-keylatch egress inspect --control unix:<path> [--check <host[:port]> [--resolve]] [--policy] [flags]
-```
-
-```text
-Ask a running session on its control socket. By default it prints the stats
-document. With --policy it prints the policy in force: the allowlist, the hosts
-that get a credential, the lifetime and the blocked ranges. With --check it
-prints what a connection to host[:port] would meet; --resolve adds the
-session's own name resolution and the blocked addresses, without connecting.
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--check` |  | host[:port] to check against the policy |
-| `--control` |  | unix:&lt;path&gt; of the session's control socket |
-| `--policy` |  | print the policy in force |
-| `--resolve` |  | with --check, resolve the name and report blocked addresses |
-
-Examples:
-
-```
-keylatch egress inspect --control unix:/run/keylatch/job-control.sock
-keylatch egress inspect --control unix:/run/keylatch/job-control.sock --policy
-keylatch egress inspect --control unix:/run/keylatch/job-control.sock --check registry.npmjs.org --resolve
-```
-
-#### `keylatch egress serve`
-
-Serve one egress session until it ends.
-
-```
-keylatch egress serve --policy <file> --listen unix:<path> --control unix:<path> [flags]
-```
-
-```text
-Read the policy file, open the session and serve it in the foreground, for a
-service manager to supervise. The job's connections arrive on --listen; the
-supervisor reads stats, switches the allowlist and closes the session on
---control. The session ends at its TTL, on a close request, on SIGINT or
-SIGTERM, or when a placeholder or decoy is sent where it must not go.
-
-One JSON line with the session id and expiry is printed when the sockets are
-ready, and the final stats document when the session ends. The session
-refuses to start without an audit log. Exit status is 3 when the session was
-suspended. Needs Linux or macOS.
-```
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--control` |  | unix:&lt;path&gt; of the control socket |
-| `--listen` |  | unix:&lt;path&gt; the job's connections arrive on |
-| `--policy` |  | policy file (YAML or JSON) |
-
-Examples:
-
-```
-keylatch egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
-```
-
 ### `keylatch gateway`
 
 Run the local gateway and manage its tokens.
@@ -1053,7 +967,8 @@ keylatch gateway
 The gateway serves provider requests with a credential the caller never sees.
 'keylatch gateway up' starts it (creating its signing key and settings the first
 time) and 'keylatch gateway apply' changes all of its configuration from a file:
-connections, proxy listeners and mint policy.
+connections, proxy listeners and mint policy. 'keylatch gateway egress serve'
+runs a per-job egress session for one job.
 ```
 
 Examples:
@@ -1123,6 +1038,92 @@ Examples:
 ```
 keylatch gateway down
 keylatch gateway down --service
+```
+
+#### `keylatch gateway egress`
+
+Run and inspect per-job egress sessions.
+
+```
+keylatch gateway egress
+```
+
+```text
+An egress session gives one job a network path with an allowlist, a lifetime
+and a credential cap. Allowlisted hosts get an opaque tunnel; hosts a provider
+binding names get their placeholder swapped for the real credential. The job
+reaches the session only through a unix socket.
+```
+
+Examples:
+
+```
+keylatch gateway egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
+keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock
+```
+
+##### `keylatch gateway egress inspect`
+
+Print a running egress session's stats, policy or a host check as JSON.
+
+```
+keylatch gateway egress inspect --control unix:<path> [--check <host[:port]> [--resolve]] [--policy] [flags]
+```
+
+```text
+Ask a running session on its control socket. By default it prints the stats
+document. With --policy it prints the policy in force: the allowlist, the hosts
+that get a credential, the lifetime and the blocked ranges. With --check it
+prints what a connection to host[:port] would meet; --resolve adds the
+session's own name resolution and the blocked addresses, without connecting.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--check` |  | host[:port] to check against the policy |
+| `--control` |  | unix:&lt;path&gt; of the session's control socket |
+| `--policy` |  | print the policy in force |
+| `--resolve` |  | with --check, resolve the name and report blocked addresses |
+
+Examples:
+
+```
+keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock
+keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock --policy
+keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock --check registry.npmjs.org --resolve
+```
+
+##### `keylatch gateway egress serve`
+
+Serve one egress session until it ends.
+
+```
+keylatch gateway egress serve --policy <file> --listen unix:<path> --control unix:<path> [flags]
+```
+
+```text
+Read the policy file, open the session and serve it in the foreground, for a
+service manager to supervise. The job's connections arrive on --listen; the
+supervisor reads stats, switches the allowlist and closes the session on
+--control. The session ends at its TTL, on a close request, on SIGINT or
+SIGTERM, or when a placeholder or decoy is sent where it must not go.
+
+One JSON line with the session id and expiry is printed when the sockets are
+ready, and the final stats document when the session ends. The session
+refuses to start without an audit log. Exit status is 3 when the session was
+suspended. Needs Linux or macOS.
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--control` |  | unix:&lt;path&gt; of the control socket |
+| `--listen` |  | unix:&lt;path&gt; the job's connections arrive on |
+| `--policy` |  | policy file (YAML or JSON) |
+
+Examples:
+
+```
+keylatch gateway egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
 ```
 
 #### `keylatch gateway logs`

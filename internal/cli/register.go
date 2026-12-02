@@ -2,7 +2,7 @@ package cli
 
 import "github.com/spf13/cobra"
 
-// Register attaches the command tree to root: eleven commands and help, plus the
+// Register attaches the command tree to root: ten commands and help, plus the
 // hidden plumbing that harness configurations, git, Docker and container health
 // checks call. Nothing else is registered, and no old name is kept as an alias.
 func Register(root *cobra.Command) {
@@ -20,7 +20,6 @@ func Register(root *cobra.Command) {
 	addCmd(root, newDoctorCmdImpl(), "operate")
 	addCmd(root, newConfigTreeCmd(), "operate")
 	addCmd(root, newUICmd(), "operate")
-	addCmd(root, newEgressCmd(), "operate")
 
 	root.SetHelpCommand(newHelpCmd())
 	root.SetHelpCommandGroupID("operate")

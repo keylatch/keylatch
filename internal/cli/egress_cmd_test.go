@@ -189,9 +189,9 @@ func TestEgressServeAndInspect(t *testing.T) {
 
 func TestEgressRunsInProcess(t *testing.T) {
 	for _, args := range [][]string{
-		{"egress", "serve", "--policy", "p", "--listen", "unix:/a", "--control", "unix:/b"},
-		{"egress", "inspect", "--control", "unix:/b"},
-		{"egress"},
+		{"gateway", "egress", "serve", "--policy", "p", "--listen", "unix:/a", "--control", "unix:/b"},
+		{"gateway", "egress", "inspect", "--control", "unix:/b"},
+		{"gateway", "egress"},
 	} {
 		assert.Equal(t, control.RouteLocal, control.RouteOf(args[0], args[1:]), args)
 	}
