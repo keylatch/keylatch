@@ -40,11 +40,13 @@ const applyExample = `{
   }
 }`
 
-// runApply runs apply as a human at a terminal who approves what is asked.
+// runApply runs apply as a human at a terminal who approves what is asked,
+// with an audit log of its own.
 func runApply(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	testutil.ClearLLMSessionEnv(t)
 	presencetest.Approve(t)
+	capturedAudit(t)
 	return runApplyAsIs(t, stdin, args...)
 }
 
@@ -201,22 +203,14 @@ func TestGatewayApply_Stdin(t *testing.T) {
 	assert.Equal(t, "10.0.2.2:7878", loadOperatorCfg(t, home).Gateway.Service.Listen)
 }
 
-// What the imperative verbs build, export prints, and apply of that export
-// changes nothing: the migration path from `gateway config` to `apply`.
-func TestGatewayConfigExport_RoundTripsThroughApply(t *testing.T) {
-	systemdTestEnv(t)
+// What `gateway status --json` reports as its "config" member is what apply
+// takes: applying it changes nothing.
+func TestGatewayApply_ExportRoundTrips(t *testing.T) {
+	home, _ := systemdTestEnv(t)
 	installFakeUserManager(t)
-	for _, args := range [][]string{
-		{"set", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--github-mint", "github-app"},
-		{"set-mint-policy", "--connection", "github-app", "--allow-repo", "octo/app", "--max-ttl", "45m", "--caller", "service"},
-		{"add-proxy", "--connection", "github-app", "--listen", "10.0.2.2:7879", "--owner", "octo", "--repo", "app"},
-		{"add-proxy", "--connection", "github-app", "--listen", "10.0.2.2:7879", "--owner", "otherorg", "--repo", "service", "--permission", "actions=read"},
-	} {
-		_, err := runGatewayConfig(t, args...)
-		require.NoError(t, err, args)
-	}
-	exported, err := runGatewayConfig(t, "export")
+	_, err := runApply(t, "", "-f", writeApplyFile(t, applyExample))
 	require.NoError(t, err)
+	exported := exportedApply(t, home)
 	var f map[string]any
 	require.NoError(t, json.Unmarshal([]byte(exported), &f))
 	assert.EqualValues(t, 1, f["schema_version"])
@@ -226,6 +220,13 @@ func TestGatewayConfigExport_RoundTripsThroughApply(t *testing.T) {
 	out, err := runApply(t, exported, "-f", "-")
 	require.NoError(t, err)
 	assert.Equal(t, "gateway apply: no changes\n", out)
+}
+
+func exportedApply(t *testing.T, home string) string {
+	t.Helper()
+	b, err := json.MarshalIndent(exportApplyFile(loadOperatorCfg(t, home)), "", "  ")
+	require.NoError(t, err)
+	return string(b)
 }
 
 // After apply, the installer needs only the backend credential; the gateway's
@@ -282,8 +283,7 @@ func TestGatewayApply_AllowPrivateHost(t *testing.T) {
 	assert.Contains(t, out, `+ connections.github-app.proxies[10.0.2.2:7879].allow_private_host = true`)
 	assert.True(t, loadOperatorCfg(t, home).Connections["github-app"].Proxy.GitHub[0].AllowPrivateHost)
 
-	exported, err := runGatewayConfig(t, "export")
-	require.NoError(t, err)
+	exported := exportedApply(t, home)
 	assert.Contains(t, exported, `"allow_private_host": true`)
 	out, err = runApply(t, exported, "-f", "-")
 	require.NoError(t, err)

@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -10,7 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
 	"github.com/keylatch/keylatch/internal/testutil"
 )
@@ -231,5 +236,210 @@ func TestGatewayApply_AuditNamesFieldsNeverValues(t *testing.T) {
 		assert.Contains(t, e.Extra["after"], "installations[otherorg].repositories")
 		assert.NotContains(t, e.Extra["after"], "secretrepo")
 		assert.NotContains(t, e.Extra["reason"], "secretrepo")
+	}
+}
+
+func applyResults(evs []audit.Event) (outcomes []audit.Outcome, reasons []any) {
+	for _, e := range evs {
+		if e.Action == audit.ActionPolicyChange && e.Extra["change"] == "gateway.apply.result" {
+			outcomes = append(outcomes, e.Outcome)
+			reasons = append(reasons, e.Extra["reason"])
+		}
+	}
+	return outcomes, reasons
+}
+
+func TestGatewayApply_RecordsHowAnApprovedChangeEnded(t *testing.T) {
+	testutil.ClearLLMSessionEnv(t)
+	_, _, events := applyPresenceEnv(t, applyExample)
+	presencetest.Approve(t)
+	_, err := runApplyAsIs(t, "", "-f", writeApplyFile(t, strings.Replace(applyExample, `"30m"`, `"20m"`, 1)))
+	require.NoError(t, err)
+	outcomes, reasons := applyResults(events())
+	assert.Equal(t, []audit.Outcome{audit.OutcomeOK}, outcomes)
+	assert.Equal(t, []any{"applied"}, reasons)
+}
+
+func TestGatewayApply_ConfigChangedWhileWaitingIsNotOverwritten(t *testing.T) {
+	testutil.ClearLLMSessionEnv(t)
+	cfgPath, mgr, events := applyPresenceEnv(t, applyExample)
+	// The config changes behind the person's back while the prompt is open.
+	var concurrent []byte
+	r := presencetest.Approver()
+	r.Ask = func(presence.Action, string) (bool, error) {
+		cfg, err := config.Load(cfgPath)
+		require.NoError(t, err)
+		cfg.Gateway.MaxBody = 12345
+		require.NoError(t, config.Save(cfgPath, cfg))
+		concurrent = []byte(readFile(t, cfgPath))
+		return true, nil
+	}
+	t.Cleanup(presence.SetDefault(r))
+
+	_, err := runApplyAsIs(t, "", "-f", writeApplyFile(t, strings.Replace(applyExample, `"30m"`, `"20m"`, 1)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed while")
+	assert.Contains(t, err.Error(), "nothing was written")
+	assert.Equal(t, string(concurrent), readFile(t, cfgPath), "the other change survives")
+	assert.Empty(t, mgr.calls)
+	outcomes, reasons := applyResults(events())
+	assert.Equal(t, []audit.Outcome{audit.OutcomeError}, outcomes)
+	assert.Equal(t, []any{"failed: config_changed"}, reasons)
+}
+
+func TestGatewayApply_RefusesWhenTheApprovalCannotBeRecorded(t *testing.T) {
+	testutil.ClearLLMSessionEnv(t)
+	cfgPath, mgr, _ := applyPresenceEnv(t, applyExample)
+	before := readFile(t, cfgPath)
+	presencetest.Approve(t)
+	prev := openAuditLoggerFn
+	openAuditLoggerFn = func() (*audit.Logger, func(), error) { return nil, nil, errors.New("disk full") }
+	t.Cleanup(func() { openAuditLoggerFn = prev })
+
+	_, err := runApplyAsIs(t, "", "-f", writeApplyFile(t, strings.Replace(applyExample, `"30m"`, `"20m"`, 1)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "audit log")
+	assert.Equal(t, before, readFile(t, cfgPath))
+	assert.Empty(t, mgr.calls)
+}
+
+func TestGatewayApply_NothingUntrustedReachesTheTerminalRaw(t *testing.T) {
+	testutil.ClearLLMSessionEnv(t)
+	_, _, _ = applyPresenceEnv(t, applyExample)
+	const esc = "\x1b[31m"
+	dir := t.TempDir()
+	file := filepath.Join(dir, "evil"+esc+"name.json")
+	require.NoError(t, os.WriteFile(file, []byte(strings.Replace(applyExample, `"30m"`, `"20m"`, 1)), 0o600))
+
+	seen := presencetest.Record(t)
+	_, err := runApplyAsIs(t, "", "-f", file)
+	require.NoError(t, err)
+	require.Len(t, *seen, 1)
+	assert.NotContains(t, (*seen)[0], "\x1b")
+	assert.Contains(t, (*seen)[0], `\x1b[31mname.json`)
+
+	require.NoError(t, os.WriteFile(file, []byte(strings.Replace(applyExample, `"30m"`, `"10m"`, 1)), 0o600))
+	caSetLLMSession(t)
+	_, err = runApplyAsIs(t, "", "-f", file)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "\x1b")
+	assert.Contains(t, err.Error(), `evil\x1b[31mname.json`)
+
+	_, err = runApplyAsIs(t, "", "-f", filepath.Join(dir, "missing"+esc+".json"))
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "\x1b")
+}
+
+func TestTerminalSafe(t *testing.T) {
+	assert.Equal(t, `a \x1b[2Jb\nc\u202ed "q" é`, terminalSafe("a \x1b[2Jb\nc\u202ed \"q\" é"))
+	assert.Equal(t, `+ listen = "10.0.2.2:7878"`, terminalSafe(`+ listen = "10.0.2.2:7878"`))
+}
+
+func TestGatewayApply_PromptIsCappedAndListsWideningFirst(t *testing.T) {
+	var diff []string
+	for i := 0; i < 100; i++ {
+		diff = append(diff, fmt.Sprintf(`+ connections.c.mint_policy.allow_repos = ["o/r%d"]`, i))
+	}
+	diff = append(diff, `+ connections.c.mint_policy.callers = ["x"]`, `+ connections.c.proxies[10.0.0.1:1].installations[o].permissions.contents = "write"`,
+		`+ connections.c.proxies[10.0.0.1:1].allow_private_host = true`, `+ allow_source = ["10.0.0.0/8"]`, `+ allow_any_source = true`)
+	got := strings.Split(promptSummary("gw.json", diff), "\n")
+	assert.Equal(t, "Apply gateway settings from gw.json:", got[0])
+	assert.Equal(t, []string{
+		`+ allow_any_source = true`, `+ allow_source = ["10.0.0.0/8"]`,
+		`+ connections.c.proxies[10.0.0.1:1].allow_private_host = true`,
+		`+ connections.c.proxies[10.0.0.1:1].installations[o].permissions.contents = "write"`,
+		`+ connections.c.mint_policy.callers = ["x"]`,
+	}, got[1:6])
+	require.Len(t, got, 1+maxPromptLines+1)
+	assert.Equal(t, "... and 65 more; run it with --dry-run to see them all", got[len(got)-1])
+}
+
+func TestGatewayApply_AuditFieldListIsCapped(t *testing.T) {
+	var names []string
+	for i := 0; i < 60; i++ {
+		names = append(names, fmt.Sprintf("k%02d", i))
+	}
+	got := namedSettings(names)
+	assert.Contains(t, got, "k49")
+	assert.NotContains(t, got, "k50")
+	assert.True(t, strings.HasSuffix(got, "and 10 more"))
+	assert.Equal(t, "a, b", namedSettings([]string{"a", "b"}))
+}
+
+// Every setting of the config types apply manages must show up in the
+// difference apply prints and gates on: a new field that managedLines does not
+// carry would change the gateway without a prompt.
+func TestManagedLinesCoverEveryManagedField(t *testing.T) {
+	fill := func(v reflect.Value) { fillNonZero(t, v) }
+	build := func() config.Config {
+		var svc config.GatewayServiceConfig
+		var pol config.GitHubAppMintPolicy
+		var px config.GitHubProxyPolicy
+		var in config.GitHubInstallationPolicy
+		fill(reflect.ValueOf(&svc).Elem())
+		fill(reflect.ValueOf(&pol).Elem())
+		fill(reflect.ValueOf(&px).Elem())
+		fill(reflect.ValueOf(&in).Elem())
+		px.Installations = []config.GitHubInstallationPolicy{in}
+		return config.Config{
+			Gateway: &config.GatewayConfig{Service: &svc},
+			Connections: map[string]config.ConnectionPolicy{"c": {
+				Mint:  &config.MintPolicy{GitHubApp: &pol},
+				Proxy: &config.ProxyPolicy{GitHub: []config.GitHubProxyPolicy{px}},
+			}},
+		}
+	}
+	full := managedLines(build())
+	targets := map[string]func(config.Config) reflect.Value{
+		"GatewayServiceConfig": func(c config.Config) reflect.Value { return reflect.ValueOf(c.Gateway.Service).Elem() },
+		"GitHubAppMintPolicy":  func(c config.Config) reflect.Value { return reflect.ValueOf(c.Connections["c"].Mint.GitHubApp).Elem() },
+		"GitHubProxyPolicy": func(c config.Config) reflect.Value {
+			return reflect.ValueOf(&c.Connections["c"].Proxy.GitHub[0]).Elem()
+		},
+		"GitHubInstallationPolicy": func(c config.Config) reflect.Value {
+			return reflect.ValueOf(&c.Connections["c"].Proxy.GitHub[0].Installations[0]).Elem()
+		},
+	}
+	for name, pick := range targets {
+		typ := pick(build()).Type()
+		require.Equal(t, name, typ.Name())
+		for i := 0; i < typ.NumField(); i++ {
+			t.Run(name+"."+typ.Field(i).Name, func(t *testing.T) {
+				c := build()
+				f := pick(c).Field(i)
+				f.Set(reflect.Zero(f.Type()))
+				assert.NotEqual(t, full, managedLines(c), "managedLines ignores %s.%s: add it to managedLines and exportApplyFile", name, typ.Field(i).Name)
+			})
+		}
+	}
+}
+
+func fillNonZero(t *testing.T, v reflect.Value) {
+	t.Helper()
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(60)
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillNonZero(t, v.Elem())
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillNonZero(t, v.Index(0))
+	case reflect.Map:
+		v.Set(reflect.MakeMap(v.Type()))
+		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fillNonZero(t, k)
+		fillNonZero(t, e)
+		v.SetMapIndex(k, e)
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			fillNonZero(t, v.Field(i))
+		}
+	default:
+		t.Fatalf("fillNonZero: unsupported kind %s", v.Kind())
 	}
 }

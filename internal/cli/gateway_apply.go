@@ -10,11 +10,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/spf13/cobra"
@@ -27,8 +29,10 @@ import (
 	"github.com/keylatch/keylatch/schemas"
 )
 
+const restartHint = "restart the service to apply (systemd: systemctl --user restart keylatch-gateway.service; macOS: launchctl kickstart -k gui/$(id -u)/io.keylatch.gateway)"
+
 // applySchemaVersion is the schema_version `gateway apply` reads and
-// `gateway config export` writes.
+// `gateway status --json` reports as its "config" member.
 const applySchemaVersion = 1
 
 // gatewayApplyFile is the desired state of everything the gateway serves.
@@ -200,6 +204,44 @@ func applyToConfig(cfg config.Config, f gatewayApplyFile) (config.Config, error)
 		}
 	}
 	return out, nil
+}
+
+// storeGatewaySettings validates s and writes it into cfg's gateway.service.
+func storeGatewaySettings(cfg *config.Config, s gatewaySettings) error {
+	srcs, err := canonicalSources(s.AllowSource)
+	if err != nil {
+		return err
+	}
+	s.AllowSource = srcs
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if cfg.Gateway == nil {
+		cfg.Gateway = &config.GatewayConfig{}
+	}
+	if s.Listen == "" && len(s.AllowSource) == 0 && !s.AllowAnySource && s.GitHubMint == "" && s.ProxyStaticToken == nil {
+		cfg.Gateway.Service = nil
+		return nil
+	}
+	cfg.Gateway.Service = &config.GatewayServiceConfig{Listen: s.Listen, AllowSource: s.AllowSource, AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint, ProxyStaticToken: clonePtr(s.ProxyStaticToken)}
+	return nil
+}
+
+// checkProxyEntryConflicts refuses two listeners on one address.
+func checkProxyEntryConflicts(cfg config.Config) error {
+	seen := map[string]string{}
+	for _, pl := range proxyListenersFromConfig(cfg) {
+		if prev, dup := seen[pl.Addr]; dup {
+			return fmt.Errorf("listen address %s is used by connections %s and %s", pl.Addr, prev, pl.Connection)
+		}
+		seen[pl.Addr] = pl.Connection
+	}
+	if s := settingsFromConfig(cfg); s.Listen != "" {
+		if _, dup := seen[s.Listen]; dup {
+			return fmt.Errorf("listen address %s is also the gateway's own", s.Listen)
+		}
+	}
+	return nil
 }
 
 func (p *applyMintPolicy) toConfig() (*config.GitHubAppMintPolicy, error) {
@@ -414,17 +456,18 @@ asks. Approval reads the terminal, so use a file rather than -f - for a change.`
 		RunE: func(c *cobra.Command, _ []string) error {
 			var data []byte
 			var err error
+			shown := terminalSafe(file)
 			if file == "-" {
 				data, err = io.ReadAll(io.LimitReader(c.InOrStdin(), 1<<20))
 			} else {
 				data, err = os.ReadFile(filepath.Clean(file))
 			}
 			if err != nil {
-				return NewUsageError("gateway apply: read %s: %v", file, err)
+				return NewUsageError("gateway apply: read %s: %s", shown, terminalSafe(err.Error()))
 			}
 			want, err := parseApplyFile(data)
 			if err != nil {
-				return NewUsageError("gateway apply: %s %v", file, err)
+				return NewUsageError("gateway apply: %s %s", shown, terminalSafe(err.Error()))
 			}
 			cfg, path, err := operatorConfigForEdit()
 			if err != nil {
@@ -432,7 +475,7 @@ asks. Approval reads the terminal, so use a file rather than -f - for a change.`
 			}
 			next, err := applyToConfig(cfg, want)
 			if err != nil {
-				return NewUsageError("gateway apply: %v", err)
+				return NewUsageError("gateway apply: %s", terminalSafe(err.Error()))
 			}
 			w := c.OutOrStdout()
 			diff := settingsDiff(managedLines(cfg), managedLines(next))
@@ -441,28 +484,19 @@ asks. Approval reads the terminal, so use a file rather than -f - for a change.`
 				return nil
 			}
 			for _, l := range diff {
-				fmt.Fprintln(w, l)
+				fmt.Fprintln(w, terminalSafe(l))
 			}
 			if dryRun {
 				fmt.Fprintf(w, "gateway apply: %d changes (dry run; nothing written)\n", len(diff))
 				return nil
 			}
-			if err := authorizeGatewayApply(c.Context(), file, diff); err != nil {
+			fields := changedSettings(diff)
+			if err := authorizeGatewayApply(c.Context(), shown, diff, fields); err != nil {
 				return err
 			}
-			newHosts := !slices.Equal(sortedUnique(configuredProxyHosts(cfg)), sortedUnique(configuredProxyHosts(next)))
-			if err := config.Save(path, next); err != nil {
-				return fmt.Errorf("gateway apply: %w", err)
-			}
-			fmt.Fprintf(w, "gateway apply: %d changes written to %s\n", len(diff), path)
-			if newHosts {
-				fmt.Fprintln(w, "gateway apply: the proxy hosts changed; the proxy CA is constrained to them, so remove proxy-ca.pem and proxy-ca.key in the gateway directory and re-trust the new CA in guests if `keylatch gateway status` reports a mismatch")
-			}
-			if noRestart {
-				fmt.Fprintln(w, "gateway apply: not restarted (--no-restart); "+restartHint)
-				return nil
-			}
-			return restartGatewayIfActive(w)
+			class, err := writeGatewayApply(w, path, cfg, next, len(diff), noRestart)
+			recordGatewayApplyResult(c.Context(), fields, class, err)
+			return err
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "", "desired-state file (JSON, schema_version 1); - for stdin (required)")
@@ -470,6 +504,29 @@ asks. Approval reads the terminal, so use a file rather than -f - for a change.`
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false, "write the config but do not restart the service")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
+}
+
+// maxPromptLines is how many changes the approval prompt lists; the rest are
+// counted, and --dry-run shows them all.
+const maxPromptLines = 40
+
+// maxAuditFields is how many setting names one audit event carries.
+const maxAuditFields = 50
+
+// terminalSafe escapes what could act on a terminal (escape sequences, line
+// breaks, other control and unprintable characters) in a string that came from
+// a file or an argument, so showing it cannot rewrite what the person reads.
+func terminalSafe(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == ' ' || unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRuneToASCII(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
 }
 
 // changedSettings names the settings in diff, without their values.
@@ -481,35 +538,124 @@ func changedSettings(diff []string) []string {
 	return sortedUnique(keys)
 }
 
+// namedSettings lists names for a message or an audit event, at most
+// maxAuditFields of them and a count of the rest.
+func namedSettings(names []string) string {
+	if len(names) <= maxAuditFields {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxAuditFields], ", "), len(names)-maxAuditFields)
+}
+
+// wideningRank orders a diff line for the approval prompt: the settings that
+// open the most come first, so a long diff cannot bury them.
+func wideningRank(line string) int {
+	key, _, _ := strings.Cut(line[len("- "):], " = ")
+	switch {
+	case key == "allow_any_source":
+		return 0
+	case key == "allow_source":
+		return 1
+	case strings.HasSuffix(key, ".allow_private_host"):
+		return 2
+	case strings.Contains(key, ".permissions.") || strings.Contains(key, ".permission_ceiling."):
+		return 3
+	case strings.HasSuffix(key, ".allow_admin_permissions"):
+		return 4
+	case strings.Contains(key, ".installations[") || strings.Contains(key, ".proxies["):
+		return 5
+	case strings.HasSuffix(key, ".callers") || strings.HasSuffix(key, ".placeholder_callers"):
+		return 6
+	}
+	return 7
+}
+
+// promptSummary is what the human approves: the changes, widening ones first,
+// at most maxPromptLines of them.
+func promptSummary(file string, diff []string) string {
+	lines := slices.Clone(diff)
+	slices.SortStableFunc(lines, func(a, b string) int { return wideningRank(a) - wideningRank(b) })
+	more := 0
+	if len(lines) > maxPromptLines {
+		more = len(lines) - maxPromptLines
+		lines = lines[:maxPromptLines]
+	}
+	for i, l := range lines {
+		lines[i] = terminalSafe(l)
+	}
+	out := "Apply gateway settings from " + file + ":\n" + strings.Join(lines, "\n")
+	if more > 0 {
+		out += fmt.Sprintf("\n... and %d more; run it with --dry-run to see them all", more)
+	}
+	return out
+}
+
 // authorizeGatewayApply decides whether the non-empty change in diff may be
 // written. Every setting apply manages decides who may reach a credential or
 // what one may do, so a change needs a human at the terminal; an agent session
-// is turned away without being asked. Every decision is audited, with the
-// names of the settings and never their values.
-func authorizeGatewayApply(ctx context.Context, file string, diff []string) error {
-	fields := changedSettings(diff)
-	record := func(outcome audit.Outcome, decision string) {
-		recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: map[string]any{
-			"change": "gateway.apply", "reason": decision, "caller_kind": callerKindOfProcess(), "after": strings.Join(fields, ", "),
-		}})
+// is turned away without being asked. file is already safe to show. Every
+// decision is audited, with the names of the settings and never their values,
+// and an approval is on record before this returns: if the log cannot take it,
+// the change is refused.
+func authorizeGatewayApply(ctx context.Context, file string, diff, fields []string) error {
+	event := func(outcome audit.Outcome, change, decision string) audit.Event {
+		return audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: map[string]any{
+			"change": change, "reason": decision, "caller_kind": callerKindOfProcess(), "after": namedSettings(fields),
+		}}
 	}
-	env := llmcontext.DefaultLookup
-	if llmcontext.IsLLMSession(env) {
+	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 		RecordPresenceRefusal(ctx, presence.ActionGatewayApply)
-		record(audit.OutcomeDenied, "ai_session")
+		recordEvent(ctx, event(audit.OutcomeDenied, "gateway.apply", "ai_session"))
 		return NewSecurityBlock("gateway apply changes settings that decide who may reach a credential (%s), which an AI session cannot do. Review it with `keylatch gateway apply -f %s --dry-run`, then run `keylatch gateway apply -f %s` yourself in a terminal.",
-			strings.Join(fields, ", "), file, file)
+			terminalSafe(namedSettings(fields)), file, file)
 	}
-	quoted := make([]string, len(diff))
-	for i, l := range diff {
-		quoted[i] = strconv.Quote(l)
-	}
-	if _, err := requirePresence(ctx, presence.ActionGatewayApply, "Apply gateway settings from %s:\n%s", file, strings.Join(quoted, "\n")); err != nil {
-		record(audit.OutcomeDenied, "no_presence")
+	if _, err := requirePresence(ctx, presence.ActionGatewayApply, "%s", promptSummary(file, diff)); err != nil {
+		recordEvent(ctx, event(audit.OutcomeDenied, "gateway.apply", "no_presence"))
 		return err
 	}
-	record(audit.OutcomeOK, "granted")
+	if err := recordEventStrict(ctx, event(audit.OutcomeOK, "gateway.apply", "granted")); err != nil {
+		return NewInternalError("gateway apply: the approval cannot be recorded in the audit log, so nothing was changed: %v", err)
+	}
 	return nil
+}
+
+// writeGatewayApply saves next and restarts the gateway. It first reads the
+// config again: the approval may have taken minutes, and a config that changed
+// meanwhile must not be overwritten from the copy the diff was made on. A
+// failure comes with its class for the audit log.
+func writeGatewayApply(w io.Writer, path string, cfg, next config.Config, changes int, noRestart bool) (class string, err error) {
+	now, _, err := operatorConfigForEdit()
+	if err != nil || !reflect.DeepEqual(now, cfg) {
+		return "config_changed", NewPolicyDeny("gateway apply: the operator config changed while the change waited for approval, so nothing was written. Run the command again to see the new difference.")
+	}
+	newHosts := !slices.Equal(sortedUnique(configuredProxyHosts(cfg)), sortedUnique(configuredProxyHosts(next)))
+	if err := config.Save(path, next); err != nil {
+		return "write_failed", fmt.Errorf("gateway apply: %w", err)
+	}
+	fmt.Fprintf(w, "gateway apply: %d changes written to %s\n", changes, path)
+	if newHosts {
+		fmt.Fprintln(w, "gateway apply: the proxy hosts changed; the proxy CA is constrained to them, so remove proxy-ca.pem and proxy-ca.key in the gateway directory and re-trust the new CA in guests if `keylatch gateway status` reports a mismatch")
+	}
+	if noRestart {
+		fmt.Fprintln(w, "gateway apply: not restarted (--no-restart); "+restartHint)
+		return "", nil
+	}
+	if err := restartGatewayIfActive(w); err != nil {
+		return "restart_failed", err
+	}
+	return "", nil
+}
+
+// recordGatewayApplyResult records how an approved change ended: applied, or
+// failed with its class, never a value.
+func recordGatewayApplyResult(ctx context.Context, fields []string, class string, err error) {
+	outcome, result := audit.OutcomeOK, "applied"
+	if err != nil {
+		outcome, result = audit.OutcomeError, "failed: "+class
+	}
+	recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: map[string]any{
+		"change": "gateway.apply.result", "reason": result, "caller_kind": callerKindOfProcess(), "after": namedSettings(fields),
+	}})
 }
 
 func sortedUnique(in []string) []string {
@@ -540,24 +686,4 @@ func restartGatewayIfActive(w io.Writer) error {
 	}
 	fmt.Fprintln(w, "gateway apply: restarted "+systemdUnitName)
 	return nil
-}
-
-func newGatewayConfigExportCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "export",
-		Short: "Print the current settings as a `gateway apply` file",
-		Args:  cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			cfg, err := operatorConfig()
-			if err != nil {
-				return NewPolicyDeny("gateway config export: the operator config cannot be read: %v", err)
-			}
-			b, err := json.MarshalIndent(exportApplyFile(cfg), "", "  ")
-			if err != nil {
-				return err
-			}
-			_, err = c.OutOrStdout().Write(append(b, '\n'))
-			return err
-		},
-	}
 }
