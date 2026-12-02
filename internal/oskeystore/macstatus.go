@@ -23,7 +23,7 @@ func osStatusError(op string, status int) error {
 	case statusItemNotFound:
 		return ErrNotFound
 	case statusInteractionBlocked, statusUserCanceled, statusAuthFailed:
-		return fmt.Errorf("%w: approve the prompt in the macOS login session; over SSH, %s (OSStatus %d)", ErrDenied, SSHAdvice, status)
+		return fmt.Errorf("%w: approve the prompt in the macOS login session (not over SSH) (OSStatus %d)", ErrDenied, status)
 	case statusDuplicateItem:
 		return ErrExists
 	case statusNoSuchKeychain, statusNotAvailable, statusNoDefaultKeychain:
@@ -32,14 +32,15 @@ func osStatusError(op string, status int) error {
 	return fmt.Errorf("oskeystore: macOS keychain %s failed (OSStatus %d)", op, status)
 }
 
-// SSHAdvice is what a user does when the keychain asks for a password this session cannot show a dialog for.
-const SSHAdvice = "run this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
+// VaultIdentitySSHAdvice is what a user does when the vault identity needs a password this session cannot show a
+// dialog for. The rotate needs the current key, so it is run at the Mac too. It is for vault identity messages only.
+const VaultIdentitySSHAdvice = "run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
 
 // ApprovalAdvice tells the user how to resolve an ErrDenied on the given GOOS.
 func ApprovalAdvice(goos string) string {
 	switch goos {
 	case "darwin":
-		return "approve the prompt in the macOS login session or run `keylatch doctor --fix` from Terminal on this Mac; over SSH, " + SSHAdvice
+		return "approve the prompt in the macOS login session (not over SSH), or run `keylatch doctor --fix` from Terminal on this Mac"
 	case "windows":
 		return "Windows Credential Manager refused access; run keylatch as the Windows user that stored the item"
 	}

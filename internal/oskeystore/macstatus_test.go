@@ -75,19 +75,25 @@ func TestCheckNames(t *testing.T) {
 	}
 }
 
-func TestSSHAdviceNamesTheLoginSessionAndTheExistingRotateFlag(t *testing.T) {
-	want := "run this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
-	if SSHAdvice != want {
-		t.Fatal(SSHAdvice)
+func TestVaultIdentitySSHAdviceNamesTheMacAndTheExistingRotateFlag(t *testing.T) {
+	want := "run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
+	if VaultIdentitySSHAdvice != want {
+		t.Fatal(VaultIdentitySSHAdvice)
 	}
-	err := osStatusError("get", statusInteractionBlocked)
-	if !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), SSHAdvice) {
-		t.Fatal(err)
+}
+
+func TestSharedKeychainMessagesKeepOnlyTheLoginSessionAdvice(t *testing.T) {
+	denied := osStatusError("get", statusInteractionBlocked)
+	if !errors.Is(denied, ErrDenied) || strings.Contains(denied.Error(), "passphrase") || !strings.Contains(denied.Error(), "macOS login session") {
+		t.Fatal(denied)
+	}
+	if got := ApprovalAdvice("darwin"); strings.Contains(got, "passphrase") || strings.Count(got, "login session") != 1 {
+		t.Fatal(got)
 	}
 }
 
 func TestApprovalAdvice(t *testing.T) {
-	if got := ApprovalAdvice("darwin"); !strings.Contains(got, "macOS login session") || !strings.Contains(got, SSHAdvice) {
+	if got := ApprovalAdvice("darwin"); !strings.Contains(got, "macOS login session") {
 		t.Fatal(got)
 	}
 	for _, goos := range []string{"linux", "freebsd", "windows"} {
@@ -140,14 +146,14 @@ func TestPasswordPromptLabel(t *testing.T) {
 	}
 }
 
-func TestDocsGiveTheSameSSHAdvice(t *testing.T) {
+func TestDocsGiveTheSameVaultIdentitySSHAdvice(t *testing.T) {
 	for _, doc := range []string{"backends/keychain.md", "backends/file.md", "security/threat-model.md"} {
 		b, err := os.ReadFile("../../docs/" + doc)
 		if err != nil {
 			t.Fatal(err)
 		}
 		text := strings.Join(strings.Fields(string(b)), " ")
-		for _, want := range []string{"from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"} {
+		for _, want := range []string{VaultIdentitySSHAdvice} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s lacks %q", doc, want)
 			}

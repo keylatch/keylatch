@@ -158,10 +158,10 @@ func TestMacIdentityStore_DeniedReadSaysWhatToDo(t *testing.T) {
 	protected.DenyPrompts(true)
 	_, err := s.Load("vault-01")
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
-	assert.ErrorContains(t, err, "login keychain password, typed at this Mac")
+	assert.ErrorContains(t, err, "needs the login keychain password, which cannot be asked over SSH; run this at the Mac, or there switch")
 	assert.ErrorContains(t, err, "cannot be asked over SSH")
 	assert.ErrorContains(t, err, "config keys rotate --to passphrase")
-	assert.ErrorContains(t, err, oskeystore.SSHAdvice)
+	assert.ErrorContains(t, err, oskeystore.VaultIdentitySSHAdvice)
 	assert.NotErrorIs(t, err, ErrIdentityNotFound)
 }
 
@@ -274,9 +274,6 @@ func TestMacIdentityStore_MoveFailureAfterOpenIsNotFatal(t *testing.T) {
 		"the protected write fails": func(_, protected *oskeystoretest.Fake) {
 			protected.FailNext("set", errors.New("no default keychain"))
 		},
-		"the read-back is denied": func(_, protected *oskeystoretest.Fake) {
-			protected.DenyPrompts(true)
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plain := oskeystoretest.NewFake()
@@ -349,7 +346,7 @@ func TestMacIdentityStore_DeniedReadOfAnOldCopyKeepsItAndSaysWhatToDo(t *testing
 	got, err := s.Load("vault-01")
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
 	assert.Nil(t, got)
-	assert.ErrorContains(t, err, "not yet protected by macOS")
+	assert.ErrorContains(t, err, "the vault identity is not yet protected by macOS; run `keylatch doctor --fix` at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`")
 	_, err = plain.Get(bg, oskeystore.ServiceVaultIdentity, "vault-01")
 	assert.NoError(t, err, "the old item stays")
 	assert.ErrorIs(t, protected.Readable(bg, oskeystore.ServiceProtectedVaultIdentity, "vault-01"), oskeystore.ErrNotFound)

@@ -208,7 +208,7 @@ import (
 	"unsafe"
 )
 
-var errNoGUISession = fmt.Errorf("%w: no GUI session: %s", ErrDenied, SSHAdvice)
+var errNoGUISession = fmt.Errorf("%w: no GUI session: the vault identity needs the login password, which cannot be asked over SSH; %s", ErrDenied, VaultIdentitySSHAdvice)
 
 // passwordPromptKeychain is the login keychain with one difference: items it creates carry an access
 // list that makes the OS ask for the keychain password on every read, including the creator's.

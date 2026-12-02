@@ -134,6 +134,7 @@ func openKeyringAt(krPath string, interactive bool) (*keyring.Keyring, filebe.KE
 		if kr, openErr := keyring.Open(krPath, k); openErr == nil {
 			return kr, k, krPath, nil
 		}
+		filebe.ZeroKEK(k)
 	}
 	// Try the bootstrap vault identity (OS keyring or plaintext file).
 	vi := filebe.VaultIdentity{Path: paths.KeyringIdentityPath(os.Getenv), Store: filebe.DefaultIdentityStore()}
@@ -142,6 +143,7 @@ func openKeyringAt(krPath string, interactive bool) (*keyring.Keyring, filebe.KE
 			if kr, openErr := keyring.Open(krPath, k); openErr == nil {
 				return kr, k, krPath, nil
 			}
+			filebe.ZeroKEK(k)
 		}
 	}
 

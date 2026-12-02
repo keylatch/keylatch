@@ -163,27 +163,51 @@ func (v VaultIdentity) KEK(salt []byte) (KEK, error) {
 		}
 		return k, err
 	}
-	return &confirmingKEK{KEK: k, pending: pending}, nil
+	return &confirmingKEK{inner: k, pending: pending}, nil
 }
 
 // confirmingKEK moves a pending old-format identity into the protected item after its first successful unwrap.
+// The lock keeps Zero from wiping the key while an unwrap or wrap reads it.
 type confirmingKEK struct {
-	KEK
+	mu      sync.RWMutex
+	inner   KEK
+	zeroed  bool
 	pending *pendingMove
 	once    sync.Once
 }
 
+func (c *confirmingKEK) Wrap(dek []byte) ([]byte, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.zeroed {
+		return nil, ErrKEKUnavailable
+	}
+	return c.inner.Wrap(dek)
+}
+
 func (c *confirmingKEK) Unwrap(wrapped []byte) ([]byte, error) {
-	dek, err := c.KEK.Unwrap(wrapped)
+	c.mu.RLock()
+	if c.zeroed {
+		c.mu.RUnlock()
+		return nil, ErrKEKUnavailable
+	}
+	dek, err := c.inner.Unwrap(wrapped)
+	c.mu.RUnlock()
 	if err == nil {
 		c.once.Do(c.pending.confirm)
 	}
 	return dek, err
 }
 
+func (c *confirmingKEK) ID() string   { return c.inner.ID() }
+func (c *confirmingKEK) Type() string { return c.inner.Type() }
+
 // Zero wipes the derived key and drops a move that never happened.
 func (c *confirmingKEK) Zero() {
-	ZeroKEK(c.KEK)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.zeroed = true
+	ZeroKEK(c.inner)
 	c.pending.discard()
 }
 
