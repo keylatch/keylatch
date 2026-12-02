@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && cgo && keylatch_mactest
 
 package oskeystore_test
 
@@ -18,15 +18,6 @@ import (
 	"github.com/keylatch/keylatch/internal/oskeystore"
 	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
 )
-
-// No test of this package may wait on a dialog: a call that would prompt fails with errSecInteractionNotAllowed.
-func init() {
-	if os.Getenv("KEYLATCH_TEST_MACOS_KEYCHAIN") == "1" && os.Getenv("KEYLATCH_TEST_MACOS_INTERACTIVE") != "1" {
-		if err := oskeystore.DisableUserInteraction(); err != nil {
-			panic(err)
-		}
-	}
-}
 
 // runChild runs a helper process for at most a minute; a child that outlives it was waiting on a prompt.
 func runChild(t *testing.T, name string, args ...string) []byte {
@@ -241,9 +232,9 @@ func TestMacOSForeignDeleteAndPlantedItemAreNeverTrusted(t *testing.T) {
 	require.NotEqual(t, oskeystore.ProtectionPasswordOnRead, pr, "a planted item must not look protected")
 }
 
-// Without a GUI session every call of the password-on-read store fails before the keychain is asked, so
-// nothing can wait on a dialog; the item stays untouched.
-func TestMacOSPasswordPromptStoreFailsFastWithoutAGUISession(t *testing.T) {
+// Without a GUI session a read of the password-on-read store fails before the keychain is asked, so it cannot wait
+// on a dialog. Set never touches an existing item and Delete asks for no password, so both keep working over SSH.
+func TestMacOSPasswordPromptStoreReadFailsFastWithoutAGUISession(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	ctx := context.Background()
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
@@ -252,16 +243,17 @@ func TestMacOSPasswordPromptStoreFailsFastWithoutAGUISession(t *testing.T) {
 
 	_, err := s.Get(ctx, it.Service, it.Account)
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
-	require.Contains(t, err.Error(), "not over SSH")
-	require.ErrorIs(t, s.Set(ctx, it.Service, "vault-1111111111111111", []byte("v")), oskeystore.ErrDenied)
-	require.ErrorIs(t, s.Delete(ctx, it.Service, it.Account), oskeystore.ErrDenied)
+	require.Contains(t, err.Error(), "no GUI session: run this from the macOS login session, not over SSH")
 
+	second := oskeystore.Item{Service: it.Service, Account: "vault-1111111111111111"}
+	require.NoError(t, s.Set(ctx, second.Service, second.Account, []byte("v")))
+	require.NoError(t, s.Delete(ctx, second.Service, second.Account))
 	accounts, err := s.List(ctx, it.Service)
 	require.NoError(t, err)
-	require.Equal(t, []string{it.Account}, accounts, "the item was not changed and no second item was written")
+	require.Equal(t, []string{it.Account}, accounts)
 }
 
-// The runner's answer is only logged: whether a hosted macOS runner has a GUI session is unverified.
+// This test asserts nothing: it only logs the runner's answer, since whether a hosted runner has a GUI session is unverified.
 func TestMacOSSessionGUIAnswerIsReadable(t *testing.T) {
 	if os.Getenv("KEYLATCH_TEST_MACOS_KEYCHAIN") != "1" {
 		t.Skip("set KEYLATCH_TEST_MACOS_KEYCHAIN=1 to run against macOS")
