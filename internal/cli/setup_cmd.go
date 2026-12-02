@@ -139,6 +139,13 @@ func newSetupCmd() *cobra.Command {
   [4/5] Connect provider      — connect your first API key provider
   [5/5] Open UI (optional)    — launch the browser UI
 
+After step 4 setup offers the system broker, the recommended configuration: it
+moves your keys out of your own account. The default answer is Yes. It needs
+sudo (and systemd on Linux) or, on Windows, an administrator prompt; where that
+is missing, setup prints the command to run later and continues. --broker=yes
+installs without asking, --broker=no skips, --broker=auto (the default) asks a
+person and otherwise prints the command.
+
 Non-interactive / headless usage:
 
   keylatch setup --headless --backend=bw
@@ -262,6 +269,11 @@ Exit codes:
 				// Step 4: Connect provider.
 				setupStep4ConnectProvider(c)
 
+				// Offer the system broker before the closing summary.
+				if err := setupStepBroker(c, true); err != nil {
+					return err
+				}
+
 				// Step 5: Open browser UI (optional).
 				setupStep5OpenApp(c)
 
@@ -285,7 +297,7 @@ Exit codes:
 				fmt.Fprintf(c.ErrOrStderr(), "warning: %s\n", w)
 			}
 
-			return nil
+			return setupStepBroker(c, false)
 		},
 	}
 	cmd.Flags().Bool("force", false, "re-run setup even if already configured")

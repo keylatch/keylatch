@@ -17,6 +17,15 @@ import (
 func newSetupTreeCmd() *cobra.Command {
 	cmd := newSetupCmd()
 	cmd.AddCommand(newSetupVaultCmd(), newSetupAgentCmd(), newSetupBrokerCmd(), newSetupCICmd())
+	cmd.Flags().String("broker", setupBrokerAuto, "install the system broker: auto (ask; without a prompt, print the command), yes or no")
+	cmd.PreRunE = func(c *cobra.Command, _ []string) error {
+		switch v, _ := c.Flags().GetString("broker"); v {
+		case setupBrokerAuto, setupBrokerYes, setupBrokerNo:
+			return nil
+		default:
+			return NewUsageError("setup: --broker takes auto, yes or no, not %q", v)
+		}
+	}
 	run := cmd.RunE
 	cmd.RunE = func(c *cobra.Command, args []string) error {
 		if err := run(c, args); err != nil {
