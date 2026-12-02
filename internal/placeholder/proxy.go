@@ -1,10 +1,8 @@
 package placeholder
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -99,13 +97,6 @@ func serveConn(conn net.Conn, h http.Handler) {
 	_ = srv.Serve(l)
 	active.Wait()
 }
-
-type bufferedConn struct {
-	net.Conn
-	r *bufio.Reader
-}
-
-func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 func writeError(w http.ResponseWriter, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/json")
@@ -203,68 +194,13 @@ func (s *Session) connect(w http.ResponseWriter, r *http.Request) {
 		s.denyEgress(w, host, "not_bound", false)
 		return
 	}
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		writeError(w, http.StatusInternalServerError, "hijack_unsupported", "connection cannot be taken over")
-		return
-	}
-	conn, brw, err := hj.Hijack()
-	if err != nil {
-		return
-	}
-	defer func() { _ = conn.Close() }()
-	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-		return
-	}
-	s.mitm(&bufferedConn{Conn: conn, r: brw.Reader}, host, port)
-}
-
-func (s *Session) mitm(conn net.Conn, host, port string) {
-	tc := tls.Server(conn, &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"h2", "http/1.1"},
-		GetCertificate: func(chi *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if chi.ServerName != "" && !strings.EqualFold(chi.ServerName, host) {
-				_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
-					"provider": s.connection, "host": host, "reason": "sni_mismatch",
-				}})
-				s.note(Observation{Host: host, Authority: net.JoinHostPort(host, port), Outcome: OutcomeRefused, Reason: "sni_mismatch"})
-				return nil, errors.New("SNI does not match the CONNECT target")
-			}
-			return s.ca.leaf(host)
-		},
-	})
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
-	if err := tc.Handshake(); err != nil {
-		return
-	}
-	_ = conn.SetDeadline(time.Time{})
-	authority := net.JoinHostPort(host, port)
-	serveConn(tc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.request(&authWriter{ResponseWriter: w, authority: authority}, r, host, port)
-	}))
-}
-
-// authWriter carries the tunnel's authority to the observation sites.
-type authWriter struct {
-	http.ResponseWriter
-	authority string
-}
-
-func (a *authWriter) Unwrap() http.ResponseWriter { return a.ResponseWriter }
-
-func (a *authWriter) Flush() { _ = http.NewResponseController(a.ResponseWriter).Flush() }
-
-func authorityOf(w http.ResponseWriter) string {
-	if a, ok := w.(*authWriter); ok {
-		return a.authority
-	}
-	return ""
-}
-
-func hostMatches(reqHost, host, port string) bool {
-	h, p, ok := splitTarget(reqHost)
-	return ok && h == host && p == port
+	t := Tunnel{Leaf: s.ca.leaf, SNIMismatch: func(host, port string) {
+		_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+			"provider": s.connection, "host": host, "reason": "sni_mismatch",
+		}})
+		s.note(Observation{Host: host, Authority: net.JoinHostPort(host, port), Outcome: OutcomeRefused, Reason: "sni_mismatch"})
+	}}
+	t.Serve(w, host, port, func(w http.ResponseWriter, r *http.Request) { s.request(w, r, host, port) })
 }
 
 // finding is a placeholder seen where it must not be.
@@ -633,22 +569,21 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 		return
 	}
 	authority := net.JoinHostPort(host, port)
-	if strings.Contains(r.RequestURI, "://") {
-		writeError(w, http.StatusBadRequest, "bad_request", "absolute-form request target inside a tunnel")
-		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusBadRequest, Outcome: OutcomeRefused, Reason: "absolute_form"})
+	reason := Misaddressed(r, host, port)
+	if reason == ReasonAbsoluteForm {
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: RefuseMisaddressed(w, reason), Outcome: OutcomeRefused, Reason: reason})
 		return
 	}
 	if where := s.canaryHead(r); where != "" {
 		s.trip(w, host, where)
 		return
 	}
-	if !hostMatches(r.Host, host, port) {
+	if reason == ReasonMisdirected {
 		if where := s.headLeak(r); where != "" {
 			s.misuse(w, host, finding{where: "authority_mismatch:" + where})
 			return
 		}
-		writeError(w, http.StatusMisdirectedRequest, "misdirected_request", "the request authority differs from the tunnel's host")
-		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusMisdirectedRequest, Outcome: OutcomeRefused, Reason: "misdirected"})
+		s.note(Observation{Host: host, Authority: authorityOf(w), Status: RefuseMisaddressed(w, reason), Outcome: OutcomeRefused, Reason: reason})
 		return
 	}
 
@@ -717,7 +652,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 			s.misuse(w, host, finding{where: "body"})
 			return
 		}
-		if errors.Is(err, errForbiddenTarget) {
+		if errors.Is(err, ErrForbiddenTarget) {
 			s.denyEgress(w, host, "restricted_destination", !p.empty())
 			return
 		}
@@ -798,10 +733,11 @@ func (s *Session) announce(host string, p *plan) error {
 	return nil
 }
 
-var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
-
-func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[string]string, body io.Reader) *http.Request {
-	h := r.Header.Clone()
+// ForwardHeaders copies the request headers a proxy may send upstream: not
+// the hop-by-hop ones, those a Connection header lists, Accept-Encoding (the
+// body is read in the clear) or any meant for keylatch itself.
+func ForwardHeaders(in http.Header) http.Header {
+	h := in.Clone()
 	for _, name := range hopByHop {
 		h.Del(name)
 	}
@@ -811,11 +747,18 @@ func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[
 			delete(h, name)
 		}
 	}
-	for _, c := range r.Header.Values("Connection") {
+	for _, c := range in.Values("Connection") {
 		for _, tok := range strings.Split(c, ",") {
 			h.Del(strings.TrimSpace(tok))
 		}
 	}
+	return h
+}
+
+var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
+
+func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[string]string, body io.Reader) *http.Request {
+	h := ForwardHeaders(r.Header)
 	for _, name := range p.drop {
 		h.Del(name)
 	}
@@ -865,7 +808,17 @@ func (s *Session) relay(w http.ResponseWriter, resp *http.Response, p *plan, rea
 	for _, h := range p.headers {
 		secrets = append(secrets, []byte(h.rebuild(real[h.e.field])))
 	}
-	mask := redactor.NewMatcher(secrets...)
+	relay(w, resp, swaps, redactor.NewMatcher(secrets...))
+}
+
+// Relay copies a response from the provider to the client with every encoding
+// of secrets masked, in the headers (a redirect's Location included) and in
+// the body, even where one is split across writes.
+func Relay(w http.ResponseWriter, resp *http.Response, secrets ...[]byte) {
+	relay(w, resp, nil, redactor.NewMatcher(secrets...))
+}
+
+func relay(w http.ResponseWriter, resp *http.Response, swaps []swap, mask *redactor.Matcher) {
 	for k, vv := range resp.Header {
 		if slices.ContainsFunc(hopByHop, func(h string) bool { return strings.EqualFold(h, k) }) {
 			continue
