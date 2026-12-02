@@ -1219,7 +1219,7 @@ func TestContainedRunRefusesARequiredSecretNoSlotCarries(t *testing.T) {
 		"signing secret": {func(t *registry.ConnectionTemplate) { require(t, "webhook_signing_secret") }, "request signing"},
 		"opt-in slot": {func(t *registry.ConnectionTemplate) {
 			t.FieldPlaceholders = map[string]registry.FieldPlaceholder{"secret_key": {OptIn: true}}
-		}, "secret_key"},
+		}, "its slot is opt-in"},
 		"adapter-carried field": {func(t *registry.ConnectionTemplate) {
 			require(t, "webhook_signing_secret")
 			t.Adapter = registry.Adapter{Kind: registry.AdapterPostgres, Field: "webhook_signing_secret", Hosts: []string{"db.example"}}
@@ -1266,4 +1266,24 @@ func TestContainedEnvStripsCredentialNamesIgnoringCaseWhereTheHostDoes(t *testin
 	assert.Contains(t, env, "STRIPE_SECRET_KEY=sk_klph_x")
 	foldedEnvNames = false
 	assert.Contains(t, containedEnv(rr, sess, "/home/keylatch"), "stripe_secret_key=sk_live_real", "a case-sensitive host keeps it as a different variable")
+}
+
+// No spelling of a name the daemon sets survives beside it where names ignore
+// case: the caller cannot shadow PATH, the CA bundle or the runtime marker.
+func TestContainedEnvKeepsOneSpellingOfEachNameWhereTheHostIgnoresCase(t *testing.T) {
+	defer func(old bool) { foldedEnvNames = old }(foldedEnvNames)
+	foldedEnvNames = true
+	rr := &RunRequest{Env: []string{"path=C:\\evil", "ssl_cert_file=C:\\evil.pem", "keylatch_runtime=raw", "Home=C:\\evil", "lc_all=C"}}
+	env := containedEnv(rr, runner.SessionEnv{}, "/home/keylatch")
+	seen := map[string]int{}
+	for _, e := range env {
+		name, value, _ := strings.Cut(e, "=")
+		seen[strings.ToUpper(name)]++
+		assert.NotContains(t, value, "evil", e)
+	}
+	for name, n := range seen {
+		assert.Equal(t, 1, n, "%s appears %d times", name, n)
+	}
+	assert.Contains(t, env, "KEYLATCH_RUNTIME=contained")
+	assert.Contains(t, env, "lc_all=C", "a terminal setting the caller asked for still passes")
 }

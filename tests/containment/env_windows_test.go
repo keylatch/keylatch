@@ -39,6 +39,11 @@ func debugProcessEnvironment(pid int) ([]byte, error) {
 	if err := windows.AdjustTokenPrivileges(token, false, &privs, uint32(unsafe.Sizeof(privs)), nil, nil); err != nil {
 		return nil, err
 	}
+	// The privilege is switched off again, so a later same-user read in this process is an ordinary one.
+	defer func() {
+		privs.Privileges[0].Attributes = 0
+		_ = windows.AdjustTokenPrivileges(token, false, &privs, uint32(unsafe.Sizeof(privs)), nil, nil)
+	}()
 	// A token without the privilege adjusts without error and the read below is then denied, which the caller reports as unproven.
 	return processEnvironment(pid)
 }

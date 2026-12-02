@@ -162,6 +162,9 @@ func unservedField(tmpl registry.ConnectionTemplate, b registry.Binding) (field,
 		if !slices.ContainsFunc(tmpl.SecretFields, func(f registry.SecretField) bool { return f.Name == rule.Source && f.Required && f.Sensitive }) {
 			continue
 		}
+		if b.OptIn(rule.Source) {
+			return rule.Source, "its slot is opt-in and a contained run issues no opt-in placeholders", true
+		}
 		if b.Adapter.Kind != "" && b.Adapter.Field == rule.Source {
 			return rule.Source, "a protocol adapter carries it, and the contained runtime does not run protocol adapters; use the adapter runtime", true
 		}
@@ -209,7 +212,7 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so the contained runtime cannot hand the child a placeholder for it", rr.Connection)
 	}
 	if field, why, found := unservedField(tmpl, b); found {
-		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q cannot run contained: its required %s value is not carried in a header, query or basic slot, so %s", rr.Connection, field, why)
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q cannot run contained: its required %s value does not reach the wire through a placeholder, because %s", rr.Connection, field, why)
 	}
 	roots, err := systemRoots(s.cfg.Env)
 	if err != nil {
@@ -301,46 +304,56 @@ func (s *Server) readOnlyPaths(cc *ContainedConfig, policyRead, policyDeny []str
 const caBundlePath = ".keylatch/ca-bundle.pem"
 
 // foldedEnvNames is true where environment names ignore case, so a caller's
-// lower-case spelling of a credential variable is the same variable.
+// lower-case spelling of a variable is the same variable.
 var foldedEnvNames = goruntime.GOOS == "windows"
 
 // containedEnv builds the child's whole environment. Nothing of the caller's
 // carries over except terminal settings and names it asked for. The session's
 // changes replace every credential variable by its placeholder and point
 // traffic at the forwarder and the CA variables at the bundle in the home.
+// Where names ignore case every comparison does too, so no spelling of a name
+// the daemon sets or removes survives beside it.
 func containedEnv(rr *RunRequest, sess runner.SessionEnv, home string) []string {
-	set := map[string]string{
-		"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": home, "TMPDIR": "/tmp",
-	}
-	offered := map[string]string{}
-	for _, e := range rr.Env {
-		if name, value, ok := strings.Cut(e, "="); ok && envName.MatchString(name) && !strings.HasPrefix(name, "KEYLATCH_") {
-			offered[name] = value
+	key := func(name string) string {
+		if foldedEnvNames {
+			return strings.ToUpper(name)
 		}
+		return name
 	}
-	for name, value := range offered {
-		if slices.Contains(passthroughEnv, name) || strings.HasPrefix(name, "LC_") || (name != "PATH" && name != "HOME" && !strings.HasSuffix(strings.ToUpper(name), "_PROXY")) {
-			set[name] = value
+	type entry struct{ name, value string }
+	set := map[string]entry{}
+	put := func(name, value string) { set[key(name)] = entry{name, value} }
+	put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	put("HOME", home)
+	put("TMPDIR", "/tmp")
+	for _, e := range rr.Env {
+		name, value, ok := strings.Cut(e, "=")
+		if !ok || !envName.MatchString(name) {
+			continue
+		}
+		k := key(name)
+		if strings.HasPrefix(k, key("KEYLATCH_")) {
+			continue
+		}
+		passthrough := slices.ContainsFunc(passthroughEnv, func(p string) bool { return key(p) == k }) || strings.HasPrefix(k, key("LC_"))
+		if passthrough || (k != key("PATH") && k != key("HOME") && !strings.HasSuffix(strings.ToUpper(name), "_PROXY")) {
+			put(name, value)
 		}
 	}
 	for _, name := range sess.Strip {
-		for have := range set {
-			if have == name || foldedEnvNames && strings.EqualFold(have, name) {
-				delete(set, have)
-			}
-		}
+		delete(set, key(name))
 	}
 	for _, a := range sess.Set {
-		set[a.Name] = a.Value
+		put(a.Name, a.Value)
 	}
 	bundle := path.Join(home, caBundlePath)
 	for _, name := range runner.CABundleVars {
-		set[name] = bundle
+		put(name, bundle)
 	}
-	set["KEYLATCH_RUNTIME"] = string(runtime.RuntimeContained)
+	put("KEYLATCH_RUNTIME", string(runtime.RuntimeContained))
 	env := make([]string, 0, len(set))
-	for name, value := range set {
-		env = append(env, name+"="+value)
+	for _, e := range set {
+		env = append(env, e.name+"="+e.value)
 	}
 	slices.Sort(env)
 	return env
