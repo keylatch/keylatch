@@ -500,14 +500,7 @@ func (b *Broker) writeUserFile(t *testing.T, path, content string) {
 // it uses. Call it after SeedUserStore and before Adopt.
 func (b *Broker) WritePolicy(t *testing.T, connection, document string) {
 	t.Helper()
-	path := filepath.Join(b.cfgDir, "policy.d", connection+".json")
-	res := b.AsUser(t, "sh", "-c", `mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$2" && chmod 600 "$2"`, "sh", document, path)
-	if runtime.GOOS == "windows" {
-		res = b.AsUser(t, "powershell", "-NoProfile", "-Command", "New-Item -ItemType Directory -Force (Split-Path $args[1]) | Out-Null; Set-Content -Path $args[1] -Value $args[0]", document, path)
-	}
-	if res.Code != 0 {
-		t.Fatalf("write %s: %s", path, res.Output())
-	}
+	b.writeUserFile(t, filepath.Join(b.cfgDir, "policy.d", connection+".json"), document)
 }
 
 // Adopt runs `keylatch broker adopt` as the user. It needs a presence proof, so
