@@ -152,7 +152,7 @@ func identityTarget(plain oskeystore.Store) (oskeystore.Store, string, error) {
 // IdentityCheck judges a stored identity (hex text): nil opens the keyring, RejectedIdentity definitively does not, any other error is unknown.
 type IdentityCheck func(account string, stored []byte) error
 
-// ErrIdentityOfAnotherVault: the keyring reference does not name the account.
+// ErrIdentityOfAnotherVault means the keyring reference does not name the account.
 var ErrIdentityOfAnotherVault = errors.New("it belongs to another vault or profile")
 
 type rejectedIdentity struct{ reason string }
