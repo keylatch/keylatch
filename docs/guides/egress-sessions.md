@@ -1,11 +1,11 @@
 ---
 title: Give a job network access through an egress session
-description: Run keylatch egress serve for one job so it reaches an allowlist of hosts, gets a real credential only toward hosts a provider names, and ends at a lifetime and a request cap.
+description: Run keylatch gateway egress serve for one job so it reaches an allowlist of hosts, gets a real credential only toward hosts a provider names, and ends at a lifetime and a request cap.
 ---
 
 # Give a job network access through an egress session
 
-A job (an agent in a VM, a build, a one-off script) often needs the network but should hold neither a credential nor an open internet connection. `keylatch egress serve` runs one egress session for one job. The job connects to a unix socket and asks for hosts with `CONNECT`; the session decides for each connection:
+A job (an agent in a VM, a build, a one-off script) often needs the network but should hold neither a credential nor an open internet connection. `keylatch gateway egress serve` runs one egress session for one job. The job connects to a unix socket and asks for hosts with `CONNECT`; the session decides for each connection:
 
 | Host | What happens |
 |---|---|
@@ -18,7 +18,7 @@ There is one session per process and one process per job. The session lives unti
 ## Start a session
 
 ```bash
-keylatch egress serve \
+keylatch gateway egress serve \
   --policy /etc/keylatch/job.yaml \
   --listen unix:/run/keylatch/job.sock \
   --control unix:/run/keylatch/job-control.sock
@@ -64,10 +64,10 @@ The Anthropic template has an opt-in `oauth_token` field for a Claude setup toke
 
 - `--listen` carries the job's connections; `--control` carries the supervisor's requests. They must be different paths.
 - Each socket is created with mode 0600 inside a private directory, and the parent directory must exist and not be writable by group or others. An existing path is replaced only if it is a socket nobody answers on.
-- The listening socket is the session's only identity. There is no proxy token to hand to the job: whoever can open the socket is the job. If a VM monitor bridges the socket to the guest, it must run as the same user as `egress serve`.
+- The listening socket is the session's only identity. There is no proxy token to hand to the job: whoever can open the socket is the job. If a VM monitor bridges the socket to the guest, it must run as the same user as `gateway egress serve`.
 - A unix socket path is limited to 103 bytes. Keep the directory short.
 - Put the control socket in a directory the job cannot reach, apart from the listen socket's. A VM monitor that bridges a vsock to a unix path connects to `<vsock base>_<port>`; never name the control socket like that, or the guest can reach it.
-- The socket directory must be owned by the user that runs `egress serve` and not writable by group or others. Do not loosen the 0600 mode when the monitor runs as another user; run the monitor as the same user instead.
+- The socket directory must be owned by the user that runs `gateway egress serve` and not writable by group or others. Do not loosen the 0600 mode when the monitor runs as another user; run the monitor as the same user instead.
 
 ## What the job needs
 
@@ -100,11 +100,11 @@ A response is `{"ok": true, ...}` or `{"ok": false, "error": "<code>", "message"
 
 `set_policy` replaces the allowlist. It takes effect for every later connection, and at once for connections that are open: any tunnel or intercepted connection whose host is no longer allowed is closed, and `closed` says how many. Each change is recorded as an `egress.policy` audit event. `check` never connects; with `resolve` it also reports what the session's own lookup returned and which of those addresses are in a blocked range (private, loopback, link-local, metadata).
 
-`keylatch egress inspect` is a read-only client: it prints `stats` by default, `--policy` prints `policy`, and `--check host[:port] [--resolve]` prints `check`. Switching the policy and closing stay on the control socket, for the supervisor to speak JSON directly.
+`keylatch gateway egress inspect` is a read-only client: it prints `stats` by default, `--policy` prints `policy`, and `--check host[:port] [--resolve]` prints `check`. Switching the policy and closing stay on the control socket, for the supervisor to speak JSON directly.
 
 ## Stats document
 
-`stats`, `close` and the final line of `egress serve` use one schema:
+`stats`, `close` and the final line of `gateway egress serve` use one schema:
 
 ```json
 {
@@ -160,7 +160,7 @@ RuntimeDirectory=keylatch/%i
 RuntimeDirectoryMode=0700
 LoadCredentialEncrypted=claude-oauth-token:/etc/keylatch/credentials/%i/claude-oauth-token
 Environment=KEYLATCH_AGE_IDENTITY=/etc/keylatch/audit-identity
-ExecStart=/usr/local/bin/keylatch egress serve \
+ExecStart=/usr/local/bin/keylatch gateway egress serve \
   --policy /etc/keylatch/jobs/%i.yaml \
   --listen unix:/run/keylatch/%i/job.sock \
   --control unix:/run/keylatch/%i/control.sock

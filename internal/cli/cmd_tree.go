@@ -166,14 +166,15 @@ func newGatewayTreeCmd() *cobra.Command {
 		Long: `The gateway serves provider requests with a credential the caller never sees.
 'keylatch gateway up' starts it (creating its signing key and settings the first
 time) and 'keylatch gateway apply' changes all of its configuration from a file:
-connections, proxy listeners and mint policy.`,
+connections, proxy listeners and mint policy. 'keylatch gateway egress serve'
+runs a per-job egress session for one job.`,
 		Example: `  keylatch gateway up
   keylatch gateway status
   keylatch gateway token create ci-bot --ttl 8h`,
 	}
 	up, down, status := newGatewayUpCmd(), newGatewayDownCmd(), newGatewayStatusCmd()
 	cmd.AddCommand(gatewayUpWithInit(up), gatewayDownWithService(down), gatewayStatusWithService(status),
-		newGatewayLogsCmd(), newGatewayApplyCmd(), newGatewayTokenCmd())
+		newGatewayLogsCmd(), newGatewayApplyCmd(), newGatewayTokenCmd(), newEgressCmd())
 	return cmd
 }
 

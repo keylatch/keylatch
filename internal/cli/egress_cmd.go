@@ -1,6 +1,6 @@
 package cli
 
-// egress_cmd.go implements `keylatch egress serve` and `keylatch egress inspect`.
+// egress_cmd.go implements `keylatch gateway egress serve` and `keylatch gateway egress inspect`.
 
 import (
 	"context"
@@ -28,8 +28,8 @@ func newEgressCmd() *cobra.Command {
 and a credential cap. Allowlisted hosts get an opaque tunnel; hosts a provider
 binding names get their placeholder swapped for the real credential. The job
 reaches the session only through a unix socket.`,
-		Example: `  keylatch egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
-  keylatch egress inspect --control unix:/run/keylatch/job-control.sock`,
+		Example: `  keylatch gateway egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock
+  keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock`,
 	}
 	cmd.AddCommand(newEgressServeCmd(), newEgressInspectCmd())
 	return cmd
@@ -50,7 +50,7 @@ One JSON line with the session id and expiry is printed when the sockets are
 ready, and the final stats document when the session ends. The session
 refuses to start without an audit log. Exit status is 3 when the session was
 suspended. Needs Linux or macOS.`,
-		Example: `  keylatch egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock`,
+		Example: `  keylatch gateway egress serve --policy /etc/keylatch/egress.yaml --listen unix:/run/keylatch/job.sock --control unix:/run/keylatch/job-control.sock`,
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if runtime.GOOS == "windows" {
@@ -120,9 +120,9 @@ document. With --policy it prints the policy in force: the allowlist, the hosts
 that get a credential, the lifetime and the blocked ranges. With --check it
 prints what a connection to host[:port] would meet; --resolve adds the
 session's own name resolution and the blocked addresses, without connecting.`,
-		Example: `  keylatch egress inspect --control unix:/run/keylatch/job-control.sock
-  keylatch egress inspect --control unix:/run/keylatch/job-control.sock --policy
-  keylatch egress inspect --control unix:/run/keylatch/job-control.sock --check registry.npmjs.org --resolve`,
+		Example: `  keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock
+  keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock --policy
+  keylatch gateway egress inspect --control unix:/run/keylatch/job-control.sock --check registry.npmjs.org --resolve`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			path, err := unixSocketFlag("--control", control)
