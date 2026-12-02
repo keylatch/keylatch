@@ -710,3 +710,81 @@ func TestIsVaultIdentityAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestReownVerifiedChecksTheValueItReads(t *testing.T) {
+	ctx := context.Background()
+	_, prompt := oskeystoretest.NewPair()
+	item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000001"}
+	if err := prompt.Set(ctx, item.Service, item.Account, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	reads := prompt.ValueReads()
+	boom := errors.New("not this one")
+	err := oskeystore.ReownVerified(ctx, prompt, item, func(_ oskeystore.Item, v []byte) error {
+		if string(v) != "first" {
+			t.Fatalf("verify saw %q", v)
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+	if prompt.ValueReads() != reads+1 {
+		t.Fatalf("the item was read %d times, want once", prompt.ValueReads()-reads)
+	}
+	if left, _ := prompt.List(ctx, oskeystore.ReownService); len(left) != 0 {
+		t.Fatalf("a rejected value left a staging copy: %v", left)
+	}
+}
+
+func TestDeleteIfUnchangedDeletesOnlyTheCheckedValue(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	item := oskeystore.Item{Service: "dev.keylatch.test", Account: "a"}
+	_ = f.Set(ctx, item.Service, item.Account, []byte("new"))
+	if err := oskeystore.DeleteIfUnchanged(ctx, f, item, []byte("old")); !errors.Is(err, oskeystore.ErrChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := f.Get(ctx, item.Service, item.Account); err != nil {
+		t.Fatalf("a changed item was deleted: %v", err)
+	}
+	if err := oskeystore.DeleteIfUnchanged(ctx, f, item, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := oskeystore.DeleteIfUnchanged(ctx, f, item, []byte("new")); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestResumeReownVerifiedDropsOrKeepsAStagedCopy(t *testing.T) {
+	ctx := context.Background()
+	item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000001"}
+	for name, tc := range map[string]struct {
+		verify          oskeystore.Verify
+		done, dropped   int
+		kept, rowsAfter int
+	}{
+		"allowed":  {verify: func(oskeystore.Item, []byte) error { return nil }, done: 1},
+		"rejected": {verify: func(oskeystore.Item, []byte) error { return oskeystore.ErrRejected }, dropped: 1},
+		"unknown":  {verify: func(oskeystore.Item, []byte) error { return errors.New("no keyring") }, kept: 1, rowsAfter: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain, prompt := oskeystoretest.NewPair()
+			_ = plain.Set(ctx, oskeystore.ReownService, item.Service+"\n"+item.Account, []byte("staged"))
+			res, err := oskeystore.ResumeReownVerified(ctx, prompt, tc.verify)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Done != tc.done || len(res.Dropped) != tc.dropped || len(res.Kept) != tc.kept {
+				t.Fatalf("%+v", res)
+			}
+			_, getErr := prompt.Get(ctx, item.Service, item.Account)
+			if (getErr == nil) != (tc.done == 1) {
+				t.Fatalf("item written = %v", getErr == nil)
+			}
+			if rows, _ := plain.List(ctx, oskeystore.ReownService); len(rows) != tc.rowsAfter {
+				t.Fatalf("staging rows = %v", rows)
+			}
+		})
+	}
+}
