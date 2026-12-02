@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -150,6 +151,28 @@ func realPath(p string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
+// unservedField names a required secret field the template injects that no
+// slot carries on the wire, and why the contained runtime cannot serve it: a
+// protocol adapter carries it, or only the tool itself could use the value.
+func unservedField(tmpl registry.ConnectionTemplate, b registry.Binding) (field, why string, found bool) {
+	for _, rule := range tmpl.InjectionRules {
+		if slices.ContainsFunc(b.Slots, func(s registry.Slot) bool { return s.Field == rule.Source }) && !b.OptIn(rule.Source) {
+			continue
+		}
+		if !slices.ContainsFunc(tmpl.SecretFields, func(f registry.SecretField) bool { return f.Name == rule.Source && f.Required && f.Sensitive }) {
+			continue
+		}
+		if b.OptIn(rule.Source) {
+			return rule.Source, "its slot is opt-in and a contained run issues no opt-in placeholders", true
+		}
+		if b.Adapter.Kind != "" && b.Adapter.Field == rule.Source {
+			return rule.Source, "a protocol adapter carries it, and the contained runtime does not run protocol adapters; use the adapter runtime", true
+		}
+		return rule.Source, "only the tool itself could use it (request signing or verification, certificate pinning), and the contained runtime hands the child placeholders only, substituting values on the wire", true
+	}
+	return "", "", false
+}
+
 // planContained validates a request and prepares the sandbox, without starting
 // anything or reading a secret.
 func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (*containedPlan, *refusal) {
@@ -184,8 +207,12 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	if len(tmpl.MintedFields) > 0 {
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q mints its credential, which only the placeholder runtime delivers", rr.Connection)
 	}
-	if b, ok := tmpl.Binding(); !ok || len(b.Slots) == 0 {
+	b, ok := tmpl.Binding()
+	if !ok || len(b.Slots) == 0 {
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so the contained runtime cannot hand the child a placeholder for it", rr.Connection)
+	}
+	if field, why, found := unservedField(tmpl, b); found {
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q cannot run contained: its required %s value does not reach the wire through a placeholder, because %s", rr.Connection, field, why)
 	}
 	roots, err := systemRoots(s.cfg.Env)
 	if err != nil {
@@ -276,39 +303,57 @@ func (s *Server) readOnlyPaths(cc *ContainedConfig, policyRead, policyDeny []str
 // caBundlePath is where the run's CA bundle sits inside the child's home.
 const caBundlePath = ".keylatch/ca-bundle.pem"
 
+// foldedEnvNames is true where environment names ignore case, so a caller's
+// lower-case spelling of a variable is the same variable.
+var foldedEnvNames = goruntime.GOOS == "windows"
+
 // containedEnv builds the child's whole environment. Nothing of the caller's
 // carries over except terminal settings and names it asked for. The session's
 // changes replace every credential variable by its placeholder and point
 // traffic at the forwarder and the CA variables at the bundle in the home.
+// Where names ignore case every comparison does too, so no spelling of a name
+// the daemon sets or removes survives beside it.
 func containedEnv(rr *RunRequest, sess runner.SessionEnv, home string) []string {
-	set := map[string]string{
-		"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": home, "TMPDIR": "/tmp",
-	}
-	offered := map[string]string{}
-	for _, e := range rr.Env {
-		if name, value, ok := strings.Cut(e, "="); ok && envName.MatchString(name) && !strings.HasPrefix(name, "KEYLATCH_") {
-			offered[name] = value
+	key := func(name string) string {
+		if foldedEnvNames {
+			return strings.ToUpper(name)
 		}
+		return name
 	}
-	for name, value := range offered {
-		if slices.Contains(passthroughEnv, name) || strings.HasPrefix(name, "LC_") || (name != "PATH" && name != "HOME" && !strings.HasSuffix(strings.ToUpper(name), "_PROXY")) {
-			set[name] = value
+	type entry struct{ name, value string }
+	set := map[string]entry{}
+	put := func(name, value string) { set[key(name)] = entry{name, value} }
+	put("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+	put("HOME", home)
+	put("TMPDIR", "/tmp")
+	for _, e := range rr.Env {
+		name, value, ok := strings.Cut(e, "=")
+		if !ok || !envName.MatchString(name) {
+			continue
+		}
+		k := key(name)
+		if strings.HasPrefix(k, key("KEYLATCH_")) {
+			continue
+		}
+		passthrough := slices.ContainsFunc(passthroughEnv, func(p string) bool { return key(p) == k }) || strings.HasPrefix(k, key("LC_"))
+		if passthrough || (k != key("PATH") && k != key("HOME") && !strings.HasSuffix(strings.ToUpper(name), "_PROXY")) {
+			put(name, value)
 		}
 	}
 	for _, name := range sess.Strip {
-		delete(set, name)
+		delete(set, key(name))
 	}
 	for _, a := range sess.Set {
-		set[a.Name] = a.Value
+		put(a.Name, a.Value)
 	}
 	bundle := path.Join(home, caBundlePath)
 	for _, name := range runner.CABundleVars {
-		set[name] = bundle
+		put(name, bundle)
 	}
-	set["KEYLATCH_RUNTIME"] = string(runtime.RuntimeContained)
+	put("KEYLATCH_RUNTIME", string(runtime.RuntimeContained))
 	env := make([]string, 0, len(set))
-	for name, value := range set {
-		env = append(env, name+"="+value)
+	for _, e := range set {
+		env = append(env, e.name+"="+e.value)
 	}
 	slices.Sort(env)
 	return env

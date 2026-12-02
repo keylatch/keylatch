@@ -29,6 +29,16 @@ required.
 | cgroup v2 | One leaf per run for kill-all and, when the host delegates the controllers, memory, process and CPU limits. |
 | network | The namespace has only `lo`. A forwarder on `127.0.0.1:3128` connects each connection to the daemon's egress proxy over a Unix socket. |
 
+A connection whose required secret no slot carries on the wire is refused before approval: the child never
+holds the value, so a tool that needs it in its own process (request signing or verification, certificate
+pinning) cannot run contained, and a field only a protocol adapter serves belongs to the `adapter` runtime.
+
+On macOS and Windows the forwarder is a listener on the host's loopback, so a process that can read the placeholder
+can still use the credential toward the bound hosts through it while the run lasts. On macOS any process of the
+same user can read the placeholder from the kernel's argument vector; on Windows the child's process is closed to
+the user's other processes, and only an administrator with the debug privilege, or the system, can read it. No
+such process can obtain the value itself, and the daemon ends the forwarder when the run ends.
+
 The command's environment holds the placeholder and a CA bundle in its private home that adds the
 run's CA to the system roots; the variables TLS clients read point at it. The real value stays in the
 daemon.
