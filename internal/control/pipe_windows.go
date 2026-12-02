@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -81,6 +82,17 @@ type replayConn struct {
 
 func (b replayConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
+// Write sends a reply and logs one that does not reach the pipe: the server's
+// handlers do not report a failed reply, and the client then sees the pipe
+// close without one.
+func (b replayConn) Write(p []byte) (int, error) {
+	n, err := b.Conn.Write(p)
+	if err != nil {
+		slog.Debug("control: a reply to a pipe client failed", "written", n, "error", err)
+	}
+	return n, err
+}
+
 // servePipeConn serves conn when its client runs under the SID self and
 // refuses it otherwise. The SID comparison is the admission gate on Windows:
 // peer.UID is only a sentinel (os.Getuid is -1 there) that lets the shared
@@ -91,6 +103,7 @@ func (s *Server) servePipeConn(ctx context.Context, conn Conn, self string) {
 	br := bufio.NewReader(conn)
 	_ = conn.SetReadDeadline(time.Now().Add(requestTimeout))
 	if _, err := br.Peek(1); err != nil {
+		slog.Debug("control: a pipe client sent no request", "error", err)
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
