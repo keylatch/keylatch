@@ -139,6 +139,18 @@ func newSetupCmd() *cobra.Command {
   [4/5] Connect provider      — connect your first API key provider
   [5/5] Open UI (optional)    — launch the browser UI
 
+After step 4 setup offers the system broker, the recommended configuration: it
+moves your keys out of your own account. The default answer is Yes. It needs
+sudo (and systemd on Linux) or, on Windows, an administrator prompt; where that
+is missing, setup prints the command to run later and continues. --broker=yes
+installs without asking, --broker=no skips, --broker=auto (the default) asks a
+person and otherwise prints the command (only when --broker is given). A closed
+input counts as No, and a keylatch binary that other users can change is never
+run with more rights (the binary and every directory above it must belong to
+the administrator). sudo always asks for your password, so --broker=yes needs a
+terminal and refuses to run from an AI session; it cannot be combined with
+--headless.
+
 Non-interactive / headless usage:
 
   keylatch setup --headless --backend=bw
@@ -193,7 +205,7 @@ Exit codes:
 					if isNonInteractive {
 						// Non-interactive: idempotent OK — already configured.
 						fmt.Fprintln(c.ErrOrStderr(), `{"ok":true,"note":"already configured"}`)
-						return nil
+						return setupStepBroker(c, false)
 					}
 					fmt.Fprintf(c.OutOrStdout(), "Existing Keylatch config found (backend=%s). Continuing setup to verify and repair onboarding.\n\n", cfg.Backend)
 				}
@@ -234,7 +246,10 @@ Exit codes:
 				}
 
 				if branch == "reference" {
-					return setupRunReferenceBranch(c, ctx)
+					if err := setupRunReferenceBranch(c, ctx); err != nil {
+						return err
+					}
+					return setupStepBroker(c, true)
 				}
 
 				// local branch: existing 5-step wizard.
@@ -262,6 +277,11 @@ Exit codes:
 				// Step 4: Connect provider.
 				setupStep4ConnectProvider(c)
 
+				// Offer the system broker before the closing summary.
+				if err := setupStepBroker(c, true); err != nil {
+					return err
+				}
+
 				// Step 5: Open browser UI (optional).
 				setupStep5OpenApp(c)
 
@@ -285,11 +305,13 @@ Exit codes:
 				fmt.Fprintf(c.ErrOrStderr(), "warning: %s\n", w)
 			}
 
-			return nil
+			return setupStepBroker(c, false)
 		},
 	}
 	cmd.Flags().Bool("force", false, "re-run setup even if already configured")
 	cmd.Flags().String("backend", "", "manager to connect: op or bw (required with --headless)")
+	cmd.Flags().String("broker", setupBrokerAuto, "install the system broker: auto (ask; without a prompt, print the command), yes or no")
+	cmd.PreRunE = validateSetupBrokerFlag
 	cmd.Flags().Bool("headless", false, "headless mode: no prompts, JSON result on stderr, deterministic exit codes")
 	cmd.Flags().Bool("non-interactive", false, "fail instead of prompting when required fields are missing")
 	cmd.Flags().Bool("from-env", false, "read field values from KEYLATCH_<FIELD_NAME> environment variables")

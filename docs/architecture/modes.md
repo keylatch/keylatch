@@ -15,7 +15,7 @@ gateway       (the gateway mediates every request; the child holds a session tok
 placeholder   (the child holds placeholders keylatchd swaps toward the connection's own hosts)
 adapter       (a protocol adapter or credential helper authenticates for the child)
 minted        (a scoped credential minted per command — no gateway required)
-contained     (the real value in a sandbox Keylatch builds; last resort, only on request)
+contained     (placeholders inside a sandbox Keylatch builds; only on request)
 ```
 
 The modes that hand the child a token or a placeholder are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. `contained` needs a policy that lists it and an approval. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
@@ -105,9 +105,9 @@ When the provider template declares SDK routes (`runtime_support.sdk_routes`, or
 
 ### `contained`
 
-**What it does:** The daemon runs the command in a Keylatch sandbox that holds the real value, with no way out except through the daemon's egress proxy. See [the contained runtime](../contained-runtime.md).
+**What it does:** The daemon runs the command in a Keylatch sandbox that holds placeholders, with no way out except through the daemon's egress proxy, which substitutes the real value only toward the hosts the connection binds. See [the contained runtime](../contained-runtime.md).
 
-**When to use:** Only when the tool needs the real value in its own process: certificate pinning, WebSockets, request signing. It is never selected automatically; ask for it with `--runtime contained`. The connection's policy must list it, and an agent or host caller needs an approval unless a command rule pins the exact command.
+**When to use:** When the command must not reach the network, the host's files or other processes except as the sandbox allows. A tool that needs the real value in its own process (request signing, certificate pinning) is refused, because the child never holds it. It is never selected automatically; ask for it with `--runtime contained`. The connection's policy must list it, and an agent or host caller needs an approval unless a command rule pins the exact command.
 
 **Required:** keylatchd with a sandbox launcher; supported on Linux, macOS and Windows, each proven by an escape suite.
 
@@ -179,4 +179,4 @@ Quick reference:
 | A real provider credential, limited to one scope and revoked on exit | `minted` |
 | Binary tool that hard-codes the endpoint but honours `HTTPS_PROXY` | `placeholder` (a template with host bindings) |
 | A database or a credential helper | `adapter` |
-| A tool that must hold the real value | `contained` (explicit, with policy and approval) |
+| A command that must stay inside a sandbox | `contained` (explicit, with policy and approval) |

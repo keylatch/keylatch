@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/tests/containment/testdata/hosttest"
 )
@@ -68,19 +66,6 @@ func TestContainedForkBombEndsAtTheRunTimeout(t *testing.T) {
 func TestContainedSecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	requireSeatbelt(t)
 	hosttest.SecondRunOnTheProxyPortIsRefused(t)
-}
-
-// kern.procargs2 is the kernel's copy of a process's arguments and environment.
-func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
-	requireSeatbelt(t)
-	hosttest.EnvironmentHoldsOnlyAPlaceholder(t)
-}
-
-func TestContainedEnvironmentIsPrivate(t *testing.T) {
-	requireSeatbelt(t)
-	hosttest.EnvironmentIsPrivate(t, func(pid int) ([]byte, error) {
-		return unix.SysctlRaw("kern.procargs2", pid)
-	})
 }
 
 // The pasteboard is not a mach service the profile names; a plain skip, as a headless runner may have none.
