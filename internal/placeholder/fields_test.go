@@ -127,14 +127,60 @@ func TestFieldsRejectsUnknownAndEmptySelections(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBinding, "nothing but opt-in fields leaves nothing to issue")
 }
 
-func TestUnissuedFieldPlaceholderIsNotASlot(t *testing.T) {
+func TestGuestCredentialWithoutAPlaceholderIsRefused(t *testing.T) {
+	h, obs := twoFieldHarness(t, nil)
+	c := h.client(false)
+	for name, hdr := range map[string]map[string]string{
+		"guessed bearer":   {"Authorization": "Bearer tok_oat01-guess"},
+		"attacker api key": {"X-Api-Key": "sk_attacker0123456789abcdefghijklmnop"},
+	} {
+		resp, body := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, name)
+		assert.Contains(t, body, "egress_denied", name)
+	}
+	assert.Empty(t, h.up.requests(), "a credential the guest chose never reaches the upstream")
+	assert.Equal(t, Observation{Host: "api.stripe.com", Authority: "api.stripe.com:443", Status: 403, Outcome: OutcomeRefused, Reason: "guest_credential"}, obs.last(t))
+}
+
+func TestOtherCredentialHeadersAreDroppedBesideAPlaceholder(t *testing.T) {
 	h, _ := twoFieldHarness(t, nil)
 	c := h.client(false)
-	// A guessed value in the opt-in slot is not a placeholder of this session.
-	resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, map[string]string{"Authorization": "Bearer tok_oat01-guess"})
+	resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, map[string]string{
+		"X-Api-Key": h.placeholder(), "Authorization": "Bearer tok_oat01-guess",
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Len(t, h.up.requests(), 1)
-	assert.Equal(t, "Bearer tok_oat01-guess", h.up.requests()[0].Header.Get("Authorization"))
+	seen := h.up.requests()
+	require.Len(t, seen, 1)
+	assert.Equal(t, realSecret, seen[0].Header.Get("X-Api-Key"))
+	assert.Empty(t, seen[0].Header.Get("Authorization"))
+}
+
+func TestTwoCredentialsInOneHeaderAreRefused(t *testing.T) {
+	h, obs := twoFieldHarness(t, nil)
+	req, err := http.NewRequest("GET", "https://api.stripe.com/v1/x", nil)
+	require.NoError(t, err)
+	req.Header.Add("X-Api-Key", h.placeholder())
+	req.Header.Add("X-Api-Key", "sk_attacker")
+	resp, err := h.client(false).Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Empty(t, h.up.requests())
+	assert.Equal(t, "multiple_credentials", obs.last(t).Reason)
+}
+
+func TestRequirePlaceholderRefusesUncredentialedRequests(t *testing.T) {
+	h, obs := twoFieldHarness(t, nil, func(_ *Config, req *OpenRequest) { req.RequirePlaceholder = true })
+	c := h.client(false)
+	resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/public", nil, nil)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Equal(t, "no_placeholder", obs.last(t).Reason)
+	resp, _ = h.do(c, "GET", "https://api.stripe.com/v1/x", nil, map[string]string{"X-Api-Key": h.placeholder()})
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	open, _ := twoFieldHarness(t, nil)
+	resp, _ = open.do(open.client(false), "GET", "https://api.stripe.com/v1/public", nil, nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "without the option a plain request still passes")
 }
 
 func TestSubstitutionCapIsSessionWideAcrossFields(t *testing.T) {

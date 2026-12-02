@@ -35,6 +35,8 @@ type OpenRequest struct {
 	OnCanary func(host, where string)
 	// Fields limits the session to these secret fields; empty means every non-opt-in slot field.
 	Fields []string
+	// RequirePlaceholder refuses every request that does not carry the placeholder in a bound slot.
+	RequirePlaceholder bool
 	// Observe is told once per request from the handling goroutine, so it must be concurrency-safe.
 	Observe func(Observation)
 }
@@ -82,20 +84,21 @@ type entry struct {
 
 // Session is one child's placeholders, CA and proxy.
 type Session struct {
-	id         string
-	connection string
-	binding    registry.Binding
-	cfg        Config
-	credential Credential
-	ca         *sessionCA
-	entries    []*entry
-	finder     *finder
-	transport  *http.Transport
-	chain      *url.URL
-	expires    time.Time
-	timer      *time.Timer
-	onClose    func(*Session)
-	shared     *atomic.Int64
+	id                 string
+	connection         string
+	binding            registry.Binding
+	cfg                Config
+	credential         Credential
+	ca                 *sessionCA
+	entries            []*entry
+	finder             *finder
+	transport          *http.Transport
+	chain              *url.URL
+	expires            time.Time
+	timer              *time.Timer
+	onClose            func(*Session)
+	shared             *atomic.Int64
+	requirePlaceholder bool
 	// decoys are the session's canary values. Seeing one in a request means
 	// the child sent a credential it was never given.
 	decoys   canary.Set
@@ -197,26 +200,27 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	}
 
 	s := &Session{
-		decoys:     decoys,
-		onCanary:   req.OnCanary,
-		observe:    req.Observe,
-		decoyed:    redactor.NewMatcher(stringsToBytes(decoys.Values)...),
-		id:         id,
-		connection: req.Template.Provider,
-		binding:    b,
-		cfg:        m.cfg,
-		credential: req.Credential,
-		ca:         ca,
-		entries:    entries,
-		finder:     newFinder(values),
-		transport:  m.cfg.Upstream.transport(chain),
-		chain:      chain,
-		expires:    time.Now().Add(m.cfg.TTL),
-		conns:      map[net.Conn]struct{}{},
-		redirects:  map[string]time.Time{},
-		announced:  map[string]bool{},
-		onClose:    m.forget,
-		shared:     &m.subs,
+		decoys:             decoys,
+		onCanary:           req.OnCanary,
+		observe:            req.Observe,
+		decoyed:            redactor.NewMatcher(stringsToBytes(decoys.Values)...),
+		id:                 id,
+		connection:         req.Template.Provider,
+		binding:            b,
+		cfg:                m.cfg,
+		credential:         req.Credential,
+		ca:                 ca,
+		entries:            entries,
+		finder:             newFinder(values),
+		transport:          m.cfg.Upstream.transport(chain),
+		chain:              chain,
+		expires:            time.Now().Add(m.cfg.TTL),
+		conns:              map[net.Conn]struct{}{},
+		redirects:          map[string]time.Time{},
+		announced:          map[string]bool{},
+		onClose:            m.forget,
+		shared:             &m.subs,
+		requirePlaceholder: req.RequirePlaceholder,
 	}
 	if err := s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": id,

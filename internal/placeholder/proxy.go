@@ -273,6 +273,8 @@ type querySub struct {
 }
 
 type plan struct {
+	// drop lists guest-supplied credential headers that never leave the session.
+	drop    []string
 	headers []headerSub
 	query   []querySub
 }
@@ -391,6 +393,54 @@ func (s *Session) plan(r *http.Request, authority string) (*plan, *finding) {
 		return nil, &finding{where: "redirect", field: p.entries()[0].field}
 	}
 	return p, nil
+}
+
+// credentialHeaders returns the lower-cased names of the headers the binding reads a credential from toward the authority.
+func (s *Session) credentialHeaders(authority string) []string {
+	var names []string
+	for _, slot := range s.binding.Slots {
+		if !slices.ContainsFunc(slot.Hosts, func(h string) bool { return registry.MatchAuthority(h, authority) }) {
+			continue
+		}
+		switch slot.In {
+		case registry.SlotHeader:
+			names = append(names, strings.ToLower(slot.Name))
+		case registry.SlotBasic:
+			names = append(names, "authorization")
+		}
+	}
+	return names
+}
+
+// guestCredentials decides what a credential the guest supplied itself may do: without a placeholder it is
+// refused, beside one it is dropped, and two of them are refused. The reason is empty when the request may go on.
+func (s *Session) guestCredentials(r *http.Request, authority string, p *plan) (drop []string, reason string) {
+	known := s.credentialHeaders(authority)
+	placeheld := map[string]bool{}
+	for _, h := range p.headers {
+		placeheld[strings.ToLower(h.name)] = true
+	}
+	for name, values := range r.Header {
+		lower := strings.ToLower(name)
+		if !slices.Contains(known, lower) {
+			continue
+		}
+		if len(values) > 1 {
+			return nil, "multiple_credentials"
+		}
+		if !placeheld[lower] {
+			drop = append(drop, name)
+		}
+	}
+	switch {
+	case len(drop) > 1:
+		return nil, "multiple_credentials"
+	case p.empty() && len(drop) > 0:
+		return nil, "guest_credential"
+	case p.empty() && s.requirePlaceholder:
+		return nil, "no_placeholder"
+	}
+	return drop, ""
 }
 
 func (s *Session) queryEntry(name, value, authority string) *entry {
@@ -596,6 +646,12 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 		s.misuse(w, host, *f)
 		return
 	}
+	drop, reason := s.guestCredentials(r, authority, p)
+	if reason != "" {
+		s.denyEgress(w, host, reason, false)
+		return
+	}
+	p.drop = drop
 	if isUpgrade(r) {
 		writeError(w, http.StatusNotImplemented, "websocket_unsupported", "keylatch cannot substitute inside upgraded connections; use a typed action or a contained run")
 		s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusNotImplemented, Outcome: OutcomeRefused, Reason: "upgrade"})
@@ -741,6 +797,9 @@ func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[
 		for _, tok := range strings.Split(c, ",") {
 			h.Del(strings.TrimSpace(tok))
 		}
+	}
+	for _, name := range p.drop {
+		h.Del(name)
 	}
 	for _, hs := range p.headers {
 		if vals := h[hs.name]; hs.idx < len(vals) {
