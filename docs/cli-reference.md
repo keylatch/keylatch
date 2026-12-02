@@ -1657,6 +1657,18 @@ setup walks you through the entire keylatch configuration in five steps:
   [4/5] Connect provider      — connect your first API key provider
   [5/5] Open UI (optional)    — launch the browser UI
 
+After step 4 setup offers the system broker, the recommended configuration: it
+moves your keys out of your own account. The default answer is Yes. It needs
+sudo (and systemd on Linux) or, on Windows, an administrator prompt; where that
+is missing, setup prints the command to run later and continues. --broker=yes
+installs without asking, --broker=no skips, --broker=auto (the default) asks a
+person and otherwise prints the command (only when --broker is given). A closed
+input counts as No, and a keylatch binary that other users can change is never
+run with more rights (the binary and every directory above it must belong to
+the administrator). sudo always asks for your password, so --broker=yes needs a
+terminal and refuses to run from an AI session; it cannot be combined with
+--headless.
+
 Non-interactive / headless usage:
 
   keylatch setup --headless --backend=bw
@@ -1677,6 +1689,7 @@ Exit codes:
 |------|---------|-------------|
 | `--advanced` |  | show all backend options and advanced configuration (audit dir, signing key, ports) |
 | `--backend` |  | manager to connect: op or bw (required with --headless) |
+| `--broker` | `auto` | install the system broker: auto (ask; without a prompt, print the command), yes or no |
 | `--config` |  | path to keylatch.yaml config file |
 | `--force` |  | re-run setup even if already configured |
 | `--from-env` |  | read field values from KEYLATCH_&lt;FIELD_NAME&gt; environment variables |
