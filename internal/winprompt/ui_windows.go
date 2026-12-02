@@ -23,10 +23,11 @@ func (s onSecureDesktop) Prompt(ctx context.Context, account, text string) ([]by
 	return s.inner.Prompt(ctx, account, text)
 }
 
-// NewPrompter returns the prompt the prompt program uses: the system's
-// credential prompt first, and the plain dialog only when the credential
-// prompt reports one of the known errors for not running in this context.
-func NewPrompter() Prompter {
+// systemPrompter is the prompt a person answers: the system's credential
+// prompt first, and the plain dialog only when the credential prompt reports
+// one of the known errors for not running in this context, on the secure
+// desktop.
+func systemPrompter() Prompter {
 	return onSecureDesktop{Fallback{Primary: CredUI{}, Secondary: Dialog{}, UseSecondary: CredUIUnavailable}}
 }
 

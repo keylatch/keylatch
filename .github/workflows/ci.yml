@@ -435,6 +435,11 @@ jobs:
         run: go test -count=1 -tags experimental ./internal/team/... ./internal/trust/...
       - name: release binary has no experimental symbols
         run: go test -count=1 ./internal/release/... -run '^TestReleaseBinaryHasNoExperimentalSymbols$'
+      # The broker CI's test presence build (keylatch_ci_presence) answers the
+      # presence prompt without a person; no macOS or Windows release daemon
+      # may contain it. The go-test job runs -short, which skips this check.
+      - name: release daemons have no test presence
+        run: go test -count=1 ./internal/release/... -run '^TestReleaseDaemonHasNoTestPresence$'
 
   go-test-macos:
     name: go-test (macos-latest)

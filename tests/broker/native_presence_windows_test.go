@@ -21,7 +21,7 @@ import (
 // running broker (an upgrade) leaves the device root usable.
 func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
 	before := b.Status(t)
-	if before.Daemon.Presence != "windows-account" {
+	if !strings.HasPrefix(before.Daemon.Presence, "windows-account") {
 		t.Fatalf("presence = %q, want windows-account", before.Daemon.Presence)
 	}
 	if out, err := exec.Command("sc.exe", "qc", "keylatch").CombinedOutput(); err != nil || !strings.Contains(string(out), `NT SERVICE\keylatch`) {

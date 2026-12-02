@@ -80,9 +80,10 @@ jobs:
           cache: true
       # Unsigned builds: the broker must work without Apple or Microsoft
       # approval. macOS builds with cgo like release.yml's darwin job. The
-      # unsigned macOS leg is also a test presence build (the keylatch_ci_presence
-      # tag), because a hosted runner has no one to answer the authorization
-      # dialog; release builds never set that tag.
+      # unsigned macOS and Windows legs are also test presence builds (the
+      # keylatch_ci_presence tag), because a hosted runner has no one to answer
+      # the authorization dialog or the secure password prompt; release builds
+      # never set that tag, and ci.yml checks a release daemon has none of it.
       - name: Build keylatch and keylatchd
         env:
           BIN_DIR: ${{ runner.temp }}/bin
@@ -92,10 +93,8 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
           cgo=0
           tags=""
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            cgo=1
-            if [ "$SIGNED" != "true" ]; then tags="keylatch_ci_presence"; fi
-          fi
+          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
+          if [ "$RUNNER_OS" != "Linux" ] && [ "$SIGNED" != "true" ]; then tags="keylatch_ci_presence"; fi
           mkdir -p "$BIN_DIR"
           for bin in keylatch keylatchd; do
             CGO_ENABLED=$cgo go build -tags "$tags" -o "$BIN_DIR/$bin$ext" "./cmd/$bin"
@@ -108,6 +107,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y polkitd
           sudo systemctl start polkit.service
+      # The Windows test presence build reads the prompt's answer only from a
+      # file that SYSTEM and Administrators alone control; these tests prove it
+      # refuses any other. They set owners and access lists, so they run here,
+      # on the elevated runner.
+      - name: Test presence answer checks
+        if: runner.os == 'Windows' && !matrix.signed
+        run: go test -tags keylatch_ci_presence -count=1 -v ./internal/winprompt/...
       - name: Broker suite
         env:
           KEYLATCH_BROKERTEST: '1'
@@ -118,9 +124,16 @@ jobs:
           go test -tags broker -count=1 -timeout 30m -v ./tests/broker/... | tee "$RUNNER_TEMP/broker-suite.log"
       # A skipped lifecycle test exits 0; this step makes that red.
       - name: Require the lifecycle to have passed
+        env:
+          SIGNED: ${{ matrix.signed }}
         run: |
           log="$RUNNER_TEMP/broker-suite.log"
           grep -q -- '^--- PASS: TestPlatformsLifecycle ' "$log" || { echo "TestPlatformsLifecycle did not pass"; exit 1; }
           if [ "$RUNNER_OS" = "Linux" ]; then
             grep -q -- '^--- PASS: TestPlatformsAdoptAndGateway ' "$log" || { echo "TestPlatformsAdoptAndGateway did not pass"; exit 1; }
+          fi
+          if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
+            for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do
+              grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
+            done
           fi
