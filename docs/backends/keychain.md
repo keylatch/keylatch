@@ -20,7 +20,7 @@ keylatch connection add openrouter
 | Linux and BSD | The Secret Service (GNOME Keyring, KWallet) over an encrypted D-Bus session | Needs a desktop login session with a Secret Service. |
 | Windows | Credential Manager, as generic credentials kept on this machine only | A value can be at most 2560 bytes. A larger value is refused with an error, never split. |
 
-Each secret path is one item under the service name `dev.keylatch.secret`, with the path as the account. Listing reads item names only, never a value.
+Each secret path is one item under the service name `dev.keylatch.secret`, with the path as the account. Listing reads item names only, never a value. These secrets have no per-read prompt; only the vault identity of the [`file`](file.md) backend asks for the keychain password on every read on macOS.
 
 Keylatch never falls back to a file. When no store is reachable, the backend is unavailable and the message says why:
 

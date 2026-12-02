@@ -126,8 +126,8 @@ func TestCheckKeychainItems(t *testing.T) {
 		set(t, f, oskeystore.LegacyServiceVaultKEK, "vault-0123456789abcdef")
 		set(t, f, oskeystore.LegacyServiceBackend, "op-sa")
 		set(t, f, oskeystore.ReownService, "dev.keylatch.secret\nx")
-		set(t, f, oskeystore.ServiceVaultIdentity, "vault-0123456789abcdef")
-		f.Foreign(oskeystore.Item{Service: oskeystore.ServiceVaultIdentity, Account: "vault-0123456789abcdef"})
+		set(t, f, oskeystore.ServiceSecret, "other/item")
+		f.Foreign(oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "other/item"})
 		useKeystore(t, f, nil)
 
 		st := checkKeychainItems()(ctx)
@@ -151,6 +151,138 @@ func TestCheckKeychainItems(t *testing.T) {
 		assert.False(t, st.Warn)
 		assert.Contains(t, st.Detail, "cannot list the keychain: boom")
 	})
+}
+
+func TestCheckKeychainItemsLeavesTheVaultIdentityToItsOwnCheck(t *testing.T) {
+	ctx := context.Background()
+	f, prompt := oskeystoretest.NewPair()
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceVaultIdentity, "vault-0123456789abcdef", []byte("v")))
+	require.NoError(t, prompt.Set(ctx, oskeystore.ServiceProtectedVaultIdentity, "vault-0123456789abcdef", []byte("v")))
+	for _, svc := range []string{oskeystore.ServiceVaultIdentity, oskeystore.ServiceProtectedVaultIdentity} {
+		f.Foreign(oskeystore.Item{Service: svc, Account: "vault-0123456789abcdef"})
+	}
+	useKeystore(t, f, nil)
+	st := checkKeychainItems()(ctx)
+	assert.False(t, st.Warn, "an identity item is never a candidate for re-creation through the plain store")
+	assert.NotContains(t, keychainItemServices, oskeystore.ServiceVaultIdentity)
+	assert.NotContains(t, keychainItemServices, oskeystore.ServiceProtectedVaultIdentity)
+}
+
+func TestCheckKeychainVaultIdentity(t *testing.T) {
+	ctx := context.Background()
+	const acct = "vault-0123456789abcdef"
+	protectedItem := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: acct}
+	use := func(t *testing.T, plain, protected oskeystore.Store) {
+		t.Helper()
+		useKeystore(t, plain, nil)
+		prev := openPasswordPromptStore
+		openPasswordPromptStore = func() (oskeystore.Store, error) { return protected, nil }
+		t.Cleanup(func() { openPasswordPromptStore = prev })
+	}
+	set := func(t *testing.T, f *oskeystoretest.Fake, svc, account string) {
+		t.Helper()
+		require.NoError(t, f.Set(ctx, svc, account, []byte("v")))
+	}
+
+	t.Run("not applicable off macOS", func(t *testing.T) {
+		use(t, oskeystoretest.NewFake(), oskeystoretest.NewPromptFake())
+		keychainItemsApply = func() bool { return false }
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.False(t, st.Warn)
+		assert.Contains(t, st.Detail, "not applicable")
+	})
+	t.Run("no identity", func(t *testing.T) {
+		use(t, oskeystoretest.NewFake(), oskeystoretest.NewPromptFake())
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.True(t, st.OK)
+		assert.False(t, st.Warn)
+		assert.Contains(t, st.Detail, "no vault identity")
+	})
+	t.Run("password on read", func(t *testing.T) {
+		p := oskeystoretest.NewPromptFake()
+		set(t, p, protectedItem.Service, acct)
+		use(t, oskeystoretest.NewFake(), p)
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.False(t, st.Warn)
+		assert.Contains(t, st.Detail, "password-on-read (enforced by macOS)")
+		assert.Zero(t, p.ValueReads(), "the check never reads a value")
+		assert.Zero(t, p.Prompts())
+	})
+	for _, c := range []struct {
+		name string
+		p    oskeystore.Protection
+	}{{"weakened", oskeystore.ProtectionWeakened}, {"default", oskeystore.ProtectionDefault}, {"unknown", oskeystore.ProtectionUnknown}} {
+		t.Run(c.name, func(t *testing.T) {
+			p := oskeystoretest.NewPromptFake()
+			set(t, p, protectedItem.Service, acct)
+			p.SetProtection(protectedItem, c.p)
+			use(t, oskeystoretest.NewFake(), p)
+			st := checkKeychainVaultIdentity()(ctx)
+			assert.True(t, st.OK)
+			assert.True(t, st.Warn)
+			assert.Contains(t, st.Detail, "are "+string(c.p))
+			assert.Contains(t, st.Fix, "keylatch doctor --fix")
+		})
+	}
+	t.Run("a protection that cannot be read is unknown", func(t *testing.T) {
+		p := oskeystoretest.NewPromptFake()
+		set(t, p, protectedItem.Service, acct)
+		use(t, oskeystoretest.NewFake(), &failingProtection{Fake: p})
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.True(t, st.Warn)
+		assert.Contains(t, st.Detail, "are unknown")
+	})
+	t.Run("plain copies", func(t *testing.T) {
+		f := oskeystoretest.NewFake()
+		set(t, f, oskeystore.ServiceVaultIdentity, acct)
+		set(t, f, oskeystore.LegacyServiceVaultKEK, acct)
+		set(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch")
+		use(t, f, oskeystoretest.NewPromptFake())
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.True(t, st.Warn)
+		assert.Contains(t, st.Detail, "1 vault identity not protected by macOS under "+oskeystore.ServiceVaultIdentity)
+		assert.Contains(t, st.Detail, "1 vault identity not protected by macOS under "+oskeystore.LegacyServiceVaultKEK, "the file key does not count")
+		assert.Zero(t, f.ValueReads())
+		assert.Contains(t, st.Fix, "Keychain Access", "how to remove an old copy that stays")
+	})
+	t.Run("an interrupted re-own", func(t *testing.T) {
+		plain, p := oskeystoretest.NewPair()
+		set(t, p, protectedItem.Service, acct)
+		set(t, plain, oskeystore.ReownService, protectedItem.Service+"\n"+acct)
+		set(t, plain, oskeystore.ReownService, oskeystore.ServiceSecret+"\nother")
+		use(t, plain, p)
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.True(t, st.Warn)
+		assert.Contains(t, st.Detail, "1 interrupted re-own(s) of the vault identity")
+		assert.Contains(t, st.Fix, "keylatch doctor --fix")
+	})
+	t.Run("keychain unavailable or failing", func(t *testing.T) {
+		useKeystore(t, nil, &oskeystore.UnavailableError{Reason: "no keychain here"})
+		assert.Contains(t, checkKeychainVaultIdentity()(ctx).Detail, "no keychain here")
+
+		useKeystore(t, oskeystoretest.NewFake(), nil)
+		openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "no prompt store"} }
+		assert.Contains(t, checkKeychainVaultIdentity()(ctx).Detail, "no prompt store")
+
+		p := oskeystoretest.NewPromptFake()
+		p.FailNext("list", errors.New("boom"))
+		use(t, oskeystoretest.NewFake(), p)
+		st := checkKeychainVaultIdentity()(ctx)
+		assert.False(t, st.Warn)
+		assert.Contains(t, st.Detail, "cannot list the keychain: boom")
+
+		f := oskeystoretest.NewFake()
+		f.FailNext("list", errors.New("boom"))
+		use(t, f, oskeystoretest.NewPromptFake())
+		assert.Contains(t, checkKeychainVaultIdentity()(ctx).Detail, "cannot list the keychain: boom")
+	})
+}
+
+// failingProtection cannot tell how an item is protected.
+type failingProtection struct{ *oskeystoretest.Fake }
+
+func (failingProtection) Protection(context.Context, string, string) (oskeystore.Protection, error) {
+	return "", errors.New("no access list")
 }
 
 func TestCheckBackendFile_WarnsWhenSelected(t *testing.T) {

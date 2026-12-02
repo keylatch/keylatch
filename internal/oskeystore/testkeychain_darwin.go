@@ -52,3 +52,6 @@ func newTestKeychain(path string) (*loginKeychain, func(), error) {
 	}
 	return &loginKeychain{keychain: kc}, func() { C.klDeleteKeychain(kc) }, nil
 }
+
+// promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s.
+func promptStoreOn(s Store) Store { return &passwordPromptKeychain{*s.(*loginKeychain)} }

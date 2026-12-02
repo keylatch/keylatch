@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/backend"
@@ -19,19 +21,24 @@ const (
 	fileBackendDoc   = "docs/backends/moving-off-file.md"
 	legacyDBDoc      = "docs/backends/moving-off-file.md#legacy-macos-keychain-database"
 	keychainItemsFix = "Run `keylatch doctor --fix` from Terminal on this Mac."
+	// An old copy `doctor --fix` could not remove is still readable without the keychain password.
+	vaultIdentityLeftoverFix = keychainItemsFix + " If an old item stays, delete it in Keychain Access."
 )
 
-// openOSKeystore, keychainItemsApply and probeNeedsSelection are replaced in tests.
+// openOSKeystore, openPasswordPromptStore, keychainItemsApply and probeNeedsSelection are replaced in tests.
 var (
-	openOSKeystore     = oskeystore.Default
-	keychainItemsApply = func() bool { return runtime.GOOS == "darwin" }
+	openOSKeystore          = oskeystore.Default
+	openPasswordPromptStore = oskeystore.PasswordPromptStore
+	keychainItemsApply      = func() bool { return runtime.GOOS == "darwin" }
 	// Where the store is the Secret Service, probing connects to the session bus and may start the service.
 	probeNeedsSelection = func() bool { return runtime.GOOS != "darwin" && runtime.GOOS != "windows" }
 )
 
-// keychainItemServices are the services whose items keylatch keeps in the OS keychain.
+// keychainItemServices are the services whose items keylatch keeps in the OS keychain and may re-create
+// through the plain store. The vault identity services are left out: re-creating that item through the plain
+// store would drop the keychain password it requires; keychain.vault_identity looks after it.
 var keychainItemServices = []string{
-	oskeystore.ServiceSecret, oskeystore.ServiceVaultIdentity, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential,
+	oskeystore.ServiceSecret, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential,
 }
 
 // selectedBackend returns the canonical name of the configured backend, or "".
@@ -146,4 +153,98 @@ func checkKeychainItems() Check {
 		st.Fix = keychainItemsFix
 		return st
 	}
+}
+
+// checkKeychainVaultIdentity reports, with metadata only, whether macOS asks for the keychain password
+// before it releases the vault identity, whether any copy of it sits in an unprotected item, and whether
+// an interrupted re-own left a staging copy behind.
+func checkKeychainVaultIdentity() Check {
+	return func(ctx context.Context) Status {
+		st := Status{Name: "keychain.vault_identity", Section: "backends", OK: true, Tags: []string{"backend", "keychain"}}
+		if !keychainItemsApply() {
+			st.Detail = "not applicable on this platform"
+			return st
+		}
+		plain, err := openOSKeystore()
+		if err != nil {
+			st.Detail = "OS keychain unavailable here: " + err.Error()
+			return st
+		}
+		protected, err := openPasswordPromptStore()
+		if err != nil {
+			st.Detail = "OS keychain unavailable here: " + err.Error()
+			return st
+		}
+		held, err := protected.List(ctx, oskeystore.ServiceProtectedVaultIdentity)
+		if err != nil {
+			st.Detail = "cannot list the keychain: " + err.Error()
+			return st
+		}
+		var problems []string
+		counts := map[oskeystore.Protection]int{}
+		for _, a := range held {
+			p, err := oskeystore.ProtectionOf(ctx, protected, oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: a})
+			if err != nil {
+				p = oskeystore.ProtectionUnknown
+			}
+			counts[p]++
+		}
+		protectedCount := counts[oskeystore.ProtectionPasswordOnRead]
+		delete(counts, oskeystore.ProtectionPasswordOnRead)
+		for _, p := range slices.Sorted(maps.Keys(counts)) {
+			problems = append(problems, fmt.Sprintf("%d vault identity item(s) are %s", counts[p], p))
+		}
+		staged, err := protected.List(ctx, oskeystore.ReownService)
+		if err != nil {
+			st.Detail = "cannot list the keychain: " + err.Error()
+			return st
+		}
+		if n := countStagedIdentities(staged); n > 0 {
+			problems = append(problems, fmt.Sprintf("%d interrupted re-own(s) of the vault identity", n))
+		}
+		leftover := false
+		for _, svc := range []string{oskeystore.ServiceVaultIdentity, oskeystore.LegacyServiceVaultKEK} {
+			accounts, err := plain.List(ctx, svc)
+			if err != nil {
+				st.Detail = "cannot list the keychain: " + err.Error()
+				return st
+			}
+			n := 0
+			for _, a := range accounts {
+				if svc == oskeystore.ServiceVaultIdentity || oskeystore.IsVaultIdentityAccount(a) {
+					n++
+				}
+			}
+			if n > 0 {
+				leftover = true
+				problems = append(problems, fmt.Sprintf("%d vault identity not protected by macOS under %s", n, svc))
+			}
+		}
+		if len(problems) == 0 {
+			if protectedCount == 0 {
+				st.Detail = "no vault identity in the macOS keychain"
+				return st
+			}
+			st.Detail = fmt.Sprintf("%d vault identity item(s): %s (enforced by macOS)", protectedCount, oskeystore.ProtectionPasswordOnRead)
+			return st
+		}
+		st.Warn = true
+		st.Detail = strings.Join(problems, "; ")
+		st.Fix = keychainItemsFix
+		if leftover {
+			st.Fix = vaultIdentityLeftoverFix
+		}
+		return st
+	}
+}
+
+// countStagedIdentities counts the staging rows that hold a vault identity.
+func countStagedIdentities(rows []string) int {
+	n := 0
+	for _, row := range rows {
+		if strings.HasPrefix(row, oskeystore.ServiceProtectedVaultIdentity+"\n") {
+			n++
+		}
+	}
+	return n
 }

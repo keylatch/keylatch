@@ -3,6 +3,7 @@ package oskeystore_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
@@ -13,6 +14,8 @@ var (
 	ctx    = context.Background()
 	legacy = oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: "vault-1"}
 	target = oskeystore.Item{Service: oskeystore.ServiceVaultIdentity, Account: "vault-1"}
+	// owned is an item the plain store may re-own and resume.
+	owned = oskeystore.Item{Service: oskeystore.ServiceSecret, Account: "vault-1"}
 )
 
 func seeded(t *testing.T, v string) (*oskeystoretest.Fake, oskeystore.Legacy) {
@@ -241,19 +244,19 @@ func (s *failSecondSet) Set(ctx context.Context, svc, acct string, v []byte) err
 
 func TestReownInterruptedAfterDeleteResumes(t *testing.T) {
 	f := oskeystoretest.NewFake()
-	_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+	_ = f.Set(ctx, owned.Service, owned.Account, []byte("v"))
 	g := &failSecondSet{Fake: f}
-	if err := oskeystore.Reown(ctx, g, target); err == nil {
+	if err := oskeystore.Reown(ctx, g, owned); err == nil {
 		t.Fatal("expected failure")
 	}
-	if _, err := f.Get(ctx, target.Service, target.Account); !errors.Is(err, oskeystore.ErrNotFound) {
+	if _, err := f.Get(ctx, owned.Service, owned.Account); !errors.Is(err, oskeystore.ErrNotFound) {
 		t.Fatalf("item should be gone mid-way: %v", err)
 	}
 	n, err := oskeystore.ResumeReown(ctx, f)
 	if err != nil || n != 1 {
 		t.Fatalf("resume = %d, %v", n, err)
 	}
-	got, err := f.Get(ctx, target.Service, target.Account)
+	got, err := f.Get(ctx, owned.Service, owned.Account)
 	if err != nil || string(got) != "v" {
 		t.Fatalf("restored %q, %v", got, err)
 	}
@@ -264,13 +267,13 @@ func TestReownInterruptedAfterDeleteResumes(t *testing.T) {
 
 func TestResumeReownKeepsNewerItem(t *testing.T) {
 	f := oskeystoretest.NewFake()
-	_ = f.Set(ctx, "dev.keylatch.reown", target.Service+"\n"+target.Account, []byte("stale"))
-	_ = f.Set(ctx, target.Service, target.Account, []byte("current"))
+	_ = f.Set(ctx, "dev.keylatch.reown", owned.Service+"\n"+owned.Account, []byte("stale"))
+	_ = f.Set(ctx, owned.Service, owned.Account, []byte("current"))
 	n, err := oskeystore.ResumeReown(ctx, f)
 	if err != nil || n != 1 {
 		t.Fatalf("resume = %d, %v", n, err)
 	}
-	got, _ := f.Get(ctx, target.Service, target.Account)
+	got, _ := f.Get(ctx, owned.Service, owned.Account)
 	if string(got) != "current" {
 		t.Fatalf("item = %q", got)
 	}
@@ -366,12 +369,12 @@ func TestReownFailuresKeepTheValue(t *testing.T) {
 	for _, op := range []string{"set", "delete"} {
 		t.Run(op, func(t *testing.T) {
 			f := oskeystoretest.NewFake()
-			_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+			_ = f.Set(ctx, owned.Service, owned.Account, []byte("v"))
 			f.FailNext(op, errors.New("boom"))
-			if err := oskeystore.Reown(ctx, f, target); err == nil {
+			if err := oskeystore.Reown(ctx, f, owned); err == nil {
 				t.Fatal("expected failure")
 			}
-			got, err := f.Get(ctx, target.Service, target.Account)
+			got, err := f.Get(ctx, owned.Service, owned.Account)
 			if err != nil || string(got) != "v" {
 				t.Fatalf("item = %q, %v", got, err)
 			}
@@ -379,16 +382,16 @@ func TestReownFailuresKeepTheValue(t *testing.T) {
 	}
 	t.Run("read back differs", func(t *testing.T) {
 		f := &mismatchStore{Fake: oskeystoretest.NewFake()}
-		_ = f.Fake.Set(ctx, target.Service, target.Account, []byte("v"))
-		if err := oskeystore.Reown(ctx, f, target); err == nil {
+		_ = f.Fake.Set(ctx, owned.Service, owned.Account, []byte("v"))
+		if err := oskeystore.Reown(ctx, f, owned); err == nil {
 			t.Fatal("mismatch accepted")
 		}
 	})
 	t.Run("staging copy cannot be removed", func(t *testing.T) {
 		f := oskeystoretest.NewFake()
-		_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+		_ = f.Set(ctx, owned.Service, owned.Account, []byte("v"))
 		g := &failNthDelete{Fake: f, n: 2}
-		if err := oskeystore.Reown(ctx, g, target); err == nil {
+		if err := oskeystore.Reown(ctx, g, owned); err == nil {
 			t.Fatal("expected failure")
 		}
 		if n, err := oskeystore.ResumeReown(ctx, f); err != nil || n != 1 {
@@ -412,7 +415,7 @@ func (s *failNthDelete) Delete(ctx context.Context, svc, acct string) error {
 
 func TestResumeReownFailures(t *testing.T) {
 	const staging = "dev.keylatch.reown"
-	stage := target.Service + "\n" + target.Account
+	stage := owned.Service + "\n" + owned.Account
 
 	f := oskeystoretest.NewFake()
 	f.FailNext("list", errors.New("boom"))
@@ -439,7 +442,7 @@ func TestResumeReownFailures(t *testing.T) {
 
 	f = oskeystoretest.NewFake()
 	_ = f.Set(ctx, staging, stage, []byte("v"))
-	_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+	_ = f.Set(ctx, owned.Service, owned.Account, []byte("v"))
 	f.FailNext("delete", errors.New("boom"))
 	if n, err := oskeystore.ResumeReown(ctx, f); err == nil || n != 0 {
 		t.Fatalf("Delete failure: %d, %v", n, err)
@@ -450,5 +453,260 @@ func TestResumeReownFailures(t *testing.T) {
 	f.FailNext("get", errors.New("boom"))
 	if n, err := oskeystore.ResumeReown(ctx, f); err == nil || n != 0 {
 		t.Fatalf("Get failure: %d, %v", n, err)
+	}
+}
+
+func TestGetOrMigrateReadsTheTargetOnceAfterAMove(t *testing.T) {
+	f, l := seeded(t, "secret")
+	got, err := oskeystore.GetOrMigrate(ctx, f, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	// One read of the old item, one read-back of the new one; no further read.
+	if n := f.ValueReads(); n != 2 {
+		t.Fatalf("value reads = %d, want 2", n)
+	}
+}
+
+func TestGetOrMigrateReturnsTheCopyWhenTheOldItemStays(t *testing.T) {
+	f, l := seeded(t, "secret")
+	f.FailNext("delete", errors.New("locked"))
+	got, err := oskeystore.GetOrMigrate(ctx, f, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestGetOrMigrateAskedOncePerMoveOnAPromptingStore(t *testing.T) {
+	_, l := seeded(t, "secret")
+	p := oskeystoretest.NewPromptFake()
+	got, err := oskeystore.GetOrMigrate(ctx, p, target, l)
+	if err != nil || string(got) != "secret" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if p.Prompts() != 1 {
+		t.Fatalf("prompts = %d, want 1", p.Prompts())
+	}
+}
+
+func TestGetOrMigrateDeniedReadBackKeepsLegacyAndReturnsNothing(t *testing.T) {
+	f, l := seeded(t, "secret")
+	p := oskeystoretest.NewPromptFake()
+	p.DenyPrompts(true)
+	got, err := oskeystore.GetOrMigrate(ctx, p, target, l)
+	if !errors.Is(err, oskeystore.ErrDenied) || got != nil {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := f.Get(ctx, legacy.Service, legacy.Account); err != nil {
+		t.Fatalf("legacy lost: %v", err)
+	}
+	if accounts, _ := p.List(ctx, target.Service); len(accounts) != 0 {
+		t.Fatalf("unverified copy kept: %v", accounts)
+	}
+}
+
+func TestMoveFailedReadBackKeepsAnExistingTarget(t *testing.T) {
+	f, l := seeded(t, "new")
+	p := oskeystoretest.NewPromptFake()
+	if err := p.Set(ctx, target.Service, target.Account, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	p.DenyPrompts(true)
+	if err := oskeystore.Move(ctx, p, target, l); !errors.Is(err, oskeystore.ErrExists) {
+		t.Fatalf("err = %v", err)
+	}
+	p.DenyPrompts(false)
+	got, err := p.Get(ctx, target.Service, target.Account)
+	if err != nil || string(got) != "old" {
+		t.Fatalf("target = %q, %v", got, err)
+	}
+	if _, err := f.Get(ctx, legacy.Service, legacy.Account); err != nil {
+		t.Fatalf("legacy lost: %v", err)
+	}
+}
+
+func TestProtectionOf(t *testing.T) {
+	f := oskeystoretest.NewFake()
+	if got, err := oskeystore.ProtectionOf(ctx, plainStore{f}, target); err != nil || got != oskeystore.ProtectionUnknown {
+		t.Fatalf("store that cannot tell: %q, %v", got, err)
+	}
+	_ = f.Set(ctx, target.Service, target.Account, []byte("v"))
+	if got, err := oskeystore.ProtectionOf(ctx, f, target); err != nil || got != oskeystore.ProtectionDefault {
+		t.Fatalf("plain item: %q, %v", got, err)
+	}
+	f.PromptOnRead(target)
+	if got, _ := oskeystore.ProtectionOf(ctx, f, target); got != oskeystore.ProtectionPasswordOnRead {
+		t.Fatalf("prompting item: %q", got)
+	}
+	f.SetProtection(target, oskeystore.ProtectionWeakened)
+	if got, _ := oskeystore.ProtectionOf(ctx, f, target); got != oskeystore.ProtectionWeakened {
+		t.Fatalf("set protection: %q", got)
+	}
+	if _, err := oskeystore.ProtectionOf(ctx, f, oskeystore.Item{Service: "x", Account: "y"}); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("missing item: %v", err)
+	}
+}
+
+// plainStore hides the optional methods of the store it wraps.
+type plainStore struct{ s oskeystore.Store }
+
+func (p plainStore) Name() string { return p.s.Name() }
+func (p plainStore) Get(c context.Context, svc, a string) ([]byte, error) {
+	return p.s.Get(c, svc, a)
+}
+func (p plainStore) Set(c context.Context, svc, a string, v []byte) error {
+	return p.s.Set(c, svc, a, v)
+}
+func (p plainStore) Delete(c context.Context, svc, a string) error        { return p.s.Delete(c, svc, a) }
+func (p plainStore) List(c context.Context, svc string) ([]string, error) { return p.s.List(c, svc) }
+
+func TestPasswordPromptStoreExistsOnlyOnMacOS(t *testing.T) {
+	s, err := oskeystore.PasswordPromptStore()
+	if runtime.GOOS == "darwin" && err == nil {
+		if s == nil {
+			t.Fatal("nil store")
+		}
+		return
+	}
+	var u *oskeystore.UnavailableError
+	if !errors.As(err, &u) || !errors.Is(err, oskeystore.ErrUnavailable) || u.Reason == "" {
+		t.Fatalf("err = %#v", err)
+	}
+}
+
+// An interrupted re-own of the protected identity, then a resume through the plain view, must never
+// leave a default-access item: the plain view leaves the row for the password-on-read view.
+func TestInterruptedProtectedReownIsNeverResumedThroughThePlainStore(t *testing.T) {
+	plain, prompt := oskeystoretest.NewPair()
+	item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0123456789abcdef"}
+	if err := prompt.Set(ctx, item.Service, item.Account, []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	g := &failSecondSet{Fake: prompt}
+	if err := oskeystore.Reown(ctx, g, item); err == nil {
+		t.Fatal("expected the interruption")
+	}
+	if _, err := plain.Get(ctx, item.Service, item.Account); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("item should be gone mid-way: %v", err)
+	}
+
+	if n, err := oskeystore.ResumeReown(ctx, plain); err != nil || n != 0 {
+		t.Fatalf("plain resume = %d, %v", n, err)
+	}
+	if _, err := plain.Get(ctx, item.Service, item.Account); !errors.Is(err, oskeystore.ErrNotFound) {
+		t.Fatalf("plain resume re-created the identity: %v", err)
+	}
+
+	if n, err := oskeystore.ResumeReown(ctx, prompt); err != nil || n != 1 {
+		t.Fatalf("protected resume = %d, %v", n, err)
+	}
+	if p, err := oskeystore.ProtectionOf(ctx, plain, item); err != nil || p != oskeystore.ProtectionPasswordOnRead {
+		t.Fatalf("protection after resume = %q, %v", p, err)
+	}
+	if left, _ := plain.List(ctx, oskeystore.ReownService); len(left) != 0 {
+		t.Fatalf("staging left: %v", left)
+	}
+}
+
+func TestPlainStoreRefusesTheProtectedIdentityAndCannotReownIt(t *testing.T) {
+	plain, prompt := oskeystoretest.NewPair()
+	item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0123456789abcdef"}
+	if err := plain.Set(ctx, item.Service, item.Account, []byte("v")); err == nil {
+		t.Fatal("plain Set created the protected identity")
+	}
+	if err := prompt.Set(ctx, item.Service, item.Account, []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	if err := oskeystore.Reown(ctx, plain, item); err == nil {
+		t.Fatal("plain Reown accepted the protected identity")
+	}
+	if got, err := prompt.Get(ctx, item.Service, item.Account); err != nil || string(got) != "v" {
+		t.Fatalf("value after refused reown: %q, %v", got, err)
+	}
+	if left, _ := plain.List(ctx, oskeystore.ReownService); len(left) != 0 {
+		t.Fatalf("staging left: %v", left)
+	}
+}
+
+func TestReownOfTheProtectedIdentityReplacesAStaleStagingRow(t *testing.T) {
+	_, prompt := oskeystoretest.NewPair()
+	item := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0123456789abcdef"}
+	_ = prompt.Set(ctx, item.Service, item.Account, []byte("v"))
+	_ = prompt.Set(ctx, oskeystore.ReownService, item.Service+"\n"+item.Account, []byte("older"))
+	if err := oskeystore.Reown(ctx, prompt, item); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := prompt.Get(ctx, item.Service, item.Account); string(got) != "v" {
+		t.Fatalf("value = %q", got)
+	}
+	if left, _ := prompt.List(ctx, oskeystore.ReownService); len(left) != 0 {
+		t.Fatalf("staging left: %v", left)
+	}
+}
+
+func TestResumeReownIgnoresPlantedStagingRows(t *testing.T) {
+	plain, prompt := oskeystoretest.NewPair()
+	stage := func(service, account string) {
+		_ = plain.Set(ctx, oskeystore.ReownService, service+"\n"+account, []byte("planted"))
+	}
+	stage("com.example.other", "x")
+	stage(oskeystore.ServiceFileKEK, "not-default")
+	stage(oskeystore.ServiceProtectedVaultIdentity, "vault-0123456789abcdef")
+	stage(oskeystore.ReownService, "nested")
+	if n, err := oskeystore.ResumeReown(ctx, plain); err != nil || n != 0 {
+		t.Fatalf("plain resume = %d, %v", n, err)
+	}
+	stage(oskeystore.ServiceProtectedVaultIdentity, "not-a-vault-account")
+	stage(oskeystore.ServiceSecret, "s")
+	if n, err := oskeystore.ResumeReown(ctx, prompt); err != nil || n != 1 {
+		t.Fatalf("protected resume = %d, %v", n, err)
+	}
+	for _, it := range []oskeystore.Item{
+		{Service: "com.example.other", Account: "x"},
+		{Service: oskeystore.ServiceFileKEK, Account: "not-default"},
+		{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "not-a-vault-account"},
+		{Service: oskeystore.ServiceSecret, Account: "s"},
+	} {
+		if _, err := plain.Get(ctx, it.Service, it.Account); !errors.Is(err, oskeystore.ErrNotFound) {
+			t.Fatalf("created %v: %v", it, err)
+		}
+	}
+}
+
+func TestResumeReownRestoresAllowedServices(t *testing.T) {
+	plain, _ := oskeystoretest.NewPair()
+	for _, it := range []oskeystore.Item{
+		{Service: oskeystore.ServiceSecret, Account: "a"},
+		{Service: oskeystore.ServiceFileKEK, Account: oskeystore.FileKEKAccount},
+		{Service: oskeystore.ServiceGatewayCredential, Account: "g"},
+	} {
+		_ = plain.Set(ctx, oskeystore.ReownService, it.Service+"\n"+it.Account, []byte("v"))
+	}
+	if n, err := oskeystore.ResumeReown(ctx, plain); err != nil || n != 3 {
+		t.Fatalf("resume = %d, %v", n, err)
+	}
+}
+
+func TestGetOrMigrateKeptReportsALeftBehindCopy(t *testing.T) {
+	f, l := seeded(t, "secret")
+	k := &failNthDelete{Fake: f, n: 1}
+	l.Store = k
+	got, kept, err := oskeystore.GetOrMigrateKept(ctx, f, target, l)
+	if err != nil || string(got) != "secret" || !errors.Is(kept, oskeystore.ErrLegacyKept) {
+		t.Fatalf("got %q, kept %v, err %v", got, kept, err)
+	}
+	got, kept, err = oskeystore.GetOrMigrateKept(ctx, f, target, l)
+	if err != nil || string(got) != "secret" || kept != nil {
+		t.Fatalf("second read: %q, kept %v, err %v", got, kept, err)
+	}
+}
+
+func TestIsVaultIdentityAccount(t *testing.T) {
+	for acct, want := range map[string]bool{
+		"vault-0123456789abcdef": true, "vault-0123456789ABCDEF": false, "vault-1": false, "default": false, "": false,
+	} {
+		if oskeystore.IsVaultIdentityAccount(acct) != want {
+			t.Fatalf("%q: want %v", acct, want)
+		}
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/spf13/cobra"
 )
 
@@ -22,6 +24,8 @@ type gatewayLaunchdSpec struct {
 	Args         []string
 	// OptIn is the unsupported-backend opt-in the agent carries.
 	OptIn string
+	// SlowRestarts makes launchd wait 300 seconds before it restarts an exited gateway.
+	SlowRestarts bool
 }
 
 func xmlString(s string) string {
@@ -39,6 +43,10 @@ func (s gatewayLaunchdSpec) render() string {
 	if s.OptIn != "" {
 		env = "    <key>EnvironmentVariables</key><dict><key>" + backend.AllowUnsupportedEnv + "</key><string>" + xmlString(s.OptIn) + "</string></dict>\n"
 	}
+	throttle := ""
+	if s.SlowRestarts {
+		throttle = "    <key>ThrottleInterval</key><integer>300</integer>\n"
+	}
 	log := xmlString(filepath.Join(s.Home, "Library", "Logs", "keylatch-gateway.log"))
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -50,7 +58,7 @@ func (s gatewayLaunchdSpec) render() string {
 ` + args.String() + `    </array>
 ` + env + `    <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
-    <key>StandardOutPath</key><string>` + log + `</string>
+` + throttle + `    <key>StandardOutPath</key><string>` + log + `</string>
     <key>StandardErrorPath</key><string>` + log + `</string>
 </dict>
 </plist>
@@ -91,7 +99,21 @@ func (f *gatewayServiceFlags) launchdSpec(home string) (gatewayLaunchdSpec, erro
 	if err != nil {
 		return gatewayLaunchdSpec{}, err
 	}
-	return gatewayLaunchdSpec{Binary: bin, Home: home, Args: strings.Fields(gatewayExecArgs(creds)), OptIn: backend.OptInEnvValue()}, nil
+	return gatewayLaunchdSpec{
+		Binary: bin, Home: home, Args: strings.Fields(gatewayExecArgs(creds)), OptIn: backend.OptInEnvValue(),
+		SlowRestarts: fileVaultSelected(home),
+	}, nil
+}
+
+// fileVaultSelected reports whether the operator config selects the file vault, whose key the gateway reads
+// at each start and, on macOS, only gets after the keychain password; other vaults never prompt there.
+func fileVaultSelected(home string) bool {
+	cfg, err := config.Load(paths.DefaultConfig(home))
+	if err != nil {
+		return false
+	}
+	name, _ := backend.CanonicalName(cfg.Backend)
+	return name == "file"
 }
 
 // installGatewayLaunchd writes and loads the gateway LaunchAgent.

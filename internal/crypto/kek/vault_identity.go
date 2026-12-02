@@ -1,6 +1,7 @@
 package kek
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 )
 
 const identitySize = 32
@@ -287,15 +287,17 @@ func (v VaultIdentity) readRef() (identityRef, bool, error) {
 }
 
 func decodeIdentity(out []byte) ([]byte, error) {
-	s := strings.TrimSpace(string(out))
-	if s == "" {
+	text := bytes.TrimSpace(out)
+	if len(text) == 0 {
 		return nil, ErrIdentityNotFound
 	}
-	identity, err := hex.DecodeString(s)
-	if err != nil || len(identity) != identitySize {
+	identity := make([]byte, hex.DecodedLen(len(text)))
+	n, err := hex.Decode(identity, text)
+	if err != nil || n != identitySize {
+		zero(identity)
 		return nil, errors.New("keyring item is not a hex-encoded 32-byte identity")
 	}
-	return identity, nil
+	return identity[:n], nil
 }
 
 func validAccount(account string) error {

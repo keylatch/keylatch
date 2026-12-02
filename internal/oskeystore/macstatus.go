@@ -8,6 +8,7 @@ const (
 	statusInteractionBlocked = -25308
 	statusUserCanceled       = -128
 	statusAuthFailed         = -25293
+	statusDuplicateItem      = -25299
 	statusNoSuchKeychain     = -25294
 	statusNotAvailable       = -25291
 	statusNoDefaultKeychain  = -25307
@@ -23,6 +24,8 @@ func osStatusError(op string, status int) error {
 		return ErrNotFound
 	case statusInteractionBlocked, statusUserCanceled, statusAuthFailed:
 		return fmt.Errorf("%w: approve the prompt in the macOS login session (not over SSH) (OSStatus %d)", ErrDenied, status)
+	case statusDuplicateItem:
+		return ErrExists
 	case statusNoSuchKeychain, statusNotAvailable, statusNoDefaultKeychain:
 		return &UnavailableError{Reason: fmt.Sprintf("no default keychain in this session (OSStatus %d)", status)}
 	}
@@ -46,7 +49,7 @@ func keychainLabel(service, account string) string {
 	switch service {
 	case ServiceSecret:
 		use = "secret"
-	case ServiceVaultIdentity:
+	case ServiceVaultIdentity, ServiceProtectedVaultIdentity:
 		use = "vault identity"
 	case ServiceFileKEK:
 		use = "file key"
@@ -67,4 +70,19 @@ func packedAccounts(b []byte) []string {
 		}
 	}
 	return out
+}
+
+// classifyProtection turns the guarded entries of an access list into a Protection: how many there are, how
+// many ask for the keychain password, how many trust any application and how many list applications.
+// An item at the protected service is never "default": whatever is not password-on-read there is weakened.
+func classifyProtection(service string, entries, prompting, anyApp, listed int) Protection {
+	switch {
+	case entries == 0:
+		return ProtectionUnknown
+	case prompting == entries && anyApp == 0 && listed == 0:
+		return ProtectionPasswordOnRead
+	case prompting == 0 && anyApp == 0 && service != ServiceProtectedVaultIdentity:
+		return ProtectionDefault
+	}
+	return ProtectionWeakened
 }

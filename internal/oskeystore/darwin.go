@@ -9,9 +9,10 @@ package oskeystore
 #import <Security/Security.h>
 #include <stdlib.h>
 #include <string.h>
+#include "keychainscope.h"
 #include "zerofree.h"
 
-// keychain is NULL for the user's default search list, or one SecKeychainRef to confine the call to.
+// keychain is the SecKeychainRef the call is confined to; klScope resolves it before every call.
 static NSMutableDictionary *klQuery(const char *service, const char *account, const void *keychain) {
 	NSMutableDictionary *query = [@{
 		(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -23,14 +24,19 @@ static NSMutableDictionary *klQuery(const char *service, const char *account, co
 }
 
 // output is NULL when the caller only asks whether the item can be read.
+// kSecUseAuthenticationUIFail is what makes a read that would prompt fail with -25308; that it applies to
+// file-based keychain items is unverified, so the macOS tests check it against a foreign process.
 static int klGet(const char *service, const char *account, const void *keychain, int failOnPrompt, void **output, int *outputLen) {
 	@autoreleasepool {
-		NSMutableDictionary *query = klQuery(service, account, keychain);
+		OSStatus status = errSecSuccess;
+		SecKeychainRef scope = klScope(keychain, &status);
+		if (scope == NULL) return (int)status;
+		NSMutableDictionary *query = klQuery(service, account, scope);
 		query[(__bridge id)kSecReturnData] = @YES;
 		query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 		if (failOnPrompt) query[(__bridge id)kSecUseAuthenticationUI] = (__bridge id)kSecUseAuthenticationUIFail;
 		CFTypeRef result = NULL;
-		OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+		status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
 		if (status == errSecSuccess) {
 			if (result == NULL || CFGetTypeID(result) != CFDataGetTypeID()) {
 				status = errSecDecode;
@@ -47,44 +53,57 @@ static int klGet(const char *service, const char *account, const void *keychain,
 			}
 		}
 		if (result != NULL) CFRelease(result);
+		CFRelease(scope);
 		return (int)status;
 	}
 }
 
 static int klSet(const char *service, const char *account, const char *label, const void *keychain, const void *input, int inputLen) {
 	@autoreleasepool {
+		OSStatus status = errSecSuccess;
+		SecKeychainRef scope = klScope(keychain, &status);
+		if (scope == NULL) return (int)status;
 		NSData *data = [NSData dataWithBytesNoCopy:(void *)input length:(NSUInteger)inputLen freeWhenDone:NO];
 		NSMutableDictionary *add = klQuery(service, account, NULL);
 		add[(__bridge id)kSecValueData] = data;
 		add[(__bridge id)kSecAttrLabel] = [NSString stringWithUTF8String:label];
 		add[(__bridge id)kSecAttrSynchronizable] = @NO;
-		if (keychain != NULL) add[(__bridge id)kSecUseKeychain] = (__bridge id)(CFTypeRef)keychain;
-		OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
+		add[(__bridge id)kSecUseKeychain] = (__bridge id)(CFTypeRef)scope;
+		status = SecItemAdd((__bridge CFDictionaryRef)add, NULL);
 		if (status == errSecDuplicateItem) {
-			NSDictionary *match = klQuery(service, account, keychain);
+			NSDictionary *match = klQuery(service, account, scope);
 			NSDictionary *change = @{(__bridge id)kSecValueData: data};
 			status = SecItemUpdate((__bridge CFDictionaryRef)match, (__bridge CFDictionaryRef)change);
 		}
+		CFRelease(scope);
 		return (int)status;
 	}
 }
 
 static int klDelete(const char *service, const char *account, const void *keychain) {
 	@autoreleasepool {
-		NSDictionary *match = klQuery(service, account, keychain);
-		return (int)SecItemDelete((__bridge CFDictionaryRef)match);
+		OSStatus status = errSecSuccess;
+		SecKeychainRef scope = klScope(keychain, &status);
+		if (scope == NULL) return (int)status;
+		NSDictionary *match = klQuery(service, account, scope);
+		status = SecItemDelete((__bridge CFDictionaryRef)match);
+		CFRelease(scope);
+		return (int)status;
 	}
 }
 
 // output holds the accounts, each followed by a NUL byte.
 static int klList(const char *service, const void *keychain, void **output, int *outputLen) {
 	@autoreleasepool {
-		NSMutableDictionary *query = klQuery(service, NULL, keychain);
+		OSStatus status = errSecSuccess;
+		SecKeychainRef scope = klScope(keychain, &status);
+		if (scope == NULL) return (int)status;
+		NSMutableDictionary *query = klQuery(service, NULL, scope);
 		query[(__bridge id)kSecReturnAttributes] = @YES;
 		query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitAll;
 		query[(__bridge id)kSecUseAuthenticationUI] = (__bridge id)kSecUseAuthenticationUIFail;
 		CFTypeRef result = NULL;
-		OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+		status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
 		if (status == errSecSuccess) {
 			NSMutableData *packed = [NSMutableData data];
 			if (result != NULL && CFGetTypeID(result) == CFArrayGetTypeID()) {
@@ -104,6 +123,7 @@ static int klList(const char *service, const void *keychain, void **output, int 
 			}
 		}
 		if (result != NULL) CFRelease(result);
+		CFRelease(scope);
 		return (int)status;
 	}
 }
@@ -112,13 +132,14 @@ import "C"
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"unsafe"
 )
 
-// loginKeychain keeps items in the user's login keychain through SecItem*. It sets neither the
-// data protection flag nor an access object, so the default access list trusts the creating binary.
-// A zero keychain means the default search list; tests bind one throwaway keychain.
+// loginKeychain keeps items in the user's default (login) keychain through SecItem*, never the search list.
+// It sets neither the data protection flag nor an access object, so the default access list trusts the
+// creating binary. A zero keychain means the default keychain; tests bind one throwaway keychain.
 type loginKeychain struct{ keychain unsafe.Pointer }
 
 func platformDefault() (Store, error) { return &loginKeychain{}, nil }
@@ -163,6 +184,9 @@ func (s *loginKeychain) Readable(ctx context.Context, service, account string) e
 func (s *loginKeychain) Set(ctx context.Context, service, account string, value []byte) error {
 	if err := checkNames(service, account); err != nil {
 		return err
+	}
+	if service == ServiceProtectedVaultIdentity {
+		return errors.New("oskeystore: the protected vault identity is only created through the password-on-read store")
 	}
 	_, err := bounded(ctx, func() (struct{}, error) {
 		svc, acct, label := C.CString(service), C.CString(account), C.CString(keychainLabel(service, account))

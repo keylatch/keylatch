@@ -605,6 +605,7 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("backends", checkBackendKeychain(env)),
 		plain("backends", checkKeychainLegacyDB()),
 		plain("backends", checkKeychainItems()),
+		plain("backends", checkKeychainVaultIdentity()),
 		plain("backends", checkBackendOP(env, probe)),
 		plain("backends", checkBackendOPAuth(env, probe, runner)),
 		plain("backends", checkBackendBW(env, probe)),
