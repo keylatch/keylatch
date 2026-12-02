@@ -16,8 +16,9 @@ import (
 func TestWindowsPresenceRefusesAnotherAccountsPassword(t *testing.T) {
 	b := brokertest.Setup(t)
 	// The control: the other account's password signs it in, so a refusal
-	// below is the requester's account check, not a broken password.
-	if res := b.AsOther(t, "cmd.exe", "/c", "exit", "0"); res.Code != 0 {
+	// below is the requester's account check, not a broken password. The
+	// command is a program, not a cmd built-in, because the run quotes it.
+	if res := b.AsOther(t, "whoami.exe"); res.Code != 0 {
 		t.Fatalf("the other account could not sign in with its password (exit %d):\n%s", res.Code, res.Output())
 	}
 	b.AnswerPresenceAs(t, b.Other(t))
