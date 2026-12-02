@@ -66,9 +66,9 @@ included, reads it. The OS enforces this, not Keylatch, and the dialog takes the
 not Touch ID. Each keylatch process that opens the vault asks once and keeps the identity in
 memory for its lifetime; the gateway holds it for as long as it runs. A command that moves an
 older identity asks once more, for the read-back. The prompt appears in the macOS login session
-only: over SSH the vault cannot be opened, so run `keylatch doctor --fix` or any keylatch command
-once at the Mac, or move the key off the keychain with `keylatch config keys rotate --to passphrase`
-from there. A failed or cancelled prompt at setup, or no login session, means the new item cannot be read back; setup removes the item
+only: over SSH the vault cannot be opened and the command fails at once, saying: run this at the Mac, or
+there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase` (the
+rotate needs the current key, so it is run at the Mac too). A failed or cancelled prompt at setup, or no login session, means the new item cannot be read back; setup removes the item
 and, from a terminal, asks for a passphrase instead.
 Keylatch reads the identity only from an item that still asks for the password. If the item was
 created by something else, or its requirement was removed (for example in Keychain Access), Keylatch
@@ -84,10 +84,12 @@ when it cannot tell: the keychain needs the password to read it (approve the pro
 session), it belongs to another vault or profile (run it with that vault's configuration), the keyring
 or its reference cannot be read or opened for a reason other than a wrong key (fix what `keylatch doctor`
 reports about the keyring), or reading failed. Identities that older releases kept under other names, or in an item without the
-requirement, are moved on first use or with `keylatch doctor --fix`; the new copy must read back
-correctly before the old item is removed. A failed or interrupted move keeps the old copy and
-reports an error rather than silently weakening access, and the old value is not used until the
-move succeeds. If the old copy cannot be removed afterwards, Keylatch warns once and
+requirement, are read where they are and used to open the vault. Only after the vault opened
+with exactly those bytes are they moved into the protected item (created only if absent, read
+back and compared before the old item is removed), on first use or with `keylatch doctor --fix`.
+A value that does not open the vault is never written into the protected item, and its old
+copy stays where it is. A failed or interrupted move keeps the old copy and prints a one-line
+warning; it does not stop the vault from opening. If the old copy cannot be removed afterwards, Keylatch warns once and
 `keylatch doctor` reports it: delete the old item in Keychain Access. Keylatch uses the login
 (default) keychain only, never another keychain on the search list.
 The password prompt does not stop a process that starts keylatch itself or runs code inside it:

@@ -217,6 +217,7 @@ func cachedSession(opts Options) (string, bool) {
 		return "", false
 	}
 	token, ok, _ := LoadSession(opts.Env, k)
+	kek.ZeroKEK(k)
 	return token, ok
 }
 
