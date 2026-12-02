@@ -245,7 +245,20 @@ func (s *dispatchedStore) Delete(ctx context.Context, path string) error {
 		if err != nil {
 			return err
 		}
-		if _, err = brokerPrivileged(bc, "delete", brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: path}); err != nil {
+		// A path the broker does not hold is not found without asking for
+		// presence: removing a connection deletes every part it may have.
+		held, err := s.brokerHolds(bc, path)
+		if err != nil {
+			return err
+		}
+		if !held {
+			return backend.ErrNotFound
+		}
+		resp, err := brokerPrivileged(bc, "delete", brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: path})
+		if err != nil {
+			if resp.Code == brokerapi.CodeNotFound {
+				return fmt.Errorf("%w: %w", backend.ErrNotFound, err)
+			}
 			return err
 		}
 		s.brokerMu.Lock()
