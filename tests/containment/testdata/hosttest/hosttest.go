@@ -913,6 +913,47 @@ func EnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
 	}
 }
 
+// PlaceholderOnlyRun is the promise of the contained runtime on a host where any process of the user can read another's environment: a reader
+// finds a placeholder in the child's environment, and the real value appears only on the wire to the bound host.
+func PlaceholderOnlyRun(t *testing.T, readEnvironment func(pid int) ([]byte, error)) {
+	h := NewHostSandbox(t)
+	control, err := readEnvironment(victim(t, h.Probe))
+	if err != nil || !strings.Contains(string(control), Canary) {
+		Unproven(t, "a process cannot read the environment of another process of the same user here (%v), so the check proves nothing", err)
+	}
+	_, pid := h.holdingChild(t, freePort(t))
+	raw, err := readEnvironment(pid)
+	if err != nil {
+		Unproven(t, "the environment of the sandboxed process cannot be read here (%v), so the check proves nothing", err)
+	}
+	env := string(raw)
+	if !strings.Contains(env, "STRIPE_SECRET_KEY="+h.placeholder) {
+		t.Errorf("a reader of the child's environment does not find the placeholder: %q", env)
+	}
+	if strings.Contains(env, Canary) || strings.Contains(env, hex.EncodeToString([]byte(Canary))) {
+		t.Fatal("a process of the same user reads the credential from the sandboxed process's environment")
+	}
+
+	bearer := "Authorization=Bearer $STRIPE_SECRET_KEY"
+	out, errOut, code := h.Run(t, nil, h.Probe, "request", "GET", "https://api.stripe.com/v1/balance", "-H", bearer)
+	if code != 0 || !strings.Contains(out, "status=200") {
+		t.Fatalf("a bound host was not reachable: exit %d\nstdout: %s\nstderr: %s", code, out, errOut)
+	}
+	if hits := h.provider.requests(); len(hits) != 1 || hits[0].Host != "api.stripe.com" || hits[0].Auth != "Bearer "+Canary {
+		t.Fatalf("the bound host should receive the real value, got %+v", hits)
+	}
+
+	for _, target := range []string{"https://api.github.com/user", "https://api.stripe.com:8443/x", "https://203.0.113.9/x"} {
+		out, _, _ := h.Run(t, nil, h.Probe, "request", "GET", target, "-H", bearer)
+		if strings.Contains(out, Canary) {
+			t.Errorf("%s: the child received the real value: %q", target, out)
+		}
+	}
+	if hits := h.provider.requests(); len(hits) != 1 {
+		t.Errorf("an unbound destination reached a provider: %+v", hits[1:])
+	}
+}
+
 // A second run is refused with an error naming the port, never sharing it.
 func SecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:3128")

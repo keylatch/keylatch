@@ -150,6 +150,22 @@ func realPath(p string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
+// inProcessField names a required secret field the template injects that no
+// slot carries on the wire: the egress proxy has nowhere to substitute it, so
+// only the tool itself could use the real value.
+func inProcessField(tmpl registry.ConnectionTemplate, b registry.Binding) (string, bool) {
+	for _, rule := range tmpl.InjectionRules {
+		carried := slices.ContainsFunc(b.Slots, func(s registry.Slot) bool { return s.Field == rule.Source }) && !b.OptIn(rule.Source)
+		if carried {
+			continue
+		}
+		if slices.ContainsFunc(tmpl.SecretFields, func(f registry.SecretField) bool { return f.Name == rule.Source && f.Required && f.Sensitive }) {
+			return rule.Source, true
+		}
+	}
+	return "", false
+}
+
 // planContained validates a request and prepares the sandbox, without starting
 // anything or reading a secret.
 func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (*containedPlan, *refusal) {
@@ -184,8 +200,12 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	if len(tmpl.MintedFields) > 0 {
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q mints its credential, which only the placeholder runtime delivers", rr.Connection)
 	}
-	if b, ok := tmpl.Binding(); !ok || len(b.Slots) == 0 {
+	b, ok := tmpl.Binding()
+	if !ok || len(b.Slots) == 0 {
 		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q declares no host bindings, so the contained runtime cannot hand the child a placeholder for it", rr.Connection)
+	}
+	if field, found := inProcessField(tmpl, b); found {
+		return deny(CodeRefused, exitcode.PolicyDeny, "connection %q needs its %s value inside the tool (request signing or verification, certificate pinning), and the contained runtime hands the child placeholders only, substituting values on the wire, so it cannot serve it", rr.Connection, field)
 	}
 	roots, err := systemRoots(s.cfg.Env)
 	if err != nil {

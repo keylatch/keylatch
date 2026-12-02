@@ -1188,3 +1188,44 @@ func TestContainedRunRefusesAConnectionWithoutHostBindingsBeforeApproval(t *test
 	assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
 	assert.Zero(t, w.launcher.started())
 }
+
+// A required secret that no slot carries on the wire is for the tool alone, as
+// with request signing. The child holds placeholders only, so the daemon refuses
+// the run before approval instead of starting a tool that cannot work.
+func TestContainedRunRefusesAValueOnlyTheToolCanUse(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Custom = func(context.Context, string) (registry.ConnectionTemplate, error) {
+		tmpl, err := registry.Get("stripe")
+		if err != nil {
+			return tmpl, err
+		}
+		tmpl.Provider = "stripe-signing"
+		tmpl.SecretFields = slices.Clone(tmpl.SecretFields)
+		for i := range tmpl.SecretFields {
+			if tmpl.SecretFields[i].Name == "webhook_signing_secret" {
+				tmpl.SecretFields[i].Required = true
+			}
+		}
+		return tmpl, nil
+	}
+	req := w.request()
+	req.Run.Connection = "stripe-signing"
+	res := w.runRaw(req, nil)
+	assert.False(t, res.final.OK)
+	assert.Equal(t, CodeRefused, res.final.Code)
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+	assert.Contains(t, res.final.Error, "webhook_signing_secret")
+	assert.Contains(t, res.final.Error, "request signing")
+	assert.NotContains(t, res.final.Error, containedSecret)
+	assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
+	assert.Zero(t, w.launcher.started())
+}
+
+func TestOptionalFieldsNoSlotCarriesDoNotRefuseTheRun(t *testing.T) {
+	tmpl, err := registry.Get("stripe")
+	require.NoError(t, err)
+	b, ok := tmpl.Binding()
+	require.True(t, ok)
+	_, found := inProcessField(tmpl, b)
+	assert.False(t, found, "the stripe webhook secret is optional, so the run goes on without it")
+}
