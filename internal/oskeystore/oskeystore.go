@@ -83,6 +83,9 @@ func asUnavailable(err error) error {
 
 // Default returns the platform store, or an *UnavailableError with a user-facing reason.
 func Default() (Store, error) {
+	if err := testGuard(); err != nil {
+		return nil, err
+	}
 	if err := e2eDisabled(); err != nil {
 		return nil, err
 	}
@@ -363,6 +366,9 @@ func ProtectionOf(ctx context.Context, s Store, item Item) (Protection, error) {
 // keychain password, on every read. Set replaces an item by delete and add, so an old access list never survives.
 // Elsewhere it returns an *UnavailableError.
 func PasswordPromptStore() (Store, error) {
+	if err := testGuard(); err != nil {
+		return nil, err
+	}
 	if err := e2eDisabled(); err != nil {
 		return nil, err
 	}
