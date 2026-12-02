@@ -115,19 +115,13 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 		fail("protect the vault identity", err)
 	}
 
-	if n, err := kek.MigrateLegacyKeychain(ctx, store); err != nil {
+	// Not a vault identity Load: that would move an old copy into the protected item without checking it.
+	n, report, err := kek.MigrateLegacyKeychain(ctx, store, vaultIdentityCheck(env))
+	printIdentityReport(stdout, report)
+	if err != nil {
 		fail("move the old vault keys", err)
 	} else if n > 0 {
 		fmt.Fprintf(stdout, "  moved %d old vault key item(s)\n", n)
-	}
-
-	vi := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env), Store: identityStoreForRepair()}
-	if loc, _, err := vi.Location(); err == nil && loc == kek.IdentityInKeyring {
-		if id, err := vi.Load(); err != nil {
-			fail("move the vault identity", err)
-		} else {
-			clear(id)
-		}
 	}
 
 	inbox, err := store.List(ctx, oskeystore.LegacyServiceBackend)
@@ -180,37 +174,58 @@ func repairVaultIdentity(ctx context.Context, stdout, stderr io.Writer, env llmc
 	return err
 }
 
-// protectIdentities runs protectVaultIdentities and tells the user about every item it deleted instead of
-// re-protecting; the value is never printed.
+// protectIdentities runs protectVaultIdentities and reports every item it deleted or kept; no value is printed.
 func protectIdentities(ctx context.Context, stdout io.Writer, env llmcontext.Lookup) (int, error) {
-	n, removed, err := protectVaultIdentities(ctx, vaultIdentityCheck(env))
-	for _, r := range removed {
+	n, report, err := protectVaultIdentities(ctx, vaultIdentityCheck(env))
+	printIdentityReport(stdout, report)
+	return n, err
+}
+
+func printIdentityReport(stdout io.Writer, report kek.IdentityReport) {
+	for _, r := range report.Removed {
 		fmt.Fprintf(stdout, "  removed vault identity item %s: %s. Restore the vault identity from a copy you kept: %s\n", r.Account, r.Reason, restoreIdentityDoc)
 	}
-	return n, err
+	for _, r := range report.Kept {
+		fmt.Fprintf(stdout, "  kept vault identity item %s: %s\n", r.Account, r.Reason)
+	}
 }
 
 const restoreIdentityDoc = "docs/backends/file.md#restoring-the-vault-identity"
 
-// vaultIdentityCheck accepts a keychain value only when it opens the vault keyring whose reference names the account.
+// vaultIdentityCheck accepts a stored value only when it opens the vault keyring whose reference names the account.
 func vaultIdentityCheck(env llmcontext.Lookup) kek.IdentityCheck {
-	return func(account string, identity []byte) error {
+	return func(account string, stored []byte) error {
 		vi := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env)}
-		if ref, ok, err := vi.ReferencedAccount(); err != nil || !ok || ref != account {
-			return errors.New("no vault keyring refers to this account")
+		ref, ok, err := vi.ReferencedAccount()
+		if err != nil {
+			return fmt.Errorf("the vault keyring reference cannot be read: %w", err)
+		}
+		if !ok || ref != account {
+			return kek.ErrIdentityOfAnotherVault
 		}
 		krPath := paths.ResolveKeyringPath(env)
 		header, err := keyring.ReadHeader(krPath)
 		if err != nil {
-			return errors.New("the vault keyring cannot be read to check it")
+			return fmt.Errorf("the vault keyring cannot be read: %w", err)
 		}
+		identity, err := kek.ParseStoredIdentity(stored)
+		if err != nil {
+			return kek.RejectedIdentity("its value is not a vault identity")
+		}
+		defer clear(identity)
 		k, err := kek.IdentityKEK(identity, header.Salt)
 		if err != nil {
-			return errors.New("its value is not a usable vault identity")
+			return fmt.Errorf("the vault key cannot be derived: %w", err)
 		}
-		if _, err := keyring.Open(krPath, k); err != nil {
-			return errors.New("its value does not open the vault keyring")
+		defer kek.ZeroKEK(k)
+		kr, err := keyring.Open(krPath, k)
+		switch {
+		case err == nil:
+			kr.Zero()
+			return nil
+		case errors.Is(err, keyring.ErrKEKMismatch):
+			return kek.RejectedIdentity("its value does not open the vault keyring")
 		}
-		return nil
+		return fmt.Errorf("the vault keyring could not be opened: %w", err)
 	}
 }

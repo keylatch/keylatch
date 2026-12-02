@@ -144,13 +144,15 @@ func TestRepairVaultIdentity(t *testing.T) {
 	prev := protectVaultIdentities
 	t.Cleanup(func() { protectVaultIdentities = prev })
 
-	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, []kek.RemovedIdentity, error) { return 2, nil, nil }
+	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, kek.IdentityReport, error) {
+		return 2, kek.IdentityReport{}, nil
+	}
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, repairVaultIdentity(context.Background(), &stdout, &stderr, noEnv))
 	assert.Contains(t, stdout.String(), "protected 2 vault identity item(s)")
 
-	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, []kek.RemovedIdentity, error) {
-		return 0, nil, oskeystore.ErrDenied
+	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, kek.IdentityReport, error) {
+		return 0, kek.IdentityReport{}, oskeystore.ErrDenied
 	}
 	stdout.Reset()
 	err := repairVaultIdentity(context.Background(), &stdout, &stderr, noEnv)
@@ -158,8 +160,8 @@ func TestRepairVaultIdentity(t *testing.T) {
 	assert.Contains(t, stderr.String(), "from Terminal on this Mac, not over SSH")
 	assert.Empty(t, stdout.String())
 
-	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, []kek.RemovedIdentity, error) {
-		return 0, nil, errors.New("boom")
+	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, kek.IdentityReport, error) {
+		return 0, kek.IdentityReport{}, errors.New("boom")
 	}
 	stderr.Reset()
 	require.EqualError(t, repairVaultIdentity(context.Background(), &stdout, &stderr, noEnv), "boom")
@@ -212,9 +214,9 @@ func TestRepairKeychainItems_FinishesAnInterruptedIdentityReownOnlyThroughItsOwn
 
 	prev := protectVaultIdentities
 	t.Cleanup(func() { protectVaultIdentities = prev })
-	protectVaultIdentities = func(ctx context.Context, _ kek.IdentityCheck) (int, []kek.RemovedIdentity, error) {
+	protectVaultIdentities = func(ctx context.Context, _ kek.IdentityCheck) (int, kek.IdentityReport, error) {
 		n, err := oskeystore.ResumeReown(ctx, prompt)
-		return n, nil, err
+		return n, kek.IdentityReport{}, err
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -261,15 +263,15 @@ func TestRepairKeychainItems_ReportsAFailedIdentityProtection(t *testing.T) {
 	prev := protectVaultIdentities
 	t.Cleanup(func() { protectVaultIdentities = prev })
 
-	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, []kek.RemovedIdentity, error) {
-		return 0, nil, errors.New("boom")
+	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, kek.IdentityReport, error) {
+		return 0, kek.IdentityReport{}, errors.New("boom")
 	}
 	var stdout, stderr bytes.Buffer
 	require.Error(t, repairKeychainItems(context.Background(), &stdout, &stderr, env))
 	assert.Contains(t, stderr.String(), "protect the vault identity: boom")
 
-	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, []kek.RemovedIdentity, error) {
-		return 0, nil, &oskeystore.UnavailableError{Reason: "none"}
+	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, kek.IdentityReport, error) {
+		return 0, kek.IdentityReport{}, &oskeystore.UnavailableError{Reason: "none"}
 	}
 	stderr.Reset()
 	require.NoError(t, repairKeychainItems(context.Background(), &stdout, &stderr, env), "no password-protected store here is not a failure")
@@ -323,7 +325,7 @@ func TestRepairKeychainItems_MovesAndReowns(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, repairKeychainItems(ctx, &stdout, &stderr, env))
 	assert.Empty(t, stderr.String())
-	assert.Equal(t, 1, ids.loads, "the vault identity is loaded once to finish its own move")
+	assert.Zero(t, ids.loads, "doctor does not load the identity: a load moves an old copy without checking it")
 
 	got, err := f.Get(ctx, oskeystore.ServiceSecret, "lost/item")
 	require.NoError(t, err)

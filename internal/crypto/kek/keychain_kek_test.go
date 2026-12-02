@@ -138,7 +138,7 @@ func TestMigrateLegacyKeychain(t *testing.T) {
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
 	protected := useKeystore(t, f)
 
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.NoError(t, err)
 	assert.Equal(t, 2, moved)
 	assert.Equal(t, 1, protected.Prompts(), "one read-back of the protected item")
@@ -155,7 +155,7 @@ func TestMigrateLegacyKeychain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, left)
 
-	moved, err = MigrateLegacyKeychain(bg, f)
+	moved, _, err = MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.NoError(t, err)
 	assert.Zero(t, moved)
 }
@@ -167,7 +167,7 @@ func TestMigrateLegacyKeychain_DeniedPromptKeepsTheOldIdentityAndDropsTheCopy(t 
 	protected := useKeystore(t, f)
 	protected.DenyPrompts(true)
 
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
 	assert.Zero(t, moved)
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, vault)
@@ -186,7 +186,7 @@ func TestMigrateLegacyKeychain_WithoutAProtectedStoreTheIdentityMovesToThePlainS
 	useKeystore(t, f)
 	openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "none"} }
 
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.NoError(t, err)
 	assert.Equal(t, 2, moved)
 	_, err = f.Get(bg, oskeystore.ServiceVaultIdentity, vault)
@@ -203,7 +203,7 @@ func TestMigrateLegacyKeychain_AFailingProtectedStoreLeavesTheIdentity(t *testin
 	useKeystore(t, f)
 	openPasswordPromptStore = func() (oskeystore.Store, error) { return nil, errors.New("boom") }
 
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorContains(t, err, "boom")
 	assert.Equal(t, 1, moved, "the file key still moves")
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, vault)
@@ -216,14 +216,14 @@ func TestMigrateLegacyKeychain_KeepsANewerCurrentItem(t *testing.T) {
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
 	useKeystore(t, f)
 
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.NoError(t, err)
 	assert.Equal(t, 1, moved, "an equal leftover is removed")
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, "keylatch")
 	assert.ErrorIs(t, err, oskeystore.ErrNotFound)
 
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", hex.EncodeToString(bytes.Repeat([]byte{9}, 32)))
-	moved, err = MigrateLegacyKeychain(bg, f)
+	moved, _, err = MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorContains(t, err, "differs")
 	assert.Zero(t, moved)
 	got, _ := f.Get(bg, kekItem.Service, kekItem.Account)
@@ -235,20 +235,20 @@ func TestMigrateLegacyKeychain_ReportsEachFailureAndKeepsGoing(t *testing.T) {
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "a", keyText)
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "b", keyText)
 	useKeystore(t, f)
-	_, err := MigrateLegacyKeychain(bg, f)
+	_, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorContains(t, err, "several old keychain keys")
 
 	f = oskeystoretest.NewFake()
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
 	useKeystore(t, f)
 	f.FailNext("delete", errors.New("locked"))
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorIs(t, err, oskeystore.ErrLegacyKept)
 	assert.Equal(t, 1, moved)
 
 	f = oskeystoretest.NewFake()
 	f.FailNext("list", errors.New("boom"))
-	_, err = MigrateLegacyKeychain(bg, f)
+	_, _, err = MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorContains(t, err, "boom")
 }
 
@@ -257,7 +257,7 @@ func TestMigrateLegacyKeychain_FailedMove(t *testing.T) {
 	setItem(t, f, oskeystore.LegacyServiceVaultKEK, "keylatch", keyText)
 	useKeystore(t, f)
 	f.Foreign(oskeystore.Item{Service: oskeystore.LegacyServiceVaultKEK, Account: "keylatch"})
-	moved, err := MigrateLegacyKeychain(bg, f)
+	moved, _, err := MigrateLegacyKeychain(bg, f, acceptAnyIdentity)
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
 	assert.Zero(t, moved)
 }
@@ -285,7 +285,7 @@ func TestMigrateLegacyKeychain_DoesNotOverwriteAnItemThatAppeared(t *testing.T) 
 	p := &plantingStore{Fake: f, value: other}
 	useKeystore(t, f)
 
-	moved, err := MigrateLegacyKeychain(bg, p)
+	moved, _, err := MigrateLegacyKeychain(bg, p, acceptAnyIdentity)
 	require.ErrorContains(t, err, "differs")
 	assert.Zero(t, moved)
 	got, _ := f.Get(bg, kekItem.Service, kekItem.Account)
@@ -300,7 +300,7 @@ func TestMigrateLegacyKeychain_AppearedEqualItemRemovesTheOldOne(t *testing.T) {
 	p := &plantingStore{Fake: f, value: keyText}
 	useKeystore(t, f)
 
-	moved, err := MigrateLegacyKeychain(bg, p)
+	moved, _, err := MigrateLegacyKeychain(bg, p, acceptAnyIdentity)
 	require.NoError(t, err)
 	assert.Equal(t, 1, moved)
 	_, err = f.Get(bg, oskeystore.LegacyServiceVaultKEK, "keylatch")

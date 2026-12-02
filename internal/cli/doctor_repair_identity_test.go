@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
 	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
+	"github.com/keylatch/keylatch/internal/oskeystore"
 )
 
 const checkedAccount = "vault-0123456789abcdef"
@@ -44,30 +46,47 @@ func vaultFixture(t *testing.T, account string, identity []byte) func(string) st
 	}
 }
 
-func TestVaultIdentityCheckAcceptsOnlyAValueThatOpensTheReferencedKeyring(t *testing.T) {
+func TestVaultIdentityCheckJudgesAStoredValueAgainstTheReferencedKeyring(t *testing.T) {
 	identity := bytes.Repeat([]byte{7}, 32)
+	text := func(b []byte) []byte { return []byte(hex.EncodeToString(b)) }
 	lookup := vaultFixture(t, checkedAccount, identity)
 	check := vaultIdentityCheck(lookup)
 
-	require.NoError(t, check(checkedAccount, identity))
+	require.NoError(t, check(checkedAccount, text(identity)))
 
 	planted := bytes.Repeat([]byte{9}, 32)
-	err := check(checkedAccount, planted)
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), string(planted))
+	for name, stored := range map[string][]byte{"does not decrypt": text(planted), "malformed": []byte("not-hex")} {
+		err := check(checkedAccount, stored)
+		require.ErrorIs(t, err, oskeystore.ErrRejected, name)
+		assert.NotContains(t, err.Error(), string(stored), name)
+	}
 
-	require.Error(t, check("vault-ffffffffffffffff", identity), "the reference names another account")
-	require.Error(t, vaultIdentityCheck(vaultFixture(t, "", identity))(checkedAccount, identity), "no reference")
+	require.ErrorIs(t, check("vault-ffffffffffffffff", text(identity)), kek.ErrIdentityOfAnotherVault)
+	require.ErrorIs(t, vaultIdentityCheck(vaultFixture(t, "", identity))(checkedAccount, text(identity)), kek.ErrIdentityOfAnotherVault, "no reference")
+
+	krPath := lookup("KEYLATCH_KEYRING_PATH")
+	require.NoError(t, os.WriteFile(krPath, []byte(`{"schema_version":1,"kek_type":"bogus","salt":"AAAA"}`), 0o600))
+	err := check(checkedAccount, text(identity))
+	require.Error(t, err, "a keyring that does not open for a reason other than a wrong key")
+	assert.NotErrorIs(t, err, oskeystore.ErrRejected)
+	assert.NotErrorIs(t, err, kek.ErrIdentityOfAnotherVault)
+
+	require.NoError(t, os.Remove(krPath))
+	err = check(checkedAccount, text(planted))
+	require.Error(t, err, "an unreadable keyring proves nothing about the value")
+	assert.NotErrorIs(t, err, oskeystore.ErrRejected)
 }
 
 func TestRepairVaultIdentityReportsARemovedItemWithoutItsValue(t *testing.T) {
 	prev := protectVaultIdentities
 	t.Cleanup(func() { protectVaultIdentities = prev })
-	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, []kek.RemovedIdentity, error) {
-		return 0, []kek.RemovedIdentity{{Account: checkedAccount, Reason: "its value does not open the vault keyring"}}, nil
+	protectVaultIdentities = func(context.Context, kek.IdentityCheck) (int, kek.IdentityReport, error) {
+		return 0, kek.IdentityReport{Removed: []kek.RemovedIdentity{{Account: checkedAccount, Reason: "its value does not open the vault keyring"}},
+			Kept: []kek.KeptIdentity{{Account: "vault-ffffffffffffffff", Reason: "it belongs to another vault or profile and was left as it is"}}}, nil
 	}
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, repairVaultIdentity(context.Background(), &stdout, &stderr, func(string) string { return "" }))
 	assert.Contains(t, stdout.String(), "removed vault identity item "+checkedAccount+": its value does not open the vault keyring")
 	assert.Contains(t, stdout.String(), "docs/backends/file.md#restoring-the-vault-identity")
+	assert.Contains(t, stdout.String(), "kept vault identity item vault-ffffffffffffffff: it belongs to another vault or profile")
 }

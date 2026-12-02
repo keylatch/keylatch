@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -182,12 +183,16 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 
 func acceptAnyIdentity(string, []byte) error { return nil }
 
+func rejects(reason string) IdentityCheck {
+	return func(string, []byte) error { return RejectedIdentity(reason) }
+}
+
 func TestProtectVaultIdentitiesChecksTheValueBeforeReprotectingIt(t *testing.T) {
 	item := protectedAccount
 	var gotAccount string
-	var gotIdentity []byte
-	check := func(account string, identity []byte) error {
-		gotAccount, gotIdentity = account, append([]byte(nil), identity...)
+	var gotStored []byte
+	check := func(account string, stored []byte) error {
+		gotAccount, gotStored = account, append([]byte(nil), stored...)
 		return nil
 	}
 	plain := oskeystoretest.NewFake()
@@ -195,12 +200,13 @@ func TestProtectVaultIdentitiesChecksTheValueBeforeReprotectingIt(t *testing.T) 
 	require.NoError(t, protected.Set(bg, item.Service, item.Account, []byte(idText(7))))
 	protected.SetProtection(item, oskeystore.ProtectionWeakened)
 
-	done, removed, err := ProtectVaultIdentities(bg, check)
+	done, report, err := ProtectVaultIdentities(bg, check)
 	require.NoError(t, err)
 	assert.Equal(t, 1, done)
-	assert.Empty(t, removed)
+	assert.Empty(t, report.Removed)
+	assert.Empty(t, report.Kept)
 	assert.Equal(t, item.Account, gotAccount)
-	assert.Equal(t, idBytes(7), gotIdentity)
+	assert.Equal(t, idText(7), string(gotStored))
 	p, err := oskeystore.ProtectionOf(bg, plain, item)
 	require.NoError(t, err)
 	assert.Equal(t, oskeystore.ProtectionPasswordOnRead, p)
@@ -209,42 +215,219 @@ func TestProtectVaultIdentitiesChecksTheValueBeforeReprotectingIt(t *testing.T) 
 	assert.Equal(t, idText(7), string(got), "the verified value is kept")
 }
 
-func TestProtectVaultIdentitiesDeletesAnItemItCannotVerify(t *testing.T) {
-	planted := idText(9)
-	rejects := func(msg string) IdentityCheck {
-		return func(string, []byte) error { return errors.New(msg) }
+func TestProtectVaultIdentitiesDeletesAValueThatDefinitivelyFailsTheKeyring(t *testing.T) {
+	for name, value := range map[string]string{"decrypts nothing": idText(9), "malformed": "not-hex"} {
+		t.Run(name, func(t *testing.T) {
+			plain := oskeystoretest.NewFake()
+			protected := useKeystore(t, plain)
+			require.NoError(t, protected.Set(bg, protectedAccount.Service, protectedAccount.Account, []byte(value)))
+			protected.SetProtection(protectedAccount, oskeystore.ProtectionWeakened)
+
+			done, report, err := ProtectVaultIdentities(bg, rejects("its value does not open the vault keyring"))
+			require.NoError(t, err)
+			assert.Zero(t, done)
+			require.Len(t, report.Removed, 1)
+			assert.Equal(t, protectedAccount.Account, report.Removed[0].Account)
+			assert.NotContains(t, report.Removed[0].Reason, value)
+			assert.Empty(t, report.Kept)
+			_, err = plain.Get(bg, protectedAccount.Service, protectedAccount.Account)
+			assert.ErrorIs(t, err, oskeystore.ErrNotFound)
+		})
 	}
+}
+
+func TestProtectVaultIdentitiesKeepsWhatItCannotCheck(t *testing.T) {
+	boom := errors.New("boom")
 	cases := map[string]struct {
-		value   string
-		foreign bool
+		prepare func(*oskeystoretest.Fake)
 		check   IdentityCheck
 		reason  string
 	}{
-		"value does not open the keyring": {value: planted, check: rejects("its value does not open the vault keyring"), reason: "does not open the vault keyring"},
-		"no keyring names the account":    {value: planted, check: rejects("no vault keyring refers to this account"), reason: "no vault keyring refers to this account"},
-		"another program created it": {value: planted, foreign: true, reason: "cannot be read without a prompt",
-			check: func(string, []byte) error { t.Fatal("an unreadable value was checked"); return nil }},
-		"not a vault identity": {value: "not-hex", check: func(string, []byte) error { return nil }, reason: "not a vault identity"},
+		"another vault": {check: func(string, []byte) error { return ErrIdentityOfAnotherVault }, reason: "another vault or profile"},
+		"keyring open error that is not a decrypt failure": {
+			check: func(string, []byte) error { return fmt.Errorf("the vault keyring could not be opened: %w", boom) }, reason: "could not be checked",
+		},
+		"denied": {
+			prepare: func(f *oskeystoretest.Fake) { f.Foreign(protectedAccount) },
+			check:   func(string, []byte) error { t.Fatal("an unreadable value was checked"); return nil },
+			reason:  "from the macOS login session and approve the prompt",
+		},
+		"transient read error": {
+			prepare: func(f *oskeystoretest.Fake) { f.FailNext("get", boom) },
+			check:   func(string, []byte) error { t.Fatal("an unread value was checked"); return nil },
+			reason:  "reading it failed",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			plain := oskeystoretest.NewFake()
 			protected := useKeystore(t, plain)
-			require.NoError(t, protected.Set(bg, protectedAccount.Service, protectedAccount.Account, []byte(tc.value)))
+			require.NoError(t, protected.Set(bg, protectedAccount.Service, protectedAccount.Account, []byte(idText(9))))
 			protected.SetProtection(protectedAccount, oskeystore.ProtectionWeakened)
-			if tc.foreign {
-				protected.Foreign(protectedAccount)
+			if tc.prepare != nil {
+				tc.prepare(protected)
 			}
 
-			done, removed, err := ProtectVaultIdentities(bg, tc.check)
+			done, report, err := ProtectVaultIdentities(bg, tc.check)
 			require.NoError(t, err)
 			assert.Zero(t, done)
-			require.Len(t, removed, 1)
-			assert.Equal(t, protectedAccount.Account, removed[0].Account)
-			assert.Contains(t, removed[0].Reason, tc.reason)
-			assert.NotContains(t, removed[0].Reason, tc.value)
-			_, err = plain.Get(bg, protectedAccount.Service, protectedAccount.Account)
-			assert.ErrorIs(t, err, oskeystore.ErrNotFound, "the unverified item is gone and was not re-protected")
+			assert.Empty(t, report.Removed)
+			require.Len(t, report.Kept, 1)
+			assert.Equal(t, protectedAccount.Account, report.Kept[0].Account)
+			assert.Contains(t, report.Kept[0].Reason, tc.reason)
+			protected.ApprovePrompts(true)
+			got, err := plain.Get(bg, protectedAccount.Service, protectedAccount.Account)
+			require.NoError(t, err, "the item is still there")
+			assert.Equal(t, idText(9), string(got))
+			p, err := oskeystore.ProtectionOf(bg, plain, protectedAccount)
+			require.NoError(t, err)
+			assert.Equal(t, oskeystore.ProtectionWeakened, p, "and still not re-protected")
+		})
+	}
+}
+
+func TestProtectVaultIdentitiesDoesNotReportAVanishedItem(t *testing.T) {
+	plain := oskeystoretest.NewFake()
+	protected := useKeystore(t, plain)
+	require.NoError(t, protected.Set(bg, protectedAccount.Service, protectedAccount.Account, []byte(idText(9))))
+	protected.SetProtection(protectedAccount, oskeystore.ProtectionWeakened)
+	check := func(string, []byte) error {
+		require.NoError(t, plain.Delete(bg, protectedAccount.Service, protectedAccount.Account))
+		return RejectedIdentity("its value does not open the vault keyring")
+	}
+	_, report, err := ProtectVaultIdentities(bg, check)
+	require.NoError(t, err)
+	assert.Empty(t, report.Removed)
+}
+
+func TestProtectVaultIdentitiesDeletesOnlyTheValueItChecked(t *testing.T) {
+	plain := oskeystoretest.NewFake()
+	protected := useKeystore(t, plain)
+	require.NoError(t, protected.Set(bg, protectedAccount.Service, protectedAccount.Account, []byte(idText(9))))
+	protected.SetProtection(protectedAccount, oskeystore.ProtectionWeakened)
+	check := func(string, []byte) error {
+		// Another process swaps in a different value while the first one is judged.
+		require.NoError(t, plain.Delete(bg, protectedAccount.Service, protectedAccount.Account))
+		require.NoError(t, protected.Set(bg, protectedAccount.Service, protectedAccount.Account, []byte(idText(3))))
+		protected.SetProtection(protectedAccount, oskeystore.ProtectionWeakened)
+		return RejectedIdentity("its value does not open the vault keyring")
+	}
+	_, report, err := ProtectVaultIdentities(bg, check)
+	require.NoError(t, err)
+	assert.Empty(t, report.Removed)
+	require.Len(t, report.Kept, 1)
+	assert.Contains(t, report.Kept[0].Reason, "changed while it was checked")
+	got, err := protected.Get(bg, protectedAccount.Service, protectedAccount.Account)
+	require.NoError(t, err)
+	assert.Equal(t, idText(3), string(got), "the swapped-in value survives")
+}
+
+func stage(t *testing.T, f *oskeystoretest.Fake, item oskeystore.Item, value string) {
+	t.Helper()
+	require.NoError(t, f.Set(bg, oskeystore.ReownService, item.Service+"\n"+item.Account, []byte(value)))
+}
+
+func TestProtectVaultIdentitiesChecksAStagedCopyBeforeItBecomesTheItem(t *testing.T) {
+	cases := map[string]struct {
+		check       IdentityCheck
+		wantItem    bool
+		wantRemoved bool
+		wantKept    bool
+	}{
+		"accepted":     {check: acceptAnyIdentity, wantItem: true},
+		"rejected":     {check: rejects("its value does not open the vault keyring"), wantRemoved: true},
+		"inconclusive": {check: func(string, []byte) error { return ErrIdentityOfAnotherVault }, wantKept: true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			plain := oskeystoretest.NewFake()
+			useKeystore(t, plain)
+			stage(t, plain, protectedAccount, idText(9))
+
+			done, report, err := ProtectVaultIdentities(bg, tc.check)
+			require.NoError(t, err)
+			_, getErr := plain.Get(bg, protectedAccount.Service, protectedAccount.Account)
+			assert.Equal(t, tc.wantItem, getErr == nil, "item written")
+			assert.Equal(t, tc.wantItem, done == 1)
+			assert.Equal(t, tc.wantRemoved, len(report.Removed) == 1)
+			assert.Equal(t, tc.wantKept, len(report.Kept) == 1)
+			rows, err := plain.List(bg, oskeystore.ReownService)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantKept, len(rows) == 1, "only an unchecked staged copy is left in place")
+			if tc.wantRemoved {
+				assert.NotContains(t, report.Removed[0].Reason, idText(9))
+			}
+		})
+	}
+}
+
+func TestProtectVaultIdentitiesChecksAnOldCopyBeforeMovingIt(t *testing.T) {
+	const account = "vault-0000000000000009"
+	for _, service := range []string{oskeystore.ServiceVaultIdentity, oskeystore.LegacyServiceVaultKEK} {
+		cases := map[string]struct {
+			check       IdentityCheck
+			foreign     bool
+			wantMoved   bool
+			wantRemoved bool
+			wantKept    bool
+		}{
+			"accepted":     {check: acceptAnyIdentity, wantMoved: true},
+			"rejected":     {check: rejects("its value does not open the vault keyring"), wantRemoved: true},
+			"inconclusive": {check: func(string, []byte) error { return ErrIdentityOfAnotherVault }, wantKept: true},
+			"denied":       {check: func(string, []byte) error { t.Fatal("an unreadable value was checked"); return nil }, foreign: true, wantKept: true},
+		}
+		for name, tc := range cases {
+			t.Run(service+"/"+name, func(t *testing.T) {
+				plain := oskeystoretest.NewFake()
+				protected := useKeystore(t, plain)
+				setItem(t, plain, service, account, idText(9))
+				if tc.foreign {
+					plain.Foreign(oskeystore.Item{Service: service, Account: account})
+				}
+
+				done, report, err := ProtectVaultIdentities(bg, tc.check)
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantMoved, done == 1)
+				_, err = protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, account)
+				assert.Equal(t, tc.wantMoved, err == nil, "protected item written")
+				_, err = plain.Get(bg, service, account)
+				plain.ApprovePrompts(true)
+				assert.Equal(t, !tc.wantMoved && !tc.wantRemoved, err == nil || errors.Is(err, oskeystore.ErrDenied), "old copy kept unless moved or rejected")
+				assert.Equal(t, tc.wantRemoved, len(report.Removed) == 1)
+				assert.Equal(t, tc.wantKept, len(report.Kept) == 1)
+			})
+		}
+	}
+}
+
+func TestMigrateLegacyKeychainChecksAnOldIdentityBeforeMovingIt(t *testing.T) {
+	const account = "vault-0000000000000009"
+	for name, tc := range map[string]struct {
+		check     IdentityCheck
+		wantMoved int
+		wantLeft  bool
+		report    func(IdentityReport) bool
+	}{
+		"accepted":     {check: acceptAnyIdentity, wantMoved: 1},
+		"rejected":     {check: rejects("its value does not open the vault keyring"), report: func(r IdentityReport) bool { return len(r.Removed) == 1 }},
+		"inconclusive": {check: func(string, []byte) error { return ErrIdentityOfAnotherVault }, wantLeft: true, report: func(r IdentityReport) bool { return len(r.Kept) == 1 }},
+		"no check":     {check: nil, wantLeft: true, report: func(r IdentityReport) bool { return len(r.Kept) == 1 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain := oskeystoretest.NewFake()
+			protected := useKeystore(t, plain)
+			setItem(t, plain, oskeystore.LegacyServiceVaultKEK, account, idText(9))
+
+			moved, report, err := MigrateLegacyKeychain(bg, plain, tc.check)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMoved, moved)
+			if tc.report != nil {
+				assert.True(t, tc.report(report), "%+v", report)
+			}
+			_, err = protected.Get(bg, oskeystore.ServiceProtectedVaultIdentity, account)
+			assert.Equal(t, tc.wantMoved == 1, err == nil)
+			_, err = plain.Get(bg, oskeystore.LegacyServiceVaultKEK, account)
+			assert.Equal(t, tc.wantLeft, err == nil, "old copy kept only when it could not be checked")
 		})
 	}
 }

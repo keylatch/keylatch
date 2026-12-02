@@ -8,6 +8,11 @@ import (
 // bounded runs a platform call that cannot be cancelled (it may sit on a prompt) and
 // returns when it finishes or ctx ends. A result that arrives after ctx ended goes to discard.
 func bounded[T any](ctx context.Context, call func() (T, error), discard func(T)) (T, error) {
+	return boundedStart(ctx, call, discard, nil)
+}
+
+// boundedStart is bounded that sets *started once the call goroutine exists, so a caller knows who must clean up.
+func boundedStart[T any](ctx context.Context, call func() (T, error), discard func(T), started *bool) (T, error) {
 	var none T
 	if err := ctx.Err(); err != nil {
 		return none, err
@@ -17,6 +22,9 @@ func bounded[T any](ctx context.Context, call func() (T, error), discard func(T)
 		err error
 	}
 	done := make(chan result, 1)
+	if started != nil {
+		*started = true
+	}
 	go func() {
 		v, err := call()
 		done <- result{v, err}
@@ -34,13 +42,14 @@ func bounded[T any](ctx context.Context, call func() (T, error), discard func(T)
 // copy and zeroes it when the call ends, so the caller may zero input as soon as boundedOwning returns,
 // even after a timeout while the call is still running.
 func boundedOwning[T any](ctx context.Context, input []byte, call func(owned []byte) (T, error), discard func(T)) (T, error) {
-	var none T
-	if err := ctx.Err(); err != nil {
-		return none, err
-	}
 	owned := slices.Clone(input)
-	return bounded(ctx, func() (T, error) {
+	started := false
+	v, err := boundedStart(ctx, func() (T, error) {
 		defer zero(owned)
 		return call(owned)
-	}, discard)
+	}, discard, &started)
+	if !started {
+		zero(owned)
+	}
+	return v, err
 }
