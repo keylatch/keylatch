@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -265,4 +266,24 @@ func TestClosingTheClientSideClosesTheUpstreamToo(t *testing.T) {
 	require.Error(t, err)
 	var ne net.Error
 	assert.False(t, errors.As(err, &ne) && ne.Timeout(), "the upstream connection was still open: %v", err)
+}
+
+func TestBlockedRangesCoverEverySSRFDenyRange(t *testing.T) {
+	for _, n := range registry.SSRFDenyRanges {
+		first, ok := netip.AddrFromSlice(n.IP)
+		require.True(t, ok, n.String())
+		first = first.Unmap()
+		assert.True(t, Blocked(first), "%s start %s", n, first)
+		last := first.AsSlice()
+		ones, bits := n.Mask.Size()
+		for i := ones; i < bits; i++ {
+			last[i/8] |= 0x80 >> (i % 8)
+		}
+		end, _ := netip.AddrFromSlice(last)
+		assert.True(t, Blocked(end), "%s end %s", n, end)
+	}
+	for _, a := range []string{"2002:c000:204::1", "2001:0:4136:e378::1", "64:ff9b:1::1", "::2", "100::1"} {
+		assert.True(t, Blocked(netip.MustParseAddr(a)), a)
+	}
+	assert.False(t, Blocked(netip.MustParseAddr("2606:4700::1111")))
 }

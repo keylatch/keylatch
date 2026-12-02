@@ -262,7 +262,7 @@ func (s *Server) openSessions(pol Policy, lookup TemplateLookup) error {
 		}
 		sess, err := s.mgr.Open(placeholder.OpenRequest{
 			Template: tmpl, Fields: fields, Credential: cred, Decoys: s.decoys,
-			OnCanary: s.canaryTripped, Observe: s.observe,
+			OnCanary: s.canaryTripped, Observe: s.observe, RequirePlaceholder: true,
 		})
 		if err != nil {
 			return fmt.Errorf("session: open %s: %w", c.Provider, err)

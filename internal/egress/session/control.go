@@ -229,26 +229,22 @@ func (s *Server) SetPolicy(allow []string) (PolicyChangeReply, error) {
 	s.mu.Unlock()
 	added, removed := diff(old, clean)
 
-	oldVersion := s.version0()
+	// The change is recorded before it takes effect, so no connection is ever admitted under an unaudited list.
+	s.mu.Lock()
+	next := s.version + 1
+	s.mu.Unlock()
+	if err := s.emit(audit.Event{Action: audit.ActionEgressPolicy, Outcome: audit.OutcomeOK, Extra: map[string]any{
+		"session_id_hmac": s.id, "version": next, "allow": clean, "added": added, "removed": removed, "closed": s.droppedBy(clean),
+	}}); err != nil {
+		return PolicyChangeReply{}, fmt.Errorf("audit log: %w", err)
+	}
 	s.proxy.SetPolicy(egress.Policy{Allow: clean, AllowPrivate: s.opts.AllowPrivate})
 	s.mu.Lock()
 	s.allow = slices.Clone(clean)
-	s.version++
+	s.version = next
 	version := s.version
 	s.mu.Unlock()
-	stale := s.stale()
-
-	// The change is audited before any connection is closed; without the record it is undone.
-	if err := s.emit(audit.Event{Action: audit.ActionEgressPolicy, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"session_id_hmac": s.id, "version": version, "allow": clean, "added": added, "removed": removed, "closed": len(stale),
-	}}); err != nil {
-		s.proxy.SetPolicy(egress.Policy{Allow: old, AllowPrivate: s.opts.AllowPrivate})
-		s.mu.Lock()
-		s.allow, s.version = old, oldVersion
-		s.mu.Unlock()
-		return PolicyChangeReply{}, fmt.Errorf("audit log: %w", err)
-	}
-	closed := s.closeConns(stale)
+	closed := s.closeConns(s.stale())
 
 	s.mu.Lock()
 	if len(s.changes) < maxStatEntries {
@@ -260,10 +256,18 @@ func (s *Server) SetPolicy(allow []string) (PolicyChangeReply, error) {
 	return PolicyChangeReply{Version: version, Added: added, Removed: removed, Closed: closed}, nil
 }
 
-func (s *Server) version0() int {
+// droppedBy counts the open connections a list would not admit.
+func (s *Server) droppedBy(allow []string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.version
+	n := 0
+	for c := range s.conns {
+		authority := net.JoinHostPort(c.host, c.port)
+		if !slices.ContainsFunc(allow, func(a string) bool { return registry.MatchAuthority(a, authority) }) {
+			n++
+		}
+	}
+	return n
 }
 
 func diff(old, now []string) (added, removed []string) {

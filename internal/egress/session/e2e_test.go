@@ -144,7 +144,7 @@ func TestSetPolicyClosesOpenTunnelsAndInterceptions(t *testing.T) {
 	intercept := r.dial()
 	require.Equal(t, http.StatusOK, intercept.connect("api.anthropic.com:443"))
 	is := intercept.secure("api.anthropic.com", r.sessionPool())
-	_, _ = is.get("/", nil)
+	_, _ = is.get("/", map[string]string{"Authorization": "Bearer " + r.info.Env[tokenVar]})
 
 	require.Eventually(t, func() bool { return r.up.open.Load() == 2 }, 2*time.Second, 10*time.Millisecond, "a tunnel and a pooled upstream connection")
 
@@ -541,7 +541,7 @@ func TestConnectsRacingASetPolicyEndUpClosedOrRefused(t *testing.T) {
 	}
 }
 
-func TestSetPolicyIsUndoneWhenItCannotBeAudited(t *testing.T) {
+func TestSetPolicyIsRefusedWhenItCannotBeAudited(t *testing.T) {
 	fa := &fakeAudit{}
 	r := newRig(t, rigOptions{audit: fa})
 	g := r.dial()
@@ -556,9 +556,40 @@ func TestSetPolicyIsUndoneWhenItCannotBeAudited(t *testing.T) {
 	var view session.PolicyView
 	require.NoError(t, r.call(session.Request{Method: session.MethodPolicy}).Decode(&view))
 	assert.Equal(t, 1, view.Version)
-	assert.Contains(t, view.Allow, "registry.test")
+	assert.NotContains(t, view.Allow, "other.test")
 	resp, _ := s.get("/", nil)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "the open tunnel was not closed")
-	assert.Equal(t, http.StatusOK, r.dial().connect("registry.test:443"))
+	assert.Equal(t, http.StatusForbidden, r.dial().connect("other.test:443"), "a host the refused change would add is never admitted")
 	assert.Empty(t, r.stats().PolicyChanges)
+}
+
+func TestBoundHostRefusesCredentialsTheGuestChose(t *testing.T) {
+	r := newRig(t, rigOptions{})
+	ph := r.info.Env[tokenVar]
+	fresh := func() *secured {
+		g := r.dial()
+		require.Equal(t, http.StatusOK, g.connect("api.anthropic.com:443"))
+		return g.secure("api.anthropic.com", r.sessionPool())
+	}
+
+	attacker := "sk" + "-ant-api03-" + strings.Repeat("A", 60)
+	resp, body := fresh().get("/v1/messages", map[string]string{"X-Api-Key": attacker})
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, body)
+	resp, _ = fresh().get("/v1/messages", nil)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "no placeholder, no request")
+	assert.Empty(t, r.up.requests(), "nothing the guest chose reaches the upstream")
+
+	resp, _ = fresh().get("/v1/messages", map[string]string{"Authorization": "Bearer " + ph, "X-Api-Key": attacker})
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	seen := r.up.requests()
+	require.Len(t, seen, 1)
+	assert.Equal(t, "Bearer "+realToken, seen[0].Get("Authorization"))
+	assert.Empty(t, seen[0].Get("X-Api-Key"), "the other credential header is dropped")
+
+	reasons := map[string]bool{}
+	for _, d := range r.stats().Denied {
+		reasons[d.Reason] = true
+	}
+	assert.True(t, reasons["guest_credential"])
+	assert.True(t, reasons["no_placeholder"])
 }
