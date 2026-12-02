@@ -158,11 +158,13 @@ func TestMacIdentityStore_WarnsOnceWhenTheOldCopyCannotBeRemoved(t *testing.T) {
 	plain.FailNext("delete", errors.New("locked"))
 	plain.FailNext("delete", errors.New("locked"))
 
-	got, err := s.Load("vault-01")
-	require.NoError(t, err)
-	assert.Equal(t, idBytes(9), got)
-	_, err = s.Load("vault-02")
-	require.NoError(t, err)
+	for account, id := range map[string]byte{"vault-01": 9, "vault-02": 8} {
+		v, salt, wrapped := openingVault(t, s, account, idBytes(id))
+		k, err := v.KEK(salt)
+		require.NoError(t, err)
+		_, err = k.Unwrap(wrapped)
+		require.NoError(t, err)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()

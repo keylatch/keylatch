@@ -82,6 +82,7 @@ func fileFactory(_ context.Context, cfg backend.BackendConfig) (backend.Backend,
 
 	kr, err := keyring.Open(krPath, k)
 	if err != nil {
+		kek.ZeroKEK(k)
 		return nil, fmt.Errorf("%w: cannot open keyring at %q: %v — run 'keylatch setup' first", backend.ErrBootstrapRequired, krPath, err)
 	}
 

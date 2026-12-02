@@ -32,6 +32,10 @@ func osStatusError(op string, status int) error {
 	return fmt.Errorf("oskeystore: macOS keychain %s failed (OSStatus %d)", op, status)
 }
 
+// VaultIdentitySSHAdvice is what a user does when the vault identity needs a password this session cannot show a
+// dialog for. The rotate needs the current key, so it is run at the Mac too. It is for vault identity messages only.
+const VaultIdentitySSHAdvice = "run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
+
 // ApprovalAdvice tells the user how to resolve an ErrDenied on the given GOOS.
 func ApprovalAdvice(goos string) string {
 	switch goos {

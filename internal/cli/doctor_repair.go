@@ -115,7 +115,7 @@ func repairKeychainItems(ctx context.Context, stdout, stderr io.Writer, env llmc
 		fail("protect the vault identity", err)
 	}
 
-	// Not a vault identity Load: that would move an old copy into the protected item without checking it.
+	// Moves go through the identity check; opening the vault moves an old copy only after the vault opened with it.
 	n, report, err := kek.MigrateLegacyKeychain(ctx, store, vaultIdentityCheck(env))
 	printIdentityReport(stdout, report)
 	if err != nil {
