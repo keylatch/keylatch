@@ -92,6 +92,7 @@ func runRewrap(ctx context.Context, out io.Writer, s *keyState, to string) error
 	if err != nil {
 		return fmt.Errorf("keys rewrap: the current key cannot be loaded: %w", err)
 	}
+	defer kek.ZeroKEK(current)
 
 	switch {
 	case to == bootstrapKEKKeystore && s.header.KEKType == "age-env" && s.loc == kek.IdentityInKeyring:
@@ -121,6 +122,7 @@ func runRewrap(ctx context.Context, out io.Writer, s *keyState, to string) error
 	if err != nil {
 		return fmt.Errorf("keys rewrap: derive the new key: %w", err)
 	}
+	defer kek.ZeroKEK(next)
 
 	if err := keyring.Rewrap(s.krPath, current, next); err != nil {
 		if to == bootstrapKEKKeystore {
