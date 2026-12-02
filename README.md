@@ -155,7 +155,7 @@ keylatch gateway down
 
 | Feature | Credential that reaches the process | Page |
 |---------|-------------------------------------|------|
-| Broker (Linux) | Capabilities only; keys stay under the broker's OS user | [The Linux broker](docs/guides/broker-linux.md), [macOS and Windows](docs/guides/broker-macos-windows.md) |
+| Broker (Linux, macOS, Windows) | Capabilities only; keys stay under the broker's OS user | [The Linux broker](docs/guides/broker-linux.md), [macOS and Windows](docs/guides/broker-macos-windows.md) |
 | CI | None held by the job: its CI identity token is verified, and the job is limited to the connections its trust entry lists | [CI workload identity](docs/guides/ci-workload-identity.md), [CI integration](docs/integrations/ci.md) |
 | Service credentials | The unit's connection, released to the enrolled systemd unit only | [Service credentials for systemd units](docs/guides/service-credentials-systemd.md) |
 | Machine credentials | None: the guest calls through the broker over mutual TLS | [Machine credentials for remote guests](docs/guides/machine-credentials.md) |

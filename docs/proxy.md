@@ -5,7 +5,7 @@ credential.
 
 | Proxy | Status | Use it for |
 |---|---|---|
-| Placeholder session proxy (the `placeholder` runtime) | Supported (Linux) | Any tool that honours `HTTPS_PROXY` and a custom CA bundle, for a connection whose template declares host bindings. `keylatch run <connection> -- <command>` picks it automatically. See [placeholder substitution](placeholder-substitution.md). |
+| Placeholder session proxy (the `placeholder` runtime) | Supported (Linux, macOS, Windows) | Any tool that honours `HTTPS_PROXY` and a custom CA bundle, for a connection whose template declares host bindings. `keylatch run <connection> -- <command>` picks it automatically. See [placeholder substitution](placeholder-substitution.md). |
 | Placeholder listener for GitHub App connections (`keylatch gateway up --proxy-listen`) | Supported (Linux, macOS, Windows) | git and `gh` in a sandbox or VM that must not hold a GitHub token. Runs in the gateway process: `keylatch gateway up --proxy-listen`. |
 
 ## Placeholder listener for GitHub App connections

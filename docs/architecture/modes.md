@@ -109,7 +109,7 @@ When the provider template declares SDK routes (`runtime_support.sdk_routes`, or
 
 **When to use:** Only when the tool needs the real value in its own process: certificate pinning, WebSockets, request signing. It is never selected automatically; ask for it with `--runtime contained`. The connection's policy must list it, and an agent or host caller needs an approval unless a command rule pins the exact command.
 
-**Required:** keylatchd with a sandbox launcher; Linux is supported, macOS and Windows run but are unproven.
+**Required:** keylatchd with a sandbox launcher; supported on Linux, macOS and Windows, each proven by an escape suite.
 
 ---
 
