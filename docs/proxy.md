@@ -50,7 +50,10 @@ tunnel, `internal/placeholder`:
   A GitHub Enterprise Server host on a private network is refused with 403 `destination_refused`
   unless the operator config names it with `allow_private_host`: that exact hostname may then
   resolve to a private (RFC 1918 or unique-local) address, and loopback, link-local, metadata,
-  shared, multicast and unspecified addresses stay refused. No request can add a host.
+  shared, multicast and unspecified addresses stay refused. No request can add a host. The DNS for
+  that host must be trusted, because it decides which private address is reached; the token goes
+  only to an endpoint whose certificate is valid for the host, checked against the system trust
+  store, so an internal CA must be installed there.
 - **No redirect replay.** A 3xx goes back to the caller. A client that follows it comes back
   through the proxy and is checked like any other request; the credential is never replayed to
   the redirect's target.

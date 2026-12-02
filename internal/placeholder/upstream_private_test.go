@@ -78,3 +78,40 @@ func TestNamedHostIsDialedAtTheVettedAddressOnly(t *testing.T) {
 		t.Fatalf("ips %v, lookups %d, err %v", ips, lookups, err)
 	}
 }
+
+func TestTransitionAddressesAreCheckedAgainstTheirIPv4(t *testing.T) {
+	for _, tc := range []struct {
+		addr   string
+		denied bool
+	}{
+		// NAT64 well-known prefix.
+		{"64:ff9b::a00:1", true}, {"64:ff9b::a9fe:a9fe", true}, {"64:ff9b::7f00:1", true}, {"64:ff9b::808:808", false},
+		// NAT64 local-use /48: the address sits around the u octet.
+		{"64:ff9b:1:a00::1:0", true}, {"64:ff9b:1:7f00::1:0", true}, {"64:ff9b:1:808::808:0", false},
+		// 6to4.
+		{"2002:a00:1::", true}, {"2002:a9fe:a9fe::1", true}, {"2002:c0a8:101::1", true}, {"2002:808:808::1", false},
+		// Teredo: the client address is stored inverted.
+		{"2001:0:4136:e378:8000:63bf:f5ff:fffe", true}, {"2001:0:4136:e378:8000:63bf:80ff:fefe", true}, {"2001:0:4136:e378:8000:63bf:f7f7:f7f7", false},
+		// Site-local and IPv4-compatible are refused outright.
+		{"fec0::1", true}, {"::a00:1", true}, {"::808:808", true},
+		// Ordinary public IPv6 stays reachable.
+		{"2606:4700::1111", false},
+	} {
+		if got := deniedIP(net.ParseIP(tc.addr)); got != tc.denied {
+			t.Errorf("%s: denied=%v, want %v", tc.addr, got, tc.denied)
+		}
+	}
+}
+
+func TestNamedHostNeverOpensMetadataRangesOrTransitionAddresses(t *testing.T) {
+	for _, addr := range []string{"fd00:ec2::254", "fd00:ec2::1", "fd00:ec2:0:1::5", "fd20:ce::254", "fd20:ce:0:1::1", "2002:a00:1::", "64:ff9b::a00:1", "fec0::1"} {
+		u := Upstream{PrivateHosts: []string{"ghe.corp.example"}, Lookup: lookupAs(addr)}
+		if _, err := u.resolve(context.Background(), "ghe.corp.example"); !errors.Is(err, ErrForbiddenTarget) {
+			t.Errorf("%s: got %v", addr, err)
+		}
+	}
+	u := Upstream{PrivateHosts: []string{"ghe.corp.example"}, Lookup: lookupAs("fd12:3456::1")}
+	if _, err := u.resolve(context.Background(), "ghe.corp.example"); err != nil {
+		t.Errorf("an ordinary unique-local address: %v", err)
+	}
+}

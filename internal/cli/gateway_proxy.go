@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -178,7 +179,7 @@ func proxyGitHubSettings(cfg config.Config, connection, listen string) (proxyGit
 	if host == "" {
 		host = proxy.DefaultGitHubHost
 	}
-	if entry.AllowPrivateHost && (host == proxy.DefaultGitHubHost || strings.HasSuffix(host, ".ghe.com")) {
+	if entry.AllowPrivateHost && !enterpriseServerHost(host) {
 		return proxyGitHubResolved{}, NewPolicyDeny("gateway up: proxy.github %s: allow_private_host is for a GitHub Enterprise Server hostname, not %s", listen, host)
 	}
 	out := proxyGitHubResolved{Host: host, AllowPrivate: entry.AllowPrivateHost}
@@ -325,6 +326,20 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		SourceAllowed:      sourceAllowedFunc(p.AllowSources),
 		UpstreamTransport:  p.Upstream,
 	}, nil
+}
+
+// enterpriseServerHost reports whether host is a name that can be a GitHub
+// Enterprise Server: not an address literal and not a GitHub-operated name.
+func enterpriseServerHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	for _, operated := range []string{"github.com", "ghe.com", "githubusercontent.com", "github.io", "githubassets.com"} {
+		if host == operated || strings.HasSuffix(host, "."+operated) {
+			return false
+		}
+	}
+	return true
 }
 
 // privateHosts is the host the operator allowed to resolve privately, if any.

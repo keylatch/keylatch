@@ -281,8 +281,12 @@ that the file no longer names is removed.
   wildcards) may resolve to a private address: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or
   the unique-local range `fc00::/7`. Loopback, link-local, cloud metadata (`169.254.169.254`,
   `fd00:ec2::254`), shared, multicast and unspecified addresses stay refused (403
-  `destination_refused`), and so does every other host. Only this config can set it; a request
-  cannot.
+  `destination_refused`), and so does every other host; so do IPv6 transition addresses (NAT64,
+  6to4, Teredo) that carry a restricted IPv4 address. Only this config can set it; a request
+  cannot. The DNS for the named host must be trusted: it decides which private address is
+  reached. The token is sent only to an endpoint whose certificate is valid for that host, and the
+  listener trusts the system roots only, so a Server with an internal CA needs that CA in the
+  system trust store of the machine running the gateway (keylatch has no separate setting for it).
 - Listeners must have distinct addresses, different from the gateway's. The default for a new
   listener is up to you; 7879 sits next to the gateway's 7878.
 - The CA is name-constrained to the union of the configured hosts. Adding a new host later needs a

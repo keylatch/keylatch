@@ -329,12 +329,18 @@ func (s *Server) upstream() http.RoundTripper {
 	s.transportOnce.Do(func() {
 		s.transport = s.UpstreamTransport
 		if s.transport == nil {
-			t := placeholder.Upstream{PrivateHosts: s.PrivateHosts}.Transport()
+			t := s.guard().Transport()
 			t.ResponseHeaderTimeout = time.Minute
 			s.transport = t
 		}
 	})
 	return s.transport
+}
+
+// guard is the egress policy of the listener's upstream connections: the
+// placeholder guard, opened only for the hosts the operator named.
+func (s *Server) guard() placeholder.Upstream {
+	return placeholder.Upstream{PrivateHosts: s.PrivateHosts}
 }
 
 // auditDeny emits a deny audit event. Safe when AuditEmitter is nil.
