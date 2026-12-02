@@ -31,6 +31,12 @@ func brokerStoreFixture(t *testing.T) (*dispatchedStore, *scriptedBroker) {
 func TestStoreWritesGoThroughTheBroker(t *testing.T) {
 	st, b := brokerStoreFixture(t)
 	ctx := context.Background()
+	b.answer = func(req brokerapi.Request) brokerapi.Response {
+		if req.Op == brokerapi.OpSecretList {
+			return brokerapi.Response{OK: true, Entries: []brokerapi.Entry{{Path: "default/ai/demo/api_key", Version: 1}}}
+		}
+		return brokerapi.Response{OK: true}
+	}
 	if err := st.Set(ctx, "default/ai/demo/api_key", []byte(brokerStoreCanary), backend.Meta{}); err != nil {
 		t.Fatal(err)
 	}
@@ -39,12 +45,38 @@ func TestStoreWritesGoThroughTheBroker(t *testing.T) {
 	}
 	var ops []brokerapi.Op
 	for _, r := range b.requests {
-		if r.Op != brokerapi.OpPresenceBegin {
+		if r.Op != brokerapi.OpPresenceBegin && r.Op != brokerapi.OpSecretList {
 			ops = append(ops, r.Op)
 		}
 	}
 	if len(ops) != 2 || ops[0] != brokerapi.OpSecretSet || ops[1] != brokerapi.OpSecretDelete {
 		t.Fatalf("ops = %v", ops)
+	}
+}
+
+// Removing a connection deletes every part it may have: a part the broker
+// does not hold is not found, without asking for presence, and so is one that
+// is gone by the time the delete arrives.
+func TestStoreDeleteOfAMissingPathIsNotFound(t *testing.T) {
+	st, b := brokerStoreFixture(t)
+	ctx := context.Background()
+	if err := st.Delete(ctx, "default/ai/demo/api_key"); !errors.Is(err, backend.ErrNotFound) {
+		t.Fatalf("Delete of a path the broker does not hold = %v", err)
+	}
+	for _, r := range b.requests {
+		if r.Op != brokerapi.OpSecretList {
+			t.Fatalf("a delete of a path the broker does not hold sent %s", r.Op)
+		}
+	}
+	b.answer = func(req brokerapi.Request) brokerapi.Response {
+		if req.Op == brokerapi.OpSecretList {
+			return brokerapi.Response{OK: true, Entries: []brokerapi.Entry{{Path: "default/ai/demo/model", Version: 1}}}
+		}
+		return brokerapi.Response{Code: brokerapi.CodeNotFound, Error: "secret not found"}
+	}
+	st = newDispatchedStore(config.Default(), llmcontext.DefaultLookup)
+	if err := st.Delete(ctx, "default/ai/demo/model"); !errors.Is(err, backend.ErrNotFound) {
+		t.Fatalf("Delete the broker no longer finds = %v", err)
 	}
 }
 
