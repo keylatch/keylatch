@@ -316,6 +316,7 @@ func TestProbeReportsUnavailableReason(t *testing.T) {
 }
 
 func TestDefaultUnavailableIsUnavailableError(t *testing.T) {
+	oskeystore.AllowOSKeystore(t)
 	s, err := oskeystore.Default()
 	if err == nil {
 		if s == nil {
@@ -561,6 +562,7 @@ func (p plainStore) Delete(c context.Context, svc, a string) error        { retu
 func (p plainStore) List(c context.Context, svc string) ([]string, error) { return p.s.List(c, svc) }
 
 func TestPasswordPromptStoreExistsOnlyOnMacOS(t *testing.T) {
+	oskeystore.AllowOSKeystore(t)
 	s, err := oskeystore.PasswordPromptStore()
 	if runtime.GOOS == "darwin" && err == nil {
 		if s == nil {

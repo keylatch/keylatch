@@ -11,6 +11,5 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "oskeystore tests:", err)
 		os.Exit(2)
 	}
-	testGuardOff = true
 	os.Exit(m.Run())
 }

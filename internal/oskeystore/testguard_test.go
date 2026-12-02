@@ -7,8 +7,6 @@ import (
 )
 
 func TestPlatformStoresRefuseUnderTestsUnlessOptedIn(t *testing.T) {
-	testGuardOff = false
-	t.Cleanup(func() { testGuardOff = true })
 	t.Setenv("KEYLATCH_TEST_OS_KEYSTORE", "")
 
 	for name, open := range map[string]func() (Store, error){"Default": Default, "PasswordPromptStore": PasswordPromptStore} {

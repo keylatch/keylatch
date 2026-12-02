@@ -11,6 +11,7 @@ import (
 )
 
 func TestNoCgoBuildReportsTheReason(t *testing.T) {
+	oskeystore.AllowOSKeystore(t)
 	_, err := oskeystore.Default()
 	var u *oskeystore.UnavailableError
 	if !errors.As(err, &u) || !errors.Is(err, oskeystore.ErrUnavailable) {

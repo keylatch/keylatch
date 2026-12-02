@@ -34,6 +34,7 @@ func TestSecretServiceContract(t *testing.T) {
 		return err == nil && ready
 	}, 5*time.Second, 20*time.Millisecond, "private Secret Service did not start")
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+	oskeystore.AllowOSKeystore(t)
 	store, err := oskeystore.Default()
 	require.NoError(t, err)
 	require.Equal(t, "secret-service", store.Name())

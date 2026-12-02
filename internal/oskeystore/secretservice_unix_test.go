@@ -459,6 +459,7 @@ func TestSessionBusConfigured(t *testing.T) {
 }
 
 func TestPlatformDefaultNeedsASessionBus(t *testing.T) {
+	AllowOSKeystore(t)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	_, err := Default()
