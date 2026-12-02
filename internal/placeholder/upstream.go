@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,16 @@ type Upstream struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Lookup replaces name resolution.
 	Lookup func(ctx context.Context, host string) ([]net.IP, error)
+	// DialVetted replaces the connection to an address the guard has vetted
+	// (it is called with that address, never a name); tests point it at a
+	// local server while the resolution and checks run as in production.
+	DialVetted func(ctx context.Context, network, addr string) (net.Conn, error)
+	// PrivateHosts names hosts, exactly (case and a trailing dot aside, no
+	// wildcards), that may resolve to a private (RFC 1918 or unique-local)
+	// address. Only the operator's own configuration may fill it. Loopback,
+	// link-local, metadata, shared, multicast and unspecified addresses stay
+	// refused for them too.
+	PrivateHosts []string
 }
 
 // ErrForbiddenTarget is what a dial through an Upstream returns, wrapped, for a
@@ -50,12 +61,79 @@ func deniedIP(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		ip = v4
 	}
+	if inDenyRanges(ip) {
+		return true
+	}
+	v4 := embeddedIPv4(ip)
+	return v4 != nil && inDenyRanges(v4)
+}
+
+func inDenyRanges(ip net.IP) bool {
 	for _, n := range registry.SSRFDenyRanges {
 		if n.Contains(ip) {
 			return true
 		}
 	}
 	return false
+}
+
+var (
+	nat64WellKnown = mustCIDR("64:ff9b::/96")
+	nat64Local     = mustCIDR("64:ff9b:1::/48")
+	sixToFour      = mustCIDR("2002::/16")
+	teredo         = mustCIDR("2001::/32")
+)
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic("placeholder: invalid range " + s)
+	}
+	return n
+}
+
+// embeddedIPv4 returns the IPv4 address an IPv6 transition address carries
+// (NAT64, 6to4, Teredo's client), which is where a connection to it ends up.
+// It is nil for any other address.
+func embeddedIPv4(ip net.IP) net.IP {
+	if len(ip) != net.IPv6len {
+		return nil
+	}
+	switch {
+	case nat64WellKnown.Contains(ip):
+		return slices.Clone(ip[12:16])
+	case nat64Local.Contains(ip): // RFC 6052 /48: the address skips the u octet
+		return net.IP{ip[6], ip[7], ip[9], ip[10]}
+	case sixToFour.Contains(ip):
+		return slices.Clone(ip[2:6])
+	case teredo.Contains(ip): // the client address is stored inverted
+		return net.IP{^ip[12], ^ip[13], ^ip[14], ^ip[15]}
+	}
+	return nil
+}
+
+// privateRanges are the ranges a named host may resolve into.
+var privateRanges = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
+	}
+	return out
+}()
+
+// metadataRanges are cloud metadata services inside the unique-local range:
+// AWS (metadata, DNS and NTP) and GCE.
+var metadataRanges = []*net.IPNet{mustCIDR("fd00:ec2::/32"), mustCIDR("fd20:ce::/32")}
+
+// namedPrivate reports whether ip is a private address and host is one the
+// operator named, so the address is not refused.
+func (u Upstream) namedPrivate(host string, ip net.IP) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" || net.ParseIP(host) != nil || !slices.ContainsFunc(u.PrivateHosts, func(h string) bool { return strings.EqualFold(strings.TrimSuffix(h, "."), host) }) || slices.ContainsFunc(metadataRanges, func(n *net.IPNet) bool { return n.Contains(ip) }) {
+		return false
+	}
+	return slices.ContainsFunc(privateRanges, func(n *net.IPNet) bool { return n.Contains(ip) })
 }
 
 func (u Upstream) lookup(ctx context.Context, host string) ([]net.IP, error) {
@@ -94,7 +172,7 @@ func (u Upstream) resolve(ctx context.Context, host string) ([]net.IP, error) {
 		return nil, fmt.Errorf("placeholder: %s did not resolve", host)
 	}
 	for _, ip := range ips {
-		if deniedIP(ip) {
+		if deniedIP(ip) && !u.namedPrivate(host, ip) {
 			return nil, fmt.Errorf("%w: %s resolves to a restricted address", ErrForbiddenTarget, host)
 		}
 	}
@@ -122,9 +200,13 @@ func (u Upstream) guardedDial(ctx context.Context, network, addr string) (net.Co
 		return nil, err
 	}
 	d := net.Dialer{Timeout: 15 * time.Second}
+	dial := d.DialContext
+	if u.DialVetted != nil {
+		dial = u.DialVetted
+	}
 	var lastErr error
 	for _, ip := range ips {
-		c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		c, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return c, nil
 		}

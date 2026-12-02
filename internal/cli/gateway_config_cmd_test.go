@@ -325,3 +325,27 @@ func TestGatewayConfig_SetMintPolicyRejectsInvalidValues(t *testing.T) {
 	_, statErr := os.Stat(paths.DefaultConfig(home))
 	assert.True(t, os.IsNotExist(statErr), "a refused edit writes nothing")
 }
+
+func TestGatewayConfigAddProxy_ChangingTheHostClearsAllowPrivateHost(t *testing.T) {
+	home, _ := systemdTestEnv(t)
+	installFakeUserManager(t)
+	add := func(extra ...string) {
+		t.Helper()
+		args := append([]string{"add-proxy", "--connection", "github-app", "--listen", "10.0.2.2:7879", "--owner", "octo", "--repo", "app"}, extra...)
+		_, err := runGatewayConfig(t, args...)
+		require.NoError(t, err)
+	}
+	add("--host", "ghe.corp.example")
+	cfg := loadOperatorCfg(t, home)
+	cfg.Connections["github-app"].Proxy.GitHub[0].AllowPrivateHost = true
+	require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+
+	add("--repo", "tools")
+	assert.True(t, loadOperatorCfg(t, home).Connections["github-app"].Proxy.GitHub[0].AllowPrivateHost, "an unchanged host keeps the opt-in")
+	add("--host", "GHE.corp.example")
+	assert.True(t, loadOperatorCfg(t, home).Connections["github-app"].Proxy.GitHub[0].AllowPrivateHost, "the same name in another case is the same host")
+	add("--host", "other.corp.example")
+	got := loadOperatorCfg(t, home).Connections["github-app"].Proxy.GitHub[0]
+	assert.Equal(t, "other.corp.example", got.Host)
+	assert.False(t, got.AllowPrivateHost, "a new host must be opted in again")
+}

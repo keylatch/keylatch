@@ -209,9 +209,20 @@ it runs in the same process and unit.
     `uploads.SUBDOMAIN.ghe.com` (the `api.` form is documented by GitHub; `uploads.` follows it).
   - GitHub Enterprise Server `HOST`: everything on `HOST`; REST under `/api/v3`, GraphQL at
     `/api/graphql`, uploads under `/api/uploads`. The App token is minted at `https://HOST/api/v3`.
-    The listener resolves `HOST` itself and refuses a name that resolves to a private, loopback
-    or link-local address (403 `destination_refused`), so a GitHub Enterprise Server on an
-    internal network is not reachable through it.
+    The listener resolves every upstream name itself and refuses one that resolves to a private,
+    loopback, link-local or metadata address (403 `destination_refused`). A GitHub Enterprise
+    Server on a private network is reachable only when its entry says so with
+    `"allow_private_host": true`: that one hostname, exactly as written in `host`, may then
+    resolve to a private (RFC 1918 or unique-local) address. Loopback, link-local, metadata,
+    shared, multicast and unspecified addresses stay refused, every answer is checked and the
+    connection goes to the address checked. The setting is read from the operator config only; no
+    request, `Host` header or server name can add a host. It is refused for `github.com` and
+    `SUBDOMAIN.ghe.com`.
+
+    ```json
+    { "listen": "10.0.2.2:7879", "host": "ghe.corp.example", "allow_private_host": true,
+      "installations": [ { "owner": "octo", "repositories": ["octo/app"] } ] }
+    ```
   - git paths (`/<owner>/<repo>[.git]/info/refs`, `/git-upload-pack`, `/git-receive-pack`) get
     `Authorization: Basic base64("x-access-token:<token>")`; API hosts get `Bearer <token>`.
 - A path that names another owner than the selected installation answers 403
@@ -265,6 +276,17 @@ that the file no longer names is removed.
 - `host` defaults to `github.com`. Repositories are `owner/name` (a bare name is qualified with
   the installation's owner by the CLI). The App connection needs an `installation_<owner>` field
   per account.
+- `allow_private_host` (default `false`) applies to a GitHub Enterprise Server `host` only; it is
+  refused for `github.com` and `SUBDOMAIN.ghe.com`. When `true`, that exact hostname (no
+  wildcards) may resolve to a private address: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or
+  the unique-local range `fc00::/7`. Loopback, link-local, cloud metadata (`169.254.169.254`,
+  `fd00:ec2::254`), shared, multicast and unspecified addresses stay refused (403
+  `destination_refused`), and so does every other host; so do IPv6 transition addresses (NAT64,
+  6to4, Teredo) that carry a restricted IPv4 address. Only this config can set it; a request
+  cannot. The DNS for the named host must be trusted: it decides which private address is
+  reached. The token is sent only to an endpoint whose certificate is valid for that host, and the
+  listener trusts the system roots only, so a Server with an internal CA needs that CA in the
+  system trust store of the machine running the gateway (keylatch has no separate setting for it).
 - Listeners must have distinct addresses, different from the gateway's. The default for a new
   listener is up to you; 7879 sits next to the gateway's 7878.
 - The CA is name-constrained to the union of the configured hosts. Adding a new host later needs a
@@ -465,4 +487,4 @@ mismatch (one owner's proxy user asking for another owner's repository) is `owne
   deprecated. A CONNECT tunnel authenticated just before revocation or expiry stays open until
   the client closes it (the proxy's idle timeout is 60 seconds). Branch protection stays the merge gate.
 - The CA key is a 0600 file on the host, constrained to the configured hosts.
-- Exercised with real `git` and `gh` against a local fake GitHub (HTTP/2 upstream, TLS signed by a test CA). Not exercised against real GitHub, GitHub Enterprise Server, GHE.com or TPM2. A GitHub Enterprise Server host that resolves to a private, loopback or link-local address is refused by the egress guard (403 `destination_refused`).
+- Exercised with real `git` and `gh` against a local fake GitHub (HTTP/2 upstream, TLS signed by a test CA). Not exercised against real GitHub, GitHub Enterprise Server, GHE.com or TPM2. A GitHub Enterprise Server host that resolves to a private address is refused by the egress guard (403 `destination_refused`) unless its entry sets `allow_private_host`.

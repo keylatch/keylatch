@@ -86,6 +86,9 @@ func init() {
 		"::/128",
 		// IPv6 unique local.
 		"fc00::/7",
+		// IPv6 site-local (deprecated) and IPv4-compatible addresses.
+		"fec0::/10",
+		"::/96",
 	}
 	for _, cidr := range denyRangeStrings {
 		_, ipNet, err := net.ParseCIDR(cidr)

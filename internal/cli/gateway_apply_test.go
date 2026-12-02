@@ -236,3 +236,55 @@ func TestGatewaySystemdInstall_AfterApplyNeedsOnlyTheBackendCredential(t *testin
 		assert.Contains(t, err.Error(), "unknown flag", flag)
 	}
 }
+
+const applyPrivateHost = `{
+  "schema_version": 1,
+  "listen": "10.0.2.2:7878",
+  "allow_source": ["10.0.2.0/24"],
+  "connections": {
+    "github-app": {
+      "mint_policy": {"allow_repos": ["octo/app"], "permission_ceiling": {"contents": "write", "metadata": "read"}},
+      "proxies": [
+        {"listen": "10.0.2.2:7879", "host": "ghe.corp.example", "allow_private_host": true,
+         "installations": [{"owner": "octo", "repositories": ["octo/app"]}]}
+      ]
+    }
+  }
+}`
+
+func TestGatewayApply_AllowPrivateHost(t *testing.T) {
+	home, _ := systemdTestEnv(t)
+	installFakeUserManager(t)
+
+	f, err := parseApplyFile([]byte(applyPrivateHost))
+	require.NoError(t, err, "the schema accepts allow_private_host")
+	require.Len(t, f.Connections["github-app"].Proxies, 1)
+	assert.True(t, f.Connections["github-app"].Proxies[0].AllowPrivateHost)
+
+	cfg, err := applyToConfig(config.Config{}, f)
+	require.NoError(t, err)
+	assert.True(t, cfg.Connections["github-app"].Proxy.GitHub[0].AllowPrivateHost)
+	assert.Contains(t, managedLines(cfg), `connections.github-app.proxies[10.0.2.2:7879].allow_private_host = true`)
+
+	out, err := runApply(t, "", "-f", writeApplyFile(t, applyPrivateHost))
+	require.NoError(t, err)
+	assert.Contains(t, out, `+ connections.github-app.proxies[10.0.2.2:7879].allow_private_host = true`)
+	assert.True(t, loadOperatorCfg(t, home).Connections["github-app"].Proxy.GitHub[0].AllowPrivateHost)
+
+	exported, err := runGatewayConfig(t, "export")
+	require.NoError(t, err)
+	assert.Contains(t, exported, `"allow_private_host": true`)
+	out, err = runApply(t, exported, "-f", "-")
+	require.NoError(t, err)
+	assert.Equal(t, "gateway apply: no changes\n", out, "export then apply is a round trip")
+}
+
+func TestGatewayApply_AllowPrivateHostIsRefusedWhereItCannotApply(t *testing.T) {
+	systemdTestEnv(t)
+	installFakeUserManager(t)
+	for _, host := range []string{"github.com", "octocorp.ghe.com", "ghe.com", "10.1.2.3"} {
+		body := strings.Replace(applyPrivateHost, `"ghe.corp.example"`, `"`+host+`"`, 1)
+		_, err := runApply(t, "", "-f", writeApplyFile(t, body))
+		require.Error(t, err, host)
+	}
+}

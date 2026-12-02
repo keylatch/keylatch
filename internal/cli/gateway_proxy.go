@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -150,6 +151,7 @@ type installationResolved struct {
 
 type proxyGitHubResolved struct {
 	Host          string
+	AllowPrivate  bool
 	Installations []installationResolved
 }
 
@@ -177,7 +179,10 @@ func proxyGitHubSettings(cfg config.Config, connection, listen string) (proxyGit
 	if host == "" {
 		host = proxy.DefaultGitHubHost
 	}
-	out := proxyGitHubResolved{Host: host}
+	if entry.AllowPrivateHost && !enterpriseServerHost(host) {
+		return proxyGitHubResolved{}, NewPolicyDeny("gateway up: proxy.github %s: allow_private_host is for a GitHub Enterprise Server hostname, not %s", listen, host)
+	}
+	out := proxyGitHubResolved{Host: host, AllowPrivate: entry.AllowPrivateHost}
 	seen := map[string]bool{}
 	for _, inst := range entry.Installations {
 		r, err := resolveInstallation(inst, mintPolicy)
@@ -316,10 +321,33 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		DisableStaticToken: !static,
 		SessionAuth:        proxySessionAuth(p.SigningKey, p.TokenStorePath),
 		AuditEmitter:       p.Audit,
+		PrivateHosts:       privateHosts(res),
 		AllowNonLoopback:   len(p.AllowSources) > 0,
 		SourceAllowed:      sourceAllowedFunc(p.AllowSources),
 		UpstreamTransport:  p.Upstream,
 	}, nil
+}
+
+// enterpriseServerHost reports whether host is a name that can be a GitHub
+// Enterprise Server: not an address literal and not a GitHub-operated name.
+func enterpriseServerHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	for _, operated := range []string{"github.com", "ghe.com", "githubusercontent.com", "github.io", "githubassets.com"} {
+		if host == operated || strings.HasSuffix(host, "."+operated) {
+			return false
+		}
+	}
+	return true
+}
+
+// privateHosts is the host the operator allowed to resolve privately, if any.
+func privateHosts(res proxyGitHubResolved) []string {
+	if res.AllowPrivate {
+		return []string{res.Host}
+	}
+	return nil
 }
 
 // proxyStaticTokenEnabled resolves gateway.service.proxy_static_token: set,
