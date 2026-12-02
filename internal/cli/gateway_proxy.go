@@ -150,6 +150,7 @@ type installationResolved struct {
 
 type proxyGitHubResolved struct {
 	Host          string
+	AllowPrivate  bool
 	Installations []installationResolved
 }
 
@@ -177,7 +178,10 @@ func proxyGitHubSettings(cfg config.Config, connection, listen string) (proxyGit
 	if host == "" {
 		host = proxy.DefaultGitHubHost
 	}
-	out := proxyGitHubResolved{Host: host}
+	if entry.AllowPrivateHost && (host == proxy.DefaultGitHubHost || strings.HasSuffix(host, ".ghe.com")) {
+		return proxyGitHubResolved{}, NewPolicyDeny("gateway up: proxy.github %s: allow_private_host is for a GitHub Enterprise Server hostname, not %s", listen, host)
+	}
+	out := proxyGitHubResolved{Host: host, AllowPrivate: entry.AllowPrivateHost}
 	seen := map[string]bool{}
 	for _, inst := range entry.Installations {
 		r, err := resolveInstallation(inst, mintPolicy)
@@ -316,10 +320,19 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		DisableStaticToken: !static,
 		SessionAuth:        proxySessionAuth(p.SigningKey, p.TokenStorePath),
 		AuditEmitter:       p.Audit,
+		PrivateHosts:       privateHosts(res),
 		AllowNonLoopback:   len(p.AllowSources) > 0,
 		SourceAllowed:      sourceAllowedFunc(p.AllowSources),
 		UpstreamTransport:  p.Upstream,
 	}, nil
+}
+
+// privateHosts is the host the operator allowed to resolve privately, if any.
+func privateHosts(res proxyGitHubResolved) []string {
+	if res.AllowPrivate {
+		return []string{res.Host}
+	}
+	return nil
 }
 
 // proxyStaticTokenEnabled resolves gateway.service.proxy_static_token: set,

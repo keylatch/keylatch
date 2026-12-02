@@ -47,8 +47,10 @@ tunnel, `internal/placeholder`:
 - **Resolved-address egress guard.** The proxy resolves every upstream name itself, refuses it
   when any answer is loopback, private, link-local (including cloud metadata), shared or
   multicast, and dials the address it checked, so a rebinding answer cannot move a connection.
-  This includes a GitHub Enterprise Server host on an internal network: it is refused with 403
-  `destination_refused`.
+  A GitHub Enterprise Server host on a private network is refused with 403 `destination_refused`
+  unless the operator config names it with `allow_private_host`: that exact hostname may then
+  resolve to a private (RFC 1918 or unique-local) address, and loopback, link-local, metadata,
+  shared, multicast and unspecified addresses stay refused. No request can add a host.
 - **No redirect replay.** A 3xx goes back to the caller. A client that follows it comes back
   through the proxy and is checked like any other request; the credential is never replayed to
   the redirect's target.

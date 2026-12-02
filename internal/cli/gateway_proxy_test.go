@@ -341,3 +341,25 @@ func TestProxyCAPrintHasNoKeyAndTokenPrintRefusesInLLMSession(t *testing.T) {
 	tc.SetErr(&out)
 	assert.Error(t, tc.Execute())
 }
+
+func TestProxyGitHubSettings_PrivateHostIsOptInForEnterpriseServerOnly(t *testing.T) {
+	with := func(host string, allow bool) config.Config {
+		cfg := proxyTestConfig([]string{"octo/a"}, nil)
+		cp := cfg.Connections["github-app"]
+		cp.Proxy.GitHub[0].Host, cp.Proxy.GitHub[0].AllowPrivateHost = host, allow
+		return cfg
+	}
+	r, err := proxyGitHubSettings(with("GHE.Example.com", true), "github-app", proxyTestListen)
+	require.NoError(t, err)
+	assert.True(t, r.AllowPrivate)
+	assert.Equal(t, []string{"ghe.example.com"}, privateHosts(r))
+
+	r, err = proxyGitHubSettings(with("ghe.example.com", false), "github-app", proxyTestListen)
+	require.NoError(t, err)
+	assert.Empty(t, privateHosts(r), "private resolution is off unless the config names it")
+
+	for _, host := range []string{"", "github.com", "octocorp.ghe.com"} {
+		_, err = proxyGitHubSettings(with(host, true), "github-app", proxyTestListen)
+		assert.Error(t, err, "allow_private_host on %q", host)
+	}
+}

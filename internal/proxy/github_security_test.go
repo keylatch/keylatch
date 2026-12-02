@@ -207,3 +207,49 @@ func TestGitHubProxySecurity_PlainHTTPIsRefused(t *testing.T) {
 	assert.Empty(t, h.upstream.seen())
 	assert.Zero(t, h.minter.count(), "a refused request never mints")
 }
+
+// A host the operator allowed to resolve privately opens private ranges for
+// that name only; nothing a client sends adds a name.
+func TestGitHubProxySecurity_PrivateHostIsNotInjectable(t *testing.T) {
+	h := newHarnessHost(t, "ghe.example.com", "acme/widgets")
+	h.srv.PrivateHosts = []string{"ghe.example.com"}
+	h.srv.UpstreamTransport = nil
+
+	// The CONNECT target, a different inner Host and a different SNI cannot
+	// reach another name: the listener serves its configured hosts only.
+	c, _, status := openTunnel(t, h, "internal.example:443", "ghe.example.com")
+	assert.Nil(t, c)
+	assert.Contains(t, status, "403")
+
+	c, br, _ := openTunnel(t, h, "ghe.example.com:443", "ghe.example.com")
+	require.NotNil(t, c)
+	code, _ := sendRaw(t, c, br, "GET /acme/widgets.git/info/refs HTTP/1.1\r\nHost: internal.example\r\n\r\n")
+	assert.Equal(t, http.StatusMisdirectedRequest, code)
+
+	c, _, _ = openTunnel(t, h, "ghe.example.com:443", "internal.example")
+	assert.Nil(t, c)
+
+	assert.Zero(t, h.minter.count())
+}
+
+func TestGitHubProxySecurity_NamedHostStillRefusedOnRestrictedAddresses(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1", "::1", "169.254.1.1", "fe80::1", "169.254.169.254", "fd00:ec2::254"} {
+		h := newHarnessHost(t, "ghe.example.com", "acme/widgets")
+		h.srv.UpstreamTransport = ph.Upstream{PrivateHosts: []string{"ghe.example.com"}, Lookup: func(context.Context, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP(addr)}, nil
+		}}.Transport()
+		resp, body := h.do("GET", "https://ghe.example.com/api/v3/repos/acme/widgets", "", "")
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, addr)
+		assert.JSONEq(t, `{"error":"destination_refused"}`, body, addr)
+	}
+}
+
+func TestGitHubProxySecurity_UnnamedHostOnAPrivateAddressIsRefused(t *testing.T) {
+	h := newHarnessHost(t, "ghe.example.com", "acme/widgets")
+	h.srv.UpstreamTransport = ph.Upstream{Lookup: func(context.Context, string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("10.1.2.3")}, nil
+	}}.Transport()
+	resp, body := h.do("GET", "https://ghe.example.com/api/v3/repos/acme/widgets", "", "")
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.JSONEq(t, `{"error":"destination_refused"}`, body)
+}

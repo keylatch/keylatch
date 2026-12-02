@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,12 @@ type Upstream struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Lookup replaces name resolution.
 	Lookup func(ctx context.Context, host string) ([]net.IP, error)
+	// PrivateHosts names hosts, exactly (case and a trailing dot aside, no
+	// wildcards), that may resolve to a private (RFC 1918 or unique-local)
+	// address. Only the operator's own configuration may fill it. Loopback,
+	// link-local, metadata, shared, multicast and unspecified addresses stay
+	// refused for them too.
+	PrivateHosts []string
 }
 
 // ErrForbiddenTarget is what a dial through an Upstream returns, wrapped, for a
@@ -56,6 +63,29 @@ func deniedIP(ip net.IP) bool {
 		}
 	}
 	return false
+}
+
+// privateRanges are the ranges a named host may resolve into.
+var privateRanges = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
+	}
+	return out
+}()
+
+// metadataIPv6 is the cloud metadata service inside the unique-local range.
+var metadataIPv6 = net.ParseIP("fd00:ec2::254")
+
+// namedPrivate reports whether ip is a private address and host is one the
+// operator named, so the address is not refused.
+func (u Upstream) namedPrivate(host string, ip net.IP) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" || net.ParseIP(host) != nil || !slices.ContainsFunc(u.PrivateHosts, func(h string) bool { return strings.EqualFold(strings.TrimSuffix(h, "."), host) }) || ip.Equal(metadataIPv6) {
+		return false
+	}
+	return slices.ContainsFunc(privateRanges, func(n *net.IPNet) bool { return n.Contains(ip) })
 }
 
 func (u Upstream) lookup(ctx context.Context, host string) ([]net.IP, error) {
@@ -94,7 +124,7 @@ func (u Upstream) resolve(ctx context.Context, host string) ([]net.IP, error) {
 		return nil, fmt.Errorf("placeholder: %s did not resolve", host)
 	}
 	for _, ip := range ips {
-		if deniedIP(ip) {
+		if deniedIP(ip) && !u.namedPrivate(host, ip) {
 			return nil, fmt.Errorf("%w: %s resolves to a restricted address", ErrForbiddenTarget, host)
 		}
 	}

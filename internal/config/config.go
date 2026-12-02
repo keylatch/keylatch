@@ -137,8 +137,13 @@ type GitHubProxyPolicy struct {
 	Listen string `json:"listen"`
 	// Host is the GitHub flavour: github.com (default), SUBDOMAIN.ghe.com, or
 	// a GitHub Enterprise Server hostname.
-	Host          string                     `json:"host,omitempty"`
-	Installations []GitHubInstallationPolicy `json:"installations"`
+	Host string `json:"host,omitempty"`
+	// AllowPrivateHost lets Host, a GitHub Enterprise Server hostname named
+	// here, resolve to a private (RFC 1918 or unique-local) address. Loopback,
+	// link-local and metadata addresses stay refused. It is refused for
+	// github.com and SUBDOMAIN.ghe.com.
+	AllowPrivateHost bool                       `json:"allow_private_host,omitempty"`
+	Installations    []GitHubInstallationPolicy `json:"installations"`
 }
 
 // GitHubInstallationPolicy limits the one installation token minted for an

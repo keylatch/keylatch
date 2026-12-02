@@ -76,6 +76,9 @@ type Server struct {
 	// AllowNonLoopback permits a non-loopback Addr. It is refused unless
 	// SourceAllowed is also set, so the proxy is never open to the network.
 	AllowNonLoopback bool
+	// PrivateHosts are hosts of the operator's configuration that may resolve
+	// to a private address; no request can add one.
+	PrivateHosts []string
 	// UpstreamTransport replaces the transport for GitHub upstream calls;
 	// tests only. The default is placeholder's guarded transport, which
 	// resolves names itself and refuses restricted addresses.
@@ -326,7 +329,7 @@ func (s *Server) upstream() http.RoundTripper {
 	s.transportOnce.Do(func() {
 		s.transport = s.UpstreamTransport
 		if s.transport == nil {
-			t := placeholder.Upstream{}.Transport()
+			t := placeholder.Upstream{PrivateHosts: s.PrivateHosts}.Transport()
 			t.ResponseHeaderTimeout = time.Minute
 			s.transport = t
 		}
