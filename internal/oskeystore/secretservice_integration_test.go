@@ -45,6 +45,7 @@ func privateSecretBus(t *testing.T) (context.Context, string, []string) {
 
 func startSecretProcess(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
+	cmd.WaitDelay = 5 * time.Second
 	require.NoError(t, cmd.Start())
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()

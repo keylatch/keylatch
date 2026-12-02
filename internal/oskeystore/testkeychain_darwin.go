@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && cgo && keylatch_mactest
 
 package oskeystore
 
@@ -27,6 +27,11 @@ static int klCreateKeychain(const char *path, const char *password, void **keych
 	return 0;
 }
 
+// Makes every later call of this process fail with errSecInteractionNotAllowed instead of showing a dialog.
+static int klDisableUserInteraction(void) {
+	return (int)SecKeychainSetUserInteractionAllowed(false);
+}
+
 static int klDeleteKeychain(void *keychain) {
 	OSStatus status = SecKeychainDelete((SecKeychainRef)keychain);
 	CFRelease((CFTypeRef)keychain);
@@ -53,5 +58,21 @@ func newTestKeychain(path string) (*loginKeychain, func(), error) {
 	return &loginKeychain{keychain: kc}, func() { C.klDeleteKeychain(kc) }, nil
 }
 
-// promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s.
-func promptStoreOn(s Store) Store { return &passwordPromptKeychain{*s.(*loginKeychain)} }
+// promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s. It reports a GUI
+// session, so a runner without one still exercises the access list; the tests never read a value through it.
+func promptStoreOn(s Store) Store {
+	return &passwordPromptKeychain{loginKeychain: *s.(*loginKeychain), graphic: func() bool { return true }}
+}
+
+// promptStoreWithoutGUI is promptStoreOn for a session that cannot show a dialog.
+func promptStoreWithoutGUI(s Store) Store {
+	return &passwordPromptKeychain{loginKeychain: *s.(*loginKeychain), graphic: func() bool { return false }}
+}
+
+// disableUserInteraction keeps every keychain call of a test process from waiting on a dialog nobody answers.
+func disableUserInteraction() error {
+	if status := int(C.klDisableUserInteraction()); status != 0 {
+		return fmt.Errorf("disable keychain user interaction: OSStatus %d", status)
+	}
+	return nil
+}

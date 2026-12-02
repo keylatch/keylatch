@@ -192,7 +192,8 @@ func TestCheckLegacyDBOnlyAbsentMeansNone(t *testing.T) {
 
 	file := filepath.Join(dir, "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	err := CheckLegacyDB(filepath.Join(file, "db"))
+	// A NUL byte makes Stat fail with EINVAL on every OS; a path under a file reads as not-found on Windows.
+	err := CheckLegacyDB(filepath.Join(dir, "bad\x00name"))
 	require.Error(t, err)
 	var legacy *LegacyDBError
 	assert.False(t, errors.As(err, &legacy))

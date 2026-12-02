@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/keychain"
@@ -25,7 +26,11 @@ const (
 	vaultIdentityLeftoverFix = keychainItemsFix + " If an old item stays, delete it in Keychain Access."
 )
 
-// openOSKeystore, openPasswordPromptStore, keychainItemsApply and probeNeedsSelection are replaced in tests.
+// keychainBound caps each keychain check: a session that cannot show a prompt (SSH, a service) would
+// otherwise leave the call waiting on a dialog nobody sees.
+var keychainBound = 5 * time.Second
+
+// openOSKeystore, openPasswordPromptStore, keychainItemsApply, probeNeedsSelection and keychainBound are replaced in tests.
 var (
 	openOSKeystore          = oskeystore.Default
 	openPasswordPromptStore = oskeystore.PasswordPromptStore
@@ -39,6 +44,22 @@ var (
 // store would drop the keychain password it requires; keychain.vault_identity looks after it.
 var keychainItemServices = []string{
 	oskeystore.ServiceSecret, oskeystore.ServiceFileKEK, oskeystore.ServiceGatewayCredential,
+}
+
+// keychainSkipped turns a call that outlived keychainBound into a skipped check, and a stopped parent into its own error.
+func keychainSkipped(parent context.Context, st Status, err error) (Status, bool) {
+	ended := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	switch {
+	case err == nil || !ended:
+		return st, false
+	case parent.Err() != nil:
+		st.Detail = "the keychain check was stopped: " + parent.Err().Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		st.Detail = fmt.Sprintf("skipped: the OS keychain did not answer within %s (no GUI session, or a prompt this session cannot show)", keychainBound)
+	default:
+		return st, false
+	}
+	return st, true
 }
 
 // selectedBackend returns the canonical name of the configured backend, or "".
@@ -60,9 +81,15 @@ func checkBackendKeychain(env llmcontext.Lookup) Check {
 			st.Detail = "skipped: the OS keychain is not the selected backend"
 			return st
 		}
+		parent := ctx
+		ctx, cancel := context.WithTimeout(parent, keychainBound)
+		defer cancel()
 		store, err := openOSKeystore()
 		if err == nil {
 			err = oskeystore.Probe(ctx, store)
+		}
+		if skipped, ok := keychainSkipped(parent, st, err); ok {
+			return skipped
 		}
 		if err != nil {
 			if selectedBackend(env) == "keychain" {
@@ -113,6 +140,9 @@ func checkKeychainItems() Check {
 			st.Detail = "not applicable on this platform"
 			return st
 		}
+		parent := ctx
+		ctx, cancel := context.WithTimeout(parent, keychainBound)
+		defer cancel()
 		store, err := openOSKeystore()
 		if err != nil {
 			st.Detail = "OS keychain unavailable here: " + err.Error()
@@ -121,6 +151,9 @@ func checkKeychainItems() Check {
 		var problems []string
 		for _, svc := range []string{oskeystore.LegacyServiceVaultKEK, oskeystore.LegacyServiceBackend, oskeystore.ReownService} {
 			accounts, err := store.List(ctx, svc)
+			if skipped, ok := keychainSkipped(parent, st, err); ok {
+				return skipped
+			}
 			if err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
 				st.Detail = "cannot list the keychain: " + err.Error()
 				return st
@@ -132,11 +165,18 @@ func checkKeychainItems() Check {
 		denied := 0
 		for _, svc := range keychainItemServices {
 			accounts, err := store.List(ctx, svc)
+			if skipped, ok := keychainSkipped(parent, st, err); ok {
+				return skipped
+			}
 			if err != nil {
 				continue
 			}
 			for _, a := range accounts {
-				if errors.Is(oskeystore.Readable(ctx, store, oskeystore.Item{Service: svc, Account: a}), oskeystore.ErrDenied) {
+				err := oskeystore.Readable(ctx, store, oskeystore.Item{Service: svc, Account: a})
+				if skipped, ok := keychainSkipped(parent, st, err); ok {
+					return skipped
+				}
+				if errors.Is(err, oskeystore.ErrDenied) {
 					denied++
 				}
 			}
@@ -165,6 +205,9 @@ func checkKeychainVaultIdentity() Check {
 			st.Detail = "not applicable on this platform"
 			return st
 		}
+		parent := ctx
+		ctx, cancel := context.WithTimeout(parent, keychainBound)
+		defer cancel()
 		plain, err := openOSKeystore()
 		if err != nil {
 			st.Detail = "OS keychain unavailable here: " + err.Error()
@@ -176,6 +219,9 @@ func checkKeychainVaultIdentity() Check {
 			return st
 		}
 		held, err := protected.List(ctx, oskeystore.ServiceProtectedVaultIdentity)
+		if skipped, ok := keychainSkipped(parent, st, err); ok {
+			return skipped
+		}
 		if err != nil {
 			st.Detail = "cannot list the keychain: " + err.Error()
 			return st
@@ -184,6 +230,9 @@ func checkKeychainVaultIdentity() Check {
 		counts := map[oskeystore.Protection]int{}
 		for _, a := range held {
 			p, err := oskeystore.ProtectionOf(ctx, protected, oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: a})
+			if skipped, ok := keychainSkipped(parent, st, err); ok {
+				return skipped
+			}
 			if err != nil {
 				p = oskeystore.ProtectionUnknown
 			}
@@ -195,6 +244,9 @@ func checkKeychainVaultIdentity() Check {
 			problems = append(problems, fmt.Sprintf("%d vault identity item(s) are %s", counts[p], p))
 		}
 		staged, err := protected.List(ctx, oskeystore.ReownService)
+		if skipped, ok := keychainSkipped(parent, st, err); ok {
+			return skipped
+		}
 		if err != nil {
 			st.Detail = "cannot list the keychain: " + err.Error()
 			return st
@@ -205,6 +257,9 @@ func checkKeychainVaultIdentity() Check {
 		leftover := false
 		for _, svc := range []string{oskeystore.ServiceVaultIdentity, oskeystore.LegacyServiceVaultKEK} {
 			accounts, err := plain.List(ctx, svc)
+			if skipped, ok := keychainSkipped(parent, st, err); ok {
+				return skipped
+			}
 			if err != nil {
 				st.Detail = "cannot list the keychain: " + err.Error()
 				return st

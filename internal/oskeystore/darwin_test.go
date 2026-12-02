@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && cgo && keylatch_mactest
 
 package oskeystore_test
 
@@ -11,12 +11,28 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/oskeystore"
 	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
 )
+
+// runChild runs a helper process for at most a minute; a child that outlives it was waiting on a prompt.
+func runChild(t *testing.T, name string, args ...string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		t.Fatalf("%s did not finish within a minute: a keychain prompt was probably waiting", filepath.Base(name))
+	}
+	require.NoError(t, err, string(out))
+	return out
+}
 
 // The tests create a keychain file of their own; they never read or write the login keychain.
 func openThrowaway(t *testing.T) (oskeystore.Store, string) {
@@ -28,6 +44,7 @@ func openThrowaway(t *testing.T) (oskeystore.Store, string) {
 	store, cleanup, err := oskeystore.NewTestKeychain(path)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
+	require.False(t, oskeystore.UsesDefaultKeychain(store), "the test store must never be the runner's login keychain")
 	return store, path
 }
 
@@ -60,11 +77,8 @@ func TestMacOSKeychainReadableIsSilentForOwnItems(t *testing.T) {
 func foreignStatus(t *testing.T, mode, keychain string, it oskeystore.Item) int {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "foreignreader")
-	build := exec.Command("go", "build", "-o", bin, "./testdata/foreignreader")
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
-	out, err = exec.Command(bin, mode, keychain, it.Service, it.Account).Output()
-	require.NoError(t, err)
+	runChild(t, "go", "build", "-o", bin, "./testdata/foreignreader")
+	out := runChild(t, bin, mode, keychain, it.Service, it.Account)
 	status, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	require.NoError(t, err)
 	return status
@@ -97,6 +111,7 @@ func TestMacOSCodeSigningOfATestBinary(t *testing.T) {
 func TestMacOSPasswordPromptItemIsDeniedToItsCreator(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
+	require.False(t, oskeystore.UsesDefaultKeychain(s))
 	ctx := context.Background()
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
@@ -139,6 +154,20 @@ func TestMacOSPasswordPromptSetNeverOverwritesAnItem(t *testing.T) {
 	got, err := plain.Get(ctx, it.Service, it.Account)
 	require.NoError(t, err)
 	require.Equal(t, []byte("old"), got)
+
+}
+
+// Reown reads the new item back, which is a password prompt: a person at a Mac runs this one with
+// KEYLATCH_TEST_MACOS_INTERACTIVE=1 and types the keychain password of the throwaway keychain.
+func TestMacOSReownMakesAnItemPasswordOnReadInteractive(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_MACOS_INTERACTIVE") != "1" {
+		t.Skip("set KEYLATCH_TEST_MACOS_INTERACTIVE=1 and KEYLATCH_TEST_MACOS_KEYCHAIN=1 at a Mac to answer the prompt")
+	}
+	plain, _ := openThrowaway(t)
+	s := oskeystore.PromptStoreOn(plain)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "swap"}
+	require.NoError(t, plain.Set(ctx, it.Service, it.Account, []byte("old")))
 
 	// Re-creating through the staging copy is how an item changes its access list.
 	require.NoError(t, oskeystore.Reown(ctx, s, it))
@@ -201,4 +230,33 @@ func TestMacOSForeignDeleteAndPlantedItemAreNeverTrusted(t *testing.T) {
 	pr, err := oskeystore.ProtectionOf(ctx, s, it)
 	require.NoError(t, err)
 	require.NotEqual(t, oskeystore.ProtectionPasswordOnRead, pr, "a planted item must not look protected")
+}
+
+// Without a GUI session a read of the password-on-read store fails before the keychain is asked, so it cannot wait
+// on a dialog. Set never touches an existing item and Delete asks for no password, so both keep working over SSH.
+func TestMacOSPasswordPromptStoreReadFailsFastWithoutAGUISession(t *testing.T) {
+	plain, _ := openThrowaway(t)
+	ctx := context.Background()
+	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
+	require.NoError(t, oskeystore.PromptStoreOn(plain).Set(ctx, it.Service, it.Account, []byte("v")))
+	s := oskeystore.PromptStoreWithoutGUI(plain)
+
+	_, err := s.Get(ctx, it.Service, it.Account)
+	require.ErrorIs(t, err, oskeystore.ErrDenied)
+	require.Contains(t, err.Error(), "no GUI session: run this from the macOS login session, not over SSH")
+
+	second := oskeystore.Item{Service: it.Service, Account: "vault-1111111111111111"}
+	require.NoError(t, s.Set(ctx, second.Service, second.Account, []byte("v")))
+	require.NoError(t, s.Delete(ctx, second.Service, second.Account))
+	accounts, err := s.List(ctx, it.Service)
+	require.NoError(t, err)
+	require.Equal(t, []string{it.Account}, accounts)
+}
+
+// This test asserts nothing: it only logs the runner's answer, since whether a hosted runner has a GUI session is unverified.
+func TestMacOSSessionGUIAnswerIsReadable(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_MACOS_KEYCHAIN") != "1" {
+		t.Skip("set KEYLATCH_TEST_MACOS_KEYCHAIN=1 to run against macOS")
+	}
+	t.Logf("session has graphic access: %v", oskeystore.SessionHasGUI())
 }

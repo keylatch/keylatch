@@ -200,6 +200,12 @@ func (v VaultIdentity) RemoveKeyringItem() error {
 	return removeIfExists(v.RefPath())
 }
 
+// ReferencedAccount returns the keyring account the reference names, and false when there is no reference.
+func (v VaultIdentity) ReferencedAccount() (string, bool, error) {
+	ref, ok, err := v.readRef()
+	return ref.Account, ok, err
+}
+
 // RemovePlaintext overwrites and unlinks the plaintext identity file and its
 // opt-in marker, leaving a keyring item and its reference alone.
 func (v VaultIdentity) RemovePlaintext() error {

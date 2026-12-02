@@ -148,6 +148,14 @@ static int kpSet(const char *service, const char *account, const char *label, co
 	}
 }
 
+// Unverified: that SessionGetInfo and sessionHasGraphicAccess are the supported, non-deprecated way to ask; a failure reads as no GUI.
+static int kpGraphicSession(void) {
+	SecuritySessionId session = 0;
+	SessionAttributeBits attributes = 0;
+	if (SessionGetInfo(callerSecuritySession, &session, &attributes) != errSecSuccess) return 0;
+	return (attributes & sessionHasGraphicAccess) != 0;
+}
+
 // Counts the ACL entries that authorize a guarded tag: all of them, those that ask for the keychain password,
 // those that trust any application, and those that list applications. entries is 0 when none authorizes decrypt.
 // Reads the item reference only, never its value; that returning the reference shows no prompt is unverified.
@@ -196,23 +204,49 @@ import "C"
 
 import (
 	"context"
+	"fmt"
 	"unsafe"
 )
+
+var errNoGUISession = fmt.Errorf("%w: no GUI session: run this from the macOS login session, not over SSH", ErrDenied)
 
 // passwordPromptKeychain is the login keychain with one difference: items it creates carry an access
 // list that makes the OS ask for the keychain password on every read, including the creator's.
 // Read, delete and list are the login keychain's own. Set never overwrites an item (ErrExists).
-type passwordPromptKeychain struct{ loginKeychain }
+type passwordPromptKeychain struct {
+	loginKeychain
+	// graphic reports whether the session can show the password dialog; nil asks the OS.
+	graphic func() bool
+}
 
 func platformPasswordPrompt() (Store, error) { return &passwordPromptKeychain{}, nil }
 
-func (*passwordPromptKeychain) ReadsNeedPassword() bool { return true }
+func sessionHasGUI() bool { return C.kpGraphicSession() != 0 }
+
+// needsGUI fails a read before the keychain is asked, since the password dialog cannot be shown; Set and Delete need none.
+func (s *passwordPromptKeychain) needsGUI() error {
+	has := s.graphic
+	if has == nil {
+		has = sessionHasGUI
+	}
+	if has() {
+		return nil
+	}
+	return errNoGUISession
+}
+
+func (s *passwordPromptKeychain) Get(ctx context.Context, service, account string) ([]byte, error) {
+	if err := s.needsGUI(); err != nil {
+		return nil, err
+	}
+	return s.loginKeychain.Get(ctx, service, account)
+}
 
 func (s *passwordPromptKeychain) Set(ctx context.Context, service, account string, value []byte) error {
 	if err := checkNames(service, account); err != nil {
 		return err
 	}
-	_, err := bounded(ctx, func() (struct{}, error) {
+	_, err := boundedOwning(ctx, value, func(value []byte) (struct{}, error) {
 		svc, acct, label := C.CString(service), C.CString(account), C.CString(keychainLabel(service, account))
 		defer C.free(unsafe.Pointer(svc))
 		defer C.free(unsafe.Pointer(acct))

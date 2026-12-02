@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -299,4 +300,50 @@ func TestCheckBackendFile_WarnsWhenSelected(t *testing.T) {
 	assert.True(t, st.Warn)
 	assert.Contains(t, st.Detail, "not recommended: keylatch holds the secrets")
 	assert.Contains(t, st.Fix, "docs/backends/moving-off-file.md")
+}
+
+// hangingStore answers nothing until its context ends, like a keychain call waiting on a prompt nobody sees.
+type hangingStore struct{ oskeystore.Store }
+
+func (hangingStore) List(ctx context.Context, _ string) ([]string, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestKeychainChecksSkipInsteadOfWaitingOnAPrompt(t *testing.T) {
+	_, lookup := mxDoctorEnv(t, nil)
+	useKeystore(t, hangingStore{oskeystoretest.NewFake()}, nil)
+	prevBound, prevPrompt := keychainBound, openPasswordPromptStore
+	keychainBound = 20 * time.Millisecond
+	openPasswordPromptStore = func() (oskeystore.Store, error) { return hangingStore{oskeystoretest.NewFake()}, nil }
+	t.Cleanup(func() { keychainBound, openPasswordPromptStore = prevBound, prevPrompt })
+
+	for name, check := range map[string]Check{
+		"backend.keychain":        checkBackendKeychain(lookup),
+		"keychain.items":          checkKeychainItems(),
+		"keychain.vault_identity": checkKeychainVaultIdentity(),
+	} {
+		start := time.Now()
+		st := check(context.Background())
+		assert.Less(t, time.Since(start), 5*time.Second, name)
+		assert.True(t, st.OK, name)
+		assert.False(t, st.Warn, name)
+		assert.Contains(t, st.Detail, "skipped: the OS keychain did not answer", name)
+	}
+}
+
+func TestKeychainChecksReportAStoppedParentNotATimeout(t *testing.T) {
+	_, lookup := mxDoctorEnv(t, nil)
+	useKeystore(t, hangingStore{oskeystoretest.NewFake()}, nil)
+	prevBound := keychainBound
+	keychainBound = time.Minute
+	t.Cleanup(func() { keychainBound = prevBound })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	st := checkKeychainItems()(ctx)
+	assert.Contains(t, st.Detail, "the keychain check was stopped: context canceled")
+	assert.NotContains(t, st.Detail, "did not answer")
+	st = checkBackendKeychain(lookup)(ctx)
+	assert.NotContains(t, st.Detail, "did not answer")
 }

@@ -60,8 +60,10 @@ static int openAccess(SecKeychainRef keychain, const char *service, const char *
 	return (int)status;
 }
 
+// Legacy access-list prompts ignore kSecUseAuthenticationUIFail; this switch makes them fail with errSecInteractionNotAllowed.
 static int run(const char *mode, const char *path, const char *service, const char *account) {
 	@autoreleasepool {
+		SecKeychainSetUserInteractionAllowed(false);
 		SecKeychainRef keychain = NULL;
 		OSStatus status = SecKeychainOpen(path, &keychain);
 		if (status != errSecSuccess) return (int)status;

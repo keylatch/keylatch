@@ -25,6 +25,10 @@ var (
 	ErrTooLarge    = errors.New("oskeystore: value exceeds the store's limit")
 	// ErrExists: a store that never overwrites refused to write over an item.
 	ErrExists = errors.New("oskeystore: item already exists")
+	// ErrRejected: a Verify found the value definitively wrong for the vault; any other Verify error leaves the source alone.
+	ErrRejected = errors.New("oskeystore: value rejected")
+	// ErrChanged: the item no longer holds the value that was checked.
+	ErrChanged = errors.New("oskeystore: item changed since it was read")
 	// ErrLegacyKept: the value moved and was verified, but the old item could not be deleted.
 	ErrLegacyKept = errors.New("oskeystore: moved, but the old item could not be removed")
 )
@@ -83,6 +87,9 @@ func asUnavailable(err error) error {
 
 // Default returns the platform store, or an *UnavailableError with a user-facing reason.
 func Default() (Store, error) {
+	if err := testGuard(); err != nil {
+		return nil, err
+	}
 	if err := e2eDisabled(); err != nil {
 		return nil, err
 	}
@@ -198,9 +205,16 @@ func GetOrMigrateKept(ctx context.Context, s Store, item Item, legacy ...Legacy)
 	return nil, nil, ErrNotFound
 }
 
+// Verify judges the exact bytes about to be written under item: nil allows, an error wrapping ErrRejected
+// drops the source, any other error keeps it.
+type Verify func(item Item, value []byte) error
+
 // Reown re-creates item from this process so its access list trusts the running binary.
 // It goes through a staging copy, so an interruption never loses the value.
-func Reown(ctx context.Context, s Store, item Item) error {
+func Reown(ctx context.Context, s Store, item Item) error { return ReownVerified(ctx, s, item, nil) }
+
+// ReownVerified is Reown that runs verify on the one value it read, before its first write.
+func ReownVerified(ctx context.Context, s Store, item Item, verify Verify) error {
 	if item.Service == ServiceProtectedVaultIdentity && !guardsReads(s) {
 		return errors.New("oskeystore: the protected vault identity is only re-created through the password-on-read store")
 	}
@@ -209,6 +223,11 @@ func Reown(ctx context.Context, s Store, item Item) error {
 		return err
 	}
 	defer zero(v)
+	if verify != nil {
+		if err := verify(item, v); err != nil {
+			return err
+		}
+	}
 	held := stagingItem(item)
 	err = s.Set(ctx, held.Service, held.Account, v)
 	if errors.Is(err, ErrExists) {
@@ -240,30 +259,72 @@ func Reown(ctx context.Context, s Store, item Item) error {
 	return nil
 }
 
-// ResumeReown finishes the re-owns an earlier run interrupted and reports how many it finished.
-// A password-on-read store resumes only the vault identity; any other store resumes the other
-// services and leaves the vault identity to the password-on-read store, so no copy is ever
-// re-created with a default access list. Staging rows for anything else are left alone.
+// DeleteIfUnchanged deletes item only while it still holds want, so a value swapped in after a check survives.
+// An item that is gone reports ErrNotFound.
+func DeleteIfUnchanged(ctx context.Context, s Store, item Item, want []byte) error {
+	if err := Readable(ctx, s, item); err != nil {
+		return err
+	}
+	now, err := s.Get(ctx, item.Service, item.Account)
+	if err != nil {
+		return err
+	}
+	defer zero(now)
+	if subtle.ConstantTimeCompare(now, want) != 1 {
+		return ErrChanged
+	}
+	return s.Delete(ctx, item.Service, item.Account)
+}
+
+// Rejection is a staging row a Verify turned down: Err says why.
+type Rejection struct {
+	Item Item
+	Err  error
+}
+
+// Resumed is what ResumeReownVerified did: re-owns finished, rows dropped as definitively wrong, rows kept unverified.
+type Resumed struct {
+	Done          int
+	Dropped, Kept []Rejection
+}
+
+// ResumeReown finishes interrupted re-owns; a password-on-read store resumes only the vault identity, any other store the rest.
 func ResumeReown(ctx context.Context, s Store) (int, error) {
+	r, err := ResumeReownVerified(ctx, s, nil)
+	return r.Done, err
+}
+
+// ResumeReownVerified is ResumeReown that runs verify on each staged value before it is written into the item.
+// A row verify rejects is deleted if it still holds that value; any other verify error leaves the row.
+func ResumeReownVerified(ctx context.Context, s Store, verify Verify) (Resumed, error) {
+	var res Resumed
 	accounts, err := s.List(ctx, ReownService)
 	if err != nil {
-		return 0, err
+		return res, err
 	}
-	var done int
 	var errs []error
 	for _, acct := range accounts {
 		svc, a, ok := strings.Cut(acct, "\n")
 		if !ok || !resumable(s, svc, a) {
 			continue
 		}
-		if err := resumeOne(ctx, s, Item{Service: svc, Account: a}, acct); err != nil {
+		item := Item{Service: svc, Account: a}
+		switch err := resumeOne(ctx, s, item, acct, verify); {
+		case err == nil:
+			res.Done++
+		case errors.Is(err, ErrRejected):
+			res.Dropped = append(res.Dropped, Rejection{Item: item, Err: err})
+		case errors.Is(err, errKept):
+			res.Kept = append(res.Kept, Rejection{Item: item, Err: err})
+		default:
 			errs = append(errs, err)
-			continue
 		}
-		done++
 	}
-	return done, errors.Join(errs...)
+	return res, errors.Join(errs...)
 }
+
+// errKept marks a staging row left in place because its value could not be checked.
+var errKept = errors.New("oskeystore: staged copy kept")
 
 // resumable allows only the services and account shapes keylatch itself re-owns, so a planted staging
 // row cannot make keylatch create an item of the attacker's choosing.
@@ -280,13 +341,24 @@ func resumable(s Store, service, account string) bool {
 	return false
 }
 
-func resumeOne(ctx context.Context, s Store, item Item, stageAccount string) error {
+func resumeOne(ctx context.Context, s Store, item Item, stageAccount string, verify Verify) error {
 	if err := Readable(ctx, s, item); errors.Is(err, ErrNotFound) {
 		v, err := s.Get(ctx, ReownService, stageAccount)
 		if err != nil {
 			return err
 		}
 		defer zero(v)
+		if verify != nil {
+			if verr := verify(item, v); verr != nil {
+				if !errors.Is(verr, ErrRejected) {
+					return fmt.Errorf("%w: %w", errKept, verr)
+				}
+				if derr := DeleteIfUnchanged(ctx, s, Item{Service: ReownService, Account: stageAccount}, v); derr != nil && !errors.Is(derr, ErrNotFound) {
+					return fmt.Errorf("%w: %w", errKept, derr)
+				}
+				return verr
+			}
+		}
 		if err := s.Set(ctx, item.Service, item.Account, v); err != nil {
 			return err
 		}
@@ -363,6 +435,9 @@ func ProtectionOf(ctx context.Context, s Store, item Item) (Protection, error) {
 // keychain password, on every read. Set replaces an item by delete and add, so an old access list never survives.
 // Elsewhere it returns an *UnavailableError.
 func PasswordPromptStore() (Store, error) {
+	if err := testGuard(); err != nil {
+		return nil, err
+	}
 	if err := e2eDisabled(); err != nil {
 		return nil, err
 	}
@@ -376,7 +451,12 @@ func PasswordPromptStore() (Store, error) {
 // DataProtectionLegacy is the read-and-delete view of the macOS data protection keychain,
 // used only to move the old vault identity item. errSecMissingEntitlement reads as ErrNotFound.
 // Everywhere else every call returns ErrNotFound.
-func DataProtectionLegacy() Store { return dataProtectionLegacy() }
+func DataProtectionLegacy() Store {
+	if testGuard() != nil {
+		return absentStore{}
+	}
+	return dataProtectionLegacy()
+}
 
 type SigningKind string
 
