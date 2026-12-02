@@ -276,6 +276,13 @@ that the file no longer names is removed.
 - `host` defaults to `github.com`. Repositories are `owner/name` (a bare name is qualified with
   the installation's owner by the CLI). The App connection needs an `installation_<owner>` field
   per account.
+- `allow_private_host` (default `false`) applies to a GitHub Enterprise Server `host` only; it is
+  refused for `github.com` and `SUBDOMAIN.ghe.com`. When `true`, that exact hostname (no
+  wildcards) may resolve to a private address: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or
+  the unique-local range `fc00::/7`. Loopback, link-local, cloud metadata (`169.254.169.254`,
+  `fd00:ec2::254`), shared, multicast and unspecified addresses stay refused (403
+  `destination_refused`), and so does every other host. Only this config can set it; a request
+  cannot.
 - Listeners must have distinct addresses, different from the gateway's. The default for a new
   listener is up to you; 7879 sits next to the gateway's 7878.
 - The CA is name-constrained to the union of the configured hosts. Adding a new host later needs a
