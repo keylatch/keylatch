@@ -400,3 +400,60 @@ func TestAcceptAnswersEveryClientInTurn(t *testing.T) {
 		}
 	}
 }
+
+// A read that is pending while its goroutine's stack grows still gets its
+// data: the kernel completes into the operation's OVERLAPPED and buffer after
+// the read call has returned, so neither may move with the stack. Each round
+// reads at a different stack depth, and deadline changes wake the read's wait
+// while it is pending, so in some round the wait grows the stack.
+func TestReadSurvivesTheStackGrowingWhileItWaits(t *testing.T) {
+	l, name := listen(t)
+	srv := make(chan *Conn, 1)
+	go func() {
+		c, _ := l.Accept()
+		srv <- c
+	}()
+	client, err := Dial(name, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	s := <-srv
+	defer s.Close()
+	for depth := range 300 {
+		got := make(chan string, 1)
+		go func() { got <- readAtDepth(s, depth) }()
+		for range 3 {
+			time.Sleep(time.Millisecond)
+			_ = s.SetReadDeadline(time.Now().Add(5 * time.Second))
+		}
+		if _, err := client.Write([]byte{byte(depth)}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-got:
+			if r != string([]byte{byte(depth)}) {
+				t.Fatalf("depth %d: read %q", depth, r)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("depth %d: the read never completed", depth)
+		}
+	}
+}
+
+// readAtDepth reads one byte into a buffer of its own after recursing depth
+// frames, and returns it or the error.
+func readAtDepth(c *Conn, depth int) string {
+	var pad [48]byte
+	if depth > 0 {
+		r := readAtDepth(c, depth-1)
+		pad[0] = r[0]
+		return r
+	}
+	var b [1]byte
+	if _, err := c.Read(b[:]); err != nil {
+		return "error: " + err.Error()
+	}
+	_ = pad
+	return string(b[:])
+}

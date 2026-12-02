@@ -43,7 +43,13 @@ type Conn struct {
 	mu     sync.RWMutex
 	closed atomic.Bool
 
-	rmu, wmu      sync.Mutex
+	rmu, wmu sync.Mutex
+	// rov and wov are the OVERLAPPED of the pending read and write. The
+	// kernel writes an operation's result into its OVERLAPPED when it
+	// completes, after the call that started it has returned, so they live
+	// on the heap, which does not move, and never on a goroutine stack, which
+	// moves when it grows.
+	rov, wov      *windows.Overlapped
 	rev, wev      windows.Handle // completion events
 	rwake, wwake  windows.Handle // set when a deadline changes or the conn closes
 	rdl, wdl      atomic.Int64   // deadlines as unix nanoseconds, 0 for none
@@ -64,7 +70,7 @@ func (addr) Network() string  { return "pipe" }
 func (a addr) String() string { return string(a) }
 
 func newConn(h windows.Handle, name string) (*Conn, error) {
-	c := &Conn{h: h, local: addr(name), remote: addr(name)}
+	c := &Conn{h: h, local: addr(name), remote: addr(name), rov: new(windows.Overlapped), wov: new(windows.Overlapped)}
 	var err error
 	for _, p := range []*windows.Handle{&c.rev, &c.wev, &c.rwake, &c.wwake} {
 		if *p, err = windows.CreateEvent(nil, 1, 0, nil); err != nil {
@@ -202,9 +208,9 @@ func (c *Conn) io(read bool, b []byte) (int, error) {
 	if c.closed.Load() {
 		return 0, errClosed
 	}
-	mu, ev, wake, dl := &c.wmu, c.wev, c.wwake, &c.wdl
+	mu, ov, ev, wake, dl := &c.wmu, c.wov, c.wev, c.wwake, &c.wdl
 	if read {
-		mu, ev, wake, dl = &c.rmu, c.rev, c.rwake, &c.rdl
+		mu, ov, ev, wake, dl = &c.rmu, c.rov, c.rev, c.rwake, &c.rdl
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -216,16 +222,22 @@ func (c *Conn) io(read bool, b []byte) (int, error) {
 	}
 	_ = windows.ResetEvent(ev)
 	_ = windows.ResetEvent(wake)
-	ov := windows.Overlapped{HEvent: ev}
+	*ov = windows.Overlapped{HEvent: ev}
+	// The kernel fills or drains b after this call returns, so b must not
+	// move until the operation is over: pinning it keeps it in place, and
+	// makes a caller's buffer a heap one.
+	var pin runtime.Pinner
+	pin.Pin(&b[0])
+	defer pin.Unpin()
 	var n uint32
 	var err error
 	if read {
-		err = windows.ReadFile(c.h, b, &n, &ov)
+		err = windows.ReadFile(c.h, b, &n, ov)
 	} else {
-		err = windows.WriteFile(c.h, b, &n, &ov)
+		err = windows.WriteFile(c.h, b, &n, ov)
 	}
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
-		n, err = c.wait(&ov, ev, wake, dl)
+		n, err = c.wait(ov, ev, wake, dl)
 	}
 	return int(n), mapErr(err, read)
 }
@@ -499,16 +511,21 @@ func (l *Listener) Accept() (*Conn, error) {
 		return nil, err
 	}
 	defer func() { _ = windows.CloseHandle(ev) }()
-	ov := windows.Overlapped{HEvent: ev}
-	err = windows.ConnectNamedPipe(h, &ov)
+	// The kernel completes the connect into ov after the call returns, so ov
+	// is pinned on the heap until then.
+	ov := &windows.Overlapped{HEvent: ev}
+	var pin runtime.Pinner
+	pin.Pin(ov)
+	defer pin.Unpin()
+	err = windows.ConnectNamedPipe(h, ov)
 	switch {
 	case err == nil, errors.Is(err, windows.ERROR_PIPE_CONNECTED):
 	case errors.Is(err, windows.ERROR_IO_PENDING):
 		which, werr := windows.WaitForMultipleObjects([]windows.Handle{ev, l.stop}, false, windows.INFINITE)
 		if werr != nil || which != windows.WAIT_OBJECT_0 {
-			_ = windows.CancelIoEx(h, &ov)
+			_ = windows.CancelIoEx(h, ov)
 			var n uint32
-			_ = windows.GetOverlappedResult(h, &ov, &n, true)
+			_ = windows.GetOverlappedResult(h, ov, &n, true)
 			_ = windows.CloseHandle(h)
 			if werr != nil {
 				return nil, werr
@@ -516,7 +533,7 @@ func (l *Listener) Accept() (*Conn, error) {
 			return nil, errClosed
 		}
 		var n uint32
-		if err := windows.GetOverlappedResult(h, &ov, &n, false); err != nil {
+		if err := windows.GetOverlappedResult(h, ov, &n, false); err != nil {
 			_ = windows.CloseHandle(h)
 			return nil, err
 		}
