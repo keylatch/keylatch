@@ -28,18 +28,36 @@ const setupBrokerPrompt = "Install the system broker? It moves keys out of your 
 // install the system broker, and how it runs the install. Tests replace it so
 // no probe touches the real system and nothing is installed.
 type brokerSetupHost struct {
-	goos       string
-	elevated   func() bool
-	systemd    func() bool
-	lookPath   func(string) (string, error)
+	goos     string
+	elevated func() bool
+	systemd  func() bool
+	// sudo and powershell return the absolute path of the tool that asks for
+	// the privilege, or "" when the system has none. They never search PATH:
+	// the program that gains administrator rights must not be one a user
+	// directory can shadow.
+	sudo       func() string
+	powershell func() string
+	// trusted reports that only the administrator can change the executable,
+	// so running it with more rights hands nobody anything.
+	trusted    func(path string) bool
 	executable func() (string, error)
 	installed  func(llmcontext.Lookup) bool
-	// installHere installs in this process; it is used when already elevated.
-	installHere func(*cobra.Command) error
-	// runElevated runs a command that asks the system for the privilege
-	// (sudo, a UAC prompt) with the terminal of setup.
-	runElevated func(c *cobra.Command, name string, args ...string) error
+	// installHere installs in this process, writing to out; it is used when
+	// already elevated.
+	installHere func(c *cobra.Command, out io.Writer) error
+	// run starts a privileged command and waits for it.
+	run func(*exec.Cmd) error
 }
+
+// setupBrokerExeVar carries the executable path to PowerShell, which reads it
+// as data; the path never becomes part of the script text.
+const setupBrokerExeVar = "KEYLATCH_SETUP_EXE"
+
+// setupBrokerElevateScript starts this executable elevated, waits for it and
+// exits with its exit code, so a failed install is a failed command.
+const setupBrokerElevateScript = "$ErrorActionPreference = 'Stop'; " +
+	"$p = Start-Process -FilePath $env:" + setupBrokerExeVar + " -ArgumentList 'setup','broker' -Verb RunAs -Wait -PassThru; " +
+	"exit $p.ExitCode"
 
 var setupBrokerHost = brokerSetupHost{
 	goos:     runtime.GOOS,
@@ -48,17 +66,15 @@ var setupBrokerHost = brokerSetupHost{
 		_, err := os.Stat("/run/systemd/system")
 		return err == nil
 	},
-	lookPath:   exec.LookPath,
+	sudo:       systemSudo,
+	powershell: systemPowerShell,
+	trusted:    adminOnlyWritable,
 	executable: os.Executable,
-	installed:  func(env llmcontext.Lookup) bool { return brokerInstalled(env) },
-	installHere: func(c *cobra.Command) error {
-		return delegate(c, newSetupBrokerCmd(), nil)
+	installed:  func(lookup llmcontext.Lookup) bool { return brokerInstalled(lookup) },
+	installHere: func(c *cobra.Command, out io.Writer) error {
+		return delegateTo(c, newSetupBrokerCmd(), nil, out)
 	},
-	runElevated: func(c *cobra.Command, name string, args ...string) error {
-		cmd := exec.CommandContext(c.Context(), name, args...) //nolint:gosec // name is sudo or powershell, args come from this binary's own path
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = c.InOrStdin(), c.OutOrStdout(), c.ErrOrStderr()
-		return cmd.Run()
-	},
+	run: (*exec.Cmd).Run,
 }
 
 // laterCommand is the command that installs the broker from a prompt that has
@@ -70,50 +86,65 @@ func (h brokerSetupHost) laterCommand() string {
 	return "sudo keylatch setup broker"
 }
 
-// blocker names what this machine lacks for installing the broker from setup,
-// or returns "" when setup can do it.
+// blocker names what stops setup from installing the broker on this machine,
+// or returns "" when it can.
 func (h brokerSetupHost) blocker() string {
-	switch h.goos {
-	case "linux":
-		if !h.systemd() {
-			return "systemd is not running here"
-		}
-		if !h.elevated() && !h.has("sudo") {
-			return "sudo is not installed"
-		}
-	case "darwin":
-		if !h.elevated() && !h.has("sudo") {
-			return "sudo is not installed"
-		}
-	case "windows":
-		if !h.elevated() && !h.has("powershell") {
+	if h.goos == "linux" && !h.systemd() {
+		return "systemd is not running here"
+	}
+	if h.elevated() {
+		return ""
+	}
+	if h.goos == "windows" {
+		if h.powershell() == "" {
 			return "PowerShell is not available to ask for administrator rights"
 		}
+	} else if h.sudo() == "" {
+		return "sudo is not installed"
+	}
+	if self, err := h.executable(); err != nil || !h.trusted(self) {
+		return "keylatch is installed where other users can change it, so setup does not run it with more rights"
 	}
 	return ""
 }
 
-func (h brokerSetupHost) has(tool string) bool {
-	_, err := h.lookPath(tool)
-	return err == nil
-}
-
 // install runs `keylatch setup broker` with the privilege it needs: in this
 // process when already elevated, through sudo on Linux and macOS, through a
-// UAC prompt on Windows.
-func (h brokerSetupHost) install(c *cobra.Command) error {
+// UAC prompt on Windows. Its output goes to out.
+func (h brokerSetupHost) install(c *cobra.Command, out io.Writer) error {
 	if h.elevated() {
-		return h.installHere(c)
+		return h.installHere(c, out)
 	}
 	self, err := h.executable()
 	if err != nil {
 		return err
 	}
+	var cmd *exec.Cmd
 	if h.goos == "windows" {
-		script := fmt.Sprintf("Start-Process -FilePath '%s' -ArgumentList 'setup','broker' -Verb RunAs -Wait", strings.ReplaceAll(self, "'", "''"))
-		return h.runElevated(c, "powershell", "-NoProfile", "-Command", script)
+		cmd = exec.CommandContext(c.Context(), h.powershell(), "-NoProfile", "-NonInteractive", "-Command", setupBrokerElevateScript) //nolint:gosec // the tool is a fixed system path and the script holds no input
+		cmd.Env = append(os.Environ(), setupBrokerExeVar+"="+self)
+	} else {
+		cmd = exec.CommandContext(c.Context(), h.sudo(), self, "setup", "broker") //nolint:gosec // the tool is a fixed system path and blocker checked the binary
 	}
-	return h.runElevated(c, "sudo", self, "setup", "broker")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.InOrStdin(), out, c.ErrOrStderr()
+	return h.run(cmd)
+}
+
+// validateSetupBrokerFlag rejects a --broker value setup does not know and the
+// one combination that cannot do what it says: --headless prints only its JSON
+// result and installs nothing.
+func validateSetupBrokerFlag(c *cobra.Command, _ []string) error {
+	mode, _ := c.Flags().GetString("broker")
+	switch mode {
+	case setupBrokerAuto, setupBrokerNo:
+		return nil
+	case setupBrokerYes:
+		if headless, _ := c.Flags().GetBool("headless"); headless {
+			return NewUsageError("setup: --broker=yes cannot be combined with --headless; run 'sudo keylatch setup broker' after it, or use --non-interactive")
+		}
+		return nil
+	}
+	return NewUsageError("setup: --broker takes auto, yes or no, not %q", mode)
 }
 
 // setupStepBroker offers the system broker at the end of the guided setup. The
@@ -123,10 +154,11 @@ func (h brokerSetupHost) install(c *cobra.Command) error {
 // to ask, prints the command to run later and continues.
 func setupStepBroker(c *cobra.Command, interactive bool) error {
 	mode, _ := c.Flags().GetString("broker")
-	if mode == "" {
-		mode = setupBrokerAuto
-	}
 	if mode == setupBrokerNo {
+		return nil
+	}
+	// A scripted run that did not ask about the broker keeps its output.
+	if !interactive && mode == setupBrokerAuto && !c.Flags().Changed("broker") {
 		return nil
 	}
 	h := setupBrokerHost
@@ -151,16 +183,12 @@ func setupStepBroker(c *cobra.Command, interactive bool) error {
 		return nil
 	}
 	if mode == setupBrokerAuto {
-		if !interactive {
-			printBrokerLater(out, h, "")
-			return nil
-		}
-		if !askBrokerInstall(out) {
+		if !interactive || !askBrokerInstall(out) {
 			printBrokerLater(out, h, "")
 			return nil
 		}
 	}
-	if err := h.install(c); err != nil {
+	if err := h.install(c, out); err != nil {
 		if mode == setupBrokerYes {
 			return withExitCode(exitcode.OperationFailed, fmt.Errorf("setup: the system broker was not installed: %w; run later: %s", err, h.laterCommand()))
 		}
@@ -179,13 +207,28 @@ func setupStepBroker(c *cobra.Command, interactive bool) error {
 	return nil
 }
 
-// askBrokerInstall asks the question and reads the answer; anything but no
-// installs.
+// readAnswer reads a line from the shared input; ok is false at the end of the
+// input, which is not an answer.
+func readAnswer() (line string, ok bool) {
+	scannerOnce.Do(func() { sharedScanner = stdinScannerFn() })
+	if !sharedScanner.Scan() {
+		return "", false
+	}
+	return strings.TrimRight(sharedScanner.Text(), "\r\n"), true
+}
+
+// askBrokerInstall asks the question and reads the answer: an empty line is
+// Yes, and a closed input is No, so a run with no one to ask installs nothing.
 func askBrokerInstall(out io.Writer) bool {
 	fmt.Fprintln(out)
 	fmt.Fprint(out, setupBrokerPrompt)
 	for {
-		switch strings.ToLower(strings.TrimSpace(readLine())) {
+		line, ok := readAnswer()
+		if !ok {
+			fmt.Fprintln(out)
+			return false
+		}
+		switch strings.ToLower(strings.TrimSpace(line)) {
 		case "", "y", "yes":
 			return true
 		case "n", "no":

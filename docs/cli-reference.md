@@ -1662,7 +1662,9 @@ moves your keys out of your own account. The default answer is Yes. It needs
 sudo (and systemd on Linux) or, on Windows, an administrator prompt; where that
 is missing, setup prints the command to run later and continues. --broker=yes
 installs without asking, --broker=no skips, --broker=auto (the default) asks a
-person and otherwise prints the command.
+person and otherwise prints the command (only when --broker is given). A closed
+input counts as No, and a keylatch binary that other users can change is never
+run with more rights. --broker=yes cannot be combined with --headless.
 
 Non-interactive / headless usage:
 

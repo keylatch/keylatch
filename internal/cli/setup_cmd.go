@@ -144,7 +144,9 @@ moves your keys out of your own account. The default answer is Yes. It needs
 sudo (and systemd on Linux) or, on Windows, an administrator prompt; where that
 is missing, setup prints the command to run later and continues. --broker=yes
 installs without asking, --broker=no skips, --broker=auto (the default) asks a
-person and otherwise prints the command.
+person and otherwise prints the command (only when --broker is given). A closed
+input counts as No, and a keylatch binary that other users can change is never
+run with more rights. --broker=yes cannot be combined with --headless.
 
 Non-interactive / headless usage:
 
@@ -200,7 +202,7 @@ Exit codes:
 					if isNonInteractive {
 						// Non-interactive: idempotent OK — already configured.
 						fmt.Fprintln(c.ErrOrStderr(), `{"ok":true,"note":"already configured"}`)
-						return nil
+						return setupStepBroker(c, false)
 					}
 					fmt.Fprintf(c.OutOrStdout(), "Existing Keylatch config found (backend=%s). Continuing setup to verify and repair onboarding.\n\n", cfg.Backend)
 				}
@@ -241,7 +243,10 @@ Exit codes:
 				}
 
 				if branch == "reference" {
-					return setupRunReferenceBranch(c, ctx)
+					if err := setupRunReferenceBranch(c, ctx); err != nil {
+						return err
+					}
+					return setupStepBroker(c, true)
 				}
 
 				// local branch: existing 5-step wizard.
@@ -302,6 +307,8 @@ Exit codes:
 	}
 	cmd.Flags().Bool("force", false, "re-run setup even if already configured")
 	cmd.Flags().String("backend", "", "manager to connect: op or bw (required with --headless)")
+	cmd.Flags().String("broker", setupBrokerAuto, "install the system broker: auto (ask; without a prompt, print the command), yes or no")
+	cmd.PreRunE = validateSetupBrokerFlag
 	cmd.Flags().Bool("headless", false, "headless mode: no prompts, JSON result on stderr, deterministic exit codes")
 	cmd.Flags().Bool("non-interactive", false, "fail instead of prompting when required fields are missing")
 	cmd.Flags().Bool("from-env", false, "read field values from KEYLATCH_<FIELD_NAME> environment variables")
