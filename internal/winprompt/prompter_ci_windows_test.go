@@ -120,6 +120,27 @@ func TestTestAnswerIsRefusedWhenOthersControlIt(t *testing.T) {
 			}
 			return dir
 		},
+		"the file has no access list": func(t *testing.T) string {
+			dir := answerDir(t, adminOnlySDDL, "s3cret")
+			setSecurity(t, filepath.Join(dir, testAnswerFile), "O:BAD:NO_ACCESS_CONTROL")
+			return dir
+		},
+		"the directory passes an entry for users down": func(t *testing.T) string {
+			dir := answerDir(t, adminOnlySDDL, "s3cret")
+			setSecurity(t, dir, "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICIIO;FR;;;BU)")
+			return dir
+		},
+		"the file is a link": func(t *testing.T) string {
+			dir := answerDir(t, adminOnlySDDL, "s3cret")
+			target := filepath.Join(dir, "target")
+			if err := os.Rename(filepath.Join(dir, testAnswerFile), target); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, testAnswerFile)); err != nil {
+				t.Fatal(err)
+			}
+			return dir
+		},
 		"the directory is a link": func(t *testing.T) string {
 			link := filepath.Join(t.TempDir(), testAnswerDirName)
 			if err := os.Symlink(answerDir(t, adminOnlySDDL, "s3cret"), link); err != nil {
@@ -135,6 +156,16 @@ func TestTestAnswerIsRefusedWhenOthersControlIt(t *testing.T) {
 				t.Fatalf("Prompt = %q, %v (fallback asked: %v), want it refused as unsafe", pw, err, fb.asked)
 			}
 		})
+	}
+}
+
+// A deny entry only narrows access, so it does not make the answer unsafe.
+func TestTestAnswerWithADenyEntryIsRead(t *testing.T) {
+	dir := answerDir(t, adminOnlySDDL, "s3cret")
+	setSecurity(t, filepath.Join(dir, testAnswerFile), "O:BAD:P(D;;FA;;;BU)(A;;FA;;;SY)(A;;FA;;;BA)")
+	pw, err := testAnswer{dir: dir, fallback: &fixedPrompter{}}.Prompt(context.Background(), "", "")
+	if err != nil || string(pw) != "s3cret" {
+		t.Fatalf("Prompt = %q, %v", pw, err)
 	}
 }
 

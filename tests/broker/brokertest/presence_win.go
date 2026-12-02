@@ -3,6 +3,7 @@
 package brokertest
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,11 +38,22 @@ func (b *Broker) requireWindowsPresence(t *testing.T, u *User) {
 // writeWinAnswer puts password in place, in a directory that only SYSTEM and
 // Administrators can read or change and that Administrators own; the file
 // takes the directory's access list. The runner is elevated, so it creates
-// and secures both itself.
+// and secures both itself. A directory already there may carry someone
+// else's access entries, so it is never reused: a link there fails the test,
+// and a directory is removed and made again. The answer is created only if
+// no file of its name exists.
 func writeWinAnswer(t *testing.T, password string) {
 	t.Helper()
 	dir := winAnswerDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if fi, err := os.Lstat(dir); err == nil {
+		if fi.Mode().Type() != fs.ModeDir {
+			t.Fatalf("%s is there and is not a plain directory (%v)", dir, fi.Mode())
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatalf("remove %s: %v", dir, err)
+		}
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatalf("create %s: %v", dir, err)
 	}
 	for _, args := range [][]string{
@@ -53,7 +65,15 @@ func writeWinAnswer(t *testing.T, password string) {
 		}
 	}
 	answer := filepath.Join(dir, winAnswerFile)
-	if err := os.WriteFile(answer, []byte(password), 0o600); err != nil {
+	f, err := os.OpenFile(answer, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatalf("create the presence answer: %v", err)
+	}
+	_, err = f.WriteString(password)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		t.Fatalf("write the presence answer: %v", err)
 	}
 	if res, err := priv("icacls", answer, "/setowner", "*S-1-5-32-544"); err != nil || res.Code != 0 {

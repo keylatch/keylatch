@@ -15,6 +15,11 @@ import (
 // not the requester's, without waiting out the prompt.
 func TestWindowsPresenceRefusesAnotherAccountsPassword(t *testing.T) {
 	b := brokertest.Setup(t)
+	// The control: the other account's password signs it in, so a refusal
+	// below is the requester's account check, not a broken password.
+	if res := b.AsOther(t, "cmd.exe", "/c", "exit", "0"); res.Code != 0 {
+		t.Fatalf("the other account could not sign in with its password (exit %d):\n%s", res.Code, res.Output())
+	}
 	b.AnswerPresenceAs(t, b.Other(t))
 	b.SeedUserStore(t, "sk-brokertest-wrong-account-value")
 	start := time.Now()
