@@ -448,22 +448,26 @@ jobs:
       # The tests make a keychain file of their own and never touch the runner's login keychain.
       # Nothing here answers a dialog: they read access lists and let a foreign reader be refused.
       - name: Password-on-read access list on a throwaway keychain
+        timeout-minutes: 7
         env:
           CGO_ENABLED: "1"
           KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
-        run: go test -race -count=1 -v -run '^TestMacOSProtectionOfSeparatesProtectedFromPlainItems$' ./internal/oskeystore/
+        run: go test -race -count=1 -timeout 5m -tags keylatch_mactest -v -run '^TestMacOSProtectionOfSeparatesProtectedFromPlainItems$' ./internal/oskeystore/
       - name: OS keychain store on a throwaway keychain
+        timeout-minutes: 7
         env:
           CGO_ENABLED: "1"
           KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
-        run: go test -race -count=1 ./internal/oskeystore/...
+        run: go test -race -count=1 -timeout 5m -tags keylatch_mactest ./internal/oskeystore/...
+      # kek ignores KEYLATCH_TEST_MACOS_KEYCHAIN: its tests use fakes, and the guard in oskeystore keeps them off the keychain.
       - name: Vault identity stores with the OS keychain guarded
+        timeout-minutes: 7
         env:
           CGO_ENABLED: "1"
-          KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
-        run: go test -race -count=1 ./internal/crypto/kek/...
+        run: go test -race -count=1 -timeout 5m ./internal/crypto/kek/...
       - name: OS keychain store without cgo
-        run: CGO_ENABLED=0 go test -count=1 ./internal/oskeystore/...
+        timeout-minutes: 7
+        run: CGO_ENABLED=0 go test -count=1 -timeout 5m ./internal/oskeystore/...
       # Run on the same runner: a macOS runner is the scarce resource.
       # The e2e build and KEYLATCH_E2E_NO_OS_KEYRING keep the smoke from waiting on a prompt nobody can answer.
       - name: build
