@@ -1,6 +1,5 @@
 ---
 title: OS Keychain Backend
-since: 0.1.0
 ---
 
 # OS keychain backend (`keychain`)
