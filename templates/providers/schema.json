@@ -306,6 +306,11 @@
       "description": "Provider routes that create, read or list credentials or keys. The gateway refuses them, and a template that exposes such a route in an action without listing it here fails validation. Each entry is a path, optionally prefixed by an HTTP method and a space; * matches one path segment and a final ** matches the rest.",
       "items": { "type": "string", "pattern": "^([A-Z]+ )?/" }
     },
+    "allow_routes": {
+      "type": "array",
+      "description": "When set, the only provider routes a request may use while it carries the credential through a placeholder session; every other route is answered 403 route_not_allowed. Each entry is an HTTP method and a path (GET /v1/models/*); * matches within one path segment and a final ** matches the rest. deny_routes still applies.",
+      "items": { "type": "string", "pattern": "^[A-Z]+ /" }
+    },
     "forward_headers": {
       "type": "array",
       "description": "Extra inbound header names the gateway forwards to the provider. Names that look like credentials are never forwarded.",

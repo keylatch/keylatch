@@ -267,6 +267,11 @@
         "hosts": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "allow_routes": {
+      "type": "array",
+      "description": "When set, the only provider routes a request may use while it carries the credential through a placeholder session; every other route is answered 403 route_not_allowed. Each entry is an HTTP method and a path (GET /v1/models/*); * matches within one path segment and a final ** matches the rest. deny_routes still applies.",
+      "items": { "type": "string", "pattern": "^[A-Z]+ /" }
+    },
     "env_class": {
       "type": "object",
       "additionalProperties": false,

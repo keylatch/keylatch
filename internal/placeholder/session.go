@@ -86,6 +86,7 @@ type entry struct {
 type Session struct {
 	id                 string
 	connection         string
+	template           registry.ConnectionTemplate
 	binding            registry.Binding
 	cfg                Config
 	credential         Credential
@@ -206,6 +207,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		decoyed:            redactor.NewMatcher(stringsToBytes(decoys.Values)...),
 		id:                 id,
 		connection:         req.Template.Provider,
+		template:           req.Template,
 		binding:            b,
 		cfg:                m.cfg,
 		credential:         req.Credential,

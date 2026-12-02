@@ -317,6 +317,9 @@ type ConnectionTemplate struct {
 	// DenyRoutes lists provider routes that create, read or list credentials
 	// or keys; the gateway refuses them (see ValidateDenyRoutes).
 	DenyRoutes []string `json:"deny_routes,omitempty" yaml:"deny_routes,omitempty"`
+	// AllowRoutes, when set, lists the only routes a request may use while it
+	// carries the credential; every other route is refused (see PermitsRoute).
+	AllowRoutes []string `json:"allow_routes,omitempty" yaml:"allow_routes,omitempty"`
 	// ForwardHeaders names extra inbound headers the gateway forwards to the
 	// provider, beyond its built-in allowlist.
 	ForwardHeaders []string `json:"forward_headers,omitempty" yaml:"forward_headers,omitempty"`

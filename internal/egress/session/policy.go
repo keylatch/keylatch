@@ -200,14 +200,26 @@ func resolveCredentialPath(file, dir string) (string, error) {
 	switch {
 	case file == "":
 		return "", errors.New("file is empty")
-	case filepath.IsAbs(file):
+	case filepath.IsAbs(file), isRooted(file):
 		return filepath.Clean(file), nil
+	case filepath.VolumeName(file) != "":
+		return "", errors.New("a file on a drive needs an absolute path")
 	case dir == "":
 		return "", errors.New("a relative file needs a credentials directory ($CREDENTIALS_DIRECTORY)")
-	case slices.Contains(strings.Split(filepath.ToSlash(file), "/"), ".."):
+	case !filepath.IsLocal(file):
 		return "", errors.New("a relative file must stay inside the credentials directory")
 	}
-	return filepath.Join(dir, file), nil
+	joined := filepath.Join(dir, file)
+	if rel, err := filepath.Rel(dir, joined); err != nil || !filepath.IsLocal(rel) {
+		return "", errors.New("a relative file must stay inside the credentials directory")
+	}
+	return joined, nil
+}
+
+// isRooted reports a path that starts at a root without a drive, which is
+// not absolute on Windows but is not relative to the credentials directory either.
+func isRooted(file string) bool {
+	return file != "" && (file[0] == '/' || file[0] == filepath.Separator)
 }
 
 // cleanAllow validates host patterns and drops duplicates.

@@ -58,7 +58,7 @@ credentials:
 
 ### Claude setup tokens
 
-The Anthropic template has an opt-in `oauth_token` field for a Claude setup token. Its placeholder looks like a setup token (`sk-ant-oat01-` prefix, 108 characters) and the session sends the real token as `Authorization: Bearer`. A connection that only has `api_key` never receives an `oauth_token` placeholder.
+The Anthropic template has an opt-in `oauth_token` field for a Claude setup token. Its placeholder looks like a setup token (the `sk-ant-` family prefix with an `oat` kind marker, 108 characters) and the session sends the real token as `Authorization: Bearer`. A connection that only has `api_key` never receives an `oauth_token` placeholder.
 
 ## Sockets
 
@@ -172,6 +172,22 @@ ProtectHome=true
 ```
 
 `LoadCredentialEncrypted=` decrypts the token into `$CREDENTIALS_DIRECTORY`, readable only by the service, which is why the policy can name it as the relative path `claude-oauth-token`. Stopping the unit sends SIGTERM and the session closes and prints its final stats.
+
+## Routes a credential may use
+
+A request that would carry the real credential must match the template's route lists: `allow_routes` (when set, the only routes allowed) and `deny_routes` (always refused). Entries are `METHOD /path`; `*` matches within one segment and a final `**` matches the rest. The path is matched after normalisation, ignoring the query, case and a trailing slash; a path with `.` or `..` segments, `//`, a backslash, `;`, or percent-encoding beyond the default is refused. A refusal is `403 route_not_allowed`, is audited as `egress.denied`, never reaches the provider and does not use a substitution. Requests that carry no placeholder are not affected.
+
+The Anthropic template allows only the inference routes:
+
+```yaml
+allow_routes:
+  - POST /v1/messages
+  - POST /v1/messages/count_tokens
+  - GET /v1/models
+  - GET /v1/models/*
+```
+
+The Admin API (`/v1/organizations/**`), key routes and OAuth token routes are refused. To allow another route, add a `METHOD /path` entry to the template's `allow_routes` and run `keylatch gateway egress serve` again; the new entry applies to the next session.
 
 ## Credentials the job chooses
 

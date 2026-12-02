@@ -153,6 +153,17 @@ func (s *Session) denyEgress(w http.ResponseWriter, host, reason string, substit
 	writeError(w, http.StatusForbidden, "egress_denied", "keylatch: "+host+" is not reachable from this session")
 }
 
+// denyRoute refuses a request that would carry the real credential to a route
+// the template does not allow, before the upstream or the use counter is touched.
+func (s *Session) denyRoute(w http.ResponseWriter, host string) {
+	const reason = "route_not_allowed"
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
+	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		"provider": s.connection, "host": host, "reason": reason,
+	}})
+	writeError(w, http.StatusForbidden, reason, "keylatch: this route is not available with the connection's credential")
+}
+
 // bound reports whether the session may substitute toward the authority.
 func (s *Session) bound(authority string) bool {
 	if !s.binding.AllowsHost(authority) {
@@ -658,6 +669,11 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 		return
 	}
 
+	if !p.empty() && !s.template.PermitsRoute(r.Method, r.URL) {
+		s.denyRoute(w, host)
+		return
+	}
+
 	body, ok := s.checkBody(w, r, host)
 	if !ok {
 		return
@@ -782,6 +798,8 @@ func (s *Session) announce(host string, p *plan) error {
 	return nil
 }
 
+var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
+
 func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[string]string, body io.Reader) *http.Request {
 	h := r.Header.Clone()
 	for _, name := range hopByHop {
@@ -800,6 +818,12 @@ func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[
 	}
 	for _, name := range p.drop {
 		h.Del(name)
+	}
+	if !p.empty() {
+		// a method override would turn an allowed route into another call at the provider
+		for _, name := range methodOverrideHeaders {
+			h.Del(name)
+		}
 	}
 	for _, hs := range p.headers {
 		if vals := h[hs.name]; hs.idx < len(vals) {

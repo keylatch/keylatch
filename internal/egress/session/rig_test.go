@@ -326,7 +326,12 @@ type secured struct {
 
 func (s *secured) get(path string, hdr map[string]string) (*http.Response, string) {
 	s.t.Helper()
-	req, err := http.NewRequest(http.MethodGet, "https://"+s.host+path, nil)
+	return s.do(http.MethodGet, path, hdr)
+}
+
+func (s *secured) do(method, path string, hdr map[string]string) (*http.Response, string) {
+	s.t.Helper()
+	req, err := http.NewRequest(method, "https://"+s.host+path, nil)
 	require.NoError(s.t, err)
 	for k, v := range hdr {
 		req.Header.Set(k, v)

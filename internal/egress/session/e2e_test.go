@@ -53,7 +53,7 @@ func TestPlaceholderIsSwappedAndTheEchoIsMasked(t *testing.T) {
 	require.Equal(t, http.StatusOK, g.connect("api.anthropic.com:443"))
 	s := g.secure("api.anthropic.com", r.sessionPool())
 
-	resp, body := s.get("/v1/messages", map[string]string{"Authorization": "Bearer " + ph, "X-Keylatch-Probe": "1", "Proxy-Authorization": "x"})
+	resp, body := s.do(http.MethodPost, "/v1/messages", map[string]string{"Authorization": "Bearer " + ph, "X-Keylatch-Probe": "1", "Proxy-Authorization": "x"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, body)
 
 	seen := r.up.requests()
@@ -144,7 +144,7 @@ func TestSetPolicyClosesOpenTunnelsAndInterceptions(t *testing.T) {
 	intercept := r.dial()
 	require.Equal(t, http.StatusOK, intercept.connect("api.anthropic.com:443"))
 	is := intercept.secure("api.anthropic.com", r.sessionPool())
-	_, _ = is.get("/", map[string]string{"Authorization": "Bearer " + r.info.Env[tokenVar]})
+	_, _ = is.do(http.MethodPost, "/v1/messages", map[string]string{"Authorization": "Bearer " + r.info.Env[tokenVar]})
 
 	require.Eventually(t, func() bool { return r.up.open.Load() == 2 }, 2*time.Second, 10*time.Millisecond, "a tunnel and a pooled upstream connection")
 
@@ -228,10 +228,10 @@ func TestSubstitutionCapStopsCredentialUseNotTunnels(t *testing.T) {
 	s := g.secure("api.anthropic.com", r.sessionPool())
 	hdr := map[string]string{"Authorization": "Bearer " + ph}
 	for range 2 {
-		resp, _ := s.get("/v1/messages", hdr)
+		resp, _ := s.do(http.MethodPost, "/v1/messages", hdr)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 	}
-	resp, body := s.get("/v1/messages", hdr)
+	resp, body := s.do(http.MethodPost, "/v1/messages", hdr)
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 	assert.Contains(t, body, "placeholder_unavailable")
 	assert.Len(t, r.up.requests(), 2)
@@ -254,7 +254,7 @@ func TestSubstitutionCapStopsCredentialUseNotTunnels(t *testing.T) {
 	assert.Equal(t, 1, capEvents)
 	again := r.dial()
 	require.Equal(t, http.StatusOK, again.connect("api.anthropic.com:443"))
-	resp, _ = again.secure("api.anthropic.com", r.sessionPool()).get("/v1/messages", hdr)
+	resp, _ = again.secure("api.anthropic.com", r.sessionPool()).do(http.MethodPost, "/v1/messages", hdr)
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 	capEvents = 0
 	for _, e := range r.audit.byAction(audit.ActionEgressSession) {
@@ -312,7 +312,7 @@ func TestStatsDocumentShapeAndNoSecrets(t *testing.T) {
 	ph := r.info.Env[tokenVar]
 	g := r.dial()
 	require.Equal(t, http.StatusOK, g.connect("api.anthropic.com:443"))
-	_, _ = g.secure("api.anthropic.com", r.sessionPool()).get("/", map[string]string{"Authorization": "Bearer " + ph})
+	_, _ = g.secure("api.anthropic.com", r.sessionPool()).do(http.MethodPost, "/v1/messages", map[string]string{"Authorization": "Bearer " + ph})
 	assert.Equal(t, http.StatusBadRequest, r.dial().connect(ph+".test:443"), "a placeholder in a host name is refused")
 	assert.Equal(t, http.StatusForbidden, r.dial().connect("evil.test:443"))
 
@@ -447,7 +447,7 @@ func TestSubstitutionCapIsSharedAcrossProviders(t *testing.T) {
 	hdr := func(ph string) map[string]string { return map[string]string{"Authorization": "Bearer " + ph} }
 	g := r.dial()
 	require.Equal(t, http.StatusOK, g.connect("api.anthropic.com:443"))
-	resp, _ := g.secure("api.anthropic.com", r.sessionPool()).get("/", hdr(r.info.Env[tokenVar]))
+	resp, _ := g.secure("api.anthropic.com", r.sessionPool()).do(http.MethodPost, "/v1/messages", hdr(r.info.Env[tokenVar]))
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	o := r.dial()
@@ -460,7 +460,7 @@ func TestSubstitutionCapIsSharedAcrossProviders(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "two providers share one cap")
 	a := r.dial()
 	require.Equal(t, http.StatusOK, a.connect("api.anthropic.com:443"))
-	resp, _ = a.secure("api.anthropic.com", r.sessionPool()).get("/", hdr(r.info.Env[tokenVar]))
+	resp, _ = a.secure("api.anthropic.com", r.sessionPool()).do(http.MethodPost, "/v1/messages", hdr(r.info.Env[tokenVar]))
 	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
 
 	st := r.stats()
@@ -573,13 +573,13 @@ func TestBoundHostRefusesCredentialsTheGuestChose(t *testing.T) {
 	}
 
 	attacker := "sk" + "-ant-api03-" + strings.Repeat("A", 60)
-	resp, body := fresh().get("/v1/messages", map[string]string{"X-Api-Key": attacker})
+	resp, body := fresh().do(http.MethodPost, "/v1/messages", map[string]string{"X-Api-Key": attacker})
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, body)
-	resp, _ = fresh().get("/v1/messages", nil)
+	resp, _ = fresh().do(http.MethodPost, "/v1/messages", nil)
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "no placeholder, no request")
 	assert.Empty(t, r.up.requests(), "nothing the guest chose reaches the upstream")
 
-	resp, _ = fresh().get("/v1/messages", map[string]string{"Authorization": "Bearer " + ph, "X-Api-Key": attacker})
+	resp, _ = fresh().do(http.MethodPost, "/v1/messages", map[string]string{"Authorization": "Bearer " + ph, "X-Api-Key": attacker})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	seen := r.up.requests()
 	require.Len(t, seen, 1)
@@ -592,4 +592,36 @@ func TestBoundHostRefusesCredentialsTheGuestChose(t *testing.T) {
 	}
 	assert.True(t, reasons["guest_credential"])
 	assert.True(t, reasons["no_placeholder"])
+}
+
+func TestRouteOutsideTheAllowlistIsRefusedOverTheSocket(t *testing.T) {
+	r := newRig(t, rigOptions{maxSubs: 2})
+	hdr := map[string]string{"Authorization": "Bearer " + r.info.Env[tokenVar]}
+	fresh := func() *secured {
+		g := r.dial()
+		require.Equal(t, http.StatusOK, g.connect("api.anthropic.com:443"))
+		return g.secure("api.anthropic.com", r.sessionPool())
+	}
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/v1/organizations/org/api_keys"},
+		{http.MethodPost, "/v1/oauth/token"},
+		{http.MethodPost, "/v1/messages/../organizations/o/api_keys"},
+		{http.MethodPost, "/v1/messages/%2e%2e/oauth/token"},
+		{http.MethodGet, "/v1/messages"},
+	} {
+		resp, body := fresh().do(tc.method, tc.path, hdr)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, tc.path)
+		assert.Contains(t, body, "route_not_allowed", tc.path)
+		assert.NotContains(t, body, realToken)
+	}
+	assert.Empty(t, r.up.requests(), "the upstream is never contacted")
+	assert.Zero(t, r.stats().Totals.Substitutions)
+
+	for _, p := range []struct{ method, path string }{{http.MethodPost, "/v1/messages/count_tokens"}, {http.MethodGet, "/v1/models/claude-x"}} {
+		resp, _ := fresh().do(p.method, p.path, hdr)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, p.path)
+	}
+	assert.Len(t, r.up.requests(), 2, "refusals did not use the substitution cap")
+	assert.NotEmpty(t, r.audit.byAction(audit.ActionEgressDenied))
 }

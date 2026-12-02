@@ -158,3 +158,48 @@ func TestFileCredentialReadsEveryTimeAndRefusesLooseFiles(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
+
+func TestResolveCredentialPath(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name, file string
+		want       string
+		wantErr    string
+	}{
+		{name: "inside", file: "sub/tok", want: filepath.Join(dir, "sub", "tok")},
+		{name: "inner dots stay inside", file: "a/../tok", want: filepath.Join(dir, "tok")},
+		{name: "parent", file: "../tok", wantErr: "inside"},
+		{name: "deep parent", file: "a/../../tok", wantErr: "inside"},
+		{name: "bare parent", file: "..", wantErr: "inside"},
+		{name: "rooted", file: "/abs/../abs/tok", want: filepath.Clean("/abs/tok")},
+		{name: "empty", file: " ", wantErr: "empty"},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, []struct {
+			name, file string
+			want       string
+			wantErr    string
+		}{
+			{name: "backslash parent", file: `..\tok`, wantErr: "inside"},
+			{name: "backslash inner parent", file: `a\..\..\tok`, wantErr: "inside"},
+			{name: "drive absolute", file: `C:\creds\tok`, want: `C:\creds\tok`},
+			{name: "drive relative", file: `C:tok`, wantErr: "drive"},
+			{name: "drive relative parent", file: `C:..\tok`, wantErr: "drive"},
+			{name: "unc", file: `\\host\share\tok`, want: `\\host\share\tok`},
+			{name: "reserved device name", file: `NUL`, wantErr: "inside"},
+		}...)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveCredentialPath(tc.file, dir)
+			if tc.wantErr != "" {
+				assert.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	_, err := resolveCredentialPath("tok", "")
+	assert.ErrorContains(t, err, "credentials directory")
+}
