@@ -310,7 +310,6 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 	}
 	return &proxy.Server{
 		Addr:               p.Listen,
-		Profile:            proxy.ProxyProfile{Mode: "placeholder", Hosts: set.Hosts()},
 		CA:                 ca,
 		GitHub:             set,
 		Token:              callerToken,

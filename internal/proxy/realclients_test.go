@@ -188,8 +188,8 @@ func newRealEnv(t *testing.T) *realEnv {
 	require.NoError(t, err)
 	addr := freeAddr(t)
 	srv := &proxy.Server{
-		Addr: addr, Profile: proxy.ProxyProfile{Hosts: acme.Hosts()}, CA: ca, GitHub: set,
-		Token: realProxyTk, AuditEmitter: e.audit, UpstreamTransport: e.fake.transport(),
+		Addr: addr, CA: ca, GitHub: set,
+		Token: realProxyTk, AuditEmitter: e.audit, Upstream: e.fake.upstream(),
 	}
 	log.SetOutput(e.logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
