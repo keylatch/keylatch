@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,12 +16,12 @@ func TestMisaddressedHoldsRequestsToTheTunnelsAuthority(t *testing.T) {
 		{"own authority with port", "/x", "api.example.com:443", ""},
 		{"own authority without the default port", "/x", "api.example.com", ""},
 		{"own authority, other case", "/x", "API.Example.com", ""},
-		{"another host", "/x", "evil.example", ReasonMisdirected},
-		{"another port", "/x", "api.example.com:8443", ReasonMisdirected},
-		{"a user-info trick", "/x", "api.example.com@evil.example", ReasonMisdirected},
-		{"an unparsable host", "/x", "api.example.com:bad", ReasonMisdirected},
-		{"absolute form", "https://evil.example/x", "api.example.com", ReasonAbsoluteForm},
-		{"absolute form to the tunnel's own host", "https://api.example.com/x", "api.example.com", ReasonAbsoluteForm},
+		{"another host", "/x", "evil.example", reasonMisdirected},
+		{"another port", "/x", "api.example.com:8443", reasonMisdirected},
+		{"a user-info trick", "/x", "api.example.com@evil.example", reasonMisdirected},
+		{"an unparsable host", "/x", "api.example.com:bad", reasonMisdirected},
+		{"absolute form", "https://evil.example/x", "api.example.com", reasonAbsoluteForm},
+		{"absolute form to the tunnel's own host", "https://api.example.com/x", "api.example.com", reasonAbsoluteForm},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "/x", nil)
 		r.RequestURI, r.Host = tc.requestURI, tc.host
@@ -31,7 +32,7 @@ func TestMisaddressedHoldsRequestsToTheTunnelsAuthority(t *testing.T) {
 }
 
 func TestRefuseMisaddressedAnswersWithTheStatusItReturns(t *testing.T) {
-	for reason, want := range map[string]int{ReasonAbsoluteForm: http.StatusBadRequest, ReasonMisdirected: http.StatusMisdirectedRequest} {
+	for reason, want := range map[string]int{reasonAbsoluteForm: http.StatusBadRequest, reasonMisdirected: http.StatusMisdirectedRequest} {
 		rec := httptest.NewRecorder()
 		if got := RefuseMisaddressed(rec, reason); got != want || rec.Code != want {
 			t.Errorf("%s: returned %d, sent %d, want %d", reason, got, rec.Code, want)
@@ -103,5 +104,65 @@ func TestRelayMasksASecretSplitAcrossWrites(t *testing.T) {
 	Relay(rec, &http.Response{StatusCode: 200, Header: http.Header{}, ContentLength: -1, Body: pr}, []byte(secret))
 	if got := rec.Body.String(); strings.Contains(got, secret) || !strings.HasPrefix(got, "a ") {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRelayDropsTheDeclaredLengthWhenMaskingChangesTheBody(t *testing.T) {
+	const secret = "ghs_SECRETtokenVALUE"
+	body := "you sent " + secret
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp, err := http.Get(srv.URL)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.ContentLength != int64(len(body)) {
+			t.Errorf("upstream declared %d", resp.ContentLength)
+		}
+		Relay(w, resp, []byte(secret))
+	}))
+	defer front.Close()
+	resp, err := http.Get(front.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("the masked body does not match a declared length: %v", err)
+	}
+	if strings.Contains(string(got), secret) || !strings.HasPrefix(string(got), "you sent ") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRelayDropsHeadersTheResponseNamesInConnection(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Relay(rec, &http.Response{StatusCode: 200, Header: http.Header{
+		"Connection": {"X-Hop, close"}, "X-Hop": {"1"}, "X-Keep": {"2"},
+	}, Body: io.NopCloser(strings.NewReader(""))}, []byte("secret-value"))
+	if rec.Header().Get("X-Hop") != "" || rec.Header().Get("X-Keep") != "2" {
+		t.Fatalf("headers: %v", rec.Header())
+	}
+}
+
+func TestForwardHeadersDropsMethodOverrides(t *testing.T) {
+	out := ForwardHeaders(http.Header{"X-Http-Method-Override": {"DELETE"}, "X-Http-Method": {"DELETE"}, "X-Method-Override": {"DELETE"}, "X-Ok": {"1"}})
+	if len(out) != 1 || out.Get("X-Ok") != "1" {
+		t.Fatalf("got %v", out)
+	}
+}
+
+func TestSNIMatchesIgnoresCaseAndATrailingDot(t *testing.T) {
+	for sni, want := range map[string]bool{"github.com": true, "GitHub.com": true, "github.com.": true, "api.github.com": false, "github.com.evil": false} {
+		if got := sniMatches(sni, "github.com"); got != want {
+			t.Errorf("%q: got %v", sni, got)
+		}
 	}
 }

@@ -45,7 +45,7 @@ func (t Tunnel) Serve(w http.ResponseWriter, host, port string, handle func(http
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"},
 		GetCertificate: func(chi *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if chi.ServerName != "" && !strings.EqualFold(chi.ServerName, host) {
+			if chi.ServerName != "" && !sniMatches(chi.ServerName, host) {
 				if t.SNIMismatch != nil {
 					t.SNIMismatch(host, port)
 				}
@@ -63,6 +63,12 @@ func (t Tunnel) Serve(w http.ResponseWriter, host, port string, handle func(http
 	serveConn(tc, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handle(&authWriter{ResponseWriter: w, authority: authority}, r)
 	}))
+}
+
+// sniMatches reports whether a client's server name is the tunnel's host,
+// ignoring case and a trailing dot.
+func sniMatches(serverName, host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(serverName, "."), strings.TrimSuffix(host, "."))
 }
 
 type bufferedConn struct {
@@ -97,8 +103,8 @@ func hostMatches(reqHost, host, port string) bool {
 // Reasons a request inside a tunnel is turned away for not addressing the
 // tunnel's own authority.
 const (
-	ReasonAbsoluteForm = "absolute_form"
-	ReasonMisdirected  = "misdirected"
+	reasonAbsoluteForm = "absolute_form"
+	reasonMisdirected  = "misdirected"
 )
 
 // Misaddressed reports why a request read inside the tunnel to host:port may
@@ -107,9 +113,9 @@ const (
 func Misaddressed(r *http.Request, host, port string) string {
 	switch {
 	case strings.Contains(r.RequestURI, "://"):
-		return ReasonAbsoluteForm
+		return reasonAbsoluteForm
 	case !hostMatches(r.Host, host, port):
-		return ReasonMisdirected
+		return reasonMisdirected
 	}
 	return ""
 }
@@ -117,7 +123,7 @@ func Misaddressed(r *http.Request, host, port string) string {
 // RefuseMisaddressed answers a request Misaddressed turned away and returns
 // the status it sent.
 func RefuseMisaddressed(w http.ResponseWriter, reason string) int {
-	if reason == ReasonAbsoluteForm {
+	if reason == reasonAbsoluteForm {
 		writeError(w, http.StatusBadRequest, "bad_request", "absolute-form request target inside a tunnel")
 		return http.StatusBadRequest
 	}

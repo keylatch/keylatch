@@ -570,7 +570,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 	}
 	authority := net.JoinHostPort(host, port)
 	reason := Misaddressed(r, host, port)
-	if reason == ReasonAbsoluteForm {
+	if reason == reasonAbsoluteForm {
 		s.note(Observation{Host: host, Authority: authorityOf(w), Status: RefuseMisaddressed(w, reason), Outcome: OutcomeRefused, Reason: reason})
 		return
 	}
@@ -578,7 +578,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 		s.trip(w, host, where)
 		return
 	}
-	if reason == ReasonMisdirected {
+	if reason == reasonMisdirected {
 		if where := s.headLeak(r); where != "" {
 			s.misuse(w, host, finding{where: "authority_mismatch:" + where})
 			return
@@ -733,12 +733,18 @@ func (s *Session) announce(host string, p *plan) error {
 	return nil
 }
 
+var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
+
 // ForwardHeaders copies the request headers a proxy may send upstream: not
 // the hop-by-hop ones, those a Connection header lists, Accept-Encoding (the
 // body is read in the clear) or any meant for keylatch itself.
 func ForwardHeaders(in http.Header) http.Header {
 	h := in.Clone()
 	for _, name := range hopByHop {
+		h.Del(name)
+	}
+	// a method override would turn an allowed route into another call at the provider
+	for _, name := range methodOverrideHeaders {
 		h.Del(name)
 	}
 	h.Del("Accept-Encoding")
@@ -755,18 +761,10 @@ func ForwardHeaders(in http.Header) http.Header {
 	return h
 }
 
-var methodOverrideHeaders = []string{"X-HTTP-Method-Override", "X-HTTP-Method", "X-Method-Override"}
-
 func (s *Session) outbound(r *http.Request, authority string, p *plan, real map[string]string, body io.Reader) *http.Request {
 	h := ForwardHeaders(r.Header)
 	for _, name := range p.drop {
 		h.Del(name)
-	}
-	if !p.empty() {
-		// a method override would turn an allowed route into another call at the provider
-		for _, name := range methodOverrideHeaders {
-			h.Del(name)
-		}
 	}
 	for _, hs := range p.headers {
 		if vals := h[hs.name]; hs.idx < len(vals) {
@@ -819,11 +817,19 @@ func Relay(w http.ResponseWriter, resp *http.Response, secrets ...[]byte) {
 }
 
 func relay(w http.ResponseWriter, resp *http.Response, swaps []swap, mask *redactor.Matcher) {
+	listed := map[string]bool{}
+	for _, c := range resp.Header.Values("Connection") {
+		for _, name := range strings.Split(c, ",") {
+			listed[http.CanonicalHeaderKey(strings.TrimSpace(name))] = true
+		}
+	}
+	rewrites := len(swaps) > 0 || !mask.Empty()
 	for k, vv := range resp.Header {
-		if slices.ContainsFunc(hopByHop, func(h string) bool { return strings.EqualFold(h, k) }) {
+		if slices.ContainsFunc(hopByHop, func(h string) bool { return strings.EqualFold(h, k) }) || listed[http.CanonicalHeaderKey(k)] {
 			continue
 		}
-		if len(swaps) > 0 && strings.EqualFold(k, "Content-Length") {
+		// Masking can change the body's length, so the declared one is dropped.
+		if rewrites && strings.EqualFold(k, "Content-Length") {
 			continue
 		}
 		for _, v := range vv {

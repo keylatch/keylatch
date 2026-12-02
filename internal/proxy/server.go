@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -75,12 +76,9 @@ type Server struct {
 	// AllowNonLoopback permits a non-loopback Addr. It is refused unless
 	// SourceAllowed is also set, so the proxy is never open to the network.
 	AllowNonLoopback bool
-	// Upstream controls how GitHub is reached: the guarded dial, name
-	// resolution and trust roots. The zero value resolves names itself,
-	// refuses restricted addresses and trusts the system roots; tests stand
-	// local servers in through it.
-	Upstream placeholder.Upstream
-	// UpstreamTransport replaces the transport for GitHub upstream calls; tests only.
+	// UpstreamTransport replaces the transport for GitHub upstream calls;
+	// tests only. The default is placeholder's guarded transport, which
+	// resolves names itself and refuses restricted addresses.
 	UpstreamTransport http.RoundTripper
 
 	transport     http.RoundTripper
@@ -302,7 +300,13 @@ func (s *Server) handleCONNECT(w http.ResponseWriter, r *http.Request, in *GitHu
 		return
 	}
 	tunnel := placeholder.Tunnel{
-		Leaf:        s.CA.CertForHost,
+		Leaf: func(host string) (*tls.Certificate, error) {
+			cert, err := s.CA.CertForHost(host)
+			if err != nil {
+				s.auditDeny(r.Context(), "leaf_unavailable", host)
+			}
+			return cert, err
+		},
 		SNIMismatch: func(host, _ string) { s.auditDeny(r.Context(), "authority_mismatch", host) },
 	}
 	tunnel.Serve(w, host, port, func(w http.ResponseWriter, req *http.Request) {
@@ -322,7 +326,9 @@ func (s *Server) upstream() http.RoundTripper {
 	s.transportOnce.Do(func() {
 		s.transport = s.UpstreamTransport
 		if s.transport == nil {
-			s.transport = s.Upstream.Transport()
+			t := placeholder.Upstream{}.Transport()
+			t.ResponseHeaderTimeout = time.Minute
+			s.transport = t
 		}
 	})
 	return s.transport

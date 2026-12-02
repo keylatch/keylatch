@@ -1,9 +1,19 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -138,4 +148,31 @@ func TestServe_RefusesNonLoopbackBind(t *testing.T) {
 	for addr, want := range map[string]bool{"localhost:1": true, "[::1]:1": true, "::1": true, "127.0.0.1": true, "[::1]": true, "": false} {
 		assert.Equal(t, want, isLoopbackAddr(addr), addr)
 	}
+}
+
+func TestHandleCONNECT_AuditsALeafThatCannotBeIssued(t *testing.T) {
+	dir := t.TempDir()
+	ca, err := LoadOrCreateFileCA(filepath.Join(dir, "c.pem"), filepath.Join(dir, "c.key"), []string{"github.com"})
+	require.NoError(t, err)
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	ca.key = other // no longer the certificate's key: signing a leaf fails
+	em := &mxEmitter{}
+	srv := httptest.NewServer(&Server{Token: "tok", GitHub: testSet(t), CA: ca, AuditEmitter: em})
+	defer srv.Close()
+
+	raw, err := net.DialTimeout("tcp", strings.TrimPrefix(srv.URL, "http://"), 5*time.Second)
+	require.NoError(t, err)
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	_, err = io.WriteString(raw, "CONNECT github.com:443 HTTP/1.1\r\nHost: github.com:443\r\nProxy-Authorization: Bearer tok\r\n\r\n")
+	require.NoError(t, err)
+	br := bufio.NewReader(raw)
+	line, err := br.ReadString('\n')
+	require.NoError(t, err)
+	require.Contains(t, line, "200")
+	_, _ = br.ReadString('\n')
+	tc := tls.Client(raw, &tls.Config{ServerName: "github.com", InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}) //nolint:gosec // the handshake is expected to fail
+	require.Error(t, tc.Handshake())
+	require.Eventually(t, func() bool { return slices.Contains(em.reasons(), "leaf_unavailable") }, 2*time.Second, 10*time.Millisecond)
 }

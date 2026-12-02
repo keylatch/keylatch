@@ -189,7 +189,7 @@ func newRealEnv(t *testing.T) *realEnv {
 	addr := freeAddr(t)
 	srv := &proxy.Server{
 		Addr: addr, CA: ca, GitHub: set,
-		Token: realProxyTk, AuditEmitter: e.audit, Upstream: e.fake.upstream(),
+		Token: realProxyTk, AuditEmitter: e.audit, UpstreamTransport: e.fake.transport(),
 	}
 	log.SetOutput(e.logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })

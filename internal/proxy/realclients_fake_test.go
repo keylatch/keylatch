@@ -86,16 +86,16 @@ func newFakeGitHub(t *testing.T, root string, tokens map[string]string) *fakeGit
 	return f
 }
 
-// upstream is the proxy's upstream: it dials the fake whatever host the proxy
+// transport is the proxy's upstream: it dials the fake whatever host the proxy
 // asks for, and trusts only the test CA. It stands in for DNS plus public roots.
-func (f *fakeGitHub) upstream() ph.Upstream {
+func (f *fakeGitHub) transport() *http.Transport {
 	addr := f.srv.Listener.Addr().String()
 	return ph.Upstream{
 		Roots: f.caPool,
 		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 		},
-	}
+	}.Transport()
 }
 
 func (f *fakeGitHub) requests() []recordedRequest {

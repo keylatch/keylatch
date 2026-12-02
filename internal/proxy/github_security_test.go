@@ -139,7 +139,7 @@ func TestGitHubProxySecurity_AuthorityPinnedToTheTunnel(t *testing.T) {
 	assert.Empty(t, h.upstream.seen(), "no mismatched request reached GitHub")
 	assert.Zero(t, h.minter.count(), "no token was minted")
 	reasons := fmt.Sprintf("%+v", h.audit.events)
-	for _, reason := range []string{ph.ReasonMisdirected, ph.ReasonAbsoluteForm, "authority_mismatch", "host_not_allowed_connect"} {
+	for _, reason := range []string{"misdirected", "absolute_form", "authority_mismatch", "host_not_allowed_connect"} {
 		assert.Contains(t, reasons, reason, "the refusal is audited")
 	}
 }
@@ -170,11 +170,10 @@ func TestGitHubProxySecurity_ResolvedPrivateAddressRefused(t *testing.T) {
 		t.Run(addr, func(t *testing.T) {
 			h := newHarness(t)
 			var lookups int
-			h.srv.UpstreamTransport = nil
-			h.srv.Upstream = ph.Upstream{Lookup: func(_ context.Context, host string) ([]net.IP, error) {
+			h.srv.UpstreamTransport = ph.Upstream{Lookup: func(_ context.Context, host string) ([]net.IP, error) {
 				lookups++
 				return []net.IP{net.ParseIP(addr)}, nil
-			}}
+			}}.Transport()
 			resp, body := h.do("GET", "https://api.github.com/repos/acme/widgets", "", "")
 			assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 			assert.JSONEq(t, `{"error":"destination_refused"}`, body)
@@ -185,10 +184,9 @@ func TestGitHubProxySecurity_ResolvedPrivateAddressRefused(t *testing.T) {
 
 	t.Run("one bad answer refuses the name", func(t *testing.T) {
 		h := newHarness(t)
-		h.srv.UpstreamTransport = nil
-		h.srv.Upstream = ph.Upstream{Lookup: func(context.Context, string) ([]net.IP, error) {
+		h.srv.UpstreamTransport = ph.Upstream{Lookup: func(context.Context, string) ([]net.IP, error) {
 			return []net.IP{net.ParseIP("93.184.216.34"), net.ParseIP("169.254.169.254")}, nil
-		}}
+		}}.Transport()
 		resp, _ := h.do("GET", "https://api.github.com/repos/acme/widgets", "", "")
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
 	})
