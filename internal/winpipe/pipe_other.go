@@ -13,6 +13,9 @@ type Conn struct{ net.Conn }
 // CloseWrite is part of the connection contract.
 func (*Conn) CloseWrite() error { return ErrUnsupported }
 
+// CloseWhenRead is part of the connection contract.
+func (*Conn) CloseWhenRead() error { return ErrUnsupported }
+
 // ClientProcess is part of the connection contract.
 func (*Conn) ClientProcess() (pid, session uint32, err error) { return 0, 0, ErrUnsupported }
 

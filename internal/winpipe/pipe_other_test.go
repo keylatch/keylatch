@@ -32,6 +32,9 @@ func TestPipesAreUnsupportedOffWindows(t *testing.T) {
 	}
 
 	var c Conn
+	if err := c.CloseWhenRead(); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("CloseWhenRead = %v", err)
+	}
 	if err := c.CloseWrite(); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("CloseWrite = %v", err)
 	}

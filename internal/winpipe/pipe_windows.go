@@ -28,6 +28,9 @@ var (
 const (
 	pipeBufferSize = 64 << 10
 	flushTimeout   = 5 * time.Second
+	// closeWait bounds how long CloseWhenRead waits for the client to close
+	// its end.
+	closeWait = 2 * time.Second
 )
 
 // Conn is one end of a named pipe. Reads and writes use overlapped I/O, so a
@@ -334,6 +337,24 @@ func (c *Conn) CloseWrite() error {
 	case <-time.After(flushTimeout):
 	}
 	return c.Close()
+}
+
+// CloseWhenRead ends a request and its reply: it closes the connection once
+// the client has read the reply. Disconnecting a pipe discards whatever the
+// client has not read yet, and the flush in CloseWrite does not always hold
+// the disconnect back until then, so the server waits, at most closeWait, for
+// the client to close its end, which a client does once it has its reply.
+// Anything the client still sends meanwhile is discarded. A connection that
+// carries a stream ends with CloseWrite instead.
+func (c *Conn) CloseWhenRead() error {
+	_ = c.SetReadDeadline(time.Now().Add(closeWait))
+	var b [512]byte
+	for {
+		if _, err := c.Read(b[:]); err != nil {
+			break
+		}
+	}
+	return c.CloseWrite()
 }
 
 // LocalAddr implements net.Conn.

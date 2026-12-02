@@ -209,11 +209,22 @@ func (s *Server) Serve(ctx context.Context, ln Listener) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			// CloseWrite lets the client read the reply before the connection
-			// closes: on a Windows pipe a bare Close discards unread data.
-			defer func() { _ = conn.CloseWrite(); _ = conn.Close() }()
+			// The client reads the reply before the connection closes: on a
+			// Windows pipe a bare Close discards unread data.
+			defer func() { endReply(conn); _ = conn.Close() }()
 			s.handle(ctx, conn)
 		}()
+	}
+}
+
+// endReply ends a connection once its client can have read the reply: a
+// Windows pipe waits for the client to close its end, a socket half-closes.
+func endReply(conn net.Conn) {
+	switch c := conn.(type) {
+	case interface{ CloseWhenRead() error }:
+		_ = c.CloseWhenRead()
+	case interface{ CloseWrite() error }:
+		_ = c.CloseWrite()
 	}
 }
 
