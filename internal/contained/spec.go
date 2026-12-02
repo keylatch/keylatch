@@ -1,5 +1,6 @@
-// Package contained runs a command inside a Keylatch sandbox, the delivery
-// tier that hands a child the real secret value. The child lives in new user,
+// Package contained runs a command inside a Keylatch sandbox that holds
+// placeholders for its secrets; the egress side substitutes the real values
+// toward the hosts the connection binds. The child lives in new user,
 // mount, PID, IPC, UTS, network and cgroup namespaces with a private root,
 // Landlock rules, a seccomp filter and a cgroup leaf. Its only way out of the
 // network namespace is a forwarder that reaches the daemon's egress proxy over
@@ -8,8 +9,8 @@
 // The launcher re-executes the keylatch binary twice inside the namespaces:
 // first as the namespace's init (mounts, loopback, forwarder, reaping), then
 // as a stage that applies the restrictions on one OS thread and replaces itself
-// with the target command. Secrets travel over an inherited pipe and appear
-// only in the target's environment block.
+// with the target command. The environment travels over an inherited pipe and
+// appears only in the target's environment block.
 package contained
 
 import (
@@ -61,8 +62,8 @@ type Spec struct {
 	// Argv is the command; Argv[0] is looked up on the PATH in Env, or used as
 	// given when it contains a slash.
 	Argv []string `json:"argv"`
-	// Env is the child's complete environment as NAME=VALUE entries. It is the
-	// only place secret values appear, and it travels over a pipe.
+	// Env is the child's complete environment as NAME=VALUE entries, with
+	// placeholders for the secrets. It travels over a pipe.
 	Env []string `json:"env"`
 	// Dir is the working directory inside the sandbox; it defaults to Project.
 	Dir string `json:"dir,omitempty"`

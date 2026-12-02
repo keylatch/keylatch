@@ -885,17 +885,41 @@ func OtherProcessesAreUnreachable(t *testing.T) {
 	}
 }
 
-// The child's environment block is readable by other processes of the same user on some hosts, so it must hold no real value.
-func EnvironmentIsPrivate(t *testing.T, readEnvironment func(pid int) ([]byte, error)) {
+// The child's environment block is readable by other processes of the same user on some hosts, so what it holds must be a placeholder and no real
+// value. Where the host denies that read (privileged is set), the same must hold for a privileged reader. A same-user read is the control: the
+// check proves nothing on a host where it cannot read an ordinary process.
+func EnvironmentIsPrivate(t *testing.T, readEnvironment, privileged func(pid int) ([]byte, error)) {
 	h := NewHostSandbox(t)
 	control, err := readEnvironment(victim(t, h.Probe))
 	if err != nil || !strings.Contains(string(control), Canary) {
 		Unproven(t, "a process cannot read the environment of another process of the same user here (%v), so the check proves nothing", err)
 	}
 	_, pid := h.holdingChild(t, freePort(t))
-	if raw, err := readEnvironment(pid); err == nil && strings.Contains(string(raw), Canary) {
-		t.Error("a process of the same user can read the credential from the sandboxed process's environment")
+	requirePlaceholderOnly := func(who string, raw []byte) {
+		env := string(raw)
+		if !strings.Contains(env, "STRIPE_SECRET_KEY="+h.placeholder) {
+			t.Errorf("%s does not find the placeholder in the sandboxed process's environment: %q", who, env)
+		}
+		if strings.Contains(env, Canary) || strings.Contains(env, hex.EncodeToString([]byte(Canary))) {
+			t.Errorf("%s reads the credential from the sandboxed process's environment", who)
+		}
 	}
+	raw, err := readEnvironment(pid)
+	if privileged == nil {
+		if err != nil {
+			Unproven(t, "the environment of the sandboxed process cannot be read here (%v), so the check proves nothing", err)
+		}
+		requirePlaceholderOnly("a process of the same user", raw)
+		return
+	}
+	if err == nil {
+		t.Error("a process of the same user can open the sandboxed process and read its environment")
+	}
+	raw, err = privileged(pid)
+	if err != nil {
+		Unproven(t, "a privileged process cannot read the sandboxed process's environment here (%v), so the check proves nothing", err)
+	}
+	requirePlaceholderOnly("a privileged process", raw)
 }
 
 // The child holds a placeholder in the credential variable, in every encoding it can choose.
