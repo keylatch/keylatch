@@ -25,6 +25,19 @@ keylatch gateway apply -f gateway.json
 keylatch gateway apply -f - < gateway.json         # from stdin
 ```
 
+## Approval
+
+A change to a setting that decides who may reach a credential needs a human at an interactive
+terminal to approve it: the sources callers may come from, the mint policy, the proxy
+listeners, their installations, repositories and permissions, and `allow_private_host`. Only
+a real difference counts, compared setting by setting against the current config, so a file
+that is reordered or reformatted but means the same asks for nothing, and neither does a change
+to `listen` alone. An AI session is refused before it is asked, and nothing is written or
+restarted. `--dry-run` never needs approval. The prompt reads the terminal, so give such a
+change as a file rather than `-f -`. Each decision (granted, refused for an AI session,
+refused for no approval, or not needed) is recorded in the audit log with the names of the
+settings that changed, never their values.
+
 `--no-restart` writes the config without restarting. Without a systemd unit (a foreground
 `gateway up`, or macOS), restart the gateway yourself: it reads its settings at start.
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +19,11 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v5"
 	"github.com/spf13/cobra"
 
+	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/policy/mint"
+	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/schemas"
 )
 
@@ -267,10 +272,17 @@ func exportApplyFile(cfg config.Config) gatewayApplyFile {
 // managedLines flattens the settings apply manages into sorted
 // "key = value" lines, so two configs compare line by line and the
 // difference reads as a list of settings. Lists keyed by an address or an
-// owner are keyed by it, not by position.
+// owner are keyed by it, not by position, and lists that are sets (sources,
+// repositories, callers) are sorted, so the order they were written in is not
+// a difference.
 func managedLines(cfg config.Config) []string {
 	f := exportApplyFile(cfg)
 	var lines []string
+	set := func(l []string) []string {
+		l = slices.Clone(l)
+		slices.Sort(l)
+		return l
+	}
 	add := func(k string, v any) {
 		b, _ := json.Marshal(v)
 		lines = append(lines, k+" = "+string(b))
@@ -279,7 +291,7 @@ func managedLines(cfg config.Config) []string {
 		add("listen", f.Listen)
 	}
 	if len(f.AllowSource) > 0 {
-		add("allow_source", f.AllowSource)
+		add("allow_source", set(f.AllowSource))
 	}
 	if f.AllowAnySource {
 		add("allow_any_source", true)
@@ -298,7 +310,7 @@ func managedLines(cfg config.Config) []string {
 			add(mp, "present")
 			for k, v := range map[string]any{"allow_repos": p.AllowRepos, "allow_owners": p.AllowOwners, "deny_owners": p.DenyOwners, "callers": p.Callers, "placeholder_callers": p.PlaceholderCallers} {
 				if l := v.([]string); len(l) > 0 {
-					add(mp+"."+k, l)
+					add(mp+"."+k, set(l))
 				}
 			}
 			for _, k := range slices.Sorted(maps.Keys(p.PermissionCeiling)) {
@@ -320,7 +332,7 @@ func managedLines(cfg config.Config) []string {
 			}
 			for _, in := range px.Installations {
 				ik := pk + ".installations[" + strings.ToLower(in.Owner) + "]"
-				add(ik+".repositories", in.Repositories)
+				add(ik+".repositories", set(in.Repositories))
 				for _, k := range slices.Sorted(maps.Keys(in.Permissions)) {
 					add(ik+".permissions."+k, in.Permissions[k])
 				}
@@ -389,7 +401,13 @@ operator config match it exactly:
 
 Nothing else in the config changes. The command prints the difference, writes the config
 atomically, and restarts keylatch-gateway.service when it is active and something changed.
-A second run with the same file changes nothing. -f - reads the file from stdin.`,
+A second run with the same file changes nothing. -f - reads the file from stdin.
+
+A change to any of those settings except listen (sources, the mint policy, listeners,
+installations, repositories, permissions, allow_private_host) needs a human at a terminal to
+approve it, and an AI session is refused. A file that changes none of them, or changes nothing,
+is written without asking, and --dry-run never asks. Approval reads the terminal, so use a file
+rather than -f - for such a change.`,
 		Example: `  keylatch gateway status --json   # the "config" member is what is configured today, in the form apply -f takes
   keylatch gateway apply -f gateway.json --dry-run
   keylatch gateway apply -f gateway.json`,
@@ -430,6 +448,9 @@ A second run with the same file changes nothing. -f - reads the file from stdin.
 				fmt.Fprintf(w, "gateway apply: %d changes (dry run; nothing written)\n", len(diff))
 				return nil
 			}
+			if err := authorizeGatewayApply(c.Context(), file, diff); err != nil {
+				return err
+			}
 			newHosts := !slices.Equal(sortedUnique(configuredProxyHosts(cfg)), sortedUnique(configuredProxyHosts(next)))
 			if err := config.Save(path, next); err != nil {
 				return fmt.Errorf("gateway apply: %w", err)
@@ -450,6 +471,56 @@ A second run with the same file changes nothing. -f - reads the file from stdin.
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false, "write the config but do not restart the service")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
+}
+
+// credentialFields names the settings in diff that decide who may reach a
+// credential, and what a minted credential may do: everything apply manages
+// except the gateway's own listen address. The names carry no values.
+func credentialFields(diff []string) []string {
+	var keys []string
+	for _, l := range diff {
+		key, _, _ := strings.Cut(l[len("- "):], " = ")
+		if key != "listen" {
+			keys = append(keys, key)
+		}
+	}
+	return sortedUnique(keys)
+}
+
+// authorizeGatewayApply decides whether the change in diff may be written. A
+// change to a credential-bearing setting needs a human at the terminal; an
+// agent session is turned away without being asked. Every decision is audited,
+// with the names of the settings and never their values.
+func authorizeGatewayApply(ctx context.Context, file string, diff []string) error {
+	fields := credentialFields(diff)
+	record := func(outcome audit.Outcome, decision string) {
+		extra := map[string]any{"change": "gateway.apply", "reason": decision, "caller_kind": callerKindOfProcess()}
+		if len(fields) > 0 {
+			extra["after"] = strings.Join(fields, ", ")
+		}
+		recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: extra})
+	}
+	if len(fields) == 0 {
+		record(audit.OutcomeOK, "not_needed")
+		return nil
+	}
+	env := llmcontext.DefaultLookup
+	if llmcontext.IsLLMSession(env) {
+		RecordPresenceRefusal(ctx, presence.ActionGatewayApply)
+		record(audit.OutcomeDenied, "ai_session")
+		return NewSecurityBlock("gateway apply changes settings that decide who may reach a credential (%s), which an AI session cannot do. Review it with `keylatch gateway apply -f %s --dry-run`, then run `keylatch gateway apply -f %s` yourself in a terminal.",
+			strings.Join(fields, ", "), file, file)
+	}
+	quoted := make([]string, len(diff))
+	for i, l := range diff {
+		quoted[i] = strconv.Quote(l)
+	}
+	if _, err := requirePresence(ctx, presence.ActionGatewayApply, "Apply gateway settings from %s:\n%s", file, strings.Join(quoted, "\n")); err != nil {
+		record(audit.OutcomeDenied, "no_presence")
+		return err
+	}
+	record(audit.OutcomeOK, "granted")
+	return nil
 }
 
 func sortedUnique(in []string) []string {

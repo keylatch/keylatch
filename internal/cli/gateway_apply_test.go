@@ -13,6 +13,8 @@ import (
 
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/presence/presencetest"
+	"github.com/keylatch/keylatch/internal/testutil"
 )
 
 const applyExample = `{
@@ -38,7 +40,16 @@ const applyExample = `{
   }
 }`
 
+// runApply runs apply as a human at a terminal who approves what is asked.
 func runApply(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+	testutil.ClearLLMSessionEnv(t)
+	presencetest.Approve(t)
+	return runApplyAsIs(t, stdin, args...)
+}
+
+// runApplyAsIs runs apply under whatever presence and session the test set up.
+func runApplyAsIs(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 	cmd := newGatewayApplyCmd()
 	var out bytes.Buffer
