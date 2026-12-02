@@ -90,11 +90,7 @@ func legacyFileKEK(ctx context.Context, store oskeystore.Store) ([]oskeystore.Le
 	return nil, errors.New("several old keychain keys exist; run 'keylatch doctor --fix' to choose")
 }
 
-// MigrateLegacyKeychain moves every item older releases left under the legacy vault key service:
-// vault identities to the protected identity item (or the plain identity service where the OS has no
-// password-protected store), the file key to its own item. A vault identity is written into the protected
-// service only after check accepts it; the report lists what was dropped or kept unmoved.
-// It reports how many items now live under the current names; a failure on one item does not stop the rest.
+// MigrateLegacyKeychain moves old keychain items to the current names; a vault identity moves only after check accepts it.
 func MigrateLegacyKeychain(ctx context.Context, s oskeystore.Store, check IdentityCheck) (moved int, report IdentityReport, err error) {
 	accounts, err := s.List(ctx, oskeystore.LegacyServiceVaultKEK)
 	if err != nil {
@@ -153,9 +149,7 @@ func identityTarget(plain oskeystore.Store) (oskeystore.Store, string, error) {
 	return protected, oskeystore.ServiceProtectedVaultIdentity, nil
 }
 
-// IdentityCheck judges a stored vault identity (its hex text) for account. nil: it opens the vault keyring.
-// RejectedIdentity: the keyring was read and the value definitively does not open it. Any other error:
-// it could not be checked, so nothing is deleted or protected. Errors never hold the value.
+// IdentityCheck judges a stored identity (hex text): nil opens the keyring, RejectedIdentity definitively does not, any other error is unknown.
 type IdentityCheck func(account string, stored []byte) error
 
 // ErrIdentityOfAnotherVault: the keyring reference does not name the account.
@@ -244,11 +238,7 @@ func (g *identityGuard) drop(ctx context.Context, s oskeystore.Store, item oskey
 	return nil
 }
 
-// ProtectVaultIdentities finishes interrupted re-owns of the vault identity, moves every vault identity kept
-// in a plain login keychain item into the item macOS protects with the keychain password, and re-creates
-// protected items that no longer ask for it. Each value goes through check on the bytes about to be written;
-// one that definitively does not open the vault is deleted, one that cannot be checked stays as it is.
-// It reports how many identities are now protected; a failure on one does not stop the rest.
+// ProtectVaultIdentities protects the vault identity items, writing each value only after check accepts those exact bytes.
 func ProtectVaultIdentities(ctx context.Context, check IdentityCheck) (done int, report IdentityReport, err error) {
 	if check == nil {
 		return 0, report, errors.New("kek: no way to verify a vault identity item")

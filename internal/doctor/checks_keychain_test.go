@@ -331,3 +331,19 @@ func TestKeychainChecksSkipInsteadOfWaitingOnAPrompt(t *testing.T) {
 		assert.Contains(t, st.Detail, "skipped: the OS keychain did not answer", name)
 	}
 }
+
+func TestKeychainChecksReportAStoppedParentNotATimeout(t *testing.T) {
+	_, lookup := mxDoctorEnv(t, nil)
+	useKeystore(t, hangingStore{oskeystoretest.NewFake()}, nil)
+	prevBound := keychainBound
+	keychainBound = time.Minute
+	t.Cleanup(func() { keychainBound = prevBound })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	st := checkKeychainItems()(ctx)
+	assert.Contains(t, st.Detail, "the keychain check was stopped: context canceled")
+	assert.NotContains(t, st.Detail, "did not answer")
+	st = checkBackendKeychain(lookup)(ctx)
+	assert.NotContains(t, st.Detail, "did not answer")
+}

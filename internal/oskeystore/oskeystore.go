@@ -288,10 +288,7 @@ type Resumed struct {
 	Dropped, Kept []Rejection
 }
 
-// ResumeReown finishes the re-owns an earlier run interrupted and reports how many it finished.
-// A password-on-read store resumes only the vault identity; any other store resumes the other
-// services and leaves the vault identity to the password-on-read store, so no copy is ever
-// re-created with a default access list. Staging rows for anything else are left alone.
+// ResumeReown finishes interrupted re-owns; a password-on-read store resumes only the vault identity, any other store the rest.
 func ResumeReown(ctx context.Context, s Store) (int, error) {
 	r, err := ResumeReownVerified(ctx, s, nil)
 	return r.Done, err
