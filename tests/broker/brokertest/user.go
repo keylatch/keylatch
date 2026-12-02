@@ -210,7 +210,13 @@ func (u *User) freshConfigDir(t *testing.T) string {
 		if err != nil || res.Code != 0 {
 			t.Fatalf("create %s: %v %s", dir, err, firstLine(res.Output()))
 		}
-		_, _ = priv("icacls", dir, "/grant", u.Name+":(OI)(CI)F")
+		// The account's own profile grants nobody else access, and keylatch
+		// refuses a keyring others can read: the directory keeps no inherited
+		// entries, only the account's, the system's and the administrators'.
+		res, err = priv("icacls", dir, "/inheritance:r", "/grant:r", u.Name+":(OI)(CI)F", "/grant:r", "SYSTEM:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F")
+		if err != nil || res.Code != 0 {
+			t.Fatalf("restrict %s: %v %s", dir, err, firstLine(res.Output()))
+		}
 		return dir
 	}
 	for _, c := range [][]string{{"mkdir", "-p", dir}, {"chmod", "700", dir}, {"chown", u.Name, dir}} {

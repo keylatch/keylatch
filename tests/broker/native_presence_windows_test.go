@@ -67,7 +67,10 @@ func promptHelperInstalled(t *testing.T) {
 	}
 	svcSID := strings.TrimSpace(string(mustServiceSID(t)))
 	var sawService bool
-	for _, m := range acePrincipal.FindAllStringSubmatch(string(sd), -1) {
+	// Only the access list grants anything; the audit list that may follow
+	// it (S:) names whose access is logged.
+	dacl, _, _ := strings.Cut(string(sd), "S:")
+	for _, m := range acePrincipal.FindAllStringSubmatch(dacl, -1) {
 		trustee := m[6]
 		switch {
 		case trustee == "SY" || trustee == "BA":
