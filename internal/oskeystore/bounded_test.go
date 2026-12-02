@@ -54,3 +54,48 @@ func TestBoundedRefusesACancelledContext(t *testing.T) {
 		t.Fatalf("err = %v, called = %v", err, called)
 	}
 }
+
+func TestBoundedOwningLetsTheCallerZeroAfterATimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	secret := []byte("secret-value")
+	release := make(chan struct{})
+	seen := make(chan string, 1)
+	_, err := boundedOwning(ctx, secret, func(owned []byte) (struct{}, error) {
+		<-release
+		seen <- string(owned)
+		return struct{}{}, nil
+	}, func(struct{}) {})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	zero(secret)
+	close(release)
+	select {
+	case got := <-seen:
+		if got != "secret-value" {
+			t.Fatalf("the call saw %q after the caller zeroed its buffer", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the call never ran")
+	}
+}
+
+func TestBoundedOwningZeroesItsCopyWhenTheCallEnds(t *testing.T) {
+	var kept []byte
+	_, err := boundedOwning(context.Background(), []byte("abc"), func(owned []byte) (int, error) {
+		kept = owned
+		return 0, nil
+	}, func(int) {})
+	if err != nil || string(kept) != "\x00\x00\x00" {
+		t.Fatalf("err = %v, copy = %q", err, kept)
+	}
+}
+
+func TestBoundedOwningRefusesACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := boundedOwning(ctx, []byte("x"), func([]byte) (int, error) { t.Fatal("ran"); return 0, nil }, func(int) {}); err == nil {
+		t.Fatal("no error")
+	}
+}

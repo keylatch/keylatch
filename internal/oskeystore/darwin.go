@@ -188,7 +188,7 @@ func (s *loginKeychain) Set(ctx context.Context, service, account string, value 
 	if service == ServiceProtectedVaultIdentity {
 		return errors.New("oskeystore: the protected vault identity is only created through the password-on-read store")
 	}
-	_, err := bounded(ctx, func() (struct{}, error) {
+	_, err := boundedOwning(ctx, value, func(value []byte) (struct{}, error) {
 		svc, acct, label := C.CString(service), C.CString(account), C.CString(keychainLabel(service, account))
 		defer C.free(unsafe.Pointer(svc))
 		defer C.free(unsafe.Pointer(acct))

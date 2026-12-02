@@ -1,6 +1,9 @@
 package oskeystore
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // bounded runs a platform call that cannot be cancelled (it may sit on a prompt) and
 // returns when it finishes or ctx ends. A result that arrives after ctx ended goes to discard.
@@ -25,4 +28,19 @@ func bounded[T any](ctx context.Context, call func() (T, error), discard func(T)
 		go func() { discard((<-done).v) }()
 		return none, ctx.Err()
 	}
+}
+
+// boundedOwning is bounded for a call that reads input (a secret to store). The goroutine works on its own
+// copy and zeroes it when the call ends, so the caller may zero input as soon as boundedOwning returns,
+// even after a timeout while the call is still running.
+func boundedOwning[T any](ctx context.Context, input []byte, call func(owned []byte) (T, error), discard func(T)) (T, error) {
+	var none T
+	if err := ctx.Err(); err != nil {
+		return none, err
+	}
+	owned := slices.Clone(input)
+	return bounded(ctx, func() (T, error) {
+		defer zero(owned)
+		return call(owned)
+	}, discard)
 }

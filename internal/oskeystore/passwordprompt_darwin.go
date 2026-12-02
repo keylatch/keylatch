@@ -212,7 +212,7 @@ func (s *passwordPromptKeychain) Set(ctx context.Context, service, account strin
 	if err := checkNames(service, account); err != nil {
 		return err
 	}
-	_, err := bounded(ctx, func() (struct{}, error) {
+	_, err := boundedOwning(ctx, value, func(value []byte) (struct{}, error) {
 		svc, acct, label := C.CString(service), C.CString(account), C.CString(keychainLabel(service, account))
 		defer C.free(unsafe.Pointer(svc))
 		defer C.free(unsafe.Pointer(acct))
