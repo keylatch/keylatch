@@ -29,9 +29,12 @@ func agentJobName(id string) string { return `Global\keylatch-agent-` + id }
 
 // agentJobSDDL makes the service the owner, so no implicit owner right reaches
 // the user or an elevated administrator token, and grants the service and SYSTEM
-// full control and the launching user only the right to assign a process.
+// full control and the launching user only the right to assign a process. A job
+// takes its creator's integrity level, System for the service, and assigning a
+// process is a write the label would refuse a user's medium process, so the
+// job is labelled medium: a process below that still cannot assign.
 func agentJobSDDL(serviceSID, userSID string) string {
-	return fmt.Sprintf("O:%s"+"D:P(A;;GA;;;SY)(A;;GA;;;%s)(A;;0x%x;;;%s)", serviceSID, serviceSID, jobObjectAssignProcess, userSID)
+	return fmt.Sprintf("O:%s"+"D:P(A;;GA;;;SY)(A;;GA;;;%s)(A;;0x%x;;;%s)"+"S:(ML;;NW;;;ME)", serviceSID, serviceSID, jobObjectAssignProcess, userSID)
 }
 
 // newAgentJob creates the named job object of one session. No breakaway flag is
