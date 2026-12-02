@@ -156,7 +156,13 @@ determined same-user process.
   matches the keyring on disk, not that it is authentic: a same-user process that rewrites the keyring, its reference and the item
   together is not detected; a same-user process can still delete the item, which makes the vault
   report the identity as missing. Keylatch does not claim protection against a process that can launch
-  or inject into keylatch.
+  or inject into keylatch. An identity an older release kept in an unprotected item is moved into the
+  protected item only after the vault opened with exactly that value, so a planted value that does
+  not open the vault never becomes protected. After an upgrade changes keylatch's code signature, a
+  background (non-interactive) keychain read may show one macOS "allow access" dialog; if nobody
+  answers, the call gives up when its time limit is reached (60 seconds for the vault identity, 5
+  seconds for each `keylatch doctor` keychain check). Over SSH the read fails at once and says: run
+  this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`.
 
 ## Backends that keep the secrets on this computer
 

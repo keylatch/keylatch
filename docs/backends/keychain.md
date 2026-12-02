@@ -53,7 +53,11 @@ The access list of an item is tied to the code signature of the program that cre
 
 To answer all the prompts in one go, run `keylatch doctor --fix` from Terminal on the Mac. It moves what older releases left under other names, then re-creates every item this binary cannot read without a prompt, so the access list trusts the running binary. Each item can still show one prompt while it is being moved.
 
-The prompts need the macOS login session. Over SSH they cannot appear, so the command fails with a message that says so instead of waiting. Run it from Terminal on the Mac.
+The prompts need the macOS login session. Over SSH they cannot appear, so the command fails at once with a message that says what to do instead of waiting: run this from the macOS login session, or switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`. Both are done at the Mac: moving the key needs the current key first.
+
+### Background reads after an upgrade
+
+After an upgrade changes keylatch's code signature, a background (non-interactive) keychain read, such as the gateway opening the vault, may show one macOS "allow access" dialog. If nobody answers, the call gives up when its time limit is reached: 60 seconds for the vault identity and the file key (`identityStoreTimeout`), and 5 seconds for each `keylatch doctor` keychain check (`keychainBound`), which is then reported as skipped. The keychain call itself cannot be cancelled, so it is abandoned, not stopped; answering the dialog later changes nothing for the command that gave up.
 
 ## Items from older releases
 
