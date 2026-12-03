@@ -92,6 +92,9 @@ func userSpec(lr launchRequest) (Spec, error) {
 	if msg := refuseBrokerState(project); msg != "" {
 		return spec, errors.New(msg)
 	}
+	if msg := refuseDenied(project, spec.Deny); msg != "" {
+		return spec, errors.New(msg)
+	}
 	info, err := os.Stat(project)
 	if err != nil || !info.IsDir() || project == "/" {
 		return spec, fmt.Errorf("%s cannot be the project of a contained run", project)
@@ -113,9 +116,31 @@ func userSpec(lr launchRequest) (Spec, error) {
 		if msg := refuseBrokerState(real); msg != "" {
 			return spec, errors.New(msg)
 		}
+		if msg := refuseDenied(real, spec.Deny); msg != "" {
+			return spec, errors.New(msg)
+		}
 		readOnly = append(readOnly, real)
 	}
 	spec.ReadOnly = readOnly
 	spec.RootDir, spec.EgressDir, spec.EgressFD = lr.RunDir, "", launchEgressFD
 	return spec, nil
+}
+
+// refuseDenied names why a resolved path reaches a path the broker said no run
+// may mount, as that path resolves too: a project or a cache that is a link to
+// ~/.ssh is ~/.ssh.
+func refuseDenied(path string, deny []string) string {
+	for _, d := range deny {
+		if d == "" {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			real = filepath.Clean(d)
+		}
+		if within(path, real) || within(real, path) {
+			return fmt.Sprintf("%s is not available to contained runs (it reaches %s)", path, d)
+		}
+	}
+	return ""
 }

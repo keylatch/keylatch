@@ -287,7 +287,8 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	}
 	vars := s.pathVars(project)
 	policyDeny := expandPaths(dec.FSDeny, vars)
-	for _, d := range s.denyList(policyDeny...) {
+	denied := s.denyList(policyDeny...)
+	for _, d := range denied {
 		if resolved, err := realPath(d); err == nil {
 			d = resolved
 		}
@@ -323,7 +324,7 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	return &containedPlan{
 		tmpl: tmpl, roots: roots, hosts: hosts, project: project, maxRun: maxRun, approval: dec.Approval,
 		spec: contained.Spec{
-			Argv: rr.Command, Project: project, ReadOnly: readOnly, ProjectDev: pdev, ProjectIno: pino,
+			Argv: rr.Command, Project: project, ReadOnly: readOnly, ProjectDev: pdev, ProjectIno: pino, Deny: denied,
 			Limits: runLimits(cc),
 			TTY:    rr.TTY,
 		},

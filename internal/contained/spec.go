@@ -80,6 +80,11 @@ type Spec struct {
 	// the platform has no such identity.
 	ProjectDev uint64 `json:"project_dev,omitempty"`
 	ProjectIno uint64 `json:"project_ino,omitempty"`
+	// Deny lists host paths no run may mount, the caller's credentials among
+	// them. A launcher that resolves the project and the other paths itself
+	// (the broker's helper, which cannot see them beforehand) refuses any that,
+	// once resolved, is, holds or lies below one of them.
+	Deny []string `json:"deny,omitempty"`
 	// ReadOnly and ReadWrite are further host paths that appear at the same
 	// path inside the sandbox. Paths that do not exist are skipped.
 	ReadOnly  []string `json:"read_only,omitempty"`

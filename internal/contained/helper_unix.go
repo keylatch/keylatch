@@ -460,7 +460,7 @@ func spawnLauncher(self string) func(launchRequest, [3]*os.File, []*os.File) (*l
 
 // refuseBrokerPaths names why a spec asks to mount what is the broker's.
 func refuseBrokerPaths(spec Spec) string {
-	list := append([]string{spec.Project, spec.Dir}, spec.ReadOnly...)
+	list := append([]string{spec.Project, spec.Dir, spec.Home}, spec.ReadOnly...)
 	list = append(list, spec.ReadWrite...)
 	for _, p := range list {
 		if p == "" {

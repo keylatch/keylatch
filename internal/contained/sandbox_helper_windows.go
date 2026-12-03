@@ -13,6 +13,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/keylatch/keylatch/internal/paths"
+
 	"github.com/keylatch/keylatch/internal/winpipe"
 )
 
@@ -322,20 +324,31 @@ func userPaths(as account, spec Spec) (Spec, string, error) {
 		if owner, _, err := sd.Owner(); err != nil || !owner.Equals(as.user) {
 			return fmt.Errorf("%s is not owned by you, and a contained run uses only a project its user owns", project)
 		}
+		forbidden := append(append([]string(nil), spec.Deny...), paths.BrokerStateRoots()...)
+		if msg := refuseReached(project, forbidden); msg != "" {
+			return errors.New(msg)
+		}
 		if spec.Dir == "" || spec.Dir == spec.Project {
 			spec.Dir = project
 		}
 		spec.Project = project
+		var refused string
 		resolve := func(list []string) []string {
 			var out []string
 			for _, p := range list {
 				if real, err := filepath.EvalSymlinks(p); err == nil {
+					if msg := refuseReached(real, forbidden); msg != "" {
+						refused = msg
+					}
 					out = append(out, real)
 				}
 			}
 			return out
 		}
 		spec.ReadOnly, spec.ReadWrite = resolve(spec.ReadOnly), resolve(spec.ReadWrite)
+		if refused != "" {
+			return errors.New(refused)
+		}
 		if target, err = lookPathIn(spec.Env, spec.Argv[0], []string{".exe", ".com"}); err != nil {
 			return err
 		}
@@ -347,4 +360,29 @@ func userPaths(as account, spec Spec) (Spec, string, error) {
 		return nil
 	})
 	return spec, target, err
+}
+
+// refuseReached names why a resolved path is, holds or lies below one of the
+// paths no run may mount, as those resolve too: a project or a cache that is a
+// link, a junction included, to one of them is that path. Windows ignores case.
+func refuseReached(path string, forbidden []string) string {
+	for _, d := range forbidden {
+		if d == "" {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			real = filepath.Clean(d)
+		}
+		if windowsWithin(path, real) || windowsWithin(real, path) {
+			return fmt.Sprintf("%s is not available to contained runs (it reaches %s)", path, d)
+		}
+	}
+	return ""
+}
+
+// windowsWithin reports whether path is dir or below it, ignoring case.
+func windowsWithin(path, dir string) bool {
+	path, dir = strings.ToLower(filepath.Clean(path)), strings.ToLower(filepath.Clean(dir))
+	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, `\`)+`\`)
 }

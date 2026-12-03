@@ -121,3 +121,34 @@ func TestRemoteKillEndsTheRun(t *testing.T) {
 		return true
 	}, 10*time.Second, 50*time.Millisecond, "a killed run's directory is removed")
 }
+
+// A project or a cache that is a link to a path the broker said no run may mount
+// is that path once resolved, and refused.
+func TestUserSpecRefusesWhatReachesTheCallersDenyList(t *testing.T) {
+	me := uint32(os.Getuid()) //nolint:gosec // G115: a uid fits
+	home := t.TempDir()
+	ssh := filepath.Join(home, ".ssh")
+	require.NoError(t, os.Mkdir(ssh, 0o700))
+	project := t.TempDir()
+	lr := launchRequest{UID: me, RunDir: t.TempDir(), Spec: Spec{Argv: []string{"true"}, Env: []string{"A=b"}, Project: project, Deny: []string{ssh}}}
+	_, err := userSpec(lr)
+	require.NoError(t, err)
+
+	link := filepath.Join(t.TempDir(), "p")
+	require.NoError(t, os.Symlink(ssh, link))
+	for name, mutate := range map[string]func(*launchRequest){
+		"a project that is a link to ~/.ssh":    func(lr *launchRequest) { lr.Spec.Project = link },
+		"the home that holds ~/.ssh":            func(lr *launchRequest) { lr.Spec.Project = home },
+		"a cache that is a link to ~/.ssh":      func(lr *launchRequest) { lr.Spec.ReadOnly = []string{link} },
+		"a project below ~/.ssh":                func(lr *launchRequest) { lr.Spec.Project = filepath.Join(ssh) },
+		"a cache inside ~/.ssh by its own name": func(lr *launchRequest) { lr.Spec.ReadOnly = []string{ssh} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := lr
+			bad.Spec.ReadOnly = nil
+			mutate(&bad)
+			_, err := userSpec(bad)
+			assert.ErrorContains(t, err, "not available to contained runs")
+		})
+	}
+}
