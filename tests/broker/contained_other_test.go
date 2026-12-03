@@ -1,4 +1,4 @@
-//go:build broker && (darwin || windows)
+//go:build broker && windows
 
 package broker_test
 

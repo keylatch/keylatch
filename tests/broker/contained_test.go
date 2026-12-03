@@ -85,8 +85,8 @@ func startUpstream(t *testing.T, host string) *upstreamServer {
 // records the header it receives: it must be the stored value, exactly, while
 // the child saw only the placeholder.
 func TestPlatformsContainedRun(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("only Linux has a contained runtime under the broker; TestPlatformsContainedIsRefusedWithoutAHelper covers the other platforms")
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no contained runtime under the broker; TestPlatformsContainedIsRefusedWithoutAHelper covers it")
 	}
 	b := brokertest.Setup(t)
 	upstream := startUpstream(t, boundHost)
@@ -160,10 +160,15 @@ func TestPlatformsContainedRun(t *testing.T) {
 		if len(ports) != 2 {
 			t.Fatalf("the runs reported proxies %v", ports)
 		}
-		// Each sandbox has a network namespace of its own, so both use the same
-		// address there.
-		if ports[0] != ports[1] {
+		// A Linux sandbox has a network namespace of its own, so both use the same
+		// address there; Seatbelt has none, and each run's forwarder holds a
+		// loopback port of its own.
+		same := ports[0] == ports[1]
+		if runtime.GOOS == "linux" && !same {
 			t.Fatalf("the sandboxes' forwarders are at %v; each should be inside its own namespace at one address", ports)
+		}
+		if runtime.GOOS != "linux" && same {
+			t.Fatalf("both sandboxes' forwarders are at %v; each run needs a loopback port of its own", ports)
 		}
 	})
 }

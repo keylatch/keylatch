@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -204,6 +205,10 @@ func TestPartitionContainedRefusesTheBrokersState(t *testing.T) {
 
 // The sandbox helper starts runs for the accounts the broker serves and no others.
 func TestSandboxHelperRangeIsTheBrokersRange(t *testing.T) {
-	assert.Equal(t, DefaultMinUID, contained.MinUserUID)
+	first := DefaultMinUID
+	if runtime.GOOS == "darwin" {
+		first = MacFirstUserUID
+	}
+	assert.Equal(t, first, contained.MinUserUID)
 	assert.Equal(t, DefaultMaxUID, contained.MaxUserUID)
 }

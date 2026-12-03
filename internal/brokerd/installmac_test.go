@@ -31,6 +31,9 @@ func (f *fakeStore) Create(io.Reader) (bool, error) {
 	return f.created, f.err
 }
 
+// macGroupRead is the command that reads the broker group's number.
+const macGroupRead = "dscl . -read /Groups/_keylatch PrimaryGroupID"
+
 func macInstaller(t *testing.T, run Runner, store *fakeStore) *MacInstaller {
 	t.Helper()
 	// Unless a test scripts one, no earlier install left a root in the System
@@ -45,6 +48,13 @@ func macInstaller(t *testing.T, run Runner, store *fakeStore) *MacInstaller {
 				sr.fail = map[string]error{}
 			}
 			sr.fail["security find-generic-password"] = errScript
+		}
+		// Unless a test scripts one, the broker's group is the first free id.
+		if _, ok := sr.out[macGroupRead]; !ok {
+			if sr.out == nil {
+				sr.out = map[string]string{}
+			}
+			sr.out[macGroupRead] = "PrimaryGroupID: 303\n"
 		}
 	}
 	root := t.TempDir()
@@ -89,6 +99,7 @@ func TestMacInstallFreshHost(t *testing.T) {
 		"launchctl enable system/dev.keylatch.broker",
 		"security authorizationdb write dev.keylatch.presence",
 		"launchctl bootstrap system " + filepath.Join(in.Root, macAuthzPlist),
+		"launchctl bootstrap system " + filepath.Join(in.Root, macSandboxPlist),
 	} {
 		if !run.called(want) {
 			t.Errorf("missing command %q in %v", want, run.calls)
@@ -122,10 +133,17 @@ func TestMacInstallFreshHost(t *testing.T) {
 	if run.called("launchctl kickstart") {
 		t.Error("a fresh install kicked a daemon that was not loaded")
 	}
-	for _, rel := range []string{macDaemonPlist, macAuthzPlist} {
+	for _, rel := range []string{macDaemonPlist, macAuthzPlist, macSandboxPlist} {
 		if _, err := os.Stat(filepath.Join(in.Root, rel)); err != nil {
 			t.Errorf("%s was not installed: %v", rel, err)
 		}
+	}
+	sandbox, err := os.ReadFile(filepath.Join(in.Root, macSandboxPlist))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := string(sandbox); strings.Contains(body, macBrokerGIDToken) || !strings.Contains(body, "<key>SockPathGroup</key>\n      <integer>303</integer>") {
+		t.Errorf("the sandbox helper's socket is not given to the broker's group:\n%s", body)
 	}
 	info, err := os.Stat(filepath.Join(in.Root, macStateDir, "run"))
 	if err != nil || !info.IsDir() {
@@ -145,6 +163,7 @@ func TestMacInstallIsRepeatable(t *testing.T) {
 	if _, err := in.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	run.calls = nil
 	res, err := in.Install(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -155,8 +174,40 @@ func TestMacInstallIsRepeatable(t *testing.T) {
 	if run.called("dscl . -create") {
 		t.Fatal("an existing account was recreated")
 	}
-	if !run.called("launchctl kickstart -k system/dev.keylatch.broker") || run.called("launchctl bootstrap") {
-		t.Fatalf("a loaded daemon must be restarted, not bootstrapped again: %v", run.calls)
+	if !run.called("launchctl kickstart -k system/dev.keylatch.broker") || run.called("launchctl bootstrap") || run.called("launchctl bootout") {
+		t.Fatalf("a loaded daemon must be restarted, not bootstrapped again, and an unchanged sandbox helper left alone: %v", run.calls)
+	}
+}
+
+// A sandbox helper loaded from a property list that has changed is loaded again:
+// launchd keeps the owner and mode of the socket it read, and a group that was
+// recreated under another id would otherwise leave the broker locked out.
+func TestMacInstallReloadsASandboxHelperWhoseListChanged(t *testing.T) {
+	run := &scriptRunner{}
+	in := macInstaller(t, run, &fakeStore{exists: true})
+	if _, err := in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	run.out[macGroupRead] = "PrimaryGroupID: 304\n"
+	res, err := in.Install(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(res.Written, macSandboxPlist) || slices.Contains(res.Written, macDaemonPlist) {
+		t.Fatalf("written = %v, want only the sandbox helper's list", res.Written)
+	}
+	unload, load := -1, -1
+	for i, c := range run.calls {
+		switch c {
+		case "launchctl bootout system/dev.keylatch.sandbox":
+			unload = i
+		case "launchctl bootstrap system " + filepath.Join(in.Root, macSandboxPlist):
+			load = i
+		}
+	}
+	if unload < 0 || load < unload {
+		t.Fatalf("the helper was not unloaded and then loaded: %v", run.calls)
 	}
 }
 
@@ -197,6 +248,25 @@ func TestMacInstallRefusals(t *testing.T) {
 	in.Own = func(string) error { return errScript }
 	if _, err := in.Install(context.Background()); !errors.Is(err, errScript) {
 		t.Fatalf("a failed hand-over = %v", err)
+	}
+
+	in = macInstaller(t, &scriptRunner{fail: map[string]error{macGroupRead: errScript}}, &fakeStore{})
+	if _, err := in.Install(context.Background()); !errors.Is(err, errScript) {
+		t.Fatalf("an unreadable broker group = %v", err)
+	}
+
+	for name, out := range map[string]string{"no id": "", "root's group": "PrimaryGroupID: 0\n", "not a number": "PrimaryGroupID: x\n"} {
+		in = macInstaller(t, &scriptRunner{out: map[string]string{macGroupRead: out}}, &fakeStore{})
+		if _, err := in.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "no usable id") {
+			t.Fatalf("a broker group with %s = %v", name, err)
+		}
+	}
+
+	run := &scriptRunner{fail: map[string]error{"launchctl print": errScript}}
+	in = macInstaller(t, run, &fakeStore{})
+	run.fail["launchctl bootstrap system "+filepath.Join(in.Root, macSandboxPlist)] = errScript
+	if _, err := in.Install(context.Background()); !errors.Is(err, errScript) {
+		t.Fatalf("a failed load of the sandbox helper = %v", err)
 	}
 
 	in = macInstaller(t, &scriptRunner{fail: map[string]error{"launchctl enable": errScript}}, &fakeStore{})
@@ -358,5 +428,42 @@ func TestMacPresenceHelperIsOnDemandAndRoot(t *testing.T) {
 	}
 	if len(MacUninstallCommands()) == 0 {
 		t.Fatal("no uninstall commands")
+	}
+}
+
+// The sandbox helper runs as root, only on demand, and its socket is closed to
+// every account but the broker's group.
+func TestMacSandboxHelperIsOnDemandRootAndItsSocketIsTheBrokersGroups(t *testing.T) {
+	b, err := macospkg.Files.ReadFile("dev.keylatch.sandbox.plist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.ReplaceAll(string(b), "\r\n", "\n")
+	for _, want := range []string{
+		"<key>Label</key>\n  <string>" + MacSandboxLabel + "</string>",
+		"<string>/usr/local/libexec/keylatch/keylatch</string>",
+		"<string>keylatch-sandbox-helper</string>",
+		"<string>/var/run/dev.keylatch.sandbox.sock</string>",
+		"<key>SockPathOwner</key>\n      <integer>0</integer>",
+		"<key>SockPathGroup</key>\n      <integer>" + macBrokerGIDToken + "</integer>",
+		"<key>SockPathMode</key>\n      <integer>432</integer>",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("sandbox helper plist lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"UserName", "KeepAlive", "RunAtLoad", "EnvironmentVariables"} {
+		if strings.Contains(strings.ReplaceAll(s, "No RunAtLoad and no KeepAlive", ""), "<key>"+banned+"</key>") {
+			t.Errorf("sandbox helper plist sets %s: it must run as root and only on demand", banned)
+		}
+	}
+}
+
+func TestMacUninstallRemovesTheSandboxHelper(t *testing.T) {
+	cmds := MacUninstallCommands()
+	for _, want := range []string{"launchctl bootout system/dev.keylatch.sandbox", "rm /" + macSandboxPlist} {
+		if !slices.Contains(cmds, want) {
+			t.Errorf("uninstall lacks %q: %v", want, cmds)
+		}
 	}
 }

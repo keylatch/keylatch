@@ -12,8 +12,10 @@ type Native struct {
 	Cgroups bool
 }
 
-// MaybeRun never runs a helper: nothing re-executes the binary off Linux.
-func MaybeRun() bool { return false }
+// MaybeRun runs the sandbox helper or its launcher when the process was started
+// as one and never returns in that case. Otherwise it returns false at once.
+// Only macOS has them off Linux; nothing else re-executes the binary.
+func MaybeRun() bool { return runAsHelper() }
 
 // ListenProxy opens the forwarder's listener on a free loopback port, so runs
 // do not share one.

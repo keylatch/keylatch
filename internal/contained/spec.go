@@ -30,10 +30,8 @@ const (
 	// EgressSocket is the file name of the daemon's egress socket inside the
 	// directory Spec.EgressDir.
 	EgressSocket = "egress.sock"
-	// MinUserUID and MaxUserUID bound the accounts a run may be started as by a
-	// launcher that switches accounts, the range the broker serves
-	// (brokerd.DefaultMinUID and DefaultMaxUID).
-	MinUserUID = 1000
+	// MaxUserUID is the highest account a launcher that switches accounts starts
+	// a run as (brokerd.DefaultMaxUID); MinUserUID, per platform, the lowest.
 	MaxUserUID = 60000
 	// EgressMount is where Spec.EgressDir appears inside the sandbox.
 	EgressMount = "/run/keylatch"
@@ -128,7 +126,11 @@ type Spec struct {
 }
 
 // Validate checks a Spec and fills in its defaults.
-func (s *Spec) Validate() error {
+func (s *Spec) Validate() error { return s.validate(true) }
+
+// validate is Validate; needEgress is false for a run whose egress is not the
+// concern of the process that starts the sandbox: its forwarder is in the broker.
+func (s *Spec) validate(needEgress bool) error {
 	if len(s.Argv) == 0 || s.Argv[0] == "" {
 		return errors.New("contained: a command is required")
 	}
@@ -149,7 +151,7 @@ func (s *Spec) Validate() error {
 		return errors.New("contained: the egress is either a directory or a descriptor")
 	case s.EgressFD < 0:
 		return errors.New("contained: the egress descriptor is invalid")
-	case s.EgressFD == 0:
+	case s.EgressFD == 0 && needEgress:
 		required["egress directory"] = s.EgressDir
 	}
 	for label, p := range required {

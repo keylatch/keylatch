@@ -12,14 +12,14 @@ import (
 )
 
 // ProjectDir returns a new empty directory for a contained run's project. On
-// Linux it is under the user's home, which only the user can enter: the run is
-// started as the user, so that is where a project lives. macOS and Windows have
-// no contained run through the broker; they get a shared directory the user
+// Linux and macOS it is under the user's home, which only the user can enter:
+// the run is started as the user, so that is where a project lives. Windows has
+// no contained run through the broker; it gets a shared directory the user
 // owns.
 func (b *Broker) ProjectDir(t *testing.T) string {
 	t.Helper()
 	name := "kltest-project-" + newPassword()[:8]
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS != "windows" {
 		dir := b.User.Home + "/" + name
 		if res := b.AsUser(t, "mkdir", "-m", "700", dir); res.Code != 0 {
 			t.Fatalf("create %s: %s", dir, res.Output())
@@ -27,20 +27,9 @@ func (b *Broker) ProjectDir(t *testing.T) string {
 		t.Cleanup(func() { _ = b.User.runAsQuiet("rm", "-rf", dir) })
 		return dir
 	}
-	var dir string
-	var cmds [][]string
-	switch runtime.GOOS {
-	case "windows":
-		dir = filepath.Join(`C:\Users\Public`, name)
-		cmds = [][]string{{"cmd", "/c", "mkdir", dir}, {"icacls", dir, "/grant", "*S-1-1-0:(OI)(CI)F"}, {"icacls", dir, "/setowner", b.User.Name}}
-	default:
-		dir = "/Users/Shared/" + name
-		cmds = [][]string{{"mkdir", dir}, {"chmod", "777", dir}, {"chown", b.User.Name, dir}}
-	}
-	remove := []string{"rm", "-rf", dir}
-	if runtime.GOOS == "windows" {
-		remove = []string{"cmd", "/c", "rmdir", "/s", "/q", dir}
-	}
+	dir := filepath.Join(`C:\Users\Public`, name)
+	cmds := [][]string{{"cmd", "/c", "mkdir", dir}, {"icacls", dir, "/grant", "*S-1-1-0:(OI)(CI)F"}, {"icacls", dir, "/setowner", b.User.Name}}
+	remove := []string{"cmd", "/c", "rmdir", "/s", "/q", dir}
 	t.Cleanup(func() { _, _ = priv(remove[0], remove[1:]...) })
 	for _, c := range cmds {
 		if res, err := priv(c[0], c[1:]...); err != nil || res.Code != 0 {
