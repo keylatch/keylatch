@@ -104,12 +104,17 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", spec.ProxyPort))
+	l, err := proxyListener(spec)
 	if err != nil {
-		return nil, fmt.Errorf("contained: the proxy port %d is in use: %w", spec.ProxyPort, err)
+		return nil, err
 	}
 	egress := filepath.Join(spec.EgressDir, EgressSocket)
-	go Forward(l, func() (net.Conn, error) { return net.Dial("unix", egress) })
+	dial := func() (net.Conn, error) { return net.Dial("unix", egress) }
+	if spec.ProxyToken != "" {
+		go ForwardAuthenticated(l, dial, spec.ProxyToken)
+	} else {
+		go Forward(l, dial)
+	}
 
 	var undo []func()
 	cleanup := func() {
@@ -309,10 +314,18 @@ func dropAppContainer(name string) {
 	}
 }
 
+// loopbackMu serialises the machine's one loopback exemption list: it is read,
+// extended and written back whole, so two runs doing that at once would drop
+// each other's entries.
+var loopbackMu sync.Mutex
+
 // exemptLoopback lets the AppContainer reach 127.0.0.1, which is blocked for
 // every AppContainer by default. The system keeps one list of exempt
-// containers, so the list is read, extended and written back.
+// containers, so the list is read, extended and written back under loopbackMu;
+// entries of other applications are always kept.
 func exemptLoopback(sid *windows.SID, undo *[]func()) error {
+	loopbackMu.Lock()
+	defer loopbackMu.Unlock()
 	list, err := loopbackExempt()
 	if err != nil {
 		return err
@@ -321,6 +334,8 @@ func exemptLoopback(sid *windows.SID, undo *[]func()) error {
 		return err
 	}
 	*undo = append(*undo, func() {
+		loopbackMu.Lock()
+		defer loopbackMu.Unlock()
 		cur, err := loopbackExempt()
 		if err != nil {
 			return

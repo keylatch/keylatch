@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -30,6 +29,9 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if spec.TTY != nil {
 		return nil, errors.New("contained: terminal runs are not supported on macOS")
 	}
+	if dev, ino := FileIdentity(spec.Project); spec.ProjectIno != 0 && (dev != spec.ProjectDev || ino != spec.ProjectIno) {
+		return nil, errors.New("contained: the project changed after it was checked")
+	}
 	home, tmp := hostDirs(spec)
 	for _, d := range []string{home, tmp} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -53,12 +55,17 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", spec.ProxyPort))
+	l, err := proxyListener(spec)
 	if err != nil {
-		return nil, fmt.Errorf("contained: the proxy port %d is in use: %w", spec.ProxyPort, err)
+		return nil, err
 	}
 	egress := filepath.Join(spec.EgressDir, EgressSocket)
-	go Forward(l, func() (net.Conn, error) { return net.Dial("unix", egress) })
+	dial := func() (net.Conn, error) { return net.Dial("unix", egress) }
+	if spec.ProxyToken != "" {
+		go ForwardAuthenticated(l, dial, spec.ProxyToken)
+	} else {
+		go Forward(l, dial)
+	}
 
 	cmd := exec.Command(sandboxExec, sandboxExecArgs(profile, target, spec.Argv)...) //nolint:gosec // G204: the sandbox binary is fixed, the target is the caller's command
 	cmd.Env, cmd.Dir = env, spec.Dir

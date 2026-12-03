@@ -40,8 +40,36 @@ type child struct {
 	once   sync.Once
 }
 
+// inheritedEgressFD is where an inherited connection factory appears in the
+// sandbox's init: after the descriptor that carries the configuration.
+const inheritedEgressFD = 4
+
+// Inherited are the descriptors of a run whose streams and egress were made by
+// another process, which the launcher hands to the sandbox as they are. The
+// caller keeps ownership and closes them once Start has returned.
+type Inherited struct {
+	Stdin, Stdout, Stderr *os.File
+	// Egress is the connection factory; the spec names it by EgressFD.
+	Egress *os.File
+}
+
 // Start launches spec in a new sandbox.
-func (n *Native) Start(spec Spec) (_ Child, retErr error) {
+func (n *Native) Start(spec Spec) (Child, error) { return n.start(spec, nil) }
+
+// StartInherited launches spec in a new sandbox with the streams and the
+// egress factory the caller already holds. The spec's EgressFD must be 4. A run
+// with a terminal gets the terminal as its controlling one from Stdin.
+func (n *Native) StartInherited(spec Spec, in Inherited) (Child, error) {
+	if spec.EgressFD != inheritedEgressFD {
+		return nil, fmt.Errorf("contained: an inherited egress is descriptor %d in the sandbox", inheritedEgressFD)
+	}
+	if in.Stdin == nil || in.Stdout == nil || in.Stderr == nil || in.Egress == nil {
+		return nil, errors.New("contained: an inherited run needs its streams and its egress")
+	}
+	return n.start(spec, &in)
+}
+
+func (n *Native) start(spec Spec, in *Inherited) (_ Child, retErr error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
 	}
@@ -76,10 +104,18 @@ func (n *Native) Start(spec Spec) (_ Child, retErr error) {
 			}
 		}
 	}
-	closers, err := c.wireStdio(cmd, spec)
-	if err != nil {
-		c.cleanup()
-		return nil, err
+	var closers fdSet
+	if in != nil {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = in.Stdin, in.Stdout, in.Stderr
+		if spec.TTY != nil {
+			cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty, cmd.SysProcAttr.Ctty = true, true, 0
+		}
+	} else {
+		var err error
+		if closers, err = c.wireStdio(cmd, spec); err != nil {
+			c.cleanup()
+			return nil, err
+		}
 	}
 	cfgR, cfgW, err := os.Pipe()
 	if err != nil {
@@ -88,6 +124,9 @@ func (n *Native) Start(spec Spec) (_ Child, retErr error) {
 		return nil, err
 	}
 	cmd.ExtraFiles = []*os.File{cfgR}
+	if in != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, in.Egress)
+	}
 	c.cmd = cmd
 
 	started := make(chan error, 1)
@@ -136,16 +175,23 @@ func (s fdSet) close() {
 	}
 }
 
-func (c *child) wireStdio(cmd *exec.Cmd, spec Spec) (fdSet, error) {
-	if spec.TTY != nil {
-		master, slave, err := openPTY(*spec.TTY)
+// streamSet is the three standard streams of a run: the sandbox's ends and the
+// ends the daemon keeps.
+type streamSet struct {
+	childIn, childOut, childErr *os.File
+	stdin                       io.WriteCloser
+	stdout, stderr              io.Reader
+	master                      *os.File
+}
+
+// openStreams makes the pipes of a run, or its pseudo-terminal.
+func openStreams(tty *Winsize) (*streamSet, error) {
+	if tty != nil {
+		master, slave, err := openPTY(*tty)
 		if err != nil {
 			return nil, err
 		}
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-		cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty, cmd.SysProcAttr.Ctty = true, true, 0
-		c.master, c.stdin, c.stdout = master, keepOpen{master}, ptyReader{master}
-		return fdSet{slave}, nil
+		return &streamSet{childIn: slave, childOut: slave, childErr: slave, master: master, stdin: keepOpen{master}, stdout: ptyReader{master}}, nil
 	}
 	inR, inW, err := os.Pipe()
 	if err != nil {
@@ -164,9 +210,37 @@ func (c *child) wireStdio(cmd *exec.Cmd, spec Spec) (fdSet, error) {
 		}
 		return nil, err
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	c.stdin, c.stdout, c.stderr = inW, outR, errR
-	return fdSet{inR, outW, errW}, nil
+	return &streamSet{childIn: inR, childOut: outW, childErr: errW, stdin: inW, stdout: outR, stderr: errR}, nil
+}
+
+// childEnds are the descriptors the daemon closes once the sandbox holds them.
+func (s *streamSet) childEnds() fdSet {
+	if s.master != nil {
+		return fdSet{s.childIn}
+	}
+	return fdSet{s.childIn, s.childOut, s.childErr}
+}
+
+// closeParent releases the daemon's ends of a run that did not start.
+func (s *streamSet) closeParent() {
+	for _, c := range []any{s.stdin, s.stdout, s.stderr, s.master} {
+		if cl, ok := c.(io.Closer); ok {
+			_ = cl.Close()
+		}
+	}
+}
+
+func (c *child) wireStdio(cmd *exec.Cmd, spec Spec) (fdSet, error) {
+	ss, err := openStreams(spec.TTY)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = ss.childIn, ss.childOut, ss.childErr
+	if spec.TTY != nil {
+		cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty, cmd.SysProcAttr.Ctty = true, true, 0
+	}
+	c.master, c.stdin, c.stdout, c.stderr = ss.master, ss.stdin, ss.stdout, ss.stderr
+	return ss.childEnds(), nil
 }
 
 func exitStatus(err error) (int, error) {

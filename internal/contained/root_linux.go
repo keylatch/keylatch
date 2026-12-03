@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -40,7 +41,10 @@ var readOnlyProc = []string{"sys", "sysrq-trigger", "irq", "bus"}
 // new root. The mounts and the Landlock rules are both built from it.
 func sandboxPaths(s Spec) (ro, rw []string) {
 	ro = append(ro, systemDirs...)
-	ro = append(ro, "/etc", EgressMount)
+	ro = append(ro, "/etc")
+	if s.EgressDir != "" {
+		ro = append(ro, EgressMount)
+	}
 	ro = append(ro, s.ReadOnly...)
 	rw = append(rw, s.Project, s.Home, "/tmp", "/dev", "/proc")
 	rw = append(rw, s.ReadWrite...)
@@ -195,7 +199,9 @@ func setupRoot(sys sysCalls, spec Spec, helper string) error {
 	for _, p := range spec.ReadOnly {
 		add(p, p, false, true)
 	}
-	add(spec.EgressDir, EgressMount, false, false)
+	if spec.EgressDir != "" {
+		add(spec.EgressDir, EgressMount, false, false)
+	}
 	add(spec.Project, spec.Project, true, false)
 	for _, p := range spec.ReadWrite {
 		add(p, p, true, true)
@@ -207,6 +213,11 @@ func setupRoot(sys sysCalls, spec Spec, helper string) error {
 	for _, m := range binds {
 		if err := b.bind(m.src, m.dst, m.rw, m.optional); err != nil {
 			return err
+		}
+		if m.dst == spec.Project && spec.ProjectIno != 0 {
+			if err := verifyIdentity(sys, b.at(m.dst), spec.ProjectDev, spec.ProjectIno); err != nil {
+				return err
+			}
 		}
 	}
 	if err := b.devices(); err != nil {
@@ -260,6 +271,24 @@ func pivot(sys sysCalls, root string) error {
 		} else {
 			_ = sys.Mount("/dev/null", p, "", unix.MS_BIND, "")
 		}
+	}
+	return nil
+}
+
+// verifyIdentity fails unless the directory at path, as mounted, is the one the
+// caller checked: the project may have been replaced by a link between the check
+// and the bind.
+func verifyIdentity(sys sysCalls, path string, dev, ino uint64) error {
+	info, err := sys.Lstat(path)
+	if err != nil {
+		return err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	if uint64(st.Dev) != dev || uint64(st.Ino) != ino { //nolint:gosec // G115: widened or kept
+		return fmt.Errorf("the project changed after it was checked, and is not mounted")
 	}
 	return nil
 }
