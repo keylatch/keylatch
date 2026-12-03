@@ -56,6 +56,9 @@ type ContainedConfig struct {
 	// Without one the contained runtime is refused: the deny list and a policy's
 	// ~ are that account's, and are never guessed from the daemon's own.
 	Home string
+	// NoLimits is set by a daemon whose launcher cannot apply per-run limits
+	// (memory, processes); they are then left out of the plan and the approval.
+	NoLimits bool
 	// CallerPaths is set by a daemon that starts the sandbox as the caller
 	// through a launcher of its own (the broker), whose files it cannot open. It
 	// names the project and the caches by path, checks them against the deny
@@ -321,10 +324,20 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 		tmpl: tmpl, roots: roots, hosts: hosts, project: project, maxRun: maxRun, approval: dec.Approval,
 		spec: contained.Spec{
 			Argv: rr.Command, Project: project, ReadOnly: readOnly, ProjectDev: pdev, ProjectIno: pino,
-			Limits: contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024},
+			Limits: runLimits(cc),
 			TTY:    rr.TTY,
 		},
 	}, nil
+}
+
+// runLimits are the limits a run is given, or none where the launcher cannot
+// apply them: a limit that is not applied must not appear in the plan or the
+// approval that says what the run gets.
+func runLimits(cc *ContainedConfig) contained.Limits {
+	if cc.NoLimits {
+		return contained.Limits{}
+	}
+	return contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024}
 }
 
 // readOnlyPaths is the daemon's list of toolchain caches plus the policy's read

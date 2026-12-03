@@ -1500,3 +1500,20 @@ func TestContainedRunNamesTheCallersFilesByPath(t *testing.T) {
 		})
 	}
 }
+
+// A launcher that cannot apply limits is not promised any: the plan, and so the
+// approval it hashes, leaves them out.
+func TestContainedRunLeavesOutLimitsALauncherCannotApply(t *testing.T) {
+	limited := newContainedWorld(t)
+	require.True(t, limited.runRaw(limited.request("true"), nil).first.OK)
+	assert.NotZero(t, limited.launcher.spec().Limits)
+
+	free := newContainedWorld(t)
+	free.srv.cfg.Contained.NoLimits = true
+	require.True(t, free.runRaw(free.request("true"), nil).first.OK)
+	assert.Zero(t, free.launcher.spec().Limits)
+
+	a := &containedPlan{spec: contained.Spec{Argv: []string{"x"}, Limits: runLimits(limited.srv.cfg.Contained)}}
+	b := &containedPlan{spec: contained.Spec{Argv: []string{"x"}, Limits: runLimits(free.srv.cfg.Contained)}}
+	assert.NotEqual(t, planDigest(a), planDigest(b))
+}

@@ -12,3 +12,6 @@ const containedUnsupported = "the system broker does not serve the contained run
 func containedLauncher(string) (launcher contained.Launcher, report func() contained.Report, supported bool) {
 	return nil, nil, false
 }
+
+// runLimitsUnavailable is true where the helper cannot apply per-run limits.
+const runLimitsUnavailable = true

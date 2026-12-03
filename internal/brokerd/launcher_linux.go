@@ -15,3 +15,6 @@ const containedUnsupported = ""
 func containedLauncher(string) (launcher contained.Launcher, report func() contained.Report, supported bool) {
 	return &contained.Remote{Socket: SandboxSocket}, nil, true
 }
+
+// runLimitsUnavailable is true where the helper cannot apply per-run limits.
+const runLimitsUnavailable = true

@@ -13,3 +13,6 @@ const containedUnsupported = ""
 func containedLauncher(string) (launcher contained.Launcher, report func() contained.Report, supported bool) {
 	return newSandboxLauncher(), nil, true
 }
+
+// runLimitsUnavailable is true where the helper cannot apply per-run limits.
+const runLimitsUnavailable = false

@@ -79,6 +79,7 @@ func (s *Server) containedConfig(uid uint32, resolver storeResolver) *control.Co
 		Home:          home,
 		DenyPaths:     append(paths.BrokerStateRoots(), s.cfg.StateRoot),
 		CallerPaths:   true,
+		NoLimits:      runLimitsUnavailable,
 		ReadOnly:      contained.ToolchainCaches(home),
 		Dial:          s.upstream.Dial,
 		UpstreamRoots: s.upstream.Roots,

@@ -39,6 +39,9 @@ PrivateDevices=yes
 ProtectKernelModules=yes
 ProtectClock=yes
 ProtectControlGroups=yes
+# What a root process that can become any user could read of the host's secrets
+# and the broker's: its own view has none of them.
+InaccessiblePaths=-/root -/etc/keylatch -/var/lib/keylatch -/run/keylatch -/var/lib/systemd -/etc/ssh
 # The sandbox mounts a procfs of its own, which the kernel allows only when
 # nothing is mounted over files of /proc in the mount namespace it starts from.
 # ProtectKernelTunables, ProtectKernelLogs, ProcSubset and ProtectHostname would
@@ -59,6 +62,11 @@ MemoryDenyWriteExecute=no
 SystemCallArchitectures=native
 SystemCallFilter=@system-service @mount @sandbox sethostname
 LimitCORE=0
+
+# Per-run limits are not applied (the launcher cannot create a cgroup of its
+# own); every run and the helper share these.
+TasksMax=8192
+MemoryMax=75%
 
 # The socket to the broker, and loopback and netlink inside the sandbox.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

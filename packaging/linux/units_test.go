@@ -95,6 +95,9 @@ func TestSandboxHelperHoldsOnlyTheCapabilitiesToSwitchAccounts(t *testing.T) {
 		"SystemCallFilter":        "@system-service @mount @sandbox sethostname",
 		"RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6 AF_NETLINK",
 		"MemoryDenyWriteExecute":  "no",
+		"InaccessiblePaths":       "-/root -/etc/keylatch -/var/lib/keylatch -/run/keylatch -/var/lib/systemd -/etc/ssh",
+		"TasksMax":                "8192",
+		"MemoryMax":               "75%",
 	} {
 		if got := svc[k]; len(got) != 1 || got[0] != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
