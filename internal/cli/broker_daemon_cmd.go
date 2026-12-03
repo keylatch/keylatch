@@ -118,7 +118,8 @@ need your account password or Touch ID, every time.
 
 Windows: the keylatch broker service (NT SERVICE\keylatch), the state directory with a
 service-only ACL, a device root sealed by a CNG key, the named pipe, and the
-on-demand keylatch-prompt service that shows the password prompt. Run it
+on-demand keylatch-prompt service that shows the password prompt and the
+on-demand keylatch-sandbox service that starts contained runs as you. Run it
 from an elevated prompt. Privileged requests then ask for your account password
 on the secure desktop, or a Windows Hello gesture once an administrator has run
 'keylatch setup broker'.

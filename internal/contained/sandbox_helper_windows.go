@@ -1,0 +1,314 @@
+//nolint:gosec // G103, G115: handle values and sizes here are Win32 arguments.
+package contained
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+
+	"github.com/keylatch/keylatch/internal/winpipe"
+)
+
+// sandboxRequestTimeout bounds how long a connection may take to send its
+// request.
+const sandboxRequestTimeout = 10 * time.Second
+
+// SandboxHelper starts each contained run of the broker as the user it is for.
+// It runs as the system, the one account that may start a process with another
+// account's token, and holds nothing of the broker's: for each request it takes
+// the user's token from the process on the other end of the user's own pipe,
+// refuses what is not an ordinary user's, and builds the AppContainer with that
+// token. The user's permissions, not the helper's, decide every path of the
+// project. It serves the broker service only.
+type SandboxHelper struct {
+	// Service is the SID of the one account whose requests are served.
+	Service string
+	// IsUser says whether a SID names an account a run may start as.
+	IsUser func(sid string) bool
+
+	runs admission
+}
+
+// Serve answers the request on conn and holds the run for as long as conn lasts.
+func (h *SandboxHelper) Serve(conn *winpipe.Conn) {
+	defer func() { _ = conn.Close() }()
+	r := newSandboxReader(conn)
+	_ = conn.SetReadDeadline(time.Now().Add(sandboxRequestTimeout))
+	var req sandboxRequest
+	err := readSandboxFrame(r, &req)
+	_ = conn.SetReadDeadline(time.Time{})
+	// Windows names a pipe's client only after the server has read from it.
+	if sid, serr := conn.ClientSID(); serr != nil || sid != h.Service {
+		return
+	}
+	fail := func(msg string) { _ = writeSandboxFrame(conn, sandboxEvent{Error: msg}) }
+	if err == nil {
+		err = req.check()
+	}
+	if err != nil {
+		fail("refused the request: " + err.Error())
+		return
+	}
+	child, err := h.start(conn, req)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if err := writeSandboxFrame(conn, sandboxEvent{Started: true}); err != nil {
+		child.Kill()
+	}
+	// The broker's connection ends the run, as its exit does.
+	go func() {
+		for {
+			var ctl sandboxControl
+			if err := readSandboxFrame(r, &ctl); err != nil {
+				child.Kill()
+				return
+			}
+			if ctl.Signal != 0 {
+				_ = child.Signal(ctl.Signal)
+			}
+		}
+	}()
+	code, werr := child.Wait()
+	if werr != nil {
+		fail(werr.Error())
+	} else {
+		_ = writeSandboxFrame(conn, sandboxEvent{Exit: &code})
+	}
+	// The last frame must reach the broker before the pipe is disconnected.
+	_ = conn.CloseWrite()
+}
+
+// start builds the run a request describes as the user whose pipe it names.
+func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChild, retErr error) {
+	pid, _, err := conn.ClientProcess()
+	if err != nil {
+		return nil, fmt.Errorf("could not read which process asked: %w", err)
+	}
+	broker, err := windows.OpenProcess(windows.PROCESS_DUP_HANDLE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return nil, fmt.Errorf("could not open the broker's process: %w", err)
+	}
+	defer func() { _ = windows.CloseHandle(broker) }()
+	if sid, err := processUser(broker); err != nil || sid != h.Service {
+		return nil, errors.New("the process that asked is not the broker's service")
+	}
+	var pipe windows.Handle
+	if err := duplicateFrom(broker, req.Caller, false, &pipe); err != nil {
+		return nil, err
+	}
+	defer func() { _ = windows.CloseHandle(pipe) }()
+	stdio := make([]windows.Handle, 3)
+	defer func() {
+		for _, s := range stdio {
+			if s != 0 {
+				_ = windows.CloseHandle(s)
+			}
+		}
+	}()
+	for i, v := range []uint64{req.Stdin, req.Stdout, req.Stderr} {
+		if err := duplicateFrom(broker, v, true, &stdio[i]); err != nil {
+			return nil, err
+		}
+	}
+
+	var undo []func()
+	unwind := func() {
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+	}
+	defer func() {
+		if retErr != nil {
+			unwind()
+		}
+	}()
+	tok, facts, err := callerToken(pipe, req.Accepted)
+	if err != nil {
+		return nil, err
+	}
+	undo = append(undo, func() { _ = tok.Close() })
+	if why := refuseToken(facts, req.User, h.IsUser); why != "" {
+		return nil, errors.New(why)
+	}
+	user, err := windows.StringToSid(facts.User)
+	if err != nil {
+		return nil, err
+	}
+	release, why := h.runs.admit(facts.User)
+	if why != "" {
+		return nil, errors.New(why)
+	}
+	undo = append(undo, release)
+
+	as := account{token: tok, user: user}
+	spec, target, err := userPaths(as, req.Spec)
+	if err != nil {
+		return nil, err
+	}
+	c, err := startAppContainer(appContainerRun{
+		spec: spec, target: target, env: spec.Env, grants: planGrants(spec, "", ""), as: as, container: req.Container, stdio: stdio,
+	}, &undo)
+	if err != nil {
+		return nil, err
+	}
+	c.cleanup = unwind
+	go c.wait()
+	return c, nil
+}
+
+// duplicateFrom takes a pipe from the broker's process: the handle value names
+// it there. Only a pipe is taken.
+func duplicateFrom(from windows.Handle, value uint64, inherit bool, out *windows.Handle) error {
+	if err := windows.DuplicateHandle(from, windows.Handle(uintptr(value)), windows.CurrentProcess(), out, 0, inherit, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		return fmt.Errorf("could not take a stream from the broker: %w", err)
+	}
+	if t, err := windows.GetFileType(*out); err != nil || t != windows.FILE_TYPE_PIPE {
+		_ = windows.CloseHandle(*out)
+		*out = 0
+		return errors.New("a stream the broker named is not a pipe")
+	}
+	return nil
+}
+
+func processUser(h windows.Handle) (string, error) {
+	var tok windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
+		return "", err
+	}
+	defer func() { _ = tok.Close() }()
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return u.User.Sid.String(), nil
+}
+
+// callerToken returns a primary copy of the token of the process on the other
+// end of pipe, the user's own command, and what it says about the account. The
+// process existed when the pipe connected: a process created after it that holds
+// the same id is another one.
+func callerToken(pipe windows.Handle, accepted uint64) (windows.Token, tokenFacts, error) {
+	var pid uint32
+	if err := windows.GetNamedPipeClientProcessId(pipe, &pid); err != nil {
+		return 0, tokenFacts{}, fmt.Errorf("could not read who the user's process is: %w", err)
+	}
+	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, tokenFacts{}, fmt.Errorf("could not open the user's process: %w", err)
+	}
+	defer func() { _ = windows.CloseHandle(proc) }()
+	var created, exited, kernel, usr windows.Filetime
+	if err := windows.GetProcessTimes(proc, &created, &exited, &kernel, &usr); err != nil {
+		return 0, tokenFacts{}, err
+	}
+	if uint64(created.HighDateTime)<<32|uint64(created.LowDateTime) > accepted {
+		return 0, tokenFacts{}, errors.New("the process that holds the user's connection is not the one that connected")
+	}
+	var src windows.Token
+	if err := windows.OpenProcessToken(proc, windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &src); err != nil {
+		return 0, tokenFacts{}, fmt.Errorf("could not open the user's token: %w", err)
+	}
+	defer func() { _ = src.Close() }()
+	facts, err := readTokenFacts(src)
+	if err != nil {
+		return 0, tokenFacts{}, err
+	}
+	var tok windows.Token
+	if err := windows.DuplicateTokenEx(src, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &tok); err != nil {
+		return 0, tokenFacts{}, fmt.Errorf("could not copy the user's token: %w", err)
+	}
+	return tok, facts, nil
+}
+
+// tokenInfoAppContainer is the TokenIsAppContainer information class.
+const tokenInfoAppContainer = 29
+
+func readTokenFacts(tok windows.Token) (tokenFacts, error) {
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return tokenFacts{}, err
+	}
+	f := tokenFacts{User: u.User.Sid.String(), Elevated: tok.IsElevated()}
+	if u.User.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY != 0 {
+		return tokenFacts{}, errors.New("the user's token names its account only to deny access")
+	}
+	groups, err := tok.GetTokenGroups()
+	if err != nil {
+		return tokenFacts{}, err
+	}
+	for _, g := range groups.AllGroups() {
+		if g.Attributes&windows.SE_GROUP_ENABLED != 0 && g.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY == 0 {
+			f.Groups = append(f.Groups, g.Sid.String())
+		}
+	}
+	// The label's SID is S-1-16-<level>: the level is its last sub-authority.
+	var n uint32
+	_ = windows.GetTokenInformation(tok, windows.TokenIntegrityLevel, nil, 0, &n)
+	buf := make([]byte, n)
+	if err := windows.GetTokenInformation(tok, windows.TokenIntegrityLevel, &buf[0], n, &n); err != nil {
+		return tokenFacts{}, err
+	}
+	label := (*windows.Tokenmandatorylabel)(unsafe.Pointer(&buf[0]))
+	f.Integrity = label.Label.Sid.SubAuthority(uint32(label.Label.Sid.SubAuthorityCount()) - 1)
+	var isAC uint32
+	if err := windows.GetTokenInformation(tok, tokenInfoAppContainer, (*byte)(unsafe.Pointer(&isAC)), uint32(unsafe.Sizeof(isAC)), &n); err != nil {
+		return tokenFacts{}, err
+	}
+	f.AppContainer = isAC != 0
+	return f, nil
+}
+
+// userPaths resolves the paths of a spec as the user, whose own permissions
+// decide what exists for them, and refuses a project the user does not own. It
+// returns the spec with real paths and the program that starts the command,
+// found on the sandbox's PATH and readable by the user.
+func userPaths(as account, spec Spec) (Spec, string, error) {
+	var target string
+	err := as.do(func() error {
+		project, err := filepath.EvalSymlinks(spec.Project)
+		if err != nil {
+			return fmt.Errorf("working directory: %w", err)
+		}
+		if info, err := os.Stat(project); err != nil || !info.IsDir() || filepath.VolumeName(project)+`\` == project {
+			return fmt.Errorf("%s cannot be the project of a contained run", project)
+		}
+		sd, err := windows.GetNamedSecurityInfo(project, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			return err
+		}
+		if owner, _, err := sd.Owner(); err != nil || !owner.Equals(as.user) {
+			return fmt.Errorf("%s is not owned by you, and a contained run uses only a project its user owns", project)
+		}
+		if spec.Dir == "" || spec.Dir == spec.Project {
+			spec.Dir = project
+		}
+		spec.Project = project
+		resolve := func(list []string) []string {
+			var out []string
+			for _, p := range list {
+				if real, err := filepath.EvalSymlinks(p); err == nil {
+					out = append(out, real)
+				}
+			}
+			return out
+		}
+		spec.ReadOnly, spec.ReadWrite = resolve(spec.ReadOnly), resolve(spec.ReadWrite)
+		if target, err = lookPathIn(spec.Env, spec.Argv[0], []string{".exe", ".com"}); err != nil {
+			return err
+		}
+		f, err := os.Open(target)
+		if err != nil {
+			return fmt.Errorf("%s cannot be run by you: %w", target, err)
+		}
+		_ = f.Close()
+		return nil
+	})
+	return spec, target, err
+}

@@ -51,6 +51,8 @@ func uninstallCommands() []step {
 				`$s = Get-Service keylatch -ErrorAction SilentlyContinue; if ($s) { Stop-Service keylatch -Force; $s.WaitForStatus('Stopped','00:00:30') }`),
 			s(true, "sc.exe", "stop", "keylatch-prompt"),
 			s(true, "sc.exe", "delete", "keylatch-prompt"),
+			s(true, "sc.exe", "stop", "keylatch-sandbox"),
+			s(true, "sc.exe", "delete", "keylatch-sandbox"),
 			s(true, "sc.exe", "delete", "keylatch"),
 			s(true, "certutil", "-csp", "Microsoft Software Key Storage Provider", "-delkey", "KeylatchDeviceRoot"),
 			s(true, "certutil", "-csp", "Microsoft Platform Crypto Provider", "-delkey", "KeylatchDeviceRoot"),

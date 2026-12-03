@@ -148,13 +148,13 @@ jobs:
             grep -q -- '^--- PASS: TestPlatformsAdoptAndGateway ' "$log" || { echo "TestPlatformsAdoptAndGateway did not pass"; exit 1; }
           fi
           # The contained run needs the test upstream build, which only the unsigned
-          # legs carry. Linux and macOS start a contained run as the user through a
-          # sandbox helper; Windows has none and says so.
+          # legs carry. Linux, macOS and Windows start the sandbox as the caller
+          # through a sandbox helper.
           if [ "$SIGNED" != "true" ]; then
             case "$RUNNER_OS" in
               Linux) names="TestPlatformsContainedRun TestPlatformsLinuxContainedRunsAsTheCaller" ;;
               macOS) names="TestPlatformsContainedRun TestPlatformsMacContainedRunsAsTheCaller" ;;
-              *) names="TestPlatformsContainedIsRefusedWithoutAHelper" ;;
+              Windows) names="TestPlatformsContainedRun TestPlatformsWindowsContainedRunsAsTheCaller" ;;
             esac
             for name in $names; do
               grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }

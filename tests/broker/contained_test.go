@@ -78,16 +78,13 @@ func startUpstream(t *testing.T, host string) *upstreamServer {
 }
 
 // TestPlatformsContainedRun runs a command contained through the installed
-// broker from a project in the user's home. The sandbox helper starts the run as
-// the user, the child holds the placeholder, and the broker's egress proxy swaps
+// broker from a project of the user's. The sandbox helper starts the run as the
+// user, the child holds the placeholder, and the broker's egress proxy swaps
 // the stored value in toward the bound host. The
 // broker CI's build maps the bound host to a server this test runs, which
 // records the header it receives: it must be the stored value, exactly, while
 // the child saw only the placeholder.
 func TestPlatformsContainedRun(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no contained runtime under the broker; TestPlatformsContainedIsRefusedWithoutAHelper covers it")
-	}
 	b := brokertest.Setup(t)
 	upstream := startUpstream(t, boundHost)
 	b.UseTestUpstream(t, boundHost, upstream.addr, upstream.caPEM)
@@ -161,8 +158,8 @@ func TestPlatformsContainedRun(t *testing.T) {
 			t.Fatalf("the runs reported proxies %v", ports)
 		}
 		// A Linux sandbox has a network namespace of its own, so both use the same
-		// address there; Seatbelt has none, and each run's forwarder holds a
-		// loopback port of its own.
+		// address there; Seatbelt and a Windows AppContainer have none, and each
+		// run's forwarder holds a loopback port of its own.
 		same := ports[0] == ports[1]
 		if runtime.GOOS == "linux" && !same {
 			t.Fatalf("the sandboxes' forwarders are at %v; each should be inside its own namespace at one address", ports)
@@ -171,6 +168,22 @@ func TestPlatformsContainedRun(t *testing.T) {
 			t.Fatalf("both sandboxes' forwarders are at %v; each run needs a loopback port of its own", ports)
 		}
 	})
+}
+
+// containedFixture adopts the seeded connection with a policy that lets a host
+// caller run it contained, and returns a project of the user's with the
+// probe in it.
+func containedFixture(t *testing.T, b *brokertest.Broker) (project, probe, value string) {
+	t.Helper()
+	b.RequirePresence(t)
+	value = containedKey(t)
+	b.SeedUserStore(t, value)
+	b.WritePolicy(t, brokertest.SeededConnection, `{"schema_version":2,"connection":"`+brokertest.SeededConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["contained"],"approval":"auto"},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
+	if res := b.Adopt(t); res.Code != 0 {
+		t.Fatalf("broker adopt exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
+	}
+	project = b.ProjectDir(t)
+	return project, b.BuildProbe(t, project), value
 }
 
 // containedKey returns a key in the shape the provider issues, made at run time

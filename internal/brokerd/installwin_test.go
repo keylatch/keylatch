@@ -91,20 +91,22 @@ func TestWindowsInstallFreshHost(t *testing.T) {
 	if presence == "" || !strings.HasSuffix(presence, WindowsAdminDirName) {
 		t.Fatalf("presence directory = %q in %v", presence, host.dirs)
 	}
-	if len(host.created) != 2 || host.created[0].Account != `NT SERVICE\keylatch` || host.created[0].Exe != `C:\Program Files\Keylatch\keylatchd.exe` {
+	if len(host.created) != 3 || host.created[0].Account != `NT SERVICE\keylatch` || host.created[0].Exe != `C:\Program Files\Keylatch\keylatchd.exe` {
 		t.Fatalf("services = %+v", host.created)
 	}
 	if got := strings.Join(host.created[0].Args, " "); !strings.Contains(got, "broker --service --state") {
 		t.Fatalf("service arguments = %s", got)
 	}
-	// The secure-prompt helper is an on-demand LocalSystem service that only the
-	// keylatch broker service may start.
-	helper := host.created[1]
-	if helper.Name != WindowsPromptServiceName || helper.Account != "LocalSystem" || !helper.OnDemand || strings.Join(helper.Args, " ") != PromptServiceArg {
-		t.Fatalf("prompt service = %+v", helper)
-	}
-	if got := host.access[WindowsPromptServiceName]; got != PromptServiceSDDL(svcSID) || !strings.Contains(got, svcSID) {
-		t.Fatalf("prompt service access = %q", got)
+	// The helpers are on-demand LocalSystem services that only the keylatch
+	// broker service may start: the secure prompt and the sandbox.
+	for i, want := range []struct{ name, arg string }{{WindowsPromptServiceName, PromptServiceArg}, {WindowsSandboxServiceName, SandboxServiceArg}} {
+		helper := host.created[1+i]
+		if helper.Name != want.name || helper.Account != "LocalSystem" || !helper.OnDemand || strings.Join(helper.Args, " ") != want.arg {
+			t.Fatalf("helper service = %+v, want %s", helper, want.name)
+		}
+		if got := host.access[want.name]; got != HelperServiceSDDL(svcSID) || !strings.Contains(got, svcSID) {
+			t.Fatalf("%s service access = %q", want.name, got)
+		}
 	}
 	if host.created[0].OnDemand {
 		t.Fatal("the broker service is on demand")
@@ -205,21 +207,44 @@ func TestEnrollWindows(t *testing.T) {
 // The helper's pipe name ends in a random part the service picks for each
 // start of the helper; the helper takes nothing else as its pipe.
 func TestHelperPipeNamesAreRandomAndChecked(t *testing.T) {
-	a, err := newPromptPipeToken()
+	a, err := newHelperPipeToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := newPromptPipeToken()
+	b, err := newHelperPipeToken()
 	if err != nil || a == b {
 		t.Fatalf("two pipe names %q and %q, %v", a, b, err)
 	}
-	name, err := promptPipeFrom(a)
-	if err != nil || name != promptPipePrefix+a {
-		t.Fatalf("pipe name %q, %v", name, err)
-	}
-	for _, bad := range []string{"", "short", strings.Repeat("g", 32), strings.Repeat("A", 32), `..\\x`} {
-		if _, err := promptPipeFrom(bad); err == nil {
-			t.Errorf("%q was taken as a pipe name", bad)
+	for _, h := range []helperService{promptHelper, sandboxHelper} {
+		name, err := h.pipeFrom(a)
+		if err != nil || name != h.PipePrefix+a {
+			t.Fatalf("pipe name %q, %v", name, err)
 		}
+		for _, bad := range []string{"", "short", strings.Repeat("g", 32), strings.Repeat("A", 32), `..\\x`} {
+			if _, err := h.pipeFrom(bad); err == nil {
+				t.Errorf("%q was taken as a pipe name", bad)
+			}
+		}
+	}
+	if promptHelper.PipePrefix == sandboxHelper.PipePrefix {
+		t.Fatal("the helpers share a pipe name")
+	}
+}
+
+// A helper's pipe and service name the system and the keylatch broker service
+// and nobody else: no user, no network logon, no administrator on the pipe.
+func TestHelperAccessNamesOnlyTheSystemAndTheService(t *testing.T) {
+	svc := ServiceSID(WindowsServiceName)
+	pipe := HelperPipeSDDL(svc)
+	if !strings.HasPrefix(pipe, "O:SYD:P") || strings.Count(pipe, "(A;") != 2 || !strings.Contains(pipe, "(A;;GA;;;SY)") || !strings.Contains(pipe, ";;;"+svc+")") {
+		t.Fatalf("pipe access = %q", pipe)
+	}
+	for _, other := range []string{"WD", "IU", "SU", "BA", "AU", "BU"} {
+		if strings.Contains(pipe, ";;;"+other+")") {
+			t.Errorf("the pipe names %s: %q", other, pipe)
+		}
+	}
+	if strings.Contains(pipe, "GA;;;"+svc) {
+		t.Errorf("the service has more than read and write on the pipe: %q", pipe)
 	}
 }
