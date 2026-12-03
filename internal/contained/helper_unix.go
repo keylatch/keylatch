@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -498,6 +499,14 @@ func RunHelper(stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "keylatch sandbox helper: %v\n", err)
 		return exitSetupFailed
+	}
+	// The helper is root and starts the launcher as the user it serves from this
+	// same program: it serves only while nobody but root could have replaced it.
+	if runtime.GOOS == "darwin" {
+		if err := VerifyRootOwned(self, "/", 0); err != nil {
+			fmt.Fprintf(stderr, "keylatch sandbox helper: refusing to serve: %v\n", err)
+			return exitSetupFailed
+		}
 	}
 	l, err := activatedSocket()
 	if err != nil {

@@ -1,6 +1,6 @@
 //go:build !windows
 
-package brokerd
+package contained
 
 import (
 	"os"
@@ -21,14 +21,14 @@ func TestVerifyRootOwnedWantsTheProgramAndItsDirectoriesClosedToWriters(t *testi
 	require.NoError(t, os.WriteFile(prog, []byte("x"), 0o755))
 	me := uint32(os.Getuid()) //nolint:gosec // G115: a uid fits
 
-	assert.NoError(t, verifyRootOwned(prog, root, me))
-	assert.ErrorContains(t, verifyRootOwned(prog, root, me+1), "not owned by root", "an owner that is not root")
-	assert.ErrorContains(t, verifyRootOwned(filepath.Join(dir, "missing"), root, me), "install the Keylatch package")
-	assert.ErrorContains(t, verifyRootOwned(dir, root, me), "not a regular file")
+	assert.NoError(t, VerifyRootOwned(prog, root, me))
+	assert.ErrorContains(t, VerifyRootOwned(prog, root, me+1), "not owned by root", "an owner that is not root")
+	assert.ErrorContains(t, VerifyRootOwned(filepath.Join(dir, "missing"), root, me), "install the Keylatch package")
+	assert.ErrorContains(t, VerifyRootOwned(dir, root, me), "not a regular file")
 
 	require.NoError(t, os.Chmod(dir, 0o775))
-	assert.ErrorContains(t, verifyRootOwned(prog, root, me), "written by its group or by others", "a directory on the way a group can write")
+	assert.ErrorContains(t, VerifyRootOwned(prog, root, me), "written by its group or by others", "a directory on the way a group can write")
 	require.NoError(t, os.Chmod(dir, 0o755))
 	require.NoError(t, os.Chmod(prog, 0o757))
-	assert.ErrorContains(t, verifyRootOwned(prog, root, me), "written by its group or by others", "a program others can write")
+	assert.ErrorContains(t, VerifyRootOwned(prog, root, me), "written by its group or by others", "a program others can write")
 }
