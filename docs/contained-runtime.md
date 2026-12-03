@@ -124,7 +124,9 @@ any other service names that service's owner, and a socket pair or a listener na
 Windows the handle the helper duplicates from the broker must be the server end of the broker's own pipe. What stays: a
 compromised broker can still pass a connection it currently holds from any user it serves, and so start a run as that
 user in a project of its choosing, within the limits above (the user's own permissions, the project ownership check and
-the placeholders-only environment). The helper trusts the broker as far as the broker's own users, and no further.
+the placeholders-only environment). It controls the command, the environment and the project, but not the
+credentials, caches or home: the launcher derives those from the user's account and refuses a writable path or a home
+in the request. The helper trusts the broker as far as the broker's own users, and no further.
 
 Whatever the platform, the broker decides what may be mounted from the caller's point of view and not its own. The
 deny list, the `~` of a policy's paths and the toolchain caches are those of the user the run is for, never those of
