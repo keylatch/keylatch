@@ -95,6 +95,8 @@ func (r *sandboxRequest) check() error {
 		return errors.New("a command is required")
 	case s.RootDir != "" || s.EgressDir != "" || s.EgressFD != 0 || s.Home != "" || len(s.Honey) > 0 || s.TTY != nil || s.AllowIOUring:
 		return errors.New("the broker prepares the run's directories and egress, and a terminal run has no sandbox here")
+	case len(s.ReadWrite) > 0:
+		return errors.New("a run started by the broker is given no extra writable path")
 	case !containerName.MatchString(r.Container):
 		return errors.New("the AppContainer name is not one the broker makes")
 	case r.User == "":

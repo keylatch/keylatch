@@ -11,8 +11,10 @@ import (
 
 // jobPlan is what the Windows job object enforces on a run.
 type jobPlan struct {
-	// ProcessMemory caps each process, in bytes; zero is unlimited.
+	// ProcessMemory caps each process, in bytes, and JobMemory every process of
+	// the run together; zero is unlimited.
 	ProcessMemory uint64
+	JobMemory     uint64
 	// ActiveProcesses caps the processes alive at once; zero is unlimited.
 	ActiveProcesses uint32
 	// CPURate is a hard cap in hundredths of a percent of the whole machine;
@@ -26,6 +28,7 @@ func planJob(l Limits, cpus int) jobPlan {
 	p := jobPlan{}
 	if l.MemoryBytes > 0 {
 		p.ProcessMemory = uint64(l.MemoryBytes)
+		p.JobMemory = uint64(l.MemoryBytes)
 	}
 	if l.PIDs > 0 {
 		p.ActiveProcesses = uint32(l.PIDs) //nolint:gosec // G115: a process count far below 2^32
@@ -48,23 +51,27 @@ func appContainerName(rootDir string) string {
 type aclGrant struct {
 	Path  string
 	Write bool
+	// Held is the directory held open since it was checked: the grant is made
+	// through it, not through the path, which may reach another directory by
+	// then (a *heldDir on Windows). Nil for a directory the caller owns and trusts.
+	Held any
 }
 
 // planGrants lists the directories the AppContainer needs beyond the system
 // ones every AppContainer can already read. A run whose private directories
 // were granted by their owner passes none.
 func planGrants(spec Spec, home, tmp string) []aclGrant {
-	grants := []aclGrant{{spec.Project, true}}
+	grants := []aclGrant{{Path: spec.Project, Write: true}}
 	for _, p := range []string{home, tmp} {
 		if p != "" {
-			grants = append(grants, aclGrant{p, true})
+			grants = append(grants, aclGrant{Path: p, Write: true})
 		}
 	}
 	for _, p := range spec.ReadWrite {
-		grants = append(grants, aclGrant{p, true})
+		grants = append(grants, aclGrant{Path: p, Write: true})
 	}
 	for _, p := range spec.ReadOnly {
-		grants = append(grants, aclGrant{p, false})
+		grants = append(grants, aclGrant{Path: p})
 	}
 	return grants
 }

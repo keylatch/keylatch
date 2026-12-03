@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unsafe"
@@ -155,12 +156,25 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 	undo = append(undo, release)
 
 	as := account{token: tok, user: user}
-	spec, target, err := userPaths(as, req.Spec)
+	spec, target, held, err := userPaths(as, req.Spec)
 	if err != nil {
 		return nil, err
 	}
+	// The directories stay held until the grants are taken back: the undo steps
+	// run last to first, and this one is registered before the grants.
+	undo = append(undo, func() {
+		for _, d := range held {
+			d.Close()
+		}
+	})
+	grants := planGrants(spec, "", "")
+	for i := range grants {
+		if d := held[grants[i].Path]; d != nil {
+			grants[i].Held = d
+		}
+	}
 	c, err := startAppContainer(appContainerRun{
-		spec: spec, target: target, env: spec.Env, grants: planGrants(spec, "", ""), as: as, container: req.Container, stdio: stdio,
+		spec: spec, target: target, env: spec.Env, grants: grants, as: as, container: req.Container, stdio: stdio,
 	}, &undo)
 	if err != nil {
 		return nil, err
@@ -303,52 +317,64 @@ func readTokenFacts(tok windows.Token) (tokenFacts, error) {
 	return f, nil
 }
 
-// userPaths resolves the paths of a spec as the user, whose own permissions
-// decide what exists for them, and refuses a project the user does not own. It
-// returns the spec with real paths and the program that starts the command,
-// found on the sandbox's PATH and readable by the user.
-func userPaths(as account, spec Spec) (Spec, string, error) {
+// userPaths opens the paths of a spec as the user, whose own permissions decide
+// what exists for it, and holds each directory the run is granted until the
+// caller lets it go. A path the run reaches, once opened, is compared by what it
+// is on the disk against the user's credentials and the broker's state, so a
+// junction, a substitute drive or a \\?\ spelling reaches the same answer. A
+// project the user does not own is refused. The credentials and the caches come
+// from the user's profile, which the token names; a request names neither and can
+// only add paths to refuse.
+func userPaths(as account, spec Spec) (Spec, string, map[string]*heldDir, error) {
 	var target string
+	held := map[string]*heldDir{}
 	err := as.do(func() error {
-		project, err := filepath.EvalSymlinks(spec.Project)
+		if len(spec.ReadWrite) > 0 {
+			return errors.New("a run started by the broker is given no extra writable path")
+		}
+		profile, err := as.profileDir()
+		if err != nil {
+			return fmt.Errorf("the user's profile directory: %w", err)
+		}
+		forbidden := slices.Concat(CredentialDirs(profile), paths.BrokerStateRoots(), spec.Deny)
+		project, err := holdDir(spec.Project)
 		if err != nil {
 			return fmt.Errorf("working directory: %w", err)
 		}
-		if info, err := os.Stat(project); err != nil || !info.IsDir() || filepath.VolumeName(project)+`\` == project {
-			return fmt.Errorf("%s cannot be the project of a contained run", project)
-		}
-		sd, err := windows.GetNamedSecurityInfo(project, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-		if err != nil {
-			return err
-		}
-		if owner, _, err := sd.Owner(); err != nil || !owner.Equals(as.user) {
-			return fmt.Errorf("%s is not owned by you, and a contained run uses only a project its user owns", project)
-		}
-		forbidden := append(append([]string(nil), spec.Deny...), paths.BrokerStateRoots()...)
-		if msg := refuseReached(project, forbidden); msg != "" {
+		held[project.final] = project
+		if msg := refuseReachingHeld(project, forbidden); msg != "" {
 			return errors.New(msg)
 		}
+		if filepath.VolumeName(project.final)+`\` == project.final {
+			return fmt.Errorf("%s cannot be the project of a contained run", project.final)
+		}
+		if owner, err := project.ownerOf(); err != nil || !owner.Equals(as.user) {
+			return fmt.Errorf("%s is not owned by you, and a contained run uses only a project its user owns", project.final)
+		}
 		if spec.Dir == "" || spec.Dir == spec.Project {
-			spec.Dir = project
+			spec.Dir = project.final
 		}
-		spec.Project = project
-		var refused string
-		resolve := func(list []string) []string {
-			var out []string
-			for _, p := range list {
-				if real, err := filepath.EvalSymlinks(p); err == nil {
-					if msg := refuseReached(real, forbidden); msg != "" {
-						refused = msg
-					}
-					out = append(out, real)
-				}
+		spec.Project = project.final
+		caches := map[string]bool{}
+		for _, c := range ToolchainCaches(profile) {
+			caches[strings.ToLower(filepath.Clean(c))] = true
+		}
+		var readOnly []string
+		for _, p := range spec.ReadOnly {
+			if !caches[strings.ToLower(filepath.Clean(p))] {
+				return fmt.Errorf("%s is not one of the toolchain caches, which are all a run started by the broker is given read-only", p)
 			}
-			return out
+			d, err := holdDir(p)
+			if err != nil {
+				continue
+			}
+			held[d.final] = d
+			if msg := refuseReachingHeld(d, forbidden); msg != "" {
+				return errors.New(msg)
+			}
+			readOnly = append(readOnly, d.final)
 		}
-		spec.ReadOnly, spec.ReadWrite = resolve(spec.ReadOnly), resolve(spec.ReadWrite)
-		if refused != "" {
-			return errors.New(refused)
-		}
+		spec.ReadOnly = readOnly
 		if target, err = lookPathIn(spec.Env, spec.Argv[0], []string{".exe", ".com"}); err != nil {
 			return err
 		}
@@ -359,26 +385,13 @@ func userPaths(as account, spec Spec) (Spec, string, error) {
 		_ = f.Close()
 		return nil
 	})
-	return spec, target, err
-}
-
-// refuseReached names why a resolved path is, holds or lies below one of the
-// paths no run may mount, as those resolve too: a project or a cache that is a
-// link, a junction included, to one of them is that path. Windows ignores case.
-func refuseReached(path string, forbidden []string) string {
-	for _, d := range forbidden {
-		if d == "" {
-			continue
+	if err != nil {
+		for _, d := range held {
+			d.Close()
 		}
-		real, err := filepath.EvalSymlinks(d)
-		if err != nil {
-			real = filepath.Clean(d)
-		}
-		if windowsWithin(path, real) || windowsWithin(real, path) {
-			return fmt.Sprintf("%s is not available to contained runs (it reaches %s)", path, d)
-		}
+		return spec, "", nil, err
 	}
-	return ""
+	return spec, target, held, nil
 }
 
 // windowsWithin reports whether path is dir or below it, ignoring case.

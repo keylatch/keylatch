@@ -152,6 +152,21 @@ type account struct {
 	token windows.Token
 	// user is the account's SID.
 	user *windows.SID
+	// profile names the account's profile directory where the token cannot (a
+	// test's); empty asks the token.
+	profile string
+}
+
+// profileDir is the account's profile directory, which holds its credentials and
+// its caches.
+func (a account) profileDir() (string, error) {
+	switch {
+	case a.profile != "":
+		return a.profile, nil
+	case a.token != 0:
+		return a.token.GetUserProfileDirectory()
+	}
+	return os.UserHomeDir()
 }
 
 // ownAccount is the account of the calling process.
@@ -230,10 +245,16 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 	}
 	*undo = append(*undo, unrestrict)
 	for _, g := range r.grants {
-		if err := r.as.do(func() error { return changeAccess(g.Path, sid, g.Write, windows.GRANT_ACCESS) }); err != nil {
+		change := func(mode windows.ACCESS_MODE) error {
+			if held, ok := g.Held.(*heldDir); ok && held != nil {
+				return grantHeld(held, sid, g.Write, mode)
+			}
+			return changeAccess(g.Path, sid, g.Write, mode)
+		}
+		if err := r.as.do(func() error { return change(windows.GRANT_ACCESS) }); err != nil {
 			return nil, fmt.Errorf("contained: grant access to %s: %w", g.Path, err)
 		}
-		*undo = append(*undo, func() { _ = r.as.do(func() error { return changeAccess(g.Path, sid, g.Write, windows.REVOKE_ACCESS) }) })
+		*undo = append(*undo, func() { _ = r.as.do(func() error { return change(windows.REVOKE_ACCESS) }) })
 	}
 	job, err := newJob(planJob(spec.Limits, runtime.NumCPU()))
 	if err != nil {
@@ -502,6 +523,24 @@ func setLoopbackExempt(list []windows.SIDAndAttributes) error {
 	return nil
 }
 
+// containerAccess is the access list entry the AppContainer is given.
+func containerAccess(sid *windows.SID, write bool, mode windows.ACCESS_MODE) windows.EXPLICIT_ACCESS {
+	perm := uint32(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE)
+	if write {
+		perm |= windows.FILE_GENERIC_WRITE | windows.DELETE
+	}
+	return windows.EXPLICIT_ACCESS{
+		AccessPermissions: windows.ACCESS_MASK(perm),
+		AccessMode:        mode,
+		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+			TrusteeValue: windows.TrusteeValueFromSID(sid),
+		},
+	}
+}
+
 // changeAccess grants or revokes the AppContainer's access to a directory tree.
 func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS_MODE) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
@@ -512,21 +551,7 @@ func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS
 	if err != nil {
 		return err
 	}
-	perm := uint32(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE)
-	if write {
-		perm |= windows.FILE_GENERIC_WRITE | windows.DELETE
-	}
-	entry := windows.EXPLICIT_ACCESS{
-		AccessPermissions: windows.ACCESS_MASK(perm),
-		AccessMode:        mode,
-		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-		Trustee: windows.TRUSTEE{
-			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
-			TrusteeValue: windows.TrusteeValueFromSID(sid),
-		},
-	}
-	merged, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{entry}, dacl)
+	merged, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{containerAccess(sid, write, mode)}, dacl)
 	if err != nil {
 		return err
 	}
@@ -544,6 +569,10 @@ func newJob(plan jobPlan) (windows.Handle, error) {
 	if plan.ProcessMemory > 0 {
 		ext.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY
 		ext.ProcessMemoryLimit = uintptr(plan.ProcessMemory)
+	}
+	if plan.JobMemory > 0 {
+		ext.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+		ext.JobMemoryLimit = uintptr(plan.JobMemory)
 	}
 	if plan.ActiveProcesses > 0 {
 		ext.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS

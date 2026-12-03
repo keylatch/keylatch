@@ -130,8 +130,14 @@ Whatever the platform, the broker decides what may be mounted from the caller's 
 deny list, the `~` of a policy's paths and the toolchain caches are those of the user the run is for, never those of
 the broker's account (a user whose home is unknown has no contained runtime). The broker's state directories, its sealed
 credential and every directory that holds one are refused as a project or a read-only path, by the broker as written and
-again by the launcher once resolved, however they are reached. The project is checked again once bound, so a path
-swapped for a link between the check and the bind is refused. The broker's scan of the project after a run is not made
+again by the launcher once resolved, however they are reached. Paths are compared by what they are on the disk (the device and inode, or the volume and file
+index, of each of them and of every directory above them), not by their spelling, against the user's credential directories
+and the broker's state, so a link, a bind mount, a case variant on a volume that ignores case, a firmlink, a junction, a
+substitute drive and a `\\?\` path all reach the same answer. On Linux the project is checked again once bound, so a path
+swapped for a link between the check and the bind is refused. On Windows the project and the caches are opened as the user
+and held open from the check until the grants are taken back; the owner is read from the handle and the grant is made
+through the handle, never through a name that could reach another directory by then. On macOS the profile names real paths
+and Seatbelt matches the real path at each access. The broker's scan of the project after a run is not made
 when it cannot open the project; where it can, it opens each file below the project without following a link at any
 component and skips anything that is not a regular file (on Windows the file is checked on the open handle, which covers a link or a
 non-regular file as the last component, not a link in a directory on the way).

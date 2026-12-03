@@ -114,37 +114,51 @@ func TestUserPathsResolveAsTheOwner(t *testing.T) {
 	owner, _, err := sd.Owner()
 	require.NoError(t, err)
 	env := []string{`PATH=` + filepath.Join(os.Getenv("SystemRoot"), "System32")}
-	spec := Spec{Argv: []string{"cmd"}, Env: env, Project: project, ReadOnly: []string{filepath.Join(project, "absent"), project}}
+	profile := t.TempDir()
+	caches := ToolchainCaches(profile)
+	require.NoError(t, os.MkdirAll(caches[0], 0o700))
+	spec := Spec{Argv: []string{"cmd"}, Env: env, Project: project, ReadOnly: []string{caches[0], caches[1]}}
 
-	got, target, err := userPaths(account{user: owner}, spec)
+	got, target, held, err := userPaths(account{user: owner, profile: profile}, spec)
 	require.NoError(t, err)
+	for _, d := range held {
+		defer d.Close()
+	}
 	real, err := filepath.EvalSymlinks(project)
+	require.NoError(t, err)
+	realCache, err := filepath.EvalSymlinks(caches[0])
 	require.NoError(t, err)
 	assert.Equal(t, real, got.Project)
 	assert.Equal(t, real, got.Dir)
-	assert.Equal(t, []string{real}, got.ReadOnly, "a cache that is not there is left out")
+	assert.Equal(t, []string{realCache}, got.ReadOnly, "a cache that is not there is left out")
+	assert.Len(t, held, 2, "the project and the cache are held open for the grants")
 	assert.True(t, filepath.IsAbs(target))
 
 	other, err := windows.StringToSid("S-1-1-0")
 	require.NoError(t, err)
-	_, _, err = userPaths(account{user: other}, spec)
+	_, _, _, err = userPaths(account{user: other, profile: profile}, spec)
 	assert.ErrorContains(t, err, "not owned by you")
 
 	root := spec
 	root.Project = filepath.VolumeName(project) + `\`
-	_, _, err = userPaths(account{user: owner}, root)
+	_, _, _, err = userPaths(account{user: owner, profile: profile}, root)
 	assert.ErrorContains(t, err, "cannot be the project")
 
 	file := filepath.Join(project, "f")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	notDir := spec
 	notDir.Project = file
-	_, _, err = userPaths(account{user: owner}, notDir)
+	_, _, _, err = userPaths(account{user: owner, profile: profile}, notDir)
 	assert.ErrorContains(t, err, "cannot be the project")
+
+	notCache := spec
+	notCache.ReadOnly = []string{project}
+	_, _, _, err = userPaths(account{user: owner, profile: profile}, notCache)
+	assert.ErrorContains(t, err, "not one of the toolchain caches")
 
 	missing := spec
 	missing.Argv = []string{"keylatch-no-such-program"}
-	_, _, err = userPaths(account{user: owner}, missing)
+	_, _, _, err = userPaths(account{user: owner, profile: profile}, missing)
 	assert.ErrorContains(t, err, "not found on the sandbox PATH")
 }
 
