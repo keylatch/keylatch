@@ -1480,6 +1480,10 @@ func TestContainedRunNamesTheCallersFilesByPath(t *testing.T) {
 
 	res := w.runRaw(req, nil)
 	require.True(t, res.first.OK, res.first.Error)
+	assert.Contains(t, res.stderr, "cannot read this project", "the caller is told the scan was not made")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"], "and so is the audit trail")
 	spec := w.launcher.spec()
 	assert.Equal(t, filepath.Join(home, "proj"), spec.Project, "the project is cleaned and named, not resolved: it does not exist here")
 	assert.NotNil(t, spec.Caller, "the launcher gets the caller's connection")

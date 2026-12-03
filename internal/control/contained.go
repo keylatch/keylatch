@@ -638,6 +638,11 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	spec.EgressDir, spec.RootDir, spec.Dir, spec.Caller = egressDir, rootDir, plan.project, conn
 
 	snapshot, snapErr := redactor.TakeSnapshot(plan.project)
+	// A project the daemon cannot see reads as an empty one, so it is looked at.
+	if _, err := os.Stat(plan.project); err != nil && snapErr == nil {
+		snapErr = err
+	}
+	d.leakScanOff = snapErr != nil
 	begun := time.Now()
 	child, err := s.cfg.Contained.Launcher.Start(spec)
 	if err != nil {
@@ -655,6 +660,9 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		child.Kill()
 		_, _ = child.Wait()
 		return
+	}
+	if snapErr != nil {
+		send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the daemon cannot read this project, so the files the command writes are not scanned for the credential\n")})
 	}
 
 	var relayed, redactions atomic.Int64
@@ -723,6 +731,9 @@ func (s *Server) recordContainedExit(ctx context.Context, d decision, begun time
 	}
 	if reason != "" {
 		extra["reason"] = reason
+	}
+	if d.leakScanOff {
+		extra["leak_scan"] = "unavailable"
 	}
 	outcome := audit.OutcomeOK
 	if exit != 0 {
