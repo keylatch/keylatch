@@ -32,6 +32,18 @@ static int klDisableUserInteraction(void) {
 	return (int)SecKeychainSetUserInteractionAllowed(false);
 }
 
+static int klOpenKeychain(const char *path, void **keychain) {
+	SecKeychainRef opened = NULL;
+	OSStatus status = SecKeychainOpen(path, &opened);
+	if (status != errSecSuccess) return (int)status;
+	*keychain = (void *)opened;
+	return 0;
+}
+
+static void klReleaseKeychain(void *keychain) {
+	CFRelease((CFTypeRef)keychain);
+}
+
 static int klDeleteKeychain(void *keychain) {
 	OSStatus status = SecKeychainDelete((SecKeychainRef)keychain);
 	CFRelease((CFTypeRef)keychain);
@@ -56,6 +68,17 @@ func newTestKeychain(path string) (*loginKeychain, func(), error) {
 		return nil, nil, fmt.Errorf("create test keychain: OSStatus %d", status)
 	}
 	return &loginKeychain{keychain: kc}, func() { C.klDeleteKeychain(kc) }, nil
+}
+
+// openTestKeychain returns a store bound to a throwaway keychain file another test process created and deletes.
+func openTestKeychain(path string) (*loginKeychain, func(), error) {
+	p := C.CString(path)
+	defer C.free(unsafe.Pointer(p))
+	var kc unsafe.Pointer
+	if status := int(C.klOpenKeychain(p, &kc)); status != 0 {
+		return nil, nil, fmt.Errorf("open test keychain: OSStatus %d", status)
+	}
+	return &loginKeychain{keychain: kc}, func() { C.klReleaseKeychain(kc) }, nil
 }
 
 // promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s. It reports a GUI
