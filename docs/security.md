@@ -4,7 +4,8 @@ Keylatch keeps keys out of model context and out of casual agent reach. Without 
 everything runs in **in-user mode**: the vault, its key-encryption key and the audit log belong to your own user account, so the
 protections below make access by an agent hard and visible but are not a boundary against an agent
 running as you. See the [threat model](security/threat-model.md) for what each mode protects and
-what remains open.
+what remains open, and [residual risk by platform](security/threat-model.md#residual-risk-by-platform)
+for Linux, macOS and Windows.
 
 ## Security model
 
@@ -28,13 +29,54 @@ layers work toward that:
    agent's user account and requires proof of human presence for privileged operations.
 
 2. **Runtime mode guard.** `keylatch run` refuses a mode the support manifest does not enable;
-   `keylatch doctor` lists them. `gateway`, `minted` and `adapter` are supported, `placeholder`
-   and `contained` are supported on Linux. See [Runtime modes](runtime-modes.md).
+   `keylatch doctor` lists them. `gateway`, `minted`, `adapter`, `placeholder`
+   and `contained` are supported on Linux, macOS and Windows. See [Runtime modes](runtime-modes.md).
 
 3. **Gateway isolation.** In every gateway mode, agent processes receive only a short-lived
    Keylatch session token and a gateway URL. The gateway validates actor, capability and TTL before
    it resolves a credential, and sends the provider key only to the allowlisted provider. The key
    never returns to the agent, the UI, an MCP response, the logs or the child-process environment.
+
+## What the broker protects, and what stays open
+
+With the system broker, the keys, the store, the policy and the audit log belong to the broker's service
+account (`keylatch` on Linux, `_keylatch` on macOS, `NT SERVICE\keylatch` on Windows). A process running
+as you cannot read them, forge gateway tokens or rewrite the audit chain. In `gateway`, `placeholder` and
+`adapter` modes the real value never enters a process that runs as you; in `minted` mode the child holds a
+short-lived, scoped credential. Root or an administrator, a compromised broker and kernel bugs are outside
+the model.
+
+- **Agent classification.** Linux uses the systemd scope of `keylatch run --agent <harness>`, plus the pinned
+  launcher's process tree. macOS reads public process ancestry, and lost lineage counts as agent; a process
+  the agent has one of your long-lived processes start (Terminal, `tmux`) counts as yours. Windows uses a job
+  object the broker creates that the agent cannot leave; a process started through WMI, Task Scheduler or
+  COM lies outside it and counts as `host`. Classification never grants what presence protects. No macOS
+  Endpoint Security client ships in this release.
+- **Presence.** Only the OS prompt is a boundary against a determined same-user agent: polkit
+  authentication on Linux, the Authorization Services dialog (password or Touch ID) on macOS, Windows Hello
+  or the secure-desktop password on Windows. Where polkit is not installed, the in-user terminal check is
+  friction, not a boundary. `keylatch gateway apply` needs presence for any real change and refuses AI
+  sessions.
+- **Contained runs.** The child holds placeholders only, on every OS, and the broker's egress proxy
+  substitutes the real value toward the connection's bound hosts and positions. A connection whose required
+  secret no slot carries is refused. Under the broker the sandbox runs as you (a helper on Linux, a root
+  helper that drops to your uid on macOS, an AppContainer on Windows), so a process running as you can
+  `ptrace` or read it; it finds placeholders and the run's egress connection, which lets it use the
+  credential toward the bound hosts while the run lasts, never read it. On macOS and Windows a run's
+  forwarder is a loopback port protected by a per-run password. Without the broker the same holds, and
+  `ptrace_scope` does not protect the run from you, because you own the sandbox's user namespace.
+- **Service credentials.** A systemd unit on Linux; on macOS a per-service account, with the program pinned
+  by digest and, when signed, by code requirement; on Windows a per-service SID.
+- **GitHub listener.** Its repository list restricts only git and `/repos/{owner}/{repo}` routes. GraphQL and
+  other REST routes are limited by what the App installation was granted. A GitHub Enterprise Server host on
+  a private address needs the explicit `allow_private_host` opt-in.
+- **Without the broker**, Keylatch makes a leak harder, not impossible. A process running as you can read
+  Keylatch's files and the unlocked OS keychain, and `keylatch broker adopt` moves the secrets into the
+  broker store. The denies `keylatch setup agent` installs hold only while the agent stays in its harness
+  sandbox.
+
+Guides: [Linux](guides/broker-linux.md), [macOS and Windows](guides/broker-macos-windows.md),
+[the contained runtime](contained-runtime.md).
 
 ## Encrypted at rest
 
