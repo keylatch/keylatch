@@ -65,3 +65,6 @@ func activatedSocket() (net.Listener, error) {
 	}
 	return l, nil
 }
+
+// processFacts has nothing to add on macOS.
+func processFacts() string { return "" }

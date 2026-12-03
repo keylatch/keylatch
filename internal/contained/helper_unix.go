@@ -14,6 +14,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -141,15 +142,27 @@ func acceptedPeerUID(fd int, bound string) (uint32, error) {
 	if t, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); err != nil || t != unix.SOCK_STREAM {
 		return 0, fmt.Errorf("%w: not a stream socket", errNotAccepted)
 	}
-	if l, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || l != 0 {
-		return 0, fmt.Errorf("%w: it is listening", errNotAccepted)
+	// A listening socket has no peer. The option that says so is read on Linux;
+	// macOS reports it set on an accepted connection too, so there the missing
+	// peer is the proof, here and in the peer's credentials below.
+	if runtime.GOOS == "linux" {
+		if l, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || l != 0 {
+			return 0, fmt.Errorf("%w: it is listening", errNotAccepted)
+		}
+	}
+	if _, err := unix.Getpeername(fd); err != nil {
+		return 0, fmt.Errorf("%w: it has no peer: %v", errNotAccepted, err)
 	}
 	sa, err := unix.Getsockname(fd)
 	if err != nil {
 		return 0, err
 	}
 	if un, ok := sa.(*unix.SockaddrUnix); !ok || un.Name != bound {
-		return 0, fmt.Errorf("%w: it is not bound to %s", errNotAccepted, bound)
+		name := "no unix address"
+		if ok {
+			name = fmt.Sprintf("%q", un.Name)
+		}
+		return 0, fmt.Errorf("%w: it is bound to %s, not to %s", errNotAccepted, name, bound)
 	}
 	uid, pid, err := socketPeerCred(fd)
 	if err != nil {
@@ -237,6 +250,9 @@ func (h *helper) acceptableUID(uid uint32) string {
 	return ""
 }
 
+// maxDarwinGroups is NGROUPS_MAX on macOS: a longer list is refused.
+const maxDarwinGroups = 16
+
 // accountOf reads the account database: the primary group and the groups of uid.
 func accountOf(uid uint32) (account, error) {
 	u, err := user.LookupId(strconv.FormatUint(uint64(uid), 10))
@@ -255,12 +271,20 @@ func accountOf(uid uint32) (account, error) {
 		return account{}, fmt.Errorf("the account has no absolute home directory (%q)", u.HomeDir)
 	}
 	a := account{UID: uid, GID: uint32(gid), Home: u.HomeDir} //nolint:gosec // G115: bounded by ParseUint
+	// The primary group leads: macOS keeps the effective group in the first slot
+	// of the list, and setting the group overwrites whatever was put there.
+	a.Groups = []uint32{a.GID}
 	for _, g := range ids {
 		n, err := strconv.ParseUint(g, 10, 32)
 		if err != nil {
 			return account{}, err
 		}
-		a.Groups = append(a.Groups, uint32(n)) //nolint:gosec // G115: bounded by ParseUint
+		if id := uint32(n); !slices.Contains(a.Groups, id) { //nolint:gosec // G115: bounded by ParseUint
+			a.Groups = append(a.Groups, id)
+		}
+	}
+	if runtime.GOOS == "darwin" && len(a.Groups) > maxDarwinGroups {
+		a.Groups = a.Groups[:maxDarwinGroups]
 	}
 	return a, nil
 }
@@ -316,7 +340,8 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 	uid, err := h.identify(files[startFDs-1])
 	_ = files[startFDs-1].Close()
 	if err != nil {
-		fail("could not read who the run is for from its connection")
+		h.logf("could not identify the caller: %v", err)
+		fail("could not read who the run is for from its connection: " + err.Error())
 		return
 	}
 	if why := h.acceptable(uid); why != "" {
@@ -345,7 +370,8 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 	defer func() { _ = os.RemoveAll(runDir) }()
 	lp, err := h.spawn(launchRequest{Spec: spec, UID: acct.UID, GID: acct.GID, Groups: acct.Groups, RunDir: runDir, Home: acct.Home}, [3]*os.File{files[0], files[1], files[2]}, files[3:startFDs-1])
 	if err != nil {
-		fail("could not start the sandbox's launcher: " + err.Error())
+		h.logf("could not start the launcher for uid %d: %v (%s)", acct.UID, err, processFacts())
+		fail("could not start the sandbox's launcher: " + err.Error() + " (" + processFacts() + ")")
 		return
 	}
 	// The launcher holds the descriptors now; the helper keeps none of them.
