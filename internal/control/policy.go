@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -83,10 +82,13 @@ func (s *Server) approveSession(ctx context.Context, kind Kind, rr *RunRequest, 
 // pathVars are the values of the ${variables} a policy's paths may use for a
 // run in project.
 func (s *Server) pathVars(project string) map[string][]string {
-	home, _ := os.UserHomeDir()
+	home := s.homeDir()
 	vars := map[string][]string{
 		"project":        {project},
 		"keylatch_state": {paths.ConfigDir(s.cfg.Env)},
+	}
+	if home != "" {
+		vars["~"] = []string{home}
 	}
 	if cc := s.cfg.Contained; cc != nil {
 		vars["toolchain_caches"] = cc.ReadOnly
@@ -103,10 +105,13 @@ func (s *Server) pathVars(project string) map[string][]string {
 }
 
 // expandPaths turns a policy's paths into absolute ones: ${name} becomes each
-// of its values, ~/ the daemon user's home. A path that cannot be expanded is
-// dropped.
+// of its values, ~/ the home directory in vars. A path that cannot be expanded,
+// ~ with no home among them included, is dropped.
 func expandPaths(list []string, vars map[string][]string) []string {
-	home, _ := os.UserHomeDir()
+	home := ""
+	if h := vars["~"]; len(h) > 0 {
+		home = h[0]
+	}
 	var out []string
 	for _, p := range list {
 		switch {

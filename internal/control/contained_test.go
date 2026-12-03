@@ -185,7 +185,7 @@ func newContainedWorld(t *testing.T) *containedWorld {
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	state := filepath.Join(base, "state")
 	project := filepath.Join(base, "project")
-	for _, d := range []string{filepath.Join(state, "gateway"), project, filepath.Join(base, "runs")} {
+	for _, d := range []string{filepath.Join(state, "gateway"), project, filepath.Join(base, "runs"), filepath.Join(base, "home")} {
 		require.NoError(t, os.MkdirAll(d, 0o700))
 	}
 	env := map[string]string{"KEYLATCH_CONFIG_DIR": state, "KEYLATCH_SOCKET": filepath.Join(base, "s", "k.sock")}
@@ -223,6 +223,7 @@ func newContainedWorld(t *testing.T) *containedWorld {
 				return []byte("whsec_" + field), nil
 			},
 			StateDir: filepath.Join(base, "runs"),
+			Home:     filepath.Join(base, "home"),
 			Listen: func(string) (net.Listener, error) {
 				l, err := net.Listen("tcp", "127.0.0.1:0")
 				if err == nil {
@@ -452,7 +453,7 @@ func TestContainedRunRefusals(t *testing.T) {
 			}
 		}, CodeRefused, exitcode.PolicyDeny, "does not allow writes"},
 		"policy reads credentials": {func(w *containedWorld, _ *Request) {
-			home, _ := os.UserHomeDir()
+			home := w.srv.cfg.Contained.Home
 			w.decide = func(enforce.Request) enforce.Decision {
 				return enforce.Decision{Allow: true, Approval: "auto", FSRead: []string{home}}
 			}
@@ -1051,14 +1052,12 @@ func TestNeedsApproval(t *testing.T) {
 }
 
 func TestExpandPaths(t *testing.T) {
-	home, _ := os.UserHomeDir()
-	vars := map[string][]string{"project": {"/work/p"}, "toolchain_caches": {"/c/a", "/c/b"}}
+	vars := map[string][]string{"project": {"/work/p"}, "toolchain_caches": {"/c/a", "/c/b"}, "~": {"/home/u"}}
 	got := expandPaths([]string{"${project}", "${project}/sub", "${toolchain_caches}", "${unknown}", "~/x", "/abs//dir/", "relative", "${broken"}, vars)
-	want := []string{"/abs/dir", "/c/a", "/c/b", "/work/p", "/work/p/sub"}
-	if home != "" {
-		want = append(want, filepath.Join(home, "x"))
-	}
-	assert.ElementsMatch(t, want, got)
+	assert.ElementsMatch(t, []string{"/abs/dir", "/c/a", "/c/b", "/work/p", "/work/p/sub", "/home/u/x"}, got)
+	delete(vars, "~")
+	assert.NotContains(t, expandPaths([]string{"~/x"}, vars), filepath.Join("/home/u", "x"), "a ~ with no home is dropped, never the daemon's")
+	assert.Empty(t, expandPaths([]string{"~/x", "~"}, vars))
 }
 
 // beginRun starts a run whose child does nothing and returns the frames reader and the egress listener.
@@ -1286,4 +1285,218 @@ func TestContainedEnvKeepsOneSpellingOfEachNameWhereTheHostIgnoresCase(t *testin
 	}
 	assert.Contains(t, env, "KEYLATCH_RUNTIME=contained")
 	assert.Contains(t, env, "lc_all=C", "a terminal setting the caller asked for still passes")
+}
+
+// loopbackLauncher is a launcher whose forwarder shares the host's loopback.
+type loopbackLauncher struct {
+	*fakeLauncher
+	opened []net.Listener
+}
+
+func (l *loopbackLauncher) ListenProxy() (net.Listener, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err == nil {
+		l.mu.Lock()
+		l.opened = append(l.opened, ln)
+		l.mu.Unlock()
+	}
+	return ln, err
+}
+
+func TestContainedRunsOnASharedLoopbackGetTheirOwnProxyPort(t *testing.T) {
+	w := newContainedWorld(t)
+	ll := &loopbackLauncher{fakeLauncher: w.launcher}
+	w.srv.cfg.Contained.Launcher = ll
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+		started <- struct{}{}
+		<-release
+		c.finish(0)
+	}
+
+	var wg sync.WaitGroup
+	results := make([]runResult, 2)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = w.runRaw(w.request("true"), nil)
+		}()
+	}
+	for range results {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("two runs were not active at once")
+		}
+	}
+	w.launcher.mu.Lock()
+	specs := slices.Clone(w.launcher.specs)
+	w.launcher.mu.Unlock()
+	close(release)
+	wg.Wait()
+
+	require.Len(t, specs, 2)
+	assert.NotEqual(t, specs[0].ProxyPort, specs[1].ProxyPort)
+	for _, spec := range specs {
+		assert.NotEqual(t, contained.DefaultProxyPort, spec.ProxyPort)
+		require.NotNil(t, spec.ProxyListener, "the listener the run reserved is handed to the launcher")
+		assert.Equal(t, spec.ProxyPort, spec.ProxyListener.Addr().(*net.TCPAddr).Port)
+		assert.NotEmpty(t, spec.ProxyToken, "the forwarder wants a password of the run's own")
+		assert.Contains(t, spec.Env, fmt.Sprintf("HTTPS_PROXY=http://keylatch:%s@127.0.0.1:%d", spec.ProxyToken, spec.ProxyPort), "the child is pointed at its own port with the run's password")
+	}
+	assert.NotEqual(t, specs[0].ProxyToken, specs[1].ProxyToken)
+	for _, r := range results {
+		assert.True(t, r.final.OK, r.final.Error)
+	}
+	for _, ln := range ll.opened {
+		_, err := ln.Accept()
+		assert.Error(t, err, "the listener is closed when the run ends")
+	}
+}
+
+// When a run ends the daemon closes what it still holds: the connections a
+// command left open on the egress socket, the socket and the placeholder
+// session.
+func TestContainedRunEndClosesWhatItHolds(t *testing.T) {
+	w := newContainedWorld(t)
+	w.decide = func(enforce.Request) enforce.Decision {
+		return enforce.Decision{Allow: true, Approval: "auto", Source: "connection-policy", EgressAllow: []string{"tunnel.example"}}
+	}
+	upstreamClosed := make(chan struct{})
+	w.dial = func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			_, _ = io.Copy(io.Discard, b)
+			close(upstreamClosed)
+		}()
+		return a, nil
+	}
+	w.launcher.script = func(contained.Spec, *fakeChild) {}
+	conn := w.connect(context.Background())
+	require.NoError(t, writeFrame(conn, w.request()))
+	r := bufio.NewReader(conn)
+	var first Response
+	require.NoError(t, readFrame(r, &first, maxFrame))
+	require.True(t, first.More)
+	l := <-w.egress
+
+	open := func(target string) net.Conn {
+		c, err := net.Dial("tcp", l.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+		status, err := bufio.NewReader(c).ReadString('\n')
+		require.NoError(t, err)
+		require.Contains(t, status, "200")
+		return c
+	}
+	tunnel, swapped := open("tunnel.example:443"), open("api.stripe.com:443")
+
+	w.launcher.last.finish(0)
+	for {
+		var resp Response
+		require.NoError(t, readFrame(r, &resp, maxFrame))
+		if !resp.More {
+			break
+		}
+	}
+
+	for name, c := range map[string]net.Conn{"tunnel": tunnel, "swapped session": swapped} {
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err := io.ReadAll(c)
+		var ne net.Error
+		assert.False(t, errors.As(err, &ne) && ne.Timeout(), "the %s was still open after the run ended", name)
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tunnel's upstream connection outlived the run")
+	}
+	_, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+	assert.Error(t, err, "the egress listener is closed")
+	assert.Eventually(t, func() bool {
+		left, _ := os.ReadDir(w.srv.cfg.Contained.StateDir)
+		return len(left) == 0
+	}, 5*time.Second, 20*time.Millisecond, "the run's directories, with the egress socket, are removed")
+	assert.Eventually(t, func() bool { return len(w.events(audit.ActionProxySession)) > 0 }, 5*time.Second, 20*time.Millisecond,
+		"the placeholder session was closed, so its placeholders substitute nothing")
+}
+
+// A dial under way when the run ends is cancelled with it, so closing the run's
+// connections does not wait on an upstream that never answers.
+func TestContainedRunEndCancelsADialUnderWay(t *testing.T) {
+	w := newContainedWorld(t)
+	w.decide = func(enforce.Request) enforce.Decision {
+		return enforce.Decision{Allow: true, Approval: "auto", Source: "connection-policy", EgressAllow: []string{"tunnel.example"}}
+	}
+	dialing, cancelled := make(chan struct{}), make(chan struct{})
+	w.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		close(dialing)
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	}
+	w.launcher.script = func(contained.Spec, *fakeChild) {}
+	conn := w.connect(context.Background())
+	require.NoError(t, writeFrame(conn, w.request()))
+	r := bufio.NewReader(conn)
+	var first Response
+	require.NoError(t, readFrame(r, &first, maxFrame))
+	l := <-w.egress
+	c, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	_, _ = fmt.Fprintf(c, "CONNECT tunnel.example:443 HTTP/1.1\r\nHost: tunnel.example:443\r\n\r\n")
+	<-dialing
+
+	w.launcher.last.finish(0)
+	for {
+		var resp Response
+		require.NoError(t, readFrame(r, &resp, maxFrame))
+		if !resp.More {
+			break
+		}
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dial was still under way after the run ended")
+	}
+}
+
+// A daemon that cannot open the caller's files (the broker) names the project by
+// path, checks it against the deny list as written and hands the launcher the
+// caller's connection to start the run as.
+func TestContainedRunNamesTheCallersFilesByPath(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Contained.CallerPaths = true
+	home := w.srv.cfg.Contained.Home
+	project := filepath.Join(home, "work", "..", "proj")
+	req := w.request("true")
+	req.Run.CWD = project
+
+	res := w.runRaw(req, nil)
+	require.True(t, res.first.OK, res.first.Error)
+	spec := w.launcher.spec()
+	assert.Equal(t, filepath.Join(home, "proj"), spec.Project, "the project is cleaned and named, not resolved: it does not exist here")
+	assert.NotNil(t, spec.Caller, "the launcher gets the caller's connection")
+	assert.Zero(t, spec.ProjectIno, "the launcher records the project's identity")
+
+	for name, cwd := range map[string]string{
+		"relative":                "proj",
+		"the root":                "/",
+		"the account's own ssh":   filepath.Join(home, ".ssh"),
+		"the account's own home":  home,
+		"below a credential path": filepath.Join(home, ".aws", "cli"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := w.request("true")
+			bad.Run.CWD = cwd
+			res := w.runRaw(bad, nil)
+			assert.False(t, res.first.OK, cwd)
+		})
+	}
 }

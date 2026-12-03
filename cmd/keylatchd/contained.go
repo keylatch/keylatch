@@ -18,7 +18,7 @@ func newContained(socket, keylatchBin string, res vaultResolver) *control.Contai
 		Report:   contained.Probe,
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		cc.ReadOnly = contained.ToolchainCaches(home)
+		cc.Home, cc.ReadOnly = home, contained.ToolchainCaches(home)
 	}
 	return cc
 }
