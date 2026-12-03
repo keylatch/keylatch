@@ -27,8 +27,8 @@ import (
 // | newRunCmd → GuardRuntime → runner.Get              | root.go:478               | A     | GuardRuntime blocks disallowed modes; gateway path never returns raw value to agent |
 // | newDestroyVersionCmd / newRollbackCmd              | rollback_cmd.go           | B     | explicit IsLLMSession check at handler entry             |
 // | connections.RunTestStrategy → store.Get            | cmd_connect.go            | B     | connect blocked in LLM sessions via IsLLMSession check  |
-// | proxy/server.go → Vault.Get                       | proxy/server.go:156       | C     | placeholder listener starts proxy in parent process; |
-// |                                                    |                           |       | parent already passed LLM guard before arriving here    |
+// | proxy/github_forward.go → minted token             | proxy/github_forward.go   | C     | the listener mints GitHub App tokens and never reads    |
+// |                                                    |                           |       | the vault; it starts in the parent after the LLM guard  |
 // | runner/process_runner.go → Backend.Get            | runner/process_runner.go:127 | A  | runner invoked only after GuardRuntime passes; gateway  |
 // |                                                    |                           |       | modes never expose raw value to agent stdout            |
 // | runner/driver_brokered.go → vault.Get             | runner/driver_brokered.go:101 | A | same — runner path, guarded by GuardRuntime at entry   |

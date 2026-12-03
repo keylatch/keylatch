@@ -56,16 +56,20 @@ static CFMutableArrayRef kpGuardedEntries(SecAccessRef access, int *hasDecrypt) 
 	return all;
 }
 
+// A stored entry's prompt selector comes back byte-swapped: one written with kSecKeychainPromptRequirePassphase
+// (0x0001) reads back from the keychain as 0x0100, while an access object not yet stored reads back as written.
+#define kpStoredRequirePassphase ((SecKeychainPromptSelector)(kSecKeychainPromptRequirePassphase << 8))
+
 // Reads one entry: whether it asks for the keychain password, whether it trusts any application (a NULL
-// list) and whether it lists applications. Whether an entry created with an empty list reads back as NULL
-// or as an empty array is unverified; a NULL reads as "any application", so it would show as weakened.
-static OSStatus kpEntryState(SecACLRef entry, int *prompts, int *anyApp, int *listed) {
+// list) and whether it lists applications. An entry created with an empty list reads back as an empty array.
+// stored says the entry was read from a keychain item, so its selector is in the stored form.
+static OSStatus kpEntryState(SecACLRef entry, int stored, int *prompts, int *anyApp, int *listed) {
 	CFArrayRef apps = NULL;
 	CFStringRef name = NULL;
 	SecKeychainPromptSelector selector = 0;
 	OSStatus status = SecACLCopyContents(entry, &apps, &name, &selector);
 	if (status == errSecSuccess) {
-		*prompts = (selector & kSecKeychainPromptRequirePassphase) != 0;
+		*prompts = (selector & (stored ? kpStoredRequirePassphase : kSecKeychainPromptRequirePassphase)) != 0;
 		*anyApp = apps == NULL;
 		*listed = apps != NULL && CFArrayGetCount(apps) > 0;
 	}
@@ -108,7 +112,7 @@ static SecAccessRef kpNewAccess(const char *label, OSStatus *status) {
 		if (apps != NULL) CFRelease(apps);
 		if (name != NULL) CFRelease(name);
 		int prompts = 0, anyApp = 1, listed = 0;
-		if (*status == errSecSuccess) *status = kpEntryState(entry, &prompts, &anyApp, &listed);
+		if (*status == errSecSuccess) *status = kpEntryState(entry, 0, &prompts, &anyApp, &listed);
 		if (*status == errSecSuccess && (!prompts || anyApp || listed)) *status = errSecInternalComponent;
 	}
 	if (guarded != NULL) CFRelease(guarded);
@@ -185,7 +189,7 @@ static int kpInspect(const char *service, const char *account, const void *keych
 		if (guarded == NULL) status = errSecAllocate;
 		for (CFIndex i = 0; guarded != NULL && i < CFArrayGetCount(guarded) && status == errSecSuccess; i++) {
 			int prompts = 0, any = 0, list = 0;
-			status = kpEntryState((SecACLRef)CFArrayGetValueAtIndex(guarded, i), &prompts, &any, &list);
+			status = kpEntryState((SecACLRef)CFArrayGetValueAtIndex(guarded, i), 1, &prompts, &any, &list);
 			if (status == errSecSuccess) {
 				(*entries)++;
 				if (prompts) (*prompting)++;
@@ -208,7 +212,7 @@ import (
 	"unsafe"
 )
 
-var errNoGUISession = fmt.Errorf("%w: no GUI session: run this from the macOS login session, not over SSH", ErrDenied)
+var errNoGUISession = fmt.Errorf("%w: no GUI session: the vault identity needs the login password, which cannot be asked over SSH; %s", ErrDenied, VaultIdentitySSHAdvice)
 
 // passwordPromptKeychain is the login keychain with one difference: items it creates carry an access
 // list that makes the OS ask for the keychain password on every read, including the creator's.

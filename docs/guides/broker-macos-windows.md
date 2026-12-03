@@ -21,6 +21,8 @@ Without the broker, Keylatch runs in **in-user mode**, which raises the cost of 
 
 ## Install
 
+The guided `keylatch setup` offers this step at the end ("Install the system broker? It moves keys out of your account [Y/n]", default Yes). On macOS it runs the install through `sudo`; on Windows it asks for administrator rights through a UAC prompt. Where that is not possible it prints the command below and continues. `keylatch setup --broker=yes` installs without asking, `--broker=no` skips the offer.
+
 From the release package, run once:
 
 ```bash

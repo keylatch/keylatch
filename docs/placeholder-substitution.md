@@ -8,6 +8,10 @@ forwarder that reaches the daemon's session proxy. The CA variables `SSL_CERT_FI
 
 The runtime is chosen automatically when the provider template declares host bindings.
 
+The network listener `keylatch gateway up --proxy-listen` ([proxies](proxy.md)) serves its tunnels with
+the same code: the CONNECT handling, the check that a request addresses its tunnel's own authority,
+the resolved-address egress guard and the masking of responses are shared.
+
 ## Guarantees
 
 - The proxy replaces a placeholder only in a slot the template declares, toward a host the slot

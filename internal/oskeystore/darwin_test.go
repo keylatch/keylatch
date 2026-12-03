@@ -48,6 +48,25 @@ func openThrowaway(t *testing.T) (oskeystore.Store, string) {
 	return store, path
 }
 
+// logACL writes the access list of an item to the test log, so a Protection a Mac disagrees with can be read
+// from the CI output.
+func logACL(t *testing.T, s oskeystore.Store, it oskeystore.Item) {
+	t.Helper()
+	report, err := oskeystore.ACLReport(s, it.Service, it.Account)
+	if err != nil {
+		t.Logf("access list of %s %s: %v", it.Service, it.Account, err)
+		return
+	}
+	t.Logf("access list of %s %s:\n%s", it.Service, it.Account, report)
+}
+
+// requireRefused checks a foreign read was refused without a value: errSecInteractionNotAllowed, or the
+// errSecAuthFailed a file-based keychain returns to a reader its access list does not trust. Both are ErrDenied.
+func requireRefused(t *testing.T, status int) {
+	t.Helper()
+	require.Contains(t, []int{-25308, -25293}, status, "OSStatus %d", status)
+}
+
 func TestMacOSKeychainContract(t *testing.T) {
 	oskeystoretest.RunContract(t, func(t *testing.T) oskeystore.Store {
 		s, _ := openThrowaway(t)
@@ -89,9 +108,9 @@ func TestMacOSKeychainForeignBinaryIsDeniedWithoutAPrompt(t *testing.T) {
 	ctx := context.Background()
 	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "guarded"}
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
-	// errSecInteractionNotAllowed: the item's access list does not trust this binary and the prompt was refused.
-	// That kSecUseAuthenticationUIFail applies to file-based items is unverified; this is the check.
-	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
+	// The item's access list does not trust this binary, and the read fails instead of showing a prompt.
+	logACL(t, s, it)
+	requireRefused(t, foreignStatus(t, "read", path, it))
 }
 
 func TestMacOSDataProtectionLegacyReadsAsAbsent(t *testing.T) {
@@ -121,9 +140,8 @@ func TestMacOSPasswordPromptItemIsDeniedToItsCreator(t *testing.T) {
 	require.Equal(t, []string{it.Account}, accounts)
 }
 
-// This is the first check to run on a Mac: whether an entry created with an empty application list reads
-// back as an empty array (password-on-read) or as NULL (which reads as any application, so weakened) is
-// unverified, and so is the Protection of a plain item.
+// The first check to run on a Mac: an entry created with an empty application list reads back as an empty
+// array, and its stored prompt selector in the byte-swapped form, which together classify as password-on-read.
 func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
@@ -132,6 +150,8 @@ func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
 	open := oskeystore.Item{Service: "dev.keylatch.test", Account: "plain"}
 	require.NoError(t, s.Set(ctx, protected.Service, protected.Account, []byte("v")))
 	require.NoError(t, plain.Set(ctx, open.Service, open.Account, []byte("v")))
+	logACL(t, s, protected)
+	logACL(t, s, open)
 
 	got, err := oskeystore.ProtectionOf(ctx, s, protected)
 	require.NoError(t, err)
@@ -195,8 +215,9 @@ func TestMacOSForeignBinaryCannotReadOrReopenTheProtectedItem(t *testing.T) {
 	ctx := context.Background()
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
+	logACL(t, s, it)
 
-	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
+	requireRefused(t, foreignStatus(t, "read", path, it))
 	require.NotEqual(t, 0, foreignStatus(t, "open-access", path, it), "a foreign process rewrote the access list")
 	pr, err := oskeystore.ProtectionOf(ctx, s, it)
 	require.NoError(t, err)
@@ -227,6 +248,7 @@ func TestMacOSForeignDeleteAndPlantedItemAreNeverTrusted(t *testing.T) {
 	}
 
 	require.Equal(t, 0, foreignStatus(t, "add", path, it), "a foreign process could not plant an item")
+	logACL(t, s, it)
 	pr, err := oskeystore.ProtectionOf(ctx, s, it)
 	require.NoError(t, err)
 	require.NotEqual(t, oskeystore.ProtectionPasswordOnRead, pr, "a planted item must not look protected")
@@ -243,7 +265,7 @@ func TestMacOSPasswordPromptStoreReadFailsFastWithoutAGUISession(t *testing.T) {
 
 	_, err := s.Get(ctx, it.Service, it.Account)
 	require.ErrorIs(t, err, oskeystore.ErrDenied)
-	require.Contains(t, err.Error(), "no GUI session: run this from the macOS login session, not over SSH")
+	require.Contains(t, err.Error(), "no GUI session: the vault identity needs the login password, which cannot be asked over SSH; "+oskeystore.VaultIdentitySSHAdvice)
 
 	second := oskeystore.Item{Service: it.Service, Account: "vault-1111111111111111"}
 	require.NoError(t, s.Set(ctx, second.Service, second.Account, []byte("v")))

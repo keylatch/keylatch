@@ -17,6 +17,8 @@ Without the broker, Keylatch runs in **in-user mode**: the same commands, but ev
 
 ## Install
 
+The guided `keylatch setup` offers this step at the end ("Install the system broker? It moves keys out of your account [Y/n]", default Yes) and runs it through `sudo`. Without systemd or sudo it prints the command below and continues. `keylatch setup --broker=yes` installs without asking, `--broker=no` skips the offer.
+
 From the `.deb` or `.rpm` package, or from the release archive, run once:
 
 ```bash

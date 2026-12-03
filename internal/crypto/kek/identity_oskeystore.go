@@ -2,6 +2,7 @@ package kek
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -20,10 +21,10 @@ var (
 
 const (
 	// A denied read of an item that exists: cancelled, wrong password, or no session to ask in.
-	msgPasswordNeeded = "the vault identity needs the login keychain password, typed at this Mac; it cannot be asked over SSH: " +
-		"open the vault once at the Mac, or move the key with `keylatch config keys rotate --to passphrase` from there"
-	// A denied move into the protected item: the old copy is kept and nothing is returned from it.
-	msgNotYetProtected = "the vault identity is not yet protected by macOS; run `keylatch doctor --fix` from Terminal at the Mac"
+	msgPasswordNeeded = "the vault identity needs the login keychain password, which cannot be asked over SSH; " + oskeystore.VaultIdentitySSHAdvice
+	// A denied read of an old copy that is not in the protected item yet: it stays where it is and nothing is returned from it.
+	msgNotYetProtected = "the vault identity is not yet protected by macOS; run `keylatch doctor --fix` at the Mac, " +
+		"or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`"
 	// An item at the protected service that macOS would release without the password: never read.
 	msgWrongProtection = "the vault identity item in the macOS keychain does not ask for the keychain password, " +
 		"so it was not read; run `keylatch doctor --fix` from Terminal at the Mac"
@@ -118,43 +119,196 @@ func (s *osIdentityStore) legacies(account string) []oskeystore.Legacy {
 	return s.legacy(account)
 }
 
+// Load returns the identity. An old-format copy is returned where it is, never moved: nothing is written
+// into the protected item until a vault has opened with the value (see VaultIdentity.KEK).
 func (s *osIdentityStore) Load(account string) ([]byte, error) {
+	identity, pending, err := s.loadForOpen(account)
+	pending.discard()
+	return identity, err
+}
+
+// loadForOpen is Load that also returns the pending move of an old-format copy; nil when the identity
+// came from the protected item.
+func (s *osIdentityStore) loadForOpen(account string) ([]byte, *pendingMove, error) {
 	if err := validAccount(account); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	heldIdentities.Lock()
 	defer heldIdentities.Unlock()
 	if s.prompting {
 		if held, ok := heldIdentities.byAccount[account]; ok {
-			return slices.Clone(held), nil
+			return slices.Clone(held), nil, nil
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
 	defer cancel()
 	if s.prompting {
 		if err := s.requireProtected(ctx, account); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	text, kept, err := oskeystore.GetOrMigrateKept(ctx, s.store, s.item(account), s.legacies(account)...)
-	defer zero(text)
-	if kept != nil {
-		warnLegacyKept(kept)
+	item := s.item(account)
+	text, err := s.store.Get(ctx, item.Service, item.Account)
+	var old oskeystore.Legacy
+	fromOld := false
+	if errors.Is(err, oskeystore.ErrNotFound) {
+		text, old, err = s.readOld(ctx, account)
+		fromOld = err == nil
 	}
 	if err != nil {
+		zero(text)
 		if errors.Is(err, oskeystore.ErrNotFound) {
-			return nil, ErrIdentityNotFound
+			return nil, nil, ErrIdentityNotFound
 		}
-		return nil, s.loadError(ctx, account, err)
+		return nil, nil, s.loadError(ctx, account, err)
 	}
 	identity, err := decodeIdentity(text)
 	if err != nil {
-		return nil, err
+		zero(text)
+		return nil, nil, err
 	}
+	if fromOld {
+		return identity, &pendingMove{store: s, account: account, from: old, text: text}, nil
+	}
+	zero(text)
 	if s.prompting {
+		dropHeldLocked(account)
 		heldIdentities.byAccount[account] = slices.Clone(identity)
 	}
-	return identity, nil
+	return identity, nil, nil
+}
+
+// readOld reads the first old-format copy that exists, without writing anywhere.
+func (s *osIdentityStore) readOld(ctx context.Context, account string) ([]byte, oskeystore.Legacy, error) {
+	for _, l := range s.legacies(account) {
+		v, err := l.Store.Get(ctx, l.Item.Service, l.Item.Account)
+		if errors.Is(err, oskeystore.ErrNotFound) {
+			continue
+		}
+		return v, l, err
+	}
+	return nil, oskeystore.Legacy{}, oskeystore.ErrNotFound
+}
+
+// pendingMove is an old-format identity copy that is still to be moved into the protected item once a
+// vault has opened with exactly its bytes.
+type pendingMove struct {
+	mu      sync.Mutex
+	store   *osIdentityStore
+	account string
+	from    oskeystore.Legacy
+	text    []byte
+}
+
+// discard zeroes the copy without moving it; safe on nil.
+func (p *pendingMove) discard() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	zero(p.text)
+	p.text = nil
+}
+
+var moveFailedWarned sync.Once
+
+// confirm moves the copy, once: create-only, read back and compare, then delete the old copy only while
+// it still holds the same bytes. A failure is a warning, never an error, and leaves the old copy. The
+// identity the vault opened with is held either way, so later KEKs in this process neither read the old
+// copy again nor retry the move.
+func (p *pendingMove) confirm() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.text == nil {
+		return
+	}
+	defer func() { zero(p.text); p.text = nil }()
+	if p.store.prompting {
+		if identity, err := decodeIdentity(p.text); err == nil {
+			holdIdentity(p.account, identity)
+		}
+	}
+	if err := p.move(); err != nil {
+		moveFailedWarned.Do(func() {
+			slog.Warn("the vault opened, but its identity could not be moved into the protected keychain item; the old copy was kept; "+
+				"run `keylatch doctor --fix` at the Mac", "error", err)
+		})
+	}
+}
+
+// holdIdentity keeps identity (taking ownership) as the held value of account.
+func holdIdentity(account string, identity []byte) {
+	heldIdentities.Lock()
+	defer heldIdentities.Unlock()
+	dropHeldLocked(account)
+	heldIdentities.byAccount[account] = identity
+}
+
+func (p *pendingMove) move() error {
+	s := p.store
+	ctx, cancel := context.WithTimeout(context.Background(), identityStoreTimeout)
+	defer cancel()
+	target := s.item(p.account)
+	if err := (createOnly{Store: s.store}).Set(ctx, target.Service, target.Account, p.text); err != nil {
+		if errors.Is(err, errTargetAppeared) || errors.Is(err, oskeystore.ErrExists) {
+			return p.reconcile(ctx, target)
+		}
+		return err
+	}
+	back, err := s.store.Get(ctx, target.Service, target.Account)
+	if err != nil {
+		// The item is ours and holds the verified bytes; a delete by name could remove a value another process wrote since.
+		return fmt.Errorf("read back %s: %w", target.Service, err)
+	}
+	defer zero(back)
+	if subtle.ConstantTimeCompare(p.text, back) != 1 {
+		// Only what was read back goes: another process may have replaced the item since.
+		deleteIfHolds(ctx, s.store, target, back)
+		return fmt.Errorf("read back of %s differs from the value written", target.Service)
+	}
+	p.removeOld(ctx)
+	return nil
+}
+
+// deleteIfHolds deletes item only while it still holds want. It reads the value itself: Readable, which
+// DeleteIfUnchanged starts with, is denied for an item that asks for the password.
+func deleteIfHolds(ctx context.Context, s oskeystore.Store, item oskeystore.Item, want []byte) {
+	now, err := s.Get(ctx, item.Service, item.Account)
+	if err != nil {
+		return
+	}
+	defer zero(now)
+	if subtle.ConstantTimeCompare(now, want) == 1 {
+		_ = s.Delete(ctx, item.Service, item.Account)
+	}
+}
+
+// reconcile handles a protected item that is already there: it is never overwritten; an equal one lets the
+// old copy go, a different one is reported without any value.
+func (p *pendingMove) reconcile(ctx context.Context, target oskeystore.Item) error {
+	have, err := p.store.store.Get(ctx, target.Service, target.Account)
+	if err != nil {
+		return fmt.Errorf("read the protected item: %w", err)
+	}
+	defer zero(have)
+	if subtle.ConstantTimeCompare(p.text, have) != 1 {
+		slog.Warn("the protected vault identity item differs from the identity that opens the vault; run `keylatch doctor`",
+			"account", p.account)
+		return nil
+	}
+	p.removeOld(ctx)
+	return nil
+}
+
+// removeOld deletes the old copy only while it still holds the bytes the vault opened with.
+func (p *pendingMove) removeOld(ctx context.Context) {
+	if err := oskeystore.DeleteIfUnchanged(ctx, p.from.Store, p.from.Item, p.text); err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
+		warnLegacyKept(err)
+	}
 }
 
 // requireProtected refuses to read an item macOS would release without the keychain password: a default or
@@ -171,7 +325,7 @@ func (s *osIdentityStore) requireProtected(ctx context.Context, account string) 
 }
 
 // loadError explains a denied read. The item existing means the password was refused or cannot be
-// asked; the item missing means moving an older copy into it failed, and that copy is still in place.
+// asked; the item missing means the older copy could not be read, and it is still in place.
 func (s *osIdentityStore) loadError(ctx context.Context, account string, err error) error {
 	if !s.prompting || !errors.Is(err, oskeystore.ErrDenied) {
 		return fmt.Errorf("%s: %w", s.name, err)

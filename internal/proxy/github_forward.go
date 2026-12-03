@@ -3,12 +3,11 @@ package proxy
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"strings"
-	"time"
+
+	"github.com/keylatch/keylatch/internal/placeholder"
 )
 
 // maxRetryBody is the largest request body held in memory so a request that
@@ -16,35 +15,8 @@ import (
 // bodies (a big push) are streamed and not replayed.
 const maxRetryBody = 1 << 20
 
-var hopHeaders = map[string]bool{
-	"connection": true, "proxy-connection": true, "keep-alive": true, "te": true,
-	"trailer": true, "transfer-encoding": true, "upgrade": true, "proxy-authenticate": true,
-}
-
-func (s *Server) githubClient() *http.Client {
-	s.ghOnce.Do(func() {
-		var rt http.RoundTripper = &http.Transport{ResponseHeaderTimeout: 60 * time.Second, Proxy: nil}
-		if s.UpstreamTransport != nil {
-			rt = s.UpstreamTransport
-		}
-		s.ghClient = &http.Client{
-			Transport: rt,
-			// Redirects go back to the caller: a credential is never replayed
-			// to another host, and the caller's next request comes through here.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	})
-	return s.ghClient
-}
-
-func jsonError(w http.ResponseWriter, status int, code string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
-}
-
-// githubForward serves one request for a GitHub host. The caller's
-// Authorization was already stripped by routeHandler.
+// githubForward serves one request of a tunnel to a GitHub host. The caller's
+// Authorization is replaced by the minted installation token.
 func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host string, inj *GitHubInjector) {
 	scheme, refusal := inj.Authorize(host, r.Method, r.URL)
 	if refusal != "" {
@@ -90,40 +62,33 @@ func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host stri
 			// Keep the caller's framing: a known length stays known upstream.
 			req.ContentLength = r.ContentLength
 		}
-		listed := connectionListed(r.Header)
-		for k, vv := range r.Header {
-			lower := strings.ToLower(k)
-			if lower == "authorization" || lower == "proxy-authorization" || lower == "accept-encoding" ||
-				hopHeaders[lower] || listed[lower] || strings.HasPrefix(lower, "x-keylatch-") {
-				continue
-			}
-			for _, v := range vv {
-				req.Header.Add(k, v)
-			}
-		}
+		req.Header = placeholder.ForwardHeaders(r.Header)
 		req.Header.Set("Authorization", HeaderValue(scheme, token))
-		return s.githubClient().Do(req) //nolint:gosec // host is one of the three allowlisted GitHub hosts
+		return s.upstream().RoundTrip(req)
 	}
 
 	used := tok
 	resp, err := do(tok)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && canReplay {
 		if fresh, rerr := inj.Refresh(ctx, tok); rerr == nil {
-			resp.Body.Close() //nolint:errcheck,gosec // replaced by the retry
+			_ = resp.Body.Close() // replaced by the retry
 			used = fresh
 			resp, err = do(fresh)
 		}
 	}
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return
+		switch {
+		case errors.Is(err, context.Canceled):
+		case errors.Is(err, placeholder.ErrForbiddenTarget):
+			s.auditDeny(ctx, "destination_refused", host)
+			jsonError(w, http.StatusForbidden, "destination_refused")
+		default:
+			jsonError(w, http.StatusBadGateway, "upstream_error")
 		}
-		jsonError(w, http.StatusBadGateway, "upstream_error")
 		return
 	}
-	defer resp.Body.Close() //nolint:errcheck
+	defer func() { _ = resp.Body.Close() }()
 
-	// The minted token is masked wherever GitHub echoes it, as on every
-	// other proxied route.
-	writeUpstreamResponse(w, resp, MaskingLevelBasic, echoMatcher(used, HeaderValue(scheme, used)))
+	// The minted token is masked wherever GitHub echoes it.
+	placeholder.Relay(w, resp, []byte(used), []byte(HeaderValue(scheme, used)))
 }

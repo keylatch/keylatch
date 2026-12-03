@@ -108,11 +108,12 @@ func (p *Proxy) SetPolicy(pol Policy) {
 }
 
 // blockedRanges are never reachable unless the policy names them: private,
-// shared, link-local (including 169.254.169.254) and unique-local networks.
+// shared, link-local (including 169.254.169.254), site-local and unique-local
+// networks.
 var blockedRanges = mustPrefixes(
 	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
 	"192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
-	"::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8", "64:ff9b::/96",
+	"::/128", "::1/128", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8", "64:ff9b::/96",
 	"::/96", "100::/64", "2001::/32", "2002::/16", "64:ff9b:1::/48",
 )
 

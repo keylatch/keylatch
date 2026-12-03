@@ -77,6 +77,7 @@ func resolveSettings(name string, cfg config.Config, env llmcontext.Lookup) (map
 			return nil, fmt.Errorf("backend %s: open the KEK for credential_ref %q: %w", id, bc.CredentialRef, err)
 		}
 		fields, err := credref.Load(env, k, bc.CredentialRef)
+		kek.ZeroKEK(k)
 		if err != nil {
 			return nil, fmt.Errorf("backend %s: %w", id, err)
 		}
