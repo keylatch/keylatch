@@ -66,6 +66,10 @@ func main() {
 
 func run(upstream, upstreamCA, auditFile, secret, bin, runs, approve string) error {
 	env := llmcontext.DefaultLookup
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	if err := registry.InitFromConfig(ctx, env); err != nil {
@@ -105,6 +109,7 @@ func run(upstream, upstreamCA, auditFile, secret, bin, runs, approve string) err
 			Launcher: &contained.Native{Binary: bin, Cgroups: true},
 			Values:   func(context.Context, string, string) ([]byte, error) { return []byte(secret), nil },
 			StateDir: runs,
+			Home:     home,
 			Resolver: publicNames{}, UpstreamRoots: roots,
 			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				var d net.Dialer
