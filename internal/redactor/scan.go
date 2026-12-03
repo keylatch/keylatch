@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // ScanPolicy selects what happens to files that contain a secret.
@@ -111,7 +112,7 @@ func (m *Matcher) ScanChanged(before *Snapshot, policy ScanPolicy) ([]Finding, e
 		if info.Size() > maxScanSize {
 			f.Unscanned = true
 		} else {
-			hit, err := m.scanFile(path, policy)
+			hit, err := m.scanFile(before.root, path, policy)
 			if err != nil {
 				return fmt.Errorf("scan %s: %w", path, err)
 			}
@@ -126,13 +127,16 @@ func (m *Matcher) ScanChanged(before *Snapshot, policy ScanPolicy) ([]Finding, e
 	return findings, err
 }
 
-func (m *Matcher) scanFile(path string, policy ScanPolicy) (bool, error) {
-	in, err := os.Open(path)
+func (m *Matcher) scanFile(root, path string, policy ScanPolicy) (bool, error) {
+	in, err := openRegular(root, path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
 			return false, nil
 		}
 		return false, err
+	}
+	if in == nil {
+		return false, nil
 	}
 	defer func() { _ = in.Close() }()
 	probe := m.NewWriter(io.Discard)
