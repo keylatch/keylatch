@@ -48,6 +48,18 @@ func openThrowaway(t *testing.T) (oskeystore.Store, string) {
 	return store, path
 }
 
+// logACL writes the access list of an item to the test log, so a Protection a Mac disagrees with can be read
+// from the CI output.
+func logACL(t *testing.T, s oskeystore.Store, it oskeystore.Item) {
+	t.Helper()
+	report, err := oskeystore.ACLReport(s, it.Service, it.Account)
+	if err != nil {
+		t.Logf("access list of %s %s: %v", it.Service, it.Account, err)
+		return
+	}
+	t.Logf("access list of %s %s:\n%s", it.Service, it.Account, report)
+}
+
 func TestMacOSKeychainContract(t *testing.T) {
 	oskeystoretest.RunContract(t, func(t *testing.T) oskeystore.Store {
 		s, _ := openThrowaway(t)
@@ -91,6 +103,8 @@ func TestMacOSKeychainForeignBinaryIsDeniedWithoutAPrompt(t *testing.T) {
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
 	// errSecInteractionNotAllowed: the item's access list does not trust this binary and the prompt was refused.
 	// That kSecUseAuthenticationUIFail applies to file-based items is unverified; this is the check.
+	logACL(t, s, it)
+
 	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
 }
 
@@ -132,6 +146,8 @@ func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
 	open := oskeystore.Item{Service: "dev.keylatch.test", Account: "plain"}
 	require.NoError(t, s.Set(ctx, protected.Service, protected.Account, []byte("v")))
 	require.NoError(t, plain.Set(ctx, open.Service, open.Account, []byte("v")))
+	logACL(t, s, protected)
+	logACL(t, s, open)
 
 	got, err := oskeystore.ProtectionOf(ctx, s, protected)
 	require.NoError(t, err)
@@ -227,6 +243,7 @@ func TestMacOSForeignDeleteAndPlantedItemAreNeverTrusted(t *testing.T) {
 	}
 
 	require.Equal(t, 0, foreignStatus(t, "add", path, it), "a foreign process could not plant an item")
+	logACL(t, s, it)
 	pr, err := oskeystore.ProtectionOf(ctx, s, it)
 	require.NoError(t, err)
 	require.NotEqual(t, oskeystore.ProtectionPasswordOnRead, pr, "a planted item must not look protected")

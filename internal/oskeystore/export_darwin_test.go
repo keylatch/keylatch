@@ -23,5 +23,8 @@ func UsesDefaultKeychain(s Store) bool {
 	return s.(*loginKeychain).keychain == nil
 }
 
+// ACLReport describes every entry of an item's access list in a throwaway keychain, without reading the value.
+var ACLReport = aclReport
+
 // DisableUserInteraction makes keychain calls of this process fail instead of showing a dialog.
 var DisableUserInteraction = disableUserInteraction
