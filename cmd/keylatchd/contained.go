@@ -2,16 +2,10 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/control"
 )
-
-// toolchainCaches are package-manager caches, relative to the daemon user's
-// home, that contained runs may read. Only those that exist are mounted, and
-// always read-only.
-var toolchainCaches = []string{".cache/pnpm", ".npm", "go/pkg/mod", ".cargo/registry", ".cache/pip", ".gradle/caches"}
 
 // newContained wires the contained runtime: the daemon's own keylatch binary is the sandbox
 // helper, secret values come from the configured backend, and each run's
@@ -24,9 +18,7 @@ func newContained(socket, keylatchBin string, res vaultResolver) *control.Contai
 		Report:   contained.Probe,
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		for _, c := range toolchainCaches {
-			cc.ReadOnly = append(cc.ReadOnly, filepath.Join(home, c))
-		}
+		cc.ReadOnly = contained.ToolchainCaches(home)
 	}
 	return cc
 }
