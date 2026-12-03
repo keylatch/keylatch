@@ -85,6 +85,14 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	if info, err := os.Stat(daemon); err != nil || info.IsDir() {
 		return res, fmt.Errorf("the keylatchd binary is not at /%s: install the Keylatch package first", macLibexec)
 	}
+	// The root sandbox helper runs this program: it, and the directories on the
+	// way to it, must be root's and closed to writers. Tests run on a root of
+	// their own, unprivileged.
+	if in.Root == "/" {
+		if err := verifyRootOwned(in.path(macLibexec+"/keylatch"), in.Root, 0); err != nil {
+			return res, err
+		}
+	}
 	if err := in.ensureAccount(ctx, run); err != nil {
 		return res, err
 	}
