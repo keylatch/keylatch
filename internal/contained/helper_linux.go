@@ -17,14 +17,18 @@ const (
 	startFDs = 5
 )
 
-// socketPeerUID reads the uid of the process on the other end of a socket from
-// the kernel.
-func socketPeerUID(fd int) (uint32, error) {
+// BrokerSocket is the socket the broker's clients connect to, whose accepted
+// connections are the only descriptors the helper takes a caller from.
+const BrokerSocket = "/run/keylatch/broker.sock"
+
+// socketPeerCred reads the uid and process of the other end of a socket from the
+// kernel.
+func socketPeerCred(fd int) (uid uint32, pid int, err error) {
 	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return cred.Uid, nil
+	return cred.Uid, int(cred.Pid), nil
 }
 
 // helperRunRoot is where each run's directory is made.

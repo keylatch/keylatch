@@ -2,10 +2,12 @@
 package contained
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -104,6 +106,9 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 		return nil, err
 	}
 	defer func() { _ = windows.CloseHandle(pipe) }()
+	if err := checkBrokerPipe(pipe); err != nil {
+		return nil, err
+	}
 	stdio := make([]windows.Handle, 3)
 	defer func() {
 		for _, s := range stdio {
@@ -173,6 +178,37 @@ func duplicateFrom(from windows.Handle, value uint64, inherit bool, out *windows
 		_ = windows.CloseHandle(*out)
 		*out = 0
 		return errors.New("a stream the broker named is not a pipe")
+	}
+	return nil
+}
+
+// BrokerPipeName is the name of the broker's pipe after \\.\pipe\, which the pipe
+// the caller is taken from must have (brokerd.DefaultSocket).
+const BrokerPipeName = "keylatch-broker"
+
+// checkBrokerPipe fails unless the handle the broker passed as the caller's
+// connection is the server end of the broker's own pipe: a client handle, or a
+// handle to any other pipe, names a process that has nothing to do with the
+// broker's callers, and would make a run as that process's user.
+func checkBrokerPipe(pipe windows.Handle) error {
+	var flags uint32
+	if err := windows.GetNamedPipeInfo(pipe, &flags, nil, nil, nil); err != nil {
+		return fmt.Errorf("could not read the caller's pipe: %w", err)
+	}
+	if flags&windows.PIPE_SERVER_END == 0 {
+		return errors.New("the caller's handle is not the server end of a pipe")
+	}
+	var buf [1024]byte
+	if err := windows.GetFileInformationByHandleEx(pipe, windows.FileNameInfo, &buf[0], uint32(len(buf))); err != nil {
+		return fmt.Errorf("could not read the caller's pipe name: %w", err)
+	}
+	n := binary.LittleEndian.Uint32(buf[:4]) / 2
+	if int(n) > (len(buf)-4)/2 {
+		return errors.New("the caller's pipe name is too long")
+	}
+	name := windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[4])), n)) //nolint:gosec // G103: the buffer holds n UTF-16 units after the length
+	if !strings.EqualFold(strings.TrimPrefix(name, `\`), BrokerPipeName) {
+		return errors.New("the caller's handle is not the broker's pipe")
 	}
 	return nil
 }

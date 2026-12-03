@@ -111,6 +111,15 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
   the loopback exemption of the AppContainer, a machine-wide list it changes under a lock. Terminal runs are not
   available. `keylatch setup broker` registers the service; run it again after an upgrade from a release without it.
 
+The helper takes who a run is for from a descriptor the broker passes, so it checks what the descriptor is. On Linux and
+macOS it must be a stream socket that is not listening, bound to the broker's own socket path (an accepted connection of
+that listener, whose peer the kernel names), with a real process on the other end; on Linux, a client socket connected to
+any other service names that service's owner, and a socket pair or a listener names nothing the helper accepts. On
+Windows the handle the helper duplicates from the broker must be the server end of the broker's own pipe. What stays: a
+compromised broker can still pass a connection it currently holds from any user it serves, and so start a run as that
+user in a project of its choosing, within the limits above (the user's own permissions, the project ownership check and
+the placeholders-only environment). The helper trusts the broker as far as the broker's own users, and no further.
+
 Whatever the platform, the broker decides what may be mounted from the caller's point of view and not its own. The
 deny list, the `~` of a policy's paths and the toolchain caches are those of the user the run is for, never those of
 the broker's account (a user whose home is unknown has no contained runtime). The broker's state directories, its sealed

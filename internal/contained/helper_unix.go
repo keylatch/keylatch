@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/keylatch/keylatch/internal/paths"
 )
 
@@ -97,27 +99,64 @@ func peerUID(c *net.UnixConn) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	return rawPeerUID(raw)
-}
-
-// filePeerUID is peerUID for a descriptor received over the socket.
-func filePeerUID(f *os.File) (uint32, error) {
-	raw, err := f.SyscallConn()
-	if err != nil {
-		return 0, err
-	}
-	return rawPeerUID(raw)
-}
-
-func rawPeerUID(raw interface{ Control(func(uintptr)) error }) (uint32, error) {
 	var uid uint32
 	var serr error
 	if err := raw.Control(func(fd uintptr) {
-		uid, serr = socketPeerUID(int(fd)) //nolint:gosec // G115: a descriptor fits in int
+		uid, _, serr = socketPeerCred(int(fd)) //nolint:gosec // G115: a descriptor fits in int
 	}); err != nil {
 		return 0, err
 	}
 	return uid, serr
+}
+
+// errNotAccepted is why a descriptor the broker passed as the caller is refused.
+var errNotAccepted = errors.New("the descriptor is not a connection the broker accepted on its own socket")
+
+// callerIdentifier returns the identify function that takes a caller from a
+// descriptor only when it is a connection accepted on the broker's socket at
+// bound. The kernel names the peer of the descriptor's other end, so what is
+// checked is whose connection it is: a client-side socket connected to any other
+// service (a display server, a session bus) names that service's owner, and
+// would otherwise turn the broker's word into a run as that user. The socket
+// must be a stream that is not listening, bound to the broker's path, and its
+// peer a real process.
+func callerIdentifier(bound string) func(*os.File) (uint32, error) {
+	return func(f *os.File) (uint32, error) {
+		raw, err := f.SyscallConn()
+		if err != nil {
+			return 0, err
+		}
+		var uid uint32
+		var serr error
+		if err := raw.Control(func(fd uintptr) { uid, serr = acceptedPeerUID(int(fd), bound) }); err != nil { //nolint:gosec // G115: a descriptor fits in int
+			return 0, err
+		}
+		return uid, serr
+	}
+}
+
+func acceptedPeerUID(fd int, bound string) (uint32, error) {
+	if t, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); err != nil || t != unix.SOCK_STREAM {
+		return 0, fmt.Errorf("%w: not a stream socket", errNotAccepted)
+	}
+	if l, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_ACCEPTCONN); err != nil || l != 0 {
+		return 0, fmt.Errorf("%w: it is listening", errNotAccepted)
+	}
+	sa, err := unix.Getsockname(fd)
+	if err != nil {
+		return 0, err
+	}
+	if un, ok := sa.(*unix.SockaddrUnix); !ok || un.Name != bound {
+		return 0, fmt.Errorf("%w: it is not bound to %s", errNotAccepted, bound)
+	}
+	uid, pid, err := socketPeerCred(fd)
+	if err != nil {
+		return 0, err
+	}
+	if pid <= 0 {
+		return 0, fmt.Errorf("%w: its peer is no process", errNotAccepted)
+	}
+	return uid, nil
 }
 
 // serve accepts connections until l is closed. An error to accept a connection
@@ -434,7 +473,7 @@ func RunHelper(stderr io.Writer) int {
 	}
 	h := &helper{
 		peer: peerUID, allowed: uint32(allowed), //nolint:gosec // G115: bounded by ParseUint
-		identify: filePeerUID, lookup: accountOf, spawn: spawnLauncher(self),
+		identify: callerIdentifier(BrokerSocket), lookup: accountOf, spawn: spawnLauncher(self),
 		runRoot: helperRunRoot(), log: stderr, maxRuns: maxHelperRuns, maxPerUID: maxRunsPerUID,
 	}
 	h.acceptable = h.acceptableUID

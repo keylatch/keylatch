@@ -26,14 +26,22 @@ const (
 	launcherGrace = 3 * time.Second
 )
 
-// socketPeerUID reads the uid of the process on the other end of a socket from
-// the system, as getpeereid does.
-func socketPeerUID(fd int) (uint32, error) {
+// BrokerSocket is the socket the broker's clients connect to, whose accepted
+// connections are the only descriptors the helper takes a caller from.
+const BrokerSocket = "/var/db/keylatch/run/broker.sock"
+
+// socketPeerCred reads the uid and process of the other end of a socket from the
+// system, as getpeereid does.
+func socketPeerCred(fd int) (uid uint32, pid int, err error) {
 	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return cred.Uid, nil
+	pid, err = unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
+	if err != nil {
+		return 0, 0, err
+	}
+	return cred.Uid, pid, nil
 }
 
 func helperRunRoot() string { return helperRunDir }
