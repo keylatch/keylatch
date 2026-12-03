@@ -30,7 +30,9 @@ func uninstallCommands() []step {
 		return []step{
 			s(true, "launchctl", "bootout", "system/dev.keylatch.broker"),
 			s(true, "launchctl", "bootout", "system/dev.keylatch.authz"),
-			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist"),
+			s(true, "launchctl", "bootout", "system/dev.keylatch.sandbox"),
+			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist",
+				"/Library/LaunchDaemons/dev.keylatch.sandbox.plist", "/var/run/dev.keylatch.sandbox.sock"),
 			s(true, "security", "authorizationdb", "remove", "dev.keylatch.presence"),
 			// The device root is a file under the state directory, which the _keylatch account owns.
 			s(false, "rm", "-rf", "/var/db/keylatch", "/usr/local/libexec/keylatch", "/usr/local/bin/keylatch"),
@@ -51,6 +53,8 @@ func uninstallCommands() []step {
 				`$s = Get-Service keylatch -ErrorAction SilentlyContinue; if ($s) { Stop-Service keylatch -Force; $s.WaitForStatus('Stopped','00:00:30') }`),
 			s(true, "sc.exe", "stop", "keylatch-prompt"),
 			s(true, "sc.exe", "delete", "keylatch-prompt"),
+			s(true, "sc.exe", "stop", "keylatch-sandbox"),
+			s(true, "sc.exe", "delete", "keylatch-sandbox"),
 			s(true, "sc.exe", "delete", "keylatch"),
 			s(true, "certutil", "-csp", "Microsoft Software Key Storage Provider", "-delkey", "KeylatchDeviceRoot"),
 			s(true, "certutil", "-csp", "Microsoft Platform Crypto Provider", "-delkey", "KeylatchDeviceRoot"),
@@ -60,8 +64,9 @@ func uninstallCommands() []step {
 		}
 	}
 	return []step{
-		s(true, "systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service"),
+		s(true, "systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"),
 		s(false, "rm", "-f", "/etc/systemd/system/keylatchd.service", "/etc/systemd/system/keylatchd.socket",
+			"/etc/systemd/system/keylatch-sandbox.service", "/etc/systemd/system/keylatch-sandbox.socket",
 			"/usr/lib/sysusers.d/keylatch.conf", "/usr/share/polkit-1/actions/dev.keylatch.policy",
 			"/etc/keylatch/root.cred", "/usr/bin/keylatch", "/usr/bin/keylatchd"),
 		s(false, "rm", "-rf", "/var/lib/keylatch"),

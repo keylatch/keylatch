@@ -187,7 +187,7 @@ func existingBrokerPath() string {
 			return "service keylatch"
 		}
 	default:
-		paths = []string{"/etc/systemd/system/keylatchd.service", "/etc/systemd/system/keylatchd.socket", "/usr/lib/systemd/system/keylatchd.service",
+		paths = []string{"/etc/systemd/system/keylatchd.service", "/etc/systemd/system/keylatchd.socket", "/etc/systemd/system/keylatch-sandbox.socket", "/usr/lib/systemd/system/keylatchd.service",
 			"/etc/keylatch/root.cred", "/var/lib/keylatch", "/usr/bin/keylatchd", "/usr/bin/keylatch", "/run/keylatch/broker.sock"}
 	}
 	for _, p := range paths {
@@ -391,8 +391,8 @@ func LogServiceState(t *testing.T) {
 		}
 	default:
 		cmds = [][]string{
-			{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service"},
-			{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service"},
+			{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"},
+			{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service", "-u", "keylatch-sandbox.socket", "-u", "keylatch-sandbox.service"},
 		}
 	}
 	for _, c := range cmds {

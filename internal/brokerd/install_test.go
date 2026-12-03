@@ -44,10 +44,12 @@ func (f *fakeRunner) Run(_ context.Context, stdin []byte, name string, args ...s
 
 func packagedFiles() fstest.MapFS {
 	return fstest.MapFS{
-		"sysusers.d/keylatch.conf":   {Data: []byte("u keylatch\n")},
-		"systemd/keylatchd.service":  {Data: []byte("[Service]\n")},
-		"systemd/keylatchd.socket":   {Data: []byte("[Socket]\n")},
-		"polkit/dev.keylatch.policy": {Data: []byte("<policyconfig/>\n")},
+		"sysusers.d/keylatch.conf":         {Data: []byte("u keylatch\n")},
+		"systemd/keylatchd.service":        {Data: []byte("[Service]\n")},
+		"systemd/keylatchd.socket":         {Data: []byte("[Socket]\n")},
+		"systemd/keylatch-sandbox.service": {Data: []byte("[Service]\n")},
+		"systemd/keylatch-sandbox.socket":  {Data: []byte("[Socket]\n")},
+		"polkit/dev.keylatch.policy":       {Data: []byte("<policyconfig/>\n")},
 	}
 }
 
@@ -68,6 +70,8 @@ func TestInstallPlacesFilesAndStartsTheSocket(t *testing.T) {
 		"usr/lib/sysusers.d/keylatch.conf",
 		"etc/systemd/system/keylatchd.service",
 		"etc/systemd/system/keylatchd.socket",
+		"etc/systemd/system/keylatch-sandbox.service",
+		"etc/systemd/system/keylatch-sandbox.socket",
 		"usr/share/polkit-1/actions/dev.keylatch.policy",
 		"etc/keylatch/root.cred",
 	} {
@@ -75,12 +79,12 @@ func TestInstallPlacesFilesAndStartsTheSocket(t *testing.T) {
 			t.Errorf("%s was not installed: %v", rel, err)
 		}
 	}
-	if !res.RootCreated || len(res.Written) != 5 {
+	if !res.RootCreated || len(res.Written) != 7 {
 		t.Fatalf("result = %+v", res)
 	}
 	// The order matters: the user exists before the credential, the units are
 	// known before the socket starts.
-	want := []string{"systemd-sysusers", "systemd-creds encrypt --with-key=auto --name=keylatch-root -", "systemctl daemon-reload", "systemctl enable --now keylatchd.socket"}
+	want := []string{"systemd-sysusers", "systemd-creds encrypt --with-key=auto --name=keylatch-root -", "systemctl daemon-reload", "systemctl enable --now keylatchd.socket keylatch-sandbox.socket"}
 	if len(r.calls) != len(want) {
 		t.Fatalf("commands = %v", r.calls)
 	}
@@ -142,7 +146,7 @@ func TestInstallLeavesPackagedUnitsAlone(t *testing.T) {
 	if err := os.MkdirAll(packaged, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, u := range []string{"keylatchd.service", "keylatchd.socket"} {
+	for _, u := range []string{"keylatchd.service", "keylatchd.socket", "keylatch-sandbox.service", "keylatch-sandbox.socket"} {
 		if err := os.WriteFile(filepath.Join(packaged, u), []byte("packaged"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -169,8 +173,8 @@ func TestInstallRefusals(t *testing.T) {
 	for name, fail := range map[string]string{
 		"systemd-sysusers": "create the keylatch system user",
 		"systemd-creds":    "seal the device root",
-		"systemctl enable": "start the broker socket",
-		"systemctl daemon": "start the broker socket",
+		"systemctl enable": "start the broker and sandbox helper sockets",
+		"systemctl daemon": "start the broker and sandbox helper sockets",
 	} {
 		in, r, root := newInstaller(t)
 		r.fail = map[string]error{fail2prefix(name): errors.New("boom")}

@@ -60,6 +60,19 @@ func main() {
 		outcome("list", err)
 	case "hold":
 		hold()
+	case "env":
+		for _, name := range os.Args[2:] {
+			fmt.Printf("%s=%s\n", name, os.Getenv(name))
+		}
+	case "sleep":
+		seconds, err := strconv.Atoi(os.Args[2])
+		if err != nil || seconds < 0 {
+			fmt.Println("error: sleep wants a number of seconds")
+			os.Exit(64)
+		}
+		time.Sleep(time.Duration(seconds) * time.Second)
+	case "rendezvous":
+		rendezvous(os.Args[2], os.Args[3])
 	case "spawn":
 		spawn(os.Args[2], os.Args[3])
 	case "beat":
@@ -71,6 +84,28 @@ func main() {
 		}
 		os.Exit(64)
 	}
+}
+
+// rendezvous creates the file mine, waits for the file theirs and prints the host
+// and port of the proxy it was given, so a test can prove two runs were alive at
+// once and each had a forwarder of its own.
+func rendezvous(mine, theirs string) {
+	if err := os.WriteFile(mine, nil, 0o600); err != nil {
+		fmt.Println("error:", err)
+		os.Exit(1)
+	}
+	for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(theirs); err == nil {
+			u, _ := url.Parse(os.Getenv("HTTPS_PROXY"))
+			fmt.Println("met")
+			if u != nil {
+				fmt.Println("proxy=" + u.Host)
+			}
+			return
+		}
+	}
+	fmt.Println("alone")
+	os.Exit(1)
 }
 
 // outcome prints one "route=result" line the escape tests read.

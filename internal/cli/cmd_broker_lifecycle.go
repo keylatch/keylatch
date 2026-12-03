@@ -16,9 +16,21 @@ import (
 func brokerRestartCommands() ([][]string, error) {
 	switch runtime.GOOS {
 	case "linux":
-		return [][]string{{"systemctl", "restart", "keylatchd.service"}}, nil
+		// The sandbox helper runs the keylatch binary too: an upgrade restarts it,
+		// when it is running, beside the daemon.
+		return [][]string{{"systemctl", "restart", "keylatchd.service"}, {"systemctl", "try-restart", "keylatch-sandbox.service"}}, nil
 	case "darwin":
-		return [][]string{{"launchctl", "kickstart", "-k", "system/" + brokerd.MacBrokerLabel}}, nil
+		// The sandbox helper runs the keylatch binary too, but only while the broker
+		// uses it: launchd starts it from the new binary on the next connection, so
+		// it is restarted only when it is running, and a restart ends its runs.
+		label := "system/" + brokerd.MacSandboxLabel
+		helper := `if launchctl print ` + label + ` 2>/dev/null | grep -q 'state = running'; then ` +
+			`echo 'restarting the sandbox helper: contained runs under way end'; launchctl kickstart -k ` + label + `; ` +
+			`else echo 'the sandbox helper is not running; its next start uses the new binary'; fi`
+		return [][]string{
+			{"launchctl", "kickstart", "-k", "system/" + brokerd.MacBrokerLabel},
+			{"sh", "-c", helper},
+		}, nil
 	case "windows":
 		return [][]string{{"powershell.exe", "-NoProfile", "-Command", "Restart-Service keylatch"}}, nil
 	}
@@ -31,7 +43,7 @@ func brokerRemoveCommands() ([][]string, error) {
 	switch runtime.GOOS {
 	case "linux":
 		return [][]string{
-			{"systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service"},
+			{"systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"},
 			{"systemctl", "daemon-reload"},
 		}, nil
 	case "darwin":
@@ -45,6 +57,7 @@ func brokerRemoveCommands() ([][]string, error) {
 			{"sc.exe", "stop", brokerd.WindowsServiceName},
 			{"sc.exe", "delete", brokerd.WindowsServiceName},
 			{"sc.exe", "delete", brokerd.WindowsPromptServiceName},
+			{"sc.exe", "delete", brokerd.WindowsSandboxServiceName},
 		}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")

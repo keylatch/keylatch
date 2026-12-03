@@ -7,5 +7,5 @@ import "embed"
 
 // Files holds the broker's system files by their path under packaging/linux.
 //
-//go:embed systemd/keylatchd.service systemd/keylatchd.socket sysusers.d/keylatch.conf polkit/dev.keylatch.policy
+//go:embed systemd/keylatchd.service systemd/keylatchd.socket systemd/keylatch-sandbox.service systemd/keylatch-sandbox.socket sysusers.d/keylatch.conf polkit/dev.keylatch.policy
 var Files embed.FS

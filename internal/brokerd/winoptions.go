@@ -23,6 +23,9 @@ func (o *Options) applyWindows(root keys.RootStore, identify func(*AccountMap) f
 	if o.Root == nil {
 		o.Root = root.Load
 	}
+	if o.Home == nil {
+		o.Home = accounts.homeOf
+	}
 	if o.Identify == nil && identify != nil {
 		o.Identify = identify(accounts)
 	}

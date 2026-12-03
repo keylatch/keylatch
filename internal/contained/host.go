@@ -55,17 +55,24 @@ func startHostCmd(cmd *exec.Cmd, hooks hostHooks) (Child, error) {
 		return nil, err
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	c := &hostChild{cmd: cmd, hooks: hooks, stdin: inW, stdout: outR, stderr: errR, done: make(chan struct{})}
-	err = cmd.Start()
-	closeAll(inR, outW, errW)
+	c := &hostChild{stdin: inW, stdout: outR, stderr: errR}
+	return c.start(cmd, hooks, []*os.File{inR, outW, errW}, []*os.File{inW, outR, errR})
+}
+
+// start starts cmd as c's process. childEnds are closed once it has started,
+// parentEnds when it could not be kept.
+func (c *hostChild) start(cmd *exec.Cmd, hooks hostHooks, childEnds, parentEnds []*os.File) (Child, error) {
+	c.cmd, c.hooks, c.done = cmd, hooks, make(chan struct{})
+	err := cmd.Start()
+	closeAll(childEnds...)
 	if err != nil {
-		closeAll(inW, outR, errR)
+		closeAll(parentEnds...)
 		c.finish()
 		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
 	}
 	if hooks.started != nil {
 		if err := hooks.started(cmd.Process); err != nil {
-			closeAll(inW, outR, errR)
+			closeAll(parentEnds...)
 			if hooks.kill != nil {
 				hooks.kill(cmd.Process)
 			} else {

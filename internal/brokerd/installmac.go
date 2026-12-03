@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,23 +25,33 @@ const (
 	// presence right, and MacAuthzSocket the socket that job owns.
 	MacAuthzLabel  = "dev.keylatch.authz"
 	MacAuthzSocket = "/var/run/dev.keylatch.authz.sock"
+	// MacSandboxLabel is the launchd job of the root helper that starts contained
+	// runs as the user they are for.
+	MacSandboxLabel = "dev.keylatch.sandbox"
 	// MacPresenceRight is the right the installer defines in authorizationdb.
 	MacPresenceRight = macright.Name
 	// MacAccount is the service account the LaunchDaemon runs under.
 	MacAccount = "_keylatch"
 
-	macDaemonPlist = "Library/LaunchDaemons/" + MacBrokerLabel + ".plist"
-	macAuthzPlist  = "Library/LaunchDaemons/" + MacAuthzLabel + ".plist"
-	macLibexec     = "usr/local/libexec/keylatch"
-	macStateDir    = "var/db/keylatch"
-	macFirstSvcID  = 300
-	macLastSvcID   = 399
+	macDaemonPlist  = "Library/LaunchDaemons/" + MacBrokerLabel + ".plist"
+	macAuthzPlist   = "Library/LaunchDaemons/" + MacAuthzLabel + ".plist"
+	macSandboxPlist = "Library/LaunchDaemons/" + MacSandboxLabel + ".plist"
+	// macSandboxSocket is the socket the sandbox helper's job owns.
+	macSandboxSocket = "/var/run/dev.keylatch.sandbox.sock"
+	// macBrokerGIDToken stands for the broker account's group in the sandbox
+	// helper's property list, where the socket's group has to be a number.
+	macBrokerGIDToken = "@BROKER_GID@"
+	macLibexec        = "usr/local/libexec/keylatch"
+	macStateDir       = "var/db/keylatch"
+	macFirstSvcID     = 300
+	macLastSvcID      = 399
 )
 
 // MacInstaller puts the broker on a Mac: the _keylatch account, the state
 // directory it owns, the device root (a file; an earlier install's System
-// keychain root is moved into it), the presence right and its root helper, and
-// the LaunchDaemon, then starts it. It never replaces an existing device root.
+// keychain root is moved into it), the presence right and its root helper, the
+// sandbox helper and the LaunchDaemon, then starts it. It never replaces an
+// existing device root.
 type MacInstaller struct {
 	// Root is the filesystem root; "/" on a real host.
 	Root string
@@ -75,6 +86,14 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	daemon := in.path(macLibexec + "/keylatchd")
 	if info, err := os.Stat(daemon); err != nil || info.IsDir() {
 		return res, fmt.Errorf("the keylatchd binary is not at /%s: install the Keylatch package first", macLibexec)
+	}
+	// The root sandbox helper runs this program: it, and the directories on the
+	// way to it, must be root's and closed to writers. Tests run on a root of
+	// their own, unprivileged.
+	if in.Root == "/" {
+		if err := verifyRootOwned(in.path(macLibexec+"/keylatch"), in.Root, 0); err != nil {
+			return res, err
+		}
 	}
 	if err := in.ensureAccount(ctx, run); err != nil {
 		return res, err
@@ -111,15 +130,20 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	if err := in.reassertRootFile(state); err != nil {
 		return res, err
 	}
+	gid, err := in.brokerGID(run)
+	if err != nil {
+		return res, err
+	}
 	for _, p := range []struct{ src, dest string }{
 		{MacBrokerLabel + ".plist", macDaemonPlist},
 		{MacAuthzLabel + ".plist", macAuthzPlist},
+		{MacSandboxLabel + ".plist", macSandboxPlist},
 	} {
 		body, err := fs.ReadFile(in.Files, p.src)
 		if err != nil {
 			return res, err
 		}
-		if err := in.write(&res, p.dest, body); err != nil {
+		if err := in.write(&res, p.dest, bytes.ReplaceAll(body, []byte(macBrokerGIDToken), []byte(gid))); err != nil {
 			return res, err
 		}
 	}
@@ -127,6 +151,9 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 		return res, err
 	}
 	if err := in.loadAuthzHelper(run); err != nil {
+		return res, err
+	}
+	if err := in.loadSandboxHelper(run, slices.Contains(res.Written, macSandboxPlist)); err != nil {
 		return res, err
 	}
 	if _, err := run("launchctl", "print", "system/"+MacBrokerLabel); err != nil {
@@ -179,6 +206,21 @@ func (in *MacInstaller) ensureAccount(ctx context.Context, run func(string, ...s
 		}
 	}
 	return nil
+}
+
+// brokerGID reads the number of the _keylatch group, which owns the sandbox
+// helper's socket.
+func (in *MacInstaller) brokerGID(run func(string, ...string) ([]byte, error)) (string, error) {
+	out, err := run("dscl", ".", "-read", "/Groups/"+MacAccount, "PrimaryGroupID")
+	if err != nil {
+		return "", fmt.Errorf("read the %s group: %w", MacAccount, err)
+	}
+	_, id, _ := strings.Cut(strings.TrimSpace(string(out)), ":")
+	id = strings.TrimSpace(id)
+	if n, err := strconv.Atoi(id); err != nil || n <= 0 {
+		return "", fmt.Errorf("the %s group has no usable id: %q", MacAccount, strings.TrimSpace(string(out)))
+	}
+	return id, nil
 }
 
 // freeServiceID returns the lowest id in the service range that no listed user
@@ -337,14 +379,38 @@ func (in *MacInstaller) loadAuthzHelper(run func(string, ...string) ([]byte, err
 	return nil
 }
 
+// loadSandboxHelper registers the sandbox helper's launchd job, which owns the
+// socket and starts the helper when the broker connects. A job that is loaded
+// from a property list that has since changed is loaded again, because launchd
+// keeps the socket's owner and mode it read.
+func (in *MacInstaller) loadSandboxHelper(run func(string, ...string) ([]byte, error), rewritten bool) error {
+	_, err := run("launchctl", "print", "system/"+MacSandboxLabel)
+	loaded := err == nil
+	if loaded && !rewritten {
+		return nil
+	}
+	if loaded {
+		if _, err := run("launchctl", "bootout", "system/"+MacSandboxLabel); err != nil {
+			return fmt.Errorf("unload the sandbox helper: %w", err)
+		}
+	}
+	if _, err := run("launchctl", "bootstrap", "system", in.path(macSandboxPlist)); err != nil {
+		return fmt.Errorf("load the sandbox helper: %w", err)
+	}
+	return nil
+}
+
 // MacUninstallCommands lists what removes the broker; the CLI prints them.
 func MacUninstallCommands() []string {
 	return []string{
 		"launchctl bootout system/" + MacBrokerLabel,
 		"launchctl bootout system/" + MacAuthzLabel,
+		"launchctl bootout system/" + MacSandboxLabel,
 		"security authorizationdb remove " + MacPresenceRight,
 		"rm /" + macDaemonPlist,
 		"rm /" + macAuthzPlist,
+		"rm /" + macSandboxPlist,
+		"rm -f " + macSandboxSocket,
 		macServicesUninstall,
 	}
 }

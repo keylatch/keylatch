@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +28,6 @@ import (
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/egress"
 	"github.com/keylatch/keylatch/internal/exitcode"
-	"github.com/keylatch/keylatch/internal/harness"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
@@ -50,6 +51,19 @@ type ContainedConfig struct {
 	// StateDir holds each run's private directories. It must not be readable by
 	// other users.
 	StateDir string
+	// Home is the absolute home directory of the account the daemon serves.
+	// Without one the contained runtime is refused: the deny list and a policy's
+	// ~ are that account's, and are never guessed from the daemon's own.
+	Home string
+	// NoLimits is set by a daemon whose launcher cannot apply per-run limits
+	// (memory, processes); they are then left out of the plan and the approval.
+	NoLimits bool
+	// CallerPaths is set by a daemon that starts the sandbox as the caller
+	// through a launcher of its own (the broker), whose files it cannot open. It
+	// names the project and the caches by path, checks them against the deny
+	// list as written, and leaves resolving them, and who owns the project, to
+	// the launcher, which does it as the caller.
+	CallerPaths bool
 	// ReadOnly lists toolchain caches the sandbox may read in every run.
 	ReadOnly []string
 	// DenyPaths are host paths no run may touch, on top of the built-in list of
@@ -120,17 +134,26 @@ type containedPlan struct {
 // configuration.
 func (s *Server) denyList(extra ...string) []string {
 	list := append([]string{paths.ConfigDir(s.cfg.Env)}, extra...)
-	if home, err := os.UserHomeDir(); err == nil {
-		for _, p := range append([]string{".ssh", ".aws", ".config/gcloud", ".kube", ".gnupg", ".config/keylatch", ".keylatch",
-			".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".docker"}, harness.ConfigDirNames()...) {
-			list = append(list, filepath.Join(home, p))
-		}
+	if home := s.homeDir(); home != "" {
+		list = append(list, contained.CredentialDirs(home)...)
 	}
 	if s.cfg.Contained != nil {
 		list = append(list, s.cfg.Contained.DenyPaths...)
 		list = append(list, s.cfg.Contained.StateDir)
 	}
 	return slices.DeleteFunc(list, func(p string) bool { return p == "" })
+}
+
+// homeDir is the home directory whose credentials a run must not reach: the
+// account the server works for, as its configuration names it. It is never
+// taken from the daemon's own environment, which under the broker is another
+// account's. The broker reads the account's home once, when it first serves the
+// user, and keeps it until it restarts.
+func (s *Server) homeDir() string {
+	if cc := s.cfg.Contained; cc != nil && filepath.IsAbs(cc.Home) {
+		return cc.Home
+	}
+	return ""
 }
 
 // within reports whether path is dir or below it.
@@ -142,6 +165,17 @@ func within(path, dir string) bool {
 // reaches reports whether a bind of path would expose dir: path is dir, below
 // it, or an ancestor that contains it.
 func reaches(path, dir string) bool { return within(path, dir) || within(dir, path) }
+
+// cleanOrReal is p resolved, or only cleaned where the launcher resolves it.
+func cleanOrReal(cc *ContainedConfig, p string) (string, error) {
+	if cc.CallerPaths {
+		if !filepath.IsAbs(p) {
+			return "", fmt.Errorf("%s is not absolute", p)
+		}
+		return filepath.Clean(p), nil
+	}
+	return realPath(p)
+}
 
 func realPath(p string) (string, error) {
 	abs, err := filepath.Abs(p)
@@ -180,6 +214,9 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 		return nil, &refusal{code, exit, fmt.Sprintf(format, a...)}
 	}
 	cc := s.cfg.Contained
+	if (cc == nil || cc.Launcher == nil || cc.Values == nil) && s.cfg.ContainedUnavailable != "" {
+		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "the contained runtime is not available: %s", s.cfg.ContainedUnavailable)
+	}
 	if cc == nil || cc.Launcher == nil || cc.Values == nil {
 		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "the contained runtime is not available: this daemon has no sandbox launcher")
 	}
@@ -222,19 +259,35 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	if f != nil {
 		return nil, f
 	}
+	if s.homeDir() == "" {
+		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "the contained runtime does not know the home directory of the account it serves")
+	}
 	if rr.CWD == "" {
 		return deny(CodeBadRequest, exitcode.UserError, "the working directory is required")
 	}
-	project, err := realPath(rr.CWD)
-	if err != nil {
-		return deny(CodeBadRequest, exitcode.UserError, "working directory: %v", err)
-	}
-	if info, err := os.Stat(project); err != nil || !info.IsDir() || project == "/" {
-		return deny(CodeRefused, exitcode.PolicyDeny, "%s cannot be the project of a contained run", project)
+	var project string
+	var pdev, pino uint64
+	if cc.CallerPaths {
+		if !filepath.IsAbs(rr.CWD) {
+			return deny(CodeBadRequest, exitcode.UserError, "the working directory must be an absolute path")
+		}
+		if project = filepath.Clean(rr.CWD); project == "/" {
+			return deny(CodeRefused, exitcode.PolicyDeny, "%s cannot be the project of a contained run", project)
+		}
+	} else {
+		var err error
+		if project, err = realPath(rr.CWD); err != nil {
+			return deny(CodeBadRequest, exitcode.UserError, "working directory: %v", err)
+		}
+		if info, err := os.Stat(project); err != nil || !info.IsDir() || project == "/" {
+			return deny(CodeRefused, exitcode.PolicyDeny, "%s cannot be the project of a contained run", project)
+		}
+		pdev, pino = contained.FileIdentity(project)
 	}
 	vars := s.pathVars(project)
 	policyDeny := expandPaths(dec.FSDeny, vars)
-	for _, d := range s.denyList(policyDeny...) {
+	denied := s.denyList(policyDeny...)
+	for _, d := range denied {
 		if resolved, err := realPath(d); err == nil {
 			d = resolved
 		}
@@ -270,11 +323,21 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	return &containedPlan{
 		tmpl: tmpl, roots: roots, hosts: hosts, project: project, maxRun: maxRun, approval: dec.Approval,
 		spec: contained.Spec{
-			Argv: rr.Command, Project: project, ReadOnly: readOnly,
-			Limits: contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024},
+			Argv: rr.Command, Project: project, ReadOnly: readOnly, ProjectDev: pdev, ProjectIno: pino, Deny: denied,
+			Limits: runLimits(cc),
 			TTY:    rr.TTY,
 		},
 	}, nil
+}
+
+// runLimits are the limits a run is given, or none where the launcher cannot
+// apply them: a limit that is not applied must not appear in the plan or the
+// approval that says what the run gets.
+func runLimits(cc *ContainedConfig) contained.Limits {
+	if cc.NoLimits {
+		return contained.Limits{}
+	}
+	return contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024}
 }
 
 // readOnlyPaths is the daemon's list of toolchain caches plus the policy's read
@@ -282,7 +345,7 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 func (s *Server) readOnlyPaths(cc *ContainedConfig, policyRead, policyDeny []string) ([]string, error) {
 	var out []string
 	for _, p := range slices.Concat(cc.ReadOnly, policyRead) {
-		resolved, err := realPath(p)
+		resolved, err := cleanOrReal(cc, p)
 		if err != nil {
 			continue
 		}
@@ -488,7 +551,7 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	proxy := &egress.Proxy{
 		Policy:   egress.Policy{Allow: plan.hosts},
 		Resolver: s.cfg.Contained.Resolver,
-		Dial:     s.cfg.Contained.Dial,
+		Dial:     endsWith(runCtx, s.cfg.Contained.Dial),
 		OnDeny: func(host, reason string) {
 			s.emitEgressDenied(ctx, rr.Connection, host, reason)
 		},
@@ -520,6 +583,14 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		send(Response{Kind: kind, Code: CodeUnavailable, ExitCode: exitcode.OperationFailed, Error: "could not open the sandbox egress socket: " + err.Error()})
 		return
 	}
+	// Everything the run holds ends with it: the socket, the connections already
+	// accepted (a tunnel or a swapped session a command left open) and, by the
+	// manager, the placeholder session.
+	var open connSet
+	defer func() {
+		cancel()
+		open.closeAll()
+	}()
 	defer func() { _ = ln.Close() }()
 	go func() {
 		for {
@@ -527,12 +598,35 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 			if err != nil {
 				return
 			}
-			go router.ServeConn(c)
+			open.serve(c, router.ServeConn)
 		}
 	}()
 
 	spec := plan.spec
-	sessEnv := runner.PlaceholderSessionEnv(plan.tmpl, sess.Placeholders(), fmt.Sprintf("http://127.0.0.1:%d", contained.DefaultProxyPort))
+	// A launcher whose forwarder shares the host's loopback gets a port of its
+	// own, so runs overlap; one with a network namespace keeps the fixed port.
+	spec.ProxyPort = contained.DefaultProxyPort
+	proxyAuth := ""
+	if ll, ok := s.cfg.Contained.Launcher.(contained.LoopbackLauncher); ok {
+		pl, err := ll.ListenProxy()
+		if err != nil {
+			refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not open the sandbox proxy listener: " + err.Error()})
+			return
+		}
+		defer func() { _ = pl.Close() }()
+		spec.ProxyListener, spec.ProxyPort = pl, pl.Addr().(*net.TCPAddr).Port
+		// Every account of the machine can connect to a loopback port, so the
+		// forwarder wants the run's own password, which the child's proxy
+		// settings carry.
+		var raw [16]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			refuse(refusal{CodeUnavailable, exitcode.OperationFailed, "could not prepare the sandbox: " + err.Error()})
+			return
+		}
+		spec.ProxyToken = hex.EncodeToString(raw[:])
+		proxyAuth = "keylatch:" + spec.ProxyToken + "@"
+	}
+	sessEnv := runner.PlaceholderSessionEnv(plan.tmpl, sess.Placeholders(), fmt.Sprintf("http://%s127.0.0.1:%d", proxyAuth, spec.ProxyPort))
 	spec.Env = containedEnv(rr, sessEnv, contained.DefaultHome)
 	spec.Honey = append(spec.Honey, contained.HoneyFile{Path: caBundlePath, Content: string(caBundle(plan.roots, sess.CAPEM()))})
 	for name, v := range decoys.Env {
@@ -541,9 +635,14 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	for _, f := range decoys.Files {
 		spec.Honey = append(spec.Honey, contained.HoneyFile{Path: f.Path, Content: f.Content})
 	}
-	spec.EgressDir, spec.RootDir, spec.Dir = egressDir, rootDir, plan.project
+	spec.EgressDir, spec.RootDir, spec.Dir, spec.Caller = egressDir, rootDir, plan.project, conn
 
 	snapshot, snapErr := redactor.TakeSnapshot(plan.project)
+	// A project the daemon cannot see reads as an empty one, so it is looked at.
+	if _, err := os.Stat(plan.project); err != nil && snapErr == nil {
+		snapErr = err
+	}
+	d.leakScanOff = snapErr != nil
 	begun := time.Now()
 	child, err := s.cfg.Contained.Launcher.Start(spec)
 	if err != nil {
@@ -561,6 +660,9 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		child.Kill()
 		_, _ = child.Wait()
 		return
+	}
+	if snapErr != nil {
+		send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the daemon cannot read this project, so the files the command writes are not scanned for the credential\n")})
 	}
 
 	var relayed, redactions atomic.Int64
@@ -629,6 +731,9 @@ func (s *Server) recordContainedExit(ctx context.Context, d decision, begun time
 	}
 	if reason != "" {
 		extra["reason"] = reason
+	}
+	if d.leakScanOff {
+		extra["leak_scan"] = "unavailable"
 	}
 	outcome := audit.OutcomeOK
 	if exit != 0 {

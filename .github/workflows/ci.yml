@@ -437,9 +437,11 @@ jobs:
         run: go test -count=1 ./internal/release/... -run '^TestReleaseBinaryHasNoExperimentalSymbols$'
       # The broker CI's test presence build (keylatch_ci_presence) answers the
       # presence prompt without a person; no macOS or Windows release daemon
-      # may contain it. The go-test job runs -short, which skips this check.
-      - name: release daemons have no test presence
-        run: go test -count=1 ./internal/release/... -run '^TestReleaseDaemonHasNoTestPresence$'
+      # may contain it, and none may contain the test upstream build
+      # (keylatch_ci_upstream), which points a contained run's egress at a test's
+      # server. The go-test job runs -short, which skips these checks.
+      - name: release daemons have no test presence or test upstream
+        run: go test -count=1 ./internal/release/... -run '^(TestReleaseDaemonHasNoTestPresence|TestReleaseBinariesHaveNoTestUpstream)$'
 
   go-test-macos:
     name: go-test (macos-latest)

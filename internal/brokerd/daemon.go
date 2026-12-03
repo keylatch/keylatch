@@ -28,6 +28,9 @@ type Options struct {
 	Identify func(control.Conn) (*Identity, error)
 	// Allow overrides which users may use the broker.
 	Allow func(uid uint32) bool
+	// Home returns the home directory of uid's account. Nil reads the system's
+	// account database; the Windows broker reads the profile of the account.
+	Home func(uid uint32) (string, error)
 	// Binary is the keylatch executable the daemon runs for served verbs.
 	Binary string
 	// Env reads the environment (os.Getenv in production).
@@ -107,7 +110,9 @@ func Run(ctx context.Context, o Options) error {
 			presence = p
 		}
 	}
+	o.accountDefaults()
 	srv, err := New(Config{
+		Home:      o.Home,
 		Version:   o.Version,
 		StateRoot: o.StateRoot,
 		Binary:    o.Binary,

@@ -100,7 +100,7 @@ func (in *Installer) Install(ctx context.Context) (InstallResult, error) {
 	if err := put("sysusers.d/keylatch.conf", sysusersDest); err != nil {
 		return res, err
 	}
-	for _, unit := range []string{"keylatchd.service", "keylatchd.socket"} {
+	for _, unit := range []string{"keylatchd.service", "keylatchd.socket", "keylatch-sandbox.service", "keylatch-sandbox.socket"} {
 		// A package owns its units; the installer only supplies them for a
 		// tarball install.
 		if _, err := os.Stat(in.path(filepath.Join(packagedDir, unit))); err == nil {
@@ -120,9 +120,9 @@ func (in *Installer) Install(ctx context.Context) (InstallResult, error) {
 	if err := in.sealRoot(&res, rd, run); err != nil {
 		return res, err
 	}
-	for _, c := range [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "enable", "--now", "keylatchd.socket"}} {
+	for _, c := range [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "enable", "--now", "keylatchd.socket", "keylatch-sandbox.socket"}} {
 		if err := run(nil, c[0], c[1:]...); err != nil {
-			return res, fmt.Errorf("start the broker socket: %w", err)
+			return res, fmt.Errorf("start the broker and sandbox helper sockets: %w", err)
 		}
 	}
 	return res, nil

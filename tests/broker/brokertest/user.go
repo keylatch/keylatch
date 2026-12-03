@@ -112,11 +112,20 @@ const consoleStdin = "\x00console"
 // runAs runs a command as u with env. stdin is the command's input, or
 // consoleStdin for the console of a Windows command's window.
 func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, error) {
+	return u.runAsIn("", env, stdin, name, args...)
+}
+
+// runAsIn is runAs with dir as the command's working directory when it is set.
+func (u *User) runAsIn(dir string, env []string, stdin, name string, args ...string) (Result, error) {
+	if dir != "" && runtime.GOOS != "windows" {
+		name, args = "sh", append([]string{"-c", `cd "$1" && shift && exec "$@"`, "sh", dir, name}, args...)
+		dir = ""
+	}
 	switch {
 	case u.self:
 		return execCmd(env, stdin, name, args...)
 	case runtime.GOOS == "windows":
-		return u.runWindows(env, stdin, name, args...)
+		return u.runWindows(dir, env, stdin, name, args...)
 	}
 	full := append([]string{"-n", "-u", u.Name, "-H", "env", "-i"}, env...)
 	full = append(full, name)
@@ -128,7 +137,7 @@ func (u *User) runAs(env []string, stdin, name string, args ...string) (Result, 
 // PowerShell, because Go has no CreateProcessWithLogon wrapper. Output goes
 // through files in a directory every account can write; stdin goes through one
 // too, redirected into the command.
-func (u *User) runWindows(env []string, stdin, name string, args ...string) (Result, error) {
+func (u *User) runWindows(workDir string, env []string, stdin, name string, args ...string) (Result, error) {
 	dir := `C:\Users\Public\kltest`
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return Result{}, err
@@ -171,6 +180,9 @@ func (u *User) runWindows(env []string, stdin, name string, args ...string) (Res
 		}
 		defer func() { _ = os.Remove(inF) }()
 		command += ` < "` + inF + `"`
+	}
+	if workDir != "" {
+		lines = append(lines, `cd /d "`+batchEscape(workDir)+`"`)
 	}
 	lines = append(lines, command, "exit /b %ERRORLEVEL%")
 	batch := filepath.Join(dir, tag+".cmd")
@@ -225,4 +237,10 @@ func (u *User) freshConfigDir(t *testing.T) string {
 		}
 	}
 	return dir
+}
+
+// runAsQuiet runs a command as the user and ignores how it ends, for cleanups.
+func (u *User) runAsQuiet(name string, args ...string) error {
+	_, err := u.runAs(nil, "", name, args...)
+	return err
 }

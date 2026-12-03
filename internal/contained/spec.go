@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"strings"
 )
@@ -29,6 +30,9 @@ const (
 	// EgressSocket is the file name of the daemon's egress socket inside the
 	// directory Spec.EgressDir.
 	EgressSocket = "egress.sock"
+	// MaxUserUID is the highest account a launcher that switches accounts starts
+	// a run as (brokerd.DefaultMaxUID); MinUserUID, per platform, the lowest.
+	MaxUserUID = 60000
 	// EgressMount is where Spec.EgressDir appears inside the sandbox.
 	EgressMount = "/run/keylatch"
 )
@@ -70,6 +74,17 @@ type Spec struct {
 	// Project is the read-write project directory, an absolute real path that
 	// appears at the same path inside the sandbox.
 	Project string `json:"project"`
+	// ProjectDev and ProjectIno identify the directory the caller checked as the
+	// project. A launcher that binds the path verifies it still is that directory
+	// once bound, so a path swapped for a link in between is refused. Zero where
+	// the platform has no such identity.
+	ProjectDev uint64 `json:"project_dev,omitempty"`
+	ProjectIno uint64 `json:"project_ino,omitempty"`
+	// Deny lists host paths no run may mount, the caller's credentials among
+	// them. A launcher that resolves the project and the other paths itself
+	// (the broker's helper, which cannot see them beforehand) refuses any that,
+	// once resolved, is, holds or lies below one of them.
+	Deny []string `json:"deny,omitempty"`
 	// ReadOnly and ReadWrite are further host paths that appear at the same
 	// path inside the sandbox. Paths that do not exist are skipped.
 	ReadOnly  []string `json:"read_only,omitempty"`
@@ -77,13 +92,33 @@ type Spec struct {
 	// Home is the empty tmpfs home directory; it defaults to DefaultHome.
 	Home string `json:"home,omitempty"`
 	// EgressDir is the host directory holding EgressSocket. It appears at
-	// EgressMount.
-	EgressDir string `json:"egress_dir"`
+	// EgressMount. It is empty when EgressFD carries the egress instead.
+	EgressDir string `json:"egress_dir,omitempty"`
+	// EgressFD is the inherited descriptor of a connection factory: the
+	// sandbox's init writes a byte to it for each connection the forwarder
+	// needs and receives a connected socket to the egress proxy in return. It
+	// replaces EgressDir where the sandbox is started by a helper that cannot
+	// open the broker's directories.
+	EgressFD int `json:"egress_fd,omitempty"`
 	// RootDir is an empty host directory, private to the daemon, on which the
 	// new root is assembled.
 	RootDir string `json:"root_dir"`
 	// ProxyPort is the loopback port of the forwarder; default DefaultProxyPort.
 	ProxyPort int `json:"proxy_port,omitempty"`
+	// ProxyListener is the forwarder's loopback listener, opened by the caller
+	// through LoopbackLauncher on a port of its choice, which is ProxyPort. The
+	// launcher closes it when the run ends, and the caller closes it too if the
+	// run never started. Nil makes a launcher whose forwarder shares the host's
+	// loopback listen on ProxyPort itself.
+	ProxyListener net.Listener `json:"-"`
+	// Caller is the connection of the user the run is for, which a launcher that
+	// starts the run as that user (the broker's helper) reads who the user is
+	// from, with the kernel. Nil for a launcher that starts it as the caller's own.
+	Caller net.Conn `json:"-"`
+	// ProxyToken is the password the child's proxy settings carry, which a
+	// forwarder on the host's shared loopback requires of every connection so
+	// another account cannot use the run's egress. Empty accepts any connection.
+	ProxyToken string `json:"-"`
 	// ConnectPorts are further loopback ports the child may connect to.
 	ConnectPorts []int `json:"connect_ports,omitempty"`
 	// AllowIOUring lifts the default ban on io_uring.
@@ -96,7 +131,11 @@ type Spec struct {
 }
 
 // Validate checks a Spec and fills in its defaults.
-func (s *Spec) Validate() error {
+func (s *Spec) Validate() error { return s.validate(true) }
+
+// validate is Validate; needEgress is false for a run whose egress is not the
+// concern of the process that starts the sandbox: its forwarder is in the broker.
+func (s *Spec) validate(needEgress bool) error {
 	if len(s.Argv) == 0 || s.Argv[0] == "" {
 		return errors.New("contained: a command is required")
 	}
@@ -111,7 +150,16 @@ func (s *Spec) Validate() error {
 			return fmt.Errorf("contained: malformed environment entry %q", name)
 		}
 	}
-	for label, p := range map[string]string{"project": s.Project, "egress directory": s.EgressDir, "root directory": s.RootDir} {
+	required := map[string]string{"project": s.Project, "root directory": s.RootDir}
+	switch {
+	case s.EgressFD != 0 && s.EgressDir != "":
+		return errors.New("contained: the egress is either a directory or a descriptor")
+	case s.EgressFD < 0:
+		return errors.New("contained: the egress descriptor is invalid")
+	case s.EgressFD == 0 && needEgress:
+		required["egress directory"] = s.EgressDir
+	}
+	for label, p := range required {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
 			return fmt.Errorf("contained: the %s must be a clean absolute path", label)
 		}
@@ -170,6 +218,15 @@ type Launcher interface {
 	Start(spec Spec) (Child, error)
 }
 
+// LoopbackLauncher is implemented by launchers whose forwarder listens on the
+// host's own loopback, so concurrent runs need different ports. ListenProxy
+// opens a listener on a free port for Spec.ProxyListener. A launcher with a
+// network namespace of its own (Linux) has no use for it.
+type LoopbackLauncher interface {
+	Launcher
+	ListenProxy() (net.Listener, error)
+}
+
 // Capability is one row of a Report.
 type Capability struct {
 	Name   string `json:"name"`
@@ -219,4 +276,5 @@ var requiredCapability = map[string]bool{
 	"seatbelt":        true,
 	"appcontainer":    true,
 	"job_object":      true,
+	"sandbox helper":  true,
 }

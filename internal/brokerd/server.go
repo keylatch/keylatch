@@ -52,6 +52,10 @@ type Config struct {
 	// Allow decides which users may use the broker; nil admits UIDs from
 	// DefaultMinUID up to DefaultMaxUID.
 	Allow func(uid uint32) bool
+	// Home returns the home directory of uid's account, the one a contained run
+	// of that user keeps out of the sandbox. Nil, or an error, leaves the
+	// contained runtime unavailable for the partition.
+	Home func(uid uint32) (string, error)
 	// Gateway starts the gateway listener of a partition and returns its
 	// loopback address. Nil leaves the gateway runtime unavailable.
 	Gateway func(ctx context.Context, p GatewayPartition) (addr string, err error)

@@ -1,0 +1,89 @@
+[Unit]
+Description=Keylatch sandbox helper
+Documentation=https://github.com/keylatch/keylatch/blob/main/docs/guides/broker-linux.md
+Requires=keylatch-sandbox.socket
+After=keylatch-sandbox.socket
+
+[Service]
+Type=exec
+# The keylatch binary is the helper: it runs as one when started under this
+# name (the @ sets the program's name).
+ExecStart=@/usr/bin/keylatch keylatch-sandbox-helper
+Restart=on-failure
+RestartSec=2s
+
+# The helper starts each run as the user the run is for, which it reads from the
+# user's own connection to the broker and never from the broker's word. It
+# needs root to become that user and nothing else a root process has: its
+# bounding set holds the two capabilities that switch the user and the groups,
+# and it holds no key, credential or store. Root's own permissions still let it
+# open the root-owned files its view of the filesystem shows (a capability to
+# override them is what it lacks, not the right of the owner), and
+# CAP_SETUID lets it become root again, so the view is the control: below it
+# shows only what a sandbox needs, read-only except where projects live, and
+# hides the files that hold the host's secrets.
+User=root
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+AmbientCapabilities=
+NoNewPrivileges=yes
+# The socket sits in a directory every account can enter and only the broker's
+# group can connect through. Each run's directories live in the unit's private
+# /tmp, which no other account can see.
+RuntimeDirectory=keylatch-sandbox
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+UMask=0077
+
+# Filesystem. Only /home is writable: the filesystem is read-only to the helper
+# everywhere else, so a project outside /home is read-only to the sandbox (the
+# mount the sandbox binds from cannot be made writable by an unprivileged
+# namespace), and so is one in /tmp, which is not visible at all: this unit's
+# /tmp is its own. That is also what a compromised helper reaches: root without
+# the capability to override file permissions, in this view, can still write the
+# root-owned files under /home and nothing it owns anywhere else, so no root
+# directory of /srv, /opt, /mnt or /media is writable to it.
+ProtectSystem=strict
+ReadWritePaths=-/home
+ProtectHome=no
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+# What a root process that can become any user could read of the host's secrets
+# and the broker's: its own view has none of them. /var/lib is replaced by an
+# empty directory but for the directories the account database may need.
+InaccessiblePaths=-/root -/boot -/etc/keylatch -/run/keylatch -/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/sssd -/etc/ssh -/etc/ssl/private -/etc/NetworkManager/system-connections -/etc/wireguard -/etc/openvpn -/var/spool -/var/backups -/var/log -/etc/pki/tls/private -/etc/letsencrypt -/etc/krb5.keytab -/etc/docker -/etc/mysql -/etc/kubernetes -/etc/rancher -/etc/ipsec.secrets -/etc/ipsec.d -/etc/samba -/etc/security/opasswd -/var/cache -/var/www
+TemporaryFileSystem=/var/lib:ro
+BindReadOnlyPaths=-/var/lib/sss -/var/lib/extrausers
+# The sandbox mounts a procfs of its own, which the kernel allows only when
+# nothing is mounted over files of /proc in the mount namespace it starts from.
+# ProtectKernelTunables, ProtectKernelLogs, ProcSubset and ProtectHostname would
+# mount over or filter them, so they stay off.
+
+# Privileges
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+# The sandbox is made of these namespaces and nothing else is allowed.
+RestrictNamespaces=user mount pid ipc uts net cgroup
+RemoveIPC=yes
+
+# The sandbox's init mounts, pivots the root, names the host and applies
+# Landlock and seccomp. The commands it runs may compile code at run time. Both
+# the filter and the memory rule bind them too.
+MemoryDenyWriteExecute=no
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount @sandbox sethostname
+LimitCORE=0
+
+# Per-run limits are not applied (the launcher cannot create a cgroup of its
+# own); every run and the helper share these.
+TasksMax=8192
+MemoryMax=75%
+
+# The socket to the broker, and loopback and netlink inside the sandbox.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

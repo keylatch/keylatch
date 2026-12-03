@@ -5,25 +5,34 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
+	"path/filepath"
 
 	"github.com/keylatch/keylatch/internal/adapter"
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/brokerstore"
 	"github.com/keylatch/keylatch/internal/connections"
+	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/control"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
-// partitionSessions are the placeholder and adapter runtime managers of
-// one partition. Their swap proxies and protocol adapters run in the broker
-// account, so the real value and the session CA key live in broker memory and
-// never reach a user-owned process. The child gets placeholders and trusts the
-// session CA through the per-run bundle the client writes. Each run's proxy is
-// reached through the client's own loopback listener on an ephemeral port.
+// partitionSessions are the placeholder and adapter runtime managers, and the
+// contained runtime's configuration, of one partition. Their swap proxies,
+// protocol adapters and egress proxies run in the broker account, so the real
+// value and the session CA key live in broker memory and never reach a
+// user-owned process. The child gets placeholders and trusts the session CA
+// through the per-run bundle the client writes. Each placeholder or adapter run's
+// proxy is reached through the client's own loopback listener on an ephemeral
+// port.
 type partitionSessions struct {
 	placeholders *placeholder.Manager
 	adapters     *adapter.Manager
+	contained    *control.ContainedConfig
+	containedWhy string
 }
 
 // newPartitionSessions builds the managers over the partition's own store. A
@@ -39,12 +48,77 @@ func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *par
 	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS}); err != nil {
 		slog.Warn("protocol adapters unavailable for partition", "uid", uid, "error", err)
 	}
+	ps.contained, ps.containedWhy = s.containedConfig(uid, resolver)
 	return &ps
+}
+
+// containedConfig serves the contained runtime from the broker account. The
+// sandbox starts as the user the run is for, through the platform's sandbox
+// helper, and the egress proxy and the placeholder session run in the broker's
+// memory, so the real value never reaches the sandbox or a process of the user.
+// The run's private directories sit under the partition's state, which only the
+// broker reads. The user's home is the one the sandbox keeps credentials out of;
+// without it the runtime is refused for the partition.
+//
+// When it is refused, the second result says why, for the caller to be told.
+func (s *Server) containedConfig(uid uint32, resolver storeResolver) (*control.ContainedConfig, string) {
+	refuse := func(why string, a ...any) (*control.ContainedConfig, string) {
+		slog.Warn("contained runtime unavailable for partition: "+why, append(a, "uid", uid)...)
+		return nil, why
+	}
+	launcher := containedLauncher()
+	if launcher == nil {
+		return refuse(containedUnsupported)
+	}
+	if s.cfg.Home == nil {
+		return refuse("this broker was started without a way to read an account's home directory")
+	}
+	home, err := s.cfg.Home(uid)
+	if err != nil || !filepath.IsAbs(home) {
+		return refuse("the broker cannot tell where your account's home directory is, and keeps credentials out of the sandbox by it", "home", home, "error", err)
+	}
+	cc := &control.ContainedConfig{
+		Launcher:      launcher,
+		Values:        resolver.Resolve,
+		StateDir:      filepath.Join(s.PartitionDir(uid), "runs"),
+		Home:          home,
+		DenyPaths:     append(paths.BrokerStateRoots(), s.cfg.StateRoot),
+		CallerPaths:   true,
+		NoLimits:      runLimitsUnavailable,
+		ReadOnly:      contained.ToolchainCaches(home),
+		Dial:          s.upstream.Dial,
+		UpstreamRoots: s.upstream.Roots,
+	}
+	if s.upstream.Lookup != nil {
+		cc.Resolver = lookupResolver(s.upstream.Lookup)
+	}
+	if t := testEgressOverride(); t != nil {
+		cc.Resolver, cc.Dial, cc.UpstreamRoots = t.resolver, t.dial, t.roots
+	}
+	return cc, ""
+}
+
+// lookupResolver adapts the swap proxy's name lookup seam to the egress proxy.
+type lookupResolver func(ctx context.Context, host string) ([]net.IP, error)
+
+func (f lookupResolver) LookupNetIP(ctx context.Context, _, host string) ([]netip.Addr, error) {
+	ips, err := f(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(ips))
+	for _, ip := range ips {
+		if a, ok := netip.AddrFromSlice(ip); ok {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out, nil
 }
 
 func (ps *partitionSessions) apply(c *control.Config, store *brokerstore.Store) {
 	c.Placeholders = ps.placeholders
 	c.Adapters = ps.adapters
+	c.Contained, c.ContainedUnavailable = ps.contained, ps.containedWhy
 	c.Custom = customTemplates(store)
 	c.IgnoreUpstreamProxy = true
 }
