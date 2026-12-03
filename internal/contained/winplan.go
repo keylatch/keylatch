@@ -51,9 +51,15 @@ type aclGrant struct {
 }
 
 // planGrants lists the directories the AppContainer needs beyond the system
-// ones every AppContainer can already read.
+// ones every AppContainer can already read. A run whose private directories
+// were granted by their owner passes none.
 func planGrants(spec Spec, home, tmp string) []aclGrant {
-	grants := []aclGrant{{spec.Project, true}, {home, true}, {tmp, true}}
+	grants := []aclGrant{{spec.Project, true}}
+	for _, p := range []string{home, tmp} {
+		if p != "" {
+			grants = append(grants, aclGrant{p, true})
+		}
+	}
 	for _, p := range spec.ReadWrite {
 		grants = append(grants, aclGrant{p, true})
 	}

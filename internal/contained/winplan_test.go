@@ -26,6 +26,7 @@ func TestAppContainerNameIsStablePerRoot(t *testing.T) {
 func TestPlanGrants(t *testing.T) {
 	spec := Spec{Project: "/p", ReadOnly: []string{"/ro"}, ReadWrite: []string{"/rw"}}
 	assert.Equal(t, []aclGrant{{"/p", true}, {"/h", true}, {"/t", true}, {"/rw", true}, {"/ro", false}}, planGrants(spec, "/h", "/t"))
+	assert.Equal(t, []aclGrant{{"/p", true}, {"/rw", true}, {"/ro", false}}, planGrants(spec, "", ""))
 }
 
 func TestComposeCommandLine(t *testing.T) {
