@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -471,7 +472,7 @@ asks. Approval reads the terminal, so use a file rather than -f - for a change.`
 			}
 			cfg, path, err := operatorConfigForEdit()
 			if err != nil {
-				return NewPolicyDeny("gateway apply: the operator config cannot be read: %v", err)
+				return NewPolicyDeny("gateway apply: the operator config cannot be read: %s", terminalSafe(err.Error()))
 			}
 			next, err := applyToConfig(cfg, want)
 			if err != nil {
@@ -513,6 +514,16 @@ const maxPromptLines = 40
 // maxAuditFields is how many setting names one audit event carries.
 const maxAuditFields = 50
 
+// maxNameLen is the longest setting name an audit event or a message carries.
+const maxNameLen = 120
+
+// maxPromptWidth and maxPromptValue bound one line of the approval prompt and
+// the value on it.
+const (
+	maxPromptWidth = 160
+	maxPromptValue = 80
+)
+
 // terminalSafe escapes what could act on a terminal (escape sequences, line
 // breaks, other control and unprintable characters) in a string that came from
 // a file or an argument, so showing it cannot rewrite what the person reads.
@@ -529,28 +540,50 @@ func terminalSafe(s string) string {
 	return b.String()
 }
 
-// changedSettings names the settings in diff, without their values.
+// changedSettings names the settings in diff, without their values, the most
+// security-relevant first.
 func changedSettings(diff []string) []string {
 	keys := make([]string, len(diff))
 	for i, l := range diff {
 		keys[i], _, _ = strings.Cut(l[len("- "):], " = ")
 	}
-	return sortedUnique(keys)
+	keys = sortedUnique(keys)
+	slices.SortStableFunc(keys, func(a, b string) int { return settingClass(a) - settingClass(b) })
+	return keys
+}
+
+// truncate shortens s to at most n characters, ending in an ellipsis.
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // namedSettings lists names for a message or an audit event, at most
-// maxAuditFields of them and a count of the rest.
+// maxAuditFields of them, each at most maxNameLen long, and a count of the rest.
+// names come most relevant first, so the cap drops the least.
 func namedSettings(names []string) string {
-	if len(names) <= maxAuditFields {
-		return strings.Join(names, ", ")
+	shown := names
+	if len(shown) > maxAuditFields {
+		shown = shown[:maxAuditFields]
 	}
-	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxAuditFields], ", "), len(names)-maxAuditFields)
+	out := make([]string, len(shown))
+	for i, n := range shown {
+		out[i] = truncate(n, maxNameLen)
+	}
+	list := strings.Join(out, ", ")
+	if len(names) > len(shown) {
+		list += fmt.Sprintf(" and %d more", len(names)-len(shown))
+	}
+	return list
 }
 
-// wideningRank orders a diff line for the approval prompt: the settings that
-// open the most come first, so a long diff cannot bury them.
-func wideningRank(line string) int {
-	key, _, _ := strings.Cut(line[len("- "):], " = ")
+// settingClass ranks a setting by what a change to it can open, lowest first:
+// who may reach the gateway, then what a listener or a minted credential may
+// reach and do, then the rest.
+func settingClass(key string) int {
 	switch {
 	case key == "allow_any_source":
 		return 0
@@ -564,31 +597,98 @@ func wideningRank(line string) int {
 		return 4
 	case strings.Contains(key, ".installations[") || strings.Contains(key, ".proxies["):
 		return 5
-	case strings.HasSuffix(key, ".callers") || strings.HasSuffix(key, ".placeholder_callers"):
+	case strings.HasSuffix(key, ".allow_repos") || strings.HasSuffix(key, ".allow_owners") || strings.HasSuffix(key, ".deny_owners"):
 		return 6
+	case strings.HasSuffix(key, ".callers") || strings.HasSuffix(key, ".placeholder_callers"):
+		return 7
+	case key == "github_mint" || key == "listen" || key == "proxy_static_token" || strings.HasSuffix(key, ".mint_policy"):
+		return 8
 	}
-	return 7
+	return 9
 }
 
-// promptSummary is what the human approves: the changes, widening ones first,
-// at most maxPromptLines of them.
+// lineRank orders a diff line for the approval prompt. An added or changed
+// value comes before a removed one, because it is the one that can widen
+// access; removing a deny rule widens too. Within a direction, settingClass
+// decides.
+func lineRank(line string) int {
+	key, _, _ := strings.Cut(line[len("- "):], " = ")
+	narrowing := line[0] == '-' && !strings.HasSuffix(key, ".deny_owners")
+	rank := settingClass(key)
+	if narrowing {
+		rank += 100
+	}
+	return rank
+}
+
+var (
+	indexInKey      = regexp.MustCompile(`\[[^\]]*\]`)
+	mapEntryInKey   = regexp.MustCompile(`\.(permissions|permission_ceiling)\..*$`)
+	connectionInKey = regexp.MustCompile(`^connections\.[^.]+\.`)
+)
+
+// hiddenSummary says what the lines left out of the prompt are: a count per
+// kind of setting and direction, in the order the lines were ranked.
+func hiddenSummary(hidden []string) string {
+	var order []string
+	counts := map[string]int{}
+	for _, l := range hidden {
+		key, _, _ := strings.Cut(l[len("- "):], " = ")
+		key = connectionInKey.ReplaceAllString(key, "")
+		key = mapEntryInKey.ReplaceAllString(key, ".$1")
+		key = indexInKey.ReplaceAllString(key, "[]")
+		name := fmt.Sprintf("%s (%c)", truncate(key, maxNameLen), l[0])
+		if counts[name] == 0 {
+			order = append(order, name)
+		}
+		counts[name]++
+	}
+	parts := make([]string, len(order))
+	for i, n := range order {
+		parts[i] = fmt.Sprintf("%d × %s", counts[n], n)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// promptLine is one diff line made safe and short enough for the prompt: the
+// value at most maxPromptValue and the whole line at most maxPromptWidth.
+func promptLine(l string) string {
+	key, val, ok := strings.Cut(terminalSafe(l), " = ")
+	if ok {
+		key += " = " + truncate(val, maxPromptValue)
+	}
+	return truncate(key, maxPromptWidth)
+}
+
+// promptSummary is what the human approves: the changes, those that can widen
+// access first, at most maxPromptLines of them, and a summary of what is left out.
 func promptSummary(file string, diff []string) string {
 	lines := slices.Clone(diff)
-	slices.SortStableFunc(lines, func(a, b string) int { return wideningRank(a) - wideningRank(b) })
-	more := 0
+	slices.SortStableFunc(lines, func(a, b string) int { return lineRank(a) - lineRank(b) })
+	var hidden []string
 	if len(lines) > maxPromptLines {
-		more = len(lines) - maxPromptLines
+		hidden = lines[maxPromptLines:]
 		lines = lines[:maxPromptLines]
 	}
 	for i, l := range lines {
-		lines[i] = terminalSafe(l)
+		lines[i] = promptLine(l)
 	}
 	out := "Apply gateway settings from " + file + ":\n" + strings.Join(lines, "\n")
-	if more > 0 {
-		out += fmt.Sprintf("\n... and %d more; run it with --dry-run to see them all", more)
+	if len(hidden) > 0 {
+		out += fmt.Sprintf("\n... and %d more (hidden: %s); run it with --dry-run to see them all", len(hidden), terminalSafe(hiddenSummary(hidden)))
 	}
 	return out
 }
+
+// shellArg quotes s for a POSIX shell when it needs it.
+func shellArg(s string) string {
+	if shellSafeArg.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+var shellSafeArg = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
 
 // authorizeGatewayApply decides whether the non-empty change in diff may be
 // written. Every setting apply manages decides who may reach a credential or
@@ -607,7 +707,7 @@ func authorizeGatewayApply(ctx context.Context, file string, diff, fields []stri
 		RecordPresenceRefusal(ctx, presence.ActionGatewayApply)
 		recordEvent(ctx, event(audit.OutcomeDenied, "gateway.apply", "ai_session"))
 		return NewSecurityBlock("gateway apply changes settings that decide who may reach a credential (%s), which an AI session cannot do. Review it with `keylatch gateway apply -f %s --dry-run`, then run `keylatch gateway apply -f %s` yourself in a terminal.",
-			terminalSafe(namedSettings(fields)), file, file)
+			terminalSafe(namedSettings(fields)), shellArg(file), shellArg(file))
 	}
 	if _, err := requirePresence(ctx, presence.ActionGatewayApply, "%s", promptSummary(file, diff)); err != nil {
 		recordEvent(ctx, event(audit.OutcomeDenied, "gateway.apply", "no_presence"))
@@ -625,12 +725,15 @@ func authorizeGatewayApply(ctx context.Context, file string, diff, fields []stri
 // failure comes with its class for the audit log.
 func writeGatewayApply(w io.Writer, path string, cfg, next config.Config, changes int, noRestart bool) (class string, err error) {
 	now, _, err := operatorConfigForEdit()
-	if err != nil || !reflect.DeepEqual(now, cfg) {
+	if err != nil {
+		return "config_unreadable", NewPolicyDeny("gateway apply: the operator config cannot be read again after approval, so nothing was written: %s", terminalSafe(err.Error()))
+	}
+	if !reflect.DeepEqual(now, cfg) {
 		return "config_changed", NewPolicyDeny("gateway apply: the operator config changed while the change waited for approval, so nothing was written. Run the command again to see the new difference.")
 	}
 	newHosts := !slices.Equal(sortedUnique(configuredProxyHosts(cfg)), sortedUnique(configuredProxyHosts(next)))
 	if err := config.Save(path, next); err != nil {
-		return "write_failed", fmt.Errorf("gateway apply: %w", err)
+		return "write_failed", fmt.Errorf("gateway apply: %s", terminalSafe(err.Error()))
 	}
 	fmt.Fprintf(w, "gateway apply: %d changes written to %s\n", changes, path)
 	if newHosts {
@@ -641,7 +744,7 @@ func writeGatewayApply(w io.Writer, path string, cfg, next config.Config, change
 		return "", nil
 	}
 	if err := restartGatewayIfActive(w); err != nil {
-		return "restart_failed", err
+		return "restart_failed (config written)", errors.New(terminalSafe(err.Error()))
 	}
 	return "", nil
 }

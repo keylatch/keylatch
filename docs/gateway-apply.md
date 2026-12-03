@@ -34,8 +34,10 @@ real difference counts, compared setting by setting against the current config, 
 is reordered or reformatted but means the same asks for nothing and writes nothing. An AI
 session is refused before it is asked, and nothing is written or restarted. `--dry-run` never
 needs approval. The prompt reads the terminal, so give a change as a file rather than `-f -`.
-The prompt lists the changes that open the most first (sources, `allow_private_host`,
-permissions, installations, callers) and at most 40 of them; `--dry-run` shows the rest. Text
+The prompt lists additions and changes before removals, and the settings that open the most
+first (sources, `allow_private_host`, permissions, installations, repositories, owners,
+callers), at most 40 lines of at most 160 characters; a summary says what the hidden lines are,
+and `--dry-run` shows them all. Text
 from the file is shown with control characters escaped. If the config changes while the prompt
 is open, nothing is written and the command asks you to run it again.
 Each decision (granted, refused for an AI session, or refused for no approval) is recorded in
