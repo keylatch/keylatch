@@ -483,6 +483,15 @@ func TestUserSpecChecksTheProjectAsTheUser(t *testing.T) {
 		_, err := userSpec(other)
 		assert.ErrorContains(t, err, "is not owned by you")
 	})
+	t.Run("a project under /tmp that the helper cannot see", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("the helper's /tmp is private on Linux")
+		}
+		bad := lr
+		bad.Spec.Project = "/tmp/klproject-that-is-not-here"
+		_, err := userSpec(bad)
+		assert.ErrorContains(t, err, "under /tmp")
+	})
 	t.Run("the broker's state", func(t *testing.T) {
 		bad := lr
 		bad.Spec.Project = state

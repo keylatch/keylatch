@@ -71,9 +71,12 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
   run together, so one user's run can use what the others need until the cap is reached. The helper runs as root without
   the capability to override file permissions, but root's own permissions still open the root-owned files its view of the
   filesystem shows, and `CAP_SETUID` lets it become root again, so its unit makes that view minimal: the filesystem is
-  read-only except `/home`, `/srv`, `/opt`, `/mnt` and `/media` (a project anywhere else is read-only to the sandbox),
-  and the known secrets (`/root`, `/etc/shadow`, `/etc/ssl/private`, saved network credentials, `/var/lib`, `/var/spool`,
-  the broker's state) are not in it. The broker cannot open the
+  read-only except `/home` (a project anywhere else is read-only to the sandbox, and one in `/tmp` is not visible to a run
+  under the broker at all, because the helper's `/tmp` is its own), and the known secrets (`/root`, `/etc/shadow`,
+  `/etc/ssl/private`, `/etc/letsencrypt`, keytabs, container and cluster credentials, saved network credentials, `/var/lib`,
+  `/var/spool`, `/var/cache`, `/var/www`, the broker's state) are not in it. What remains of a compromised helper is root
+  without the capability to override permissions, in that view: it can still write the root-owned files under `/home`, and
+  nothing it owns anywhere else. The broker cannot open the
   user's home, so it names the project and the caches by path; the launcher resolves them.
 - **macOS.** A second LaunchDaemon, `dev.keylatch.sandbox`, starts the runs. launchd starts its helper on demand behind
   a socket it owns, `/var/run/dev.keylatch.sandbox.sock`, which belongs to root and the `_keylatch` group at mode

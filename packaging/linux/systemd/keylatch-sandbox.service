@@ -34,12 +34,16 @@ RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes
 UMask=0077
 
-# Filesystem. A project is read and written wherever its owner keeps it, so the
-# places projects usually live are writable and everything else is read-only: a
-# project anywhere else is read-only to the sandbox (the mount the sandbox binds
-# from cannot be made writable by an unprivileged namespace).
+# Filesystem. Only /home is writable: the filesystem is read-only to the helper
+# everywhere else, so a project outside /home is read-only to the sandbox (the
+# mount the sandbox binds from cannot be made writable by an unprivileged
+# namespace), and so is one in /tmp, which is not visible at all: this unit's
+# /tmp is its own. That is also what a compromised helper reaches: root without
+# the capability to override file permissions, in this view, can still write the
+# root-owned files under /home and nothing it owns anywhere else, so no root
+# directory of /srv, /opt, /mnt or /media is writable to it.
 ProtectSystem=strict
-ReadWritePaths=-/home -/srv -/opt -/mnt -/media
+ReadWritePaths=-/home
 ProtectHome=no
 PrivateTmp=yes
 PrivateDevices=yes
@@ -49,7 +53,7 @@ ProtectControlGroups=yes
 # What a root process that can become any user could read of the host's secrets
 # and the broker's: its own view has none of them. /var/lib is replaced by an
 # empty directory but for the directories the account database may need.
-InaccessiblePaths=-/root -/boot -/etc/keylatch -/run/keylatch -/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/sssd -/etc/ssh -/etc/ssl/private -/etc/NetworkManager/system-connections -/etc/wireguard -/etc/openvpn -/var/spool -/var/backups -/var/log
+InaccessiblePaths=-/root -/boot -/etc/keylatch -/run/keylatch -/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/sssd -/etc/ssh -/etc/ssl/private -/etc/NetworkManager/system-connections -/etc/wireguard -/etc/openvpn -/var/spool -/var/backups -/var/log -/etc/pki/tls/private -/etc/letsencrypt -/etc/krb5.keytab -/etc/docker -/etc/mysql -/etc/kubernetes -/etc/rancher -/etc/ipsec.secrets -/etc/ipsec.d -/etc/samba -/etc/security/opasswd -/var/cache -/var/www
 TemporaryFileSystem=/var/lib:ro
 BindReadOnlyPaths=-/var/lib/sss -/var/lib/extrausers
 # The sandbox mounts a procfs of its own, which the kernel allows only when

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"syscall"
@@ -102,6 +103,9 @@ func userSpec(lr launchRequest) (Spec, error) {
 	}
 	forbidden := slices.Concat(CredentialDirs(lr.Home), brokerStateRoots(), spec.Deny)
 	project, err := filepath.EvalSymlinks(spec.Project)
+	if err != nil && runtime.GOOS == "linux" && (within(spec.Project, "/tmp") || within(spec.Project, "/var/tmp")) {
+		return spec, fmt.Errorf("%s is under /tmp, which a run started by the broker does not see (the helper's /tmp is its own); use a project under /home", spec.Project)
+	}
 	if err != nil {
 		return spec, fmt.Errorf("working directory: %w", err)
 	}
