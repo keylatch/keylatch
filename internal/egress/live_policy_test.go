@@ -282,7 +282,7 @@ func TestBlockedRangesCoverEverySSRFDenyRange(t *testing.T) {
 		end, _ := netip.AddrFromSlice(last)
 		assert.True(t, Blocked(end), "%s end %s", n, end)
 	}
-	for _, a := range []string{"2002:c000:204::1", "2001:0:4136:e378::1", "64:ff9b:1::1", "::2", "100::1"} {
+	for _, a := range []string{"2002:c000:204::1", "2001:0:4136:e378::1", "64:ff9b:1::1", "::2", "100::1", "fec0::1", "feff::1"} {
 		assert.True(t, Blocked(netip.MustParseAddr(a)), a)
 	}
 	assert.False(t, Blocked(netip.MustParseAddr("2606:4700::1111")))
