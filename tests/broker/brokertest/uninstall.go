@@ -70,6 +70,5 @@ func uninstallCommands() []step {
 		s(false, "rm", "-rf", "/var/lib/keylatch"),
 		s(true, "systemctl", "daemon-reload"),
 		s(true, "userdel", "keylatch"),
-		s(true, "userdel", "keylatch-sandbox"),
 	}
 }

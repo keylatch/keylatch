@@ -124,11 +124,16 @@ jobs:
       - name: Test presence answer checks
         if: runner.os == 'Windows' && !matrix.signed
         run: go test -tags keylatch_ci_presence -count=1 -v ./internal/winprompt/...
-      # The contained runtime builds the sandbox in the broker's account, with
-      # user namespaces that Ubuntu runners restrict with AppArmor by default.
+      # The contained runtime builds each sandbox as the user it is for, in
+      # unprivileged user namespaces, which Ubuntu runners restrict with AppArmor
+      # by default. A runner without them fails here, not in a run.
       - name: Allow unprivileged user namespaces
         if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user true || { echo "this runner does not allow unprivileged user namespaces"; exit 1; }
       - name: Broker suite
         env:
           KEYLATCH_BROKERTEST: '1'

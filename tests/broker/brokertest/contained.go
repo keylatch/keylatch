@@ -39,27 +39,38 @@ func (b *Broker) ProjectDir(t *testing.T) string {
 	return dir
 }
 
-// BuildProbe compiles the hostile probe the containment suite uses into dir and
-// returns its path. The sandbox mounts nothing but system directories and the
-// project, so the probe has to sit in the project to run inside it.
+// BuildProbe compiles the hostile probe the containment suite uses and puts it
+// in dir, which the user owns, and returns its path. The sandbox mounts nothing
+// but system directories and the project, so the probe has to sit in the project
+// to run inside it. The runner cannot write to a project only the user can enter:
+// the probe is built in a directory of its own and installed into the project as
+// the user.
 func (b *Broker) BuildProbe(t *testing.T, dir string) string {
 	t.Helper()
-	out := filepath.Join(dir, "probe")
+	name := "probe"
 	if runtime.GOOS == "windows" {
-		out += ".exe"
+		name += ".exe"
 	}
-	if msg, err := execIn(repoRoot(t), nil, "go", "build", "-o", out, "./tests/containment/testdata/probe"); err != nil {
+	built := filepath.Join(t.TempDir(), name)
+	if msg, err := execIn(repoRoot(t), nil, "go", "build", "-o", built, "./tests/containment/testdata/probe"); err != nil {
 		t.Fatalf("go build probe: %v\n%s", err, msg)
 	}
-	if runtime.GOOS != "windows" {
-		if err := os.Chmod(out, 0o755); err != nil { //nolint:gosec // G302: an executable
-			t.Fatalf("chmod %s: %v", out, err)
+	out := filepath.Join(dir, name)
+	if runtime.GOOS == "windows" {
+		// The project's access list lets every account write; the runner's copy
+		// inherits it.
+		data, err := os.ReadFile(built)
+		if err != nil {
+			t.Fatal(err)
 		}
-		// The test process built it as the runner; hand it to the user, whose
-		// directory it is in.
-		if res, err := priv("chown", b.User.Name, out); err != nil || res.Code != 0 {
-			t.Fatalf("chown %s: %v %s", out, err, firstLine(res.Output()))
+		if err := os.WriteFile(out, data, 0o755); err != nil { //nolint:gosec // G306: an executable
+			t.Fatalf("write %s: %v", out, err)
 		}
+		return out
+	}
+	// BSD and GNU install both take -o and -m; root writes the file, the user owns it.
+	if res, err := priv("install", "-o", b.User.Name, "-m", "755", built, out); err != nil || res.Code != 0 {
+		t.Fatalf("install %s: %v %s", out, err, firstLine(res.Output()))
 	}
 	return out
 }
