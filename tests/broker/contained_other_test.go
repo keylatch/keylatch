@@ -1,4 +1,4 @@
-//go:build broker && (darwin || windows)
+//go:build broker && darwin
 
 package broker_test
 
@@ -10,7 +10,7 @@ import (
 )
 
 // TestPlatformsContainedIsRefusedWithoutAHelper checks that the broker says it
-// has no contained runtime here instead of starting a sandbox as its own
+// has no contained runtime on macOS instead of starting a sandbox as its own
 // account, which would hold more than the user does.
 func TestPlatformsContainedIsRefusedWithoutAHelper(t *testing.T) {
 	b := brokertest.Setup(t)

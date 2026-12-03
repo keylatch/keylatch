@@ -148,15 +148,17 @@ jobs:
             grep -q -- '^--- PASS: TestPlatformsAdoptAndGateway ' "$log" || { echo "TestPlatformsAdoptAndGateway did not pass"; exit 1; }
           fi
           # The contained run needs the test upstream build, which only the unsigned
-          # legs carry. Only Linux has a contained runtime under the broker.
+          # legs carry. Linux and Windows start the sandbox as the caller; macOS
+          # refuses the runtime and says so.
           if [ "$SIGNED" != "true" ]; then
-            if [ "$RUNNER_OS" = "Linux" ]; then
-              for name in TestPlatformsContainedRun TestPlatformsLinuxContainedRunsAsTheCaller; do
-                grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
-              done
-            else
-              grep -q -- '^--- PASS: TestPlatformsContainedIsRefusedWithoutAHelper ' "$log" || { echo "TestPlatformsContainedIsRefusedWithoutAHelper did not pass"; exit 1; }
-            fi
+            case "$RUNNER_OS" in
+              Linux) names="TestPlatformsContainedRun TestPlatformsLinuxContainedRunsAsTheCaller" ;;
+              Windows) names="TestPlatformsContainedRun TestPlatformsWindowsContainedRunsAsTheCaller" ;;
+              *) names="TestPlatformsContainedIsRefusedWithoutAHelper" ;;
+            esac
+            for name in $names; do
+              grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
+            done
           fi
           if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
             for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do

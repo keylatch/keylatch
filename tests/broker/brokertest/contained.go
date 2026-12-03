@@ -13,9 +13,9 @@ import (
 
 // ProjectDir returns a new empty directory for a contained run's project. On
 // Linux it is under the user's home, which only the user can enter: the run is
-// started as the user, so that is where a project lives. macOS and Windows have
-// no contained run through the broker; they get a shared directory the user
-// owns.
+// started as the user, so that is where a project lives. Windows and macOS get a
+// shared directory the user owns: a Windows run is started with the user's own
+// token too, and macOS has no contained run through the broker.
 func (b *Broker) ProjectDir(t *testing.T) string {
 	t.Helper()
 	name := "kltest-project-" + newPassword()[:8]
