@@ -300,7 +300,7 @@ func readTokenFacts(tok windows.Token) (tokenFacts, error) {
 			f.Groups = append(f.Groups, g.Sid.String())
 		}
 	}
-	// The label's SID is S-1-16-<level>: the level is its last sub-authority.
+	// The integrity level is the last sub-authority of the mandatory label's SID.
 	var n uint32
 	_ = windows.GetTokenInformation(tok, windows.TokenIntegrityLevel, nil, 0, &n)
 	buf := make([]byte, n)
