@@ -16,7 +16,9 @@ import (
 func brokerRestartCommands() ([][]string, error) {
 	switch runtime.GOOS {
 	case "linux":
-		return [][]string{{"systemctl", "restart", "keylatchd.service"}}, nil
+		// The sandbox helper runs the keylatch binary too: an upgrade restarts it,
+		// when it is running, beside the daemon.
+		return [][]string{{"systemctl", "restart", "keylatchd.service"}, {"systemctl", "try-restart", "keylatch-sandbox.service"}}, nil
 	case "darwin":
 		return [][]string{{"launchctl", "kickstart", "-k", "system/" + brokerd.MacBrokerLabel}}, nil
 	case "windows":
@@ -31,7 +33,7 @@ func brokerRemoveCommands() ([][]string, error) {
 	switch runtime.GOOS {
 	case "linux":
 		return [][]string{
-			{"systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service"},
+			{"systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"},
 			{"systemctl", "daemon-reload"},
 		}, nil
 	case "darwin":

@@ -60,12 +60,14 @@ func uninstallCommands() []step {
 		}
 	}
 	return []step{
-		s(true, "systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service"),
+		s(true, "systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"),
 		s(false, "rm", "-f", "/etc/systemd/system/keylatchd.service", "/etc/systemd/system/keylatchd.socket",
+			"/etc/systemd/system/keylatch-sandbox.service", "/etc/systemd/system/keylatch-sandbox.socket",
 			"/usr/lib/sysusers.d/keylatch.conf", "/usr/share/polkit-1/actions/dev.keylatch.policy",
 			"/etc/keylatch/root.cred", "/usr/bin/keylatch", "/usr/bin/keylatchd"),
 		s(false, "rm", "-rf", "/var/lib/keylatch"),
 		s(true, "systemctl", "daemon-reload"),
 		s(true, "userdel", "keylatch"),
+		s(true, "userdel", "keylatch-sandbox"),
 	}
 }

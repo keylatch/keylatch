@@ -1,0 +1,67 @@
+[Unit]
+Description=Keylatch sandbox helper
+Documentation=https://github.com/keylatch/keylatch/blob/main/docs/guides/broker-linux.md
+Requires=keylatch-sandbox.socket
+After=keylatch-sandbox.socket
+
+[Service]
+Type=exec
+# The keylatch binary is the helper: it runs as one when started under this
+# name (the @ sets the program's name).
+ExecStart=@/usr/bin/keylatch keylatch-sandbox-helper
+Restart=on-failure
+RestartSec=2s
+
+# The helper starts each run as the user the run is for, which it reads from the
+# user's own connection to the broker and never from the broker's word. It
+# needs root to become that user and nothing else a root process has: its
+# bounding set holds the two capabilities that switch the user and the groups,
+# and it holds no key, credential or store. It cannot open a file only root's
+# permissions let it open, and it never opens the user's.
+User=root
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID
+AmbientCapabilities=
+NoNewPrivileges=yes
+# A directory only the helper's group can open holds its socket. Each run's
+# directories live in the unit's private /tmp, which no other account can see.
+RuntimeDirectory=keylatch-sandbox
+RuntimeDirectoryMode=0711
+RuntimeDirectoryPreserve=yes
+UMask=0077
+
+# Filesystem. A project is read and written wherever its owner keeps it, a home
+# directory included, so the helper sees the homes; the account the run switches
+# to decides what it may open, as for any process of that account.
+ProtectSystem=full
+ProtectHome=no
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+# The sandbox mounts a procfs of its own, which the kernel allows only when
+# nothing is mounted over files of /proc in the mount namespace it starts from.
+# ProtectKernelTunables, ProtectKernelLogs, ProcSubset and ProtectHostname would
+# mount over or filter them, so they stay off.
+
+# Privileges
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+# The sandbox is made of these namespaces and nothing else is allowed.
+RestrictNamespaces=user mount pid ipc uts net cgroup
+RemoveIPC=yes
+
+# The sandbox's init mounts, pivots the root, names the host and applies
+# Landlock and seccomp. The commands it runs may compile code at run time. Both
+# the filter and the memory rule bind them too.
+MemoryDenyWriteExecute=no
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount @sandbox sethostname
+LimitCORE=0
+
+# The socket to the broker, and loopback and netlink inside the sandbox.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

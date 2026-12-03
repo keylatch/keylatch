@@ -139,6 +139,10 @@ nfpms:
         dst: /usr/lib/systemd/system/keylatchd.service
       - src: packaging/linux/systemd/keylatchd.socket
         dst: /usr/lib/systemd/system/keylatchd.socket
+      - src: packaging/linux/systemd/keylatch-sandbox.service
+        dst: /usr/lib/systemd/system/keylatch-sandbox.service
+      - src: packaging/linux/systemd/keylatch-sandbox.socket
+        dst: /usr/lib/systemd/system/keylatch-sandbox.socket
       - src: packaging/linux/sysusers.d/keylatch.conf
         dst: /usr/lib/sysusers.d/keylatch.conf
       - src: packaging/linux/polkit/dev.keylatch.policy

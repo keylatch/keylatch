@@ -1,0 +1,19 @@
+[Unit]
+Description=Keylatch sandbox helper socket
+Documentation=https://github.com/keylatch/keylatch/blob/main/docs/guides/broker-linux.md
+
+[Socket]
+ListenStream=/run/keylatch-sandbox/sandbox.sock
+# Only the broker's group may connect, and the helper checks the peer's uid
+# again: the group holds the broker account and nothing else. The directory has
+# the mode and the owner (root) the service gives its runtime directory.
+SocketMode=0660
+DirectoryMode=0711
+RemoveOnStop=yes
+SocketUser=root
+SocketGroup=keylatch
+Accept=no
+Service=keylatch-sandbox.service
+
+[Install]
+WantedBy=sockets.target
