@@ -290,15 +290,20 @@ done
 variant publish-no-scan '.jobs.publish.needs -= ["container-supply-chain"]'
 expect fail "publish does not need the scan job" order "$wfdir/publish-no-scan.yml"
 
-# presence-marker-scan: no release binary built with the test presence tag
+# presence-marker-scan: no release binary built with a test tag. Both commands
+# of every release platform are scanned.
+. "$here/lib.sh"
 pdist="$work/presence-dist"
 presence_dist() {
   rm -rf "$pdist"
-  local d
-  for d in keylatch_windows_amd64_v1/keylatch.exe keylatchd_windows_amd64_v1/keylatchd.exe \
-    keylatchd_darwin_amd64_v1/keylatchd keylatchd_darwin_arm64_v8.0/keylatchd; do
-    mkdir -p "$pdist/$(dirname "$d")"
-    printf 'MZ\0release binary\0' >"$pdist/$d"
+  local platform cmd ext
+  for platform in "${RELEASE_PLATFORMS[@]}"; do
+    ext=""
+    [[ "$platform" == windows_* ]] && ext=".exe"
+    for cmd in keylatch keylatchd; do
+      mkdir -p "$pdist/${cmd}_${platform}_v1"
+      printf 'release binary\0' >"$pdist/${cmd}_${platform}_v1/$cmd$ext"
+    done
   done
 }
 presence() { bash "$here/presence-marker-scan.sh" "$pdist"; }
@@ -307,14 +312,27 @@ expect pass "release binaries without markers" presence
 printf '\0C:\\ProgramData\\keylatch-ci-presence\0' >>"$pdist/keylatchd_windows_amd64_v1/keylatchd.exe"
 expect fail "windows daemon with the answer directory" presence
 presence_dist
-printf '\0 (test presence build)\0' >>"$pdist/keylatchd_darwin_arm64_v8.0/keylatchd"
+printf '\0 (test presence build)\0' >>"$pdist/keylatchd_darwin_arm64_v1/keylatchd"
 expect fail "darwin daemon with the presence note" presence
 presence_dist
-printf '\0test presence build\0' >>"$pdist/keylatchd_darwin_arm64_v8.0/keylatchd"
+printf '\0test presence build\0' >>"$pdist/keylatchd_darwin_arm64_v1/keylatchd"
 expect pass "doctor's phrase without the note" presence
+for platform in "${RELEASE_PLATFORMS[@]}"; do
+  ext=""
+  [[ "$platform" == windows_* ]] && ext=".exe"
+  presence_dist
+  printf '\0keylatch-ci-upstream\0' >>"$pdist/keylatchd_${platform}_v1/keylatchd$ext"
+  expect fail "$platform daemon with the test upstream file name" presence
+  presence_dist
+  printf '\0keylatch-ci-upstream\0' >>"$pdist/keylatch_${platform}_v1/keylatch$ext"
+  expect fail "$platform command line carrying only the test upstream file name" presence
+done
 presence_dist
 rm "$pdist/keylatch_windows_amd64_v1/keylatch.exe"
 expect fail "a windows binary is missing" presence
+presence_dist
+rm "$pdist/keylatch_linux_arm64_v1/keylatch"
+expect fail "a linux command line is missing" presence
 expect fail "no dist directory" bash "$here/presence-marker-scan.sh" "$work/no-such-dist"
 
 echo "release checks: $passed passed, $failed failed"
