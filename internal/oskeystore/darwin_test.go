@@ -60,6 +60,13 @@ func logACL(t *testing.T, s oskeystore.Store, it oskeystore.Item) {
 	t.Logf("access list of %s %s:\n%s", it.Service, it.Account, report)
 }
 
+// requireRefused checks a foreign read was refused without a value: errSecInteractionNotAllowed, or the
+// errSecAuthFailed a file-based keychain returns to a reader its access list does not trust. Both are ErrDenied.
+func requireRefused(t *testing.T, status int) {
+	t.Helper()
+	require.Contains(t, []int{-25308, -25293}, status, "OSStatus %d", status)
+}
+
 func TestMacOSKeychainContract(t *testing.T) {
 	oskeystoretest.RunContract(t, func(t *testing.T) oskeystore.Store {
 		s, _ := openThrowaway(t)
@@ -101,11 +108,9 @@ func TestMacOSKeychainForeignBinaryIsDeniedWithoutAPrompt(t *testing.T) {
 	ctx := context.Background()
 	it := oskeystore.Item{Service: "dev.keylatch.test", Account: "guarded"}
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
-	// errSecInteractionNotAllowed: the item's access list does not trust this binary and the prompt was refused.
-	// That kSecUseAuthenticationUIFail applies to file-based items is unverified; this is the check.
+	// The item's access list does not trust this binary, and the read fails instead of showing a prompt.
 	logACL(t, s, it)
-
-	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
+	requireRefused(t, foreignStatus(t, "read", path, it))
 }
 
 func TestMacOSDataProtectionLegacyReadsAsAbsent(t *testing.T) {
@@ -135,9 +140,8 @@ func TestMacOSPasswordPromptItemIsDeniedToItsCreator(t *testing.T) {
 	require.Equal(t, []string{it.Account}, accounts)
 }
 
-// This is the first check to run on a Mac: whether an entry created with an empty application list reads
-// back as an empty array (password-on-read) or as NULL (which reads as any application, so weakened) is
-// unverified, and so is the Protection of a plain item.
+// The first check to run on a Mac: an entry created with an empty application list reads back as an empty
+// array, and its stored prompt selector in the byte-swapped form, which together classify as password-on-read.
 func TestMacOSProtectionOfSeparatesProtectedFromPlainItems(t *testing.T) {
 	plain, _ := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
@@ -211,8 +215,9 @@ func TestMacOSForeignBinaryCannotReadOrReopenTheProtectedItem(t *testing.T) {
 	ctx := context.Background()
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
 	require.NoError(t, s.Set(ctx, it.Service, it.Account, []byte("v")))
+	logACL(t, s, it)
 
-	require.Equal(t, -25308, foreignStatus(t, "read", path, it))
+	requireRefused(t, foreignStatus(t, "read", path, it))
 	require.NotEqual(t, 0, foreignStatus(t, "open-access", path, it), "a foreign process rewrote the access list")
 	pr, err := oskeystore.ProtectionOf(ctx, s, it)
 	require.NoError(t, err)

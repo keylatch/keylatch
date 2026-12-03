@@ -24,8 +24,8 @@ static NSMutableDictionary *klQuery(const char *service, const char *account, co
 }
 
 // output is NULL when the caller only asks whether the item can be read.
-// kSecUseAuthenticationUIFail is what makes a read that would prompt fail with -25308; that it applies to
-// file-based keychain items is unverified, so the macOS tests check it against a foreign process.
+// kSecUseAuthenticationUIFail makes a read that would prompt fail with -25308; a file-based keychain refuses a
+// reader its access list does not trust with -25293 instead. Both are ErrDenied.
 static int klGet(const char *service, const char *account, const void *keychain, int failOnPrompt, void **output, int *outputLen) {
 	@autoreleasepool {
 		OSStatus status = errSecSuccess;

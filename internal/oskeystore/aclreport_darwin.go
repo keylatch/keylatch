@@ -79,7 +79,11 @@ static char *klACLReport(const char *service, const char *account, const void *k
 					CFDataRef data = NULL;
 					SecTrustedApplicationRef app = (SecTrustedApplicationRef)CFArrayGetValueAtIndex(apps, a);
 					if (SecTrustedApplicationCopyData(app, &data) == errSecSuccess && data != NULL) {
-						NSString *path = [[NSString alloc] initWithBytes:CFDataGetBytePtr(data) length:(NSUInteger)CFDataGetLength(data) encoding:NSUTF8StringEncoding];
+						// The path ends in a NUL, which would cut the report short at strdup.
+						CFIndex length = CFDataGetLength(data);
+						const UInt8 *bytes = CFDataGetBytePtr(data);
+						while (length > 0 && bytes[length - 1] == 0) length--;
+						NSString *path = [[NSString alloc] initWithBytes:bytes length:(NSUInteger)length encoding:NSUTF8StringEncoding];
 						[trusted appendFormat:@" [%@]", path != nil ? path : @"?"];
 						CFRelease(data);
 					} else {
