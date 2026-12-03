@@ -217,6 +217,9 @@ type appContainerRun struct {
 	// handles the caller keeps ownership of. Without them the run makes pipes
 	// and holds their parent ends.
 	stdio []windows.Handle
+	// heldOnly refuses a grant to a directory that is not held open: the run is
+	// started for another account, whose paths are never changed by name.
+	heldOnly bool
 }
 
 // newContainerName names the profile of one run: the daemon's, and a nonce.
@@ -248,6 +251,9 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 		change := func(mode windows.ACCESS_MODE) error {
 			if held, ok := g.Held.(*heldDir); ok && held != nil {
 				return grantHeld(held, sid, g.Write, mode)
+			}
+			if r.heldOnly {
+				return errors.New("the directory is not held open, and a run for another account changes no access list by name")
 			}
 			return changeAccess(g.Path, sid, g.Write, mode)
 		}

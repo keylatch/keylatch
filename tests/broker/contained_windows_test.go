@@ -124,6 +124,12 @@ func TestPlatformsWindowsContainedRunsAsTheCaller(t *testing.T) {
 	defer enableDebugPrivilege(t)()
 	env := []string{"PROBE_EXPAND=1"}
 
+	// Files made before the run, by the user, so they are the user's own: the
+	// sandbox is granted what already exists in the project, not only what is made
+	// after the grant.
+	if res := b.AsUserIn(t, project, nil, "cmd", "/c", `echo before> pre.txt && mkdir sub && echo inner> sub\inner.txt`); res.Code != 0 {
+		t.Fatalf("make the project's files: %s", res.Output())
+	}
 	wait := b.RunContainedAsync(project, env, brokertest.SeededConnection, probe, "sleep", "60")
 	run := findSandboxProcess(t, probe)
 
@@ -185,6 +191,21 @@ func TestPlatformsWindowsContainedRunsAsTheCaller(t *testing.T) {
 	} else if res.Code != 0 {
 		t.Fatalf("the run exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
 	}
+
+	t.Run("what the project held before the run is readable, and nothing keeps the sandbox's access after", func(t *testing.T) {
+		for _, rel := range []string{"pre.txt", `sub\inner.txt`} {
+			res := b.RunContained(t, project, env, brokertest.SeededConnection, probe, "read", filepath.Join(project, rel))
+			if !strings.Contains(res.Stdout, "read=reached") {
+				t.Errorf("the sandbox could not read %s, which was in the project before the run:\n%s", rel, res.Output())
+			}
+		}
+		// The run is over: no file or directory of the project still names an
+		// AppContainer (an account whose SID starts S-1-15-2-).
+		acl := b.AsUserIn(t, project, nil, "icacls", project, "/t", "/c")
+		if strings.Contains(acl.Output(), "S-1-15-2-") {
+			t.Errorf("an access list in the project still names an AppContainer:\n%s", acl.Output())
+		}
+	})
 
 	t.Run("the broker's state is not in the sandbox", func(t *testing.T) {
 		state := filepath.Join(os.Getenv("ProgramData"), "keylatch")

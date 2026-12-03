@@ -3,8 +3,10 @@ package contained
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -18,8 +20,18 @@ import (
 // handle names one directory for as long as it is open, which is shared for
 // reading and writing and not for deletion, and the grant is made through it.
 
-// fileKey is what a file is on the disk.
-type fileKey struct{ volume, high, low uint32 }
+// fileKey is what a file is on the disk: the volume's serial number and the
+// file's 128-bit identifier, which stays unique where a 64-bit index does not.
+type fileKey struct {
+	volume uint64
+	id     [16]byte
+}
+
+// fileIDInfo is FILE_ID_INFO.
+type fileIDInfo struct {
+	VolumeSerialNumber uint64
+	FileID             [16]byte
+}
 
 // heldDir is a directory held open.
 type heldDir struct {
@@ -74,7 +86,11 @@ func keyOf(h windows.Handle) (key fileKey, isDir bool, err error) {
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		return fileKey{}, false, err
 	}
-	return fileKey{info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow}, info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0, nil
+	var id fileIDInfo
+	if err := windows.GetFileInformationByHandleEx(h, windows.FileIdInfo, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id))); err != nil { //nolint:gosec // G103: FILE_ID_INFO is the buffer the call fills
+		return fileKey{}, false, fmt.Errorf("the volume gives no file identifier: %w", err)
+	}
+	return fileKey{id.VolumeSerialNumber, id.FileID}, info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0, nil
 }
 
 // finalPath is the name the system gives the object a handle is open on, without
@@ -189,9 +205,18 @@ func (d *heldDir) ownerOf() (*windows.SID, error) {
 }
 
 // grantHeld grants or revokes the AppContainer's access to a held directory and
-// what is below it, through the handle, never through a name.
+// what is below it. The directory's list is set through the handle, never
+// through a name; setting it does not reach children that already exist, so each
+// is changed too (see propagate).
 func grantHeld(d *heldDir, sid *windows.SID, write bool, mode windows.ACCESS_MODE) error {
-	sd, err := windows.GetSecurityInfo(d.handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err := setAccess(d.handle, sid, write, mode, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT); err != nil {
+		return err
+	}
+	return propagate(d, sid, write, mode)
+}
+
+func setAccess(h windows.Handle, sid *windows.SID, write bool, mode windows.ACCESS_MODE, inherit uint32) error {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -199,9 +224,76 @@ func grantHeld(d *heldDir, sid *windows.SID, write bool, mode windows.ACCESS_MOD
 	if err != nil {
 		return err
 	}
-	merged, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{containerAccess(sid, write, mode)}, dacl)
+	entry := containerAccess(sid, write, mode)
+	entry.Inheritance = inherit
+	merged, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{entry}, dacl)
 	if err != nil {
 		return err
 	}
-	return windows.SetSecurityInfo(d.handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, merged, nil)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, merged, nil)
+}
+
+// propagate applies the change to every file and directory below d that exists
+// now, as the caller. Each child is opened without following a reparse point
+// and its path is read back from the handle: a child that is a link, or that
+// a directory on the way was swapped for a link to reach, is left alone, so the
+// walk cannot be sent outside the tree. A child the caller may not change (it
+// belongs to someone else) is left as it is; on a revoke every failure is
+// reported after the walk, so a list that kept the entry is never silent.
+func propagate(d *heldDir, sid *windows.SID, write bool, mode windows.ACCESS_MODE) error {
+	var first error
+	var walk func(dir string)
+	walk = func(dir string) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if mode == windows.REVOKE_ACCESS && first == nil {
+				first = err
+			}
+			return
+		}
+		for _, e := range entries {
+			path := filepath.Join(dir, e.Name())
+			isDir, err := changeChild(path, sid, write, mode)
+			if err != nil && mode == windows.REVOKE_ACCESS && first == nil {
+				first = err
+			}
+			if isDir {
+				walk(path)
+			}
+		}
+	}
+	walk(d.final)
+	return first
+}
+
+// changeChild changes the list of one child and reports whether it is a
+// directory to walk into. A link is neither changed nor walked.
+func changeChild(path string, sid *windows.SID, write bool, mode windows.ACCESS_MODE) (walkInto bool, err error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false, err
+	}
+	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.WRITE_DAC|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return false, err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return false, nil
+	}
+	if got, err := finalPath(h); err != nil || !strings.EqualFold(got, path) {
+		return false, nil
+	}
+	isDir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	inherit := uint32(windows.NO_INHERITANCE)
+	if isDir {
+		inherit = windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT
+	}
+	return isDir, setAccess(h, sid, write, mode, inherit)
 }

@@ -174,7 +174,7 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 		}
 	}
 	c, err := startAppContainer(appContainerRun{
-		spec: spec, target: target, env: spec.Env, grants: grants, as: as, container: req.Container, stdio: stdio,
+		spec: spec, target: target, env: spec.Env, grants: grants, as: as, container: req.Container, stdio: stdio, heldOnly: true,
 	}, &undo)
 	if err != nil {
 		return nil, err
@@ -368,7 +368,13 @@ func userPaths(as account, spec Spec) (Spec, string, map[string]*heldDir, error)
 			if err != nil {
 				continue
 			}
-			held[d.final] = d
+			if same := held[d.final]; same != nil {
+				// The cache is the project, or one already held: one handle names it.
+				d.Close()
+				d = same
+			} else {
+				held[d.final] = d
+			}
 			if msg := refuseReachingHeld(d, forbidden); msg != "" {
 				return errors.New(msg)
 			}
