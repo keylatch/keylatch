@@ -158,10 +158,12 @@ func (c *remoteChild) watch() {
 	killed := c.killed
 	c.wmu.Unlock()
 	switch {
+	case err == nil && ev.Exit != nil:
+		// A run that ended by itself reports its own status, even if the caller
+		// ended it a moment later.
+		c.exit = *ev.Exit
 	case killed:
 		c.exit = 128 + int(syscall.SIGKILL)
-	case err == nil && ev.Exit != nil:
-		c.exit = *ev.Exit
 	case err == nil:
 		c.err = errors.New(ev.Error)
 	default:

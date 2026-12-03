@@ -127,7 +127,8 @@ credential and every directory that holds one are refused as a project or a read
 again by the launcher once resolved, however they are reached. The project is checked again once bound, so a path
 swapped for a link between the check and the bind is refused. The broker's scan of the project after a run is not made
 when it cannot open the project; where it can, it opens each file below the project without following a link at any
-component and skips anything that is not a regular file.
+component and skips anything that is not a regular file (on Windows the file is checked on the open handle, which covers a link or a
+non-regular file as the last component, not a link in a directory on the way).
 
 ## Other processes of the same user
 
