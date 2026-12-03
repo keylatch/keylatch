@@ -67,7 +67,13 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
   process of the user could. It needs what unprivileged user namespaces need on the host, such as
   `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 24.04; `keylatch doctor --sandbox` reports it for the
   account it runs as. The run lasts as long as the broker's connection: when the broker closes it, the helper kills
-  the launcher and the sandbox. Per-run cgroup limits are not applied under the broker. The broker cannot open the
+  the launcher and the sandbox. Per-run cgroup limits are not applied under the broker: the helper's unit caps tasks and memory for every
+  run together, so one user's run can use what the others need until the cap is reached. The helper runs as root without
+  the capability to override file permissions, but root's own permissions still open the root-owned files its view of the
+  filesystem shows, and `CAP_SETUID` lets it become root again, so its unit makes that view minimal: the filesystem is
+  read-only except `/home`, `/srv`, `/opt`, `/mnt` and `/media` (a project anywhere else is read-only to the sandbox),
+  and the known secrets (`/root`, `/etc/shadow`, `/etc/ssl/private`, saved network credentials, `/var/lib`, `/var/spool`,
+  the broker's state) are not in it. The broker cannot open the
   user's home, so it names the project and the caches by path; the launcher resolves them.
 - **macOS.** A second LaunchDaemon, `dev.keylatch.sandbox`, starts the runs. launchd starts its helper on demand behind
   a socket it owns, `/var/run/dev.keylatch.sandbox.sock`, which belongs to root and the `_keylatch` group at mode

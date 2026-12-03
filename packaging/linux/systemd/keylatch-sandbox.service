@@ -16,8 +16,12 @@ RestartSec=2s
 # user's own connection to the broker and never from the broker's word. It
 # needs root to become that user and nothing else a root process has: its
 # bounding set holds the two capabilities that switch the user and the groups,
-# and it holds no key, credential or store. It cannot open a file only root's
-# permissions let it open, and it never opens the user's.
+# and it holds no key, credential or store. Root's own permissions still let it
+# open the root-owned files its view of the filesystem shows (a capability to
+# override them is what it lacks, not the right of the owner), and
+# CAP_SETUID lets it become root again, so the view is the control: below it
+# shows only what a sandbox needs, read-only except where projects live, and
+# hides the files that hold the host's secrets.
 User=root
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID
 AmbientCapabilities=
@@ -29,10 +33,12 @@ RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes
 UMask=0077
 
-# Filesystem. A project is read and written wherever its owner keeps it, a home
-# directory included, so the helper sees the homes; the account the run switches
-# to decides what it may open, as for any process of that account.
-ProtectSystem=full
+# Filesystem. A project is read and written wherever its owner keeps it, so the
+# places projects usually live are writable and everything else is read-only: a
+# project anywhere else is read-only to the sandbox (the mount the sandbox binds
+# from cannot be made writable by an unprivileged namespace).
+ProtectSystem=strict
+ReadWritePaths=-/home -/srv -/opt -/mnt -/media
 ProtectHome=no
 PrivateTmp=yes
 PrivateDevices=yes
@@ -40,8 +46,11 @@ ProtectKernelModules=yes
 ProtectClock=yes
 ProtectControlGroups=yes
 # What a root process that can become any user could read of the host's secrets
-# and the broker's: its own view has none of them.
-InaccessiblePaths=-/root -/etc/keylatch -/var/lib/keylatch -/run/keylatch -/var/lib/systemd -/etc/ssh
+# and the broker's: its own view has none of them. /var/lib is replaced by an
+# empty directory but for the directories the account database may need.
+InaccessiblePaths=-/root -/boot -/etc/keylatch -/run/keylatch -/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/sssd -/etc/ssh -/etc/ssl/private -/etc/NetworkManager/system-connections -/etc/wireguard -/etc/openvpn -/var/spool -/var/backups -/var/log
+TemporaryFileSystem=/var/lib:ro
+BindReadOnlyPaths=-/var/lib/sss -/var/lib/extrausers
 # The sandbox mounts a procfs of its own, which the kernel allows only when
 # nothing is mounted over files of /proc in the mount namespace it starts from.
 # ProtectKernelTunables, ProtectKernelLogs, ProcSubset and ProtectHostname would
