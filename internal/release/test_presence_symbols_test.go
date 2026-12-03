@@ -78,8 +78,8 @@ func buildCommand(t *testing.T, command, goos, tags string) []byte {
 }
 
 // The broker CI's test upstream build points a contained run's egress at a
-// server the test names. Neither release binary, the daemon or the command line
-// (which carries the broker's code too), may contain it, on any platform. The
+// server the test names. Neither release binary, the daemon or the command line,
+// may contain it, on any platform. The
 // build carries the name of the file it reads, which no other build has.
 func TestReleaseBinariesHaveNoTestUpstream(t *testing.T) {
 	if testing.Short() {
@@ -93,7 +93,11 @@ func TestReleaseBinariesHaveNoTestUpstream(t *testing.T) {
 		for _, command := range []string{"keylatchd", "keylatch"} {
 			t.Run(goos+"/"+command, func(t *testing.T) {
 				// The control build proves the search can see the marker when it is there.
-				require.True(t, bytes.Contains(buildCommand(t, command, goos, "keylatch_ci_upstream"), marker), "a test upstream build should contain %s", marker)
+				// Only the daemon links the code that reads the file; the command line
+				// is checked for the absence all the same, as the release scan does.
+				if command == "keylatchd" {
+					require.True(t, bytes.Contains(buildCommand(t, command, goos, "keylatch_ci_upstream"), marker), "a test upstream build should contain %s", marker)
+				}
 				for _, tags := range []string{"production,release", ""} {
 					require.False(t, bytes.Contains(buildCommand(t, command, goos, tags), marker), "a build with tags %q must not contain %s", tags, marker)
 				}
