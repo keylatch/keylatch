@@ -159,12 +159,43 @@ func (s *Server) homeDir() string {
 // within reports whether path is dir or below it.
 func within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // reaches reports whether a bind of path would expose dir: path is dir, below
 // it, or an ancestor that contains it.
 func reaches(path, dir string) bool { return within(path, dir) || within(dir, path) }
+
+// reachesEntry is reaches against a deny list entry as written and as it
+// resolves: a path the launcher resolves is only cleaned here, so it may be
+// spelled through a link (/var for /private/var) the entry is not.
+func reachesEntry(path, entry string) bool {
+	if reaches(path, entry) {
+		return true
+	}
+	resolved, err := realPathLoose(entry)
+	return err == nil && reaches(path, resolved)
+}
+
+// realPathLoose resolves the longest part of p that exists, and keeps the rest
+// as written, so an entry that is not there yet is still named through the links
+// of the directories that are.
+func realPathLoose(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	rest := ""
+	for cur := abs; ; cur = filepath.Dir(cur) {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest), nil
+		}
+		if cur == filepath.Dir(cur) {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
+}
 
 // cleanOrReal is p resolved, or only cleaned where the launcher resolves it.
 func cleanOrReal(cc *ContainedConfig, p string) (string, error) {
@@ -288,11 +319,8 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 	policyDeny := expandPaths(dec.FSDeny, vars)
 	denied := s.denyList(policyDeny...)
 	for _, d := range denied {
-		if resolved, err := realPath(d); err == nil {
-			d = resolved
-		}
-		if reaches(project, d) {
-			return deny(CodeRefused, exitcode.PolicyDeny, "%s is not available to contained runs", project)
+		if reachesEntry(project, d) {
+			return deny(CodeRefused, exitcode.PolicyDeny, "%s is not available to contained runs (it reaches %s)", project, d)
 		}
 	}
 	// A write list that expands to nothing allows nothing; it does not lift the
@@ -350,10 +378,7 @@ func (s *Server) readOnlyPaths(cc *ContainedConfig, policyRead, policyDeny []str
 			continue
 		}
 		for _, d := range s.denyList(policyDeny...) {
-			if r, err := realPath(d); err == nil {
-				d = r
-			}
-			if reaches(resolved, d) {
+			if reachesEntry(resolved, d) {
 				return nil, fmt.Errorf("policy allows reading %s, which holds credentials and is never mounted", p)
 			}
 		}

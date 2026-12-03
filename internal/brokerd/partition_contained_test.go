@@ -2,6 +2,7 @@ package brokerd
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/control"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/placeholder"
 )
 
@@ -119,7 +121,9 @@ func TestPartitionContainedKeepsTheUsersCredentialsOut(t *testing.T) {
 
 	t.Run("a policy cannot mount the user's credentials", func(t *testing.T) {
 		for _, read := range []string{"~/.ssh", "~/.aws", home + "/.aws"} {
-			w.allowContained(t, "stripe", `{"read":["`+read+`"]}`)
+			quoted, err := json.Marshal(read)
+			require.NoError(t, err)
+			w.allowContained(t, "stripe", `{"read":[`+string(quoted)+`]}`)
 			resp, _, _ := w.call(t, containedRequest(project))
 			assert.False(t, resp.OK)
 			assert.Equal(t, control.CodeRefused, resp.Code, "%s: %s", read, resp.Error)
@@ -186,14 +190,14 @@ func TestPartitionContainedRefusesTheBrokersState(t *testing.T) {
 	}
 
 	for name, dir := range map[string]string{
-		"another partition":              other,
-		"the audit directory":            filepath.Join(root, "audit"),
-		"the keys":                       filepath.Join(root, "keys"),
-		"the state root":                 root,
-		"the caller's own partition":     w.srv.PartitionDir(sessUID),
-		"a place below another's store":  below,
-		"the parent of the state root":   filepath.Dir(root),
-		"the broker's runtime directory": "/run/keylatch",
+		"another partition":             other,
+		"the audit directory":           filepath.Join(root, "audit"),
+		"the keys":                      filepath.Join(root, "keys"),
+		"the state root":                root,
+		"the caller's own partition":    w.srv.PartitionDir(sessUID),
+		"a place below another's store": below,
+		"the parent of the state root":  filepath.Dir(root),
+		"a broker directory":            paths.BrokerStateRoots()[0],
 	} {
 		t.Run(name, func(t *testing.T) {
 			resp, _, _ := w.call(t, containedRequest(dir))
