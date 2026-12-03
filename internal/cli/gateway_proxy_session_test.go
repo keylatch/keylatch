@@ -186,9 +186,9 @@ func TestGatewayApply_ProxyStaticToken(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "no changes")
 
-	_, err = runGatewayConfig(t, "set", "--proxy-static-token", "auto")
+	_, err = runApply(t, strings.Replace(body, ` "proxy_static_token": false,`, "", 1), "-f", "-")
 	require.NoError(t, err)
-	assert.Nil(t, loadOperatorCfg(t, home).Gateway.Service.ProxyStaticToken)
-	_, err = runGatewayConfig(t, "set", "--proxy-static-token", "maybe")
+	assert.Nil(t, loadOperatorCfg(t, home).Gateway.Service.ProxyStaticToken, "a key missing from the file is cleared")
+	_, err = runApply(t, strings.Replace(body, `"proxy_static_token": false`, `"proxy_static_token": "maybe"`, 1), "-f", "-")
 	require.Error(t, err)
 }

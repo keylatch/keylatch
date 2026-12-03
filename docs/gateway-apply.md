@@ -25,6 +25,26 @@ keylatch gateway apply -f gateway.json
 keylatch gateway apply -f - < gateway.json         # from stdin
 ```
 
+## Approval
+
+A change to any setting the file manages needs a human at an interactive terminal to approve
+it: the listen address, the sources callers may come from, the mint policy, the proxy
+listeners, their installations, repositories and permissions, and `allow_private_host`. Only a
+real difference counts, compared setting by setting against the current config, so a file that
+is reordered or reformatted but means the same asks for nothing and writes nothing. An AI
+session is refused before it is asked, and nothing is written or restarted. `--dry-run` never
+needs approval. The prompt reads the terminal, so give a change as a file rather than `-f -`.
+The prompt lists additions and changes before removals, and the settings that open the most
+first (sources, `allow_private_host`, permissions, installations, repositories, owners,
+callers), at most 40 lines of at most 160 characters; a summary says what the hidden lines are,
+and `--dry-run` shows them all. Text
+from the file is shown with control characters escaped. If the config changes while the prompt
+is open, nothing is written and the command asks you to run it again.
+Each decision (granted, refused for an AI session, or refused for no approval) is recorded in
+the audit log with the names of the settings that changed, never their values, and so is how
+an approved change ended (applied, or failed with its class). An approval that cannot be
+recorded in the audit log is not acted on.
+
 `--no-restart` writes the config without restarting. Without a systemd unit (a foreground
 `gateway up`, or macOS), restart the gateway yourself: it reads its settings at start.
 
@@ -73,7 +93,7 @@ ignored.
 | `connections.NAME.proxies[]` | One placeholder listener: `listen` (IP literal, distinct from the gateway's and every other listener), `host` (`github.com` by default, `SUBDOMAIN.ghe.com`, or a GitHub Enterprise Server hostname), `allow_private_host` (optional, GitHub Enterprise Server only; lets that exact hostname resolve to a private RFC 1918 or unique-local address, while loopback, link-local and metadata addresses stay refused; see [the gateway service guide](gateway-service.md)), `installations`. |
 | `installations[]` | `owner` (the account login the caller names as its proxy user), `repositories` (`owner/name`, all of that owner), optional `permissions` (default `contents:write`, `pull_requests:write`, `metadata:read`) and `allow_admin_permissions` (needed for `administration`, other organization-level administrative permissions and any `admin` level). |
 
-The same rules as the `gateway config` verbs and `gateway up` apply, and they are checked
+The same rules as `gateway up` apply, and they are checked
 before anything is written: a refused file changes nothing.
 
 ## What apply owns, and what it leaves alone
@@ -109,16 +129,15 @@ The proxy CA is name-constrained to the configured hosts. When the file adds a h
 says so: remove `proxy-ca.pem` and `proxy-ca.key` in the gateway directory and re-trust the new
 CA in guests if `keylatch gateway status` reports a mismatch.
 
-## Migrating from the `gateway config` verbs
+## Starting from what you have
 
-The imperative verbs (`gateway config set`, `add-proxy`, `remove-proxy`, `set-mint-policy`)
-keep working and write the same config. To switch to a file, export what you have and apply it:
+`keylatch gateway status --json` reports what is configured today as its `config` member, in
+the form `apply` takes. To manage the gateway from a file, extract it and apply it:
 
 ```bash
-keylatch gateway status --json > gateway.json
+keylatch gateway status --json | jq .config > gateway.json
 keylatch gateway apply -f gateway.json      # gateway apply: no changes
 ```
 
-From then on edit `gateway.json` and run `apply`; a repository change is one edit and one
-command instead of a series of `config` commands. `gateway systemd install` needs only
+From then on edit `gateway.json` and run `apply`. `gateway up --service` needs only
 `--backend-credential`; the listen address, sources and mint connection are set only in the file.

@@ -41,12 +41,18 @@ func recordSecurityBlock(ctx context.Context, e SecurityBlockEvent) {
 // happened or been refused. A log that cannot be opened loses the event; it
 // never undoes the action or turns a refusal into something else.
 func recordEvent(ctx context.Context, ev audit.Event) {
+	_ = recordEventStrict(ctx, ev)
+}
+
+// recordEventStrict writes ev and reports why it could not, for an action that
+// must not happen unless its event is on record.
+func recordEventStrict(ctx context.Context, ev audit.Event) error {
 	l, cleanup, err := openAuditLoggerFn()
 	if err != nil {
-		return
+		return err
 	}
 	defer cleanup()
-	_ = l.Log(ctx, ev)
+	return l.Log(ctx, ev)
 }
 
 // recordPresenceDecision writes the outcome of one human-presence check.
