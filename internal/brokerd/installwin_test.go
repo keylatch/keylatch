@@ -230,3 +230,21 @@ func TestHelperPipeNamesAreRandomAndChecked(t *testing.T) {
 		t.Fatal("the helpers share a pipe name")
 	}
 }
+
+// A helper's pipe and service name the system and the keylatch broker service
+// and nobody else: no user, no network logon, no administrator on the pipe.
+func TestHelperAccessNamesOnlyTheSystemAndTheService(t *testing.T) {
+	svc := ServiceSID(WindowsServiceName)
+	pipe := HelperPipeSDDL(svc)
+	if !strings.HasPrefix(pipe, "O:SYD:P") || strings.Count(pipe, "(A;") != 2 || !strings.Contains(pipe, "(A;;GA;;;SY)") || !strings.Contains(pipe, ";;;"+svc+")") {
+		t.Fatalf("pipe access = %q", pipe)
+	}
+	for _, other := range []string{"WD", "IU", "SU", "BA", "AU", "BU"} {
+		if strings.Contains(pipe, ";;;"+other+")") {
+			t.Errorf("the pipe names %s: %q", other, pipe)
+		}
+	}
+	if strings.Contains(pipe, "GA;;;"+svc) {
+		t.Errorf("the service has more than read and write on the pipe: %q", pipe)
+	}
+}
