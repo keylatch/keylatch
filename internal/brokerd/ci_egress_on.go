@@ -35,7 +35,7 @@ type ciUpstream struct {
 
 func ciUpstreamPath() string {
 	if runtime.GOOS == "windows" {
-		return filepath.Join(paths.ProgramData(), "keylatch-admin", ciUpstreamName)
+		return filepath.Join(paths.ProgramData(), WindowsAdminDirName, ciUpstreamName)
 	}
 	return filepath.Join("/etc/keylatch", ciUpstreamName)
 }

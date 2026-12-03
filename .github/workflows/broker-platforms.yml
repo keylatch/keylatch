@@ -4,8 +4,8 @@ name: Broker platforms
 # and checks it end to end with unsigned builds. The suite is tests/broker
 # (build tag "broker"). It covers install, status and upgrade; presence on each
 # platform; adopting a store and running a gateway through the broker; placeholder
-# and adapter runs; a contained run on each platform; that a launched agent is classified as an agent and cannot
-# leave its scope; handle passing for served commands on Windows; service
+# and adapter runs; a contained run on each platform; that a launched agent is
+# classified as an agent and cannot leave its scope; handle passing for served commands on Windows; service
 # credentials on macOS and Windows; and that the state directory is closed to
 # the user. Tests that cannot run on a hosted runner say why in their skip.
 on:
@@ -102,8 +102,8 @@ jobs:
           # The unsigned legs also build the test upstream, which points one bound
           # host of a contained run at a server the test runs, so the run needs no
           # network and no provider's answer. It reads only a file root or an
-          # administrator wrote, and no release daemon contains it (ci.yml and
-          # release.yml check).
+          # administrator wrote, and no release binary contains it: a test in
+          # ci.yml and a scan of the release archives in release.yml check that.
           if [ "$SIGNED" != "true" ]; then tags="${tags:+$tags,}keylatch_ci_upstream"; fi
           mkdir -p "$BIN_DIR"
           for bin in keylatch keylatchd; do

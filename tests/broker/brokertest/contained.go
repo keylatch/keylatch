@@ -85,11 +85,9 @@ func (b *Broker) AsUserIn(t *testing.T, dir string, extra []string, name string,
 	return res
 }
 
-// RunContained runs `keylatch run --runtime contained --extra <names> <provider>
-// -- <argv...>` as the user in dir through the installed broker. The variables in
-// env reach the command's sandbox by name.
-func (b *Broker) RunContained(t *testing.T, dir string, env []string, provider string, argv ...string) Result {
-	t.Helper()
+// containedArgs is the command line of a contained run: the variables in env
+// reach the sandbox by name.
+func containedArgs(env []string, provider string, argv []string) []string {
 	var names []string
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
@@ -100,6 +98,15 @@ func (b *Broker) RunContained(t *testing.T, dir string, env []string, provider s
 		args = append(args, "--extra", strings.Join(names, ","))
 	}
 	args = append(append(args, provider, "--"), argv...)
+	return args
+}
+
+// RunContained runs `keylatch run --runtime contained --extra <names> <provider>
+// -- <argv...>` as the user in dir through the installed broker. The variables in
+// env reach the command's sandbox by name.
+func (b *Broker) RunContained(t *testing.T, dir string, env []string, provider string, argv ...string) Result {
+	t.Helper()
+	args := containedArgs(env, provider, argv)
 	return b.AsUserIn(t, dir, env, installedKeylatch(), args...)
 }
 
@@ -107,16 +114,7 @@ func (b *Broker) RunContained(t *testing.T, dir string, env []string, provider s
 // it. The wait function reports the failure to start a command instead of
 // failing the test, so a test can call it from its own goroutine.
 func (b *Broker) RunContainedAsync(dir string, env []string, provider string, argv ...string) func() (Result, error) {
-	var names []string
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		names = append(names, name)
-	}
-	args := []string{"run", "--runtime", "contained"}
-	if len(names) > 0 {
-		args = append(args, "--extra", strings.Join(names, ","))
-	}
-	args = append(append(args, provider, "--"), argv...)
+	args := containedArgs(env, provider, argv)
 	type outcome struct {
 		res Result
 		err error

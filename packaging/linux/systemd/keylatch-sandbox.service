@@ -26,8 +26,9 @@ User=root
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID
 AmbientCapabilities=
 NoNewPrivileges=yes
-# A directory only the helper's group can open holds its socket. Each run's
-# directories live in the unit's private /tmp, which no other account can see.
+# The socket sits in a directory every account can enter and only the broker's
+# group can connect through. Each run's directories live in the unit's private
+# /tmp, which no other account can see.
 RuntimeDirectory=keylatch-sandbox
 RuntimeDirectoryMode=0711
 RuntimeDirectoryPreserve=yes

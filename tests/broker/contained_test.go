@@ -88,15 +88,7 @@ func TestPlatformsContainedRun(t *testing.T) {
 	b := brokertest.Setup(t)
 	upstream := startUpstream(t, boundHost)
 	b.UseTestUpstream(t, boundHost, upstream.addr, upstream.caPEM)
-	b.RequirePresence(t)
-	value := containedKey(t)
-	b.SeedUserStore(t, value)
-	b.WritePolicy(t, brokertest.SeededConnection, `{"schema_version":2,"connection":"`+brokertest.SeededConnection+`","default":"deny","callers":{"host":{"allow":true,"runtimes":["contained"],"approval":"auto"},"human":{"allow":true},"agent":"deny","service":"deny"}}`)
-	if res := b.Adopt(t); res.Code != 0 {
-		t.Fatalf("broker adopt exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
-	}
-	project := b.ProjectDir(t)
-	probe := b.BuildProbe(t, project)
+	project, probe, value := containedFixture(t, b)
 	// The home of the sandbox appears under this name on every platform; the
 	// daemon maps it to the run's private home where the sandbox has no root of
 	// its own.

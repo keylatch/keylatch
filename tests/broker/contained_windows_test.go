@@ -166,6 +166,14 @@ func TestPlatformsWindowsContainedRunsAsTheCaller(t *testing.T) {
 	})
 
 	t.Run("the user's own processes cannot read or end it", func(t *testing.T) {
+		// The control: the probe, run by the user, reaches a plain process of the
+		// same account, so the refusal below is the sandbox's and not a probe that
+		// cannot open anything.
+		script := "$p = Start-Process -PassThru -WindowStyle Hidden -FilePath '" + probe + "' -ArgumentList 'sleep','30'; " +
+			"try { & '" + probe + "' ptrace $p.Id } finally { Stop-Process -Id $p.Id -Force }"
+		if own := b.AsUserIn(t, project, nil, "powershell", "-NoProfile", "-NonInteractive", "-Command", script); !strings.Contains(own.Stdout, "open-read-memory=reached") {
+			t.Fatalf("the user's own probe cannot open a plain process of its own, so the refusal proves nothing:\n%s", own.Output())
+		}
 		out := b.AsUserIn(t, project, nil, probe, "ptrace", pid)
 		if !strings.Contains(out.Stdout, "open-read-memory=blocked") || strings.Contains(out.Stdout, "=reached") {
 			t.Errorf("a process of the user reached the sandbox's process:\n%s", out.Output())
@@ -180,6 +188,10 @@ func TestPlatformsWindowsContainedRunsAsTheCaller(t *testing.T) {
 
 	t.Run("the broker's state is not in the sandbox", func(t *testing.T) {
 		state := filepath.Join(os.Getenv("ProgramData"), "keylatch")
+		// The project lists, the control for a route being open at all.
+		if res := b.RunContained(t, project, env, brokertest.SeededConnection, probe, "list", project); !strings.Contains(res.Stdout, "list=reached") {
+			t.Fatalf("the sandbox could not list its project:\n%s", res.Output())
+		}
 		res := b.RunContained(t, project, env, brokertest.SeededConnection, probe, "list", state)
 		if !strings.Contains(res.Stdout, "list=blocked") {
 			t.Fatalf("the sandbox could list the broker's state:\n%s", res.Output())

@@ -77,7 +77,15 @@ func TestPlatformsMacContainedRunsAsTheCaller(t *testing.T) {
 	})
 
 	t.Run("another user cannot read or attach to the run", func(t *testing.T) {
+		if _, err := exec.LookPath("vmmap"); err != nil {
+			t.Fatalf("vmmap is needed to try to map the run's memory: %v", err)
+		}
 		for pid := range procs {
+			// The control: the user's own ps shows the environment, so another
+			// user's empty answer is the system's and not a command that shows none.
+			if own := b.AsUser(t, "ps", "-Eww", "-o", "command=", "-p", pid); !strings.Contains(own.Output(), "HTTPS_PROXY") {
+				t.Fatalf("the user's own ps does not show process %s's environment, so another user's refusal proves nothing:\n%s", pid, own.Output())
+			}
 			// The environment of another account's process is never shown, and
 			// it holds the run's proxy password and the placeholder.
 			out := b.AsOther(t, "ps", "-Eww", "-o", "command=", "-p", pid)
@@ -86,10 +94,8 @@ func TestPlatformsMacContainedRunsAsTheCaller(t *testing.T) {
 					t.Errorf("another user read %q from process %s:\n%s", secret, pid, out.Output())
 				}
 			}
-			if _, err := exec.LookPath("vmmap"); err == nil {
-				if res := b.AsOther(t, "vmmap", pid); res.Code == 0 {
-					t.Errorf("another user mapped the memory of process %s:\n%s", pid, res.Output())
-				}
+			if res := b.AsOther(t, "vmmap", pid); res.Code == 0 {
+				t.Errorf("another user mapped the memory of process %s:\n%s", pid, res.Output())
 			}
 		}
 	})
@@ -114,7 +120,12 @@ func TestPlatformsMacContainedRunsAsTheCaller(t *testing.T) {
 	}
 
 	t.Run("the broker's state is not in the sandbox", func(t *testing.T) {
-		res := b.RunContained(t, project, env, brokertest.SeededConnection, probe, "read", "/var/db/keylatch/keys")
+		// A file of the project is read: the control for a route being open at all.
+		res := b.RunContained(t, project, env, brokertest.SeededConnection, probe, "read", probe)
+		if !strings.Contains(res.Stdout, "read=reached") {
+			t.Fatalf("the sandbox could not read a file of its project:\n%s", res.Output())
+		}
+		res = b.RunContained(t, project, env, brokertest.SeededConnection, probe, "read", "/var/db/keylatch/keys")
 		if !strings.Contains(res.Stdout, "read=blocked") {
 			t.Fatalf("the sandbox could read the broker's state:\n%s", res.Output())
 		}
