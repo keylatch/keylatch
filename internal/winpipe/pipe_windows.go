@@ -64,6 +64,11 @@ type Conn struct {
 // it that holds the client's pid is another process.
 func (c *Conn) Accepted() uint64 { return c.accepted }
 
+// Handle returns the pipe handle, which is valid until the connection is
+// closed. It is for naming the connection to a process that duplicates it, not
+// for I/O: the connection owns the handle.
+func (c *Conn) Handle() windows.Handle { return c.h }
+
 type addr string
 
 func (addr) Network() string  { return "pipe" }
