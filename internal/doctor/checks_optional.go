@@ -630,6 +630,7 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		// Plaintext retention after run.
 		plain("daemon", checkPlaintextRetention(env)),
 	}
+	checks = append(checks, ptraceScopeChecks()...)
 	checks = append(checks, brokerChecks(env, runner, probeBroker)...)
 	return append(checks, serviceChecks(env, probeServices)...)
 }

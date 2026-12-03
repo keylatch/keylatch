@@ -138,6 +138,9 @@ func brokerChecks(env llmcontext.Lookup, runner kexec.CommandRunner, probe func(
 	if runtime.GOOS == "darwin" {
 		checks = append(checks, row("broker.presence_right", presenceRightRow))
 	}
+	if runtime.GOOS == "linux" {
+		checks = append(checks, row("broker.sandbox_helper", func(b BrokerState) Status { return sandboxHelperRow(b, sandboxHelperSocket) }))
+	}
 	return append(checks, smartAppControlChecks()...)
 }
 
@@ -219,5 +222,28 @@ func adoptedRow(b BrokerState) Status {
 		st.Detail = "rotate recommended: these upstream keys were stored in your account and a process of that account could have read them: " + strings.Join(b.Adopted, ", ")
 		st.Fix = "Rotate each key at its provider, then store the new value with: keylatch connection add <path>"
 	}
+	return st
+}
+
+// sandboxHelperSocket is where the sandbox helper listens (brokerd.SandboxSocket;
+// doctor cannot import it).
+const sandboxHelperSocket = "/run/keylatch-sandbox/sandbox.sock"
+
+// sandboxHelperRow reports whether the broker's contained runtime has its
+// helper: without its socket a contained run through the broker fails. A host
+// without the broker has nothing to report.
+func sandboxHelperRow(b BrokerState, socket string) Status {
+	st := Status{OK: true}
+	if !b.Installed {
+		st.Detail = "no system broker is installed, so there is no sandbox helper to check"
+		return st
+	}
+	if _, err := os.Stat(socket); err != nil {
+		st.OK = false
+		st.Detail = "the sandbox helper's socket " + socket + " is not there, so contained runs through the broker fail"
+		st.Fix = "run: sudo keylatch setup broker, then check: systemctl status keylatch-sandbox.socket"
+		return st
+	}
+	st.Detail = "the sandbox helper's socket is there (" + socket + ")"
 	return st
 }
