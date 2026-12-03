@@ -138,8 +138,9 @@ func brokerChecks(env llmcontext.Lookup, runner kexec.CommandRunner, probe func(
 	if runtime.GOOS == "darwin" {
 		checks = append(checks, row("broker.presence_right", presenceRightRow))
 	}
-	if runtime.GOOS == "linux" {
-		checks = append(checks, row("broker.sandbox_helper", func(b BrokerState) Status { return sandboxHelperRow(b, sandboxHelperSocket) }))
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		socket, status := sandboxHelperPlace(runtime.GOOS)
+		checks = append(checks, row("broker.sandbox_helper", func(b BrokerState) Status { return sandboxHelperRow(b, socket, status) }))
 	}
 	return append(checks, smartAppControlChecks()...)
 }
@@ -225,14 +226,20 @@ func adoptedRow(b BrokerState) Status {
 	return st
 }
 
-// sandboxHelperSocket is where the sandbox helper listens (brokerd.SandboxSocket;
-// doctor cannot import it).
-const sandboxHelperSocket = "/run/keylatch-sandbox/sandbox.sock"
+// sandboxHelperPlace is where the sandbox helper listens (brokerd.SandboxSocket;
+// doctor cannot import it) and the command that shows whether its service
+// manager has the job.
+func sandboxHelperPlace(goos string) (socket, status string) {
+	if goos == "darwin" {
+		return "/var/run/dev.keylatch.sandbox.sock", "launchctl print system/dev.keylatch.sandbox"
+	}
+	return "/run/keylatch-sandbox/sandbox.sock", "systemctl status keylatch-sandbox.socket"
+}
 
 // sandboxHelperRow reports whether the broker's contained runtime has its
 // helper: without its socket a contained run through the broker fails. A host
 // without the broker has nothing to report.
-func sandboxHelperRow(b BrokerState, socket string) Status {
+func sandboxHelperRow(b BrokerState, socket, status string) Status {
 	st := Status{OK: true}
 	if !b.Installed {
 		st.Detail = "no system broker is installed, so there is no sandbox helper to check"
@@ -241,7 +248,7 @@ func sandboxHelperRow(b BrokerState, socket string) Status {
 	if _, err := os.Stat(socket); err != nil {
 		st.OK = false
 		st.Detail = "the sandbox helper's socket " + socket + " is not there, so contained runs through the broker fail"
-		st.Fix = "run: sudo keylatch setup broker, then check: systemctl status keylatch-sandbox.socket"
+		st.Fix = "run: sudo keylatch setup broker, then check: " + status
 		return st
 	}
 	st.Detail = "the sandbox helper's socket is there (" + socket + ")"
