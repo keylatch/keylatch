@@ -239,6 +239,10 @@ lifetime stay at the defaults).`,
 			}
 			entry := &cp.Proxy.GitHub[idx]
 			if c.Flags().Changed("host") {
+				// The opt-in names the old host; a new host must be opted in again.
+				if !strings.EqualFold(entry.Host, host) {
+					entry.AllowPrivateHost = false
+				}
 				entry.Host = host
 			}
 			entry.Installations = slices.DeleteFunc(entry.Installations, func(i config.GitHubInstallationPolicy) bool { return strings.EqualFold(i.Owner, owner) })

@@ -15,9 +15,6 @@ import (
 	"time"
 )
 
-// CA is the certificate authority the proxy signs per-host leaf certificates with.
-type CA = tlsCA
-
 const fileCAValidity = 10 * 365 * 24 * time.Hour
 
 // LoadOrCreateFileCA loads the CA from certPath and keyPath, creating both on
@@ -63,7 +60,7 @@ func LoadOrCreateFileCA(certPath, keyPath string, permittedDNS []string) (*CA, e
 	if !slices.Equal(want, got) {
 		return nil, fmt.Errorf("proxy ca: certificate is constrained to %v, not %v; remove both files to regenerate", got, want)
 	}
-	return newTLSCA(cert, key), nil
+	return newCA(cert, key), nil
 }
 
 func createFileCA(certPath, keyPath string, permittedDNS []string) (*CA, error) {
@@ -115,14 +112,17 @@ func createFileCA(certPath, keyPath string, permittedDNS []string) (*CA, error) 
 	if err := kf.Close(); err != nil {
 		return nil, fmt.Errorf("proxy ca: close key file: %w", err)
 	}
-	if err := WriteCACert(cert, certPath); err != nil {
-		_ = os.Remove(keyPath)
-		return nil, err
+	// The certificate is public: guests read it to trust the proxy.
+	certFile, err := os.OpenFile(certPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644) //nolint:gosec // G302: the CA certificate holds no secret
+	if err == nil {
+		err = pem.Encode(certFile, &pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
+		if cerr := certFile.Close(); err == nil {
+			err = cerr
+		}
 	}
-	return newTLSCA(cert, key), nil
-}
-
-// CertPEM returns the CA certificate (public part only) as PEM.
-func (ca *tlsCA) CertPEM() []byte {
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})
+	if err != nil {
+		_ = os.Remove(keyPath)
+		return nil, fmt.Errorf("proxy ca: write certificate: %w", err)
+	}
+	return newCA(cert, key), nil
 }

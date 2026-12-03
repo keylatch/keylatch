@@ -28,6 +28,7 @@ import (
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/proxy"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -255,7 +256,7 @@ func TestNewGitHubProxy_MintsOneMultiRepoTokenAndInjectsIt(t *testing.T) {
 		APIBase: gh.URL, Upstream: up,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"github.com", "api.github.com", "uploads.github.com"}, srv.Profile.Hosts)
+	assert.Equal(t, []string{"github.com", "api.github.com", "uploads.github.com"}, srv.GitHub.Hosts())
 
 	front := httptest.NewServer(http.HandlerFunc(srv.ServeHTTP))
 	defer front.Close()
@@ -340,4 +341,42 @@ func TestProxyCAPrintHasNoKeyAndTokenPrintRefusesInLLMSession(t *testing.T) {
 	tc.SetOut(&out)
 	tc.SetErr(&out)
 	assert.Error(t, tc.Execute())
+}
+
+func TestProxyGitHubSettings_PrivateHostIsOptInForEnterpriseServerOnly(t *testing.T) {
+	with := func(host string, allow bool) config.Config {
+		cfg := proxyTestConfig([]string{"octo/a"}, nil)
+		cp := cfg.Connections["github-app"]
+		cp.Proxy.GitHub[0].Host, cp.Proxy.GitHub[0].AllowPrivateHost = host, allow
+		return cfg
+	}
+	r, err := proxyGitHubSettings(with("GHE.Example.com", true), "github-app", proxyTestListen)
+	require.NoError(t, err)
+	assert.True(t, r.AllowPrivate)
+	assert.Equal(t, []string{"ghe.example.com"}, privateHosts(r))
+
+	r, err = proxyGitHubSettings(with("ghe.example.com", false), "github-app", proxyTestListen)
+	require.NoError(t, err)
+	assert.Empty(t, privateHosts(r), "private resolution is off unless the config names it")
+
+	for _, host := range []string{"", "github.com", "octocorp.ghe.com", "OCTOCORP.GHE.COM", "ghe.com", "api.github.com", "raw.githubusercontent.com", "10.1.2.3"} {
+		_, err = proxyGitHubSettings(with(host, true), "github-app", proxyTestListen)
+		assert.Error(t, err, "allow_private_host on %q", host)
+	}
+}
+
+func TestNewGitHubProxy_PassesTheConfiguredPrivateHostToTheListener(t *testing.T) {
+	require.NoError(t, registry.InitFromConfig(context.Background(), os.Getenv), "the github-app template must be loaded")
+	t.Setenv("KEYLATCH_GATEWAY_DIR", filepath.Join(t.TempDir(), "gw"))
+	build := func(allow bool) *proxy.Server {
+		cfg := proxyTestConfig([]string{"octo/a"}, nil)
+		e := &cfg.Connections["github-app"].Proxy.GitHub[0]
+		e.Host, e.AllowPrivateHost = "GHE.Corp.Example", allow
+		srv, err := newGitHubProxy(gitHubProxyParams{Connection: "github-app", Listen: proxyTestListen, Lookup: llmcontext.DefaultLookup, Config: cfg, AllowSources: []netip.Prefix{netip.MustParsePrefix("10.0.2.0/24")},
+			Vault: proxyFakeVault{}, Audit: &proxyAudit{}, SigningKey: make([]byte, 32), TokenStorePath: filepath.Join(t.TempDir(), "tokens.json")})
+		require.NoError(t, err)
+		return srv
+	}
+	assert.Equal(t, []string{"ghe.corp.example"}, build(true).PrivateHosts)
+	assert.Empty(t, build(false).PrivateHosts)
 }

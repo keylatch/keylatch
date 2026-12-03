@@ -724,7 +724,7 @@ func TestRestrictedDestinationsAreNeverDialed(t *testing.T) {
 			t.Errorf("dialed %s", addr)
 		}
 	}
-	if err := u.checkChained(context.Background(), "internal.example"); !errors.Is(err, errForbiddenTarget) {
+	if err := u.checkChained(context.Background(), "internal.example"); !errors.Is(err, ErrForbiddenTarget) {
 		t.Errorf("chained check missed a restricted resolution: %v", err)
 	}
 	if err := u.checkChained(context.Background(), "unresolvable.example"); err != nil {

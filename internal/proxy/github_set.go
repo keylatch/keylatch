@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -61,15 +60,4 @@ func (s *GitHubSet) Select(user string) (*GitHubInjector, string) {
 		return in, ""
 	}
 	return nil, RefusalUnknownInstallation
-}
-
-type installationKey struct{}
-
-func withInstallation(ctx context.Context, in *GitHubInjector) context.Context {
-	return context.WithValue(ctx, installationKey{}, in)
-}
-
-func installationFrom(ctx context.Context) *GitHubInjector {
-	in, _ := ctx.Value(installationKey{}).(*GitHubInjector)
-	return in
 }

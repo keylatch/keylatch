@@ -56,9 +56,10 @@ type applyMintPolicy struct {
 }
 
 type applyProxy struct {
-	Listen        string              `json:"listen"`
-	Host          string              `json:"host,omitempty"`
-	Installations []applyInstallation `json:"installations"`
+	Listen           string              `json:"listen"`
+	Host             string              `json:"host,omitempty"`
+	AllowPrivateHost bool                `json:"allow_private_host,omitempty"`
+	Installations    []applyInstallation `json:"installations"`
 }
 
 type applyInstallation struct {
@@ -159,7 +160,7 @@ func applyToConfig(cfg config.Config, f gatewayApplyFile) (config.Config, error)
 			if err := validateGatewayListen(p.Listen); err != nil {
 				return cfg, fmt.Errorf("connections.%s.proxies: %w", name, err)
 			}
-			e := config.GitHubProxyPolicy{Listen: p.Listen, Host: p.Host}
+			e := config.GitHubProxyPolicy{Listen: p.Listen, Host: p.Host, AllowPrivateHost: p.AllowPrivateHost}
 			for _, in := range p.Installations {
 				e.Installations = append(e.Installations, config.GitHubInstallationPolicy{
 					Owner: in.Owner, Repositories: slices.Clone(in.Repositories),
@@ -248,7 +249,7 @@ func exportApplyFile(cfg config.Config) gatewayApplyFile {
 		}
 		if hasProxy {
 			for _, e := range cp.Proxy.GitHub {
-				ap := applyProxy{Listen: e.Listen, Host: e.Host, Installations: []applyInstallation{}}
+				ap := applyProxy{Listen: e.Listen, Host: e.Host, AllowPrivateHost: e.AllowPrivateHost, Installations: []applyInstallation{}}
 				for _, in := range e.Installations {
 					ap.Installations = append(ap.Installations, applyInstallation{Owner: in.Owner, Repositories: in.Repositories, Permissions: in.Permissions, AllowAdminPermissions: in.AllowAdminPermissions})
 				}
@@ -314,6 +315,9 @@ func managedLines(cfg config.Config) []string {
 				host = "github.com"
 			}
 			add(pk+".host", host)
+			if px.AllowPrivateHost {
+				add(pk+".allow_private_host", true)
+			}
 			for _, in := range px.Installations {
 				ik := pk + ".installations[" + strings.ToLower(in.Owner) + "]"
 				add(ik+".repositories", in.Repositories)
