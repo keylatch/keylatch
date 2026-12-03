@@ -68,9 +68,28 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
   account it runs as. The run lasts as long as the broker's connection: when the broker closes it, the helper kills
   the launcher and the sandbox. Per-run cgroup limits are not applied under the broker. The broker cannot open the
   user's home, so it names the project and the caches by path; the launcher resolves them.
-- **macOS and Windows.** The broker serves no contained runtime on either; a run through it is refused with the
-  reason. Use the in-user daemon (`keylatchd serve`). A sandbox started by the broker's own account would hold more
-  than its user does, and starting one as the user needs a helper these platforms do not have yet.
+- **macOS.** A second LaunchDaemon, `dev.keylatch.sandbox`, starts the runs. launchd starts its helper on demand behind
+  a socket it owns, `/var/run/dev.keylatch.sandbox.sock`, which belongs to root and the `_keylatch` group at mode
+  `0660`, so only the broker's group can open it; the helper also serves only a peer whose uid is `_keylatch`'s, read
+  with `LOCAL_PEERCRED`. It runs as root, holds no key, credential or store, and reads the account database through the
+  C library, so it needs a build with cgo, as the release builds are. For each run the broker passes the helper the
+  run's streams and **the user's own connection to the broker** as descriptors (`SCM_RIGHTS`); the helper reads the
+  user's uid from that descriptor and takes no uid from the request, which is strictly parsed, versioned and
+  size-bounded. It refuses uid 0, any uid outside the range the broker serves (500 to 60000, because macOS gives people
+  501 and up), the broker's own account and a user the account database does not know, and it limits the runs per user
+  and in all. It then starts a launcher whose groups (from the account database), group and user are set in that order,
+  and the launcher checks that its user and group ids and its groups are the account's, and that it cannot return to
+  root (macOS cannot read the saved ids, so it tries `setuid(0)` and `setgid(0)` and requires both to fail), before it
+  does anything else. The launcher resolves the project as the user, refuses a project the user does not own and
+  anything that is the broker's state or holds it, and runs the command under the Seatbelt profile with `sandbox-exec`,
+  as the user. The forwarder stays in the broker: the run's loopback listener and its password are the broker's, and it
+  dials the broker's own egress socket, so the sandbox holds a port and a password and no path or descriptor to
+  anything of the broker's. The run lasts as long as the broker's connection: when the broker closes it, the helper
+  tells the launcher to end the sandbox, which finds the run's processes as the in-user daemon does, and kills the
+  launcher if it does not exit. Terminal runs and limits are not available, as for the in-user daemon.
+- **Windows.** The broker serves no contained runtime; a run through it is refused with the reason. Use the in-user
+  daemon (`keylatchd serve`). A sandbox started by the broker's own account would hold more than its user does, and
+  starting one as the user needs a helper this platform does not have.
 
 Whatever the platform, the broker decides what may be mounted from the caller's point of view and not its own. The
 deny list, the `~` of a policy's paths and the toolchain caches are those of the user the run is for, never those of
@@ -97,7 +116,10 @@ on the host it was run on, the attach was reached on both processes.
 Another account has none of that. `TestPlatformsLinuxContainedRunsAsTheCaller` runs in CI against the installed broker
 and checks that every process of a run is the user's, that another user gets no ptrace attach and no
 `/proc/<pid>/{environ,mem,maps}` of them, that the helper's socket and directory are closed to the user, and that the
-broker's state is not in the sandbox. `keylatch doctor` reports `kernel.yama.ptrace_scope` and warns at 0 without the
+broker's state is not in the sandbox. `TestPlatformsMacContainedRunsAsTheCaller` does the same on macOS: every process
+of a run is the user's, another user can read neither the run's environment nor its memory, the helper's socket is root's
+and the `_keylatch` group's at mode `0660` and refuses the user and another user, the broker's state is not in the
+sandbox and not a project, and a project the user does not own is refused. `keylatch doctor` reports `kernel.yama.ptrace_scope` and warns at 0 without the
 broker, where an account's processes can attach to one another; the setting does not close an in-user daemon's sandbox.
 
 ## Egress
