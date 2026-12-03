@@ -177,7 +177,8 @@ func TestPartitionContainedRefusesTheBrokersState(t *testing.T) {
 	w.allowContained(t, "stripe", "")
 	root := w.srv.cfg.StateRoot
 	other := w.srv.PartitionDir(sessUID + 1)
-	for _, d := range []string{other, filepath.Join(root, "audit"), filepath.Join(root, "keys")} {
+	below := filepath.Join(other, "store", "data")
+	for _, d := range []string{below, filepath.Join(root, "audit"), filepath.Join(root, "keys")} {
 		require.NoError(t, os.MkdirAll(d, 0o700))
 	}
 
@@ -187,14 +188,11 @@ func TestPartitionContainedRefusesTheBrokersState(t *testing.T) {
 		"the keys":                       filepath.Join(root, "keys"),
 		"the state root":                 root,
 		"the caller's own partition":     w.srv.PartitionDir(sessUID),
-		"a place below another's store":  filepath.Join(other, "."),
+		"a place below another's store":  below,
 		"the parent of the state root":   filepath.Dir(root),
 		"the broker's runtime directory": "/run/keylatch",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := os.Stat(dir); err != nil {
-				t.Skipf("%s does not exist on this host", dir)
-			}
 			resp, _, _ := w.call(t, containedRequest(dir))
 			assert.False(t, resp.OK)
 			assert.Equal(t, control.CodeRefused, resp.Code, resp.Error)

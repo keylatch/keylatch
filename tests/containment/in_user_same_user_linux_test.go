@@ -2,17 +2,18 @@
 
 package containment
 
-// Same-user cases for the processes of a contained run of the in-user daemon,
-// the harder case for a reader than the broker's: the sandbox runs as the user's
-// own account, and the user owns its user namespace, so the user's processes hold
+// Same-user cases for the processes of a contained run of the in-user daemon.
+// The system broker starts the sandbox as the user too, so the reader here is the
+// one under the broker as well: the sandbox runs as the user's own account, and
+// the user owns its user namespace, so the user's processes hold
 // CAP_SYS_PTRACE over it. Another process of the user can therefore attach to
 // the run's processes and read their memory and environment at any
 // kernel.yama.ptrace_scope (Yama's relation test does not exclude the owner of a
 // process's user namespace), and clearing the dumpable flag does not stop it. What
 // protects the value is that no process of the run holds it: these cases read
-// everything a same-user reader can read and find placeholders only. Under the
-// broker the sandbox runs as another account, which the user's processes cannot
-// open at all (tests/broker, TestPlatformsLinuxContainedProcessesAreClosedToTheUser).
+// everything a same-user reader can read and find placeholders only. What keeps
+// another account out of a run under the broker is tests/broker's
+// TestPlatformsLinuxContainedRunsAsTheCaller.
 
 import (
 	"bytes"

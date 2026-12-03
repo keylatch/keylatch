@@ -15,14 +15,19 @@ const yamaPtraceScope = "/proc/sys/kernel/yama/ptrace_scope"
 // at 1 only a parent may attach to its descendants. The setting protects an
 // account's processes from each other. It does not protect a contained run's
 // sandbox from the in-user daemon's account, which owns the sandbox's user
-// namespace and so may attach at any value; the sandbox holds placeholders only,
-// and the system broker runs it as another account.
+// namespace and so may attach at any value, with the in-user daemon and with the
+// system broker alike: the sandbox runs as the user either way, and what
+// protects the value is that the sandbox holds placeholders only.
 func ptraceScopeRow(read func() ([]byte, error), brokered bool) Status {
 	st := Status{Name: "kernel.yama.ptrace_scope", Section: "environment", OK: true, Tags: []string{"linux", "sandbox"}}
 	raw, err := read()
 	if err != nil {
-		st.Detail = "the Yama ptrace restriction is not present on this kernel"
-		st.Warn = os.IsPermission(err)
+		if os.IsPermission(err) {
+			st.Warn = true
+			st.Detail = "kernel.yama.ptrace_scope could not be read: " + err.Error()
+		} else {
+			st.Detail = "the Yama ptrace restriction is not present on this kernel"
+		}
 		return st
 	}
 	scope, err := strconv.Atoi(strings.TrimSpace(string(raw)))
@@ -37,7 +42,7 @@ func ptraceScopeRow(read func() ([]byte, error), brokered bool) Status {
 	case scope == 0:
 		st.Warn = true
 		st.Detail = "kernel.yama.ptrace_scope is 0: any process of your account can attach to any other process of your account and read its memory"
-		st.Fix = "set kernel.yama.ptrace_scope=1 (for example `echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/10-ptrace.conf && sudo sysctl --system`) so a process can attach only to its own descendants. It does not close a contained run's sandbox to an in-user daemon's account; `sudo keylatch setup broker` runs the sandbox as another account"
+		st.Fix = "set kernel.yama.ptrace_scope=1 (for example `echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/10-ptrace.conf && sudo sysctl --system`) so a process can attach only to its own descendants. The setting protects your processes from each other; it does not close a contained run's sandbox to your own processes, which holds placeholders only"
 	default:
 		st.Detail = fmt.Sprintf("kernel.yama.ptrace_scope is %d", scope)
 	}

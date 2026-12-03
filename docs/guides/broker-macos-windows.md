@@ -122,7 +122,7 @@ The contained runtime (`keylatch run --runtime contained <connection> -- <comman
 | Isolation | user, mount, PID, IPC, UTS, network and cgroup namespaces, Landlock, seccomp | a Seatbelt profile run by `sandbox-exec` | an AppContainer with no capabilities |
 | Files | a private root with the project, the listed paths and an empty home | read access to system directories and the listed paths, write access to the project, a private home and a private temporary directory | the same, granted to the AppContainer for the length of the run |
 | Network | none except the forwarder to the egress proxy | none except loopback ports the profile names | none except loopback, which is exempted for the container |
-| Limits | cgroup memory, process and CPU limits | not applied | job object limits on memory, processes and CPU; the job also ends the run when it closes |
+| Limits | cgroup memory, process and CPU limits (not applied to a run the broker starts: the helper's unit caps them as a whole) | not applied | job object limits on memory, processes and CPU; the job also ends the run when it closes |
 
 `keylatch doctor --sandbox` reports what the host supports.
 

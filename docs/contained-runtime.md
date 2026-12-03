@@ -16,8 +16,8 @@ substitute the value into.
 
 ## What the sandbox is
 
-On Linux the daemon re-executes the `keylatch` binary as the sandbox's init. No external helper is
-required.
+On Linux the daemon re-executes the `keylatch` binary as the sandbox's init. The sandbox needs no program
+beyond the `keylatch` binary itself.
 
 | Layer | What it does |
 |---|---|
@@ -26,7 +26,7 @@ required.
 | Landlock | A second filesystem layer that mirrors the mounts, plus, on kernels with ABI 4 or newer, a rule that lets TCP connect only to the forwarder's port. |
 | seccomp | Refuses `ptrace`, `process_vm_readv/writev`, `keyctl`, `add_key`, `request_key`, `bpf`, `perf_event_open`, `userfaultfd`, `mount` and the new mount API, `pivot_root`, `chroot`, `unshare`, `setns`, `clone` with a namespace flag, `clone3`, module, kexec and reboot calls and `io_uring`. A foreign architecture kills the process. |
 | capabilities | The bounding, permitted, effective, inheritable and ambient sets are emptied and `no_new_privs` is set before the command starts. |
-| cgroup v2 | One leaf per run for kill-all and, when the host delegates the controllers, memory, process and CPU limits. |
+| cgroup v2 | One leaf per run for kill-all and, when the host delegates the controllers, memory, process and CPU limits. A run the broker starts has none of this: its sandbox dies with its namespace, and the helper's unit caps tasks and memory for all runs together. |
 | network | The namespace has only `lo`. A forwarder on `127.0.0.1:3128` connects each connection to the daemon's egress proxy over a Unix socket. macOS and Windows have no network namespace, so each run's forwarder listens on a free loopback port of its own and runs overlap. |
 
 A connection whose required secret no slot carries on the wire is refused before approval: the child never
@@ -138,7 +138,7 @@ run's processes and read their memory and `/proc/<pid>/environ` at every `kernel
 does not exclude the owner of a process's user namespace). The sandbox's init clearing its dumpable flag does not change
 it. What the processes hold besides placeholders is readable too: the decoys, the CA bundle, whatever the command itself
 has read or computed, and, while the run lasts, the run's egress connection factory, which opens connections only to the
-hosts the connection binds. `tests/containment/broker_linux_test.go` reads everything a same-user reader can read from a
+hosts the connection binds. `tests/containment/in_user_same_user_linux_test.go` reads everything a same-user reader can read from a
 run's init and command and finds the placeholder and never the value or an encoding of it; where `ptrace_scope` was 0, as
 on the host it was run on, the attach was reached on both processes.
 

@@ -23,7 +23,7 @@ func TestPtraceScopeRow(t *testing.T) {
 		{"admin only", read("2\n", nil), false, false, "is 2"},
 		{"disabled", read("3\n", nil), false, false, "is 3"},
 		{"no Yama", read("", fs.ErrNotExist), false, false, "not present"},
-		{"unreadable", read("", fs.ErrPermission), true, false, "not present"},
+		{"unreadable", read("", fs.ErrPermission), true, false, "could not be read"},
 		{"garbage", read("x", nil), true, false, "not a number"},
 		{"other error", read("", errors.New("boom")), false, false, "not present"},
 	} {
