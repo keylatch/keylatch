@@ -137,6 +137,13 @@ func Setup(t *testing.T) *Broker {
 	b := &Broker{Keylatch: shared.keylatch, Keylatchd: shared.keylatchd, Signed: shared.signed, User: shared.user}
 	b.cfgDir = b.User.freshConfigDir(t)
 	b.UserEnv = minimalEnv(b.cfgDir, b.User.Home)
+	// A test that fails says what the service manager and the logs say, so the
+	// cause of a refused start is in the run's output.
+	t.Cleanup(func() {
+		if t.Failed() {
+			LogServiceState(t)
+		}
+	})
 	return b
 }
 
@@ -375,6 +382,8 @@ func LogServiceState(t *testing.T) {
 	case "darwin":
 		cmds = [][]string{
 			{"launchctl", "print", "system/dev.keylatch.broker"},
+			{"launchctl", "print", "system/dev.keylatch.sandbox"},
+			{"tail", "-n", "100", "/var/log/keylatch-sandbox.log"},
 			{"ls", "-la", "/var/db/keylatch", "/var/db/keylatch/run"},
 			{"tail", "-n", "100", "/var/db/keylatch/run/broker.log"},
 		}
@@ -387,7 +396,7 @@ func LogServiceState(t *testing.T) {
 			// The broker and the helper log to the Application log under their
 			// service names; the line they logged is the event's data.
 			{"powershell", "-NoProfile", "-NonInteractive", "-Command",
-				`Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='keylatch' or @Name='keylatch-prompt']]]" -MaxEvents 100 -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.ProviderName, (($_.Properties | ForEach-Object { $_.Value }) -join ' ') }`},
+				`Get-WinEvent -LogName Application -FilterXPath "*[System[Provider[@Name='keylatch' or @Name='keylatch-prompt' or @Name='keylatch-sandbox']]]" -MaxEvents 100 -ErrorAction SilentlyContinue | Sort-Object TimeCreated | ForEach-Object { '{0:o} {1} {2}' -f $_.TimeCreated, $_.ProviderName, (($_.Properties | ForEach-Object { $_.Value }) -join ' ') }`},
 		}
 	default:
 		cmds = [][]string{

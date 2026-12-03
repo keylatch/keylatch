@@ -127,7 +127,8 @@ func TestPlatformsWindowsContainedRunsAsTheCaller(t *testing.T) {
 	// Files made before the run, by the user, so they are the user's own: the
 	// sandbox is granted what already exists in the project, not only what is made
 	// after the grant.
-	if res := b.AsUserIn(t, project, nil, "cmd", "/c", `echo before> pre.txt && mkdir sub && echo inner> sub\inner.txt`); res.Code != 0 {
+	if res := b.AsUserIn(t, project, nil, "powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"Set-Content -Path pre.txt -Value before; New-Item -ItemType Directory -Path sub | Out-Null; Set-Content -Path sub/inner.txt -Value inner"); res.Code != 0 {
 		t.Fatalf("make the project's files: %s", res.Output())
 	}
 	wait := b.RunContainedAsync(project, env, brokertest.SeededConnection, probe, "sleep", "60")
