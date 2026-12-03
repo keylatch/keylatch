@@ -5,6 +5,9 @@ package oskeystore
 // Exported for the external contract test, which cannot reach the unexported constructor.
 var NewTestKeychain = newTestKeychain
 
+// OpenTestKeychain opens a throwaway keychain file another test process created.
+var OpenTestKeychain = openTestKeychain
+
 // PromptStoreOn returns the password-on-read store over the keychain a store from NewTestKeychain uses.
 var PromptStoreOn = promptStoreOn
 
