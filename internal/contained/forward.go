@@ -183,14 +183,19 @@ const maxProxyHead = 16 << 10
 
 // admit reads the first request head of in and returns a connection that
 // replays it without its Proxy-Authorization header, or false after refusing
-// the connection.
+// the connection. The egress proxy behind the forwarder answers one request per
+// connection and removes the header itself, so no later request of a connection
+// carries it anywhere.
 func admit(in net.Conn, token string) (net.Conn, bool) {
 	refuse := func() (net.Conn, bool) {
 		_, _ = io.WriteString(in, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"keylatch\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return nil, false
 	}
 	_ = in.SetReadDeadline(time.Now().Add(preAuthTimeout))
-	br := bufio.NewReaderSize(in, maxProxyHead)
+	// Nothing past maxProxyHead is read before the password is shown: a header
+	// line has no end of its own, and the reader would buffer it for as long as
+	// the connection sends it.
+	br := bufio.NewReaderSize(&headReader{r: in, left: maxProxyHead}, 4<<10)
 	tp := textproto.NewReader(br)
 	var head bytes.Buffer
 	line, err := tp.ReadLine()
@@ -210,7 +215,9 @@ func admit(in net.Conn, token string) (net.Conn, bool) {
 				return refuse()
 			}
 			_ = in.SetReadDeadline(time.Time{})
-			return &prefixedConn{Conn: in, r: io.MultiReader(&head, br)}, true
+			// What was read ahead of the head is replayed, then the connection.
+			ahead, _ := br.Peek(br.Buffered())
+			return &prefixedConn{Conn: in, r: io.MultiReader(&head, bytes.NewReader(append([]byte(nil), ahead...)), in)}, true
 		}
 		name, value, _ := strings.Cut(line, ":")
 		if strings.EqualFold(strings.TrimSpace(name), "Proxy-Authorization") {
@@ -220,6 +227,24 @@ func admit(in net.Conn, token string) (net.Conn, bool) {
 		head.WriteString(line + "\r\n")
 	}
 	return nil, false
+}
+
+// headReader reads at most left bytes from r.
+type headReader struct {
+	r    io.Reader
+	left int
+}
+
+func (h *headReader) Read(p []byte) (int, error) {
+	if h.left <= 0 {
+		return 0, errors.New("contained: the request head is too long")
+	}
+	if len(p) > h.left {
+		p = p[:h.left]
+	}
+	n, err := h.r.Read(p)
+	h.left -= n
+	return n, err
 }
 
 func validProxyCredential(value, token string) bool {

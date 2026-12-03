@@ -152,3 +152,39 @@ func TestForwardAuthenticatedCapsConnectionsThatStaySilent(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, closed, 8, "the connections beyond the cap were closed at once")
 }
+
+// The head is read to a limit before the password is shown, and what was read
+// beyond it is not lost.
+func TestForwardAuthenticatedBoundsTheHeadAndKeepsWhatFollowsIt(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	got := make(chan string, 2)
+	go ForwardAuthenticated(l, func() (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			buf := make([]byte, 4096)
+			n, _ := io.ReadAtLeast(b, buf, 40)
+			got <- string(buf[:n])
+			_ = b.Close()
+		}()
+		return a, nil
+	}, "s3cret")
+
+	c, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(c, "GET http://x/ HTTP/1.1\r\nX: "+strings.Repeat("a", maxProxyHead)+"\r\n")
+	_, _ = io.ReadAll(c)
+	_ = c.Close()
+	assert.Len(t, got, 0, "an endless header line reaches nothing")
+
+	c, err = net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	defer func() { _ = c.Close() }()
+	auth := base64.StdEncoding.EncodeToString([]byte("keylatch:s3cret"))
+	_, _ = io.WriteString(c, "CONNECT h:443 HTTP/1.1\r\nProxy-Authorization: Basic "+auth+"\r\n\r\nTLSBYTESAFTERTHEHEAD")
+	seen := <-got
+	assert.Contains(t, seen, "TLSBYTESAFTERTHEHEAD", "bytes sent right behind the head are forwarded")
+	assert.NotContains(t, strings.ToLower(seen), "proxy-authorization")
+}
