@@ -461,7 +461,7 @@ func TestMacSandboxHelperIsOnDemandRootAndItsSocketIsTheBrokersGroups(t *testing
 
 func TestMacUninstallRemovesTheSandboxHelper(t *testing.T) {
 	cmds := MacUninstallCommands()
-	for _, want := range []string{"launchctl bootout system/dev.keylatch.sandbox", "rm /" + macSandboxPlist} {
+	for _, want := range []string{"launchctl bootout system/dev.keylatch.sandbox", "rm /" + macSandboxPlist, "rm -f " + macSandboxSocket} {
 		if !slices.Contains(cmds, want) {
 			t.Errorf("uninstall lacks %q: %v", want, cmds)
 		}

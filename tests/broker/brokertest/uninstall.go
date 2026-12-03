@@ -30,7 +30,9 @@ func uninstallCommands() []step {
 		return []step{
 			s(true, "launchctl", "bootout", "system/dev.keylatch.broker"),
 			s(true, "launchctl", "bootout", "system/dev.keylatch.authz"),
-			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist"),
+			s(true, "launchctl", "bootout", "system/dev.keylatch.sandbox"),
+			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist",
+				"/Library/LaunchDaemons/dev.keylatch.sandbox.plist", "/var/run/dev.keylatch.sandbox.sock"),
 			s(true, "security", "authorizationdb", "remove", "dev.keylatch.presence"),
 			// The device root is a file under the state directory, which the _keylatch account owns.
 			s(false, "rm", "-rf", "/var/db/keylatch", "/usr/local/libexec/keylatch", "/usr/local/bin/keylatch"),

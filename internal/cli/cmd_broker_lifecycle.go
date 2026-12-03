@@ -20,11 +20,16 @@ func brokerRestartCommands() ([][]string, error) {
 		// when it is running, beside the daemon.
 		return [][]string{{"systemctl", "restart", "keylatchd.service"}, {"systemctl", "try-restart", "keylatch-sandbox.service"}}, nil
 	case "darwin":
-		// The sandbox helper runs the keylatch binary too; kickstart starts it
-		// again, on its socket, from the new one.
+		// The sandbox helper runs the keylatch binary too, but only while the broker
+		// uses it: launchd starts it from the new binary on the next connection, so
+		// it is restarted only when it is running, and a restart ends its runs.
+		label := "system/" + brokerd.MacSandboxLabel
+		helper := `if launchctl print ` + label + ` 2>/dev/null | grep -q 'state = running'; then ` +
+			`echo 'restarting the sandbox helper: contained runs under way end'; launchctl kickstart -k ` + label + `; ` +
+			`else echo 'the sandbox helper is not running; its next start uses the new binary'; fi`
 		return [][]string{
 			{"launchctl", "kickstart", "-k", "system/" + brokerd.MacBrokerLabel},
-			{"launchctl", "kickstart", "-k", "system/" + brokerd.MacSandboxLabel},
+			{"sh", "-c", helper},
 		}, nil
 	case "windows":
 		return [][]string{{"powershell.exe", "-NoProfile", "-Command", "Restart-Service keylatch"}}, nil

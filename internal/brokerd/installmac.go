@@ -36,6 +36,8 @@ const (
 	macDaemonPlist  = "Library/LaunchDaemons/" + MacBrokerLabel + ".plist"
 	macAuthzPlist   = "Library/LaunchDaemons/" + MacAuthzLabel + ".plist"
 	macSandboxPlist = "Library/LaunchDaemons/" + MacSandboxLabel + ".plist"
+	// macSandboxSocket is the socket the sandbox helper's job owns.
+	macSandboxSocket = "/var/run/dev.keylatch.sandbox.sock"
 	// macBrokerGIDToken stands for the broker account's group in the sandbox
 	// helper's property list, where the socket's group has to be a number.
 	macBrokerGIDToken = "@BROKER_GID@"
@@ -408,6 +410,7 @@ func MacUninstallCommands() []string {
 		"rm /" + macDaemonPlist,
 		"rm /" + macAuthzPlist,
 		"rm /" + macSandboxPlist,
+		"rm -f " + macSandboxSocket,
 		macServicesUninstall,
 	}
 }

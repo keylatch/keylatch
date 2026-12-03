@@ -50,6 +50,7 @@ func TestBrokerLifecycleCommandsNameTheServiceManager(t *testing.T) {
 		assert.Contains(t, flat(remove), "systemctl daemon-reload")
 	case "darwin":
 		assert.Contains(t, flat(restart), "launchctl kickstart -k system/dev.keylatch.broker")
+		assert.Contains(t, flat(restart), "grep -q 'state = running'")
 		assert.Contains(t, flat(restart), "launchctl kickstart -k system/dev.keylatch.sandbox")
 		assert.Contains(t, flat(remove), "launchctl bootout system/dev.keylatch.sandbox")
 		assert.Contains(t, flat(remove), "rm /Library/LaunchDaemons/dev.keylatch.sandbox.plist")
