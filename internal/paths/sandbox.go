@@ -27,7 +27,7 @@ func SandboxReadDenies(lookup Lookup) []string {
 		ApprovalsDir(lookup), Sessions(lookup), Receipts(lookup), DaemonState(lookup),
 		BrokerAdopted(lookup), KeyOperations(lookup),
 	}
-	out = append(out, brokerStateDirs(lookup)...)
+	out = append(out, BrokerStateDirs()...)
 	if runtimeDir := lookup("XDG_RUNTIME_DIR"); runtimeDir != "" {
 		out = append(out, filepath.Join(runtimeDir, "bus"))
 	}
@@ -35,21 +35,17 @@ func SandboxReadDenies(lookup Lookup) []string {
 	return slices.Compact(out)
 }
 
-// brokerStateDirs are where the system broker keeps its state and sealed
+// BrokerStateDirs are where the system broker keeps its state and sealed
 // credential, as internal/brokerd lays them out (paths cannot import it).
 // Only state is listed, never the socket's directory: on macOS the socket lives
 // in /var/db/keylatch/run, so the root is not denied, only what is inside it.
 // /etc/keylatch/proxy-ca.pem stays readable (it is the CA clients trust), so
 // only the sealed credential there is denied.
-func brokerStateDirs(lookup Lookup) []string {
+func BrokerStateDirs() []string {
 	cred := "/etc/keylatch/root.cred" //nolint:gosec // G101: a file path, not a credential value
 	switch runtime.GOOS {
 	case "windows":
-		root := lookup("ProgramData")
-		if root == "" {
-			root = `C:\ProgramData`
-		}
-		return []string{filepath.Join(root, "keylatch")}
+		return []string{filepath.Join(ProgramData(), "keylatch")}
 	case "darwin":
 		var out []string
 		for _, root := range []string{"/var/db/keylatch", "/private/var/db/keylatch"} {
@@ -60,5 +56,22 @@ func brokerStateDirs(lookup Lookup) []string {
 		return append(out, cred)
 	default:
 		return []string{"/var/lib/keylatch", cred}
+	}
+}
+
+// BrokerStateRoots are the directories the system broker's accounts own as a
+// whole: its state, its sealed credential and, on Windows, its administrative
+// data. A contained run served by the broker is refused any path that is one of
+// them, below one or above one, whatever the caller asked for, because the
+// sandbox runs as an account that can open them.
+func BrokerStateRoots() []string {
+	switch runtime.GOOS {
+	case "windows":
+		pd := ProgramData()
+		return []string{filepath.Join(pd, "keylatch"), filepath.Join(pd, "keylatch-admin")}
+	case "darwin":
+		return []string{"/var/db/keylatch", "/private/var/db/keylatch", "/etc/keylatch", "/usr/local/libexec/keylatch"}
+	default:
+		return []string{"/var/lib/keylatch", "/etc/keylatch", "/run/keylatch", "/run/keylatch-sandbox"}
 	}
 }

@@ -1,8 +1,9 @@
 package brokerd
 
 import (
-	"os"
 	"path/filepath"
+
+	"github.com/keylatch/keylatch/internal/paths"
 )
 
 // DefaultStateRoot is where the service keeps its state, under %ProgramData%
@@ -14,9 +15,4 @@ const DefaultSocket = `\\.\pipe\keylatch-broker`
 
 const presenceHint = "run 'keylatch setup broker' from an elevated prompt"
 
-func programData() string {
-	if d := os.Getenv("ProgramData"); d != "" {
-		return d
-	}
-	return `C:\ProgramData`
-}
+func programData() string { return paths.ProgramData() }
