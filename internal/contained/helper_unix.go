@@ -330,7 +330,10 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 	var token [8]byte
 	_, _ = rand.Read(token[:])
 	runDir := filepath.Join(h.runRoot, "klr-"+hex.EncodeToString(token[:]))
-	defer func() { _ = os.Remove(runDir) }()
+	// RemoveAll never follows a link. The directory is the user's, made by the
+	// launcher, and empty once the sandbox is gone: the root is built inside the
+	// sandbox's mount namespace.
+	defer func() { _ = os.RemoveAll(runDir) }()
 	lp, err := h.spawn(launchRequest{Spec: spec, UID: acct.UID, GID: acct.GID, Groups: acct.Groups, RunDir: runDir}, [3]*os.File{files[0], files[1], files[2]}, files[3:startFDs-1])
 	if err != nil {
 		fail("could not start the sandbox's launcher: " + err.Error())
@@ -379,6 +382,28 @@ func (h *helper) relay(conn *net.UnixConn, lp *launcherProc, reply func(helperEv
 	_ = lp.conn.Close()
 	if !final.Load() {
 		_ = reply(helperEvent{Error: "the sandbox's launcher ended without a result"})
+	}
+}
+
+// launcherGrace is how long a launcher has to end its sandbox itself before it
+// is killed.
+const launcherGrace = 3 * time.Second
+
+// killLauncher returns what ends the launcher and its sandbox: the launcher is
+// told to end the sandbox by closing its connection, and is killed with its
+// process group only if it does not exit in time. Killing it at once would leave
+// a sandbox that has a group of its own behind, and signal a group whose leader
+// has been reaped, which the system may have given to another process.
+func killLauncher(conn *net.UnixConn, pid int, done <-chan struct{}) func() {
+	return func() {
+		_ = conn.Close()
+		go func() {
+			select {
+			case <-done:
+			case <-time.After(launcherGrace):
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
+		}()
 	}
 }
 

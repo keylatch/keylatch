@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,8 +20,7 @@ import (
 // and the exit status come back, and the forwarder reaches the broker's egress
 // socket through the connection factory, with no path to it in the sandbox.
 func TestRemoteRunsACommandThroughTheHelperAsTheCaller(t *testing.T) {
-	n := requireNamespaces(t)
-	_ = n
+	requireNamespaces(t)
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash is not installed")
@@ -74,7 +74,7 @@ func TestRemoteRunsACommandThroughTheHelperAsTheCaller(t *testing.T) {
 	assert.Equal(t, 5, code)
 	assert.Contains(t, out.String(), "got:pong:ping", "the forwarder reached the egress socket through the factory")
 	assert.Contains(t, out.String(), "No such file", "the sandbox has no path to the egress socket")
-	assert.NotContains(t, out.String(), "4 ", "the factory descriptor is not inherited by the command")
+	assert.NotContains(t, strings.Fields(out.String()), "4", "the factory descriptor is not inherited by the command")
 	entries, _ := os.ReadDir(w.h.runRoot)
 	for _, e := range entries {
 		assert.NotContains(t, e.Name(), "klr-", "the run's directory is removed")
@@ -110,4 +110,14 @@ func TestRemoteKillEndsTheRun(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("Kill did not end the run")
 	}
+	// A run that was killed leaves no directory behind.
+	assert.Eventually(t, func() bool {
+		entries, _ := os.ReadDir(w.h.runRoot)
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "klr-") {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 50*time.Millisecond, "a killed run's directory is removed")
 }

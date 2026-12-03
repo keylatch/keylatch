@@ -5,7 +5,6 @@ import (
 	"net"
 	"os"
 	"strconv"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -37,12 +36,6 @@ func helperRunRoot() string { return os.TempDir() }
 // socketPair returns a connected pair of Unix sockets that no exec inherits.
 func socketPair() ([2]int, error) {
 	return unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
-}
-
-// killLauncher returns what ends the launcher and, with it, the sandbox: the
-// namespace's init dies with the launcher's process group.
-func killLauncher(_ *net.UnixConn, pid int, _ <-chan struct{}) func() {
-	return func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }
 }
 
 // activatedSocket adopts the socket systemd passed to this process.
