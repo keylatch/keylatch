@@ -27,7 +27,7 @@ required.
 | seccomp | Refuses `ptrace`, `process_vm_readv/writev`, `keyctl`, `add_key`, `request_key`, `bpf`, `perf_event_open`, `userfaultfd`, `mount` and the new mount API, `pivot_root`, `chroot`, `unshare`, `setns`, `clone` with a namespace flag, `clone3`, module, kexec and reboot calls and `io_uring`. A foreign architecture kills the process. |
 | capabilities | The bounding, permitted, effective, inheritable and ambient sets are emptied and `no_new_privs` is set before the command starts. |
 | cgroup v2 | One leaf per run for kill-all and, when the host delegates the controllers, memory, process and CPU limits. |
-| network | The namespace has only `lo`. A forwarder on `127.0.0.1:3128` connects each connection to the daemon's egress proxy over a Unix socket. |
+| network | The namespace has only `lo`. A forwarder on `127.0.0.1:3128` connects each connection to the daemon's egress proxy over a Unix socket. macOS and Windows have no network namespace, so each run's forwarder listens on a free loopback port of its own and runs overlap. |
 
 A connection whose required secret no slot carries on the wire is refused before approval: the child never
 holds the value, so a tool that needs it in its own process (request signing or verification, certificate
@@ -43,6 +43,63 @@ The command's environment holds the placeholder and a CA bundle in its private h
 run's CA to the system roots; the variables TLS clients read point at it. The real value stays in the
 daemon.
 
+## Under the broker
+
+The system broker serves the contained runtime to each user from that user's partition. The egress proxy, the
+placeholder session and its CA key run in the broker's account, the real value is read from the partition's store into
+the broker's memory, and the sandbox is started **as the user the run is for**, on every platform that has a contained
+runtime under the broker. The child holds placeholders only; the kernel applies the user's own permissions to every
+path the sandbox mounts, so a project in the user's home works and the sandbox opens nothing the user could not.
+
+- **Linux.** The broker's unit forbids namespaces, so it cannot build a sandbox, and keeps all of its hardening. A
+  second socket-activated unit, `keylatch-sandbox.service`, starts the runs. It runs as root with exactly two
+  capabilities, `CAP_SETUID` and `CAP_SETGID`, no key, credential or store, and takes requests only from the broker's
+  uid, over a socket only the broker's group can open. For each run the broker passes the helper the run's streams, an
+  egress connection factory and **the user's own connection to the broker**, as descriptors (`SCM_RIGHTS`). The helper
+  reads the user's uid from that descriptor with `SO_PEERCRED` and takes no uid from the request, which is strictly
+  parsed, versioned and size-bounded. It refuses uid 0, any uid outside the range the broker serves (1000 to 60000),
+  the broker's own account and a user the account database does not know, and it limits the runs per user and in all.
+  It then starts a launcher whose groups (from the account database), group and user the kernel sets in that order,
+  and the launcher checks that all three user ids, all three group ids and its groups are the account's before it
+  does anything else. The launcher resolves the project as the user, refuses a project the user does not own and
+  anything that is the broker's state or holds it, and builds the sandbox unprivileged, in a user namespace, as any
+  process of the user could. It needs what unprivileged user namespaces need on the host, such as
+  `kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu 24.04; `keylatch doctor --sandbox` reports it for the
+  account it runs as. The run lasts as long as the broker's connection: when the broker closes it, the helper kills
+  the launcher and the sandbox. Per-run cgroup limits are not applied under the broker. The broker cannot open the
+  user's home, so it names the project and the caches by path; the launcher resolves them.
+- **macOS and Windows.** The broker serves no contained runtime on either; a run through it is refused with the
+  reason. Use the in-user daemon (`keylatchd serve`). A sandbox started by the broker's own account would hold more
+  than its user does, and starting one as the user needs a helper these platforms do not have yet.
+
+Whatever the platform, the broker decides what may be mounted from the caller's point of view and not its own. The
+deny list, the `~` of a policy's paths and the toolchain caches are those of the user the run is for, never those of
+the broker's account (a user whose home is unknown has no contained runtime). The broker's state directories, its sealed
+credential and every directory that holds one are refused as a project or a read-only path, by the broker as written and
+again by the launcher once resolved, however they are reached. The project is checked again once bound, so a path
+swapped for a link between the check and the bind is refused. The broker's scan of the project after a run is not made
+when it cannot open the project; where it can, it opens each file below the project without following a link at any
+component and skips anything that is not a regular file.
+
+## Other processes of the same user
+
+The sandbox holds placeholders only, so what another process of the same user can read from it is a placeholder. That
+is the protection against such a reader, under the broker and with the in-user daemon alike: the sandbox runs as the user,
+the user owns its user namespace and so holds `CAP_SYS_PTRACE` over it, and the user's other processes may attach to the
+run's processes and read their memory and `/proc/<pid>/environ` at every `kernel.yama.ptrace_scope` (Yama's relation test
+does not exclude the owner of a process's user namespace). The sandbox's init clearing its dumpable flag does not change
+it. What the processes hold besides placeholders is readable too: the decoys, the CA bundle, whatever the command itself
+has read or computed, and, while the run lasts, the run's egress connection factory, which opens connections only to the
+hosts the connection binds. `tests/containment/broker_linux_test.go` reads everything a same-user reader can read from a
+run's init and command and finds the placeholder and never the value or an encoding of it; where `ptrace_scope` was 0, as
+on the host it was run on, the attach was reached on both processes.
+
+Another account has none of that. `TestPlatformsLinuxContainedRunsAsTheCaller` runs in CI against the installed broker
+and checks that every process of a run is the user's, that another user gets no ptrace attach and no
+`/proc/<pid>/{environ,mem,maps}` of them, that the helper's socket and directory are closed to the user, and that the
+broker's state is not in the sandbox. `keylatch doctor` reports `kernel.yama.ptrace_scope` and warns at 0 without the
+broker, where an account's processes can attach to one another; the setting does not close an in-user daemon's sandbox.
+
 ## Egress
 
 The egress proxy is the only exit. It allows a destination only when the policy names it: the hosts
@@ -54,6 +111,13 @@ an `egress.denied` audit event.
 
 `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NODE_USE_ENV_PROXY` point at the forwarder. A tool that
 ignores them simply cannot connect.
+
+On macOS and Windows the forwarder is a port on the host's loopback, which every account of the machine can
+connect to. Each run therefore has a password of its own, carried in the child's proxy settings
+(`http://keylatch:<password>@127.0.0.1:<port>`): the forwarder refuses a connection whose first request does not
+carry it as `Proxy-Authorization`, with a 407, and removes the header before anything is forwarded. curl, Node,
+Python's `urllib`, `git` and Go send it from the URL on their first request; `requests` builds the header from the
+same URL. On Linux the forwarder is inside the sandbox's own network namespace and has no password.
 
 ## Output and files
 
@@ -108,7 +172,7 @@ Key-operation allowlists are not yet presence-gated.
   (`kernel.apparmor_restrict_unprivileged_userns`). The daemon's profile or the sysctl must allow
   them.
 - The child runs as the daemon's user mapped to root inside its namespace. Files in the project
-  that the daemon's user cannot write are read-only to the child.
+  that the daemon's user cannot write are read-only to the child. Under the broker the sandbox runs as the user the run is for.
 - macOS runs the contained runtime under a Seatbelt profile (`sandbox-exec`) and Windows in an AppContainer inside a job
   object; neither has namespaces or seccomp, and neither supports terminal runs. See
   [the macOS and Windows broker guide](guides/broker-macos-windows.md) for what each confines.

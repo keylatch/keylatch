@@ -132,8 +132,8 @@ The contained runtime (`keylatch run --runtime contained <connection> -- <comman
 - On Windows the broker cannot hand its store to a served command such as `run --action`, because a Windows child cannot inherit the descriptor; it refuses with a message that points to `keylatch run`. macOS serves them as Linux does.
 - Socket activation is a systemd feature. The macOS daemon and the Windows service open their own endpoint.
 - The placeholder runtime does not put the command in a sandbox on macOS and Windows, as it does on Linux. The command can reach the network directly, but it holds only placeholders, so nothing it sends that way carries the credential. Use the contained runtime when the command must not reach the network on its own.
+- The broker does not serve the contained runtime on macOS or Windows: a run through it is refused with the reason, and the in-user daemon (`keylatchd serve`) serves it. A sandbox started by the broker's own account would hold more than the user does, and starting one as the user needs a helper that is not there yet (Linux has one, see [the Linux broker](broker-linux.md)).
 - Terminal (PTY) runs are not available in the contained runtime on macOS and Windows. Run the command without a terminal.
-- A contained run holds the forwarder's loopback port (3128) for its lifetime on macOS and Windows, so only one contained run can be active at a time.
 - On Linux the secret reaches the sandbox over an inherited pipe. On macOS and Windows there is no helper process to hand it to, so it is placed directly in the command's environment block by the daemon.
 - The macOS sandbox profile allows only the mach services a command-line tool needs. A tool that needs another system service fails inside the sandbox.
 - Windows loopback exemption for an AppContainer is a machine-wide setting that only an elevated account can change; the daemon removes the entry when the run ends.
