@@ -4,7 +4,7 @@ name: Broker platforms
 # and checks it end to end with unsigned builds. The suite is tests/broker
 # (build tag "broker"). It covers install, status and upgrade; presence on each
 # platform; adopting a store and running a gateway through the broker; placeholder
-# and adapter runs; that a launched agent is classified as an agent and cannot
+# and adapter runs; a contained run on each platform; that a launched agent is classified as an agent and cannot
 # leave its scope; handle passing for served commands on Windows; service
 # credentials on macOS and Windows; and that the state directory is closed to
 # the user. Tests that cannot run on a hosted runner say why in their skip.
@@ -29,6 +29,10 @@ on:
       - 'internal/proc/**'
       - 'internal/macright/**'
       - 'internal/runner/**'
+      - 'internal/contained/**'
+      - 'internal/egress/**'
+      - 'internal/placeholder/**'
+      - 'tests/containment/testdata/probe/**'
       - 'internal/policy/**'
       - 'internal/cli/broker_*.go'
       - 'internal/cli/launch_*'
@@ -95,6 +99,12 @@ jobs:
           tags=""
           if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
           if [ "$RUNNER_OS" != "Linux" ] && [ "$SIGNED" != "true" ]; then tags="keylatch_ci_presence"; fi
+          # The unsigned legs also build the test upstream, which points one bound
+          # host of a contained run at a server the test runs, so the run needs no
+          # network and no provider's answer. It reads only a file root or an
+          # administrator wrote, and no release daemon contains it (ci.yml and
+          # release.yml check).
+          if [ "$SIGNED" != "true" ]; then tags="${tags:+$tags,}keylatch_ci_upstream"; fi
           mkdir -p "$BIN_DIR"
           for bin in keylatch keylatchd; do
             CGO_ENABLED=$cgo go build -tags "$tags" -o "$BIN_DIR/$bin$ext" "./cmd/$bin"
@@ -114,6 +124,11 @@ jobs:
       - name: Test presence answer checks
         if: runner.os == 'Windows' && !matrix.signed
         run: go test -tags keylatch_ci_presence -count=1 -v ./internal/winprompt/...
+      # The contained runtime builds the sandbox in the broker's account, with
+      # user namespaces that Ubuntu runners restrict with AppArmor by default.
+      - name: Allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Broker suite
         env:
           KEYLATCH_BROKERTEST: '1'
@@ -131,6 +146,17 @@ jobs:
           grep -q -- '^--- PASS: TestPlatformsLifecycle ' "$log" || { echo "TestPlatformsLifecycle did not pass"; exit 1; }
           if [ "$RUNNER_OS" = "Linux" ]; then
             grep -q -- '^--- PASS: TestPlatformsAdoptAndGateway ' "$log" || { echo "TestPlatformsAdoptAndGateway did not pass"; exit 1; }
+          fi
+          # The contained run needs the test upstream build, which only the unsigned
+          # legs carry. Only Linux has a contained runtime under the broker.
+          if [ "$SIGNED" != "true" ]; then
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              for name in TestPlatformsContainedRun TestPlatformsLinuxContainedRunsAsTheCaller; do
+                grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
+              done
+            else
+              grep -q -- '^--- PASS: TestPlatformsContainedIsRefusedWithoutAHelper ' "$log" || { echo "TestPlatformsContainedIsRefusedWithoutAHelper did not pass"; exit 1; }
+            fi
           fi
           if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
             for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do

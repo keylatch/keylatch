@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Refuses release binaries built with the keylatch_ci_presence tag. That build
-# answers presence without a person, so it must never ship. The markers are
-# strings only that build compiles in: the directory the Windows prompt reads
-# its answer from, and the note the daemon adds to its presence method's name.
+# Refuses release binaries built with the keylatch_ci_presence or the
+# keylatch_ci_upstream tag. The first answers presence without a person, the
+# second points a contained run's egress at a server a test names, so neither may
+# ship. The markers are strings only those builds compile in: the directory the
+# Windows prompt reads its answer from, the note the daemon adds to its presence
+# method's name, and the name of the file the upstream override reads.
 # ("test presence build" without the parentheses is also in doctor's check and
 # appears in every macOS daemon, so it is not a marker.)
 #
@@ -14,7 +16,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 dist="${1:-dist}"
 [[ -d "$dist" ]] || die "presence-marker-scan: directory not found: $dist"
 
-markers=('keylatch-ci-presence' '(test presence build)')
+markers=('keylatch-ci-presence' '(test presence build)' 'keylatch-ci-upstream')
 checked=0
 failed=0
 
@@ -32,7 +34,7 @@ scan() {
     checked=$((checked + 1))
     for m in "${markers[@]}"; do
       if grep -a -q -F -- "$m" "$f"; then
-        echo "[TEST PRESENCE] $f contains \"$m\": it was built with the keylatch_ci_presence tag" >&2
+        echo "[TEST PRESENCE] $f contains \"$m\": it was built with a test tag (keylatch_ci_presence or keylatch_ci_upstream)" >&2
         failed=1
       fi
     done
@@ -45,7 +47,11 @@ for platform in "${RELEASE_PLATFORMS[@]}"; do
       scan "$platform" keylatch.exe
       scan "$platform" keylatchd.exe
       ;;
-    darwin_*) scan "$platform" keylatchd ;;
+    *)
+      # Both binaries carry the broker's code, so both are scanned everywhere.
+      scan "$platform" keylatch
+      scan "$platform" keylatchd
+      ;;
   esac
 done
 
