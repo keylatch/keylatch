@@ -52,12 +52,12 @@ func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *par
 }
 
 // containedConfig serves the contained runtime from the broker account. The
-// sandbox starts as the broker's own user, and the egress proxy, the placeholder
-// session and the forwarder's far end run in the broker's memory, so the real
-// value never reaches the sandbox or a process of the user. The run's private
-// directories sit under the partition's state, which only the broker reads.
-// The user's home is the one the sandbox keeps credentials out of; without it
-// the runtime is refused for the partition.
+// sandbox starts as the user the run is for, through the platform's sandbox
+// helper, and the egress proxy and the placeholder session run in the broker's
+// memory, so the real value never reaches the sandbox or a process of the user.
+// The run's private directories sit under the partition's state, which only the
+// broker reads. The user's home is the one the sandbox keeps credentials out of;
+// without it the runtime is refused for the partition.
 func (s *Server) containedConfig(uid uint32, resolver storeResolver) *control.ContainedConfig {
 	if s.cfg.Home == nil {
 		return nil
