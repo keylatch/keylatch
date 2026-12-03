@@ -19,8 +19,7 @@ func TestSandboxHelperIsWhereTheBrokerDials(t *testing.T) {
 	assert.Contains(t, string(plist), "<string>"+SandboxSocket+"</string>")
 	assert.Equal(t, MacAccount, paths.BrokerUser)
 
-	launcher, _, supported := containedLauncher("")
-	require.True(t, supported)
+	launcher := containedLauncher()
 	assert.Equal(t, &contained.Remote{Socket: SandboxSocket}, launcher)
 	_, loopback := launcher.(contained.LoopbackLauncher)
 	assert.True(t, loopback, "the forwarder's listener is on loopback, so each run needs a port of its own")

@@ -10,9 +10,7 @@ const containedUnsupported = ""
 // through the sandbox helper, the on-demand system service that starts the
 // AppContainer as the user the run is for. The broker's own account is not the
 // user's and may not start a process with the user's token.
-func containedLauncher(string) (launcher contained.Launcher, report func() contained.Report, supported bool) {
-	return newSandboxLauncher(), nil, true
-}
+func containedLauncher() contained.Launcher { return newSandboxLauncher() }
 
 // runLimitsUnavailable is true where the helper cannot apply per-run limits.
 const runLimitsUnavailable = false

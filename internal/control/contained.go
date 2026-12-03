@@ -214,6 +214,9 @@ func (s *Server) planContained(ctx context.Context, kind Kind, rr *RunRequest) (
 		return nil, &refusal{code, exit, fmt.Sprintf(format, a...)}
 	}
 	cc := s.cfg.Contained
+	if (cc == nil || cc.Launcher == nil || cc.Values == nil) && s.cfg.ContainedUnavailable != "" {
+		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "the contained runtime is not available: %s", s.cfg.ContainedUnavailable)
+	}
 	if cc == nil || cc.Launcher == nil || cc.Values == nil {
 		return deny(CodeUnavailable, exitcode.RuntimeNotAvailable, "the contained runtime is not available: this daemon has no sandbox launcher")
 	}

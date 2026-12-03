@@ -32,6 +32,7 @@ type partitionSessions struct {
 	placeholders *placeholder.Manager
 	adapters     *adapter.Manager
 	contained    *control.ContainedConfig
+	containedWhy string
 }
 
 // newPartitionSessions builds the managers over the partition's own store. A
@@ -47,7 +48,7 @@ func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *par
 	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS}); err != nil {
 		slog.Warn("protocol adapters unavailable for partition", "uid", uid, "error", err)
 	}
-	ps.contained = s.containedConfig(uid, resolver)
+	ps.contained, ps.containedWhy = s.containedConfig(uid, resolver)
 	return &ps
 }
 
@@ -58,19 +59,23 @@ func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *par
 // The run's private directories sit under the partition's state, which only the
 // broker reads. The user's home is the one the sandbox keeps credentials out of;
 // without it the runtime is refused for the partition.
-func (s *Server) containedConfig(uid uint32, resolver storeResolver) *control.ContainedConfig {
-	if s.cfg.Home == nil {
-		return nil
+//
+// When it is refused, the second result says why, for the caller to be told.
+func (s *Server) containedConfig(uid uint32, resolver storeResolver) (*control.ContainedConfig, string) {
+	refuse := func(why string, a ...any) (*control.ContainedConfig, string) {
+		slog.Warn("contained runtime unavailable for partition: "+why, append(a, "uid", uid)...)
+		return nil, why
 	}
-	launcher, report, supported := containedLauncher(s.cfg.Binary)
-	if !supported {
-		slog.Warn("contained runtime unavailable for partition: " + containedUnsupported)
-		return nil
+	launcher := containedLauncher()
+	if launcher == nil {
+		return refuse(containedUnsupported)
+	}
+	if s.cfg.Home == nil {
+		return refuse("this broker was started without a way to read an account's home directory")
 	}
 	home, err := s.cfg.Home(uid)
 	if err != nil || !filepath.IsAbs(home) {
-		slog.Warn("contained runtime unavailable for partition: the account's home directory is unknown", "uid", uid, "home", home, "error", err)
-		return nil
+		return refuse("the broker cannot tell where your account's home directory is, and keeps credentials out of the sandbox by it", "home", home, "error", err)
 	}
 	cc := &control.ContainedConfig{
 		Launcher:      launcher,
@@ -83,7 +88,6 @@ func (s *Server) containedConfig(uid uint32, resolver storeResolver) *control.Co
 		ReadOnly:      contained.ToolchainCaches(home),
 		Dial:          s.upstream.Dial,
 		UpstreamRoots: s.upstream.Roots,
-		Report:        report,
 	}
 	if s.upstream.Lookup != nil {
 		cc.Resolver = lookupResolver(s.upstream.Lookup)
@@ -91,7 +95,7 @@ func (s *Server) containedConfig(uid uint32, resolver storeResolver) *control.Co
 	if t := testEgressOverride(); t != nil {
 		cc.Resolver, cc.Dial, cc.UpstreamRoots = t.resolver, t.dial, t.roots
 	}
-	return cc
+	return cc, ""
 }
 
 // lookupResolver adapts the swap proxy's name lookup seam to the egress proxy.
@@ -114,7 +118,7 @@ func (f lookupResolver) LookupNetIP(ctx context.Context, _, host string) ([]neti
 func (ps *partitionSessions) apply(c *control.Config, store *brokerstore.Store) {
 	c.Placeholders = ps.placeholders
 	c.Adapters = ps.adapters
-	c.Contained = ps.contained
+	c.Contained, c.ContainedUnavailable = ps.contained, ps.containedWhy
 	c.Custom = customTemplates(store)
 	c.IgnoreUpstreamProxy = true
 }

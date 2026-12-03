@@ -81,6 +81,7 @@ func TestPartitionContainedIsConfiguredForItsUser(t *testing.T) {
 func TestPartitionContainedNeedsTheUsersHome(t *testing.T) {
 	w := newSessWorld(t, nil)
 	assert.Nil(t, w.p.sessions.contained, "no account database, no contained runtime")
+	assert.NotEmpty(t, w.p.sessions.containedWhy, "the caller is told why")
 
 	for name, home := range map[string]func(uint32) (string, error){
 		"an unknown home":  func(uint32) (string, error) { return "", os.ErrNotExist },
@@ -92,6 +93,8 @@ func TestPartitionContainedNeedsTheUsersHome(t *testing.T) {
 			s.cfg.Home = home
 		})
 		assert.Nil(t, w.p.sessions.contained, "%s leaves the runtime unavailable instead of guarding the wrong home", name)
+		assert.Contains(t, w.p.sessions.containedWhy, "home directory", name)
+		assert.NotContains(t, w.p.sessions.containedWhy, "launcher", name)
 	}
 
 }

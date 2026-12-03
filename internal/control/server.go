@@ -79,6 +79,9 @@ type Config struct {
 	SigningKey func() ([]byte, error)
 	// Contained serves the contained runtime. Nil refuses it.
 	Contained *ContainedConfig
+	// ContainedUnavailable is why Contained is nil, told to the caller who asks
+	// for the runtime. Empty gives the general reason.
+	ContainedUnavailable string
 	// Adapters serves the adapter runtime. Without it that runtime is unavailable.
 	Adapters *adapter.Manager
 	// Custom returns the template of a connection that declares its own

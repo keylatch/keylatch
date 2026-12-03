@@ -9,9 +9,7 @@ import "github.com/keylatch/keylatch/internal/contained"
 // would hold more than its user does.
 const containedUnsupported = "the system broker does not serve the contained runtime on this platform; use the in-user daemon (keylatchd serve)"
 
-func containedLauncher(string) (launcher contained.Launcher, report func() contained.Report, supported bool) {
-	return nil, nil, false
-}
+func containedLauncher() contained.Launcher { return nil }
 
 // runLimitsUnavailable is true where the helper cannot apply per-run limits.
 const runLimitsUnavailable = true
