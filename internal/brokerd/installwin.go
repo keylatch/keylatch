@@ -29,26 +29,55 @@ const (
 // AdminDir returns the administrator-managed directory next to state.
 func AdminDir(state string) string { return filepath.Join(filepath.Dir(state), WindowsAdminDirName) }
 
-// Names of the secure-prompt helper.
+// helperService describes an on-demand LocalSystem service the keylatch
+// service starts and talks to over a pipe: the secure-prompt helper and the
+// sandbox helper.
+type helperService struct {
+	// Name is the service's name.
+	Name string
+	// Arg is the argument the service's command line carries, so the daemon
+	// binary runs as the helper instead of the broker.
+	Arg string
+	// PipePrefix starts the helper's pipe name. The service picks a random
+	// rest each time it starts the helper and hands it over as the start
+	// argument, so no user knows the name before the helper has made the pipe,
+	// and no user can make it first.
+	PipePrefix  string
+	Display     string
+	Description string
+}
+
+// Names of the helpers.
 const (
 	// WindowsPromptServiceName is the on-demand LocalSystem service that shows
 	// the password prompt on the secure desktop.
 	WindowsPromptServiceName = "keylatch-prompt"
-	// PromptServiceArg is the argument the service's command line carries, so
-	// the daemon binary runs as the helper instead of the broker.
+	// PromptServiceArg is the argument the prompt service's command line carries.
 	PromptServiceArg = "keylatch-prompt-service"
+	// WindowsSandboxServiceName is the on-demand LocalSystem service that starts
+	// a contained run as the user it is for.
+	WindowsSandboxServiceName = "keylatch-sandbox"
+	// SandboxServiceArg is the argument the sandbox service's command line carries.
+	SandboxServiceArg = "keylatch-sandbox-service"
 )
 
-// promptPipePrefix starts the helper's pipe name. The service picks a random
-// rest each time it starts the helper and hands it over as the start
-// argument, so no user knows the name before the helper has made the pipe,
-// and no user can make it first.
-const promptPipePrefix = `\\.\pipe\keylatch-prompt-`
+var (
+	promptHelper = helperService{
+		Name: WindowsPromptServiceName, Arg: PromptServiceArg, PipePrefix: `\\.\pipe\keylatch-prompt-`,
+		Display:     "Keylatch secure prompt",
+		Description: "Shows the Keylatch password prompt on the secure desktop when the Keylatch service asks for it. Started on demand.",
+	}
+	sandboxHelper = helperService{
+		Name: WindowsSandboxServiceName, Arg: SandboxServiceArg, PipePrefix: `\\.\pipe\keylatch-sandbox-`,
+		Display:     "Keylatch sandbox",
+		Description: "Starts a Keylatch contained run as the user it is for when the Keylatch service asks for it. Started on demand.",
+	}
+)
 
-var promptPipeToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var helperPipeToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// newPromptPipeToken returns a random rest of the helper's pipe name.
-func newPromptPipeToken() (string, error) {
+// newHelperPipeToken returns a random rest of a helper's pipe name.
+func newHelperPipeToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
@@ -56,27 +85,27 @@ func newPromptPipeToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// promptPipeFrom returns the helper's pipe name for a start argument, which
-// must be one newPromptPipeToken made.
-func promptPipeFrom(token string) (string, error) {
-	if !promptPipeToken.MatchString(token) {
+// pipeFrom returns the helper's pipe name for a start argument, which must be
+// one newHelperPipeToken made.
+func (h helperService) pipeFrom(token string) (string, error) {
+	if !helperPipeToken.MatchString(token) {
 		return "", errors.New("brokerd: the helper was not started with a pipe name")
 	}
-	return promptPipePrefix + token, nil
+	return h.PipePrefix + token, nil
 }
 
-// PromptPipeSDDL is the security descriptor of the helper's pipe: SYSTEM, and
+// HelperPipeSDDL is the security descriptor of a helper's pipe: SYSTEM, and
 // the keylatch broker service with read and write on the data stream. No user can open
 // it. The system is the owner, set explicitly, so the service can check who
 // created the pipe without opening the helper's process.
-func PromptPipeSDDL(keylatchServiceSID string) string {
+func HelperPipeSDDL(keylatchServiceSID string) string {
 	return "O:SYD:P(A;;GA;;;SY)(A;;" + pipeClientMask + ";;;" + keylatchServiceSID + ")"
 }
 
-// PromptServiceSDDL is the security descriptor of the helper's service: SYSTEM
+// HelperServiceSDDL is the security descriptor of a helper's service: SYSTEM
 // and administrators manage it, and only the keylatch broker service may query, start
 // and stop it.
-func PromptServiceSDDL(keylatchServiceSID string) string {
+func HelperServiceSDDL(keylatchServiceSID string) string {
 	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPWP;;;" + keylatchServiceSID + ")"
 }
 
@@ -191,8 +220,10 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 		}
 		res.Written = append(res.Written, "service "+WindowsServiceName)
 	}
-	if err := in.installPromptHelper(&res, daemon, svcSID); err != nil {
-		return res, err
+	for _, h := range []helperService{promptHelper, sandboxHelper} {
+		if err := in.installHelper(&res, h, daemon, svcSID); err != nil {
+			return res, err
+		}
 	}
 	if err := in.Host.StartService(WindowsServiceName); err != nil {
 		return res, fmt.Errorf("start the service: %w", err)
@@ -200,33 +231,32 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	return res, nil
 }
 
-// installPromptHelper registers the on-demand LocalSystem service that shows the
-// password prompt on the secure desktop. The keylatch broker service starts it for
-// each request; nothing else may start or stop it but an administrator. It is
-// not started here.
-func (in *WindowsInstaller) installPromptHelper(res *InstallResult, daemon, svcSID string) error {
-	exists, err := in.Host.ServiceExists(WindowsPromptServiceName)
+// installHelper registers an on-demand LocalSystem service. The keylatch broker
+// service starts it for each request; nothing else may start or stop it but an
+// administrator. It is not started here.
+func (in *WindowsInstaller) installHelper(res *InstallResult, h helperService, daemon, svcSID string) error {
+	exists, err := in.Host.ServiceExists(h.Name)
 	if err != nil {
 		return err
 	}
 	if exists {
-		res.Kept = append(res.Kept, "service "+WindowsPromptServiceName)
+		res.Kept = append(res.Kept, "service "+h.Name)
 	} else {
 		if err := in.Host.CreateService(ServiceSpec{
-			Name:        WindowsPromptServiceName,
-			Display:     "Keylatch secure prompt",
-			Description: "Shows the Keylatch password prompt on the secure desktop when the Keylatch service asks for it. Started on demand.",
+			Name:        h.Name,
+			Display:     h.Display,
+			Description: h.Description,
 			Exe:         daemon,
-			Args:        []string{PromptServiceArg},
+			Args:        []string{h.Arg},
 			Account:     "LocalSystem",
 			OnDemand:    true,
 		}); err != nil {
-			return fmt.Errorf("create the prompt service: %w", err)
+			return fmt.Errorf("create the %s service: %w", h.Name, err)
 		}
-		res.Written = append(res.Written, "service "+WindowsPromptServiceName)
+		res.Written = append(res.Written, "service "+h.Name)
 	}
-	if err := in.Host.SetServiceAccess(WindowsPromptServiceName, PromptServiceSDDL(svcSID)); err != nil {
-		return fmt.Errorf("restrict who may start the prompt service: %w", err)
+	if err := in.Host.SetServiceAccess(h.Name, HelperServiceSDDL(svcSID)); err != nil {
+		return fmt.Errorf("restrict who may start the %s service: %w", h.Name, err)
 	}
 	return nil
 }

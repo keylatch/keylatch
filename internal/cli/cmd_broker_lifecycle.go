@@ -47,6 +47,7 @@ func brokerRemoveCommands() ([][]string, error) {
 			{"sc.exe", "stop", brokerd.WindowsServiceName},
 			{"sc.exe", "delete", brokerd.WindowsServiceName},
 			{"sc.exe", "delete", brokerd.WindowsPromptServiceName},
+			{"sc.exe", "delete", brokerd.WindowsSandboxServiceName},
 		}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")

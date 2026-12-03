@@ -15,8 +15,8 @@ import (
 )
 
 // platformsNativePresence checks the unsigned Windows broker: the service runs
-// as its virtual account, the secure-prompt helper is an on-demand LocalSystem
-// service that only the keylatch broker service may start, a request with nobody to
+// as its virtual account, the secure-prompt and sandbox helpers are on-demand
+// LocalSystem services that only the keylatch broker service may start, a request with nobody to
 // answer the prompt is refused within the timeout, and an install over the
 // running broker (an upgrade) leaves the device root usable.
 func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
@@ -28,7 +28,9 @@ func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
 		t.Fatalf("the service does not run as NT SERVICE\\keylatch: %v\n%s", err, out)
 	}
 
-	t.Run("prompt helper service", func(t *testing.T) { promptHelperInstalled(t) })
+	for _, name := range []string{"keylatch-prompt", "keylatch-sandbox"} {
+		t.Run(name+" helper service", func(t *testing.T) { helperInstalled(t, name) })
+	}
 	t.Run("no one answers the prompt", func(t *testing.T) { unansweredPromptIsRefused(t, b) })
 
 	keylatch := filepath.Join(os.Getenv("ProgramFiles"), "Keylatch", "keylatch.exe")
@@ -39,29 +41,31 @@ func platformsNativePresence(t *testing.T, b *brokertest.Broker) {
 	if !after.Daemon.Reachable || after.Daemon.KeyID != before.Daemon.KeyID {
 		t.Fatalf("after the upgrade the broker is reachable=%v with key %q, want key %q", after.Daemon.Reachable, after.Daemon.KeyID, before.Daemon.KeyID)
 	}
-	t.Run("prompt helper service after the upgrade", func(t *testing.T) { promptHelperInstalled(t) })
+	for _, name := range []string{"keylatch-prompt", "keylatch-sandbox"} {
+		t.Run(name+" helper service after the upgrade", func(t *testing.T) { helperInstalled(t, name) })
+	}
 }
 
 // acePrincipal pulls the trustee out of each ACE of an SDDL string.
 var acePrincipal = regexp.MustCompile(`\(([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*);([^;()]*)\)`)
 
-// promptHelperInstalled checks the helper service's account, start type and
+// helperInstalled checks the helper service's account, start type and
 // access control: SYSTEM, administrators and the keylatch broker service's SID, nobody
 // else.
-func promptHelperInstalled(t *testing.T) {
-	out, err := exec.Command("sc.exe", "qc", "keylatch-prompt").CombinedOutput()
+func helperInstalled(t *testing.T, name string) {
+	out, err := exec.Command("sc.exe", "qc", name).CombinedOutput()
 	if err != nil {
-		t.Fatalf("the prompt helper service is not installed: %v\n%s", err, out)
+		t.Fatalf("the %s helper service is not installed: %v\n%s", name, err, out)
 	}
 	qc := string(out)
 	if !strings.Contains(qc, "LocalSystem") || !strings.Contains(qc, "DEMAND_START") {
-		t.Fatalf("the prompt helper must be an on-demand LocalSystem service:\n%s", qc)
+		t.Fatalf("the %s helper must be an on-demand LocalSystem service:\n%s", name, qc)
 	}
-	if state, _ := exec.Command("sc.exe", "query", "keylatch-prompt").CombinedOutput(); !strings.Contains(string(state), "STOPPED") && !strings.Contains(string(state), "RUNNING") {
-		t.Fatalf("the prompt helper is in an unexpected state:\n%s", state)
+	if state, _ := exec.Command("sc.exe", "query", name).CombinedOutput(); !strings.Contains(string(state), "STOPPED") && !strings.Contains(string(state), "RUNNING") {
+		t.Fatalf("the %s helper is in an unexpected state:\n%s", name, state)
 	}
 
-	sd, err := exec.Command("sc.exe", "sdshow", "keylatch-prompt").CombinedOutput()
+	sd, err := exec.Command("sc.exe", "sdshow", name).CombinedOutput()
 	if err != nil {
 		t.Fatalf("sc sdshow: %v\n%s", err, sd)
 	}
@@ -80,11 +84,11 @@ func promptHelperInstalled(t *testing.T) {
 				t.Errorf("the keylatch broker service's ACE %q is not just start, stop and query", m[0])
 			}
 		default:
-			t.Errorf("%s has access to the prompt helper service: %s", trustee, sd)
+			t.Errorf("%s has access to the %s helper service: %s", trustee, name, sd)
 		}
 	}
 	if !sawService {
-		t.Fatalf("the keylatch broker service's SID %s has no right to start the prompt helper: %s", svcSID, sd)
+		t.Fatalf("the keylatch broker service's SID %s has no right to start the %s helper: %s", svcSID, name, sd)
 	}
 }
 
