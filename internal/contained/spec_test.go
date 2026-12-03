@@ -39,6 +39,22 @@ func TestValidateFillsDefaults(t *testing.T) {
 	assert.Equal(t, Winsize{Rows: 24, Cols: 80}, *s.TTY)
 }
 
+// A run whose forwarder is the broker's has no egress for its launcher to name,
+// and every other check still applies.
+func TestValidateWithoutEgress(t *testing.T) {
+	s := validSpec()
+	s.EgressDir = ""
+	assert.Error(t, s.Validate(), "a run that starts its own forwarder needs an egress")
+	require.NoError(t, s.validate(false))
+	assert.Equal(t, DefaultProxyPort, s.ProxyPort)
+
+	s.Project = "work/p"
+	assert.Error(t, s.validate(false))
+	s = validSpec()
+	s.EgressDir, s.EgressFD = hostPath("/run/e"), 4
+	assert.Error(t, s.validate(false), "the egress is a directory or a descriptor, not both")
+}
+
 func TestValidateRejects(t *testing.T) {
 	for name, mutate := range map[string]func(*Spec){
 		"no command":          func(s *Spec) { s.Argv = nil },

@@ -26,9 +26,8 @@ const (
 	// configFD is the inherited pipe that carries the initConfig.
 	configFD = 3
 
-	exitSetupFailed = 125
-	exitExecFailed  = 126
-	exitNotFound    = 127
+	exitExecFailed = 126
+	exitNotFound   = 127
 )
 
 // initConfig is what the launcher sends the helper over the pipe.

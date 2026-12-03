@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package contained
 
 import (
@@ -15,12 +17,12 @@ import (
 
 // The broker and the sandbox helper speak length-prefixed JSON frames over a
 // Unix socket: four bytes of big-endian length, then one JSON object. The first
-// frame is the broker's request. A start request carries four descriptors with
-// it as SCM_RIGHTS: the run's standard input, output and error, the connection
-// factory and the connection of the caller the run is for. The helper reads the
-// caller's uid from that last descriptor itself and takes no uid from the
-// request. It answers with events, the broker with controls, and the run lasts
-// as long as the connection does.
+// frame is the broker's request. A start request carries startFDs descriptors
+// with it as SCM_RIGHTS: the run's standard input, output and error, whatever
+// the platform's egress needs and, last, the connection of the caller the run is
+// for. The helper reads the caller's uid from that last descriptor itself and
+// takes no uid from the request. It answers with events, the broker with
+// controls, and the run lasts as long as the connection does.
 const (
 	// helperVersion is the protocol the broker and the helper speak.
 	helperVersion = 1
@@ -29,8 +31,6 @@ const (
 	maxStartFrame = 1 << 20
 	// maxFrame bounds every other frame.
 	maxFrame = 64 << 10
-	// startFDs is how many descriptors a start request carries.
-	startFDs = 5
 
 	opStart = "start"
 )
@@ -189,6 +189,26 @@ func readRequest(conn *net.UnixConn) (helperRequest, []*os.File, error) {
 		return fail(err)
 	}
 	return req, files, nil
+}
+
+// socketFDs returns the descriptors a control message buffer carries.
+func socketFDs(oob []byte) ([]int, error) {
+	if len(oob) == 0 {
+		return nil, nil
+	}
+	msgs, err := unix.ParseSocketControlMessage(oob)
+	if err != nil {
+		return nil, fmt.Errorf("contained: parse control message: %w", err)
+	}
+	var out []int
+	for i := range msgs {
+		fds, err := unix.ParseUnixRights(&msgs[i])
+		if err != nil {
+			continue
+		}
+		out = append(out, fds...)
+	}
+	return out, nil
 }
 
 func filesOf(oob []byte) []*os.File {

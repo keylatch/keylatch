@@ -2,7 +2,6 @@ package contained
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"sync"
@@ -77,24 +76,4 @@ func recvConn(fd int) (net.Conn, error) {
 		defer func() { _ = f.Close() }()
 		return net.FileConn(f)
 	}
-}
-
-// socketFDs returns the descriptors a control message buffer carries.
-func socketFDs(oob []byte) ([]int, error) {
-	if len(oob) == 0 {
-		return nil, nil
-	}
-	msgs, err := unix.ParseSocketControlMessage(oob)
-	if err != nil {
-		return nil, fmt.Errorf("contained: parse control message: %w", err)
-	}
-	var out []int
-	for i := range msgs {
-		fds, err := unix.ParseUnixRights(&msgs[i])
-		if err != nil {
-			continue
-		}
-		out = append(out, fds...)
-	}
-	return out, nil
 }
