@@ -327,10 +327,16 @@ func TestHelperRefusesMalformedAndOversizedRequests(t *testing.T) {
 	withRoot.RootDir = "/tmp"
 	withEgress := goodSpec(t)
 	withEgress.EgressDir = "/tmp"
+	withWrite := goodSpec(t)
+	withWrite.ReadWrite = []string{"/tmp"}
+	withHome := goodSpec(t)
+	withHome.Home = "/home/x"
 	for name, req := range map[string]helperRequest{
 		"a start without a spec":       {V: helperVersion, Op: opStart},
 		"a spec that names its root":   {V: helperVersion, Op: opStart, Spec: &withRoot},
 		"a spec that names its egress": {V: helperVersion, Op: opStart, Spec: &withEgress},
+		"a spec with writable paths":   {V: helperVersion, Op: opStart, Spec: &withWrite},
+		"a spec that names a home":     {V: helperVersion, Op: opStart, Spec: &withHome},
 		"a path of the broker's":       {V: helperVersion, Op: opStart, Spec: &Spec{Argv: []string{"true"}, Env: []string{"A=b"}, Project: filepath.Join(brokerStateRoots()[0], "users", "1001")}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -457,8 +463,11 @@ func TestUserSpecChecksTheProjectAsTheUser(t *testing.T) {
 	brokerStateRoots = func() []string { return []string{state} }
 	defer func() { brokerStateRoots = old }()
 
-	project, cache := realTempDir(t), realTempDir(t)
-	lr := launchRequest{UID: me, RunDir: t.TempDir(), Spec: Spec{Argv: []string{"true"}, Env: []string{"A=b"}, Project: project, ReadOnly: []string{cache, filepath.Join(cache, "missing")}}}
+	project, home := realTempDir(t), realTempDir(t)
+	caches := ToolchainCaches(home)
+	require.NoError(t, os.MkdirAll(caches[0], 0o700))
+	cache := caches[0]
+	lr := launchRequest{UID: me, Home: home, RunDir: t.TempDir(), Spec: Spec{Argv: []string{"true"}, Env: []string{"A=b"}, Project: project, ReadOnly: []string{cache, caches[1]}}}
 
 	got, err := userSpec(lr)
 	require.NoError(t, err)
@@ -478,7 +487,7 @@ func TestUserSpecChecksTheProjectAsTheUser(t *testing.T) {
 		bad := lr
 		bad.Spec.Project = state
 		_, err := userSpec(bad)
-		assert.ErrorContains(t, err, "broker's state")
+		assert.ErrorContains(t, err, "not available to contained runs")
 	})
 	t.Run("a project that is a link into the state", func(t *testing.T) {
 		link := filepath.Join(t.TempDir(), "p")
@@ -486,15 +495,31 @@ func TestUserSpecChecksTheProjectAsTheUser(t *testing.T) {
 		bad := lr
 		bad.Spec.Project = link
 		_, err := userSpec(bad)
-		assert.ErrorContains(t, err, "broker's state")
+		assert.ErrorContains(t, err, "not available to contained runs")
 	})
 	t.Run("a cache that is a link into the state", func(t *testing.T) {
-		link := filepath.Join(t.TempDir(), "npm")
-		require.NoError(t, os.Symlink(state, link))
+		require.NoError(t, os.MkdirAll(filepath.Dir(caches[2]), 0o700))
+		require.NoError(t, os.Symlink(state, caches[2]))
 		bad := lr
-		bad.Spec.ReadOnly = []string{link}
+		bad.Spec.ReadOnly = []string{caches[2]}
 		_, err := userSpec(bad)
-		assert.ErrorContains(t, err, "broker's state")
+		assert.ErrorContains(t, err, "not available to contained runs")
+	})
+	t.Run("a read-only path that is no toolchain cache", func(t *testing.T) {
+		bad := lr
+		bad.Spec.ReadOnly = []string{project}
+		_, err := userSpec(bad)
+		assert.ErrorContains(t, err, "not one of the toolchain caches")
+	})
+	t.Run("a writable path or a home from the request", func(t *testing.T) {
+		bad := lr
+		bad.Spec.ReadWrite = []string{project}
+		_, err := userSpec(bad)
+		assert.ErrorContains(t, err, "no extra writable path")
+		bad = lr
+		bad.Spec.Home = "/home/x"
+		_, err = userSpec(bad)
+		assert.ErrorContains(t, err, "no home of its own")
 	})
 	t.Run("not a directory", func(t *testing.T) {
 		f := filepath.Join(t.TempDir(), "f")
@@ -572,4 +597,62 @@ func TestRemoteSaysWhereToLookWhenTheHelperHangsUp(t *testing.T) {
 	t.Cleanup(func() { _ = proxy.Close() })
 	_, err = (&Remote{Socket: socket}).Start(Spec{Argv: []string{"true"}, Env: []string{"A=b"}, Project: project, EgressDir: project, RootDir: project, Caller: caller, ProxyListener: proxy, ProxyToken: "token"})
 	assert.ErrorContains(t, err, helperLogHint)
+}
+
+// The credentials of the user's home are refused whatever a path is called: by
+// identity, so a link, or a path that names the same directory another way,
+// reaches the same answer.
+func TestUserSpecRefusesWhatReachesTheUsersCredentials(t *testing.T) {
+	me := uint32(os.Getuid()) //nolint:gosec // G115: a uid fits
+	home := realTempDir(t)
+	ssh := filepath.Join(home, ".ssh")
+	require.NoError(t, os.Mkdir(ssh, 0o700))
+	project := realTempDir(t)
+	lr := launchRequest{UID: me, Home: home, RunDir: t.TempDir(), Spec: Spec{Argv: []string{"true"}, Env: []string{"A=b"}, Project: project}}
+	_, err := userSpec(lr)
+	require.NoError(t, err)
+
+	link := filepath.Join(t.TempDir(), "p")
+	require.NoError(t, os.Symlink(ssh, link))
+	inside := filepath.Join(ssh, "keys")
+	require.NoError(t, os.Mkdir(inside, 0o700))
+	for name, path := range map[string]string{
+		"a link to ~/.ssh":      link,
+		"~/.ssh":                ssh,
+		"the home":              home,
+		"below ~/.ssh":          inside,
+		"~/.ssh by another way": filepath.Join(ssh, "keys", "..", "..", ".ssh"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := lr
+			bad.Spec.Project = path
+			_, err := userSpec(bad)
+			assert.ErrorContains(t, err, "not available to contained runs")
+		})
+	}
+	t.Run("a cache that is ~/.ssh", func(t *testing.T) {
+		cache := ToolchainCaches(home)[0]
+		require.NoError(t, os.MkdirAll(filepath.Dir(cache), 0o700))
+		require.NoError(t, os.Symlink(ssh, cache))
+		bad := lr
+		bad.Spec.ReadOnly = []string{cache}
+		_, err := userSpec(bad)
+		assert.ErrorContains(t, err, "not available to contained runs")
+	})
+}
+
+// refuseReaching compares what paths are on the disk, so a path that names a
+// directory by another route is the directory: it is given the link itself, as a
+// spelling no string comparison would connect to the target.
+func TestRefuseReachingComparesIdentityNotSpelling(t *testing.T) {
+	target := realTempDir(t)
+	inner := filepath.Join(target, "inner")
+	require.NoError(t, os.Mkdir(inner, 0o700))
+	alias := filepath.Join(t.TempDir(), "alias")
+	require.NoError(t, os.Symlink(target, alias))
+	assert.NotEmpty(t, refuseReaching(alias, []string{target}), "the alias is the directory")
+	assert.NotEmpty(t, refuseReaching(filepath.Join(alias, "inner"), []string{target}), "below the alias is below the directory")
+	assert.NotEmpty(t, refuseReaching(alias, []string{inner}), "the alias holds what the directory holds")
+	assert.Empty(t, refuseReaching(realTempDir(t), []string{target}))
+	assert.Empty(t, refuseReaching(target, []string{""}), "an empty entry reaches nothing")
 }

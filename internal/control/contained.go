@@ -28,7 +28,6 @@ import (
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/egress"
 	"github.com/keylatch/keylatch/internal/exitcode"
-	"github.com/keylatch/keylatch/internal/harness"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
@@ -136,10 +135,7 @@ type containedPlan struct {
 func (s *Server) denyList(extra ...string) []string {
 	list := append([]string{paths.ConfigDir(s.cfg.Env)}, extra...)
 	if home := s.homeDir(); home != "" {
-		for _, p := range append([]string{".ssh", ".aws", ".config/gcloud", ".kube", ".gnupg", ".config/keylatch", ".keylatch",
-			".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".docker"}, harness.ConfigDirNames()...) {
-			list = append(list, filepath.Join(home, p))
-		}
+		list = append(list, contained.CredentialDirs(home)...)
 	}
 	if s.cfg.Contained != nil {
 		list = append(list, s.cfg.Contained.DenyPaths...)

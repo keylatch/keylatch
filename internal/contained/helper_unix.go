@@ -54,6 +54,7 @@ var brokerStateRoots = paths.BrokerStateRoots
 type account struct {
 	UID, GID uint32
 	Groups   []uint32
+	Home     string
 }
 
 // launcherProc is a launcher the helper started as the user: the helper's end
@@ -249,7 +250,10 @@ func accountOf(uid uint32) (account, error) {
 	if err != nil {
 		return account{}, err
 	}
-	a := account{UID: uid, GID: uint32(gid)} //nolint:gosec // G115: bounded by ParseUint
+	if !filepath.IsAbs(u.HomeDir) {
+		return account{}, fmt.Errorf("the account has no absolute home directory (%q)", u.HomeDir)
+	}
+	a := account{UID: uid, GID: uint32(gid), Home: u.HomeDir} //nolint:gosec // G115: bounded by ParseUint
 	for _, g := range ids {
 		n, err := strconv.ParseUint(g, 10, 32)
 		if err != nil {
@@ -299,6 +303,10 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 		fail("the helper chooses the root, the egress and the identity of a run")
 		return
 	}
+	if len(spec.ReadWrite) > 0 || spec.Home != "" {
+		fail("the helper mounts no extra writable path and no home of a request's choosing")
+		return
+	}
 	if msg := refuseBrokerPaths(spec); msg != "" {
 		h.logf("refused a run: %s", msg)
 		fail(msg)
@@ -334,7 +342,7 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 	// launcher, and empty once the sandbox is gone: the root is built inside the
 	// sandbox's mount namespace.
 	defer func() { _ = os.RemoveAll(runDir) }()
-	lp, err := h.spawn(launchRequest{Spec: spec, UID: acct.UID, GID: acct.GID, Groups: acct.Groups, RunDir: runDir}, [3]*os.File{files[0], files[1], files[2]}, files[3:startFDs-1])
+	lp, err := h.spawn(launchRequest{Spec: spec, UID: acct.UID, GID: acct.GID, Groups: acct.Groups, RunDir: runDir, Home: acct.Home}, [3]*os.File{files[0], files[1], files[2]}, files[3:startFDs-1])
 	if err != nil {
 		fail("could not start the sandbox's launcher: " + err.Error())
 		return

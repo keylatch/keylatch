@@ -229,4 +229,7 @@ type launchRequest struct {
 	GID    uint32   `json:"gid"`
 	Groups []uint32 `json:"groups,omitempty"`
 	RunDir string   `json:"run_dir"`
+	// Home is the account's home directory from the account database, which the
+	// launcher derives the credential directories and the caches from.
+	Home string `json:"home"`
 }

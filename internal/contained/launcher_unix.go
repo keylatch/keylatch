@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 )
@@ -20,7 +21,12 @@ import (
 // unprivileged, as any process of the user could. Descriptors 0 to 2 are the
 // run's streams and 3 the socket to the helper.
 func runLauncher(stderr io.Writer) int {
-	fc, err := net.FileConn(os.NewFile(3, "helper"))
+	// The socket to the helper is not the command's: it is closed on exec, and
+	// the descriptor it came in on is closed at once, not when a finalizer runs.
+	syscall.CloseOnExec(3)
+	inherited := os.NewFile(3, "helper")
+	fc, err := net.FileConn(inherited)
+	_ = inherited.Close()
 	if err != nil {
 		fmt.Fprintln(stderr, "keylatch sandbox launcher:", err)
 		return exitSetupFailed
@@ -81,19 +87,28 @@ func runLauncher(stderr io.Writer) int {
 }
 
 // userSpec resolves the paths of the spec as the user, whose own permissions
-// decide what exists for it, and refuses anything of the broker's and a project
-// the user does not own.
+// decide what exists for it, and refuses anything of the broker's, anything that
+// reaches the user's credentials and a project the user does not own. The
+// credential directories and the caches come from the account's home, which the
+// helper read from the account database: a request names neither, and can only
+// add paths to refuse. Paths are compared by what they are on the disk (the
+// device and inode of each of them and of everything above them), not by how they
+// are spelled, so a link, a bind mount, another case on a volume that ignores it
+// or a firmlink reaches the same answer.
 func userSpec(lr launchRequest) (Spec, error) {
 	spec := lr.Spec
+	if len(spec.ReadWrite) > 0 || spec.Home != "" {
+		return spec, errors.New("a run started by the broker mounts no extra writable path and no home of its own")
+	}
+	forbidden := slices.Concat(CredentialDirs(lr.Home), brokerStateRoots(), spec.Deny)
 	project, err := filepath.EvalSymlinks(spec.Project)
 	if err != nil {
 		return spec, fmt.Errorf("working directory: %w", err)
 	}
-	if msg := refuseBrokerState(project); msg != "" {
-		return spec, errors.New(msg)
-	}
-	if msg := refuseDenied(project, spec.Deny); msg != "" {
-		return spec, errors.New(msg)
+	for _, p := range []string{spec.Project, project} {
+		if msg := refuseReaching(p, forbidden); msg != "" {
+			return spec, errors.New(msg)
+		}
 	}
 	info, err := os.Stat(project)
 	if err != nil || !info.IsDir() || project == "/" {
@@ -107,17 +122,23 @@ func userSpec(lr launchRequest) (Spec, error) {
 	}
 	spec.Project = project
 	spec.ProjectDev, spec.ProjectIno = FileIdentity(project)
+	caches := map[string]bool{}
+	for _, c := range ToolchainCaches(lr.Home) {
+		caches[c] = true
+	}
 	var readOnly []string
 	for _, p := range spec.ReadOnly {
+		if !caches[filepath.Clean(p)] {
+			return spec, fmt.Errorf("%s is not one of the toolchain caches, which are all a run started by the broker mounts read-only", p)
+		}
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
 			continue
 		}
-		if msg := refuseBrokerState(real); msg != "" {
-			return spec, errors.New(msg)
-		}
-		if msg := refuseDenied(real, spec.Deny); msg != "" {
-			return spec, errors.New(msg)
+		for _, q := range []string{p, real} {
+			if msg := refuseReaching(q, forbidden); msg != "" {
+				return spec, errors.New(msg)
+			}
 		}
 		readOnly = append(readOnly, real)
 	}
@@ -126,20 +147,58 @@ func userSpec(lr launchRequest) (Spec, error) {
 	return spec, nil
 }
 
-// refuseDenied names why a resolved path reaches a path the broker said no run
-// may mount, as that path resolves too: a project or a cache that is a link to
-// ~/.ssh is ~/.ssh.
-func refuseDenied(path string, deny []string) string {
-	for _, d := range deny {
-		if d == "" {
+// fileID is what a file is on the disk.
+type fileID struct{ dev, ino uint64 }
+
+func idOf(path string) (fileID, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileID{}, false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fileID{}, false
+	}
+	return fileID{uint64(st.Dev), uint64(st.Ino)}, true //nolint:gosec // G115: a device and an inode number, widened or kept
+}
+
+// lineage is the identity of path and of every directory above it that can be
+// opened, as the process that asks sees them.
+func lineage(path string) map[fileID]bool {
+	out := map[fileID]bool{}
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if id, ok := idOf(p); ok {
+			out[id] = true
+		}
+		if p == filepath.Dir(p) {
+			return out
+		}
+	}
+}
+
+// refuseReaching names why path is, holds or lies below one of the forbidden
+// paths. A forbidden path that cannot be opened by the caller is still compared
+// as written and as it resolves; one that can is compared by identity.
+func refuseReaching(path string, forbidden []string) string {
+	own, hasOwn := idOf(path)
+	above := lineage(path)
+	for _, f := range forbidden {
+		if f == "" {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(d)
+		clean := filepath.Clean(f)
+		real, err := filepath.EvalSymlinks(f)
 		if err != nil {
-			real = filepath.Clean(d)
+			real = clean
 		}
-		if within(path, real) || within(real, path) {
-			return fmt.Sprintf("%s is not available to contained runs (it reaches %s)", path, d)
+		reached := within(path, real) || within(real, path) || within(path, clean) || within(clean, path)
+		if !reached {
+			if id, ok := idOf(real); ok {
+				reached = above[id] || (hasOwn && lineage(real)[own])
+			}
+		}
+		if reached {
+			return fmt.Sprintf("%s is not available to contained runs (it reaches %s)", path, f)
 		}
 	}
 	return ""

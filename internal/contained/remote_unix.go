@@ -71,6 +71,11 @@ func (r *Remote) Start(spec Spec) (Child, error) {
 	defer func() { _ = callerFile.Close() }()
 	wire := spec
 	wire.RootDir, wire.EgressDir, wire.ProxyListener, wire.Caller = "", "", nil, nil
+	// Validate gave the sandbox its default home; the helper gives it again and
+	// takes no home from a request.
+	if wire.Home == DefaultHome {
+		wire.Home = ""
+	}
 
 	streams, err := openStreams(spec.TTY)
 	if err != nil {
