@@ -37,7 +37,8 @@ On macOS and Windows the forwarder is a listener on the host's loopback, so a pr
 can still use the credential toward the bound hosts through it while the run lasts. On macOS any process of the
 same user can read the placeholder from the kernel's argument vector; on Windows the child's process is closed to
 the user's other processes, and only an administrator with the debug privilege, or the system, can read it. No
-such process can obtain the value itself, and the daemon ends the forwarder when the run ends.
+such process can obtain the value itself, and the daemon ends the forwarder when the run ends. Under the broker the
+Windows sandbox is the user's own process in its own AppContainer, closed the same way.
 
 The command's environment holds the placeholder and a CA bundle in its private home that adds the
 run's CA to the system roots; the variables TLS clients read point at it. The real value stays in the
@@ -68,9 +69,31 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
   account it runs as. The run lasts as long as the broker's connection: when the broker closes it, the helper kills
   the launcher and the sandbox. Per-run cgroup limits are not applied under the broker. The broker cannot open the
   user's home, so it names the project and the caches by path; the launcher resolves them.
-- **macOS and Windows.** The broker serves no contained runtime on either; a run through it is refused with the
-  reason. Use the in-user daemon (`keylatchd serve`). A sandbox started by the broker's own account would hold more
-  than its user does, and starting one as the user needs a helper these platforms do not have yet.
+- **macOS.** The broker serves no contained runtime; a run through it is refused with the reason. Use the in-user
+  daemon (`keylatchd serve`). A sandbox started by the broker's own account would hold more than its user does, and
+  starting one as the user needs a helper this platform does not have.
+- **Windows.** The broker serves it with the user's own account too. The service `NT SERVICE\keylatch` cannot start a
+  process with another account's token: that needs `SeAssignPrimaryTokenPrivilege`, which a virtual service account
+  does not hold and which Keylatch does not grant it. A third on-demand service, `keylatch-sandbox`, does it. It runs as
+  LocalSystem, holds no key, credential or store, and only the `keylatch` service may start, stop or query it or open
+  its pipe (a random name made for each start). For each run the broker prepares the run's private directories, opens
+  the forwarder, and passes the helper the run's three streams and **the user's own connection to the broker** as
+  handles it duplicates from the broker. The user's connection is made at identification level, so the helper does not
+  impersonate it: it reads which process is on the other end, checks that the process existed when the connection was
+  accepted, so a recycled process id is another process, and takes a primary copy of that process's token. It refuses
+  the run unless the token is the user account the broker verified (a local, domain or Entra ID user, never the
+  system, a service or a built-in account), is not elevated, holds no enabled Administrators or Service group, is at
+  most medium integrity and is not already in an AppContainer; the token is used as given, never its linked token.
+  The helper resolves the project as the user: a project the user does not own, a volume root or a program the user
+  cannot read is refused, and the AppContainer is granted the project, the read-only caches and nothing else while
+  acting as the user, so the user's own permissions decide what may be granted. The AppContainer holds no capability,
+  the network filters and port restrictions of the in-user runtime apply, and the run is in a job object that ends it
+  when the helper's connection or the job closes and allows no breakaway. The child's process and thread security
+  descriptors name the user with only the right to wait for it and query its exit code, so the user's other processes
+  cannot read or end it. The request is strictly parsed, versioned and size-bounded, the helper takes no account from
+  it and limits the runs per user and in all, and the run lasts as long as the broker's connection. The helper holds
+  the loopback exemption of the AppContainer, a machine-wide list it changes under a lock. Terminal runs are not
+  available. `keylatch setup broker` registers the service; run it again after an upgrade from a release without it.
 
 Whatever the platform, the broker decides what may be mounted from the caller's point of view and not its own. The
 deny list, the `~` of a policy's paths and the toolchain caches are those of the user the run is for, never those of
@@ -99,6 +122,12 @@ and checks that every process of a run is the user's, that another user gets no 
 `/proc/<pid>/{environ,mem,maps}` of them, that the helper's socket and directory are closed to the user, and that the
 broker's state is not in the sandbox. `keylatch doctor` reports `kernel.yama.ptrace_scope` and warns at 0 without the
 broker, where an account's processes can attach to one another; the setting does not close an in-user daemon's sandbox.
+
+On Windows `TestPlatformsWindowsContainedRunsAsTheCaller` runs in CI against the installed broker. It reads the token
+of the sandbox's process as an elevated administrator and checks that its user is the account that ran the command,
+neither the system nor a service account, and that it is in an AppContainer; that another account cannot open the
+process; that the user's own other processes can neither read nor end it; and that the broker's state is not in the
+sandbox.
 
 ## Egress
 
