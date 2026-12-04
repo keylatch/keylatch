@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unsafe"
@@ -308,7 +309,14 @@ func readTokenFacts(tok windows.Token) (tokenFacts, error) {
 		return tokenFacts{}, err
 	}
 	label := (*windows.Tokenmandatorylabel)(unsafe.Pointer(&buf[0]))
-	f.Integrity = label.Label.Sid.SubAuthority(uint32(label.Label.Sid.SubAuthorityCount()) - 1)
+	// Read from the SID's text (S-1-16-<level>), not through its sub-authority
+	// accessors, which hand back pointers into memory the system owns.
+	text := label.Label.Sid.String()
+	level, err := strconv.ParseUint(text[strings.LastIndexByte(text, '-')+1:], 10, 32)
+	if err != nil {
+		return tokenFacts{}, fmt.Errorf("the integrity level %q is not a number", text)
+	}
+	f.Integrity = uint32(level)
 	var isAC uint32
 	if err := windows.GetTokenInformation(tok, tokenInfoAppContainer, (*byte)(unsafe.Pointer(&isAC)), uint32(unsafe.Sizeof(isAC)), &n); err != nil {
 		return tokenFacts{}, err

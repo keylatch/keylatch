@@ -574,7 +574,11 @@ func TestVerifyAccountRefusesAnotherAccount(t *testing.T) {
 }
 
 func TestRemoteSaysWhatToDoWhenTheHelperIsMissing(t *testing.T) {
-	_, err := (&Remote{Socket: filepath.Join(t.TempDir(), "none.sock")}).dial()
+	// A short path: a Unix socket's name is limited to about a hundred bytes.
+	dir, err := os.MkdirTemp("/tmp", "klm")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	_, err = (&Remote{Socket: filepath.Join(dir, "none.sock")}).dial()
 	assert.ErrorContains(t, err, "sudo keylatch setup broker")
 }
 

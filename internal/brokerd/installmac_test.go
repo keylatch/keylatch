@@ -142,7 +142,7 @@ func TestMacInstallFreshHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body := string(sandbox); strings.Contains(body, macBrokerGIDToken) || !strings.Contains(body, "<key>SockPathGroup</key>\n      <integer>303</integer>") {
+	if body := strings.ReplaceAll(string(sandbox), "\r\n", "\n"); strings.Contains(body, macBrokerGIDToken) || !strings.Contains(body, "<key>SockPathGroup</key>\n      <integer>303</integer>") {
 		t.Errorf("the sandbox helper's socket is not given to the broker's group:\n%s", body)
 	}
 	info, err := os.Stat(filepath.Join(in.Root, macStateDir, "run"))

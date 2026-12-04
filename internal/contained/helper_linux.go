@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -49,4 +50,23 @@ func activatedSocket() (net.Listener, error) {
 	f := os.NewFile(3, "listen")
 	defer func() { _ = f.Close() }()
 	return net.FileListener(f)
+}
+
+// processFacts names what limits the helper's process: its user and group ids,
+// its capabilities, and whether no-new-privileges and a system call filter apply.
+// It is told with a start that the system refused, so the cause shows.
+func processFacts() string {
+	raw, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return err.Error()
+	}
+	var facts []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		for _, key := range []string{"Uid:", "Gid:", "CapEff:", "CapBnd:", "NoNewPrivs:", "Seccomp:"} {
+			if strings.HasPrefix(line, key) {
+				facts = append(facts, strings.Join(strings.Fields(line), " "))
+			}
+		}
+	}
+	return strings.Join(facts, ", ")
 }
