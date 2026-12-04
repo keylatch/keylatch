@@ -161,8 +161,10 @@ determined same-user process.
   not open the vault never becomes protected. After an upgrade changes keylatch's code signature, a
   background (non-interactive) keychain read may show one macOS "allow access" dialog; if nobody
   answers, the call gives up when its time limit is reached (60 seconds for the vault identity, 5
-  seconds for each `keylatch doctor` keychain check). Over SSH the read of the vault identity fails at once
-  and says: run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`.
+  seconds for each `keylatch doctor` keychain check). Keylatch's checks (can an item be read without a
+  prompt, how its access list protects it, which items exist) run with keychain dialogs off and never
+  show one; while a dialog keylatch asked for is open they wait for it up to the same limits.
+  Over SSH the read of the vault identity fails at once and says: run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`.
   The check that lets an old identity be protected proves it is consistent with the keyring, not that it is
   authentic: a same-user process that plants both a keyring and a matching old identity gets that identity
   protected on the next open, the same limit as `keylatch doctor --fix`.
