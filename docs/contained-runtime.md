@@ -199,7 +199,9 @@ same URL. On Linux the forwarder is inside the sandbox's own network namespace a
 Standard output and error pass through an exact-value redactor that also catches the base64,
 base64url, hex, URL-encoded and JSON-escaped forms of every value, across chunk boundaries. After the
 run, files written under the project are scanned for the same patterns. A hit makes `run` exit 3
-and writes a `contained.leak_suspected` audit event with the number of files.
+and writes a `contained.leak_suspected` audit event with the number of files. Under the system
+broker, whose service account cannot read a project in a user's home, the scan does not run; the first run
+after the broker starts says so on standard error, and later runs do not repeat it.
 
 A command that holds a value can still encode it in a way no scanner recognizes, for example by
 XORing it with a constant before printing it. That is why the contained runtime asks for approval by default.

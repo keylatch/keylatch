@@ -687,7 +687,9 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		return
 	}
 	if snapErr != nil {
-		send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the daemon cannot read this project, so the files the command writes are not scanned for the credential\n")})
+		s.unscannedNotice.Do(func() {
+			send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the daemon cannot read this project, so the files the command writes are not scanned for the credential (said once while the daemon runs)\n")})
+		})
 	}
 
 	var relayed, redactions atomic.Int64

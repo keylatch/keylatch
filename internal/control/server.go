@@ -120,6 +120,9 @@ type Server struct {
 	cfg  Config
 	uid  uint32
 	runs runTable
+	// unscannedNotice makes the notice that a project is not scanned after a run
+	// appear once for the server and not on every run.
+	unscannedNotice sync.Once
 }
 
 // NewServer returns a Server that accepts peers running as the daemon's user.
