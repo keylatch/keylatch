@@ -87,20 +87,31 @@ func headerUnit(line string) string {
 }
 
 func main() {
-	threshold := flag.Float64("threshold", 20, "regression in percent that fails the run")
-	alpha := flag.Float64("alpha", 0.05, "largest p-value that counts as a real difference")
-	flag.Parse()
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
 
-	found, err := regressions(os.Stdin, *threshold, *alpha)
+// run is main without the process: it returns 0 with no regression, 1 with
+// one or more, and 2 on a usage or read error.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("benchgate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	threshold := fs.Float64("threshold", 20, "regression in percent that fails the run")
+	alpha := fs.Float64("alpha", 0.05, "largest p-value that counts as a real difference")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	found, err := regressions(stdin, *threshold, *alpha)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
 	for _, f := range found {
-		fmt.Printf("regression: %s is %+.2f%% slower (p=%.3f), over the %.0f%% threshold\n", f.Name, f.Delta, f.P, *threshold)
+		fmt.Fprintf(stdout, "regression: %s is %+.2f%% slower (p=%.3f), over the %.0f%% threshold\n", f.Name, f.Delta, f.P, *threshold)
 	}
 	if len(found) > 0 {
-		os.Exit(1)
+		return 1
 	}
-	fmt.Printf("no sec/op regression over %.0f%%\n", *threshold)
+	fmt.Fprintf(stdout, "no sec/op regression over %.0f%%\n", *threshold)
+	return 0
 }

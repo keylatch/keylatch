@@ -248,6 +248,14 @@ func TestPerfBudget_GatewayAddedLatency(t *testing.T) {
 		perfMS(perfPercentile(direct, 0.50)), perfMS(perfPercentile(direct, 0.99)),
 		perfMS(perfPercentile(via, 0.50)), perfMS(perfPercentile(via, 0.99)),
 		perfMS(p50), perfMS(p99), budget)
+	base := perfPercentile(direct, 0.50)
+	slow := 0
+	for _, d := range via {
+		if perfMS(d-base) > budget {
+			slow++
+		}
+	}
+	t.Logf("%d of %d gateway requests added more than %.1f ms; the gateway's audit log is in %s", slow, len(via), budget, os.TempDir())
 	if perfMS(p99) > budget {
 		t.Fatalf("added p99 %.3f ms exceeds the %.1f ms budget", perfMS(p99), budget)
 	}
