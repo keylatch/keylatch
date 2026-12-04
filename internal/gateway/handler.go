@@ -426,7 +426,9 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	if upstreamMethod == "" {
 		upstreamMethod = "POST"
 	}
-	upstreamReq, err := http.NewRequestWithContext(ctx, upstreamMethod, target, strings.NewReader(string(body))) //nolint:gosec // G704: the host is the SSRF-gate-validated UpstreamHost
+	upstreamCtx, cancelUpstream := context.WithCancel(ctx)
+	defer cancelUpstream()
+	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, upstreamMethod, target, strings.NewReader(string(body))) //nolint:gosec // G704: the host is the SSRF-gate-validated UpstreamHost
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "upstream_build_error", "failed to build upstream request")
 		return
@@ -467,6 +469,35 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	if rt.Custom != nil {
 		scrub = newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
 	}
+
+	// Step 11: Redact response headers.
+	// Leakage reduction only, not a primary security control.
+	redactedHeaders := redact.Headers(resp.Header)
+	for _, h := range responseHeadersDroppedAfterDecode {
+		redactedHeaders.Del(h)
+	}
+	if scrub != nil {
+		scrub.headers(redactedHeaders)
+	}
+
+	// Streams (SSE, newline-delimited or chunked JSON) are relayed frame by
+	// frame; every other response is read whole.
+	if kind := streamKindOf(resp, rt); kind != streamNone {
+		// The streaming path holds back credential encodings for every route,
+		// not only custom ones.
+		if scrub == nil {
+			scrub = newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
+		}
+		var abort bool
+		outcome, abort = s.streamResponse(w, ctx, cancelUpstream, resp, rt, scrub, redactedHeaders, kind, start)
+		if abort {
+			// Headers are out: end the connection so the caller sees a
+			// truncated stream as an error, not as a complete one.
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
+
 	respBody, err := readUpstreamBody(resp, rt.MaxBodyBytes, rt.Custom != nil)
 	if errors.Is(err, errUnsupportedEncoding) {
 		writeError(w, http.StatusBadGateway, "upstream_encoding_unsupported", "upstream response uses a content encoding the gateway cannot redact")
@@ -485,16 +516,6 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		respBody = scrub.bytes(respBody)
 	}
 
-	// Step 11: Redact response.
-	// Leakage reduction only, not a primary security control.
-	redactedHeaders := redact.Headers(resp.Header)
-	for _, h := range responseHeadersDroppedAfterDecode {
-		redactedHeaders.Del(h)
-	}
-	if scrub != nil {
-		scrub.headers(redactedHeaders)
-	}
-
 	// Collect redaction patterns from route.
 	var patterns []string
 	for _, rule := range rt.Redaction {
@@ -509,18 +530,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Step 12: Audit log.
-	durationMS := time.Since(start).Milliseconds()
-	okExtra := map[string]any{
-		"provider":    rt.Provider,
-		"capability":  rt.Capability,
-		"status_code": resp.StatusCode,
-		"duration_ms": durationMS,
-	}
-	if rt.Custom != nil {
-		okExtra["host"] = rt.UpstreamHost
-		okExtra["path"] = rt.UpstreamPath
-		okExtra["method"] = rt.Method
-	}
+	okExtra := s.callExtra(rt, resp.StatusCode, start, false)
 	s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeOK, okExtra)
 	outcome = audit.OutcomeOK
 
@@ -532,6 +542,25 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(redactedBody) //nolint:gosec // G705: body is run through redact.Body which strips secrets; this is an API gateway, not an HTML context
+}
+
+// callExtra is the audit detail of a forwarded call.
+func (s *Server) callExtra(rt *route.Route, status int, start time.Time, streamed bool) map[string]any {
+	extra := map[string]any{
+		"provider":    rt.Provider,
+		"capability":  rt.Capability,
+		"status_code": status,
+		"duration_ms": time.Since(start).Milliseconds(),
+	}
+	if rt.Custom != nil {
+		extra["host"] = rt.UpstreamHost
+		extra["path"] = rt.UpstreamPath
+		extra["method"] = rt.Method
+	}
+	if streamed {
+		extra["streamed"] = true
+	}
+	return extra
 }
 
 // authPlacementSupported reports whether injectAuth can place a credential
