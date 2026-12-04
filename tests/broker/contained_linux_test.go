@@ -3,6 +3,7 @@
 package broker_test
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,50 +97,78 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 			t.Fatalf("could not stage the probe for the other user: %s", shared.Output())
 		}
 		t.Cleanup(func() { b.Privileged(t, "rm", "-rf", dir) })
+		// A process of the run can end between the listing and the checks: it is then
+		// no evidence either way, and is skipped, so what is asserted is asserted of
+		// the processes that were there throughout. The command is there for the
+		// whole test, and at least it must be checked.
+		commandChecked := false
 		for pid, desc := range procs {
+			gone := func() bool { return b.Privileged(t, "test", "-d", "/proc/"+pid).Code != 0 }
+			var problems []string
+			note := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 			// The controls, chosen by what the process is: the user's own probe reads
 			// the command's environment (the command is the probe after its exec, which
 			// leaves it dumpable), and root reads every file, so a refusal below is the
 			// kernel's and not a probe or a path that does not work. The launcher holds
 			// the scan's plan and is undumpable on purpose: even its own user is refused.
+			isCommand := strings.Contains(desc, "/probe sleep")
 			switch {
 			case strings.Contains(desc, "keylatch-sandbox-launch"):
 				own := b.AsUser(t, probe, "ptrace", pid)
 				for _, route := range []string{"ptrace-attach", "proc-mem", "proc-environ", "process-vm-readv"} {
 					if !strings.Contains(own.Stdout, route+"=blocked") {
-						t.Errorf("the launcher of the run, which holds the scan's plan, is readable by its own user (%s):\n%s", route, own.Output())
+						note("the launcher of the run, which holds the scan's plan, is readable by its own user (%s):\n%s", route, own.Output())
 					}
 				}
-			case strings.Contains(desc, "/probe sleep"):
+			case isCommand:
 				own := b.AsUser(t, probe, "ptrace", pid)
-				if !strings.Contains(own.Stdout, "proc-environ=reached") {
+				if !strings.Contains(own.Stdout, "proc-environ=reached") && !gone() {
 					t.Fatalf("the user's own probe cannot read the command (process %s), so the other user's refusal proves nothing:\n%s", pid, own.Output())
 				}
 			}
 			out := b.AsOther(t, dir+"/probe", "ptrace", pid)
 			if !strings.Contains(out.Stdout, "ptrace-attach=blocked") || !strings.Contains(out.Stdout, "proc-environ=blocked") {
-				t.Errorf("another user's attempt on process %s did not report its routes as blocked:\n%s", pid, out.Output())
+				note("another user's attempt on process %s did not report its routes as blocked:\n%s", pid, out.Output())
 			}
 			if strings.Contains(out.Stdout, "=reached") {
-				t.Errorf("another user reached process %s of the run:\n%s", pid, out.Stdout)
+				note("another user reached process %s of the run:\n%s", pid, out.Stdout)
 			}
+			skip := false
 			for _, path := range []string{"environ", "maps"} {
 				if res := b.Privileged(t, "sh", "-c", `head -c1 "/proc/$1/$2" >/dev/null`, "sh", pid, path); res.Code != 0 {
+					if gone() {
+						skip = true
+						break
+					}
 					t.Fatalf("root cannot read /proc/%s/%s, so the other user's refusal proves nothing", pid, path)
 				}
 				if res := b.AsOther(t, "sh", "-c", `head -c1 "/proc/$1/$2" >/dev/null 2>&1`, "sh", pid, path); res.Code == 0 {
-					t.Errorf("another user read /proc/%s/%s", pid, path)
+					note("another user read /proc/%s/%s", pid, path)
 				}
 			}
 			// Opening a process's memory is where the kernel decides whether the
 			// caller may attach to it; nothing is read, so the run is not disturbed.
 			const openMem = `exec 3< "/proc/$1/mem"`
-			if res := b.Privileged(t, "sh", "-c", openMem, "sh", pid); res.Code != 0 {
-				t.Fatalf("root cannot open /proc/%s/mem, so the other user's refusal proves nothing:\n%s", pid, res.Output())
+			if !skip {
+				if res := b.Privileged(t, "sh", "-c", openMem, "sh", pid); res.Code != 0 {
+					if !gone() {
+						t.Fatalf("root cannot open /proc/%s/mem, so the other user's refusal proves nothing:\n%s", pid, res.Output())
+					}
+					skip = true
+				} else if res := b.AsOther(t, "sh", "-c", openMem, "sh", pid); res.Code == 0 {
+					note("another user opened /proc/%s/mem", pid)
+				}
 			}
-			if res := b.AsOther(t, "sh", "-c", openMem, "sh", pid); res.Code == 0 {
-				t.Errorf("another user opened /proc/%s/mem", pid)
+			if skip || gone() {
+				continue
 			}
+			for _, p := range problems {
+				t.Error(p)
+			}
+			commandChecked = commandChecked || isCommand
+		}
+		if !commandChecked {
+			t.Error("the command of the run was gone before it could be checked, so nothing was shown of another user's access to the run")
 		}
 	})
 

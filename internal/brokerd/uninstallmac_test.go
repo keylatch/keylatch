@@ -177,7 +177,7 @@ func serviceHost(t *testing.T, accounts string) (*stepRunner, string) {
 
 func TestRemoveMacServicesRemovesTheJobPlistAndAccountOfEachService(t *testing.T) {
 	fastUnload(t)
-	run, root := serviceHost(t, "root 0\nalice 501\n_kl_svc_one 300\n_kl_svc_two 301\n")
+	run, root := serviceHost(t, "root\nalice\n_kl_svc_one\n_kl_svc_two\n")
 	var out bytes.Buffer
 	require.NoError(t, RemoveMacServices(context.Background(), run, root, &out))
 	for _, name := range []string{"one", "two"} {
@@ -199,11 +199,7 @@ func TestRemoveMacServicesRemovesTheJobPlistAndAccountOfEachService(t *testing.T
 func TestRemoveMacServicesLeavesNamesThatAreNotServicesAlone(t *testing.T) {
 	fastUnload(t)
 	odd := []string{"_kl_svc_", "_kl_svc_*", "_kl_svc_A", "_kl_svc_a b", "_kl_svc_a/../b", "_kl_svc_0abc", "_kl_svc_" + strings.Repeat("a", 24)}
-	var listing []string
-	for _, o := range odd {
-		listing = append(listing, o+" 400")
-	}
-	run, root := serviceHost(t, "_kl_svc_one 300\n"+strings.Join(listing, "\n")+"\n")
+	run, root := serviceHost(t, "_kl_svc_one\n"+strings.Join(odd, "\n")+"\n")
 	var out bytes.Buffer
 	require.NoError(t, RemoveMacServices(context.Background(), run, root, &out))
 	assert.GreaterOrEqual(t, run.index(macDscl+" . -delete /Users/_kl_svc_one"), 0)
@@ -216,7 +212,7 @@ func TestRemoveMacServicesLeavesNamesThatAreNotServicesAlone(t *testing.T) {
 // A failure is not swallowed: it is returned, with the others.
 func TestRemoveMacServicesFailsOnAnyError(t *testing.T) {
 	fastUnload(t)
-	run, root := serviceHost(t, "_kl_svc_one 300\n_kl_svc_two 301\n")
+	run, root := serviceHost(t, "_kl_svc_one\n_kl_svc_two\n")
 	inner := run.reply
 	run.reply = func(line string) ([]byte, error) {
 		if strings.HasPrefix(line, macDscl+" . -delete /Users/_kl_svc_two") {
@@ -236,7 +232,7 @@ func TestRemoveMacServicesFailsOnAnyError(t *testing.T) {
 
 func TestRemoveMacServicesFailsWhenAJobWillNotUnload(t *testing.T) {
 	fastUnload(t)
-	run, root := serviceHost(t, "_kl_svc_one 300\n")
+	run, root := serviceHost(t, "_kl_svc_one\n")
 	inner := run.reply
 	run.reply = func(line string) ([]byte, error) {
 		if strings.HasPrefix(line, macLaunchctl+" bootout") {
@@ -273,4 +269,35 @@ func TestRestartMacSandboxHelperOnlyWhenItIsRunning(t *testing.T) {
 			assert.Contains(t, out.String(), tc.message)
 		})
 	}
+}
+
+// `dscl . -list /Users` prints one name to a line, the system's own accounts among
+// them, and the names the enrolment tests and CI use are services.
+func TestRemoveMacServicesReadsTheListingDsclPrints(t *testing.T) {
+	fastUnload(t)
+	listing := "_amavisd\n_appleevents\n_keylatch\n_kl_svc_klsvcmaca\n_kl_svc_klsvcmacb\n_kl_svc_klsvcmacc\n_kl_svc_klsvcmacd\n_spotlight\nroot\nrunner\n"
+	run, root := serviceHost(t, listing)
+	for _, name := range []string{"klsvcmaca", "klsvcmacb", "klsvcmacc", "klsvcmacd"} {
+		require.NoError(t, os.WriteFile(macServicePlistPath(root, name), []byte("plist"), 0o644))
+	}
+	var out bytes.Buffer
+	require.NoError(t, RemoveMacServices(context.Background(), run, root, &out))
+	for _, name := range []string{"klsvcmaca", "klsvcmacb", "klsvcmacc", "klsvcmacd"} {
+		assert.GreaterOrEqual(t, run.index(macDscl+" . -delete /Users/_kl_svc_"+name), 0, "the account of %s is deleted", name)
+		_, err := os.Stat(macServicePlistPath(root, name))
+		assert.ErrorIs(t, err, os.ErrNotExist, "and its property list")
+	}
+	assert.Equal(t, -1, run.index(macDscl+" . -delete /Users/_keylatch"), "the broker's own account is not a service's")
+	assert.Empty(t, out.String(), "nothing that is a service was skipped")
+}
+
+// What is skipped is said, by name.
+func TestRemoveMacServicesSaysWhatItSkips(t *testing.T) {
+	fastUnload(t)
+	run, root := serviceHost(t, "_kl_svc_one\n_kl_svc_Bad\n_kl_svc_has space\n")
+	var out bytes.Buffer
+	require.NoError(t, RemoveMacServices(context.Background(), run, root, &out))
+	assert.Contains(t, out.String(), `"_kl_svc_Bad"`)
+	assert.Contains(t, out.String(), `"_kl_svc_has space"`)
+	t.Log(out.String())
 }

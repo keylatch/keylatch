@@ -45,7 +45,6 @@ const (
 	macChown     = "/usr/sbin/chown"
 	macChmod     = "/bin/chmod"
 	macRm        = "/bin/rm"
-	macSecurity  = "/usr/bin/security"
 )
 
 var macServiceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,22}$`)
