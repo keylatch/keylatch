@@ -134,15 +134,25 @@ func TestAnthropicPlaceholder(t *testing.T) {
 	placeholderCall(t, "anthropic", "api_key", v["LIVE_ANTHROPIC_API_KEY"], "https://api.anthropic.com/v1/models", "x-api-key", "ANTHROPIC_API_KEY", `"data"`)
 }
 
-// testKeyPrefix is the prefix of a Stripe test-mode secret key. The suite
-// refuses any other key, so it can never move money.
-var testKeyPrefix = "sk_" + "test" + "_"
+// testKeyPrefixes are the prefixes of a Stripe test-mode secret key and a
+// test-mode restricted key. The suite refuses any other key, so it can never
+// move money.
+var testKeyPrefixes = []string{"sk_" + "test" + "_", "rk_" + "test" + "_"}
+
+func isStripeTestKey(key string) bool {
+	for _, p := range testKeyPrefixes {
+		if strings.HasPrefix(key, p) {
+			return true
+		}
+	}
+	return false
+}
 
 func TestStripeGateway(t *testing.T) {
 	v := need(t, "LIVE_STRIPE_TEST_KEY")
 	key := v["LIVE_STRIPE_TEST_KEY"]
-	if !strings.HasPrefix(key, testKeyPrefix) {
-		t.Fatal("LIVE_STRIPE_TEST_KEY is not a test-mode secret key; the live suite only runs against Stripe test mode")
+	if !isStripeTestKey(key) {
+		t.Fatal("LIVE_STRIPE_TEST_KEY is not a test-mode key; the live suite only runs against Stripe test mode")
 	}
 	gatewayCall(t, "stripe", "secret_key", key, "GET", "KEYLATCH_GATEWAY_URL", "/api/stripe/balance", "authorization", "", `"balance"`)
 }

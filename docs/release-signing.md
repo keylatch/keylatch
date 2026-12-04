@@ -14,9 +14,16 @@ For the desktop app itself, see [Desktop app](desktop-app.md).
 | CLI archives, checksums, SBOMs, release manifest | cosign keyless, identity `release.yml` | No |
 | Container image | cosign keyless, identity `release.yml` | No |
 | Desktop installers (all five), their checksum file | cosign keyless, identity `release.yml` | No |
-| macOS app and `.dmg` | Apple Developer ID certificate, then notarized and stapled | Yes |
-| Windows `.exe` installer | Azure Artifact Signing | Yes |
+| macOS `keylatch`, `keylatchd` and `docker-credential-keylatch` | Apple Developer ID certificate with the hardened runtime, then notarized | Yes, when `RELEASE_MACOS_SIGNED` is `true` |
+| macOS app and `.dmg` | Apple Developer ID certificate, then notarized and stapled | Yes, when `RELEASE_MACOS_SIGNED` is `true` |
+| Windows `keylatch.exe`, `keylatchd.exe` and `docker-credential-keylatch.exe` | Azure Artifact Signing | Yes, when `RELEASE_WINDOWS_SIGNED` is `true` |
+| Windows `.exe` installer | Azure Artifact Signing | Yes, when `RELEASE_WINDOWS_SIGNED` is `true` |
 | Linux AppImage, `.deb`, `.rpm` | cosign only (no vendor signature) | No |
+
+Until a platform's switch is on, its CLI archive is published unsigned (the
+cosign signature and provenance still cover it) and its desktop app is built
+and tested on every tag but never published. `published-assets.json`, a signed
+release asset, records which platform and artefact is published and signed.
 
 Keyless cosign signing uses the workflow's OIDC identity, so there is no signing
 key to store. The Windows signing job logs in to Azure over OIDC as well; the
@@ -30,6 +37,46 @@ workflow; an environment secret is released only to refs the environment allows.
 Limit `desktop-signing` to `v*` tags and, for signed dry runs, one protected
 branch.
 
+## Owner runbook
+
+Both switches start off. Turn a platform on only after its dry run passes.
+
+### macOS
+
+1. Add the macOS secrets below to the `desktop-signing` environment, and the
+   variable `APPLE_TEAM_ID` (ten characters, from the certificate).
+2. Check that the environment allows `v*` tags, prerelease tags included (the
+   CLI is signed on every tag), and the branch you will dry-run from.
+3. Run the `Release signing dry run` workflow with `platform` set to `macos`.
+   Read the notary log in the `darwin-cli` job. The run builds and signs the CLI
+   and the app, waits for Apple, and runs the Gatekeeper checks.
+4. Set the repository variable `RELEASE_MACOS_SIGNED` to `true`.
+5. Tag. From then on a missing value or a failed signature or notarization
+   fails the release, and nothing unsigned ships for macOS.
+
+The signing identity for the CLI is the same Developer ID Application
+certificate as for the app. No provisioning profile or entitlement is needed.
+Endpoint Security access is a separate Apple entitlement, and these workflows do
+not build or ship the Endpoint Security extension.
+
+### Windows
+
+1. Create the Azure Artifact Signing account and a certificate profile, and a
+   Microsoft Entra app with a federated credential bound to the `desktop-signing`
+   environment (see below).
+2. Add the Windows secrets and variables below to the `desktop-signing`
+   environment.
+3. Run the `Release signing dry run` workflow with `platform` set to `windows`.
+   The run signs `keylatch.exe`, `keylatchd.exe`, `docker-credential-keylatch.exe`
+   and the installer, then checks
+   them with `signtool verify /pa /all`.
+4. Set the repository variable `RELEASE_WINDOWS_SIGNED` to `true`.
+5. Tag. A missing value or a failed signature fails the release.
+
+To go back, set the variable to anything but `true`. The platform's CLI is
+published unsigned again and its app stops being published; no workflow edit is
+needed.
+
 ### Environment secrets: macOS
 
 | Name | What it is |
@@ -40,6 +87,10 @@ branch.
 | `APPLE_API_KEY_P8` | App Store Connect API key for notarization, a base64-encoded `.p8` |
 | `APPLE_API_KEY_ID` | Key ID of that API key |
 | `APPLE_API_ISSUER` | Issuer ID of the App Store Connect team |
+
+The environment variable `APPLE_TEAM_ID` (not a secret) is also required; it
+fills the team ID into the designated requirement in
+`packaging/macos/designated.req`, which `keylatch` and `keylatchd` share.
 
 ### Environment secrets and variables: Windows
 
@@ -56,11 +107,15 @@ token subject exactly, and the subject of a tag push changes with every tag, so
 bind the credential to the `desktop-signing` environment (subject
 `repo:keylatch/keylatch:environment:desktop-signing`) rather than to a tag.
 
-### Repository variable
+### Repository variables
 
 | Name | What it does |
 |---|---|
-| `DESKTOP_ARTIFACTS_PUBLISH` | Set to `true` to publish desktop installers with final releases. Any other value builds them as a CI signal and publishes nothing. |
+| `RELEASE_MACOS_SIGNED` | `true` signs and notarizes the macOS CLI binaries on every tag, requires the macOS app to be signed, and publishes it with final releases. Any other value publishes the macOS CLI unsigned, builds the macOS app without publishing it, and never reads the Apple values. |
+| `RELEASE_WINDOWS_SIGNED` | `true` signs the Windows CLI binaries on every tag, and publishes the signed installer with final releases. Any other value publishes the Windows CLI unsigned, builds the installer without publishing it, and never reads the Azure values. |
+
+The desktop apps ship only with final releases, not with `-alpha`, `-beta` or
+`-rc` tags.
 
 ### Repository secrets: package managers
 
@@ -75,25 +130,30 @@ bind the credential to the `desktop-signing` environment (subject
 
 ## What a missing value does
 
-- `DESKTOP_ARTIFACTS_PUBLISH` is `true` and the tag is a final release (no `-`
-  suffix): signing is required. A missing macOS or Windows value, or a signature
-  or notarization that does not verify, fails the desktop job, and the release
-  does not publish. Nothing unsigned ships.
-- Otherwise, including every prerelease tag: missing values build unsigned
-  macOS and Windows installers that stay CI artifacts. They are never attached
-  to a release, and the CLI release is not blocked.
+- A switch is on: every value for that platform is required. A missing value, a
+  rejected notarization or a signature that does not verify fails the job, and
+  the release does not publish. On macOS, `verify-darwin` also unpacks the
+  published archives and checks them again. Nothing unsigned ships for that
+  platform.
+- A switch is off: the platform's signing values are not read. The CLI archive
+  is published unsigned, the desktop app is built unsigned as a CI signal, and a
+  failed desktop build does not block the CLI release.
 
-A dry run of the installer workflow (`workflow_dispatch`) never touches a
-release. By default it uses no environment and builds unsigned. Set
-`signing-environment` to `desktop-signing` on a ref that environment allows to
-try signing.
+The release's last check, `release-checks/verify-release-assets.sh`, compares
+`published-assets.json` with the two switches, refuses an installer whose
+switch is off, and, where the Windows switch is on, checks that the executables
+carry an Authenticode signature.
+
+The dry run (`release-signing-dry-run.yml`) never touches a release. A `ref` it
+builds must be contained in `main`, because the signing values are released to
+the dispatched ref only.
 
 ## Checking this page
 
 The names above must match what the workflows read. From the repository root:
 
 ```bash
-rg -o -N -I -r '$0' '(secrets|vars)\.[A-Z0-9_]+' .github/workflows/desktop-installers.yml .github/workflows/release.yml | sort -u
+rg -o -N -I -r '$0' '(secrets|vars)\.[A-Z0-9_]+' .github/workflows/desktop-installers.yml .github/workflows/darwin-cli.yml .github/workflows/windows-cli.yml .github/workflows/release.yml | sort -u
 ```
 
 Run it after a workflow change and update this page in the same pull request.
@@ -101,6 +161,6 @@ Run it after a workflow change and update this page in the same pull request.
 ## Rotating
 
 Replace the value in the `desktop-signing` environment (or the repository, for
-the package manager tokens), then run the dry run with `signing-environment` set
-to `desktop-signing` and `require-signing` on. Revoke the old credential at its
+the package manager tokens), then run the `Release signing dry run` for the
+platform. Revoke the old credential at its
 issuer afterwards. If a value may have leaked, revoke it first.

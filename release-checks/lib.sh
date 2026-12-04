@@ -33,3 +33,15 @@ cosign_verify_blob() {
     --signature "${file}.sig" \
     "$file" >/dev/null
 }
+
+# pe_signed FILE succeeds when a 64-bit Windows executable carries an
+# Authenticode certificate table (the security data directory is not empty).
+pe_signed() {
+  local f="$1" off magic size
+  [[ "$(od -An -tx1 -N2 "$f" | tr -d ' \n')" == 4d5a ]] || return 1
+  off=$(od -An -tu4 -j60 -N4 "$f" | tr -d ' ')
+  magic=$(od -An -tx2 -j$((off + 24)) -N2 "$f" | tr -d ' ')
+  [[ "$magic" == 020b ]] || return 1
+  size=$(od -An -tu4 -j$((off + 172)) -N4 "$f" | tr -d ' ')
+  ((size > 0))
+}

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Runs a command with a minted contents:read installation token for the one test
-# repository, using the given keylatch binary, and checks the scope and that the
-# token is revoked when the command exits. Run it only on
-# an ephemeral CI runner: it writes the operator's config file and a throwaway
-# vault, and it needs real GitHub App credentials in the environment:
+# Runs gh against a GitHub App connection through keylatchd, using the given
+# keylatch and keylatchd binaries, and checks that the minted contents:read
+# installation token reaches only the one test repository and that the child
+# holds a placeholder, never the token. Run it only on an ephemeral CI runner:
+# it writes the operator's config file and a throwaway vault, and it needs real
+# GitHub App credentials in the environment:
 #
 #   MINT_SMOKE_APP_ID            the App's ID
 #   MINT_SMOKE_INSTALLATION_ID   the installation on the test repository's owner
@@ -13,7 +14,9 @@
 # The token is never printed.
 set -euo pipefail
 
-bin="${1:?usage: mint-smoke.sh <path to keylatch>}"
+usage="usage: mint-smoke.sh <path to keylatch> <path to keylatchd>"
+bin="${1:?$usage}"
+daemon="${2:?$usage}"
 app_id="${MINT_SMOKE_APP_ID:?}"
 installation_id="${MINT_SMOKE_INSTALLATION_ID:?}"
 private_key="${MINT_SMOKE_PRIVATE_KEY:?}"
@@ -21,44 +24,64 @@ repo="${MINT_SMOKE_REPO:?}"
 owner="$(printf '%s' "${repo%%/*}" | tr '[:upper:]' '[:lower:]')"
 connection=github-app
 
+fail() { echo "mint-smoke: $*" >&2; exit 1; }
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "$here/ci-operator-config.sh"
 config="$HOME/.config/keylatch/config.json"
 [[ "$(uname -s)" == Darwin ]] && config="$HOME/.keylatch/config.json"
+config_dir="$(dirname "$config")"
 
-# The mint policy lives in the operator's config file and nowhere else.
+# The mint policy lives in the operator's config file and nowhere else. The
+# child reaches GitHub through keylatchd's proxy, so the policy also names the
+# callers that may hold the placeholder.
 tmp="$(mktemp)"
 jq --arg c "$connection" --arg repo "$repo" \
-  '.connections[$c].mint.github_app = {callers: ["human", "service", "host"], allow_repos: [$repo], permission_ceiling: {contents: "read"}, max_ttl: 600}' \
+  '.allow_unverified_session = true
+   | .connections[$c].mint.github_app = {callers: ["human", "service", "host"], placeholder_callers: ["human", "service", "host"], allow_repos: [$repo], permission_ceiling: {contents: "read"}, max_ttl: 600}' \
   "$config" >"$tmp"
 mv "$tmp" "$config"
 chmod 600 "$config"
 
-# The smoke runs on a throwaway file vault, which opens only with the explicit opt-in.
-export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
+# A job has no terminal, so keylatch classifies it as host. The default policy
+# admits only a person at a terminal; this document admits host as well.
+mkdir -p "$config_dir/policy.d"
+chmod 700 "$config_dir/policy.d"
+printf '{"schema_version":2,"connection":"%s","default":"deny","callers":{"human":{"allow":true},"host":{"allow":true}}}\n' \
+  "$connection" >"$config_dir/policy.d/$connection.json"
+chmod 600 "$config_dir/policy.d/$connection.json"
+
 "$bin" setup vault file >/dev/null
 printf '%s' "$private_key" | "$bin" connection add "$connection" --non-interactive --no-test \
   -f private_key=@- -f "app_id=$app_id" -f "installation_$owner=$installation_id" >/dev/null
 
-fail() { echo "mint-smoke: $*" >&2; exit 1; }
+# keylatchd mints the token when the child's first request needs it, and its
+# proxy puts the token in place of the placeholder the child holds.
+run_dir="$(mktemp -d)"
+export XDG_RUNTIME_DIR="$run_dir"
+log="$run_dir/keylatchd.log"
+"$daemon" serve --keylatch-bin "$bin" >"$log" 2>&1 &
+daemon_pid=$!
+trap 'kill "$daemon_pid" 2>/dev/null || true; rm -rf "$run_dir"' EXIT
+sock="$run_dir/keylatch/keylatchd.sock"
+for _ in $(seq 1 180); do
+  [[ -S "$sock" ]] && break
+  kill -0 "$daemon_pid" 2>/dev/null || { cat "$log" >&2; fail "keylatchd exited before it was ready"; }
+  sleep 0.25
+done
+[[ -S "$sock" ]] || { cat "$log" >&2; fail "keylatchd was not ready in time"; }
 
-# The minted runtime gives the child a contents:read installation token for the
-# one repository in GH_TOKEN and revokes it when the child exits. The child
-# prints only the repositories the token reaches and the token's prefix class,
-# never the token. A marker file records the token's hash for the revocation check.
-marker="$(mktemp)"
-trap 'rm -f "$marker"' EXIT
+# The child checks that GH_TOKEN is not a GitHub token, then lists the
+# repositories the minted token reaches.
 # shellcheck disable=SC2016 # the child shell expands its own variables
-reached="$("$bin" run "$connection" --runtime minted --repo "$repo" --permission contents=read -- sh -c '
-  [ -n "$GH_TOKEN" ] || { echo "empty token" >&2; exit 3; }
-  printf "%s" "$GH_TOKEN" > "$1"
-  curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/installation/repositories
-' sh "$marker")" || fail "the minted run failed"
+reached="$("$bin" run "$connection" --no-daemon-start -- sh -c '
+  [ -n "$GH_TOKEN" ] || { echo "empty GH_TOKEN" >&2; exit 3; }
+  case "$GH_TOKEN" in gh?_*) echo "the child holds a GitHub token, not a placeholder" >&2; exit 4 ;; esac
+  gh api installation/repositories --jq ".repositories[].full_name"
+')" || { cat "$log" >&2; fail "the run failed"; }
 
-[[ "$(jq -r '[.repositories[].full_name] | join(",")' <<<"$reached")" == "$repo" ]] || fail "the token reaches more than $repo"
+reached="$(printf '%s\n' "$reached" | tr '[:upper:]' '[:lower:]' | paste -sd, -)"
+want="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"
+[[ "$reached" == "$want" ]] || fail "the token reaches $reached, not only $repo"
 
-# After the command exited the token must be revoked.
-status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$marker")" -H "Accept: application/vnd.github+json" https://api.github.com/installation/repositories)"
-[[ "$status" == 401 ]] || fail "the token still works after the run ended (HTTP $status)"
-
-echo "mint-smoke: a minted contents:read token reached only $repo and was revoked when the run ended"
+echo "mint-smoke: a minted contents:read token reached only $repo, and the child held only a placeholder"

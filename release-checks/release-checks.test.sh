@@ -156,6 +156,144 @@ expect fail "release manifest without certificate" assets
 make_release
 expect fail "malformed tag" bash "$here/verify-release-assets.sh" --presence-only "$rel" 1.2.3
 
+# published-assets.json: one switch per platform, and nothing else moves
+pa() { bash "$here/../scripts/release/published-assets.sh" "$@"; }
+changed() { # platforms whose entries differ between two renderings
+  jq -n --argjson a "$1" --argjson b "$2" '[range(0; $a | length) | select($a[.] != $b[.]) | $a[.].platform] | unique | join(",")' -r
+}
+expect pass "published-assets renders valid JSON" bash -c "'$here/../scripts/release/published-assets.sh' v1.2.3 false false | jq -e 'length == 6' >/dev/null"
+expect fail "published-assets rejects a malformed tag" pa 1.2.3 false false
+expect pass "both switches off: nothing but the CLI and Linux app" bash -c "[[ \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false | jq -c '[.[] | select(.published) | .platform + \":\" + .artefact]')\" == '[\"darwin:cli\",\"linux:cli\",\"linux:desktop\",\"windows:cli\"]' ]]"
+expect pass "flipping the macOS switch changes only darwin" bash -c "[[ \"\$(jq -n -r --argjson a \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false)\" --argjson b \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 true false)\" '[range(0; \$a | length) | select(\$a[.] != \$b[.]) | \$a[.].platform] | unique | join(\",\")')\" == darwin ]]"
+expect pass "flipping the Windows switch changes only windows" bash -c "[[ \"\$(jq -n -r --argjson a \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false)\" --argjson b \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false true)\" '[range(0; \$a | length) | select(\$a[.] != \$b[.]) | \$a[.].platform] | unique | join(\",\")')\" == windows ]]"
+expect pass "macOS switch publishes and signs the macOS app" bash -c "bash '$here/../scripts/release/published-assets.sh' v1.2.3 true false | jq -e '.[] | select(.platform == \"darwin\" and .artefact == \"desktop\") | .published and .signed' >/dev/null"
+expect pass "a prerelease publishes no desktop app" bash -c "bash '$here/../scripts/release/published-assets.sh' v1.2.3-rc.1 true true | jq -e '[.[] | select(.artefact == \"desktop\") | .published] | any | not' >/dev/null"
+
+# verify-release-assets with published-assets.json, both switch states
+fakepe() { # fakepe FILE SIGNED(0|1): a 64-bit PE header, with a certificate table when signed
+  head -c 320 /dev/zero >"$1"
+  printf 'MZ' | dd of="$1" bs=1 seek=0 conv=notrunc status=none
+  printf '\200' | dd of="$1" bs=1 seek=60 conv=notrunc status=none
+  printf '\013\002' | dd of="$1" bs=1 seek=152 conv=notrunc status=none
+  if (($2)); then printf '\010' | dd of="$1" bs=1 seek=300 conv=notrunc status=none; fi
+}
+make_pa_release() { # make_pa_release MACOS WINDOWS CLI_EXE_SIGNED [installers: dmg setup] (HELPER_SIGNED overrides the helper)
+  local mac="$1" win="$2" cli_signed="$3" i
+  shift 3
+  make_release
+  mkdir -p "$work/zipdir"
+  rm -f "$work"/zipdir/*
+  fakepe "$work/zipdir/keylatch.exe" "$cli_signed"
+  fakepe "$work/zipdir/keylatchd.exe" "$cli_signed"
+  fakepe "$work/zipdir/docker-credential-keylatch.exe" "${HELPER_SIGNED:-$cli_signed}"
+  rm "$rel/keylatch_1.2.3_windows_amd64.zip"
+  (cd "$work/zipdir" && zip -q "$rel/keylatch_1.2.3_windows_amd64.zip" keylatch.exe keylatchd.exe docker-credential-keylatch.exe)
+  (cd "$rel" && sha256sum keylatch_1.2.3_* keylatch-testendpoint_1.2.3_* >keylatch-1.2.3_checksums.txt)
+  pa "$tag" "$mac" "$win" >"$rel/published-assets.json"
+  for i in Keylatch_1.2.3_amd64.AppImage Keylatch_1.2.3_amd64.deb Keylatch-1.2.3-1.x86_64.rpm; do echo "$i" >"$rel/$i"; done
+  for i in "$@"; do
+    case "$i" in
+      dmg) echo dmg >"$rel/Keylatch_1.2.3_universal.dmg" ;;
+      setup) fakepe "$rel/Keylatch_1.2.3_x64-setup.exe" 1 ;;
+      unsigned-setup) fakepe "$rel/Keylatch_1.2.3_x64-setup.exe" 0 ;;
+    esac
+  done
+  (cd "$rel" && sha256sum Keylatch* >keylatch-desktop-1.2.3_checksums.txt)
+  for f in "$rel"/keylatch_1.2.3_* "$rel"/Keylatch* "$rel"/keylatch-desktop-1.2.3_checksums.txt "$rel"/published-assets.json; do
+    [[ -f "$f" && "$f" != *.sig && "$f" != *.pem ]] && touch "$f.sig" "$f.pem"
+  done
+}
+pa_assets() { env RELEASE_MACOS_SIGNED="$1" RELEASE_WINDOWS_SIGNED="$2" bash "$here/verify-release-assets.sh" --presence-only --require-published-assets "$rel" "$tag"; }
+make_pa_release false false 0
+expect pass "switches off: CLI and Linux app only, nothing signed is checked" pa_assets false false
+make_pa_release false false 0 dmg
+expect fail "switch off: an unsigned macOS app is published" pa_assets false false
+make_pa_release false false 0 setup
+expect fail "switch off: a Windows installer is published" pa_assets false false
+make_pa_release true false 0 dmg
+expect pass "macOS switch on: the macOS app is published" pa_assets true false
+make_pa_release true false 0
+expect fail "macOS switch on: the macOS app is missing" pa_assets true false
+make_pa_release false true 1 setup
+expect pass "Windows switch on: signed executables and installer" pa_assets false true
+make_pa_release false true 0 setup
+expect fail "Windows switch on: unsigned executables in the archive" pa_assets false true
+make_pa_release false true 1 unsigned-setup
+expect fail "Windows switch on: unsigned installer" pa_assets false true
+HELPER_SIGNED=0 make_pa_release false true 1 setup
+expect fail "Windows switch on: unsigned Docker credential helper in the archive" pa_assets false true
+make_pa_release true true 1 dmg setup
+expect pass "both switches on" pa_assets true true
+make_pa_release false false 0
+expect fail "the switch says on but the file was rendered with it off" pa_assets true false
+echo '[]' >"$rel/published-assets.json"
+expect fail "published-assets.json does not match any switch state" bash "$here/verify-release-assets.sh" --presence-only "$rel" "$tag"
+make_pa_release false false 0
+rm "$rel/published-assets.json"
+expect fail "published-assets.json required but absent" pa_assets false false
+make_pa_release false false 0
+rm "$rel/published-assets.json.sig"
+expect fail "published-assets.json without a signature" pa_assets false false
+make_pa_release false false 0
+jq '(.[] | select(.platform == "linux" and .artefact == "desktop") | .published) = false' "$rel/published-assets.json" >"$work/pa.json"
+cp "$work/pa.json" "$rel/published-assets.json"
+expect fail "an installer that the file says is not published" pa_assets false false
+
+# verify-darwin-signing against stub macOS tools
+stubs="$work/stubs"
+mkdir -p "$stubs" "$work/darwin/arm64" "$work/darwin/amd64"
+cat >"$stubs/codesign" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "") echo "usage: codesign -s identity [-fv] path ...${STUB_CHECK_NOTARIZATION:+ --check-notarization}" >&2; exit 2 ;;
+  *-dv*)
+    printf 'Identifier=dev.keylatch.%s\nCodeDirectory v=20500 flags=%s hashes=1\nTeamIdentifier=%s\n' \
+      "${STUB_IDENTIFIER:-$(basename "${@: -1}")}" "${STUB_FLAGS:-0x10000(runtime)}" "${STUB_TEAM:-ABCDE12345}" >&2 ;;
+  *"-d -r-"*)
+    echo "Executable=${*: -1}"
+    sed 's/ exists/ \/* exists *\//' "${STUB_REQ:?}" ;;
+  *--verify*) exit "${STUB_VERIFY_RC:-0}" ;;
+esac
+STUB
+cat >"$stubs/lipo" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n "${STUB_ARCH:-}" ]]; then echo "$STUB_ARCH"; elif [[ "$2" == */arm64/* ]]; then echo arm64; else echo x86_64; fi
+STUB
+cat >"$stubs/go" <<'STUB'
+#!/usr/bin/env bash
+printf '%s: go1.27.4\n\tbuild\tCGO_ENABLED=%s\n' "$3" "${STUB_CGO:-1}"
+STUB
+cat >"$stubs/spctl" <<'STUB'
+#!/usr/bin/env bash
+echo "$3: accepted"
+echo "source=${STUB_SOURCE:-Notarized Developer ID}"
+STUB
+chmod +x "$stubs"/*
+for a in arm64 amd64; do for b in keylatch keylatchd docker-credential-keylatch; do echo "$a $b" >"$work/darwin/$a/$b"; done; done
+sed 's/\$APPLE_TEAM_ID/ABCDE12345/' "$here/../packaging/macos/designated.req" >"$work/designated.req"
+darwin() { env PATH="$stubs:$PATH" APPLE_TEAM_ID=ABCDE12345 DESIGNATED_REQ="$work/designated.req" STUB_REQ="$work/designated.req" "$@" bash "$here/verify-darwin-signing.sh" "${DARWIN_ARGS[@]}"; }
+DARWIN_ARGS=("$work/darwin")
+expect pass "signed macOS binaries verify" darwin
+expect fail "codesign verification fails" darwin STUB_VERIFY_RC=1
+expect fail "no hardened runtime" darwin STUB_FLAGS=0x2
+expect fail "wrong team" darwin STUB_TEAM=ZZZZZ99999
+expect fail "wrong identifier" darwin STUB_IDENTIFIER=other
+expect fail "wrong architecture" darwin STUB_ARCH=arm64
+expect fail "built without cgo" darwin STUB_CGO=0
+echo "designated => anchor apple generic" >"$work/other.req"
+expect fail "different designated requirement" env DESIGNATED_REQ="$work/other.req" PATH="$stubs:$PATH" APPLE_TEAM_ID=ABCDE12345 STUB_REQ="$work/designated.req" bash "$here/verify-darwin-signing.sh" "$work/darwin"
+DARWIN_ARGS=(--notarization "$work/darwin")
+expect pass "notarized through Gatekeeper's install assessment" darwin
+expect fail "Gatekeeper does not report a notarized source" darwin STUB_SOURCE="Developer ID"
+expect pass "notarized through codesign --check-notarization" darwin STUB_CHECK_NOTARIZATION=1
+expect fail "codesign --check-notarization rejects" darwin STUB_CHECK_NOTARIZATION=1 STUB_VERIFY_RC=1
+rm "$work/darwin/amd64/keylatchd"
+DARWIN_ARGS=("$work/darwin")
+expect fail "a binary is missing" darwin
+echo "amd64 keylatchd" >"$work/darwin/amd64/keylatchd"
+rm "$work/darwin/arm64/docker-credential-keylatch"
+expect fail "the Docker credential helper is missing" darwin
+
 out="$work/manifests"
 make_release
 render() { bash "$here/render-package-manifests.sh" "$tag" "$rel/keylatch-1.2.3_checksums.txt" "$out"; }

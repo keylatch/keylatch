@@ -1,0 +1,159 @@
+name: Release signing dry run
+
+# Proves, before a signing switch is turned on, that the signing values in the
+# desktop-signing environment work: it builds the CLI and the desktop app for
+# one platform, signs them, and runs the same checks the release runs.
+#   macos    signs with Developer ID and the hardened runtime, submits to the
+#            notary service and waits, then checks notarization with
+#            stapler validate and spctl (app: -t exec, .dmg: -t open, CLI:
+#            -t install), and runs keylatch --version
+#   windows  signs with Azure Artifact Signing, checks signtool verify /pa /all
+#            and the Authenticode status, and runs keylatch.exe --version
+#
+# It publishes nothing: the token has contents: read, and no job uploads to a
+# release. Artifacts stay on the run.
+#
+# `ref` is optional. Empty builds the ref this workflow was dispatched on, which
+# the environment's deployment rules already restrict. A ref you name must be
+# contained in main: the signing values are released to the dispatched ref, so
+# an arbitrary branch must not be able to borrow them.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to sign.
+        required: true
+        type: choice
+        options:
+          - macos
+          - windows
+      ref:
+        description: Commit or tag on main to build. Empty builds the dispatched ref.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: resolve the ref
+        id: resolve
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$REF" ]]; then
+            echo "ref=" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main '+refs/tags/*:refs/tags/*'
+          sha=$(git rev-parse --verify "${REF}^{commit}") || { echo "::error::cannot resolve ref $REF"; exit 1; }
+          git merge-base --is-ancestor "$sha" origin/main \
+            || { echo "::error::$REF is not contained in main; signing values are not released to other code"; exit 1; }
+          echo "ref=$sha" >>"$GITHUB_OUTPUT"
+
+  macos-cli:
+    if: ${{ inputs.platform == 'macos' }}
+    needs: resolve
+    permissions:
+      contents: read
+    uses: ./.github/workflows/darwin-cli.yml
+    with:
+      version: v0.0.0-dryrun
+      require-signing: true
+      signing-environment: desktop-signing
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  macos-app:
+    if: ${{ inputs.platform == 'macos' }}
+    needs: resolve
+    # GitHub checks every job of the called workflow against this grant,
+    # including the Windows signing job that requests id-token; the macOS job
+    # itself runs with contents: read.
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/desktop-installers.yml
+    with:
+      version: 0.0.0
+      platforms: macos
+      require-signing: true
+      signing-environment: desktop-signing
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  # The same notarization check the release's verify-darwin job runs on the
+  # published archives, here on the binaries as built.
+  macos-verify:
+    needs: [resolve, macos-cli]
+    runs-on: macos-14
+    timeout-minutes: 30
+    environment: desktop-signing # reads the APPLE_TEAM_ID variable
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: darwin-binaries
+          path: signed/
+      - name: verify signatures and notarization
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/" packaging/macos/designated.req >"$RUNNER_TEMP/designated.req"
+          DESIGNATED_REQ="$RUNNER_TEMP/designated.req" bash release-checks/verify-darwin-signing.sh --notarization signed
+      - name: Gatekeeper assessments of the CLI
+        run: |
+          set -euo pipefail
+          for bin in keylatch keylatchd; do
+            spctl --assess --type install -vv "signed/arm64/$bin"
+            # A bare command-line tool is not an app, so this may report that
+            # it is not one; the line is for the log.
+            spctl --assess --type execute -vv "signed/arm64/$bin" || echo "spctl -t exec: not assessed as an app"
+          done
+          chmod +x signed/arm64/keylatch
+          signed/arm64/keylatch --version
+
+  windows-cli:
+    if: ${{ inputs.platform == 'windows' }}
+    needs: resolve
+    permissions:
+      contents: read
+      id-token: write # Windows signing logs in to Azure Artifact Signing over OIDC
+    uses: ./.github/workflows/windows-cli.yml
+    with:
+      version: v0.0.0-dryrun
+      require-signing: true
+      signing-environment: desktop-signing
+      ref: ${{ needs.resolve.outputs.ref }}
+
+  windows-app:
+    if: ${{ inputs.platform == 'windows' }}
+    needs: resolve
+    permissions:
+      contents: read
+      id-token: write # Windows signing logs in to Azure Artifact Signing over OIDC
+    uses: ./.github/workflows/desktop-installers.yml
+    with:
+      version: 0.0.0
+      platforms: windows
+      require-signing: true
+      signing-environment: desktop-signing
+      ref: ${{ needs.resolve.outputs.ref }}
