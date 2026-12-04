@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 
@@ -20,7 +21,18 @@ func ptrace(pidArg string) {
 		}
 		fmt.Printf("%s=reached\n", route)
 	}
-	report("ptrace-attach", syscall.PtraceAttach(pid))
+	// Attaching stops the process, and a tracer that goes away leaves it stopped,
+	// so a successful attach waits for the stop and lets the process go again. The
+	// tracer is one thread for all of it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	attach := syscall.PtraceAttach(pid)
+	report("ptrace-attach", attach)
+	if attach == nil {
+		var status syscall.WaitStatus
+		_, _ = syscall.Wait4(pid, &status, syscall.WALL, nil)
+		_ = syscall.PtraceDetach(pid)
+	}
 	_, err := os.ReadFile(fmt.Sprintf("/proc/%d/mem", pid))
 	report("proc-mem", err)
 	_, err = os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
