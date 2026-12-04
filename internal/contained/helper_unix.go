@@ -511,6 +511,10 @@ func refuseBrokerPaths(spec Spec) string {
 // RunHelper serves the sandbox socket the service manager activated until it is
 // closed. It takes requests only from the broker's account.
 func RunHelper(stderr io.Writer) int {
+	if err := prepareHelper(); err != nil {
+		fmt.Fprintf(stderr, "keylatch sandbox helper: refusing to serve: %v\n", err)
+		return exitSetupFailed
+	}
 	u, err := user.Lookup(paths.BrokerUser)
 	if err != nil {
 		fmt.Fprintf(stderr, "keylatch sandbox helper: the %s account: %v\n", paths.BrokerUser, err)

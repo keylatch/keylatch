@@ -92,7 +92,7 @@ func TestSandboxHelperHoldsOnlyTheCapabilitiesToSwitchAccounts(t *testing.T) {
 		"SystemCallArchitectures": "native",
 		"UMask":                   "0077",
 		"RuntimeDirectoryMode":    "0711",
-		"RestrictNamespaces":      "user mount pid ipc uts net cgroup",
+		"RestrictNamespaces":      "user mnt pid ipc uts net cgroup",
 		"SystemCallFilter":        "@system-service @mount @sandbox sethostname",
 		"RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6 AF_NETLINK",
 		"MemoryDenyWriteExecute":  "no",
