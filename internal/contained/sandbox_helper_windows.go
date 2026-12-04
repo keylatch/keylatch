@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/redactor"
 
 	"github.com/keylatch/keylatch/internal/winpipe"
 )
@@ -94,6 +95,9 @@ func (h *SandboxHelper) Serve(conn *winpipe.Conn) {
 	if werr != nil {
 		fail(werr.Error())
 	} else {
+		if child.scanned != nil {
+			_ = writeSandboxFrame(conn, sandboxEvent{Scan: child.scanned})
+		}
 		_ = writeSandboxFrame(conn, sandboxEvent{Exit: &code})
 	}
 	// The last frame must reach the broker before the pipe is disconnected.
@@ -177,6 +181,13 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 			d.Close()
 		}
 	})
+	// What the run writes is looked for as the user, which the project's own
+	// permissions allow; what that account cannot read is reported as such.
+	var before *redactor.Snapshot
+	scanWhy := ""
+	if spec.Scan != nil {
+		_ = as.do(func() error { before, scanWhy = prepareScan(spec.Scan, spec.Project); return nil })
+	}
 	grants := planGrants(spec, "", "")
 	for i := range grants {
 		if d := held[grants[i].Path]; d != nil {
@@ -190,6 +201,12 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 		return nil, err
 	}
 	c.cleanup = unwind
+	if plan := spec.Scan; plan != nil {
+		c.scan = func() (rep *redactor.LeadReport) {
+			_ = as.do(func() error { rep = finishScan(plan, before, scanWhy); return nil })
+			return rep
+		}
+	}
 	go c.wait()
 	return c, nil
 }

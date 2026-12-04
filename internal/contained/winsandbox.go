@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 // The broker's service and the sandbox helper, the on-demand system service
@@ -72,6 +74,9 @@ type sandboxEvent struct {
 	Started bool   `json:"started,omitempty"`
 	Exit    *int   `json:"exit,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Scan is the report of the scan of the project the request asked for, sent
+	// before the exit.
+	Scan *redactor.LeadReport `json:"scan,omitempty"`
 }
 
 // sandboxControl is what the broker tells a running sandbox.
@@ -105,6 +110,8 @@ func (r *sandboxRequest) check() error {
 		return errors.New("a start request carries three streams, the caller's pipe and when it connected")
 	case !cleanAbs(s.Project):
 		return errors.New("the project must be a clean absolute path")
+	case s.Scan != nil && s.Scan.Valid() != nil:
+		return fmt.Errorf("the scan of the project: %w", s.Scan.Valid())
 	case s.Limits.MemoryBytes < 0 || s.Limits.PIDs < 0 || s.Limits.CPUPercent < 0:
 		return errors.New("a limit cannot be negative")
 	}

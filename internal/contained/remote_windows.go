@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 // Remote starts sandboxes through the sandbox helper instead of with the
@@ -190,13 +192,22 @@ type remoteChild struct {
 	exit    int
 	err     error
 	cleanup func()
+	// scan is the report of the scan of the project, kept for LeakScan.
+	scan *redactor.LeadReport
 }
 
 // watch waits for the helper to report the run's end.
 func (c *remoteChild) watch() {
 	defer close(c.done)
 	var ev sandboxEvent
-	err := readSandboxFrame(c.reader, &ev)
+	var err error
+	for {
+		ev = sandboxEvent{}
+		if err = readSandboxFrame(c.reader, &ev); err != nil || ev.Scan == nil {
+			break
+		}
+		c.scan = ev.Scan
+	}
 	_ = c.conn.Close()
 	c.wmu.Lock()
 	killed := c.killed
@@ -212,6 +223,12 @@ func (c *remoteChild) watch() {
 		c.err = fmt.Errorf("contained: the sandbox helper's connection ended: %w", err)
 	}
 	c.cleanup()
+}
+
+// LeakScan is the report of the scan the helper made as the caller.
+func (c *remoteChild) LeakScan() *redactor.LeadReport {
+	<-c.done
+	return c.scan
 }
 
 func (c *remoteChild) Stdin() io.WriteCloser { return c.stdin }

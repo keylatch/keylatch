@@ -199,9 +199,23 @@ same URL. On Linux the forwarder is inside the sandbox's own network namespace a
 Standard output and error pass through an exact-value redactor that also catches the base64,
 base64url, hex, URL-encoded and JSON-escaped forms of every value, across chunk boundaries. After the
 run, files written under the project are scanned for the same patterns. A hit makes `run` exit 3
-and writes a `contained.leak_suspected` audit event with the number of files. Under the system
-broker, whose service account cannot read a project in a user's home, the scan does not run; the first run
-after the broker starts says so on standard error, and later runs do not repeat it.
+and writes a `contained.leak_suspected` audit event with the number of files.
+
+Under the system broker the daemon's service account cannot read a project in a user's home, so the
+process that starts the sandbox as the user (the launcher on Linux and macOS, the helper acting as the user
+on Windows) makes the scan, and it is given no value. For every way the redactor knows a value can be written
+(raw, base64, hex, percent-encoded, JSON-escaped), the broker sends one 32-bit tag of the first 16 bytes
+(shorter for a short value), computed with a keyed polynomial hash under a key drawn for that run alone. The
+launcher records the project before the run, then tags every 16-byte window of each new or changed file and of
+each file name, and returns the bytes that follow each window whose tag is in the list. The broker compares
+those bytes with the real values and with the decoys, and a match is handled as in an in-user run: the same
+audit event and exit status 3. A tag says too little to tell what a window holds, so most reports are false
+positives that the broker drops. What a process that can read the launcher's memory learns is a set of 32-bit
+tags: it can check a guess only against 2^32 values, which does not confirm a long random key, and it can
+recover a value that is itself guessable in about 2^32 tries. A changed file too large to read is reported as a finding, as in an in-user run. A scan that
+returns more than 512 candidates or 256 KiB, or that cannot read the project, is not reported clean:
+the run says on standard error that the files it wrote were not scanned and why, and the audit record of
+the exit carries `leak_scan: unavailable`.
 
 A command that holds a value can still encode it in a way no scanner recognizes, for example by
 XORing it with a constant before printing it. That is why the contained runtime asks for approval by default.

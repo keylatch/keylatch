@@ -58,6 +58,8 @@ func main() {
 	case "list":
 		_, err := os.ReadDir(os.Args[2])
 		outcome("list", err)
+	case "dump-env":
+		outcome("dump-env", os.WriteFile(os.Args[3], []byte(os.Getenv(os.Args[2])), 0o600))
 	case "dial-unix":
 		dialUnix(os.Args[2])
 	case "hold":

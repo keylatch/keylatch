@@ -16,6 +16,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 const (
@@ -71,6 +73,10 @@ type winChild struct {
 	once    sync.Once
 	mu      sync.Mutex
 	over    bool
+	// scan, when set, scans the project as the account the run is for once the
+	// run has ended and before its grants are taken back; scanned is its report.
+	scan    func() *redactor.LeadReport
+	scanned *redactor.LeadReport
 }
 
 // Start launches spec in an AppContainer that holds no capabilities, inside a
@@ -655,6 +661,9 @@ func (c *winChild) wait() {
 	c.mu.Lock()
 	c.over = true
 	c.mu.Unlock()
+	if c.scan != nil {
+		c.scanned = c.scan()
+	}
 	c.once.Do(c.cleanup)
 	close(c.done)
 }
