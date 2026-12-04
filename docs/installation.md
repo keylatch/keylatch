@@ -124,7 +124,7 @@ cosign verify-blob \
   "keylatch-${VERSION}_checksums.txt"
 ```
 
-v0.9.7 shipped without signatures, SBOMs or provenance; see the [advisory](security/advisory-v0.9.7-unsigned-release.md) and [Verifying releases](verifying-releases.md). The CLI is not OS code-signed: install through Homebrew or Scoop, or for a raw macOS download run `xattr -dr com.apple.quarantine ./keylatch`.
+v0.9.7 shipped without signatures, SBOMs or provenance; see the [advisory](security/advisory-v0.9.7-unsigned-release.md) and [Verifying releases](verifying-releases.md). The macOS and Windows CLI builds are not OS code-signed unless the release's `published-assets.json` says so; an unsigned build shows no publisher, and their integrity and origin rest on the cosign signature and SLSA provenance, which [Verifying releases](verifying-releases.md) walks through. Install through Homebrew or Scoop, which do not quarantine the download. If macOS blocks a raw download after you have verified it with cosign, `xattr -dr com.apple.quarantine ./keylatch` clears the quarantine flag for that file. A release whose CLI is signed says so in `published-assets.json`.
 
 ### Build from source
 

@@ -2,7 +2,7 @@
 
 The Keylatch desktop app (Tauri) bundles the Go backend and a React SPA into a single native window. All API routes are served locally on `127.0.0.1`; the app starts its sidecar on an ephemeral port. The server answers `421` to any request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` on that port, and `403` to a write from another origin.
 
-> **Availability:** Release installers are attached to a final release once the release pipeline publishes them (the repository variable `DESKTOP_ARTIFACTS_PUBLISH`). Until a release lists them, build the shell from `src-tauri` or use the CLI; `keylatch ui` serves the same UI in your browser. Auto-update is off: install a new version by downloading its installer.
+> **Availability:** Release installers are attached to a final release once the release pipeline publishes them. The Linux installers ship with every final release; the macOS and Windows installers ship only once they are code-signed, and `published-assets.json` on the release says which are. Until a release lists them, build the shell from `src-tauri` or use the CLI; `keylatch ui` serves the same UI in your browser. Auto-update is off: install a new version by downloading its installer.
 
 ## Install
 
@@ -16,7 +16,7 @@ Download the installer for your platform from the [releases page](https://github
 
 Every installer also has a keyless cosign signature (`.sig`, `.pem`) and is covered by the release's SLSA provenance and SBOM, like the CLI archives.
 
-- **macOS:** open the `.dmg` and drag Keylatch to Applications. Gatekeeper accepts it without `xattr` workarounds.
+- **macOS:** open the `.dmg` and drag Keylatch to Applications. A published `.dmg` is signed and notarized, so Gatekeeper accepts it without `xattr` workarounds.
 - **Windows:** run the setup program. SmartScreen can still warn about a newly signed publisher until it builds reputation; check that the publisher shown is the Keylatch signer before you continue.
 - **Debian, Ubuntu:** `sudo apt install ./Keylatch_<version>_amd64.deb`. **Fedora, RHEL:** `sudo dnf install ./Keylatch-<version>-1.x86_64.rpm`. **AppImage:** `chmod +x Keylatch_<version>_amd64.AppImage` and run it; it needs WebKitGTK 4.1 on the host.
 
