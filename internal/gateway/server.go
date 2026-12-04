@@ -91,7 +91,18 @@ type ServerOptions struct {
 	PolicyPath string
 	// MaxBody is the largest request body inspected and forwarded; larger
 	// bodies are rejected. Zero means DefaultMaxBody.
-	MaxBody           int64
+	MaxBody int64
+	// StreamIdleTimeout ends a streamed response (SSE, newline-delimited or
+	// chunked JSON) that has had no upstream bytes for this long. Zero means
+	// DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
+	// StreamMaxBytes is the most a streamed response may carry, after
+	// decoding; the per-response size limit of buffered responses does not
+	// apply to streams. Zero means DefaultStreamMaxBytes.
+	StreamMaxBytes int64
+	// StreamMaxDuration is the longest a streamed response may stay open. Zero
+	// means DefaultStreamMaxDuration.
+	StreamMaxDuration time.Duration
 	SigningKey        []byte // 32-byte; unwrapped from the KEK-wrapped gateway signing key
 	AuditLogger       *audit.Logger
 	NoAudit           bool // credential reads proceed with AuditLogger nil; set only for a gateway a human started

@@ -292,10 +292,9 @@ func (r *perfGatewayRig) firstByte(c *http.Client, url string, viaGateway bool) 
 
 // TestPerfBudget_GatewayStreamingTTFB measures time-to-first-byte of a
 // streamed response through the gateway against the upstream's first chunk.
-// The gateway reads and redacts the whole upstream body before it writes
-// anything, so the first byte arrives only after the upstream finishes; the
-// test reports that and asserts the budget only when the first byte is not
-// held back.
+// The gateway relays an event stream frame by frame and flushes after each, so
+// the first event reaches the caller while the upstream is still holding the
+// rest back; the test asserts the budget on that first byte.
 func TestPerfBudget_GatewayStreamingTTFB(t *testing.T) {
 	perfBudgetGate(t)
 	budget := perfEnvFloat("KEYLATCH_PERF_TTFB_MS", perfDefaultTTFB)
@@ -318,10 +317,6 @@ func TestPerfBudget_GatewayStreamingTTFB(t *testing.T) {
 	delta := vm - dm
 	t.Logf("upstream first chunk %.3f ms; first byte through the gateway %.3f ms; delta %.3f ms (budget %.1f ms, upstream gap %v)",
 		perfMS(dm), perfMS(vm), perfMS(delta), budget, gap)
-	if delta >= gap/2 {
-		t.Skipf("the gateway buffers upstream responses: the first byte arrives %.0f ms after the upstream's first chunk, about the upstream's whole response time; the %.0f ms budget is not asserted",
-			perfMS(delta), budget)
-	}
 	if perfMS(delta) > budget {
 		t.Fatalf("first byte arrives %.3f ms after the upstream's, over the %.1f ms budget", perfMS(delta), budget)
 	}

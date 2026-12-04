@@ -54,6 +54,7 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			"llm_session_signal": true, "blocked_by": "llm_session_gate",
 			// gateway_call keys (proxy deny audit).
 			"reason": "ssrf_denied", "host": "api.example.com", "error": "capability_mismatch",
+			"streamed": true, "bytes_sent": int64(10),
 			// proxy lifecycle keys (proxy.started / proxy.stopped).
 			"port": 8888, "pid": os.Getpid(),
 			// placeholder proxy keys.

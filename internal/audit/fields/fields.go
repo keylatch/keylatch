@@ -48,7 +48,9 @@ var safeLogFields = map[string][]string{
 	"delegate": {"delegate_type"},
 	// Gateway proxy actions. path and method are recorded for custom secrets,
 	// whose upstream path comes from the request; the query string never is.
-	"gateway_call": {"reason", "host", "error", "capability", "path", "method"},
+	// A streamed call also records that it streamed, the bytes it sent and its
+	// duration; none of them carries content.
+	"gateway_call": {"reason", "host", "error", "capability", "path", "method", "streamed", "bytes_sent", "duration_ms"},
 	// Proxy lifecycle actions.
 	"proxy.started": {"port", "pid"},
 	"proxy.stopped": {"pid", "reason"},
