@@ -213,3 +213,33 @@ func TestDocsContractRejectsRemovedCommands(t *testing.T) {
 	}
 	assert.Equal(t, []string{"keylatch frobnicate svc key", "keylatch unseal backup.enc"}, bad)
 }
+
+// TestDocsNameNoRemovedBudgetFields keeps the documentation from describing
+// limits the policy no longer has: request budgets are budget.max_requests and
+// budget.window.
+func TestDocsNameNoRemovedBudgetFields(t *testing.T) {
+	root := repoRoot(t)
+	removed := regexp.MustCompile(`\b(rate_limit|max_calls|spend_per_hour|email_sends_per_hour|slack_messages_per_hour|dns_mutations_per_day|aws_action_count|stripe_refund_amount|download_bytes)\b`)
+	files := []string{"README.md"}
+	require.NoError(t, filepath.WalkDir(filepath.Join(root, "docs"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	}))
+	for _, f := range files {
+		path := f
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, f)
+		}
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		if loc := removed.FindIndex(data); loc != nil {
+			rel, _ := filepath.Rel(root, path)
+			t.Errorf("%s names the removed field %q; document budget.max_requests and budget.window instead", rel, data[loc[0]:loc[1]])
+		}
+	}
+}

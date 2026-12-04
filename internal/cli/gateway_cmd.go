@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,7 +20,6 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
-	"github.com/keylatch/keylatch/internal/budget"
 	"github.com/keylatch/keylatch/internal/config"
 	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -28,6 +28,7 @@ import (
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/proc"
 	"github.com/keylatch/keylatch/internal/proxy"
@@ -393,15 +394,10 @@ func newGatewayUpCmd() *cobra.Command {
 			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 			defer cancel()
 
-			// Per-actor budget enforcement: requests count 1 against the
-			// hourly/daily windows when configured (0 = disabled).
-			var budgetCounter budget.BudgetCounter
-			if budgetPerHour > 0 || budgetPerDay > 0 {
-				budgetCounter = budget.NewInMemoryBudgetCounter(ctx, budget.BudgetPolicy{
-					SpendPerHour: budgetPerHour,
-					SpendPerDay:  budgetPerDay,
-				})
-			}
+			// Operator-wide request budgets, per actor, kept with the gateway's
+			// state so a restart does not reset them (0 = disabled). Budgets a
+			// policy rule carries are read from the policy by the gateway.
+			defaultBudgets := defaultRequestBudgets(budgetPerHour, budgetPerDay)
 
 			// Unattended backend access: export sealed credentials before the
 			// backend is selected. A failed check does not stop the gateway, so a
@@ -508,7 +504,7 @@ func newGatewayUpCmd() *cobra.Command {
 				AllowExternalBind: unsafeBindAll,
 				AuditLogger:       auditLogger,
 				NoAudit:           noAudit,
-				Budget:            budgetCounter,
+				DefaultBudgets:    defaultBudgets,
 				Vault:             vaultReader,
 				MaxBody:           maxBody,
 				// PolicyPath: default policy location. New() treats a
@@ -553,8 +549,8 @@ func newGatewayUpCmd() *cobra.Command {
 	cmd.Flags().IntVar(&port, "port", 7878, "port to listen on")
 	cmd.Flags().BoolVar(&detach, "detach", false, "run gateway as a background process")
 	cmd.Flags().BoolVar(&unsafeBindAll, "unsafe-bind-all", false, "allow non-loopback bind (non-LLM sessions only)")
-	cmd.Flags().Float64Var(&budgetPerHour, "budget-per-hour", 0, "per-actor request budget per hour (in-memory; resets on gateway restart; 0 = disabled)")
-	cmd.Flags().Float64Var(&budgetPerDay, "budget-per-day", 0, "per-actor request budget per day (in-memory; resets on gateway restart; 0 = disabled)")
+	cmd.Flags().Float64Var(&budgetPerHour, "budget-per-hour", 0, "most requests one actor may make through the gateway in any hour, kept across restarts; policy rules can set their own per-connection budget (0 = no default)")
+	cmd.Flags().Float64Var(&budgetPerDay, "budget-per-day", 0, "most requests one actor may make through the gateway in any 24 hours, kept across restarts; policy rules can set their own per-connection budget (0 = no default)")
 	cmd.Flags().BoolVar(&noAudit, "no-audit", false, "start without an audit log (needs a human at the terminal; foreground only)")
 	cmd.Flags().StringArrayVar(&backendCreds, "backend-credential", nil, "<cred-name>=<ENV_VAR>, repeatable: export the systemd credential <cred-name> from $CREDENTIALS_DIRECTORY as ENV_VAR (a variable a backend reads a secret from) before the backend opens")
 	cmd.Flags().StringArrayVar(&proxyListens, "proxy-listen", nil, "GitHub-injecting CONNECT proxy as <ip:port>=<github-app connection>, repeatable (one listener per installation); needs a matching proxy.github entry in the operator config")
@@ -845,4 +841,17 @@ func newGatewayLogsCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&follow, "follow", false, "follow log output (tail mode)")
 	return cmd
+}
+
+// defaultRequestBudgets turns --budget-per-hour and --budget-per-day into
+// request budgets; a value that is not a whole number of requests rounds up.
+func defaultRequestBudgets(perHour, perDay float64) []policy.RequestBudget {
+	var out []policy.RequestBudget
+	if perHour > 0 {
+		out = append(out, policy.RequestBudget{MaxRequests: int(math.Ceil(perHour)), Window: "1h"})
+	}
+	if perDay > 0 {
+		out = append(out, policy.RequestBudget{MaxRequests: int(math.Ceil(perDay)), Window: "24h"})
+	}
+	return out
 }

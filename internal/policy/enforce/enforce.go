@@ -70,6 +70,9 @@ type Decision struct {
 	Source  string
 	RuleID  string
 	GrantID string
+	// Budget is the request budget of the rule that allowed the request, nil
+	// when that rule sets none.
+	Budget *policy.RequestBudget
 	// MaxTTL caps the lifetime of anything issued for the request; zero is no cap.
 	MaxTTL time.Duration
 	// Approval is what the request needs before it runs: "auto", "ask" or
@@ -303,6 +306,7 @@ func checkRules(p policy.Policy, req Request) (d Decision) {
 	d = Decision{Allow: pd.Allow, ApprovalRequired: pd.ApprovalRequired, Reason: pd.Reason, SafeFix: pd.SafeFix, Source: "rules"}
 	if pd.MatchedRule != nil {
 		d.RuleID = pd.MatchedRule.ID
+		d.Budget = pd.MatchedRule.Budget
 	}
 	return d
 }

@@ -211,9 +211,10 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// out-of-band approval mid-request. Denying with a distinct error code
 	// is the honest behavior for this call site — silently allowing would
 	// defeat the rule, and blocking the request would just be a hang.
+	var decision enforce.Decision
 	{
 		policyRuntime := string(policy.RuntimeGateway)
-		decision := s.decider().Decide(ctx, enforce.Request{
+		decision = s.decider().Decide(ctx, enforce.Request{
 			Actor:      t.Actor,
 			Connection: rt.Provider,
 			Action:     rt.Capability,
@@ -253,27 +254,50 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Step 6-budget: per-actor budget enforcement. CheckAndRecord is atomic
-	// (no TOCTOU between check and record); the actor identity comes from
-	// the verified JWT claim, never from a client-controlled header. Denials
-	// return a value-free receipt with an HMAC'd actor ID.
+	// Step 6-budget: request budgets. CheckAndRecord is atomic (no TOCTOU
+	// between check and record) and counts one request against every limit
+	// that applies, or none; the actor comes from the verified JWT claim,
+	// never from a client-controlled header. A denial returns a value-free
+	// receipt with an HMAC'd actor ID and says when to retry.
 	if s.budget != nil {
-		if budgetErr := s.budget.CheckAndRecord(ctx, t.Actor, rt.Capability, 1); budgetErr != nil {
-			receipt := budget.BudgetDenialReceipt{
-				ActorHMAC:  budget.HashActor(s.actorHashKey, t.Actor),
-				Capability: rt.Capability,
-				LimitType:  "request_budget",
+		if limits := s.budgetLimits(t.Actor, rt.Provider, decision); len(limits) > 0 {
+			if budgetErr := s.budget.CheckAndRecord(ctx, limits...); budgetErr != nil {
+				var exceeded *budget.ExceededError
+				if !errors.As(budgetErr, &exceeded) {
+					writeError(w, http.StatusServiceUnavailable, "budget_unavailable", "request budgets cannot be checked, so the request is refused")
+					s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
+						"error":      "budget_unavailable",
+						"capability": rt.Capability,
+					})
+					outcome = audit.OutcomeDenied
+					return
+				}
+				actorHMAC := budget.HashActor(s.actorHashKey, t.Actor)
+				window := windowString(exceeded.Limit.Window)
+				receipt := budget.BudgetDenialReceipt{
+					ActorHMAC:         actorHMAC,
+					Capability:        rt.Capability,
+					LimitType:         "request_budget",
+					Limit:             exceeded.Limit.Max,
+					Window:            window,
+					RetryAfterSeconds: int(exceeded.RetryAfter / time.Second),
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Retry-After", retryAfterHeader(exceeded.RetryAfter))
+				w.WriteHeader(http.StatusTooManyRequests)
+				rb, _ := json.Marshal(receipt)
+				_, _ = w.Write(rb)
+				s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
+					"error":      "budget_exceeded",
+					"capability": rt.Capability,
+					"actor_hmac": actorHMAC,
+					"connection": rt.Provider,
+					"limit":      exceeded.Limit.Max,
+					"window":     window,
+				})
+				outcome = audit.OutcomeDenied
+				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusTooManyRequests)
-			rb, _ := json.Marshal(receipt)
-			_, _ = w.Write(rb)
-			s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
-				"error":      "budget_exceeded",
-				"capability": rt.Capability,
-			})
-			outcome = audit.OutcomeDenied
-			return
 		}
 	}
 

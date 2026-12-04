@@ -8,6 +8,10 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,90 +19,255 @@ import (
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/policy"
 )
 
-// budgetTestServer starts a gateway with a per-actor budget of limit requests
-// per hour and returns the port and a shutdown func.
-func budgetTestServer(t *testing.T, key []byte, storePath string, limit float64) (port int, cancel context.CancelFunc) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	counter := budget.NewInMemoryBudgetCounter(ctx, budget.BudgetPolicy{
-		SpendPerHour: limit,
-	})
-	port = freePort(t)
-	srv, err := gateway.New(gateway.ServerOptions{
-		Bind:           fmt.Sprintf("127.0.0.1:%d", port),
-		SigningKey:     key,
-		ApprovalsDir:   filepath.Dir(storePath) + "/approvals",
-		TokenStorePath: storePath,
-		Env:            llmcontext.DefaultLookup,
-		Budget:         counter,
-	})
-	if err != nil {
-		cancel()
-		t.Fatalf("New: %v", err)
+// budgetEnv is an environment whose gateway state lives under dir.
+func budgetEnv(dir string) llmcontext.Lookup {
+	return func(k string) string {
+		if k == "KEYLATCH_GATEWAY_DIR" {
+			return dir
+		}
+		return llmcontext.DefaultLookup(k)
 	}
-	go srv.Serve(ctx) //nolint:errcheck
-	time.Sleep(100 * time.Millisecond)
-	return port, cancel
 }
 
-// TestHandler_Budget_DeniesOverLimit verifies that requests beyond the
-// configured per-actor budget are rejected with 429 and a value-free denial
-// receipt, while requests within budget pass the gate.
-func TestHandler_Budget_DeniesOverLimit(t *testing.T) {
-	key := make([]byte, 32)
-	rand.Read(key)
-	dir := t.TempDir()
-	storePath := filepath.Join(dir, "tokens.json")
+// budgetPolicy allows every request and gives the rule that allows them a
+// budget of max requests per window.
+func budgetPolicy(t *testing.T, max int, window string) string {
+	t.Helper()
+	return writeTestPolicy(t, policy.Policy{
+		SchemaVersion: policy.SchemaVersion,
+		Mode:          policy.ModeEnforcing,
+		DefaultDeny:   true,
+		Rules: []policy.Rule{{
+			ID: "budgeted", Actor: "*", Connections: []string{"*"}, Capabilities: []string{"*"},
+			Budget: &policy.RequestBudget{MaxRequests: max, Window: window},
+		}},
+	})
+}
 
+type budgetFixture struct {
+	key       []byte
+	storePath string
+	stateDir  string
+	policy    string
+	jwt       string
+}
+
+func newBudgetFixture(t *testing.T, max int, window string) budgetFixture {
+	t.Helper()
+	key := make([]byte, 32)
+	rand.Read(key) //nolint:errcheck
+	dir := t.TempDir()
+	f := budgetFixture{key: key, storePath: filepath.Join(dir, "tokens.json"), stateDir: filepath.Join(dir, "state"), policy: budgetPolicy(t, max, window)}
 	jwtStr, _, err := token.Mint(token.TokenSpec{
 		Actor:        "budget-actor",
 		Capabilities: []string{"openrouter.chat.completion"},
-		TTL:          1 * time.Hour,
+		TTL:          time.Hour,
 		SigningKey:   key,
-		StorePath:    storePath,
+		StorePath:    f.storePath,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.jwt = jwtStr
+	return f
+}
 
-	port, cancel := budgetTestServer(t, key, storePath, 2)
-	defer cancel()
+// start runs a gateway on the fixture's state and policy; stop shuts it down
+// and waits until it has flushed its counters.
+func (f budgetFixture) start(t *testing.T, defaults ...policy.RequestBudget) (port int, stop func()) {
+	t.Helper()
+	port = freePort(t)
+	srv, err := gateway.New(gateway.ServerOptions{
+		Bind:           fmt.Sprintf("127.0.0.1:%d", port),
+		SigningKey:     f.key,
+		ApprovalsDir:   filepath.Dir(f.storePath) + "/approvals",
+		TokenStorePath: f.storePath,
+		Env:            budgetEnv(f.stateDir),
+		PolicyPath:     f.policy,
+		DefaultBudgets: defaults,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = srv.Serve(ctx); close(done) }()
+	time.Sleep(100 * time.Millisecond)
+	return port, func() { cancel(); <-done }
+}
 
-	// First two requests must pass the budget gate (they may fail later in
-	// the chain — vault/exchange — but never with 429).
+// TestHandler_Budget_DeniesOverLimit verifies that requests beyond the
+// rule's budget are rejected with 429, a Retry-After and a value-free denial
+// receipt, while requests within budget pass the gate.
+func TestHandler_Budget_DeniesOverLimit(t *testing.T) {
+	f := newBudgetFixture(t, 2, "1h")
+	port, stop := f.start(t)
+	defer stop()
+
 	for i := 0; i < 2; i++ {
-		resp := doGatewayRequest(t, port, jwtStr, "/api/openrouter/chat.completion", "{}")
+		resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusTooManyRequests {
 			t.Fatalf("request %d: unexpected 429 within budget", i+1)
 		}
 	}
 
-	// Third request exceeds the 2/hour budget.
-	resp := doGatewayRequest(t, port, jwtStr, "/api/openrouter/chat.completion", "{}")
+	resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 over budget, got %d", resp.StatusCode)
 	}
+	assertBudgetReceipt(t, resp, 2, "1h")
+}
 
+func assertBudgetReceipt(t *testing.T, resp *http.Response, limit int, window string) {
+	t.Helper()
+	ra, err := strconv.Atoi(resp.Header.Get("Retry-After"))
+	if err != nil || ra < 1 || ra > 86400 {
+		t.Errorf("Retry-After = %q, want whole seconds in 1..86400", resp.Header.Get("Retry-After"))
+	}
 	body, _ := io.ReadAll(resp.Body)
 	var receipt budget.BudgetDenialReceipt
 	if err := json.Unmarshal(body, &receipt); err != nil {
 		t.Fatalf("denial receipt must be valid JSON: %v (body: %s)", err, body)
 	}
-	if receipt.ActorHMAC == "" {
-		t.Error("denial receipt must carry an HMAC'd actor ID")
+	if receipt.ActorHMAC == "" || receipt.ActorHMAC == "budget-actor" || strings.Contains(string(body), "budget-actor") {
+		t.Errorf("receipt must carry an HMAC'd actor and never the raw one: %s", body)
 	}
-	if receipt.ActorHMAC == "budget-actor" {
-		t.Error("denial receipt must not leak the raw actor ID")
+	if receipt.Capability != "openrouter.chat.completion" || receipt.LimitType != "request_budget" {
+		t.Errorf("receipt = %+v", receipt)
 	}
-	if receipt.Capability != "openrouter.chat.completion" {
-		t.Errorf("receipt capability = %q", receipt.Capability)
+	if receipt.Limit != limit || receipt.Window != window || receipt.RetryAfterSeconds != ra {
+		t.Errorf("receipt limit/window/retry = %d/%q/%d, want %d/%q/%d", receipt.Limit, receipt.Window, receipt.RetryAfterSeconds, limit, window, ra)
 	}
-	if receipt.LimitType != "request_budget" {
-		t.Errorf("receipt limit_type = %q", receipt.LimitType)
+}
+
+// TestHandler_Budget_SurvivesRestart records the budget's worth of requests,
+// restarts the gateway on the same state, and requires the next one refused.
+func TestHandler_Budget_SurvivesRestart(t *testing.T) {
+	f := newBudgetFixture(t, 3, "1h")
+	port, stop := f.start(t)
+	for i := 0; i < 3; i++ {
+		resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			t.Fatalf("request %d: 429 within budget", i+1)
+		}
+	}
+	stop()
+
+	port, stop = f.start(t)
+	defer stop()
+	resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("a restart must not reset the budget: got %d", resp.StatusCode)
+	}
+	assertBudgetReceipt(t, resp, 3, "1h")
+}
+
+// TestHandler_Budget_ConcurrentRequestsNeverOvershoot fires many requests at
+// one actor and connection and requires exactly max to pass the gate.
+func TestHandler_Budget_ConcurrentRequestsNeverOvershoot(t *testing.T) {
+	const max, callers = 10, 60
+	f := newBudgetFixture(t, max, "1h")
+	port, stop := f.start(t)
+	defer stop()
+
+	var passed, refused atomic.Int64
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests {
+				refused.Add(1)
+			} else {
+				passed.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if passed.Load() != max || refused.Load() != callers-max {
+		t.Fatalf("passed %d refused %d, want %d and %d", passed.Load(), refused.Load(), max, callers-max)
+	}
+}
+
+// TestHandler_Budget_DefaultsApplyPerActor checks the operator-wide default
+// is enforced on the same persistent counter when no rule sets a budget.
+func TestHandler_Budget_DefaultsApplyPerActor(t *testing.T) {
+	f := newBudgetFixture(t, 1000, "1h")
+	port, stop := f.start(t, policy.RequestBudget{MaxRequests: 1, Window: "24h"})
+	defer stop()
+	resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		t.Fatal("first request must pass")
+	}
+	resp = doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("default budget not enforced: %d", resp.StatusCode)
+	}
+	assertBudgetReceipt(t, resp, 1, "24h")
+}
+
+// TestGatewayNew_BudgetStateInUseFails verifies a second gateway on the same
+// state is refused rather than counting on its own.
+func TestGatewayNew_BudgetStateInUseFails(t *testing.T) {
+	f := newBudgetFixture(t, 1, "1h")
+	_, stop := f.start(t)
+	defer stop()
+	_, err := gateway.New(gateway.ServerOptions{
+		Bind: "127.0.0.1:0", SigningKey: f.key, TokenStorePath: f.storePath,
+		Env: budgetEnv(f.stateDir), PolicyPath: f.policy,
+	})
+	if err == nil || !strings.Contains(err.Error(), "in use by another keylatch process") {
+		t.Fatalf("want in-use error, got %v", err)
+	}
+}
+
+// TestGatewayNew_InjectedCounter keeps the injection point for tests.
+func TestGatewayNew_InjectedCounter(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key) //nolint:errcheck
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "tokens.json")
+	jwtStr, _, err := token.Mint(token.TokenSpec{Actor: "budget-actor", Capabilities: []string{"openrouter.chat.completion"}, TTL: time.Hour, SigningKey: key, StorePath: storePath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter, err := budget.Open(filepath.Join(dir, "b"), budget.Options{Retention: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer counter.Close() //nolint:errcheck
+	port := freePort(t)
+	srv, err := gateway.New(gateway.ServerOptions{
+		Bind: fmt.Sprintf("127.0.0.1:%d", port), SigningKey: key, ApprovalsDir: dir + "/approvals",
+		TokenStorePath: storePath, Env: llmcontext.DefaultLookup, Budget: counter,
+		DefaultBudgets: []policy.RequestBudget{{MaxRequests: 1, Window: "1h"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Serve(ctx) //nolint:errcheck
+	time.Sleep(100 * time.Millisecond)
+	doGatewayRequest(t, port, jwtStr, "/api/openrouter/chat.completion", "{}").Body.Close()
+	resp := doGatewayRequest(t, port, jwtStr, "/api/openrouter/chat.completion", "{}")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("injected counter not used: %d", resp.StatusCode)
 	}
 }
 

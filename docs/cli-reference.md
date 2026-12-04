@@ -1323,8 +1323,8 @@ an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--backend-credential` |  | &lt;cred-name&gt;=&lt;ENV_VAR&gt;, repeatable: export the systemd credential &lt;cred-name&gt; from $CREDENTIALS_DIRECTORY as ENV_VAR (a variable a backend reads a secret from) before the backend opens |
-| `--budget-per-day` |  | per-actor request budget per day (in-memory; resets on gateway restart; 0 = disabled) |
-| `--budget-per-hour` |  | per-actor request budget per hour (in-memory; resets on gateway restart; 0 = disabled) |
+| `--budget-per-day` |  | most requests one actor may make through the gateway in any 24 hours, kept across restarts; policy rules can set their own per-connection budget (0 = no default) |
+| `--budget-per-hour` |  | most requests one actor may make through the gateway in any hour, kept across restarts; policy rules can set their own per-connection budget (0 = no default) |
 | `--detach` |  | run gateway as a background process |
 | `--force` |  | when the gateway appears to be running, verify process identity and recover from a stale PID file if it doesn't match a keylatch process |
 | `--no-audit` |  | start without an audit log (needs a human at the terminal; foreground only) |

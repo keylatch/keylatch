@@ -1,43 +1,64 @@
-// Package budget implements per-actor spend and action rate limits.
+// Package budget limits how many requests an actor may make through a
+// connection in a sliding window, and keeps the count across restarts.
 package budget
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 )
 
-// ErrBudgetExceeded is returned when a limit is exceeded.
-var ErrBudgetExceeded = errors.New("budget: limit exceeded for this actor/capability")
+// ErrBudgetExceeded is returned when a request would pass a limit.
+var ErrBudgetExceeded = errors.New("budget: request limit exceeded")
 
-// BudgetPolicy defines limits for a given actor/capability combination.
-type BudgetPolicy struct {
-	SpendPerHour         float64
-	SpendPerDay          float64
-	EmailSendsPerHour    int
-	SlackMessagesPerHour int
-	DNSMutationsPerDay   int
-	AWSActionCount       int
-	StripeRefundAmount   float64
-	DownloadBytesLimit   int64
+// Key identifies what a limit is counted for: one actor using one connection
+// under one rule. Rule is the id of the policy rule that carries the limit, or
+// a name the operator-wide defaults use.
+type Key struct {
+	Actor      string
+	Connection string
+	Rule       string
 }
 
-// BudgetCounter is the interface for checking and recording budget usage.
+// Limit allows Max requests in any sliding window of Window.
+type Limit struct {
+	Key    Key
+	Max    int
+	Window time.Duration
+}
+
+// ExceededError says which limit a request passed and how long until a slot
+// frees. It matches ErrBudgetExceeded.
+type ExceededError struct {
+	Limit Limit
+	// RetryAfter is when the oldest counted request leaves the window,
+	// rounded up to whole seconds and never below one second.
+	RetryAfter time.Duration
+}
+
+func (e *ExceededError) Error() string {
+	return fmt.Sprintf("budget: %d requests per %s exceeded; retry in %s", e.Limit.Max, e.Limit.Window, e.RetryAfter)
+}
+
+// Is makes errors.Is(err, ErrBudgetExceeded) true.
+func (e *ExceededError) Is(target error) bool { return target == ErrBudgetExceeded }
+
+// BudgetCounter is what the gateway asks before it serves a request.
 type BudgetCounter interface {
-	// CheckAndRecord atomically checks the budget and records usage in one locked
-	// operation, eliminating the TOCTOU race between separate Check + Record calls.
-	CheckAndRecord(ctx context.Context, actor, capability string, amount float64) error
-	// Check is a read-only query — use for status display only, not enforcement.
-	Check(ctx context.Context, actor, capability string, amount float64) error
-	// Record increments the usage counter. Prefer CheckAndRecord for enforcement.
-	Record(ctx context.Context, actor, capability string, amount float64) error
+	// CheckAndRecord counts one request against every limit, all or none: when
+	// any limit is full it records nothing and returns an *ExceededError.
+	// Concurrent calls never let more than Max requests through a window.
+	CheckAndRecord(ctx context.Context, limits ...Limit) error
 }
 
 // BudgetDenialReceipt is the value-free receipt returned on budget denial.
-// actor_hmac contains the HMAC'd actor ID — never the raw ID.
+// actor_hmac contains the HMAC'd actor ID, never the raw ID.
 type BudgetDenialReceipt struct {
-	ActorHMAC    string  `json:"actor_hmac"`
-	Capability   string  `json:"capability"`
-	LimitType    string  `json:"limit_type"`
-	LimitValue   float64 `json:"limit_value,omitempty"`
-	CurrentValue float64 `json:"current_value,omitempty"`
+	ActorHMAC         string `json:"actor_hmac"`
+	Capability        string `json:"capability"`
+	LimitType         string `json:"limit_type"`
+	Limit             int    `json:"limit"`
+	Window            string `json:"window"`
+	RetryAfterSeconds int    `json:"retry_after_seconds"`
 }
