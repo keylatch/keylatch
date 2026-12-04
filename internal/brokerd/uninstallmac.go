@@ -119,9 +119,12 @@ func waitUnloaded(ctx context.Context, run Runner, labels []string) error {
 	}
 }
 
-// macServiceAccountName is an account a service the broker's CLI created has:
-// the prefix and a name the enrolment accepts.
-var macServiceAccountName = regexp.MustCompile(`^` + macServiceAccountPrefix + `[a-z][a-z0-9_]{0,22}$`)
+// serviceOfAccount is the service an account was created for, by the rule the
+// enrolment names accounts by (MacServiceAccount of a name MacServiceName accepts).
+func serviceOfAccount(account string) (name string, ok bool) {
+	name, found := strings.CutPrefix(account, macServiceAccountPrefix)
+	return name, found && macServiceNamePattern.MatchString(name)
+}
 
 // RemoveMacServices removes every service the broker's CLI created: it unloads the
 // job, waits for that, removes the property list under root, and deletes the
@@ -134,19 +137,18 @@ func RemoveMacServices(ctx context.Context, run Runner, root string, out io.Writ
 		return fmt.Errorf("list the accounts: %w", err)
 	}
 	var errs []error
+	// `dscl . -list /Users` prints one name to a line.
 	for _, line := range strings.Split(string(list), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 0 || !strings.HasPrefix(f[0], macServiceAccountPrefix) {
+		account := strings.TrimSpace(line)
+		if !strings.HasPrefix(account, macServiceAccountPrefix) {
 			continue
 		}
-		// A listing is a name and a number: a name with a space in it is not one
-		// a service was created with, whatever it starts with.
-		account := f[0]
-		if len(f) != 2 || !macServiceAccountName.MatchString(account) {
-			fmt.Fprintf(out, "leaving %q alone: it is not the name of an account a service was created with\n", strings.TrimSpace(line))
+		name, ok := serviceOfAccount(account)
+		if !ok {
+			fmt.Fprintf(out, "leaving %q alone: it is not the name of an account a service was created with\n", account)
 			continue
 		}
-		errs = append(errs, removeMacService(ctx, run, root, strings.TrimPrefix(account, macServiceAccountPrefix)))
+		errs = append(errs, removeMacService(ctx, run, root, name))
 	}
 	return errors.Join(errs...)
 }

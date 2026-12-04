@@ -361,6 +361,7 @@ func runServiceUninstall(t *testing.T, b *brokertest.Broker) {
 		t.Fatal(err)
 	}
 	res := b.Privileged(t, "/usr/bin/env", "KEYLATCH_TEST_SERVICE_UNINSTALL=1", exe, "-test.run=^TestServiceUninstallAsRoot$")
+	t.Logf("the service uninstall printed:\n%s", res.Output())
 	if res.Code != 0 {
 		t.Errorf("the service uninstall exited %d:\n%s", res.Code, res.Output())
 	}

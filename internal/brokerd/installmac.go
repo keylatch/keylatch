@@ -39,6 +39,9 @@ const (
 	// macBrokerSocket is the socket the broker's job owns, made by launchd in
 	// /var/run, which only root can write.
 	macBrokerSocket = "/var/run/dev.keylatch.broker.sock"
+	// macSecurity is the tool the installer defines and removes the presence right
+	// with, and reads the broker's root from the System keychain with.
+	macSecurity = "/usr/bin/security"
 	// macSandboxSocket is the socket the sandbox helper's job owns.
 	macSandboxSocket = "/var/run/dev.keylatch.sandbox.sock"
 	// macBrokerGIDToken stands for the broker account's group in the sandbox

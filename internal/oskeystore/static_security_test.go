@@ -18,6 +18,7 @@ var securityToolExemptions = map[string]string{
 	"internal/doctor/checks_presence_right.go":  "`security authorizationdb read` reads the presence right, no secret values",
 	"internal/brokerd/presence_authz_darwin.go": "`security authorizationdb read` reads the presence right, no secret values",
 	"internal/brokerd/installmac.go":            "broker root in the System keychain, outside the user keychain store",
+	"tests/broker/brokertest/uninstall.go":      "the broker suite's teardown removes the presence right (`authorizationdb remove`) and the broker's own root item in the System keychain, on a host it installed the broker on; no user secret is read",
 }
 
 func TestNoSecurityToolOutsideExemptions(t *testing.T) {
