@@ -1487,10 +1487,11 @@ func TestContainedRunNamesTheCallersFilesByPath(t *testing.T) {
 
 	res := w.runRaw(req, nil)
 	require.True(t, res.first.OK, res.first.Error)
-	assert.Contains(t, res.stderr, "not scanned for the credential", "the caller is told the scan was not made: the sandbox reported none")
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode, "a launcher that ran and reported no scan is treated as a leak it may hide")
+	assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
 	exited := w.events(audit.ActionRunExited)
 	require.Len(t, exited, 1)
-	assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"], "and so is the audit trail")
+	assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"], "and so is the audit trail")
 	spec := w.launcher.spec()
 	assert.Equal(t, filepath.Join(home, "proj"), spec.Project, "the project is cleaned and named, not resolved: it does not exist here")
 	assert.NotNil(t, spec.Caller, "the launcher gets the caller's connection")
@@ -1598,20 +1599,80 @@ func TestContainedRunFlagsADecoyTheCallersScanFound(t *testing.T) {
 }
 
 func TestContainedRunSaysWhenTheCallersScanCouldNotLook(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+		c.scan = &redactor.LeadReport{Unavailable: "open /p: permission denied"}
+		c.finish(0)
+	}
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.True(t, res.final.OK, "a project nothing could be read of is a warning, not a leak: %s", res.final.Error)
+	assert.Contains(t, res.stderr, "not scanned for the credential")
+	assert.Contains(t, res.stderr, "permission denied")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"])
+}
+
+// A scan that did not cover what the run wrote is what a hostile child can cause
+// by writing a great deal, so it is treated as the leak it may be hiding.
+func TestContainedRunTreatsAnIncompleteScanAsALeak(t *testing.T) {
 	for name, rep := range map[string]*redactor.LeadReport{
-		"an unreadable project": {Unavailable: "open /p: permission denied"},
-		"a scan that stopped":   {Incomplete: true},
-		"no report":             nil,
+		"a scan that stopped":  {Incomplete: true},
+		"no report":            nil,
+		"too many files named": {Unscanned: make([]string, redactor.MaxUnscanned+1)},
+		"too many hits":        {Hits: make([]redactor.LeadHit, 513)},
+		"too long a candidate": {Hits: []redactor.LeadHit{{Path: "a", Data: make([]byte, 1<<20)}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, project := callerScanWorld(t)
 			w.launcher.script = func(_ contained.Spec, c *fakeChild) { c.scan = rep; c.finish(0) }
 			res := w.runRaw(w.scanRequest(project), nil)
-			assert.True(t, res.final.OK, "the run itself ended well: %s", res.final.Error)
-			assert.Contains(t, res.stderr, "not scanned for the credential")
+			assert.False(t, res.final.OK)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
 			exited := w.events(audit.ActionRunExited)
 			require.Len(t, exited, 1)
-			assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"])
+			assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+			assert.Equal(t, "scan_incomplete", exited[0].Extra["reason"])
+		})
+	}
+}
+
+// What the scan held is confirmed before it is called short.
+func TestContainedRunConfirmsWhatAnIncompleteScanHeld(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = func(spec contained.Spec, c *fakeChild) {
+		before, _ := redactor.TakeSnapshot(spec.Project)
+		_ = os.WriteFile(filepath.Join(spec.Project, "dump.txt"), []byte(containedSecret), 0o600)
+		rep := redactor.LeadScan(*spec.Scan, before)
+		rep.Incomplete = true
+		c.scan = &rep
+		c.finish(0)
+	}
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.Contains(t, res.final.Error, "dump.txt", "the leak is reported, not only the shortfall")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+}
+
+// A report is the launcher's word, and the launcher is a process of the user: a
+// candidate counts only where the plan says a value starts, so a report of
+// guesses is no oracle for the broker's values.
+func TestContainedRunConfirmsOnlyWhereTheValueStartsAndTheTagFits(t *testing.T) {
+	for name, hit := range map[string]redactor.LeadHit{
+		"the value inside the bytes, not at their start": {Path: "a.txt", Data: []byte("xx" + containedSecret)},
+		"a guess":                     {Path: "a.txt", Data: []byte("guess-0123456789abcdefghijklmnop")},
+		"the value after other bytes": {Path: "a.txt", Data: []byte("pre-" + containedSecret)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, project := callerScanWorld(t)
+			w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+				c.scan = &redactor.LeadReport{Hits: []redactor.LeadHit{hit}}
+				c.finish(0)
+			}
+			res := w.runRaw(w.scanRequest(project), nil)
+			assert.True(t, res.final.OK, "nothing was confirmed: %s", res.final.Error)
 		})
 	}
 }

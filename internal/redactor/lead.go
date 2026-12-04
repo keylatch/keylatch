@@ -31,6 +31,10 @@ const (
 	// covered whole.
 	LeadLen = 16
 
+	// MaxUnscanned bounds how many changed files too large to read a report names;
+	// more make the scan incomplete.
+	MaxUnscanned = 64
+
 	// maxTake bounds the bytes returned with a candidate, which is the longest
 	// variant of the plan; a plan with a longer one is refused.
 	maxTake = 32 << 10
@@ -132,6 +136,40 @@ func (p LeadPlan) Valid() error {
 		}
 	}
 	return nil
+}
+
+// Confirm reports whether data, which a scan returned for a candidate, carries a
+// value of m where the plan says it should: a window of the plan's length with a
+// tag of the plan starts at the position the value starts at. A hit in a file's
+// content starts at offset 0; one in a file's name may start anywhere in the
+// name. A report that does not satisfy this is not evidence of the value, and a
+// holder that compared it freely would answer whether a guess is the value.
+func (p LeadPlan) Confirm(m *Matcher, data []byte, anywhere bool) bool {
+	last := 0
+	if anywhere {
+		last = len(data) - 1
+	}
+	for i := 0; i <= last && i < len(data); i++ {
+		if p.hasTagAt(data[i:]) && m.StartsWith(data[i:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p LeadPlan) hasTagAt(window []byte) bool {
+	for _, w := range p.Windows {
+		if len(window) < w.Len {
+			continue
+		}
+		t := leadTag(p.Base, window[:w.Len])
+		for _, have := range w.Tags {
+			if have == t {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Empty reports whether the plan looks for nothing.
@@ -246,11 +284,11 @@ func LeadScan(plan LeadPlan, before *Snapshot) LeadReport {
 		}
 		rel = filepath.ToSlash(rel)
 		add := func(h LeadHit) bool {
-			if len(rep.Hits) >= plan.MaxCandidates || total+len(h.Data) > plan.MaxBytes {
+			if len(rep.Hits) >= plan.MaxCandidates || total+len(h.Data)+len(h.Path) > plan.MaxBytes {
 				rep.Incomplete = true
 				return false
 			}
-			total += len(h.Data)
+			total += len(h.Data) + len(h.Path)
 			rep.Hits = append(rep.Hits, h)
 			return true
 		}
@@ -261,6 +299,11 @@ func LeadScan(plan LeadPlan, before *Snapshot) LeadReport {
 			}
 		}
 		if info.Size() > maxScanSize {
+			if len(rep.Unscanned) >= MaxUnscanned || total+len(rel) > plan.MaxBytes {
+				rep.Incomplete = true
+				return nil
+			}
+			total += len(rel)
 			rep.Unscanned = append(rep.Unscanned, rel)
 			return nil
 		}

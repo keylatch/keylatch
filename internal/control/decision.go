@@ -36,9 +36,10 @@ type decision struct {
 	hosts      []string
 	runID      string
 	reason     string
-	// leakScanOff is set for a contained run whose project the daemon could not
-	// open, so files it wrote were not scanned for the value.
-	leakScanOff bool
+	// leakScan is set for a contained run whose files were not all scanned for
+	// the value: "unavailable" when the project could not be read, "incomplete"
+	// when the scan did not cover what the run wrote.
+	leakScan string
 	// sandbox is the digest of a contained run's plan; approvalID names the
 	// approval the decision waited on.
 	sandbox    string
