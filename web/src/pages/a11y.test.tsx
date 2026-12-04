@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
+import App from '@/App'
 import { AppShell } from '@/components/AppShell'
 import { SessionContext, type Session } from '@/lib/session'
 import { serveApi } from '@/test/server'
@@ -59,6 +60,22 @@ describe('accessibility: no axe violations', () => {
     await expectNoViolations()
   })
 
+  it('add-provider sheet: credential fields', async () => {
+    inShell(<Dashboard />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Select OpenRouter' }))
+    await screen.findByLabelText(/API Key/)
+    await expectNoViolations()
+  })
+
+  it('add-provider sheet: custom provider form', async () => {
+    inShell(<Dashboard />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    await userEvent.click(await screen.findByRole('button', { name: /Custom provider/ }))
+    await screen.findByLabelText(/Slug/)
+    await expectNoViolations()
+  })
+
   it('Connections', async () => {
     inShell(<Connections />, '/connections')
     await screen.findByRole('list', { name: 'Connected providers' })
@@ -70,6 +87,21 @@ describe('accessibility: no axe violations', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Actions for github' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
     await screen.findByText('Edit Connection')
+    await expectNoViolations()
+  })
+
+  it('Connections with the delete confirmation open', async () => {
+    inShell(<Connections />, '/connections')
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for github' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+    await screen.findByText('Delete Provider')
+    await expectNoViolations()
+  })
+
+  it('Status-only home', async () => {
+    serveApi({ '/api/status': { ok: true, scope: 'status-only', demo: false } })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Status' })
     await expectNoViolations()
   })
 

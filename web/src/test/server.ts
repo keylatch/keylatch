@@ -81,6 +81,7 @@ const routes: Record<string, unknown> = {
   '/api/backend/check': { ok: true, backend: 'file' },
   '/v1/connect': { ok: true },
   '/v1/backends': backends,
+  '/v1/providers/openrouter': { fields: [{ name: 'api_key', label: 'API Key', required: true }] },
   '/v1/providers': [
     { slug: 'openrouter', display_name: 'OpenRouter', category: 'llm' },
     { slug: 'github', display_name: 'GitHub', category: 'developer' },
