@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 	"github.com/keylatch/keylatch/internal/macright"
@@ -145,12 +149,11 @@ func TestMacInstallFreshHost(t *testing.T) {
 	if body := strings.ReplaceAll(string(sandbox), "\r\n", "\n"); strings.Contains(body, macBrokerGIDToken) || !strings.Contains(body, "<key>SockPathGroup</key>\n      <integer>303</integer>") {
 		t.Errorf("the sandbox helper's socket is not given to the broker's group:\n%s", body)
 	}
-	info, err := os.Stat(filepath.Join(in.Root, macStateDir, "run"))
-	if err != nil || !info.IsDir() {
-		t.Fatalf("run dir: %v", err)
-	}
 	state := filepath.Join(in.Root, macStateDir)
-	want := []string{state, filepath.Join(state, "run"), filepath.Join(state, "keys")}
+	if _, err := os.Stat(filepath.Join(state, "run")); err == nil {
+		t.Error("the state directory has a run directory, which the broker's account could use to replace the socket")
+	}
+	want := []string{state, filepath.Join(state, "keys")}
 	if !slices.Equal(owned, want) {
 		t.Fatalf("directories handed to the service account: %v, want %v", owned, want)
 	}
@@ -274,7 +277,12 @@ func TestMacInstallRefusals(t *testing.T) {
 		t.Fatalf("a failed enable = %v", err)
 	}
 
-	in = macInstaller(t, &scriptRunner{fail: map[string]error{"launchctl kickstart": errScript}}, &fakeStore{})
+	run = &scriptRunner{}
+	in = macInstaller(t, run, &fakeStore{exists: true})
+	if _, err := in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run.fail["launchctl kickstart"] = errScript
 	if _, err := in.Install(context.Background()); !errors.Is(err, errScript) {
 		t.Fatalf("a failed restart = %v", err)
 	}
@@ -457,6 +465,74 @@ func TestMacSandboxHelperIsOnDemandRootAndItsSocketIsTheBrokersGroups(t *testing
 			t.Errorf("sandbox helper plist sets %s: it must run as root and only on demand", banned)
 		}
 	}
+}
+
+// launchd makes the broker's socket in /var/run, where only root can write, and
+// hands it to the daemon: the property list names that socket and no other, the
+// log is outside any directory a socket is in, and the daemon is not told a path
+// to bind.
+func TestMacBrokerPlistHasLaunchdMakeTheSocket(t *testing.T) {
+	body, err := fs.ReadFile(macospkg.Files, MacBrokerLabel+".plist")
+	require.NoError(t, err)
+	list := string(body)
+	for _, want := range []string{
+		"<key>Sockets</key>", "<key>Listeners</key>",
+		"<string>" + macBrokerSocket + "</string>", "<key>SockPathMode</key>\n      <integer>438</integer>",
+		"<string>/var/db/keylatch/broker.log</string>",
+	} {
+		assert.Contains(t, strings.ReplaceAll(list, "\r\n", "\n"), want)
+	}
+	assert.NotContains(t, list, "--socket", "the daemon takes the socket launchd made")
+	assert.NotContains(t, list, "/var/db/keylatch/run", "no directory of the broker's account holds the socket or the log")
+}
+
+// A broker loaded from a property list that has changed is loaded again: launchd
+// keeps the sockets it read, so a restart would leave the daemon without the one
+// it now expects.
+func TestMacInstallReloadsABrokerWhoseListChanged(t *testing.T) {
+	run := &scriptRunner{}
+	in := macInstaller(t, run, &fakeStore{exists: true})
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(in.Root, macDaemonPlist), []byte("an earlier list"), 0o644))
+	run.calls = nil
+	res, err := in.Install(context.Background())
+	require.NoError(t, err)
+	assert.True(t, slices.Contains(res.Written, macDaemonPlist))
+	unload, load := -1, -1
+	for i, c := range run.calls {
+		switch {
+		case strings.HasPrefix(c, "launchctl bootout system/"+MacBrokerLabel):
+			unload = i
+		case strings.HasPrefix(c, "launchctl bootstrap system "+filepath.Join(in.Root, macDaemonPlist)):
+			load = i
+		}
+	}
+	assert.True(t, unload >= 0 && load > unload, "unloaded then loaded: %v", run.calls)
+	assert.False(t, run.called("launchctl kickstart -k system/"+MacBrokerLabel))
+}
+
+// An earlier install kept the socket and the log in a directory its account
+// owned. The log moves beside the state, and the directory, with whatever socket
+// is in it, goes.
+func TestMacInstallLeavesTheOldRunDirectory(t *testing.T) {
+	run := &scriptRunner{}
+	in := macInstaller(t, run, &fakeStore{exists: true})
+	old := filepath.Join(in.Root, macStateDir, "run")
+	require.NoError(t, os.MkdirAll(old, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "broker.log"), []byte("earlier log"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(old, "broker.sock"), nil, 0o600))
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	_, err = os.Stat(old)
+	assert.ErrorIs(t, err, fs.ErrNotExist, "the old run directory is gone")
+	log, err := os.ReadFile(filepath.Join(in.Root, macStateDir, "broker.log"))
+	require.NoError(t, err)
+	assert.Equal(t, "earlier log", string(log))
+}
+
+func TestMacUninstallRemovesTheBrokersSocket(t *testing.T) {
+	assert.Contains(t, MacUninstallCommands(), "rm -f "+macBrokerSocket)
 }
 
 func TestMacUninstallRemovesTheSandboxHelper(t *testing.T) {

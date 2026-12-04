@@ -24,3 +24,21 @@ func TestSandboxHelperIsWhereTheBrokerDials(t *testing.T) {
 	_, loopback := launcher.(contained.LoopbackLauncher)
 	assert.True(t, loopback, "the forwarder's listener is on loopback, so each run needs a port of its own")
 }
+
+// The daemon takes the socket launchd made, and the clients, the helper and the
+// property list name the same path.
+func TestBrokerSocketIsTheOneLaunchdMakes(t *testing.T) {
+	assert.Equal(t, macBrokerSocket, DefaultSocket)
+	assert.Equal(t, macBrokerSocket, paths.BrokerSocket(func(string) string { return "" }))
+	assert.Equal(t, macBrokerSocket, contained.BrokerSocket)
+	plist, err := macospkg.Files.ReadFile(MacBrokerLabel + ".plist")
+	require.NoError(t, err)
+	assert.Contains(t, string(plist), "<string>"+macBrokerSocket+"</string>")
+}
+
+// Where launchd did not start the daemon there is no socket of its to take, and
+// the daemon falls back to binding a path of its own.
+func TestLaunchdListenerIsAbsentOutsideLaunchd(t *testing.T) {
+	_, ok := launchdListener()
+	assert.False(t, ok)
+}

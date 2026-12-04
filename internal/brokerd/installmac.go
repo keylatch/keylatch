@@ -36,6 +36,9 @@ const (
 	macDaemonPlist  = "Library/LaunchDaemons/" + MacBrokerLabel + ".plist"
 	macAuthzPlist   = "Library/LaunchDaemons/" + MacAuthzLabel + ".plist"
 	macSandboxPlist = "Library/LaunchDaemons/" + MacSandboxLabel + ".plist"
+	// macBrokerSocket is the socket the broker's job owns, made by launchd in
+	// /var/run, which only root can write.
+	macBrokerSocket = "/var/run/dev.keylatch.broker.sock"
 	// macSandboxSocket is the socket the sandbox helper's job owns.
 	macSandboxSocket = "/var/run/dev.keylatch.sandbox.sock"
 	// macBrokerGIDToken stands for the broker account's group in the sandbox
@@ -99,15 +102,16 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 		return res, err
 	}
 	state := in.path(macStateDir)
-	for _, d := range []string{state, filepath.Join(state, "run")} {
-		if err := os.MkdirAll(d, 0o755); err != nil { //nolint:gosec // G301: users traverse run/ to reach the socket
-			return res, err
+	if err := os.MkdirAll(state, 0o755); err != nil { //nolint:gosec // G301: the state directory's own entries are private
+		return res, err
+	}
+	if in.Own != nil {
+		if err := in.Own(state); err != nil {
+			return res, fmt.Errorf("give %s to %s: %w", state, MacAccount, err)
 		}
-		if in.Own != nil {
-			if err := in.Own(d); err != nil {
-				return res, fmt.Errorf("give %s to %s: %w", d, MacAccount, err)
-			}
-		}
+	}
+	if err := in.leaveOldRunDir(state); err != nil {
+		return res, err
 	}
 	if err := in.migrateKeychainRoot(state, run); err != nil {
 		return res, err
@@ -156,17 +160,56 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	if err := in.loadSandboxHelper(run, slices.Contains(res.Written, macSandboxPlist)); err != nil {
 		return res, err
 	}
-	if _, err := run("launchctl", "print", "system/"+MacBrokerLabel); err != nil {
-		if _, err := run("launchctl", "bootstrap", "system", in.path(macDaemonPlist)); err != nil {
-			return res, fmt.Errorf("load the LaunchDaemon: %w", err)
-		}
-	} else if _, err := run("launchctl", "kickstart", "-k", "system/"+MacBrokerLabel); err != nil {
-		return res, fmt.Errorf("restart the LaunchDaemon: %w", err)
+	if err := in.loadBroker(run, slices.Contains(res.Written, macDaemonPlist)); err != nil {
+		return res, err
 	}
 	if _, err := run("launchctl", "enable", "system/"+MacBrokerLabel); err != nil {
 		return res, fmt.Errorf("enable the LaunchDaemon: %w", err)
 	}
 	return res, nil
+}
+
+// leaveOldRunDir moves an earlier install's layout out of the way: its socket
+// directory belonged to the broker's account, which could replace the socket in
+// it. The log goes beside the state, and the socket and the directory are
+// removed.
+func (in *MacInstaller) leaveOldRunDir(state string) error {
+	old := filepath.Join(state, "run")
+	if _, err := os.Lstat(old); err != nil {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(state, "broker.log")); err != nil {
+		if err := os.Rename(filepath.Join(old, "broker.log"), filepath.Join(state, "broker.log")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("move the broker's log out of %s: %w", old, err)
+		}
+	}
+	if err := os.RemoveAll(old); err != nil {
+		return fmt.Errorf("remove %s: %w", old, err)
+	}
+	return nil
+}
+
+// loadBroker registers the daemon's launchd job or restarts it. A job loaded from
+// a property list that has since changed is loaded again, because launchd keeps
+// the sockets it read.
+func (in *MacInstaller) loadBroker(run func(string, ...string) ([]byte, error), rewritten bool) error {
+	_, err := run("launchctl", "print", "system/"+MacBrokerLabel)
+	switch {
+	case err != nil:
+	case rewritten:
+		if _, err := run("launchctl", "bootout", "system/"+MacBrokerLabel); err != nil {
+			return fmt.Errorf("unload the LaunchDaemon: %w", err)
+		}
+	default:
+		if _, err := run("launchctl", "kickstart", "-k", "system/"+MacBrokerLabel); err != nil {
+			return fmt.Errorf("restart the LaunchDaemon: %w", err)
+		}
+		return nil
+	}
+	if _, err := run("launchctl", "bootstrap", "system", in.path(macDaemonPlist)); err != nil {
+		return fmt.Errorf("load the LaunchDaemon: %w", err)
+	}
+	return nil
 }
 
 // ensureAccount creates the _keylatch group and user unless they exist. Service
@@ -410,6 +453,7 @@ func MacUninstallCommands() []string {
 		"rm /" + macDaemonPlist,
 		"rm /" + macAuthzPlist,
 		"rm /" + macSandboxPlist,
+		"rm -f " + macBrokerSocket,
 		"rm -f " + macSandboxSocket,
 		macServicesUninstall,
 	}
