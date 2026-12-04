@@ -1,6 +1,8 @@
 // StepBackend — pick where Keylatch keeps your keys, then check that it works.
 import { useEffect } from "react";
 import { useBackend } from "@/stores/backend";
+import { Loading, ErrorState, EmptyState } from "@/components/state";
+import { StepHeading } from "./StepHeading";
 
 interface StepBackendProps {
   /** Called with the chosen backend once it is set up and the check passed. */
@@ -8,7 +10,7 @@ interface StepBackendProps {
 }
 
 export function StepBackend({ onNext }: StepBackendProps) {
-  const { options, check, loading, busy, error, load, choose } = useBackend();
+  const { options, check, loading, loaded, loadError, busy, error, load, choose } = useBackend();
 
   useEffect(() => {
     void load();
@@ -20,13 +22,13 @@ export function StepBackend({ onNext }: StepBackendProps) {
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-semibold text-foreground">Choose a Credential Backend</h2>
+      <StepHeading>Choose a Credential Backend</StepHeading>
       <p className="text-muted-foreground">Where should Keylatch store your secrets?</p>
 
-      {loading ? (
-        <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-          Loading backends…
-        </p>
+      {loading || !loaded ? (
+        <Loading label="Loading backends" inline />
+      ) : loadError !== null ? (
+        <ErrorState error={loadError} what="Could not load the backends" onRetry={() => void load()} />
       ) : (
         <div className="space-y-2">
           {options.map((b) => (
@@ -45,23 +47,19 @@ export function StepBackend({ onNext }: StepBackendProps) {
               {!b.available && b.install_hint && <p className="pl-1 text-xs text-muted-foreground">{b.install_hint}</p>}
             </div>
           ))}
-          {options.length === 0 && !error && (
-            <p className="text-sm text-muted-foreground">This build offers no vault backend.</p>
+          {options.length === 0 && (
+            <EmptyState title="No vault backend" description="This build offers no vault backend." />
           )}
         </div>
       )}
 
-      {busy && (
-        <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-          Setting up and checking the backend…
-        </p>
-      )}
+      {busy && <Loading label="Setting up and checking the backend" inline />}
       {check && !check.ok && (
         <p className="rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">
           The backend is set up but did not answer: {check.error ?? "unknown error"}
         </p>
       )}
-      {error && (
+      {error && loadError === null && (
         <p className="rounded-md bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 px-3 py-2 text-sm text-red-700 dark:text-red-300" role="alert">
           {error}
         </p>

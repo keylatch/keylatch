@@ -1,0 +1,154 @@
+import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, it, vi } from 'vitest'
+import type { ReactElement } from 'react'
+import { AppShell } from '@/components/AppShell'
+import { SessionContext, type Session } from '@/lib/session'
+import { serveApi } from '@/test/server'
+import { expectNoViolations } from '@/test/axe'
+import { Dashboard } from './Dashboard'
+import { Connections } from './Connections'
+import { ApprovalInbox } from './ApprovalInbox'
+import { Gateway } from './Gateway'
+import { Tokens } from './Tokens'
+import { AgentSetup } from './AgentSetup'
+import { Settings } from './Settings'
+import { Diagnostics } from './Diagnostics'
+import { FirstRun } from './wizard/FirstRun'
+
+class FakeEventSource {
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  addEventListener() {}
+  close() {}
+}
+
+const session: Session = { scope: 'token-minting', demo: false }
+
+function inShell(page: ReactElement, route = '/') {
+  return render(
+    <SessionContext.Provider value={session}>
+      <MemoryRouter initialEntries={[route]}>
+        <AppShell scope={session.scope}>{page}</AppShell>
+      </MemoryRouter>
+    </SessionContext.Provider>,
+  )
+}
+
+beforeEach(() => {
+  serveApi()
+  vi.stubGlobal('EventSource', FakeEventSource)
+})
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('accessibility: no axe violations', () => {
+  it('Dashboard', async () => {
+    inShell(<Dashboard />)
+    await screen.findByRole('heading', { name: 'Connections' })
+    await expectNoViolations()
+  })
+
+  it('Dashboard with the add-provider sheet open', async () => {
+    inShell(<Dashboard />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add connection' }))
+    await screen.findByRole('button', { name: 'Select OpenRouter' })
+    await expectNoViolations()
+  })
+
+  it('Connections', async () => {
+    inShell(<Connections />, '/connections')
+    await screen.findByRole('list', { name: 'Connected providers' })
+    await expectNoViolations()
+  })
+
+  it('Connections with the edit panel open', async () => {
+    inShell(<Connections />, '/connections')
+    await userEvent.click(await screen.findByRole('button', { name: 'Actions for github' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    await screen.findByText('Edit Connection')
+    await expectNoViolations()
+  })
+
+  it('Approvals', async () => {
+    inShell(<ApprovalInbox />, '/approvals')
+    await screen.findByLabelText('Requested operation')
+    await expectNoViolations()
+  })
+
+  it('Gateway', async () => {
+    inShell(<Gateway />, '/gateway')
+    await screen.findByText('Local File (encrypted)')
+    await screen.findByText('Stopped')
+    await expectNoViolations()
+  })
+
+  it('Tokens', async () => {
+    inShell(<Tokens />, '/tokens')
+    await screen.findByRole('button', { name: 'Revoke token for claude-code' })
+    await expectNoViolations()
+  })
+
+  it('Agent Setup', async () => {
+    inShell(<AgentSetup />, '/agent')
+    await screen.findByText(/keylatch run github/)
+    await expectNoViolations()
+  })
+
+  it('Settings', async () => {
+    inShell(<Settings />, '/settings')
+    await screen.findByText('Operating mode')
+    await expectNoViolations()
+  })
+
+  it('Settings with advanced mode on', async () => {
+    serveApi({ '/api/settings': { ...(await (await fetch('/api/settings')).json()), advanced_mode: true } })
+    inShell(<Settings />, '/settings')
+    await screen.findByText('Credential backend')
+    await screen.findByText('Credential reference sources')
+    await waitFor(() => expect(screen.queryByText(/Checking the password managers/)).toBeNull())
+    await expectNoViolations()
+  })
+
+  it('Diagnostics', async () => {
+    inShell(<Diagnostics />, '/diagnostics')
+    await screen.findByText('slow to answer')
+    await expectNoViolations()
+  })
+})
+
+describe('accessibility: first-run wizard steps', () => {
+  const next = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }))
+
+  it('every step', async () => {
+    render(
+      <SessionContext.Provider value={session}>
+        <MemoryRouter>
+          <FirstRun />
+        </MemoryRouter>
+      </SessionContext.Provider>,
+    )
+
+    await screen.findByRole('heading', { name: 'Welcome to Keylatch' })
+    await expectNoViolations()
+
+    await next('Get Started')
+    await screen.findByRole('button', { name: /Local File/ })
+    await expectNoViolations()
+
+    await next(/Local File/)
+    await screen.findByRole('heading', { name: 'Connect a Provider' })
+    await screen.findByRole('button', { name: /OpenRouter/ })
+    await expectNoViolations()
+
+    await next(/OpenRouter/)
+    await screen.findByLabelText(/API Key/)
+    await expectNoViolations()
+
+    await userEvent.type(screen.getByLabelText(/API Key/), 'test-key-value')
+    await next('Connect')
+  })
+})

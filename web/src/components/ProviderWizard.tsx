@@ -4,8 +4,6 @@
  * Step 1: pick a provider from the template catalogue
  * Step 2: configure per-field storage modes (direct / reference)
  * Sub-view: PM browse inline (browseState) — no second Sheet
- *
- * Implemented in .
  */
 
 import { useState, useEffect, useRef } from 'react'
@@ -23,6 +21,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '../lib/api'
+import { errorMessage } from '../lib/errors'
+import { useRequest } from '../lib/useRequest'
+import { Loading, ErrorState, EmptyState } from './state'
 import { useConnections } from '../stores/connections'
 import type { CreateConnectionPayload } from '../stores/connections'
 
@@ -74,8 +75,7 @@ interface ProviderWizardProps {
  */
 export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
   const [step, setStep] = useState(0)
-  const [providers, setProviders] = useState<ProviderTemplate[]>([])
-  const [search, setSearch] = useState('')
+    const [search, setSearch] = useState('')
   const [selectedProvider, setSelectedProvider] = useState<ProviderTemplate | null>(null)
   const [showCustomForm, setShowCustomForm] = useState(false)
   const [customName, setCustomName] = useState('')
@@ -85,7 +85,7 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
   const [connectionNameError, setConnectionNameError] = useState<string | null>(null)
   const [fields, setFields] = useState<FieldState[]>([])
   const [fieldsLoading, setFieldsLoading] = useState(false)
-  const [fieldsError, setFieldsError] = useState<string | null>(null)
+  const [fieldsError, setFieldsError] = useState<unknown>(null)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -108,32 +108,33 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
 
   const { createConnection } = useConnections()
 
-  // Fetch provider catalogue on mount.
-  useEffect(() => {
-    api.get<ProviderTemplate[]>('/v1/providers')
-      .then(setProviders)
-      .catch(() => {
-        // Fallback to empty list — user will see no options.
-      })
-  }, [])
+  // Provider catalogue, fetched on mount.
+  const catalogue = useRequest((signal) => api.get<ProviderTemplate[]>('/v1/providers', { signal }))
+  const providers = catalogue.status === 'ready' ? catalogue.data : []
 
-  // Fetch available password managers on mount.
+  // Password manager availability and advanced mode decide which field options are offered. When
+  // either cannot be read those options stay hidden and the form says so, rather than guessing.
+  const [optionsError, setOptionsError] = useState<unknown>(null)
+  const [optionsAttempt, setOptionsAttempt] = useState(0)
   useEffect(() => {
-    api.get<{ op: boolean; aws_sm: boolean; hashivault: boolean }>('/api/password-managers')
-      .then(setAvailablePMs)
-      .catch(() => {
-        // Default all false — Browse button hidden when we cannot determine availability.
+    const controller = new AbortController()
+    const { signal } = controller
+    setOptionsError(null)
+    Promise.all([
+      api.get<{ op: boolean; aws_sm: boolean; hashivault: boolean }>('/api/password-managers', { signal }),
+      api.get<{ advanced_mode: boolean }>('/api/settings', { signal }),
+    ])
+      .then(([managers, settings]) => {
+        if (signal.aborted) return
+        setAvailablePMs(managers)
+        setAdvancedMode(settings.advanced_mode ?? false)
       })
-  }, [])
-
-  // Fetch advanced_mode from settings on mount.
-  useEffect(() => {
-    api.get<{ advanced_mode: boolean }>('/api/settings')
-      .then((data) => setAdvancedMode(data.advanced_mode ?? false))
-      .catch(() => {
-        // Default false — reference mode link hidden when settings are unreachable.
+      .catch((err: unknown) => {
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        setOptionsError(err)
       })
-  }, [])
+    return () => controller.abort()
+  }, [optionsAttempt])
 
   const slugify = (s: string) =>
     s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63)
@@ -180,7 +181,7 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
       await createConnection(payload)
       await onSuccess()
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Failed to create connection')
+      setSubmitError(errorMessage(err, 'Failed to create connection'))
     } finally {
       setSubmitting(false)
     }
@@ -222,18 +223,10 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
           error: null,
         }))
       )
-    } catch {
-      setFieldsError('Failed to load field schema. Please try again.')
-      setFields([{
-        id: 'f0',
-        name: 'api_key',
-        label: 'API Key',
-        required: true,
-        mode: 'direct',
-        value: '',
-        uri: '',
-        error: null,
-      }])
+    } catch (err) {
+      // No stand-in field: a form for a credential the server did not describe would be a guess.
+      setFieldsError(err)
+      setFields([])
     } finally {
       setFieldsLoading(false)
     }
@@ -290,7 +283,7 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
       await createConnection(payload)
       await onSuccess()
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Failed to create connection')
+      setSubmitError(errorMessage(err, 'Failed to create connection'))
     } finally {
       setSubmitting(false)
     }
@@ -497,11 +490,12 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
           {/* Step 0: pick provider */}
           {!browseState && step === 0 && !showCustomForm && (
             <div data-testid="wizard-step-pick" className="flex flex-col gap-2 px-6 py-4">
-              {providers.length === 0 ? (
-                <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground" aria-busy="true">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary" />
-                  Loading providers…
-                </div>
+              {catalogue.status === 'loading' ? (
+                <Loading label="Loading providers" inline className="py-3" />
+              ) : catalogue.status === 'error' ? (
+                <ErrorState error={catalogue.error} what="Could not load the providers" onRetry={catalogue.reload} />
+              ) : providers.length === 0 ? (
+                <EmptyState title="No providers" description="This build offers no provider templates. Use a custom provider instead." />
               ) : (
                 <>
                   {/* Search */}
@@ -553,9 +547,9 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
 
                     return (
                       <>
-                        <ul className="flex flex-col gap-1.5" role="listbox" aria-label="Provider catalogue">
+                        <ul className="flex flex-col gap-1.5" aria-label="Provider catalogue">
                           {filtered.map((p) => (
-                            <li key={p.slug} role="option" aria-selected={selectedProvider?.slug === p.slug}>
+                            <li key={p.slug}>
                               <button
                                 type="button"
                                 className="w-full flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-3 text-left hover:bg-accent hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-colors"
@@ -642,17 +636,24 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
               <div className="border-t border-border" />
 
               {/* Field schema loading */}
-              {fieldsLoading && (
-                <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground" aria-busy="true">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary" />
-                  Loading field schema…
-                </div>
+              {fieldsLoading && <Loading label="Loading the credential fields" inline className="py-1" />}
+
+              {fieldsError !== null && (
+                <ErrorState
+                  error={fieldsError}
+                  what="Could not load the credential fields"
+                  compact
+                  onRetry={() => void handleSelectProvider(selectedProvider)}
+                />
               )}
 
-              {fieldsError && (
-                <div role="alert" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                  {fieldsError}
-                </div>
+              {optionsError !== null && (
+                <ErrorState
+                  error={optionsError}
+                  what="Could not check which password managers are available, so reference fields are hidden"
+                  compact
+                  onRetry={() => setOptionsAttempt((n) => n + 1)}
+                />
               )}
 
               {/* Credential fields */}
@@ -751,7 +752,7 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
             <Button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={submitting || fieldsLoading}
+              disabled={submitting || fieldsLoading || fields.length === 0}
               aria-busy={submitting || fieldsLoading}
               className="w-full"
             >

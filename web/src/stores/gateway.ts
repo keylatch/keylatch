@@ -18,6 +18,10 @@ export interface GatewayStatus {
 
 export interface UseGatewayReturn {
   status: GatewayStatus | null
+  /** True once the first status read has finished, whether or not it worked. */
+  loaded: boolean
+  /** The error the last status read threw; null when it worked. */
+  loadError: unknown
   /** The action in flight, so a page can disable both buttons while one runs. */
   busy: 'start' | 'stop' | null
   error: string | null
@@ -30,13 +34,20 @@ export function useGateway(): UseGatewayReturn {
   const [status, setStatus] = useState<GatewayStatus | null>(null)
   const [busy, setBusy] = useState<'start' | 'stop' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<unknown>(null)
 
   const refresh = useCallback(async () => {
+    setLoadError(null)
     try {
       setStatus(await api.get<GatewayStatus>('/api/gateway'))
       setError(null)
     } catch (err) {
+      setStatus(null)
       setError(errorMessage(err, 'Could not read the gateway status'))
+      setLoadError(err)
+    } finally {
+      setLoaded(true)
     }
   }, [])
 
@@ -57,5 +68,5 @@ export function useGateway(): UseGatewayReturn {
   const start = useCallback(() => act('start'), [act])
   const stop = useCallback(() => act('stop'), [act])
 
-  return { status, busy, error, refresh, start, stop }
+  return { status, loaded, loadError, busy, error, refresh, start, stop }
 }

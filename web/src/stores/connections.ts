@@ -6,6 +6,7 @@
 
 import { useState, useCallback } from 'react'
 import { api } from '../lib/api'
+import { errorMessage } from '../lib/errors'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -63,7 +64,11 @@ export interface FieldError {
 export interface UseConnectionsReturn {
   connections: ProviderConnection[]
   loading: boolean
+  /** True once a load has finished, so a page can tell "not loaded yet" from "no connections". */
+  loaded: boolean
   error: string | null
+  /** The error the last load threw, for a view that classifies it; null when the last load worked. */
+  loadError: unknown
   /** Reload the full connection list from the server. */
   refresh: () => Promise<void>
   /** Create a new connection. Throws ApiError on failure. */
@@ -84,16 +89,23 @@ export function useConnections(): UseConnectionsReturn {
   const [connections, setConnections] = useState<ProviderConnection[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<unknown>(null)
+  const [loaded, setLoaded] = useState(false)
 
   const refresh = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setLoadError(null)
     try {
       const data = await api.get<{ connections: ProviderConnection[] }>('/api/connections')
       setConnections(data.connections ?? [])
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load connections')
+      // A failed load leaves no list behind: the page shows the error, never the last known data.
+      setConnections([])
+      setError(errorMessage(err, 'Failed to load connections'))
+      setLoadError(err)
     } finally {
+      setLoaded(true)
       setLoading(false)
     }
   }, [])
@@ -121,7 +133,9 @@ export function useConnections(): UseConnectionsReturn {
   return {
     connections,
     loading,
+    loaded,
     error,
+    loadError,
     refresh,
     createConnection,
     updateConnection,

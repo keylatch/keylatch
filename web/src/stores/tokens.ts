@@ -39,6 +39,10 @@ export interface UseTokensReturn {
   capabilities: string[]
   issued: IssuedToken | null
   loading: boolean
+  /** True once a load has finished, so a page can tell "not loaded yet" from "no tokens". */
+  loaded: boolean
+  /** The error the last load threw; null when it worked. Action errors are in `error`. */
+  loadError: unknown
   /** True while waiting on the platform approval prompt. */
   issuing: boolean
   error: string | null
@@ -55,10 +59,12 @@ export function useTokens(): UseTokensReturn {
   const [loading, setLoading] = useState(false)
   const [issuing, setIssuing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<unknown>(null)
 
   const refresh = useCallback(async () => {
     setLoading(true)
-    setError(null)
+    setLoadError(null)
     try {
       const [list, caps] = await Promise.all([
         api.get<{ tokens: TokenInfo[] }>('/api/gateway/tokens'),
@@ -67,8 +73,12 @@ export function useTokens(): UseTokensReturn {
       setTokens(list.tokens ?? [])
       setCapabilities(caps.capabilities ?? [])
     } catch (err) {
-      setError(errorMessage(err, 'Could not load the tokens'))
+      // A failed load leaves no lists behind: the page shows the error, never the last known tokens.
+      setTokens([])
+      setCapabilities([])
+      setLoadError(err)
     } finally {
+      setLoaded(true)
       setLoading(false)
     }
   }, [])
@@ -111,7 +121,7 @@ export function useTokens(): UseTokensReturn {
 
   const dismissIssued = useCallback(() => setIssued(null), [])
 
-  return { tokens, capabilities, issued, loading, issuing, error, refresh, issue, revoke, dismissIssued }
+  return { tokens, capabilities, issued, loading, loaded, loadError, issuing, error, refresh, issue, revoke, dismissIssued }
 }
 
 /** Agent settings as shell exports. Values are single-quoted, so a token or URL cannot inject commands. */

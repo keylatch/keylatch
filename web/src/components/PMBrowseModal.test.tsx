@@ -58,7 +58,7 @@ describe('PMBrowseModal — unauthenticated', () => {
   it('does NOT render an item list when unauthenticated', async () => {
     render(<PMBrowseModal pm="op" onSelect={vi.fn()} onClose={vi.fn()} />)
     await waitFor(() => {
-      expect(screen.queryByRole('listbox')).toBeNull()
+      expect(screen.queryByRole('list', { name: 'Password manager items' })).toBeNull()
     })
   })
 
@@ -88,7 +88,7 @@ describe('PMBrowseModal — authenticated', () => {
   it('shows the item list when authenticated', async () => {
     render(<PMBrowseModal pm="op" onSelect={vi.fn()} onClose={vi.fn()} />)
     await waitFor(() => {
-      expect(screen.getByRole('listbox')).toBeInTheDocument()
+      expect(screen.getByRole('list', { name: 'Password manager items' })).toBeInTheDocument()
     })
     // Item buttons have just the title as accessible name (no "Select" prefix)
     expect(screen.getByRole('button', { name: 'OpenRouter API Key' })).toBeInTheDocument()
