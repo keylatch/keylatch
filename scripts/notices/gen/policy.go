@@ -1,4 +1,4 @@
-package main
+package gen
 
 import (
 	"fmt"
@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// policy holds the allowed SPDX ids, the reviewed "source" exceptions and the
+// Policy holds the allowed SPDX ids, the reviewed "source" exceptions and the
 // hand-checked licences of packages that declare none.
-type policy struct {
+type Policy struct {
 	allowed    map[string]bool
 	exceptions []exception
 	declared   []declaredLine
@@ -18,8 +18,11 @@ type exception struct{ purlPrefix, id string }
 
 type declaredLine struct{ purlPrefix, expr string }
 
-func loadPolicy(allowlist, exceptions, declared string) (*policy, error) {
-	p := &policy{allowed: map[string]bool{}}
+// LoadPolicy reads scripts/ci/licence-allowlist.txt, the "source" lines of
+// scripts/ci/licence-exceptions.txt and scripts/notices/declared.txt (or the
+// files given in their place).
+func LoadPolicy(allowlist, exceptions, declared string) (*Policy, error) {
+	p := &Policy{allowed: map[string]bool{}}
 	lines, err := listLines(allowlist)
 	if err != nil {
 		return nil, err
@@ -73,37 +76,38 @@ func listLines(path string) ([][]string, error) {
 	return out, nil
 }
 
-// declaredFor returns the licence the package declares, or the hand-checked
+// DeclaredFor returns the licence the package declares, or the hand-checked
 // one from declared.txt when it declares none.
-func (p *policy) declaredFor(k pkg) string {
-	if k.declared != "" {
-		return k.declared
+func (p *Policy) DeclaredFor(k Package) string {
+	if k.Declared != "" {
+		return k.Declared
 	}
 	for _, d := range p.declared {
-		if strings.HasPrefix(k.purl(), d.purlPrefix) {
+		if strings.HasPrefix(k.PURL(), d.purlPrefix) {
 			return d.expr
 		}
 	}
 	return ""
 }
 
-// check returns an empty string when the package's licence is allowed.
-func (p *policy) check(k pkg) string {
-	expr := p.declaredFor(k)
+// Check returns an empty string when the package's licence is allowed, and
+// the reason otherwise.
+func (p *Policy) Check(k Package) string {
+	expr := p.DeclaredFor(k)
 	if expr == "" {
-		return k.purl() + ": declares no licence; read it and add a line to scripts/notices/declared.txt"
+		return k.PURL() + ": declares no licence; read it and add a line to scripts/notices/declared.txt"
 	}
-	ok, err := p.allows(expr, k.purl())
+	ok, err := p.allows(expr, k.PURL())
 	if err != nil {
-		return fmt.Sprintf("%s: licence %q: %v", k.purl(), expr, err)
+		return fmt.Sprintf("%s: licence %q: %v", k.PURL(), expr, err)
 	}
 	if !ok {
-		return fmt.Sprintf("%s: licence %q is not allowed", k.purl(), expr)
+		return fmt.Sprintf("%s: licence %q is not allowed", k.PURL(), expr)
 	}
 	return ""
 }
 
-func (p *policy) allowsID(id, purl string) bool {
+func (p *Policy) allowsID(id, purl string) bool {
 	if p.allowed[id] {
 		return true
 	}
@@ -118,7 +122,7 @@ func (p *policy) allowsID(id, purl string) bool {
 // allows evaluates an SPDX expression: AND binds tighter than OR, parentheses
 // group, "X WITH exception" is allowed when X is, and the legacy "A/B" form
 // some crates use means A OR B.
-func (p *policy) allows(expr, purl string) (bool, error) {
+func (p *Policy) allows(expr, purl string) (bool, error) {
 	toks := tokenize(expr)
 	ps := &parser{toks: toks, allow: func(id string) bool { return p.allowsID(id, purl) }}
 	v, err := ps.or()
