@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/keylatch/keylatch/internal/registry"
+	"github.com/keylatch/keylatch/internal/registry/liveproven"
 	"github.com/spf13/cobra"
 )
 
@@ -19,7 +20,7 @@ var helpTopics = []struct {
 	{"modes", "The five runtime modes", newHelpTopicModesCmd},
 	{"security", "The security model in six lines", newHelpTopicSecurityCmd},
 	{"backends", "Backend capabilities matrix", newHelpTopicBackendsCmd},
-	{"providers", "Registered providers with category and preferred mode", newHelpTopicProvidersCmd},
+	{"providers", "Registered providers with category, preferred mode and live-proven status", newHelpTopicProvidersCmd},
 	{"troubleshooting", "Top issues, the KL- error codes and keylatch doctor", newHelpTopicTroubleshootingCmd},
 }
 
@@ -123,7 +124,7 @@ func newHelpTopicBackendsCmd() *cobra.Command {
 func newHelpTopicProvidersCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "providers",
-		Short: "List registered providers with category and preferred runtime mode",
+		Short: "List registered providers with category, preferred runtime mode and live-proven status",
 		RunE: func(c *cobra.Command, _ []string) error {
 			templates := registry.List()
 			if len(templates) == 0 {
@@ -132,19 +133,21 @@ func newHelpTopicProvidersCmd() *cobra.Command {
 			}
 
 			w := tabwriter.NewWriter(c.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "Provider\tDisplay Name\tCategory\tPreferred mode\tTrust")
-			fmt.Fprintln(w, "--------\t------------\t--------\t--------------\t-----")
+			fmt.Fprintln(w, "Provider\tDisplay Name\tCategory\tPreferred mode\tTrust\tStatus")
+			fmt.Fprintln(w, "--------\t------------\t--------\t--------------\t-----\t------")
 			for _, t := range templates {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n",
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n",
 					t.Provider,
 					t.DisplayName,
 					t.Category,
 					t.RuntimeSupport.Preferred,
 					t.TrustLevel,
+					liveproven.Status(t.Provider),
 				)
 			}
 			_ = w.Flush()
 			fmt.Fprintln(c.OutOrStdout())
+			fmt.Fprintln(c.OutOrStdout(), "Status: live-proven providers are exercised nightly against the real service; every other template is community.")
 			fmt.Fprintln(c.OutOrStdout(), "Connect: keylatch connection add <provider> <field> <value>")
 			fmt.Fprintln(c.OutOrStdout(), "Full catalog: docs/providers/index.md")
 			return nil

@@ -1,0 +1,10 @@
+{
+  "templates": {
+    "anthropic": ["gateway", "placeholder"],
+    "github": ["gateway", "placeholder", "adapter"],
+    "github-app": ["minted"],
+    "openai": ["gateway", "placeholder"],
+    "openrouter": ["gateway"],
+    "stripe": ["gateway"]
+  }
+}
