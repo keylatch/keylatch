@@ -1,6 +1,7 @@
 package brokerapi
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/policy"
@@ -27,5 +28,16 @@ func TestBudgetLoosened(t *testing.T) {
 		if got := budgetLoosened(tc.old, tc.new); got != tc.want {
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestCompareRuleFlagsANewBudget(t *testing.T) {
+	o := policy.Rule{ID: "r", Actor: "a", Connections: []string{"c"}, Capabilities: []string{"x"}}
+	n := o
+	n.Budget = &policy.RequestBudget{MaxRequests: 1000, Window: "1h"}
+	var f findings
+	compareRule(&f, "policy.json", o, n)
+	if len(f) != 1 || f[0].sev != sevLimit || !strings.Contains(f[0].verb, "replaces the operator default budgets") {
+		t.Fatalf("findings = %+v", f)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -78,6 +79,8 @@ type Counter struct {
 	now       func() time.Time
 	// createTemp makes the temporary file of a rewrite; tests replace it.
 	createTemp func(dir, pattern string) (*os.File, error)
+	// syncDir makes a rename durable; tests replace it.
+	syncDir func(dir string) error
 
 	lock *os.File
 	// file is written at offset size, not in append mode, so a write that was
@@ -117,6 +120,7 @@ func Open(dir string, opts Options) (*Counter, error) {
 		logf:       opts.Logf,
 		now:        opts.Now,
 		createTemp: os.CreateTemp,
+		syncDir:    syncDir,
 		requests:   map[string][]int64{},
 	}
 	if c.logf == nil {
@@ -438,14 +442,15 @@ func (c *Counter) swapLocked(tmpName string, pending []byte, lines int) error {
 		_ = os.Remove(tmpName)
 		return errors.Join(fmt.Errorf("budget: replace request log: %w", err), c.ensureFileLocked())
 	}
-	err = syncDir(c.dir)
+	// The rename has happened. A directory that cannot be synced only leaves
+	// it less durable, so say so and carry on.
+	if serr := c.syncDir(c.dir); serr != nil && !errors.Is(serr, syscall.EINVAL) && !errors.Is(serr, syscall.ENOTSUP) && !errors.Is(serr, errors.ErrUnsupported) {
+		c.logf("budget: sync state directory: %v", serr)
+	}
 	c.lines, c.baseLines = lines, lines
 	c.lastCompactMs = c.now().UnixMilli()
 	if oerr := c.ensureFileLocked(); oerr != nil {
 		return oerr
-	}
-	if err != nil {
-		return fmt.Errorf("budget: sync state directory: %w", err)
 	}
 	return nil
 }
@@ -467,7 +472,9 @@ func (c *Counter) compactLocked() error {
 // still whole.
 func (c *Counter) compact() {
 	c.mu.Lock()
-	if c.closed || c.failed != nil || c.compacting {
+	// A caller that waited for the lock may find the rewrite done, or backed
+	// off, by someone else.
+	if c.closed || c.failed != nil || !c.rewriteDueLocked(c.now().UnixMilli()) {
 		c.mu.Unlock()
 		return
 	}

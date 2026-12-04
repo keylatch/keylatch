@@ -567,7 +567,9 @@ func compareRule(f *findings, name string, o, n policy.Rule) {
 				f.add(sevApproval, name, fmt.Sprintf("turns off the approval of rule %s", id))
 			}
 		case "budget":
-			if budgetLoosened(o.Budget, n.Budget) {
+			if o.Budget == nil && n.Budget != nil {
+				f.add(sevLimit, name, fmt.Sprintf("rule %s now has its own request budget, which replaces the operator default budgets", id))
+			} else if budgetLoosened(o.Budget, n.Budget) {
 				f.add(sevLimit, name, fmt.Sprintf("removes or raises the request budget of rule %s", id))
 			}
 		case "approval_root_req", "approval_root":

@@ -296,3 +296,48 @@ func TestCloseRacesWithRequests(t *testing.T) {
 		_ = c2.Close()
 	}
 }
+
+// TestDirectorySyncFailureDoesNotFailOpenOrClose: the rename already happened,
+// so a directory that cannot be synced is logged and nothing more.
+func TestDirectorySyncFailureDoesNotFailOpenOrClose(t *testing.T) {
+	dir := t.TempDir()
+	var warned atomic.Int64
+	c, err := Open(dir, Options{Retention: time.Hour, Key: testKey, Logf: func(string, ...any) { warned.Add(1) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.syncDir = func(string) error { return errors.New("injected sync failure") }
+	if err := c.CheckAndRecord(context.Background(), lim(1, time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close must not fail on a directory sync error: %v", err)
+	}
+	if warned.Load() != 1 {
+		t.Fatalf("want the failure logged once, got %d", warned.Load())
+	}
+	c, err = Open(dir, Options{Retention: time.Hour, Key: testKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	if err := c.CheckAndRecord(context.Background(), lim(1, time.Hour)); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("the request recorded before the failed sync must still count: %v", err)
+	}
+}
+
+// TestRewriteRechecksDueAfterTakingTheLock: a caller that was told to rewrite
+// but arrives during the backoff does nothing.
+func TestRewriteRechecksDueAfterTakingTheLock(t *testing.T) {
+	c := openAt(t, t.TempDir(), newClock(), nil)
+	defer c.Close() //nolint:errcheck
+	var calls atomic.Int64
+	c.createTemp = func(string, string) (*os.File, error) {
+		calls.Add(1)
+		return nil, errors.New("injected failure")
+	}
+	c.compact() // not due: nothing was recorded and the period has not passed
+	if calls.Load() != 0 {
+		t.Fatalf("a rewrite that is not due ran %d time(s)", calls.Load())
+	}
+}
