@@ -177,7 +177,7 @@ fakepe() { # fakepe FILE SIGNED(0|1): a 64-bit PE header, with a certificate tab
   printf '\013\002' | dd of="$1" bs=1 seek=152 conv=notrunc status=none
   if (($2)); then printf '\010' | dd of="$1" bs=1 seek=300 conv=notrunc status=none; fi
 }
-make_pa_release() { # make_pa_release MACOS WINDOWS CLI_EXE_SIGNED [installers: dmg setup]
+make_pa_release() { # make_pa_release MACOS WINDOWS CLI_EXE_SIGNED [installers: dmg setup] (HELPER_SIGNED overrides the helper)
   local mac="$1" win="$2" cli_signed="$3" i
   shift 3
   make_release
@@ -185,8 +185,9 @@ make_pa_release() { # make_pa_release MACOS WINDOWS CLI_EXE_SIGNED [installers: 
   rm -f "$work"/zipdir/*
   fakepe "$work/zipdir/keylatch.exe" "$cli_signed"
   fakepe "$work/zipdir/keylatchd.exe" "$cli_signed"
+  fakepe "$work/zipdir/docker-credential-keylatch.exe" "${HELPER_SIGNED:-$cli_signed}"
   rm "$rel/keylatch_1.2.3_windows_amd64.zip"
-  (cd "$work/zipdir" && zip -q "$rel/keylatch_1.2.3_windows_amd64.zip" keylatch.exe keylatchd.exe)
+  (cd "$work/zipdir" && zip -q "$rel/keylatch_1.2.3_windows_amd64.zip" keylatch.exe keylatchd.exe docker-credential-keylatch.exe)
   (cd "$rel" && sha256sum keylatch_1.2.3_* keylatch-testendpoint_1.2.3_* >keylatch-1.2.3_checksums.txt)
   pa "$tag" "$mac" "$win" >"$rel/published-assets.json"
   for i in Keylatch_1.2.3_amd64.AppImage Keylatch_1.2.3_amd64.deb Keylatch-1.2.3-1.x86_64.rpm; do echo "$i" >"$rel/$i"; done
@@ -219,6 +220,8 @@ make_pa_release false true 0 setup
 expect fail "Windows switch on: unsigned executables in the archive" pa_assets false true
 make_pa_release false true 1 unsigned-setup
 expect fail "Windows switch on: unsigned installer" pa_assets false true
+HELPER_SIGNED=0 make_pa_release false true 1 setup
+expect fail "Windows switch on: unsigned Docker credential helper in the archive" pa_assets false true
 make_pa_release true true 1 dmg setup
 expect pass "both switches on" pa_assets true true
 make_pa_release false false 0
@@ -266,7 +269,7 @@ echo "$3: accepted"
 echo "source=${STUB_SOURCE:-Notarized Developer ID}"
 STUB
 chmod +x "$stubs"/*
-for a in arm64 amd64; do for b in keylatch keylatchd; do echo "$a $b" >"$work/darwin/$a/$b"; done; done
+for a in arm64 amd64; do for b in keylatch keylatchd docker-credential-keylatch; do echo "$a $b" >"$work/darwin/$a/$b"; done; done
 sed 's/\$APPLE_TEAM_ID/ABCDE12345/' "$here/../packaging/macos/designated.req" >"$work/designated.req"
 darwin() { env PATH="$stubs:$PATH" APPLE_TEAM_ID=ABCDE12345 DESIGNATED_REQ="$work/designated.req" STUB_REQ="$work/designated.req" "$@" bash "$here/verify-darwin-signing.sh" "${DARWIN_ARGS[@]}"; }
 DARWIN_ARGS=("$work/darwin")
@@ -287,6 +290,9 @@ expect fail "codesign --check-notarization rejects" darwin STUB_CHECK_NOTARIZATI
 rm "$work/darwin/amd64/keylatchd"
 DARWIN_ARGS=("$work/darwin")
 expect fail "a binary is missing" darwin
+echo "amd64 keylatchd" >"$work/darwin/amd64/keylatchd"
+rm "$work/darwin/arm64/docker-credential-keylatch"
+expect fail "the Docker credential helper is missing" darwin
 
 out="$work/manifests"
 make_release

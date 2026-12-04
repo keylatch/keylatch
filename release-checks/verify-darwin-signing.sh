@@ -5,7 +5,8 @@
 #
 # Usage: verify-darwin-signing.sh [--notarization] <dir>
 #        verify-darwin-signing.sh --sidecar <path>
-#   <dir>          holds arm64/{keylatch,keylatchd} and amd64/{keylatch,keylatchd}
+#   <dir>          holds arm64/ and amd64/, each with keylatch, keylatchd and
+#                  docker-credential-keylatch
 #   --notarization also require Apple's notarization, as Gatekeeper sees it
 #   --sidecar      check one universal keylatchd (the desktop app's sidecar)
 # Env:   APPLE_TEAM_ID  expected team ID
@@ -38,15 +39,19 @@ normalize() {
 }
 want_req="$(normalize <"$req")"
 
+# check_binary <path> <name> <archs> <cgo> [shared-req]: shared-req 1 (the
+# default) requires the shared designated requirement; 0 leaves codesign's own.
 check_binary() {
-  local bin="$1" name="$2" archs="$3" cgo="$4" info got
+  local bin="$1" name="$2" archs="$3" cgo="$4" shared="${5:-1}" info got
   codesign --verify --strict --verbose=2 "$bin" || die "$bin: codesign --verify failed"
   info="$(codesign -dv --verbose=4 "$bin" 2>&1)"
   grep -qE 'flags=.*\(?runtime' <<<"$info" || die "$bin: not signed with the hardened runtime"
   grep -qx "TeamIdentifier=$team" <<<"$info" || die "$bin: team identifier is not $team"
   grep -qx "Identifier=dev.keylatch.$name" <<<"$info" || die "$bin: identifier is not dev.keylatch.$name"
-  got="$(codesign -d -r- "$bin" 2>&1 | sed -n '/^designated =>/,$p' | normalize)"
-  [[ "$got" == "$want_req" ]] || die "$bin: designated requirement differs from $req"
+  if ((shared)); then
+    got="$(codesign -d -r- "$bin" 2>&1 | sed -n '/^designated =>/,$p' | normalize)"
+    [[ "$got" == "$want_req" ]] || die "$bin: designated requirement differs from $req"
+  fi
   [[ "$(lipo -archs "$bin")" == "$archs" ]] || die "$bin: architectures are '$(lipo -archs "$bin")', want '$archs'"
   if ((cgo)); then
     go version -m "$bin" | grep -q $'\tbuild\tCGO_ENABLED=1' || die "$bin: not built with cgo"
@@ -78,9 +83,13 @@ count=0
 for goarch in arm64 amd64; do
   archs="$goarch"
   [[ "$goarch" == amd64 ]] && archs=x86_64
-  for name in keylatch keylatchd; do
+  for name in keylatch keylatchd docker-credential-keylatch; do
     [[ -f "$dir/$goarch/$name" ]] || die "missing $dir/$goarch/$name"
-    check_binary "$dir/$goarch/$name" "$name" "$archs" 1
+    if [[ "$name" == docker-credential-keylatch ]]; then
+      check_binary "$dir/$goarch/$name" "$name" "$archs" 0 0
+    else
+      check_binary "$dir/$goarch/$name" "$name" "$archs" 1
+    fi
     ((notarization == 0)) || check_notarized "$dir/$goarch/$name"
     count=$((count + 1))
   done

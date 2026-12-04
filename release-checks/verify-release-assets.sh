@@ -150,7 +150,7 @@ if [[ "$win_signed" == true ]]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   zip="$dir/keylatch_${version}_windows_amd64.zip"
-  for exe in keylatch.exe keylatchd.exe; do
+  for exe in keylatch.exe keylatchd.exe docker-credential-keylatch.exe; do
     unzip -p "$zip" "$exe" >"$tmp/$exe" 2>/dev/null || die "$zip does not contain $exe"
     pe_signed "$tmp/$exe" || die "$exe in $(basename "$zip") has no Authenticode signature"
   done
