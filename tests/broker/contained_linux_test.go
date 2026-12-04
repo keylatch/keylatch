@@ -96,13 +96,25 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 			t.Fatalf("could not stage the probe for the other user: %s", shared.Output())
 		}
 		t.Cleanup(func() { b.Privileged(t, "rm", "-rf", dir) })
-		for pid := range procs {
-			// The controls: the user's own probe reads the process's environment,
-			// and root reads every file, so a refusal below is the kernel's and not
-			// a probe or a path that does not work.
-			own := b.AsUser(t, probe, "ptrace", pid)
-			if !strings.Contains(own.Stdout, "proc-environ=reached") {
-				t.Fatalf("the user's own probe cannot read process %s, so the other user's refusal proves nothing:\n%s", pid, own.Output())
+		for pid, desc := range procs {
+			// The controls, chosen by what the process is: the user's own probe reads
+			// the command's environment (the command is the probe after its exec, which
+			// leaves it dumpable), and root reads every file, so a refusal below is the
+			// kernel's and not a probe or a path that does not work. The launcher holds
+			// the scan's plan and is undumpable on purpose: even its own user is refused.
+			switch {
+			case strings.Contains(desc, "keylatch-sandbox-launch"):
+				own := b.AsUser(t, probe, "ptrace", pid)
+				for _, route := range []string{"ptrace-attach", "proc-mem", "proc-environ", "process-vm-readv"} {
+					if !strings.Contains(own.Stdout, route+"=blocked") {
+						t.Errorf("the launcher of the run, which holds the scan's plan, is readable by its own user (%s):\n%s", route, own.Output())
+					}
+				}
+			case strings.Contains(desc, "/probe sleep"):
+				own := b.AsUser(t, probe, "ptrace", pid)
+				if !strings.Contains(own.Stdout, "proc-environ=reached") {
+					t.Fatalf("the user's own probe cannot read the command (process %s), so the other user's refusal proves nothing:\n%s", pid, own.Output())
+				}
 			}
 			out := b.AsOther(t, dir+"/probe", "ptrace", pid)
 			if !strings.Contains(out.Stdout, "ptrace-attach=blocked") || !strings.Contains(out.Stdout, "proc-environ=blocked") {

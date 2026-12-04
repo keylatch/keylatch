@@ -112,12 +112,15 @@ func ListenFD(fd uintptr) (*net.UnixListener, error) {
 	return ul, nil
 }
 
-// Listen returns the broker socket: the one systemd activated, or a new one at
-// path. The socket is world-connectable on purpose; the daemon identifies and
+// Listen returns the broker socket: the one systemd or launchd activated, or a
+// new one at path. The socket is world-connectable on purpose; the daemon identifies and
 // admits each peer itself.
 func Listen(path string, env func(string) string, pid int) (*net.UnixListener, error) {
 	if ListenFDs(env, pid) > 0 {
 		return ListenFD(firstListenFD)
+	}
+	if ln, ok := launchdListener(); ok {
+		return ln, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301: the socket directory must be traversable by users
 		return nil, fmt.Errorf("brokerd: %w", err)

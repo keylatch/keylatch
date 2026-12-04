@@ -37,8 +37,8 @@ func SandboxReadDenies(lookup Lookup) []string {
 
 // BrokerStateDirs are where the system broker keeps its state and sealed
 // credential, as internal/brokerd lays them out (paths cannot import it).
-// Only state is listed, never the socket's directory: on macOS the socket lives
-// in /var/db/keylatch/run, so the root is not denied, only what is inside it.
+// Only state is listed: the sockets live elsewhere (/run/keylatch, /var/run),
+// and on macOS the state root itself is not denied, only what is inside it.
 // /etc/keylatch/proxy-ca.pem stays readable (it is the CA clients trust), so
 // only the sealed credential there is denied.
 func BrokerStateDirs() []string {

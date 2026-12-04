@@ -122,7 +122,10 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
 
 The helper takes who a run is for from a descriptor the broker passes, so it checks what the descriptor is. On Linux and
 macOS it must be a stream socket that is not listening, bound to the broker's own socket path (an accepted connection of
-that listener, whose peer the kernel names), with a real process on the other end; on Linux, a client socket connected to
+that listener, whose peer the kernel names), with a real process on the other end. The socket is made where the broker's
+account cannot write (`/run/keylatch`, whose directory the socket unit makes and root owns, on Linux; `/var/run`, where
+launchd makes it and hands it to the daemon, on macOS), so a compromised broker account cannot remove it and bind
+another at its path: the check holds against that account on both. On Linux, a client socket connected to
 any other service names that service's owner, and a socket pair or a listener names nothing the helper accepts. On
 Windows the handle the helper duplicates from the broker must be the server end of the broker's own pipe. What stays: a
 compromised broker can still pass a connection it currently holds from any user it serves, and so start a run as that
@@ -154,7 +157,8 @@ is the protection against such a reader, under the broker and with the in-user d
 the user owns its user namespace and so holds `CAP_SYS_PTRACE` over it, and the user's other processes may attach to the
 run's processes and read their memory and `/proc/<pid>/environ` at every `kernel.yama.ptrace_scope` (Yama's relation test
 does not exclude the owner of a process's user namespace). The sandbox's init clearing its dumpable flag does not change
-it. What the processes hold besides placeholders is readable too: the decoys, the CA bundle, whatever the command itself
+it: a non-dumpable process refuses ptrace attach and `/proc/<pid>/mem` and `environ` to a same-user process only when
+that process lacks `CAP_SYS_PTRACE` in the target's user namespace, and the user holds it over a namespace they own. What the processes hold besides placeholders is readable too: the decoys, the CA bundle, whatever the command itself
 has read or computed, and, while the run lasts, the run's egress connection factory, which opens connections only to the
 hosts the connection binds. `tests/containment/in_user_same_user_linux_test.go` reads everything a same-user reader can read from a
 run's init and command and finds the placeholder and never the value or an encoding of it; where `ptrace_scope` was 0, as
@@ -218,7 +222,8 @@ in-user run.
 
 The plan reaches the launcher after the sandbox has started, and the launcher then makes itself unreadable
 to its own user (on Linux it clears its dumpable flag, so a process of the same user cannot attach to it or read
-its memory without the capability to override that, whatever the system's ptrace setting; on macOS it refuses
+its memory, whatever the system's ptrace setting, because the launcher runs in the initial user namespace, where the
+user's other processes have no `CAP_SYS_PTRACE` over it, unlike over the sandbox they own; on macOS it refuses
 debuggers; on Windows the plan stays in the system service). What a reader that gets past that learns is, per
 value, a set of 32-bit tags of the first bytes of each encoding. They are linear in those bytes under a key the
 reader also holds, so each encoding is a further constraint on the same bytes: a value of 16 bytes or fewer, or

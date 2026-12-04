@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -11,53 +15,94 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// brokerStep is one step of changing the installed broker: a program by its
+// absolute path, which a PATH the caller controls cannot stand in for when the
+// step runs as root, or Go code. No step runs a shell.
+type brokerStep struct {
+	argv     []string
+	do       func(ctx context.Context, out io.Writer) error
+	what     string
+	tolerant bool
+}
+
+func argvStep(argv ...string) brokerStep { return brokerStep{argv: argv} }
+
+// describe is the step as a person reads it.
+func (s brokerStep) describe() string {
+	if s.do != nil {
+		return s.what
+	}
+	quoted := make([]string, len(s.argv))
+	for i, a := range s.argv {
+		quoted[i] = a
+		if runtime.GOOS != "windows" && (a == "" || strings.ContainsAny(a, " \t'\"$`&;|<>*?()[]{}!#~\\")) {
+			quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(quoted, " ")
+}
+
+// macSteps are steps of the macOS broker, which run through the host's runner.
+func macSteps(in []brokerd.MacStep) []brokerStep {
+	out := make([]brokerStep, len(in))
+	for i, m := range in {
+		out[i] = brokerStep{argv: m.Argv, what: m.Describe(), tolerant: m.Tolerant}
+		if m.Do != nil {
+			out[i].do = func(ctx context.Context, w io.Writer) error { return m.Run(ctx, brokerd.ExecRunner{}, w) }
+		}
+	}
+	return out
+}
+
+// windowsTool is a program of the system's own directory, by its path.
+func windowsTool(elems ...string) string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return filepath.Join(append([]string{root, "System32"}, elems...)...)
+}
+
 // brokerRestartCommands restart the installed broker so it runs the binary
 // this CLI shipped with.
-func brokerRestartCommands() ([][]string, error) {
+func brokerRestartCommands() ([]brokerStep, error) {
 	switch runtime.GOOS {
 	case "linux":
 		// The sandbox helper runs the keylatch binary too: an upgrade restarts it,
 		// when it is running, beside the daemon.
-		return [][]string{{"systemctl", "restart", "keylatchd.service"}, {"systemctl", "try-restart", "keylatch-sandbox.service"}}, nil
-	case "darwin":
-		// The sandbox helper runs the keylatch binary too, but only while the broker
-		// uses it: launchd starts it from the new binary on the next connection, so
-		// it is restarted only when it is running, and a restart ends its runs.
-		label := "system/" + brokerd.MacSandboxLabel
-		helper := `if launchctl print ` + label + ` 2>/dev/null | grep -q 'state = running'; then ` +
-			`echo 'restarting the sandbox helper: contained runs under way end'; launchctl kickstart -k ` + label + `; ` +
-			`else echo 'the sandbox helper is not running; its next start uses the new binary'; fi`
-		return [][]string{
-			{"launchctl", "kickstart", "-k", "system/" + brokerd.MacBrokerLabel},
-			{"sh", "-c", helper},
+		return []brokerStep{
+			argvStep("/usr/bin/systemctl", "restart", "keylatchd.service"),
+			argvStep("/usr/bin/systemctl", "try-restart", "keylatch-sandbox.service"),
 		}, nil
+	case "darwin":
+		return macSteps([]brokerd.MacStep{
+			{Argv: []string{"/bin/launchctl", "kickstart", "-k", "system/" + brokerd.MacBrokerLabel}},
+			{What: "restart the sandbox helper if it is running", Do: brokerd.RestartMacSandboxHelper},
+		}), nil
 	case "windows":
-		return [][]string{{"powershell.exe", "-NoProfile", "-Command", "Restart-Service keylatch"}}, nil
+		return []brokerStep{argvStep(windowsTool("WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "Restart-Service keylatch")}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
 }
 
 // brokerRemoveCommands stop and remove the broker's service. The state the
 // broker keeps (its keys, secrets and audit log) is left in place.
-func brokerRemoveCommands() ([][]string, error) {
+func brokerRemoveCommands() ([]brokerStep, error) {
 	switch runtime.GOOS {
 	case "linux":
-		return [][]string{
-			{"systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"},
-			{"systemctl", "daemon-reload"},
+		return []brokerStep{
+			argvStep("/usr/bin/systemctl", "disable", "--now", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"),
+			argvStep("/usr/bin/systemctl", "daemon-reload"),
 		}, nil
 	case "darwin":
-		var out [][]string
-		for _, line := range brokerd.MacUninstallCommands() {
-			out = append(out, strings.Fields(line))
-		}
-		return out, nil
+		return macSteps(brokerd.MacUninstallSteps()), nil
 	case "windows":
-		return [][]string{
-			{"sc.exe", "stop", brokerd.WindowsServiceName},
-			{"sc.exe", "delete", brokerd.WindowsServiceName},
-			{"sc.exe", "delete", brokerd.WindowsPromptServiceName},
-			{"sc.exe", "delete", brokerd.WindowsSandboxServiceName},
+		sc := windowsTool("sc.exe")
+		return []brokerStep{
+			argvStep(sc, "stop", brokerd.WindowsServiceName),
+			argvStep(sc, "delete", brokerd.WindowsServiceName),
+			argvStep(sc, "delete", brokerd.WindowsPromptServiceName),
+			argvStep(sc, "delete", brokerd.WindowsSandboxServiceName),
 		}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
@@ -78,21 +123,48 @@ func privilegeWords() (who, how string) {
 	return "root", "as root, or re-run with sudo"
 }
 
-// runPrivileged runs the commands when this process has the privilege to, and
+// stepLines are what a person runs in place of the steps: each program, quoted
+// to paste, or, when a step is Go code, the command that does them all.
+func stepLines(c *cobra.Command, steps []brokerStep) []string {
+	var lines []string
+	for _, s := range steps {
+		if s.do != nil {
+			who, _ := privilegeWords()
+			if who == "root" {
+				return []string{"sudo " + c.CommandPath()}
+			}
+			return []string{c.CommandPath()}
+		}
+		lines = append(lines, s.describe())
+	}
+	return lines
+}
+
+// runPrivileged runs the steps when this process has the privilege to, and
 // prints them for the person to run as root or administrator otherwise.
-func runPrivileged(c *cobra.Command, cmds [][]string) error {
+func runPrivileged(c *cobra.Command, steps []brokerStep) error {
 	if !canRunPrivileged() {
 		who, how := privilegeWords()
 		fmt.Fprintf(c.OutOrStdout(), "this needs %s; run these %s:\n", who, how)
-		for _, cmd := range cmds {
-			fmt.Fprintf(c.OutOrStdout(), "  %s\n", strings.Join(cmd, " "))
+		for _, line := range stepLines(c, steps) {
+			fmt.Fprintf(c.OutOrStdout(), "  %s\n", line)
 		}
 		return NewSecurityBlock("broker: not running as %s", who)
 	}
-	for _, cmd := range cmds {
-		fmt.Fprintf(c.OutOrStdout(), "+ %s\n", strings.Join(cmd, " "))
-		if out, err := exec.CommandContext(c.Context(), cmd[0], cmd[1:]...).CombinedOutput(); err != nil { //nolint:gosec // G204: fixed commands built above
-			return withExitCode(exitcode.OperationFailed, fmt.Errorf("%s: %w: %s", cmd[0], err, strings.TrimSpace(string(out))))
+	for _, s := range steps {
+		fmt.Fprintf(c.OutOrStdout(), "+ %s\n", s.describe())
+		var err error
+		if s.do != nil {
+			err = s.do(c.Context(), c.OutOrStdout())
+		} else {
+			var out []byte
+			out, err = exec.CommandContext(c.Context(), s.argv[0], s.argv[1:]...).CombinedOutput() //nolint:gosec // G204: fixed programs by absolute path built above
+			if err != nil {
+				err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+			}
+		}
+		if err != nil && !s.tolerant {
+			return withExitCode(exitcode.OperationFailed, fmt.Errorf("%s: %w", s.describe(), err))
 		}
 	}
 	return nil
@@ -152,8 +224,8 @@ in-user install (needs your presence), so Keylatch keeps working without it.`,
 					fmt.Fprintln(c.OutOrStdout(), "the secrets are copied into your in-user install; the broker is still installed.")
 					who, _ := privilegeWords()
 					fmt.Fprintf(c.OutOrStdout(), "to remove its service, run these as %s:\n", who)
-					for _, cmd := range remove {
-						fmt.Fprintf(c.OutOrStdout(), "  %s\n", strings.Join(cmd, " "))
+					for _, line := range stepLines(c, remove) {
+						fmt.Fprintf(c.OutOrStdout(), "  %s\n", line)
 					}
 					return nil
 				}

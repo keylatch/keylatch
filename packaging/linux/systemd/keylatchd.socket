@@ -7,6 +7,8 @@ ListenStream=/run/keylatch/broker.sock
 # Any local user may connect. The daemon identifies each peer through the
 # kernel (SO_PEERCRED and a pidfd) and admits or refuses it itself.
 SocketMode=0666
+# The directory is made by the socket unit, which runs as root, and stays root's:
+# the daemon's account cannot unlink the socket and bind its own in its place.
 DirectoryMode=0755
 # Stopping the socket, as uninstall does, removes the socket file, so no
 # client mistakes a leftover file for an installed broker.

@@ -351,19 +351,30 @@ func TestMacServiceCredentials(t *testing.T) {
 	})
 }
 
-// runServiceUninstall runs, as root, the uninstall command that removes every
-// service account, property list and job.
+// runServiceUninstall runs, as root, what the uninstall does to remove every
+// service account, property list and job: this test binary again, as root, to run
+// the product's own Go code.
 func runServiceUninstall(t *testing.T, b *brokertest.Broker) {
 	t.Helper()
-	for _, c := range brokerd.MacUninstallCommands() {
-		if strings.Contains(c, "_kl_svc_") {
-			if res := b.Privileged(t, "sh", "-c", c); res.Code != 0 {
-				t.Errorf("the service uninstall command exited %d:\n%s", res.Code, res.Output())
-			}
-			return
-		}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Error("the uninstall commands do not remove services")
+	res := b.Privileged(t, "/usr/bin/env", "KEYLATCH_TEST_SERVICE_UNINSTALL=1", exe, "-test.run=^TestServiceUninstallAsRoot$")
+	if res.Code != 0 {
+		t.Errorf("the service uninstall exited %d:\n%s", res.Code, res.Output())
+	}
+}
+
+// TestServiceUninstallAsRoot is the part of runServiceUninstall that runs as
+// root; on its own it does nothing.
+func TestServiceUninstallAsRoot(t *testing.T) {
+	if os.Getenv("KEYLATCH_TEST_SERVICE_UNINSTALL") != "1" {
+		t.Skip("run by runServiceUninstall, as root")
+	}
+	if err := brokerd.RemoveMacServices(context.Background(), brokerd.ExecRunner{}, "/", os.Stdout); err != nil {
+		t.Fatalf("remove the services: %v", err)
+	}
 }
 
 // create makes a service the broker was not asked to enroll and starts it.

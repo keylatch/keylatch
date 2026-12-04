@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -133,7 +132,11 @@ func TestBrokerUninstallExportRestoresSecretsAndNeedsRootToRemoveTheService(t *t
 	steps, err := brokerRemoveCommands()
 	require.NoError(t, err)
 	for _, step := range steps {
-		assert.Contains(t, out, strings.Join(step, " "), "the removal steps for this OS are printed")
+		if step.do != nil {
+			assert.Contains(t, out, "sudo keylatch broker uninstall", "a step that is Go code is offered as the command that does it, never as a script")
+			continue
+		}
+		assert.Contains(t, out, step.describe(), "the removal steps for this OS are printed")
 	}
 }
 

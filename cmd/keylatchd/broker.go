@@ -70,7 +70,7 @@ Windows), so run it through the service manager, not from a shell.
 		},
 	}
 	cmd.Flags().BoolVar(&service, "service", false, "run under the Windows service control manager")
-	cmd.Flags().StringVar(&socket, "socket", brokerd.DefaultSocket, "broker socket path when systemd does not pass one")
+	cmd.Flags().StringVar(&socket, "socket", brokerd.DefaultSocket, "broker socket path when systemd or launchd does not pass one")
 	cmd.Flags().StringVar(&stateRoot, "state", brokerd.DefaultStateRoot, "state directory")
 	cmd.Flags().StringVar(&binary, "keylatch-bin", "", "keylatch executable the daemon runs for served verbs (default: next to keylatchd)")
 	return cmd

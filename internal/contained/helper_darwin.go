@@ -25,7 +25,7 @@ const (
 
 // BrokerSocket is the socket the broker's clients connect to, whose accepted
 // connections are the only descriptors the helper takes a caller from.
-const BrokerSocket = "/var/db/keylatch/run/broker.sock"
+const BrokerSocket = "/var/run/dev.keylatch.broker.sock"
 
 // socketPeerCred reads the uid and process of the other end of a socket from the
 // system, as getpeereid does.

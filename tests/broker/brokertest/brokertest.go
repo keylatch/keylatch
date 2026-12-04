@@ -287,6 +287,12 @@ func teardown() error {
 	}
 	if shared.installed {
 		for _, c := range uninstallCommands() {
+			if c.do != nil {
+				if err := c.do(); err != nil && !c.tolerant {
+					failed = append(failed, err.Error())
+				}
+				continue
+			}
 			if res, err := priv(c.argv[0], c.argv[1:]...); err != nil {
 				failed = append(failed, fmt.Sprintf("%v: %v", c.argv, err))
 			} else if res.Code != 0 && !c.tolerant {
@@ -307,22 +313,42 @@ func teardown() error {
 }
 
 func waitGone() error {
+	remains := ""
 	for i := 0; i < 20; i++ {
-		if runtime.GOOS == "windows" {
-			if res, err := execCmd(os.Environ(), "", "sc.exe", "query", "keylatch"); err == nil && res.Code != 0 {
-				return nil
+		remains = ""
+		switch runtime.GOOS {
+		case "windows":
+			if res, err := execCmd(os.Environ(), "", "sc.exe", "query", "keylatch"); err != nil || res.Code == 0 {
+				remains = "the service keylatch"
 			}
-		} else if _, err := os.Stat(socketPath()); errors.Is(err, fs.ErrNotExist) {
+		case "darwin":
+			if _, err := os.Stat(socketPath()); !errors.Is(err, fs.ErrNotExist) {
+				remains = "the socket " + socketPath()
+			}
+			for _, label := range []string{"dev.keylatch.broker", "dev.keylatch.sandbox", "dev.keylatch.authz"} {
+				if res, err := execCmd(os.Environ(), "", "launchctl", "print", "system/"+label); err == nil && res.Code == 0 {
+					remains = "the launchd job " + label
+				}
+			}
+		default:
+			if _, err := os.Stat(socketPath()); !errors.Is(err, fs.ErrNotExist) {
+				remains = "the socket " + socketPath()
+			}
+		}
+		if remains == "" {
 			return nil
 		}
 		time.Sleep(time.Second)
 	}
-	return errors.New("the broker socket or service is still there after uninstall")
+	return fmt.Errorf("%s is still there after uninstall", remains)
 }
+
+// SocketPath is the broker's socket on this host.
+func SocketPath() string { return socketPath() }
 
 func socketPath() string {
 	if runtime.GOOS == "darwin" {
-		return "/var/db/keylatch/run/broker.sock"
+		return "/var/run/dev.keylatch.broker.sock"
 	}
 	return "/run/keylatch/broker.sock"
 }
@@ -384,8 +410,8 @@ func LogServiceState(t *testing.T) {
 			{"launchctl", "print", "system/dev.keylatch.broker"},
 			{"launchctl", "print", "system/dev.keylatch.sandbox"},
 			{"tail", "-n", "100", "/var/log/keylatch-sandbox.log"},
-			{"ls", "-la", "/var/db/keylatch", "/var/db/keylatch/run"},
-			{"tail", "-n", "100", "/var/db/keylatch/run/broker.log"},
+			{"ls", "-la", "/var/db/keylatch", "/var/run/dev.keylatch.broker.sock"},
+			{"tail", "-n", "100", "/var/db/keylatch/broker.log"},
 		}
 	case "windows":
 		cmds = [][]string{

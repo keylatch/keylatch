@@ -545,6 +545,12 @@ func NewHostSandbox(t *testing.T) *HostSandbox {
 	return h
 }
 
+// The limits a test run is given, as the daemon gives a run.
+const (
+	runMemoryLimit = 4 << 30
+	runPIDLimit    = 1024
+)
+
 func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -577,7 +583,7 @@ func (h *HostSandbox) spec(t *testing.T, env []string, port int, argv ...string)
 	return contained.Spec{
 		Argv: argv, Env: env, Project: h.project, EgressDir: h.egressDir, RootDir: rootDir, ProxyPort: port,
 		Honey:  []contained.HoneyFile{{Path: caBundleFile, Content: string(h.session.CAPEM())}},
-		Limits: contained.Limits{MemoryBytes: 4 << 30, PIDs: 1024},
+		Limits: contained.Limits{MemoryBytes: runMemoryLimit, PIDs: runPIDLimit},
 	}
 }
 
@@ -966,6 +972,9 @@ func SecondRunOnTheProxyPortIsRefused(t *testing.T) {
 	_, _ = second.Wait()
 }
 
+// minBombWorkers is how many processes of a fork bomb must be working before its run is ended.
+const minBombWorkers = 10
+
 // A fork bomb runs until the run's timeout kills it, and no process is left behind.
 func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	h := NewHostSandbox(t)
@@ -981,7 +990,21 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 		cause, _ := readLine(c.Stdout())
 		t.Fatalf("the probe started no processes: %q %q", l, cause)
 	}
-	requireBeating(t, beats, spawned/2)
+	// How many processes of a bomb get to work depends on the host: the run's
+	// memory cap, which is shared by all of its processes, and the speed of
+	// process creation both set it, so it is no guarantee. The guarantees are that
+	// the bomb never passes the process limit, that the run ends at its timeout and
+	// that nothing of it is left. Enough processes must work for the end of the run
+	// to prove something; the number is a floor a slow host still reaches.
+	if spawned >= runPIDLimit {
+		t.Fatalf("the probe started %d processes under a limit of %d", spawned, runPIDLimit)
+	}
+	cause, _ := readLine(c.Stdout())
+	t.Logf("the probe started %d processes; it stopped because: %q", spawned, cause)
+	requireBeating(t, beats, max(1, min(spawned/2, minBombWorkers)))
+	if _, files := beatSnapshot(beats); files >= runPIDLimit {
+		t.Fatalf("%d processes of the run work under a limit of %d", files, runPIDLimit)
+	}
 
 	timeout := time.AfterFunc(2*time.Second, c.Kill)
 	defer timeout.Stop()

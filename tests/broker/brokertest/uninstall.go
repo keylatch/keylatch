@@ -3,10 +3,13 @@
 package brokertest
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"github.com/keylatch/keylatch/internal/brokerd"
 )
 
 // step is one uninstall command. A tolerant step may fail because there is
@@ -14,6 +17,23 @@ import (
 type step struct {
 	argv     []string
 	tolerant bool
+	// do is the step when it is Go code.
+	do func() error
+}
+
+// privRunner runs a command as root, as the product's uninstall runs its own, so
+// the product's wait can be used on the host.
+type privRunner struct{}
+
+func (privRunner) Run(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+	res, err := priv(name, args...)
+	if err != nil {
+		return nil, err
+	}
+	if res.Code != 0 {
+		return []byte(res.Output()), fmt.Errorf("%s: exit %d", name, res.Code)
+	}
+	return []byte(res.Output()), nil
 }
 
 func execIn(dir string, env []string, name string, args ...string) (string, error) {
@@ -28,18 +48,21 @@ func uninstallCommands() []step {
 	switch runtime.GOOS {
 	case "darwin":
 		return []step{
-			s(true, "launchctl", "bootout", "system/dev.keylatch.broker"),
-			s(true, "launchctl", "bootout", "system/dev.keylatch.authz"),
-			s(true, "launchctl", "bootout", "system/dev.keylatch.sandbox"),
-			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist",
-				"/Library/LaunchDaemons/dev.keylatch.sandbox.plist", "/var/run/dev.keylatch.sandbox.sock"),
-			s(true, "security", "authorizationdb", "remove", "dev.keylatch.presence"),
+			s(true, "/bin/launchctl", "bootout", "system/dev.keylatch.broker"),
+			s(true, "/bin/launchctl", "bootout", "system/dev.keylatch.authz"),
+			s(true, "/bin/launchctl", "bootout", "system/dev.keylatch.sandbox"),
+			// A job still being unloaded keeps its sockets, and a socket removed
+			// while it is gets made again: wait for every job to be gone first.
+			{do: func() error { return brokerd.WaitUnloaded(context.Background(), privRunner{}) }},
+			s(false, "/bin/rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist",
+				"/Library/LaunchDaemons/dev.keylatch.sandbox.plist", "/var/run/dev.keylatch.broker.sock", "/var/run/dev.keylatch.authz.sock", "/var/run/dev.keylatch.sandbox.sock"),
+			s(true, "/usr/bin/security", "authorizationdb", "remove", "dev.keylatch.presence"),
 			// The device root is a file under the state directory, which the _keylatch account owns.
-			s(false, "rm", "-rf", "/var/db/keylatch", "/usr/local/libexec/keylatch", "/usr/local/bin/keylatch"),
+			s(false, "/bin/rm", "-rf", "/var/db/keylatch", "/usr/local/libexec/keylatch", "/usr/local/bin/keylatch"),
 			// A device root a signed build kept in the System keychain.
-			s(true, "security", "delete-generic-password", "-s", "dev.keylatch.broker.root", "/Library/Keychains/System.keychain"),
-			s(true, "dscl", ".", "-delete", "/Users/_keylatch"),
-			s(true, "dscl", ".", "-delete", "/Groups/_keylatch"),
+			s(true, "/usr/bin/security", "delete-generic-password", "-s", "dev.keylatch.broker.root", "/Library/Keychains/System.keychain"),
+			s(true, "/usr/bin/dscl", ".", "-delete", "/Users/_keylatch"),
+			s(true, "/usr/bin/dscl", ".", "-delete", "/Groups/_keylatch"),
 		}
 	case "windows":
 		pd := winRoot("ProgramData")

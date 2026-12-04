@@ -38,7 +38,6 @@ func TestBrokerServiceIsHardened(t *testing.T) {
 		"User":                    "keylatch",
 		"StateDirectory":          "keylatch",
 		"StateDirectoryMode":      "0700",
-		"RuntimeDirectory":        "keylatch",
 		"ProtectSystem":           "strict",
 		"ProtectHome":             "yes",
 		"NoNewPrivileges":         "yes",
@@ -61,6 +60,12 @@ func TestBrokerServiceIsHardened(t *testing.T) {
 	} {
 		if got := svc[k]; len(got) != 1 || got[0] != want {
 			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	// The directory of the socket is the socket unit's, and root's.
+	for _, k := range []string{"RuntimeDirectory", "RuntimeDirectoryMode", "RuntimeDirectoryPreserve"} {
+		if got := svc[k]; len(got) != 0 {
+			t.Errorf("%s = %q: a runtime directory of the service would be owned by its account, which could then replace the socket", k, got)
 		}
 	}
 	// The daemon identifies peers through /proc, so other users' processes must stay visible.

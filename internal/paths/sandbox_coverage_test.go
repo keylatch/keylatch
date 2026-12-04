@@ -122,6 +122,6 @@ func TestSandboxReadDeniesPerOSAndSocketsStayReachable(t *testing.T) {
 	}
 	// The macOS layout, whatever the host: the socket is not under any denied entry.
 	for _, d := range []string{"/var/db/keylatch/keys", "/var/db/keylatch/presence", "/private/var/db/keylatch/keys"} {
-		assert.False(t, strings.HasPrefix("/var/db/keylatch/run/broker.sock", d+"/"))
+		assert.False(t, strings.HasPrefix("/var/run/dev.keylatch.broker.sock", d+"/"))
 	}
 }

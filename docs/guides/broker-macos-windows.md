@@ -14,8 +14,8 @@ Without the broker, Keylatch runs in **in-user mode**, which raises the cost of 
 | | macOS | Windows |
 |---|---|---|
 | Service | LaunchDaemon `dev.keylatch.broker` running as the hidden account `_keylatch` | Service `keylatch` running as `NT SERVICE\keylatch`, a virtual account with no password |
-| Endpoint | Unix socket `/var/db/keylatch/run/broker.sock` | Named pipe `\\.\pipe\keylatch-broker` |
-| State | `/var/db/keylatch` | `%ProgramData%\keylatch`, readable by the service and SYSTEM only |
+| Endpoint | Unix socket `/var/run/dev.keylatch.broker.sock`, made by launchd and handed to the daemon; the `_keylatch` account cannot write `/var/run`, so it cannot replace the socket | Named pipe `\\.\pipe\keylatch-broker` |
+| State | `/var/db/keylatch`; the daemon's log is `/var/db/keylatch/broker.log` | `%ProgramData%\keylatch`, readable by the service and SYSTEM only |
 | Presence | The system's authorization dialog (password or Touch ID) | Your account password on the secure desktop, or Windows Hello |
 | Install rights | root | an elevated prompt |
 
@@ -33,7 +33,7 @@ sudo keylatch setup broker        # macOS
 keylatch setup broker             # Windows, elevated prompt
 ```
 
-On macOS it creates the `_keylatch` account in the service id range, the state directory, a fresh device root in a file only `_keylatch` can read, defines the `dev.keylatch.presence` right in `authorizationdb`, writes the daemon, presence-helper and sandbox-helper property lists and loads them with `launchctl`. On Windows it creates the state directory with a protected ACL, seals the device root with a CNG key whose ACL names only the service, registers and starts the service, and registers the on-demand `keylatch-prompt` and `keylatch-sandbox` helper services. Neither platform needs a helper in your login session, and neither needs Apple or Microsoft to have signed anything. Running it again keeps everything that exists. The command never replaces a device root, because every key is wrapped by it.
+On macOS it creates the `_keylatch` account in the service id range, the state directory, a fresh device root in a file only `_keylatch` can read, defines the `dev.keylatch.presence` right in `authorizationdb`, writes three root-owned property lists in `/Library/LaunchDaemons` (`dev.keylatch.broker.plist` for the daemon, `dev.keylatch.authz.plist` for the presence helper and `dev.keylatch.sandbox.plist` for the sandbox helper) and loads them with `launchctl`. launchd makes the broker's socket, `/var/run/dev.keylatch.broker.sock`, and hands it to the daemon. The install refuses to continue when `/usr/local/libexec/keylatch/keylatchd` is missing, or when `keylatch` in that directory, or a directory above it, is not owned by root and closed to other writers, because the sandbox helper runs that program as root. On Windows it creates the state directory with a protected ACL, seals the device root with a CNG key whose ACL names only the service, registers and starts the service, and registers the on-demand `keylatch-prompt` and `keylatch-sandbox` helper services. Neither platform needs a helper in your login session, and neither needs Apple or Microsoft to have signed anything. Running it again keeps everything that exists. The command never replaces a device root, because every key is wrapped by it.
 
 Check the result:
 
@@ -139,7 +139,7 @@ Under the broker on macOS the sandbox is started **as you**, not as `_keylatch`.
 - On macOS the sandbox helper reads the account database through the C library, so it needs a build with cgo, as the release builds are. A project that is not owned by you, or that holds the broker's state, is refused.
 - On Windows the broker serves the contained runtime, and the sandbox runs as you. A third on-demand service, `keylatch-sandbox` (running as the system account, startable only by the `keylatch` service), starts the AppContainer with the token of the command you ran, because the `keylatch` service's own account may not start a process with another account's token and is not made able to. It refuses a command that runs elevated or as an administrator, a service or the system, and a project you do not own. See [the contained runtime](../contained-runtime.md) for what it checks. The run's private directories are under the broker's state and granted to you and the sandbox only.
 - Terminal (PTY) runs are not available in the contained runtime on macOS and Windows. Run the command without a terminal.
-- On Linux the secret reaches the sandbox over an inherited pipe. On macOS and Windows there is no helper process to hand it to, so it is placed directly in the command's environment block by the daemon.
+- On every platform the contained child holds placeholders only; the real value stays in the broker and is substituted on the wire toward the connection's bound hosts.
 - The macOS sandbox profile allows only the mach services a command-line tool needs. A tool that needs another system service fails inside the sandbox.
 - Windows loopback exemption for an AppContainer is a machine-wide setting that only an elevated account can change; the daemon, or under the broker the `keylatch-sandbox` service, removes the entry when the run ends.
 - A Windows Hello key cannot be exported or used by another account. Reinstalling Windows means enrolling a new key.
