@@ -286,7 +286,71 @@ func callerToken(pipe windows.Handle, accepted uint64) (windows.Token, tokenFact
 	if err := windows.DuplicateTokenEx(src, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenPrimary, &tok); err != nil {
 		return 0, tokenFacts{}, fmt.Errorf("could not copy the user's token: %w", err)
 	}
+	if err := alignSession(tok); err != nil {
+		_ = tok.Close()
+		return 0, tokenFacts{}, err
+	}
 	return tok, facts, nil
+}
+
+// sessionToSet is the session the helper's copy of a caller's token is set to:
+// the helper's own, when the caller's is another. Every process of a job runs in
+// the session of the job, and the helper makes the job in its own.
+func sessionToSet(token, own uint32) (session uint32, change bool) { return own, token != own }
+
+// sessionOf is the session a token belongs to.
+func sessionOf(tok windows.Token) (uint32, error) {
+	var id, n uint32
+	if err := windows.GetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id)), &n); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+// ownSession is the session the helper runs in.
+func ownSession() (uint32, error) {
+	var id uint32
+	err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &id)
+	return id, err
+}
+
+// alignSession moves the helper's copy of the caller's token into the helper's
+// session, which takes the privilege to act as part of the operating system for
+// this call only. The copy is the helper's: the caller's own token is untouched.
+func alignSession(tok windows.Token) error {
+	have, err := sessionOf(tok)
+	if err != nil {
+		return fmt.Errorf("could not read the user's session: %w", err)
+	}
+	own, err := ownSession()
+	if err != nil {
+		return fmt.Errorf("could not read the helper's session: %w", err)
+	}
+	want, change := sessionToSet(have, own)
+	if !change {
+		return nil
+	}
+	var self windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &self); err != nil {
+		return err
+	}
+	defer func() { _ = self.Close() }()
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeTcbPrivilege"), &luid); err != nil {
+		return err
+	}
+	set := func(attrs uint32) error {
+		p := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: attrs}}}
+		return windows.AdjustTokenPrivileges(self, false, &p, 0, nil, nil)
+	}
+	if err := set(windows.SE_PRIVILEGE_ENABLED); err != nil {
+		return fmt.Errorf("could not enable the privilege to change a token's session: %w", err)
+	}
+	defer func() { _ = set(0) }()
+	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&want)), uint32(unsafe.Sizeof(want))); err != nil {
+		return fmt.Errorf("could not move the user's token from session %d to the helper's %d: %w", have, own, err)
+	}
+	return nil
 }
 
 // tokenInfoAppContainer is the TokenIsAppContainer information class.

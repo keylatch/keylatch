@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"unsafe"
 
@@ -348,7 +349,7 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 		err = windows.CreateProcess(app, cmdline, psa, tsa, true, flags, &block[0], dir, &si.StartupInfo, &pi)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
+		return nil, fmt.Errorf("contained: start the sandbox: %w (sessions: token %s, this process %s)", err, tokenSession(r.as.token), tokenSession(0))
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
 	c.process = pi.Process
@@ -687,4 +688,21 @@ func (c *winChild) terminate(code uint32) error {
 func (c *winChild) Wait() (int, error) {
 	<-c.done
 	return c.exit, c.err
+}
+
+// tokenSession names the session of a token, or of this process when it is zero,
+// for the error of a start the system refused.
+func tokenSession(tok windows.Token) string {
+	var id uint32
+	var err error
+	if tok == 0 {
+		err = windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &id)
+	} else {
+		var n uint32
+		err = windows.GetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id)), &n)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return strconv.FormatUint(uint64(id), 10)
 }

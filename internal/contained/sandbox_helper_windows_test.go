@@ -320,3 +320,13 @@ func TestServeSaysWhyItRefuses(t *testing.T) {
 		assert.Contains(t, ev.Error, "elevated")
 	})
 }
+
+// A token from another session is moved to the helper's, and one already there
+// is left alone.
+func TestSessionToSetFollowsTheHelper(t *testing.T) {
+	session, change := sessionToSet(2, 0)
+	assert.True(t, change)
+	assert.Equal(t, uint32(0), session)
+	_, change = sessionToSet(0, 0)
+	assert.False(t, change)
+}
