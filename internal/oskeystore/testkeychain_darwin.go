@@ -50,6 +50,12 @@ static void klReleaseKeychain(void *keychain) {
 	CFRelease((CFTypeRef)keychain);
 }
 
+static int klDialogsAllowed(void) {
+	Boolean allowed = FALSE;
+	if (SecKeychainGetUserInteractionAllowed(&allowed) != errSecSuccess) return -1;
+	return allowed ? 1 : 0;
+}
+
 static int klDeleteKeychain(void *keychain) {
 	OSStatus status = SecKeychainDelete((SecKeychainRef)keychain);
 	CFRelease((CFTypeRef)keychain);
@@ -87,6 +93,9 @@ func openTestKeychain(path string) (*loginKeychain, func(), error) {
 	}
 	return &loginKeychain{keychain: kc}, func() { C.klReleaseKeychain(kc) }, nil
 }
+
+// dialogsAllowed reports whether keychain dialogs are switched on for this process.
+func dialogsAllowed() bool { return C.klDialogsAllowed() == 1 }
 
 // promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s. It reports a GUI
 // session, so a runner without one still exercises the access list; the tests never read a value through it.
