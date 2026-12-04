@@ -30,3 +30,17 @@ func TestDenyDebuggingMakesTheProcessUndumpable(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.Contains(string(out), "before=1 after=0"), "the process was dumpable and is not: %q", out)
 }
+
+// What denyDebugging asks of the system, and what it says when the system says no.
+func TestDenyDebuggingAsksToClearTheDumpableFlagAndReportsARefusal(t *testing.T) {
+	old := prctl
+	t.Cleanup(func() { prctl = old })
+	var option, value uintptr
+	prctl = func(opt int, a2, _, _, _ uintptr) error { option, value = uintptr(opt), a2; return nil }
+	require.NoError(t, denyDebugging())
+	assert.Equal(t, uintptr(unix.PR_SET_DUMPABLE), option)
+	assert.Zero(t, value)
+
+	prctl = func(int, uintptr, uintptr, uintptr, uintptr) error { return unix.EPERM }
+	assert.ErrorContains(t, denyDebugging(), "undumpable")
+}

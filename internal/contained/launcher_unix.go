@@ -35,7 +35,22 @@ func runLauncher(stderr io.Writer) int {
 		fmt.Fprintln(stderr, "keylatch sandbox launcher:", err)
 		return exitSetupFailed
 	}
-	conn := fc.(*net.UnixConn)
+	return serveLauncher(fc.(*net.UnixConn), stderr, hostLauncher)
+}
+
+// launcherSteps are what the launcher does to the host, which a test replaces.
+type launcherSteps struct {
+	verify   func(launchRequest) error
+	userSpec func(launchRequest) (Spec, error)
+	start    func(Spec) (Child, error)
+	deny     func() error
+}
+
+var hostLauncher = launcherSteps{verify: verifyAccount, userSpec: userSpec, start: startInherited, deny: denyDebugging}
+
+// serveLauncher runs one launch on the helper's connection and returns the
+// launcher's exit status.
+func serveLauncher(conn *net.UnixConn, stderr io.Writer, steps launcherSteps) int {
 	defer func() { _ = conn.Close() }()
 	var lr launchRequest
 	if err := readFrame(conn, &lr, maxStartFrame); err != nil {
@@ -46,10 +61,10 @@ func runLauncher(stderr io.Writer) int {
 		_ = writeFrame(conn, helperEvent{Error: err.Error()}, maxFrame)
 		return exitSetupFailed
 	}
-	if err := verifyAccount(lr); err != nil {
+	if err := steps.verify(lr); err != nil {
 		return fail(err)
 	}
-	spec, err := userSpec(lr)
+	spec, err := steps.userSpec(lr)
 	if err != nil {
 		return fail(err)
 	}
@@ -60,7 +75,7 @@ func runLauncher(stderr io.Writer) int {
 	// The scan looks at what the run changes, so the project is recorded first.
 	// This process is the user: what it cannot read, it says it could not.
 	before, why := prepareScan(lr.ScanFollows, spec.Project)
-	child, err := startInherited(spec)
+	child, err := steps.start(spec)
 	if err != nil {
 		return fail(err)
 	}
@@ -79,7 +94,7 @@ func runLauncher(stderr io.Writer) int {
 		// What the scan is given arrives from here on, and this process makes itself
 		// undebuggable first: the account it runs as may not read its memory. Where
 		// that cannot be done the plan is not read, and the scan says so.
-		secured := denyDebugging() == nil
+		secured := steps.deny() == nil
 		// The helper ends the connection when the broker's does: the run ends with it.
 		for {
 			var ctl helperControl
@@ -125,7 +140,7 @@ func runLauncher(stderr io.Writer) int {
 
 // scanPlanWait is how long a launcher waits at the end of a run for the plan of
 // the scan, which the helper sends as soon as the run has started.
-const scanPlanWait = 10 * time.Second
+var scanPlanWait = 10 * time.Second
 
 // userSpec resolves the paths of the spec as the user, whose own permissions
 // decide what exists for it, and refuses anything of the broker's, anything that
