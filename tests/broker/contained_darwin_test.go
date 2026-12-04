@@ -106,11 +106,21 @@ func TestPlatformsMacContainedRunsAsTheCaller(t *testing.T) {
 		if got != "root _keylatch 660" {
 			t.Errorf("the socket is %q, want owner root, group _keylatch, mode 660", got)
 		}
+		// The project is closed to other accounts, so a copy they can run is staged.
+		shared := "/Users/Shared/klsock-" + filepath.Base(project)
+		if res := b.Privileged(t, "install", "-m", "755", probe, shared); res.Code != 0 {
+			t.Fatalf("stage the probe: %s", res.Output())
+		}
+		t.Cleanup(func() { b.Privileged(t, "rm", "-f", shared) })
+		// The control: the helper's group connects to its socket (the probe runs as
+		// the broker's account), so a refusal below is the system's and not a probe
+		// that cannot connect.
+		if res := b.Privileged(t, "sudo", "-u", "_keylatch", shared, "dial-unix", macSandboxSocket); !strings.Contains(res.Stdout, "dial-unix=connected") {
+			t.Fatalf("the broker's own account could not connect to the helper's socket, so a refusal proves nothing:\n%s", res.Output())
+		}
 		for name, run := range map[string]func(*testing.T, string, ...string) brokertest.Result{"the user": b.AsUser, "another user": b.AsOther} {
-			// -v makes nc say why it did not connect; without it a refusal is silent.
-			res := run(t, "nc", "-v", "-U", "-w", "2", macSandboxSocket)
-			if out := strings.ToLower(res.Output()); res.Code == 0 || (!strings.Contains(out, "permission denied") && !strings.Contains(out, "not permitted")) {
-				t.Errorf("%s was not refused the helper's socket (exit %d):\n%s", name, res.Code, res.Output())
+			if res := run(t, shared, "dial-unix", macSandboxSocket); !strings.Contains(res.Stdout, "dial-unix=denied") {
+				t.Errorf("%s was not refused the helper's socket:\n%s", name, res.Output())
 			}
 		}
 	})

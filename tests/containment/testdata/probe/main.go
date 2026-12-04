@@ -58,6 +58,8 @@ func main() {
 	case "list":
 		_, err := os.ReadDir(os.Args[2])
 		outcome("list", err)
+	case "dial-unix":
+		dialUnix(os.Args[2])
 	case "hold":
 		hold()
 	case "env":
@@ -83,6 +85,21 @@ func main() {
 			return
 		}
 		os.Exit(64)
+	}
+}
+
+// dialUnix connects to a Unix socket and says whether the system let it: a
+// refusal for lack of permission is reported as such, with the error.
+func dialUnix(path string) {
+	c, err := net.DialTimeout("unix", path, 2*time.Second)
+	switch {
+	case err == nil:
+		_ = c.Close()
+		fmt.Println("dial-unix=connected")
+	case errors.Is(err, os.ErrPermission):
+		fmt.Println("dial-unix=denied", err)
+	default:
+		fmt.Println("dial-unix=failed", err)
 	}
 }
 
