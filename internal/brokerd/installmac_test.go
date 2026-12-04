@@ -531,13 +531,38 @@ func TestMacInstallLeavesTheOldRunDirectory(t *testing.T) {
 	assert.Equal(t, "earlier log", string(log))
 }
 
-func TestMacUninstallRemovesTheBrokersSocket(t *testing.T) {
-	assert.Contains(t, MacUninstallCommands(), "rm -f "+macBrokerSocket)
+func TestMacUninstallRemovesTheSockets(t *testing.T) {
+	assert.Contains(t, MacUninstallCommands(), "rm -f "+macBrokerSocket+" "+MacAuthzSocket+" "+macSandboxSocket)
+}
+
+// A job that is still being unloaded keeps its sockets, and one removed while it
+// is gets made again: every job is unloaded and the wait for that to finish
+// comes before any plist or socket is removed.
+func TestMacUninstallUnloadsEveryJobAndWaitsBeforeRemovingAnything(t *testing.T) {
+	cmds := MacUninstallCommands()
+	index := func(prefix string) int {
+		for i, c := range cmds {
+			if strings.HasPrefix(c, prefix) {
+				return i
+			}
+		}
+		t.Fatalf("no command starts %q in %v", prefix, cmds)
+		return -1
+	}
+	wait := index("for i in 1 2 3")
+	assert.Equal(t, MacUnloadWait, cmds[wait])
+	for _, label := range []string{MacBrokerLabel, MacAuthzLabel, MacSandboxLabel} {
+		assert.Less(t, index("launchctl bootout system/"+label), wait, "%s is unloaded before the wait", label)
+		assert.Contains(t, MacUnloadWait, label, "and the wait looks at it")
+	}
+	for _, rm := range []string{"rm /" + macDaemonPlist, "rm /" + macAuthzPlist, "rm /" + macSandboxPlist, "rm -f " + macBrokerSocket} {
+		assert.Greater(t, index(rm), wait, "%q comes after the wait", rm)
+	}
 }
 
 func TestMacUninstallRemovesTheSandboxHelper(t *testing.T) {
 	cmds := MacUninstallCommands()
-	for _, want := range []string{"launchctl bootout system/dev.keylatch.sandbox", "rm /" + macSandboxPlist, "rm -f " + macSandboxSocket} {
+	for _, want := range []string{"launchctl bootout system/dev.keylatch.sandbox", "rm /" + macSandboxPlist, "rm -f " + macBrokerSocket + " " + MacAuthzSocket + " " + macSandboxSocket} {
 		if !slices.Contains(cmds, want) {
 			t.Errorf("uninstall lacks %q: %v", want, cmds)
 		}

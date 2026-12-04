@@ -49,6 +49,10 @@ func brokerRemoveCommands() ([][]string, error) {
 	case "darwin":
 		var out [][]string
 		for _, line := range brokerd.MacUninstallCommands() {
+			if strings.ContainsAny(line, "$;&|") {
+				out = append(out, []string{"sh", "-c", line})
+				continue
+			}
 			out = append(out, strings.Fields(line))
 		}
 		return out, nil

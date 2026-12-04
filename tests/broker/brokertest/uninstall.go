@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"github.com/keylatch/keylatch/internal/brokerd"
 )
 
 // step is one uninstall command. A tolerant step may fail because there is
@@ -31,8 +33,11 @@ func uninstallCommands() []step {
 			s(true, "launchctl", "bootout", "system/dev.keylatch.broker"),
 			s(true, "launchctl", "bootout", "system/dev.keylatch.authz"),
 			s(true, "launchctl", "bootout", "system/dev.keylatch.sandbox"),
+			// A job still being unloaded keeps its sockets, and a socket removed
+			// while it is gets made again: wait for every job to be gone first.
+			s(false, "sh", "-c", brokerd.MacUnloadWait),
 			s(false, "rm", "-f", "/Library/LaunchDaemons/dev.keylatch.broker.plist", "/Library/LaunchDaemons/dev.keylatch.authz.plist",
-				"/Library/LaunchDaemons/dev.keylatch.sandbox.plist", "/var/run/dev.keylatch.sandbox.sock"),
+				"/Library/LaunchDaemons/dev.keylatch.sandbox.plist", "/var/run/dev.keylatch.broker.sock", "/var/run/dev.keylatch.authz.sock", "/var/run/dev.keylatch.sandbox.sock"),
 			s(true, "security", "authorizationdb", "remove", "dev.keylatch.presence"),
 			// The device root is a file under the state directory, which the _keylatch account owns.
 			s(false, "rm", "-rf", "/var/db/keylatch", "/usr/local/libexec/keylatch", "/usr/local/bin/keylatch"),

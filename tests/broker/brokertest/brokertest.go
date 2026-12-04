@@ -307,17 +307,34 @@ func teardown() error {
 }
 
 func waitGone() error {
+	remains := ""
 	for i := 0; i < 20; i++ {
-		if runtime.GOOS == "windows" {
-			if res, err := execCmd(os.Environ(), "", "sc.exe", "query", "keylatch"); err == nil && res.Code != 0 {
-				return nil
+		remains = ""
+		switch runtime.GOOS {
+		case "windows":
+			if res, err := execCmd(os.Environ(), "", "sc.exe", "query", "keylatch"); err != nil || res.Code == 0 {
+				remains = "the service keylatch"
 			}
-		} else if _, err := os.Stat(socketPath()); errors.Is(err, fs.ErrNotExist) {
+		case "darwin":
+			if _, err := os.Stat(socketPath()); !errors.Is(err, fs.ErrNotExist) {
+				remains = "the socket " + socketPath()
+			}
+			for _, label := range []string{"dev.keylatch.broker", "dev.keylatch.sandbox", "dev.keylatch.authz"} {
+				if res, err := execCmd(os.Environ(), "", "launchctl", "print", "system/"+label); err == nil && res.Code == 0 {
+					remains = "the launchd job " + label
+				}
+			}
+		default:
+			if _, err := os.Stat(socketPath()); !errors.Is(err, fs.ErrNotExist) {
+				remains = "the socket " + socketPath()
+			}
+		}
+		if remains == "" {
 			return nil
 		}
 		time.Sleep(time.Second)
 	}
-	return errors.New("the broker socket or service is still there after uninstall")
+	return fmt.Errorf("%s is still there after uninstall", remains)
 }
 
 // SocketPath is the broker's socket on this host.
