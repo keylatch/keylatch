@@ -8,6 +8,8 @@
 //   - Crash-restart with exponential backoff (1→2→4→8→max 30 s)
 //   - After 5 consecutive failures → Crashed state
 //   - Health-check polling every 5 s
+//   - Every state change is published as a StatusPayload, with a reason a person can read
+//     and that never carries a path, an OS error text, a URL or key material
 
 use std::io::{Read, Write};
 #[cfg(unix)]
@@ -18,17 +20,27 @@ use std::time::{Duration, Instant};
 
 use rand::rngs::OsRng;
 use rand::RngCore;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 /// SidecarState represents the supervisor state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SidecarState {
     Starting,
-    Running { localhost_url: String },
-    Degraded { localhost_url: String },
-    Restarting { attempt: u32 },
-    Crashed { reason: String },
+    Running {
+        localhost_url: String,
+    },
+    Degraded {
+        localhost_url: String,
+    },
+    /// A new attempt is queued. `reason` is the raw error that ended the last one, if any.
+    Restarting {
+        attempt: u32,
+        reason: Option<String>,
+    },
+    Crashed {
+        reason: String,
+    },
     Stopped,
 }
 
@@ -50,6 +62,10 @@ struct ReadyLine {
 }
 
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+const ERR_NO_STDOUT: &str = "missing sidecar stdout";
+const ERR_EXITED: &str = "child exited without emitting 'ready'";
+const ERR_OUTPUT_LIMIT: &str = "sidecar startup output exceeded limit";
+const ERR_TIMEOUT: &str = "sidecar readiness timed out";
 const MAX_RESTART_ATTEMPTS: u32 = 5;
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -61,6 +77,8 @@ pub struct SidecarSupervisorImpl {
     tx: broadcast::Sender<SidecarStatus>,
     hmac_key: Arc<Mutex<Vec<u8>>>,
     child: Arc<Mutex<Option<Child>>>,
+    /// The raw error that ended the latest failed attempt; it is never shown as is.
+    last_error: Arc<Mutex<Option<String>>>,
     #[cfg(test)]
     test_config_dir: Option<std::path::PathBuf>,
 }
@@ -79,6 +97,7 @@ impl SidecarSupervisorImpl {
             tx,
             hmac_key: Arc::new(Mutex::new(vec![0u8; 32])),
             child: Arc::new(Mutex::new(None)),
+            last_error: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             test_config_dir: None,
         };
@@ -112,11 +131,41 @@ impl SidecarSupervisorImpl {
 
     pub fn start_once(&mut self) -> Result<String, String> {
         self.set_state(SidecarState::Starting);
-        let url = self.spawn_once()?;
-        self.set_state(SidecarState::Running {
-            localhost_url: url.clone(),
-        });
-        Ok(url)
+        match self.spawn_once() {
+            Ok(url) => {
+                *self.last_error.lock().unwrap() = None;
+                self.set_state(SidecarState::Running {
+                    localhost_url: url.clone(),
+                });
+                Ok(url)
+            }
+            Err(error) => {
+                self.report_failure(&error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Records why the latest attempt failed, for the status the window shows.
+    pub fn report_failure(&self, error: &str) {
+        *self.last_error.lock().unwrap() = Some(error.to_string());
+    }
+
+    /// Publishes that attempt `attempt` of a recovery is about to run, with the last failure's reason.
+    pub fn announce_restart(&self, attempt: u32) {
+        let reason = self.last_error.lock().unwrap().clone();
+        self.set_state(SidecarState::Restarting { attempt, reason });
+    }
+
+    /// Gives up: publishes the last failure as final. A later `stop` keeps this state.
+    pub fn crash(&self) {
+        let reason = self
+            .last_error
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| "sidecar stopped responding".to_string());
+        self.set_state(SidecarState::Crashed { reason });
     }
 
     /// Returns the localhost URL if the sidecar is running.
@@ -146,6 +195,7 @@ impl SidecarSupervisorImpl {
                 }
                 Err(e) => {
                     attempt += 1;
+                    self.report_failure(&e);
                     if attempt >= MAX_RESTART_ATTEMPTS {
                         let reason = format!("sidecar failed after {} attempts: {}", attempt, e);
                         self.set_state(SidecarState::Crashed {
@@ -153,7 +203,7 @@ impl SidecarSupervisorImpl {
                         });
                         return Err(reason);
                     }
-                    self.set_state(SidecarState::Restarting { attempt });
+                    self.announce_restart(attempt);
                     std::thread::sleep(backoff);
                     backoff = std::cmp::min(backoff * 2, MAX_BACKOFF);
                 }
@@ -258,7 +308,17 @@ impl SidecarSupervisorImpl {
     }
 
     /// Stop the sidecar gracefully: send Shutdown IPC → wait 5s → SIGTERM → SIGKILL.
+    /// A final failure stays published: stopping after it does not turn it into a plain stop.
     pub fn stop(&mut self) {
+        self.stop_process();
+        if !matches!(*self.state.lock().unwrap(), SidecarState::Crashed { .. }) {
+            self.set_state(SidecarState::Stopped);
+        }
+    }
+
+    /// Stops the process and clears the key without publishing a state, for a recovery that
+    /// publishes its own.
+    pub fn stop_process(&mut self) {
         let child = self.child.lock().unwrap().take();
         if let Some(mut child) = child {
             if !matches!(child.try_wait(), Ok(Some(_))) {
@@ -268,7 +328,6 @@ impl SidecarSupervisorImpl {
             }
         }
         self.hmac_key.lock().unwrap().fill(0);
-        self.set_state(SidecarState::Stopped);
     }
 
     /// Restart: stop then start with a fresh HMAC key.
@@ -305,7 +364,7 @@ fn await_ready(child: &mut Child, timeout: Duration) -> Result<String, String> {
     let result = child
         .stdout
         .take()
-        .ok_or_else(|| "missing sidecar stdout".to_string())
+        .ok_or_else(|| ERR_NO_STDOUT.to_string())
         .and_then(|mut stdout| read_ready(&mut stdout, timeout));
     if result.is_err() {
         kill_and_reap(child);
@@ -335,14 +394,14 @@ fn read_ready(stdout: &mut ChildStdout, timeout: Duration) -> Result<String, Str
     let mut buffer = [0u8; 4096];
     while Instant::now() < deadline {
         let size = match read_available(stdout, &mut buffer) {
-            Ok(Some(0)) => return Err("child exited without emitting 'ready'".into()),
+            Ok(Some(0)) => return Err(ERR_EXITED.into()),
             Ok(Some(size)) => size,
             Ok(None) => continue,
             Err(error) => return Err(format!("reading sidecar stdout: {error}")),
         };
         total += size;
         if total > 65_536 {
-            return Err("sidecar startup output exceeded limit".into());
+            return Err(ERR_OUTPUT_LIMIT.into());
         }
         for byte in &buffer[..size] {
             if *byte == b'\n' {
@@ -358,7 +417,7 @@ fn read_ready(stdout: &mut ChildStdout, timeout: Duration) -> Result<String, Str
             }
         }
     }
-    Err("sidecar readiness timed out".into())
+    Err(ERR_TIMEOUT.into())
 }
 
 #[cfg(unix)]
@@ -477,6 +536,131 @@ impl ChildExt for Child {
                 }
             }
         }
+    }
+}
+
+/// What the window shows about the sidecar. It is built from a state and carries no path, no
+/// URL, no OS error text and no key material: `reason` is always one of the fixed sentences
+/// from `user_reason`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StatusPayload {
+    /// One of "starting", "running", "restarting", "failed" or "stopped".
+    pub state: &'static str,
+    /// The attempt number while restarting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    /// Why it failed or is restarting, in words a person can act on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+impl StatusPayload {
+    fn new(state: &'static str) -> Self {
+        Self {
+            state,
+            attempt: None,
+            reason: None,
+        }
+    }
+
+    /// A start that never got as far as launching the process, from its raw error.
+    pub fn failed(raw: &str) -> Self {
+        Self {
+            reason: Some(user_reason(raw)),
+            ..Self::new("failed")
+        }
+    }
+}
+
+impl From<&SidecarState> for StatusPayload {
+    fn from(state: &SidecarState) -> Self {
+        match state {
+            SidecarState::Starting => Self::new("starting"),
+            SidecarState::Running { .. } | SidecarState::Degraded { .. } => Self::new("running"),
+            SidecarState::Restarting { attempt, reason } => Self {
+                attempt: Some(*attempt),
+                reason: reason.as_deref().map(user_reason),
+                ..Self::new("restarting")
+            },
+            SidecarState::Crashed { reason } => Self::failed(reason),
+            SidecarState::Stopped => Self::new("stopped"),
+        }
+    }
+}
+
+/// The latest status, kept so a window that opens after a change can still read it.
+#[derive(Clone)]
+pub struct StatusCell(Arc<Mutex<StatusPayload>>);
+
+impl Default for StatusCell {
+    fn default() -> Self {
+        Self(Arc::new(Mutex::new(StatusPayload::new("starting"))))
+    }
+}
+
+impl StatusCell {
+    pub fn get(&self) -> StatusPayload {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub fn set(&self, payload: StatusPayload) {
+        *self.0.lock().unwrap() = payload;
+    }
+}
+
+/// Publishes every state change from `rx` to `cell` and to `emit`, on its own thread. It ends
+/// when the supervisor, which owns the sending side, is dropped.
+pub fn forward_status<F>(
+    mut rx: broadcast::Receiver<SidecarStatus>,
+    cell: StatusCell,
+    emit: F,
+) -> std::thread::JoinHandle<()>
+where
+    F: Fn(&StatusPayload) + Send + 'static,
+{
+    std::thread::spawn(move || loop {
+        match rx.blocking_recv() {
+            Ok(status) => {
+                let payload = StatusPayload::from(&status.state);
+                cell.set(payload.clone());
+                emit(&payload);
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    })
+}
+
+/// Turns a raw startup error into a fixed sentence that is safe to show: it never repeats the
+/// error, which can hold file paths, OS error text or addresses. An error this does not
+/// recognise gets the general sentence.
+pub fn user_reason(raw: &str) -> &'static str {
+    let has = |needle: &str| raw.contains(needle);
+    if has(ERR_TIMEOUT) {
+        "The keylatch daemon did not report ready within 15 seconds."
+    } else if has(ERR_EXITED) {
+        "The keylatch daemon exited before it was ready."
+    } else if has(ERR_OUTPUT_LIMIT) || has("reading sidecar stdout") {
+        "The keylatch daemon wrote unexpected output while starting."
+    } else if has("bundled sidecar")
+        || has("application executable")
+        || has("application directory")
+    {
+        "The keylatch daemon that ships with this app is missing or cannot be run. Reinstall Keylatch."
+    } else if has("application data directory") {
+        "Keylatch could not prepare its data folder. Check that your user account can write to it."
+    } else if has("spawn keylatchd") || has(ERR_NO_STDOUT) {
+        "Keylatch could not start its daemon. It may be damaged or blocked by security software."
+    } else if has("IPC key pipe") || has("pipe:") {
+        "Keylatch could not set up a private channel to its daemon."
+    } else if has("loopback origin") || has("invalid sidecar") {
+        "The keylatch daemon reported an address that is not on this computer, so Keylatch did not open it."
+    } else if has("CSP") {
+        "The keylatch daemon did not pass the startup security check, so Keylatch did not open it."
+    } else if has("bootstrap") || has("MintBootstrapToken") || has("session") {
+        "Keylatch could not open a session with its daemon."
+    } else {
+        "The keylatch daemon stopped unexpectedly."
     }
 }
 
@@ -600,6 +784,207 @@ mod tests {
         sup.set_state(SidecarState::Starting);
         let status = rx.try_recv().expect("state broadcast");
         assert_eq!(status.state, SidecarState::Starting);
+    }
+
+    /// Every raw error this module and the code it calls can produce, as the supervisor stores it.
+    const RAW_ERRORS: &[&str] = &[
+        "pipe: Too many open files (os error 24)",
+        "spawn keylatchd: No such file or directory (os error 2)",
+        "write IPC key pipe: Broken pipe (os error 32)",
+        "missing IPC key pipe",
+        "missing sidecar stdout",
+        "reading sidecar stdout: Input/output error (os error 5)",
+        "child exited without emitting 'ready'",
+        "sidecar readiness timed out",
+        "sidecar startup output exceeded limit",
+        "sidecar URL must be its exact HTTP loopback origin",
+        "invalid sidecar URL",
+        "invalid sidecar origin",
+        "missing or ambiguous sidecar CSP",
+        "unsafe sidecar CSP source",
+        "MintBootstrapToken IPC: connection refused",
+        "sidecar returned empty bootstrap token",
+        "bundled sidecar is missing",
+        "bundled sidecar must be a regular file",
+        "bundled sidecar is not executable",
+        "application data directory: Permission denied (os error 13)",
+        "application executable path is not absolute",
+        "sidecar failed after 5 attempts: sidecar readiness timed out",
+        "something nobody has seen before",
+    ];
+
+    #[test]
+    fn every_raw_error_maps_to_a_fixed_sentence_without_the_error_text() {
+        for raw in RAW_ERRORS {
+            let reason = user_reason(raw);
+            assert!(reason.ends_with('.'), "{raw:?} -> {reason:?}");
+            for fragment in ["os error", "No such file", "Broken pipe", "/", "=", "pipe:"] {
+                assert!(
+                    !reason.contains(fragment),
+                    "{raw:?} leaked {fragment:?} into {reason:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reasons_say_what_went_wrong() {
+        assert_eq!(
+            user_reason("sidecar failed after 5 attempts: sidecar readiness timed out"),
+            "The keylatch daemon did not report ready within 15 seconds."
+        );
+        assert_eq!(
+            user_reason("child exited without emitting 'ready'"),
+            "The keylatch daemon exited before it was ready."
+        );
+        assert!(user_reason("bundled sidecar is missing").contains("Reinstall Keylatch"));
+        assert!(user_reason("spawn keylatchd: denied").contains("could not start its daemon"));
+        assert!(user_reason("application data directory: denied").contains("data folder"));
+        assert!(user_reason("unsafe sidecar CSP source").contains("security check"));
+        assert_eq!(
+            user_reason("anything else"),
+            "The keylatch daemon stopped unexpectedly."
+        );
+    }
+
+    #[test]
+    fn a_path_or_key_in_an_error_never_reaches_the_reason() {
+        let raw =
+            "spawn keylatchd: /home/alice/.config/keylatch/KEYLATCH_IPC_KEY=00ff00ff (os error 13)";
+        let reason = user_reason(raw);
+        for secret in ["alice", ".config", "KEYLATCH_IPC_KEY", "00ff00ff", "13"] {
+            assert!(!reason.contains(secret), "{secret:?} in {reason:?}");
+        }
+        let json = serde_json::to_string(&StatusPayload::failed(raw)).unwrap();
+        for secret in ["alice", ".config", "KEYLATCH_IPC_KEY", "00ff00ff"] {
+            assert!(!json.contains(secret), "{secret:?} in {json}");
+        }
+    }
+
+    #[test]
+    fn states_become_payloads_with_no_address_in_them() {
+        let running = SidecarState::Running {
+            localhost_url: "http://127.0.0.1:41234".into(),
+        };
+        let json =
+            |state: &SidecarState| serde_json::to_string(&StatusPayload::from(state)).unwrap();
+        assert_eq!(json(&SidecarState::Starting), r#"{"state":"starting"}"#);
+        assert_eq!(json(&running), r#"{"state":"running"}"#);
+        assert_eq!(
+            json(&SidecarState::Degraded {
+                localhost_url: "http://127.0.0.1:41234".into()
+            }),
+            r#"{"state":"running"}"#
+        );
+        assert_eq!(json(&SidecarState::Stopped), r#"{"state":"stopped"}"#);
+        assert_eq!(
+            json(&SidecarState::Restarting {
+                attempt: 2,
+                reason: None
+            }),
+            r#"{"state":"restarting","attempt":2}"#
+        );
+        assert_eq!(
+            json(&SidecarState::Restarting {
+                attempt: 3,
+                reason: Some("sidecar readiness timed out".into())
+            }),
+            r#"{"state":"restarting","attempt":3,"reason":"The keylatch daemon did not report ready within 15 seconds."}"#
+        );
+        assert_eq!(
+            json(&SidecarState::Crashed {
+                reason: "child exited without emitting 'ready'".into()
+            }),
+            r#"{"state":"failed","reason":"The keylatch daemon exited before it was ready."}"#
+        );
+    }
+
+    fn drain(rx: &mut broadcast::Receiver<SidecarStatus>) -> Vec<StatusPayload> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .map(|status| StatusPayload::from(&status.state))
+            .collect()
+    }
+
+    #[test]
+    fn a_failed_start_is_published_with_its_reason_and_the_final_failure_survives_stop() {
+        let (mut sup, mut rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        assert!(sup.start_once().is_err());
+        sup.announce_restart(1);
+        sup.stop_process();
+        sup.announce_restart(2);
+        sup.crash();
+        sup.stop();
+
+        let seen = drain(&mut rx);
+        let states: Vec<_> = seen.iter().map(|p| p.state).collect();
+        assert_eq!(
+            states,
+            ["starting", "restarting", "restarting", "failed"],
+            "stop_process must not publish, and stop must not replace a final failure"
+        );
+        assert_eq!(seen[1].attempt, Some(1));
+        assert_eq!(seen[2].attempt, Some(2));
+        let reason = seen[3].reason.expect("a final failure names its reason");
+        assert_eq!(seen[1].reason, Some(reason));
+        assert!(reason.contains("could not start its daemon"), "{reason}");
+    }
+
+    #[test]
+    fn a_plain_stop_is_published_as_stopped() {
+        let (mut sup, mut rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        sup.set_state(SidecarState::Running {
+            localhost_url: "http://127.0.0.1:1".into(),
+        });
+        sup.stop();
+        let states: Vec<_> = drain(&mut rx).iter().map(|p| p.state).collect();
+        assert_eq!(states, ["running", "stopped"]);
+    }
+
+    #[test]
+    fn a_crash_without_a_recorded_error_still_has_a_reason() {
+        let (sup, mut rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        sup.crash();
+        let seen = drain(&mut rx);
+        assert_eq!(seen[0].state, "failed");
+        assert!(seen[0].reason.is_some());
+    }
+
+    #[test]
+    fn status_is_forwarded_to_the_cell_and_the_emitter_until_the_supervisor_is_dropped() {
+        let (sup, rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        let cell = StatusCell::default();
+        assert_eq!(cell.get().state, "starting");
+        let emitted = Arc::new(Mutex::new(Vec::new()));
+        let sink = emitted.clone();
+        let handle = forward_status(rx, cell.clone(), move |p| {
+            sink.lock().unwrap().push(p.clone())
+        });
+
+        sup.set_state(SidecarState::Starting);
+        sup.set_state(SidecarState::Crashed {
+            reason: "sidecar readiness timed out".into(),
+        });
+        drop(sup);
+        handle.join().unwrap();
+
+        let emitted = emitted.lock().unwrap();
+        assert_eq!(emitted.first().unwrap().state, "starting");
+        let last_failure = emitted.iter().find(|p| p.state == "failed").unwrap();
+        assert!(last_failure.reason.unwrap().contains("15 seconds"));
+        // Dropping the supervisor stops it, but a final failure is not overwritten.
+        assert_eq!(cell.get().state, "failed");
     }
 
     #[test]

@@ -10,9 +10,9 @@ use crate::{
     approval_watcher,
     notify::NotifierImpl,
     session::DesktopSession,
-    sidecar::SidecarSupervisorImpl,
+    sidecar::{user_reason, SidecarSupervisorImpl},
     tray::{TrayController, TrayIconState},
-    webview::WebViewHost,
+    webview::{self, WebViewHost},
 };
 
 pub struct Connection {
@@ -88,6 +88,9 @@ pub fn start<R: Runtime + 'static>(
             let mut watcher = None;
             let mut budget = RecoveryBudget::default();
             let mut failures = 0;
+            // The window opens on the status page before the sidecar exists, so the first start
+            // is this loop's first pass: no delay, no error page, no error icon.
+            let mut first_start = active.lock().unwrap().is_none();
             loop {
                 if stopping.load(Ordering::Acquire) {
                     break;
@@ -141,31 +144,41 @@ pub fn start<R: Runtime + 'static>(
                 let error_active = active.clone();
                 let error_stopping = stopping.clone();
                 let error_tray = tray.clone();
-                let _ = app.run_on_main_thread(move || {
-                    if error_stopping.load(Ordering::Acquire)
-                        || error_active.lock().unwrap().is_some()
-                    {
-                        return;
-                    }
-                    if let Some(tray) = error_tray {
-                        tray.set_state(TrayIconState::IconError);
-                    }
-                    if let Some(window) = error_app.get_webview_window("main") {
-                        let target = if cfg!(windows) {
-                            "http://tauri.localhost/error.html"
-                        } else {
-                            "tauri://localhost/error.html"
-                        };
-                        if let Ok(url) = target.parse() {
-                            let _ = window.navigate(url);
+                if !first_start {
+                    let _ = app.run_on_main_thread(move || {
+                        if error_stopping.load(Ordering::Acquire)
+                            || error_active.lock().unwrap().is_some()
+                        {
+                            return;
                         }
-                    }
-                });
-                supervisor.stop();
-                let Some(delay) = budget.next_delay() else {
-                    log::error!("sidecar recovery exhausted; restart the desktop app");
-                    break;
+                        if let Some(tray) = error_tray {
+                            tray.set_state(TrayIconState::IconError);
+                        }
+                        if let Some(window) = error_app.get_webview_window("main") {
+                            // Show the status page, which says what is happening and why. Reloading
+                            // it when it is already showing would only flash it.
+                            if window.url().is_ok_and(|url| webview::is_status_page(&url)) {
+                                return;
+                            }
+                            if let Ok(url) = webview::status_page_url(cfg!(windows)).parse() {
+                                let _ = window.navigate(url);
+                            }
+                        }
+                    });
+                }
+                supervisor.stop_process();
+                let delay = if first_start {
+                    Duration::ZERO
+                } else {
+                    let Some(delay) = budget.next_delay() else {
+                        log::error!("sidecar recovery exhausted; restart the desktop app");
+                        supervisor.crash();
+                        break;
+                    };
+                    supervisor.announce_restart(budget.attempts);
+                    delay
                 };
+                first_start = false;
                 if receiver.recv_timeout(delay) != Err(mpsc::RecvTimeoutError::Timeout) {
                     break;
                 }
@@ -208,7 +221,10 @@ pub fn start<R: Runtime + 'static>(
                             }
                         });
                     }
-                    Err(_) => log::error!("sidecar recovery failed"),
+                    Err(error) => {
+                        supervisor.report_failure(&error);
+                        log::error!("sidecar start failed: {}", user_reason(&error));
+                    }
                 }
             }
             if let Some(mut watcher) = watcher {

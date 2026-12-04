@@ -12,6 +12,26 @@ use std::sync::{
 };
 use url::Url;
 
+/// The bundled page the window shows while the sidecar starts, restarts or has failed. It is the
+/// app's own start page, so it can ask the shell for the sidecar's status.
+pub fn status_page_url(windows: bool) -> &'static str {
+    if windows {
+        "http://tauri.localhost/index.html"
+    } else {
+        "tauri://localhost/index.html"
+    }
+}
+
+/// True when `url` is that bundled start page, so a recovery does not reload what is showing.
+pub fn is_status_page(url: &Url) -> bool {
+    let bundled = match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        _ => false,
+    };
+    bundled && matches!(url.path(), "/" | "/index.html")
+}
+
 /// NavigationPolicy decides whether a navigation should proceed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationPolicy {
@@ -57,7 +77,7 @@ impl WebViewHost {
             Ok(parsed) => {
                 if parsed.scheme() == "http"
                     && parsed.host_str() == Some("tauri.localhost")
-                    && parsed.path() == "/error.html"
+                    && matches!(parsed.path(), "/" | "/index.html" | "/error.html")
                     && parsed.port().is_none()
                     && parsed.username().is_empty()
                     && parsed.password().is_none()
@@ -177,6 +197,50 @@ mod tests {
             h.evaluate_navigation("tauri://localhost/error.html"),
             NavigationPolicy::Allow
         );
+    }
+
+    #[test]
+    fn the_status_page_is_allowed_on_every_platform_and_only_that_page() {
+        let h = host(0);
+        for url in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "http://tauri.localhost/",
+            "http://tauri.localhost/error.html",
+        ] {
+            assert_eq!(h.evaluate_navigation(url), NavigationPolicy::Allow, "{url}");
+        }
+        for url in [
+            "http://tauri.localhost:8080/index.html",
+            "http://tauri.localhost/assets/other.html",
+            "http://user@tauri.localhost/index.html",
+            "https://tauri.localhost.evil.test/index.html",
+        ] {
+            assert!(
+                matches!(h.evaluate_navigation(url), NavigationPolicy::Block { .. }),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_status_page_url_is_recognised_as_the_status_page() {
+        for windows in [false, true] {
+            let url = Url::parse(status_page_url(windows)).unwrap();
+            assert!(is_status_page(&url));
+            assert_eq!(
+                host(0).evaluate_navigation(url.as_str()),
+                NavigationPolicy::Allow
+            );
+        }
+        for other in [
+            "http://127.0.0.1:41234/",
+            "tauri://localhost/error.html",
+            "tauri://localhost/assets/index.js",
+            "http://tauri.localhost.evil.test/",
+        ] {
+            assert!(!is_status_page(&Url::parse(other).unwrap()), "{other}");
+        }
     }
 
     #[test]
