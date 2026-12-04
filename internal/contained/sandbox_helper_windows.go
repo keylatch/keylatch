@@ -60,13 +60,18 @@ func (h *SandboxHelper) Serve(conn *winpipe.Conn) {
 	if err == nil {
 		err = req.check()
 	}
+	// A refusal is the broker's only way to tell the user why: the pipe is held
+	// open until the broker has read it, since closing a pipe discards what its
+	// client has not read yet.
 	if err != nil {
 		fail("refused the request: " + err.Error())
+		_ = conn.CloseWhenRead()
 		return
 	}
 	child, err := h.start(conn, req)
 	if err != nil {
 		fail(err.Error())
+		_ = conn.CloseWhenRead()
 		return
 	}
 	if err := writeSandboxFrame(conn, sandboxEvent{Started: true}); err != nil {

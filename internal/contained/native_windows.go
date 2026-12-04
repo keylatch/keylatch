@@ -262,7 +262,11 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 		}
 		*undo = append(*undo, func() { _ = r.as.do(func() error { return change(windows.REVOKE_ACCESS) }) })
 	}
-	job, err := newJob(planJob(spec.Limits, runtime.NumCPU()))
+	jobSA, err := jobSecurity(r.heldOnly)
+	if err != nil {
+		return nil, err
+	}
+	job, err := newJob(planJob(spec.Limits, runtime.NumCPU()), jobSA)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +380,28 @@ func assignToJob(job windows.Handle, process *windows.Handle, pid uint32) error 
 	}
 	var inJob int32
 	jerr := isProcessInJob(*process, &inJob)
-	return fmt.Errorf("contained: place the process in its job: %w (reopened it: %v; already in a job: %v, %v)", err, oerr, inJob != 0, jerr)
+	return fmt.Errorf("contained: place the process in its job: %w (reopened it: %v; already in a job: %v, %v; the helper acts as %s)", err, oerr, inJob != 0, jerr, actingAs())
+}
+
+// actingAs names the account and integrity level the calling thread runs as,
+// to say with a refusal whose cause is the context the call is made in.
+func actingAs() string {
+	var tok windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tok); err != nil {
+		if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &tok); err != nil {
+			return err.Error()
+		}
+	}
+	defer func() { _ = tok.Close() }()
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return err.Error()
+	}
+	facts, err := readTokenFacts(tok)
+	if err != nil {
+		return u.User.Sid.String()
+	}
+	return fmt.Sprintf("%s at integrity %#x", facts.User, facts.Integrity)
 }
 
 var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
@@ -599,9 +624,29 @@ func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, merged, nil)
 }
 
+// helperJobSDDL is the access list of the job a run for another account is placed
+// in: only the system that makes it may assign to it, query it or end it, so the
+// account the run is for cannot open it, and a medium label lets a process
+// of the account's own integrity be assigned by the service. The job otherwise
+// takes the integrity level of its creator, which is the system's.
+const helperJobSDDL = "D:P(A;;GA;;;SY)S:(ML;;NW;;;ME)"
+
+// jobSecurity is the access list of the job, or nil to give it the creator's
+// default where the run is the caller's own.
+func jobSecurity(forAnother bool) (*windows.SecurityAttributes, error) {
+	if !forAnother {
+		return nil, nil
+	}
+	sd, err := windows.SecurityDescriptorFromString(helperJobSDDL)
+	if err != nil {
+		return nil, fmt.Errorf("contained: build the job's access list: %w", err)
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
+}
+
 // newJob creates the job object that bounds the run and ends it when closed.
-func newJob(plan jobPlan) (windows.Handle, error) {
-	h, err := windows.CreateJobObject(nil, nil)
+func newJob(plan jobPlan, sa *windows.SecurityAttributes) (windows.Handle, error) {
+	h, err := windows.CreateJobObject(sa, nil)
 	if err != nil {
 		return 0, fmt.Errorf("contained: create the job object: %w", err)
 	}

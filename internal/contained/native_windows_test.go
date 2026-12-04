@@ -139,11 +139,28 @@ func TestAppContainerStageHelper(t *testing.T) {
 		require.NoError(t, changeAccess(project, sid, true, windows.REVOKE_ACCESS))
 	case "job":
 		step("create the job")
-		job, err := newJob(planJob(Limits{PIDs: 16, MemoryBytes: 512 << 20}, runtime.NumCPU()))
+		job, err := newJob(planJob(Limits{PIDs: 16, MemoryBytes: 512 << 20}, runtime.NumCPU()), nil)
 		require.NoError(t, err)
 		require.NoError(t, windows.CloseHandle(job))
 	default:
 		t.Fatalf("unknown stage %q", stage)
 	}
 	step("done")
+}
+
+// The job of a run for another account answers only to the system, and carries
+// a medium label whatever its creator's level.
+func TestHelperJobAnswersOnlyToTheSystem(t *testing.T) {
+	sa, err := jobSecurity(true)
+	require.NoError(t, err)
+	job, err := newJob(planJob(Limits{}, 1), sa)
+	require.NoError(t, err)
+	defer func() { _ = windows.CloseHandle(job) }()
+	sd, err := windows.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION)
+	require.NoError(t, err)
+	assert.Contains(t, sd.String(), "D:P(A;;GA;;;SY)")
+	assert.Contains(t, sd.String(), "(ML;;NW;;;ME)")
+	none, err := jobSecurity(false)
+	require.NoError(t, err)
+	assert.Nil(t, none, "a run of the caller's own keeps the default")
 }
