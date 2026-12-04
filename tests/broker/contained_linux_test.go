@@ -65,7 +65,7 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 	}
 	env := []string{"PROBE_EXPAND=1"}
 
-	wait := b.RunContainedAsync(project, env, brokertest.SeededConnection, probe, "sleep", "40")
+	wait := b.RunContainedAsync(project, env, brokertest.SeededConnection, probe, "sleep", "90")
 	var procs map[string]string
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
 		procs = sandboxProcesses(t, b)
@@ -99,10 +99,32 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 		t.Cleanup(func() { b.Privileged(t, "rm", "-rf", dir) })
 		// A process of the run can end between the listing and the checks: it is then
 		// no evidence either way, and is skipped, so what is asserted is asserted of
-		// the processes that were there throughout. The command is there for the
-		// whole test, and at least it must be checked.
-		commandChecked := false
+		// the processes that were there throughout. The command outlives the checks
+		// and is checked first, and at least it must be checked. Each account's
+		// checks of a process run as one command: a command run as another account
+		// costs a sudo, and with one sudo per check the checks of three processes
+		// outlasted the command.
+		var order []string
 		for pid, desc := range procs {
+			if strings.Contains(desc, "/probe sleep") {
+				order = append([]string{pid}, order...)
+			} else {
+				order = append(order, pid)
+			}
+		}
+		// What root and the other user report for a process: whether each of its
+		// environment and memory map files could be read, and whether its memory
+		// could be opened, which is where the kernel decides whether the caller
+		// may attach to it; nothing is read, so the run is not disturbed.
+		const access = `pid=$1
+for f in environ maps; do
+  if head -c1 "/proc/$pid/$f" >/dev/null 2>&1; then echo "$f=reached"; else echo "$f=blocked"; fi
+done
+if (exec 3< "/proc/$pid/mem") 2>/dev/null; then echo "mem=reached"; else echo "mem=blocked"; fi`
+		commandChecked := false
+		for _, pid := range order {
+			desc := procs[pid]
+			began := time.Now()
 			gone := func() bool { return b.Privileged(t, "test", "-d", "/proc/"+pid).Code != 0 }
 			var problems []string
 			note := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
@@ -126,41 +148,22 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 					t.Fatalf("the user's own probe cannot read the command (process %s), so the other user's refusal proves nothing:\n%s", pid, own.Output())
 				}
 			}
-			out := b.AsOther(t, dir+"/probe", "ptrace", pid)
-			if !strings.Contains(out.Stdout, "ptrace-attach=blocked") || !strings.Contains(out.Stdout, "proc-environ=blocked") {
-				note("another user's attempt on process %s did not report its routes as blocked:\n%s", pid, out.Output())
+			root := b.Privileged(t, "sh", "-c", access, "sh", pid)
+			other := b.AsOther(t, "sh", "-c", `"$1" ptrace "$2"; shift; `+access, "sh", dir+"/probe", pid)
+			if !strings.Contains(other.Stdout, "ptrace-attach=blocked") || !strings.Contains(other.Stdout, "proc-environ=blocked") {
+				note("another user's attempt on process %s did not report its routes as blocked:\n%s", pid, other.Output())
 			}
-			if strings.Contains(out.Stdout, "=reached") {
-				note("another user reached process %s of the run:\n%s", pid, out.Stdout)
+			if strings.Contains(other.Stdout, "=reached") {
+				note("another user reached process %s of the run:\n%s", pid, other.Stdout)
 			}
-			skip := false
-			for _, path := range []string{"environ", "maps"} {
-				if res := b.Privileged(t, "sh", "-c", `head -c1 "/proc/$1/$2" >/dev/null`, "sh", pid, path); res.Code != 0 {
-					if gone() {
-						skip = true
-						break
-					}
-					t.Fatalf("root cannot read /proc/%s/%s, so the other user's refusal proves nothing", pid, path)
-				}
-				if res := b.AsOther(t, "sh", "-c", `head -c1 "/proc/$1/$2" >/dev/null 2>&1`, "sh", pid, path); res.Code == 0 {
-					note("another user read /proc/%s/%s", pid, path)
-				}
-			}
-			// Opening a process's memory is where the kernel decides whether the
-			// caller may attach to it; nothing is read, so the run is not disturbed.
-			const openMem = `exec 3< "/proc/$1/mem"`
-			if !skip {
-				if res := b.Privileged(t, "sh", "-c", openMem, "sh", pid); res.Code != 0 {
-					if !gone() {
-						t.Fatalf("root cannot open /proc/%s/mem, so the other user's refusal proves nothing:\n%s", pid, res.Output())
-					}
-					skip = true
-				} else if res := b.AsOther(t, "sh", "-c", openMem, "sh", pid); res.Code == 0 {
-					note("another user opened /proc/%s/mem", pid)
-				}
-			}
-			if skip || gone() {
+			t.Logf("process %s (%s) checked in %v", pid, desc, time.Since(began).Round(time.Millisecond))
+			if gone() {
 				continue
+			}
+			for _, what := range []string{"environ", "maps", "mem"} {
+				if !strings.Contains(root.Stdout, what+"=reached") {
+					t.Fatalf("root cannot reach /proc/%s/%s, so the other user's refusal proves nothing:\n%s", pid, what, root.Output())
+				}
 			}
 			for _, p := range problems {
 				t.Error(p)
@@ -195,7 +198,7 @@ sys.exit(1)`)
 		}
 	})
 
-	// The run lasts its 40 seconds and no longer: one that is still there after
+	// The run lasts its 90 seconds and no longer: one that is still there after
 	// that is held by something, and the process tree says what.
 	type outcome struct {
 		res brokertest.Result
@@ -210,10 +213,10 @@ sys.exit(1)`)
 		} else if o.res.Code != 0 {
 			t.Fatalf("the run exited %d:\n%s", o.res.Code, strings.ReplaceAll(o.res.Output(), value, "<value>"))
 		}
-	case <-time.After(90 * time.Second):
+	case <-time.After(150 * time.Second):
 		tree := b.Privileged(t, "sh", "-c", `ps -eo pid,ppid,stat,wchan:30,cmd | grep -E 'keylatch|probe' | grep -v grep
 for p in $(pgrep -f 'probe sleep|keylatch-sandbox'); do echo "$p: $(grep -E '^(State|TracerPid)' /proc/$p/status | tr '\n\t' '  ')"; done`)
-		t.Fatalf("the run was still going 90 seconds after it began (it sleeps 40):\n%s", tree.Output())
+		t.Fatalf("the run was still going 150 seconds after it began (it sleeps 90):\n%s", tree.Output())
 	}
 
 	t.Run("the sandbox reaches the project and nothing of the broker's", func(t *testing.T) {
