@@ -320,9 +320,12 @@ func waitGone() error {
 	return errors.New("the broker socket or service is still there after uninstall")
 }
 
+// SocketPath is the broker's socket on this host.
+func SocketPath() string { return socketPath() }
+
 func socketPath() string {
 	if runtime.GOOS == "darwin" {
-		return "/var/db/keylatch/run/broker.sock"
+		return "/var/run/dev.keylatch.broker.sock"
 	}
 	return "/run/keylatch/broker.sock"
 }
@@ -384,8 +387,8 @@ func LogServiceState(t *testing.T) {
 			{"launchctl", "print", "system/dev.keylatch.broker"},
 			{"launchctl", "print", "system/dev.keylatch.sandbox"},
 			{"tail", "-n", "100", "/var/log/keylatch-sandbox.log"},
-			{"ls", "-la", "/var/db/keylatch", "/var/db/keylatch/run"},
-			{"tail", "-n", "100", "/var/db/keylatch/run/broker.log"},
+			{"ls", "-la", "/var/db/keylatch", "/var/run/dev.keylatch.broker.sock"},
+			{"tail", "-n", "100", "/var/db/keylatch/broker.log"},
 		}
 	case "windows":
 		cmds = [][]string{

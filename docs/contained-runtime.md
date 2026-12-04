@@ -122,7 +122,10 @@ path the sandbox mounts, so a project in the user's home works and the sandbox o
 
 The helper takes who a run is for from a descriptor the broker passes, so it checks what the descriptor is. On Linux and
 macOS it must be a stream socket that is not listening, bound to the broker's own socket path (an accepted connection of
-that listener, whose peer the kernel names), with a real process on the other end; on Linux, a client socket connected to
+that listener, whose peer the kernel names), with a real process on the other end. The socket is made where the broker's
+account cannot write (`/run/keylatch`, whose directory the socket unit makes and root owns, on Linux; `/var/run`, where
+launchd makes it and hands it to the daemon, on macOS), so a compromised broker account cannot remove it and bind
+another at its path: the check holds against that account on both. On Linux, a client socket connected to
 any other service names that service's owner, and a socket pair or a listener names nothing the helper accepts. On
 Windows the handle the helper duplicates from the broker must be the server end of the broker's own pipe. What stays: a
 compromised broker can still pass a connection it currently holds from any user it serves, and so start a run as that

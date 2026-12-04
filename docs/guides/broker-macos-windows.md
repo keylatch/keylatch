@@ -14,8 +14,8 @@ Without the broker, Keylatch runs in **in-user mode**, which raises the cost of 
 | | macOS | Windows |
 |---|---|---|
 | Service | LaunchDaemon `dev.keylatch.broker` running as the hidden account `_keylatch` | Service `keylatch` running as `NT SERVICE\keylatch`, a virtual account with no password |
-| Endpoint | Unix socket `/var/db/keylatch/run/broker.sock` | Named pipe `\\.\pipe\keylatch-broker` |
-| State | `/var/db/keylatch` | `%ProgramData%\keylatch`, readable by the service and SYSTEM only |
+| Endpoint | Unix socket `/var/run/dev.keylatch.broker.sock`, made by launchd and handed to the daemon; the `_keylatch` account cannot write `/var/run`, so it cannot replace the socket | Named pipe `\\.\pipe\keylatch-broker` |
+| State | `/var/db/keylatch`; the daemon's log is `/var/db/keylatch/broker.log` | `%ProgramData%\keylatch`, readable by the service and SYSTEM only |
 | Presence | The system's authorization dialog (password or Touch ID) | Your account password on the secure desktop, or Windows Hello |
 | Install rights | root | an elevated prompt |
 
