@@ -119,20 +119,14 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 					t.Errorf("another user read /proc/%s/%s", pid, path)
 				}
 			}
-			// Memory is read where something is mapped: offset zero never is, and
-			// fails for everyone. Root names the address, so the same address is
-			// tried for both and root's read is the control.
-			const firstMapped = `while read -r range perms rest; do case $perms in r*) printf '%d' "0x${range%%-*}"; break;; esac; done < "/proc/$1/maps"`
-			addr := strings.TrimSpace(b.Privileged(t, "sh", "-c", firstMapped, "sh", pid).Stdout)
-			if addr == "" {
-				t.Fatalf("root found no readable mapping of process %s", pid)
+			// Opening a process's memory is where the kernel decides whether the
+			// caller may attach to it; nothing is read, so the run is not disturbed.
+			const openMem = `exec 3< "/proc/$1/mem"`
+			if res := b.Privileged(t, "sh", "-c", openMem, "sh", pid); res.Code != 0 {
+				t.Fatalf("root cannot open /proc/%s/mem, so the other user's refusal proves nothing:\n%s", pid, res.Output())
 			}
-			const readMem = `dd if="/proc/$1/mem" bs=1 skip="$2" count=1 of=/dev/null 2>/dev/null`
-			if res := b.Privileged(t, "sh", "-c", readMem, "sh", pid, addr); res.Code != 0 {
-				t.Fatalf("root cannot read /proc/%s/mem at %s, so the other user's refusal proves nothing", pid, addr)
-			}
-			if res := b.AsOther(t, "sh", "-c", readMem, "sh", pid, addr); res.Code == 0 {
-				t.Errorf("another user read /proc/%s/mem at %s", pid, addr)
+			if res := b.AsOther(t, "sh", "-c", openMem, "sh", pid); res.Code == 0 {
+				t.Errorf("another user opened /proc/%s/mem", pid)
 			}
 		}
 	})
