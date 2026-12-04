@@ -1,0 +1,81 @@
+name: windows-signing
+description: >-
+  Check the Azure Artifact Signing inputs and fetch the signtool dlib that
+  packaging/windows/sign.ps1 uses. Run it on a Windows runner whose job has
+  id-token: write. Leave the inputs empty to build unsigned.
+
+inputs:
+  require:
+    description: Fail when any signing input is missing.
+    required: false
+    default: "false"
+  client-id:
+    description: Application (client) ID of the Entra app with the federated credential.
+    required: false
+    default: ""
+  tenant-id:
+    description: Entra tenant ID.
+    required: false
+    default: ""
+  endpoint:
+    description: Regional Artifact Signing endpoint.
+    required: false
+    default: ""
+  account:
+    description: Artifact Signing account name.
+    required: false
+    default: ""
+  profile:
+    description: Certificate profile name.
+    required: false
+    default: ""
+
+outputs:
+  sign:
+    description: '"true" when every input is present and the dlib was fetched.'
+    value: ${{ steps.cfg.outputs.sign }}
+
+runs:
+  using: composite
+  steps:
+    - name: check signing configuration
+      id: cfg
+      shell: bash
+      env:
+        REQUIRE: ${{ inputs.require }}
+        AZURE_CLIENT_ID: ${{ inputs.client-id }}
+        AZURE_TENANT_ID: ${{ inputs.tenant-id }}
+        AZURE_SIGNING_ENDPOINT: ${{ inputs.endpoint }}
+        AZURE_SIGNING_ACCOUNT: ${{ inputs.account }}
+        AZURE_SIGNING_PROFILE: ${{ inputs.profile }}
+      run: |
+        set -euo pipefail
+        missing=()
+        for n in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE; do
+          [[ -n "${!n}" ]] || missing+=("$n")
+        done
+        if ((${#missing[@]} == 0)); then
+          echo "sign=true" >>"$GITHUB_OUTPUT"
+        elif [[ "$REQUIRE" == "true" ]]; then
+          echo "::error::Windows signing required but not configured: ${missing[*]}"
+          exit 1
+        else
+          echo "::warning::Windows build will be UNSIGNED (missing: ${missing[*]}); no Authenticode signature"
+          echo "sign=false" >>"$GITHUB_OUTPUT"
+        fi
+    - name: fetch the Artifact Signing dlib
+      if: steps.cfg.outputs.sign == 'true'
+      shell: bash
+      env:
+        # Microsoft.ArtifactSigning.Client (signtool dlib), digest of the nupkg on nuget.org.
+        CLIENT_VERSION: 1.0.151
+        CLIENT_SHA256: 35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/artifact-signing"
+        mkdir -p "$dir"
+        curl -sSfL -o "$dir/client.nupkg" \
+          "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/${CLIENT_VERSION}/microsoft.artifactsigning.client.${CLIENT_VERSION}.nupkg"
+        echo "${CLIENT_SHA256}  $dir/client.nupkg" | sha256sum --strict -c -
+        unzip -q "$dir/client.nupkg" 'bin/x64/*' -d "$dir"
+        echo "KEYLATCH_SIGNING_DLIB=$(cygpath -w "$dir/bin/x64/Azure.CodeSigning.Dlib.dll")" >>"$GITHUB_ENV"

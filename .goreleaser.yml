@@ -83,6 +83,7 @@ builds:
   - id: docker-credential-keylatch
     main: ./cmd/docker-credential-keylatch
     binary: docker-credential-keylatch
+    gobinary: scripts/release-go.sh
     tags:
       - production
       - release
