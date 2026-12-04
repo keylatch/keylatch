@@ -163,7 +163,7 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	if err := in.loadBroker(run, slices.Contains(res.Written, macDaemonPlist)); err != nil {
 		return res, err
 	}
-	if _, err := run("launchctl", "enable", "system/"+MacBrokerLabel); err != nil {
+	if _, err := run(macLaunchctl, "enable", "system/"+MacBrokerLabel); err != nil {
 		return res, fmt.Errorf("enable the LaunchDaemon: %w", err)
 	}
 	return res, nil
@@ -193,20 +193,20 @@ func (in *MacInstaller) leaveOldRunDir(state string) error {
 // a property list that has since changed is loaded again, because launchd keeps
 // the sockets it read.
 func (in *MacInstaller) loadBroker(run func(string, ...string) ([]byte, error), rewritten bool) error {
-	_, err := run("launchctl", "print", "system/"+MacBrokerLabel)
+	_, err := run(macLaunchctl, "print", "system/"+MacBrokerLabel)
 	switch {
 	case err != nil:
 	case rewritten:
-		if _, err := run("launchctl", "bootout", "system/"+MacBrokerLabel); err != nil {
+		if _, err := run(macLaunchctl, "bootout", "system/"+MacBrokerLabel); err != nil {
 			return fmt.Errorf("unload the LaunchDaemon: %w", err)
 		}
 	default:
-		if _, err := run("launchctl", "kickstart", "-k", "system/"+MacBrokerLabel); err != nil {
+		if _, err := run(macLaunchctl, "kickstart", "-k", "system/"+MacBrokerLabel); err != nil {
 			return fmt.Errorf("restart the LaunchDaemon: %w", err)
 		}
 		return nil
 	}
-	if _, err := run("launchctl", "bootstrap", "system", in.path(macDaemonPlist)); err != nil {
+	if _, err := run(macLaunchctl, "bootstrap", "system", in.path(macDaemonPlist)); err != nil {
 		return fmt.Errorf("load the LaunchDaemon: %w", err)
 	}
 	return nil
@@ -215,14 +215,14 @@ func (in *MacInstaller) loadBroker(run func(string, ...string) ([]byte, error), 
 // ensureAccount creates the _keylatch group and user unless they exist. Service
 // accounts live below 500; the first free id in 300..399 is used for both.
 func (in *MacInstaller) ensureAccount(ctx context.Context, run func(string, ...string) ([]byte, error)) error {
-	if _, err := run("dscl", ".", "-read", "/Users/"+MacAccount, "UniqueID"); err == nil {
+	if _, err := run(macDscl, ".", "-read", "/Users/"+MacAccount, "UniqueID"); err == nil {
 		return nil
 	}
-	list, err := run("dscl", ".", "-list", "/Users", "UniqueID")
+	list, err := run(macDscl, ".", "-list", "/Users", "UniqueID")
 	if err != nil {
 		return fmt.Errorf("list accounts: %w", err)
 	}
-	groups, err := run("dscl", ".", "-list", "/Groups", "PrimaryGroupID")
+	groups, err := run(macDscl, ".", "-list", "/Groups", "PrimaryGroupID")
 	if err != nil {
 		return fmt.Errorf("list groups: %w", err)
 	}
@@ -244,7 +244,7 @@ func (in *MacInstaller) ensureAccount(ctx context.Context, run func(string, ...s
 		{".", "-create", "/Users/" + MacAccount, "IsHidden", "1"},
 		{".", "-create", "/Users/" + MacAccount, "Password", "*"},
 	} {
-		if _, err := run("dscl", c...); err != nil {
+		if _, err := run(macDscl, c...); err != nil {
 			return fmt.Errorf("create the %s account: %w", MacAccount, err)
 		}
 	}
@@ -254,7 +254,7 @@ func (in *MacInstaller) ensureAccount(ctx context.Context, run func(string, ...s
 // brokerGID reads the number of the _keylatch group, which owns the sandbox
 // helper's socket.
 func (in *MacInstaller) brokerGID(run func(string, ...string) ([]byte, error)) (string, error) {
-	out, err := run("dscl", ".", "-read", "/Groups/"+MacAccount, "PrimaryGroupID")
+	out, err := run(macDscl, ".", "-read", "/Groups/"+MacAccount, "PrimaryGroupID")
 	if err != nil {
 		return "", fmt.Errorf("read the %s group: %w", MacAccount, err)
 	}
@@ -328,10 +328,10 @@ func (in *MacInstaller) migrateKeychainRoot(state string, run func(string, ...st
 	if _, err := os.Stat(file); err == nil {
 		return nil
 	}
-	if _, err := run("security", "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain); err != nil {
+	if _, err := run(macSecurity, "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain); err != nil {
 		return nil
 	}
-	out, err := run("security", "find-generic-password", "-w", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain)
+	out, err := run(macSecurity, "find-generic-password", "-w", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain)
 	root, derr := hex.DecodeString(strings.TrimSpace(string(out)))
 	defer clear(root)
 	if err != nil || derr != nil || len(root) < macRootMinLen {
@@ -397,9 +397,9 @@ func (in *MacInstaller) reassertRootFile(state string) error {
 // defineRight writes the presence right into authorizationdb, replacing a
 // right of the same name that drifted.
 func (in *MacInstaller) defineRight(ctx context.Context, res *InstallResult) error {
-	_, readErr := in.Run.Run(ctx, nil, "security", "authorizationdb", "read", MacPresenceRight)
+	_, readErr := in.Run.Run(ctx, nil, macSecurity, "authorizationdb", "read", MacPresenceRight)
 	res.Commands = append(res.Commands, "security authorizationdb write "+MacPresenceRight)
-	if _, err := in.Run.Run(ctx, []byte(macright.Plist), "security", "authorizationdb", "write", MacPresenceRight); err != nil {
+	if _, err := in.Run.Run(ctx, []byte(macright.Plist), macSecurity, "authorizationdb", "write", MacPresenceRight); err != nil {
 		return fmt.Errorf("define the %s right: %w", MacPresenceRight, err)
 	}
 	if readErr == nil {
@@ -413,10 +413,10 @@ func (in *MacInstaller) defineRight(ctx context.Context, res *InstallResult) err
 // loadAuthzHelper registers the helper's launchd job, which owns the socket
 // and starts the helper when the daemon connects. It is never kept running.
 func (in *MacInstaller) loadAuthzHelper(run func(string, ...string) ([]byte, error)) error {
-	if _, err := run("launchctl", "print", "system/"+MacAuthzLabel); err == nil {
+	if _, err := run(macLaunchctl, "print", "system/"+MacAuthzLabel); err == nil {
 		return nil
 	}
-	if _, err := run("launchctl", "bootstrap", "system", in.path(macAuthzPlist)); err != nil {
+	if _, err := run(macLaunchctl, "bootstrap", "system", in.path(macAuthzPlist)); err != nil {
 		return fmt.Errorf("load the presence helper: %w", err)
 	}
 	return nil
@@ -427,42 +427,18 @@ func (in *MacInstaller) loadAuthzHelper(run func(string, ...string) ([]byte, err
 // from a property list that has since changed is loaded again, because launchd
 // keeps the socket's owner and mode it read.
 func (in *MacInstaller) loadSandboxHelper(run func(string, ...string) ([]byte, error), rewritten bool) error {
-	_, err := run("launchctl", "print", "system/"+MacSandboxLabel)
+	_, err := run(macLaunchctl, "print", "system/"+MacSandboxLabel)
 	loaded := err == nil
 	if loaded && !rewritten {
 		return nil
 	}
 	if loaded {
-		if _, err := run("launchctl", "bootout", "system/"+MacSandboxLabel); err != nil {
+		if _, err := run(macLaunchctl, "bootout", "system/"+MacSandboxLabel); err != nil {
 			return fmt.Errorf("unload the sandbox helper: %w", err)
 		}
 	}
-	if _, err := run("launchctl", "bootstrap", "system", in.path(macSandboxPlist)); err != nil {
+	if _, err := run(macLaunchctl, "bootstrap", "system", in.path(macSandboxPlist)); err != nil {
 		return fmt.Errorf("load the sandbox helper: %w", err)
 	}
 	return nil
-}
-
-// MacUnloadWait is the command that waits, a few seconds at most, until launchd
-// reports none of the broker's jobs loaded. A job that is still being unloaded
-// keeps its sockets, and one removed while it does is made again.
-const MacUnloadWait = `for i in 1 2 3 4 5 6 7 8 9 10; do up=0; for l in ` + MacBrokerLabel + ` ` + MacAuthzLabel + ` ` + MacSandboxLabel +
-	`; do launchctl print system/$l >/dev/null 2>&1 && up=1; done; [ $up = 0 ] && break; sleep 1; done`
-
-// MacUninstallCommands lists what removes the broker, in the order it is done,
-// each a shell command; the CLI prints them. Every job is unloaded and the wait
-// for that to finish comes before anything it holds is removed.
-func MacUninstallCommands() []string {
-	return []string{
-		"launchctl bootout system/" + MacBrokerLabel,
-		"launchctl bootout system/" + MacAuthzLabel,
-		"launchctl bootout system/" + MacSandboxLabel,
-		MacUnloadWait,
-		"security authorizationdb remove " + MacPresenceRight,
-		"rm /" + macDaemonPlist,
-		"rm /" + macAuthzPlist,
-		"rm /" + macSandboxPlist,
-		"rm -f " + macBrokerSocket + " " + MacAuthzSocket + " " + macSandboxSocket,
-		macServicesUninstall,
-	}
 }

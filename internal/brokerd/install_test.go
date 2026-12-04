@@ -15,11 +15,16 @@ import (
 
 type fakeRunner struct {
 	calls []string
-	stdin map[string][]byte
-	fail  map[string]error
+	// programs are the programs as the installer named them.
+	programs []string
+	stdin    map[string][]byte
+	fail     map[string]error
 }
 
 func (f *fakeRunner) Run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	f.programs = append(f.programs, name)
+	// The calls name each program by its base name, whatever its directory.
+	name = filepath.Base(name)
 	line := strings.Join(append([]string{name}, args...), " ")
 	f.calls = append(f.calls, line)
 	if f.stdin == nil {
@@ -217,5 +222,48 @@ func TestExecRunner(t *testing.T) {
 	}
 	if _, err := (ExecRunner{}).Run(context.Background(), nil, "false"); err == nil {
 		t.Fatal("a failing command must report its error")
+	}
+}
+
+// The installer runs as root, so a program is named by its absolute path: a bare
+// name is resolved through the PATH of whoever ran sudo.
+func TestInstallRunsEveryProgramByAbsolutePath(t *testing.T) {
+	in, r, _ := newInstaller(t)
+	if _, err := in.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.programs) == 0 {
+		t.Fatal("the installer ran nothing")
+	}
+	for _, p := range r.programs {
+		if !filepath.IsAbs(p) {
+			t.Errorf("%q is not an absolute path", p)
+		}
+	}
+	for _, want := range []string{"/usr/bin/systemd-sysusers", "/usr/bin/systemd-creds", "/usr/bin/systemctl"} {
+		found := false
+		for _, p := range r.programs {
+			found = found || p == want
+		}
+		if !found {
+			t.Errorf("%s was not run: %v", want, r.programs)
+		}
+	}
+}
+
+// The programs are found where the distribution keeps them.
+func TestInstallerToolIsFoundWhereTheHostKeepsIt(t *testing.T) {
+	in, _, root := newInstaller(t)
+	if got := in.tool("systemctl"); got != "/usr/bin/systemctl" {
+		t.Errorf("with none present, tool = %s: want the first directory", got)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sbin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sbin", "systemctl"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := in.tool("systemctl"); got != "/sbin/systemctl" {
+		t.Errorf("tool = %s, want /sbin/systemctl", got)
 	}
 }

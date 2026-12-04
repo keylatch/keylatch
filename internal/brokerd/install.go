@@ -114,18 +114,34 @@ func (in *Installer) Install(ctx context.Context) (InstallResult, error) {
 	if err := put("polkit/dev.keylatch.policy", polkitDest); err != nil {
 		return res, err
 	}
-	if err := run(nil, "systemd-sysusers", in.path(sysusersDest)); err != nil {
+	if err := run(nil, in.tool("systemd-sysusers"), in.path(sysusersDest)); err != nil {
 		return res, fmt.Errorf("create the keylatch system user: %w", err)
 	}
 	if err := in.sealRoot(&res, rd, run); err != nil {
 		return res, err
 	}
-	for _, c := range [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "enable", "--now", "keylatchd.socket", "keylatch-sandbox.socket"}} {
+	for _, c := range [][]string{{in.tool("systemctl"), "daemon-reload"}, {in.tool("systemctl"), "enable", "--now", "keylatchd.socket", "keylatch-sandbox.socket"}} {
 		if err := run(nil, c[0], c[1:]...); err != nil {
 			return res, fmt.Errorf("start the broker and sandbox helper sockets: %w", err)
 		}
 	}
 	return res, nil
+}
+
+// toolDirs are where the host's own programs are: systemd's tools are in one of
+// them, by the distribution, and the installer runs them as root by that path,
+// never by a name the caller's PATH would resolve.
+var toolDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
+
+// tool is the absolute path of a system program: the first directory of toolDirs
+// that holds it under the installer's root, or the first directory when none does.
+func (in *Installer) tool(name string) string {
+	for _, d := range toolDirs {
+		if _, err := os.Stat(in.path(filepath.Join(d, name))); err == nil {
+			return d + "/" + name
+		}
+	}
+	return toolDirs[0] + "/" + name
 }
 
 // sealRoot creates the device root credential unless one exists. The root is
@@ -145,7 +161,7 @@ func (in *Installer) sealRoot(res *InstallResult, rd io.Reader, run func([]byte,
 	if _, err := io.ReadFull(rd, secret); err != nil {
 		return fmt.Errorf("generate the device root: %w", err)
 	}
-	if err := run(secret, "systemd-creds", "encrypt", "--with-key=auto", "--name=keylatch-root", "-", dest); err != nil {
+	if err := run(secret, in.tool("systemd-creds"), "encrypt", "--with-key=auto", "--name=keylatch-root", "-", dest); err != nil {
 		_ = os.Remove(dest)
 		return fmt.Errorf("seal the device root with systemd-creds: %w", err)
 	}

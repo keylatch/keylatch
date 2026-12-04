@@ -45,11 +45,8 @@ const (
 	macChown     = "/usr/sbin/chown"
 	macChmod     = "/bin/chmod"
 	macRm        = "/bin/rm"
+	macSecurity  = "/usr/bin/security"
 )
-
-// macServicesUninstall is the command of an uninstall that removes every
-// service the broker's CLI created: its job, property list, account and group.
-const macServicesUninstall = `for u in $(dscl . -list /Users | grep '^` + macServiceAccountPrefix + `'); do launchctl bootout system/` + macServiceLabelPrefix + `${u#` + macServiceAccountPrefix + `}; rm -f /` + macLaunchDaemonsDir + `/` + macServiceLabelPrefix + `${u#` + macServiceAccountPrefix + `}.plist; dscl . -delete /Users/$u; dscl . -delete /Groups/$u; done`
 
 var macServiceNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,22}$`)
 

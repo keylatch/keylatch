@@ -43,6 +43,7 @@ func macInstaller(t *testing.T, run Runner, store *fakeStore) *MacInstaller {
 	// Unless a test scripts one, no earlier install left a root in the System
 	// keychain.
 	if sr, ok := run.(*scriptRunner); ok {
+		sr.baseNames = true
 		scripted := false
 		for p := range sr.out {
 			scripted = scripted || strings.HasPrefix(p, "security find-generic-password")
@@ -434,8 +435,8 @@ func TestMacPresenceHelperIsOnDemandAndRoot(t *testing.T) {
 			t.Errorf("helper plist sets %s: it must run as root and only on demand", banned)
 		}
 	}
-	if len(MacUninstallCommands()) == 0 {
-		t.Fatal("no uninstall commands")
+	if len(MacUninstallSteps()) == 0 {
+		t.Fatal("no uninstall steps")
 	}
 }
 
@@ -464,6 +465,23 @@ func TestMacSandboxHelperIsOnDemandRootAndItsSocketIsTheBrokersGroups(t *testing
 		if strings.Contains(strings.ReplaceAll(s, "No RunAtLoad and no KeepAlive", ""), "<key>"+banned+"</key>") {
 			t.Errorf("sandbox helper plist sets %s: it must run as root and only on demand", banned)
 		}
+	}
+}
+
+// The installer runs as root, so a program is named by its absolute path: a bare
+// name is resolved through the PATH of whoever ran sudo.
+func TestMacInstallRunsEveryProgramByAbsolutePath(t *testing.T) {
+	run := &scriptRunner{}
+	in := macInstaller(t, run, &fakeStore{})
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, run.programs)
+	for _, p := range run.programs {
+		assert.True(t, filepath.IsAbs(p), "%q is not an absolute path", p)
+		assert.NotEqual(t, "sh", filepath.Base(p), "no program is a shell")
+	}
+	for _, want := range []string{macLaunchctl, macDscl, macSecurity} {
+		assert.Contains(t, run.programs, want)
 	}
 }
 
@@ -529,42 +547,4 @@ func TestMacInstallLeavesTheOldRunDirectory(t *testing.T) {
 	log, err := os.ReadFile(filepath.Join(in.Root, macStateDir, "broker.log"))
 	require.NoError(t, err)
 	assert.Equal(t, "earlier log", string(log))
-}
-
-func TestMacUninstallRemovesTheSockets(t *testing.T) {
-	assert.Contains(t, MacUninstallCommands(), "rm -f "+macBrokerSocket+" "+MacAuthzSocket+" "+macSandboxSocket)
-}
-
-// A job that is still being unloaded keeps its sockets, and one removed while it
-// is gets made again: every job is unloaded and the wait for that to finish
-// comes before any plist or socket is removed.
-func TestMacUninstallUnloadsEveryJobAndWaitsBeforeRemovingAnything(t *testing.T) {
-	cmds := MacUninstallCommands()
-	index := func(prefix string) int {
-		for i, c := range cmds {
-			if strings.HasPrefix(c, prefix) {
-				return i
-			}
-		}
-		t.Fatalf("no command starts %q in %v", prefix, cmds)
-		return -1
-	}
-	wait := index("for i in 1 2 3")
-	assert.Equal(t, MacUnloadWait, cmds[wait])
-	for _, label := range []string{MacBrokerLabel, MacAuthzLabel, MacSandboxLabel} {
-		assert.Less(t, index("launchctl bootout system/"+label), wait, "%s is unloaded before the wait", label)
-		assert.Contains(t, MacUnloadWait, label, "and the wait looks at it")
-	}
-	for _, rm := range []string{"rm /" + macDaemonPlist, "rm /" + macAuthzPlist, "rm /" + macSandboxPlist, "rm -f " + macBrokerSocket} {
-		assert.Greater(t, index(rm), wait, "%q comes after the wait", rm)
-	}
-}
-
-func TestMacUninstallRemovesTheSandboxHelper(t *testing.T) {
-	cmds := MacUninstallCommands()
-	for _, want := range []string{"launchctl bootout system/dev.keylatch.sandbox", "rm /" + macSandboxPlist, "rm -f " + macBrokerSocket + " " + MacAuthzSocket + " " + macSandboxSocket} {
-		if !slices.Contains(cmds, want) {
-			t.Errorf("uninstall lacks %q: %v", want, cmds)
-		}
-	}
 }
