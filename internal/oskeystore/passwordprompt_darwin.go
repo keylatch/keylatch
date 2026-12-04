@@ -257,24 +257,30 @@ func (s *passwordPromptKeychain) Set(ctx context.Context, service, account strin
 		defer C.free(unsafe.Pointer(label))
 		buf := C.CBytes(value)
 		defer C.klFree(buf, C.int(len(value)))
-		return struct{}{}, osStatusError("write", int(C.kpSet(svc, acct, label, s.keychain, buf, C.int(len(value)))))
+		return withDialogs(ctx, func() (struct{}, error) {
+			return struct{}{}, osStatusError("write", int(C.kpSet(svc, acct, label, s.keychain, buf, C.int(len(value)))))
+		})
 	}, func(struct{}) {})
 	return err
 }
 
-// Protection reads the access list of the item without reading its value.
+// Protection reads the access list of the item without reading its value, with keychain dialogs off.
 func (s *passwordPromptKeychain) Protection(ctx context.Context, service, account string) (Protection, error) {
 	if err := checkNames(service, account); err != nil {
 		return ProtectionUnknown, err
 	}
 	return bounded(ctx, func() (Protection, error) {
-		svc, acct := C.CString(service), C.CString(account)
-		defer C.free(unsafe.Pointer(svc))
-		defer C.free(unsafe.Pointer(acct))
-		var entries, prompting, anyApp, listed C.int
-		if err := osStatusError("inspect", int(C.kpInspect(svc, acct, s.keychain, &entries, &prompting, &anyApp, &listed))); err != nil {
-			return ProtectionUnknown, err
-		}
-		return classifyProtection(service, int(entries), int(prompting), int(anyApp), int(listed)), nil
+		return withoutDialogs(ctx, func() (Protection, error) { return s.inspect(service, account) })
 	}, func(Protection) {})
+}
+
+func (s *passwordPromptKeychain) inspect(service, account string) (Protection, error) {
+	svc, acct := C.CString(service), C.CString(account)
+	defer C.free(unsafe.Pointer(svc))
+	defer C.free(unsafe.Pointer(acct))
+	var entries, prompting, anyApp, listed C.int
+	if err := osStatusError("inspect", int(C.kpInspect(svc, acct, s.keychain, &entries, &prompting, &anyApp, &listed))); err != nil {
+		return ProtectionUnknown, err
+	}
+	return classifyProtection(service, int(entries), int(prompting), int(anyApp), int(listed)), nil
 }
