@@ -53,17 +53,29 @@ function statusOf(err: unknown): number | undefined {
   return undefined
 }
 
-/** The reason the server sent: its `{"error": "..."}` text, else a plain-text body. */
-export function serverDetail(err: unknown): string | undefined {
+const MAX_DETAIL = 300
+
+const KINDS: readonly ErrorKind[] = ['unauthorized', 'forbidden', 'not-found', 'server', 'network', 'request', 'unknown']
+
+function shorten(text: string): string {
+  return text.length > MAX_DETAIL ? `${text.slice(0, MAX_DETAIL).trimEnd()}…` : text
+}
+
+/**
+ * The reason the server sent: its `{"error": "..."}` text, else (unless `jsonOnly`) a plain-text
+ * body. Markup (such as an error page from a proxy) is never a reason, and the text is capped.
+ */
+export function serverDetail(err: unknown, options: { jsonOnly?: boolean } = {}): string | undefined {
   if (err && typeof err === 'object' && 'body' in err && typeof (err as { body: unknown }).body === 'string') {
     const body = (err as { body: string }).body
     try {
       const parsed = JSON.parse(body) as { error?: unknown }
-      if (typeof parsed.error === 'string' && parsed.error) return parsed.error
+      if (typeof parsed.error === 'string' && parsed.error.trim()) return shorten(parsed.error.trim())
     } catch {
       // The body is plain text; fall through to it.
     }
-    if (body.trim()) return body.trim()
+    const text = body.trim()
+    if (!options.jsonOnly && text && !text.startsWith('<')) return shorten(text)
   }
   return undefined
 }
@@ -71,7 +83,7 @@ export function serverDetail(err: unknown): string | undefined {
 function kindOf(err: unknown): ErrorKind {
   if (err && typeof err === 'object' && 'kind' in err) {
     const kind = (err as { kind: unknown }).kind
-    if (typeof kind === 'string') return kind as ErrorKind
+    if (typeof kind === 'string' && (KINDS as readonly string[]).includes(kind)) return kind as ErrorKind
   }
   const status = statusOf(err)
   if (status !== undefined) return kindFromStatus(status)
@@ -126,7 +138,9 @@ export function classifyError(err: unknown, fallback?: string): ErrorInfo {
   const kind = kindOf(err)
   const copy = COPY[kind]
   const raw = serverDetail(err)
-  const detail = kind === 'network' || kind === 'unauthorized' ? undefined : raw
+  // The detail under the message is only ever the server's short {"error"} text.
+  const detail =
+    kind === 'network' || kind === 'unauthorized' ? undefined : serverDetail(err, { jsonOnly: true })
   let message = copy.message
   if (kind === 'unknown' || kind === 'request') {
     const own = raw ?? (err instanceof Error && err.message ? err.message : undefined)

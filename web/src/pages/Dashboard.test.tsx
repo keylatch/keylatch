@@ -21,7 +21,7 @@ const mockApiGet = vi.mocked(api.get)
 describe('Dashboard', () => {
   beforeEach(() => {
     mockApiGet.mockImplementation(async (path: string) => {
-      if (path === '/api/approvals') return { approvals: [] }
+      if (path === '/api/approvals') return []
       return { connections: [] }
     })
   })
@@ -48,7 +48,11 @@ describe('Dashboard', () => {
 
   it('shows a banner for pending approvals', async () => {
     mockApiGet.mockImplementation(async (path: string) => {
-      if (path === '/api/approvals') return { approvals: [{ id: 'a1' }, { id: 'a2' }] }
+      if (path === '/api/approvals') return [
+        { token: 'a1', status: 'pending' },
+        { token: 'a2', status: 'pending' },
+        { token: 'a3', status: 'approved' },
+      ]
       return { connections: [] }
     })
     render(<MemoryRouter><Dashboard /></MemoryRouter>)

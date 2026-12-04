@@ -78,3 +78,28 @@ describe('errorMessage by kind', () => {
     expect(errorMessage(Object.assign(new Error('x'), { status: 502, body: '' }))).toMatch(/gateway or daemon failed/)
   })
 })
+
+describe('what an error shows', () => {
+  const body = (status: number, text: string) => Object.assign(new Error('x'), { status, body: text })
+
+  it('ignores a kind it does not know and falls back to the status', () => {
+    const odd = Object.assign(new Error('x'), { kind: 'teapot', status: 500 })
+    expect(classifyError(odd).kind).toBe('server')
+    expect(classifyError(Object.assign(new Error('boom'), { kind: 'constructor' })).kind).toBe('unknown')
+  })
+
+  it('shows only the short {"error"} text as the detail, never a plain or HTML body', () => {
+    expect(classifyError(body(500, '{"error":"backend locked"}')).detail).toBe('backend locked')
+    expect(classifyError(body(500, 'upstream connect error')).detail).toBeUndefined()
+    const page = '<html><body><h1>502 Bad Gateway</h1></body></html>'
+    expect(classifyError(body(502, page)).detail).toBeUndefined()
+    expect(classifyError(body(422, page)).message).not.toContain('<')
+  })
+
+  it('caps a long reason', () => {
+    const long = 'x'.repeat(5000)
+    const detail = classifyError(body(500, JSON.stringify({ error: long }))).detail ?? ''
+    expect(detail.length).toBeLessThanOrEqual(301)
+    expect(detail.endsWith('…')).toBe(true)
+  })
+})

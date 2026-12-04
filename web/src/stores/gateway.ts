@@ -6,6 +6,7 @@
 import { useState, useCallback } from 'react'
 import { api } from '../lib/api'
 import { errorMessage } from '../lib/errors'
+import { useLatest } from '../lib/useLatest'
 
 export interface GatewayStatus {
   running: boolean
@@ -36,34 +37,44 @@ export function useGateway(): UseGatewayReturn {
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<unknown>(null)
+  const latest = useLatest()
 
   const refresh = useCallback(async () => {
+    const call = latest.begin()
     setLoadError(null)
     try {
-      setStatus(await api.get<GatewayStatus>('/api/gateway'))
+      const next = await api.get<GatewayStatus>('/api/gateway')
+      if (!call.current()) return
+      setStatus(next)
       setError(null)
     } catch (err) {
+      if (!call.current()) return
       setStatus(null)
       setError(errorMessage(err, 'Could not read the gateway status'))
       setLoadError(err)
     } finally {
-      setLoaded(true)
+      if (call.current()) setLoaded(true)
+      call.end()
     }
-  }, [])
+  }, [latest])
 
   const act = useCallback(async (action: 'start' | 'stop') => {
+    // Starting or stopping supersedes a status read that is still in flight.
+    const call = latest.begin()
     setBusy(action)
     setError(null)
     try {
-      setStatus(await api.post<GatewayStatus>(`/api/gateway/${action}`, {}))
+      const next = await api.post<GatewayStatus>(`/api/gateway/${action}`, {})
+      if (call.current()) setStatus(next)
       return true
     } catch (err) {
-      setError(errorMessage(err, `Could not ${action} the gateway`))
+      if (call.current()) setError(errorMessage(err, `Could not ${action} the gateway`))
       return false
     } finally {
+      call.end()
       setBusy(null)
     }
-  }, [])
+  }, [latest])
 
   const start = useCallback(() => act('start'), [act])
   const stop = useCallback(() => act('stop'), [act])

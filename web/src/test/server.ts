@@ -103,12 +103,19 @@ export function serveApi(overrides: Record<string, unknown> = {}) {
   return fetchStub
 }
 
+/** A fetch result for a failure: a rejection for the network, else a bodiless response. */
+async function respondFailure(failure: Failure): Promise<Response> {
+  if (failure.status === undefined) throw new TypeError('Failed to fetch')
+  return new Response('', { status: failure.status })
+}
+
 export type Failure = { name: string; status?: number }
 
 /** The four ways a call fails that a page has to tell apart. */
 export const FAILURES: Failure[] = [
   { name: '401', status: 401 },
   { name: '403', status: 403 },
+  { name: '404', status: 404 },
   { name: '500', status: 500 },
   { name: 'network' },
 ]
@@ -116,9 +123,20 @@ export const FAILURES: Failure[] = [
 /** Makes every call fail with `failure`: an HTTP status, or a rejected fetch for the network. */
 export function failApi(failure: Failure) {
   document.cookie = 'kl_csrf=test-csrf'
-  const fetchStub = vi.fn(async () => {
-    if (failure.status === undefined) throw new TypeError('Failed to fetch')
-    return new Response('', { status: failure.status })
+  const fetchStub = vi.fn(async () => respondFailure(failure))
+  vi.stubGlobal('fetch', fetchStub)
+  return fetchStub
+}
+
+/**
+ * Serves the routes as `serveApi` does, except that the paths in `failing` fail the way their
+ * `Failure` says. This is how a page meets a partial outage: some calls work and some do not.
+ */
+export function serveApiWithFailures(failing: Record<string, Failure>, overrides: Record<string, unknown> = {}) {
+  const healthy = serveApi(overrides)
+  const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0]
+    return path in failing ? respondFailure(failing[path]) : healthy(input, init)
   })
   vi.stubGlobal('fetch', fetchStub)
   return fetchStub

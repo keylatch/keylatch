@@ -156,6 +156,9 @@ describe('accessibility: first-run wizard steps', () => {
   const next = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }))
 
   it('every step', async () => {
+    serveApi({
+      '/api/gateway/start': { running: true, address: '127.0.0.1:7878', url: 'http://127.0.0.1:7878', active_tokens: 0 },
+    })
     render(
       <SessionContext.Provider value={session}>
         <MemoryRouter>
@@ -182,5 +185,36 @@ describe('accessibility: first-run wizard steps', () => {
 
     await userEvent.type(screen.getByLabelText(/API Key/), 'test-key-value')
     await next('Connect')
+
+    await screen.findByRole('heading', { name: 'Start the gateway' })
+    await screen.findByRole('button', { name: 'Start gateway' })
+    await expectNoViolations()
+
+    await next('Start gateway')
+    await screen.findByRole('heading', { name: "You're all set!" })
+    await expectNoViolations()
+  })
+})
+
+describe('the harness itself', () => {
+  it('fails on a real violation, so a pass means something', async () => {
+    const { container } = render(
+      <main>
+        <button type="button" />
+        <img src="x.png" />
+        <input />
+      </main>,
+    )
+    await expect(expectNoViolations(container)).rejects.toThrow(/button-name|image-alt|label|violations/i)
+  })
+
+  it('passes a page that has none', async () => {
+    const { container } = render(
+      <main>
+        <h1>Title</h1>
+        <button type="button">Save</button>
+      </main>,
+    )
+    await expectNoViolations(container)
   })
 })

@@ -7,6 +7,7 @@
 import { useState, useCallback } from 'react'
 import { api } from '../lib/api'
 import { errorMessage } from '../lib/errors'
+import { useLatest } from '../lib/useLatest'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -91,24 +92,27 @@ export function useConnections(): UseConnectionsReturn {
   const [error, setError] = useState<string | null>(null)
   const [loadError, setLoadError] = useState<unknown>(null)
   const [loaded, setLoaded] = useState(false)
+  const latest = useLatest()
 
   const refresh = useCallback(async () => {
-    setLoading(true)
+    const call = latest.begin(setLoading)
     setError(null)
     setLoadError(null)
     try {
       const data = await api.get<{ connections: ProviderConnection[] }>('/api/connections')
+      if (!call.current()) return
       setConnections(data.connections ?? [])
     } catch (err) {
+      if (!call.current()) return
       // A failed load leaves no list behind: the page shows the error, never the last known data.
       setConnections([])
       setError(errorMessage(err, 'Failed to load connections'))
       setLoadError(err)
     } finally {
-      setLoaded(true)
-      setLoading(false)
+      if (call.current()) setLoaded(true)
+      call.end()
     }
-  }, [])
+  }, [latest])
 
   const createConnection = useCallback(async (payload: CreateConnectionPayload) => {
     await api.post<unknown>('/api/connections', payload)

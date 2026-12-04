@@ -20,11 +20,15 @@ export function Dashboard() {
   const navigate = useNavigate()
   const [wizardOpen, setWizardOpen] = useState(false)
   const request = useRequest(async (signal) => {
-    const [connData, approvalData] = await Promise.all([
+    // GET /api/approvals answers with a bare array of every request, whatever its status.
+    const [connData, entries] = await Promise.all([
       api.get<{ connections: Connection[] }>('/api/connections', { signal }),
-      api.get<{ approvals: Approval[] }>('/api/approvals', { signal }),
+      api.get<Approval[]>('/api/approvals', { signal }),
     ])
-    return { connections: connData.connections ?? [], approvals: approvalData.approvals ?? [] }
+    return {
+      connections: connData.connections ?? [],
+      approvals: (entries ?? []).filter((entry) => entry.status === 'pending'),
+    }
   })
 
   if (request.status === 'loading') {

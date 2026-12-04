@@ -7,6 +7,7 @@
 import { useState, useCallback } from 'react'
 import { api } from '../lib/api'
 import { errorMessage } from '../lib/errors'
+import { useLatest } from '../lib/useLatest'
 
 export interface TokenInfo {
   id: string
@@ -61,27 +62,30 @@ export function useTokens(): UseTokensReturn {
   const [error, setError] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<unknown>(null)
+  const latest = useLatest()
 
   const refresh = useCallback(async () => {
-    setLoading(true)
+    const call = latest.begin(setLoading)
     setLoadError(null)
     try {
       const [list, caps] = await Promise.all([
         api.get<{ tokens: TokenInfo[] }>('/api/gateway/tokens'),
         api.get<{ capabilities: string[] }>('/api/gateway/capabilities'),
       ])
+      if (!call.current()) return
       setTokens(list.tokens ?? [])
       setCapabilities(caps.capabilities ?? [])
     } catch (err) {
+      if (!call.current()) return
       // A failed load leaves no lists behind: the page shows the error, never the last known tokens.
       setTokens([])
       setCapabilities([])
       setLoadError(err)
     } finally {
-      setLoaded(true)
-      setLoading(false)
+      if (call.current()) setLoaded(true)
+      call.end()
     }
-  }, [])
+  }, [latest])
 
   const issue = useCallback(
     async (req: IssueRequest) => {

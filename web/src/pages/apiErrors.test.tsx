@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import App from '@/App'
 import { SessionContext, type Session } from '@/lib/session'
-import { FAILURES, failApi, serveApi, type Failure } from '@/test/server'
+import { FAILURES, failApi, serveApi, serveApiWithFailures, type Failure } from '@/test/server'
 import { expectNoViolations } from '@/test/axe'
 import { Dashboard } from './Dashboard'
 import { Connections } from './Connections'
@@ -32,12 +32,13 @@ const session: Session = { scope: 'token-minting', demo: false }
 const MESSAGE: Record<string, RegExp> = {
   '401': /session has expired, or you are not signed in/,
   '403': /not allowed to do that/,
+  '404': /does not offer this/,
   '500': /gateway or daemon failed/,
   network: /Cannot reach keylatch/,
 }
 
-/** Whether Retry is offered: it helps for a failed server and a lost connection, not for 401 or 403. */
-const RETRY: Record<string, boolean> = { '401': false, '403': false, '500': true, network: true }
+/** Whether Retry is offered: it helps for a failed server and a lost connection, not for 401, 403 or 404. */
+const RETRY: Record<string, boolean> = { '401': false, '403': false, '404': false, '500': true, network: true }
 
 interface Case {
   name: string
@@ -115,13 +116,15 @@ describe('retrying after a failure', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByRole('heading', { name: 'Connections' })).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Could not load the dashboard/)).not.toBeInTheDocument()
+    // The pending approval from the server is now shown, read from the bare array it sends.
+    expect(screen.getByText(/1 pending approval require attention/)).toBeInTheDocument()
   })
 })
 
 describe('an empty answer is not an error', () => {
   it('Dashboard shows the empty state and no error', async () => {
-    serveApi({ '/api/connections': { connections: [] }, '/api/approvals': { approvals: [] } })
+    serveApi({ '/api/connections': { connections: [] }, '/api/approvals': [] })
     show(<Dashboard />)
     expect(await screen.findByText('No connections yet')).toBeInTheDocument()
     expect(screen.queryByText(/Could not/)).not.toBeInTheDocument()
@@ -150,5 +153,64 @@ describe('the session read at start-up', () => {
     expect(alert.textContent ?? '').toMatch(MESSAGE[failure.name])
     expect(screen.queryByRole('link', { name: 'Connections' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' }) !== null).toBe(RETRY[failure.name])
+  })
+})
+
+describe('a partial outage fails closed', () => {
+  const down500 = { name: '500', status: 500 }
+
+  it('Dashboard shows the error, not the connections that did load, when approvals fail', async () => {
+    serveApiWithFailures({ '/api/approvals': down500 })
+    show(<Dashboard />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(MESSAGE['500'])
+    expect(screen.queryByLabelText('Connections')).not.toBeInTheDocument()
+    expect(screen.queryByText('No connections yet')).not.toBeInTheDocument()
+    expect(screen.queryByText('github')).not.toBeInTheDocument()
+  })
+
+  it('Dashboard shows the error when connections fail and approvals load', async () => {
+    serveApiWithFailures({ '/api/connections': { name: 'network' } })
+    show(<Dashboard />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(MESSAGE.network)
+    expect(screen.queryByText(/pending approval/)).not.toBeInTheDocument()
+  })
+
+  it('Tokens shows the error when the capability list fails and the token list loads', async () => {
+    serveApiWithFailures({ '/api/gateway/capabilities': down500 })
+    show(<Tokens />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(MESSAGE['500'])
+    expect(screen.queryByText('claude-code')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Issue token' })).not.toBeInTheDocument()
+  })
+
+  it('Gateway shows each card on its own: a failed backend does not hide the gateway status', async () => {
+    serveApiWithFailures({ '/v1/backends': { name: '403', status: 403 } })
+    show(<Gateway />)
+    expect(await screen.findByText('Stopped')).toBeInTheDocument()
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts.some((a) => MESSAGE['403'].test(a.textContent ?? ''))).toBe(true)
+    expect(screen.queryByText('Local File (encrypted)')).not.toBeInTheDocument()
+  })
+
+  it('Settings keeps the settings and says only the password-manager check failed', async () => {
+    serveApiWithFailures(
+      { '/api/password-managers': down500 },
+      { '/api/settings': { approval_ttl_seconds: 60, approval_ttl_max_seconds: 3600, advanced_mode: true, operating_mode: 'standard', experimental: false, approval_policy: 'prompt', active_backend: 'file' } },
+    )
+    show(<Settings />)
+    expect(await screen.findByText('Operating mode')).toBeInTheDocument()
+    const alert = await screen.findByText(/Could not check the password managers/)
+    expect(alert.closest('[role="alert"]')).toHaveTextContent(MESSAGE['500'])
+    // No manager is shown as "not installed" when the answer never came.
+    expect(screen.queryByText(/Not installed/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Detected/)).not.toBeInTheDocument()
+  })
+
+  it('Settings shows nothing of the page when the settings themselves fail', async () => {
+    serveApiWithFailures({ '/api/settings': { name: '401', status: 401 } })
+    show(<Settings />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(MESSAGE['401'])
+    expect(screen.queryByText('Operating mode')).not.toBeInTheDocument()
   })
 })

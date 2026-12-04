@@ -74,6 +74,8 @@ interface ProviderWizardProps {
  * PM browse is rendered as an inline sub-view within the same Sheet.
  */
 export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
+  // The sheet has no trigger element, so it puts focus back on whatever opened it when it closes.
+  const opener = useRef<Element | null>(document.activeElement)
   const [step, setStep] = useState(0)
     const [search, setSearch] = useState('')
   const [selectedProvider, setSelectedProvider] = useState<ProviderTemplate | null>(null)
@@ -314,7 +316,15 @@ export function ProviderWizard({ onSuccess, onClose }: ProviderWizardProps) {
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose() }}>
-      <SheetContent side="right" hideCloseButton className="flex flex-col gap-0 p-0 w-full sm:max-w-lg bg-background">
+      <SheetContent
+        side="right"
+        hideCloseButton
+        className="flex flex-col gap-0 p-0 w-full sm:max-w-lg bg-background"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+        }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 h-14 shrink-0 border-b border-border">
           <div className="flex items-center gap-2">

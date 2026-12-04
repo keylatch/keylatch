@@ -7,6 +7,7 @@
 import { useState, useCallback } from 'react'
 import { api } from '../lib/api'
 import { errorMessage } from '../lib/errors'
+import { useLatest } from '../lib/useLatest'
 
 export interface BackendOption {
   name: string
@@ -48,9 +49,10 @@ export function useBackend(): UseBackendReturn {
   const [loadError, setLoadError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const latest = useLatest()
 
   const load = useCallback(async () => {
-    setLoading(true)
+    const call = latest.begin(setLoading)
     setError(null)
     setLoadError(null)
     try {
@@ -58,18 +60,20 @@ export function useBackend(): UseBackendReturn {
         api.get<BackendOption[]>('/v1/backends'),
         api.get<{ backend: string }>('/api/backend'),
       ])
+      if (!call.current()) return
       setOptions(list ?? [])
       setCurrent(cur?.backend ?? '')
     } catch (err) {
+      if (!call.current()) return
       setOptions([])
       setCurrent('')
       setError(errorMessage(err, 'Could not load the vault backends'))
       setLoadError(err)
     } finally {
-      setLoaded(true)
-      setLoading(false)
+      if (call.current()) setLoaded(true)
+      call.end()
     }
-  }, [])
+  }, [latest])
 
   const runCheck = useCallback(async () => {
     setBusy(true)

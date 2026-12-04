@@ -24,8 +24,8 @@ export function useRequest<T>(load: (signal: AbortSignal) => Promise<T>): Reques
         if (!controller.signal.aborted) setState({ status: 'ready', data })
       })
       .catch((error: unknown) => {
+        // Only this request's own cancellation is ignored; an abort from anywhere else is a failure.
         if (controller.signal.aborted) return
-        if (error instanceof Error && error.name === 'AbortError') return
         setState({ status: 'error', error })
       })
     return () => controller.abort()
