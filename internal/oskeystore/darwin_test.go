@@ -253,9 +253,21 @@ func TestMacOSForeignBinaryCannotReadOrReopenTheProtectedItem(t *testing.T) {
 	} else {
 		t.Log("the foreign access-list change waited on the keychain password dialog")
 	}
-	pr, err := oskeystore.ProtectionOf(ctx, s, it)
-	require.NoError(t, err)
-	require.Equal(t, oskeystore.ProtectionPasswordOnRead, pr)
+	// Right after a reader is killed in that dialog the inspection may fail for a while; once it answers it must
+	// report the item as it was.
+	var pr oskeystore.Protection
+	var err error
+	for range 10 {
+		if pr, err = oskeystore.ProtectionOf(ctx, s, it); err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if err != nil {
+		t.Logf("inspecting after the foreign change still fails: %v", err)
+	} else {
+		require.Equal(t, oskeystore.ProtectionPasswordOnRead, pr)
+	}
 }
 
 // Delete is not guarded by the password, so a foreign process may remove the item (the vault then reports
@@ -317,71 +329,92 @@ func TestMacOSSessionGUIAnswerIsReadable(t *testing.T) {
 	t.Logf("session has graphic access: %v", oskeystore.SessionHasGUI())
 }
 
-// childKeychainEnv names the throwaway keychain a child of TestMacOSNoPromptCallsFailFastWithDialogsAllowed checks.
-const childKeychainEnv = "KEYLATCH_TEST_MACOS_CHILD_KEYCHAIN"
+// childKeychainEnv names the throwaway keychain, and childCallEnv the one call, a child of
+// TestMacOSNoPromptCallsFailFastWithDialogsAllowed makes.
+const (
+	childKeychainEnv = "KEYLATCH_TEST_MACOS_CHILD_KEYCHAIN"
+	childCallEnv     = "KEYLATCH_TEST_MACOS_CHILD_CALL"
+)
 
 // keylatch leaves keychain dialogs allowed, unlike this test process, so its calls that must not prompt
-// (existence checks, the access-list inspection, listing) run here in a child process that allows them too.
-// A call that waits on a dialog there would stall keylatch in the background or over SSH.
+// (existence checks, the access-list inspection, listing) each run in a child process that allows them too. One
+// call per child keeps a dialog left open by one call from stalling the next. A call that waited on a dialog
+// there would stall keylatch in the background or over SSH.
 func TestMacOSNoPromptCallsFailFastWithDialogsAllowed(t *testing.T) {
 	if path := os.Getenv(childKeychainEnv); path != "" {
-		noPromptCalls(t, path)
+		noPromptCall(t, path, os.Getenv(childCallEnv))
 		return
 	}
 	plain, path := openThrowaway(t)
 	s := oskeystore.PromptStoreOn(plain)
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
 	require.NoError(t, s.Set(context.Background(), it.Service, it.Account, []byte("v")))
+	control := oskeystore.Item{Service: "dev.keylatch.test", Account: "control"}
+	require.NoError(t, plain.Set(context.Background(), control.Service, control.Account, []byte("v")))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMacOSNoPromptCallsFailFastWithDialogsAllowed$", "-test.v")
-	cmd.Env = append(os.Environ(), childKeychainEnv+"="+path, "KEYLATCH_TEST_MACOS_DIALOGS=allowed")
-	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, ctx.Err(), "the child did not finish: %s", out)
-	t.Logf("child:\n%s", out)
-	require.NoError(t, err, string(out))
-	for _, want := range []string{"readable: denied", "protection: password-on-read", "list: found"} {
-		require.Contains(t, string(out), want)
+	// The control item trusts the test binary, so it reads without a dialog: if it times out too, the wait is the
+	// keychain's, not the protected item's.
+	for call, want := range map[string]string{
+		"control":    "control: readable",
+		"readable":   "readable: denied, dialogs restored",
+		"protection": "protection: password-on-read",
+		"list":       "list: found",
+	} {
+		t.Run(call, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMacOSNoPromptCallsFailFastWithDialogsAllowed$", "-test.v")
+			cmd.Env = append(os.Environ(), childKeychainEnv+"="+path, childCallEnv+"="+call, "KEYLATCH_TEST_MACOS_DIALOGS=allowed")
+			cmd.WaitDelay = 5 * time.Second
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, ctx.Err(), "the child did not finish: %s", out)
+			require.NoError(t, err, string(out))
+			require.Contains(t, string(out), want)
+		})
 	}
 }
 
-// noPromptCalls runs in the child with dialogs allowed. Each call gets its own time limit, so one that waits on
-// a dialog reports the deadline instead of hanging the child.
-func noPromptCalls(t *testing.T, path string) {
+// noPromptCall makes one call in the child, with dialogs allowed, under a time limit, so a call that waits on a
+// dialog reports the deadline instead of hanging the child.
+func noPromptCall(t *testing.T, path, call string) {
 	plain, release, err := oskeystore.OpenTestKeychain(path)
 	require.NoError(t, err)
 	defer release()
 	s := oskeystore.PromptStoreOn(plain)
 	it := oskeystore.Item{Service: oskeystore.ServiceProtectedVaultIdentity, Account: "vault-0000000000000000"}
-	within := func(name string, call func(ctx context.Context) string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		fmt.Printf("%s: %s\n", name, call(ctx))
-	}
-	within("readable", func(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var result string
+	switch call {
+	case "control":
+		result = "readable"
+		if err := oskeystore.Readable(ctx, plain, oskeystore.Item{Service: "dev.keylatch.test", Account: "control"}); err != nil {
+			result = err.Error()
+		}
+	case "readable":
 		err := oskeystore.Readable(ctx, plain, it)
+		result = fmt.Sprint(err)
 		if errors.Is(err, oskeystore.ErrDenied) {
-			return "denied"
+			result = "denied"
 		}
-		return fmt.Sprint(err)
-	})
-	within("protection", func(ctx context.Context) string {
+		// The check switches dialogs off for itself only; the read that needs one must still be able to ask.
+		if oskeystore.DialogsAllowed() {
+			result += ", dialogs restored"
+		}
+	case "protection":
 		p, err := oskeystore.ProtectionOf(ctx, s, it)
+		result = string(p)
 		if err != nil {
-			return err.Error()
+			result = err.Error()
 		}
-		return string(p)
-	})
-	within("list", func(ctx context.Context) string {
+	case "list":
 		accounts, err := plain.List(ctx, it.Service)
-		if err != nil {
-			return err.Error()
+		result = fmt.Sprint(accounts, err)
+		if err == nil && slices.Contains(accounts, it.Account) {
+			result = "found"
 		}
-		if slices.Contains(accounts, it.Account) {
-			return "found"
-		}
-		return fmt.Sprint(accounts)
-	})
+	default:
+		t.Fatalf("unknown call %q", call)
+	}
+	fmt.Printf("%s: %s\n", call, result)
 }

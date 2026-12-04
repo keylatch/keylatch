@@ -32,16 +32,28 @@ static int klDisableUserInteraction(void) {
 	return (int)SecKeychainSetUserInteractionAllowed(false);
 }
 
-static int klOpenKeychain(const char *path, void **keychain) {
+// Unlocks with the password, so this process is never shown an unlock dialog for a keychain another one created.
+static int klOpenKeychain(const char *path, const char *password, void **keychain) {
 	SecKeychainRef opened = NULL;
 	OSStatus status = SecKeychainOpen(path, &opened);
 	if (status != errSecSuccess) return (int)status;
+	status = SecKeychainUnlock(opened, (UInt32)strlen(password), password, TRUE);
+	if (status != errSecSuccess) {
+		CFRelease(opened);
+		return (int)status;
+	}
 	*keychain = (void *)opened;
 	return 0;
 }
 
 static void klReleaseKeychain(void *keychain) {
 	CFRelease((CFTypeRef)keychain);
+}
+
+static int klDialogsAllowed(void) {
+	Boolean allowed = FALSE;
+	if (SecKeychainGetUserInteractionAllowed(&allowed) != errSecSuccess) return -1;
+	return allowed ? 1 : 0;
 }
 
 static int klDeleteKeychain(void *keychain) {
@@ -72,14 +84,18 @@ func newTestKeychain(path string) (*loginKeychain, func(), error) {
 
 // openTestKeychain returns a store bound to a throwaway keychain file another test process created and deletes.
 func openTestKeychain(path string) (*loginKeychain, func(), error) {
-	p := C.CString(path)
+	p, pw := C.CString(path), C.CString("keylatch-test")
 	defer C.free(unsafe.Pointer(p))
+	defer C.free(unsafe.Pointer(pw))
 	var kc unsafe.Pointer
-	if status := int(C.klOpenKeychain(p, &kc)); status != 0 {
+	if status := int(C.klOpenKeychain(p, pw, &kc)); status != 0 {
 		return nil, nil, fmt.Errorf("open test keychain: OSStatus %d", status)
 	}
 	return &loginKeychain{keychain: kc}, func() { C.klReleaseKeychain(kc) }, nil
 }
+
+// dialogsAllowed reports whether keychain dialogs are switched on for this process.
+func dialogsAllowed() bool { return C.klDialogsAllowed() == 1 }
 
 // promptStoreOn returns the password-on-read store bound to the same throwaway keychain as s. It reports a GUI
 // session, so a runner without one still exercises the access list; the tests never read a value through it.
