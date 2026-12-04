@@ -1,0 +1,6 @@
+# Source paths whose packages are not part of anything Keylatch ships.
+# Format: path-prefix | reason
+# Matched against the path syft records for the lockfile that listed the package.
+
+/tests/ | test harnesses and fixtures: they run in CI and are never packaged
+/bun.lock | repository tooling (commit hooks); never packaged

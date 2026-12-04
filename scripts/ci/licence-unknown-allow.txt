@@ -1,0 +1,19 @@
+# Packages whose licence the SBOM cannot state, each checked by hand.
+# Format: purl-prefix | reason
+# A package with no licence, or with licence text syft could not identify,
+# fails check-sbom-licences.sh unless a prefix below matches it. Any licence the
+# SBOM does record is still checked against licence-allowlist.txt.
+
+# This repository.
+pkg:golang/github.com/keylatch/keylatch | the module's own Apache-2.0 LICENSE, which syft cannot match to an id
+
+# Ecosystems where the lockfile scan records no licence; the licences are enforced elsewhere.
+pkg:cargo/ | Cargo.lock carries no licence; scripts/notices checks every shipped crate's declared licence against the allowlist and fails otherwise
+pkg:npm/ | bun.lock carries no licence; scripts/notices checks every production package of web/ against the allowlist and fails otherwise
+pkg:github/ | GitHub Actions referenced by workflows; build-time only, never shipped
+
+# Go modules checked by hand.
+pkg:golang/github.com/inconshreveable/mousetrap@ | LICENSE is Apache-2.0 (Windows-only dependency of the CLI framework); syft does not detect it
+pkg:golang/github.com/mitchellh/go-homedir@ | LICENSE is MIT; syft does not detect it
+pkg:golang/github.com/aws/aws-sdk-go-v2@ | LICENSE.txt is Apache-2.0; the unidentified text is the module's NOTICE file
+pkg:golang/github.com/aws/smithy-go@ | LICENSE is Apache-2.0; the unidentified text is the module's NOTICE file
