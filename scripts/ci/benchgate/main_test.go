@@ -65,6 +65,61 @@ func TestRegressionsToleratesCRLF(t *testing.T) {
 	}
 }
 
+func TestRegressionsReadsASCIITables(t *testing.T) {
+	in := strings.ReplaceAll(sample, "│", "|")
+	got, err := regressions(strings.NewReader(in), 20, 0.05)
+	if err != nil || len(got) != 1 || got[0].Name != "GatewayProxied-4" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestRegressionsFailsOnAnOverlongLine(t *testing.T) {
+	in := sample + strings.Repeat("x", 2<<20) + "\n"
+	if _, err := regressions(strings.NewReader(in), 20, 0.05); err == nil {
+		t.Fatal("want a read error for a line over the scanner limit")
+	}
+}
+
+func TestHeaderUnit(t *testing.T) {
+	for line, want := range map[string]string{
+		"│  sec/op   │   sec/op     vs base   │": "sec/op",
+		"|  B/op  |  B/op  vs base  |":           "B/op",
+		"│ │":                                    "",
+	} {
+		if got := headerUnit(line); got != want {
+			t.Errorf("headerUnit(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestRunExitCodes(t *testing.T) {
+	cases := []struct {
+		name  string
+		args  []string
+		in    string
+		code  int
+		words string
+	}{
+		{"regression", []string{"-threshold", "20"}, sample, 1, "regression: GatewayProxied-4 is +35.06% slower"},
+		{"clean", []string{"-threshold", "50"}, sample, 0, "no sec/op regression over 50%"},
+		{"strict alpha", []string{"-alpha", "0.0001"}, strings.ReplaceAll(sample, "p=0.000", "p=0.010"), 0, "no sec/op regression"},
+		{"bad flag", []string{"-nope"}, sample, 2, "flag provided but not defined"},
+		{"read error", nil, sample + strings.Repeat("x", 2<<20) + "\n", 2, "token too long"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var out, errs strings.Builder
+			code := run(c.args, strings.NewReader(c.in), &out, &errs)
+			if code != c.code {
+				t.Fatalf("exit %d, want %d (stdout %q, stderr %q)", code, c.code, out.String(), errs.String())
+			}
+			if all := out.String() + errs.String(); !strings.Contains(all, c.words) {
+				t.Fatalf("output %q does not mention %q", all, c.words)
+			}
+		})
+	}
+}
+
 func TestRegressionsOfEmptyInput(t *testing.T) {
 	got, err := regressions(strings.NewReader(""), 20, 0.05)
 	if err != nil || len(got) != 0 {
