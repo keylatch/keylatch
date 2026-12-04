@@ -15,6 +15,24 @@ Without the broker, Keylatch runs in **in-user mode**: the same commands, but ev
 - polkit, for presence: your own password, asked through the desktop's authentication dialog every time. Without it the daemon refuses every privileged request.
 - Root for the one-time install.
 
+### Without systemd
+
+On Linux without systemd as the running init (Alpine with OpenRC, Void with
+runit, most containers), the broker cannot run, and in-user mode is the
+supported setup. `keylatch setup` says so, lists what in-user mode protects and
+what it does not, and completes in in-user mode. `keylatch setup broker`
+refuses with the same explanation and changes nothing. The deb and rpm
+packages still install; their install script prints that the broker is not
+available. A broker under OpenRC or runit is not planned.
+
+On WSL, systemd is one setting away: add `systemd=true` under `[boot]` in
+`/etc/wsl.conf`, run `wsl --shutdown` from Windows, and run
+`sudo keylatch setup broker` again. Setup prints these steps when it finds WSL
+without systemd.
+
+What in-user mode does and does not stop is in
+[the threat model](../security/threat-model.md#without-the-broker).
+
 ## Install
 
 The guided `keylatch setup` offers this step at the end ("Install the system broker? It moves keys out of your account [Y/n]", default Yes) and runs it through `sudo`. Without systemd or sudo it prints the command below and continues. `keylatch setup --broker=yes` installs without asking, `--broker=no` skips the offer.

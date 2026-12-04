@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 )
@@ -31,7 +32,9 @@ const setupBrokerPrompt = "Install the system broker? It moves keys out of your 
 type brokerSetupHost struct {
 	goos     string
 	elevated func() bool
-	systemd  func() bool
+	// platform reports whether the system broker can run here at all; its
+	// error explains the in-user fallback (Linux without systemd).
+	platform func() error
 	// sudo and powershell return the absolute path of the tool that asks for
 	// the privilege, or "" when the system has none. They never search PATH:
 	// the program that gains administrator rights must not be one a user
@@ -69,12 +72,9 @@ const setupBrokerElevateScript = "$ErrorActionPreference = 'Stop'; " +
 	"exit $p.ExitCode"
 
 var setupBrokerHost = brokerSetupHost{
-	goos:     runtime.GOOS,
-	elevated: elevated,
-	systemd: func() bool {
-		_, err := os.Stat("/run/systemd/system")
-		return err == nil
-	},
+	goos:       runtime.GOOS,
+	elevated:   elevated,
+	platform:   brokerd.CheckPlatform,
 	sudo:       systemSudo,
 	powershell: systemPowerShell,
 	trusted:    trustedExecutable,
@@ -116,9 +116,6 @@ func (h brokerSetupHost) consentBlocker() string {
 // must be one only the administrator can change, whether it is run through
 // sudo or registered as a service by an already elevated setup.
 func (h brokerSetupHost) prepare() (self, reason string) {
-	if h.goos == "linux" && !h.systemd() {
-		return "", "systemd is not running here"
-	}
 	if !h.elevated() {
 		if h.goos == "windows" {
 			if h.powershell() == "" {
@@ -203,6 +200,17 @@ func setupStepBroker(c *cobra.Command, interactive bool) error {
 		fmt.Fprintln(out, "The system broker is installed.")
 		return nil
 	}
+	// Without what the broker needs, in-user mode is the supported setup:
+	// setup says what it protects and what it does not, and completes.
+	if err := h.platform(); err != nil {
+		if mode == setupBrokerYes {
+			return withExitCode(exitcode.OperationFailed, fmt.Errorf("setup: %w", err))
+		}
+		fmt.Fprintln(out)
+		fmt.Fprint(out, upperFirst(err.Error()))
+		fmt.Fprintln(out, "Setup is complete in in-user mode.")
+		return nil
+	}
 	if reason := h.consentBlocker(); reason != "" {
 		if mode == setupBrokerYes {
 			return NewUsageError("setup: --broker=yes needs you at the keyboard: %s; run it yourself: %s", reason, h.laterCommand())
@@ -282,4 +290,12 @@ func printBrokerLater(out io.Writer, h brokerSetupHost, reason string) {
 		fmt.Fprintln(out, "The system broker is not installed. It is the recommended setup: it moves keys out of your account.")
 	}
 	fmt.Fprintf(out, "Install it later with: %s\nThen run: keylatch broker adopt\n", h.laterCommand())
+}
+
+// upperFirst starts s with a capital letter, for an error printed as a sentence.
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 )
@@ -30,7 +31,7 @@ func init() {
 	setupBrokerHost = brokerSetupHost{
 		goos:        "linux",
 		elevated:    func() bool { return false },
-		systemd:     func() bool { return false },
+		platform:    func() error { return &brokerd.PlatformError{Reason: "systemd is not running here"} },
 		sudo:        func() string { return "" },
 		powershell:  func() string { return "" },
 		trusted:     func(string) (string, bool) { return "", false },
@@ -93,7 +94,12 @@ func useBrokerHost(t *testing.T, p brokerProbes) *brokerRecorder {
 	setupBrokerHost = brokerSetupHost{
 		goos:     p.goos,
 		elevated: func() bool { return p.elevated },
-		systemd:  func() bool { return p.systemd },
+		platform: func() error {
+			if p.goos == "linux" && !p.systemd {
+				return &brokerd.PlatformError{Reason: "systemd is not running here"}
+			}
+			return nil
+		},
 		sudo: func() string {
 			if p.sudo {
 				return "/usr/bin/sudo"
@@ -287,7 +293,6 @@ func TestSetupBroker_MissingPrerequisitesPrintTheCommandAndContinue(t *testing.T
 		reason string
 		want   string
 	}{
-		"linux without systemd":  {brokerProbes{goos: "linux", sudo: true}, "systemd is not running here", "sudo keylatch setup broker"},
 		"linux without sudo":     {brokerProbes{goos: "linux", systemd: true}, "sudo is not installed", "sudo keylatch setup broker"},
 		"linux user binary":      {brokerProbes{goos: "linux", systemd: true, sudo: true, untrusted: true}, "other users can change it", "sudo keylatch setup broker"},
 		"darwin without sudo":    {brokerProbes{goos: "darwin"}, "sudo is not installed", "sudo keylatch setup broker"},
@@ -315,6 +320,42 @@ func TestSetupBroker_MissingPrerequisitesPrintTheCommandAndContinue(t *testing.T
 			})
 		}
 	}
+}
+
+// Without systemd the broker cannot run, so setup offers nothing to install
+// later: it says what in-user mode protects and what it does not, and
+// completes. Asking for the broker outright fails with the same text.
+func TestSetupBroker_WithoutSystemdExplainsInUserModeAndCompletes(t *testing.T) {
+	for _, interactive := range []bool{true, false} {
+		for _, p := range []brokerProbes{{goos: "linux", sudo: true}, {goos: "linux", sudo: true, elevated: true}, {goos: "linux", llm: true}} {
+			rec := useBrokerHost(t, p)
+			withPickerInput(t, "y\n")
+			c, out, errOut := brokerSetupCmd("auto")
+			w := out
+			if !interactive {
+				w = errOut
+			}
+
+			require.NoError(t, setupStepBroker(c, interactive))
+
+			assert.Empty(t, rec.cmds)
+			assert.Zero(t, rec.here)
+			got := w.String()
+			assert.Contains(t, got, "The system broker needs systemd, and systemd is not running here.")
+			assert.Contains(t, got, brokerd.InUserModeExplanation)
+			assert.Contains(t, got, "Setup is complete in in-user mode.")
+			assert.NotContains(t, got, "[Y/n]")
+			assert.NotContains(t, got, "Install it later with")
+		}
+	}
+
+	rec := useBrokerHost(t, brokerProbes{goos: "linux", sudo: true})
+	c, _, _ := brokerSetupCmd("yes")
+	err := setupStepBroker(c, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the system broker needs systemd")
+	assert.Contains(t, err.Error(), "in-user mode")
+	assert.Empty(t, rec.cmds)
 }
 
 func TestSetupBroker_ElevatedRunStillNeedsATrustedBinary(t *testing.T) {
@@ -423,13 +464,13 @@ func TestSetupBroker_ScriptedInstallKeepsStdoutClean(t *testing.T) {
 }
 
 func TestSetupBroker_YesFailsWhereTheInstallCannotRun(t *testing.T) {
-	rec := useBrokerHost(t, brokerProbes{goos: "linux", sudo: true})
+	rec := useBrokerHost(t, brokerProbes{goos: "linux", systemd: true})
 	c, _, _ := brokerSetupCmd("yes")
 
 	err := setupStepBroker(c, false)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "systemd is not running here")
+	assert.Contains(t, err.Error(), "sudo is not installed")
 	assert.Contains(t, err.Error(), "sudo keylatch setup broker")
 	var coded *codedError
 	require.ErrorAs(t, err, &coded)

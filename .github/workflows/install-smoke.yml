@@ -1,9 +1,15 @@
 name: Install smoke
 
-# Installs a published release the way users do and runs it: installers/install.sh
-# with the archive and with the native package on Ubuntu (deb) and Fedora (rpm),
-# each verifying the cosign signature of the checksums file. Called by
-# release.yml once a release is published; dispatch it for any published tag.
+# Two kinds of install check:
+#   - release jobs install a published release the way users do and run it:
+#     installers/install.sh with the archive and with the native package on
+#     Ubuntu (deb) and Fedora (rpm), each verifying the cosign signature of the
+#     checksums file. They run when a tag is given: release.yml calls this once
+#     a release is published, and a dispatch names any published tag.
+#   - distro-fallback builds from source and runs setup, setup broker and the
+#     package's postinstall script on Linux without systemd (Alpine with
+#     OpenRC, Void with runit), where there is no system broker: setup explains
+#     in-user mode and completes, and broker install refuses with the same text.
 on:
   workflow_call:
     inputs:
@@ -13,21 +19,57 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release tag (for example v0.1.0)
-        required: true
+        description: Published release tag to install (for example v0.1.0); empty runs only the distro fallback
+        required: false
         type: string
+        default: ""
+  pull_request:
+    paths:
+      - 'internal/brokerd/**'
+      - 'internal/cli/setup*.go'
+      - 'internal/cli/broker*.go'
+      - 'packaging/linux/**'
+      - 'installers/**'
+      - 'tests/distro/**'
+      - '.github/workflows/install-smoke.yml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * *'
+
+concurrency:
+  group: install-smoke-${{ github.ref }}-${{ inputs.tag || 'source' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  distro-fallback:
+    name: in-user fallback (Alpine, Void)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: In-user fallback on Alpine and Void
+        run: tests/distro/fallback.sh
+
   ubuntu:
+    if: ${{ inputs.tag != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
           cosign-release: 'v2.6.1'
@@ -45,6 +87,7 @@ jobs:
           dpkg -s keylatch >/dev/null
 
   fedora:
+    if: ${{ inputs.tag != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container: fedora:42
@@ -54,6 +97,8 @@ jobs:
       - name: tools the installer needs
         run: dnf install -y --setopt=install_weak_deps=False git-core findutils
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
         with:
           cosign-release: 'v2.6.1'
