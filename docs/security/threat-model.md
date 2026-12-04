@@ -363,20 +363,53 @@ broker's egress proxy substitutes the real value toward the connection's bound
 hosts and in its bound positions only. A connection whose required secret no
 slot carries is refused, because only the tool itself could use that value.
 
-- **Under the broker**, the sandbox runs as you, not as a shared service
-  account. On Linux a helper switches to the verified caller's uid and builds an
-  unprivileged user-namespace sandbox. On macOS a root helper drops to your uid
-  before `sandbox-exec`. On Windows it runs as you in an AppContainer. A process
-  running as you can therefore `ptrace` or read the sandbox. It finds
-  placeholders and the run's egress connection. That lets it use the credential
-  toward the bound hosts while the run lasts. It cannot read the credential.
+- **Under the broker**, the sandbox runs as the calling user, not as a shared
+  service account. On Linux a root helper with only `CAP_SETUID` and
+  `CAP_SETGID` starts it; on macOS a root launchd helper does; on Windows a
+  LocalSystem helper does, with the caller's token, an AppContainer inside a
+  job, the process in session 0 and no desktop. Each helper takes who the run is
+  for from the caller's own connection to the broker, which it reads from the
+  descriptor or handle the broker passes, never from the request. On Linux and
+  macOS that connection must have been accepted on the broker's socket, whose
+  directory the broker's account cannot modify (`/run/keylatch`, owned by root,
+  on Linux; `/var/run/dev.keylatch.broker.sock`, made by launchd, on macOS), so
+  the check holds even against a compromised broker account.
+- **What stays open under the broker.**
+  - A compromised broker can still start a run as any user whose connection it
+    currently holds, with paths of its choosing, within the launcher's own checks
+    (the user's permissions, project ownership, placeholders only).
+  - A process running as you can `ptrace` or read the sandbox. It finds
+    placeholders, plus the run's egress connection, which lets it use the
+    credential toward the bound hosts while the run lasts. It cannot read the
+    credential.
+  - A compromised Linux helper is root without the capability to override file
+    permissions, in a restricted view of the filesystem.
+  - On Linux a project must be under `/home` to be writable; a project under
+    `/tmp` is refused. Limits are unit-wide, so one user's runs can starve
+    another's. macOS has no per-run limits. Windows has job limits.
 - On macOS and Windows a run's forwarder is a loopback port protected by a
   per-run password.
-- **Without the broker**, the same placeholder-only property holds. `ptrace_scope`
-  does not protect the run from you: you own the sandbox's user namespace.
+- **Without the broker**, the same placeholder-only property holds.
+  `ptrace_scope` does not protect the run from you: you own the sandbox's user
+  namespace and so hold `CAP_SYS_PTRACE` over it. Clearing the dumpable flag
+  protects the broker-path launcher, which runs in the initial namespace where
+  your other processes lack that capability, at every `ptrace_scope`; it does
+  not protect the in-user sandbox.
+- **The leak scan under the broker** runs in the launcher, as you, because the
+  broker cannot read your project. The broker sends only 32-bit keyed tags of
+  the first 16 bytes of each variant of each secret (one key per daemon
+  partition). The launcher makes itself undebuggable before it receives them
+  (`PR_SET_DUMPABLE` 0 on Linux, `PT_DENY_ATTACH` on macOS), and the broker
+  confirms candidates itself, within bounds. An incomplete scan exits 3; an
+  unreadable project is a warning. A reader that defeats the undebuggable
+  protection learns linear tags, so a value of 16 bytes or fewer, or one
+  guessable in about 2^32 tries, is as good as given. A launcher running as you
+  can be made to suppress or falsify its report. The scan is a backstop to
+  placeholders-only, not the control.
 - A contained run is one more layer, not a vault: it limits what the command can
   reach and what it can see. It does not make the value secret from the
-  destination host, which receives it.
+  destination host, which receives it. Details:
+  [the contained runtime](../contained-runtime.md).
 
 ### Service credentials
 

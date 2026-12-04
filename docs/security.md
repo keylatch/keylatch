@@ -57,14 +57,23 @@ the model.
   or the secure-desktop password on Windows. Where polkit is not installed, the in-user terminal check is
   friction, not a boundary. `keylatch gateway apply` needs presence for any real change and refuses AI
   sessions.
-- **Contained runs.** The child holds placeholders only, on every OS, and the broker's egress proxy
-  substitutes the real value toward the connection's bound hosts and positions. A connection whose required
-  secret no slot carries is refused. Under the broker the sandbox runs as you (a helper on Linux, a root
-  helper that drops to your uid on macOS, an AppContainer on Windows), so a process running as you can
-  `ptrace` or read it; it finds placeholders and the run's egress connection, which lets it use the
-  credential toward the bound hosts while the run lasts, never read it. On macOS and Windows a run's
-  forwarder is a loopback port protected by a per-run password. Without the broker the same holds, and
-  `ptrace_scope` does not protect the run from you, because you own the sandbox's user namespace.
+- **Contained runs.** The child holds placeholders only, on every OS, in-user or under the broker, and the
+  broker's egress proxy substitutes the real value toward the connection's bound hosts and positions. A
+  connection whose required secret no slot carries is refused. Under the broker the sandbox runs as the
+  calling user: a root helper with only `CAP_SETUID` and `CAP_SETGID` on Linux, a root launchd helper on macOS,
+  a LocalSystem helper on Windows that gives the child the caller's token in an AppContainer inside a job.
+  The caller's identity comes from the caller's own connection, accepted on the broker socket whose
+  directory the broker account cannot modify, so it holds even against a compromised broker account.
+  What stays open: a compromised broker can start a run as any user whose connection it holds, within the
+  launcher's checks; a process running as you can `ptrace` the sandbox and finds placeholders and the run's
+  egress access to the bound hosts while the run lasts, never the credential; a compromised Linux helper is
+  root without the capability to override permissions, in a restricted view; on Linux a project must be under
+  `/home` (`/tmp` is refused) and limits are unit-wide; macOS has no per-run limits; Windows has job limits.
+  On macOS and Windows a run's forwarder is a loopback port protected by a per-run password. In-user,
+  `ptrace_scope` does not protect the run from you, because you own the sandbox's user namespace. Under the
+  broker the leak scan runs in the launcher, as you, from 32-bit keyed tags; it exits 3 when incomplete, and a
+  value of 16 bytes or fewer, or one guessable in about 2^32 tries, is as good as given to a reader that
+  defeats the launcher's undebuggable protection. See [the contained runtime](contained-runtime.md).
 - **Service credentials.** A systemd unit on Linux; on macOS a per-service account, with the program pinned
   by digest and, when signed, by code requirement; on Windows a per-service SID.
 - **GitHub listener.** Its repository list restricts only git and `/repos/{owner}/{repo}` routes. GraphQL and
