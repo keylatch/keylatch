@@ -158,7 +158,8 @@ func TestHelperJobAnswersOnlyToTheSystem(t *testing.T) {
 	defer func() { _ = windows.CloseHandle(job) }()
 	sd, err := windows.GetSecurityInfo(job, windows.SE_KERNEL_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION)
 	require.NoError(t, err)
-	assert.Contains(t, sd.String(), "D:P(A;;GA;;;SY)")
+	// The system stores the generic right as the job's full access mask.
+	assert.Contains(t, sd.String(), "D:P(A;;0x1f003f;;;SY)")
 	assert.Contains(t, sd.String(), "(ML;;NW;;;ME)")
 	none, err := jobSecurity(false)
 	require.NoError(t, err)

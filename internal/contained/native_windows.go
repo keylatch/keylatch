@@ -19,6 +19,7 @@ import (
 
 const (
 	procThreadAttributeHandleList           = 0x00020002
+	procThreadAttributeJobList              = 0x0002000D
 	procThreadAttributeSecurityCapabilities = 0x00020009
 	errorAlreadyExists                      = 0x800700B7
 	jobObjectCPUEnable                      = 0x1
@@ -293,7 +294,10 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 	}
 
 	caps := securityCapabilities{AppContainerSid: sid}
-	al, err := windows.NewProcThreadAttributeList(2)
+	// The process is created inside its job: assigning it afterwards was refused
+	// for a process made with another account's token.
+	jobs := []windows.Handle{job}
+	al, err := windows.NewProcThreadAttributeList(3)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +306,9 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 		return nil, err
 	}
 	if err := al.Update(procThreadAttributeHandleList, unsafe.Pointer(&childEnds[0]), unsafe.Sizeof(childEnds[0])*uintptr(len(childEnds))); err != nil {
+		return nil, err
+	}
+	if err := al.Update(procThreadAttributeJobList, unsafe.Pointer(&jobs[0]), unsafe.Sizeof(jobs[0])*uintptr(len(jobs))); err != nil {
 		return nil, err
 	}
 	si := windows.StartupInfoEx{ProcThreadAttributeList: al.List()}
@@ -345,73 +352,12 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
 	c.process = pi.Process
-	if err := assignToJob(job, &c.process, pi.ProcessId); err != nil {
-		_ = windows.TerminateProcess(c.process, 1)
-		_ = windows.CloseHandle(c.process)
-		return nil, err
-	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
 		_ = windows.TerminateJobObject(job, 1)
 		_ = windows.CloseHandle(pi.Process)
 		return nil, err
 	}
 	return c, nil
-}
-
-// assignToJob places the child in its job. The handle that creating the process
-// returned carries the rights the process's own access list gives its creator,
-// and that list names the user and the container, so where it does not grant
-// the right to assign it the process is opened again with the rights the job
-// needs. The error says whether the process is in a job already, which is the
-// other reason the system refuses.
-func assignToJob(job windows.Handle, process *windows.Handle, pid uint32) error {
-	err := windows.AssignProcessToJobObject(job, *process)
-	if err == nil {
-		return nil
-	}
-	reopened, oerr := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if oerr == nil {
-		if err = windows.AssignProcessToJobObject(job, reopened); err == nil {
-			_ = windows.CloseHandle(*process)
-			*process = reopened
-			return nil
-		}
-		_ = windows.CloseHandle(reopened)
-	}
-	var inJob int32
-	jerr := isProcessInJob(*process, &inJob)
-	return fmt.Errorf("contained: place the process in its job: %w (reopened it: %v; already in a job: %v, %v; the helper acts as %s)", err, oerr, inJob != 0, jerr, actingAs())
-}
-
-// actingAs names the account and integrity level the calling thread runs as,
-// to say with a refusal whose cause is the context the call is made in.
-func actingAs() string {
-	var tok windows.Token
-	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tok); err != nil {
-		if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &tok); err != nil {
-			return err.Error()
-		}
-	}
-	defer func() { _ = tok.Close() }()
-	u, err := tok.GetTokenUser()
-	if err != nil {
-		return err.Error()
-	}
-	facts, err := readTokenFacts(tok)
-	if err != nil {
-		return u.User.Sid.String()
-	}
-	return fmt.Sprintf("%s at integrity %#x", facts.User, facts.Integrity)
-}
-
-var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
-
-func isProcessInJob(process windows.Handle, result *int32) error {
-	r, _, err := procIsProcessInJob.Call(uintptr(process), 0, uintptr(unsafe.Pointer(result))) //nolint:gosec // G103: the call fills result
-	if r == 0 {
-		return err
-	}
-	return nil
 }
 
 // childPipes makes the child's standard streams: the parent's ends as files and
