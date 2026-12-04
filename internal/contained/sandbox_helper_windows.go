@@ -309,8 +309,8 @@ func readTokenFacts(tok windows.Token) (tokenFacts, error) {
 		return tokenFacts{}, err
 	}
 	label := (*windows.Tokenmandatorylabel)(unsafe.Pointer(&buf[0]))
-	// Read from the SID's text (S-1-16-<level>), not through its sub-authority
-	// accessors, which hand back pointers into memory the system owns.
+	// Read from the SID's text, whose last field is the level, not through its
+	// sub-authority accessors, which hand back pointers into memory the system owns.
 	text := label.Label.Sid.String()
 	level, err := strconv.ParseUint(text[strings.LastIndexByte(text, '-')+1:], 10, 32)
 	if err != nil {
