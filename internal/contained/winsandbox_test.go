@@ -30,6 +30,8 @@ func validRequest(t *testing.T) sandboxRequest {
 func TestSandboxRequestAcceptsWhatTheBrokerSends(t *testing.T) {
 	r := validRequest(t)
 	require.NoError(t, r.check())
+	r.Spec.Scan = scanPlan(t)
+	require.NoError(t, r.check(), "and a scan of the project, which holds no value")
 }
 
 func TestSandboxRequestRefusals(t *testing.T) {
@@ -38,6 +40,7 @@ func TestSandboxRequestRefusals(t *testing.T) {
 		want string
 	}{
 		"another protocol":        {func(r *sandboxRequest) { r.V = 2 }, "protocol version 2"},
+		"a scan out of bounds":    {func(r *sandboxRequest) { r.Spec.Scan = scanPlan(t); r.Spec.Scan.MaxBytes = 1 << 30 }, "scan of the project"},
 		"no command":              {func(r *sandboxRequest) { r.Spec.Argv = nil }, "command is required"},
 		"an empty command":        {func(r *sandboxRequest) { r.Spec.Argv = []string{""} }, "command is required"},
 		"a root the broker sets":  {func(r *sandboxRequest) { r.Spec.RootDir = r.Spec.Project }, "prepares the run's directories"},

@@ -120,9 +120,12 @@ type Server struct {
 	cfg  Config
 	uid  uint32
 	runs runTable
-	// unscannedNotice makes the notice that a project is not scanned after a run
-	// appear once for the server and not on every run.
-	unscannedNotice sync.Once
+	// leadBase is the key of the tags a scan is given, drawn on first use and kept
+	// for as long as the server lives: a key drawn for each run would give a reader
+	// of the scanner's memory a new equation over the same bytes every time.
+	leadBase     uint64
+	leadBaseOnce sync.Once
+	leadBaseErr  error
 }
 
 // NewServer returns a Server that accepts peers running as the daemon's user.

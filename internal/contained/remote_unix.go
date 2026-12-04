@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 // Remote starts sandboxes through the sandbox helper instead of in the calling
@@ -150,6 +152,8 @@ type remoteChild struct {
 	done   chan struct{}
 	exit   int
 	err    error
+	// scan is the report of the scan of the project, kept for LeakScan.
+	scan *redactor.LeadReport
 }
 
 // watch waits for the helper to report the run's end.
@@ -157,7 +161,14 @@ func (c *remoteChild) watch() {
 	defer close(c.done)
 	defer c.end()
 	var ev helperEvent
-	err := readFrame(c.conn, &ev, maxFrame)
+	var err error
+	for {
+		ev = helperEvent{}
+		if err = readFrame(c.conn, &ev, maxEventFrame); err != nil || ev.Scan == nil {
+			break
+		}
+		c.scan = ev.Scan
+	}
 	_ = c.conn.Close()
 	c.wmu.Lock()
 	killed := c.killed
@@ -200,6 +211,12 @@ func (c *remoteChild) Kill() {
 	c.killed = true
 	c.wmu.Unlock()
 	_ = c.conn.Close()
+}
+
+// LeakScan is the report of the scan the process acting as the caller made.
+func (c *remoteChild) LeakScan() *redactor.LeadReport {
+	<-c.done
+	return c.scan
 }
 
 func (c *remoteChild) Wait() (int, error) {

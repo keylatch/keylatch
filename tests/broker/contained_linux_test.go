@@ -154,10 +154,25 @@ sys.exit(1)`)
 		}
 	})
 
-	if res, err := wait(); err != nil {
-		t.Fatalf("the run could not start: %v", err)
-	} else if res.Code != 0 {
-		t.Fatalf("the run exited %d:\n%s", res.Code, strings.ReplaceAll(res.Output(), value, "<value>"))
+	// The run lasts its 40 seconds and no longer: one that is still there after
+	// that is held by something, and the process tree says what.
+	type outcome struct {
+		res brokertest.Result
+		err error
+	}
+	ended := make(chan outcome, 1)
+	go func() { res, err := wait(); ended <- outcome{res, err} }()
+	select {
+	case o := <-ended:
+		if o.err != nil {
+			t.Fatalf("the run could not start: %v", o.err)
+		} else if o.res.Code != 0 {
+			t.Fatalf("the run exited %d:\n%s", o.res.Code, strings.ReplaceAll(o.res.Output(), value, "<value>"))
+		}
+	case <-time.After(90 * time.Second):
+		tree := b.Privileged(t, "sh", "-c", `ps -eo pid,ppid,stat,wchan:30,cmd | grep -E 'keylatch|probe' | grep -v grep
+for p in $(pgrep -f 'probe sleep|keylatch-sandbox'); do echo "$p: $(grep -E '^(State|TracerPid)' /proc/$p/status | tr '\n\t' '  ')"; done`)
+		t.Fatalf("the run was still going 90 seconds after it began (it sleeps 40):\n%s", tree.Output())
 	}
 
 	t.Run("the sandbox reaches the project and nothing of the broker's", func(t *testing.T) {

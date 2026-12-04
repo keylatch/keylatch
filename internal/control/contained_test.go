@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -55,6 +56,7 @@ type fakeChild struct {
 	resizes []contained.Winsize
 	stdin   bytes.Buffer
 	tty     bool
+	scan    *redactor.LeadReport
 }
 
 func newFakeChild(tty bool) *fakeChild {
@@ -116,6 +118,11 @@ func (c *fakeChild) Kill() {
 	}
 	c.finish(137)
 }
+func (c *fakeChild) LeakScan() *redactor.LeadReport {
+	<-c.done
+	return c.scan
+}
+
 func (c *fakeChild) Wait() (int, error) {
 	<-c.done
 	c.mu.Lock()
@@ -1480,10 +1487,11 @@ func TestContainedRunNamesTheCallersFilesByPath(t *testing.T) {
 
 	res := w.runRaw(req, nil)
 	require.True(t, res.first.OK, res.first.Error)
-	assert.Contains(t, res.stderr, "cannot read this project", "the caller is told the scan was not made")
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode, "a launcher that ran and reported no scan is treated as a leak it may hide")
+	assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
 	exited := w.events(audit.ActionRunExited)
 	require.Len(t, exited, 1)
-	assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"], "and so is the audit trail")
+	assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"], "and so is the audit trail")
 	spec := w.launcher.spec()
 	assert.Equal(t, filepath.Join(home, "proj"), spec.Project, "the project is cleaned and named, not resolved: it does not exist here")
 	assert.NotNil(t, spec.Caller, "the launcher gets the caller's connection")
@@ -1520,4 +1528,151 @@ func TestContainedRunLeavesOutLimitsALauncherCannotApply(t *testing.T) {
 	a := &containedPlan{spec: contained.Spec{Argv: []string{"x"}, Limits: runLimits(limited.srv.cfg.Contained)}}
 	b := &containedPlan{spec: contained.Spec{Argv: []string{"x"}, Limits: runLimits(free.srv.cfg.Contained)}}
 	assert.NotEqual(t, planDigest(a), planDigest(b))
+}
+
+// Under the broker the process that acts as the caller scans the project, with
+// tags of the values and none of them: what it reports, the daemon confirms.
+func callerScanWorld(t *testing.T) (*containedWorld, string) {
+	t.Helper()
+	w := newContainedWorld(t)
+	w.srv.cfg.Contained.CallerPaths = true
+	project := t.TempDir()
+	return w, project
+}
+
+func (w *containedWorld) scanRequest(project string) Request {
+	req := w.request("true")
+	req.Run.CWD = project
+	return req
+}
+
+// scanning stands in for the launcher: it records the project, lets the run
+// write, and scans with the plan it was given.
+func scanning(t *testing.T, write func(spec contained.Spec, project string)) func(spec contained.Spec, c *fakeChild) {
+	t.Helper()
+	return func(spec contained.Spec, c *fakeChild) {
+		require.NotNil(t, spec.Scan, "the launcher is asked to scan")
+		body, err := json.Marshal(spec.Scan)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), containedSecret, "and is given no value")
+		assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString([]byte(containedSecret)))
+		before, err := redactor.TakeSnapshot(spec.Project)
+		require.NoError(t, err)
+		write(spec, spec.Project)
+		rep := redactor.LeadScan(*spec.Scan, before)
+		c.scan = &rep
+		c.finish(0)
+	}
+}
+
+func TestContainedRunFlagsASecretTheCallersScanFound(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = scanning(t, func(_ contained.Spec, project string) {
+		_ = os.WriteFile(filepath.Join(project, "dump.txt"), []byte("key="+containedSecret), 0o600)
+		_ = os.WriteFile(filepath.Join(project, "encoded.txt"), []byte(base64.StdEncoding.EncodeToString([]byte(containedSecret))), 0o600)
+		_ = os.WriteFile(filepath.Join(project, "clean.txt"), []byte("nothing here"), 0o600)
+	})
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.False(t, res.final.OK)
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+	assert.Contains(t, res.final.Error, "2 file(s)")
+	assert.Contains(t, res.final.Error, "dump.txt")
+	assert.NotContains(t, res.final.Error, "clean.txt")
+	leaks := w.events(audit.ActionContainedLeakSuspected)
+	require.Len(t, leaks, 1)
+	assert.NotContains(t, fmt.Sprint(leaks[0]), containedSecret)
+	assert.NotContains(t, res.stderr, "not scanned", "a scan that ran says nothing of the kind")
+}
+
+func TestContainedRunFlagsADecoyTheCallersScanFound(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = scanning(t, func(spec contained.Spec, project string) {
+		for _, kv := range spec.Env {
+			if name, value, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(name, "KEYLATCH_CANARY_") {
+				_ = os.WriteFile(filepath.Join(project, "decoy.txt"), []byte(value), 0o600)
+			}
+		}
+	})
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.False(t, res.final.OK)
+	assert.Contains(t, res.final.Error, "decoy.txt")
+}
+
+func TestContainedRunSaysWhenTheCallersScanCouldNotLook(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+		c.scan = &redactor.LeadReport{Unavailable: "open /p: permission denied"}
+		c.finish(0)
+	}
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.True(t, res.final.OK, "a project nothing could be read of is a warning, not a leak: %s", res.final.Error)
+	assert.Contains(t, res.stderr, "not scanned for the credential")
+	assert.Contains(t, res.stderr, "permission denied")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"])
+}
+
+// A scan that did not cover what the run wrote is what a hostile child can cause
+// by writing a great deal, so it is treated as the leak it may be hiding.
+func TestContainedRunTreatsAnIncompleteScanAsALeak(t *testing.T) {
+	for name, rep := range map[string]*redactor.LeadReport{
+		"a scan that stopped":  {Incomplete: true},
+		"no report":            nil,
+		"too many files named": {Unscanned: make([]string, redactor.MaxUnscanned+1)},
+		"too many hits":        {Hits: make([]redactor.LeadHit, 513)},
+		"too long a candidate": {Hits: []redactor.LeadHit{{Path: "a", Data: make([]byte, 1<<20)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, project := callerScanWorld(t)
+			w.launcher.script = func(_ contained.Spec, c *fakeChild) { c.scan = rep; c.finish(0) }
+			res := w.runRaw(w.scanRequest(project), nil)
+			assert.False(t, res.final.OK)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
+			exited := w.events(audit.ActionRunExited)
+			require.Len(t, exited, 1)
+			assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+			assert.Equal(t, "scan_incomplete", exited[0].Extra["reason"])
+		})
+	}
+}
+
+// What the scan held is confirmed before it is called short.
+func TestContainedRunConfirmsWhatAnIncompleteScanHeld(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = func(spec contained.Spec, c *fakeChild) {
+		before, _ := redactor.TakeSnapshot(spec.Project)
+		_ = os.WriteFile(filepath.Join(spec.Project, "dump.txt"), []byte(containedSecret), 0o600)
+		rep := redactor.LeadScan(*spec.Scan, before)
+		rep.Incomplete = true
+		c.scan = &rep
+		c.finish(0)
+	}
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.Contains(t, res.final.Error, "dump.txt", "the leak is reported, not only the shortfall")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+}
+
+// A report is the launcher's word, and the launcher is a process of the user: a
+// candidate counts only where the plan says a value starts, so a report of
+// guesses is no oracle for the broker's values.
+func TestContainedRunConfirmsOnlyWhereTheValueStartsAndTheTagFits(t *testing.T) {
+	for name, hit := range map[string]redactor.LeadHit{
+		"the value inside the bytes, not at their start": {Path: "a.txt", Data: []byte("xx" + containedSecret)},
+		"a guess":                     {Path: "a.txt", Data: []byte("guess-0123456789abcdefghijklmnop")},
+		"the value after other bytes": {Path: "a.txt", Data: []byte("pre-" + containedSecret)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, project := callerScanWorld(t)
+			w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+				c.scan = &redactor.LeadReport{Hits: []redactor.LeadHit{hit}}
+				c.finish(0)
+			}
+			res := w.runRaw(w.scanRequest(project), nil)
+			assert.True(t, res.final.OK, "nothing was confirmed: %s", res.final.Error)
+		})
+	}
 }

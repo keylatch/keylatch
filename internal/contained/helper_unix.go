@@ -25,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 const (
@@ -217,7 +218,7 @@ func (h *helper) handle(conn *net.UnixConn) {
 			_ = f.Close()
 		}
 	}()
-	reply := func(ev helperEvent) error { return writeFrame(conn, ev, maxFrame) }
+	reply := func(ev helperEvent) error { return writeFrame(conn, ev, maxEventFrame) }
 	if err != nil {
 		h.logf("refused a malformed request: %v", err)
 		var ve errVersion
@@ -337,6 +338,16 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 		fail(msg)
 		return
 	}
+	// The plan does not go to the launcher with the request: it is sent once the
+	// run is under way (see relay).
+	plan := spec.Scan
+	spec.Scan = nil
+	if plan != nil {
+		if err := plan.Valid(); err != nil {
+			fail("the scan of the project: " + err.Error())
+			return
+		}
+	}
 	uid, err := h.identify(files[startFDs-1])
 	_ = files[startFDs-1].Close()
 	if err != nil {
@@ -368,7 +379,7 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 	// launcher, and empty once the sandbox is gone: the root is built inside the
 	// sandbox's mount namespace.
 	defer func() { _ = os.RemoveAll(runDir) }()
-	lp, err := h.spawn(launchRequest{Spec: spec, UID: acct.UID, GID: acct.GID, Groups: acct.Groups, RunDir: runDir, Home: acct.Home}, [3]*os.File{files[0], files[1], files[2]}, files[3:startFDs-1])
+	lp, err := h.spawn(launchRequest{Spec: spec, UID: acct.UID, GID: acct.GID, Groups: acct.Groups, RunDir: runDir, Home: acct.Home, ScanFollows: plan != nil}, [3]*os.File{files[0], files[1], files[2]}, files[3:startFDs-1])
 	if err != nil {
 		h.logf("could not start the launcher for uid %d: %v (%s)", acct.UID, err, processFacts())
 		fail("could not start the sandbox's launcher: " + err.Error() + " (" + processFacts() + ")")
@@ -378,22 +389,31 @@ func (h *helper) run(conn *net.UnixConn, req helperRequest, files []*os.File, re
 	for _, f := range files[:startFDs-1] {
 		_ = f.Close()
 	}
-	h.relay(conn, lp, reply)
+	h.relay(conn, lp, reply, plan)
 }
 
 // relay passes the launcher's events to the broker and the broker's controls to
 // the launcher, and ends the launcher when the broker's connection ends.
-func (h *helper) relay(conn *net.UnixConn, lp *launcherProc, reply func(helperEvent) error) {
+func (h *helper) relay(conn *net.UnixConn, lp *launcherProc, reply func(helperEvent) error, plan *redactor.LeadPlan) {
 	var final atomic.Bool
+	var wmu sync.Mutex
+	toLauncher := func(ctl helperControl) error {
+		wmu.Lock()
+		defer wmu.Unlock()
+		return writeFrame(lp.conn, ctl, maxStartFrame)
+	}
 	events := make(chan struct{})
 	go func() {
 		defer close(events)
 		for {
 			var ev helperEvent
-			if err := readFrame(lp.conn, &ev, maxFrame); err != nil {
+			if err := readFrame(lp.conn, &ev, maxEventFrame); err != nil {
 				return
 			}
 			_ = reply(ev)
+			if ev.Started && plan != nil {
+				_ = toLauncher(helperControl{Scan: plan})
+			}
 			if ev.Exit != nil || ev.Error != "" {
 				final.Store(true)
 				return
@@ -408,7 +428,7 @@ func (h *helper) relay(conn *net.UnixConn, lp *launcherProc, reply func(helperEv
 				return
 			}
 			if ctl.Signal != 0 {
-				_ = writeFrame(lp.conn, ctl, maxFrame)
+				_ = toLauncher(ctl)
 			}
 		}
 	}()

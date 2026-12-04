@@ -22,6 +22,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/canary"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/tests/broker/brokertest"
 )
 
@@ -123,6 +125,23 @@ func TestPlatformsContainedRun(t *testing.T) {
 		}
 		if strings.Contains(res.Output(), value) {
 			t.Fatal("the child received the real value")
+		}
+	})
+
+	// The launcher scans the project as the user, given tags and no value; the
+	// broker confirms what it reports. The decoy in the child's environment is
+	// what the broker holds that the child may write, so the run writes it out.
+	t.Run("a decoy written into the project is reported", func(t *testing.T) {
+		clean := b.RunContained(t, project, env, key, probe, "write", filepath.Join(project, "plain.txt"))
+		if clean.Code != 0 || strings.Contains(clean.Output(), "scanned") {
+			t.Fatalf("a run that wrote no value was reported (exit %d), so the scan says nothing yet:\n%s", clean.Code, redact(clean.Output()))
+		}
+		leaked := b.RunContained(t, project, env, key, probe, "dump-env", canary.EnvVarName(key), filepath.Join(project, "decoy.txt"))
+		if leaked.Code != exitcode.PolicyDeny || !strings.Contains(leaked.Output(), "decoy.txt") {
+			t.Fatalf("a decoy written into the project was not reported (exit %d):\n%s", leaked.Code, redact(leaked.Output()))
+		}
+		if strings.Contains(leaked.Output(), "not scanned") {
+			t.Fatalf("the scan reported that it could not look:\n%s", redact(leaked.Output()))
 		}
 	})
 

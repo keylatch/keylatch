@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/redactor"
 
 	"github.com/keylatch/keylatch/internal/winpipe"
 )
@@ -94,6 +96,9 @@ func (h *SandboxHelper) Serve(conn *winpipe.Conn) {
 	if werr != nil {
 		fail(werr.Error())
 	} else {
+		if child.scanned != nil {
+			_ = writeSandboxFrame(conn, sandboxEvent{Scan: child.scanned})
+		}
 		_ = writeSandboxFrame(conn, sandboxEvent{Exit: &code})
 	}
 	// The last frame must reach the broker before the pipe is disconnected.
@@ -177,6 +182,13 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 			d.Close()
 		}
 	})
+	// What the run writes is looked for as the user, which the project's own
+	// permissions allow; what that account cannot read is reported as such.
+	var before *redactor.Snapshot
+	scanWhy := ""
+	if spec.Scan != nil {
+		_ = as.do(func() error { before, scanWhy = prepareScan(true, spec.Project); return nil })
+	}
 	grants := planGrants(spec, "", "")
 	for i := range grants {
 		if d := held[grants[i].Path]; d != nil {
@@ -190,6 +202,12 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 		return nil, err
 	}
 	c.cleanup = unwind
+	if plan := spec.Scan; plan != nil {
+		c.scan = func() (rep *redactor.LeadReport) {
+			_ = as.do(func() error { rep = finishScan(true, plan, before, scanWhy); return nil })
+			return rep
+		}
+	}
 	go c.wait()
 	return c, nil
 }
@@ -330,8 +348,21 @@ func alignSession(tok windows.Token) error {
 	if !change {
 		return nil
 	}
+	// The privilege is enabled on a token of this thread alone: the process's
+	// threads share the process's token, and a thread that disabled the privilege after use
+	// would take it from another that was about to need it.
+	runtime.LockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("could not act as the helper on one thread: %w", err)
+	}
+	defer func() {
+		if windows.RevertToSelf() == nil {
+			runtime.UnlockOSThread()
+		}
+	}()
 	var self windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &self); err != nil {
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, true, &self); err != nil {
 		return err
 	}
 	defer func() { _ = self.Close() }()
@@ -339,14 +370,10 @@ func alignSession(tok windows.Token) error {
 	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr("SeTcbPrivilege"), &luid); err != nil {
 		return err
 	}
-	set := func(attrs uint32) error {
-		p := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: attrs}}}
-		return windows.AdjustTokenPrivileges(self, false, &p, 0, nil, nil)
-	}
-	if err := set(windows.SE_PRIVILEGE_ENABLED); err != nil {
+	p := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}}}
+	if err := windows.AdjustTokenPrivileges(self, false, &p, 0, nil, nil); err != nil {
 		return fmt.Errorf("could not enable the privilege to change a token's session: %w", err)
 	}
-	defer func() { _ = set(0) }()
 	if err := windows.SetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&want)), uint32(unsafe.Sizeof(want))); err != nil {
 		return fmt.Errorf("could not move the user's token from session %d to the helper's %d: %w", have, own, err)
 	}

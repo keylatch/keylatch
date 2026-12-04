@@ -13,6 +13,9 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 // runLauncher is the process the helper starts as the user a run is for. By the
@@ -54,38 +57,75 @@ func runLauncher(stderr io.Writer) int {
 		return fail(fmt.Errorf("the run's directory: %w", err))
 	}
 	defer func() { _ = os.RemoveAll(lr.RunDir) }()
+	// The scan looks at what the run changes, so the project is recorded first.
+	// This process is the user: what it cannot read, it says it could not.
+	before, why := prepareScan(lr.ScanFollows, spec.Project)
 	child, err := startInherited(spec)
 	if err != nil {
 		return fail(err)
 	}
 	var wmu sync.Mutex
-	send := func(ev helperEvent) {
+	send := func(ev helperEvent) error {
 		wmu.Lock()
 		defer wmu.Unlock()
-		_ = writeFrame(conn, ev, maxFrame)
+		return writeFrame(conn, ev, maxEventFrame)
 	}
-	send(helperEvent{Started: true})
+	if err := send(helperEvent{Started: true}); err != nil {
+		child.Kill()
+		return exitSetupFailed
+	}
+	plans := make(chan *redactor.LeadPlan, 1)
 	go func() {
+		// What the scan is given arrives from here on, and this process makes itself
+		// undebuggable first: the account it runs as may not read its memory. Where
+		// that cannot be done the plan is not read, and the scan says so.
+		secured := denyDebugging() == nil
 		// The helper ends the connection when the broker's does: the run ends with it.
 		for {
 			var ctl helperControl
-			if err := readFrame(conn, &ctl, maxFrame); err != nil {
+			if err := readFrame(conn, &ctl, maxStartFrame); err != nil {
 				child.Kill()
 				return
 			}
 			if ctl.Signal != 0 {
 				_ = child.Signal(ctl.Signal)
 			}
+			if ctl.Scan != nil && secured && ctl.Scan.Valid() == nil {
+				select {
+				case plans <- ctl.Scan:
+				default:
+				}
+			}
 		}
 	}()
 	code, werr := child.Wait()
 	if werr != nil {
-		send(helperEvent{Error: werr.Error()})
+		_ = send(helperEvent{Error: werr.Error()})
 		return exitSetupFailed
 	}
-	send(helperEvent{Exit: &code})
+	if lr.ScanFollows {
+		var plan *redactor.LeadPlan
+		select {
+		case plan = <-plans:
+		case <-time.After(scanPlanWait):
+		}
+		// A report that cannot be sent is not left unsaid: the broker is told the
+		// scan did not finish, and a launcher that cannot say even that ends
+		// without an exit, which the broker does not take for a clean run.
+		rep := finishScan(true, plan, before, why)
+		if send(helperEvent{Scan: rep}) != nil && send(helperEvent{Scan: &redactor.LeadReport{Incomplete: true}}) != nil {
+			return exitSetupFailed
+		}
+	}
+	if send(helperEvent{Exit: &code}) != nil {
+		return exitSetupFailed
+	}
 	return 0
 }
+
+// scanPlanWait is how long a launcher waits at the end of a run for the plan of
+// the scan, which the helper sends as soon as the run has started.
+const scanPlanWait = 10 * time.Second
 
 // userSpec resolves the paths of the spec as the user, whose own permissions
 // decide what exists for it, and refuses anything of the broker's, anything that

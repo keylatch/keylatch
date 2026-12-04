@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 
+	"github.com/keylatch/keylatch/internal/redactor"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +32,9 @@ const (
 	maxStartFrame = 1 << 20
 	// maxFrame bounds every other frame.
 	maxFrame = 64 << 10
+	// maxEventFrame bounds what the helper reports, which carries the scan's
+	// report of what a run wrote.
+	maxEventFrame = 1 << 20
 
 	opStart = "start"
 )
@@ -48,11 +52,17 @@ type helperEvent struct {
 	Started bool   `json:"started,omitempty"`
 	Exit    *int   `json:"exit,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Scan is the report of the scan the request asked for, sent before the exit.
+	Scan *redactor.LeadReport `json:"scan,omitempty"`
 }
 
 // helperControl is what the broker tells a running sandbox.
 type helperControl struct {
 	Signal int `json:"signal,omitempty"`
+	// Scan is the plan of the scan of the project, sent to the launcher once the
+	// run has started: until then the launcher holds nothing that a process of
+	// its user could use, and it makes itself undebuggable before it reads this.
+	Scan *redactor.LeadPlan `json:"scan,omitempty"`
 }
 
 var errFrameTooLarge = errors.New("contained: frame is larger than the protocol allows")
@@ -232,4 +242,7 @@ type launchRequest struct {
 	// Home is the account's home directory from the account database, which the
 	// launcher derives the credential directories and the caches from.
 	Home string `json:"home"`
+	// ScanFollows says the project is to be scanned for what the run writes, with
+	// a plan that comes after the start (see helperControl.Scan).
+	ScanFollows bool `json:"scan_follows,omitempty"`
 }

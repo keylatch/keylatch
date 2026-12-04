@@ -199,9 +199,42 @@ same URL. On Linux the forwarder is inside the sandbox's own network namespace a
 Standard output and error pass through an exact-value redactor that also catches the base64,
 base64url, hex, URL-encoded and JSON-escaped forms of every value, across chunk boundaries. After the
 run, files written under the project are scanned for the same patterns. A hit makes `run` exit 3
-and writes a `contained.leak_suspected` audit event with the number of files. Under the system
-broker, whose service account cannot read a project in a user's home, the scan does not run; the first run
-after the broker starts says so on standard error, and later runs do not repeat it.
+and writes a `contained.leak_suspected` audit event with the number of files.
+
+Under the system broker the daemon's service account cannot read a project in a user's home, so the
+process that starts the sandbox as the user (the launcher on Linux and macOS, the helper acting as the user
+on Windows) makes the scan, and it is given no value. For every way the redactor knows a value can be written
+(raw, base64, hex, percent-encoded, JSON-escaped), the broker sends one 32-bit tag of the first 16 bytes
+(shorter for a short value), computed with a keyed polynomial hash. The key is drawn once when the broker
+starts serving a user and kept until it stops, so runs after the first give a reader no new equations over the
+same bytes. The launcher records the project before the run, then tags every 16-byte window of each new or
+changed file and of each file name, and returns the bytes that follow each window whose tag is in the list.
+The broker holds the report to the plan's bounds, and counts a candidate only where a value would start (at the
+start of the returned bytes for a file's content, anywhere in the name for a file's name) and a tag of the plan
+fits, then compares the bytes with the real values and the decoys. A match is handled as in an in-user run: the
+same audit event and exit status 3. A tag says too little to tell what a window holds, so most reports are
+false positives that the broker drops. A changed file too large to read is reported as a finding, as in an
+in-user run.
+
+The plan reaches the launcher after the sandbox has started, and the launcher then makes itself unreadable
+to its own user (on Linux it clears its dumpable flag, so a process of the same user cannot attach to it or read
+its memory without the capability to override that, whatever the system's ptrace setting; on macOS it refuses
+debuggers; on Windows the plan stays in the system service). What a reader that gets past that learns is, per
+value, a set of 32-bit tags of the first bytes of each encoding. They are linear in those bytes under a key the
+reader also holds, so each encoding is a further constraint on the same bytes: a value of 16 bytes or fewer, or
+one a reader can guess in about 2^32 tries, is as good as given, and a long random key is not. A scan that
+returns more than 512 candidates or 256 KiB, names more than 64 files too large to read, or does not report at
+all is not reported clean: because a child can cause that by writing a great deal, the run exits 3 with
+"the files could not all be scanned for the credential" and the audit record of the exit carries
+`leak_scan: incomplete`. A project that cannot be read at all is a warning on standard error, with
+`leak_scan: unavailable`.
+
+The scan is only as honest as the process that makes it: that process runs as the user, so a process of the
+same user that can ptrace it, or that kills it, can suppress or falsify its report. A killed launcher
+reports nothing, which counts as an incomplete scan; a falsified one can hide a leak but cannot make the broker
+confirm a guess, and what the scan finds is a backstop to the child holding only placeholders, not the control.
+
+A run on Windows executes in session 0, the helper's, where a program that needs a desktop does not start.
 
 A command that holds a value can still encode it in a way no scanner recognizes, for example by
 XORing it with a constant before printing it. That is why the contained runtime asks for approval by default.

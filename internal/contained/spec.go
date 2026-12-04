@@ -20,6 +20,8 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 const (
@@ -85,6 +87,10 @@ type Spec struct {
 	// (the broker's helper, which cannot see them beforehand) refuses any that,
 	// once resolved, is, holds or lies below one of them.
 	Deny []string `json:"deny,omitempty"`
+	// Scan, when set, has the process that acts as the caller look in the project
+	// for what the run wrote, with no value in hand (see redactor.LeadPlan), and
+	// report what it found: the Child then answers as a LeakScanner.
+	Scan *redactor.LeadPlan `json:"scan,omitempty"`
 	// ReadOnly and ReadWrite are further host paths that appear at the same
 	// path inside the sandbox. Paths that do not exist are skipped.
 	ReadOnly  []string `json:"read_only,omitempty"`
@@ -144,6 +150,11 @@ func (s *Spec) validate(needEgress bool) error {
 			return errors.New("contained: argv contains a NUL byte")
 		}
 	}
+	if s.Scan != nil {
+		if err := s.Scan.Valid(); err != nil {
+			return fmt.Errorf("contained: the scan of the project: %w", err)
+		}
+	}
 	for _, e := range s.Env {
 		name, _, ok := strings.Cut(e, "=")
 		if !ok || name == "" || strings.ContainsRune(e, 0) {
@@ -192,6 +203,13 @@ func (s *Spec) validate(needEgress bool) error {
 		s.TTY = &Winsize{Rows: 24, Cols: 80}
 	}
 	return nil
+}
+
+// LeakScanner is a Child whose run was scanned for written values by the process
+// that acted as the caller; it answers once the run has ended.
+type LeakScanner interface {
+	// LeakScan is the scan's report, nil when none was asked for or reported.
+	LeakScan() *redactor.LeadReport
 }
 
 // Child is a running contained command.
