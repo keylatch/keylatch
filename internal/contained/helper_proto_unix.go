@@ -59,6 +59,10 @@ type helperEvent struct {
 // helperControl is what the broker tells a running sandbox.
 type helperControl struct {
 	Signal int `json:"signal,omitempty"`
+	// Scan is the plan of the scan of the project, sent to the launcher once the
+	// run has started: until then the launcher holds nothing that a process of
+	// its user could use, and it makes itself undebuggable before it reads this.
+	Scan *redactor.LeadPlan `json:"scan,omitempty"`
 }
 
 var errFrameTooLarge = errors.New("contained: frame is larger than the protocol allows")
@@ -238,4 +242,7 @@ type launchRequest struct {
 	// Home is the account's home directory from the account database, which the
 	// launcher derives the credential directories and the caches from.
 	Home string `json:"home"`
+	// ScanFollows says the project is to be scanned for what the run writes, with
+	// a plan that comes after the start (see helperControl.Scan).
+	ScanFollows bool `json:"scan_follows,omitempty"`
 }

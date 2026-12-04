@@ -39,25 +39,25 @@ func TestAScanOfAnUnreadableProjectIsUnavailable(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(project, "sub"), 0o700) })
 
 	plan := scanPlan(t)
-	before, why := prepareScan(plan, project)
-	rep := finishScan(plan, before, why)
+	before, why := prepareScan(true, project)
+	rep := finishScan(true, plan, before, why)
 	require.NotNil(t, rep)
 	assert.NotEmpty(t, rep.Unavailable, "the scan says it could not look")
 	assert.Empty(t, rep.Hits)
 
-	assert.Nil(t, finishScan(nil, nil, ""), "a run that asked for no scan has no report")
-	missing, why := prepareScan(plan, filepath.Join(project, "gone"))
+	assert.Nil(t, finishScan(false, nil, nil, ""), "a run that asked for no scan has no report")
+	missing, why := prepareScan(true, filepath.Join(project, "gone"))
 	assert.Nil(t, missing)
-	assert.NotEmpty(t, finishScan(plan, missing, why).Unavailable)
+	assert.NotEmpty(t, finishScan(true, plan, missing, why).Unavailable)
 }
 
 func TestAScanFindsWhatTheRunWrote(t *testing.T) {
 	project := t.TempDir()
 	plan := scanPlan(t)
-	before, why := prepareScan(plan, project)
+	before, why := prepareScan(true, project)
 	require.Empty(t, why)
 	require.NoError(t, os.WriteFile(filepath.Join(project, "out.txt"), []byte("key: "+scanSecret), 0o600))
-	rep := finishScan(plan, before, "")
+	rep := finishScan(true, plan, before, "")
 	require.NotNil(t, rep)
 	m := redactor.NewMatcher([]byte(scanSecret))
 	var confirmed int
