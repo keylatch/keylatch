@@ -401,6 +401,9 @@ func LogServiceState(t *testing.T) {
 	default:
 		cmds = [][]string{
 			{"systemctl", "status", "--no-pager", "--full", "keylatchd.socket", "keylatchd.service", "keylatch-sandbox.socket", "keylatch-sandbox.service"},
+			{"systemctl", "show", "keylatch-sandbox.service", "-p", "CapabilityBoundingSet,AmbientCapabilities,SecureBits,NoNewPrivileges,User,Group,PrivateUsers,DynamicUser"},
+			{"systemctl", "cat", "keylatch-sandbox.service"},
+			{"sh", "-c", "getcap /usr/bin/keylatch; true"},
 			{"journalctl", "--no-pager", "-n", "100", "-u", "keylatchd.socket", "-u", "keylatchd.service", "-u", "keylatch-sandbox.socket", "-u", "keylatch-sandbox.service"},
 		}
 	}

@@ -22,7 +22,9 @@ RestartSec=2s
 # CAP_SETUID lets it become root again, so the view is the control: below it
 # shows only what a sandbox needs, read-only except where projects live, and
 # hides the files that hold the host's secrets.
-User=root
+# No User=: the unit runs as root by default. Naming root makes the service
+# manager switch to it as it would to any account, and a helper started that way
+# was seen without CAP_SETUID in its permitted set.
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID
 AmbientCapabilities=
 NoNewPrivileges=yes

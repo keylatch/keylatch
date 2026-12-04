@@ -142,6 +142,19 @@ jobs:
         run: |
           set -o pipefail
           go test -tags broker -count=1 -timeout 30m -v ./tests/broker/... | tee "$RUNNER_TEMP/broker-suite.log"
+      # When the helper's unit does not keep CAP_SETUID, this shows which of its
+      # directives takes it away: the capabilities a transient service gets with
+      # the unit's bounding set, then with each directive added.
+      - name: Capabilities a helper-like service keeps
+        if: failure() && runner.os == 'Linux'
+        run: |
+          show() { sudo systemd-run --quiet --wait --pipe --collect "$@" grep -E '^Cap(Prm|Eff|Bnd)' /proc/self/status | tr '\n' ' '; echo; }
+          bset='-pCapabilityBoundingSet=CAP_SETUID CAP_SETGID'
+          echo "bounding set only:";  show "$bset" --
+          echo "User=root:";          show "$bset" -pUser=root --
+          echo "NoNewPrivileges:";    show "$bset" -pNoNewPrivileges=yes --
+          echo "NNP and User=root:";  show "$bset" -pNoNewPrivileges=yes -pUser=root --
+          echo "no bounding set:";    show -pNoNewPrivileges=yes --
       # A skipped lifecycle test exits 0; this step makes that red.
       - name: Require the lifecycle to have passed
         env:

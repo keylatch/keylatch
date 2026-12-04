@@ -71,8 +71,10 @@ func TestBrokerServiceIsHardened(t *testing.T) {
 
 func TestSandboxHelperHoldsOnlyTheCapabilitiesToSwitchAccounts(t *testing.T) {
 	svc := directives(t, "systemd/keylatch-sandbox.service")["Service"]
+	if got := svc["User"]; len(got) != 0 {
+		t.Errorf("User = %q: the unit runs as root by default, and naming root was seen to leave the helper without CAP_SETUID", got)
+	}
 	for k, want := range map[string]string{
-		"User":                    "root",
 		"ExecStart":               "@/usr/bin/keylatch keylatch-sandbox-helper",
 		"CapabilityBoundingSet":   "CAP_SETUID CAP_SETGID",
 		"AmbientCapabilities":     "",
