@@ -442,27 +442,3 @@ func (in *MacInstaller) loadSandboxHelper(run func(string, ...string) ([]byte, e
 	}
 	return nil
 }
-
-// MacUnloadWait is the command that waits, a few seconds at most, until launchd
-// reports none of the broker's jobs loaded. A job that is still being unloaded
-// keeps its sockets, and one removed while it does is made again.
-const MacUnloadWait = `for i in 1 2 3 4 5 6 7 8 9 10; do up=0; for l in ` + MacBrokerLabel + ` ` + MacAuthzLabel + ` ` + MacSandboxLabel +
-	`; do launchctl print system/$l >/dev/null 2>&1 && up=1; done; [ $up = 0 ] && break; sleep 1; done`
-
-// MacUninstallCommands lists what removes the broker, in the order it is done,
-// each a shell command; the CLI prints them. Every job is unloaded and the wait
-// for that to finish comes before anything it holds is removed.
-func MacUninstallCommands() []string {
-	return []string{
-		"launchctl bootout system/" + MacBrokerLabel,
-		"launchctl bootout system/" + MacAuthzLabel,
-		"launchctl bootout system/" + MacSandboxLabel,
-		MacUnloadWait,
-		"security authorizationdb remove " + MacPresenceRight,
-		"rm /" + macDaemonPlist,
-		"rm /" + macAuthzPlist,
-		"rm /" + macSandboxPlist,
-		"rm -f " + macBrokerSocket + " " + MacAuthzSocket + " " + macSandboxSocket,
-		macServicesUninstall,
-	}
-}

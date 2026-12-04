@@ -287,6 +287,12 @@ func teardown() error {
 	}
 	if shared.installed {
 		for _, c := range uninstallCommands() {
+			if c.do != nil {
+				if err := c.do(); err != nil && !c.tolerant {
+					failed = append(failed, err.Error())
+				}
+				continue
+			}
 			if res, err := priv(c.argv[0], c.argv[1:]...); err != nil {
 				failed = append(failed, fmt.Sprintf("%v: %v", c.argv, err))
 			} else if res.Code != 0 && !c.tolerant {

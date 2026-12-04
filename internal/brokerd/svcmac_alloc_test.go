@@ -90,13 +90,3 @@ func TestMacServicesRefuseControlCharacters(t *testing.T) {
 		}
 	}
 }
-
-func TestUninstallRemovesServices(t *testing.T) {
-	var found bool
-	for _, c := range MacUninstallCommands() {
-		found = found || (strings.Contains(c, "_kl_svc_") && strings.Contains(c, "dscl . -delete /Users/") && strings.Contains(c, "rm -f /Library/LaunchDaemons/dev.keylatch.svc."))
-	}
-	if !found {
-		t.Fatal("the uninstall commands leave the service accounts and property lists")
-	}
-}
