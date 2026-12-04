@@ -167,6 +167,67 @@ If you upgraded before taking the backup, run step 1 with the new CLI: the broke
 policy, so steps 3 and 4 work the same. Without a broker, run the script on the files under the
 configuration directory (`scripts/oneoff/migrate-runtime-names.sh`, which keeps a `.bak` of each).
 
+## Request budgets
+
+A rule in `policy.json` can cap how often it lets a request through:
+
+```json
+{
+  "id": "agents-openrouter",
+  "actor": "claude-*",
+  "connections": ["openrouter"],
+  "capabilities": ["*"],
+  "budget": { "max_requests": 100, "window": "1h" }
+}
+```
+
+`max_requests` is a whole number above zero. `window` is a Go duration such as `"1h"` or `"24h"`, at
+least one second. The budget is enforced by the gateway on the rule that allows the request, and it
+is counted separately for each actor (the verified token's actor) and each connection. A rule that
+carries a budget needs an `id`, and no two budgeted rules may share one.
+
+The window slides. A request counts until it is a full window old, so the budget does not reset at a
+fixed moment: with 100 requests per hour, the 101st in any 60 minutes is refused, and a slot frees
+when the oldest counted request leaves the window.
+
+A request over its budget is refused with `429`, a `Retry-After` header in whole seconds (the time
+until the oldest counted request leaves the window, rounded up, never below 1), and a receipt that
+carries no values:
+
+```json
+{"actor_hmac":"...","capability":"openrouter.chat.completion","limit_type":"request_budget","limit":100,"window":"1h","retry_after_seconds":412}
+```
+
+Where a rule that matches carries a budget, that budget decides, and the operator-wide defaults
+described below do not apply to the request.
+
+The refusal is audited as a `gateway_call` event with `error` set to `budget_exceeded` and the HMAC of
+the actor, the connection, the limit and the window. A refused request does not use a slot.
+
+Counts are kept in `gateway/budgets/` under the configuration directory, beside the gateway's other
+state, in a directory only its owner can use. They survive a restart of the gateway or the broker.
+Only one gateway can keep budgets in a state directory; a second one refuses to start and says so. A
+gateway whose budgets cannot be opened does not start, and one that cannot record a request refuses
+it with `503`, because ignoring the budget would let every request through. Records that cannot be
+read are skipped and logged, and the rest still count.
+
+`keylatch gateway up --budget-per-hour N` and `--budget-per-day N` set an operator-wide default of `N`
+requests per 1h or 24h for each actor, counted across all connections on the same counters. A default
+applies only where no rule with a budget matches the request. Where one does, the rule's budget
+replaces the defaults for that actor and connection; the two are never added together. A value that
+is not a whole number rounds up, and a negative or non-numeric value is refused.
+
+Durability and the clock. A request is appended to the log with one write and no fsync, so a crash of
+the gateway loses nothing, while a loss of power may lose the last few requests. The log is rewritten
+without expired requests when the gateway starts and stops, and during a run as it grows, through a
+temporary file and an atomic rename. Windows are measured on the wall clock: setting the clock back
+makes counted requests last longer, and forward makes them expire early. A request recorded more than
+a minute ahead of the clock when the gateway starts is treated as damaged and skipped, with a log
+message. Counters are named in the log by an HMAC under a key derived from the gateway signing key, so
+the file holds no actor or connection names; a new signing key starts every budget empty.
+
+A policy file that carries the old rate-limit key on a rule is refused on load, with a message that names `budget.max_requests` and `budget.window`.
+
 ## Commands
 
 | Command | What it does | Needs a human |

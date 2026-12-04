@@ -315,6 +315,12 @@ func GatewayLog(env Lookup) string {
 	return filepath.Join(GatewayDir(env), "gateway.log")
 }
 
+// GatewayBudgets returns the directory where the gateway keeps its request
+// budget counters, so a restart does not forget them.
+func GatewayBudgets(env Lookup) string {
+	return filepath.Join(GatewayDir(env), "budgets")
+}
+
 // GatewayTokens returns the path to the gateway tokens JSON file.
 // Override: KEYLATCH_GATEWAY_TOKENS
 func GatewayTokens(env Lookup) string {

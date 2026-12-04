@@ -32,7 +32,14 @@ func TestLoad_Rejections(t *testing.T) {
 		{"malformed json", "{", "parse"},
 		{"removed runtime", `{"rules":[{"id":"r","runtime":"direct_run"}]}`, "invalid runtime"},
 		{"unknown runtime", `{"rules":[{"id":"r","runtime":"teleport"}]}`, "invalid runtime"},
-		{"rate limit not enforced", `{"rules":[{"id":"r","rate_limit":{}}]}`, "rate_limit"},
+		{"rate_limit removed", `{"rules":[{"id":"r","rate_limit":{"max_calls":3}}]}`, "budget.max_requests and budget.window"},
+		{"budget without max", `{"rules":[{"id":"r","budget":{"window":"1h"}}]}`, "max_requests must be greater than 0"},
+		{"budget negative max", `{"rules":[{"id":"r","budget":{"max_requests":-1,"window":"1h"}}]}`, "max_requests must be greater than 0"},
+		{"budget without window", `{"rules":[{"id":"r","budget":{"max_requests":1}}]}`, "not a duration"},
+		{"budget bad window", `{"rules":[{"id":"r","budget":{"max_requests":1,"window":"soon"}}]}`, `window "soon"`},
+		{"budget short window", `{"rules":[{"id":"r","budget":{"max_requests":1,"window":"999ms"}}]}`, "shorter than 1s"},
+		{"budget without id", `{"rules":[{"budget":{"max_requests":1,"window":"1h"}}]}`, "no id"},
+		{"budget duplicate id", `{"rules":[{"id":"r","budget":{"max_requests":1,"window":"1h"}},{"id":"r","budget":{"max_requests":2,"window":"1h"}}]}`, "more than one rule"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -98,7 +105,7 @@ func TestSave_RoundTripAndErrors(t *testing.T) {
 	if err := Save(filepath.Join(dir, "missing", "p.json"), Policy{}); err == nil || !strings.Contains(err.Error(), "write") {
 		t.Fatalf("want write error, got %v", err)
 	}
-	bad := Policy{Rules: []Rule{{ID: "r", Budget: []byte("{not json")}}}
+	bad := Policy{Rules: []Rule{{ID: "r", ApprovalRoot: []byte("{not json")}}}
 	if err := Save(filepath.Join(dir, "bad.json"), bad); err == nil || !strings.Contains(err.Error(), "marshal") {
 		t.Fatalf("want marshal error, got %v", err)
 	}
@@ -195,5 +202,20 @@ func TestCheck_ApprovalRuleRejectsStalePresenceProof(t *testing.T) {
 	d = p.Check(req)
 	if !d.Allow || !d.ApprovalRequired || d.ApprovalRootReq == nil || d.ApprovalToken == "" {
 		t.Fatalf("fresh proof: %+v", d)
+	}
+}
+
+func TestLoad_AcceptsBudgetAndUnknownKeys(t *testing.T) {
+	body := `{"rules":[{"id":"r","future_key":1,"budget":{"max_requests":5,"window":"24h"}}]}`
+	p, err := Load(scWritePolicy(t, body, 0o600))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := p.Rules[0].Budget
+	if b == nil || b.MaxRequests != 5 || b.Window != "24h" {
+		t.Fatalf("budget = %+v", b)
+	}
+	if d, err := b.WindowDuration(); err != nil || d != 24*time.Hour {
+		t.Fatalf("window = %v, %v", d, err)
 	}
 }

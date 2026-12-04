@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -124,6 +125,12 @@ type ServerOptions struct {
 	// no budget enforcement is applied.
 	Budget budget.BudgetCounter
 
+	// DefaultBudgets are operator-wide request budgets, each counted per actor
+	// across every connection, beside the budgets the policy's rules carry.
+	// Either kind makes the gateway keep persistent counters under
+	// paths.GatewayBudgets(Env) unless Budget is set.
+	DefaultBudgets []policy.RequestBudget
+
 	// AllowSources restricts callers to these source prefixes, checked against
 	// the TCP peer address before any other processing. Empty allows every
 	// source the bind address already admits.
@@ -153,6 +160,8 @@ type Server struct {
 	defaultHTTPClient *http.Client
 	// budget enforces per-actor limits; nil → no enforcement.
 	budget budget.BudgetCounter
+	// budgetCloser flushes the counter the gateway opened itself.
+	budgetCloser io.Closer
 	// actorHashKey is the domain-separated key for HMAC'ing actor IDs in
 	// budget denial receipts (derived from SigningKey, never the raw key).
 	actorHashKey []byte
@@ -312,6 +321,11 @@ func New(opts ServerOptions) (*Server, error) {
 		}
 	}
 
+	counter, budgetCloser, err := openBudget(opts, loadedPolicy)
+	if err != nil {
+		return nil, err
+	}
+
 	b := staticbroker.New()
 
 	// Build per-provider HTTP client pool (gap P1).
@@ -345,7 +359,8 @@ func New(opts ServerOptions) (*Server, error) {
 		vault:             opts.Vault,
 		httpClients:       httpClients,
 		defaultHTTPClient: defaultClient,
-		budget:            opts.Budget,
+		budget:            counter,
+		budgetCloser:      budgetCloser,
 		actorHashKey:      budget.DeriveActorHashKey(opts.SigningKey),
 		policy:            loadedPolicy,
 		enforcer:          enforcer,
@@ -438,9 +453,10 @@ func (s *Server) Serve(ctx context.Context) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return s.httpSrv.Shutdown(shutdownCtx)
+		err := s.httpSrv.Shutdown(shutdownCtx)
+		return errors.Join(err, s.closeBudget())
 	case err := <-errCh:
-		return err
+		return errors.Join(err, s.closeBudget())
 	}
 }
 
@@ -452,7 +468,16 @@ func (s *Server) Stop() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return s.httpSrv.Shutdown(ctx)
+	return errors.Join(s.httpSrv.Shutdown(ctx), s.closeBudget())
+}
+
+// closeBudget flushes and releases the budget counter the server opened. The
+// counter outlives the HTTP server's last request, so it closes after it.
+func (s *Server) closeBudget() error {
+	if s.budgetCloser == nil {
+		return nil
+	}
+	return s.budgetCloser.Close()
 }
 
 // Routes returns all compiled routes.

@@ -49,8 +49,9 @@ var safeLogFields = map[string][]string{
 	// Gateway proxy actions. path and method are recorded for custom secrets,
 	// whose upstream path comes from the request; the query string never is.
 	// A streamed call also records that it streamed, the bytes it sent and its
-	// duration; none of them carries content.
-	"gateway_call": {"reason", "host", "error", "capability", "path", "method", "streamed", "bytes_sent", "duration_ms"},
+	// duration; none of them carries content. A request refused for its budget
+	// names the HMAC of the actor, the connection, and the limit and window.
+	"gateway_call": {"reason", "host", "error", "capability", "path", "method", "streamed", "bytes_sent", "duration_ms", "actor_hmac", "connection", "limit", "window"},
 	// Proxy lifecycle actions.
 	"proxy.started": {"port", "pid"},
 	"proxy.stopped": {"pid", "reason"},

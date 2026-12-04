@@ -566,7 +566,13 @@ func compareRule(f *findings, name string, o, n policy.Rule) {
 			if o.Approval && !n.Approval {
 				f.add(sevApproval, name, fmt.Sprintf("turns off the approval of rule %s", id))
 			}
-		case "approval_root_req", "approval_root", "rate_limit":
+		case "budget":
+			if o.Budget == nil && n.Budget != nil {
+				f.add(sevLimit, name, fmt.Sprintf("rule %s now has its own request budget, which replaces the operator default budgets", id))
+			} else if budgetLoosened(o.Budget, n.Budget) {
+				f.add(sevLimit, name, fmt.Sprintf("removes or raises the request budget of rule %s", id))
+			}
+		case "approval_root_req", "approval_root":
 			if nv == nil || ov != nil {
 				f.add(sevApproval, name, fmt.Sprintf("weakens or changes %s of rule %s", k, id))
 			}
@@ -574,4 +580,23 @@ func compareRule(f *findings, name string, o, n policy.Rule) {
 			f.add(sevLimit, name, fmt.Sprintf("changes %s of rule %s; its effect cannot be shown", k, id))
 		}
 	}
+}
+
+// budgetLoosened is true when n lets more requests through than o: it removes
+// the budget, raises the rate, or raises the requests allowed in one window (a
+// longer window with a larger count has a lower rate but a bigger burst). A
+// budget that cannot be read counts as loosened.
+func budgetLoosened(o, n *policy.RequestBudget) bool {
+	if o == nil {
+		return false
+	}
+	if n == nil {
+		return true
+	}
+	ow, oerr := o.WindowDuration()
+	nw, nerr := n.WindowDuration()
+	if oerr != nil || nerr != nil {
+		return true
+	}
+	return n.MaxRequests > o.MaxRequests || float64(n.MaxRequests)/nw.Seconds() > float64(o.MaxRequests)/ow.Seconds()
 }

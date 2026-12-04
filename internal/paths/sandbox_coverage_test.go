@@ -22,7 +22,7 @@ var stateFuncs = map[string]func(Lookup) string{
 	"Actors": Actors, "Projects": Projects, "CustomSecrets": CustomSecrets, "KeyringDir": KeyringDir, "SessionTicketKey": SessionTicketKey,
 	"KeyringPath": KeyringPath, "LegacyKeyringPath": LegacyKeyringPath, "ResolveKeyringPath": ResolveKeyringPath, "KeyringIdentityPath": KeyringIdentityPath,
 	"GatewayDir": GatewayDir, "GatewayConfig": GatewayConfig, "GatewaySigningKey": GatewaySigningKey, "GatewaySigningKeyWrapped": GatewaySigningKeyWrapped,
-	"GatewayPID": GatewayPID, "GatewayLog": GatewayLog, "GatewayTokens": GatewayTokens, "GatewayRules": GatewayRules,
+	"GatewayPID": GatewayPID, "GatewayLog": GatewayLog, "GatewayTokens": GatewayTokens, "GatewayRules": GatewayRules, "GatewayBudgets": GatewayBudgets,
 	"ApprovalsDir": ApprovalsDir, "Sessions": Sessions, "Receipts": Receipts, "DaemonState": DaemonState,
 	"BrokerAdopted": BrokerAdopted, "KeyOperations": KeyOperations,
 }

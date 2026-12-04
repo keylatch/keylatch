@@ -23,7 +23,7 @@ func SandboxReadDenies(lookup Lookup) []string {
 		Actors(lookup), Projects(lookup), CustomSecrets(lookup),
 		KeyringDir(lookup), KeyringPath(lookup), LegacyKeyringPath(lookup), ResolveKeyringPath(lookup), KeyringIdentityPath(lookup), SessionTicketKey(lookup),
 		GatewayDir(lookup), GatewayConfig(lookup), GatewaySigningKey(lookup), GatewaySigningKeyWrapped(lookup),
-		GatewayPID(lookup), GatewayLog(lookup), GatewayTokens(lookup), GatewayRules(lookup),
+		GatewayPID(lookup), GatewayLog(lookup), GatewayTokens(lookup), GatewayRules(lookup), GatewayBudgets(lookup),
 		ApprovalsDir(lookup), Sessions(lookup), Receipts(lookup), DaemonState(lookup),
 		BrokerAdopted(lookup), KeyOperations(lookup),
 	}

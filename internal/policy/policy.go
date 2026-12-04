@@ -101,7 +101,6 @@ type Rule struct {
 	CWDs          []string  `json:"cwds,omitempty"`
 	MaxTTLSeconds int       `json:"max_ttl_seconds,omitempty"`
 	Approval      bool      `json:"approval,omitempty"`
-	RateLimit     *RateSpec `json:"rate_limit,omitempty"`
 	Note          string    `json:"note,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	CreatedBy     string    `json:"created_by,omitempty"`
@@ -111,12 +110,15 @@ type Rule struct {
 	// When non-nil, the matched decision requires a hardware-signed approval.
 	ApprovalRootReq *RootRequirement `json:"approval_root_req,omitempty"`
 
+	// Budget caps the requests one actor may make through one connection
+	// while this rule is the one that allows them.
+	Budget *RequestBudget `json:"budget,omitempty"`
+
 	// forward-compat — round-trip unchanged.
 	ApprovalRoot json.RawMessage `json:"approval_root,omitempty"`
 	MemberID     string          `json:"member_id,omitempty"`
 	Team         string          `json:"team,omitempty"`
 	Masking      string          `json:"masking,omitempty"`
-	Budget       json.RawMessage `json:"budget,omitempty"`
 	TokenBroker  string          `json:"token_broker,omitempty"`
 
 	// Runtime mode fields (launch-runtime-modes-architecture).
@@ -129,10 +131,36 @@ type Rule struct {
 	AllowedRuntimes []string `json:"allowed_runtimes,omitempty"`
 }
 
-// RateSpec describes a rate-limiting window for a rule.
-type RateSpec struct {
-	MaxCalls int           `json:"max_calls"`
-	Window   time.Duration `json:"window"`
+// MinBudgetWindow is the shortest window a request budget may use.
+const MinBudgetWindow = time.Second
+
+// RequestBudget limits how many requests a rule lets through in any sliding
+// window of Window, counted separately for each actor and connection.
+type RequestBudget struct {
+	MaxRequests int `json:"max_requests"`
+	// Window is a Go duration such as "1h" or "24h", at least one second.
+	Window string `json:"window"`
+}
+
+// WindowDuration parses Window.
+func (b RequestBudget) WindowDuration() (time.Duration, error) {
+	d, err := time.ParseDuration(b.Window)
+	if err != nil {
+		return 0, fmt.Errorf("window %q is not a duration such as \"1h\" or \"24h\"", b.Window)
+	}
+	if d < MinBudgetWindow {
+		return 0, fmt.Errorf("window %q is shorter than %s", b.Window, MinBudgetWindow)
+	}
+	return d, nil
+}
+
+// Validate reports why b cannot be enforced.
+func (b RequestBudget) Validate() error {
+	if b.MaxRequests <= 0 {
+		return fmt.Errorf("max_requests must be greater than 0, got %d", b.MaxRequests)
+	}
+	_, err := b.WindowDuration()
+	return err
 }
 
 // Request is the input to a policy check.
@@ -193,18 +221,40 @@ func Load(path string) (Policy, error) {
 	if err := json.Unmarshal(data, &probe); err == nil && probe.DefaultDeny == nil {
 		p.DefaultDeny = true
 	}
-	// Validate runtime mode on every rule that specifies one.
-	// Also reject rate_limit fields: the RateSpec is parsed but never enforced.
-	// Accepting silently would create false security expectations.
+	// rate_limit was never enforced and is gone; a file that still carries it
+	// would silently run without the limit its author expects.
+	var removed struct {
+		Rules []struct {
+			RateLimit json.RawMessage `json:"rate_limit"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(data, &removed); err == nil {
+		for i, r := range removed.Rules {
+			if len(r.RateLimit) > 0 {
+				return Policy{}, fmt.Errorf("policy: rule %d has rate_limit, which is no longer supported; use budget.max_requests and budget.window instead", i)
+			}
+		}
+	}
+	budgeted := map[string]bool{}
 	for i, rule := range p.Rules {
 		if rule.Runtime != "" {
 			if err := ValidateRuntimeMode(string(rule.Runtime)); err != nil {
 				return Policy{}, fmt.Errorf("policy: rule %d has invalid runtime %q: %w", i, rule.Runtime, err)
 			}
 		}
-		if rule.RateLimit != nil {
-			return Policy{}, fmt.Errorf("policy: rule %d has rate_limit configured, but rate limiting is not supported; remove rate_limit", i)
+		if rule.Budget == nil {
+			continue
 		}
+		if err := rule.Budget.Validate(); err != nil {
+			return Policy{}, fmt.Errorf("policy: rule %d budget: %w", i, err)
+		}
+		if rule.ID == "" {
+			return Policy{}, fmt.Errorf("policy: rule %d has a budget but no id; a budget is counted under its rule's id", i)
+		}
+		if budgeted[rule.ID] {
+			return Policy{}, fmt.Errorf("policy: rule id %q is used by more than one rule with a budget; budgets are counted per rule id", rule.ID)
+		}
+		budgeted[rule.ID] = true
 	}
 	return p, nil
 }
