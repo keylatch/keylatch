@@ -1,9 +1,9 @@
-package main
+package gen
 
 import "testing"
 
 func TestAllows(t *testing.T) {
-	p := &policy{
+	p := &Policy{
 		allowed:    map[string]bool{"MIT": true, "Apache-2.0": true, "Unicode-3.0": true},
 		exceptions: []exception{{"pkg:cargo/special@", "LGPL-2.1-or-later"}},
 	}
@@ -49,11 +49,11 @@ func TestCleanText(t *testing.T) {
 }
 
 func TestDeclaredFor(t *testing.T) {
-	p := &policy{declared: []declaredLine{{"pkg:npm/quiet@", "MIT"}}}
-	if got := p.declaredFor(pkg{ecosystem: "npm", name: "quiet", version: "1.0.0"}); got != "MIT" {
-		t.Errorf("declaredFor = %q, want MIT", got)
+	p := &Policy{declared: []declaredLine{{"pkg:npm/quiet@", "MIT"}}}
+	if got := p.DeclaredFor(Package{Ecosystem: "npm", Name: "quiet", Version: "1.0.0"}); got != "MIT" {
+		t.Errorf("DeclaredFor = %q, want MIT", got)
 	}
-	if got := p.check(pkg{ecosystem: "npm", name: "silent", version: "1.0.0"}); got == "" {
+	if got := p.Check(Package{Ecosystem: "npm", Name: "silent", Version: "1.0.0"}); got == "" {
 		t.Error("a package with no declared licence passed the check")
 	}
 }
