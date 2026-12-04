@@ -128,14 +128,26 @@ func TestBrokerUninstallExportRestoresSecretsAndNeedsRootToRemoveTheService(t *t
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "restored 1 secret(s) into your in-user install")
 	assert.Contains(t, out, "the broker is still installed")
-	assert.Contains(t, out, "to remove its service, run these as root:")
+	who, _ := privilegeWords()
+	assert.Contains(t, out, "to remove its service, run these as "+who+":")
 	steps, err := brokerRemoveCommands()
 	require.NoError(t, err)
+	goCode := false
 	for _, step := range steps {
-		if step.do != nil {
-			assert.Contains(t, out, "sudo keylatch broker uninstall", "a step that is Go code is offered as the command that does it, never as a script")
-			continue
+		goCode = goCode || step.do != nil
+	}
+	if goCode {
+		// Steps that are Go code cannot be pasted, so the one command that does
+		// them all is offered, and none of the steps as a script or a list.
+		assert.Contains(t, out, "  sudo keylatch broker uninstall\n")
+		for _, step := range steps {
+			if step.do == nil {
+				assert.NotContains(t, out, step.describe(), "a list of programs is not offered beside the command")
+			}
 		}
+		return
+	}
+	for _, step := range steps {
 		assert.Contains(t, out, step.describe(), "the removal steps for this OS are printed")
 	}
 }

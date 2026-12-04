@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -61,6 +62,11 @@ func TestBrokerLifecycleCommandsNameTheServiceManager(t *testing.T) {
 		assert.Contains(t, flat(remove), "sc.exe stop")
 		assert.Contains(t, flat(remove), "sc.exe delete")
 	}
+	// The paths are those of the OS the steps are for: slash paths, or drive paths on Windows.
+	isAbs := path.IsAbs
+	if runtime.GOOS == "windows" {
+		isAbs = filepath.IsAbs
+	}
 	for _, steps := range [][]brokerStep{restart, remove} {
 		for _, s := range steps {
 			if s.do != nil {
@@ -68,7 +74,7 @@ func TestBrokerLifecycleCommandsNameTheServiceManager(t *testing.T) {
 				continue
 			}
 			require.NotEmpty(t, s.argv)
-			assert.True(t, filepath.IsAbs(s.argv[0]), "%v runs a program by its absolute path, since it runs as root", s.argv)
+			assert.True(t, isAbs(s.argv[0]), "%v runs a program by its absolute path, since it runs as root", s.argv)
 			for _, shell := range []string{"sh", "bash", "zsh", "cmd.exe"} {
 				assert.NotEqual(t, shell, filepath.Base(s.argv[0]), "no step runs a shell: %v", s.argv)
 			}
@@ -126,5 +132,9 @@ func TestRunPrivilegedRunsEachStepAndStopsAtTheFirstFailure(t *testing.T) {
 	setElevated(t, false)
 	c, out = lifecycleCmd()
 	assertSecurityBlock(t, runPrivileged(c, []brokerStep{{what: "wait", do: func(context.Context, io.Writer) error { return nil }}}))
-	assert.Contains(t, out.String(), "  sudo x\n")
+	want := "  sudo x\n"
+	if runtime.GOOS == "windows" {
+		want = "  x\n" // an administrator at an elevated prompt runs it without sudo
+	}
+	assert.Contains(t, out.String(), want)
 }
