@@ -117,7 +117,7 @@ printf '%s' "$GITHUB_PAT" | keylatch connection add github -f api_key=@-
 |----------|----|------|-----------------|--------|
 | Dropbox | `dropbox` | oauth | unavailable | community |
 | Google Workspace | `google_workspace` | oauth | unavailable | community |
-| Cloudflare D1 | `cloudflare-d1` | bearer | gateway | community |
+| Cloudflare serverless database | `cloudflare-d1` | bearer | gateway | community |
 | Supabase Service Role | `supabase-service-role` | bearer | gateway | community |
 | Turso | `turso` | bearer | gateway | community |
 
