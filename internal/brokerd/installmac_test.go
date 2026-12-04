@@ -43,6 +43,7 @@ func macInstaller(t *testing.T, run Runner, store *fakeStore) *MacInstaller {
 	// Unless a test scripts one, no earlier install left a root in the System
 	// keychain.
 	if sr, ok := run.(*scriptRunner); ok {
+		sr.baseNames = true
 		scripted := false
 		for p := range sr.out {
 			scripted = scripted || strings.HasPrefix(p, "security find-generic-password")
@@ -464,6 +465,23 @@ func TestMacSandboxHelperIsOnDemandRootAndItsSocketIsTheBrokersGroups(t *testing
 		if strings.Contains(strings.ReplaceAll(s, "No RunAtLoad and no KeepAlive", ""), "<key>"+banned+"</key>") {
 			t.Errorf("sandbox helper plist sets %s: it must run as root and only on demand", banned)
 		}
+	}
+}
+
+// The installer runs as root, so a program is named by its absolute path: a bare
+// name is resolved through the PATH of whoever ran sudo.
+func TestMacInstallRunsEveryProgramByAbsolutePath(t *testing.T) {
+	run := &scriptRunner{}
+	in := macInstaller(t, run, &fakeStore{})
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, run.programs)
+	for _, p := range run.programs {
+		assert.True(t, filepath.IsAbs(p), "%q is not an absolute path", p)
+		assert.NotEqual(t, "sh", filepath.Base(p), "no program is a shell")
+	}
+	for _, want := range []string{macLaunchctl, macDscl, macSecurity} {
+		assert.Contains(t, run.programs, want)
 	}
 }
 
