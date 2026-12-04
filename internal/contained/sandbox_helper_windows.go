@@ -2,6 +2,7 @@
 package contained
 
 import (
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -36,6 +37,9 @@ type SandboxHelper struct {
 	Service string
 	// IsUser says whether a SID names an account a run may start as.
 	IsUser func(sid string) bool
+	// BrokerPipe is the name of the broker's own pipe, which the caller's
+	// connection must be the server end of. Empty means BrokerPipeName.
+	BrokerPipe string
 
 	runs admission
 }
@@ -110,7 +114,7 @@ func (h *SandboxHelper) start(conn *winpipe.Conn, req sandboxRequest) (_ *winChi
 		return nil, err
 	}
 	defer func() { _ = windows.CloseHandle(pipe) }()
-	if err := checkBrokerPipe(pipe); err != nil {
+	if err := checkBrokerPipe(pipe, cmp.Or(h.BrokerPipe, BrokerPipeName)); err != nil {
 		return nil, err
 	}
 	stdio := make([]windows.Handle, 3)
@@ -207,7 +211,7 @@ const BrokerPipeName = "keylatch-broker"
 // connection is the server end of the broker's own pipe: a client handle, or a
 // handle to any other pipe, names a process that has nothing to do with the
 // broker's callers, and would make a run as that process's user.
-func checkBrokerPipe(pipe windows.Handle) error {
+func checkBrokerPipe(pipe windows.Handle, want string) error {
 	var flags uint32
 	if err := windows.GetNamedPipeInfo(pipe, &flags, nil, nil, nil); err != nil {
 		return fmt.Errorf("could not read the caller's pipe: %w", err)
@@ -224,7 +228,7 @@ func checkBrokerPipe(pipe windows.Handle) error {
 		return errors.New("the caller's pipe name is too long")
 	}
 	name := windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[4])), n)) //nolint:gosec // G103: the buffer holds n UTF-16 units after the length
-	if !strings.EqualFold(strings.TrimPrefix(name, `\`), BrokerPipeName) {
+	if !strings.EqualFold(strings.TrimPrefix(name, `\`), want) {
 		return errors.New("the caller's handle is not the broker's pipe")
 	}
 	return nil
@@ -350,11 +354,11 @@ func userPaths(as account, spec Spec) (Spec, string, map[string]*heldDir, error)
 			return fmt.Errorf("working directory: %w", err)
 		}
 		held[project.final] = project
-		if msg := refuseReachingHeld(project, forbidden); msg != "" {
-			return errors.New(msg)
-		}
 		if filepath.VolumeName(project.final)+`\` == project.final {
 			return fmt.Errorf("%s cannot be the project of a contained run", project.final)
+		}
+		if msg := refuseReachingHeld(project, forbidden); msg != "" {
+			return errors.New(msg)
 		}
 		if owner, err := project.ownerOf(); err != nil || !owner.Equals(as.user) {
 			return fmt.Errorf("%s is not owned by you, and a contained run uses only a project its user owns", project.final)

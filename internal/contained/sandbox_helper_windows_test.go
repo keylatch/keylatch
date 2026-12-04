@@ -24,11 +24,17 @@ func ownToken(t *testing.T) windows.Token {
 	return tok
 }
 
+// lastPipe is the name connectedPipe gave its pipe, which a helper under test
+// takes as the broker's own.
+var lastPipe string
+
 // connectedPipe returns the server's and the client's end of a pipe this
 // process opened to itself.
 func connectedPipe(t *testing.T) (server, client *winpipe.Conn) {
 	t.Helper()
-	name := fmt.Sprintf(`\\.\pipe\keylatch-contained-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	base := fmt.Sprintf(`keylatch-contained-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	lastPipe = base
+	name := `\\.\pipe\` + base
 	l, err := winpipe.Listen(name, "D:(A;;GA;;;WD)")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = l.Close() })
@@ -149,7 +155,7 @@ func TestUserPathsResolveAsTheOwner(t *testing.T) {
 	notDir := spec
 	notDir.Project = file
 	_, _, _, err = userPaths(account{user: owner, profile: profile}, notDir)
-	assert.ErrorContains(t, err, "cannot be the project")
+	assert.ErrorContains(t, err, "not a directory")
 
 	notCache := spec
 	notCache.ReadOnly = []string{project}
@@ -259,7 +265,7 @@ func TestServeSaysWhyItRefuses(t *testing.T) {
 	t.Run("a request that is not a start request", func(t *testing.T) {
 		req := requestFromThisProcess(t)
 		req.Container = "Administrators"
-		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always}), req)
+		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always, BrokerPipe: lastPipe}), req)
 		require.NoError(t, err)
 		assert.Contains(t, ev.Error, "refused the request")
 		assert.False(t, ev.Started)
@@ -271,9 +277,16 @@ func TestServeSaysWhyItRefuses(t *testing.T) {
 		assert.Error(t, err, "the helper answers nothing to another account")
 	})
 
+	t.Run("a pipe that is not the broker's", func(t *testing.T) {
+		req := requestFromThisProcess(t)
+		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always}), req)
+		require.NoError(t, err)
+		assert.Contains(t, ev.Error, "not the broker's pipe")
+	})
+
 	t.Run("an account that is not a user", func(t *testing.T) {
 		req := requestFromThisProcess(t)
-		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: func(string) bool { return false }}), req)
+		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: func(string) bool { return false }, BrokerPipe: lastPipe}), req)
 		require.NoError(t, err)
 		assert.Contains(t, ev.Error, "only as a user account")
 	})
@@ -281,7 +294,7 @@ func TestServeSaysWhyItRefuses(t *testing.T) {
 	t.Run("an account the broker did not verify", func(t *testing.T) {
 		req := requestFromThisProcess(t)
 		req.User = "S-1-5-21-1-2-3-4"
-		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always}), req)
+		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always, BrokerPipe: lastPipe}), req)
 		require.NoError(t, err)
 		assert.Contains(t, ev.Error, "not the one the broker verified")
 	})
@@ -292,7 +305,7 @@ func TestServeSaysWhyItRefuses(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = f.Close() }()
 		req.Stdout = uint64(f.Fd())
-		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always}), req)
+		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always, BrokerPipe: lastPipe}), req)
 		require.NoError(t, err)
 		assert.Contains(t, ev.Error, "not a pipe")
 	})
@@ -302,7 +315,7 @@ func TestServeSaysWhyItRefuses(t *testing.T) {
 			t.Skip("the test process is not elevated")
 		}
 		req := requestFromThisProcess(t)
-		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always}), req)
+		ev, err := answerTo(t, serveOnce(t, &SandboxHelper{Service: self, IsUser: always, BrokerPipe: lastPipe}), req)
 		require.NoError(t, err)
 		assert.Contains(t, ev.Error, "elevated")
 	})

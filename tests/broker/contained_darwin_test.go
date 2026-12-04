@@ -80,10 +80,11 @@ func TestPlatformsMacContainedRunsAsTheCaller(t *testing.T) {
 		if _, err := exec.LookPath("vmmap"); err != nil {
 			t.Fatalf("vmmap is needed to try to map the run's memory: %v", err)
 		}
-		for pid := range procs {
-			// The control: the user's own ps shows the environment, so another
-			// user's empty answer is the system's and not a command that shows none.
-			if own := b.AsUser(t, "ps", "-Eww", "-o", "command=", "-p", pid); !strings.Contains(own.Output(), "HTTPS_PROXY") {
+		for pid, desc := range procs {
+			// The control: the user's own ps shows the command's environment, so
+			// another user's empty answer is the system's and not a command that
+			// shows none. The launcher has an empty environment of its own.
+			if own := b.AsUser(t, "ps", "-Eww", "-o", "command=", "-p", pid); strings.Contains(desc, "/probe") && !strings.Contains(own.Output(), "HTTPS_PROXY") {
 				t.Fatalf("the user's own ps does not show process %s's environment, so another user's refusal proves nothing:\n%s", pid, own.Output())
 			}
 			// The environment of another account's process is never shown, and
@@ -106,8 +107,9 @@ func TestPlatformsMacContainedRunsAsTheCaller(t *testing.T) {
 			t.Errorf("the socket is %q, want owner root, group _keylatch, mode 660", got)
 		}
 		for name, run := range map[string]func(*testing.T, string, ...string) brokertest.Result{"the user": b.AsUser, "another user": b.AsOther} {
-			res := run(t, "nc", "-U", "-w", "2", macSandboxSocket)
-			if res.Code == 0 || !strings.Contains(strings.ToLower(res.Output()), "permission denied") {
+			// -v makes nc say why it did not connect; without it a refusal is silent.
+			res := run(t, "nc", "-v", "-U", "-w", "2", macSandboxSocket)
+			if out := strings.ToLower(res.Output()); res.Code == 0 || (!strings.Contains(out, "permission denied") && !strings.Contains(out, "not permitted")) {
 				t.Errorf("%s was not refused the helper's socket (exit %d):\n%s", name, res.Code, res.Output())
 			}
 		}

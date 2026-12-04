@@ -68,3 +68,6 @@ func activatedSocket() (net.Listener, error) {
 
 // processFacts has nothing to add on macOS.
 func processFacts() string { return "" }
+
+// prepareHelper has nothing to hold on macOS, where the helper is root.
+func prepareHelper() error { return nil }

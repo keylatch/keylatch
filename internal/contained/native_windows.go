@@ -341,10 +341,10 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
 	c.process = pi.Process
-	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
-		_ = windows.TerminateProcess(pi.Process, 1)
-		_ = windows.CloseHandle(pi.Process)
-		return nil, fmt.Errorf("contained: place the process in its job: %w", err)
+	if err := assignToJob(job, &c.process, pi.ProcessId); err != nil {
+		_ = windows.TerminateProcess(c.process, 1)
+		_ = windows.CloseHandle(c.process)
+		return nil, err
 	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
 		_ = windows.TerminateJobObject(job, 1)
@@ -352,6 +352,41 @@ func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr e
 		return nil, err
 	}
 	return c, nil
+}
+
+// assignToJob places the child in its job. The handle that creating the process
+// returned carries the rights the process's own access list gives its creator,
+// and that list names the user and the container, so where it does not grant
+// the right to assign it the process is opened again with the rights the job
+// needs. The error says whether the process is in a job already, which is the
+// other reason the system refuses.
+func assignToJob(job windows.Handle, process *windows.Handle, pid uint32) error {
+	err := windows.AssignProcessToJobObject(job, *process)
+	if err == nil {
+		return nil
+	}
+	reopened, oerr := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if oerr == nil {
+		if err = windows.AssignProcessToJobObject(job, reopened); err == nil {
+			_ = windows.CloseHandle(*process)
+			*process = reopened
+			return nil
+		}
+		_ = windows.CloseHandle(reopened)
+	}
+	var inJob int32
+	jerr := isProcessInJob(*process, &inJob)
+	return fmt.Errorf("contained: place the process in its job: %w (reopened it: %v; already in a job: %v, %v)", err, oerr, inJob != 0, jerr)
+}
+
+var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+func isProcessInJob(process windows.Handle, result *int32) error {
+	r, _, err := procIsProcessInJob.Call(uintptr(process), 0, uintptr(unsafe.Pointer(result))) //nolint:gosec // G103: the call fills result
+	if r == 0 {
+		return err
+	}
+	return nil
 }
 
 // childPipes makes the child's standard streams: the parent's ends as files and
