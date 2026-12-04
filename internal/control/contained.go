@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -662,10 +663,23 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	}
 	spec.EgressDir, spec.RootDir, spec.Dir, spec.Caller = egressDir, rootDir, plan.project, conn
 
-	snapshot, snapErr := redactor.TakeSnapshot(plan.project)
-	// A project the daemon cannot see reads as an empty one, so it is looked at.
-	if _, err := os.Stat(plan.project); err != nil && snapErr == nil {
-		snapErr = err
+	// Where the sandbox starts as the caller, the daemon cannot read the caller's
+	// project: the process that acts as the caller scans it, given tags of the
+	// values and never a value.
+	var snapshot *redactor.Snapshot
+	var snapErr error
+	if s.cfg.Contained.CallerPaths {
+		if lp, err := newLeadPlan(values); err != nil {
+			snapErr = err
+		} else {
+			spec.Scan = &lp
+		}
+	} else {
+		snapshot, snapErr = redactor.TakeSnapshot(plan.project)
+		// A project the daemon cannot see reads as an empty one, so it is looked at.
+		if _, err := os.Stat(plan.project); err != nil && snapErr == nil {
+			snapErr = err
+		}
 	}
 	d.leakScanOff = snapErr != nil
 	begun := time.Now()
@@ -687,9 +701,7 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		return
 	}
 	if snapErr != nil {
-		s.unscannedNotice.Do(func() {
-			send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the daemon cannot read this project, so the files the command writes are not scanned for the credential (said once while the daemon runs)\n")})
-		})
+		send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the files the command writes are not scanned for the credential: " + snapErr.Error() + "\n")})
 	}
 
 	var relayed, redactions atomic.Int64
@@ -727,13 +739,22 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 		resp.Code, resp.Error, resp.ExitCode = CodeUnavailable, "sandbox: "+waitErr.Error(), exitcode.OperationFailed
 	}
 	reason := ""
-	if snapErr == nil {
-		if findings, err := matcher.ScanChanged(snapshot, redactor.ScanReport); err == nil && len(findings) > 0 {
-			s.emitLeakSuspected(ctx, d, len(findings))
-			resp.OK, resp.ExitCode, resp.Code = false, exitcode.PolicyDeny, CodeRefused
-			resp.Error = fmt.Sprintf("a secret value (or an encoding of it) was written to %d file(s) under %s; see %s", len(findings), plan.project, findingPaths(findings, plan.project))
-			reason = "leak_suspected"
+	var findings []redactor.Finding
+	switch {
+	case spec.Scan != nil:
+		findings, snapErr = leadFindings(child, matcher, plan.project)
+		if snapErr != nil {
+			d.leakScanOff = true
+			send(Response{Kind: kind, More: true, Stderr: []byte("keylatch: the files the command wrote are not scanned for the credential: " + snapErr.Error() + "\n")})
 		}
+	case snapErr == nil:
+		findings, _ = matcher.ScanChanged(snapshot, redactor.ScanReport)
+	}
+	if len(findings) > 0 {
+		s.emitLeakSuspected(ctx, d, len(findings))
+		resp.OK, resp.ExitCode, resp.Code = false, exitcode.PolicyDeny, CodeRefused
+		resp.Error = fmt.Sprintf("a secret value (or an encoding of it) was written to %d file(s) under %s; see %s", len(findings), plan.project, findingPaths(findings, plan.project))
+		reason = "leak_suspected"
 	}
 	if tripped.Load() {
 		resp.OK, resp.ExitCode, resp.Code = false, exitcode.SecurityBlock, CodeRefused
@@ -746,6 +767,56 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 	mu.Lock()
 	_ = writeFrame(conn, resp)
 	mu.Unlock()
+}
+
+// newLeadPlan is the plan the process that acts as the caller scans with: tags
+// of the values, under a key drawn for this run alone.
+func newLeadPlan(values [][]byte) (redactor.LeadPlan, error) {
+	for {
+		var raw [8]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			return redactor.LeadPlan{}, fmt.Errorf("draw the key of the scan: %w", err)
+		}
+		if base := binary.BigEndian.Uint64(raw[:]) & (1<<61 - 1); base >= 2 && base < 1<<61-1 {
+			return redactor.NewLeadPlan(values, base)
+		}
+	}
+}
+
+// leadFindings confirms what the scan of the project reported against the
+// values, which only this process holds. A scan that did not look at everything
+// is an error and not a clean result.
+func leadFindings(child contained.Child, matcher *redactor.Matcher, project string) ([]redactor.Finding, error) {
+	scanner, ok := child.(contained.LeakScanner)
+	if !ok {
+		return nil, errors.New("the sandbox does not scan the project")
+	}
+	rep := scanner.LeakScan()
+	switch {
+	case rep == nil:
+		return nil, errors.New("the sandbox reported no scan")
+	case rep.Unavailable != "":
+		return nil, errors.New(rep.Unavailable)
+	case rep.Incomplete:
+		return nil, errors.New("the scan stopped at its limits before looking at every file")
+	}
+	var out []redactor.Finding
+	seen := map[string]bool{}
+	add := func(f redactor.Finding) {
+		if !seen[f.Path] {
+			seen[f.Path] = true
+			out = append(out, f)
+		}
+	}
+	for _, h := range rep.Hits {
+		if matcher.Contains(h.Data) {
+			add(redactor.Finding{Path: filepath.Join(project, filepath.FromSlash(h.Path)), Name: h.Name})
+		}
+	}
+	for _, p := range rep.Unscanned {
+		add(redactor.Finding{Path: filepath.Join(project, filepath.FromSlash(p)), Unscanned: true})
+	}
+	return out, nil
 }
 
 func (s *Server) recordContainedExit(ctx context.Context, d decision, begun time.Time, exit int, relayed, redactions int64, reason string) {
