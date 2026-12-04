@@ -117,6 +117,24 @@ var commonPatterns = []*regexp.Regexp{
 // profile value is treated as strict.
 // Leakage reduction only, not a primary security control.
 func Body(provider string, body []byte, profile MaskingProfile, patterns []string) []byte {
+	return BodyCompiled(provider, body, profile, CompilePatterns(patterns))
+}
+
+// CompilePatterns compiles caller-supplied redaction patterns once, for
+// BodyCompiled. A pattern that does not compile is skipped, as Body does.
+func CompilePatterns(patterns []string) []*regexp.Regexp {
+	var out []*regexp.Regexp
+	for _, pat := range patterns {
+		if re, err := regexp.Compile(pat); err == nil {
+			out = append(out, re)
+		}
+	}
+	return out
+}
+
+// BodyCompiled is Body with the caller-supplied patterns already compiled by
+// CompilePatterns, for callers that redact many pieces of one response.
+func BodyCompiled(provider string, body []byte, profile MaskingProfile, patterns []*regexp.Regexp) []byte {
 	if len(body) == 0 {
 		return body
 	}
@@ -151,10 +169,8 @@ func Body(provider string, body []byte, profile MaskingProfile, patterns []strin
 	}
 
 	// Apply caller-supplied patterns (from registry.RedactionRule).
-	for _, pat := range patterns {
-		if re, err := regexp.Compile(pat); err == nil {
-			result = re.ReplaceAllString(result, "****")
-		}
+	for _, re := range patterns {
+		result = re.ReplaceAllString(result, "****")
 	}
 
 	if profile == ProfileStrict {

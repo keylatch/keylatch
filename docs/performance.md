@@ -31,11 +31,11 @@ measures the time until the caller reads its first byte, directly and through Ke
 the two.
 
 - The placeholder tunnel relays the stream as it arrives, and the test asserts the budget.
-- The gateway relays an event stream (`text/event-stream`) or a chunked JSON stream (newline-delimited
-  JSON, or JSON of unknown length) one frame at a time: it redacts each complete frame, withholds only
+- The gateway relays an event stream (`text/event-stream`) or newline-delimited JSON
+  (`application/x-ndjson`, `application/jsonl`) one frame at a time: it redacts each complete frame, withholds only
   the trailing bytes that could still grow into an encoding of the injected credential, and flushes
-  after every frame. `TestPerfBudget_GatewayStreamingTTFB` asserts the budget. Responses that are not
-  streams, and routes with the `metadata_only` masking profile, are still read whole before they are
+  after every frame. `TestPerfBudget_GatewayStreamingTTFB` asserts the budget. Plain JSON responses, other
+  responses that are not streams, and routes with the `metadata_only` masking profile, are still read whole before they are
   written.
 
 **Soak.** `tests/soak` starts the gateway in-process behind a stand-in upstream, sends one 1 KiB

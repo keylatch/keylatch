@@ -480,11 +480,12 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		scrub.headers(redactedHeaders)
 	}
 
-	// Streams (SSE, newline-delimited or chunked JSON) are relayed frame by
-	// frame; every other response is read whole.
+	// Event streams and newline-delimited JSON are relayed frame by frame;
+	// every other response is read whole.
 	if kind := streamKindOf(resp, rt); kind != streamNone {
-		// The streaming path holds back credential encodings for every route,
-		// not only custom ones.
+		// Response headers were scrubbed above only on custom routes. The body
+		// of a stream is checked for the injected credential on every route,
+		// so the scrubber is built here for the routes that have none yet.
 		if scrub == nil {
 			scrub = newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
 		}

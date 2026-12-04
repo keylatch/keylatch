@@ -13,7 +13,9 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -343,16 +345,27 @@ func TestDecodeStream(t *testing.T) {
 		enc  string
 		data []byte
 	}{{"", []byte(plain)}, {"identity", []byte(plain)}, {"gzip", gz}, {"x-gzip", gz}, {"deflate", zl}, {"deflate", fl}} {
-		r, closeFn, err := decodeStream(tc.enc, bytes.NewReader(tc.data))
+		r, err := decodeStream(tc.enc, bytes.NewReader(tc.data))
 		require.NoError(t, err, tc.enc)
 		got, err := io.ReadAll(r)
-		closeFn()
+		_ = r.Close()
 		require.NoError(t, err, tc.enc)
 		assert.Equal(t, plain, string(got), tc.enc)
 	}
-	_, _, err := decodeStream("br", strings.NewReader(plain))
+	// An empty body is an empty stream for every encoding.
+	for _, enc := range []string{"gzip", "deflate"} {
+		r, err := decodeStream(enc, strings.NewReader(""))
+		require.NoError(t, err)
+		got, err := io.ReadAll(r)
+		require.NoError(t, err, enc)
+		assert.Empty(t, got)
+	}
+	_, err := decodeStream("br", strings.NewReader(plain))
 	require.ErrorIs(t, err, errUnsupportedEncoding)
-	_, _, err = decodeStream("gzip", strings.NewReader("not gzip at all"))
+	// A corrupt body is reported when it is read, after headers are out.
+	r, err := decodeStream("gzip", strings.NewReader("not gzip at all"))
+	require.NoError(t, err)
+	_, err = io.ReadAll(r)
 	require.Error(t, err)
 }
 
@@ -368,8 +381,8 @@ func TestStreamKindOf(t *testing.T) {
 		{"text/event-stream; charset=utf-8", 10, "basic", "", streamSSE},
 		{"application/x-ndjson", -1, "", "", streamLines},
 		{"application/jsonl", 5, "", "", streamLines},
-		{"application/json-seq", -1, "", "", streamLines},
-		{"application/json", -1, "", "", streamLines},
+		{"application/json-seq", -1, "", "", streamNone},
+		{"application/json", -1, "", "", streamNone},
 		{"application/json", 0, "", "", streamNone},
 		{"application/json", 42, "", "", streamNone},
 		{"text/html", -1, "", "", streamNone},
@@ -447,9 +460,12 @@ func TestStreamHandler_FirstFrameArrivesBeforeTheUpstreamFinishes(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, "data: last\n\n", string(rest))
 
-	evs := streamEvents(t, g, audit.OutcomeOK)
-	require.NotEmpty(t, evs)
-	assert.Contains(t, evs[len(evs)-1].Extra, "streamed")
+	require.Eventually(t, func() bool { return len(streamEvents(t, g, audit.OutcomeOK)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	ev := streamEvents(t, g, audit.OutcomeOK)[0]
+	assert.Equal(t, true, ev.Extra["streamed"])
+	assert.Equal(t, "ok", ev.Extra["reason"])
+	assert.EqualValues(t, len("data: first\n\ndata: last\n\n"), ev.Extra["bytes_sent"])
+	assert.Positive(t, ev.Extra["duration_ms"])
 }
 
 func TestStreamHandler_EchoedCredentialNeverReachesTheClient(t *testing.T) {
@@ -517,10 +533,10 @@ func TestStreamHandler_RefusesUnsupportedEncodingBeforeAnyHeader(t *testing.T) {
 	assert.Contains(t, string(body), "upstream_encoding_unsupported")
 }
 
-func TestStreamHandler_ChunkedJSONIsRelayedLineByLine(t *testing.T) {
+func TestStreamHandler_NDJSONIsRelayedLineByLine(t *testing.T) {
 	release := make(chan struct{})
 	g, _, jwtStr := streamGateway(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = io.WriteString(w, `{"n":1,"api_key":"abcdefghijkl"}`+"\n")
 		w.(http.Flusher).Flush()
 		select {
@@ -709,4 +725,238 @@ func TestStreamHandler_ClientDisconnectCancelsTheUpstream(t *testing.T) {
 		t.Fatal("the upstream request was not cancelled when the client left")
 	}
 	assert.Empty(t, streamEvents(t, g, audit.OutcomeError), "a client leaving is not an error")
+}
+
+func gatewayCallEvents(t *testing.T, g *sdkGateway) []audit.Event {
+	t.Helper()
+	var got []audit.Event
+	for _, ev := range g.h.events(t) {
+		if ev.Action == audit.ActionGatewayCall {
+			got = append(got, ev)
+		}
+	}
+	return got
+}
+
+// TestStreamHandler_OneAuditEventPerStreamedCall: however the stream ends,
+// exactly one gateway_call row is written for it.
+func TestStreamHandler_OneAuditEventPerStreamedCall(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+		setup   func(*sdkGateway)
+		reason  string
+		outcome audit.Outcome
+	}{
+		{"complete", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: a\n\n")
+		}, nil, "ok", audit.OutcomeOK},
+		{"idle", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: a\n\n")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}, func(g *sdkGateway) { g.h.srv.opts.StreamIdleTimeout = 100 * time.Millisecond }, "idle_timeout", audit.OutcomeError},
+		{"duration", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			for {
+				if _, err := io.WriteString(w, "data: a\n\n"); err != nil {
+					return
+				}
+				w.(http.Flusher).Flush()
+				select {
+				case <-time.After(20 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+			}
+		}, func(g *sdkGateway) { g.h.srv.opts.StreamMaxDuration = 200 * time.Millisecond }, "stream_duration", audit.OutcomeError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, _, jwtStr := streamGateway(t, tc.handler)
+			if tc.setup != nil {
+				tc.setup(g)
+			}
+			resp, err := streamRequest(t, g, jwtStr)
+			require.NoError(t, err)
+			_, _ = io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			require.Eventually(t, func() bool { return len(gatewayCallEvents(t, g)) >= 1 }, 5*time.Second, 10*time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
+			evs := gatewayCallEvents(t, g)
+			require.Len(t, evs, 1)
+			assert.Equal(t, tc.outcome, evs[0].Outcome)
+			assert.Equal(t, tc.reason, evs[0].Extra["reason"])
+			assert.Equal(t, true, evs[0].Extra["streamed"])
+			assert.Contains(t, evs[0].Extra, "bytes_sent")
+			assert.Contains(t, evs[0].Extra, "duration_ms")
+		})
+	}
+}
+
+func TestStreamEndReason(t *testing.T) {
+	cw := func(err error) error { return &clientWriteError{err} }
+	for _, tc := range []struct {
+		name                         string
+		err                          error
+		idle, duration, clientClosed bool
+		want                         string
+	}{
+		{"clean", nil, false, false, false, "ok"},
+		{"write deadline", cw(os.ErrDeadlineExceeded), false, false, false, "write_timeout"},
+		{"write error", cw(errors.New("broken pipe")), false, false, false, "client_disconnect"},
+		{"frame", errFrameTooLarge, false, false, false, "frame_too_large"},
+		{"total", errStreamTooLarge, false, false, false, "stream_too_large"},
+		{"duration", context.Canceled, true, true, false, "stream_duration"},
+		{"idle", context.Canceled, true, false, false, "idle_timeout"},
+		{"client left", context.Canceled, false, false, true, "client_disconnect"},
+		{"upstream", errors.New("reset"), false, false, false, "upstream_read_error"},
+	} {
+		assert.Equal(t, tc.want, streamEndReason(tc.err, tc.idle, tc.duration, tc.clientClosed), tc.name)
+	}
+}
+
+// TestStreamHandler_PrettyJSONStaysBuffered: a gzip-served, chunked,
+// pretty-printed JSON reply is redacted as the document it is, and keeps the
+// MaxBodyBytes limit instead of the stream cap.
+func TestStreamHandler_PrettyJSONStaysBuffered(t *testing.T) {
+	doc := "{\n  \"user\": {\n    \"name\": \"ada\",\n    \"credentials\": {\n      \"password\": \"hunter2hunter2\",\n      \"api_key\": \"abcdefghijklmnop\"\n    }\n  },\n" +
+		"  \"note\": \"-----BEGIN PRIVATE KEY-----\\nMIIBVgIBADANBgkqhkiG9w0BAQEFAASCAUAwggE8AgEAAkEAq7BFUpkGp3+LQmlQ\\n-----END PRIVATE KEY-----\"\n}\n"
+	serve := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			var b bytes.Buffer
+			zw := gzip.NewWriter(&b)
+			_, _ = io.WriteString(zw, body)
+			_ = zw.Close()
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Encoding", "gzip")
+			half := b.Len() / 2
+			_, _ = w.Write(b.Bytes()[:half])
+			w.(http.Flusher).Flush()
+			_, _ = w.Write(b.Bytes()[half:])
+		}
+	}
+	g, _, jwtStr := streamGateway(t, serve(doc))
+	resp, err := streamRequest(t, g, jwtStr)
+	require.NoError(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	for _, leak := range []string{"hunter2hunter2", "abcdefghijklmnop", "MIIBVgIBADANBgkqhkiG9w0BAQEFAASCAUAw"} {
+		assert.NotContains(t, string(body), leak)
+	}
+	for _, ev := range gatewayCallEvents(t, g) {
+		assert.NotContains(t, ev.Extra, "streamed", "plain JSON is not a stream")
+	}
+
+	// A body over MaxBodyBytes is cut at the limit, as for any buffered response
+	// on a route that is not a custom secret.
+	g, _, jwtStr = streamGateway(t, serve(`{"pad":"`+strings.Repeat("x", 4096)+`"}`))
+	rt, ok := g.h.srv.router.Match(http.MethodPost, "/sdk/openai/v1/chat/completions")
+	require.True(t, ok)
+	rt.MaxBodyBytes = 1024
+	resp, err = streamRequest(t, g, jwtStr)
+	require.NoError(t, err)
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.LessOrEqual(t, len(body), 1024)
+	assert.Less(t, len(body), 4096)
+}
+
+func TestStreamHandler_HeadersBeforeTheFirstBodyByte(t *testing.T) {
+	release := make(chan struct{})
+	g, _, jwtStr := streamGateway(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		zw := gzip.NewWriter(w)
+		_, _ = io.WriteString(zw, "data: late\n\n")
+		_ = zw.Close()
+	})
+	got := make(chan *http.Response, 1)
+	go func() {
+		resp, err := streamRequest(t, g, jwtStr)
+		if err == nil {
+			got <- resp
+		}
+	}()
+	select {
+	case resp := <-got:
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		close(release)
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		assert.Equal(t, "data: late\n\n", string(body))
+	case <-time.After(5 * time.Second):
+		t.Fatal("response headers waited for the first body byte")
+	}
+}
+
+func TestStreamHandler_EmptyGzipBodyIsAnEmptyStream(t *testing.T) {
+	g, _, jwtStr := streamGateway(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Content-Encoding", "gzip")
+	})
+	resp, err := streamRequest(t, g, jwtStr)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Empty(t, body)
+}
+
+func TestRelayStream_SSEPayloadsAreRedactedAsJSON(t *testing.T) {
+	cfg := streamTestConfig(streamSSE)
+	in := "event: m\ndata: {\"user\":{\"password\":\"hunter2hunter2\"},\ndata: \"n\":1}\n\n" +
+		"data: {\"cred\":{\"api_key\":\"abcdefghijkl\"}}\r\n\r\n" +
+		"id: 7\ndata: plain text\n\n"
+	got := relayTo(t, strings.NewReader(in), "", registry.AuthPlacement{}, cfg)
+	assert.NotContains(t, got, "hunter2hunter2")
+	assert.NotContains(t, got, "abcdefghijkl")
+	assert.Contains(t, got, "event: m\n")
+	assert.Contains(t, got, "id: 7\ndata: plain text\n\n")
+	for _, frame := range strings.Split(strings.TrimSpace(strings.ReplaceAll(got, "\r\n", "\n")), "\n\n") {
+		for _, line := range strings.Split(frame, "\n") {
+			assert.Regexp(t, `^(data:.*|event: .*|id: .*)$`, line, "framing intact in %q", got)
+		}
+	}
+}
+
+// TestClientWriter_DeadlineIsSetBeforeEveryWrite: a large frame after a long
+// quiet gap is not cut off by a deadline set at the previous flush.
+func TestClientWriter_DeadlineIsSetBeforeEveryWrite(t *testing.T) {
+	var werr error
+	done := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		defer close(done)
+		timer := time.NewTimer(time.Hour)
+		defer timer.Stop()
+		cw := &clientWriter{w: w, rc: http.NewResponseController(w), timer: timer, idle: time.Hour}
+		_, _ = cw.Write([]byte("first"))
+		_ = cw.flush()
+		time.Sleep(600 * time.Millisecond) // longer than the server's write timeout
+		_, werr = cw.Write(bytes.Repeat([]byte("x"), 1<<16))
+		if werr == nil {
+			werr = cw.flush()
+		}
+	}))
+	srv.Config.WriteTimeout = 300 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	require.NoError(t, err)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	<-done
+	require.NoError(t, werr)
+	assert.Equal(t, 5+1<<16, len(body))
 }

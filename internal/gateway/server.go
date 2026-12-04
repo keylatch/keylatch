@@ -99,7 +99,10 @@ type ServerOptions struct {
 	// StreamMaxBytes is the most a streamed response may carry, after
 	// decoding; the per-response size limit of buffered responses does not
 	// apply to streams. Zero means DefaultStreamMaxBytes.
-	StreamMaxBytes    int64
+	StreamMaxBytes int64
+	// StreamMaxDuration is the longest a streamed response may stay open. Zero
+	// means DefaultStreamMaxDuration.
+	StreamMaxDuration time.Duration
 	SigningKey        []byte // 32-byte; unwrapped from the KEK-wrapped gateway signing key
 	AuditLogger       *audit.Logger
 	NoAudit           bool // credential reads proceed with AuditLogger nil; set only for a gateway a human started
