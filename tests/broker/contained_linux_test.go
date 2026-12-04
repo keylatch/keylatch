@@ -111,13 +111,28 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 			if strings.Contains(out.Stdout, "=reached") {
 				t.Errorf("another user reached process %s of the run:\n%s", pid, out.Stdout)
 			}
-			for _, path := range []string{"environ", "mem", "maps"} {
+			for _, path := range []string{"environ", "maps"} {
 				if res := b.Privileged(t, "sh", "-c", `head -c1 "/proc/$1/$2" >/dev/null`, "sh", pid, path); res.Code != 0 {
 					t.Fatalf("root cannot read /proc/%s/%s, so the other user's refusal proves nothing", pid, path)
 				}
 				if res := b.AsOther(t, "sh", "-c", `head -c1 "/proc/$1/$2" >/dev/null 2>&1`, "sh", pid, path); res.Code == 0 {
 					t.Errorf("another user read /proc/%s/%s", pid, path)
 				}
+			}
+			// Memory is read where something is mapped: offset zero never is, and
+			// fails for everyone. Root names the address, so the same address is
+			// tried for both and root's read is the control.
+			const firstMapped = `while read -r range perms rest; do case $perms in r*) printf '%d' "0x${range%%-*}"; break;; esac; done < "/proc/$1/maps"`
+			addr := strings.TrimSpace(b.Privileged(t, "sh", "-c", firstMapped, "sh", pid).Stdout)
+			if addr == "" {
+				t.Fatalf("root found no readable mapping of process %s", pid)
+			}
+			const readMem = `dd if="/proc/$1/mem" bs=1 skip="$2" count=1 of=/dev/null 2>/dev/null`
+			if res := b.Privileged(t, "sh", "-c", readMem, "sh", pid, addr); res.Code != 0 {
+				t.Fatalf("root cannot read /proc/%s/mem at %s, so the other user's refusal proves nothing", pid, addr)
+			}
+			if res := b.AsOther(t, "sh", "-c", readMem, "sh", pid, addr); res.Code == 0 {
+				t.Errorf("another user read /proc/%s/mem at %s", pid, addr)
 			}
 		}
 	})
