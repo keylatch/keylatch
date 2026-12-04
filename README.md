@@ -63,9 +63,9 @@ Pick Container + CLI for servers, VMs or many agents, CLI only for one machine a
 
 ## When is it safe?
 
-> **In-user mode is not a security boundary.** Without the broker, Keylatch runs as the same user as your agent. Detection, the guard hook and the policy file raise the cost of leaking a key; a determined agent running as you can still read what you can read. On Linux, `sudo keylatch setup broker` and `keylatch broker adopt` move the keys out of your account (see [the broker guide](docs/guides/broker-linux.md)). See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for what is and is not protected.
+> **In-user mode is not a security boundary.** Without the broker, Keylatch runs as the same user as your agent. Detection, the guard hook and the policy file raise the cost of leaking a key; a determined agent running as you can still read what you can read. With the system broker, the keys move out of your account on Linux, macOS and Windows: the guided `keylatch setup` offers it (default yes) and never elevates without you answering, and `keylatch broker adopt` moves the secrets you already have (see [the Linux guide](docs/guides/broker-linux.md) and [the macOS and Windows guide](docs/guides/broker-macos-windows.md)). See [SECURITY.md](SECURITY.md) and [docs/security.md](docs/security.md) for what is and is not protected.
 
-On Linux with systemd, the broker daemon keeps the keys under a separate OS user: agents get capabilities, never keys.
+With the broker, the keys, the store, the policy and the audit log belong to the broker's own service account (`keylatch` on Linux, `_keylatch` on macOS, `NT SERVICE\keylatch` on Windows). A process running as you cannot read them, forge gateway tokens or rewrite the audit chain, and in gateway, placeholder and adapter modes the real value never enters a process that runs as you. In minted mode the child holds a short-lived, scoped credential. A `contained` child holds placeholders only, and a process running as you can still use that run's connection toward its bound hosts while it lasts, though it cannot read the credential. Root or an administrator, a compromised broker and kernel bugs are outside the model. Presence against a same-user agent is a boundary only through the OS prompt (polkit, Authorization Services, Windows Hello or the secure-desktop password); the Linux terminal fallback is friction. [What stays open on each platform](docs/security/threat-model.md#residual-risk-by-platform).
 
 ### The guard for Claude Code
 
@@ -93,7 +93,7 @@ Keylatch recognises these agent harnesses:
 
 Any tool that sets `CREDENTIALS_LLM_SESSION` to a non-empty value is treated as an agent session. Run `keylatch doctor --env` for the full list of variables.
 
-> **Detection is a convenience, not a security boundary.** These variables live in the agent's own environment: an agent can unset them, and editor terminals can carry them for a human, in which case Keylatch errs toward restricting. Human-only commands (`policy approvals --approve` and `--deny`) additionally need an interactive terminal on stdin. A boundary that holds against a same-user agent needs a broker running outside the agent's account plus proof of human presence; the broker provides that (see [the broker guide](docs/guides/broker-linux.md)).
+> **Detection is a convenience, not a security boundary.** These variables live in the agent's own environment: an agent can unset them, and editor terminals can carry them for a human, in which case Keylatch errs toward restricting. Human-only commands (`policy approvals --approve` and `--deny`) additionally need an interactive terminal on stdin. A boundary that holds against a same-user agent needs a broker running outside the agent's account plus proof of human presence; the broker provides that (see [the Linux guide](docs/guides/broker-linux.md) and [the macOS and Windows guide](docs/guides/broker-macos-windows.md)).
 
 When a session is detected, no command prints a raw credential value, `keylatch run` is allowed for the available modes, `keylatch ui` is limited to read-only status, and `keylatch gateway token create` rejects unlimited tokens.
 
