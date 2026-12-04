@@ -124,6 +124,48 @@ jobs:
         # those upstreams land non-breaking fixes.
         run: cd web && bun audit --audit-level=critical
 
+  licences:
+    # THIRD_PARTY_NOTICES.md must match what the generator writes from the
+    # lockfiles, every shipped crate and npm package must declare an allowed
+    # licence, and the repository SBOM must pass the licence policy.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SYFT_VERSION: 1.54.0
+      SYFT_SHA256: 54a87372498168b2d033e876fd41fa4e8035b872699e525a57046e1f2f09c860
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.4'
+          cache: true
+          cache-dependency-path: web/bun.lock
+      - name: bun install
+        run: cd web && bun install --frozen-lockfile --ignore-scripts
+      - name: third-party notices are up to date
+        run: go run ./scripts/notices -check
+      - name: install syft
+        run: |
+          set -euo pipefail
+          curl -sSfL -o "$RUNNER_TEMP/syft.tar.gz" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "${SYFT_SHA256}  $RUNNER_TEMP/syft.tar.gz" | sha256sum --strict -c -
+          tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
+          sudo install -m 0755 "$RUNNER_TEMP/syft" /usr/local/bin/syft
+      # The notices step above downloaded every Go module, so syft reads their
+      # licences from the module cache.
+      - name: repository SBOM passes the licence policy
+        env:
+          SYFT_GOLANG_SEARCH_LOCAL_MOD_CACHE_LICENSES: "true"
+        run: |
+          set -euo pipefail
+          syft scan dir:. --output "cyclonedx-json=$RUNNER_TEMP/source.cdx.json"
+          bash scripts/ci/check-sbom-licences.sh "$RUNNER_TEMP/source.cdx.json"
+
   integration-keychain:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest

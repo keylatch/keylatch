@@ -67,6 +67,7 @@ COPY keylatch /keylatch
 COPY --from=bitwarden-cli /out/bin/bw /usr/local/bin/bw
 COPY --from=bitwarden-cli /out/licenses/bitwarden-cli /licenses/bitwarden-cli
 COPY LICENSE /licenses/keylatch/LICENSE
+COPY THIRD_PARTY_NOTICES.md /licenses/keylatch/THIRD_PARTY_NOTICES.md
 COPY --from=homedir --chown=65532:65532 /home/nonroot /home/nonroot
 
 # HOME and an explicit, writable config dir, declared as the state volume.
