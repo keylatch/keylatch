@@ -83,7 +83,13 @@ compare_release() (
         # cgo macOS builds need Apple's toolchain; a Linux runner cannot redo them.
         if go version -m "$member" | grep -q $'\tbuild\tCGO_ENABLED=1' \
           && go version -m "$member" | grep -q $'\tbuild\tGOOS=darwin'; then
-          echo "skipped  $archive:$rel (cgo macOS build, reproduce on macOS)"
+          echo "skipped  $archive:$rel (cgo macOS build, reproduce on macOS; compare after codesign --remove-signature)"
+          skipped=$((skipped + 1))
+          continue
+        fi
+        # An Authenticode signature adds bytes that no rebuild can match.
+        if go version -m "$member" | grep -q $'\tbuild\tGOOS=windows' && pe_signed "$member"; then
+          echo "skipped  $archive:$rel (Authenticode-signed Windows build)"
           skipped=$((skipped + 1))
           continue
         fi
@@ -114,7 +120,7 @@ compare_release() (
     return 1
   fi
   if ((skipped > 0)); then
-    echo "$tag: every archive member that can be rebuilt here reproduces; $skipped cgo macOS binaries were not rebuilt"
+    echo "$tag: every archive member that can be rebuilt here reproduces; $skipped signed or cgo binaries were not rebuilt"
     return 0
   fi
   echo "$tag: every archive member reproduces from the tagged source"
