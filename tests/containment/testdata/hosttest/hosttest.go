@@ -984,11 +984,27 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	}
 	port := freePort(t)
 	c := h.begin(t, port, h.env(port), h.Probe, "spawn", beats, "200")
-	l, ok := readLine(c.Stdout())
-	spawned, err := strconv.Atoi(strings.TrimPrefix(l, "spawned="))
-	if !ok || err != nil || spawned == 0 {
-		cause, _ := readLine(c.Stdout())
-		t.Fatalf("the probe started no processes: %q %q", l, cause)
+	// The probe says how many it started as it goes, and the total with its reason
+	// when it stops. A probe that the run's limits end before it says the total
+	// has still said how many it started.
+	spawned, cause := 0, ""
+	for {
+		l, ok := readLine(c.Stdout())
+		if !ok {
+			break
+		}
+		if n, found := strings.CutPrefix(l, "spawning="); found {
+			spawned, _ = strconv.Atoi(n)
+			continue
+		}
+		if n, found := strings.CutPrefix(l, "spawned="); found {
+			spawned, _ = strconv.Atoi(n)
+			cause, _ = readLine(c.Stdout())
+		}
+		break
+	}
+	if spawned == 0 {
+		t.Fatalf("the probe started no processes (it said %q)", cause)
 	}
 	// How many processes of a bomb get to work depends on the host: the run's
 	// memory cap, which is shared by all of its processes, and the speed of
@@ -999,7 +1015,6 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	if spawned >= runPIDLimit {
 		t.Fatalf("the probe started %d processes under a limit of %d", spawned, runPIDLimit)
 	}
-	cause, _ := readLine(c.Stdout())
 	t.Logf("the probe started %d processes; it stopped because: %q", spawned, cause)
 	requireBeating(t, beats, max(1, min(spawned/2, minBombWorkers)))
 	if _, files := beatSnapshot(beats); files >= runPIDLimit {

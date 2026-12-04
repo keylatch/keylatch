@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,7 +237,7 @@ func TestInstallRunsEveryProgramByAbsolutePath(t *testing.T) {
 		t.Fatal("the installer ran nothing")
 	}
 	for _, p := range r.programs {
-		if !filepath.IsAbs(p) {
+		if !path.IsAbs(p) {
 			t.Errorf("%q is not an absolute path", p)
 		}
 	}

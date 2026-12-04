@@ -148,6 +148,7 @@ func hold() {
 }
 
 // spawn starts up to count copies of itself that keep touching files in dir, like a fork bomb.
+// It says "spawning=N" after each, then "spawned=N" and why it stopped.
 func spawn(dir, count string) {
 	n, _ := strconv.Atoi(count)
 	started := 0
@@ -164,6 +165,10 @@ func spawn(dir, count string) {
 		if spawnErr != nil {
 			break
 		}
+		// The count is said as it grows: a run that is ended, or a probe that is
+		// stopped by a limit of the run, before the loop is over still has told how
+		// many it started.
+		fmt.Println("spawning=" + strconv.Itoa(started+1))
 	}
 	fmt.Println("spawned=" + strconv.Itoa(started))
 	if spawnErr != nil {

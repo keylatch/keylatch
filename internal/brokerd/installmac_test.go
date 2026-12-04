@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -477,7 +478,7 @@ func TestMacInstallRunsEveryProgramByAbsolutePath(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, run.programs)
 	for _, p := range run.programs {
-		assert.True(t, filepath.IsAbs(p), "%q is not an absolute path", p)
+		assert.True(t, path.IsAbs(p), "%q is not an absolute path", p)
 		assert.NotEqual(t, "sh", filepath.Base(p), "no program is a shell")
 	}
 	for _, want := range []string{macLaunchctl, macDscl, macSecurity} {
