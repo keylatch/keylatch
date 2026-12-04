@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 // A run through Remote, a helper that reads who the run is for from the caller's
@@ -122,4 +124,60 @@ func TestRemoteKillEndsTheRun(t *testing.T) {
 		}
 		return true
 	}, 10*time.Second, 50*time.Millisecond, "a killed run's directory is removed")
+}
+
+// The launcher, which runs as the user, looks in the project for what the run
+// wrote with only tags of the value, and reports where; the one who holds the
+// value confirms it.
+func TestRemoteReportsWhatTheRunWroteWithoutHoldingTheValue(t *testing.T) {
+	requireNamespaces(t)
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	w := newHelperWorld(t, func(w *helperWorld) {
+		w.h.identify = filePeerUID
+		w.h.lookup = accountOf
+		w.h.acceptable = func(uint32) string { return "" }
+		self, _ := os.Executable()
+		w.h.spawn = spawnLauncher(self)
+	})
+	base, err := os.MkdirTemp("/tmp", "kls")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	project, egress := filepath.Join(base, "p"), filepath.Join(base, "e")
+	for _, d := range []string{project, egress} {
+		require.NoError(t, os.Mkdir(d, 0o700))
+	}
+	l, err := net.Listen("unix", filepath.Join(egress, EgressSocket))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+
+	callerA, _ := unixPair(t)
+	spec := Spec{
+		Argv:    []string{bash, "-c", `printf '%s' ` + scanSecret + ` > leaked.txt; echo clean > fine.txt`},
+		Env:     []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + DefaultHome},
+		Project: project, EgressDir: egress, RootDir: base, Caller: callerA,
+		Scan: scanPlan(t),
+	}
+	child, err := (&Remote{Socket: w.socket}).Start(spec)
+	require.NoError(t, err)
+	go func() { _, _ = io.Copy(io.Discard, child.Stdout()) }()
+	code, err := child.Wait()
+	require.NoError(t, err)
+	require.Zero(t, code)
+
+	scanner, ok := child.(LeakScanner)
+	require.True(t, ok)
+	rep := scanner.LeakScan()
+	require.NotNil(t, rep)
+	assert.Empty(t, rep.Unavailable)
+	m := redactor.NewMatcher([]byte(scanSecret))
+	var confirmed []string
+	for _, h := range rep.Hits {
+		if m.Contains(h.Data) {
+			confirmed = append(confirmed, h.Path)
+		}
+	}
+	assert.Equal(t, []string{"leaked.txt"}, confirmed)
 }

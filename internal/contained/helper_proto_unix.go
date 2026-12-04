@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 
+	"github.com/keylatch/keylatch/internal/redactor"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +32,9 @@ const (
 	maxStartFrame = 1 << 20
 	// maxFrame bounds every other frame.
 	maxFrame = 64 << 10
+	// maxEventFrame bounds what the helper reports, which carries the scan's
+	// report of what a run wrote.
+	maxEventFrame = 1 << 20
 
 	opStart = "start"
 )
@@ -48,6 +52,8 @@ type helperEvent struct {
 	Started bool   `json:"started,omitempty"`
 	Exit    *int   `json:"exit,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// Scan is the report of the scan the request asked for, sent before the exit.
+	Scan *redactor.LeadReport `json:"scan,omitempty"`
 }
 
 // helperControl is what the broker tells a running sandbox.

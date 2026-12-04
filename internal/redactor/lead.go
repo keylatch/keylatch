@@ -115,6 +115,25 @@ func NewLeadPlan(secrets [][]byte, base uint64) (LeadPlan, error) {
 	return plan, nil
 }
 
+// Valid refuses a plan whose bounds a report could not stay within: what a
+// scan returns has to fit one frame of the protocol that carries it.
+func (p LeadPlan) Valid() error {
+	switch {
+	case p.Base < 2 || p.Base >= leadMod:
+		return errors.New("redactor: the tag key is out of range")
+	case p.Take < 0 || p.Take > maxTake:
+		return errors.New("redactor: the bytes to return with a candidate are out of range")
+	case p.MaxCandidates < 0 || p.MaxCandidates > 512 || p.MaxBytes < 0 || p.MaxBytes > 256<<10:
+		return errors.New("redactor: the bounds of a scan's report are out of range")
+	}
+	for _, w := range p.Windows {
+		if w.Len < 1 || w.Len > LeadLen {
+			return errors.New("redactor: a window length is out of range")
+		}
+	}
+	return nil
+}
+
 // Empty reports whether the plan looks for nothing.
 func (p LeadPlan) Empty() bool { return len(p.Windows) == 0 }
 

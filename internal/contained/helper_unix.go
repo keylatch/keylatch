@@ -217,7 +217,7 @@ func (h *helper) handle(conn *net.UnixConn) {
 			_ = f.Close()
 		}
 	}()
-	reply := func(ev helperEvent) error { return writeFrame(conn, ev, maxFrame) }
+	reply := func(ev helperEvent) error { return writeFrame(conn, ev, maxEventFrame) }
 	if err != nil {
 		h.logf("refused a malformed request: %v", err)
 		var ve errVersion
@@ -390,7 +390,7 @@ func (h *helper) relay(conn *net.UnixConn, lp *launcherProc, reply func(helperEv
 		defer close(events)
 		for {
 			var ev helperEvent
-			if err := readFrame(lp.conn, &ev, maxFrame); err != nil {
+			if err := readFrame(lp.conn, &ev, maxEventFrame); err != nil {
 				return
 			}
 			_ = reply(ev)

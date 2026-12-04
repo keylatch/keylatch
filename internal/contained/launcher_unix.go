@@ -54,6 +54,9 @@ func runLauncher(stderr io.Writer) int {
 		return fail(fmt.Errorf("the run's directory: %w", err))
 	}
 	defer func() { _ = os.RemoveAll(lr.RunDir) }()
+	// The scan looks at what the run changes, so the project is recorded first.
+	// This process is the user: what it cannot read, it says it could not.
+	before, why := prepareScan(spec.Scan, spec.Project)
 	child, err := startInherited(spec)
 	if err != nil {
 		return fail(err)
@@ -62,7 +65,7 @@ func runLauncher(stderr io.Writer) int {
 	send := func(ev helperEvent) {
 		wmu.Lock()
 		defer wmu.Unlock()
-		_ = writeFrame(conn, ev, maxFrame)
+		_ = writeFrame(conn, ev, maxEventFrame)
 	}
 	send(helperEvent{Started: true})
 	go func() {
@@ -82,6 +85,9 @@ func runLauncher(stderr io.Writer) int {
 	if werr != nil {
 		send(helperEvent{Error: werr.Error()})
 		return exitSetupFailed
+	}
+	if rep := finishScan(spec.Scan, before, why); rep != nil {
+		send(helperEvent{Scan: rep})
 	}
 	send(helperEvent{Exit: &code})
 	return 0
