@@ -33,17 +33,18 @@ func budgetEnv(dir string) llmcontext.Lookup {
 }
 
 // budgetPolicy allows every request and gives the rule that allows them a
-// budget of max requests per window.
+// budget of max requests per window, or none when max is 0.
 func budgetPolicy(t *testing.T, max int, window string) string {
 	t.Helper()
+	rule := policy.Rule{ID: "budgeted", Actor: "*", Connections: []string{"*"}, Capabilities: []string{"*"}}
+	if max > 0 {
+		rule.Budget = &policy.RequestBudget{MaxRequests: max, Window: window}
+	}
 	return writeTestPolicy(t, policy.Policy{
 		SchemaVersion: policy.SchemaVersion,
 		Mode:          policy.ModeEnforcing,
 		DefaultDeny:   true,
-		Rules: []policy.Rule{{
-			ID: "budgeted", Actor: "*", Connections: []string{"*"}, Capabilities: []string{"*"},
-			Budget: &policy.RequestBudget{MaxRequests: max, Window: window},
-		}},
+		Rules:         []policy.Rule{rule},
 	})
 }
 
@@ -201,10 +202,11 @@ func TestHandler_Budget_ConcurrentRequestsNeverOvershoot(t *testing.T) {
 	}
 }
 
-// TestHandler_Budget_DefaultsApplyPerActor checks the operator-wide default
-// is enforced on the same persistent counter when no rule sets a budget.
-func TestHandler_Budget_DefaultsApplyPerActor(t *testing.T) {
-	f := newBudgetFixture(t, 1000, "1h")
+// TestHandler_Budget_DefaultsApplyWhereNoRuleBudgetMatches checks the
+// operator-wide default is enforced on the same persistent counter when the
+// rule that allows the request sets no budget.
+func TestHandler_Budget_DefaultsApplyWhereNoRuleBudgetMatches(t *testing.T) {
+	f := newBudgetFixture(t, 0, "")
 	port, stop := f.start(t, policy.RequestBudget{MaxRequests: 1, Window: "24h"})
 	defer stop()
 	resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
@@ -223,6 +225,7 @@ func TestHandler_Budget_DefaultsApplyPerActor(t *testing.T) {
 // TestGatewayNew_BudgetStateInUseFails verifies a second gateway on the same
 // state is refused rather than counting on its own.
 func TestGatewayNew_BudgetStateInUseFails(t *testing.T) {
+	defer gateway.SetBudgetOpenWait(100 * time.Millisecond)()
 	f := newBudgetFixture(t, 1, "1h")
 	_, stop := f.start(t)
 	defer stop()
@@ -300,4 +303,63 @@ func TestHandler_Budget_NilCounterPassesThrough(t *testing.T) {
 			t.Fatalf("request %d: 429 from a gateway with no budget configured", i+1)
 		}
 	}
+}
+
+// TestHandler_Budget_RuleBudgetReplacesDefaults checks that where a budgeted
+// rule matches, only the rule's limit counts: the default of 1 per day is not
+// added on top of the rule's 3 per hour.
+func TestHandler_Budget_RuleBudgetReplacesDefaults(t *testing.T) {
+	f := newBudgetFixture(t, 3, "1h")
+	port, stop := f.start(t, policy.RequestBudget{MaxRequests: 1, Window: "24h"})
+	defer stop()
+	for i := 0; i < 3; i++ {
+		resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests {
+			t.Fatalf("request %d: the default must not apply where the rule has a budget", i+1)
+		}
+	}
+	resp := doGatewayRequest(t, port, f.jwt, "/api/openrouter/chat.completion", "{}")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("rule budget not enforced: %d", resp.StatusCode)
+	}
+	assertBudgetReceipt(t, resp, 3, "1h")
+}
+
+// TestGatewayNew_RestartWaitsForTheOldGateway starts a second gateway on the
+// same state while the first is still shutting down; it must come up once the
+// first lets go, not fail.
+func TestGatewayNew_RestartWaitsForTheOldGateway(t *testing.T) {
+	f := newBudgetFixture(t, 1, "1h")
+	_, stopOld := f.start(t)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		stopOld()
+	}()
+	_, stopNew := f.start(t)
+	stopNew()
+}
+
+// TestGatewayStop_ReleasesBudgetsOfAServerThatNeverServed covers a gateway
+// that was built and then abandoned before Serve.
+func TestGatewayStop_ReleasesBudgetsOfAServerThatNeverServed(t *testing.T) {
+	defer gateway.SetBudgetOpenWait(50 * time.Millisecond)()
+	f := newBudgetFixture(t, 1, "1h")
+	opts := gateway.ServerOptions{
+		Bind: "127.0.0.1:0", SigningKey: f.key, TokenStorePath: f.storePath,
+		Env: budgetEnv(f.stateDir), PolicyPath: f.policy,
+	}
+	srv, err := gateway.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	srv, err = gateway.New(opts)
+	if err != nil {
+		t.Fatalf("budgets were not released: %v", err)
+	}
+	_ = srv.Stop()
 }

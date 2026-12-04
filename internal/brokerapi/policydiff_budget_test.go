@@ -21,6 +21,8 @@ func TestBudgetLoosened(t *testing.T) {
 		{"window lengthened is a lower rate", b(5, "1h"), b(5, "2h"), false},
 		{"unreadable window", b(5, "1h"), b(5, "x"), true},
 		{"same", b(5, "1h"), b(5, "60m"), false},
+		{"longer window, bigger burst, lower rate", b(5, "1h"), b(100, "24h"), true},
+		{"shorter window, smaller burst, lower rate", b(100, "24h"), b(5, "24h"), false},
 	} {
 		if got := budgetLoosened(tc.old, tc.new); got != tc.want {
 			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)

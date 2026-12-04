@@ -53,7 +53,7 @@ type BudgetCounter interface {
 }
 
 // BudgetDenialReceipt is the value-free receipt returned on budget denial.
-// actor_hmac contains the HMAC'd actor ID, never the raw ID.
+// actor_hmac is the HMAC of the actor under HashActor's key, never the raw ID.
 type BudgetDenialReceipt struct {
 	ActorHMAC         string `json:"actor_hmac"`
 	Capability        string `json:"capability"`

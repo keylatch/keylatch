@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -68,14 +69,31 @@ func openBudget(opts ServerOptions, p *policy.Policy) (budget.BudgetCounter, io.
 	if env == nil {
 		env = llmcontext.DefaultLookup
 	}
-	c, err := budget.Open(paths.GatewayBudgets(env), budget.Options{
+	c, err := openCounter(paths.GatewayBudgets(env), budget.Options{
 		Retention: slicesMax(windows),
+		Key:       budget.DeriveCounterKey(opts.SigningKey),
 		Logf:      log.Printf,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("gateway: %w", err)
 	}
 	return c, c, nil
+}
+
+// budgetOpenWait is how long a gateway waits for the previous one on the same
+// state to let go of its counters: a restart starts the new gateway while the
+// old one is still draining its last requests.
+var budgetOpenWait = 5 * time.Second
+
+func openCounter(dir string, opts budget.Options) (*budget.Counter, error) {
+	deadline := time.Now().Add(budgetOpenWait)
+	for {
+		c, err := budget.Open(dir, opts)
+		if err == nil || !errors.Is(err, budget.ErrInUse) || !time.Now().Before(deadline) {
+			return c, err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func slicesMax(ds []time.Duration) time.Duration {
@@ -86,19 +104,20 @@ func slicesMax(ds []time.Duration) time.Duration {
 	return m
 }
 
-// budgetLimits are the limits one request counts against: the budget of the
-// rule that allowed it, counted per actor and connection, and each
-// operator-wide default, counted per actor across connections.
+// budgetLimits are the limits one request counts against. A budget on the
+// rule that allowed the request applies, per actor and connection, and
+// replaces the operator-wide defaults for that actor and connection. Where no
+// budgeted rule matched, each default applies per actor across connections.
 func (s *Server) budgetLimits(actor, connection string, d enforce.Decision) []budget.Limit {
-	var limits []budget.Limit
 	if d.Budget != nil && d.RuleID != "" {
 		if w, err := d.Budget.WindowDuration(); err == nil {
-			limits = append(limits, budget.Limit{
+			return []budget.Limit{{
 				Key: budget.Key{Actor: actor, Connection: connection, Rule: d.RuleID},
 				Max: d.Budget.MaxRequests, Window: w,
-			})
+			}}
 		}
 	}
+	var limits []budget.Limit
 	for _, b := range s.opts.DefaultBudgets {
 		if w, err := b.WindowDuration(); err == nil {
 			limits = append(limits, budget.Limit{

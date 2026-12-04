@@ -581,8 +581,9 @@ func compareRule(f *findings, name string, o, n policy.Rule) {
 }
 
 // budgetLoosened is true when n lets more requests through than o: it removes
-// the budget or raises the rate max_requests per window. A budget that cannot
-// be read counts as loosened.
+// the budget, raises the rate, or raises the requests allowed in one window (a
+// longer window with a larger count has a lower rate but a bigger burst). A
+// budget that cannot be read counts as loosened.
 func budgetLoosened(o, n *policy.RequestBudget) bool {
 	if o == nil {
 		return false
@@ -595,5 +596,5 @@ func budgetLoosened(o, n *policy.RequestBudget) bool {
 	if oerr != nil || nerr != nil {
 		return true
 	}
-	return float64(n.MaxRequests)/nw.Seconds() > float64(o.MaxRequests)/ow.Seconds()
+	return n.MaxRequests > o.MaxRequests || float64(n.MaxRequests)/nw.Seconds() > float64(o.MaxRequests)/ow.Seconds()
 }

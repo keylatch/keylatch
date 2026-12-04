@@ -397,7 +397,10 @@ func newGatewayUpCmd() *cobra.Command {
 			// Operator-wide request budgets, per actor, kept with the gateway's
 			// state so a restart does not reset them (0 = disabled). Budgets a
 			// policy rule carries are read from the policy by the gateway.
-			defaultBudgets := defaultRequestBudgets(budgetPerHour, budgetPerDay)
+			defaultBudgets, budgetErr := defaultRequestBudgets(budgetPerHour, budgetPerDay)
+			if budgetErr != nil {
+				return NewUsageError("gateway up: %v", budgetErr)
+			}
 
 			// Unattended backend access: export sealed credentials before the
 			// backend is selected. A failed check does not stop the gateway, so a
@@ -518,6 +521,9 @@ func newGatewayUpCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("gateway up: %w", err)
 			}
+			// Every way out from here releases the budget counters, including
+			// those taken before Serve runs.
+			defer func() { _ = srv.Stop() }()
 
 			// Write PID file atomically (write-to-tmp then rename) so the
 			// parent's poll loop sees a complete file or nothing at all.
@@ -549,8 +555,8 @@ func newGatewayUpCmd() *cobra.Command {
 	cmd.Flags().IntVar(&port, "port", 7878, "port to listen on")
 	cmd.Flags().BoolVar(&detach, "detach", false, "run gateway as a background process")
 	cmd.Flags().BoolVar(&unsafeBindAll, "unsafe-bind-all", false, "allow non-loopback bind (non-LLM sessions only)")
-	cmd.Flags().Float64Var(&budgetPerHour, "budget-per-hour", 0, "most requests one actor may make through the gateway in any hour, kept across restarts; policy rules can set their own per-connection budget (0 = no default)")
-	cmd.Flags().Float64Var(&budgetPerDay, "budget-per-day", 0, "most requests one actor may make through the gateway in any 24 hours, kept across restarts; policy rules can set their own per-connection budget (0 = no default)")
+	cmd.Flags().Float64Var(&budgetPerHour, "budget-per-hour", 0, "default budget: most requests one actor may make through the gateway in any hour, across all connections; kept across restarts; applies only where no policy rule with a budget matches the request, since a rule's budget replaces it (0 = none)")
+	cmd.Flags().Float64Var(&budgetPerDay, "budget-per-day", 0, "default budget: most requests one actor may make through the gateway in any 24 hours, across all connections; kept across restarts; applies only where no policy rule with a budget matches the request, since a rule's budget replaces it (0 = none)")
 	cmd.Flags().BoolVar(&noAudit, "no-audit", false, "start without an audit log (needs a human at the terminal; foreground only)")
 	cmd.Flags().StringArrayVar(&backendCreds, "backend-credential", nil, "<cred-name>=<ENV_VAR>, repeatable: export the systemd credential <cred-name> from $CREDENTIALS_DIRECTORY as ENV_VAR (a variable a backend reads a secret from) before the backend opens")
 	cmd.Flags().StringArrayVar(&proxyListens, "proxy-listen", nil, "GitHub-injecting CONNECT proxy as <ip:port>=<github-app connection>, repeatable (one listener per installation); needs a matching proxy.github entry in the operator config")
@@ -843,15 +849,26 @@ func newGatewayLogsCmd() *cobra.Command {
 	return cmd
 }
 
+// maxDefaultBudget bounds --budget-per-hour and --budget-per-day to a count
+// a request budget can hold.
+const maxDefaultBudget = 1e9
+
 // defaultRequestBudgets turns --budget-per-hour and --budget-per-day into
 // request budgets; a value that is not a whole number of requests rounds up.
-func defaultRequestBudgets(perHour, perDay float64) []policy.RequestBudget {
+// Zero means no default; a negative, NaN or infinite value is an error.
+func defaultRequestBudgets(perHour, perDay float64) ([]policy.RequestBudget, error) {
 	var out []policy.RequestBudget
-	if perHour > 0 {
-		out = append(out, policy.RequestBudget{MaxRequests: int(math.Ceil(perHour)), Window: "1h"})
+	for _, f := range []struct {
+		name   string
+		value  float64
+		window string
+	}{{"--budget-per-hour", perHour, "1h"}, {"--budget-per-day", perDay, "24h"}} {
+		if math.IsNaN(f.value) || f.value < 0 || f.value > maxDefaultBudget {
+			return nil, fmt.Errorf("%s must be a number from 0 to %g, got %g", f.name, maxDefaultBudget, f.value)
+		}
+		if f.value > 0 {
+			out = append(out, policy.RequestBudget{MaxRequests: int(math.Ceil(f.value)), Window: f.window})
+		}
 	}
-	if perDay > 0 {
-		out = append(out, policy.RequestBudget{MaxRequests: int(math.Ceil(perDay)), Window: "24h"})
-	}
-	return out
+	return out, nil
 }

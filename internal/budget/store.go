@@ -3,10 +3,12 @@ package budget
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,19 +20,34 @@ import (
 const (
 	logName  = "requests.log"
 	lockName = "requests.lock"
+	tmpGlob  = logName + ".tmp-*"
 
 	// minCompactLines is how long the log grows before it is first rewritten.
 	minCompactLines = 4096
+	// compactRetry is how long a failed compaction waits before trying again.
+	compactRetry = time.Minute
+	// maxSkew is how far ahead of the clock a recorded request may be before
+	// the record is taken for damage.
+	maxSkew = time.Minute
+
+	idBytes = 12
 )
 
-// ErrClosed is returned by a counter that has been closed.
-var ErrClosed = errors.New("budget: counter is closed")
+var (
+	// ErrClosed is returned by a counter that has been closed.
+	ErrClosed = errors.New("budget: counter is closed")
+	// ErrInUse is returned by Open when another process holds the directory.
+	ErrInUse = errors.New("budget: state directory is in use by another keylatch process")
+)
 
 // Options configures Open.
 type Options struct {
 	// Retention is how long a request stays in the log: the longest window of
 	// any limit that will be checked. It must be positive.
 	Retention time.Duration
+	// Key names counters in the log (see DeriveCounterKey), so the log never
+	// holds an actor or connection name.
+	Key []byte
 	// Logf receives warnings, such as unreadable records skipped at load. Nil
 	// discards them.
 	Logf func(format string, args ...any)
@@ -41,23 +58,45 @@ type Options struct {
 // Counter counts requests in exact sliding windows and persists every accepted
 // request, so a restart does not forget them.
 //
+// Windows are measured on the wall clock, because the log must mean the same
+// thing after a restart: a clock set back makes recorded requests last longer,
+// and one set forward makes them expire early.
+//
 // The state is an append-only log of accepted requests, one line each, in a
-// directory only its owner can use. It is rewritten without expired requests
-// when it is opened, closed, and whenever it has grown to twice its live size.
-// A second process cannot open the same directory while one holds it.
+// directory only its owner can use. A request is appended with one write and
+// no fsync: a crash of the process loses nothing, and a loss of power may lose
+// the last few requests. The log is rewritten without expired requests when it
+// is opened and closed, when it has doubled since the last rewrite, and once
+// per retention period, through a temporary file and an atomic rename. A
+// second process cannot open the same directory while one holds it.
 type Counter struct {
 	mu        sync.Mutex
 	dir       string
 	retention time.Duration
+	key       []byte
 	logf      func(string, ...any)
 	now       func() time.Time
+	// createTemp makes the temporary file of a rewrite; tests replace it.
+	createTemp func(dir, pattern string) (*os.File, error)
 
-	lock   *os.File
+	lock *os.File
+	// file is written at offset size, not in append mode, so a write that was
+	// cut short can be truncated away on every platform.
 	file   *os.File
 	size   int64
-	lines  int
 	failed error
 	closed bool
+
+	// lines is the number of lines in the log, baseLines what it held after the
+	// last rewrite.
+	lines, baseLines int
+	lastCompactMs    int64
+	nextCompactMs    int64
+	// While a rewrite writes its temporary file outside the lock, compacting is
+	// set and the lines appended meanwhile are kept in pending.
+	compacting   bool
+	pending      []byte
+	pendingLines int
 
 	// requests holds, per limit, the unix-millisecond times of the counted
 	// requests, oldest first.
@@ -72,11 +111,13 @@ func Open(dir string, opts Options) (*Counter, error) {
 		return nil, errors.New("budget: retention must be positive")
 	}
 	c := &Counter{
-		dir:       dir,
-		retention: opts.Retention,
-		logf:      opts.Logf,
-		now:       opts.Now,
-		requests:  map[string][]int64{},
+		dir:        dir,
+		retention:  opts.Retention,
+		key:        opts.Key,
+		logf:       opts.Logf,
+		now:        opts.Now,
+		createTemp: os.CreateTemp,
+		requests:   map[string][]int64{},
 	}
 	if c.logf == nil {
 		c.logf = func(string, ...any) {}
@@ -90,7 +131,7 @@ func Open(dir string, opts Options) (*Counter, error) {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory needs its execute bit; 0700 is owner-only
 		return nil, fmt.Errorf("budget: secure state directory: %w", err)
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, lockName), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: a fixed name under the operator's state directory
+	lock, err := os.OpenFile(filepath.Join(dir, lockName), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: a fixed name under the state directory
 	if err != nil {
 		return nil, fmt.Errorf("budget: open lock: %w", err)
 	}
@@ -100,9 +141,18 @@ func Open(dir string, opts Options) (*Counter, error) {
 		if err != nil {
 			return nil, fmt.Errorf("budget: lock %s: %w", dir, err)
 		}
-		return nil, fmt.Errorf("budget: %s is in use by another keylatch process; only one gateway may keep request budgets in one state directory", dir)
+		return nil, fmt.Errorf("%w (%s): only one gateway may keep request budgets in one state directory", ErrInUse, dir)
 	}
 	c.lock = lock
+	// Only the lock holder owns temporary files, so any that remain are from a
+	// rewrite a crash cut short.
+	if stale, _ := filepath.Glob(filepath.Join(dir, tmpGlob)); len(stale) > 0 {
+		for _, f := range stale {
+			_ = os.Remove(f)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if err := c.load(); err != nil {
 		_ = lock.Close()
 		return nil, err
@@ -113,11 +163,13 @@ func Open(dir string, opts Options) (*Counter, error) {
 // load reads the log, keeping every record it can read, and rewrites it clean.
 func (c *Counter) load() error {
 	path := filepath.Join(c.dir, logName)
-	data, err := os.ReadFile(path) //nolint:gosec // G304: a fixed name under the operator's state directory
+	data, err := os.ReadFile(path) //nolint:gosec // G304: a fixed name under the state directory
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("budget: read %s: %w", path, err)
 	}
-	cutoff := c.now().UnixMilli() - c.retention.Milliseconds()
+	nowMs := c.now().UnixMilli()
+	cutoff := nowMs - c.retention.Milliseconds()
+	latest := nowMs + maxSkew.Milliseconds()
 	bad := 0
 	// Only a newline-terminated line was written whole; what follows the last
 	// newline is a write that was cut short.
@@ -125,7 +177,7 @@ func (c *Counter) load() error {
 	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
 		complete = data[:i+1]
 	}
-	if tail := len(data) - len(complete); tail > 0 {
+	if len(data) > len(complete) {
 		bad++
 	}
 	for _, line := range bytes.Split(complete, []byte{'\n'}) {
@@ -133,7 +185,7 @@ func (c *Counter) load() error {
 			continue
 		}
 		id, ts, ok := parseRecord(line)
-		if !ok {
+		if !ok || ts > latest {
 			bad++
 			continue
 		}
@@ -147,6 +199,7 @@ func (c *Counter) load() error {
 	if bad > 0 {
 		c.logf("budget: skipped %d unreadable record(s) in %s; the readable ones were kept", bad, path)
 	}
+	c.lastCompactMs = nowMs
 	return c.compactLocked()
 }
 
@@ -167,12 +220,10 @@ func parseRecord(line []byte) (id string, ts int64, ok bool) {
 	return string(line[:sep]), ts, true
 }
 
-const idBytes = 12
-
 // idOf names a limit in the log: the key and the window, so a rule whose
 // window changes starts counting afresh instead of mixing two windows.
-func idOf(l Limit) string {
-	h := sha256.New()
+func (c *Counter) idOf(l Limit) string {
+	h := hmac.New(sha256.New, c.key)
 	for _, f := range []string{l.Key.Actor, l.Key.Connection, l.Key.Rule, l.Window.String()} {
 		_, _ = h.Write([]byte(strconv.Itoa(len(f)) + ":" + f))
 	}
@@ -183,12 +234,20 @@ func idOf(l Limit) string {
 // refuses it: a request that is not on disk would be forgotten by a restart.
 func (c *Counter) CheckAndRecord(_ context.Context, limits ...Limit) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	rewrite, err := c.checkLocked(limits)
+	c.mu.Unlock()
+	if rewrite {
+		c.compact()
+	}
+	return err
+}
+
+func (c *Counter) checkLocked(limits []Limit) (rewrite bool, err error) {
 	if c.closed {
-		return ErrClosed
+		return false, ErrClosed
 	}
 	if c.failed != nil {
-		return c.failed
+		return false, c.failed
 	}
 	nowMs := c.now().UnixMilli()
 
@@ -198,9 +257,12 @@ func (c *Counter) CheckAndRecord(_ context.Context, limits ...Limit) error {
 	)
 	for _, l := range limits {
 		if l.Max <= 0 || l.Window < time.Millisecond {
-			return fmt.Errorf("budget: invalid limit %d per %s", l.Max, l.Window)
+			return false, fmt.Errorf("budget: invalid limit %d per %s", l.Max, l.Window)
 		}
-		id := idOf(l)
+		if l.Window > c.retention {
+			return false, fmt.Errorf("budget: window %s is longer than the %s the counter keeps requests", l.Window, c.retention)
+		}
+		id := c.idOf(l)
 		if slices.Contains(ids, id) {
 			continue
 		}
@@ -216,15 +278,16 @@ func (c *Counter) CheckAndRecord(_ context.Context, limits ...Limit) error {
 			continue
 		}
 		// The request that frees a slot is the one that leaves the window
-		// first of those over the limit.
-		wait := time.Duration(s[len(s)-l.Max]+windowMs-nowMs) * time.Millisecond
-		wait = max(time.Second, (wait+time.Second-1)/time.Second*time.Second)
-		if denial == nil || wait > denial.RetryAfter {
+		// first of those over the limit. A record from a clock that has since
+		// moved can look further away than the window; never report more.
+		waitMs := min(max(s[len(s)-l.Max]+windowMs-nowMs, 1), windowMs)
+		secs := min(max((waitMs+999)/1000, 1), math.MaxInt64/int64(time.Second))
+		if wait := time.Duration(secs) * time.Second; denial == nil || wait > denial.RetryAfter {
 			denial = &ExceededError{Limit: l, RetryAfter: wait}
 		}
 	}
 	if denial != nil {
-		return denial
+		return false, denial
 	}
 
 	stamps := make([]int64, len(ids))
@@ -238,31 +301,32 @@ func (c *Counter) CheckAndRecord(_ context.Context, limits ...Limit) error {
 		buf.WriteString(id + " " + strconv.FormatInt(ts, 10) + "\n")
 	}
 	if err := c.appendLocked(buf.Bytes()); err != nil {
-		return err
+		return false, err
 	}
 	for i, id := range ids {
 		c.requests[id] = append(c.requests[id], stamps[i])
 	}
 	c.lines += len(ids)
-	if c.lines >= minCompactLines && c.lines >= 2*c.liveLocked() {
-		if err := c.compactLocked(); err != nil {
-			c.logf("budget: compact request log: %v", err)
-		}
+	if c.compacting {
+		c.pending = append(c.pending, buf.Bytes()...)
+		c.pendingLines += len(ids)
 	}
-	return nil
+	return c.rewriteDueLocked(nowMs), nil
 }
 
-func (c *Counter) liveLocked() int {
-	n := 0
-	for _, s := range c.requests {
-		n += len(s)
+func (c *Counter) rewriteDueLocked(nowMs int64) bool {
+	if c.compacting || nowMs < c.nextCompactMs {
+		return false
 	}
-	return n
+	return c.lines >= max(minCompactLines, 2*c.baseLines) || nowMs-c.lastCompactMs >= c.retention.Milliseconds()
 }
 
-// appendLocked writes b to the log whole or not at all.
+// appendLocked writes b to the end of the log whole or not at all.
 func (c *Counter) appendLocked(b []byte) error {
-	n, err := c.file.Write(b)
+	if err := c.ensureFileLocked(); err != nil {
+		return err
+	}
+	n, err := c.file.WriteAt(b, c.size)
 	if err == nil && n == len(b) {
 		c.size += int64(n)
 		return nil
@@ -278,13 +342,31 @@ func (c *Counter) appendLocked(b []byte) error {
 	return fmt.Errorf("budget: record request: %w", err)
 }
 
-// compactLocked rewrites the log with only the requests still inside the
-// retention period, through a temporary file and a rename so a crash leaves
-// either the old log or the new one.
-func (c *Counter) compactLocked() error {
+// ensureFileLocked opens the log for writing when it is not open.
+func (c *Counter) ensureFileLocked() error {
+	if c.file != nil {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Join(c.dir, logName), os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: a fixed name under the state directory
+	if err != nil {
+		c.failed = fmt.Errorf("budget: open request log: %w", err)
+		return c.failed
+	}
+	st, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		c.failed = fmt.Errorf("budget: stat request log: %w", err)
+		return c.failed
+	}
+	c.file, c.size = f, st.Size()
+	return nil
+}
+
+// snapshotLocked prunes what has left the retention period and returns the
+// log a rewrite would hold.
+func (c *Counter) snapshotLocked() (data []byte, lines int) {
 	cutoff := c.now().UnixMilli() - c.retention.Milliseconds()
 	var buf bytes.Buffer
-	lines := 0
 	for id, s := range c.requests {
 		i, _ := slices.BinarySearch(s, cutoff+1)
 		s = s[i:]
@@ -298,54 +380,118 @@ func (c *Counter) compactLocked() error {
 			lines++
 		}
 	}
-	path := filepath.Join(c.dir, logName)
-	tmp, err := os.CreateTemp(c.dir, logName+".tmp-*")
+	return buf.Bytes(), lines
+}
+
+// writeTemp writes data to a new temporary file in the state directory and
+// makes it durable.
+func (c *Counter) writeTemp(data []byte) (string, error) {
+	tmp, err := c.createTemp(c.dir, tmpGlob)
 	if err != nil {
-		return c.reopenAfter(fmt.Errorf("budget: create temporary log: %w", err))
+		return "", fmt.Errorf("budget: create temporary log: %w", err)
 	}
-	tmpName := tmp.Name()
-	_, werr := tmp.Write(buf.Bytes())
-	if werr == nil {
-		werr = tmp.Sync()
+	name := tmp.Name()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync()
 	}
-	if cerr := tmp.Close(); werr == nil {
-		werr = cerr
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
 	}
-	if werr == nil {
-		werr = os.Chmod(tmpName, 0o600)
+	if err == nil {
+		err = os.Chmod(name, 0o600)
 	}
-	if werr != nil {
-		_ = os.Remove(tmpName)
-		return c.reopenAfter(fmt.Errorf("budget: write temporary log: %w", werr))
+	if err != nil {
+		_ = os.Remove(name)
+		return "", fmt.Errorf("budget: write temporary log: %w", err)
+	}
+	return name, nil
+}
+
+// swapLocked replaces the log with the temporary file, after adding to it the
+// lines appended since it was written. The old log stays in place, open, when
+// anything fails.
+func (c *Counter) swapLocked(tmpName string, pending []byte, lines int) error {
+	if len(pending) > 0 {
+		f, err := os.OpenFile(tmpName, os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304: the temporary file just made
+		if err == nil {
+			_, err = f.Write(pending)
+			if err == nil {
+				err = f.Sync()
+			}
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err != nil {
+			_ = os.Remove(tmpName)
+			return fmt.Errorf("budget: write temporary log: %w", err)
+		}
 	}
 	// Windows cannot replace a file that is open.
 	if c.file != nil {
 		_ = c.file.Close()
 		c.file = nil
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	err := os.Rename(tmpName, filepath.Join(c.dir, logName))
+	if err != nil {
 		_ = os.Remove(tmpName)
-		return c.reopenAfter(fmt.Errorf("budget: replace request log: %w", err))
+		return errors.Join(fmt.Errorf("budget: replace request log: %w", err), c.ensureFileLocked())
 	}
-	c.lines = lines
-	return c.reopenAfter(nil)
+	err = syncDir(c.dir)
+	c.lines, c.baseLines = lines, lines
+	c.lastCompactMs = c.now().UnixMilli()
+	if oerr := c.ensureFileLocked(); oerr != nil {
+		return oerr
+	}
+	if err != nil {
+		return fmt.Errorf("budget: sync state directory: %w", err)
+	}
+	return nil
 }
 
-// reopenAfter reopens the log for appending, returning first when it is set.
-func (c *Counter) reopenAfter(first error) error {
-	f, err := os.OpenFile(filepath.Join(c.dir, logName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+// compactLocked rewrites the log under the lock; used when it is opened and
+// closed, when nothing else is waiting.
+func (c *Counter) compactLocked() error {
+	data, lines := c.snapshotLocked()
+	name, err := c.writeTemp(data)
 	if err != nil {
-		c.failed = fmt.Errorf("budget: open request log: %w", err)
-		return errors.Join(first, c.failed)
+		return errors.Join(err, c.ensureFileLocked())
 	}
-	st, err := f.Stat()
+	return c.swapLocked(name, nil, lines)
+}
+
+// compact rewrites the log while requests carry on: the temporary file is
+// written without the lock, so the lock is held only to snapshot and to swap.
+// A failure is logged and retried after compactRetry; the log it leaves is
+// still whole.
+func (c *Counter) compact() {
+	c.mu.Lock()
+	if c.closed || c.failed != nil || c.compacting {
+		c.mu.Unlock()
+		return
+	}
+	c.compacting, c.pending, c.pendingLines = true, nil, 0
+	data, lines := c.snapshotLocked()
+	c.mu.Unlock()
+
+	name, err := c.writeTemp(data)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	pending, pendingLines := c.pending, c.pendingLines
+	c.compacting, c.pending, c.pendingLines = false, nil, 0
+	if err == nil && c.closed {
+		_ = os.Remove(name)
+		return
+	}
+	if err == nil {
+		err = c.swapLocked(name, pending, lines+pendingLines)
+	}
 	if err != nil {
-		_ = f.Close()
-		c.failed = fmt.Errorf("budget: stat request log: %w", err)
-		return errors.Join(first, c.failed)
+		c.nextCompactMs = c.now().UnixMilli() + compactRetry.Milliseconds()
+		c.logf("budget: compact request log: %v", err)
 	}
-	c.file, c.size = f, st.Size()
-	return first
 }
 
 // Close writes the compacted log and releases the directory. It is safe to

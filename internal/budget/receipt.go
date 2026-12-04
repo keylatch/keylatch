@@ -15,6 +15,18 @@ func DeriveActorHashKey(signingKey []byte) []byte {
 	return h.Sum(nil)
 }
 
+// DeriveCounterKey derives the key that names counters in the persisted log, a
+// sibling of DeriveActorHashKey under another label, so the log never holds an
+// actor, connection or rule name in the clear. The key comes from the gateway
+// signing key: if that key changes, the counts kept under the old one are
+// orphaned and every budget starts empty, which is acceptable because a new
+// signing key also invalidates every token.
+func DeriveCounterKey(signingKey []byte) []byte {
+	h := hmac.New(sha256.New, signingKey)
+	h.Write([]byte("keylatch-budget-counter-v1"))
+	return h.Sum(nil)
+}
+
 // HashActor returns a truncated HMAC-SHA256 hex digest of actor under key,
 // from DeriveActorHashKey, so receipts are keyed per deployment.
 func HashActor(key []byte, actor string) string {

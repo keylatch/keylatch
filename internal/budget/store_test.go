@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+var testKey = []byte("test counter key")
+
 type fakeClock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -35,7 +37,7 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 func openAt(t *testing.T, dir string, clock *fakeClock, logf func(string, ...any)) *Counter {
 	t.Helper()
-	c, err := Open(dir, Options{Retention: 24 * time.Hour, Now: clock.Now, Logf: logf})
+	c, err := Open(dir, Options{Retention: 24 * time.Hour, Now: clock.Now, Logf: logf, Key: testKey})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
