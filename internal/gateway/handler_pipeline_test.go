@@ -65,7 +65,7 @@ type scHarness struct {
 	respond  func(*http.Request) (*http.Response, error)
 }
 
-func scNewHarness(t *testing.T, vault VaultReader) *scHarness {
+func scNewHarness(t testing.TB, vault VaultReader) *scHarness {
 	t.Helper()
 	if vault == nil {
 		vault = &scVault{values: map[string][]byte{"default/ai/openai/api_key": scFakeCredential()}}
@@ -139,7 +139,7 @@ func (h *scHarness) route(t *testing.T) *route.Route {
 	return rt
 }
 
-func (h *scHarness) mint(t *testing.T, mutate func(*token.TokenSpec)) string {
+func (h *scHarness) mint(t testing.TB, mutate func(*token.TokenSpec)) string {
 	t.Helper()
 	spec := token.TokenSpec{
 		Actor:        "agent-a",

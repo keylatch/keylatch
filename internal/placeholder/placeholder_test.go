@@ -102,7 +102,7 @@ func (u *upstreamFake) requests() []seen {
 	return append([]seen(nil), u.reqs...)
 }
 
-func selfSigned(t *testing.T, names ...string) tls.Certificate {
+func selfSigned(t testing.TB, names ...string) tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -126,7 +126,7 @@ func selfSigned(t *testing.T, names ...string) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
-func newUpstream(t *testing.T) *upstreamFake {
+func newUpstream(t testing.TB) *upstreamFake {
 	t.Helper()
 	u := &upstreamFake{}
 	cert := selfSigned(t, "api.stripe.com", "files.stripe.com", "other.stripe.com", "api.github.com", "github.com", "registry.npmjs.org", "upload.pypi.org", "crates.io", "index.crates.io")
@@ -167,8 +167,8 @@ func stripeTemplate() registry.ConnectionTemplate {
 }
 
 type harness struct {
-	t     *testing.T
-	mgr   *Manager
+	t     testing.TB
+	mgr  *Manager
 	sess  *Session
 	up    *upstreamFake
 	audit *memAudit
@@ -178,7 +178,7 @@ type harness struct {
 
 type option func(*Config, *OpenRequest)
 
-func newHarness(t *testing.T, opts ...option) *harness {
+func newHarness(t testing.TB, opts ...option) *harness {
 	t.Helper()
 	h := &harness{t: t, up: newUpstream(t), audit: &memAudit{}, res: &staticResolver{vals: map[string]string{"secret_key": realSecret}}}
 	cfg := Config{Resolver: h.res, Audit: h.audit, Upstream: Upstream{

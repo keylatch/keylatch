@@ -48,7 +48,7 @@ type sdkUpstream struct {
 	reqs []recordedRequest
 }
 
-func newSDKUpstream(t *testing.T) *sdkUpstream {
+func newSDKUpstream(t testing.TB) *sdkUpstream {
 	t.Helper()
 	u := &sdkUpstream{}
 	u.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +87,7 @@ type sdkGateway struct {
 	addr string
 }
 
-func newSDKGateway(t *testing.T, up *sdkUpstream) *sdkGateway {
+func newSDKGateway(t testing.TB, up *sdkUpstream) *sdkGateway {
 	t.Helper()
 	vault := &scVault{values: map[string][]byte{
 		"default/ai/openai/api_key":     []byte(sdkOpenAIKey),
@@ -123,7 +123,7 @@ func (g *sdkGateway) capsFor(provider string) []string {
 	return caps
 }
 
-func (g *sdkGateway) session(t *testing.T, provider string) string {
+func (g *sdkGateway) session(t testing.TB, provider string) string {
 	t.Helper()
 	return g.h.mint(t, func(s *token.TokenSpec) { s.Capabilities = g.capsFor(provider) })
 }
