@@ -22,13 +22,30 @@ fn sidecar_status(status: tauri::State<'_, sidecar::StatusCell>) -> sidecar::Sta
     status.get()
 }
 
+/// Starts the daemon again after a final failure, with a fresh recovery budget. It does nothing
+/// unless the status is "failed", so a stray call cannot disturb a start in progress.
+#[tauri::command]
+fn sidecar_retry(
+    app: tauri::AppHandle,
+    status: tauri::State<'_, sidecar::StatusCell>,
+) -> Result<(), String> {
+    if status.get().state != "failed" {
+        return Ok(());
+    }
+    let runtime = app
+        .try_state::<Mutex<desktop_runtime::DesktopRuntime>>()
+        .ok_or("the keylatch daemon cannot be started from this window")?;
+    runtime.lock().unwrap().retry();
+    Ok(())
+}
+
 pub fn run() {
-    // Step 1: Register panic hook with redaction.
+    // Register the panic hook with redaction.
     // This MUST be the very first statement.
     register_panic_hook();
 
     let app = tauri::Builder::default()
-        // Step 3: single-instance plugin.
+        // Single-instance plugin.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if is_llm_session() {
                 return;
@@ -54,7 +71,7 @@ pub fn run() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![sidecar_status])
+        .invoke_handler(tauri::generate_handler![sidecar_status, sidecar_retry])
         .setup(|app| {
             // IsLLMSession() MUST be the absolute first statement in setup.
             if is_llm_session() {
@@ -67,7 +84,7 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION")
             );
 
-            // Step 5: prepare the private app directory the sidecar's IPC socket lives in.
+            // Prepare the private app directory the sidecar's IPC socket lives in.
             let app_dir = app
                 .path()
                 .app_data_dir()
@@ -119,7 +136,7 @@ pub fn run() {
                 }
             };
 
-            // Step 6a-ext: Wire TrayController and NotifierImpl.
+            // Wire the tray controller and the notifier.
             let tray_ctrl_opt = tray::TrayController::new(app.handle().clone())
                 .map(Arc::new)
                 .map_err(|e| {
@@ -128,12 +145,12 @@ pub fn run() {
                 .ok();
             let notifier = Arc::new(notify::NotifierImpl::new(app.handle().clone()));
 
-            // Step 6b: Wire WebView host and NavigationGuard. No sidecar origin is allowed
+            // Wire the WebView host and the navigation guard. No sidecar origin is allowed
             // until the supervisor has one.
             let webview_host = Arc::new(webview::WebViewHost::new(0));
             let nav_guard = Arc::new(webview::NavigationGuard::new(webview_host.clone()));
 
-            // Step 6c: Wire DesktopSession. The connection exists once the sidecar is ready.
+            // The active connection exists once the sidecar is ready.
             let active: desktop_runtime::ActiveConnection = Arc::new(Mutex::new(None));
             let active_for_load = active.clone();
 

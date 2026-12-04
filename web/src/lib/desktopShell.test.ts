@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const tauri = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), relaunch: vi.fn() }))
+const tauri = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen }))
-vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: tauri.relaunch }))
 
-import { isBundledStartPage, readSidecarStatus, restartApp, watchSidecarStatus } from './desktopShell'
+import { isBundledStartPage, readSidecarStatus, retrySidecar, watchSidecarStatus } from './desktopShell'
 
 beforeEach(() => vi.resetAllMocks())
 afterEach(() => vi.resetAllMocks())
@@ -43,9 +42,9 @@ describe('the shell channel', () => {
     expect(unlisten).toBe(stop)
   })
 
-  it('restarts the app with the process plugin', async () => {
-    tauri.relaunch.mockResolvedValue(undefined)
-    await restartApp()
-    expect(tauri.relaunch).toHaveBeenCalledOnce()
+  it('asks for a retry with the sidecar_retry command', async () => {
+    tauri.invoke.mockResolvedValue(undefined)
+    await retrySidecar()
+    expect(tauri.invoke).toHaveBeenCalledWith('sidecar_retry')
   })
 })

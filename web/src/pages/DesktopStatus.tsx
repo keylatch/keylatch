@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Loading } from '@/components/state'
 import {
   readSidecarStatus,
-  restartApp,
+  retrySidecar,
   watchSidecarStatus,
   type SidecarStatus,
 } from '@/lib/desktopShell'
@@ -16,7 +16,7 @@ const UNREADABLE: SidecarStatus = {
 /** What the window shows while the keylatch daemon starts, and why when it cannot. */
 export function DesktopStatus() {
   const [status, setStatus] = useState<SidecarStatus>({ state: 'starting' })
-  const [restartError, setRestartError] = useState(false)
+  const [retryError, setRetryError] = useState(false)
   const heardEvent = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
 
@@ -50,9 +50,9 @@ export function DesktopStatus() {
     if (failed) heading.current?.focus()
   }, [failed])
 
-  const restart = () => {
-    setRestartError(false)
-    restartApp().catch(() => setRestartError(true))
+  const retry = () => {
+    setRetryError(false)
+    retrySidecar().catch(() => setRetryError(true))
   }
 
   if (!failed) {
@@ -83,18 +83,26 @@ export function DesktopStatus() {
           {status.reason ?? 'The keylatch daemon is not running.'}
         </p>
         <p className="text-sm text-muted-foreground">
-          Restart Keylatch to try again. If it keeps failing, run <code className="font-mono">keylatch doctor</code> in a
-          terminal.
+          {status.state === 'stopped' ? (
+            'Close Keylatch and open it again.'
+          ) : (
+            <>
+              Try again to start the daemon. If it keeps failing, run <code className="font-mono">keylatch doctor</code> in a
+              terminal.
+            </>
+          )}
         </p>
-        {restartError && (
+        {retryError && (
           <p className="text-sm text-destructive">
-            Keylatch could not restart itself. Close the app and open it again.
+            Keylatch could not start the daemon again. Close the app and open it again.
           </p>
         )}
       </div>
-      <Button type="button" onClick={restart}>
-        Restart Keylatch
-      </Button>
+      {status.state === 'failed' && (
+        <Button type="button" onClick={retry}>
+          Try again
+        </Button>
+      )}
     </main>
   )
 }

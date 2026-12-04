@@ -60,6 +60,12 @@ impl WebViewHost {
     /// Allowed: http://127.0.0.1:<active_port>/* and bundled assets.
     /// Blocked: everything else.
     pub fn evaluate_navigation(&self, url: &str) -> NavigationPolicy {
+        self.evaluate_for(url, cfg!(windows))
+    }
+
+    /// The policy for a platform. Only Windows serves the bundled pages from
+    /// `http://tauri.localhost`, so that origin is allowed there and nowhere else.
+    fn evaluate_for(&self, url: &str, windows: bool) -> NavigationPolicy {
         // Allow the bundled static error page.
         if url.starts_with("tauri://localhost/error.html") {
             return NavigationPolicy::Allow;
@@ -75,7 +81,8 @@ impl WebViewHost {
                 reason: "malformed URL",
             },
             Ok(parsed) => {
-                if parsed.scheme() == "http"
+                if windows
+                    && parsed.scheme() == "http"
                     && parsed.host_str() == Some("tauri.localhost")
                     && matches!(parsed.path(), "/" | "/index.html" | "/error.html")
                     && parsed.port().is_none()
@@ -199,28 +206,69 @@ mod tests {
         );
     }
 
+    const WINDOWS_ONLY: [&str; 3] = [
+        "http://tauri.localhost/index.html",
+        "http://tauri.localhost/",
+        "http://tauri.localhost/error.html",
+    ];
+
     #[test]
-    fn the_status_page_is_allowed_on_every_platform_and_only_that_page() {
+    fn the_tauri_localhost_origin_is_allowed_on_windows_only() {
         let h = host(0);
-        for url in [
-            "tauri://localhost/index.html",
-            "http://tauri.localhost/index.html",
-            "http://tauri.localhost/",
-            "http://tauri.localhost/error.html",
-        ] {
-            assert_eq!(h.evaluate_navigation(url), NavigationPolicy::Allow, "{url}");
+        for url in WINDOWS_ONLY {
+            assert_eq!(h.evaluate_for(url, true), NavigationPolicy::Allow, "{url}");
+            assert!(
+                matches!(h.evaluate_for(url, false), NavigationPolicy::Block { .. }),
+                "{url} must be blocked off Windows"
+            );
         }
+    }
+
+    #[test]
+    fn the_bundled_origin_is_allowed_everywhere() {
+        let h = host(0);
+        for windows in [false, true] {
+            assert_eq!(
+                h.evaluate_for("tauri://localhost/index.html", windows),
+                NavigationPolicy::Allow
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_status_and_error_pages_of_tauri_localhost_are_allowed_on_windows() {
+        let h = host(0);
         for url in [
             "http://tauri.localhost:8080/index.html",
             "http://tauri.localhost/assets/other.html",
             "http://user@tauri.localhost/index.html",
             "https://tauri.localhost.evil.test/index.html",
         ] {
-            assert!(
-                matches!(h.evaluate_navigation(url), NavigationPolicy::Block { .. }),
-                "{url}"
-            );
+            for windows in [false, true] {
+                assert!(
+                    matches!(h.evaluate_for(url, windows), NavigationPolicy::Block { .. }),
+                    "{url} (windows: {windows})"
+                );
+            }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_platform_allows_the_windows_origin() {
+        assert_eq!(
+            host(0).evaluate_navigation("http://tauri.localhost/index.html"),
+            NavigationPolicy::Allow
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn this_platform_blocks_the_windows_origin() {
+        assert!(matches!(
+            host(0).evaluate_navigation("http://tauri.localhost/index.html"),
+            NavigationPolicy::Block { .. }
+        ));
     }
 
     #[test]
@@ -229,7 +277,7 @@ mod tests {
             let url = Url::parse(status_page_url(windows)).unwrap();
             assert!(is_status_page(&url));
             assert_eq!(
-                host(0).evaluate_navigation(url.as_str()),
+                host(0).evaluate_for(url.as_str(), windows),
                 NavigationPolicy::Allow
             );
         }

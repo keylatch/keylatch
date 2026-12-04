@@ -6,7 +6,6 @@
  */
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { relaunch } from '@tauri-apps/plugin-process'
 
 export type SidecarState = 'starting' | 'running' | 'restarting' | 'failed' | 'stopped'
 
@@ -19,6 +18,7 @@ export interface SidecarStatus {
 
 const STATUS_EVENT = 'sidecar-status'
 const STATUS_COMMAND = 'sidecar_status'
+const RETRY_COMMAND = 'sidecar_retry'
 
 /** True on the page the desktop app bundles: its origin is the app's, not the daemon's loopback address. */
 export function isBundledStartPage(location: Pick<Location, 'protocol' | 'hostname'> = window.location): boolean {
@@ -35,7 +35,7 @@ export async function watchSidecarStatus(onChange: (status: SidecarStatus) => vo
   return listen<SidecarStatus>(STATUS_EVENT, (event) => onChange(event.payload))
 }
 
-/** Starts the app again, which starts the daemon again. */
-export function restartApp(): Promise<void> {
-  return relaunch()
+/** Asks the shell to start the daemon again, with a fresh recovery budget. It acts on a failed daemon only. */
+export function retrySidecar(): Promise<void> {
+  return invoke<void>(RETRY_COMMAND)
 }

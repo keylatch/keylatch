@@ -8,13 +8,13 @@ import { DesktopStatus } from './DesktopStatus'
 const shell = vi.hoisted(() => ({
   read: vi.fn(),
   watch: vi.fn(),
-  restart: vi.fn(),
+  retry: vi.fn(),
 }))
 
 vi.mock('@/lib/desktopShell', () => ({
   readSidecarStatus: shell.read,
   watchSidecarStatus: shell.watch,
-  restartApp: shell.restart,
+  retrySidecar: shell.retry,
 }))
 
 let publish: (status: SidecarStatus) => void
@@ -26,7 +26,7 @@ beforeEach(() => {
     publish = onChange
     return unlisten
   })
-  shell.restart.mockResolvedValue(undefined)
+  shell.retry.mockResolvedValue(undefined)
 })
 afterEach(() => {
   cleanup()
@@ -38,7 +38,7 @@ describe('DesktopStatus', () => {
     render(<DesktopStatus />)
     expect(await screen.findByRole('status')).toHaveTextContent('Starting Keylatch')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Restart Keylatch' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
   it('shows the state the shell already has when the page opens late', async () => {
@@ -60,7 +60,7 @@ describe('DesktopStatus', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Opening Keylatch')
   })
 
-  it('shows the failure with its reason and a restart action, and restarts on request', async () => {
+  it('shows the failure with its reason and a Try again action, and asks the shell to retry', async () => {
     render(<DesktopStatus />)
     await screen.findByRole('status')
 
@@ -68,33 +68,33 @@ describe('DesktopStatus', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('did not report ready within 15 seconds')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Restart Keylatch' }))
-    expect(shell.restart).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(shell.retry).toHaveBeenCalledOnce()
   })
 
-  it('says so when the app cannot restart itself', async () => {
-    shell.restart.mockRejectedValue(new Error('denied'))
+  it('says so when the shell cannot start the daemon again', async () => {
+    shell.retry.mockRejectedValue(new Error('denied'))
     render(<DesktopStatus />)
     await screen.findByRole('status')
     act(() => publish({ state: 'failed', reason: 'The keylatch daemon stopped unexpectedly.' }))
 
-    await userEvent.click(screen.getByRole('button', { name: 'Restart Keylatch' }))
-    expect(await screen.findByText(/could not restart itself/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText(/could not start the daemon again/)).toBeInTheDocument()
   })
 
   it('shows a failure, not a spinner, when the status cannot be read', async () => {
     shell.read.mockRejectedValue(new Error('no such command'))
     render(<DesktopStatus />)
     expect(await screen.findByRole('alert')).toHaveTextContent('could not read the state of its daemon')
-    expect(screen.getByRole('button', { name: 'Restart Keylatch' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
   })
 
-  it('shows a stopped daemon with a restart action', async () => {
+  it('shows a stopped daemon with no retry, because only a failed one can be retried', async () => {
     render(<DesktopStatus />)
     await screen.findByRole('status')
     act(() => publish({ state: 'stopped' }))
     expect(screen.getByRole('heading', { name: 'Keylatch has stopped' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Restart Keylatch' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
   })
 
   it('stops listening when it closes', async () => {

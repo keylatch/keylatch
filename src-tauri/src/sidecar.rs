@@ -15,6 +15,7 @@ use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,6 +67,10 @@ const ERR_NO_STDOUT: &str = "missing sidecar stdout";
 const ERR_EXITED: &str = "child exited without emitting 'ready'";
 const ERR_OUTPUT_LIMIT: &str = "sidecar startup output exceeded limit";
 const ERR_TIMEOUT: &str = "sidecar readiness timed out";
+const ERR_CANCELLED: &str = "sidecar start cancelled";
+const ERR_UNRESPONSIVE: &str = "sidecar stopped responding";
+/// How long a stop still waits for a graceful exit once the app is quitting.
+const CANCELLED_GRACE: Duration = Duration::from_secs(2);
 const MAX_RESTART_ATTEMPTS: u32 = 5;
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -79,6 +84,8 @@ pub struct SidecarSupervisorImpl {
     child: Arc<Mutex<Option<Child>>>,
     /// The raw error that ended the latest failed attempt; it is never shown as is.
     last_error: Arc<Mutex<Option<String>>>,
+    /// Set when the app quits: a start in progress gives up and a stop stops waiting.
+    cancel: Arc<AtomicBool>,
     #[cfg(test)]
     test_config_dir: Option<std::path::PathBuf>,
 }
@@ -98,6 +105,7 @@ impl SidecarSupervisorImpl {
             hmac_key: Arc::new(Mutex::new(vec![0u8; 32])),
             child: Arc::new(Mutex::new(None)),
             last_error: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
             #[cfg(test)]
             test_config_dir: None,
         };
@@ -129,14 +137,20 @@ impl SidecarSupervisorImpl {
         alive && self.ipc_client().health()
     }
 
+    /// The flag that cancels a start in progress and shortens a stop. Setting it is how the app
+    /// quits promptly while the daemon is still starting or being replaced.
+    pub fn cancel_handle(&self) -> Arc<AtomicBool> {
+        self.cancel.clone()
+    }
+
+    /// Starts the process once and waits for its ready message. It does not publish Running: the
+    /// caller does that with `mark_running` once the origin has passed every check, so the window
+    /// never says "running" for a daemon it has not accepted.
     pub fn start_once(&mut self) -> Result<String, String> {
         self.set_state(SidecarState::Starting);
         match self.spawn_once() {
             Ok(url) => {
                 *self.last_error.lock().unwrap() = None;
-                self.set_state(SidecarState::Running {
-                    localhost_url: url.clone(),
-                });
                 Ok(url)
             }
             Err(error) => {
@@ -144,6 +158,18 @@ impl SidecarSupervisorImpl {
                 Err(error)
             }
         }
+    }
+
+    /// Publishes that a first start is about to run.
+    pub fn announce_start(&self) {
+        self.set_state(SidecarState::Starting);
+    }
+
+    /// Publishes Running for an origin that has passed the security checks.
+    pub fn mark_running(&self, url: &str) {
+        self.set_state(SidecarState::Running {
+            localhost_url: url.to_string(),
+        });
     }
 
     /// Records why the latest attempt failed, for the status the window shows.
@@ -164,7 +190,7 @@ impl SidecarSupervisorImpl {
             .lock()
             .unwrap()
             .clone()
-            .unwrap_or_else(|| "sidecar stopped responding".to_string());
+            .unwrap_or_else(|| ERR_UNRESPONSIVE.to_string());
         self.set_state(SidecarState::Crashed { reason });
     }
 
@@ -294,7 +320,7 @@ impl SidecarSupervisorImpl {
     /// Read stdout of the child until a JSON `ready` line is found,
     /// or until READY_TIMEOUT elapses.
     fn wait_for_ready(&mut self, mut child: Child) -> Result<String, String> {
-        let result = await_ready(&mut child, READY_TIMEOUT);
+        let result = await_ready(&mut child, READY_TIMEOUT, &self.cancel);
         match result {
             Ok(url) => {
                 *self.child.lock().unwrap() = Some(child);
@@ -324,7 +350,7 @@ impl SidecarSupervisorImpl {
             if !matches!(child.try_wait(), Ok(Some(_))) {
                 let ipc = crate::ipc::IpcClient::new(self.ipc_socket_path.clone(), self.hmac_key());
                 let _ = ipc.shutdown();
-                stop_child(&mut child, Duration::from_secs(5));
+                stop_child(&mut child, Duration::from_secs(5), &self.cancel);
             }
         }
         self.hmac_key.lock().unwrap().fill(0);
@@ -360,39 +386,50 @@ fn kill_and_reap(child: &mut Child) {
     }
 }
 
-fn await_ready(child: &mut Child, timeout: Duration) -> Result<String, String> {
+fn await_ready(
+    child: &mut Child,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     let result = child
         .stdout
         .take()
         .ok_or_else(|| ERR_NO_STDOUT.to_string())
-        .and_then(|mut stdout| read_ready(&mut stdout, timeout));
+        .and_then(|mut stdout| read_ready(&mut stdout, timeout, cancel));
     if result.is_err() {
         kill_and_reap(child);
     }
     result
 }
 
-fn stop_child(child: &mut Child, grace: Duration) {
-    if matches!(child.wait_timeout(grace), Ok(Some(_))) {
+fn stop_child(child: &mut Child, grace: Duration, cancel: &AtomicBool) {
+    if matches!(child.wait_cancellable(grace, cancel), Ok(Some(_))) {
         return;
     }
     #[cfg(unix)]
     {
         // An unreaped child retains its PID until this owner observes its exit.
         unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-        if matches!(child.wait_timeout(grace), Ok(Some(_))) {
+        if matches!(child.wait_cancellable(grace, cancel), Ok(Some(_))) {
             return;
         }
     }
     kill_and_reap(child);
 }
 
-fn read_ready(stdout: &mut ChildStdout, timeout: Duration) -> Result<String, String> {
+fn read_ready(
+    stdout: &mut ChildStdout,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
     let deadline = Instant::now() + timeout;
     let mut line = Vec::new();
     let mut total = 0usize;
     let mut buffer = [0u8; 4096];
     while Instant::now() < deadline {
+        if cancel.load(Ordering::Acquire) {
+            return Err(ERR_CANCELLED.into());
+        }
         let size = match read_available(stdout, &mut buffer) {
             Ok(Some(0)) => return Err(ERR_EXITED.into()),
             Ok(Some(size)) => size,
@@ -513,28 +550,34 @@ fn create_pipe() -> std::io::Result<(i32, i32)> {
 
 /// Extension trait to add wait_timeout to std::process::Child.
 trait ChildExt {
-    fn wait_timeout(
+    /// Like `wait_timeout`, but once `cancel` is set the wait ends within `CANCELLED_GRACE`.
+    fn wait_cancellable(
         &mut self,
         timeout: Duration,
+        cancel: &AtomicBool,
     ) -> std::io::Result<Option<std::process::ExitStatus>>;
 }
 
 impl ChildExt for Child {
-    fn wait_timeout(
+    fn wait_cancellable(
         &mut self,
         timeout: Duration,
+        cancel: &AtomicBool,
     ) -> std::io::Result<Option<std::process::ExitStatus>> {
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
+        let mut cancelled = false;
         loop {
-            match self.try_wait()? {
-                Some(status) => return Ok(Some(status)),
-                None => {
-                    if Instant::now() >= deadline {
-                        return Ok(None);
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
+            if let Some(status) = self.try_wait()? {
+                return Ok(Some(status));
             }
+            if !cancelled && cancel.load(Ordering::Acquire) {
+                cancelled = true;
+                deadline = deadline.min(Instant::now() + CANCELLED_GRACE);
+            }
+            if Instant::now() >= deadline {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
@@ -651,6 +694,10 @@ pub fn user_reason(raw: &str) -> &'static str {
         "Keylatch could not prepare its data folder. Check that your user account can write to it."
     } else if has("spawn keylatchd") || has(ERR_NO_STDOUT) {
         "Keylatch could not start its daemon. It may be damaged or blocked by security software."
+    } else if has("IPC path") {
+        "Keylatch could not use its data folder for the daemon's private channel, because the folder's path is not valid text."
+    } else if has(ERR_UNRESPONSIVE) {
+        "The keylatch daemon stopped responding."
     } else if has("IPC key pipe") || has("pipe:") {
         "Keylatch could not set up a private channel to its daemon."
     } else if has("loopback origin") || has("invalid sidecar") {
@@ -708,7 +755,11 @@ mod tests {
         for mode in ["silent", "partial"] {
             let mut child = fixture(mode);
             let started = Instant::now();
-            let result = await_ready(&mut child, Duration::from_millis(150));
+            let result = await_ready(
+                &mut child,
+                Duration::from_millis(150),
+                &AtomicBool::new(false),
+            );
             let elapsed = started.elapsed();
             assert_eq!(result.unwrap_err(), "sidecar readiness timed out");
             assert!(
@@ -731,7 +782,11 @@ mod tests {
             ("eof", Some("child exited without emitting 'ready'")),
         ] {
             let mut child = fixture(mode);
-            let result = read_ready(child.stdout.as_mut().unwrap(), Duration::from_secs(5));
+            let result = read_ready(
+                child.stdout.as_mut().unwrap(),
+                Duration::from_secs(5),
+                &AtomicBool::new(false),
+            );
             kill_and_reap(&mut child);
             if let Some(expected) = expected {
                 assert_eq!(result.unwrap_err(), expected);
@@ -744,12 +799,16 @@ mod tests {
     #[test]
     fn shutdown_reaps_live_child_and_preserves_observed_exit() {
         let mut live = fixture("silent");
-        stop_child(&mut live, Duration::from_millis(10));
+        stop_child(
+            &mut live,
+            Duration::from_millis(10),
+            &AtomicBool::new(false),
+        );
         assert!(live.try_wait().unwrap().is_some());
         let mut exited = fixture("eof");
         let status = exited.wait().unwrap();
         let started = Instant::now();
-        stop_child(&mut exited, Duration::from_secs(5));
+        stop_child(&mut exited, Duration::from_secs(5), &AtomicBool::new(false));
         assert_eq!(exited.try_wait().unwrap(), Some(status));
         assert!(started.elapsed() < Duration::from_secs(1));
     }
@@ -810,6 +869,10 @@ mod tests {
         "application data directory: Permission denied (os error 13)",
         "application executable path is not absolute",
         "sidecar failed after 5 attempts: sidecar readiness timed out",
+        "IPC path is not UTF-8",
+        "bundled sidecar path is not UTF-8",
+        "sidecar stopped responding",
+        "sidecar start cancelled",
         "something nobody has seen before",
     ];
 
@@ -985,6 +1048,91 @@ mod tests {
         assert!(last_failure.reason.unwrap().contains("15 seconds"));
         // Dropping the supervisor stops it, but a final failure is not overwritten.
         assert_eq!(cell.get().state, "failed");
+    }
+
+    #[test]
+    fn a_start_in_progress_gives_up_promptly_when_the_app_quits() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let quitter = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Release);
+        });
+        let mut child = fixture("silent");
+        let started = Instant::now();
+        // The daemon says nothing, and the deadline is a minute away.
+        let result = await_ready(&mut child, Duration::from_secs(60), &cancel);
+        quitter.join().unwrap();
+        assert_eq!(result.unwrap_err(), ERR_CANCELLED);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(child.try_wait().unwrap().is_some(), "the child is reaped");
+    }
+
+    #[test]
+    fn a_stop_stops_waiting_for_a_daemon_that_ignores_it_once_the_app_quits() {
+        let cancel = AtomicBool::new(true);
+        let mut child = fixture("silent");
+        let started = Instant::now();
+        // Without the flag this waits the full grace twice before it kills.
+        stop_child(&mut child, Duration::from_secs(30), &cancel);
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn the_supervisor_hands_out_the_flag_its_start_obeys() {
+        let (sup, _rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        let handle = sup.cancel_handle();
+        assert!(!sup.cancel.load(Ordering::Acquire));
+        handle.store(true, Ordering::Release);
+        assert!(sup.cancel.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn running_is_published_only_by_mark_running() {
+        let (mut sup, mut rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        assert!(sup.start_once().is_err());
+        let states: Vec<_> = drain(&mut rx).iter().map(|p| p.state).collect();
+        assert!(!states.contains(&"running"), "{states:?}");
+        sup.mark_running("http://127.0.0.1:41234");
+        let seen = drain(&mut rx);
+        assert_eq!(seen.last().unwrap().state, "running");
+        assert_eq!(
+            sup.localhost_url().as_deref(),
+            Some("http://127.0.0.1:41234")
+        );
+    }
+
+    #[test]
+    fn a_data_folder_path_error_and_a_silent_crash_each_get_their_own_sentence() {
+        assert!(user_reason("IPC path is not UTF-8").contains("data folder"));
+        assert_eq!(
+            user_reason(ERR_UNRESPONSIVE),
+            "The keylatch daemon stopped responding."
+        );
+        let (sup, mut rx) = SidecarSupervisorImpl::new(
+            "/nonexistent/keylatchd".to_string(),
+            "/tmp/keylatch-test.sock".to_string(),
+        );
+        sup.crash();
+        assert_eq!(
+            drain(&mut rx)[0].reason,
+            Some("The keylatch daemon stopped responding.")
+        );
     }
 
     #[test]
