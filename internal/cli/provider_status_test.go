@@ -49,7 +49,8 @@ func TestProviderCatalogStatus(t *testing.T) {
 
 	seen := map[string]string{}
 	for _, line := range strings.Split(string(data), "\n") {
-		if m := catalogRow.FindStringSubmatch(line); m != nil {
+		// A Windows checkout may end lines with CRLF.
+		if m := catalogRow.FindStringSubmatch(strings.TrimSuffix(line, "\r")); m != nil {
 			_, dup := seen[m[1]]
 			assert.Falsef(t, dup, "catalog lists %s twice", m[1])
 			seen[m[1]] = m[2]
