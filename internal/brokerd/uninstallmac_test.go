@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -87,7 +88,7 @@ func TestMacUninstallStepsRunProgramsByAbsolutePathAndNoShell(t *testing.T) {
 			continue
 		}
 		require.NotEmpty(t, s.Argv)
-		assert.True(t, filepath.IsAbs(s.Argv[0]), "%v", s.Argv)
+		assert.True(t, path.IsAbs(s.Argv[0]), "%v", s.Argv)
 		assert.NotContains(t, []string{"sh", "bash", "zsh", "csh"}, filepath.Base(s.Argv[0]), "%v", s.Argv)
 	}
 }

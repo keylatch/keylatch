@@ -168,7 +168,7 @@ func stripeTemplate() registry.ConnectionTemplate {
 
 type harness struct {
 	t     testing.TB
-	mgr  *Manager
+	mgr   *Manager
 	sess  *Session
 	up    *upstreamFake
 	audit *memAudit
