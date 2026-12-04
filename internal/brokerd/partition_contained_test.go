@@ -120,7 +120,12 @@ func TestPartitionContainedKeepsTheUsersCredentialsOut(t *testing.T) {
 	})
 
 	t.Run("a policy cannot mount the user's credentials", func(t *testing.T) {
-		for _, read := range []string{"~/.ssh", "~/.aws", home + "/.aws"} {
+		reads := []string{"~/.ssh", "~/.aws"}
+		if runtime.GOOS != "windows" {
+			// A policy names an absolute path in the form of a Unix one.
+			reads = append(reads, home+"/.aws")
+		}
+		for _, read := range reads {
 			quoted, err := json.Marshal(read)
 			require.NoError(t, err)
 			w.allowContained(t, "stripe", `{"read":[`+string(quoted)+`]}`)
