@@ -1357,7 +1357,7 @@ Topics:
   modes            The five runtime modes
   security         The security model in six lines
   backends         Backend capabilities matrix
-  providers        Registered providers with category and preferred mode
+  providers        Registered providers with category, preferred mode and live-proven status
   troubleshooting  Top issues, the KL- error codes and keylatch doctor
 ```
 

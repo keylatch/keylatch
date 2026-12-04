@@ -48,6 +48,12 @@ capabilities:
   - name: issues.manage
     description: Manage issues and pull requests
 
+gateway_actions:
+  - name: user
+    description: Read the authenticated user
+    method: GET
+    upstream_path: /user
+
 allowed_command_prefixes:
   - "gh "
   - "node "

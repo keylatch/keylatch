@@ -48,6 +48,12 @@ capabilities:
   - name: webhooks.receive
     description: Verify and process webhook events
 
+gateway_actions:
+  - name: balance
+    description: Read the account balance
+    method: GET
+    upstream_path: /v1/balance
+
 allowed_command_prefixes:
   - "node "
   - "stripe "
