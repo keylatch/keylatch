@@ -178,6 +178,10 @@ jobs:
               grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
             done
           fi
+          # The broker account must not be able to replace the socket clients trust.
+          if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "macOS" ]; then
+            grep -q -- '^--- PASS: TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount ' "$log" || { echo "TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount did not pass"; exit 1; }
+          fi
           if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
             for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do
               grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
