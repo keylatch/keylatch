@@ -7,6 +7,12 @@ set -e
 if command -v systemd-sysusers >/dev/null 2>&1; then
   systemd-sysusers keylatch.conf || true
 fi
+# A broker that ran before the socket's directory was root's keeps it owned by
+# its account until the next boot, which would let that account replace the
+# socket.
+if [ -d /run/keylatch ]; then
+  chown root:root /run/keylatch || true
+fi
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   # The sandbox helper is the keylatch binary: an upgrade must not leave the old
