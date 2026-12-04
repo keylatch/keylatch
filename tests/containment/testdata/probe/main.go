@@ -168,6 +168,8 @@ func spawn(dir, count string) {
 	fmt.Println("spawned=" + strconv.Itoa(started))
 	if spawnErr != nil {
 		fmt.Println("spawn-error=" + spawnErr.Error())
+	} else {
+		fmt.Println("spawn-error=none")
 	}
 	beat(dir)
 }
