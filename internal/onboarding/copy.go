@@ -144,7 +144,7 @@ func cliText(id StepID) StepCopy {
 			Command: "keylatch connection add",
 			Flag:    "--connect",
 			Done:    "Provider connected.",
-			Skipped: "Provider skipped. Run keylatch connection add to connect one.",
+			Skipped: "Provider skipped. Run keylatch connection add <provider> to connect one.",
 		}
 	case StepBroker:
 		return StepCopy{
@@ -214,7 +214,7 @@ func dockerText(id StepID) StepCopy {
 			Command: "docker compose run --rm keylatch connection add",
 			Flag:    "--connect",
 			Done:    "Provider connected.",
-			Skipped: "Provider skipped. Run keylatch connection add in the container to connect one.",
+			Skipped: "Provider skipped. Run keylatch connection add <provider> in the container to connect one.",
 		}
 	case StepBroker:
 		return StepCopy{
