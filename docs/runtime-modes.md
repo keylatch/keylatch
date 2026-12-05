@@ -64,7 +64,9 @@ OAuth refresh; the connection's `mint` policy lists the caller kinds that may ru
 
 A run's session lasts as long as the run. `keylatch run` renews it every few minutes while the
 command runs. If `keylatch run` dies, the daemon ends the session within five minutes of the last
-renewal. A session never lasts longer than seven days.
+renewal. A session never lasts longer than seven days, or than the TTL the connection's policy
+sets for the run, whichever is shorter. When the policy asks for approval, the prompt names the hosts
+the token is sent to, including the `api_hosts` of the mint policy.
 
 Only `keylatch run` can renew its session. The renewal needs a secret that stays with `keylatch run`
 and is never put in the command's environment, so a command that outlives `keylatch run` cannot
