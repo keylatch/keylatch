@@ -100,7 +100,7 @@ export function SafeCopyButton({ content, label = 'Copy', className }: SafeCopyB
         'inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-transparent transition-colors',
         'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         state === 'refused' && 'border-destructive text-destructive',
-        state === 'copied' && 'border-emerald-500 text-emerald-600',
+        state === 'copied' && 'border-emerald-500 text-emerald-700 dark:text-emerald-400',
         state === 'idle' && 'text-muted-foreground',
         className
       )}

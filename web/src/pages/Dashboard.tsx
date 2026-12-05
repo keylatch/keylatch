@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ConnectionCard } from '../components/ConnectionCard'
 import { ReadinessPillWidget } from '../components/ReadinessPill'
@@ -6,6 +6,8 @@ import { ProviderWizard } from '../components/ProviderWizard'
 import { Button } from '@/components/ui/button'
 import type { Connection, Approval } from '../lib/types'
 import { api } from '../lib/api'
+import { useRequest } from '../lib/useRequest'
+import { Loading, ErrorState, EmptyState } from '../components/state'
 
 /**
  * Dashboard — main screen.
@@ -16,52 +18,38 @@ import { api } from '../lib/api'
  */
 export function Dashboard() {
   const navigate = useNavigate()
-  const [connections, setConnections] = useState<Connection[]>([])
-  const [approvals, setApprovals] = useState<Approval[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
   const [wizardOpen, setWizardOpen] = useState(false)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([
-      api.get<{ connections: Connection[] }>('/api/connections', { signal: controller.signal }),
-      api.get<{ approvals: Approval[] }>('/api/approvals', { signal: controller.signal }),
+  const request = useRequest(async (signal) => {
+    // GET /api/approvals answers with a bare array of every request, whatever its status.
+    const [connData, entries] = await Promise.all([
+      api.get<{ connections: Connection[] }>('/api/connections', { signal }),
+      api.get<Approval[]>('/api/approvals', { signal }),
     ])
-      .then(([connData, approvalData]) => {
-        setConnections(connData.connections ?? [])
-        setApprovals(approvalData.approvals ?? [])
-      })
-      .catch((err: Error) => {
-        if (controller.signal.aborted) return
-        setError(err.message)
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => {
-      controller.abort()
+    return {
+      connections: connData.connections ?? [],
+      approvals: (entries ?? []).filter((entry) => entry.status === 'pending'),
     }
-  }, [])
+  })
 
-  if (loading) {
+  if (request.status === 'loading') {
     return (
-      <div className="flex items-center justify-center py-24" aria-busy="true" aria-label="Loading dashboard">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-primary" />
+      <div className="space-y-8">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground mb-0">Dashboard</h1>
+        <Loading label="Loading the dashboard" />
       </div>
     )
   }
 
-  if (error) {
+  if (request.status === 'error') {
     return (
-      <div
-        role="alert"
-        className="rounded-lg border border-destructive/20 bg-destructive/10 p-4 text-destructive"
-      >
-        {error}
+      <div className="space-y-8">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground mb-0">Dashboard</h1>
+        <ErrorState error={request.error} what="Could not load the dashboard" onRetry={request.reload} />
       </div>
     )
   }
+
+  const { connections, approvals } = request.data
 
   return (
     <div className="space-y-8">
@@ -91,13 +79,14 @@ export function Dashboard() {
       )}
 
       {/* Connections grid */}
-      <section aria-label="Connections" className="space-y-3">
-        <p className="text-base font-semibold text-foreground">Connections</p>
+      <section aria-labelledby="dashboard-connections" className="space-y-3">
+        <h2 id="dashboard-connections" className="text-base font-semibold text-foreground">Connections</h2>
         {connections.length === 0 ? (
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              No connections yet. Add your first connection to get started.
-            </p>
+            <EmptyState
+              title="No connections yet"
+              description="Add your first connection to get started."
+            />
             <ConnectionCard isAddCard onSelect={() => setWizardOpen(true)} />
           </div>
         ) : (
@@ -114,8 +103,7 @@ export function Dashboard() {
         <ProviderWizard
           onSuccess={async () => {
             setWizardOpen(false)
-            const data = await api.get<{ connections: Connection[] }>('/api/connections')
-            setConnections(data.connections ?? [])
+            request.reload()
           }}
           onClose={() => setWizardOpen(false)}
         />

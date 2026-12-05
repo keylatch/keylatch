@@ -7,6 +7,7 @@
 import { useState, useCallback } from 'react'
 import { api } from '../lib/api'
 import { errorMessage } from '../lib/errors'
+import { useLatest } from '../lib/useLatest'
 
 export interface BackendOption {
   name: string
@@ -27,6 +28,10 @@ export interface UseBackendReturn {
   current: string
   check: BackendCheck | null
   loading: boolean
+  /** True once a load has finished, so a page can tell "not loaded yet" from "no backend". */
+  loaded: boolean
+  /** The error the last load threw; null when it worked. */
+  loadError: unknown
   busy: boolean
   error: string | null
   load: () => Promise<void>
@@ -40,25 +45,35 @@ export function useBackend(): UseBackendReturn {
   const [current, setCurrent] = useState('')
   const [check, setCheck] = useState<BackendCheck | null>(null)
   const [loading, setLoading] = useState(false)
+  const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const latest = useLatest()
 
   const load = useCallback(async () => {
-    setLoading(true)
+    const call = latest.begin(setLoading)
     setError(null)
+    setLoadError(null)
     try {
       const [list, cur] = await Promise.all([
         api.get<BackendOption[]>('/v1/backends'),
         api.get<{ backend: string }>('/api/backend'),
       ])
+      if (!call.current()) return
       setOptions(list ?? [])
       setCurrent(cur?.backend ?? '')
     } catch (err) {
+      if (!call.current()) return
+      setOptions([])
+      setCurrent('')
       setError(errorMessage(err, 'Could not load the vault backends'))
+      setLoadError(err)
     } finally {
-      setLoading(false)
+      if (call.current()) setLoaded(true)
+      call.end()
     }
-  }, [])
+  }, [latest])
 
   const runCheck = useCallback(async () => {
     setBusy(true)
@@ -94,5 +109,5 @@ export function useBackend(): UseBackendReturn {
     [runCheck],
   )
 
-  return { options, current, check, loading, busy, error, load, choose, runCheck }
+  return { options, current, check, loading, loaded, loadError, busy, error, load, choose, runCheck }
 }

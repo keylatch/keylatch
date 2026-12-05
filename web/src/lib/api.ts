@@ -8,6 +8,8 @@
  * imported behind import.meta.env.DEV, so production bundles never contain it.
  */
 
+import { NETWORK_MESSAGE, kindFromStatus, type ErrorKind } from './errors'
+
 function getCsrfToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)kl_csrf=([^;]+)/)
   return match ? decodeURIComponent(match[1]) : ''
@@ -45,18 +47,25 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: R
   if (WRITE_METHODS.includes(method)) {
     const csrf = getCsrfToken()
     if (!csrf) {
-      throw new ApiError(0, 'CSRF token not available — try refreshing the page')
+      throw new ApiError(0, 'CSRF token not available — try refreshing the page', 'request')
     }
     headers['X-CSRF-Token'] = csrf
   }
 
-  const res = await fetch(path, {
-    method,
-    headers,
-    credentials: 'same-origin',
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal: opts?.signal,
-  })
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: opts?.signal,
+    })
+  } catch (err) {
+    // An aborted request is the caller's own doing, not a failure to report.
+    if (err instanceof Error && err.name === 'AbortError') throw err
+    throw new ApiError(0, NETWORK_MESSAGE, 'network')
+  }
 
   if (!res.ok) {
     const text = await res.text().catch(() => 'unknown error')
@@ -72,13 +81,18 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: R
 }
 
 export class ApiError extends Error {
+  /** What kind of failure this was, so a view can say the right thing. */
+  public readonly kind: ErrorKind
+
   constructor(
     public readonly status: number,
     /** The response body as sent, so callers can read a server-supplied reason. */
-    public readonly body: string
+    public readonly body: string,
+    kind?: ErrorKind
   ) {
     super(`API ${status}: ${body}`)
     this.name = 'ApiError'
+    this.kind = kind ?? kindFromStatus(status)
   }
 }
 

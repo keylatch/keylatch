@@ -126,7 +126,7 @@ describe('Tokens page', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Revoke token for claude-code' }))
 
     expect(mockApi.delete).toHaveBeenCalledWith('/api/gateway/tokens/tok-1')
-    expect(await screen.findByText('No active tokens.')).toBeInTheDocument()
+    expect(await screen.findByText('No active tokens')).toBeInTheDocument()
   })
 
   it('sends a person with no connected provider to Connections', async () => {

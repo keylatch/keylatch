@@ -34,14 +34,14 @@ it('shows the full plan and sends exactly the displayed digest', async () => {
   expect(screen.getByLabelText('Requested operation')).toHaveTextContent('api.example.test')
   fireEvent.click(screen.getByRole('button', { name: 'Approve request' }))
   await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/api/approvals/${approval.token}/approve`, { digest: approval.digest }, { signal: expect.any(AbortSignal) }))
-  expect(await screen.findByText('No pending approvals.')).toBeInTheDocument()
+  expect(await screen.findByText('No pending approvals')).toBeInTheDocument()
 })
 
 it('retains the card and allows retry after a refused decision', async () => {
   vi.mocked(api.post).mockRejectedValue(new Error('presence denied'))
   render(<ApprovalInbox />)
   fireEvent.click(await screen.findByRole('button', { name: 'Deny request' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to deny request')
+  expect(await screen.findByRole('alert')).toHaveTextContent('presence denied')
   expect(screen.getByRole('button', { name: 'Deny request' })).toBeEnabled()
   expect(screen.getByLabelText('Requested operation')).toBeInTheDocument()
 })
@@ -50,7 +50,7 @@ it('shows broker outages rather than claiming the inbox is empty', async () => {
   vi.mocked(api.get).mockRejectedValue(new Error('offline'))
   render(<ApprovalInbox />)
   expect(await screen.findByRole('alert')).toHaveTextContent('Cannot load approval requests')
-  expect(screen.queryByText('No pending approvals.')).not.toBeInTheDocument()
+  expect(screen.queryByText('No pending approvals')).not.toBeInTheDocument()
 })
 
 it('disables expired decisions without submitting a denial', async () => {

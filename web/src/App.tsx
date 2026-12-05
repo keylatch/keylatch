@@ -13,7 +13,7 @@ import { Tokens } from './pages/Tokens'
 import { api, DEV_MOCK } from './lib/api'
 import { scopeAtLeast } from './lib/scope'
 import { SessionContext, canUseGateway, useSession, type Session } from './lib/session'
-import { Button } from './components/ui/button'
+import { Loading, ErrorState } from './components/state'
 
 /**
  * FirstRunGuard — on mount checks whether this looks like a fresh install.
@@ -73,15 +73,17 @@ function StatusOnlyHome() {
   )
 }
 
+const UNREADABLE_SESSION = 'The server reported a session scope this version does not know.'
+
 type SessionState =
-  | { phase: 'loading' }
-  | { phase: 'error' }
-  | { phase: 'ready'; session: Session }
+  | { status: 'loading' }
+  | { status: 'error'; error: unknown }
+  | { status: 'ready'; session: Session }
 
 /** Reads /api/status once. A failed read or an unknown scope is an error, never a wider session. */
 function useSessionState(): [SessionState, () => void] {
   const [state, setState] = useState<SessionState>(
-    DEV_MOCK ? { phase: 'ready', session: { scope: 'token-minting', demo: false } } : { phase: 'loading' },
+    DEV_MOCK ? { status: 'ready', session: { scope: 'token-minting', demo: false } } : { status: 'loading' },
   )
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -92,16 +94,16 @@ function useSessionState(): [SessionState, () => void] {
       .then((s) => {
         if (controller.signal.aborted) return
         if (typeof s.scope === 'string' && scopeAtLeast(s.scope, 'status-only')) {
-          setState({ phase: 'ready', session: { scope: s.scope, demo: s.demo === true } })
+          setState({ status: 'ready', session: { scope: s.scope, demo: s.demo === true } })
         } else {
-          setState({ phase: 'error' })
+          setState({ status: 'error', error: new Error(UNREADABLE_SESSION) })
         }
       })
-      .catch(() => { if (!controller.signal.aborted) setState({ phase: 'error' }) })
+      .catch((error: unknown) => { if (!controller.signal.aborted) setState({ status: 'error', error }) })
     return () => controller.abort()
   }, [attempt])
   const retry = () => {
-    setState({ phase: 'loading' })
+    setState({ status: 'loading' })
     setAttempt((n) => n + 1)
   }
   return [state, retry]
@@ -109,21 +111,18 @@ function useSessionState(): [SessionState, () => void] {
 
 function SessionLoading() {
   return (
-    <div className="flex h-screen items-center justify-center" role="status" aria-live="polite">
-      <div className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-primary" aria-hidden="true" />
-      <span className="sr-only">Loading…</span>
-    </div>
+    <main className="flex h-screen items-center justify-center">
+      <Loading label="Loading Keylatch" />
+    </main>
   )
 }
 
-function SessionError({ onRetry }: { onRetry: () => void }) {
+function SessionError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
-    <div className="mx-auto flex h-screen max-w-md flex-col items-center justify-center gap-4 px-6 text-center">
-      <p className="text-sm text-destructive" role="alert">
-        Keylatch could not read the state of this session, so it is not showing any pages.
-      </p>
-      <Button type="button" variant="outline" onClick={onRetry}>Retry</Button>
-    </div>
+    <main className="mx-auto flex h-screen max-w-md flex-col items-center justify-center gap-4 px-6">
+      <h1 className="text-xl font-semibold text-foreground">Keylatch</h1>
+      <ErrorState error={error} what="Keylatch could not read this session, so it is not showing any pages" onRetry={onRetry} />
+    </main>
   )
 }
 
@@ -135,8 +134,8 @@ function SessionError({ onRetry }: { onRetry: () => void }) {
  */
 export default function App() {
   const [state, retry] = useSessionState()
-  if (state.phase === 'loading') return <SessionLoading />
-  if (state.phase === 'error') return <SessionError onRetry={retry} />
+  if (state.status === 'loading') return <SessionLoading />
+  if (state.status === 'error') return <SessionError error={state.error} onRetry={retry} />
   const { session } = state
   const { scope } = session
 

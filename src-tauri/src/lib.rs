@@ -12,17 +12,40 @@ mod tray;
 mod webview;
 
 use std::sync::{Arc, Mutex};
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent};
 
 use redaction::redact;
 
+/// The sidecar's latest status, for the bundled start page that opens before the sidecar is up.
+#[tauri::command]
+fn sidecar_status(status: tauri::State<'_, sidecar::StatusCell>) -> sidecar::StatusPayload {
+    status.get()
+}
+
+/// Starts the daemon again after a final failure, with a fresh recovery budget. It does nothing
+/// unless the status is "failed", so a stray call cannot disturb a start in progress.
+#[tauri::command]
+fn sidecar_retry(
+    app: tauri::AppHandle,
+    status: tauri::State<'_, sidecar::StatusCell>,
+) -> Result<(), String> {
+    if status.get().state != "failed" {
+        return Ok(());
+    }
+    let runtime = app
+        .try_state::<Mutex<desktop_runtime::DesktopRuntime>>()
+        .ok_or("the keylatch daemon cannot be started from this window")?;
+    runtime.lock().unwrap().retry();
+    Ok(())
+}
+
 pub fn run() {
-    // Step 1: Register panic hook with redaction.
+    // Register the panic hook with redaction.
     // This MUST be the very first statement.
     register_panic_hook();
 
     let app = tauri::Builder::default()
-        // Step 3: single-instance plugin.
+        // Single-instance plugin.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if is_llm_session() {
                 return;
@@ -48,6 +71,7 @@ pub fn run() {
                 })
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![sidecar_status, sidecar_retry])
         .setup(|app| {
             // IsLLMSession() MUST be the absolute first statement in setup.
             if is_llm_session() {
@@ -60,43 +84,59 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION")
             );
 
-            // Step 5: SidecarSupervisor::start().
-            let app_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&app_dir)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&app_dir, std::fs::Permissions::from_mode(0o700))?;
-            }
-            let sidecar_path = bundled::sidecar(&tauri::utils::platform::current_exe()?)?;
-            let ipc_socket = app_dir.join("ipc.sock");
-
-            let (mut supervisor, _status_rx) = sidecar::SidecarSupervisorImpl::new(
-                sidecar_path
-                    .to_str()
-                    .ok_or("sidecar path is not UTF-8")?
-                    .to_string(),
-                ipc_socket
-                    .to_str()
-                    .ok_or("IPC path is not UTF-8")?
-                    .to_string(),
-            );
-
-            let localhost_url = match supervisor.start() {
-                Ok(url) => {
-                    if let Err(error) = csp::verify_sidecar(&url) {
-                        supervisor.stop();
-                        return Err(error.into());
+            // Prepare the private app directory the sidecar's IPC socket lives in.
+            let app_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("application data directory: {e}"))
+                .and_then(|dir| {
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|e| format!("application data directory: {e}"))?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+                            .map_err(|e| format!("application data directory: {e}"))?;
                     }
-                    url
+                    Ok(dir)
+                });
+
+            // The window opens on the bundled status page right away and the sidecar starts
+            // behind it, so a slow or failing start is visible instead of a blank window. A
+            // problem found before the process can be launched is published the same way.
+            let status = sidecar::StatusCell::default();
+            app.manage(status.clone());
+            let launch = tauri::utils::platform::current_exe()
+                .map_err(|e| format!("application executable: {e}"))
+                .and_then(|exe| bundled::sidecar(&exe).map_err(str::to_string))
+                .and_then(|path| {
+                    let dir = app_dir?;
+                    let path = path.to_str().ok_or("bundled sidecar path is not UTF-8")?;
+                    let socket = dir.join("ipc.sock");
+                    let socket = socket.to_str().ok_or("IPC path is not UTF-8")?;
+                    Ok((path.to_string(), socket.to_string()))
+                });
+            let supervisor = match launch {
+                Ok((sidecar_path, socket)) => {
+                    let (supervisor, status_rx) =
+                        sidecar::SidecarSupervisorImpl::new(sidecar_path, socket);
+                    let handle = app.handle().clone();
+                    sidecar::forward_status(status_rx, status.clone(), move |payload| {
+                        let _ = handle.emit("sidecar-status", payload);
+                    });
+                    Some(supervisor)
                 }
-                Err(e) => {
-                    log::error!("keylatch-app: sidecar failed to start: {}", redact(&e));
-                    "tauri://localhost/error.html".to_string()
+                Err(reason) => {
+                    log::error!(
+                        "keylatch-app: cannot launch the sidecar: {}",
+                        redact(&reason)
+                    );
+                    status.set(sidecar::StatusPayload::failed(&reason));
+                    None
                 }
             };
 
-            // Step 6a-ext: Wire TrayController and NotifierImpl.
+            // Wire the tray controller and the notifier.
             let tray_ctrl_opt = tray::TrayController::new(app.handle().clone())
                 .map(Arc::new)
                 .map_err(|e| {
@@ -105,73 +145,63 @@ pub fn run() {
                 .ok();
             let notifier = Arc::new(notify::NotifierImpl::new(app.handle().clone()));
 
-            // Step 6b: Wire WebView host and NavigationGuard.
-            let port: u16 = localhost_url
-                .split(':')
-                .last()
-                .and_then(|p| p.split('/').next())
-                .and_then(|p| p.parse().ok())
-                .unwrap_or(0);
-            let webview_host = Arc::new(webview::WebViewHost::new(port));
+            // Wire the WebView host and the navigation guard. No sidecar origin is allowed
+            // until the supervisor has one.
+            let webview_host = Arc::new(webview::WebViewHost::new(0));
             let nav_guard = Arc::new(webview::NavigationGuard::new(webview_host.clone()));
 
-            // Step 6c: Wire DesktopSession.
-            let bootstrap_target = session::bootstrap_url(&localhost_url).ok();
-            let initial_url = match &bootstrap_target {
-                Some(url) => tauri::WebviewUrl::External(url.clone()),
-                None => tauri::WebviewUrl::App("error.html".into()),
-            };
-            let active: desktop_runtime::ActiveConnection =
-                Arc::new(Mutex::new(bootstrap_target.as_ref().map(|_| {
-                    Arc::new(desktop_runtime::Connection {
-                        base: localhost_url.clone(),
-                        session: Arc::new(session::DesktopSession::new(supervisor.ipc_client())),
-                    })
-                })));
+            // The active connection exists once the sidecar is ready.
+            let active: desktop_runtime::ActiveConnection = Arc::new(Mutex::new(None));
             let active_for_load = active.clone();
 
             // Build the main window with the navigation hook wired.
             let guard_for_nav = nav_guard.clone();
-            let _window = tauri::WebviewWindowBuilder::new(app, "main", initial_url)
-                .title("Keylatch")
-                .inner_size(1200.0, 800.0)
-                .resizable(true)
-                .visible(false)
-                .on_navigation(move |url| guard_for_nav.on_navigate(url.as_str()))
-                .on_page_load(move |window, payload| {
-                    if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                        let current = active_for_load.lock().unwrap().clone();
-                        if let Some(current) = current {
-                            if session::bootstrap_url(&current.base).ok().as_ref()
-                                == Some(payload.url())
+            let _window = tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("Keylatch")
+            .inner_size(1200.0, 800.0)
+            .resizable(true)
+            .visible(true)
+            .on_navigation(move |url| guard_for_nav.on_navigate(url.as_str()))
+            .on_page_load(move |window, payload| {
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    let current = active_for_load.lock().unwrap().clone();
+                    if let Some(current) = current {
+                        if session::bootstrap_url(&current.base).ok().as_ref()
+                            == Some(payload.url())
+                        {
+                            if let Err(e) =
+                                current.session.complete_bootstrap(&window, &current.base)
                             {
-                                if let Err(e) =
-                                    current.session.complete_bootstrap(&window, &current.base)
-                                {
-                                    log::error!(
-                                        "keylatch-app: bootstrap exchange failed: {}",
-                                        redact(&e)
-                                    );
-                                }
+                                log::error!(
+                                    "keylatch-app: bootstrap exchange failed: {}",
+                                    redact(&e)
+                                );
                             }
                         }
-                        let _ = window.show();
                     }
-                })
-                .build()
-                .map_err(|e| format!("build main window: {e}"))?;
+                    let _ = window.show();
+                }
+            })
+            .build()
+            .map_err(|e| format!("build main window: {e}"))?;
 
-            let runtime = desktop_runtime::start(
-                app.handle().clone(),
-                supervisor,
-                active,
-                webview_host,
-                tray_ctrl_opt,
-                notifier,
-            )?;
-            app.manage(Mutex::new(runtime));
+            if let Some(supervisor) = supervisor {
+                let runtime = desktop_runtime::start(
+                    app.handle().clone(),
+                    supervisor,
+                    active,
+                    webview_host,
+                    tray_ctrl_opt,
+                    notifier,
+                )?;
+                app.manage(Mutex::new(runtime));
+            }
 
-            log::info!("keylatch-app: startup complete, URL={localhost_url}");
+            log::info!("keylatch-app: startup complete");
             Ok(())
         })
         .build(tauri::generate_context!())

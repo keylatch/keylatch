@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { api } from '../lib/api'
+import { Loading, ErrorState, EmptyState } from './state'
 import type { PMScheme } from './FieldInput'
 import { validateRefURI } from './FieldInput'
 
@@ -101,6 +102,8 @@ export function PMBrowseBody({ pm, onSelect, onBack }: PMBrowseBodyProps) {
   const [response, setResponse] = useState<PMBrowseResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<unknown>(null)
+  const [attempt, setAttempt] = useState(0)
   const [manualURI, setManualURI] = useState('')
   const [manualError, setManualError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -111,12 +114,13 @@ export function PMBrowseBody({ pm, onSelect, onBack }: PMBrowseBodyProps) {
     let cancelled = false
     setLoading(true)
     setError(null)
+    setLoadError(null)
     api.get<PMBrowseResponse>(`/api/pm-browse?pm=${pm}`)
       .then((data) => { if (!cancelled) setResponse(data) })
-      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Request failed') })
+      .catch((err) => { if (!cancelled) { setResponse(null); setLoadError(err) } })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [pm])
+  }, [pm, attempt])
 
   const handleCopyHint = async () => {
     if (!response?.hint) return
@@ -163,11 +167,10 @@ export function PMBrowseBody({ pm, onSelect, onBack }: PMBrowseBodyProps) {
 
   return (
     <div className="flex flex-col gap-5 px-6 py-5">
-      {loading && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground" aria-busy="true">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary" />
-          Loading…
-        </div>
+      {loading && <Loading label={`Loading ${PM_LABELS[pm]} items`} inline />}
+
+      {!loading && loadError !== null && (
+        <ErrorState error={loadError} what={`Could not load ${PM_LABELS[pm]}`} compact onRetry={() => setAttempt((n) => n + 1)} />
       )}
 
       {error && (
@@ -176,16 +179,16 @@ export function PMBrowseBody({ pm, onSelect, onBack }: PMBrowseBodyProps) {
         </div>
       )}
 
-      {!loading && !error && response && (
+      {!loading && !error && loadError === null && response && (
         response.authenticated ? (
           <div className="flex flex-col gap-2">
             <p className="text-xs text-muted-foreground">Select an item to build the reference URI:</p>
             {(!response.items || response.items.length === 0) ? (
-              <p role="status" className="text-sm text-muted-foreground">No items found.</p>
+              <EmptyState title="No items found" description={`${PM_LABELS[pm]} returned nothing you can reference. Enter a URI below instead.`} />
             ) : (
-              <ul className="flex flex-col gap-1.5" role="listbox" aria-label="Password manager items">
+              <ul className="flex flex-col gap-1.5" aria-label="Password manager items">
                 {response.items.map((item) => (
-                  <li key={item.id} role="option">
+                  <li key={item.id}>
                     <button
                       type="button"
                       className="w-full flex items-center justify-between rounded-lg border border-border px-3 py-2.5 text-left text-sm text-foreground hover:bg-accent hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"

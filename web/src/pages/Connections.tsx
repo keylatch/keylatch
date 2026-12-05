@@ -3,6 +3,8 @@ import { ProviderList } from '../components/ProviderList'
 import { ProviderWizard } from '../components/ProviderWizard'
 import { useConnections } from '../stores/connections'
 import { api } from '../lib/api'
+import { errorMessage } from '../lib/errors'
+import { Loading, ErrorState } from '../components/state'
 import {
   Dialog,
   DialogContent,
@@ -29,7 +31,7 @@ type ApprovalPolicyOverride = 'global' | 'prompt' | 'first-run' | 'trust'
  * No provider is "selected" or "active" — all are concurrently active.
  */
 export function Connections() {
-  const { connections, loading, error, refresh, deleteConnection } = useConnections()
+  const { connections, loading, loaded, loadError, refresh, deleteConnection } = useConnections()
   const [wizardOpen, setWizardOpen] = useState(false)
   // confirmDelete holds the connection name pending deletion.
   // When set, an inline confirmation prompt is rendered instead of using window.confirm.
@@ -40,23 +42,31 @@ export function Connections() {
   const [editApprovalPolicy, setEditApprovalPolicy] = useState<ApprovalPolicyOverride>('global')
   const [editSaving, setEditSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<unknown>(null)
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
   const handleDelete = (name: string) => {
+    setDeleteError(null)
     setConfirmDelete(name)
   }
 
   const handleConfirmDelete = async () => {
     if (!confirmDelete) return
-    await deleteConnection(confirmDelete)
-    setConfirmDelete(null)
+    setDeleteError(null)
+    try {
+      await deleteConnection(confirmDelete)
+      setConfirmDelete(null)
+    } catch (err) {
+      setDeleteError(err)
+    }
   }
 
   const handleCancelDelete = () => {
     setConfirmDelete(null)
+    setDeleteError(null)
   }
 
   const handleWizardSuccess = async () => {
@@ -88,27 +98,26 @@ export function Connections() {
       await refresh()
       setEditConnection(null)
     } catch (err) {
-      setEditError(err instanceof Error ? err.message : 'Failed to save')
+      setEditError(errorMessage(err, 'Failed to save'))
     } finally {
       setEditSaving(false)
     }
   }
 
-  if (loading) {
+  if (loading || (!loaded && !loadError)) {
     return (
-      <div className="flex items-center justify-center py-24" aria-busy="true" aria-label="Loading connections">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-primary" />
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">Connections</h1>
+        <Loading label="Loading connections" />
       </div>
     )
   }
 
-  if (error) {
+  if (loadError) {
     return (
-      <div
-        role="alert"
-        className="rounded-lg border border-destructive/20 bg-destructive/10 p-4 text-destructive"
-      >
-        {error}
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">Connections</h1>
+        <ErrorState error={loadError} what="Could not load the connections" onRetry={() => void refresh()} />
       </div>
     )
   }
@@ -135,6 +144,7 @@ export function Connections() {
           <p className="text-sm text-muted-foreground">
             Remove provider <strong className="text-foreground">&ldquo;{confirmDelete}&rdquo;</strong>? This cannot be undone.
           </p>
+          {deleteError !== null && <ErrorState error={deleteError} what="Could not remove the provider" compact />}
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={handleCancelDelete}>
               Cancel

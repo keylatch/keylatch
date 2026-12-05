@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
+import { Loading, ErrorState, EmptyState } from '@/components/state'
 import { useBackend } from '@/stores/backend'
 import { useGateway } from '@/stores/gateway'
 
@@ -36,13 +37,17 @@ export function Gateway() {
           <CardDescription>Where Keylatch reads your provider keys from.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {backend.loading && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
-          {!backend.loading && !backend.current && (
-            <p className="text-sm text-muted-foreground">
-              No backend is chosen yet. Pick one in <Link className="underline" to="/settings">Settings</Link> or run the setup again.
-            </p>
+          {(backend.loading || !backend.loaded) && <Loading label="Loading the backend" inline />}
+          {backend.loaded && !backend.loading && backend.loadError !== null && (
+            <ErrorState error={backend.loadError} what="Could not read the vault backend" onRetry={() => void backend.load()} compact />
           )}
-          {backend.current && (
+          {backend.loaded && !backend.loading && backend.loadError === null && !backend.current && (
+            <EmptyState
+              title="No backend is chosen yet"
+              description={<>Pick one in <Link className="underline" to="/settings">Settings</Link> or run the setup again.</>}
+            />
+          )}
+          {backend.current && backend.loadError === null && (
             <div className="flex items-center gap-3">
               <span className="text-sm font-medium text-foreground">{chosen?.display_name ?? backend.current}</span>
               <Button type="button" variant="outline" size="sm" disabled={backend.busy} onClick={() => void backend.runCheck()}>
@@ -51,12 +56,12 @@ export function Gateway() {
             </div>
           )}
           {backend.check?.ok && (
-            <p role="status" className="text-sm text-emerald-600">The backend opened and answered.</p>
+            <p role="status" className="text-sm text-emerald-700 dark:text-emerald-400">The backend opened and answered.</p>
           )}
           {backend.check && !backend.check.ok && (
             <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{backend.check.error ?? 'The backend did not answer.'}</p>
           )}
-          {backend.error && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{backend.error}</p>}
+          {backend.error && backend.loadError === null && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{backend.error}</p>}
         </CardContent>
       </Card>
 
@@ -69,32 +74,37 @@ export function Gateway() {
             )}
           </div>
           <CardDescription>
-            {gateway.status ? <>Listens on <code className="font-mono">{gateway.status.address}</code></> : 'Reading the gateway status…'}
+            {gateway.status ? <>Listens on <code className="font-mono">{gateway.status.address}</code></> : gateway.loadError !== null ? 'The gateway status is not available.' : 'Reading the gateway status…'}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex items-center gap-3">
-            {!running ? (
-              <Button type="button" disabled={gateway.busy !== null || !gateway.status} onClick={() => void gateway.start()}>
-                {gateway.busy === 'start' ? 'Starting…' : 'Start gateway'}
-              </Button>
-            ) : (
-              <Button type="button" variant="outline" disabled={gateway.busy !== null} onClick={() => void gateway.stop()}>
-                {gateway.busy === 'stop' ? 'Stopping…' : 'Stop gateway'}
-              </Button>
-            )}
-            {running && (
-              <Link className="text-sm underline" to="/tokens">
-                Give an agent a token
-              </Link>
-            )}
-          </div>
+          {gateway.status && (
+            <div className="flex items-center gap-3">
+              {!running ? (
+                <Button type="button" disabled={gateway.busy !== null} onClick={() => void gateway.start()}>
+                  {gateway.busy === 'start' ? 'Starting…' : 'Start gateway'}
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" disabled={gateway.busy !== null} onClick={() => void gateway.stop()}>
+                  {gateway.busy === 'stop' ? 'Stopping…' : 'Stop gateway'}
+                </Button>
+              )}
+              {running && (
+                <Link className="text-sm underline" to="/tokens">
+                  Give an agent a token
+                </Link>
+              )}
+            </div>
+          )}
           {gateway.status && (
             <p className="text-xs text-muted-foreground">
               {gateway.status.active_tokens} active {gateway.status.active_tokens === 1 ? 'token' : 'tokens'}
             </p>
           )}
-          {gateway.error && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{gateway.error}</p>}
+          {gateway.loadError !== null && (
+            <ErrorState error={gateway.loadError} what="Could not read the gateway status" onRetry={() => void gateway.refresh()} compact />
+          )}
+          {gateway.error && gateway.loadError === null && <p role="alert" className="whitespace-pre-wrap text-sm text-destructive">{gateway.error}</p>}
         </CardContent>
       </Card>
     </div>

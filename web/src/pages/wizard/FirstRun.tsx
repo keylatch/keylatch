@@ -16,6 +16,7 @@ import { StepBackend } from "./StepBackend";
 import { StepConnect } from "./StepConnect";
 import { StepGateway } from "./StepGateway";
 import { StepInstallCLI } from "./StepInstallCLI";
+import { StepHeading } from "./StepHeading";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 const TOTAL_STEPS = 5;
@@ -29,14 +30,6 @@ const STEP_IMAGES: Record<number, string> = {
   5: "/onboarding/img04.png",
 };
 
-const STEP_ALT: Record<number, string> = {
-  1: "Welcome to Keylatch",
-  2: "Choose a credential backend",
-  3: "Connect a provider",
-  4: "Start the gateway",
-  5: "Setup complete",
-};
-
 /** Side-panel illustration — full-height, 50% width, image covers the panel. */
 function OnboardingVisual({ step }: { step: number }) {
   return (
@@ -45,7 +38,7 @@ function OnboardingVisual({ step }: { step: number }) {
         key={step}
         className="absolute inset-0 h-full w-full object-cover"
         src={STEP_IMAGES[step]}
-        alt={STEP_ALT[step]}
+        alt=""
         draggable={false}
       />
     </div>
@@ -58,10 +51,17 @@ export function FirstRun() {
   // The backend chosen in step 2, so StepConnect names it when it stores the key.
   const [selectedBackend, setSelectedBackend] = useState("");
 
-  const advance = () =>
+  // Until the person moves, nothing takes focus; after that every step heading does.
+  const [moved, setMoved] = useState(false);
+
+  const advance = () => {
+    setMoved(true);
     setCurrentStep((s) => Math.min(s + 1, TOTAL_STEPS));
-  const goBack = () =>
+  };
+  const goBack = () => {
+    setMoved(true);
     setCurrentStep((s) => Math.max(s - 1, 1));
+  };
 
   return (
     <div className="flex h-[100dvh] bg-background overflow-hidden flex-col">
@@ -85,7 +85,15 @@ export function FirstRun() {
         </div>
 
         {/* Center — progress dots, truly centered */}
-        <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2" aria-label="Wizard progress">
+        <div
+          className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2"
+          role="progressbar"
+          aria-label="Wizard progress"
+          aria-valuemin={1}
+          aria-valuemax={TOTAL_STEPS}
+          aria-valuenow={currentStep}
+          aria-valuetext={`Step ${currentStep} of ${TOTAL_STEPS}`}
+        >
           {Array.from({ length: TOTAL_STEPS }, (_, i) => (
             <span
               key={i}
@@ -109,9 +117,9 @@ export function FirstRun() {
       {/* Body: left content + right image */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left: step content — top-aligned, max 480px centred */}
-        <div className="flex-1 overflow-y-auto pt-16 pb-16">
+        <main id="main-content" className="flex-1 overflow-y-auto pt-16 pb-16">
           <div className="mx-auto w-full px-8" style={{ maxWidth: 480 }}>
-          {currentStep === 1 && <StepWelcome onNext={advance} />}
+          {currentStep === 1 && <StepWelcome onNext={advance} focusHeading={moved} />}
           {currentStep === 2 && (
             <StepBackend
               onNext={(backend) => {
@@ -126,7 +134,7 @@ export function FirstRun() {
           {currentStep === 4 && <StepGateway onSuccess={advance} />}
           {currentStep === 5 && <StepDone />}
           </div>
-        </div>
+        </main>
 
         {/* Right: illustration — full height, 50% width */}
         <OnboardingVisual step={currentStep} />
@@ -137,12 +145,12 @@ export function FirstRun() {
 
 // ── Step 1: Welcome ──────────────────────────────────────────────────────────
 
-function StepWelcome({ onNext }: { onNext: () => void }) {
+function StepWelcome({ onNext, focusHeading }: { onNext: () => void; focusHeading: boolean }) {
   return (
     <div className="space-y-4 text-center">
-      <h1 className="text-2xl font-bold text-foreground">
+      <StepHeading className="text-2xl font-bold" focusOnMount={focusHeading}>
         Welcome to Keylatch
-      </h1>
+      </StepHeading>
       <p className="text-muted-foreground">
         Keylatch is your zero-trust credential broker for AI agents. Your
         secrets stay locked — agents never see raw API keys.
@@ -171,7 +179,7 @@ export function StepDone() {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <CheckCircle2 size={28} strokeWidth={1.5} className="text-emerald-500 shrink-0" aria-hidden="true" />
-        <h2 className="text-xl font-semibold text-foreground">You're all set!</h2>
+        <StepHeading>You're all set!</StepHeading>
       </div>
 
       <p className="text-sm text-muted-foreground">
