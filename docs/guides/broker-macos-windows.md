@@ -73,18 +73,26 @@ Install the new Keylatch package first, then upgrade the broker to match (as an 
 sudo keylatch broker upgrade
 ```
 
-The command rewrites the property lists or service entries from this CLI, keeps the device root and the state, restarts the broker and the sandbox helper (on Windows it stops the on-demand helper services so that the next request starts them from the new binary), and then asks the broker for its status as the account that ran `sudo` on macOS, or directly on Windows. It fails when the broker does not answer or reports another version than the CLI's. The upgrade never goes through the broker's socket, so it works on a broker whose version no longer matches the CLI's. A broker that is not installed is not installed by it: run `keylatch setup broker`.
+The command rewrites the property lists or service entries from this CLI, keeps the device root and the state, and restarts the broker and the sandbox helper (on Windows it stops the on-demand helper services so that the next request starts them from the new binary). It then runs `--version` of the program the service actually executes (the `ProgramArguments` of the property list, or the image path the service control manager holds) and fails if it is not this CLI's version, which needs no socket. Last it asks the broker for its status, as the account that ran `sudo` on macOS, or directly on Windows; a version-skew reply fails at once. The upgrade never goes through the broker's socket before the restart, so it works on a broker whose version no longer matches the CLI's. A broker that is not installed is not installed by it: run `keylatch setup broker`.
 
-`keylatch broker uninstall` stops the broker and removes its service (macOS: unloads the jobs and removes their property lists, sockets and the presence right; Windows: deletes the services) and keeps the device root, the state and the `_keylatch` account. `keylatch broker uninstall --purge` removes everything, after a confirmation on a terminal (it refuses without one):
+`keylatch broker uninstall` stops the broker and removes its service (macOS: unloads the jobs and removes their property lists, sockets and the presence right; Windows: deletes the services) and keeps the device root, the state and the `_keylatch` account. `keylatch broker uninstall --purge` removes everything, after a confirmation on a terminal; it refuses without one. For scripts and CI, `--purge --yes` skips the question. It is refused in an AI session, without root or an administrator, and together with `--export`.
+
+```bash
+sudo keylatch broker uninstall --purge --yes
+```
 
 | | macOS | Windows |
 |---|---|---|
 | Services | `dev.keylatch.broker`, `dev.keylatch.authz` (presence helper) and `dev.keylatch.sandbox` jobs, their property lists and sockets | `keylatch`, `keylatch-prompt` (presence helper) and `keylatch-sandbox` services |
 | Account | `_keylatch` user and group, and the accounts of enrolled services | the virtual account `NT SERVICE\keylatch`, which goes with its service |
-| State | `/var/db/keylatch` (keys, secrets, audit log, device root) | the state directory and the `keylatch-admin` directory (sealed device root, presence enrolments) |
-| Other | the `dev.keylatch.presence` right and a device root an earlier build left in the System keychain | the AppContainer profiles that contained runs left behind |
+| State | `/var/db/keylatch` (keys, secrets, audit log, device root) | the state directory and the `keylatch-admin` directory (sealed device root, presence enrolments); links inside them are removed, never followed |
+| Other | the `dev.keylatch.presence` right, orphaned `dev.keylatch.svc.*` property lists and a device root an earlier build left in the System keychain | the CNG key `KeylatchDeviceRoot` and the AppContainer profiles that contained runs left behind |
 
-It prints each item as removed or missing, ends with a scan, and fails if anything is left; run it again to finish after a failure. On Windows the CNG key that sealed the device root is reported but not deleted: remove it with `certutil -csp "Microsoft Software Key Storage Provider" -delkey KeylatchDeviceRoot`. The secrets in the broker are gone with it: see [recovering the broker](recovery.md).
+On macOS an account is deleted only when it is the one the install made: `_keylatch` must have an id in the service range 300 to 399 and the description the install gives it, and a `_kl_svc_` account must also be named as `UserName` by its `dev.keylatch.svc.*` property list. Anything else is reported as kept and left alone.
+
+On Windows the AppContainer profiles of the account running the purge are deleted with the system call. A profile in another signed-in account's registry is removed through that registry only (that account's profile folder stays). Profiles of accounts that are not signed in cannot be reached: the output names those accounts, and the leftover scan does not cover them. Sign them in and run the purge again, or accept the small leftover. The CNG key's access list admits SYSTEM and the service only, so when this account is refused the purge deletes it with a SYSTEM token taken from `winlogon.exe`.
+
+It prints each item as removed, missing or kept, ends with a scan, and fails if anything is left; run it again to finish after a failure. The secrets in the broker are gone with it: see [recovering the broker](recovery.md).
 
 ## How it protects
 

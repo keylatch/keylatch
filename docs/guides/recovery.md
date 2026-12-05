@@ -29,7 +29,7 @@ Policy, grants and the other settings a backup holds are recoverable, because `k
 ## Before anything is removed
 
 1. If the old broker still answers, copy out what you can: `keylatch audit export --output old-audit.jsonl`.
-2. Keep the old state until the new broker works. The purge below deletes it, and it cannot be opened without the old root anyway, so a copy is only useful as evidence.
+2. Copy the old state somewhere else first, because the purge below deletes it: `/var/lib/keylatch` and `/etc/keylatch` on Linux, `/var/db/keylatch` on macOS, the state directory and the `keylatch-admin` directory under `%ProgramData%` on Windows. Without the old root it cannot be opened, so the copy is only evidence.
 3. If any secret exists only in the broker and the root is still intact, run `keylatch broker uninstall --export` first. It copies every secret the broker holds for you into an in-user install and needs your presence.
 
 ## Start the broker again on a new root
@@ -39,6 +39,8 @@ Policy, grants and the other settings a backup holds are recoverable, because `k
    ```bash
    sudo keylatch broker uninstall --purge
    ```
+
+   For a script, add `--yes`; it is refused in an AI session. On Windows the purge also deletes the CNG key `KeylatchDeviceRoot` that sealed the old root, so the new install starts with a key of its own, and it names any account whose AppContainer profiles it could not reach because that account is not signed in.
 
    On a new machine there is nothing to remove: skip this step.
 
