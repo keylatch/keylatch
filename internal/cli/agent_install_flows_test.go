@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -163,7 +164,13 @@ func TestAgentRemoveTakesOutTheSandboxAndDenyEntriesTheInstallAdded(t *testing.T
 	require.Equal(t, 0, code, errOut)
 	broker := paths.BrokerSocket(llmcontext.DefaultLookup)
 	installed := readTree(t, home)[".claude/settings.json"]
-	require.Contains(t, allowedSockets(t, installed), broker, "the install allowed the broker's socket")
+	if runtime.GOOS == "windows" {
+		// Windows reaches the broker through a named pipe, which no sandbox
+		// setting names, so the install adds no socket entry.
+		require.NotContains(t, allowedSockets(t, installed), broker, "a named pipe is not a socket entry")
+	} else {
+		require.Contains(t, allowedSockets(t, installed), broker, "the install allowed the broker's socket")
+	}
 	require.Contains(t, installed, ".keylatch")
 	require.Contains(t, readTree(t, home), ".claude/settings.json.keylatch.denies.json")
 
