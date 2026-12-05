@@ -204,17 +204,18 @@ the history. Use the interactive prompt or `--provider-ref`.
 
 ## Scenario 3: malicious provider template
 
-A community template carries a malicious `injection_rules` entry, an overridden
+A template carries a malicious `injection_rules` entry, an overridden
 `allowed_command_prefixes` or a crafted `storage_path_tpl`.
 
-Templates are validated against a strict JSON Schema on load and unknown fields are
-rejected; `storage_path_tpl` is confined to the `~/.keylatch/` namespace;
-`allowed_command_prefixes` is enforced for every `run`; community templates load
-only from the local provider directory (`go test ./internal/cmd/regvalidate`) and CI validates
-every embedded template.
+Keylatch loads only the templates embedded in the binary. There is no user-installed
+or community template loading in this release, so a template cannot be added on the
+machine. Templates are validated against a strict JSON Schema on load and unknown
+fields are rejected; `storage_path_tpl` is confined to the `~/.keylatch/` namespace;
+`allowed_command_prefixes` is enforced for every `run`; and CI validates every
+embedded template.
 
-Gap: user-installed community templates are not signed, so a well-formed but
-semantically malicious template is accepted.
+Gap: a well-formed but semantically malicious template that is merged into the
+repository is accepted by the schema. Review of template changes is the control.
 
 ## The system broker
 
@@ -300,7 +301,7 @@ Recommended setup: keep the harness sandbox on, do not exclude `keylatch` from i
 
 ## Security model summary
 
-Keylatch enforces five runtime properties (see `keylatch help security`):
+Keylatch enforces these runtime properties (`keylatch help security` prints the model):
 
 - Agents use secrets only through brokered actions, with the protection stated per mode above
 - Every secret use is logged

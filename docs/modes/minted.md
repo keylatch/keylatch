@@ -79,6 +79,7 @@ The GitHub App token in use is revoked when the run ends; a token replaced by a 
 - Tools that decode the token themselves fail on a placeholder. The `az` command-line tool is not supported. Azure Terraform providers that use managed identity are untested.
 - Credentials already in your home directory, such as `~/.config/gcloud`, may win over the placeholder in an SDK's default credential chain. The command's home directory is not isolated.
 - On macOS and Windows the command can reach the network directly, but it holds only placeholders.
+- The system broker does not serve `minted` runs. They are served by the in-user `keylatchd serve`, so the broker's protection of keys and the store does not cover them: a minted connection's secret stays in your own vault. See [residual risk](../security/residual-risk.md).
 
 ## AWS and HashiCorp Vault
 
