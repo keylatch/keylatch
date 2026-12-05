@@ -192,6 +192,12 @@ jobs:
           for f in /usr/local/libexec/keylatch/keylatchd /usr/local/libexec/keylatch/keylatch; do
             [ "$(stat -f '%Su %Lp' "$f")" = "root 755" ] || { echo "$f is not a root-owned 0755 copy"; exit 1; }
           done
+          [ "$(stat -f '%Su %Lp' /usr/local/libexec/keylatch)" = "root 755" ] || { echo "/usr/local/libexec/keylatch is not a root-owned 0755 directory"; exit 1; }
+          # Setup copies keylatch into /usr/local/bin only when root owns that
+          # directory; then the copy must be root's too.
+          if [ "$(stat -f '%Su' /usr/local/bin)" = "root" ]; then
+            [ "$(stat -f '%Su %Lp' /usr/local/bin/keylatch)" = "root 755" ] || { echo "/usr/local/bin/keylatch is not a root-owned 0755 copy"; exit 1; }
+          fi
       - name: purge the system broker and uninstall the package
         if: always()
         run: |
@@ -256,8 +262,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "setup broker exited $LASTEXITCODE" }
           Get-Service keylatch | Out-Null
           $dest = Join-Path $env:ProgramFiles 'Keylatch'
-          $image = (Get-CimInstance Win32_Service -Filter "Name='keylatch'").PathName
-          if ($image -notlike "*$dest\keylatchd.exe*") { throw "the keylatch service runs $image, not the copy in $dest" }
+          foreach ($name in 'keylatch', 'keylatch-prompt', 'keylatch-sandbox') {
+            $image = (Get-CimInstance Win32_Service -Filter "Name='$name'").PathName
+            if ($image -notlike "*$dest\keylatchd.exe*") { throw "the $name service runs $image, not the copy in $dest" }
+          }
+          # Users may read and run the copies but not change them.
+          $acl = Get-Acl "$dest\keylatchd.exe"
+          $userWrite = $acl.Access | Where-Object {
+            $_.IdentityReference -match 'Users$' -and $_.AccessControlType -eq 'Allow' -and
+            ($_.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, TakeOwnership, ChangePermissions')) -ne 0
+          }
+          if ($userWrite) { throw "users can change $dest\keylatchd.exe" }
       - name: purge the system broker and uninstall the package
         if: always()
         shell: pwsh
