@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/audit"
 )
 
 // DefaultGitHubHost is the host a listener serves when none is configured.
@@ -45,8 +47,9 @@ type GitHubInjector struct {
 	mint   TokenMinter
 
 	// OnMint, when set, is called after every mint attempt; it must not log
-	// the token (it does not receive it).
-	OnMint func(expiresAt time.Time, err error)
+	// the token (it does not receive it). When it returns an error for a mint
+	// that succeeded, the token is discarded and never injected.
+	OnMint func(expiresAt time.Time, err error) error
 
 	now           func() time.Time
 	refreshBefore time.Duration
@@ -216,7 +219,9 @@ func (g *GitHubInjector) mintLocked(ctx context.Context) (string, error) {
 	}
 	tok, exp, err := g.mint(ctx)
 	if g.OnMint != nil {
-		g.OnMint(exp, err)
+		if rerr := g.OnMint(exp, err); rerr != nil && err == nil {
+			tok, err = "", fmt.Errorf("%w: %v", audit.ErrUnavailable, rerr)
+		}
 	}
 	if err != nil || tok == "" {
 		if err == nil {

@@ -404,7 +404,8 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 	for _, k := range slices.Sorted(maps.Keys(inst.Perms)) {
 		permList = append(permList, k+"="+inst.Perms[k])
 	}
-	inj.OnMint = func(exp time.Time, err error) {
+	// A token whose mint cannot be recorded is discarded, never injected.
+	inj.OnMint = func(exp time.Time, err error) error {
 		extra := map[string]any{
 			"connection":   p.Connection,
 			"host":         host,
@@ -420,7 +421,7 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 		} else {
 			extra["expires_at"] = exp.UTC().Format(time.RFC3339)
 		}
-		_ = p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "placeholder", Extra: extra})
+		return p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "placeholder", Extra: extra})
 	}
 	return inj, nil
 }

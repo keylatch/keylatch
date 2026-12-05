@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/placeholder"
 )
 
@@ -25,7 +26,18 @@ func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host stri
 		return
 	}
 	ctx := r.Context()
+	// Every forwarded request needs a log that can record it, not only a mint.
+	if s.AuditEmitter != nil {
+		if err := audit.Ready(s.AuditEmitter); err != nil {
+			s.refuseAudit(w, err)
+			return
+		}
+	}
 	tok, err := inj.Token(ctx)
+	if errors.Is(err, audit.ErrUnavailable) {
+		s.refuseAudit(w, err)
+		return
+	}
 	if err != nil {
 		s.auditDeny(ctx, "credential_unavailable", host)
 		jsonError(w, http.StatusServiceUnavailable, "credential_unavailable")

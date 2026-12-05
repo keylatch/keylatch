@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,12 +96,24 @@ func (m *fakeMinter) count() int {
 type captureAudit struct {
 	mu     sync.Mutex
 	events []audit.Event
+	down   atomic.Bool
 }
 
 func (c *captureAudit) Emit(_ context.Context, e audit.Event) error {
+	if c.down.Load() {
+		return audit.ErrUnavailable
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.events = append(c.events, e)
+	return nil
+}
+
+// Ready is what a logger in its failed state answers while down is set.
+func (c *captureAudit) Ready() error {
+	if c.down.Load() {
+		return audit.ErrUnavailable
+	}
 	return nil
 }
 
@@ -481,8 +494,8 @@ func TestGitHubProxy_KeepAliveServesSeveralRequestsOnOneTunnel(t *testing.T) {
 
 func TestGitHubProxy_TokenNeverInAuditResponsesOrErrors(t *testing.T) {
 	h := newHarness(t)
-	h.inj.OnMint = func(exp time.Time, err error) {
-		_ = h.srv.AuditEmitter.Emit(context.Background(), audit.Event{Action: audit.ActionMint, Outcome: audit.OutcomeOK, Extra: map[string]any{"expires_at": exp.Format(time.RFC3339)}})
+	h.inj.OnMint = func(exp time.Time, err error) error {
+		return h.srv.AuditEmitter.Emit(context.Background(), audit.Event{Action: audit.ActionMint, Outcome: audit.OutcomeOK, Extra: map[string]any{"expires_at": exp.Format(time.RFC3339)}})
 	}
 	var bodies strings.Builder
 	for _, tc := range []struct{ method, url string }{
@@ -799,4 +812,28 @@ func TestNewGitHubSet_Validation(t *testing.T) {
 	assert.Error(t, err, "different hosts")
 	_, err = proxy.NewGitHubInjector("github.com", []string{"a/x", "b/y"}, m)
 	assert.Error(t, err, "one installation, one owner")
+}
+
+func TestGitHubProxy_RefusesWith503WhileTheAuditLogIsDown(t *testing.T) {
+	h := newHarness(t)
+	resp, _ := h.do("GET", "https://api.github.com/user", "Bearer placeholder", "")
+	require.Equal(t, 200, resp.StatusCode)
+	served := len(h.upstream.seen())
+
+	// The token is cached and the first request was served; a log that fails
+	// afterwards still stops the next one.
+	h.audit.down.Store(true)
+	resp, body := h.do("GET", "https://api.github.com/user", "Bearer placeholder", "")
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Contains(t, body, "audit_unavailable")
+	assert.Len(t, h.upstream.seen(), served, "nothing was forwarded with the token")
+}
+
+func TestGitHubProxy_DiscardsATokenWhoseMintCannotBeRecorded(t *testing.T) {
+	h := newHarness(t)
+	h.inj.OnMint = func(time.Time, error) error { return errors.New("disk full") }
+	resp, body := h.do("GET", "https://api.github.com/user", "Bearer placeholder", "")
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Contains(t, body, "audit_unavailable")
+	assert.Empty(t, h.upstream.seen(), "the minted token was used although its mint is not on record")
 }

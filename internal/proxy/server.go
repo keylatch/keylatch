@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -348,14 +349,25 @@ func (s *Server) auditDeny(ctx context.Context, reason, host string) {
 	if s.AuditEmitter == nil {
 		return
 	}
-	_ = s.AuditEmitter.Emit(ctx, audit.Event{
+	// The request is refused whether or not the refusal could be recorded; the
+	// next request that would be served is refused by refuseAudit.
+	if err := s.AuditEmitter.Emit(ctx, audit.Event{
 		Action:  audit.ActionGatewayCall,
 		Outcome: audit.OutcomeDenied,
 		Extra: map[string]any{
 			"reason": reason,
 			"host":   host,
 		},
-	})
+	}); err != nil {
+		slog.Error("github proxy could not record a refusal in the audit log", "reason", reason, "error", err)
+	}
+}
+
+// refuseAudit answers a request that cannot be served because the audit log
+// cannot record it.
+func (s *Server) refuseAudit(w http.ResponseWriter, err error) {
+	slog.Error("github proxy refused a request: the audit log is not available", "error", err)
+	jsonError(w, http.StatusServiceUnavailable, "audit_unavailable")
 }
 
 func jsonError(w http.ResponseWriter, status int, code string) {
