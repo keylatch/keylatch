@@ -1,8 +1,8 @@
 name: Windows CLI
 
 # Builds keylatch.exe, keylatchd.exe and docker-credential-keylatch.exe for
-# Windows and signs them with Azure
-# Artifact Signing, before goreleaser archives them. release.yml calls this
+# Windows (amd64 and arm64) and signs them with Azure Artifact Signing, before
+# goreleaser archives them. release.yml calls this
 # only when the repository variable RELEASE_WINDOWS_SIGNED is "true" and hands
 # the binaries to goreleaser through scripts/release-go.sh, so the zip, the
 # checksums, the SBOMs and the signatures that follow cover the signed bytes.
@@ -108,16 +108,18 @@ jobs:
           version="${VERSION#v}"
           date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           pkg=github.com/keylatch/keylatch/internal/version
-          mkdir -p dist-windows/amd64
-          for bin in keylatch keylatchd; do
-            CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build \
-              -tags embedded_ui,production,release \
-              -ldflags "-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$(git rev-parse HEAD)' -X '$pkg.BuildDate=$date'" \
-              -o "dist-windows/amd64/$bin.exe" "./cmd/$bin"
+          for arch in amd64 arm64; do
+            mkdir -p "dist-windows/$arch"
+            for bin in keylatch keylatchd; do
+              CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build \
+                -tags embedded_ui,production,release \
+                -ldflags "-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$(git rev-parse HEAD)' -X '$pkg.BuildDate=$date'" \
+                -o "dist-windows/$arch/$bin.exe" "./cmd/$bin"
+            done
+            # The same flags goreleaser uses for this helper on other platforms.
+            CGO_ENABLED=0 GOOS=windows GOARCH="$arch" go build -tags production,release -ldflags "-s -w" \
+              -o "dist-windows/$arch/docker-credential-keylatch.exe" ./cmd/docker-credential-keylatch
           done
-          # The same flags goreleaser uses for this helper on other platforms.
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags production,release -ldflags "-s -w" \
-            -o dist-windows/amd64/docker-credential-keylatch.exe ./cmd/docker-credential-keylatch
       - name: sign the binaries
         if: steps.win.outputs.sign == 'true'
         shell: pwsh
@@ -129,9 +131,11 @@ jobs:
           AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
         run: |
           $ErrorActionPreference = 'Stop'
-          foreach ($f in 'keylatch.exe', 'keylatchd.exe', 'docker-credential-keylatch.exe') {
-            pwsh -NoProfile -NonInteractive -File packaging/windows/sign.ps1 "dist-windows/amd64/$f"
-            if ($LASTEXITCODE -ne 0) { throw "signing $f failed" }
+          foreach ($arch in 'amd64', 'arm64') {
+            foreach ($f in 'keylatch.exe', 'keylatchd.exe', 'docker-credential-keylatch.exe') {
+              pwsh -NoProfile -NonInteractive -File packaging/windows/sign.ps1 "dist-windows/$arch/$f"
+              if ($LASTEXITCODE -ne 0) { throw "signing $arch/$f failed" }
+            }
           }
       - name: verify the Authenticode signatures
         if: steps.win.outputs.sign == 'true'
@@ -141,15 +145,17 @@ jobs:
           $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
             Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
           if (-not $signtool) { throw 'signtool.exe not found in the Windows SDK' }
-          foreach ($f in 'keylatch.exe', 'keylatchd.exe', 'docker-credential-keylatch.exe') {
-            $path = "dist-windows/amd64/$f"
-            & $signtool.FullName verify /pa /all /tw /v $path
-            if ($LASTEXITCODE -ne 0) { throw "$f does not verify" }
-            $sig = Get-AuthenticodeSignature -LiteralPath $path
-            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
-              throw "${f}: signature status $($sig.Status), timestamped: $([bool]$sig.TimeStamperCertificate)"
+          foreach ($arch in 'amd64', 'arm64') {
+            foreach ($f in 'keylatch.exe', 'keylatchd.exe', 'docker-credential-keylatch.exe') {
+              $path = "dist-windows/$arch/$f"
+              & $signtool.FullName verify /pa /all /tw /v $path
+              if ($LASTEXITCODE -ne 0) { throw "$arch/$f does not verify" }
+              $sig = Get-AuthenticodeSignature -LiteralPath $path
+              if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+                throw "${arch}/${f}: signature status $($sig.Status), timestamped: $([bool]$sig.TimeStamperCertificate)"
+              }
+              "{0}/{1}: {2}" -f $arch, $f, $sig.SignerCertificate.Subject
             }
-            "{0}: {1}" -f $f, $sig.SignerCertificate.Subject
           }
       - name: run the built binary
         run: dist-windows/amd64/keylatch.exe --version

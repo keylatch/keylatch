@@ -20,6 +20,7 @@ trap 'rm -rf "$checkout"' EXIT
 auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)"
 git -c http.extraheader="$auth" clone -q --depth 1 "${PACKAGE_REPO_BASE:-https://github.com}/${repo}.git" "$checkout"
 
+mkdir -p "$(dirname "$checkout/$dest")"
 cp "$file" "$checkout/$dest"
 if [[ -z "$(git -C "$checkout" status --porcelain -- "$dest")" ]]; then
   echo "$repo already points at $tag"

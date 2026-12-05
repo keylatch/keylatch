@@ -82,7 +82,7 @@ mkdir -p "$rel"
 make_release() {
   rm -rf "$rel" && mkdir -p "$rel"
   local p ext
-  for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64; do
+  for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do
     ext=tar.gz
     [[ $p == windows_* ]] && ext=zip
     echo "$p" >"$rel/keylatch_1.2.3_${p}.${ext}"
@@ -186,8 +186,10 @@ make_pa_release() { # make_pa_release MACOS WINDOWS CLI_EXE_SIGNED [installers: 
   fakepe "$work/zipdir/keylatch.exe" "$cli_signed"
   fakepe "$work/zipdir/keylatchd.exe" "$cli_signed"
   fakepe "$work/zipdir/docker-credential-keylatch.exe" "${HELPER_SIGNED:-$cli_signed}"
-  rm "$rel/keylatch_1.2.3_windows_amd64.zip"
-  (cd "$work/zipdir" && zip -q "$rel/keylatch_1.2.3_windows_amd64.zip" keylatch.exe keylatchd.exe docker-credential-keylatch.exe)
+  for i in amd64 arm64; do
+    rm "$rel/keylatch_1.2.3_windows_${i}.zip"
+    (cd "$work/zipdir" && zip -q "$rel/keylatch_1.2.3_windows_${i}.zip" keylatch.exe keylatchd.exe docker-credential-keylatch.exe)
+  done
   (cd "$rel" && sha256sum keylatch_1.2.3_* keylatch-testendpoint_1.2.3_* >keylatch-1.2.3_checksums.txt)
   pa "$tag" "$mac" "$win" >"$rel/published-assets.json"
   for i in Keylatch_1.2.3_amd64.AppImage Keylatch_1.2.3_amd64.deb Keylatch-1.2.3-1.x86_64.rpm; do echo "$i" >"$rel/$i"; done
@@ -313,8 +315,30 @@ scoop_ok() {
     [[ "$(jq -r '.version' "$out/keylatch.json")" == "1.2.3" ]]
 }
 expect pass "scoop manifest points at the release" scoop_ok
+formula_bins_ok() { grep -q 'bin.install "keylatch", "keylatchd", "docker-credential-keylatch"' "$out/keylatch.rb" && ! grep -q completion "$out/keylatch.rb"; }
+expect pass "formula installs all three binaries" formula_bins_ok
+scoop_arm_ok() {
+  local sha
+  sha=$(awk '$2 == "keylatch_1.2.3_windows_arm64.zip" { print $1 }' "$rel/keylatch-1.2.3_checksums.txt")
+  [[ "$(jq -r '.architecture.arm64.hash' "$out/keylatch.json")" == "$sha" ]] &&
+    [[ "$(jq -c '.bin' "$out/keylatch.json")" == '["keylatch.exe","keylatchd.exe","docker-credential-keylatch.exe"]' ]]
+}
+expect pass "scoop manifest covers arm64 and all three binaries" scoop_arm_ok
+winget_ok() {
+  local inst="$out/winget/Keylatch.Keylatch.installer.yaml" sha
+  sha=$(awk '$2 == "keylatch_1.2.3_windows_arm64.zip" { print toupper($1) }' "$rel/keylatch-1.2.3_checksums.txt")
+  [[ -f "$out/winget/Keylatch.Keylatch.yaml" && -f "$out/winget/Keylatch.Keylatch.locale.en-US.yaml" ]] &&
+    grep -q '^PackageVersion: 1.2.3$' "$inst" &&
+    grep -q '^NestedInstallerType: portable$' "$inst" &&
+    grep -q "InstallerSha256: $sha" "$inst" &&
+    grep -q 'releases/download/v1.2.3/keylatch_1.2.3_windows_amd64.zip' "$inst" &&
+    grep -q '^Publisher: Michalicka Consulting s.r.o.$' "$out/winget/Keylatch.Keylatch.locale.en-US.yaml"
+}
+expect pass "winget manifests point at both windows archives" winget_ok
 grep -v windows_amd64 "$rel/keylatch-1.2.3_checksums.txt" >"$work/partial.txt"
 expect fail "render without windows archive" bash "$here/render-package-manifests.sh" "$tag" "$work/partial.txt" "$work/partial"
+grep -v windows_arm64 "$rel/keylatch-1.2.3_checksums.txt" >"$work/partial-arm.txt"
+expect fail "render without the windows arm64 archive" bash "$here/render-package-manifests.sh" "$tag" "$work/partial-arm.txt" "$work/partial-arm"
 
 # push-package-manifest against a local bare repository
 remote="$work/remote"
@@ -334,6 +358,10 @@ expect pass "unchanged manifest push" push
 unchanged_ok() { [[ "$(git -C "$remote/keylatch/homebrew-tap.git" rev-list --count main)" == "$commits_before" ]]; }
 expect pass "unchanged manifest adds no commit" unchanged_ok
 expect fail "push without token" env -u PUSH_TOKEN PACKAGE_REPO_BASE="file://$remote" bash "$here/push-package-manifest.sh" keylatch/homebrew-tap keylatch.rb "$out/keylatch.rb" "$tag"
+push_dir() { PUSH_TOKEN=test PACKAGE_REPO_BASE="file://$remote" bash "$here/push-package-manifest.sh" keylatch/homebrew-tap Formula/keylatch.rb "$out/keylatch.rb" "$tag"; }
+expect pass "push into a directory the tap does not have yet" push_dir
+pushed_dir_ok() { cmp -s <(git -C "$remote/keylatch/homebrew-tap.git" show main:Formula/keylatch.rb) "$out/keylatch.rb"; }
+expect pass "tap holds Formula/keylatch.rb" pushed_dir_ok
 
 # coverage-threshold
 cov="$work/cov"
