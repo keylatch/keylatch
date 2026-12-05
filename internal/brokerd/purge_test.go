@@ -1,0 +1,384 @@
+package brokerd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// sim is a host that answers the programs a purge runs from a set of things
+// that exist, and forgets each thing the program that removes it is run on.
+type sim struct {
+	mu     sync.Mutex
+	things map[string]bool
+	fail   map[string]error
+	calls  []string
+	// output answers a command line that starts with the key, before anything else.
+	output map[string]string
+	// onRun runs a side effect for a command line.
+	onRun func(line string)
+}
+
+func newSim(things ...string) *sim {
+	s := &sim{things: map[string]bool{}, fail: map[string]error{}, output: map[string]string{}}
+	for _, t := range things {
+		s.things[t] = true
+	}
+	return s
+}
+
+func (s *sim) has(t string) bool { s.mu.Lock(); defer s.mu.Unlock(); return s.things[t] }
+func (s *sim) drop(t string)     { s.mu.Lock(); defer s.mu.Unlock(); delete(s.things, t) }
+
+var errAbsent = errors.New("exit status 1")
+
+func (s *sim) Run(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+	line := strings.Join(append([]string{filepath.Base(name)}, args...), " ")
+	s.mu.Lock()
+	s.calls = append(s.calls, line)
+	s.mu.Unlock()
+	for prefix, err := range s.fail {
+		if strings.HasPrefix(line, prefix) {
+			return nil, err
+		}
+	}
+	if s.onRun != nil {
+		s.onRun(line)
+	}
+	s.mu.Lock()
+	for prefix, out := range s.output {
+		if strings.HasPrefix(line, prefix) {
+			s.mu.Unlock()
+			return []byte(out), nil
+		}
+	}
+	s.mu.Unlock()
+	return s.answer(line)
+}
+
+func (s *sim) answer(line string) ([]byte, error) {
+	f := strings.Fields(line)
+	switch {
+	case strings.HasPrefix(line, "systemctl is-active "):
+		if s.has("active:" + f[2]) {
+			return []byte("active\n"), nil
+		}
+		return []byte("inactive\n"), errAbsent
+	case strings.HasPrefix(line, "systemctl disable --now "):
+		s.drop("active:" + f[3])
+	case strings.HasPrefix(line, "getent "):
+		if !s.has(f[1] + ":" + f[2]) {
+			return nil, errAbsent
+		}
+	case line == "userdel keylatch":
+		s.drop("passwd:keylatch")
+		s.drop("group:keylatch")
+	case line == "groupdel keylatch":
+		s.drop("group:keylatch")
+	case strings.HasPrefix(line, "launchctl print "):
+		if !s.has("job:" + f[2]) {
+			return nil, errAbsent
+		}
+	case strings.HasPrefix(line, "launchctl bootout "):
+		s.drop("job:" + f[2])
+	case strings.HasPrefix(line, "security authorizationdb read"):
+		if !s.has("right") {
+			return nil, errAbsent
+		}
+	case strings.HasPrefix(line, "security authorizationdb remove"):
+		s.drop("right")
+	case strings.HasPrefix(line, "security find-generic-password"):
+		if !s.has("keychain") {
+			return nil, errAbsent
+		}
+	case strings.HasPrefix(line, "security delete-generic-password"):
+		s.drop("keychain")
+	case strings.HasPrefix(line, "dscl . -read "):
+		if !s.has("dscl:" + f[3]) {
+			return nil, errAbsent
+		}
+	case strings.HasPrefix(line, "dscl . -delete "):
+		s.drop("dscl:" + f[3])
+	case strings.HasPrefix(line, "dscl . -list /Users"):
+		return []byte("root\n_keylatch\n"), nil
+	case strings.HasPrefix(line, "sc.exe delete "):
+		s.drop("svc:" + f[2])
+	case strings.HasPrefix(line, "reg.exe delete "):
+		s.drop("reg:" + strings.TrimSuffix(strings.TrimPrefix(line, "reg.exe delete "), " /f"))
+	}
+	return nil, nil
+}
+
+func mkfile(t *testing.T, root, rel string) {
+	t.Helper()
+	full := filepath.Join(root, rel)
+	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
+	require.NoError(t, os.WriteFile(full, []byte("x"), 0o600))
+}
+
+func mkdirs(t *testing.T, root string, rels ...string) {
+	t.Helper()
+	for _, r := range rels {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, r), 0o755))
+	}
+}
+
+func kinds(l []Leftover) []string {
+	var out []string
+	for _, x := range l {
+		out = append(out, x.Kind)
+	}
+	return out
+}
+
+func statusOf(res PurgeResult, kind, name string) string {
+	for _, it := range res.Items {
+		if it.Kind == kind && it.Name == name {
+			return it.Status
+		}
+	}
+	return ""
+}
+
+func indexOf(calls []string, line string) int {
+	for i, c := range calls {
+		if c == line {
+			return i
+		}
+	}
+	return len(calls)
+}
+
+func linuxHost(t *testing.T) (*Installer, *sim, string) {
+	t.Helper()
+	root := t.TempDir()
+	s := newSim("passwd:keylatch", "group:keylatch")
+	for _, u := range linuxUnits {
+		mkfile(t, root, "etc/systemd/system/"+u.name)
+		s.things["active:"+u.name] = true
+	}
+	mkfile(t, root, "etc/systemd/system/sockets.target.wants/keylatchd.socket")
+	mkfile(t, root, "etc/systemd/system/sockets.target.wants/keylatch-sandbox.socket")
+	mkfile(t, root, polkitDest)
+	mkfile(t, root, sysusersDest)
+	mkfile(t, root, "etc/keylatch/root.cred")
+	mkfile(t, root, "var/lib/keylatch/users/1000/store")
+	mkdirs(t, root, "run/keylatch", "run/keylatch-sandbox")
+	var out bytes.Buffer
+	return &Installer{Root: root, Run: s, Euid: func() int { return 0 }, Out: &out}, s, root
+}
+
+func TestLinuxLeftoversNamesEveryKind(t *testing.T) {
+	in, _, _ := linuxHost(t)
+	left, err := in.Leftovers(context.Background())
+	require.NoError(t, err)
+	got := kinds(left)
+	for _, want := range []string{"service", "sandbox helper", "polkit policy", "sysusers entry", "state", "socket directory", "account", "group"} {
+		assert.Contains(t, got, want)
+	}
+	var names []string
+	for _, l := range left {
+		names = append(names, l.Name)
+	}
+	assert.Contains(t, names, "/run/keylatch-sandbox")
+	assert.Contains(t, names, "/etc/systemd/system/sockets.target.wants/keylatchd.socket")
+	assert.Contains(t, names, "keylatch-sandbox.service (active)")
+}
+
+func TestLinuxPurgeRemovesEverythingAndRunsAgain(t *testing.T) {
+	in, s, root := linuxHost(t)
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, res.Leftovers)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "sandbox helper", "keylatch-sandbox.socket"))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "account", "keylatch"))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "state", "/var/lib/keylatch"))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "socket directory", "/run/keylatch"))
+	assert.NoDirExists(t, filepath.Join(root, "etc/keylatch"))
+	assert.Less(t, indexOf(s.calls, "systemctl disable --now keylatchd.socket"), indexOf(s.calls, "systemctl disable --now keylatchd.service"), "the socket stops first")
+
+	again, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	for _, it := range again.Items {
+		assert.Equal(t, PurgeMissing, it.Status, "%s %s", it.Kind, it.Name)
+	}
+}
+
+func TestLinuxPurgeLeavesPackagedUnitFilesToThePackage(t *testing.T) {
+	in, _, root := linuxHost(t)
+	require.NoError(t, os.Remove(filepath.Join(root, "etc/systemd/system/keylatchd.service")))
+	mkfile(t, root, "usr/lib/systemd/system/keylatchd.service")
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, PurgeKept, statusOf(res, "service", "keylatchd.service"))
+	assert.FileExists(t, filepath.Join(root, "usr/lib/systemd/system/keylatchd.service"))
+}
+
+func TestLinuxPurgeFailureIsFinishedByTheNextRun(t *testing.T) {
+	in, s, _ := linuxHost(t)
+	s.fail["userdel"] = errors.New("userdel: user keylatch is currently used by process 42")
+	res, err := in.Purge(context.Background())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrLeftovers)
+	assert.Contains(t, err.Error(), "currently used by process")
+	assert.Equal(t, PurgeFailed, statusOf(res, "account", "keylatch"))
+	assert.Equal(t, []string{"account"}, kinds(res.Leftovers))
+
+	delete(s.fail, "userdel")
+	res, err = in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, res.Leftovers)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "account", "keylatch"))
+	assert.Equal(t, PurgeMissing, statusOf(res, "state", "/var/lib/keylatch"))
+}
+
+func TestPurgeNeedsPrivilege(t *testing.T) {
+	in, _, _ := linuxHost(t)
+	in.Euid = func() int { return 1000 }
+	_, err := in.Purge(context.Background())
+	assert.ErrorIs(t, err, ErrPurgeNotPrivileged)
+	mac := &MacInstaller{Root: t.TempDir(), Run: newSim(), Euid: func() int { return 501 }}
+	_, err = mac.Purge(context.Background())
+	assert.ErrorIs(t, err, ErrPurgeNotPrivileged)
+	win := &WindowsInstaller{Host: &winSim{sim: newSim()}, Run: newSim()}
+	_, err = win.Purge(context.Background())
+	assert.ErrorIs(t, err, ErrPurgeNotPrivileged)
+}
+
+func macHost(t *testing.T) (*MacInstaller, *sim, string) {
+	t.Helper()
+	root := t.TempDir()
+	s := newSim("right", "keychain", "dscl:/Users/_keylatch", "dscl:/Groups/_keylatch")
+	for _, j := range macJobs {
+		mkfile(t, root, j.plist)
+		s.things["job:system/"+j.label] = true
+	}
+	for _, sock := range macSockets {
+		mkfile(t, root, sock)
+	}
+	mkfile(t, root, macStateDir+"/keys/root.key")
+	var out bytes.Buffer
+	return &MacInstaller{Root: root, Run: s, Euid: func() int { return 0 }, Out: &out}, s, root
+}
+
+func TestMacLeftoversNamesEveryKind(t *testing.T) {
+	in, _, _ := macHost(t)
+	left, err := in.Leftovers(context.Background())
+	require.NoError(t, err)
+	got := kinds(left)
+	for _, want := range []string{"service", "presence helper", "sandbox helper", "property list", "socket", "account", "group", "state", "presence right", "keychain item"} {
+		assert.Contains(t, got, want)
+	}
+}
+
+func TestMacPurgeRemovesEverythingAndRunsAgain(t *testing.T) {
+	in, s, root := macHost(t)
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, res.Leftovers)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "sandbox helper", MacSandboxLabel))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "presence helper", MacAuthzLabel))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "account", MacAccount))
+	assert.NoDirExists(t, filepath.Join(root, macStateDir))
+	assert.NoFileExists(t, filepath.Join(root, macSandboxPlist))
+	assert.Less(t, indexOf(s.calls, "launchctl bootout system/"+MacSandboxLabel), indexOf(s.calls, "security authorizationdb remove "+MacPresenceRight))
+
+	again, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	for _, it := range again.Items {
+		assert.Equal(t, PurgeMissing, it.Status, "%s %s", it.Kind, it.Name)
+	}
+}
+
+func TestMacPurgeKeepsFilesWhileAJobIsStillLoaded(t *testing.T) {
+	prevLimit, prevPoll := unloadLimit, unloadPoll
+	unloadLimit, unloadPoll = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { unloadLimit, unloadPoll = prevLimit, prevPoll })
+	in, s, root := macHost(t)
+	s.fail["launchctl bootout system/"+MacBrokerLabel] = errors.New("operation in progress")
+	_, err := in.Purge(context.Background())
+	require.ErrorIs(t, err, ErrLeftovers)
+	assert.FileExists(t, filepath.Join(root, macDaemonPlist), "nothing is removed from under a job that has not gone")
+}
+
+// winSim is a Windows host whose services are the things of its sim.
+type winSim struct {
+	*sim
+	elevated bool
+	WinHost
+}
+
+func (w *winSim) Elevated() bool { return w.elevated }
+func (w *winSim) ServiceExists(name string) (bool, error) {
+	return w.has("svc:" + name), nil
+}
+
+const regKey = `HKEY_USERS\S-1-5-18\` + appContainerMappings + `\S-1-15-2-1`
+
+func winHost(t *testing.T) (*WindowsInstaller, *sim, string) {
+	t.Helper()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "keylatch")
+	mkfile(t, state, "audit/log")
+	mkfile(t, dir, WindowsAdminDirName+"/root.sealed")
+	s := newSim("svc:keylatch", "svc:keylatch-prompt", "svc:keylatch-sandbox", "reg:"+regKey)
+	s.output["reg.exe query HKU"] = "\r\nHKEY_USERS\\S-1-5-18\r\nHKEY_USERS\\S-1-5-18_Classes\r\n"
+	s.onRun = func(line string) {
+		if strings.HasPrefix(line, "reg.exe query HKEY_USERS") {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.output[line] = ""
+			if s.things["reg:"+regKey] {
+				s.output[line] = regKey + "\r\n    Moniker    REG_SZ    keylatch.contained.0123456789abcdef.0123456789ab\r\n" +
+					regKey + "2\r\n    Moniker    REG_SZ    another.app\r\n"
+			}
+		}
+	}
+	s.output["certutil.exe"] = "Microsoft Software Key Storage Provider:\r\n  KeylatchDeviceRoot\r\n"
+	var out bytes.Buffer
+	host := &winSim{sim: s, elevated: true}
+	return &WindowsInstaller{Host: host, Run: s, StateRoot: state, Out: &out}, s, dir
+}
+
+func TestWindowsLeftoversNamesEveryKind(t *testing.T) {
+	in, _, _ := winHost(t)
+	left, err := in.Leftovers(context.Background())
+	require.NoError(t, err)
+	got := kinds(left)
+	for _, want := range []string{"service", "presence helper", "sandbox helper", "state", "AppContainer profile", "device root key"} {
+		assert.Contains(t, got, want)
+	}
+	assert.NotContains(t, left, Leftover{"AppContainer profile", "another.app"}, "another program's profile is not the broker's")
+}
+
+func TestWindowsPurgeRemovesEverythingButTheDeviceRootKey(t *testing.T) {
+	prevLimit, prevPoll := unloadLimit, unloadPoll
+	unloadLimit, unloadPoll = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { unloadLimit, unloadPoll = prevLimit, prevPoll })
+	in, s, dir := winHost(t)
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, res.Leftovers)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "sandbox helper", "keylatch-sandbox"))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "presence helper", "keylatch-prompt"))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "account", `NT SERVICE\keylatch`))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "AppContainer profile", "keylatch.contained.0123456789abcdef.0123456789ab"))
+	assert.Equal(t, PurgeKept, statusOf(res, "device root key", "KeylatchDeviceRoot"))
+	assert.NoDirExists(t, filepath.Join(dir, "keylatch"))
+	assert.NoDirExists(t, filepath.Join(dir, WindowsAdminDirName))
+	assert.Contains(t, strings.Join(s.calls, "\n"), "takeown.exe /F")
+
+	again, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, PurgeMissing, statusOf(again, "service", "keylatch"))
+	assert.Equal(t, PurgeMissing, statusOf(again, "state", in.StateRoot))
+}

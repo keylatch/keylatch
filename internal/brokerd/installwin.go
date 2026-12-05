@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 )
@@ -295,4 +298,214 @@ func EnrollWindows(host WinHost, adminRoot, account string, pemBytes []byte) (st
 		return "", err
 	}
 	return dk.PathOf(sid), nil
+}
+
+// windowsRootKeyName is the machine key the device root is sealed with.
+const windowsRootKeyName = "KeylatchDeviceRoot"
+
+// windowsServices are the services the installer registers, the broker first:
+// it starts the helpers.
+var windowsServices = []struct{ name, kind string }{
+	{WindowsServiceName, "service"},
+	{WindowsPromptServiceName, "presence helper"},
+	{WindowsSandboxServiceName, "sandbox helper"},
+}
+
+const (
+	appContainerMappings = `Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings`
+	rootKeyLeftover      = "device root key"
+)
+
+var appContainerMoniker = regexp.MustCompile(`^keylatch\.contained\.[0-9a-f]{16}\.[0-9a-f]{12}$`)
+
+// winSystem32 is a program of the system's own directory, by its path.
+func winSystem32(name string) string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return filepath.Join(root, "System32", name)
+}
+
+func (in *WindowsInstaller) dirs() (state, admin string) {
+	state = in.StateRoot
+	if state == "" {
+		state = DefaultStateRoot
+	}
+	admin = in.AdminRoot
+	if admin == "" {
+		admin = AdminDir(state)
+	}
+	return state, admin
+}
+
+type appContainerEntry struct{ key, moniker string }
+
+// appContainers lists the AppContainer profiles that contained runs made, which
+// are in the registry hives of the accounts that made them.
+func (in *WindowsInstaller) appContainers(ctx context.Context) ([]appContainerEntry, error) {
+	reg := winSystem32("reg.exe")
+	hives, err := in.Run.Run(ctx, nil, reg, "query", "HKU")
+	if err != nil {
+		return nil, fmt.Errorf("list the loaded user hives: %w", err)
+	}
+	var found []appContainerEntry
+	for _, line := range strings.Split(string(hives), "\n") {
+		hive := strings.TrimSpace(line)
+		if !strings.HasPrefix(strings.ToUpper(hive), `HKEY_USERS\`) || strings.HasSuffix(hive, "_Classes") {
+			continue
+		}
+		// A hive without the key has no profiles: the query fails.
+		out, err := in.Run.Run(ctx, nil, reg, "query", hive+`\`+appContainerMappings, "/s", "/v", "Moniker")
+		if err != nil {
+			continue
+		}
+		var key string
+		for _, l := range strings.Split(string(out), "\n") {
+			l = strings.TrimSpace(l)
+			f := strings.Fields(l)
+			switch {
+			case strings.HasPrefix(strings.ToUpper(l), `HKEY_USERS\`):
+				key = l
+			case len(f) >= 3 && f[0] == "Moniker" && key != "" && appContainerMoniker.MatchString(f[2]):
+				found = append(found, appContainerEntry{key, f[2]})
+			}
+		}
+	}
+	return found, nil
+}
+
+// Leftovers lists what of the broker is still on the host: its services and
+// helpers, state, AppContainer profiles and the device root key.
+func (in *WindowsInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
+	var out []Leftover
+	for _, s := range windowsServices {
+		exists, err := in.Host.ServiceExists(s.name)
+		if err != nil {
+			return out, err
+		}
+		if exists {
+			out = append(out, Leftover{s.kind, s.name})
+		}
+	}
+	state, admin := in.dirs()
+	for _, d := range []string{state, admin} {
+		if present(d) {
+			out = append(out, Leftover{"state", d})
+		}
+	}
+	profiles, err := in.appContainers(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, e := range profiles {
+		out = append(out, Leftover{"AppContainer profile", e.moniker})
+	}
+	if keys, err := in.Run.Run(ctx, nil, winSystem32("certutil.exe"), "-csp", "Microsoft Software Key Storage Provider", "-key"); err == nil && strings.Contains(string(keys), windowsRootKeyName) {
+		out = append(out, Leftover{rootKeyLeftover, windowsRootKeyName})
+	}
+	return out, nil
+}
+
+// unlockDir gives the administrators the directory the service's own ACL keeps
+// them out of, so it can be removed.
+func (in *WindowsInstaller) unlockDir(ctx context.Context, dir string) error {
+	_, err := in.Run.Run(ctx, nil, winSystem32("takeown.exe"), "/F", dir, "/R", "/D", "Y")
+	if err != nil {
+		return fmt.Errorf("take ownership of %s: %w", dir, err)
+	}
+	if _, err := in.Run.Run(ctx, nil, winSystem32("icacls.exe"), dir, "/grant", "*S-1-5-32-544:(OI)(CI)F", "/T", "/C", "/Q"); err != nil {
+		return fmt.Errorf("grant administrators %s: %w", dir, err)
+	}
+	return nil
+}
+
+// Purge removes the services and helpers, the AppContainer profiles that contained
+// runs made and the state directories. The virtual account NT SERVICE\keylatch
+// goes with its service. The device root's CNG key is not removed here: the scan
+// reports it and the result names the command that removes it. It ends with
+// Leftovers and fails when anything else is still there; run again after a
+// failure it finishes the job.
+func (in *WindowsInstaller) Purge(ctx context.Context) (PurgeResult, error) {
+	if !in.Host.Elevated() {
+		return PurgeResult{}, ErrPurgeNotPrivileged
+	}
+	p := &purger{out: in.Out}
+	sc := winSystem32("sc.exe")
+	removed := map[string]bool{}
+	for _, s := range windowsServices {
+		exists, err := in.Host.ServiceExists(s.name)
+		switch {
+		case err != nil:
+			p.record(s.kind, s.name, "", "", err)
+		case !exists:
+			p.record(s.kind, s.name, PurgeMissing, "", nil)
+		default:
+			// A service that is not running fails to stop, which is no matter.
+			_, _ = in.Run.Run(ctx, nil, sc, "stop", s.name)
+			_, err := in.Run.Run(ctx, nil, sc, "delete", s.name)
+			p.record(s.kind, s.name, PurgeRemoved, "", err)
+			removed[s.name] = err == nil
+		}
+	}
+wait:
+	for deadline := time.Now().Add(unloadLimit); ; {
+		var pending bool
+		for _, s := range windowsServices {
+			if exists, _ := in.Host.ServiceExists(s.name); exists {
+				pending = true
+			}
+		}
+		if !pending || !time.Now().Add(unloadPoll).Before(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break wait
+		case <-time.After(unloadPoll):
+		}
+	}
+	account := `NT SERVICE\` + WindowsServiceName
+	if removed[WindowsServiceName] {
+		p.record("account", account, PurgeRemoved, "a virtual account: it went with its service", nil)
+	} else {
+		p.record("account", account, PurgeMissing, "", nil)
+	}
+	profiles, err := in.appContainers(ctx)
+	if err != nil {
+		p.record("AppContainer profile", "listing", "", "", err)
+	}
+	for _, e := range profiles {
+		_, err := in.Run.Run(ctx, nil, winSystem32("reg.exe"), "delete", e.key, "/f")
+		p.record("AppContainer profile", e.moniker, PurgeRemoved, "", err)
+	}
+	state, admin := in.dirs()
+	for _, d := range []string{state, admin} {
+		if !present(d) {
+			p.record("state", d, PurgeMissing, "", nil)
+			continue
+		}
+		if err := in.unlockDir(ctx, d); err != nil {
+			// The removal below says whether it mattered.
+			fmt.Fprintf(in.outOrDiscard(), "warning: %v\n", err)
+		}
+		p.remove("state", d, d)
+	}
+	left, scanErr := in.Leftovers(ctx)
+	kept := left[:0]
+	for _, l := range left {
+		if l.Kind == rootKeyLeftover {
+			p.record(l.Kind, l.Name, PurgeKept, `not removed here: delete it with certutil -csp "Microsoft Software Key Storage Provider" -delkey `+l.Name, nil)
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return p.finish(kept, scanErr)
+}
+
+func (in *WindowsInstaller) outOrDiscard() io.Writer {
+	if in.Out == nil {
+		return io.Discard
+	}
+	return in.Out
 }

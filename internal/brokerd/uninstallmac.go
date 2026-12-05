@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/brokerd/keys"
 )
 
 // How the macOS uninstall runs: each step is a program by its absolute path, so
@@ -190,4 +192,134 @@ func RestartMacSandboxHelper(ctx context.Context, run Runner, out io.Writer) err
 	fmt.Fprintln(out, "restarting the sandbox helper: contained runs under way end")
 	_, err = run.Run(ctx, nil, macLaunchctl, "kickstart", "-k", "system/"+MacSandboxLabel)
 	return err
+}
+
+var macJobs = []struct{ label, kind, plist string }{
+	{MacBrokerLabel, "service", macDaemonPlist},
+	{MacAuthzLabel, "presence helper", macAuthzPlist},
+	{MacSandboxLabel, "sandbox helper", macSandboxPlist},
+}
+
+var macSockets = []string{macBrokerSocket, MacAuthzSocket, macSandboxSocket}
+
+// macServiceNames lists the services the broker's CLI created accounts for.
+func macServiceNames(ctx context.Context, run Runner) ([]string, error) {
+	list, err := run.Run(ctx, nil, macDscl, ".", "-list", "/Users")
+	if err != nil {
+		return nil, fmt.Errorf("list the accounts: %w", err)
+	}
+	var names []string
+	for _, line := range strings.Split(string(list), "\n") {
+		if name, ok := serviceOfAccount(strings.TrimSpace(line)); ok {
+			names = append(names, name)
+		}
+	}
+	return names, nil
+}
+
+func (in *MacInstaller) has(ctx context.Context, name string, args ...string) bool {
+	_, err := in.Run.Run(ctx, nil, name, args...)
+	return err == nil
+}
+
+// Leftovers lists what of the broker is still on the host: loaded jobs, property
+// lists, sockets, the accounts, the presence right, state and the System keychain
+// item of an earlier build.
+func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
+	var out []Leftover
+	for _, j := range macJobs {
+		if in.has(ctx, macLaunchctl, "print", "system/"+j.label) {
+			out = append(out, Leftover{j.kind, j.label + " (loaded)"})
+		}
+		if present(in.path(j.plist)) {
+			out = append(out, Leftover{"property list", "/" + j.plist})
+		}
+	}
+	for _, s := range macSockets {
+		if present(in.path(s)) {
+			out = append(out, Leftover{"socket", s})
+		}
+	}
+	for _, a := range []struct{ kind, record, key string }{{"account", "/Users/", "UniqueID"}, {"group", "/Groups/", "PrimaryGroupID"}} {
+		if in.has(ctx, macDscl, ".", "-read", a.record+MacAccount, a.key) {
+			out = append(out, Leftover{a.kind, MacAccount})
+		}
+	}
+	names, err := macServiceNames(ctx, in.Run)
+	if err != nil {
+		return out, err
+	}
+	for _, n := range names {
+		out = append(out, Leftover{"service account", MacServiceAccount(n)})
+	}
+	if present(in.path(macStateDir)) {
+		out = append(out, Leftover{"state", "/" + macStateDir})
+	}
+	if in.has(ctx, macSecurity, "authorizationdb", "read", MacPresenceRight) {
+		out = append(out, Leftover{"presence right", MacPresenceRight})
+	}
+	if in.has(ctx, macSecurity, "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain) {
+		out = append(out, Leftover{"keychain item", macKeychainRootService})
+	}
+	return out, nil
+}
+
+// Purge removes everything Install put on the host and everything the broker
+// made: the jobs, the property lists and sockets, the services' accounts, the
+// presence right, the _keylatch account and its state. The packaged programs
+// stay. It ends with Leftovers and fails when anything is still there; run
+// again after a failure it finishes the job.
+func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
+	if in.Euid() != 0 {
+		return PurgeResult{}, ErrPurgeNotPrivileged
+	}
+	p := &purger{out: in.Out}
+	for _, j := range macJobs {
+		if !in.has(ctx, macLaunchctl, "print", "system/"+j.label) {
+			p.record(j.kind, j.label, PurgeMissing, "", nil)
+			continue
+		}
+		_, err := in.Run.Run(ctx, nil, macLaunchctl, "bootout", "system/"+j.label)
+		p.record(j.kind, j.label, PurgeRemoved, "unloaded", err)
+	}
+	// Files are not removed from under a job that has not gone.
+	if err := WaitUnloaded(ctx, in.Run); err != nil {
+		p.record("service", "launchd jobs", "", "", err)
+		return p.finish(in.Leftovers(ctx))
+	}
+	if in.has(ctx, macSecurity, "authorizationdb", "read", MacPresenceRight) {
+		_, err := in.Run.Run(ctx, nil, macSecurity, "authorizationdb", "remove", MacPresenceRight)
+		p.record("presence right", MacPresenceRight, PurgeRemoved, "", err)
+	} else {
+		p.record("presence right", MacPresenceRight, PurgeMissing, "", nil)
+	}
+	for _, j := range macJobs {
+		p.remove("property list", in.path(j.plist), "/"+j.plist)
+	}
+	for _, s := range macSockets {
+		p.remove("socket", in.path(s), s)
+	}
+	names, err := macServiceNames(ctx, in.Run)
+	if err != nil {
+		p.record("service account", "listing", "", "", err)
+	}
+	for _, n := range names {
+		p.record("service account", MacServiceAccount(n), PurgeRemoved, "with its job and property list", removeMacService(ctx, in.Run, in.Root, n))
+	}
+	p.remove("state", in.path(macStateDir), "/"+macStateDir)
+	if in.has(ctx, macSecurity, "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain) {
+		_, err := in.Run.Run(ctx, nil, macSecurity, "delete-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain)
+		p.record("keychain item", macKeychainRootService, PurgeRemoved, "", err)
+	} else {
+		p.record("keychain item", macKeychainRootService, PurgeMissing, "", nil)
+	}
+	for _, a := range []struct{ kind, record string }{{"account", "/Users/"}, {"group", "/Groups/"}} {
+		if !in.has(ctx, macDscl, ".", "-read", a.record+MacAccount) {
+			p.record(a.kind, MacAccount, PurgeMissing, "", nil)
+			continue
+		}
+		_, err := in.Run.Run(ctx, nil, macDscl, ".", "-delete", a.record+MacAccount)
+		p.record(a.kind, MacAccount, PurgeRemoved, "", err)
+	}
+	return p.finish(in.Leftovers(ctx))
 }

@@ -189,3 +189,232 @@ func (in *Installer) write(res *InstallResult, dest string, body []byte, mode os
 	res.Written = append(res.Written, dest)
 	return nil
 }
+
+// ErrPurgeNotPrivileged means a purge was not run as root, or as an
+// administrator on Windows.
+var ErrPurgeNotPrivileged = errors.New("purging the broker removes system accounts, services and files and needs root, or an administrator on Windows")
+
+// ErrLeftovers means a purge did its steps and its own scan still found
+// something of the broker on the host.
+var ErrLeftovers = errors.New("the broker left items behind")
+
+// Leftover is something the broker's install put on the host that is still
+// there: a service, an account, state, a socket directory, a helper, a policy
+// file, a property list, a service-manager entry or an AppContainer profile.
+type Leftover struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// String is the leftover as a person reads it.
+func (l Leftover) String() string { return l.Kind + " " + l.Name }
+
+// What a purge did with one item.
+const (
+	PurgeRemoved = "removed"
+	PurgeMissing = "missing"
+	// PurgeKept is an item that is not the installer's to remove: a unit file a
+	// package owns, which the package manager removes.
+	PurgeKept   = "kept"
+	PurgeFailed = "failed"
+)
+
+// PurgeItem is one thing a purge looked for and what became of it.
+type PurgeItem struct {
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// PurgeResult is every item a purge handled and what a scan found afterwards.
+type PurgeResult struct {
+	Items     []PurgeItem `json:"items"`
+	Leftovers []Leftover  `json:"leftovers"`
+}
+
+// purger records the items of a purge as they are handled, and prints each.
+type purger struct {
+	out io.Writer
+	res PurgeResult
+}
+
+func (p *purger) record(kind, name, status, detail string, err error) {
+	if err != nil {
+		status, detail = PurgeFailed, err.Error()
+	}
+	p.res.Items = append(p.res.Items, PurgeItem{Kind: kind, Name: name, Status: status, Detail: detail})
+	if p.out == nil {
+		return
+	}
+	line := fmt.Sprintf("%-8s %s %s", status, kind, name)
+	if detail != "" {
+		line += ": " + detail
+	}
+	fmt.Fprintln(p.out, line)
+}
+
+// remove deletes the file or directory tree at full; shown is the name printed.
+func (p *purger) remove(kind, full, shown string) {
+	if _, err := os.Lstat(full); errors.Is(err, fs.ErrNotExist) {
+		p.record(kind, shown, PurgeMissing, "", nil)
+		return
+	} else if err != nil {
+		p.record(kind, shown, "", "", err)
+		return
+	}
+	p.record(kind, shown, PurgeRemoved, "", os.RemoveAll(full))
+}
+
+// finish ends a purge with the scan's answer: it fails when an item failed or
+// the scan found anything.
+func (p *purger) finish(left []Leftover, scanErr error) (PurgeResult, error) {
+	p.res.Leftovers = left
+	var errs []error
+	for _, it := range p.res.Items {
+		if it.Status == PurgeFailed {
+			errs = append(errs, fmt.Errorf("%s %s: %s", it.Kind, it.Name, it.Detail))
+		}
+	}
+	if scanErr != nil {
+		errs = append(errs, fmt.Errorf("scan for leftovers: %w", scanErr))
+	}
+	if len(left) > 0 {
+		names := make([]string, len(left))
+		for i, l := range left {
+			names[i] = l.String()
+		}
+		errs = append(errs, fmt.Errorf("%w: %s", ErrLeftovers, strings.Join(names, "; ")))
+	}
+	return p.res, errors.Join(errs...)
+}
+
+// linuxUnits are the units the installer registers: the broker's and the
+// sandbox helper's, each a socket and the service it starts. Sockets come first
+// so that stopping them does not leave a connection to start a service again.
+var linuxUnits = []struct{ name, kind string }{
+	{"keylatchd.socket", "service"},
+	{"keylatchd.service", "service"},
+	{"keylatch-sandbox.socket", "sandbox helper"},
+	{"keylatch-sandbox.service", "sandbox helper"},
+}
+
+const linuxAccount = "keylatch"
+
+var (
+	linuxStateDirs = []string{"var/lib/keylatch", "etc/keylatch"}
+	linuxRunDirs   = []string{"run/keylatch", "run/keylatch-sandbox"}
+	linuxWantsDirs = []string{"sockets.target.wants", "multi-user.target.wants"}
+)
+
+func present(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// Leftovers lists what of the broker is still on the host: units, running
+// services, the system account, state, socket directories and the policy files.
+// Unit files a package owns are not listed: the package manager removes them.
+func (in *Installer) Leftovers(ctx context.Context) ([]Leftover, error) {
+	var out []Leftover
+	for _, u := range linuxUnits {
+		file := filepath.Join(unitDir, u.name)
+		if present(in.path(file)) {
+			out = append(out, Leftover{u.kind, "/" + file})
+		}
+		for _, w := range linuxWantsDirs {
+			if link := filepath.Join(unitDir, w, u.name); present(in.path(link)) {
+				out = append(out, Leftover{u.kind, "/" + link})
+			}
+		}
+		// is-active exits non-zero for a unit that is not running, and says which
+		// state it is in either way.
+		state, _ := in.Run.Run(ctx, nil, in.tool("systemctl"), "is-active", u.name)
+		switch strings.TrimSpace(string(state)) {
+		case "active", "activating", "reloading", "deactivating":
+			out = append(out, Leftover{u.kind, u.name + " (" + strings.TrimSpace(string(state)) + ")"})
+		}
+	}
+	for _, f := range []struct{ kind, rel string }{{"polkit policy", polkitDest}, {"sysusers entry", sysusersDest}} {
+		if present(in.path(f.rel)) {
+			out = append(out, Leftover{f.kind, "/" + f.rel})
+		}
+	}
+	for _, d := range linuxStateDirs {
+		if present(in.path(d)) {
+			out = append(out, Leftover{"state", "/" + d})
+		}
+	}
+	for _, d := range linuxRunDirs {
+		if present(in.path(d)) {
+			out = append(out, Leftover{"socket directory", "/" + d})
+		}
+	}
+	for _, a := range []struct{ kind, db string }{{"account", "passwd"}, {"group", "group"}} {
+		if _, err := in.Run.Run(ctx, nil, in.tool("getent"), a.db, linuxAccount); err == nil {
+			out = append(out, Leftover{a.kind, linuxAccount})
+		}
+	}
+	return out, nil
+}
+
+// Purge removes everything Install put on the host and everything the broker
+// made: the services and the sandbox helper, the unit files the installer wrote,
+// the polkit policy, the sealed device root and state, the socket directories
+// and the keylatch account. Packaged unit files are left to the package manager.
+// It ends with Leftovers and fails when anything is still there. Run again after
+// a failure it finishes the job: an item already gone is reported as missing.
+func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
+	if in.Euid() != 0 {
+		return PurgeResult{}, ErrPurgeNotPrivileged
+	}
+	p := &purger{out: in.Out}
+	systemctl := in.tool("systemctl")
+	for _, u := range linuxUnits {
+		local := in.path(filepath.Join(unitDir, u.name))
+		packaged := present(in.path(filepath.Join(packagedDir, u.name)))
+		if !present(local) && !packaged {
+			p.record(u.kind, u.name, PurgeMissing, "", nil)
+			continue
+		}
+		if _, err := in.Run.Run(ctx, nil, systemctl, "disable", "--now", u.name); err != nil {
+			p.record(u.kind, u.name, "", "", err)
+			continue
+		}
+		switch {
+		case present(local):
+			p.record(u.kind, u.name, PurgeRemoved, "stopped, disabled and its unit file removed", os.Remove(local))
+		default:
+			p.record(u.kind, u.name, PurgeKept, "stopped and disabled; its unit file belongs to the package", nil)
+		}
+	}
+	// Disabling removes a unit's enablement links; one left from an earlier,
+	// partly finished purge would keep the unit's name in the target's wants.
+	for _, u := range linuxUnits {
+		for _, w := range linuxWantsDirs {
+			_ = os.Remove(in.path(filepath.Join(unitDir, w, u.name)))
+		}
+	}
+	if _, err := in.Run.Run(ctx, nil, systemctl, "daemon-reload"); err != nil {
+		p.record("service", "systemd's unit list", "", "", err)
+	}
+	_, _ = in.Run.Run(ctx, nil, systemctl, "reset-failed", "keylatchd.service", "keylatch-sandbox.service")
+	for _, f := range []struct{ kind, rel string }{{"polkit policy", polkitDest}, {"sysusers entry", sysusersDest}} {
+		p.remove(f.kind, in.path(f.rel), "/"+f.rel)
+	}
+	for _, d := range linuxStateDirs {
+		p.remove("state", in.path(d), "/"+d)
+	}
+	for _, d := range linuxRunDirs {
+		p.remove("socket directory", in.path(d), "/"+d)
+	}
+	for _, a := range []struct{ kind, db, del string }{{"account", "passwd", "userdel"}, {"group", "group", "groupdel"}} {
+		if _, err := in.Run.Run(ctx, nil, in.tool("getent"), a.db, linuxAccount); err != nil {
+			p.record(a.kind, linuxAccount, PurgeMissing, "", nil)
+			continue
+		}
+		_, err := in.Run.Run(ctx, nil, in.tool(a.del), linuxAccount)
+		p.record(a.kind, linuxAccount, PurgeRemoved, "", err)
+	}
+	return p.finish(in.Leftovers(ctx))
+}
