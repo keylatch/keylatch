@@ -18,16 +18,23 @@ fn main() {
     // daemon serves may call cli_install and the sysext commands only, through capabilities
     // the shell grants at run time to the origin of the sidecar it is connected to.
     // A new command belongs in this list, so it is never reachable without a permission.
-    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
-        tauri_build::AppManifest::new().commands(&[
-            "sidecar_status",
-            "sidecar_retry",
-            "cli_install",
-            "sysext_status",
-            "sysext_activate",
-        ]),
-    ))
+    //
+    // On Windows the application manifest is linked below instead of through the resource
+    // Tauri compiles, which reaches the app binary only.
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest())
+            .app_manifest(tauri_build::AppManifest::new().commands(&[
+                "sidecar_status",
+                "sidecar_retry",
+                "cli_install",
+                "sysext_status",
+                "sysext_activate",
+            ])),
+    )
     .expect("build.rs: tauri build failed");
+
+    embed_windows_manifest();
 
     // A build that embeds the Endpoint Security extension links the shim that submits the
     // system extension requests. No other build references SystemExtensions.
@@ -124,4 +131,21 @@ fn run(command: &mut Command) {
         .status()
         .unwrap_or_else(|e| panic!("build.rs: failed to run {command:?}: {e}"));
     assert!(status.success(), "build.rs: {command:?} failed: {status}");
+}
+
+/// Links the application manifest into every binary of a Windows build: the app and the
+/// test programs. The manifest asks for version 6 of the common controls, which the web
+/// view and the tray import, and a program that links them without it cannot start.
+fn embed_windows_manifest() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
+    {
+        return;
+    }
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap())
+        .join("windows")
+        .join("app.manifest");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
 }
