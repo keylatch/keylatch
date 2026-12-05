@@ -135,6 +135,15 @@ kl() { within "$KEYLATCH_BIN" "$@"; }
 # of stderr.
 result() { tail -n 1 "$1"; }
 
+if [[ $os == Darwin && $vault == keychain ]]; then
+  # What the keychain calls below will see; a keychain that is locked, or not
+  # the default, makes setup wait or fail.
+  echo "== the keychain this run uses"
+  security default-keychain -d user
+  security list-keychains -d user
+  security show-keychain-info "$(security default-keychain -d user | tr -d ' "')" 2>&1
+fi
+
 echo "== set the vault up [$((SECONDS - start))s]"
 kl setup --vault "$vault" --broker=no --yes >"$work/first.out" 2>"$work/first.err" </dev/null || { tail -n 20 "$work/first.err" >&2; fail "setup --vault $vault failed"; }
 result "$work/first.err" | jq -e --arg v "$vault" '.ok == true and .vault == $v and .steps[0].status == "done"' >/dev/null ||

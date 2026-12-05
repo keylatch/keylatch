@@ -91,7 +91,12 @@ jobs:
         run: bash scripts/build-desktop-sidecar.sh "${{ matrix.triple }}" 0.0.0
       - name: build the app
         # A debug build with no installer: the test runs the binary beside its sidecar.
-        run: cd src-tauri && cargo tauri build --debug --no-bundle --ci
+        # On Windows the test attaches to the window's DevTools port, which only a build with
+        # e2e-devtools opens.
+        run: |
+          features=()
+          if [ "$RUNNER_OS" = Windows ]; then features=(--features e2e-devtools); fi
+          cd src-tauri && cargo tauri build --debug --no-bundle --ci "${features[@]}"
       - name: put the sidecars beside the app
         # An installer puts them there; a build with no installer leaves the placing to the
         # Tauri build script, which works out the folder from its output path and so depends
