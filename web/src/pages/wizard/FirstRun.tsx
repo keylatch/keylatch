@@ -17,7 +17,7 @@ import { StepBroker } from "./StepBroker";
 import { StepCheck } from "./StepCheck";
 import { StepConnect } from "./StepConnect";
 import { StepHeading } from "./StepHeading";
-import { StepInstallCLI } from "./StepInstallCLI";
+import { InstallCliTool } from "./InstallCliTool";
 import { StepTry } from "./StepTry";
 import { StepVault } from "./StepVault";
 import { stepCopy, type ExtraItem, type OnboardingState } from "./onboarding";
@@ -201,8 +201,7 @@ export function StepDone() {
         </Button>
       </div>
 
-      {/* Optional CLI install nudge */}
-      <StepInstallCLI />
+      <InstallCliTool />
     </div>
   );
 }
@@ -214,4 +213,4 @@ export { StepBroker } from "./StepBroker";
 export { StepAgents } from "./StepAgents";
 export { StepCheck } from "./StepCheck";
 export { StepTry } from "./StepTry";
-export { StepInstallCLI } from "./StepInstallCLI";
+export { InstallCliTool } from "./InstallCliTool";

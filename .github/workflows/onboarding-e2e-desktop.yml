@@ -9,6 +9,9 @@ name: Onboarding e2e (desktop)
 #
 # macOS has no WebDriver for WKWebView, so it is not driven here.
 #
+# After the finish page, the test clicks "Install command line tool" and a following step runs
+# `keylatch --version` from the place a new terminal finds the installed command.
+#
 # The workflow builds and tests only; it publishes nothing. It uses no secrets.
 on:
   pull_request:
@@ -96,6 +99,10 @@ jobs:
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
         run: bun tests/e2e/desktop/wizard.mjs "${{ matrix.app }}"
+      - name: run the installed command line tool
+        # The wizard step clicked "Install command line tool"; this runs `keylatch --version`
+        # from the place a new terminal finds it and expects the bundle's version.
+        run: bun tests/e2e/desktop/cli-version.mjs "${{ matrix.app }}"
       - name: keep the failure screenshot
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
