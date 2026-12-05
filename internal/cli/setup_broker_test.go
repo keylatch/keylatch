@@ -416,7 +416,7 @@ func TestSetupBroker_ElevatedOrWindowsNeedNoTerminal(t *testing.T) {
 	assert.Len(t, rec.cmds, 1)
 }
 
-func TestSetupBroker_ScriptedAutoPrintsTheCommandOnlyWhenAsked(t *testing.T) {
+func TestSetupBroker_ScriptedAutoPrintsTheCommand(t *testing.T) {
 	rec := useBrokerHost(t, linuxProbes)
 	c, out, errOut := brokerSetupCmd("auto")
 
@@ -426,10 +426,6 @@ func TestSetupBroker_ScriptedAutoPrintsTheCommandOnlyWhenAsked(t *testing.T) {
 	assert.Empty(t, out.String(), "the machine-readable stream stays clean")
 	assert.Contains(t, errOut.String(), "Install it later with: sudo keylatch setup broker")
 	assert.NotContains(t, errOut.String(), "[Y/n]")
-
-	c, out, errOut = brokerSetupCmd("")
-	require.NoError(t, setupStepBroker(c, false))
-	assert.Empty(t, out.String()+errOut.String(), "a scripted run that did not mention --broker keeps its output")
 }
 
 func TestSetupBroker_YesInstallsWithoutAsking(t *testing.T) {
@@ -572,12 +568,8 @@ func TestSetupBroker_FlagIsOnTheGuidedSetupOnly(t *testing.T) {
 	}
 }
 
-func TestSetupBroker_FlagRejectsOtherValuesAndHeadlessYes(t *testing.T) {
+func TestSetupBroker_FlagRejectsOtherValues(t *testing.T) {
 	_, err := runCLI(t, "setup", "--broker=maybe")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--broker takes auto, yes or no")
-
-	_, err = runCLI(t, "setup", "--headless", "--broker=yes", "--backend=file")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--broker=yes cannot be combined with --headless")
 }

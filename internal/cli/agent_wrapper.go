@@ -282,7 +282,7 @@ func (p agentLauncherPlan) apply(real string) error {
 		return err
 	}
 	if p.kind != "wrapper" {
-		return os.WriteFile(p.file, []byte(p.newTxt), 0o600)
+		return writeProfileAtomic(p.file, []byte(p.newTxt))
 	}
 	if why := wrapperBlocker(p.file, real); why != "" {
 		return errors.New(why)
@@ -344,9 +344,13 @@ func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) err
 	if abs, e := filepath.Abs(self); e == nil {
 		self = abs
 	}
-	alias, wrapper := planAlias(d, self, home), planWrapper(d, self, home, real)
 	fmt.Fprintf(out, "\nStart %s through Keylatch so every session is classified as an agent.\n", d.ID)
 	fmt.Fprintf(out, "Real executable: %s (recorded; the launcher never resolves itself)\n", real)
+	if why := launcherCheck(self, real); why != "" {
+		fmt.Fprintf(out, "Not writing a launcher: %s. Start it with: keylatch run --agent %s\n", why, d.ID)
+		return nil
+	}
+	alias, wrapper := planAlias(d, self, home), planWrapper(d, self, home, real)
 	fmt.Fprintf(out, "\nAlias (interactive shells only):\n%s\n", unifiedAdd(alias.file, alias.oldTxt, alias.newTxt))
 	if wrapper.skip != "" {
 		fmt.Fprintf(out, "No wrapper on PATH offered: %s.\n", wrapper.skip)
@@ -411,7 +415,7 @@ func removeAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) er
 		}
 		fmt.Fprint(out, unifiedAdd(file, string(old), updated))
 		if !dryRun {
-			if err := os.WriteFile(file, []byte(updated), 0o600); err != nil {
+			if err := writeProfileAtomic(file, []byte(updated)); err != nil {
 				return NewInternalError("write %s: %v", file, err)
 			}
 		}
@@ -440,4 +444,77 @@ func shQuote(s string) string {
 // fishQuote quotes s as a fish single-quoted word.
 func fishQuote(s string) string {
 	return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`).Replace(s) + "'"
+}
+
+// writeProfileAtomic replaces a shell profile with data through a temporary
+// file and a rename, so a crash never leaves half a profile. It keeps the mode
+// the file had and refuses a symlink or other file that is not plain: the
+// profile may be managed elsewhere, and writing through the link would change
+// that file instead.
+func writeProfileAtomic(file string, data []byte) error {
+	mode := os.FileMode(0o600)
+	switch info, err := os.Lstat(file); {
+	case err == nil:
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a plain file, so Keylatch does not write to it", file)
+		}
+		mode = info.Mode().Perm()
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".keylatch-profile-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
+}
+
+// launcherCheck is launcherUnsafe; tests replace it.
+var launcherCheck = launcherUnsafe
+
+// launcherUnsafe says why Keylatch must not write a launcher that runs the
+// given executables, or "" when it can: a file in a temporary directory, or one
+// that other users can change, is not something to start an agent through.
+func launcherUnsafe(files ...string) string {
+	temps := []string{os.TempDir(), "/tmp", "/var/tmp"}
+	for _, f := range files {
+		resolved, err := filepath.EvalSymlinks(f)
+		if err != nil {
+			resolved = f
+		}
+		for _, t := range temps {
+			if rt, err := filepath.EvalSymlinks(t); err == nil {
+				t = rt
+			}
+			for _, candidate := range []string{f, resolved} {
+				if rel, err := filepath.Rel(t, candidate); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+					return f + " is in a temporary directory"
+				}
+			}
+		}
+		if runtime.GOOS == "windows" {
+			continue
+		}
+		for _, p := range []string{resolved, filepath.Dir(resolved)} {
+			if info, err := os.Stat(p); err == nil && info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+				return p + " can be changed by other users"
+			}
+		}
+	}
+	return ""
 }

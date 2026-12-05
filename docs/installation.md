@@ -11,7 +11,7 @@ There are three install paths. [Which setup do I need?](which-setup.md) helps yo
 
 | Path | Install | Then |
 |------|---------|------|
-| Container + CLI | Pull the image and use the compose recipe | [Container + CLI](docker.md) |
+| Container + CLI | Pull the image and use the compose recipe | [Container + CLI](guides/docker.md) |
 | CLI only | Homebrew, Scoop, a release download or `go install` | [Quickstart](quickstart.md#cli-only) |
 | App | The CLI, then `keylatch ui` | [Quickstart](quickstart.md#app) |
 
@@ -29,7 +29,7 @@ docker pull ghcr.io/keylatch/keylatch:latest
 The image runs as UID 65532 (distroless, no shell), keeps configuration and keylatch's own keys
 on a volume at `/home/nonroot/.keylatch`, and starts `gateway up` by default. Pin a release tag
 rather than `latest`. The compose recipe, setup through `docker compose exec`, token issuance,
-tags and upgrades are in [Container + CLI](docker.md).
+tags and upgrades are in [Container + CLI](guides/docker.md).
 
 ## CLI only
 

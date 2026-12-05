@@ -227,18 +227,18 @@ func dockerText(id StepID) StepCopy {
 		return StepCopy{
 			Title:   "Give agents a token",
 			Prompt:  "Which agents run in other containers?",
-			Hint:    "Issue each one a token with keylatch gateway token create --actor <name>, then paste the environment lines it prints into that container's settings.",
-			Command: "keylatch gateway token create --actor <name>",
+			Hint:    "Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container.",
+			Command: "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>",
 			Flag:    "--agents",
 			Done:    "Tokens issued.",
-			Skipped: "Tokens skipped. Run keylatch gateway token create --actor <name> to issue one.",
+			Skipped: "Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability> to issue one.",
 		}
 	case StepCheck:
 		return StepCopy{
 			Title:   "Check the container",
 			Prompt:  "Check that the gateway is healthy?",
 			Hint:    "The container health check runs keylatch health. docker inspect shows healthy when the gateway is up.",
-			Command: "keylatch health",
+			Command: "docker compose ps keylatch",
 			Done:    "The container is healthy.",
 			Skipped: "Check skipped. Run docker inspect to see the container health.",
 		}
@@ -295,6 +295,17 @@ func Extras() []Extra {
 	}}
 }
 
+// DockerCommandPrefixes are the ways a command on the Docker path may start.
+// The host has no keylatch command on that path, so each one runs keylatch in
+// the container, or reads its state. Copy and errors name commands that start
+// with one of these, and the web app checks against the same list.
+var DockerCommandPrefixes = []string{
+	"docker compose run --rm keylatch ",
+	"docker compose exec -it keylatch /keylatch ",
+	"docker compose logs keylatch",
+	"docker compose ps keylatch",
+}
+
 // Document is everything onboarding says, in the shape the web app reads.
 type Document struct {
 	Steps    []StepID                     `json:"steps"`
@@ -304,6 +315,8 @@ type Document struct {
 	Extras   []Extra                      `json:"extras"`
 	Hints    Hints                        `json:"hints"`
 	Flags    []SetupFlag                  `json:"setup_flags"`
+	// DockerCommandPrefixes is DockerCommandPrefixes.
+	DockerCommandPrefixes []string `json:"docker_command_prefixes"`
 	// InUserMode is the text of the broker-unavailable explanation that does not
 	// depend on the machine.
 	BrokerUnavailable string `json:"broker_unavailable"`
@@ -319,13 +332,14 @@ type ErrorCopy struct {
 // Doc returns the whole copy. The result is deterministic.
 func Doc() Document {
 	d := Document{
-		Steps:             Steps(),
-		Statuses:          Statuses(),
-		Paths:             map[Path]map[StepID]StepCopy{},
-		Extras:            Extras(),
-		Hints:             hintTexts,
-		Flags:             SetupFlags(),
-		BrokerUnavailable: BrokerUnavailable,
+		Steps:                 Steps(),
+		Statuses:              Statuses(),
+		Paths:                 map[Path]map[StepID]StepCopy{},
+		Extras:                Extras(),
+		Hints:                 hintTexts,
+		Flags:                 SetupFlags(),
+		DockerCommandPrefixes: DockerCommandPrefixes,
+		BrokerUnavailable:     BrokerUnavailable,
 	}
 	for _, p := range Paths() {
 		d.Paths[p] = map[StepID]StepCopy{}
@@ -447,3 +461,35 @@ func (a Assets) UnsignedHint(goos string) string {
 	}
 	return ""
 }
+
+// MintedHint explains a provider whose runs hold only placeholders. Keylatch
+// mints the short-lived token and swaps it in on the way out, so the token
+// never reaches the command.
+const MintedHint = "This provider runs on placeholders: the command you run holds a placeholder, and Keylatch mints the short-lived token and swaps it in on requests to the provider's hosts, so the token never reaches the command. The mint policy of this connection decides what may be minted."
+
+// Lines setup prints around the connect, agents and try steps and the broker.
+const (
+	// StdinFieldWarning follows a --stdin-field given with a literal value.
+	StdinFieldWarning = "Warning: a key given on the command line is visible to other processes on this machine. Pipe it in with --stdin-field <name>=@- or read it from the environment with --from-env."
+	// ReferenceFormat answers a reference that no vault reads.
+	ReferenceFormat = "That is not a reference Keylatch can read. It must start with op://, aws-sm://, hashivault:// or bw://."
+	// TryHostDenied explains the default policy before the try request.
+	TryHostDenied = "The default policy refuses commands you run yourself, so this request would be turned away until you allow it. The command that allows it:"
+	// TryAllowNeedsTerminal says an unattended run cannot grant the access.
+	TryAllowNeedsTerminal = "That command asks for your presence in a terminal, so an unattended setup does not run it."
+	// TryAllowPrompt asks whether to allow host callers; %s is the connection.
+	TryAllowPrompt = "Allow commands you run yourself to use %s?"
+	// TryAllowDeclined follows a refusal of the allow command.
+	TryAllowDeclined = "Not allowed, so the test request was skipped. Run the command above when you are ready."
+	// TryApprovalWaits names the step a request to the connection also waits on.
+	TryApprovalWaits = "Requests to this connection also wait for your approval: after you send one, list it with keylatch policy approvals and approve it there."
+	// TryWhich asks which of several connections to test.
+	TryWhich = "Which connection should the test request use?"
+	// TryWhichUnattended says an unattended run with several connections tests none.
+	TryWhichUnattended = "Several connections exist, so no test command is chosen. Pass --connect <provider> to name the one to try."
+	// LauncherLater names the command that starts a harness through Keylatch;
+	// the first %s is the harness name.
+	LauncherLater = "To start %s through Keylatch, run: keylatch setup agent %s"
+	// BrokerSudoNote belongs with the broker step: what sudo protects.
+	BrokerSudoNote = "sudo asks for your password, unless this account has passwordless sudo. Then anything running as you can install or remove the broker without one."
+)

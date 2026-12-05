@@ -202,11 +202,11 @@
       "agents": {
         "title": "Give agents a token",
         "prompt": "Which agents run in other containers?",
-        "hint": "Issue each one a token with keylatch gateway token create --actor <name>, then paste the environment lines it prints into that container's settings.",
-        "command": "keylatch gateway token create --actor <name>",
+        "hint": "Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container.",
+        "command": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>",
         "flag": "--agents",
         "done": "Tokens issued.",
-        "skipped": "Tokens skipped. Run keylatch gateway token create --actor <name> to issue one."
+        "skipped": "Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability> to issue one."
       },
       "broker": {
         "title": "System broker",
@@ -219,7 +219,7 @@
         "title": "Check the container",
         "prompt": "Check that the gateway is healthy?",
         "hint": "The container health check runs keylatch health. docker inspect shows healthy when the gateway is up.",
-        "command": "keylatch health",
+        "command": "docker compose ps keylatch",
         "done": "The container is healthy.",
         "skipped": "Check skipped. Run docker inspect to see the container health."
       },
@@ -278,6 +278,11 @@
   },
   "errors": [
     {
+      "code": "agent_session",
+      "message": "Setup must be run by you in a terminal, not inside an AI session.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "agent_setup_failed",
       "message": "The agent's settings could not be changed.",
       "next": "keylatch setup agent <name>"
@@ -303,19 +308,29 @@
       "next": "keylatch doctor --fix"
     },
     {
+      "code": "config_unreadable",
+      "message": "Keylatch could not read its configuration file.",
+      "next": "keylatch doctor --fix"
+    },
+    {
+      "code": "connect_key_missing",
+      "message": "The key for this provider was not found where you said it is.",
+      "next": "keylatch connection add"
+    },
+    {
       "code": "connect_verify_failed",
-      "message": "The provider did not accept the key, so the connection was not saved.",
+      "message": "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.",
       "next": "keylatch connection add"
     },
     {
       "code": "docker_token_missing",
       "message": "No gateway token was issued for the agents in other containers.",
-      "next": "keylatch gateway token create --actor <name>"
+      "next": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>"
     },
     {
       "code": "docker_unhealthy",
       "message": "The gateway in the container is not healthy.",
-      "next": "keylatch health"
+      "next": "docker compose logs keylatch"
     },
     {
       "code": "gateway_not_running",
@@ -343,9 +358,24 @@
       "next": "keylatch connection add"
     },
     {
+      "code": "setup_flag",
+      "message": "A setup option is not valid here.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "try_failed",
       "message": "The test request failed.",
       "next": "keylatch doctor"
+    },
+    {
+      "code": "vault_change_blocked",
+      "message": "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "vault_change_needs_force",
+      "message": "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.",
+      "next": "keylatch setup vault"
     },
     {
       "code": "vault_locked",
@@ -355,6 +385,11 @@
     {
       "code": "vault_not_found",
       "message": "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_setup_failed",
+      "message": "The vault could not be set up.",
       "next": "keylatch setup vault"
     },
     {
@@ -405,6 +440,12 @@
     {
       "flag": "--yes"
     }
+  ],
+  "docker_command_prefixes": [
+    "docker compose run --rm keylatch ",
+    "docker compose exec -it keylatch /keylatch ",
+    "docker compose logs keylatch",
+    "docker compose ps keylatch"
   ],
   "broker_unavailable": "The system broker is not available on this machine. Keylatch runs in in-user mode instead."
 }

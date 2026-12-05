@@ -39,7 +39,12 @@ type CLIError struct {
 	Message string
 	// Quiet errors carry only an exit code; main prints nothing for them.
 	Quiet bool
+	// Cause is the error this one reports, kept for errors.Is and errors.As.
+	Cause error
 }
+
+// Unwrap returns the cause.
+func (e *CLIError) Unwrap() error { return e.Cause }
 
 // Error implements the error interface.
 func (e *CLIError) Error() string {

@@ -94,7 +94,7 @@ Or set `gateway.endpoint` in `~/.keylatch/config.json`:
 **Fix:**
 ```bash
 keylatch doctor                                # diagnose without making changes
-keylatch setup --headless --backend op         # repair (or --backend bw)
+keylatch setup --non-interactive --vault 1password         # repair (or --vault bitwarden)
 ```
 
 If the issue persists, check that `~/.keylatch/` is writable and that you have
@@ -108,7 +108,7 @@ network access for provider template download.
 
 **Fix:**
 ```bash
-keylatch setup --headless --backend op  # loads embedded provider templates
+keylatch setup --non-interactive --vault 1password  # loads embedded provider templates
 # templates are read when a command starts; restart keylatchd to pick up a change
 ```
 
