@@ -104,7 +104,7 @@ It prints each item as removed, missing or kept, ends with a scan, and fails if 
 | Device root | A file only `_keylatch` can read, mode 0400 (the System keychain in a signed build) | CNG key whose ACL names the service |
 | Presence | The system's authorization dialog, evaluated by a root helper | Your account password typed into a system-owned secure-desktop prompt and checked by the service, or a signature from your Windows Hello key |
 
-Policy signing, the key hierarchy, the secret store and the audit log are shared code with the Linux broker.
+Policy signing, the key hierarchy, the secret store and the audit log are shared code with the Linux broker. As there, `keylatch audit tail`, `audit verify` and `audit export` go through the daemon and show you only your own events; `audit export --prune` is refused because the daemon prunes its own log.
 
 ## Service credentials on macOS
 
