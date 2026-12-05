@@ -4,6 +4,7 @@ package control
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 
@@ -48,4 +49,12 @@ func TestContainedRunIsRefusedBeforeApprovalWhileTheAuditLogIsDown(t *testing.T)
 	assert.Equal(t, exitcode.SecurityBlock, res.final.ExitCode)
 	assert.Zero(t, w.launcher.started(), "no sandbox started")
 	assert.Zero(t, log.emitted.Load(), "the run was refused before any decision was made")
+}
+
+func TestAuditRefusalDoesNotCarryTheCause(t *testing.T) {
+	resp := auditRefusal(Response{}, fmt.Errorf("%w: /var/lib/keylatch/audit.log: input/output error", audit.ErrUnavailable))
+	assert.Equal(t, CodeRefused, resp.Code)
+	assert.NotContains(t, resp.Error, "/var/lib")
+	assert.NotContains(t, resp.Error, "input/output")
+	assert.Contains(t, resp.Error, "cannot record this decision")
 }

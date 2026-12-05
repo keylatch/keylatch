@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -137,7 +136,9 @@ func (s *Server) recordExit(ctx context.Context, op, verb, runID string, exit in
 func auditRefusal(resp Response, err error) Response {
 	resp.OK, resp.Session, resp.Credential = false, nil, nil
 	resp.Code, resp.ExitCode = CodeRefused, exitcode.SecurityBlock
-	resp.Error = fmt.Sprintf("the audit log cannot record this decision (%v); Keylatch does not act without an audit trail", err)
+	// The cause can name a path or an operating system error; it stays in the log.
+	slog.Error("the control socket refused a decision: the audit log cannot record it", "error", err)
+	resp.Error = "the audit log cannot record this decision; Keylatch does not act without an audit trail"
 	return resp
 }
 
