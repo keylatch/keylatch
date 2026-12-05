@@ -27,8 +27,29 @@ func TestGenerate_Zsh(t *testing.T) {
 	assert.Contains(t, out, "doctor")
 	assert.Contains(t, out, "connection")
 	// Must not contain secret-like tokens.
-	assert.NotContains(t, out, "password")
-	assert.NotContains(t, out, "sk-")
+	assert.Empty(t, secretLookingText(out))
+}
+
+// secretLookingText returns what in a script looks like a secret: the word
+// "password" or an "sk-" key prefix. The vault name 1Password, which setup
+// offers, is the one allowed use of the word.
+func secretLookingText(script string) []string {
+	var found []string
+	lower := strings.ToLower(script)
+	if strings.Contains(strings.ReplaceAll(lower, "1password", ""), "password") {
+		found = append(found, "password")
+	}
+	if strings.Contains(script, "sk-") {
+		found = append(found, "sk-")
+	}
+	return found
+}
+
+func TestSecretLookingText(t *testing.T) {
+	assert.Empty(t, secretLookingText("keychain, 1password or 1Password"))
+	assert.Equal(t, []string{"password"}, secretLookingText("1password and a password"))
+	assert.Equal(t, []string{"password"}, secretLookingText("PASSWORD"))
+	assert.Equal(t, []string{"sk-"}, secretLookingText("key sk-abc"))
 }
 
 func TestGenerate_Bash(t *testing.T) {

@@ -25,7 +25,7 @@ func TestEveryErrorNamesAnApprovedNextCommand(t *testing.T) {
 		next := e.Next
 		if strings.HasPrefix(next, "docker compose ") {
 			// A Docker-path command runs keylatch in the container.
-			if !slices.ContainsFunc(dockerApproved, func(p string) bool { return strings.HasPrefix(next, p) }) {
+			if !slices.ContainsFunc(DockerCommandPrefixes, func(p string) bool { return strings.HasPrefix(next, p) }) {
 				t.Errorf("%s: next %q is not an approved Docker command", e.Code, next)
 				continue
 			}

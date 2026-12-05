@@ -31,9 +31,19 @@ describe('onboardingCopy.json', () => {
     expect(typed.paths.docker.broker.not_applicable).toContain('the container is the boundary')
   })
 
+  it('lists the Docker command prefixes', () => {
+    expect(typed.docker_command_prefixes.length).toBeGreaterThan(0)
+    for (const prefix of typed.docker_command_prefixes) {
+      expect(prefix.startsWith('docker compose ')).toBe(true)
+    }
+  })
+
   it('gives every error a next command', () => {
     for (const e of typed.errors) {
-      expect(e.next.startsWith('keylatch ')).toBe(true)
+      const ok =
+        e.next.startsWith('keylatch ') ||
+        typed.docker_command_prefixes.some((prefix) => e.next.startsWith(prefix))
+      expect(ok, `${e.code}: ${e.next}`).toBe(true)
     }
   })
 })

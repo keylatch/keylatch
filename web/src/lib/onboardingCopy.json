@@ -441,5 +441,11 @@
       "flag": "--yes"
     }
   ],
+  "docker_command_prefixes": [
+    "docker compose run --rm keylatch ",
+    "docker compose exec -it keylatch /keylatch ",
+    "docker compose logs keylatch",
+    "docker compose ps keylatch"
+  ],
   "broker_unavailable": "The system broker is not available on this machine. Keylatch runs in in-user mode instead."
 }

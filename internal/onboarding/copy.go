@@ -295,6 +295,17 @@ func Extras() []Extra {
 	}}
 }
 
+// DockerCommandPrefixes are the ways a command on the Docker path may start.
+// The host has no keylatch command on that path, so each one runs keylatch in
+// the container, or reads its state. Copy and errors name commands that start
+// with one of these, and the web app checks against the same list.
+var DockerCommandPrefixes = []string{
+	"docker compose run --rm keylatch ",
+	"docker compose exec -it keylatch /keylatch ",
+	"docker compose logs keylatch",
+	"docker compose ps keylatch",
+}
+
 // Document is everything onboarding says, in the shape the web app reads.
 type Document struct {
 	Steps    []StepID                     `json:"steps"`
@@ -304,6 +315,8 @@ type Document struct {
 	Extras   []Extra                      `json:"extras"`
 	Hints    Hints                        `json:"hints"`
 	Flags    []SetupFlag                  `json:"setup_flags"`
+	// DockerCommandPrefixes is DockerCommandPrefixes.
+	DockerCommandPrefixes []string `json:"docker_command_prefixes"`
 	// InUserMode is the text of the broker-unavailable explanation that does not
 	// depend on the machine.
 	BrokerUnavailable string `json:"broker_unavailable"`
@@ -319,13 +332,14 @@ type ErrorCopy struct {
 // Doc returns the whole copy. The result is deterministic.
 func Doc() Document {
 	d := Document{
-		Steps:             Steps(),
-		Statuses:          Statuses(),
-		Paths:             map[Path]map[StepID]StepCopy{},
-		Extras:            Extras(),
-		Hints:             hintTexts,
-		Flags:             SetupFlags(),
-		BrokerUnavailable: BrokerUnavailable,
+		Steps:                 Steps(),
+		Statuses:              Statuses(),
+		Paths:                 map[Path]map[StepID]StepCopy{},
+		Extras:                Extras(),
+		Hints:                 hintTexts,
+		Flags:                 SetupFlags(),
+		DockerCommandPrefixes: DockerCommandPrefixes,
+		BrokerUnavailable:     BrokerUnavailable,
 	}
 	for _, p := range Paths() {
 		d.Paths[p] = map[StepID]StepCopy{}
