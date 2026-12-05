@@ -39,24 +39,47 @@ tags and upgrades are in [Container + CLI](docker.md).
 brew install keylatch/tap/keylatch
 ```
 
-### Windows — Scoop
+The formula installs `keylatch`, `keylatchd` and `docker-credential-keylatch`.
+
+### Windows — Scoop or winget
 
 ```powershell
 scoop bucket add keylatch https://github.com/keylatch/scoop
-scoop install keylatch
+scoop install keylatch/keylatch
 ```
+
+or, once the package is listed in the winget catalog:
+
+```powershell
+winget install Keylatch.Keylatch
+```
+
+Both install the portable release zip (x64 or arm64) and put `keylatch`, `keylatchd` and
+`docker-credential-keylatch` on your `PATH`. Each new winget version is a pull request
+Microsoft reviews, so winget can trail a release by a few days; Scoop and the release zip
+are current as soon as a release is published.
 
 ### Linux — install from a release
 
 `installers/install.sh` downloads the archive for your architecture from a published
 release, checks its SHA-256 against the release checksums file, verifies that file with
-cosign (keyless, GitHub OIDC), and installs `keylatch` and `keylatchd` into a directory you
-choose. It needs `curl`, `tar`, `sha256sum` and `cosign`.
+cosign (keyless, GitHub OIDC), and installs `keylatch`, `keylatchd` and
+`docker-credential-keylatch` into a directory you choose. It needs `curl`, `tar`,
+`sha256sum` and `cosign`.
 
 ```bash
 VERSION=X.Y.Z   # a published release, without the leading v
 curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${VERSION}/installers/install.sh"
 bash install.sh --version "${VERSION}" --prefix "$HOME/.local/bin"
+```
+
+`--system` installs the native package instead, after the same checks: the `.deb` with
+`apt-get` (Debian, Ubuntu) or the `.rpm` with `dnf` or `yum` (Fedora, RHEL and
+derivatives). It needs root, uses `sudo` when you are not root, puts the binaries in
+`/usr/bin` and adds the system broker's service files.
+
+```bash
+bash install.sh --version "${VERSION}" --system
 ```
 
 Fetch the installer from the same tag it installs. Pass `--skip-signature` only if you
@@ -73,7 +96,7 @@ curl -fsSLO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/
 curl -fsSLO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-${VERSION}_checksums.txt"
 sha256sum --check --ignore-missing "keylatch-${VERSION}_checksums.txt"
 tar -xzf "keylatch_${VERSION}_linux_amd64.tar.gz"
-install -m 0755 keylatch keylatchd "$HOME/.local/bin/"
+install -m 0755 keylatch keylatchd docker-credential-keylatch "$HOME/.local/bin/"
 ```
 
 Use `arm64` for ARM hosts. [Verifying releases](verifying-releases.md) covers the cosign
@@ -81,7 +104,8 @@ and provenance checks.
 
 ### Pre-releases
 
-Homebrew and Scoop carry stable releases only. A pre-release (a tag such as `v0.1.0-rc.1`) is
+Homebrew and Scoop carry stable releases only; winget also receives release candidates
+(`-rc` tags), once Microsoft has reviewed each one. A pre-release (a tag such as `v0.1.0-rc.1`) is
 published as a GitHub release download, so install it from there with its exact version.
 
 - **Linux**: use `install.sh` as described above, for example `--version 0.1.0-rc.1`.
@@ -89,7 +113,8 @@ published as a GitHub release download, so install it from there with its exact 
   `darwin` archive (`keylatch_${VERSION}_darwin_arm64.tar.gz`, or `amd64` on Intel Macs), and
   check it against the checksums file with `shasum -a 256 --check --ignore-missing`.
 - **Windows**: there is no installer script. Download the `windows` zip and the checksums
-  file from the release, verify the checksum, then unpack it somewhere on your `PATH`.
+  file from the release (`amd64`, or `arm64` on Windows on Arm), verify the checksum, then
+  unpack it somewhere on your `PATH`.
 
 ```powershell
 $Version = "X.Y.Z-rc.N"

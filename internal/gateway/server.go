@@ -395,6 +395,7 @@ func New(opts ServerOptions) (*Server, error) {
 	proxy := http.Handler(http.HandlerFunc(s.gatewayHandler))
 	proxy = hostOverrideBlockerMiddleware(proxy, allowedHosts)
 	proxy = authBlockerMiddleware(proxy, false /* allowSelfAuth */, opts.MaxBody)
+	proxy = s.auditReadyMiddleware(proxy)
 	mux.Handle("/", proxy)
 	if opts.GitHubMint != nil {
 		mux.HandleFunc("POST "+MintGitHubPath, s.mintGitHubHandler)

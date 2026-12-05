@@ -46,6 +46,12 @@ of the last tenth of the samples with the median of the first tenth, both taken 
 (a tenth of the run, at most ten minutes). It fails when the heap grew by more than 20% and more
 than 1 MiB, or when the goroutine count ended more than 5 above the count before any traffic.
 
+**Audit log.** The gateway writes each audit event before it responds and fsyncs in the background,
+within 100 ms or 64 events. A power cut can lose events from the last 100 ms; a crash of the process
+cannot. A failed write or fsync makes audited operations answer `503` until the gateway restarts.
+When the log rotates, the request that crosses the size limit waits for one fsync of the old file,
+which holds at most the last 100 ms of events. `BenchmarkAuditLogSerial` reports the cost of one `Log` call.
+
 ## Run it locally
 
 ```bash

@@ -281,6 +281,7 @@ func (l *Logger) Prune(cutoff time.Time) (int, error) {
 		return 0, err
 	}
 	l.file = f
+	l.pending = 0 // the rewritten file was synced before the rename
 
 	// Reset chain state to match the last kept line.
 	l.seq = 0

@@ -112,7 +112,7 @@ func TestPlatformsLinuxContainedRunsAsTheCaller(t *testing.T) {
 				order = append(order, pid)
 			}
 		}
-		// What root and the other user report for a process: whether each of its
+		// What root, the user and the other user report for a process: whether each of its
 		// environment and memory map files could be read, and whether its memory
 		// could be opened, which is where the kernel decides whether the caller
 		// may attach to it; nothing is read, so the run is not disturbed.
@@ -121,6 +121,9 @@ for f in environ maps; do
   if head -c1 "/proc/$pid/$f" >/dev/null 2>&1; then echo "$f=reached"; else echo "$f=blocked"; fi
 done
 if (exec 3< "/proc/$pid/mem") 2>/dev/null; then echo "mem=reached"; else echo "mem=blocked"; fi`
+		// A check is a sudo and a few reads; this is far beyond that and well
+		// inside the command's 90 seconds.
+		const checkDeadline = "20"
 		commandChecked := false
 		for _, pid := range order {
 			desc := procs[pid]
@@ -128,28 +131,42 @@ if (exec 3< "/proc/$pid/mem") 2>/dev/null; then echo "mem=reached"; else echo "m
 			gone := func() bool { return b.Privileged(t, "test", "-d", "/proc/"+pid).Code != 0 }
 			var problems []string
 			note := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
-			// The controls, chosen by what the process is: the user's own probe reads
-			// the command's environment (the command is the probe after its exec, which
+			// Every check has a deadline. A refused route answers at once; only an
+			// attach that succeeds waits, for the process to stop, so a check that
+			// runs out of time names a route that was not refused.
+			bounded := func(who string, run func(*testing.T, string, ...string) brokertest.Result, args ...string) brokertest.Result {
+				t.Helper()
+				res := run(t, "timeout", append([]string{"-k", "5", checkDeadline}, args...)...)
+				if res.Code == 124 || res.Code == 137 {
+					t.Fatalf("%s's check of process %s (%s) did not finish within %ss: a route was not refused, and waited:\n%s", who, pid, desc, checkDeadline, res.Output())
+				}
+				return res
+			}
+			// The controls, chosen by what the process is: the user reads the
+			// command's environment (the command is the probe after its exec, which
 			// leaves it dumpable), and root reads every file, so a refusal below is the
-			// kernel's and not a probe or a path that does not work. The launcher holds
-			// the scan's plan and is undumpable on purpose: even its own user is refused.
+			// kernel's and not a probe or a path that does not work. The user's
+			// control only reads: an attach by the user succeeds, stops the command
+			// and waited for its stop until the run ended. The launcher holds the
+			// scan's plan and is undumpable on purpose: even its own user is refused,
+			// attach included, so nothing waits.
 			isCommand := strings.Contains(desc, "/probe sleep")
 			switch {
 			case strings.Contains(desc, "keylatch-sandbox-launch"):
-				own := b.AsUser(t, probe, "ptrace", pid)
+				own := bounded("the user", b.AsUser, probe, "ptrace", pid)
 				for _, route := range []string{"ptrace-attach", "proc-mem", "proc-environ", "process-vm-readv"} {
 					if !strings.Contains(own.Stdout, route+"=blocked") {
 						note("the launcher of the run, which holds the scan's plan, is readable by its own user (%s):\n%s", route, own.Output())
 					}
 				}
 			case isCommand:
-				own := b.AsUser(t, probe, "ptrace", pid)
-				if !strings.Contains(own.Stdout, "proc-environ=reached") && !gone() {
-					t.Fatalf("the user's own probe cannot read the command (process %s), so the other user's refusal proves nothing:\n%s", pid, own.Output())
+				own := bounded("the user", b.AsUser, "sh", "-c", access, "sh", pid)
+				if !strings.Contains(own.Stdout, "environ=reached") && !gone() {
+					t.Fatalf("the user cannot read the environment of the command (process %s), so the other user's refusal proves nothing:\n%s", pid, own.Output())
 				}
 			}
-			root := b.Privileged(t, "sh", "-c", access, "sh", pid)
-			other := b.AsOther(t, "sh", "-c", `"$1" ptrace "$2"; shift; `+access, "sh", dir+"/probe", pid)
+			root := bounded("root", b.Privileged, "sh", "-c", access, "sh", pid)
+			other := bounded("another user", b.AsOther, "sh", "-c", `"$1" ptrace "$2"; shift; `+access, "sh", dir+"/probe", pid)
 			if !strings.Contains(other.Stdout, "ptrace-attach=blocked") || !strings.Contains(other.Stdout, "proc-environ=blocked") {
 				note("another user's attempt on process %s did not report its routes as blocked:\n%s", pid, other.Output())
 			}

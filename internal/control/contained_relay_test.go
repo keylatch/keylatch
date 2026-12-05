@@ -37,7 +37,7 @@ func (h *relayHarness) run(t *testing.T, in string, daemon func(r *bufio.Reader,
 		daemon(bufio.NewReader(far), far)
 	}()
 	req := Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Runtime: "contained", Command: []string{"make"}}}
-	code := relayContained(context.Background(), near, req, nil, IO{In: strings.NewReader(in), Out: &h.out, ErrOut: &h.errOut})
+	code := relayContained(context.Background(), near, req, nil, IO{In: strings.NewReader(in), Out: &h.out, ErrOut: &h.errOut}, acceptReply)
 	_ = near.Close()
 	<-done
 	return code
@@ -120,7 +120,7 @@ func TestRelayContainedReportsARequestThatCannotBeSent(t *testing.T) {
 	require.NoError(t, far.Close())
 	var out, errOut bytes.Buffer
 	req := Request{Op: OpContained, Run: &RunRequest{Connection: "stripe"}}
-	code := relayContained(context.Background(), near, req, nil, IO{In: strings.NewReader(""), Out: &out, ErrOut: &errOut})
+	code := relayContained(context.Background(), near, req, nil, IO{In: strings.NewReader(""), Out: &out, ErrOut: &errOut}, acceptReply)
 	assert.Equal(t, exitcode.OperationFailed, code)
 	assert.Contains(t, errOut.String(), "daemon:")
 }
@@ -172,3 +172,5 @@ func TestRelayInputWithoutStdinStillEndsTheInput(t *testing.T) {
 		t.Fatal("no end-of-input frame")
 	}
 }
+
+func acceptReply(Response) error { return nil }

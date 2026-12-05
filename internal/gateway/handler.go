@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -660,7 +661,27 @@ func (s *Server) logAudit(ctx context.Context, action audit.Action, outcome audi
 		Outcome:   outcome,
 		Extra:     extra,
 	}
-	_ = s.opts.AuditLogger.Log(ctx, ev)
+	if err := s.opts.AuditLogger.Log(ctx, ev); err != nil {
+		slog.Error("gateway audit event was not recorded", "action", string(action), "error", err)
+	}
+}
+
+// auditReadyMiddleware refuses a request with 503 while the audit log cannot
+// record events, before the request is read or any upstream is contacted. A
+// failure after the upstream answered cannot change that response, so it is
+// logged and the next request is refused here.
+func (s *Server) auditReadyMiddleware(next http.Handler) http.Handler {
+	if s.opts.AuditLogger == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.opts.AuditLogger.Ready(); err != nil {
+			slog.Error("gateway refused a request: the audit log is not available", "error", err)
+			writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit log is not available")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // matchRoute is the router lookup for r, false when no router is configured.

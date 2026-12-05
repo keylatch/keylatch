@@ -62,6 +62,9 @@ func packagedFiles() fstest.MapFS {
 func newInstaller(t *testing.T) (*Installer, *fakeRunner, string) {
 	t.Helper()
 	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "run/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	r := &fakeRunner{}
 	return &Installer{Root: root, Files: packagedFiles(), Run: r, Euid: func() int { return 0 }, Rand: bytes.NewReader(bytes.Repeat([]byte{7}, 64))}, r, root
 }

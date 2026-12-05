@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -268,5 +269,7 @@ func (s *Server) logMint(ctx context.Context, opts *GitHubMintOptions, req mint.
 	if s.opts.AuditLogger == nil {
 		return
 	}
-	_ = s.opts.AuditLogger.Log(ctx, mintEvent(opts, req, expiresAt, outcome, reason))
+	if err := s.opts.AuditLogger.Log(ctx, mintEvent(opts, req, expiresAt, outcome, reason)); err != nil {
+		slog.Error("gateway mint audit event was not recorded", "error", err)
+	}
 }

@@ -44,6 +44,9 @@ func (l *Logger) appendEvent(e Event) error {
 	if err := l.rotate(); err != nil {
 		l.nextRotate = time.Now().Add(rotateRetryInterval)
 		slog.Warn("audit log rotation failed; writing to the current file", "path", l.path, "error", err)
+		if l.failed != nil {
+			return l.failed
+		}
 		if l.file == nil {
 			return err
 		}
@@ -55,6 +58,9 @@ func (l *Logger) appendEvent(e Event) error {
 func (l *Logger) ensureFile() error {
 	if l.closed {
 		return ErrLogClosed
+	}
+	if l.failed != nil {
+		return l.failed
 	}
 	if l.file != nil {
 		return nil
@@ -129,29 +135,20 @@ func (l *Logger) writeEvent(e Event) error {
 	lineBytes := []byte(line)
 	lineForMAC := lineBytes[:len(lineBytes)-1] // exclude trailing newline
 
-	// Step 7: single Write call.
+	// Step 7: single Write call. The fsync is left to the syncer; a failed
+	// write may leave a partial line, so it ends the logger's use.
 	if _, err := l.file.Write(lineBytes); err != nil {
-		return fmt.Errorf("audit: write line: %w", err)
+		l.fail("write", err)
+		return l.failed
 	}
+	l.markWritten()
 
-	// Step 8: fsync before returning. Rollback seq/prevHMAC on failure.
-	var fsyncErr error
-	if l.fsyncFailHook != nil {
-		fsyncErr = l.fsyncFailHook()
-	} else {
-		fsyncErr = l.file.Sync()
-	}
-	if fsyncErr != nil {
-		// Rollback: do not advance chain state.
-		return ErrAuditFsyncFailed
-	}
-
-	// Step 9: update chain MAC state.
+	// Step 8: update chain MAC state.
 	l.seq = seq
 	l.prevHMAC = audithmac.Of(l.chainMACKey, lineForMAC)
 	l.anchorIfDue(e.Timestamp)
 
-	// Step 10: export to SIEM if registered.
+	// Step 9: export to SIEM if registered.
 	activeExporterOnce.Lock()
 	exp := activeExporter
 	activeExporterOnce.Unlock()
@@ -346,7 +343,10 @@ func (l *Logger) rotate() error {
 	}
 	prevHMACForNewFile := l.prevHMAC
 
-	_ = l.file.Sync()
+	// The rotated file must be fully on disk before it is renamed.
+	if err := l.syncNow(); err != nil {
+		return err
+	}
 	_ = l.file.Close()
 	l.file = nil
 
