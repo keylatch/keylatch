@@ -1,0 +1,65 @@
+name: Install smoke
+
+# Installs a published release the way users do and runs it: installers/install.sh
+# with the archive and with the native package on Ubuntu (deb) and Fedora (rpm),
+# each verifying the cosign signature of the checksums file. Called by
+# release.yml once a release is published; dispatch it for any published tag.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
+      - name: install the archive into a user prefix
+        run: |
+          set -euo pipefail
+          bash installers/install.sh --version "$TAG" --prefix "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/keylatch" --version | grep -F "${TAG#v}"
+          "$RUNNER_TEMP/bin/keylatchd" --help >/dev/null
+      - name: install the deb package
+        run: |
+          set -euo pipefail
+          bash installers/install.sh --version "$TAG" --system
+          /usr/bin/keylatch --version | grep -F "${TAG#v}"
+          dpkg -s keylatch >/dev/null
+
+  fedora:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: fedora:42
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: tools the installer needs
+        run: dnf install -y --setopt=install_weak_deps=False git-core findutils
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
+      - name: install the rpm package
+        run: |
+          set -euo pipefail
+          bash installers/install.sh --version "$TAG" --system
+          /usr/bin/keylatch --version | grep -F "${TAG#v}"
+          rpm -q keylatch

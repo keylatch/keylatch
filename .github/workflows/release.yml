@@ -789,6 +789,15 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
           fi
 
+  # Every published release, rc tags included, is installed the way users do.
+  install-smoke:
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/install-smoke.yml
+    with:
+      tag: ${{ github.ref_name }}
+
   package-managers:
     needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
@@ -798,8 +807,8 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
     secrets:
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-      SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+      PACKAGE_REPOS_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+      WINGET_PR_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
 
   release-checklist:
     needs: publish
