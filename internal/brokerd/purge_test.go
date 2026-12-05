@@ -157,7 +157,7 @@ func mkfile(t *testing.T, root, rel string) {
 	require.NoError(t, os.WriteFile(full, []byte("x"), 0o600))
 }
 
-func mkdirs(t *testing.T, root string, rels ...string) {
+func makeDirs(t *testing.T, root string, rels ...string) {
 	t.Helper()
 	for _, r := range rels {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, r), 0o755))
@@ -204,7 +204,7 @@ func linuxHost(t *testing.T) (*Installer, *sim, string) {
 	mkfile(t, root, sysusersDest)
 	mkfile(t, root, "etc/keylatch/root.cred")
 	mkfile(t, root, "var/lib/keylatch/users/1000/store")
-	mkdirs(t, root, "run/keylatch", "run/keylatch-sandbox")
+	makeDirs(t, root, "run/keylatch", "run/keylatch-sandbox")
 	var out bytes.Buffer
 	return &Installer{Root: root, Run: s, Euid: func() int { return 0 }, Out: &out}, s, root
 }
