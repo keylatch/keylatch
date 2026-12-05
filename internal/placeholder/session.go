@@ -39,6 +39,10 @@ type OpenRequest struct {
 	RequirePlaceholder bool
 	// Observe is told once per request from the handling goroutine, so it must be concurrency-safe.
 	Observe func(Observation)
+	// MaxLifetime caps this session below the Manager's lifetime, for a policy
+	// whose decision limits how long anything issued for the run may last; zero
+	// leaves the Manager's.
+	MaxLifetime time.Duration
 }
 
 // Observation describes one request or tunnel setup the session handled.
@@ -202,10 +206,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if len(entries) == 0 {
 		return nil, ErrNoBinding
 	}
-	initial, lifetime := m.cfg.TTL, m.cfg.TTL
-	if m.cfg.Lease > 0 {
-		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
-	}
+	initial, lifetime := SessionSpan(m.cfg.TTL, m.cfg.Lease, m.cfg.MaxLifetime, req.MaxLifetime)
 	auditID := AuditID(m.auditKey, id)
 	ca, err := newSessionCA(auditID, hosts, lifetime)
 	if err != nil {

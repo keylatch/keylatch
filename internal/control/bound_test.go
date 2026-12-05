@@ -185,7 +185,7 @@ func newProviderWorld(t *testing.T, mutate func(*config.Config)) *providerWorld 
 }
 
 func (w *providerWorld) open(kind Kind, connection string) Response {
-	return w.srv.placeholderSession(context.Background(), kind, &RunRequest{Connection: connection, Runtime: "placeholder", Command: []string{"tool"}}, nil)
+	return w.srv.placeholderSession(context.Background(), kind, &RunRequest{Connection: connection, Runtime: "placeholder", Command: []string{"tool"}}, nil, grant{})
 }
 
 func (w *providerWorld) token(t *testing.T, resp Response) string {
