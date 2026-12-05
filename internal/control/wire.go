@@ -27,17 +27,43 @@ func stampVersion(req *Request) {
 	req.Proto, req.ClientVersion = brokerapi.ProtocolVersion, version.Version
 }
 
-// versionCheck answers a request from a client the daemon does not accept, and
-// reports false when the request may go on.
-func versionCheck(req Request) (Response, bool) {
-	skew, ok := brokerapi.Accepts(version.Version, req.ClientVersion, req.Proto)
+// versionCheck answers a request from a client the server does not accept, and
+// reports false when the request may go on. The reply carries the sentence the
+// CLI shows, so a client that only prints the reply still says what to do; the
+// system broker is the server that has an Extension.
+func versionCheck(req Request, serverVersion string, broker bool) (Response, bool) {
+	if serverVersion == "" {
+		serverVersion = version.Version
+	}
+	skew, ok := brokerapi.Accepts(serverVersion, req.ClientVersion, req.Proto)
 	if ok {
 		return Response{}, false
 	}
+	target := brokerapi.TargetDaemon
+	if broker {
+		target = brokerapi.TargetBroker
+	}
 	return Response{
 		Code: CodeVersionSkew, ExitCode: exitcode.UserError, Skew: &skew,
-		Error: skew.Message(),
+		Error: skew.Err(target).Error(),
 	}, true
+}
+
+// skewErr turns a skew reply into the error the CLI shows. An older server
+// that does not know the version fields refuses them as an unknown field,
+// which is skew too. It returns nil for any other reply.
+func (c *Client) skewErr(code, message string, skew *brokerapi.Skew) error {
+	target := brokerapi.TargetDaemon
+	if c.broker {
+		target = brokerapi.TargetBroker
+	}
+	switch {
+	case code == CodeVersionSkew && skew != nil:
+		return skew.Err(target)
+	case code == CodeBadRequest && brokerapi.OldServerSkew(message):
+		return brokerapi.Skew{ClientVersion: version.Version, ClientProto: brokerapi.ProtocolVersion}.Err(target)
+	}
+	return nil
 }
 
 // Kind classifies the process on the other end of the socket.
