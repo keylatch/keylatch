@@ -46,7 +46,7 @@ func TestHarnessDocsMatchRegistry(t *testing.T) {
 	}
 	index, err := os.ReadFile(filepath.Join("..", "..", "docs", "harnesses", "index.md"))
 	require.NoError(t, err)
-	pages := map[string]bool{"index.md": true}
+	pages := map[string]bool{"index.md": true, "other-tools.md": true, "host-guards.md": true}
 	for _, d := range harness.All() {
 		data, err := os.ReadFile(filepath.Join("..", "..", "docs", "harnesses", d.ID+".md"))
 		require.NoError(t, err, "every harness has a page")

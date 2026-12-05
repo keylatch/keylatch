@@ -31,7 +31,6 @@ keylatch policy explain [--json] [<connection>]                         # what p
 | `adapter` | a credential-free local endpoint (database proxy, SSH agent, credential helper) |
 | `minted` | serves no connection on its own; minted credentials (cloud tokens, GitHub App installation tokens) are delivered through `placeholder` |
 | `contained` | a placeholder, inside a sandbox Keylatch builds; the real value appears only on the wire to the bound hosts |
-| `raw` | the real value, in an uncontained process; human-only and never served, so a request cannot pin it |
 
 `explain` picks the strongest runtime that policy, the provider template and this build all allow. A runtime that this build does not implement is listed under `rejected_runtimes` with the reason. A template that mints its credential (Azure, GCP, OAuth refresh, GitHub App) is served by `placeholder`. AWS and HashiCorp Vault support no runtime and are reported as unavailable.
 
@@ -70,7 +69,7 @@ keylatch policy explain [--json] [<connection>]                         # what p
 |---|---|
 | `schema_version` | Integer. Changes only when an existing field is removed or changes meaning. New optional fields can appear within a version, so parse leniently. |
 | `decision` | `allow`: runs without a prompt. `approval`: runs only after the approval in `approval`. `deny`: does not run. |
-| `runtime` | The chosen runtime (`gateway`, `placeholder`, `adapter`, `minted`, `contained` or `raw`), or `null` on `deny`. |
+| `runtime` | The chosen mode (`gateway`, `placeholder`, `adapter`, `minted` or `contained`), or `null` on `deny`. The schema also lists `raw`, an internal value that is never served; a guard that sees any value it does not know must deny. |
 | `child_location` | `caller`: the child stays in the caller's process tree, inside the caller's sandbox if it has one. `keylatch_sandbox`: Keylatch spawns it in its own sandbox. `unsandboxed`: no containment. `none`: nothing runs. |
 | `containment.verdict` | `no_secret_in_child`, `contained_by_keylatch`, `uncontained`, `not_applicable`. |
 | `approval.mode` | `none`, `ask` (a person confirms), `presence` (a person proves presence). |
@@ -89,7 +88,7 @@ A connection with no binding cannot be served by the `placeholder` runtime. Its 
 
 ## Residual risk
 
-A `deny`-free answer does not mean the run cannot misuse a capability it legitimately holds. `gateway` and `placeholder` children can use the connection's allowed actions until the session ends; policy scope, rate and audit bound that, they do not prevent it. `raw` puts the real value in a process that can encode it past output masking; `contained` children hold placeholders only, but can use the credential toward the bound hosts while the run lasts. The `residual_risk` field states the applicable limit for the chosen runtime.
+A `deny`-free answer does not mean the run cannot misuse a capability it legitimately holds. `gateway` and `placeholder` children can use the connection's allowed actions until the session ends; policy scope, budgets and audit bound that, they do not prevent it. `contained` children hold placeholders only, but can use the credential toward the bound hosts while the run lasts. The `residual_risk` field states the applicable limit for the chosen mode. See [residual risk](../security/residual-risk.md).
 
 ## Guard adapter example (Claude Code)
 
