@@ -7,8 +7,12 @@
 // Usage: bun tests/e2e/desktop/wizard.mjs <path to the app binary>
 // Environment:
 //   TAURI_DRIVER    the tauri-driver program (default: tauri-driver)
-//   NATIVE_DRIVER   the platform's WebDriver program, passed to tauri-driver (Windows)
+//   NATIVE_DRIVER   msedgedriver (Windows, required)
 //   E2E_ARTIFACTS   directory for failure screenshots (default: e2e-artifacts)
+//
+// On Windows the test starts the app itself with the WebView2 DevTools endpoint open and
+// attaches msedgedriver to it, instead of having msedgedriver launch the app. The endpoint
+// is opened through the test's environment only; the app never opens one.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -33,17 +37,24 @@ if (!process.argv[2]) {
 const configDir = mkdtempSync(join(tmpdir(), "keylatch-e2e-"));
 process.env.KEYLATCH_CONFIG_DIR = configDir;
 
-const driverArgs = ["--port", String(port)];
-if (process.env.NATIVE_DRIVER) driverArgs.push("--native-driver", process.env.NATIVE_DRIVER);
-const driver = spawn(process.env.TAURI_DRIVER ?? "tauri-driver", driverArgs, { stdio: ["ignore", "inherit", "inherit"] });
+const windows = process.platform === "win32";
+const devtoolsPort = 9222;
+if (windows && !process.env.NATIVE_DRIVER) {
+  console.error("e2e: set NATIVE_DRIVER to msedgedriver.exe");
+  process.exit(2);
+}
+const driver = windows
+  ? spawn(process.env.NATIVE_DRIVER, [`--port=${port}`], { stdio: ["ignore", "inherit", "inherit"] })
+  : spawn(process.env.TAURI_DRIVER ?? "tauri-driver", ["--port", String(port)], { stdio: ["ignore", "inherit", "inherit"] });
 const driverExit = new Promise((resolveExit) => driver.once("exit", resolveExit));
+let app = null;
 
 const step = (id) => `//*[@data-step="${id}"]`;
 const button = (id, label) => `${step(id)}//button[normalize-space(.)="${label}"]`;
 
 async function main() {
   await waitForDriver();
-  const session = await Session.create(`http://127.0.0.1:${port}`, application);
+  const session = windows ? await attachToApp() : await Session.create(`http://127.0.0.1:${port}`, application);
   try {
     await walk(session);
   } catch (error) {
@@ -64,7 +75,31 @@ async function waitForDriver() {
     }
     await sleep(200);
   }
-  throw new Error("tauri-driver did not start");
+  throw new Error("the WebDriver server did not start");
+}
+
+/** Starts the app with its WebView2 DevTools endpoint open and attaches msedgedriver to it. */
+async function attachToApp() {
+  app = spawn(application, [], {
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${devtoolsPort}` },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  let exited = null;
+  app.once("exit", (code) => (exited = code ?? "a signal"));
+  for (let i = 0; i < 300; i++) {
+    if (exited !== null) throw new Error(`the app exited (${exited}) before its web view started`);
+    try {
+      const res = await fetch(`http://127.0.0.1:${devtoolsPort}/json/version`);
+      if (res.ok) {
+        log(`WebView2 ${(await res.json()).Browser}`);
+        return Session.attach(`http://127.0.0.1:${port}`, `127.0.0.1:${devtoolsPort}`);
+      }
+    } catch {
+      // the web view has not started yet
+    }
+    await sleep(200);
+  }
+  throw new Error("the app's web view opened no DevTools endpoint");
 }
 
 /** Waits for a step to show, with its title from the shared copy. */
@@ -169,6 +204,7 @@ try {
   failed = true;
   console.error(`e2e: FAILED: ${error.stack ?? error}`);
 } finally {
+  app?.kill();
   driver.kill();
   await Promise.race([driverExit, sleep(5000)]);
 }

@@ -217,8 +217,17 @@ func TestUpgradeDoesNotInstallABrokerThatIsNotThere(t *testing.T) {
 func useProbe(t *testing.T, answers ...func() (brokerDaemonStatus, error)) *int {
 	t.Helper()
 	prev, prevWait, prevPoll, prevT := brokerProbe, upgradeWait, upgradePoll, upgradeProbeTimeout
+	prevNow, prevSleep := upgradeNow, upgradeSleep
+	// A clock that moves only when the wait sleeps: the number of probes the
+	// wait makes depends on the wait and poll settings, not on timer speed.
 	upgradeWait, upgradePoll = 50*time.Millisecond, time.Millisecond
-	t.Cleanup(func() { brokerProbe, upgradeWait, upgradePoll, upgradeProbeTimeout = prev, prevWait, prevPoll, prevT })
+	clock := time.Unix(0, 0)
+	upgradeNow = func() time.Time { return clock }
+	upgradeSleep = func(_ context.Context, d time.Duration) error { clock = clock.Add(d); return nil }
+	t.Cleanup(func() {
+		brokerProbe, upgradeWait, upgradePoll, upgradeProbeTimeout = prev, prevWait, prevPoll, prevT
+		upgradeNow, upgradeSleep = prevNow, prevSleep
+	})
 	n := 0
 	brokerProbe = func(context.Context) (brokerDaemonStatus, error) {
 		i := min(n, len(answers)-1)

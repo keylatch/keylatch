@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -150,7 +153,11 @@ func TestSetupVault_OSKeychainCompletesNonInteractively(t *testing.T) {
 	if os.Getenv("KEYLATCH_TEST_OS_KEYSTORE") == "" {
 		t.Skip("set KEYLATCH_TEST_OS_KEYSTORE=1 where an OS keychain is available")
 	}
+	realHome := os.Getenv("HOME")
 	cbIsolate(t)
+	if runtime.GOOS == "darwin" {
+		useDefaultKeychainUnderHome(t, realHome, os.Getenv("HOME"))
+	}
 	dir := os.Getenv("KEYLATCH_CONFIG_DIR")
 	_, stderr, err := cbRun(t, "setup", "--vault", "keychain", "--broker=no", "--no-daemon-start", "--non-interactive")
 	require.NoError(t, err, stderr)
@@ -159,4 +166,26 @@ func TestSetupVault_OSKeychainCompletesNonInteractively(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(lastLine(stderr)), &res))
 	assert.True(t, res.OK)
 	assert.Equal(t, "keychain", res.Vault)
+}
+
+// useDefaultKeychainUnderHome makes the default keychain of the account's own home the
+// default keychain under home as well. macOS finds the keychain search list and the
+// default keychain through HOME, so a test that runs with a scratch HOME sees none
+// unless they are set there too.
+func useDefaultKeychainUnderHome(t *testing.T, realHome, home string) {
+	t.Helper()
+	security := func(home string, args ...string) string {
+		cmd := exec.Command("security", args...)
+		cmd.Env = append(os.Environ(), "HOME="+home)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "security %s: %s", strings.Join(args, " "), out)
+		return strings.TrimSpace(string(out))
+	}
+	keychain := strings.Trim(security(realHome, "default-keychain", "-d", "user"), `"`)
+	require.NotEmpty(t, keychain, "the account has no default keychain")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "Library", "Preferences"), 0o700))
+	security(home, "list-keychains", "-d", "user", "-s", keychain)
+	security(home, "default-keychain", "-d", "user", "-s", keychain)
+	t.Logf("default keychain under the test's HOME: %s; search list: %s",
+		security(home, "default-keychain", "-d", "user"), security(home, "list-keychains", "-d", "user"))
 }

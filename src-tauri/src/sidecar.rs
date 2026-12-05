@@ -31,9 +31,6 @@ pub enum SidecarState {
     Running {
         localhost_url: String,
     },
-    Degraded {
-        localhost_url: String,
-    },
     /// A new attempt is queued. `reason` is the raw error that ended the last one, if any.
     Restarting {
         attempt: u32,
@@ -70,8 +67,6 @@ const ERR_CANCELLED: &str = "sidecar start cancelled";
 const ERR_UNRESPONSIVE: &str = "sidecar stopped responding";
 /// How long a stop still waits for a graceful exit once the app is quitting.
 const CANCELLED_GRACE: Duration = Duration::from_secs(2);
-const MAX_RESTART_ATTEMPTS: u32 = 5;
-const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 /// SidecarSupervisorImpl manages the keylatchd child process.
 pub struct SidecarSupervisorImpl {
@@ -186,49 +181,6 @@ impl SidecarSupervisorImpl {
             .clone()
             .unwrap_or_else(|| ERR_UNRESPONSIVE.to_string());
         self.set_state(SidecarState::Crashed { reason });
-    }
-
-    /// Returns the localhost URL if the sidecar is running.
-    pub fn localhost_url(&self) -> Option<String> {
-        match &*self.state.lock().unwrap() {
-            SidecarState::Running { localhost_url } => Some(localhost_url.clone()),
-            SidecarState::Degraded { localhost_url } => Some(localhost_url.clone()),
-            _ => None,
-        }
-    }
-
-    /// Start the sidecar, retrying with exponential backoff on failure.
-    /// Returns Ok(()) once the sidecar signals `ready`.
-    pub fn start(&mut self) -> Result<String, String> {
-        let mut attempt = 0u32;
-        let mut backoff = Duration::from_secs(1);
-
-        loop {
-            self.set_state(SidecarState::Starting);
-
-            match self.spawn_once() {
-                Ok(url) => {
-                    self.set_state(SidecarState::Running {
-                        localhost_url: url.clone(),
-                    });
-                    return Ok(url);
-                }
-                Err(e) => {
-                    attempt += 1;
-                    self.report_failure(&e);
-                    if attempt >= MAX_RESTART_ATTEMPTS {
-                        let reason = format!("sidecar failed after {} attempts: {}", attempt, e);
-                        self.set_state(SidecarState::Crashed {
-                            reason: reason.clone(),
-                        });
-                        return Err(reason);
-                    }
-                    self.announce_restart(attempt);
-                    std::thread::sleep(backoff);
-                    backoff = std::cmp::min(backoff * 2, MAX_BACKOFF);
-                }
-            }
-        }
     }
 
     /// Spawn the sidecar once. Returns the localhost URL on success.
@@ -595,7 +547,7 @@ impl From<&SidecarState> for StatusPayload {
     fn from(state: &SidecarState) -> Self {
         match state {
             SidecarState::Starting => Self::new("starting"),
-            SidecarState::Running { .. } | SidecarState::Degraded { .. } => Self::new("running"),
+            SidecarState::Running { .. } => Self::new("running"),
             SidecarState::Restarting { attempt, reason } => Self {
                 attempt: Some(*attempt),
                 reason: reason.as_deref().map(user_reason),
@@ -909,12 +861,6 @@ mod tests {
             |state: &SidecarState| serde_json::to_string(&StatusPayload::from(state)).unwrap();
         assert_eq!(json(&SidecarState::Starting), r#"{"state":"starting"}"#);
         assert_eq!(json(&running), r#"{"state":"running"}"#);
-        assert_eq!(
-            json(&SidecarState::Degraded {
-                localhost_url: "http://127.0.0.1:41234".into()
-            }),
-            r#"{"state":"running"}"#
-        );
         assert_eq!(json(&SidecarState::Stopped), r#"{"state":"stopped"}"#);
         assert_eq!(
             json(&SidecarState::Restarting {
@@ -1088,8 +1034,10 @@ mod tests {
         let seen = drain(&mut rx);
         assert_eq!(seen.last().unwrap().state, "running");
         assert_eq!(
-            sup.localhost_url().as_deref(),
-            Some("http://127.0.0.1:41234")
+            *sup.state.lock().unwrap(),
+            SidecarState::Running {
+                localhost_url: "http://127.0.0.1:41234".into()
+            }
         );
     }
 
@@ -1141,7 +1089,7 @@ mod tests {
             socket.to_str().unwrap().to_string(),
         );
         supervisor.test_config_dir = Some(root.path().join("config"));
-        let base = supervisor.start().unwrap();
+        let base = supervisor.start_once().unwrap();
         crate::csp::verify_sidecar(&base).unwrap();
         let old_key = supervisor.hmac_key();
         let ipc = crate::ipc::IpcClient::new(socket.to_str().unwrap().into(), old_key.clone());

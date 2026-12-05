@@ -1,6 +1,6 @@
 // A small W3C WebDriver client: just what the desktop wizard test needs, with no
 // package to install. It talks to tauri-driver, which forwards to the platform's
-// native driver (WebKitWebDriver on Linux, msedgedriver on Windows).
+// native driver (WebKitWebDriver on Linux), or to msedgedriver directly on Windows.
 
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
@@ -15,6 +15,17 @@ export class Session {
   static async create(base, application) {
     const res = await call("POST", `${base}/session`, {
       capabilities: { alwaysMatch: { browserName: "wry", "tauri:options": { application } } },
+    });
+    return new Session(base, res.value.sessionId);
+  }
+
+  /**
+   * Attaches msedgedriver to a WebView2 that is already running with its DevTools
+   * endpoint at debuggerAddress (host:port).
+   */
+  static async attach(base, debuggerAddress) {
+    const res = await call("POST", `${base}/session`, {
+      capabilities: { alwaysMatch: { browserName: "webview2", "ms:edgeOptions": { debuggerAddress } } },
     });
     return new Session(base, res.value.sessionId);
   }
