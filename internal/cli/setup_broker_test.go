@@ -17,6 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 )
 
 // brokerHostReached is the panic of the host every test in this package starts
@@ -122,7 +123,7 @@ func useBrokerHost(t *testing.T, p brokerProbes) *brokerRecorder {
 		llmSession: func() bool { return p.llm },
 		terminal:   func() bool { return !p.noTerminal },
 		childEnv: func(self string) []string {
-			return []string{brokerChildMarker, setupBrokerExeVar + "=" + self}
+			return []string{brokerChildMarker, onboardsys.ElevateExeVar + "=" + self}
 		},
 		installed: func(llmcontext.Lookup) bool { return rec.done },
 		installHere: func(_ *cobra.Command, out io.Writer) error {
@@ -201,7 +202,7 @@ func TestSetupBroker_SudoRunsFromItsFixedPath(t *testing.T) {
 			require.Len(t, rec.cmds, 1)
 			assert.Equal(t, "/usr/bin/sudo", rec.cmds[0].Path)
 			assert.Equal(t, []string{"-k", brokerResolvedPath, "setup", "broker"}, rec.cmds[0].Args[1:], "sudo always asks for the password and runs the file that was checked")
-			assert.Equal(t, []string{brokerChildMarker, setupBrokerExeVar + "=" + brokerResolvedPath}, rec.cmds[0].Env)
+			assert.Equal(t, []string{brokerChildMarker, onboardsys.ElevateExeVar + "=" + brokerResolvedPath}, rec.cmds[0].Env)
 		})
 	}
 }
@@ -223,10 +224,10 @@ func TestSetupBroker_WindowsPathReachesPowerShellAsData(t *testing.T) {
 			script := cmd.Args[len(cmd.Args)-1]
 			assert.NotContains(t, script, exe)
 			assert.NotContains(t, script, "Brien")
-			assert.Contains(t, script, "-FilePath $env:"+setupBrokerExeVar)
+			assert.Contains(t, script, "-FilePath $env:"+onboardsys.ElevateExeVar)
 			assert.Contains(t, script, "-Verb RunAs -Wait -PassThru")
 			assert.Contains(t, script, "exit $p.ExitCode")
-			assert.True(t, slices.Contains(cmd.Env, setupBrokerExeVar+"="+exe))
+			assert.True(t, slices.Contains(cmd.Env, onboardsys.ElevateExeVar+"="+exe))
 			assert.True(t, slices.Contains(cmd.Env, brokerChildMarker))
 		})
 	}

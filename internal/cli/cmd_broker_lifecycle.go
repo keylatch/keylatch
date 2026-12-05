@@ -18,6 +18,7 @@ import (
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 	"github.com/keylatch/keylatch/internal/version"
 	"github.com/spf13/cobra"
 )
@@ -63,7 +64,7 @@ func macSteps(in []brokerd.MacStep) []brokerStep {
 
 // windowsTool is a program of the system's own directory, by its path.
 func windowsTool(elems ...string) string {
-	return filepath.Join(append([]string{systemDirectory()}, elems...)...)
+	return filepath.Join(append([]string{onboardsys.SystemDirectory()}, elems...)...)
 }
 
 // brokerRestartCommands restart the installed broker so it runs the binary
@@ -265,7 +266,7 @@ var brokerProbe = func(ctx context.Context) (brokerDaemonStatus, error) {
 	if _, err := strconv.ParseUint(uid, 10, 32); err != nil || uid == "0" {
 		return brokerDaemonStatus{}, errProbeAsRoot
 	}
-	sudo, self := systemSudo(), ""
+	sudo, self := onboardsys.SystemSudo(), ""
 	if sudo != "" {
 		self, _ = os.Executable()
 	}
