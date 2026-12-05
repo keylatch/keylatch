@@ -2,6 +2,7 @@ package gatewayctl_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -198,5 +199,48 @@ func TestBackendReplaceIsRefusedWhenTheAuditLogFails(t *testing.T) {
 	rec := do(svc.BackendHandler(), http.MethodPut, "/api/backend", `{"backend":"bw","replace":"op"}`)
 	if rec.Code != http.StatusServiceUnavailable || fb.chosen != "op" {
 		t.Fatalf("replace without an audit log = %d %s, backend %q; want 503 and op kept", rec.Code, rec.Body, fb.chosen)
+	}
+}
+
+func TestBackendReplaceAsksOnlyForAChangeThatCanHappen(t *testing.T) {
+	fb := &fakeBackends{chosen: "op"}
+	a := &approver{}
+	svc := gatewayctl.New(gatewayctl.Options{Env: isolatedEnv(t, nil), SigningKey: fixedKey(t), Backends: fb, Approve: a.approve, Record: a.record})
+	rec := do(svc.BackendHandler(), http.MethodPut, "/api/backend", `{"backend":"doppler","replace":"op"}`)
+	if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusBadRequest {
+		t.Fatalf("replace with a backend the build refuses = %d %s", rec.Code, rec.Body)
+	}
+	if len(a.summaries) != 0 || len(a.events) != 0 || fb.chosen != "op" {
+		t.Fatalf("a refused backend must not reach the prompt or the audit log: %q %+v, backend %q", a.summaries, a.events, fb.chosen)
+	}
+}
+
+func TestBackendReplaceIsRefusedWhenTheConfigChangedDuringApproval(t *testing.T) {
+	fb := &fakeBackends{chosen: "op"}
+	a := &approver{}
+	approve := func(ctx context.Context, action presence.Action, summary string) error {
+		// Another writer changes the configuration while the prompt is open.
+		fb.mu.Lock()
+		fb.chosen = "keychain"
+		fb.mu.Unlock()
+		return a.approve(ctx, action, summary)
+	}
+	svc := gatewayctl.New(gatewayctl.Options{Env: isolatedEnv(t, nil), SigningKey: fixedKey(t), Backends: fb, Approve: approve, Record: a.record})
+	rec := do(svc.BackendHandler(), http.MethodPut, "/api/backend", `{"backend":"bw","replace":"op"}`)
+	if rec.Code != http.StatusConflict || fb.chosen != "keychain" {
+		t.Fatalf("an approval for a configuration that moved = %d %s, backend %q; want 409 and keychain kept", rec.Code, rec.Body, fb.chosen)
+	}
+}
+
+func TestBackendStoredUnderAnUnknownNameCanBeReplacedByThatName(t *testing.T) {
+	fb := &fakeBackends{chosen: "legacy-vault"}
+	a := &approver{}
+	svc := gatewayctl.New(gatewayctl.Options{Env: isolatedEnv(t, nil), SigningKey: fixedKey(t), Backends: fb, Approve: a.approve, Record: a.record})
+	h := svc.BackendHandler()
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"bw"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("a blind replace = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"bw","replace":"legacy-vault"}`); rec.Code != http.StatusOK || fb.chosen != "bw" {
+		t.Fatalf("replace naming the stored backend = %d %s, backend %q", rec.Code, rec.Body, fb.chosen)
 	}
 }

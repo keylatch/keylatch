@@ -68,10 +68,17 @@ as native clients, are not refused on that ground. `/metrics` needs the session.
 
 ## Authentication
 
-- **Session cookie** (`KEYLATCH_SESSION`): required on all endpoints except
-  `GET /health` and `GET /v1/health`.
-- **CSRF token** (`X-Keylatch-CSRF`): required on all state-mutating `POST`
-  endpoints. Obtain a token from `GET /api/csrf`.
+- **Session cookie** (`kl_session`, HttpOnly) and **session proof**
+  (`X-Keylatch-Proof` header): both required on every `/api` and `/v1`
+  endpoint and on `/metrics`, except `GET /health`, `GET /v1/health`,
+  `GET /v1/config/experimental` and `GET /api/csrf`. Browsers send loopback
+  cookies to every port, so the cookie alone is refused with `401`.
+- **CSRF token** (`X-CSRF-Token` header, matching the `kl_csrf` cookie):
+  required on state-changing requests. Obtain a token from `GET /api/csrf`.
 
-Both are issued automatically by `keylatch ui` when the browser session is
-established via the bootstrap URL.
+The bootstrap exchange sets both cookies and hands over the proof once: in the
+page `GET /__bootstrap` returns, which stores it in the tab's
+`sessionStorage`, or in the JSON body `{"proof": "..."}` of the desktop
+`POST /__bootstrap`. The proof is never set as a cookie, put in a URL, or
+returned by any other endpoint. A tab opened by hand has no proof; run
+`keylatch ui` again to sign in.

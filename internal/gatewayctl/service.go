@@ -330,29 +330,33 @@ func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 // replace must name the configured backend, and a person must approve it at the platform prompt.
 // Choosing the configured backend again leaves the configuration as it is.
 func (s *Service) ChooseBackend(ctx context.Context, name, replace string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	want, ok := backend.CanonicalName(name)
 	if !ok {
 		return ErrUnknownBackend
 	}
-	current, err := s.opts.Backends.Current(ctx)
-	if err != nil {
+	s.mu.Lock()
+	have, err := s.configuredBackend(ctx)
+	switch {
+	case err != nil:
+		s.mu.Unlock()
 		return err
-	}
-	if current == "" {
+	case have == want:
+		s.mu.Unlock()
+		return nil
+	case have == "":
+		defer s.mu.Unlock()
 		return s.opts.Backends.Choose(ctx, name)
 	}
-	have, ok := backend.CanonicalName(current)
-	if !ok {
-		have = current
-	}
-	if want == have {
-		return nil
-	}
-	if r, _ := backend.CanonicalName(replace); replace == "" || r != have {
+	s.mu.Unlock()
+	if !namesBackend(replace, have) {
 		return fmt.Errorf("%w: the configured backend is %q; name it as the backend to replace to change it", ErrBackendAlreadySet, have)
 	}
+	// Ask only for a change that can happen, so an approval is never spent on a backend this build refuses.
+	if err := backend.CheckSupported(want); err != nil {
+		return err
+	}
+
+	// The prompt can take up to approvalWait; the lifecycle lock is not held meanwhile.
 	summary := fmt.Sprintf("Change security setting backend from %q to %q", have, want)
 	actx, cancel := context.WithTimeout(ctx, approvalWait)
 	defer cancel()
@@ -363,7 +367,40 @@ func (s *Service) ChooseBackend(ctx context.Context, name, replace string) error
 	if err := s.record(ctx, presenceEvent(presence.ActionConfigSet, summary, nil)); err != nil {
 		return fmt.Errorf("%w: %v", ErrBackendAuditUnavailable, err)
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The approval covers replacing have; if the configuration moved while the prompt was open, it covers nothing.
+	if now, err := s.configuredBackend(ctx); err != nil {
+		return err
+	} else if now != have {
+		return fmt.Errorf("%w: the configured backend changed to %q while the approval was open; choose again", ErrBackendAlreadySet, now)
+	}
 	return s.opts.Backends.Choose(ctx, name)
+}
+
+// configuredBackend is the configured backend's canonical name, or the stored name when it is not a known one.
+func (s *Service) configuredBackend(ctx context.Context) (string, error) {
+	current, err := s.opts.Backends.Current(ctx)
+	if err != nil || current == "" {
+		return current, err
+	}
+	if canonical, ok := backend.CanonicalName(current); ok {
+		return canonical, nil
+	}
+	return current, nil
+}
+
+// namesBackend reports whether replace names the configured backend have,
+// by any of its names, or exactly as stored when have is not a known name.
+func namesBackend(replace, have string) bool {
+	if replace == "" {
+		return false
+	}
+	if canonical, ok := backend.CanonicalName(replace); ok {
+		return canonical == have
+	}
+	return replace == have
 }
 
 // record writes ev detached from ctx's cancellation, so a refusal caused by a timeout is still logged.
