@@ -149,3 +149,28 @@ func TestSetupAgentPresetWritesItsConfigAndShowsInstructions(t *testing.T) {
 	assert.Contains(t, out, "Written: ${HOME}/.openhands/config.json")
 	assert.Contains(t, readTree(t, home), ".openhands/config.json")
 }
+
+func TestAgentRemoveTakesOutTheSandboxAndDenyEntriesTheInstallAdded(t *testing.T) {
+	home := isolatedHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
+	require.NoError(t, os.WriteFile(settings, []byte(`{"sandbox":{"network":{"allowUnixSockets":["/run/user/1000/mine.sock"]}},"permissions":{"deny":["Read(~/mine)"]}}`), 0o600))
+
+	_, errOut, code := runCLI(t, "", "setup", "agent", "claude-code", "--guard", "--sandbox")
+	require.Equal(t, 0, code, errOut)
+	installed := readTree(t, home)[".claude/settings.json"]
+	require.Contains(t, installed, "broker.sock", "the install allowed the broker's socket")
+	require.Contains(t, installed, ".keylatch")
+	require.Contains(t, readTree(t, home), ".claude/settings.json.keylatch.denies.json")
+
+	// No part is named: the whole install is removed, the socket allowance too.
+	out, errOut, code := runCLI(t, "", "setup", "agent", "claude-code", "--remove")
+	require.Equal(t, 0, code, errOut)
+	assert.Contains(t, out, "Sandbox settings")
+	tree := readTree(t, home)
+	assert.NotContains(t, tree[".claude/settings.json"], "broker.sock")
+	assert.NotContains(t, tree[".claude/settings.json"], "keylatch")
+	assert.Contains(t, tree[".claude/settings.json"], "/run/user/1000/mine.sock", "the user's own entry stays")
+	assert.Contains(t, tree[".claude/settings.json"], "Read(~/mine)")
+	assert.NotContains(t, tree, ".claude/settings.json.keylatch.denies.json")
+}
