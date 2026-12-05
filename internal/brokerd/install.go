@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -335,8 +336,8 @@ func (in *Installer) Leftovers(ctx context.Context) ([]Leftover, error) {
 			out = append(out, Leftover{u.kind, u.name + " (" + strings.TrimSpace(string(state)) + ")"})
 		}
 	}
-	for _, f := range []struct{ kind, rel string }{{"polkit policy", polkitDest}, {"sysusers entry", sysusersDest}} {
-		if present(in.path(f.rel)) {
+	for _, f := range linuxSystemFiles {
+		if present(in.path(f.rel)) && !in.packageOwns(ctx, f.rel) {
 			out = append(out, Leftover{f.kind, "/" + f.rel})
 		}
 	}
@@ -350,13 +351,75 @@ func (in *Installer) Leftovers(ctx context.Context) ([]Leftover, error) {
 			out = append(out, Leftover{"socket directory", "/" + d})
 		}
 	}
-	for _, a := range []struct{ kind, db string }{{"account", "passwd"}, {"group", "group"}} {
-		if _, err := in.Run.Run(ctx, nil, in.tool("getent"), a.db, linuxAccount); err == nil {
+	for _, a := range in.accounts(ctx) {
+		if a.present && a.ours {
 			out = append(out, Leftover{a.kind, linuxAccount})
 		}
 	}
 	return out, nil
 }
+
+// linuxSystemFiles are files the installer writes that a package may own too.
+var linuxSystemFiles = []struct{ kind, rel string }{{"polkit policy", polkitDest}, {"sysusers entry", sysusersDest}}
+
+// packageOwns reports whether dpkg or rpm owns the file: the deb and rpm ship the
+// sysusers entry and the polkit policy, and the package manager removes them.
+func (in *Installer) packageOwns(ctx context.Context, rel string) bool {
+	_, dpkg := in.Run.Run(ctx, nil, in.tool("dpkg"), "-S", "/"+rel)
+	if dpkg == nil {
+		return true
+	}
+	_, rpm := in.Run.Run(ctx, nil, in.tool("rpm"), "-qf", "/"+rel)
+	return rpm == nil
+}
+
+// account is the keylatch user or group as the host has it, and whether it is the
+// one the install made: a system id, and for the user a description or a sysusers
+// entry that only the install writes. An account that fails the check belongs to
+// someone else and is never deleted.
+type account struct {
+	kind, db, del string
+	present, ours bool
+	reason        string
+}
+
+func (in *Installer) accounts(ctx context.Context) []account {
+	out := []account{{kind: "account", db: "passwd", del: "userdel"}, {kind: "group", db: "group", del: "groupdel"}}
+	for i := range out {
+		a := &out[i]
+		line, err := in.Run.Run(ctx, nil, in.tool("getent"), a.db, linuxAccount)
+		if err != nil {
+			continue
+		}
+		a.present = true
+		f := strings.Split(strings.TrimSpace(string(line)), ":")
+		idField, minFields := 2, 3
+		if a.db == "passwd" {
+			minFields = 5
+		}
+		id := -1
+		if len(f) >= minFields {
+			id, _ = strconv.Atoi(f[idField])
+		}
+		switch {
+		case id < 0 || id >= linuxMinUserID:
+			a.reason = "it is not a system account"
+		case a.db == "passwd" && !strings.Contains(f[4], "Keylatch broker") && !present(in.path(sysusersDest)):
+			a.reason = "nothing marks it as the one the install made"
+		case a.db == "group" && len(f) > 3 && f[3] != "":
+			a.reason = "the group has members"
+		default:
+			a.ours = true
+		}
+	}
+	if out[0].present && !out[0].ours && out[1].ours {
+		out[1].ours, out[1].reason = false, "the account of that name is not the install's"
+	}
+	return out
+}
+
+// linuxMinUserID is the first id of an ordinary account; system accounts are below.
+const linuxMinUserID = 1000
 
 // Purge removes everything Install put on the host and everything the broker
 // made: the services and the sandbox helper, the unit files the installer wrote,
@@ -370,6 +433,7 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 	}
 	p := &purger{out: in.Out}
 	systemctl := in.tool("systemctl")
+	accounts := in.accounts(ctx)
 	for _, u := range linuxUnits {
 		local := in.path(filepath.Join(unitDir, u.name))
 		packaged := present(in.path(filepath.Join(packagedDir, u.name)))
@@ -399,7 +463,11 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 		p.record("service", "systemd's unit list", "", "", err)
 	}
 	_, _ = in.Run.Run(ctx, nil, systemctl, "reset-failed", "keylatchd.service", "keylatch-sandbox.service")
-	for _, f := range []struct{ kind, rel string }{{"polkit policy", polkitDest}, {"sysusers entry", sysusersDest}} {
+	for _, f := range linuxSystemFiles {
+		if present(in.path(f.rel)) && in.packageOwns(ctx, f.rel) {
+			p.record(f.kind, "/"+f.rel, PurgeKept, "owned by a package: the package manager removes it", nil)
+			continue
+		}
 		p.remove(f.kind, in.path(f.rel), "/"+f.rel)
 	}
 	for _, d := range linuxStateDirs {
@@ -408,13 +476,22 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 	for _, d := range linuxRunDirs {
 		p.remove("socket directory", in.path(d), "/"+d)
 	}
-	for _, a := range []struct{ kind, db, del string }{{"account", "passwd", "userdel"}, {"group", "group", "groupdel"}} {
-		if _, err := in.Run.Run(ctx, nil, in.tool("getent"), a.db, linuxAccount); err != nil {
-			p.record(a.kind, linuxAccount, PurgeMissing, "", nil)
-			continue
+	// The sysusers entry is a marker of the install: the accounts are read before it goes.
+	for _, a := range accounts {
+		if a.present && a.db == "group" {
+			// userdel takes the user's own group with it.
+			_, err := in.Run.Run(ctx, nil, in.tool("getent"), a.db, linuxAccount)
+			a.present = err == nil
 		}
-		_, err := in.Run.Run(ctx, nil, in.tool(a.del), linuxAccount)
-		p.record(a.kind, linuxAccount, PurgeRemoved, "", err)
+		switch {
+		case !a.present:
+			p.record(a.kind, linuxAccount, PurgeMissing, "", nil)
+		case !a.ours:
+			p.record(a.kind, linuxAccount, PurgeKept, "not removed: "+a.reason, nil)
+		default:
+			_, err := in.Run.Run(ctx, nil, in.tool(a.del), linuxAccount)
+			p.record(a.kind, linuxAccount, PurgeRemoved, "", err)
+		}
 	}
 	return p.finish(in.Leftovers(ctx))
 }

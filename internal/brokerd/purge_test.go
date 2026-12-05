@@ -26,10 +26,13 @@ type sim struct {
 	output map[string]string
 	// onRun runs a side effect for a command line.
 	onRun func(line string)
+	// passwd is the line `getent passwd keylatch` prints.
+	passwd string
 }
 
 func newSim(things ...string) *sim {
-	s := &sim{things: map[string]bool{}, fail: map[string]error{}, output: map[string]string{}}
+	s := &sim{things: map[string]bool{}, fail: map[string]error{}, output: map[string]string{},
+		passwd: "keylatch:x:999:988:Keylatch broker:/var/lib/keylatch:/usr/sbin/nologin"}
 	for _, t := range things {
 		s.things[t] = true
 	}
@@ -77,6 +80,14 @@ func (s *sim) answer(line string) ([]byte, error) {
 		s.drop("active:" + f[3])
 	case strings.HasPrefix(line, "getent "):
 		if !s.has(f[1] + ":" + f[2]) {
+			return nil, errAbsent
+		}
+		if f[1] == "passwd" {
+			return []byte(s.passwd + "\n"), nil
+		}
+		return []byte("keylatch:x:988:\n"), nil
+	case strings.HasPrefix(line, "dpkg -S ") || strings.HasPrefix(line, "rpm -qf "):
+		if !s.has("owned:" + f[len(f)-1]) {
 			return nil, errAbsent
 		}
 	case line == "userdel keylatch":
@@ -381,4 +392,38 @@ func TestWindowsPurgeRemovesEverythingButTheDeviceRootKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PurgeMissing, statusOf(again, "service", "keylatch"))
 	assert.Equal(t, PurgeMissing, statusOf(again, "state", in.StateRoot))
+}
+
+func TestLinuxPurgeLeavesFilesAPackageOwns(t *testing.T) {
+	in, s, root := linuxHost(t)
+	s.things["owned:/"+polkitDest] = true
+	s.things["owned:/"+sysusersDest] = true
+	left, err := in.Leftovers(context.Background())
+	require.NoError(t, err)
+	assert.NotContains(t, kinds(left), "polkit policy", "a package's file is not a leftover")
+	assert.NotContains(t, kinds(left), "sysusers entry")
+
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, PurgeKept, statusOf(res, "polkit policy", "/"+polkitDest))
+	assert.Equal(t, PurgeKept, statusOf(res, "sysusers entry", "/"+sysusersDest))
+	assert.FileExists(t, filepath.Join(root, polkitDest))
+	assert.FileExists(t, filepath.Join(root, sysusersDest))
+}
+
+func TestLinuxPurgeNeverDeletesAnAccountItDidNotMake(t *testing.T) {
+	for name, passwd := range map[string]string{
+		"an ordinary account":      "keylatch:x:1001:1001:Someone:/home/keylatch:/bin/bash",
+		"no marker of the install": "keylatch:x:999:988:Other service:/srv:/usr/sbin/nologin",
+	} {
+		in, s, root := linuxHost(t)
+		s.passwd = passwd
+		require.NoError(t, os.Remove(filepath.Join(root, sysusersDest)))
+		res, err := in.Purge(context.Background())
+		require.NoError(t, err, name)
+		assert.Equal(t, PurgeKept, statusOf(res, "account", "keylatch"), name)
+		assert.NotContains(t, strings.Join(s.calls, "\n"), "userdel", name)
+		assert.NotContains(t, strings.Join(s.calls, "\n"), "groupdel", name)
+		assert.True(t, s.has("passwd:keylatch"), name)
+	}
 }
