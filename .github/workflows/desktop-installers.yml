@@ -519,6 +519,8 @@ jobs:
           done
           dpkg-deb -f "$b"/deb/*.deb Conflicts | grep -qw keylatch \
             || { echo "::error::the .deb does not conflict with the keylatch package"; exit 1; }
+          rpm -qp --conflicts "$b"/rpm/*.rpm | grep -qw keylatch \
+            || { echo "::error::the .rpm does not conflict with the keylatch package"; exit 1; }
           src-tauri/target/release/keylatch --version | grep -q "^keylatch ${VERSION#v} (" \
             || { echo "::error::the bundled keylatch does not report ${VERSION#v}"; exit 1; }
       - name: collect the installers
