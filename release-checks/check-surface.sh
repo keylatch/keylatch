@@ -33,7 +33,7 @@ ALLOWED_HIDDEN=("keylatch git-credential" "keylatch docker-credential" "keylatch
 # Removed items a document must not mention (ERE). A line that says the item is
 # not in this release, or is experimental, is a statement about the removal.
 REMOVED_PATTERNS=(
-  '[`"](gcp-sm|gcpsm|azure-kv|azurekv|doppler|infisical|op-connect|opconnect|bws)[`"]'
+  '\b(gcp-sm|gcpsm|azure-kv|azurekv|doppler|infisical|op-connect|opconnect|bws)\b'
   'KEYLATCH_RECEIPTS_PATH'
   'services/(telemetry|receipt-share)'
   'apv_root_hmac|approval_root_req'
@@ -42,6 +42,20 @@ REMOVED_PATTERNS=(
 # an experimental build contains, and the vendor CLIs the agent guard blocks.
 REMOVED_ALLOWED_FILES=("docs/experimental.md" "docs/integrations/agents/claude-code.md")
 
+command -v jq >/dev/null || { echo "error: jq is required" >&2; exit 2; }
+if ! jq -e '
+  (.commands | type == "array" and length > 0) and
+  (.manifest | type == "array" and length > 0) and
+  (.pages | type == "array" and length > 0) and
+  (.installers | type == "array" and length > 0) and
+  all(.commands[]; has("path") and has("hidden") and has("test") and (.flags | type == "array")) and
+  all(.manifest[]; has("id") and has("status") and has("test")) and
+  all(.pages[]; has("route") and has("test")) and
+  all(.installers[]; has("name") and has("test"))' "$surface" >/dev/null 2>&1; then
+  echo "FAIL  $surface is not a release surface: expected non-empty commands, manifest, pages and installers" >&2
+  exit 1
+fi
+
 fail=0
 report() {
   echo "FAIL  $*"
@@ -49,14 +63,16 @@ report() {
 }
 
 # Entries with no proving test.
-while IFS= read -r line; do report "$line"; done < <(jq -r '
+problems=$(jq -r '
   (.commands[] | select(.hidden | not) | select(.test == "") | "visible command has no proving test: \(.path)"),
   (.commands[] | select(.hidden | not) | .path as $p | .flags[] | select(.test == "") | "flag has no proving test: \($p) \(.name)"),
   (.manifest[] | select(.status == "supported") | select(.test == "") | "supported manifest row has no proving test: \(.id)"),
   (.pages[] | select(.test == "") | "web page has no proving test: \(.route)"),
   (.installers[] | select(.test == "") | "installer has no proving test: \(.name)")' "$surface")
+while IFS= read -r line; do [[ -z "$line" ]] || report "$line"; done <<<"$problems"
 
 # Proofs that point at nothing.
+proofs=$(jq -r '[.commands[].test, (.commands[].flags[].test), .manifest[].test, .pages[].test, .installers[].test] | map(select(. != "")) | unique[]' "$surface")
 while IFS= read -r proof; do
   [[ -n "$proof" ]] || continue
   file="${proof%%:*}"
@@ -65,16 +81,17 @@ while IFS= read -r proof; do
   else
     [[ -f "$root/$file" ]] || report "proof names a missing file: $proof"
   fi
-done < <(jq -r '[.commands[].test, (.commands[].flags[].test), .manifest[].test, .pages[].test, .installers[].test] | map(select(. != "")) | unique[]' "$surface")
+done <<<"$proofs"
 
 # Hidden commands.
+hidden=$(jq -r '.commands[] | select(.hidden) | .path' "$surface")
 while IFS= read -r path; do
   allowed=0
   for ok in "${ALLOWED_HIDDEN[@]}"; do
     [[ "$path" == "$ok" ]] && allowed=1
   done
-  ((allowed)) || report "hidden command in the release build: $path"
-done < <(jq -r '.commands[] | select(.hidden) | .path' "$surface")
+  [[ -z "$path" ]] || ((allowed)) || report "hidden command in the release build: $path"
+done <<<"$hidden"
 
 # Documents.
 combined=$(IFS='|'; echo "${REMOVED_PATTERNS[*]}")
@@ -86,7 +103,7 @@ if ((${#scan_roots[@]})); then
   while IFS= read -r hit; do
     file="${hit%%:*}"
     rel="${file#"$root"/}"
-    case "$rel" in docs/release-notes/* | docs/cli-reference.md) continue ;; esac
+    case "$rel" in docs/release-notes/*) continue ;; esac
     skip=0
     for ok in "${REMOVED_ALLOWED_FILES[@]}"; do
       [[ "$rel" == "$ok" ]] && skip=1

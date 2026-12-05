@@ -767,6 +767,13 @@ expect pass "a hidden plumbing command is allowed" surface "$work/surface-plumbi
 mutate '(.commands[] | select(.path == "keylatch run") | .test) = "internal/cli:TestNothing" | (.commands[] | select(.path == "keylatch run") | .flags[].test) = "missing-dir/x_test.go"' missing
 expect fail "a proof that names a missing file" surface "$work/surface-missing.json"
 
+printf '{' >"$work/surface-malformed.json"
+expect fail "a malformed surface file" surface "$work/surface-malformed.json"
+printf '{}' >"$work/surface-empty.json"
+expect fail "a surface file with nothing in it" surface "$work/surface-empty.json"
+mutate '.commands = []' nocommands
+expect fail "a surface file with no commands" surface "$work/surface-nocommands.json"
+
 surface_root="$work/surface-root"
 mkdir -p "$surface_root"
 for entry in "$here"/../*; do
@@ -778,6 +785,8 @@ printf 'Use the `keylatch` command.\n' >"$surface_root/docs/clean.md"
 expect pass "a document that names nothing removed" surface_docs
 printf 'Set the backend to `gcp-sm`.\n' >"$surface_root/docs/stale.md"
 expect fail "a document that offers a removed backend" surface_docs
+printf 'Use doppler for the secrets.\n' >"$surface_root/docs/stale.md"
+expect fail "a document that names a removed backend without quotes" surface_docs
 printf '`gcp-sm` is not in this release.\n' >"$surface_root/docs/stale.md"
 expect pass "a document that says the backend is not in this release" surface_docs
 printf 'The receipts file is set by KEYLATCH_RECEIPTS_PATH.\n' >"$surface_root/docs/stale.md"
