@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/config"
@@ -133,7 +132,10 @@ Exit codes:
 				if err != nil {
 					return err
 				}
-				os.Exit(code)
+				if code != 0 {
+					return reported(code, nil)
+				}
+				return nil
 			}
 
 			if sandboxOnly, _ := c.Flags().GetBool("sandbox"); sandboxOnly {
@@ -141,7 +143,10 @@ Exit codes:
 				if err := writeSandboxReport(c.OutOrStdout(), report, jsonOut); err != nil {
 					return err
 				}
-				os.Exit(sandboxExitCode(report))
+				if code := sandboxExitCode(report); code != 0 {
+					return reported(code, nil)
+				}
+				return nil
 			}
 
 			// --fix's per-check confirmation prompt
@@ -173,7 +178,7 @@ Exit codes:
 			})
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "doctor: %v\n", err)
-				os.Exit(doctorExitFailure)
+				return reported(doctorExitFailure, err)
 			}
 
 			// --fix attempts the (currently narrow) set of safe,
@@ -206,14 +211,16 @@ Exit codes:
 				b, marshalErr := json.MarshalIndent(v1, "", "  ")
 				if marshalErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "doctor: marshal: %v\n", marshalErr)
-					os.Exit(doctorExitFailure)
+					return reported(doctorExitFailure, marshalErr)
 				}
 				fmt.Fprintln(c.OutOrStdout(), string(b))
 			} else if !quiet {
 				printDoctorReport(c, report)
 			}
 
-			os.Exit(exitCode)
+			if exitCode != 0 {
+				return reported(exitCode, nil)
+			}
 			return nil
 		},
 	}

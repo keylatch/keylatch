@@ -391,7 +391,7 @@ connection. The second form evaluates the rules file for an actor.`,
 					fmt.Fprintf(c.OutOrStdout(), "\n  fix: %s", d.SafeFix)
 				}
 				fmt.Fprintln(c.OutOrStdout())
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 			return nil
 		},

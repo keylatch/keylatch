@@ -115,8 +115,7 @@ func newTeamInviteCmd() *cobra.Command {
 				fmt.Fprintln(c.ErrOrStderr())
 				fmt.Fprintln(c.ErrOrStderr(), "  Then pass the HMAC to invite:")
 				fmt.Fprintln(c.ErrOrStderr(), "    keylatch team invite --email-hmac abc123... --role developer")
-				os.Exit(exitcode.UserError)
-				return nil
+				return reported(exitcode.UserError, nil)
 			}
 			if role == "" {
 				role = string(team.RoleDeveloper)
@@ -331,8 +330,7 @@ func newTeamRotateOwnerKeyCmd() *cobra.Command {
 			// This triggers AGE key regeneration and shared-secret rewrap.
 			fmt.Fprintln(c.OutOrStdout(), "Owner key rotation requires hardware presence proof.")
 			fmt.Fprintln(c.OutOrStdout(), "Run: keylatch trust challenge --then team rotate-owner-key --confirmed")
-			os.Exit(exitcode.UserError)
-			return nil
+			return reported(exitcode.UserError, nil)
 		},
 	}
 }

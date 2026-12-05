@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
@@ -103,7 +102,7 @@ Examples:
 				fmt.Fprintln(c.ErrOrStderr(), "Starting Keylatch daemon... (will run in background)")
 				if err := daemon.Spawn(); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "keylatch: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
+					return reported(exitcode.OperationFailed, err)
 				}
 			}
 
@@ -117,7 +116,7 @@ Examples:
 					"KL-3002",
 				)
 				cmderr.Format(c.ErrOrStderr(), cerr)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, err)
 			}
 
 			// Verify the action exists in the template's catalog.
@@ -126,14 +125,14 @@ Examples:
 					fmt.Sprintf("provider %q has no actions defined in its template", connectionName),
 					"add an 'actions:' block to the provider template to enable keylatch run --action",
 				)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 			if act, ok := tmpl.Actions[actionName]; ok && tmpl.DeniesRoute(act.Method, act.Path) {
 				printStructuredError(c, useJSON, "route_denied",
 					fmt.Sprintf("action %q targets a provider route its template denies", actionName),
 					"routes that create, read or list credentials are never called through keylatch",
 				)
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 			if _, ok := tmpl.Actions[actionName]; !ok {
 				var available []string
@@ -144,7 +143,7 @@ Examples:
 					fmt.Sprintf("action %q is not defined for provider %q", actionName, connectionName),
 					fmt.Sprintf("available actions: %s", strings.Join(available, ", ")),
 				)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 
 			// Resolve base URL from the provider's test_strategy endpoint.
@@ -153,7 +152,7 @@ Examples:
 			baseURL, err := baseURLFromTemplate(tmpl)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: could not determine base URL for provider %q: %v\n", connectionName, err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			// Override runtime if requested.
@@ -165,7 +164,7 @@ Examples:
 			params, err := parseParamFlags(rawParams)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: invalid --param flag: %v\n", err)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, err)
 			}
 
 			// A call never uses a credential without an audit trail.
@@ -183,7 +182,7 @@ Examples:
 			if verdict := callPolicyVerdict(ctx, enforce.Decide, connectionName, namespace, callerInfo.Kind, callerInfo.Unit); !verdict.Allow || verdict.ApprovalRequired {
 				recordCallDenied(ctx, auditLog, connectionName, actionName, callerInfo.Kind, verdict.Reason)
 				printStructuredError(c, useJSON, "policy_denied", verdict.Reason, verdict.SafeFix)
-				os.Exit(exitcode.PolicyDeny)
+				return reported(exitcode.PolicyDeny, nil)
 			}
 
 			// Read the credential from the vault. This is the value-bearing path.
@@ -204,7 +203,7 @@ Examples:
 						"KL-3003",
 					)
 					cmderr.Format(c.ErrOrStderr(), cerr)
-					os.Exit(exitcode.Missing)
+					return reported(exitcode.Missing, readErr)
 				}
 				cred = credBytes
 			}
@@ -224,7 +223,7 @@ Examples:
 					fmt.Sprintf("action dispatch failed: %v", execErr),
 					"check your network connection and that the gateway is running",
 				)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, execErr)
 			}
 
 			// Redact credential-shaped bytes from the response body.
@@ -239,7 +238,7 @@ Examples:
 
 			// Non-2xx: exit 1.
 			if result.StatusCode < 200 || result.StatusCode >= 300 {
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 
 			_ = account // reserved for multi-account future use

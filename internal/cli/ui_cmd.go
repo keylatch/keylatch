@@ -123,7 +123,7 @@ Security notes:
 			bind, allowExternalBind, bindErr := resolveAndValidateUIBindAddr(port, listenAddr, unsafeBindAll, bindEnv)
 			if bindErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "ui: %v\n", bindErr)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, bindErr)
 			}
 			unsafeBindAll = unsafeBindAll || allowExternalBind
 			if err := requireInsecureListen(bind, insecureListen); err != nil {

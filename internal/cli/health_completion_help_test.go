@@ -14,16 +14,13 @@ import (
 
 func TestHealthCmd_ReflectsTheGateway(t *testing.T) {
 	cfgDir := cbIsolate(t)
-	var exits []int
-	prev := healthExit
-	healthExit = func(code int) { exits = append(exits, code) }
-	t.Cleanup(func() { healthExit = prev })
 
-	out, _, err := cbRun(t, "health")
-	require.NoError(t, err)
+	out, errOut, err := cbRun(t, "health")
+	require.Error(t, err)
 	assert.Contains(t, out, "config: not present (not set up)\nkeyring: not present (not set up)\n")
 	assert.True(t, strings.HasSuffix(out, "\nunhealthy\n"))
-	assert.Equal(t, []int{1}, exits, "a container that is not set up is unhealthy")
+	assert.Equal(t, 1, caExitCode(err), "a container that is not set up is unhealthy")
+	assert.Empty(t, errOut)
 
 	_, _, err = cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
@@ -31,13 +28,11 @@ func TestHealthCmd_ReflectsTheGateway(t *testing.T) {
 	t.Cleanup(srv.Close)
 	t.Setenv("KEYLATCH_GATEWAY_LISTEN", strings.TrimPrefix(srv.URL, "http://"))
 
-	exits = nil
 	out, _, err = cbRun(t, "health", "--probe-server")
 	require.NoError(t, err)
 	assert.Contains(t, out, "config: ok\nkeyring: ok\ngateway: serving\n")
 	assert.Contains(t, out, "server: ")
 	assert.True(t, strings.HasSuffix(out, "\nhealthy\n"))
-	assert.Empty(t, exits)
 
 	krBytes, err := os.ReadFile(filepath.Join(cfgDir, "keyring", "keyring.json"))
 	require.NoError(t, err)
@@ -45,9 +40,9 @@ func TestHealthCmd_ReflectsTheGateway(t *testing.T) {
 
 	srv.Close()
 	out, _, err = cbRun(t, "health")
-	require.NoError(t, err)
+	require.Error(t, err)
 	assert.Contains(t, out, "gateway: not answering at ")
-	assert.Equal(t, []int{1}, exits)
+	assert.Equal(t, 1, caExitCode(err))
 }
 
 func TestResolveOperatingModeForDoctor(t *testing.T) {
