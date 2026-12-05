@@ -121,9 +121,18 @@ extension framework. A missing profile never blocks a release.
 
 After the first signed build that carries it, check it on a real Mac: install
 the app from the `.dmg`, run the app's Endpoint Security step, approve the
-extension in System Settings, grant it Full Disk Access, then start an agent
-with `keylatch run --agent` and confirm that a child it detaches by forking
-twice is classified as an agent.
+extension in System Settings, grant it Full Disk Access, then start two agent
+sessions with `keylatch run --agent` (call them A and B). From B's harness, run
+a command that detaches a child by forking twice. Confirm that the child is
+attributed to B and not to A, the session that sorts first. Then confirm that
+the signed `keylatchd` and `keylatch` inside the app do not hold the
+system-extension install entitlement
+(`codesign -d --entitlements - Keylatch.app/Contents/MacOS/keylatchd`).
+
+The extension only adds to what process ancestry proves: it attributes a
+detached child to the session it came from, and it never lowers a
+classification. A process that began before the extension started is unknown to
+it, and the broker falls back to process ancestry for that process.
 
 ### Environment secrets and variables: Windows
 
