@@ -694,3 +694,84 @@ func TestCommandProgramReadsQuotedAndPlainImagePaths(t *testing.T) {
 	assert.Equal(t, `C:\k\keylatchd.exe`, commandProgram(`C:\k\keylatchd.exe broker`))
 	assert.Empty(t, commandProgram(""))
 }
+
+// ---- links inside the broker's state ----
+
+func TestMacInstallDoesNotFollowALinkInTheStateDirectory(t *testing.T) {
+	for name, plant := range map[string]func(t *testing.T, state, outside string){
+		"state directory": func(t *testing.T, state, outside string) {
+			require.NoError(t, os.MkdirAll(filepath.Dir(state), 0o755))
+			require.NoError(t, os.Symlink(outside, state))
+		},
+		"keys directory": func(t *testing.T, state, outside string) {
+			require.NoError(t, os.MkdirAll(state, 0o755))
+			require.NoError(t, os.Symlink(outside, filepath.Join(state, "keys")))
+		},
+		"root file, dangling": func(t *testing.T, state, outside string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(state, "keys"), 0o700))
+			require.NoError(t, os.Symlink(filepath.Join(outside, "planted"), filepath.Join(state, "keys", "root.key")))
+		},
+		"log": func(t *testing.T, state, outside string) {
+			require.NoError(t, os.MkdirAll(state, 0o755))
+			require.NoError(t, os.Symlink(filepath.Join(outside, "log"), filepath.Join(state, "broker.log")))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := &scriptRunner{
+				fail: map[string]error{"dscl . -read /Users/_keylatch": errScript, "launchctl print": errScript},
+				out:  map[string]string{"dscl . -list /Users UniqueID": "root 0\n", "dscl . -list /Groups PrimaryGroupID": "wheel 0\n"},
+			}
+			in := macInstaller(t, run, &fakeStore{})
+			var owned []string
+			in.Own = func(p string) error { owned = append(owned, p); return nil }
+			outside := t.TempDir()
+			require.NoError(t, os.Chmod(outside, 0o755))
+			plant(t, filepath.Join(in.Root, macStateDir), outside)
+			if _, err := os.Lstat(filepath.Join(in.Root, macStateDir)); err != nil && name != "state directory" {
+				t.Skip("no symbolic links here")
+			}
+			_, err := in.Install(context.Background())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "symbolic link")
+			assert.Empty(t, owned, "nothing was given away")
+			entries, _ := os.ReadDir(outside)
+			assert.Empty(t, entries, "nothing was created where the link points")
+			info, _ := os.Stat(outside)
+			assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+			assert.False(t, run.called("dscl . -create /Users/_keylatch"), "the install stopped before it changed the system")
+		})
+	}
+}
+
+func TestNoFollowHelpersRefuseALink(t *testing.T) {
+	dir := t.TempDir()
+	target := writeSource(t, dir, "target", "x")
+	require.NoError(t, os.Chmod(target, 0o644))
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	require.Error(t, chmodNoFollow(link, 0o400))
+	info, _ := os.Stat(target)
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	require.Error(t, createNoFollow(link, []byte("y"), 0o400))
+	dangling := filepath.Join(dir, "dangling")
+	require.NoError(t, os.Symlink(filepath.Join(dir, "nowhere"), dangling))
+	require.Error(t, createNoFollow(dangling, []byte("z"), 0o400))
+	assert.NoFileExists(t, filepath.Join(dir, "nowhere"))
+}
+
+func TestMacInstallRemovesALinkAtTheOldRunDirectoryWithoutEnteringIt(t *testing.T) {
+	in, _, _ := macCopyInstaller(t)
+	outside := t.TempDir()
+	mkfile(t, outside, "broker.log")
+	state := filepath.Join(in.Root, macStateDir)
+	require.NoError(t, os.MkdirAll(state, 0o755))
+	if err := os.Symlink(outside, filepath.Join(state, "run")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	require.NoError(t, in.leaveOldRunDir(state))
+	assert.NoFileExists(t, filepath.Join(state, "run"))
+	assert.FileExists(t, filepath.Join(outside, "broker.log"), "what the link named is untouched")
+	assert.NoFileExists(t, filepath.Join(state, "broker.log"))
+}

@@ -3,6 +3,7 @@
 package brokerd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,4 +80,30 @@ func verifyRootClosed(path, stop string) error {
 			return nil
 		}
 	}
+}
+
+// chmodNoFollow sets the mode of the file or directory at path through a
+// descriptor opened without following a link at its name.
+func chmodNoFollow(path string, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: a path of the installer's own
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return f.Chmod(mode)
+}
+
+// createNoFollow creates path, which must not exist (nor be a link, dangling or
+// not), and writes data to it.
+func createNoFollow(path string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, mode) //nolint:gosec // G304: a path of the installer's own
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }

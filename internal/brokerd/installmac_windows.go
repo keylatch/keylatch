@@ -12,3 +12,9 @@ func verifyRootClosed(string, string) error { return nil }
 // the Windows host.
 func ownSystemFile(*os.File, os.FileMode) error { return nil }
 func ownSystemDir(string) error                 { return nil }
+
+func chmodNoFollow(path string, mode os.FileMode) error { return os.Chmod(path, mode) }
+
+func createNoFollow(path string, data []byte, mode os.FileMode) error {
+	return os.WriteFile(path, data, mode)
+}

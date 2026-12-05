@@ -120,17 +120,20 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 			return res, err
 		}
 	}
+	state := in.path(macStateDir)
+	// The broker's account owns the state directory, so it can plant a link in it.
+	// Nothing below follows a link: one found now stops the install.
+	if err := in.refuseLinks(state); err != nil {
+		return res, err
+	}
 	if err := in.ensureAccount(ctx, run); err != nil {
 		return res, err
 	}
-	state := in.path(macStateDir)
 	if err := os.MkdirAll(state, 0o755); err != nil { //nolint:gosec // G301: the state directory's own entries are private
 		return res, err
 	}
-	if in.Own != nil {
-		if err := in.Own(state); err != nil {
-			return res, fmt.Errorf("give %s to %s: %w", state, MacAccount, err)
-		}
+	if err := in.ownPath(state); err != nil {
+		return res, err
 	}
 	if err := in.leaveOldRunDir(state); err != nil {
 		return res, err
@@ -197,8 +200,13 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 // removed.
 func (in *MacInstaller) leaveOldRunDir(state string) error {
 	old := filepath.Join(state, "run")
-	if _, err := os.Lstat(old); err != nil {
+	info, err := os.Lstat(old)
+	if err != nil {
 		return nil
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		// A link is removed itself; what it names is not the broker's to move or delete.
+		return os.Remove(old)
 	}
 	if _, err := os.Lstat(filepath.Join(state, "broker.log")); err != nil {
 		if err := os.Rename(filepath.Join(old, "broker.log"), filepath.Join(state, "broker.log")); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -365,14 +373,12 @@ func (in *MacInstaller) migrateKeychainRoot(state string, run func(string, ...st
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(file, root, 0o400); err != nil {
+	if err := createNoFollow(file, root, 0o400); err != nil {
 		return fmt.Errorf("write the device root file: %w", err)
 	}
-	if in.Own != nil {
-		for _, p := range []string{dir, file} {
-			if err := in.Own(p); err != nil {
-				return fmt.Errorf("give %s to %s: %w", p, MacAccount, err)
-			}
+	for _, p := range []string{dir, file} {
+		if err := in.ownPath(p); err != nil {
+			return err
 		}
 	}
 	back, err := os.ReadFile(file) //nolint:gosec // G304: the installer's own path
@@ -393,27 +399,26 @@ func (in *MacInstaller) reassertRootFile(state string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory needs its execute bit to be entered; 0700 is owner-only
+	if err := in.refuseLinks(in.path(macStateDir)); err != nil {
 		return err
 	}
-	if in.Own != nil {
-		if err := in.Own(dir); err != nil {
-			return fmt.Errorf("give %s to %s: %w", dir, MacAccount, err)
-		}
+	if err := chmodNoFollow(dir, 0o700); err != nil {
+		return fmt.Errorf("set the mode of %s: %w", dir, err)
 	}
-	info, err := os.Stat(file)
-	if err != nil || !info.Mode().IsRegular() {
+	if err := in.ownPath(dir); err != nil {
+		return err
+	}
+	info, err := os.Lstat(file)
+	if err != nil {
 		return nil
 	}
-	if err := os.Chmod(file, 0o400); err != nil {
-		return err
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", file)
 	}
-	if in.Own != nil {
-		if err := in.Own(file); err != nil {
-			return fmt.Errorf("give %s to %s: %w", file, MacAccount, err)
-		}
+	if err := chmodNoFollow(file, 0o400); err != nil {
+		return fmt.Errorf("set the mode of %s: %w", file, err)
 	}
-	return nil
+	return in.ownPath(file)
 }
 
 // defineRight writes the presence right into authorizationdb, replacing a
@@ -461,6 +466,38 @@ func (in *MacInstaller) loadSandboxHelper(run func(string, ...string) ([]byte, e
 	}
 	if _, err := run(macLaunchctl, "bootstrap", "system", in.path(macSandboxPlist)); err != nil {
 		return fmt.Errorf("load the sandbox helper: %w", err)
+	}
+	return nil
+}
+
+// refuseLinks fails when the state directory, or an entry of it the installer
+// changes, is a symbolic link. The broker's account owns that directory, so a
+// link there would make the installer, which runs as root, change what the link
+// names.
+func (in *MacInstaller) refuseLinks(state string) error {
+	for _, p := range []string{
+		state,
+		filepath.Join(state, "keys"),
+		in.rootFile(state),
+		filepath.Join(state, "broker.log"),
+	} {
+		if info, err := os.Lstat(p); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("%s is a symbolic link: the installer does not follow links inside the broker's state; remove it, then run the install again", p)
+		}
+	}
+	return nil
+}
+
+// ownPath hands path to the broker's account, unless it is a link.
+func (in *MacInstaller) ownPath(path string) error {
+	if in.Own == nil {
+		return nil
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is not there or is a symbolic link: it is not given to %s", path, MacAccount)
+	}
+	if err := in.Own(path); err != nil {
+		return fmt.Errorf("give %s to %s: %w", path, MacAccount, err)
 	}
 	return nil
 }
