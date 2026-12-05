@@ -10,7 +10,7 @@ Download the installer for your platform from the [releases page](https://github
 
 | Platform | Installer | Signature |
 |----------|-----------|-----------|
-| macOS 12 or later (Apple silicon and Intel) | `Keylatch_<version>_universal.dmg` | Developer ID signed, notarized and stapled; the app and the bundled `keylatchd` and `keylatch` use the Hardened Runtime |
+| macOS 13 or later (Apple silicon and Intel) | `Keylatch_<version>_universal.dmg` | Developer ID signed, notarized and stapled; the app and the bundled `keylatchd` and `keylatch` use the Hardened Runtime |
 | Windows 10 or later (x64) | `Keylatch_<version>_x64-setup.exe` (per-user install, no administrator rights) | Authenticode signed and timestamped |
 | Linux x64 | `Keylatch_<version>_amd64.AppImage`, `Keylatch_<version>_amd64.deb`, `Keylatch-<version>-1.x86_64.rpm` | cosign signature and SLSA provenance (no OS signature) |
 

@@ -110,6 +110,13 @@ async fn sysext_activate(
 /// is `()`: Tauri reads `plugins.<name>` from tauri.conf.json as a unit, so the entry must be
 /// null or absent. A plugin with a configuration of its own does not fit this list's type, so
 /// adding one means deciding how it is configured and tested.
+/// The web view arguments of the desktop end-to-end test build: wry's own defaults, which
+/// passing arguments replaces, and the DevTools port the test attaches its WebDriver to.
+/// tests/e2e/desktop/wizard.mjs connects to the same port.
+#[cfg(all(windows, feature = "e2e-devtools"))]
+const E2E_BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222";
+
 fn plugins<R: tauri::Runtime>() -> Vec<tauri::plugin::TauriPlugin<R>> {
     vec![
         tauri_plugin_single_instance::init(|app: &tauri::AppHandle<R>, argv, _cwd| {
@@ -244,7 +251,7 @@ pub fn run() {
 
             // Build the main window with the navigation hook wired.
             let guard_for_nav = nav_guard.clone();
-            let _window = tauri::WebviewWindowBuilder::new(
+            let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::App("index.html".into()),
@@ -273,9 +280,15 @@ pub fn run() {
                     }
                     let _ = window.show();
                 }
-            })
-            .build()
-            .map_err(|e| format!("build main window: {e}"))?;
+            });
+            // The desktop end-to-end test attaches its WebDriver to the window through the
+            // WebView2 DevTools port. Only that test's build has the feature; WebView2 does not
+            // take the port from its environment once the app passes arguments of its own.
+            #[cfg(all(windows, feature = "e2e-devtools"))]
+            let window = window.additional_browser_args(E2E_BROWSER_ARGS);
+            window
+                .build()
+                .map_err(|e| format!("build main window: {e}"))?;
 
             if let Some(supervisor) = supervisor {
                 let runtime = desktop_runtime::start(

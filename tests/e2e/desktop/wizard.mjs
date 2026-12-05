@@ -10,9 +10,9 @@
 //   NATIVE_DRIVER   msedgedriver (Windows, required)
 //   E2E_ARTIFACTS   directory for failure screenshots (default: e2e-artifacts)
 //
-// On Windows the test starts the app itself with the WebView2 DevTools endpoint open and
-// attaches msedgedriver to it, instead of having msedgedriver launch the app. The endpoint
-// is opened through the test's environment only; the app never opens one.
+// On Windows the test starts the app itself and attaches msedgedriver to the WebView2
+// DevTools endpoint, instead of having msedgedriver launch the app. Only a build with the
+// e2e-devtools feature opens that endpoint, on devtoolsPort; a release build has none.
 
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -78,12 +78,9 @@ async function waitForDriver() {
   throw new Error("the WebDriver server did not start");
 }
 
-/** Starts the app with its WebView2 DevTools endpoint open and attaches msedgedriver to it. */
+/** Starts the app, waits for its WebView2 DevTools endpoint and attaches msedgedriver to it. */
 async function attachToApp() {
-  app = spawn(application, [], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${devtoolsPort}` },
-    stdio: ["ignore", "inherit", "inherit"],
-  });
+  app = spawn(application, [], { stdio: ["ignore", "inherit", "inherit"] });
   let exited = null;
   app.once("exit", (code) => (exited = code ?? "a signal"));
   for (let i = 0; i < 300; i++) {
@@ -99,7 +96,7 @@ async function attachToApp() {
     }
     await sleep(200);
   }
-  throw new Error("the app's web view opened no DevTools endpoint");
+  throw new Error(`the app's web view opened no DevTools endpoint on port ${devtoolsPort}: was it built with --features e2e-devtools?`);
 }
 
 /** Waits for a step to show, with its title from the shared copy. */
