@@ -7,7 +7,7 @@ COSIGN_IDENTITY_REGEXP='^https://github\.com/keylatch/keylatch/\.github/workflow
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
 # Must match the builds and archives in .goreleaser.yml.
-RELEASE_PLATFORMS=(darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64)
+RELEASE_PLATFORMS=(darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64)
 
 TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$'
 

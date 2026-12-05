@@ -149,10 +149,12 @@ fi
 if [[ "$win_signed" == true ]]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  zip="$dir/keylatch_${version}_windows_amd64.zip"
-  for exe in keylatch.exe keylatchd.exe docker-credential-keylatch.exe; do
-    unzip -p "$zip" "$exe" >"$tmp/$exe" 2>/dev/null || die "$zip does not contain $exe"
-    pe_signed "$tmp/$exe" || die "$exe in $(basename "$zip") has no Authenticode signature"
+  for arch in amd64 arm64; do
+    zip="$dir/keylatch_${version}_windows_${arch}.zip"
+    for exe in keylatch.exe keylatchd.exe docker-credential-keylatch.exe; do
+      unzip -p "$zip" "$exe" >"$tmp/$exe" 2>/dev/null || die "$zip does not contain $exe"
+      pe_signed "$tmp/$exe" || die "$exe in $(basename "$zip") has no Authenticode signature"
+    done
   done
   for i in "${installers[@]}"; do
     [[ "$i" == *-setup.exe ]] || continue
