@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -193,8 +194,8 @@ func TestExtensionAnswerOfNoOrUnknownLeavesTheWalkInCharge(t *testing.T) {
 	}
 }
 
-func TestPeerFailingTheRequirementFallsBackAndIsLogged(t *testing.T) {
-	ext := &fakeLineage{verdict: lineageYes, err: errLineagePeer}
+func TestRefusedConnectionFallsBackAndIsLogged(t *testing.T) {
+	ext := &fakeLineage{verdict: lineageYes, err: errLineageRefused}
 	l := newLineageFixture(t, ext)
 	l.orphan(130)
 	l.orphan(131)
@@ -203,8 +204,8 @@ func TestPeerFailingTheRequirementFallsBackAndIsLogged(t *testing.T) {
 	}
 	l.classify(131)
 	out := l.log.String()
-	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "not trusted") || !strings.Contains(out, "code requirement") {
-		t.Errorf("log = %q, want a warning that the extension was not trusted", out)
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "refused") || !strings.Contains(out, "not trusted") {
+		t.Errorf("log = %q, want a warning that the connection was refused", out)
 	}
 	if n := len(ext.asked); n != 1 {
 		t.Errorf("a distrusted extension was asked %d times, want once until it is retried", n)
@@ -226,6 +227,77 @@ func TestExtensionThatDoesNotAnswerFallsBackAndIsLogged(t *testing.T) {
 	if !strings.Contains(l.log.String(), "did not answer") {
 		t.Errorf("log = %q, want a warning that the extension did not answer", l.log.String())
 	}
+}
+
+func TestDeadlineIsASlowAnswerNotAFault(t *testing.T) {
+	ext := &fakeLineage{err: context.DeadlineExceeded}
+	l := newLineageFixture(t, ext)
+	l.orphan(130)
+	l.orphan(131)
+	l.classify(130)
+	l.classify(131)
+	if l.log.Len() != 0 {
+		t.Errorf("a timeout wrote %q, want no warning", l.log.String())
+	}
+	if len(ext.asked) != 1 {
+		t.Errorf("asked %d times, want the extension left alone after the timeout", len(ext.asked))
+	}
+	l.clock = l.clock.Add(lineageSlowPause + time.Second)
+	l.orphan(132)
+	l.classify(132)
+	if len(ext.asked) != 2 {
+		t.Errorf("asked %d times after the short pause, want 2", len(ext.asked))
+	}
+}
+
+func TestQuestionsAboutDifferentPeersAreCapped(t *testing.T) {
+	block := make(chan struct{})
+	started := make(chan struct{}, 16)
+	ext := &fakeLineageFunc{f: func() { started <- struct{}{}; <-block }}
+	l := newLineageFixture(t, nil)
+	l.m.lineage.client = ext
+	var wg sync.WaitGroup
+	for pid := 130; pid < 130+lineageConcurrent; pid++ {
+		l.orphan(pid)
+	}
+	l.orphan(250)
+	for pid := 130; pid < 130+lineageConcurrent; pid++ {
+		wg.Add(1)
+		go func(pid int) { defer wg.Done(); l.classify(pid) }(pid)
+	}
+	for range lineageConcurrent {
+		<-started
+	}
+	// One more peer while all slots are busy: the walk decides, no question.
+	if got := l.classify(250); got != l.scope {
+		t.Errorf("over the cap = %q, want the walk's answer", got)
+	}
+	if n := ext.count(); n != lineageConcurrent {
+		t.Errorf("%d questions started, want %d", n, lineageConcurrent)
+	}
+	close(block)
+	wg.Wait()
+}
+
+// fakeLineageFunc counts questions and runs f in each.
+type fakeLineageFunc struct {
+	mu sync.Mutex
+	n  int
+	f  func()
+}
+
+func (f *fakeLineageFunc) Descends(context.Context, procRef, procRef) (lineageVerdict, error) {
+	f.mu.Lock()
+	f.n++
+	f.mu.Unlock()
+	f.f()
+	return lineageNo, nil
+}
+
+func (f *fakeLineageFunc) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.n
 }
 
 func TestNegativeAnswerIsRememberedBrieflyPerPeer(t *testing.T) {

@@ -32,6 +32,9 @@ const (
 	lineageSlow = 500 * time.Millisecond
 	// lineageSlowPause is how long that lasts.
 	lineageSlowPause = 10 * time.Second
+	// lineageConcurrent bounds the questions asked at once about different
+	// peers; past it the walk decides without them.
+	lineageConcurrent = 4
 	// lineageNegativeFor is how long "not below any launcher" is remembered for
 	// a process, so a busy peer does not ask on every request.
 	lineageNegativeFor = time.Second
@@ -48,9 +51,11 @@ var (
 	// errLineageAbsent means the extension's Mach service is not there: the
 	// extension is not installed, not approved, or not running.
 	errLineageAbsent = errors.New("brokerd: the Endpoint Security extension is not running")
-	// errLineagePeer means something answers on the extension's Mach service
-	// but is not signed as the extension, so it is not trusted.
-	errLineagePeer = errors.New("brokerd: the process answering as the Endpoint Security extension does not satisfy its code requirement")
+	// errLineageRefused means the extension's Mach service was found and the
+	// connection was then refused: the extension is not running, or the
+	// process behind the service does not satisfy its code requirement. The
+	// two cannot be told apart from the client.
+	errLineageRefused = errors.New("brokerd: the connection to the Endpoint Security extension was refused; it is not running or does not satisfy its code requirement")
 )
 
 var teamIDPattern = regexp.MustCompile(`^[A-Z0-9]{10}$`)
@@ -90,8 +95,8 @@ const (
 
 // lineageClient asks the extension. Descends reports whether subject, a
 // process named by pid and PID version, is below root. It returns
-// errLineageAbsent when no extension is running and errLineagePeer when the
-// process answering is not the extension.
+// errLineageAbsent when no extension is running and errLineageRefused when
+// its connection is refused.
 type lineageClient interface {
 	Descends(ctx context.Context, subject, root procRef) (lineageVerdict, error)
 }
@@ -108,6 +113,9 @@ type lineageSource struct {
 	until    time.Time                // no question is asked before this time
 	negative map[procRef]time.Time    // peers found below no launcher, until when
 	flights  map[procRef]*lineageCall // questions in flight, by peer
+
+	slotsOnce sync.Once
+	slots     chan struct{} // one token per question being asked about a peer
 }
 
 // lineageCall is one classification's questions about a peer, shared by every
@@ -152,6 +160,14 @@ func (l *lineageSource) nearest(subject procRef, roots []procRef) (procRef, bool
 		<-c.done
 		return c.root, c.ok && slices.Contains(roots, c.root)
 	}
+	l.slotsOnce.Do(func() { l.slots = make(chan struct{}, lineageConcurrent) })
+	select {
+	case l.slots <- struct{}{}:
+	default:
+		// Too many peers are being asked about already; the walk decides.
+		l.mu.Unlock()
+		return procRef{}, false
+	}
 	c := &lineageCall{done: make(chan struct{})}
 	if l.flights == nil {
 		l.flights = map[procRef]*lineageCall{}
@@ -160,6 +176,7 @@ func (l *lineageSource) nearest(subject procRef, roots []procRef) (procRef, bool
 	l.mu.Unlock()
 
 	c.root, c.ok = l.ask(subject, roots)
+	<-l.slots
 
 	l.mu.Lock()
 	delete(l.flights, subject)
@@ -228,9 +245,13 @@ func (l *lineageSource) query(ctx context.Context, subject, root procRef) (linea
 		return verdict, true
 	case errors.Is(err, errLineageAbsent):
 		l.pause(lineageAbsentRetry)
-	case errors.Is(err, errLineagePeer):
+	case errors.Is(err, context.DeadlineExceeded):
+		// Too slow, not broken: the same short pause as a slow answer, and no
+		// warning.
+		l.pause(lineageSlowPause)
+	case errors.Is(err, errLineageRefused):
 		l.pause(lineageFaultRetry)
-		l.log.Warn("brokerd: the Endpoint Security extension was not trusted and process ancestry is read from the process table instead", "error", err)
+		l.log.Warn("brokerd: the connection to the Endpoint Security extension was refused, so it is not running or not trusted; process ancestry is read from the process table instead", "error", err)
 	default:
 		l.pause(lineageFaultRetry)
 		l.log.Warn("brokerd: the Endpoint Security extension did not answer and process ancestry is read from the process table instead", "error", err)

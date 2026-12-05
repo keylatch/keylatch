@@ -211,9 +211,9 @@ func (c xpcLineage) Descends(ctx context.Context, subject, root procRef) (lineag
 		return lineageUnknown, errLineageAbsent
 	case C.KL_XPC_REFUSED:
 		// A refused connection is not proof that the requirement failed.
-		return lineageUnknown, errors.New("brokerd: the connection to the Endpoint Security extension was refused; it is not running or does not satisfy its code requirement")
+		return lineageUnknown, errLineageRefused
 	case C.KL_XPC_TIMEOUT:
-		return lineageUnknown, errors.New("brokerd: the Endpoint Security extension did not answer in time")
+		return lineageUnknown, fmt.Errorf("brokerd: the Endpoint Security extension did not answer in time: %w", context.DeadlineExceeded)
 	case C.KL_XPC_UNSUPPORTED:
 		return lineageUnknown, errors.New("brokerd: this macOS cannot bind a connection to a code requirement")
 	}
