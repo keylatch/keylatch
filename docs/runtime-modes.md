@@ -58,11 +58,20 @@ Start `keylatchd serve`, then run the command. With a daemon running, the mode i
 keylatch run --repo owner/name github-app -- gh api repos/owner/name
 ```
 
-`--runtime minted` serves no connection. A connection that mints its credential is refused there
-with a message that points to the daemon. Agent sessions are refused for Google Cloud, Azure and
-OAuth refresh; the connection's `mint` policy lists the caller kinds that may run.
+`--repo` and `--permission` are read by the command line when it hands the run to `keylatchd`;
+without a running daemon they are rejected as unknown flags. Without `--repo` the policy's only
+allowed repository is used, and a policy that allows several needs `--repo`.
 
-A run's session lasts as long as the run. `keylatch run` renews it every few minutes while the
+`--runtime minted` serves no connection: `keylatchd` refuses it, and so does the command line. Leave
+`--runtime` out, or name `placeholder`.
+
+The connection's `mint` policy lists the caller kinds that may run. For Google Cloud, Azure and
+OAuth refresh that list is `callers` (service and host when it is empty); an agent session is always
+refused, and a policy that lists `agent` is invalid. For GitHub App it is `placeholder_callers`,
+which must name every caller kind that may run, people at a terminal (`human`) included, and may
+include `agent`; when it is empty every run is refused.
+
+A run's session lasts as long as the run. `keylatch run` renews it about every 100 seconds while the
 command runs. If `keylatch run` dies, the daemon ends the session within five minutes of the last
 renewal. A session never lasts longer than seven days, or than the TTL the connection's policy
 sets for the run, whichever is shorter. When the policy asks for approval, the prompt names the hosts
@@ -70,9 +79,13 @@ the token is sent to, including the `api_hosts` of the mint policy.
 
 Only `keylatch run` can renew its session. The renewal needs a secret that stays with `keylatch run`
 and is never put in the command's environment, so a command that outlives `keylatch run` cannot
-keep its own session alive. Renewing is refused while the connection's policy is broken or revoked,
-and the session then ends at the end of its lease. Each renewal also starts the session's request
-budget again, so a long run is not cut off after a fixed number of requests.
+keep its own session alive. Each renewal also starts the session's request budget again, so a long
+run is not cut off after a fixed number of requests.
+
+Renewing does not re-check the policy. For Google Cloud, Azure and OAuth refresh the daemon reads
+the policy again before each token it mints, so a narrowed or removed policy stops the next token.
+A GitHub App session is checked against the policy when it opens; a policy change applies to the
+next run.
 
 ### What the command gets
 
@@ -112,14 +125,15 @@ Each connection's `mint` policy in the operator's `config.json` sets the scope.
   role on the target.
 - `azure`: `mint.azure` names the `resource` and `max_ttl` (1 to 5400 seconds, default 3600). The
   connection holds `tenant_id`, `client_id` and `client_secret`. For workload identity federation,
-  set `mint.azure.authentication` to `federated` and supply `client_assertion`, a short-lived JWT
-  from the external identity provider registered in Entra ID. A missing or refused assertion
-  fails; it does not fall back to a client secret. `api_hosts` is optional: without it the hosts
-  follow from the resource when it is `https://management.azure.com/`,
-  `https://graph.microsoft.com`, `https://vault.azure.net` or `https://storage.azure.com/`. Any
-  other resource needs `api_hosts`. `https://database.windows.net/` is refused, because SQL does not
+  set `mint.azure.authentication` to `federated` and store `client_assertion` in the connection, a
+  short-lived JWT from the external identity provider registered in Entra ID. A missing or refused
+  assertion fails; it does not fall back to a client secret. `api_hosts` is optional: without it
+  the hosts follow from the resource when it is `https://management.azure.com/`,
+  `https://management.core.windows.net`, `https://graph.microsoft.com`, `https://vault.azure.net`
+  or `https://storage.azure.com/`. Any other resource needs `api_hosts`. `https://database.windows.net/` is refused, because SQL does not
   use HTTP.
-- `oauth-refresh`: `mint.oauth` names the provider's `token_endpoint` (https), the `scopes` a token
+- `oauth-refresh`: `mint.oauth` names the provider's `token_endpoint` (https, or http on a loopback
+  address), the `scopes` a token
   may carry, `max_ttl` (1 to 5400 seconds, default 3600) and `api_hosts`. `api_hosts` is required:
   it lists the hosts the token may be sent to, and without it the run is refused. The connection
   holds `client_id`, `client_secret` and `refresh_token`.
@@ -142,18 +156,23 @@ Each connection's `mint` policy in the operator's `config.json` sets the scope.
 
 The daemon mints the token the first time a request needs it and mints a fresh one shortly before
 it expires. It checks what each provider returns: Google's token is introspected for scopes and
-expiry, Azure and OAuth replies must match the requested audience, scopes and a lifetime within
-`max_ttl`. A reply that does not match fails closed. A provider failure shows up as a
-`credential_unavailable` answer to the request and as a `mint` audit event with an error outcome.
+expiry, an Azure reply must match the requested resource and a lifetime within `max_ttl`, and an
+OAuth reply must report the requested scopes and a lifetime within `max_ttl`. A reply that does not
+match fails closed. A request that finds no token gets a `credential_unavailable` answer; a token
+the provider refused or returned wrongly is also written as a `mint` audit event with an error
+outcome.
 
-GitHub App tokens are revoked when the run ends. Google Cloud, Azure and OAuth tokens cannot be
-revoked by Keylatch. Keylatch wipes them when the run ends and they expire on their own, so keep
-`max_ttl` short.
+The GitHub App token in use is revoked when the run ends; a token replaced by a fresh one during a
+long run is wiped and expires on its own within the hour. Google Cloud, Azure and OAuth tokens
+cannot be revoked by Keylatch. Keylatch wipes them when the run ends and they expire on their own,
+so keep `max_ttl` short.
 
 ### Limits
 
-- Only the `Authorization: Bearer` header is substituted. A token in a URL, a query string or a
-  request body counts as misuse and suspends the session.
+- For Google Cloud, Azure and OAuth refresh only the `Authorization: Bearer` header is substituted;
+  for GitHub App also `Authorization: token` toward the API and the password of git's Basic
+  authentication toward `github.com`. A token in a URL, a query string or a request body counts as
+  misuse and suspends the session.
 - The token goes only to the bound hosts. A request to any other host is refused.
 - Signed URLs do not work. `gsutil signurl` and similar calls need a private key, which the command
   does not hold.
@@ -166,7 +185,8 @@ revoked by Keylatch. Keylatch wipes them when the run ends and they expire on th
 
 ### AWS and HashiCorp Vault
 
-Both are listed and neither is available. A run is refused with the reason.
+Both are listed and neither is available. Through `keylatchd` a run is refused with the reason;
+without a running daemon, `keylatch run` stops because the placeholder mode needs `keylatchd`.
 
 - **AWS** (`aws`): AWS signs every request with the secret key inside the command. A placeholder
   cannot be swapped into a signature, and Keylatch cannot keep the key out of the command.
@@ -175,7 +195,8 @@ Both are listed and neither is available. A run is refused with the reason.
 
 ### Audit
 
-Every mint writes one `mint` audit event with `runtime` `placeholder` and no token. The session
+Every mint writes one `mint` audit event with `runtime` `placeholder` and no token; a policy refusal
+and the end of a session write further `mint` events. The session
 writes `proxy_session` events when it opens and closes, and a `proxy_substituted` event the first
 time a token is swapped in for a host. Without a writable audit log nothing is minted.
 
