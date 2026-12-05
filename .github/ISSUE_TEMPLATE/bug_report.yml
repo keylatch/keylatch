@@ -6,7 +6,8 @@ body:
     attributes:
       value: |
         Do not paste secrets, tokens or vault references that reveal real item names. Replace them with placeholders.
-        For a security vulnerability, do not use this form; follow [SECURITY.md](https://github.com/keylatch/keylatch/blob/main/SECURITY.md).
+        For a security vulnerability, do not use this form; use [private vulnerability reporting](https://github.com/keylatch/keylatch/security/advisories/new).
+        0.1.0 is a public testing release; see the [known limitations](https://github.com/keylatch/keylatch/blob/main/docs/known-limitations.md) before filing.
   - type: textarea
     id: what-happened
     attributes:
@@ -29,8 +30,8 @@ body:
     attributes:
       label: Install path
       options:
-        - Container and CLI
-        - CLI only
+        - CLI
+        - CLI and Docker
         - Desktop app
         - Built from source
     validations:
@@ -49,6 +50,29 @@ body:
       placeholder: macOS 15 arm64, Ubuntu 24.04 amd64, Windows 11 amd64
     validations:
       required: true
+  - type: dropdown
+    id: runtime-mode
+    attributes:
+      label: Runtime mode
+      description: The mode the failing command ran in (`--runtime`, or the template's own).
+      options:
+        - gateway
+        - placeholder
+        - contained
+        - adapter
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: broker
+    attributes:
+      label: System broker
+      options:
+        - Installed (system mode)
+        - Not installed (in-user mode)
+        - Not sure
+    validations:
+      required: true
   - type: input
     id: backend
     attributes:
@@ -58,5 +82,7 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Output of `keylatch doctor --json`, with anything sensitive removed.
+      description: Output of `keylatch doctor --json`. Read it first and remove host names, paths and item names you do not want public.
       render: json
+    validations:
+      required: true
