@@ -1,0 +1,53 @@
+name: onboarding-e2e-docker
+
+# The Docker first-run path, end to end: build the image, bring up the compose
+# recipe with the fake bw, wait for the container to report healthy, issue a
+# token, and make a request through the gateway from a second container to a
+# stub provider. The steps from `docker compose run ... setup` to that first
+# successful request must take 90 seconds or less. Canary values only; no
+# registry push and no real secret.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - Dockerfile
+      - Dockerfile.release
+      - examples/docker/**
+      - docs/guides/docker.md
+      - tests/fakes/bw/**
+      - scripts/ci/docker-smoke.sh
+      - internal/onboarding/**
+      - internal/cli/health_cmd.go
+      - internal/gateway/**
+      - .github/workflows/onboarding-e2e-docker.yml
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: onboarding-e2e-docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: build the image
+        run: docker build -t keylatch:dev .
+
+      - name: first run in 90 seconds or less
+        env:
+          KEYLATCH_IMAGE: keylatch:dev
+          SMOKE_ONBOARDING_BUDGET: '90'
+        run: bash scripts/ci/docker-smoke.sh
