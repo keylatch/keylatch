@@ -862,6 +862,21 @@ for v in v0.1.0 v0.1.0-rc.1; do
 done
 expect fail "set-version rejects a malformed tag" bash "$here/../scripts/set-version.sh" v0.1 "$reset_root"
 
+# desktop test features
+feat="$work/feat"
+mkdir -p "$feat"
+printf '%s\n' '[features]' 'default = ["custom-protocol", "e2e-devtools"]' 'custom-protocol = []' 'e2e-devtools = []' >"$feat/bad.toml"
+printf '%s\n' '[features]' 'default = [' '  "custom-protocol",' '  "test-hooks",' ']' >"$feat/bad-multiline.toml"
+printf '%s\n' '[features]' 'default = ["custom-protocol"]' 'custom-protocol = []' 'e2e-devtools = []' >"$feat/clean.toml"
+printf 'plain app\n' >"$feat/clean.bin"
+printf 'x\0--remote-debugging-port=9222\0y' >"$feat/port.bin"
+expect fail "e2e feature in default" bash "$here/desktop-features.sh" --manifest "$feat/bad.toml"
+expect fail "test feature in a multi-line default" bash "$here/desktop-features.sh" --manifest "$feat/bad-multiline.toml"
+expect pass "test feature defined but not default" bash "$here/desktop-features.sh" --manifest "$feat/clean.toml"
+expect pass "binary without the debugging port" bash "$here/desktop-features.sh" --manifest "$feat/clean.toml" --binary "$feat/clean.bin"
+expect fail "binary with the debugging port" bash "$here/desktop-features.sh" --manifest "$feat/clean.toml" --binary "$feat/port.bin"
+expect pass "the repository manifest is clean" bash "$here/desktop-features.sh"
+
 # workflow injection lint
 inj="$work/inj"
 mkdir -p "$inj"
