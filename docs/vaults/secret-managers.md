@@ -1,11 +1,13 @@
 ---
-title: Other vaults
-description: HashiCorp Vault, AWS Secrets Manager and SOPS files. Set up with keylatch setup vault, named by setup --advanced.
+title: Secret managers
+description: HashiCorp Vault, AWS Secrets Manager and SOPS files. Supported; set up with keylatch setup vault, named by setup --advanced.
 ---
 
-# Other vaults
+# Secret managers
 
-Besides the three vaults `keylatch setup` offers, `keylatch setup vault <name>` can set up HashiCorp Vault, AWS Secrets Manager and SOPS files. `keylatch setup --advanced` names them. Each has a live suite in CI: a Vault dev server, a moto server for AWS and files written by the `sops` tool.
+Besides the three vaults `keylatch setup` offers, `keylatch setup vault <name>` can set up HashiCorp Vault, AWS Secrets Manager and SOPS files. `keylatch setup --advanced` names them. All three are Supported in the support manifest, and each has a live suite in CI: a Vault dev server, a moto server for AWS and files written by the `sops` tool.
+
+`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release. The security workflow has scheduled live jobs for them, but none has a passing run, so none is offered.
 
 ## HashiCorp Vault KV (`vault`)
 

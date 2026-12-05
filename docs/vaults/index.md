@@ -20,7 +20,7 @@ keylatch setup vault
 keylatch setup vault keychain
 ```
 
-`keylatch setup vault` with no argument lists the vaults and their support level. `keylatch setup --advanced` also names the other vaults that `setup vault` can set up: HashiCorp Vault, AWS Secrets Manager and SOPS files. See [Other vaults](community.md).
+`keylatch setup vault` with no argument lists the vaults and their support level. `keylatch setup --advanced` also names the other vaults that `setup vault` can set up: HashiCorp Vault, AWS Secrets Manager and SOPS files. All three are supported; see [Secret managers](secret-managers.md).
 
 ## What each choice means for security
 
@@ -55,7 +55,7 @@ keylatch setup vault vault
 
 ## Not in this release
 
-The secret backends `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release. Asking for one stops with a message that names it. Move to one of the vaults above with `keylatch setup vault`.
+The secret backends `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release; the security workflow has scheduled live jobs for them, but none has a passing run. Asking for one stops with a message that names it. Move to one of the vaults above with `keylatch setup vault`.
 
 Check the state of your vault at any time:
 
