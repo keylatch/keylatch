@@ -45,8 +45,9 @@ the kind from it.
 
 Evidence only ever moves a caller away from `human`. An agent that hides every
 signal lands in `host`, never `human` or `service`: variables such as
-`INVOCATION_ID` are not evidence. Service classification is advisory in this
-release and becomes enforced when the broker daemon enrolls units. A gateway
+`INVOCATION_ID` are not evidence. Under the system broker, a service is a unit
+enrolled with the broker (see [service credentials](guides/service-credentials.md)). How each
+operating system tells the kinds apart is in [classification](security/classification.md). A gateway
 token records the kind it was issued for, in its signed claims and in the store;
 an agent's token is an LLM-session token, so the gateway's agent route
 restrictions apply to it. A stored record can only add restrictions to what the
@@ -111,15 +112,15 @@ optional, and a document without them keeps the meaning above.
 ```
 
 - `runtimes` lists the runtime modes (`gateway`, `placeholder`, `adapter`, `minted`, `contained`) a kind
-  may use. Without it an agent or host gets `gateway`, `placeholder`, `adapter` and `minted`, a service
-  also `contained`, and a human also `raw`, the internal mode that hands an uncontained value to a person
-  at a terminal and is never served over the socket. A request names a runtime and is denied when it is
+  may use. Without it an agent or host gets `gateway`, `placeholder`, `adapter` and `minted`, and a service
+  also `contained`. (`raw`, an internal value that the policy schema accepts, is not a mode a person can choose
+  and is never served over the socket.) A request names a runtime and is denied when it is
   not listed, with the allowed ones in the reason. A request that names none, such as `run --action`, is not
   covered by an entry that lists runtimes.
 - `approval` is `auto`, `ask`, `auto_if_contained` or `presence`. The default is `auto_if_contained` for
   agents and hosts and `auto` for humans and services. Containment is the approval for every runtime but
   `contained`: it runs a sandbox with the egress path open to the bound hosts, so it needs an approval unless a command rule pins the exact
-  command, and `raw` always needs a human present.
+  command.
 - `ttl` and `max_requests` bound a session for the kind; `max_ttl` bounds the document.
 - `hosts` narrows the hosts the connection's credential may reach. Only a host both the provider template
   and the list name stays: the list removes hosts and never adds one.
@@ -147,25 +148,6 @@ leave everything else in the document as it is and print what they kept.
 schema, shows the diff with `--dry-run`, and replaces the connection policy atomically. With the system
 broker installed, the restored documents go through the same signed policy change as `policy allow`, so the
 approval shows what changes. A document that fails validation stops the restore before anything is written.
-
-### Moving a policy that uses the older runtime names
-
-A policy written before the five runtime modes uses `tiers` or the older mode names. The
-binary does not read it: the broker still holds and exports the signed files, but each connection whose
-document it cannot read is denied. `config restore` replaces such a document, so the way back is a migrated
-backup. With the system broker installed:
-
-1. Before upgrading, with the old CLI: `keylatch config backup --output old.tar`.
-2. Upgrade the CLI and the broker together (`sudo keylatch broker upgrade`).
-3. `scripts/oneoff/migrate-runtime-names.sh --archive old.tar --out new.tar` migrates the policy documents,
-   `policy.json`, `config.json` and `gateway/config.json` in the archive, recomputes the manifest, and
-   leaves `old.tar` as it was. It warns for each rule that no longer allows the `gateway` runtime.
-4. `sudo keylatch config restore --dry-run new.tar`, then the same without `--dry-run`. You approve with
-   your system password or Touch ID and the broker signs the policy.
-
-If you upgraded before taking the backup, run step 1 with the new CLI: the broker still exports its stored
-policy, so steps 3 and 4 work the same. Without a broker, run the script on the files under the
-configuration directory (`scripts/oneoff/migrate-runtime-names.sh`, which keeps a `.bak` of each).
 
 ## Request budgets
 
@@ -241,8 +223,27 @@ A policy file that carries the old rate-limit key on a rule is refused on load, 
 
 A human at a terminal means an interactive terminal that no agent harness
 owns, plus the platform prompt where one is available. Nothing in the
-environment changes that outcome. See `docs/security/threat-model.md` for what
+environment changes that outcome. See the [threat model](security/threat-model.md) for what
 in-user presence does and does not stop.
 
 An import that contains an invalid file changes nothing. The new set is staged
 next to the store and swapped in, so a reader sees the old set or the new one.
+
+## Approvals
+
+A request that policy sends to approval waits as a pending record until a person decides it. Deciding is human-only:
+
+- `keylatch policy approvals`, with `--approve <id>` or `--deny <id>`, is refused inside an agent session (exit 2) and needs an interactive terminal on standard input. Piped, scripted and agent tool-call invocations are refused.
+- Without the system broker, the first `keylatch policy approvals` asks you to choose an approver passphrase (at least 12 characters). It is read only from the terminal, never from a flag, file or environment variable. Every decision is signed with a key derived from it; an approval that is unsigned, signed with another key or edited after signing is rejected. The public half is stored in `approver.json` in the configuration directory (mode 0600).
+- With the system broker, the broker authenticates the request you are shown through operating-system presence (an authorization dialog on macOS, Windows Hello or your password on Windows, polkit on Linux). The signature covers exactly the request shown; if the request changes between display and decision, nothing is signed.
+- A request is valid for at most one hour, and an approval can be used once, within 15 minutes of the decision. Pending records expire and are denied by a sweep the gateway runs.
+- The gateway has no approval endpoints.
+
+```bash
+keylatch policy approvals
+keylatch policy approvals --approve 7c1f --reason "weekly report"
+keylatch policy approvals --deny 7c1f
+keylatch policy approvals --deny --all --yes
+```
+
+Pending records live in the approvals directory under the configuration directory (`KEYLATCH_APPROVALS_DIR` overrides it); the broker keeps its own. Every decision is also an event in the [audit log](reference/audit-log.md). The `approval` field of a connection policy document (`auto`, `ask`, `auto_if_contained`, `presence`) decides which requests wait for a person.

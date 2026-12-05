@@ -1,8 +1,40 @@
 ---
-title: CI workload identity
+title: CI
+description: Run Keylatch in GitHub Actions and GitLab CI, with a job identity instead of a long-lived credential.
 ---
 
-# CI workload identity
+# CI
+
+In CI, point Keylatch at an external vault with a service account, and let the job prove who it is with the OIDC token its CI provider issues. No vault file is stored in the CI system and no passphrase is needed.
+
+## A service account for the vault
+
+1. Create a service account for the vault: `OP_SERVICE_ACCOUNT_TOKEN` for 1Password, or a Bitwarden session. Store it as a masked, protected CI secret.
+2. Keep the provider credential in that vault. CI only references it.
+3. Install the release for your runner. See [Installation](../installation.md) and [Verifying releases](../verifying-releases.md).
+4. Scope the service account to the one vault the job needs: a job that can run arbitrary code can read anything the runner can read.
+
+```yaml
+steps:
+  - name: Set up Keylatch
+    run: keylatch setup --non-interactive --vault 1password
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+  - name: Connect the provider by reference
+    run: keylatch connection add openrouter --non-interactive --provider-ref api_key=op://CI/OpenRouter/api_key
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+
+  - name: Run a script with credentials
+    run: keylatch run --clean-env --runtime gateway openrouter -- python3 my_script.py
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+```
+
+The complete workflows are [`github-actions.yml`](../integrations/examples/ci/github-actions.yml) and [`gitlab-ci.yml`](../integrations/examples/ci/gitlab-ci.yml). `--clean-env` stops the runner's environment variables from reaching the child. `keylatch run` never prints the credential to standard output or the job log.
+
+## Job identity
 
 A CI job proves who it is with the OIDC token its CI provider issues, instead of holding a long-lived Keylatch credential. `keylatch setup ci` verifies that token against the trust entries in your `config.json` and limits the rest of the job to the connections the matching entry lists.
 
@@ -55,7 +87,7 @@ permissions:
 steps:
   - uses: keylatch/keylatch/actions/setup@<commit sha>
     with:
-      version: v0.1.0
+      version: <release tag>
       audience: keylatch-ci
   - run: keylatch run --repo acme/app github-app -- gh api /repos/acme/app
 ```
@@ -101,6 +133,6 @@ The trust entry's audience must also be accepted by the cloud provider's federat
 
 Each exchange writes its OIDC token into a separate private directory under the session directory, with a private token file. The GCP credential file contains a path to that token, not the token itself. Keep these files out of artifacts and caches and remove the runner's temporary directory after the job. Tokens and cloud credentials are never printed to the job log. The `aws-sm` backend uses this default credential chain; existing static environment credentials can take precedence in an SDK, so remove those when using federation.
 
-These variables give the runner's own tools and the secret-manager backends access to the cloud. They are not minted credentials. A connection that mints its credential is served through a placeholder session; AWS and HashiCorp Vault connections are unavailable. See [Minted credentials through placeholders](../runtime-modes.md#minted-credentials-through-placeholders).
+These variables give the runner's own tools and the secret-manager backends access to the cloud. They are not minted credentials. A connection that mints its credential is served through a placeholder session; AWS and HashiCorp Vault connections are unavailable. See [Minted mode](../modes/minted.md).
 
 Without `cloud`, configure the SDK's workload identity separately or use a machine account from the CI secret store.
