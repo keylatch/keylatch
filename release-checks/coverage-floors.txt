@@ -37,6 +37,8 @@ cmd/docker-credential-keylatch exempt main package
 cmd/keylatch-relay exempt main package
 # The catalog generator has no smoke test; its logic is covered in internal/appcatalog/specgen.
 scripts/catalog-specgen exempt main package
+# The onboarding copy generator only writes files; what it writes is built and drift-tested in internal/onboarding.
+internal/onboarding/cmd/gencopy exempt main package
 # The notices command only runs go list and cargo metadata; its logic is covered in scripts/notices/gen.
 scripts/notices exempt main package
 
