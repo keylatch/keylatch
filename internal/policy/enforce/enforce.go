@@ -265,8 +265,21 @@ func fromDocument(doc connpolicy.Document, req Request, source string) Decision 
 	}
 	if !d.Allow {
 		d.SafeFix = "change the connection's policy with `keylatch config restore`"
+		if d.Cause == connpolicy.CauseCaller || d.Cause == connpolicy.CauseRuntime {
+			d.SafeFix = allowFix(req)
+		}
 	}
 	return d
+}
+
+// allowFix is the command that lifts a denial of the caller's own entry: the
+// request's connection, caller kind and runtime, as `policy allow` takes them.
+func allowFix(req Request) string {
+	fix := fmt.Sprintf("allow this caller with `keylatch policy allow %s --as %s", req.Connection, req.Caller)
+	if req.Runtime != "" {
+		fix += " --runtime " + req.Runtime
+	}
+	return fix + "`"
 }
 
 func loadRules(path string) (policy.Policy, bool, error) {

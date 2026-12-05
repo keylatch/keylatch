@@ -132,7 +132,7 @@ func (s *System) Try(ctx context.Context, conn string) (TryResult, error) {
 }
 
 func defaultDecide(ctx context.Context, conn, mode string) enforce.Decision {
-	return enforce.Decide(ctx, enforce.Request{Connection: conn, Action: enforce.DefaultAction, Runtime: mode, Caller: callerkind.Host})
+	return enforce.Decide(ctx, enforce.Request{Connection: conn, Action: enforce.DefaultAction, Runtime: mode, Caller: callerkind.Local(llmcontext.DefaultLookup, false).Kind})
 }
 
 func defaultRunCLI(ctx context.Context, exe string, args []string, out *limitWriter) error {

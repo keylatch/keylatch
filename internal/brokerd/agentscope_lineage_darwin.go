@@ -184,7 +184,7 @@ func selfTeamID() (string, error) {
 }
 
 func (c xpcLineage) Descends(ctx context.Context, subject, root procRef) (lineageVerdict, error) {
-	timeout := lineageTimeout
+	timeout := lineageBudget
 	if dl, ok := ctx.Deadline(); ok {
 		timeout = time.Until(dl)
 	}

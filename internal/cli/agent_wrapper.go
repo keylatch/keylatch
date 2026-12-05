@@ -487,20 +487,30 @@ func writeProfileAtomic(file string, data []byte) error {
 // launcherCheck is launcherUnsafe; tests replace it.
 var launcherCheck = launcherUnsafe
 
+// resolveExistingPath resolves links in path, and in the closest folder that
+// exists when the path itself does not yet. Windows reports a temporary folder
+// by its short name until it is resolved, so a file not created yet has to be
+// resolved through its folder to be compared with the resolved folder.
+func resolveExistingPath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	dir, base := filepath.Split(filepath.Clean(path))
+	if dir == "" || dir == path || filepath.Clean(dir) == filepath.Clean(path) {
+		return path
+	}
+	return filepath.Join(resolveExistingPath(filepath.Clean(dir)), base)
+}
+
 // launcherUnsafe says why Keylatch must not write a launcher that runs the
 // given executables, or "" when it can: a file in a temporary directory, or one
 // that other users can change, is not something to start an agent through.
 func launcherUnsafe(files ...string) string {
 	temps := []string{os.TempDir(), "/tmp", "/var/tmp"}
 	for _, f := range files {
-		resolved, err := filepath.EvalSymlinks(f)
-		if err != nil {
-			resolved = f
-		}
+		resolved := resolveExistingPath(f)
 		for _, t := range temps {
-			if rt, err := filepath.EvalSymlinks(t); err == nil {
-				t = rt
-			}
+			t = resolveExistingPath(t)
 			for _, candidate := range []string{f, resolved} {
 				if rel, err := filepath.Rel(t, candidate); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 					return f + " is in a temporary directory"

@@ -241,3 +241,19 @@ func TestPermissivePolicyForAgentDenies(t *testing.T) {
 		t.Fatalf("decision = %+v", d)
 	}
 }
+
+func TestCallerDenialPointsAtPolicyAllow(t *testing.T) {
+	f := newFixture(t)
+	f.writeDocs(t, `{"schema_version": 2, "connection": "openai", "callers": {"human": {"allow": true}}}`)
+	d := f.e.Decide(context.Background(), Request{Connection: "openai", Runtime: "gateway", Caller: callerkind.Service})
+	if d.Allow {
+		t.Fatal("a service caller was allowed without a callers.service entry")
+	}
+	want := "allow this caller with `keylatch policy allow openai --as service --runtime gateway`"
+	if d.SafeFix != want {
+		t.Errorf("SafeFix = %q, want %q", d.SafeFix, want)
+	}
+	if strings.Contains(d.SafeFix, "config restore") {
+		t.Error("a caller denial must not send the person to config restore")
+	}
+}

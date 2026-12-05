@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"io"
 	"os"
 	"path/filepath"
@@ -75,17 +76,18 @@ func stubSetup(t *testing.T, vs vaultState) *setupStubs {
 	s := &setupStubs{hostAllowed: true}
 	withOSKeychain(t, vs.KeychainErr)
 	oldDetect, oldConns, oldSelf, oldDoctor, oldRows := detectVaults, setupConnections, setupRunSelf, setupDoctor, setupAgentRows
-	oldBroker, oldDecide, oldAllow, oldLauncher := setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck
+	oldBroker, oldDecide, oldAllow, oldLauncher, oldCaller := setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck, setupTryCaller
 	t.Cleanup(func() {
 		detectVaults, setupConnections, setupRunSelf, setupDoctor, setupAgentRows = oldDetect, oldConns, oldSelf, oldDoctor, oldRows
-		setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck = oldBroker, oldDecide, oldAllow, oldLauncher
+		setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck, setupTryCaller = oldBroker, oldDecide, oldAllow, oldLauncher, oldCaller
 	})
 	detectVaults = func(_ *cobra.Command, only string) vaultState { s.detects = append(s.detects, only); return vs }
 	setupConnections = func(*cobra.Command) []string { s.connCalls++; return s.connected }
-	setupHostDecision = func(context.Context, string, string) enforce.Decision {
+	setupTryCaller = func() callerkind.Kind { return callerkind.Host }
+	setupHostDecision = func(context.Context, string, string, callerkind.Kind) enforce.Decision {
 		return enforce.Decision{Allow: s.hostAllowed, ApprovalRequired: s.approval}
 	}
-	setupAllowHost = func(*cobra.Command, string, string) error {
+	setupAllowHost = func(*cobra.Command, string, string, callerkind.Kind) error {
 		s.allowCalls++
 		if s.allowErr == nil {
 			s.hostAllowed = true

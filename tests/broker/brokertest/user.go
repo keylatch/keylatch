@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
@@ -24,6 +25,9 @@ type User struct {
 	Password string
 	Home     string
 	self     bool
+
+	grantOnce sync.Once
+	grantErr  error
 }
 
 func newPassword() string {
@@ -143,9 +147,16 @@ func (u *User) runWindows(workDir string, env []string, stdin, name string, args
 		return Result{}, err
 	}
 	// The account writes its output files here, so it needs modify rights that
-	// the Public folder's inherited access does not promise.
-	if res, err := execCmd(os.Environ(), "", "icacls", dir, "/grant", u.Name+":(OI)(CI)M"); err != nil || res.Code != 0 {
-		return res, fmt.Errorf("grant %s on %s: %v %s", u.Name, dir, err, firstLine(res.Output()))
+	// the Public folder's inherited access does not promise. The grant is made
+	// once: runs that start together do not rewrite the folder's access while
+	// each other's commands are being started from it.
+	u.grantOnce.Do(func() {
+		if res, err := execCmd(os.Environ(), "", "icacls", dir, "/grant", u.Name+":(OI)(CI)M"); err != nil || res.Code != 0 {
+			u.grantErr = fmt.Errorf("grant %s on %s: %v %s", u.Name, dir, err, firstLine(res.Output()))
+		}
+	})
+	if u.grantErr != nil {
+		return Result{}, u.grantErr
 	}
 	tag := newPassword()[:8]
 	outF, errF := filepath.Join(dir, tag+".out"), filepath.Join(dir, tag+".err")
