@@ -148,6 +148,13 @@ describe('SafeCopyButton', () => {
     expect(mockWriteText).not.toHaveBeenCalled()
   })
 
+  it('refuses Google Cloud access token (ya29.)', async () => {
+    // Assembled at run time so no token-shaped literal sits in the source.
+    render(<SafeCopyButton content={['ya29', 'a'.repeat(24)].join('.')} />)
+    await act(async () => { fireEvent.click(screen.getByRole('button')) })
+    expect(mockWriteText).not.toHaveBeenCalled()
+  })
+
   it('refuses 64-char base64 string', async () => {
     render(<SafeCopyButton content="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" />)
     await act(async () => { fireEvent.click(screen.getByRole('button')) })

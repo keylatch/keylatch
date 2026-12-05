@@ -42,6 +42,8 @@ const _PATTERNS = [
   'inf_[A-Za-z0-9]{10,}',
   // 1Password service account tokens
   'op_[A-Za-z0-9]{10,}',
+  // Google Cloud OAuth access tokens
+  'ya29\\.[A-Za-z0-9\\-_]{10,}',
   // Generic 64-char base64 string
   '[A-Za-z0-9+/]{64}=*',
 ]
