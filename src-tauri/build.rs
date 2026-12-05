@@ -10,6 +10,7 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 fn main() {
     // Required by Tauri — must be called first. The window's start page may call the sidecar
@@ -21,9 +22,19 @@ fn main() {
             "sidecar_status",
             "sidecar_retry",
             "cli_install",
+            "sysext_status",
+            "sysext_activate",
         ]),
     ))
     .expect("build.rs: tauri build failed");
+
+    // A build that embeds the Endpoint Security extension links the shim that submits the
+    // system extension requests. No other build references SystemExtensions.
+    if env::var_os("CARGO_FEATURE_ENDPOINT_SECURITY").is_some()
+        && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+    {
+        build_sysext_shim();
+    }
 
     // Locate the redaction patterns JSON relative to the workspace root.
     // CARGO_MANIFEST_DIR is src-tauri/, so we go one level up.
@@ -85,4 +96,39 @@ fn main() {
             e
         )
     });
+}
+
+/// Compiles macos/sysext_shim.m for the target architecture into a static library and links it.
+fn build_sysext_shim() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    let source = manifest_dir.join("macos").join("sysext_shim.m");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        other => panic!("build.rs: no system extension shim for architecture {other:?}"),
+    };
+    let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let object = out_dir.join("sysext_shim.o");
+    let library = out_dir.join("libkl_sysext.a");
+    run(Command::new("xcrun")
+        .args(["clang", "-fobjc-arc", "-Wall", "-mmacosx-version-min=12.0", "-arch", arch, "-c"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&object));
+    run(Command::new("xcrun")
+        .args(["ar", "rcs"])
+        .arg(&library)
+        .arg(&object));
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=static=kl_sysext");
+    println!("cargo:rustc-link-lib=framework=SystemExtensions");
+    println!("cargo:rustc-link-lib=framework=Foundation");
+}
+
+fn run(command: &mut Command) {
+    let status = command
+        .status()
+        .unwrap_or_else(|e| panic!("build.rs: failed to run {command:?}: {e}"));
+    assert!(status.success(), "build.rs: {command:?} failed: {status}");
 }

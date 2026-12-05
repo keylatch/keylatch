@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "keylatch-sysext",
+  "description": "Lets the UI the local daemon serves ask the shell where the Endpoint Security extension stands and to install it, and nothing else",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://127.0.0.1:*"]
+  },
+  "permissions": ["allow-sysext-status", "allow-sysext-activate"]
+}

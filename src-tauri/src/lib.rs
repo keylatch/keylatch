@@ -10,6 +10,7 @@ mod redaction;
 mod session;
 mod sidecar;
 mod status;
+mod sysext;
 mod tray;
 mod webview;
 
@@ -56,6 +57,24 @@ async fn cli_install() -> cli_install::Outcome {
         .unwrap_or_else(|_| cli_install::Outcome::failed("The install stopped unexpectedly."))
 }
 
+/// Where the Endpoint Security extension stands. A build without the extension answers
+/// `unavailable`, which the page treats as nothing to offer.
+#[tauri::command]
+async fn sysext_status() -> sysext::Status {
+    tauri::async_runtime::spawn_blocking(sysext::status)
+        .await
+        .unwrap_or(sysext::Status::Failed)
+}
+
+/// Asks the system to install the Endpoint Security extension; the system shows its own approval
+/// prompt, and the status follows as the person answers it.
+#[tauri::command]
+async fn sysext_activate() -> sysext::Status {
+    tauri::async_runtime::spawn_blocking(sysext::activate)
+        .await
+        .unwrap_or(sysext::Status::Failed)
+}
+
 pub fn run() {
     // Register the panic hook with redaction.
     // This MUST be the very first statement.
@@ -91,7 +110,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             sidecar_status,
             sidecar_retry,
-            cli_install
+            cli_install,
+            sysext_status,
+            sysext_activate
         ])
         .setup(|app| {
             // IsLLMSession() MUST be the absolute first statement in setup.
