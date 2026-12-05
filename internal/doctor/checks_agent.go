@@ -303,6 +303,9 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 			st.OK = false
 			st.Detail = detail
 			st.Fix = "Move to " + strings.Join(supported, " or ") + " (" + backend.MigrationDoc(name, false) + ")."
+			if notInRelease(name) {
+				st.Fix = "Move to " + strings.Join(supported, " or ") + " (" + backend.MigrationDoc(name, true) + ")."
+			}
 			return st
 		}
 		entry, ok := manifest.Current().Lookup(name)
@@ -346,4 +349,10 @@ func refusedBackend(name string) (detail string, supported []string, ok bool) {
 		return ne.Error(), ne.Supported, true
 	}
 	return "", nil, false
+}
+
+// notInRelease reports whether this build does not contain the backend.
+func notInRelease(name string) bool {
+	var ne *backend.NotInReleaseError
+	return errors.As(backend.CheckSupported(name), &ne)
 }

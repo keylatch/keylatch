@@ -145,9 +145,8 @@ func (s *System) ChooseVault(ctx context.Context, id string) error {
 	if err == nil {
 		return nil
 	}
-	var unsupported *backend.UnsupportedError
 	switch {
-	case errors.As(err, &unsupported):
+	case errors.Is(err, backend.ErrUnsupportedBackend):
 		return onboarding.ErrVaultUnknown.With(err)
 	case id == "keychain":
 		return onboarding.ErrKeychainUnavailable.With(err)
