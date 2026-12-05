@@ -21,6 +21,7 @@ import (
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/version"
 )
 
 // LocalEnv set to 1 makes the CLI act on local state instead of asking the
@@ -168,6 +169,7 @@ func (c *Client) CallContext(ctx context.Context, req brokerapi.Request) (broker
 	if req.Ticket == "" {
 		req.Ticket = c.ticket
 	}
+	req.Proto, req.ClientVersion = brokerapi.ProtocolVersion, version.Version
 	conn, err := c.dial()
 	if err != nil {
 		return brokerapi.Response{}, err
@@ -188,10 +190,14 @@ func (c *Client) CallContext(ctx context.Context, req brokerapi.Request) (broker
 		}
 		return brokerapi.Response{}, err
 	}
+	if err := c.skewErr(resp.Code, resp.Error, resp.Skew); err != nil {
+		return resp, err
+	}
 	return resp, nil
 }
 
 func (c *Client) stamp(req Request) Request {
+	stampVersion(&req)
 	req.Signals, req.Ticket = c.signals, c.ticket
 	if req.RunID == "" {
 		req.RunID = c.runID
@@ -211,6 +217,9 @@ func (c *Client) roundTrip(req Request) (Response, error) {
 	var resp Response
 	if err := readFrame(bufio.NewReader(conn), &resp, maxResponse); err != nil {
 		return Response{}, err
+	}
+	if err := c.checkReply(resp); err != nil {
+		return resp, err
 	}
 	return resp, nil
 }
@@ -389,7 +398,14 @@ func (c *Client) relay(local net.Conn, req Request, first []byte) {
 	}
 	r := bufio.NewReader(up)
 	var ack Response
-	if err := readFrame(r, &ack, maxFrame); err != nil || !ack.OK {
+	if err := readFrame(r, &ack, maxFrame); err != nil {
+		return
+	}
+	if err := c.checkReply(ack); err != nil {
+		fmt.Fprintln(os.Stderr, "keylatch:", err)
+		return
+	}
+	if !ack.OK {
 		return
 	}
 	if len(first) > 0 {

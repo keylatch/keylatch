@@ -18,4 +18,10 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   # The sandbox helper is the keylatch binary: an upgrade must not leave the old
   # one running. The broker itself is restarted by 'keylatch broker restart'.
   systemctl try-restart keylatch-sandbox.service || true
+else
+  # Without systemd as the running init (OpenRC, runit, a container) the system
+  # broker cannot run; keylatch works in in-user mode, which 'keylatch setup'
+  # explains. The package still installs completely.
+  echo "keylatch: systemd is not running, so the system broker is not available here."
+  echo "keylatch: keylatch runs in in-user mode; 'keylatch setup' explains what that protects."
 fi

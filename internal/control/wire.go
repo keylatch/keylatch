@@ -11,10 +11,75 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/contained"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/version"
 )
+
+// CodeVersionSkew answers a request from a client this server does not accept.
+const CodeVersionSkew = brokerapi.CodeVersionSkew
+
+// stampVersion marks a request with the client's protocol and product version.
+func stampVersion(req *Request) {
+	req.Proto, req.ClientVersion = brokerapi.ProtocolVersion, version.Version
+}
+
+// productVersion is the version this process answers with as a server. Tests
+// replace it to stand in for a server of another version.
+var productVersion = func() string { return version.Version }
+
+// versionCheck answers a request from a client the server does not accept, and
+// reports false when the request may go on. The reply carries the sentence the
+// CLI shows, so a client that only prints the reply still says what to do; the
+// system broker is the server that has an Extension.
+func versionCheck(req Request, broker bool) (Response, bool) {
+	skew, ok := brokerapi.Accepts(productVersion(), req.ClientVersion, req.Proto)
+	if ok {
+		return Response{}, false
+	}
+	target := brokerapi.TargetDaemon
+	if broker {
+		target = brokerapi.TargetBroker
+	}
+	return Response{
+		Code: CodeVersionSkew, ExitCode: exitcode.UserError, Skew: &skew,
+		Error: skew.Err(target).Error(),
+	}, true
+}
+
+// skewErr turns a skew reply into the error the CLI shows. An older server
+// that does not know the version fields refuses them as an unknown field,
+// which is skew too. It returns nil for any other reply.
+func (c *Client) skewErr(code, message string, skew *brokerapi.Skew) error {
+	target := brokerapi.TargetDaemon
+	if c.broker {
+		target = brokerapi.TargetBroker
+	}
+	switch {
+	case code == CodeVersionSkew && skew != nil:
+		return skew.Err(target)
+	case code == CodeBadRequest && brokerapi.OldServerSkew(message):
+		return brokerapi.Skew{ClientVersion: version.Version, ClientProto: brokerapi.ProtocolVersion}.Err(target)
+	}
+	return nil
+}
+
+// checkReply is skewErr for a reply from the per-user daemon, which also
+// catches a daemon that predates versioning: every reply of a current server
+// names the server's version, so a release CLI that gets a reply without one is
+// talking to an older daemon, however that daemon answered.
+func (c *Client) checkReply(resp Response) error {
+	if err := c.skewErr(resp.Code, resp.Error, resp.Skew); err != nil {
+		return err
+	}
+	if !c.broker && resp.ServerVersion == "" && resp.ServerProto == 0 && !brokerapi.IsDev(version.Version) {
+		return brokerapi.Skew{ClientVersion: version.Version, ClientProto: brokerapi.ProtocolVersion}.Err(brokerapi.TargetDaemon)
+	}
+	return nil
+}
 
 // Kind classifies the process on the other end of the socket.
 type Kind = callerkind.Kind
@@ -53,6 +118,10 @@ const (
 // Request is one client message.
 type Request struct {
 	Op Op `json:"op"`
+	// Proto and ClientVersion are the wire protocol revision and product
+	// version of the client.
+	Proto         int    `json:"proto,omitempty"`
+	ClientVersion string `json:"client_version,omitempty"`
 	// Global holds the flags that precede the verb.
 	Global []string `json:"global,omitempty"`
 	Verb   string   `json:"verb,omitempty"`
@@ -184,6 +253,12 @@ type Response struct {
 	// More marks an intermediate frame that only carries Stdout or Stderr of a
 	// running verb; the reply ends with the first frame without it.
 	More bool `json:"more,omitempty"`
+	// Skew accompanies CodeVersionSkew.
+	Skew *brokerapi.Skew `json:"skew,omitempty"`
+	// ServerVersion and ServerProto name the server that sent the reply. Every
+	// reply carries them, so a client can tell a daemon that predates them.
+	ServerVersion string `json:"server_version,omitempty"`
+	ServerProto   int    `json:"server_proto,omitempty"`
 }
 
 // maxFrame bounds one frame. Streams are cut into chunkSize pieces, far below
@@ -196,6 +271,10 @@ const (
 var errFrameTooLarge = errors.New("control: frame too large")
 
 func writeFrame(w io.Writer, v any) error {
+	if r, ok := v.(Response); ok {
+		r.ServerVersion, r.ServerProto = productVersion(), brokerapi.ProtocolVersion
+		v = r
+	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err

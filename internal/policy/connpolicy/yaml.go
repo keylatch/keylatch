@@ -92,6 +92,14 @@ var bindingKeys = []string{"secret", "slots", "routes", "adapter", "upstream", "
 // reaches its secret (secret, slots, adapter, ...) is refused: the policy says
 // who may use a connection, `keylatch connection add` says what it is.
 func ParseYAML(data []byte) (map[string]Document, error) {
+	// A file from a newer keylatch is read for its version first: its other
+	// keys may be ones this build does not know.
+	var probe struct {
+		SchemaVersion *int `yaml:"schema_version"`
+	}
+	if yaml.Unmarshal(data, &probe) == nil && probe.SchemaVersion != nil && *probe.SchemaVersion > SchemaVersion {
+		return nil, versionError("policy YAML: ", *probe.SchemaVersion)
+	}
 	var generic struct {
 		Connections map[string]map[string]any `yaml:"connections"`
 	}
@@ -111,7 +119,7 @@ func ParseYAML(data []byte) (map[string]Document, error) {
 		return nil, fmt.Errorf("policy YAML: %w", err)
 	}
 	if p.SchemaVersion != SchemaVersion {
-		return nil, fmt.Errorf("policy YAML: schema_version must be %d, got %d", SchemaVersion, p.SchemaVersion)
+		return nil, versionError("policy YAML: ", p.SchemaVersion)
 	}
 	if len(p.Connections) == 0 {
 		return nil, errors.New("policy YAML: no connections")

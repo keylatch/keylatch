@@ -121,8 +121,8 @@ The desktop apps ship only with final releases, not with `-alpha`, `-beta` or
 
 | Name | What it is |
 |---|---|
-| `HOMEBREW_TAP_TOKEN` | Token that pushes the formula to the Homebrew tap |
-| `SCOOP_BUCKET_TOKEN` | Token that pushes the manifest to the Scoop bucket |
+| `PACKAGE_REPOS_TOKEN` | A keylatch org bot account's fine-grained token with Contents read and write on `keylatch/homebrew-tap` and `keylatch/scoop` only; it pushes `Formula/keylatch.rb` and `bucket/keylatch.json` |
+| `WINGET_PR_TOKEN` | Optional. The same bot's token for opening pull requests to `microsoft/winget-pkgs` from its fork (public repositories, pull requests). Without it the winget manifests are validated and installed on a Windows runner and nothing is submitted |
 
 ### Built in
 

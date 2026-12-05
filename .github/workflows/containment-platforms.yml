@@ -24,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # windows-11-arm is GitHub's hosted Windows arm64 runner.
+        os: [macos-latest, windows-latest, windows-11-arm]
     defaults:
       run:
         shell: bash

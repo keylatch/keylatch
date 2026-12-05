@@ -106,6 +106,10 @@ func Privileged(op Op) bool {
 // Request is one client message.
 type Request struct {
 	Op Op `json:"op"`
+	// Proto and ClientVersion are the wire protocol revision and product
+	// version of the client. The digest ignores them.
+	Proto         int    `json:"proto,omitempty"`
+	ClientVersion string `json:"client_version,omitempty"`
 	// Signals and Ticket are the agent signals and session ticket from the
 	// client's environment. They can only make the daemon stricter, and the
 	// digest ignores them.
@@ -195,6 +199,9 @@ type Response struct {
 	Approvals []ApprovalEntry `json:"approvals,omitempty"`
 
 	Connection *ConnectionMeta `json:"connection,omitempty"`
+
+	// Skew accompanies CodeVersionSkew.
+	Skew *Skew `json:"skew,omitempty"`
 }
 
 // Proof is what the daemon hands back once the human approved a request.

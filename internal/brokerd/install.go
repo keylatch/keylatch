@@ -77,6 +77,11 @@ func (in *Installer) path(rel string) string { return filepath.Join(in.Root, rel
 // Install runs the installation. It is safe to run again.
 func (in *Installer) Install(ctx context.Context) (InstallResult, error) {
 	var res InstallResult
+	// A host without systemd is told so before it is asked for root: sudo
+	// would not help, and the in-user fallback is what it has.
+	if err := LinuxPlatform(in.Root); err != nil {
+		return res, err
+	}
 	if in.Euid() != 0 {
 		return res, ErrNotRoot
 	}

@@ -117,7 +117,8 @@ func TestParseCargoMetadata(t *testing.T) {
 	for _, p := range got {
 		switch p.Name {
 		case "normal":
-			if p.Declared != "MIT" || p.Dir != "/reg/normal" {
+			// cargo reports native paths, and the crate's directory stays native.
+			if p.Declared != "MIT" || p.Dir != filepath.FromSlash("/reg/normal") {
 				t.Errorf("normal: %+v", p)
 			}
 		case "transitive":

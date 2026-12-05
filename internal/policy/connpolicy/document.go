@@ -335,10 +335,19 @@ func capabilityAllowed(patterns []string, action string) bool {
 	return false
 }
 
+// versionError explains a schema_version this build does not read and what to
+// do about it.
+func versionError(prefix string, got int) error {
+	if got > SchemaVersion {
+		return fmt.Errorf("%sschema_version %d was written by a newer keylatch than this one (it reads schema_version %d): upgrade keylatch", prefix, got, SchemaVersion)
+	}
+	return fmt.Errorf("%sschema_version must be %d, got %d: edit the file to schema_version %d", prefix, SchemaVersion, got, SchemaVersion)
+}
+
 // Validate checks the rules the JSON Schema cannot express.
 func (d Document) Validate() error {
 	if d.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("schema_version must be %d, got %d", SchemaVersion, d.SchemaVersion)
+		return versionError("", d.SchemaVersion)
 	}
 	if !connectionRe.MatchString(d.Connection) {
 		return fmt.Errorf("connection %q must be * or a name of letters, digits, '.', '_' and '-'", d.Connection)
@@ -456,6 +465,12 @@ var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 
 // Parse validates data against the schema and the document rules.
 func Parse(data []byte) (Document, error) {
+	var probe struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	if json.Unmarshal(data, &probe) == nil && probe.SchemaVersion != nil && *probe.SchemaVersion > SchemaVersion {
+		return Document{}, versionError("", *probe.SchemaVersion)
+	}
 	schema, err := compiledSchema()
 	if err != nil {
 		return Document{}, fmt.Errorf("connection policy schema: %w", err)
