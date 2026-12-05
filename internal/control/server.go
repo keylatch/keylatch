@@ -229,7 +229,7 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 
 	if s.cfg.Gate != nil && gated(req) {
 		if err := s.cfg.Gate(ctx, res); err != nil {
-			_ = s.record(ctx, decision{op: string(req.Op), verb: req.Verb, res: res, reason: err.Error()}, audit.OutcomeDenied)
+			logAuditLoss("run.decided", s.record(ctx, decision{op: string(req.Op), verb: req.Verb, res: res, reason: err.Error()}, audit.OutcomeDenied))
 			_ = writeFrame(conn, Response{Kind: kind, Code: CodeRefused, ExitCode: exitcode.SecurityBlock, Error: err.Error()})
 			return
 		}
