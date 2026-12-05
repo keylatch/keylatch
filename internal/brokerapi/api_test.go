@@ -188,3 +188,30 @@ func TestDescribeNamesTheRequest(t *testing.T) {
 		}
 	}
 }
+
+func TestAuditReadRequests(t *testing.T) {
+	for _, ok := range []string{
+		`{"op":"audit.events"}`,
+		`{"op":"audit.events","limit":1000,"since":"2026-12-05T10:00:00Z"}`,
+		`{"op":"audit.verify"}`,
+	} {
+		if _, err := Decode([]byte(ok)); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		`{"op":"audit.events","limit":1001}`,
+		`{"op":"audit.events","limit":-1}`,
+		`{"op":"audit.events","since":"yesterday"}`,
+		`{"op":"audit.events","uid":1000}`,
+		`{"op":"audit.verify","limit":5}`,
+		`{"op":"secret.list","since":"2026-12-05T10:00:00Z"}`,
+	} {
+		if _, err := Decode([]byte(bad)); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+	if Privileged(OpAuditEvents) || Privileged(OpAuditVerify) {
+		t.Error("the audit reads need no presence")
+	}
+}

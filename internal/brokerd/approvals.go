@@ -20,7 +20,7 @@ import (
 
 func (s *Server) approver(p *partition) control.Approver {
 	a := &runapproval.Approver{
-		Dir: paths.ApprovalsDir(p.env), Audit: s.cfg.Audit,
+		Dir: paths.ApprovalsDir(p.env), Audit: p.audit,
 		PublicKey: func() (ed25519.PublicKey, error) {
 			key, err := s.cfg.Keys.ApprovalSignerFor(uidString(p.uid))
 			if err != nil {

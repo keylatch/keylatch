@@ -362,7 +362,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// Inject audit emitter so vault.Get can emit ActionRead events.
 	switch {
 	case s.opts.AuditLogger != nil:
-		ctx = audit.WithEmitter(ctx, audit.AsEmitter(s.opts.AuditLogger))
+		ctx = audit.WithEmitter(ctx, emitterOf(s.opts.AuditLogger))
 	case s.opts.NoAudit:
 		ctx = audit.WithEmitter(ctx, audit.Discard{})
 	}

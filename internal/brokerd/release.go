@@ -221,7 +221,7 @@ func (s *Server) releaseTo(ctx context.Context, c serviceCaller, res callerkind.
 		}
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
-	if err := s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRelease, Outcome: audit.OutcomeOK, Extra: map[string]any{
+	if err := p.audit.Emit(ctx, audit.Event{Action: audit.ActionRelease, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"connection": sr.Connection, "unit": unit, "caller_kind": string(callerkind.Service),
 	}}); err != nil {
 		wipe(env)

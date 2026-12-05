@@ -487,3 +487,11 @@ func (s *lineScanner) Scan() bool {
 }
 
 func (s *lineScanner) Text() string { return s.cur }
+
+// Err is the read error that ended the scan, nil for a clean end of input.
+func (s *lineScanner) Err() error {
+	if errors.Is(s.err, io.EOF) {
+		return nil
+	}
+	return s.err
+}

@@ -200,9 +200,13 @@ var safeLogFields = map[string][]string{
 	"machine.revoke": {"name", "serial", "caller_kind", "presence", "outcome"},
 }
 
+// UIDKey is the extra key that names the account an event was recorded for. It
+// is a numeric account id, so every action passes it through unchanged.
+const UIDKey = "uid"
+
 // Redact filters extra map keys against the SafeLogFields allowlist for action.
 //
-// Keys present in SafeLogFields[action] are copied as-is.
+// Keys present in SafeLogFields[action], and UIDKey, are copied as-is.
 // All other keys have their values replaced with HMAC(salt, fmt.Sprint(value)).
 //
 // If extra is nil, returns nil.
@@ -210,7 +214,7 @@ func Redact(salt []byte, action string, extra map[string]any) map[string]any {
 	if extra == nil {
 		return nil
 	}
-	allowed := make(map[string]bool)
+	allowed := map[string]bool{UIDKey: true}
 	if keys, ok := safeLogFields[action]; ok {
 		for _, k := range keys {
 			allowed[k] = true

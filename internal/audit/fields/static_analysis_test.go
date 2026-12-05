@@ -31,7 +31,7 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 
 	// Collect all allowed keys across all actions by calling Redact with
 	// test values and recording which pass through unchanged.
-	allAllowedKeys := map[string]bool{}
+	allAllowedKeys := map[string]bool{fields.UIDKey: true}
 	for _, action := range fields.AllActions() {
 		testExtra := map[string]any{
 			"version": 1, "backend": "file", "key_term": 1, "prefix": "x",

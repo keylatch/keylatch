@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,51 +121,42 @@ type SinceOpts struct {
 	Outcome Outcome
 }
 
-// Scan reads all events from the audit log that match opts. The log file is
-// read from the beginning. DEK must be present in the Logger for decryption.
-// Returns the matching events in chronological order.
-func (l *Logger) Scan(opts SinceOpts) ([]Event, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if _, err := l.file.Seek(0, 0 /* io.SeekStart */); err != nil {
-		return nil, err
+// Match reports whether e passes the time, agent, provider and outcome filters.
+func (o SinceOpts) Match(e Event) bool {
+	if !o.Since.IsZero() && e.Timestamp.Before(o.Since) {
+		return false
 	}
-	defer func() {
-		_, _ = l.file.Seek(0, 2 /* io.SeekEnd */)
-	}()
+	// Agent filter: e.Actor is HMAC'd, so matching raw plaintext is best-effort
+	// (substring match against RuntimeMode provides a usable fallback).
+	if o.Agent != "" && !strings.Contains(e.Actor, o.Agent) && !strings.Contains(e.RuntimeMode, o.Agent) {
+		return false
+	}
+	if o.Provider != "" && !strings.EqualFold(e.Backend, o.Provider) {
+		return false
+	}
+	return o.Outcome == "" || e.Outcome == o.Outcome
+}
 
+// Scan reads all events from the audit log that match opts, oldest first. It
+// reads without holding the logger's lock (see readLog), so a long scan never
+// delays a write; events appended after it started are not included.
+func (l *Logger) Scan(opts SinceOpts) ([]Event, error) {
 	var results []Event
-	scanner := newLineScanner(l.file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
+	err := l.readLog(func(r io.Reader, snap readSnapshot) error {
+		scanner := newLineScanner(r)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				continue
+			}
+			if e, ok := decodeAuditLine(line, snap.keys); ok && opts.Match(e) {
+				results = append(results, e)
+			}
 		}
-		e, ok := decodeAuditLine(line, l.keys())
-		if !ok {
-			continue
-		}
-
-		// Apply time filter.
-		if !opts.Since.IsZero() && e.Timestamp.Before(opts.Since) {
-			continue
-		}
-		// Agent filter: e.Actor is HMAC'd, so matching raw plaintext is best-effort
-		// (substring match against RuntimeMode provides a usable fallback).
-		if opts.Agent != "" && !strings.Contains(e.Actor, opts.Agent) &&
-			!strings.Contains(e.RuntimeMode, opts.Agent) {
-			continue
-		}
-		// Apply provider/backend filter.
-		if opts.Provider != "" && !strings.EqualFold(e.Backend, opts.Provider) {
-			continue
-		}
-		// Apply outcome filter.
-		if opts.Outcome != "" && e.Outcome != opts.Outcome {
-			continue
-		}
-		results = append(results, e)
+		return scanner.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
 	return results, nil
 }

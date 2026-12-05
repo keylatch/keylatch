@@ -385,7 +385,7 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 		if reason != "" {
 			extra["reason"] = reason
 		}
-		return p.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: outcome, Extra: extra})
+		return stampUID(p.Audit, s.UID).Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: outcome, Extra: extra})
 	}
 	// A decision that cannot be recorded is not made: no prompt is shown and no
 	// proof is issued. A refusal stands whether or not it could be recorded.
