@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Info.plist of the Endpoint Security system extension. build-extension.sh
+     replaces the placeholders in braces: the version, the Mach service
+     name (the team ID prefix the system requires of a service of a signed
+     extension) and the code requirement of the broker. -->
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>KeylatchES</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.keylatch.app.endpointsecurity</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Keylatch Endpoint Security</string>
+  <key>CFBundlePackageType</key>
+  <string>SYSX</string>
+  <key>CFBundleShortVersionString</key>
+  <string>{VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>{VERSION}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSEndpointSecurityMachServiceName</key>
+  <string>{SERVICE}</string>
+  <key>NSSystemExtensionUsageDescription</key>
+  <string>Keylatch follows which processes an AI agent started, so the broker can tell the agent's commands from yours.</string>
+  <key>KeylatchBrokerRequirement</key>
+  <string>{BROKER_REQUIREMENT}</string>
+</dict>
+</plist>
