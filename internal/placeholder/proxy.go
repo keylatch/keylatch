@@ -138,7 +138,7 @@ func (s *Session) inactive(w http.ResponseWriter, host string) bool {
 
 func (s *Session) denyEgress(w http.ResponseWriter, host, reason string, substituted bool) {
 	s.note(Observation{Host: host, Authority: authorityOf(w), Substituted: substituted, Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
-	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	s.record(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": s.connection, "host": host, "reason": reason,
 	}})
 	writeError(w, http.StatusForbidden, "egress_denied", "keylatch: "+host+" is not reachable from this session")
@@ -149,7 +149,7 @@ func (s *Session) denyEgress(w http.ResponseWriter, host, reason string, substit
 func (s *Session) denyRoute(w http.ResponseWriter, host string) {
 	const reason = "route_not_allowed"
 	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeRefused, Reason: reason})
-	_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	s.record(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": s.connection, "host": host, "reason": reason,
 	}})
 	writeError(w, http.StatusForbidden, reason, "keylatch: this route is not available with the connection's credential")
@@ -195,7 +195,7 @@ func (s *Session) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t := Tunnel{Leaf: s.ca.leaf, SNIMismatch: func(host, port string) {
-		_ = s.emit(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		s.record(audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"provider": s.connection, "host": host, "reason": "sni_mismatch",
 		}})
 		s.note(Observation{Host: host, Authority: net.JoinHostPort(host, port), Outcome: OutcomeRefused, Reason: "sni_mismatch"})
@@ -540,7 +540,7 @@ func (s *Session) suspend(w http.ResponseWriter, ev audit.Event, code, msg strin
 	s.mu.Unlock()
 
 	if ev.Action != "" {
-		_ = s.emit(ev)
+		s.record(ev)
 	}
 	writeError(w, http.StatusForbidden, code, msg)
 	time.AfterFunc(250*time.Millisecond, func() {
@@ -713,8 +713,14 @@ func (s *Session) resolve(ctx context.Context, field string) (string, error) {
 	return v, nil
 }
 
-// announce records the first substitution toward each host.
+// announce refuses a substitution while the audit log cannot record, and
+// records the first substitution toward each host.
 func (s *Session) announce(host string, p *plan) error {
+	// Every substitution needs a log that can record it, not only the first one
+	// toward a host.
+	if err := audit.Ready(s.cfg.Audit); err != nil {
+		return err
+	}
 	for _, e := range p.entries() {
 		key := host + "\x00" + e.field
 		s.mu.Lock()
