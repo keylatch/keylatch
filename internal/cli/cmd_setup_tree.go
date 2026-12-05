@@ -28,7 +28,7 @@ func newSetupTreeCmd() *cobra.Command {
 		return nil
 	}
 	cmd.Example = `  keylatch setup
-  keylatch setup --vault keychain --connect openrouter --agents claude-code --broker=no --yes
+  keylatch setup --vault keychain --connect openrouter --from-env --agents claude-code --broker=no --yes
   keylatch setup vault bitwarden
   keylatch setup agent claude-code
   keylatch setup broker

@@ -33,6 +33,7 @@ mkdir -p "$HOME/.config/keylatch"
 chmod 700 "$HOME/.config/keylatch"
 printf '{"version": 1, "backend": "file", "allow_insecure_file_kek": true}\n' >"$HOME/.config/keylatch/config.json"
 chmod 600 "$HOME/.config/keylatch/config.json"
+export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
 
 echo "== keylatch setup --non-interactive --broker=auto"
 if "$kl" setup --non-interactive --broker=auto >"$work/setup.out" 2>"$work/setup.err"; then
@@ -52,7 +53,7 @@ echo "== keylatch setup --non-interactive --broker=yes"
 if "$kl" setup --non-interactive --broker=yes >"$work/yes.out" 2>"$work/yes.err"; then
   fail "setup --broker=yes succeeded without systemd"
 fi
-expect "$work/yes.err" "the system broker needs systemd"
+expect "$work/yes.err" "The system broker needs systemd"
 
 echo "== keylatch setup broker"
 if "$kl" setup broker >"$work/install.out" 2>"$work/install.err"; then

@@ -140,3 +140,17 @@ func AuditID(key []byte, id string) string {
 	mac.Write([]byte(id))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
+
+// SessionSpan returns how long a new session first lives and the most it may
+// ever live: a fixed ttl, or lease renewed up to maxLifetime when lease is set.
+// A positive limit caps both.
+func SessionSpan(ttl, lease, maxLifetime, limit time.Duration) (initial, lifetime time.Duration) {
+	initial, lifetime = ttl, ttl
+	if lease > 0 {
+		initial, lifetime = lease, maxLifetime
+	}
+	if limit > 0 {
+		initial, lifetime = min(initial, limit), min(lifetime, limit)
+	}
+	return initial, lifetime
+}

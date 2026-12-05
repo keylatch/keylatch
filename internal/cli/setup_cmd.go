@@ -115,7 +115,10 @@ type setupResult struct {
 	Doctor   *setupDoctorSummary    `json:"doctor,omitempty"`
 	Warnings []string               `json:"warnings,omitempty"`
 	Try      string                 `json:"try,omitempty"`
-	Error    *onboarding.ErrorCopy  `json:"error,omitempty"`
+	// Allow is the command that lets commands you run yourself use the
+	// connection, when the default policy refuses them. It needs a terminal.
+	Allow string                `json:"allow,omitempty"`
+	Error *onboarding.ErrorCopy `json:"error,omitempty"`
 }
 
 // setupDoctorSummary is the doctor verdict setup ends with.
@@ -207,7 +210,7 @@ func (r *setupRun) confirm(prompt string) (bool, error) {
 	return false, nil
 }
 
-// setupDefaultEnv describes this machine to the flow.
+// setupEnv describes this machine to the flow.
 var setupEnv = func() onboarding.Env {
 	return onboarding.Env{
 		Path:           onboarding.PathCLI,
@@ -239,29 +242,50 @@ that is already done shows as done and is not asked again.
 Unattended use: each prompt has a flag with the same choices. --yes accepts the
 default of every prompt and never asks; the other flags answer one prompt each.
 Without --yes, --non-interactive runs only the steps whose flags are given. The
-vault is always needed: pass --vault, or have one set up already.
+vault is always needed: pass --vault, or have one set up already. With --yes and
+no --vault the vault is the OS keychain: an unattended run never picks a
+password manager for you.
 
-  keylatch setup --vault keychain --connect openrouter --agents claude-code --broker=no --yes
+  keylatch setup --vault keychain --connect openrouter --from-env --agents claude-code --broker=no --yes
+
+An unattended run never changes a vault that is already set up, nor the
+Bitwarden server or organization, unless you pass --force; inside an AI session
+it never does. It installs each agent's guard and read denies but does not write
+the shell alias or the wrapper: run keylatch setup agent <name> for that.
 
 --yes prints the test command and does not run it, because it makes a network
-request to the provider; run the printed command yourself. A run that never
-prompts writes a JSON result as the last line of stderr.
+request to the provider; run the printed command yourself. When the default
+policy would refuse that command, the result also holds "allow", the command
+that permits it; it asks for your presence, so run it in a terminal. An
+interactive run offers it, with No as the default.
+
+A run that never prompts writes one JSON object as the last line of stderr and
+nothing to stdout:
+
+  {"ok":true,"vault":"keychain","policy":"created","steps":[{"id":"vault","status":"done",...}],
+   "doctor":{"ok":true,"fail":0,"warn":0},"try":"keylatch run <connection> -- ...",
+   "allow":"keylatch policy allow <connection> --as host --runtime gateway","warnings":[...]}
+
+On a failure "error" holds the code, a message and
+the "next" command to run. "vault" names the vault in use, "doctor" appears when
+the check ran, and "try" and "allow" appear when there is a command to run.
 
 --broker=yes installs the system broker without asking, --broker=no skips it and
 --broker=auto (the default) asks a person and otherwise prints the command to
-run later. sudo asks for your password, so --broker=yes needs a terminal and
-refuses to run from an AI session. Where the broker cannot run (Linux without
-systemd, WSL 2), setup says why and finishes in in-user mode.
+run later. ` + onboarding.BrokerSudoNote + ` --broker=yes needs a terminal and refuses to run from an AI
+session. Where the broker cannot run (Linux without systemd, WSL 2), setup says
+why and finishes in in-user mode.
 
-A secret for --connect comes from --from-env (the provider's environment
-variable) or --stdin-field name=value, never from the command line of the
-provider command.
+A secret for --connect comes from --from-env (the provider's own environment
+variable, such as OPENAI_API_KEY) or --stdin-field <name>=@- with the key piped
+in on standard input. --stdin-field <name>=<value> also works, but the value is
+then visible to other processes on the machine, and setup warns about it.
 
 Exit codes:
   0  success
-  1  user error (missing answer, invalid input)
-  2  security block (AI session detected)
-  5  operation failed (vault, provider or check)`,
+  1  user error (missing answer, invalid flag, key not found)
+  2  security block (AI session, or a vault change from one)
+  5  operation failed (vault, provider, agents or check)`,
 		RunE: runSetup,
 	}
 	cmd.Flags().Bool("force", false, "re-run every step even if it is already done")
@@ -272,8 +296,8 @@ Exit codes:
 	cmd.Flags().String("broker", setupBrokerAuto, "install the system broker: auto (ask; without a prompt, print the command), yes or no")
 	cmd.PreRunE = validateSetupBrokerFlag
 	cmd.Flags().Bool("non-interactive", false, "fail instead of prompting when required fields are missing")
-	cmd.Flags().Bool("from-env", false, "read field values from KEYLATCH_<FIELD_NAME> environment variables")
-	cmd.Flags().StringArray("stdin-field", nil, "supply a field value as key=value (may be repeated)")
+	cmd.Flags().Bool("from-env", false, "read the key from the provider's own environment variable (for example OPENAI_API_KEY)")
+	cmd.Flags().StringArray("stdin-field", nil, "supply a field as <name>=@- (the value is read from standard input) or <name>=<value> (visible to other processes)")
 	cmd.Flags().Bool("advanced", false, "also name the vaults that setup vault can set up")
 	cmd.Flags().Bool("no-daemon-start", false, "skip gateway start (useful in CI or restricted environments)")
 	cmd.Flags().String("config", "", "path to keylatch.yaml config file")
@@ -312,11 +336,13 @@ func runSetup(c *cobra.Command, _ []string) error {
 	if err := checkSetupFlags(c, o); err != nil {
 		return err
 	}
-	env := setupEnv()
-	r := &setupRun{c: c, o: o, out: c.ErrOrStderr()}
-	if o.interactive {
-		r.out = c.OutOrStdout()
+	if !o.interactive {
+		// A script reads the result on stderr; stdout stays empty, including what
+		// the commands setup runs write.
+		c.SetOut(c.ErrOrStderr())
 	}
+	env := setupEnv()
+	r := &setupRun{c: c, o: o, out: c.OutOrStdout()}
 	flow, err := onboarding.New(env, onboarding.ProbeFunc(func(id onboarding.StepID) onboarding.Observation { return r.observe(id) }))
 	if err != nil {
 		return withExitCode(exitcode.OperationFailed, onboarding.ErrSetupFlag.With(err))
@@ -331,7 +357,7 @@ func checkSetupFlags(c *cobra.Command, o setupOpts) error {
 		return withExitCode(exitcode.UserError, onboarding.ErrSetupFlag.With(fmt.Errorf(format, args...)))
 	}
 	if o.vault != "" && !isVaultID(o.vault) {
-		return withExitCode(exitcode.UserError, onboarding.ErrVaultUnknown.With(fmt.Errorf("--vault %q", o.vault)))
+		return withExitCode(exitcode.UserError, onboarding.ErrVaultUnknown.With(fmt.Errorf("--vault %s", shown(o.vault))))
 	}
 	server, _ := c.Flags().GetString("server")
 	org, _ := c.Flags().GetString("organization-id")
@@ -368,7 +394,7 @@ func (r *setupRun) run() error {
 	brokerSet := r.c.Flags().Changed("broker")
 	var failure error
 	for _, id := range onboarding.Steps() {
-		st := r.stateOf(id)
+		st := r.flow.StateOf(id)
 		text := r.flow.Text(id)
 		switch {
 		case st.Status == onboarding.StatusNotApplicable:
@@ -392,15 +418,6 @@ func (r *setupRun) run() error {
 	return r.finish(failure)
 }
 
-func (r *setupRun) stateOf(id onboarding.StepID) onboarding.StepState {
-	for _, s := range r.flow.State() {
-		if s.ID == id {
-			return s
-		}
-	}
-	return onboarding.StepState{ID: id}
-}
-
 func (r *setupRun) step(id onboarding.StepID) error {
 	switch id {
 	case onboarding.StepVault:
@@ -420,10 +437,15 @@ func (r *setupRun) step(id onboarding.StepID) error {
 }
 
 // finish prints the closing summary and, for a run that never prompts, the
-// JSON result. It returns the failure the run stopped with.
+// JSON result as the last line of stderr. It returns the failure the run
+// stopped with, carrying its exit code; a run that never prompts has already
+// said everything in the result, so its error prints nothing more.
 func (r *setupRun) finish(failure error) error {
 	r.result.OK = failure == nil
 	r.result.Steps = r.flow.State()
+	if r.result.Vault == "" {
+		r.result.Vault = vaultOfBackend(configuredBackend(r.c))
+	}
 	if failure != nil {
 		var n *onboarding.NextStepError
 		if !errors.As(failure, &n) {
@@ -435,20 +457,50 @@ func (r *setupRun) finish(failure error) error {
 	if !r.o.interactive {
 		b, _ := json.Marshal(r.result)
 		fmt.Fprintln(r.c.ErrOrStderr(), string(b))
-		return failure
+		if failure != nil {
+			return &CLIError{Class: "SetupFailed", Code: setupExitCode(failure), Message: failure.Error(), Quiet: true, Cause: failure}
+		}
+		return nil
 	}
 	if failure == nil {
 		r.say("")
 		r.say("You're set up! Docs: %s", docsURL)
+		return nil
 	}
-	return failure
+	return withExitCode(setupExitCode(failure), failure)
+}
+
+// setupExitCode is the exit code of a failed run: the code the error already
+// carries, 1 for a missing or invalid answer, 5 for an operation that failed.
+func setupExitCode(err error) int {
+	var ce *CLIError
+	var cd *codedError
+	var rp *reportedError
+	switch {
+	case errors.As(err, &ce):
+		return ce.Code
+	case errors.As(err, &cd):
+		return cd.code
+	case errors.As(err, &rp):
+		return rp.code
+	}
+	var n *onboarding.NextStepError
+	if errors.As(err, &n) {
+		switch n.Code {
+		case onboarding.ErrInputRequired.Code, onboarding.ErrSetupFlag.Code, onboarding.ErrVaultUnknown.Code, onboarding.ErrConnectKeyMissing.Code, onboarding.ErrVaultChangeForce.Code:
+			return exitcode.UserError
+		case onboarding.ErrAgentSession.Code, onboarding.ErrVaultChangeBlocked.Code:
+			return exitcode.SecurityBlock
+		}
+	}
+	return exitcode.OperationFailed
 }
 
 // observe is the probe: it reads the machine to say which steps are done.
 func (r *setupRun) observe(id onboarding.StepID) onboarding.Observation {
 	switch id {
 	case onboarding.StepVault:
-		return observeVault(r.c)
+		return observeVault(r.c, r.o.vault)
 	case onboarding.StepConnect:
 		// A provider named with --connect is done when that one exists; without
 		// the flag any connection means the step is done.
@@ -461,7 +513,7 @@ func (r *setupRun) observe(id onboarding.StepID) onboarding.Observation {
 			return onboarding.Observation{Status: onboarding.StatusDone}
 		}
 	case onboarding.StepAgents:
-		if len(installedAgents()) > 0 {
+		if agentsDone(r.o.agents, installedAgents()) {
 			return onboarding.Observation{Status: onboarding.StatusDone}
 		}
 	}
@@ -490,7 +542,7 @@ func splitNamespaceFlags(values []string) (defaultNS string, mapping map[string]
 	return defaultNS, mapping, nil
 }
 
-// applySetupOptions stores the options a headless setup was given: the vault
+// applySetupOptions stores the options setup was given: the vault
 // server, organization and namespace-to-collection map for Bitwarden, and the
 // default namespace.
 func applySetupOptions(c *cobra.Command, selectedBackend, server, orgID, namespace string, mapping map[string]string) error {
@@ -546,19 +598,14 @@ func ResolveStdinFields(stdinFields []string) (map[string]string, error) {
 	return out, nil
 }
 
-// setupStep1DetectPlatform handles [1/5] — detect OS and recommend the best backend.
-// Returns the recommended backend slug.
-//
-// On resume (an existing config already names a backend), the OS
-// recommendation is not returned here — recommending a different backend
-// than what's configured is exactly what lets Enter-through resume silently
-// switch backends and orphan stored secrets. The OS recommendation is only
-// for fresh installs; setupStep2BackendSetup independently re-checks the
-// configured backend and gates any switch behind an explicit confirmation.
+// setupUnlockBW asks for the Bitwarden master password at the terminal, unlocks
+// the vault and keeps the session sealed for its default lifetime.
 func setupUnlockBW(c *cobra.Command, ctx context.Context, env llmcontext.Lookup) error {
 	cfg := loadCLIConfig(c)
 	cfg.Backend = "bw"
 	dispatch.ClearCached()
+	// The unlocked instance is for this call only; later store calls select afresh.
+	defer dispatch.ClearCached()
 
 	b, err := dispatch.Select(ctx, cfg, env)
 	if err != nil {
@@ -635,11 +682,9 @@ func checkOPAuthReady(ctx context.Context, env llmcontext.Lookup) error {
 //     failure involved I/O flakiness a second read could fail for the same
 //     reason a case-2 caller would need to abort for anyway.
 //
-// This is the write-path helper (persist*/setupStep* call sites that need
-// graceful degradation instead of silent data loss). setupStep1DetectPlatform
-// and setupStep2BackendSetup's resume detection use the same classification
-// via loadConfiguredBackend so a case-2 read failure can't silently look
-// like "no existing config" and skip the switch-confirmation gate.
+// This is the write-path helper: callers that need graceful degradation
+// instead of silent data loss use it, so a case-2 read failure can never look
+// like "no existing config".
 func loadConfigOrWarn(c *cobra.Command, cfgPath string) (config.Config, error) {
 	data, readErr := os.ReadFile(cfgPath)
 	if readErr != nil {
@@ -673,13 +718,15 @@ func loadConfigOrWarn(c *cobra.Command, cfgPath string) (config.Config, error) {
 	return config.Default(), nil
 }
 
-// setupPromptBasicBackend shows the supported password managers. An empty
+// The process lister the gateway start uses to tell a live gateway from a
+// recycled process id.
 var (
 	setupGatewayPSRunner kexec.CommandRunner = kexec.DefaultRunner
 	setupGatewayPSBin                        = kexec.Resolve("ps")
 )
 
-// setupStep3SpawnDaemon handles [3/5] — initialise and start the gateway.
+// setupStep3SpawnDaemon initialises and starts the gateway for the check step.
+// It returns why the gateway did not start, or nil when it is running.
 //
 // On a resumed setup where the gateway is already running, shelling out
 // to `gateway up --detach` anyway makes the child's expected "already
@@ -696,7 +743,7 @@ var (
 // "skip" here (inconclusive fails safe), but a confirmed
 // mismatch means the pid is stale, so setup removes it and proceeds to
 // actually start the gateway instead of silently doing nothing.
-func setupStep3SpawnDaemon(c *cobra.Command) {
+func setupStep3SpawnDaemon(c *cobra.Command) error {
 	fmt.Fprintln(c.OutOrStdout(), "Starting the gateway...")
 	fmt.Fprintln(c.OutOrStdout())
 
@@ -717,7 +764,7 @@ func setupStep3SpawnDaemon(c *cobra.Command) {
 			fmt.Fprintf(c.OutOrStdout(), "  (%s)\n", note)
 		}
 		fmt.Fprintln(c.OutOrStdout())
-		return
+		return nil
 	case gatewayUpProceed:
 		if note != "" {
 			fmt.Fprintf(c.OutOrStdout(), "  Stale gateway pid detected: %s\n", note)
@@ -736,14 +783,16 @@ func setupStep3SpawnDaemon(c *cobra.Command) {
 		fmt.Fprintf(c.ErrOrStderr(), "  gateway up: %v\n", err)
 		fmt.Fprintln(c.ErrOrStderr(), "  You can retry later with: keylatch gateway up --detach")
 		fmt.Fprintln(c.OutOrStdout())
-		return
+		return err
 	}
 	fmt.Fprintln(c.OutOrStdout(), "  Gateway ready.")
 
 	fmt.Fprintln(c.OutOrStdout())
+	return nil
 }
 
-// setupStep4ConnectProvider handles [4/5] — interactive provider picker.
+// ensureDefaultPolicy writes the default-deny policy when the machine has
+// neither a rules file nor policy documents. It reports whether it wrote one.
 func ensureDefaultPolicy() (created bool, err error) {
 	env := llmcontext.DefaultLookup
 	policyPath, policyDir := paths.Policy(env), paths.PolicyDir(env)
@@ -758,9 +807,6 @@ func ensureDefaultPolicy() (created bool, err error) {
 	_, err = installPolicyDocuments(policyPath, policyDir)
 	return err == nil, err
 }
-
-// setupSafeDefaults applies the defaults every set-up machine should have and
-// ends with the doctor report.
 
 // readLine reads a single line from stdin using the shared scanner.
 // The scanner is initialised lazily on first call via sync.Once so that tests

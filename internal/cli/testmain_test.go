@@ -40,7 +40,10 @@ func TestMain(m *testing.M) {
 		}
 	}
 	// No test depends on the machine's OS keychain; the ones about it install their own probe.
-	bootstrap.ProbeOSKeychain = func(context.Context) error { return errors.New("no OS keychain in this test run") }
+	// KEYLATCH_TEST_OS_KEYSTORE=1 keeps the real probe for the one test that runs against a keychain.
+	if os.Getenv("KEYLATCH_TEST_OS_KEYSTORE") == "" {
+		bootstrap.ProbeOSKeychain = func(context.Context) error { return errors.New("no OS keychain in this test run") }
+	}
 	managed, err := os.MkdirTemp("", "managed-settings")
 	if err != nil {
 		panic(err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -162,5 +163,27 @@ func (r *setupRun) setupAgent(d harness.Descriptor) error {
 	if err := delegate(r.c, newAgentInstallCmd(), []string{d.ID}); err != nil {
 		return err
 	}
-	return offerAgentLauncherAs(r.c, d, false, !r.o.interactive)
+	if r.o.interactive {
+		return offerAgentLauncher(r.c, d, false)
+	}
+	// Writing a shell alias or a wrapper on PATH changes what runs when you type
+	// the harness name: a person decides that, so an unattended run prints the
+	// command instead.
+	r.say(onboarding.LauncherLater, d.Name, d.ID)
+	return nil
+}
+
+// agentsDone reports whether the agents step has nothing left to do: every
+// harness named with --agents has the guard, or, without --agents, any does.
+func agentsDone(named, installed []string) bool {
+	if len(named) == 0 {
+		return len(installed) > 0
+	}
+	for _, n := range named {
+		d, ok := harness.Resolve(n)
+		if !ok || !slices.Contains(installed, d.ID) {
+			return false
+		}
+	}
+	return true
 }

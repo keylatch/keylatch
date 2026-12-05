@@ -125,8 +125,11 @@ func TestSelectRules(t *testing.T) {
 	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(bound(registry.RuntimeGateway), runtime.Served{}), "slots are not served without a daemon")
 	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(bound(registry.RuntimeGateway), daemon), "slots select placeholder when served")
 	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(bound(registry.RuntimePlaceholder), runtime.Served{}), "a template that prefers placeholder selects it")
-	assert.Equal(t, runtime.RuntimeMinted, runtime.Select(bound(registry.RuntimeMinted), runtime.Served{}), "a minted template on its own is minted")
-	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(bound(registry.RuntimeMinted), daemon), "a daemon mints inside the placeholder session")
+	minting := bound(registry.RuntimeMinted)
+	minting.MintedFields = []string{"token"}
+	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(minting, runtime.Served{}), "a minted credential is only served through placeholders")
+	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(minting, daemon), "a daemon mints inside the placeholder session")
+	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(registry.ConnectionTemplate{RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeMinted}}, daemon), "minted is never selected on its own")
 	assert.Equal(t, runtime.RuntimeAdapter, runtime.Select(adapterOnly, daemon), "an adapter binding without slots selects the adapter")
 	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(adapterOnly, runtime.Served{}))
 	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(registry.ConnectionTemplate{}, daemon), "nothing bound is the gateway")

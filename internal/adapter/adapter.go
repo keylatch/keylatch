@@ -74,6 +74,9 @@ type OpenRequest struct {
 	User string
 	// Database is used when the client names none.
 	Database string
+	// MaxLifetime caps this session below the Manager's lifetime; zero leaves
+	// the Manager's.
+	MaxLifetime time.Duration
 }
 
 // Manager opens and tracks sessions.
@@ -184,10 +187,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		target: target, user: user, database: req.Database, cfg: m.cfg, onEnd: m.forget,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	initial, lifetime := m.cfg.TTL, m.cfg.TTL
-	if m.cfg.Lease > 0 {
-		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
-	}
+	initial, lifetime := placeholder.SessionSpan(m.cfg.TTL, m.cfg.Lease, m.cfg.MaxLifetime, req.MaxLifetime)
 	now := time.Now()
 	s.expires, s.ceiling = now.Add(initial), now.Add(lifetime)
 	field := ad.Field

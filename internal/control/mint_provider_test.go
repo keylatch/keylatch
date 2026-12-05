@@ -34,6 +34,7 @@ import (
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/placeholder"
+	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/policy/mint"
 	"github.com/keylatch/keylatch/internal/providermint"
 	"github.com/keylatch/keylatch/internal/registry"
@@ -57,6 +58,9 @@ type mintedSpec struct {
 	hosts []string
 	// lease, when set, makes sessions end that long after their last renewal.
 	lease time.Duration
+	// decide and approve, when set, are the daemon's policy engine and approver.
+	decide  func(context.Context, enforce.Request) enforce.Decision
+	approve Approver
 }
 
 // standIn is a provider that issues tokens for the daemon to mint.
@@ -230,6 +234,7 @@ func startMintedDaemon(t *testing.T, spec mintedSpec) *mintedFixture {
 	f.env = map[string]string{"KEYLATCH_CONFIG_DIR": dir + "/state", "KEYLATCH_SOCKET": dir + "/s/k.sock"}
 	startServer(t, f.env, Config{
 		Env: lookupOf(f.env), Binary: "/bin/true", Placeholders: f.mgr, Audit: f.audit,
+		Decide: spec.decide, Approve: spec.approve,
 		// The wire request carries no provider scope, so the opener reads one from
 		// the request's permissions to let a test ask for more than the policy
 		// allows. The daemon's own opener passes none and mints the policy's.

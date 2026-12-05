@@ -18,6 +18,7 @@ import (
 	"github.com/keylatch/keylatch/internal/doctor"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/onboarding"
+	"github.com/keylatch/keylatch/internal/policy/enforce"
 )
 
 func cbLoadConfig(t *testing.T, cfgDir string) config.Config {
@@ -57,21 +58,42 @@ type setupStubs struct {
 	failures  []doctor.Status
 	rows      []agentRow
 	connected []string
+	detects   []string // the vault each detectVaults call was for, "" for all
+	connCalls int      // how often setup listed the connections
+
+	// hostAllowed is what the policy says about a command you run yourself;
+	// approval makes an allowed request wait for an approval. allowCalls counts
+	// runs of the allow command, and allowErr is what it fails with.
+	hostAllowed, approval bool
+	allowCalls            int
+	allowErr              error
 }
 
 func stubSetup(t *testing.T, vs vaultState) *setupStubs {
 	t.Helper()
 	cbIsolate(t)
-	s := &setupStubs{}
+	s := &setupStubs{hostAllowed: true}
 	withOSKeychain(t, vs.KeychainErr)
 	oldDetect, oldConns, oldSelf, oldDoctor, oldRows := detectVaults, setupConnections, setupRunSelf, setupDoctor, setupAgentRows
-	oldBroker := setupBrokerHost
+	oldBroker, oldDecide, oldAllow, oldLauncher := setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck
 	t.Cleanup(func() {
 		detectVaults, setupConnections, setupRunSelf, setupDoctor, setupAgentRows = oldDetect, oldConns, oldSelf, oldDoctor, oldRows
-		setupBrokerHost = oldBroker
+		setupBrokerHost, setupHostDecision, setupAllowHost, launcherCheck = oldBroker, oldDecide, oldAllow, oldLauncher
 	})
-	detectVaults = func(*cobra.Command) vaultState { return vs }
-	setupConnections = func(*cobra.Command) []string { return s.connected }
+	detectVaults = func(_ *cobra.Command, only string) vaultState { s.detects = append(s.detects, only); return vs }
+	setupConnections = func(*cobra.Command) []string { s.connCalls++; return s.connected }
+	setupHostDecision = func(context.Context, string, string) enforce.Decision {
+		return enforce.Decision{Allow: s.hostAllowed, ApprovalRequired: s.approval}
+	}
+	setupAllowHost = func(*cobra.Command, string, string) error {
+		s.allowCalls++
+		if s.allowErr == nil {
+			s.hostAllowed = true
+		}
+		return s.allowErr
+	}
+	// Test binaries and fake harnesses live in temporary directories.
+	launcherCheck = func(...string) string { return "" }
 	setupAgentRows = func() []agentRow { return s.rows }
 	setupRunSelf = func(_ *cobra.Command, stdin io.Reader, args ...string) error {
 		call := selfCall{args: args}

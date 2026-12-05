@@ -373,3 +373,20 @@ func TestHintsFollowThePublishedAssets(t *testing.T) {
 		})
 	}
 }
+
+func TestStateOfAsksTheProbeAboutOneStepOnly(t *testing.T) {
+	var asked []StepID
+	f, err := New(Env{Path: PathCLI, GOOS: "linux"}, ProbeFunc(func(id StepID) Observation {
+		asked = append(asked, id)
+		return Observation{Status: StatusDone}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.StateOf(StepConnect); got.ID != StepConnect || got.Status != StatusDone {
+		t.Fatalf("StateOf = %+v", got)
+	}
+	if len(asked) != 1 || asked[0] != StepConnect {
+		t.Fatalf("the probe was asked %v, want only connect", asked)
+	}
+}

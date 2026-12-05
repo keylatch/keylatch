@@ -19,12 +19,14 @@ func TestSetupConnect_NonInteractive(t *testing.T) {
 		selfErr   error
 		wantArgs  []string
 		wantStdin string
+		noEnv     bool
 		code      string
 	}{
 		{name: "key from one --stdin-field", args: []string{"--connect", "openrouter", "--stdin-field", "api_key=placeholder-value"},
 			wantArgs: []string{"connection", "add", "openrouter", "--non-interactive", "-f", "api_key=@-"}, wantStdin: "placeholder-value"},
 		{name: "key from the environment", args: []string{"--connect", "openrouter", "--from-env"},
 			wantArgs: []string{"connection", "add", "openrouter", "--non-interactive", "--from-env"}},
+		{name: "the environment lacks the key", args: []string{"--connect", "openrouter", "--from-env"}, noEnv: true, code: "connect_key_missing"},
 		{name: "no source for the key", args: []string{"--connect", "openrouter"}, code: "input_required"},
 		{name: "several stdin fields", args: []string{"--connect", "openrouter", "--stdin-field", "a=1", "--stdin-field", "b=2"}, code: "setup_flag"},
 		{name: "unknown provider", args: []string{"--connect", "no-such-provider", "--from-env"}, code: "provider_unknown"},
@@ -37,6 +39,9 @@ func TestSetupConnect_NonInteractive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := stubSetup(t, readyOP)
 			s.selfErr, s.connected = tc.selfErr, tc.connected
+			if !tc.noEnv {
+				t.Setenv("OPENROUTER_API_KEY", "placeholder-value")
+			}
 			args := append([]string{"setup", "--non-interactive", "--broker=no", "--vault", "1password"}, tc.args...)
 			_, stderr, err := cbRun(t, args...)
 			if tc.code != "" {
