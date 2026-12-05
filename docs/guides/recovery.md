@@ -40,7 +40,7 @@ Policy, grants and the other settings a backup holds are recoverable, because `k
    sudo keylatch broker uninstall --purge
    ```
 
-   For a script, add `--yes`; it is refused in an AI session. On Windows the purge also deletes the CNG key `KeylatchDeviceRoot` that sealed the old root, so the new install starts with a key of its own, and it names any account whose AppContainer profiles it could not reach because that account is not signed in.
+   For a script, add `--yes`; it is refused in an AI session. On Windows the purge also deletes the CNG key `KeylatchDeviceRoot` that sealed the old root (a key from an install older than this version is reported as kept, with the manual step to delete it from a SYSTEM shell; the new install then reuses the name, so delete it before installing), and it names any account whose AppContainer profiles it could not reach because that account is not signed in.
 
    On a new machine there is nothing to remove: skip this step.
 

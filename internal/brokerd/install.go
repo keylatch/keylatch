@@ -238,6 +238,8 @@ type PurgeResult struct {
 type purger struct {
 	out io.Writer
 	res PurgeResult
+	// rootKeyKept is set when the Windows device root key was left for a manual step.
+	rootKeyKept bool
 }
 
 func (p *purger) record(kind, name, status, detail string, err error) {

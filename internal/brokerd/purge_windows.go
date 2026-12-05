@@ -1,12 +1,12 @@
 //go:build windows
 
+//nolint:gosec // G103, G115: every unsafe pointer and status conversion here is an argument or result of a userenv or ncrypt call.
 package brokerd
 
 import (
 	"errors"
 	"fmt"
 	"regexp"
-	"runtime"
 	"strings"
 	"unsafe"
 
@@ -175,93 +175,27 @@ func (windowsNative) RootKeyExists() (bool, error) {
 	return true, nil
 }
 
-// DeleteRootKey deletes the device root's key. Its access list names SYSTEM and
-// the service only, so when this account is refused the call is made again as
-// SYSTEM, with a token taken from winlogon.exe; an elevated administrator holds
-// the privilege that takes.
+// DeleteRootKey deletes the device root's key as the account running the purge.
+// Keys made by an install from before administrators were given the right to
+// delete them refuse it: that is ErrRootKeyRefused, and nothing tries harder.
 func (windowsNative) DeleteRootKey() error {
-	err := deleteRootKey()
-	if errors.Is(err, errRootKeyDenied) {
-		return asSystem(deleteRootKey)
-	}
-	return err
-}
-
-func deleteRootKey() error {
 	prov, key, err := openRootKey()
+	if errors.Is(err, errRootKeyDenied) {
+		return ErrRootKeyRefused
+	}
 	if err != nil || key == 0 {
 		return err
 	}
 	defer func() { _, _, _ = cngFreeObject.Call(prov) }()
 	// A deleted key's handle is freed by the call.
-	if r, _, _ := cngDeleteKey.Call(key, 0); r != 0 {
+	r, _, _ := cngDeleteKey.Call(key, 0)
+	switch uint32(r) {
+	case 0:
+		return nil
+	case cngPermission, cngAccessDenied:
 		_, _, _ = cngFreeObject.Call(key)
-		return fmt.Errorf("NCryptDeleteKey: status %#x", uint32(r))
+		return ErrRootKeyRefused
 	}
-	return nil
-}
-
-// asSystem runs fn on this thread with the identity of SYSTEM.
-func asSystem(fn func() error) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := enablePrivilege("SeDebugPrivilege"); err != nil {
-		return fmt.Errorf("become SYSTEM: %w", err)
-	}
-	tok, err := systemToken()
-	if err != nil {
-		return fmt.Errorf("become SYSTEM: %w", err)
-	}
-	defer func() { _ = tok.Close() }()
-	if err := windows.SetThreadToken(nil, tok); err != nil {
-		return fmt.Errorf("become SYSTEM: %w", err)
-	}
-	defer func() { _ = windows.RevertToSelf() }()
-	return fn()
-}
-
-func enablePrivilege(name string) error {
-	var tok windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
-		return err
-	}
-	defer func() { _ = tok.Close() }()
-	var luid windows.LUID
-	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
-		return err
-	}
-	tp := windows.Tokenprivileges{PrivilegeCount: 1}
-	tp.Privileges[0] = windows.LUIDAndAttributes{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}
-	return windows.AdjustTokenPrivileges(tok, false, &tp, 0, nil, nil)
-}
-
-// systemToken duplicates the token of winlogon.exe, which runs as SYSTEM, as an
-// impersonation token.
-func systemToken() (windows.Token, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseHandle(snap) //nolint:errcheck // nothing to do about a failed close
-	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
-	for err := windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		if !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "winlogon.exe") {
-			continue
-		}
-		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID)
-		if err != nil {
-			return 0, err
-		}
-		defer windows.CloseHandle(h) //nolint:errcheck // nothing to do about a failed close
-		var tok, dup windows.Token
-		if err := windows.OpenProcessToken(h, windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &tok); err != nil {
-			return 0, err
-		}
-		defer func() { _ = tok.Close() }()
-		if err := windows.DuplicateTokenEx(tok, windows.TOKEN_IMPERSONATE|windows.TOKEN_QUERY, nil, windows.SecurityImpersonation, windows.TokenImpersonation, &dup); err != nil {
-			return 0, err
-		}
-		return dup, nil
-	}
-	return 0, errors.New("winlogon.exe is not running")
+	_, _, _ = cngFreeObject.Call(key)
+	return fmt.Errorf("NCryptDeleteKey: status %#x", uint32(r))
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -336,9 +337,15 @@ type WinNative interface {
 	DeleteAppContainer(AppContainerEntry) (how string, err error)
 	// RootKeyExists reports whether the CNG key of the device root exists.
 	RootKeyExists() (bool, error)
-	// DeleteRootKey deletes the CNG key of the device root.
+	// DeleteRootKey deletes the CNG key of the device root as the calling account,
+	// and returns ErrRootKeyRefused when the key's access list does not allow it.
 	DeleteRootKey() error
 }
+
+// ErrRootKeyRefused means the device root's CNG key does not let the account
+// that is purging delete it, as with a key made before administrators were
+// given that right.
+var ErrRootKeyRefused = errors.New("the key's access list does not let this account delete it")
 
 // winSystem32 is a program of the system's own directory, by its path.
 func winSystem32(name string) string { return filepath.Join(systemDirectory(), name) }
@@ -508,7 +515,12 @@ wait:
 		}
 		p.record("state", d, PurgeRemoved, "", in.removeTree(ctx, d))
 	}
-	return p.finish(in.Leftovers(ctx))
+	left, err := in.Leftovers(ctx)
+	if p.rootKeyKept {
+		// Reported as kept with its manual step, not a failure of the purge.
+		left = slices.DeleteFunc(left, func(l Leftover) bool { return l.Kind == rootKeyKind })
+	}
+	return p.finish(left, err)
 }
 
 // purgeNative removes the AppContainer profiles and the device root key.
@@ -534,9 +546,18 @@ func (in *WindowsInstaller) purgeNative(p *purger) {
 	case !exists:
 		p.record(rootKeyKind, windowsRootKeyName, PurgeMissing, "", nil)
 	default:
-		p.record(rootKeyKind, windowsRootKeyName, PurgeRemoved, "", in.Native.DeleteRootKey())
+		switch err := in.Native.DeleteRootKey(); {
+		case errors.Is(err, ErrRootKeyRefused):
+			p.rootKeyKept = true
+			p.record(rootKeyKind, windowsRootKeyName, PurgeKept, rootKeyManualStep, nil)
+		default:
+			p.record(rootKeyKind, windowsRootKeyName, PurgeRemoved, "", err)
+		}
 	}
 }
+
+// rootKeyManualStep is what to do with a key this purge may not delete.
+const rootKeyManualStep = `not deleted: its access list was set by an install from before administrators could delete it. It opens nothing once the sealed root is gone. To remove it, delete the machine key ` + windowsRootKeyName + ` from a SYSTEM shell, for example: certutil -csp "Microsoft Software Key Storage Provider" -delkey ` + windowsRootKeyName
 
 func (in *WindowsInstaller) outOrDiscard() io.Writer {
 	if in.Out == nil {

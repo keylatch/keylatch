@@ -601,3 +601,21 @@ func TestTheProgramEachServiceRunsIsReadFromItsDefinition(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, on)
 }
+
+func TestWindowsPurgeKeepsAKeyItMayNotDeleteAndSaysWhatToDo(t *testing.T) {
+	fastUnload(t)
+	in, _, native, _ := winHost(t)
+	native.keyErr = ErrRootKeyRefused
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err, "a kept key is reported, not a failure")
+	assert.Empty(t, res.Leftovers)
+	var detail string
+	for _, it := range res.Items {
+		if it.Kind == "device root key" {
+			assert.Equal(t, PurgeKept, it.Status)
+			detail = it.Detail
+		}
+	}
+	assert.Contains(t, detail, "-delkey KeylatchDeviceRoot")
+	assert.True(t, native.key, "nothing tried harder")
+}
