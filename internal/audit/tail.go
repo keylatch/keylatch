@@ -120,6 +120,22 @@ type SinceOpts struct {
 	Outcome Outcome
 }
 
+// Match reports whether e passes the time, agent, provider and outcome filters.
+func (o SinceOpts) Match(e Event) bool {
+	if !o.Since.IsZero() && e.Timestamp.Before(o.Since) {
+		return false
+	}
+	// Agent filter: e.Actor is HMAC'd, so matching raw plaintext is best-effort
+	// (substring match against RuntimeMode provides a usable fallback).
+	if o.Agent != "" && !strings.Contains(e.Actor, o.Agent) && !strings.Contains(e.RuntimeMode, o.Agent) {
+		return false
+	}
+	if o.Provider != "" && !strings.EqualFold(e.Backend, o.Provider) {
+		return false
+	}
+	return o.Outcome == "" || e.Outcome == o.Outcome
+}
+
 // Scan reads all events from the audit log that match opts. The log file is
 // read from the beginning. DEK must be present in the Logger for decryption.
 // Returns the matching events in chronological order.
@@ -146,22 +162,7 @@ func (l *Logger) Scan(opts SinceOpts) ([]Event, error) {
 			continue
 		}
 
-		// Apply time filter.
-		if !opts.Since.IsZero() && e.Timestamp.Before(opts.Since) {
-			continue
-		}
-		// Agent filter: e.Actor is HMAC'd, so matching raw plaintext is best-effort
-		// (substring match against RuntimeMode provides a usable fallback).
-		if opts.Agent != "" && !strings.Contains(e.Actor, opts.Agent) &&
-			!strings.Contains(e.RuntimeMode, opts.Agent) {
-			continue
-		}
-		// Apply provider/backend filter.
-		if opts.Provider != "" && !strings.EqualFold(e.Backend, opts.Provider) {
-			continue
-		}
-		// Apply outcome filter.
-		if opts.Outcome != "" && e.Outcome != opts.Outcome {
+		if !opts.Match(e) {
 			continue
 		}
 		results = append(results, e)

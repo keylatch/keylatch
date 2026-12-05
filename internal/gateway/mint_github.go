@@ -110,7 +110,7 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	emitter := audit.AsEmitter(s.opts.AuditLogger)
+	emitter := emitterOf(s.opts.AuditLogger)
 	if err := audit.Ready(emitter); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit log is not available")
 		return

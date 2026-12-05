@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
@@ -101,6 +102,8 @@ func Run(ctx context.Context, o Options) (runErr error) {
 		return fmt.Errorf("keylatchd: the audit log cannot be opened, and Keylatch does not serve without an audit trail: %w", err)
 	}
 	defer closeAudit(logger, &runErr)
+	auditSeed, _ := h.AuditKeys()
+	defer clear(auditSeed)
 	if err := logger.Anchor(); err != nil {
 		fmt.Fprintf(o.Out, "keylatchd: audit anchor not written to the OS log: %v\n", err)
 	}
@@ -120,10 +123,14 @@ func Run(ctx context.Context, o Options) (runErr error) {
 		Keys:      h,
 		Audit:     audit.AsEmitter(logger),
 		AuditHead: logger.Head,
-		Presence:  presence,
-		Identify:  o.Identify,
-		Allow:     o.Allow,
-		Gateway:   Gateway(logger),
+		AuditScan: func(since time.Time) ([]audit.Event, error) {
+			return logger.Scan(audit.SinceOpts{Since: since})
+		},
+		AuditVerify: func() (audit.ChainReport, error) { return logger.Verify(auditSeed) },
+		Presence:    presence,
+		Identify:    o.Identify,
+		Allow:       o.Allow,
+		Gateway:     Gateway(logger),
 	})
 	if err != nil {
 		return err

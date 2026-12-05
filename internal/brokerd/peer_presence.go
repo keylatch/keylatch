@@ -31,7 +31,7 @@ func (s *Server) peerPresence(uid uint32) func(context.Context, control.Peer, pr
 		defer s.presence.release(uid)
 		err := s.presence.Method.Verify(ctx, subject, string(action), withPeer(summary, subject))
 		if s.presence.outcome(subject.lockKey(), err) {
-			logAuditLoss("presence.decision", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+			logAuditLoss("presence.decision", s.auditFor(uid).Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 				"operation": string(action), "result": "locked", "reason": "locked out for " + LockoutFor.String() + " after declined prompts",
 			}}))
 		}

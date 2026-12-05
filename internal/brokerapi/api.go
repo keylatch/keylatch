@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/audit"
 )
 
 // Op names a broker operation. Every name contains a dot, so none collides
@@ -40,8 +42,13 @@ const (
 	OpSecretExpiry Op = "secret.expiry" //nolint:gosec // G101: an operation name, not a credential
 	// OpConnectionMeta returns one connection's metadata record: what the
 	// connection is and which fields it holds, never a value.
-	OpConnectionMeta  Op = "connection.meta"
-	OpAuditHead       Op = "audit.head"
+	OpConnectionMeta Op = "connection.meta"
+	OpAuditHead      Op = "audit.head"
+	// OpAuditEvents returns the caller's own audit events. OpAuditVerify checks
+	// the broker's audit chain and returns a summary with no events. Neither
+	// needs presence.
+	OpAuditEvents     Op = "audit.events"
+	OpAuditVerify     Op = "audit.verify"
 	OpMigrateImport   Op = "migrate.import"
 	OpMigrateSources  Op = "migrate.import_sources"
 	OpMigrateExport   Op = "migrate.export"
@@ -65,7 +72,7 @@ const (
 
 var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
-	OpSecretSet, OpSecretDelete, OpSecretList, OpSecretExpiry, OpConnectionMeta, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
+	OpSecretSet, OpSecretDelete, OpSecretList, OpSecretExpiry, OpConnectionMeta, OpAuditHead, OpAuditEvents, OpAuditVerify, OpMigrateImport, OpMigrateSources, OpMigrateExport,
 	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
@@ -90,6 +97,10 @@ const (
 	MaxFiles    = 256
 	MaxFileSize = 1 << 20
 	ProofLen    = 32
+	// DefaultAuditEvents and MaxAuditEvents bound the events one audit.events
+	// request returns.
+	DefaultAuditEvents = 50
+	MaxAuditEvents     = 1000
 )
 
 // Privileged reports whether op changes policy, secrets or keys, and so needs a
@@ -151,6 +162,11 @@ type Request struct {
 	Service  *ServiceRequest   `json:"service,omitempty"`
 	Machine  *MachineRequest   `json:"machine,omitempty"`
 	Approval *ApprovalDecision `json:"approval,omitempty"`
+
+	// Limit and Since narrow an audit.events request to the last Limit events
+	// (DefaultAuditEvents when zero) at or after Since.
+	Limit int        `json:"limit,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
 }
 
 // Item is one secret in a migration.
@@ -200,6 +216,14 @@ type Response struct {
 
 	Connection *ConnectionMeta `json:"connection,omitempty"`
 
+	// Events answers audit.events: the caller's own events, oldest first.
+	// EventsTruncated says the answer was cut to fit a frame and omits the
+	// oldest events that matched.
+	Events          []audit.Event `json:"events,omitempty"`
+	EventsTruncated bool          `json:"events_truncated,omitempty"`
+	// AuditVerify answers audit.verify.
+	AuditVerify *AuditVerify `json:"audit_verify,omitempty"`
+
 	// Skew accompanies CodeVersionSkew.
 	Skew *Skew `json:"skew,omitempty"`
 }
@@ -243,6 +267,16 @@ type Entry struct {
 type AuditHead struct {
 	Hash   string `json:"hash"`
 	Events int64  `json:"events"`
+}
+
+// AuditVerify summarises the check of the broker's audit chain: how many lines
+// the log holds, how many verified, and where and why the first bad one fails.
+// It holds no event.
+type AuditVerify struct {
+	TotalLines   int    `json:"total_lines"`
+	Verified     int    `json:"verified"`
+	FirstBadLine int    `json:"first_bad_line,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 // SessionInfo answers a session registration or a ticket check. PID and Start
@@ -310,6 +344,9 @@ func (r Request) Validate() error {
 			return errors.New("oversized signal")
 		}
 	}
+	if (r.Limit != 0 || r.Since != nil) && r.Op != OpAuditEvents {
+		return errors.New("only audit.events takes a limit or a since time")
+	}
 	if len(r.Answer) > 0 && r.Op != OpPresenceBegin {
 		return errors.New("only presence.begin takes an answer")
 	}
@@ -330,6 +367,10 @@ func (r Request) Validate() error {
 	switch r.Op {
 	case OpApprovalList, OpApprovalDecide:
 		return r.validateApproval()
+	case OpAuditEvents:
+		if r.Limit < 0 || r.Limit > MaxAuditEvents {
+			return fmt.Errorf("audit.events returns 1 to %d events", MaxAuditEvents)
+		}
 	case OpPresenceBegin:
 		if r.Target == nil {
 			return errors.New("presence.begin needs a target")

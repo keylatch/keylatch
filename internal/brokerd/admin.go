@@ -139,7 +139,7 @@ func (a *admin) emit(ctx context.Context, action audit.Action, outcome audit.Out
 		extra = map[string]any{}
 	}
 	extra["caller_kind"] = string(res.Kind)
-	return a.s.cfg.Audit.Emit(ctx, audit.Event{Action: action, Outcome: outcome, Extra: extra})
+	return a.p.audit.Emit(ctx, audit.Event{Action: action, Outcome: outcome, Extra: extra})
 }
 
 // dispatch answers one decoded request. A privileged request is served only
@@ -161,6 +161,10 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	switch req.Op {
 	case brokerapi.OpApprovalList:
 		return a.listApprovals(ctx, peer, res)
+	case brokerapi.OpAuditEvents:
+		return a.auditEvents(peer, req)
+	case brokerapi.OpAuditVerify:
+		return a.auditVerify()
 	case brokerapi.OpApprovalDecide:
 		return a.decideApproval(ctx, peer, res, req)
 	case brokerapi.OpStatus:
@@ -297,14 +301,14 @@ func notProven(ctx context.Context, op brokerapi.Op) (brokerapi.Response, bool) 
 func (a *admin) authorize(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) (brokerapi.Response, bool) {
 	action, _ := req.Describe()
 	if !res.MayAskPresence() {
-		logAuditLoss("security.block", a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("security.block", a.p.audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": string(req.Op), "signals": res.Reasons, "caller_kind": string(res.Kind),
 		}}))
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests"+agentSessionHint())), false
 	}
 	if err := a.s.presence.Require(peer.UID, req); err != nil {
 		reason := err.Error()
-		logAuditLoss("presence.decision", a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("presence.decision", a.p.audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"operation": action, "method": a.s.presence.MethodName(), "result": "refused", "digest": req.Digest(), "caller_kind": string(res.Kind), "reason": reason,
 		}}))
 		resp := presenceFailure(err)
