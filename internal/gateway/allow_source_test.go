@@ -132,7 +132,11 @@ func TestParseAllowSources(t *testing.T) {
 }
 
 func serveFromLocal(s *Server, remoteAddr string, local net.Addr, path string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+	return serveMethodFromLocal(s, http.MethodGet, remoteAddr, local, path)
+}
+
+func serveMethodFromLocal(s *Server, method, remoteAddr string, local net.Addr, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://127.0.0.1"+path, nil)
 	req.RemoteAddr = remoteAddr
 	if local != nil {
 		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, local))
@@ -142,7 +146,7 @@ func serveFromLocal(s *Server, remoteAddr string, local net.Addr, path string) *
 	return w
 }
 
-func TestAllowSourceAcceptsASelfConnection(t *testing.T) {
+func TestAllowSourceAcceptsAHealthCheckFromItsOwnAddress(t *testing.T) {
 	s := newSourceTestServer(t, "192.168.122.0/24")
 	tcp := func(ip string) net.Addr { return &net.TCPAddr{IP: net.ParseIP(ip), Port: 8080} }
 	cases := []struct {
@@ -177,6 +181,34 @@ func TestAllowSourceAcceptsASelfConnection(t *testing.T) {
 				t.Fatalf("got %d, want 200", w.Code)
 			}
 		})
+	}
+}
+
+func TestAllowSourceSelfConnectionIsOnlyForTheHealthRoute(t *testing.T) {
+	s := newSourceTestServer(t, "192.168.122.0/24")
+	local := &net.TCPAddr{IP: net.ParseIP("172.18.0.2"), Port: 8080}
+	for _, tc := range []struct {
+		method, path string
+		refused      bool
+	}{
+		{http.MethodGet, "/health", false},
+		{http.MethodHead, "/health", false},
+		{http.MethodPost, "/health", true},
+		{http.MethodDelete, "/health", true},
+		{http.MethodGet, "/health/", true},
+		{http.MethodGet, "/health/raw", true},
+		{http.MethodGet, "/healthz", true},
+		{http.MethodGet, "/", true},
+		{http.MethodGet, "/api/openrouter/chat", true},
+		{http.MethodPost, "/api/openrouter/chat", true},
+	} {
+		w := serveMethodFromLocal(s, tc.method, "172.18.0.2:41000", local, tc.path)
+		if tc.refused && (w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "source_not_allowed")) {
+			t.Errorf("%s %s from itself = %d %s, want 403 source_not_allowed", tc.method, tc.path, w.Code, w.Body.String())
+		}
+		if !tc.refused && w.Code != http.StatusOK {
+			t.Errorf("%s %s from itself = %d, want 200", tc.method, tc.path, w.Code)
+		}
 	}
 }
 
@@ -224,12 +256,24 @@ func TestAllowSourceDoesNotAuditASelfConnection(t *testing.T) {
 		t.Fatalf("self-connection = %d, want 200", w.Code)
 	}
 	if n := denied(); n != 0 {
-		t.Fatalf("a self-connection was audited as a refusal (%d events)", n)
+		t.Fatalf("a health check from itself was audited as a refusal (%d events)", n)
+	}
+	if w := serveFromLocal(s, "172.18.0.2:41000", local, "/api/openrouter/chat"); w.Code != http.StatusForbidden {
+		t.Fatalf("another route from itself = %d, want 403", w.Code)
+	}
+	if n := denied(); n != 1 {
+		t.Fatalf("refusals on record after another route from itself = %d, want 1", n)
+	}
+	if w := serveMethodFromLocal(s, http.MethodPost, "172.18.0.2:41000", local, "/health"); w.Code != http.StatusForbidden {
+		t.Fatalf("POST /health from itself = %d, want 403", w.Code)
+	}
+	if n := denied(); n != 2 {
+		t.Fatalf("refusals on record after POST /health from itself = %d, want 2", n)
 	}
 	if w := serveFromLocal(s, "172.18.0.9:41000", local, "/health"); w.Code != http.StatusForbidden {
 		t.Fatalf("another host = %d, want 403", w.Code)
 	}
-	if n := denied(); n != 1 {
-		t.Fatalf("refusals on record = %d, want 1", n)
+	if n := denied(); n != 3 {
+		t.Fatalf("refusals on record = %d, want 3", n)
 	}
 }

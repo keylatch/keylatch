@@ -58,11 +58,16 @@ func sourceAllowed(prefixes []netip.Prefix, remoteAddr string) bool {
 	return false
 }
 
-// selfConnection reports whether the request came from the machine it arrived
-// on: the peer address is the address of the connection's own local end, as for
-// a health probe run inside the container. An unspecified or missing local
-// address never matches.
-func selfConnection(r *http.Request) bool {
+// selfHealthCheck reports whether r is a health check from the gateway's own
+// address: a GET or HEAD for exactly /health whose peer address is the address
+// of the local end of the connection, as for a probe run inside the container.
+// Any other request from that address, and any request whose local address is
+// unspecified, missing or not an IP, is checked against the prefixes like every
+// other.
+func selfHealthCheck(r *http.Request) bool {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.URL == nil || r.URL.Path != "/health" {
+		return false
+	}
 	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
 	if !ok || local == nil {
 		return false
@@ -94,7 +99,7 @@ func (s *Server) allowSourceMiddleware(next http.Handler, prefixes []netip.Prefi
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !selfConnection(r) && !sourceAllowed(prefixes, r.RemoteAddr) {
+		if !selfHealthCheck(r) && !sourceAllowed(prefixes, r.RemoteAddr) {
 			writeError(w, http.StatusForbidden, "source_not_allowed", "caller address is not allowed")
 			s.logAudit(r.Context(), audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
 				"error": "source_not_allowed",
