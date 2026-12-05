@@ -25,6 +25,10 @@ type ModeEntry struct {
 	Fix           string `json:"fix,omitempty"`    // actionable hint when !Available
 }
 
+// mintedMode is listed for reference only: no connection is served with
+// --runtime minted, so it never counts as a mode that should be available.
+const mintedMode = "minted"
+
 // newModesCmd returns the `keylatch help modes` command.
 // It is a read-only informational command — no side effects.
 //
@@ -42,7 +46,9 @@ func newModesCmd() *cobra.Command {
 For most users: the mode the connection template picks is what you want; --runtime overrides it.
 Use 'keylatch doctor <provider>' for a per-provider recommendation.
 
-Exits non-zero if any preferred mode is unavailable.`,
+Exits non-zero if any mode that can be served is unavailable. minted is
+listed for reference: --runtime minted is refused, and minted credentials are
+served through placeholder sessions.`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			// Determine if the gateway is currently running by checking the PID file.
 			env := llmcontext.DefaultLookup
@@ -74,10 +80,11 @@ Exits non-zero if any preferred mode is unavailable.`,
 					"Non-HTTP protocols and credential helpers (Postgres, MySQL, Redis, git credential, ssh-agent, docker credential); keylatchd authenticates upstream.",
 					"High — the real value never reaches the child",
 					"keylatchd serve", daemonRunning, "keylatchd not running", "keylatchd serve"),
-				entry("minted",
-					"Not served on its own. Minted credentials (GitHub App, GCP, Azure, OAuth refresh) reach the command through placeholder sessions: keylatchd mints and renews the token, and the command holds a placeholder.",
+				entry(mintedMode,
+					"Not served: --runtime minted is refused. Minted credentials (GitHub App, GCP, Azure, OAuth refresh) are served through placeholder sessions: keylatchd mints and renews the token, and the command holds a placeholder.",
 					"High — the real token never reaches the command",
-					"keylatchd serve", daemonRunning, "keylatchd not running", "keylatchd serve"),
+					"keylatchd serve", false, "--runtime minted is refused; minted credentials are served through placeholder sessions",
+					"run without --runtime, or with --runtime placeholder, while keylatchd serve runs"),
 				entry("contained",
 					"The command must stay inside a sandbox (no direct network, host files or other processes); the child holds placeholders keylatchd replaces toward the connection's own hosts; only with --runtime contained, policy and approval.",
 					"High — the real value never reaches the child, which runs sandboxed",
@@ -87,7 +94,7 @@ Exits non-zero if any preferred mode is unavailable.`,
 			// Determine exit code: non-zero if any mode is unavailable.
 			anyUnavailable := false
 			for _, m := range modes {
-				if !m.Available {
+				if !m.Available && m.Name != mintedMode {
 					anyUnavailable = true
 					break
 				}

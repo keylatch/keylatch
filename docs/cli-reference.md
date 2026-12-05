@@ -1675,7 +1675,9 @@ harness name starts it through run --agent.
 | `--namespace` | `default` | vault namespace |
 | `--no-daemon-start` |  | do not auto-start keylatchd if it is not running |
 | `--param` |  | action parameter as key=value (repeat for multiple) |
+| `--permission` |  | minted GitHub App token: a permission as name=level, repeatable; needs keylatchd |
 | `--remote` |  | host:port of a system broker's machine listener; the call runs there |
+| `--repo` |  | minted GitHub App token: the one repository (owner/name) it may reach; needs keylatchd |
 | `--runtime` |  | runtime mode (default: the connection template's preferred mode — run 'keylatch help modes' to see all options) |
 | `--target` |  | adapter runtime: database host:port the connection's adapter hosts cover |
 
