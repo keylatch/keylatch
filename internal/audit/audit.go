@@ -390,6 +390,9 @@ func Open(path string, salt []byte, auditDEK []byte) (*Logger, error) {
 		return nil, err
 	}
 
+	if err := trimTornTail(path); err != nil {
+		return nil, err
+	}
 	f, err := openLogFile(path)
 	if err != nil {
 		return nil, err
@@ -451,7 +454,7 @@ func (l *Logger) Close() error {
 	defer l.mu.Unlock()
 	l.closed = true
 	if l.file == nil {
-		return nil
+		return l.failed
 	}
 	err := l.failed
 	if err == nil {

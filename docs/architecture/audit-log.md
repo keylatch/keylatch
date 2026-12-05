@@ -97,6 +97,10 @@ a crash of the process never loses an event. The fsync follows within 100 ms or
 the last 100 ms. Rotation and shutdown fsync first. If a write or an fsync
 fails, the log stays failed: every later event is refused with
 `audit.ErrUnavailable` and the operations that must be audited answer `503`.
+A failed write can leave an incomplete last line. When the log is next opened,
+those bytes are appended to `audit.log.torn` beside the log and the log is cut
+back to its last complete line, so the chain continues and nothing is dropped
+unseen.
 
 ### Chain key
 

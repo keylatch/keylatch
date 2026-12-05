@@ -49,7 +49,8 @@ than 1 MiB, or when the goroutine count ended more than 5 above the count before
 **Audit log.** The gateway writes each audit event before it responds and fsyncs in the background,
 within 100 ms or 64 events. A power cut can lose events from the last 100 ms; a crash of the process
 cannot. A failed write or fsync makes audited operations answer `503` until the gateway restarts.
-`BenchmarkAuditLogSerial` reports the cost of one `Log` call.
+When the log rotates, the request that crosses the size limit waits for one fsync of the old file,
+which holds at most the last 100 ms of events. `BenchmarkAuditLogSerial` reports the cost of one `Log` call.
 
 ## Run it locally
 
