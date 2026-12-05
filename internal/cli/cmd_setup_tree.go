@@ -28,6 +28,7 @@ func newSetupTreeCmd() *cobra.Command {
 		return nil
 	}
 	cmd.Example = `  keylatch setup
+  keylatch setup --vault keychain --connect openrouter --agents claude-code --broker=no --yes
   keylatch setup vault bitwarden
   keylatch setup agent claude-code
   keylatch setup broker
@@ -192,11 +193,11 @@ func installShellCompletion(c *cobra.Command) {
 	fmt.Fprintf(c.ErrOrStderr(), "shell completion written to %s\n  %s\n", t.Path, t.Hint)
 }
 
-// interactiveSetup reports a guided setup run by a person: the headless and
-// non-interactive forms print machine-readable output, which a completion
+// interactiveSetup reports a guided setup run by a person: the unattended
+// forms print machine-readable output, which a completion
 // notice would break.
 func interactiveSetup(c *cobra.Command) bool {
-	for _, f := range []string{"headless", "non-interactive", "from-env"} {
+	for _, f := range []string{"yes", "non-interactive", "from-env"} {
 		if v, _ := c.Flags().GetBool(f); v {
 			return false
 		}

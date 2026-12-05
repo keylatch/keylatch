@@ -15,7 +15,7 @@ import (
 
 func TestGatewayInit_MigratesARawSigningKeyUnderTheKEK(t *testing.T) {
 	cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 
 	raw := make([]byte, 32)
@@ -39,7 +39,7 @@ func TestGatewayInit_MigratesARawSigningKeyUnderTheKEK(t *testing.T) {
 
 func TestGatewayInit_KeepsCustomisedSettingsAndFillsTheRest(t *testing.T) {
 	cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	cfgPath := paths.GatewayConfig(os.Getenv)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o700))
@@ -59,7 +59,7 @@ func TestGatewayInit_KeepsCustomisedSettingsAndFillsTheRest(t *testing.T) {
 
 func TestGatewayInit_ReplacesAConfigThatIsNotJSON(t *testing.T) {
 	cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	cfgPath := paths.GatewayConfig(os.Getenv)
 	require.NoError(t, os.MkdirAll(filepath.Dir(cfgPath), 0o700))
@@ -79,7 +79,7 @@ func TestGatewayInit_ReplacesAConfigThatIsNotJSON(t *testing.T) {
 
 func TestGatewayInit_ComposeAndKeyFailures(t *testing.T) {
 	cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	_, _, err = cbRun(t, "gateway", "init")
 	require.NoError(t, err)
