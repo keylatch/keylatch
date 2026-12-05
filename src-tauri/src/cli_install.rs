@@ -253,6 +253,7 @@ pub struct Layout {
 }
 
 /// One folder or file on the path to the bundled tool.
+#[cfg(unix)]
 #[derive(Clone, Debug)]
 pub struct Owner {
     pub path: PathBuf,
@@ -265,6 +266,7 @@ pub struct Owner {
 /// else. A folder that the `admin` group can write to (`/Applications` is `root:admin`,
 /// mode 775) fails: a program running as an administrator could swap the app there
 /// without a password.
+#[cfg(unix)]
 pub fn chain_is_root_owned(chain: &[Owner]) -> bool {
     !chain.is_empty()
         && chain
@@ -274,6 +276,7 @@ pub fn chain_is_root_owned(chain: &[Owner]) -> bool {
 
 /// Whether the access list that `ls -led` prints for a folder lets anyone write to it or
 /// change what is in it (macOS prints one `N: user:name allow <rights>` line per entry).
+#[cfg(unix)]
 pub fn acl_grants_write(listing: &str) -> bool {
     const WRITE: [&str; 11] = [
         "write",
@@ -934,6 +937,7 @@ fn apply(method: &Method, layout: &Layout, version: Option<&Version>) -> Outcome
 
 /// The program that makes the system link: it runs as root, so it re-checks everything it
 /// relies on. It receives the target and the link as arguments, never as part of its text.
+#[cfg(unix)]
 const PRIVILEGED_LINK_SH: &str = r#"set -eu
 target=$1
 link=$2
@@ -974,12 +978,15 @@ done
 
 /// The AppleScript that runs the program above with administrator rights. It has no
 /// path in it: the three values come in as arguments and are shell-quoted by AppleScript.
+#[cfg(unix)]
 const AUTHORIZED_RUN: &str = r#"do shell script "/bin/sh -c " & quoted form of (item 3 of argv) & " sh " & quoted form of (item 1 of argv) & " " & quoted form of (item 2 of argv) with administrator privileges"#;
 
+#[cfg(unix)]
 const SYSTEM_LINK: &str = "/usr/local/bin/keylatch";
 
 /// The `osascript` arguments that make the system link, or why they cannot be built. The
 /// link is always exactly `/usr/local/bin/keylatch` and the target a `Keylatch.app` tool.
+#[cfg(unix)]
 pub fn authorized_link_args(target: &Path, link: &Path) -> Result<Vec<OsString>, &'static str> {
     if link != Path::new(SYSTEM_LINK) {
         return Err("the link must be /usr/local/bin/keylatch");
@@ -1694,6 +1701,7 @@ mod tests {
         assert!(search_dirs(Os::Linux, None, None).contains(&PathBuf::from("/usr/bin")));
     }
 
+    #[cfg(unix)]
     fn owner(path: &str, uid: u32, mode: u32) -> Owner {
         Owner {
             path: path.into(),
@@ -1702,6 +1710,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn elevates_only_for_a_root_owned_chain() {
         let good = [
@@ -1749,6 +1758,7 @@ mod tests {
         )));
     }
 
+    #[cfg(unix)]
     #[test]
     fn reads_write_rights_out_of_an_access_list() {
         let plain = "drwxr-xr-x  5 root  wheel  160 Dec  5 10:00 /Applications/Keylatch.app\n";
@@ -1773,6 +1783,7 @@ mod tests {
         assert!(!acl_grants_write(&deny));
     }
 
+    #[cfg(unix)]
     #[test]
     fn builds_the_authorization_command_without_putting_paths_in_the_script() {
         let target = "/Applications/Keylatch.app/Contents/MacOS/keylatch";
@@ -1804,6 +1815,7 @@ mod tests {
         assert!(text[8].contains("/bin/ln -sfn"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_authorization_command_refuses_other_links_and_targets() {
         let tool = Path::new("/Applications/Keylatch.app/Contents/MacOS/keylatch");

@@ -90,6 +90,18 @@ jobs:
       - name: build the app
         # A debug build with no installer: the test runs the binary beside its sidecar.
         run: cd src-tauri && cargo tauri build --debug --no-bundle --ci
+      - name: put the sidecars beside the app
+        # An installer puts them there; a build with no installer leaves the placing to the
+        # Tauri build script, which works out the folder from its output path and so depends
+        # on how cargo lays out its build folder. The run does not depend on that.
+        run: |
+          app="${{ matrix.app }}"
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
+          for name in keylatchd keylatch; do
+            cp "src-tauri/binaries/$name-${{ matrix.triple }}$ext" "$(dirname "$app")/$name$ext"
+            test -f "$(dirname "$app")/$name$ext" || { echo "::error::$name is not beside the app"; exit 1; }
+          done
       - name: install the Edge driver for WebView2
         if: runner.os == 'Windows'
         shell: pwsh

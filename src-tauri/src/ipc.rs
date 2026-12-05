@@ -8,7 +8,7 @@
 //   - Invalid HMAC on response → drop + log; do NOT retry (prevents HMAC oracle).
 //   - SubscribeEvents opens a long-lived streaming connection.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -154,14 +154,6 @@ impl IpcClient {
     /// Call Shutdown (fire-and-forget).
     pub fn shutdown(&self) -> Result<(), IpcError> {
         self.call(IpcMethod::Shutdown, None)?;
-        Ok(())
-    }
-
-    /// Call OpenSystemBrowser with the given URL.
-    /// Only https:// URLs are accepted by the server.
-    pub fn open_system_browser(&self, url: &str) -> Result<(), IpcError> {
-        let params = serde_json::json!({ "url": url });
-        self.call(IpcMethod::OpenSystemBrowser, Some(params))?;
         Ok(())
     }
 

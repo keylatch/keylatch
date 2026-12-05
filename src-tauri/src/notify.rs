@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
@@ -54,16 +54,6 @@ impl Notification {
             created_at: SystemTime::now(),
             expires_at: None,
         }
-    }
-
-    pub fn with_urgency(mut self, urgency: Urgency) -> Self {
-        self.urgency = urgency;
-        self
-    }
-
-    pub fn with_ttl(mut self, ttl: Duration) -> Self {
-        self.expires_at = Some(SystemTime::now() + ttl);
-        self
     }
 }
 
@@ -109,24 +99,6 @@ impl<R: Runtime> NotifierImpl<R> {
             .show();
     }
 
-    /// Show an urgent notification (plays system alert sound if available).
-    pub fn show_urgent(&self, notification: Notification) {
-        self.show(notification.with_urgency(Urgency::Urgent));
-        // Platform alert sound: best-effort.
-        #[cfg(target_os = "macos")]
-        {
-            use std::process::Command;
-            let _ = Command::new("afplay")
-                .arg("/System/Library/Sounds/Ping.aiff")
-                .spawn();
-        }
-    }
-
-    /// Dismiss a notification by ID.
-    pub fn dismiss(&self, id: &str) {
-        self.active.lock().unwrap().remove(id);
-    }
-
     /// runtime check: reject notifications containing credential patterns.
     #[cfg(debug_assertions)]
     fn assert_value_free(&self, notification: &Notification) {
@@ -166,7 +138,8 @@ mod tests {
 
     #[test]
     fn test_expired_notification_would_be_skipped() {
-        let n = Notification::new("id", "title", "body").with_ttl(Duration::from_secs(0)); // already expired
+        let mut n = Notification::new("id", "title", "body");
+        n.expires_at = Some(SystemTime::now()); // already expired
         assert!(n.expires_at.is_some());
         let expired = n
             .expires_at

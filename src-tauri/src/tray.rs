@@ -21,9 +21,7 @@ use tauri::{
 pub enum TrayIconState {
     Idle,
     PendingApproval { count: u32 },
-    Processing,
     IconError,
-    Updating,
 }
 
 /// The three disabled menu lines that show the sidecar's status.
@@ -39,7 +37,6 @@ pub struct TrayController<R: Runtime> {
     items: StatusItems<R>,
     shown: Mutex<StatusLines>,
     state: Arc<Mutex<TrayIconState>>,
-    pending_approval_count: Arc<Mutex<u32>>,
 }
 
 impl<R: Runtime> TrayController<R> {
@@ -62,7 +59,6 @@ impl<R: Runtime> TrayController<R> {
             items,
             shown: Mutex::new(checking),
             state: Arc::new(Mutex::new(TrayIconState::Idle)),
-            pending_approval_count: Arc::new(Mutex::new(0)),
         };
         ctrl.build_tray()?;
         Ok(ctrl)
@@ -169,9 +165,7 @@ impl<R: Runtime> TrayController<R> {
                     if *count == 1 { "" } else { "s" }
                 )
             }
-            TrayIconState::Processing => "Keylatch — processing".to_string(),
             TrayIconState::IconError => "Keylatch — error (click to retry)".to_string(),
-            TrayIconState::Updating => "Keylatch — updating".to_string(),
         }
     }
 
@@ -187,43 +181,10 @@ impl<R: Runtime> TrayController<R> {
             );
         }
     }
-
-    /// Increment the pending approval count and update the tray.
-    pub fn increment_approval(&self) {
-        let mut count = self.pending_approval_count.lock().unwrap();
-        *count += 1;
-        let c = *count;
-        drop(count);
-        self.set_state(TrayIconState::PendingApproval { count: c });
-    }
-
-    /// Decrement the pending approval count (resolving an approval).
-    pub fn decrement_approval(&self) {
-        let mut count = self.pending_approval_count.lock().unwrap();
-        *count = count.saturating_sub(1);
-        let c = *count;
-        drop(count);
-        if c == 0 {
-            self.set_state(TrayIconState::Idle);
-        } else {
-            self.set_state(TrayIconState::PendingApproval { count: c });
-        }
-    }
-
-    /// Flash the tray icon briefly.
-    /// N7: the spawned thread previously had no state-reset logic (dead code).
-    /// Brief flash animation is not implementable without a platform timer API
-    /// from this context; state remains as-is and will update on the next event.
-    pub fn flash(&self) {
-        // Brief flash animation not implemented without platform timer API.
-        // State remains as-is; tray icon will update on next state change.
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn test_tooltip_idle_value_free() {
         // The tooltip for Idle must not contain any credential-like content.

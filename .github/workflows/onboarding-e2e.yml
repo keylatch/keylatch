@@ -84,26 +84,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring
       # The hosted runner's login keychain may be locked or not the default,
       # so the tests get a keychain of their own: unlocked, with a long lock
-      # timeout, first in the search list and the default. It is removed at
-      # the end of the job.
+      # timeout, first in the search list and the default. The default does
+      # not carry over from one step to the next on a hosted runner, so each
+      # step that needs the keychain makes it the default again before its
+      # test. It is removed at the end of the job.
       - name: Create a test keychain
         if: runner.os == 'macOS'
-        run: |
-          kc="$RUNNER_TEMP/keylatch-e2e.keychain-db"
-          pw="$(openssl rand -hex 24)"
-          echo "::add-mask::$pw"
-          security create-keychain -p "$pw" "$kc"
-          security set-keychain-settings -lut 21600 "$kc"
-          security unlock-keychain -p "$pw" "$kc"
-          existing=()
-          while IFS= read -r line; do
-            line="${line#"${line%%[![:space:]]*}"}"
-            line="${line#\"}"
-            existing+=("${line%\"}")
-          done < <(security list-keychains -d user)
-          security list-keychains -d user -s "$kc" "${existing[@]}"
-          security default-keychain -d user -s "$kc"
-          echo "KEYLATCH_E2E_KEYCHAIN=$kc" >>"$GITHUB_ENV"
+        run: bash tests/onboarding/macos-keychain.sh create
       - name: OS keychain setup test (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -111,7 +98,10 @@ jobs:
             env KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
       - name: OS keychain setup test
         if: runner.os != 'Linux'
-        run: KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then bash tests/onboarding/macos-keychain.sh use; fi
+          KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
       - name: Setup, try request and agent check (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -121,12 +111,13 @@ jobs:
             bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
       - name: Setup, try request and agent check
         if: runner.os != 'Linux'
-        run: bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
-      - name: Remove the test keychain
-        if: always() && runner.os == 'macOS' && env.KEYLATCH_E2E_KEYCHAIN != ''
+        shell: bash
         run: |
-          security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
-          security delete-keychain "$KEYLATCH_E2E_KEYCHAIN"
+          if [ "$RUNNER_OS" = macOS ]; then bash tests/onboarding/macos-keychain.sh use; fi
+          bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
+      - name: Remove the test keychain
+        if: always() && runner.os == 'macOS'
+        run: bash tests/onboarding/macos-keychain.sh remove
 
   cli-bitwarden:
     name: cli (ubuntu-latest, Bitwarden)

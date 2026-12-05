@@ -121,13 +121,13 @@ func (s *uiSession) pendingRun(connection string) approvalEntry {
 	return approvalEntry{}
 }
 
-func (s *uiSession) decide(a approvalEntry, decision string) int {
+// decide posts the decision and returns the status and the body. It logs
+// nothing: a refusal is the expected answer for a session without the token, so
+// the caller reports what it did not expect.
+func (s *uiSession) decide(a approvalEntry, decision string) (int, string) {
 	s.t.Helper()
 	body, status := s.do(http.MethodPost, fmt.Sprintf("%s/api/approvals/%s/%s", s.base, a.Token, decision), map[string]string{"digest": a.Digest})
-	if status != http.StatusOK {
-		s.t.Logf("%s: status %d: %s", decision, status, body)
-	}
-	return status
+	return status, string(body)
 }
 
 // TestPlatformsContainedRunApprovedThroughTheUI starts a contained run whose
@@ -187,8 +187,8 @@ func TestPlatformsContainedRunApprovedThroughTheUI(t *testing.T) {
 			t.Fatalf("the run ended before anyone approved it (exit %d):\n%s", res.Code, res.Output())
 		case <-time.After(2 * time.Second):
 		}
-		if status := ui.decide(pending, "approve"); status != http.StatusOK {
-			t.Fatalf("approve through the UI API: status %d", status)
+		if status, body := ui.decide(pending, "approve"); status != http.StatusOK {
+			t.Fatalf("approve through the UI API: status %d: %s", status, body)
 		}
 		select {
 		case res := <-done:
@@ -206,8 +206,8 @@ func TestPlatformsContainedRunApprovedThroughTheUI(t *testing.T) {
 	t.Run("a denied run never starts", func(t *testing.T) {
 		done := finished(run())
 		pending := ui.pendingRun(key)
-		if status := ui.decide(pending, "deny"); status != http.StatusOK {
-			t.Fatalf("deny through the UI API: status %d", status)
+		if status, body := ui.decide(pending, "deny"); status != http.StatusOK {
+			t.Fatalf("deny through the UI API: status %d: %s", status, body)
 		}
 		select {
 		case res := <-done:
@@ -231,11 +231,11 @@ func TestPlatformsContainedRunApprovedThroughTheUI(t *testing.T) {
 		pending := ui.pendingRun(key)
 		forged := *ui
 		forged.csrf = "not-the-token"
-		if status := forged.decide(pending, "approve"); status != http.StatusForbidden {
-			t.Fatalf("a decision without the CSRF token got status %d, want %d", status, http.StatusForbidden)
+		if status, body := forged.decide(pending, "approve"); status != http.StatusForbidden {
+			t.Fatalf("a decision without the CSRF token got status %d (%s), want %d", status, body, http.StatusForbidden)
 		}
-		if status := ui.decide(pending, "deny"); status != http.StatusOK {
-			t.Fatalf("deny through the UI API: status %d", status)
+		if status, body := ui.decide(pending, "deny"); status != http.StatusOK {
+			t.Fatalf("deny through the UI API: status %d: %s", status, body)
 		}
 		select {
 		case <-done:

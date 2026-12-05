@@ -366,13 +366,15 @@ mod plugin_config_tests {
     /// Tauri hands each registered plugin its `plugins.<name>` entry from tauri.conf.json (null
     /// when absent) and deserializes it into the plugin's configuration type, which is `()` for
     /// every plugin in `plugins()`. A map or any other value there stops the app at start-up, so
-    /// it fails here first. Building the plugins does not start them, so no display is needed.
+    /// it fails here first. The plugins are built over the mock runtime: it needs no display, and
+    /// a test program that uses the real one cannot start on Windows, where it needs the
+    /// common-controls manifest that only the application executable carries.
     #[test]
     fn every_registered_plugin_accepts_its_configuration() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("tauri.conf.json is valid JSON");
         let section = conf.get("plugins").cloned().unwrap_or_default();
-        let plugins = super::plugins::<tauri::Wry>();
+        let plugins = super::plugins::<tauri::test::MockRuntime>();
         assert!(!plugins.is_empty(), "the app registers its plugins");
         for plugin in &plugins {
             let name = plugin.name();

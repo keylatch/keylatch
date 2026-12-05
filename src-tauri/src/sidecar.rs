@@ -49,7 +49,6 @@ pub enum SidecarState {
 #[derive(Debug, Clone)]
 pub struct SidecarStatus {
     pub state: SidecarState,
-    pub timestamp: std::time::SystemTime,
 }
 
 /// ReadyLine is the JSON object emitted by keylatchd on stdout when it is
@@ -110,11 +109,6 @@ impl SidecarSupervisorImpl {
             test_config_dir: None,
         };
         (sup, rx)
-    }
-
-    /// Subscribe to state-change events.
-    pub fn subscribe(&self) -> broadcast::Receiver<SidecarStatus> {
-        self.tx.subscribe()
     }
 
     /// Returns the HMAC key used for the current sidecar process.
@@ -356,18 +350,9 @@ impl SidecarSupervisorImpl {
         self.hmac_key.lock().unwrap().fill(0);
     }
 
-    /// Restart: stop then start with a fresh HMAC key.
-    pub fn restart(&mut self) -> Result<String, String> {
-        self.stop();
-        self.start()
-    }
-
     fn set_state(&self, state: SidecarState) {
         *self.state.lock().unwrap() = state.clone();
-        let status = SidecarStatus {
-            state,
-            timestamp: std::time::SystemTime::now(),
-        };
+        let status = SidecarStatus { state };
         // Ignore send errors (no subscribers is fine).
         let _ = self.tx.send(status);
     }
@@ -511,41 +496,32 @@ fn read_available(stdout: &mut ChildStdout, buffer: &mut [u8]) -> std::io::Resul
 
 /// Create a Unix pipe and return (read_fd, write_fd).
 /// The read_fd intentionally does NOT have O_CLOEXEC set so the child inherits it.
+#[cfg(unix)]
 fn create_pipe() -> std::io::Result<(i32, i32)> {
-    #[cfg(unix)]
-    {
-        let mut fds = [0i32; 2];
-        let ret = unsafe { libc::pipe(fds.as_mut_ptr()) };
-        if ret != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // N3: check return values of both fcntl calls.
-        let flags = unsafe { libc::fcntl(fds[1], libc::F_GETFD) };
-        if flags == -1 {
-            // Close the pipe FDs before returning the error.
-            unsafe {
-                libc::close(fds[0]);
-                libc::close(fds[1]);
-            }
-            return Err(std::io::Error::last_os_error());
-        }
-        let ret = unsafe { libc::fcntl(fds[1], libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-        if ret == -1 {
-            unsafe {
-                libc::close(fds[0]);
-                libc::close(fds[1]);
-            }
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok((fds[0], fds[1]))
+    let mut fds = [0i32; 2];
+    let ret = unsafe { libc::pipe(fds.as_mut_ptr()) };
+    if ret != 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    #[cfg(not(unix))]
-    {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "pipe not implemented on this platform",
-        ))
+    // N3: check return values of both fcntl calls.
+    let flags = unsafe { libc::fcntl(fds[1], libc::F_GETFD) };
+    if flags == -1 {
+        // Close the pipe FDs before returning the error.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        return Err(std::io::Error::last_os_error());
     }
+    let ret = unsafe { libc::fcntl(fds[1], libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    if ret == -1 {
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((fds[0], fds[1]))
 }
 
 /// Extension trait to add wait_timeout to std::process::Child.

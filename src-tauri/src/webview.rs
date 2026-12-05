@@ -29,7 +29,7 @@ pub fn is_status_page(url: &Url) -> bool {
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
         _ => false,
     };
-    bundled && matches!(url.path(), "/" | "/index.html")
+    bundled && matches!(url.path(), "" | "/" | "/index.html")
 }
 
 /// Whether a command may run for the page that called it: the main window, showing the
@@ -136,13 +136,10 @@ impl WebViewHost {
     /// The policy for a platform. Only Windows serves the bundled pages from
     /// `http://tauri.localhost`, so that origin is allowed there and nowhere else.
     fn evaluate_for(&self, url: &str, windows: bool) -> NavigationPolicy {
-        // Allow the bundled static error page.
-        if url.starts_with("tauri://localhost/error.html") {
-            return NavigationPolicy::Allow;
-        }
-
-        // Allow tauri:// scheme for asset loading.
-        if url.starts_with("tauri://localhost/") {
+        // Allow the bundled pages and assets. The window's first load is `tauri://localhost`
+        // with no path at all: Tauri leaves the path off for index.html, and a non-special
+        // scheme keeps it that way, so the bare origin is the start page itself.
+        if url == "tauri://localhost" || url.starts_with("tauri://localhost/") {
             return NavigationPolicy::Allow;
         }
 
@@ -390,6 +387,38 @@ mod tests {
             "http://tauri.localhost.evil.test/",
         ] {
             assert!(!is_status_page(&Url::parse(other).unwrap()), "{other}");
+        }
+    }
+
+    /// Tauri opens the window on `tauri://localhost` with no path (it leaves index.html off),
+    /// and `Url` keeps that form for a scheme that is not special. That first load comes
+    /// before any sidecar port is known, so it must pass while the port is still 0.
+    #[test]
+    fn the_window_first_load_passes_before_the_sidecar_has_a_port() {
+        let first = Url::parse("tauri://localhost").unwrap();
+        assert_eq!(first.as_str(), "tauri://localhost");
+        assert!(is_status_page(&first));
+        assert_eq!(
+            host(0).evaluate_for(first.as_str(), false),
+            NavigationPolicy::Allow
+        );
+        assert!(NavigationGuard::new(Arc::new(host(0))).on_navigate(first.as_str()));
+        // Only that exact origin: no other host, port, user or look-alike gets in with it.
+        for other in [
+            "tauri://localhost.evil.test",
+            "tauri://localhost:8080",
+            "tauri://user@localhost",
+            "tauri://localhostx/",
+            "http://localhost",
+            "http://localhost:5173/",
+        ] {
+            assert!(
+                matches!(
+                    host(0).evaluate_for(other, false),
+                    NavigationPolicy::Block { .. }
+                ),
+                "{other}"
+            );
         }
     }
 
