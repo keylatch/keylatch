@@ -4,8 +4,13 @@ name: Install smoke
 #   - release jobs install a published release the way users do and run it:
 #     installers/install.sh with the archive and with the native package on
 #     Ubuntu (deb) and Fedora (rpm), each verifying the cosign signature of the
-#     checksums file. They run when a tag is given: release.yml calls this once
-#     a release is published, and a dispatch names any published tag.
+#     checksums file, Homebrew from the tap on macOS and Scoop from the bucket
+#     on Windows. Each then checks the version, runs guided setup and one
+#     gateway run against a stand-in command (tests/install-smoke/run.sh, which
+#     uses tests/onboarding/e2e.sh), installs and purges the system broker where
+#     it can run, and uninstalls the package. They run when a tag is given:
+#     release.yml calls this once a release is published, and a dispatch names
+#     any published tag.
 #   - distro-fallback builds from source and runs setup, setup broker and the
 #     package's postinstall script on Linux without systemd (Alpine with
 #     OpenRC, Void with runit), where there is no system broker: setup explains
@@ -85,6 +90,28 @@ jobs:
           bash installers/install.sh --version "$TAG" --system
           /usr/bin/keylatch --version | grep -F "${TAG#v}"
           dpkg -s keylatch >/dev/null
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Secret Service keyring for the OS keychain
+        run: sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      - name: setup, one gateway run and agent check with the installed package
+        run: bash tests/install-smoke/run.sh /usr/bin
+      # The system broker, installed and purged as the package's own binaries:
+      # sudo supplies the privilege, so no terminal is needed.
+      - name: install the system broker
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/keylatch setup broker
+          systemctl is-active keylatchd.socket || systemctl is-active keylatchd.service
+      - name: purge the system broker and uninstall the package
+        if: always()
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/keylatch broker uninstall --purge --yes
+          sudo apt-get remove -y keylatch
+          if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
 
   fedora:
     if: ${{ inputs.tag != '' }}
@@ -108,3 +135,132 @@ jobs:
           bash installers/install.sh --version "$TAG" --system
           /usr/bin/keylatch --version | grep -F "${TAG#v}"
           rpm -q keylatch
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Secret Service keyring and tools for the OS keychain
+        run: dnf install -y --setopt=install_weak_deps=False dbus-daemon gnome-keyring jq python3 curl
+      - name: setup, one gateway run and agent check with the installed package
+        run: bash tests/install-smoke/run.sh /usr/bin
+      # A container has no systemd as init, so the system broker cannot run
+      # here; the Ubuntu job covers its install and purge.
+      - name: uninstall the package
+        run: |
+          set -euo pipefail
+          dnf remove -y keylatch
+          if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
+
+  macos:
+    if: ${{ inputs.tag != '' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # The tap is updated after the release is published, so wait for it.
+      - name: install from the tap
+        run: |
+          set -euo pipefail
+          brew tap keylatch/tap
+          for _ in $(seq 1 20); do
+            brew update >/dev/null
+            if brew info keylatch/tap/keylatch | grep -qF "${TAG#v}"; then break; fi
+            sleep 30
+          done
+          brew install keylatch/tap/keylatch
+          keylatch --version | grep -F "${TAG#v}"
+      - name: setup, one gateway run and agent check with the installed package
+        run: bash tests/install-smoke/run.sh "$(brew --prefix)/bin"
+      # The broker install refuses a keylatch that other users can change, and
+      # needs keylatchd under /usr/local/libexec/keylatch, so the Homebrew
+      # binaries are placed there root-owned, as tests/broker does.
+      - name: install the system broker
+        run: |
+          set -euo pipefail
+          prefix=$(brew --prefix)
+          sudo mkdir -p /usr/local/bin /usr/local/libexec/keylatch
+          sudo install -m 0755 "$prefix/bin/keylatch" /usr/local/bin/keylatch
+          sudo install -m 0755 "$prefix/bin/keylatch" /usr/local/libexec/keylatch/keylatch
+          sudo install -m 0755 "$prefix/bin/keylatchd" /usr/local/libexec/keylatch/keylatchd
+          sudo /usr/local/bin/keylatch setup broker
+          sudo launchctl print system/dev.keylatch.broker >/dev/null
+      - name: purge the system broker and uninstall the package
+        if: always()
+        run: |
+          set -euo pipefail
+          sudo /usr/local/bin/keylatch broker uninstall --purge --yes
+          sudo rm -rf /usr/local/libexec/keylatch /usr/local/bin/keylatch
+          brew uninstall keylatch/tap/keylatch
+          if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
+
+  windows:
+    if: ${{ inputs.tag != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: install from the bucket
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod -Uri https://get.scoop.sh -OutFile "$env:RUNNER_TEMP\install-scoop.ps1"
+            & "$env:RUNNER_TEMP\install-scoop.ps1" -RunAsAdmin
+            Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\scoop\shims"
+            $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          }
+          scoop bucket add keylatch https://github.com/keylatch/scoop
+          $want = $env:TAG.TrimStart('v')
+          for ($i = 0; $i -lt 20; $i++) {
+            scoop update
+            if ((scoop info keylatch/keylatch | Out-String) -match [regex]::Escape($want)) { break }
+            Start-Sleep -Seconds 30
+          }
+          scoop install keylatch/keylatch
+          $out = keylatch --version | Out-String
+          if ($out -notmatch [regex]::Escape($want)) { throw "keylatch --version printed: $out" }
+          $dir = (scoop prefix keylatch/keylatch)
+          "KEYLATCH_INSTALL_DIR=$dir" | Add-Content -Path $env:GITHUB_ENV
+      - name: setup, one gateway run and agent check with the installed package
+        shell: bash
+        run: bash tests/install-smoke/run.sh "$(cygpath -u "$KEYLATCH_INSTALL_DIR")"
+      # The broker install wants the programs where only administrators can
+      # change them, so the Scoop binaries are placed in Program Files, as
+      # tests/broker does. The runner's shell is elevated.
+      - name: install the system broker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:ProgramFiles 'Keylatch'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item "$env:KEYLATCH_INSTALL_DIR\keylatch.exe", "$env:KEYLATCH_INSTALL_DIR\keylatchd.exe" -Destination $dest
+          & "$dest\keylatch.exe" setup broker
+          if ($LASTEXITCODE -ne 0) { throw "setup broker exited $LASTEXITCODE" }
+          Get-Service keylatch | Out-Null
+      - name: purge the system broker and uninstall the package
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = Join-Path $env:ProgramFiles 'Keylatch'
+          & "$dest\keylatch.exe" broker uninstall --purge --yes
+          if ($LASTEXITCODE -ne 0) { throw "broker uninstall exited $LASTEXITCODE" }
+          Remove-Item -Recurse -Force $dest
+          scoop uninstall keylatch/keylatch
+          if (Get-Command keylatch -ErrorAction SilentlyContinue) { throw "keylatch is still on PATH" }
