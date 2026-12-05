@@ -227,6 +227,23 @@ var (
 	upgradeProbeTimeout = 10 * time.Second
 )
 
+// upgradeNow and upgradeSleep are the clock the wait for the restarted broker
+// runs on; tests replace them so the wait does not depend on how fast the
+// machine's timers fire.
+var (
+	upgradeNow   = time.Now
+	upgradeSleep = func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	}
+)
+
 // errProbeAsRoot means the broker could not be asked from this root shell.
 var errProbeAsRoot = errors.New("the broker does not serve root")
 
@@ -307,7 +324,7 @@ func checkInstalledProgram(ctx context.Context, host brokerHost, w io.Writer) er
 // version, so it does not wait for a better one.
 func waitBrokerVersion(ctx context.Context, w io.Writer) error {
 	want := version.Version
-	deadline := time.Now().Add(upgradeWait)
+	deadline := upgradeNow().Add(upgradeWait)
 	var last string
 	for {
 		pctx, cancel := context.WithTimeout(ctx, upgradeProbeTimeout)
@@ -329,16 +346,14 @@ func waitBrokerVersion(ctx context.Context, w io.Writer) error {
 		default:
 			last = st.Error
 		}
-		if !time.Now().Add(upgradePoll).Before(deadline) {
+		if !upgradeNow().Add(upgradePoll).Before(deadline) {
 			if last == "" {
 				last = "no answer"
 			}
 			return withExitCode(exitcode.OperationFailed, fmt.Errorf("the broker did not answer as %s after the restart: %s", want, last))
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(upgradePoll):
+		if err := upgradeSleep(ctx, upgradePoll); err != nil {
+			return err
 		}
 	}
 }
