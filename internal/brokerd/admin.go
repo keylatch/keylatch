@@ -84,6 +84,24 @@ func auditFailure(err error) brokerapi.Response {
 
 var errAuditNotAvailable = errors.New("the audit log is not available")
 
+var errNotUndone = errors.New("the change was made and could not be undone; the audit log could not record it")
+
+// afterUndo answers a request whose outcome could not be recorded, once its
+// write has been undone with undone as the result. A write that a later change
+// has superseded is left as that change made it; one that could not be undone
+// is reported as such, with the path and the kind of error in the daemon log.
+func afterUndo(cause error, paths []string, undone error) brokerapi.Response {
+	switch {
+	case undone == nil:
+		return auditFailure(cause)
+	case errors.Is(undone, brokerstore.ErrSuperseded):
+		slog.Error("brokerd left a secret as a later change made it after its record failed", "paths", paths)
+		return auditFailure(cause)
+	}
+	slog.Error("brokerd could not undo a change after its record failed", "paths", paths, "error_class", fmt.Sprintf("%T", undone), "error", undone, "cause", cause)
+	return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errNotUndone)
+}
+
 // auditDown is the error a presence check returns when the audit log cannot
 // record its decision. It prints a fixed text, is ErrPresenceUnavailable for
 // the client's answer and unwraps to the cause, so in-process callers can
@@ -310,31 +328,28 @@ func (a *admin) status(ctx context.Context) brokerapi.Response {
 	}}
 }
 
-// setSecret stores a secret. The intent is recorded before anything is written,
-// so a log that cannot record refuses it with the store untouched; a log that
-// fails after the write has the previous value, version and expiry put back, or
-// the secret removed when it is new.
+// setSecret stores a secret. The intent is recorded before anything is read or
+// written, so a log that cannot record refuses it with the store untouched; a
+// log that fails after the write has the previous value, version and expiry put
+// back, or the secret removed when it is new, unless it was changed again since.
 func (a *admin) setSecret(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
 	if r, bad := notProven(ctx, req.Op); bad {
 		return r
 	}
-	prior, err := a.p.store.Prior(ctx, req.Path)
-	if err != nil {
+	if err := brokerstore.ValidPath(req.Path); err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
-	defer prior.Wipe()
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "reason": "requested"}); err != nil {
 		return auditFailure(err)
 	}
-	if _, err := a.p.store.Put(ctx, req.Path, req.Value); err != nil {
+	prior, written, err := a.p.store.PutWithPrior(ctx, req.Path, req.Value, nil)
+	if err != nil {
 		logAuditLoss("set", a.emit(ctx, audit.ActionSet, audit.OutcomeError, res, map[string]any{"connection": req.Path, "backend": "broker", "reason": err.Error()}))
-		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
+	defer prior.Wipe()
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker"}); err != nil {
-		if rerr := a.p.store.Restore(ctx, prior); rerr != nil {
-			slog.Error("brokerd could not put the previous secret back after its record failed", "path", req.Path, "error", rerr)
-		}
-		return auditFailure(err)
+		return afterUndo(err, []string{req.Path}, a.p.store.Restore(ctx, prior, written))
 	}
 	return brokerapi.Response{OK: true}
 }
@@ -417,34 +432,31 @@ func (a *admin) connectionMeta(ctx context.Context, req brokerapi.Request) broke
 
 // setExpiry records when the credential at a path expires, once the person
 // approved exactly that date. The intent is recorded first; a log that fails
-// after the write has the previous expiry put back.
+// after the write has the previous expiry put back, unless the secret was
+// changed again since.
 func (a *admin) setExpiry(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
 	if r, bad := notProven(ctx, req.Op); bad {
 		return r
 	}
-	before, err := a.p.store.ExpiresAt(ctx, req.Path)
-	if err != nil {
+	if _, err := a.p.store.ExpiresAt(ctx, req.Path); err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
 			return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no secret at %s", req.Path))
 		}
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
-	extra := map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry", "reason": "requested"}); err != nil {
 		return auditFailure(err)
 	}
-	if err := a.p.store.SetExpiry(ctx, req.Path, *req.ExpiresAt); err != nil {
+	before, written, err := a.p.store.SetExpiryWithPrior(ctx, req.Path, *req.ExpiresAt)
+	if err != nil {
 		logAuditLoss("set", a.emit(ctx, audit.ActionSet, audit.OutcomeError, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry", "reason": err.Error()}))
 		if errors.Is(err, backend.ErrNotFound) {
 			return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no secret at %s", req.Path))
 		}
-		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
-	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, extra); err != nil {
-		if rerr := a.p.store.RestoreExpiry(ctx, req.Path, before); rerr != nil {
-			slog.Error("brokerd could not put the previous expiry back after its record failed", "path", req.Path, "error", rerr)
-		}
-		return auditFailure(err)
+	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}); err != nil {
+		return afterUndo(err, []string{req.Path}, a.p.store.RestoreExpiry(ctx, before, written))
 	}
 	return brokerapi.Response{OK: true}
 }
@@ -485,28 +497,9 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 	if r, bad := notProven(ctx, req.Op); bad {
 		return r
 	}
-	priors := make([]brokerstore.Prior, 0, len(req.Items))
-	defer func() {
-		for i := range priors {
-			priors[i].Wipe()
-		}
-	}()
 	for _, it := range req.Items {
-		prior, err := a.p.store.Prior(ctx, it.Path)
-		if err != nil {
+		if err := brokerstore.ValidPath(it.Path); err != nil {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
-		}
-		priors = append(priors, prior)
-	}
-	// Every secret goes back as it was: an item written earlier in the request
-	// is restored, a new one is removed. The client shreds its own key material
-	// only after an answer that says the broker has everything, so a refusal
-	// leaves the source intact.
-	undo := func() {
-		for i := len(priors) - 1; i >= 0; i-- {
-			if err := a.p.store.Restore(ctx, priors[i]); err != nil {
-				slog.Error("brokerd could not put a secret back after a migration failed", "path", req.Items[i].Path, "error", err)
-			}
 		}
 	}
 	action := audit.ActionBrokerAdopt
@@ -520,34 +513,66 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 	if err := a.emit(ctx, action, audit.OutcomeOK, res, intent); err != nil {
 		return auditFailure(err)
 	}
-	refused := func(code string, exit int, err error) brokerapi.Response {
-		undo()
+
+	// Each secret written is kept with what it replaced, so a failure puts back
+	// exactly the ones this request wrote, as they were, and no others. The
+	// client shreds its own key material only after an answer that says the
+	// broker has everything, so a refusal leaves the source intact.
+	type write struct {
+		path    string
+		prior   brokerstore.Prior
+		written brokerstore.Written
+	}
+	var done []write
+	wipe := func() {
+		for i := range done {
+			done[i].prior.Wipe()
+		}
+	}
+	defer wipe()
+	undo := func() error {
+		var failed error
+		for i := len(done) - 1; i >= 0; i-- {
+			if err := a.p.store.Restore(ctx, done[i].prior, done[i].written); err != nil && (failed == nil || errors.Is(failed, brokerstore.ErrSuperseded)) {
+				failed = err
+			}
+		}
+		return failed
+	}
+	paths := func() []string {
+		out := make([]string, len(done))
+		for i, w := range done {
+			out[i] = w.path
+		}
+		return out
+	}
+	refused := func(err error) brokerapi.Response {
+		if undone := undo(); undone != nil && !errors.Is(undone, brokerstore.ErrSuperseded) {
+			return afterUndo(err, paths(), undone)
+		}
 		logAuditLoss(string(action), a.emit(ctx, action, audit.OutcomeError, res, map[string]any{"count": len(req.Items), "reason": err.Error()}))
-		return fail(code, exit, err)
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	macs := make(map[string]string, len(req.Items))
 	for _, it := range req.Items {
-		if _, err := a.p.store.Put(ctx, it.Path, it.Value); err != nil {
-			return refused(brokerapi.CodeBadRequest, exitcode.UserError, err)
+		prior, written, err := a.p.store.PutWithPrior(ctx, it.Path, it.Value, it.ExpiresAt)
+		if err != nil {
+			return refused(err)
 		}
-		if it.ExpiresAt != nil {
-			if err := a.p.store.SetExpiry(ctx, it.Path, *it.ExpiresAt); err != nil {
-				return refused(brokerapi.CodeBadRequest, exitcode.UserError, err)
-			}
-		}
+		done = append(done, write{it.Path, prior, written})
 	}
 	for _, it := range req.Items {
 		got, _, err := a.p.store.Get(ctx, it.Path)
 		if err != nil {
-			return refused(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
+			return refused(err)
 		}
 		macs[it.Path] = KeyedHash(req.Nonce, it.Path, got)
 		clear(got)
 	}
 	if err := a.emit(ctx, action, audit.OutcomeOK, res, extra); err != nil {
-		undo()
-		return auditFailure(err)
+		return afterUndo(err, paths(), undo())
 	}
+	wipe()
 	return brokerapi.Response{OK: true, MACs: macs}
 }
 

@@ -10,9 +10,12 @@ import (
 	"github.com/keylatch/keylatch/internal/backend"
 )
 
+// ErrSuperseded means a write could not be undone because the secret has been
+// changed, replaced or deleted since: the later change is left as it is.
+var ErrSuperseded = errors.New("brokerstore: the secret changed after the write that was to be undone")
+
 // Prior is a secret as it stood before a write: its value, version, dates and
-// expiry, or the fact that there was none. Restore puts it back. It holds the
-// plaintext until Wipe.
+// expiry, or the fact that there was none. It holds the plaintext until Wipe.
 type Prior struct {
 	path    string
 	exists  bool
@@ -26,38 +29,56 @@ type Prior struct {
 // Wipe clears the held value.
 func (p *Prior) Wipe() { clear(p.value) }
 
-// Prior reads the secret at p for a later Restore. A path with no secret gives
-// a Prior that restores to absence.
-func (s *Store) Prior(_ context.Context, p string) (Prior, error) {
-	if err := validPath(p); err != nil {
-		return Prior{}, err
-	}
-	release := s.keys.HoldStoreKeys()
-	defer release()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	rec, err := s.read(p)
-	if errors.Is(err, backend.ErrNotFound) {
-		return Prior{path: p}, nil
-	}
-	if err != nil {
-		return Prior{}, err
-	}
-	value, _, err := s.decrypt(rec)
-	if err != nil {
-		return Prior{}, err
-	}
-	return Prior{path: p, exists: true, value: value, version: rec.Version, created: rec.Created, updated: rec.Updated, expires: rec.ExpiresAt}, nil
+// Written identifies what a write left in the store: the version, the dates and
+// the expiry. Restore and RestoreExpiry act only while the secret still is that.
+type Written struct {
+	path    string
+	version int
+	created time.Time
+	updated time.Time
+	expires *time.Time
 }
 
-// Restore puts the secret back as it was when prior was read: the same value,
-// version and expiry, with the version a write added taken away again, or no
-// secret at all when there was none.
-func (s *Store) Restore(_ context.Context, prior Prior) error {
+// stillWritten reads the record at w's path and returns ErrSuperseded unless it
+// is still the one w describes. With sameDates false only the version and the
+// creation stamp are compared, so a later expiry on the same secret does not
+// keep it from being removed. The caller holds mu.
+func (s *Store) stillWritten(w Written, sameDates bool) (record, error) {
+	rec, err := s.read(w.path)
+	if err != nil {
+		if errors.Is(err, backend.ErrNotFound) {
+			return rec, ErrSuperseded
+		}
+		return rec, err
+	}
+	if rec.Version != w.version || !rec.Created.Equal(w.created) {
+		return rec, ErrSuperseded
+	}
+	if sameDates && (!rec.Updated.Equal(w.updated) || !sameTime(rec.ExpiresAt, w.expires)) {
+		return rec, ErrSuperseded
+	}
+	return rec, nil
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+// Restore puts the secret back as prior had it, the same value, version and
+// expiry, with the version the write added taken away, or removes it when there
+// was none. It changes nothing and returns ErrSuperseded when the secret is no
+// longer what w says the write left.
+func (s *Store) Restore(_ context.Context, prior Prior, w Written) error {
 	release := s.keys.HoldStoreKeys()
 	defer release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := s.stillWritten(w, prior.exists); err != nil {
+		return err
+	}
 	if !prior.exists {
 		if err := os.Remove(s.file(prior.path)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("brokerstore: %w", err)
@@ -79,17 +100,38 @@ func (s *Store) Restore(_ context.Context, prior Prior) error {
 	return nil
 }
 
-// RestoreExpiry sets the expiry at p back to at, or clears it when at is nil.
-func (s *Store) RestoreExpiry(_ context.Context, p string, at *time.Time) error {
+// SetExpiryWithPrior records when the credential at p expires, as SetExpiry
+// does, and returns the expiry it replaced and the stamp of what it left, taken
+// under one hold of the lock.
+func (s *Store) SetExpiryWithPrior(_ context.Context, p string, at time.Time) (*time.Time, Written, error) {
 	if err := validPath(p); err != nil {
-		return err
+		return nil, Written{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rec, err := s.read(p)
 	if err != nil {
+		return nil, Written{}, err
+	}
+	before := rec.ExpiresAt
+	at = at.UTC()
+	rec.ExpiresAt = &at
+	if err := s.write(rec); err != nil {
+		return nil, Written{}, err
+	}
+	return before, Written{path: p, version: rec.Version, created: rec.Created, updated: rec.Updated, expires: &at}, nil
+}
+
+// RestoreExpiry sets the expiry back to before, or clears it when that is nil.
+// It changes nothing and returns ErrSuperseded when the secret was rewritten or
+// given another expiry since w.
+func (s *Store) RestoreExpiry(_ context.Context, before *time.Time, w Written) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.stillWritten(w, true)
+	if err != nil {
 		return err
 	}
-	rec.ExpiresAt = at
+	rec.ExpiresAt = before
 	return s.write(rec)
 }
