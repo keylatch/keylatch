@@ -8,8 +8,8 @@ description: What a keylatch config backup holds, what it never holds, and how t
 `keylatch config backup` saves keylatch's own configuration: what is proxied and
 routed, and the rules around it. `keylatch config restore` puts it back. Neither
 touches a secret value. Your secrets stay in your vault (1Password, Bitwarden,
-HashiCorp Vault, a cloud secret manager or the OS keychain), and you recover
-them from the vault itself.
+a secret manager or the OS keychain), and you recover them from the vault
+itself.
 
 ```bash
 keylatch config backup --output keylatch-config.tar
@@ -20,8 +20,7 @@ keylatch config restore keylatch-config.tar
 ## What a backup holds
 
 Only the files on this list are read. Anything else in the configuration
-directory stays out, including kinds of state added in later versions until
-they are added to the list on purpose.
+directory stays out.
 
 | Entry | What it is |
 |---|---|
@@ -98,8 +97,11 @@ replaces them, so a document that is not in the backup is removed. Provider
 templates are replaced as a set too. A single file the backup does not hold
 (for example `grants.json` on a machine that had none) is left as it is.
 
-`restore` is refused when the keylatch broker is installed, because the
-broker's policy lives in the daemon. Use `keylatch config restore` there.
+With the system broker installed, the policy lives in the broker. `restore`
+sends the rules and documents of the backup to the broker, which signs them
+after you approve with your system password or Touch ID on macOS, or the
+presence check of your OS. The rest is restored as usual. `config backup` reads
+the broker's signed policy.
 
 ### On a new machine
 
@@ -110,15 +112,26 @@ A backup carries no credentials, so after `keylatch config restore`:
    backup, and tokens signed by the old key do not verify.
 3. Check the result with `keylatch doctor`.
 
-## Old value backups
+## Secret values
 
-Earlier versions of `keylatch config backup` exported secret values into a
-passphrase-protected archive (`keylatch-backup/header.json` and sealed entries).
-That export is gone, and `restore` refuses such an archive with:
+A backup never holds a secret value, and `restore` refuses an archive that
+does. Recover secret values from your vault: its own export, item history or
+recovery kit.
 
-```text
-restore: <file> is an old backup of secret values, which keylatch no longer reads. Secret values come back from your vault itself, through its own export or history; docs/backup.md says where each recovers from. Nothing was written.
-```
+## Restoring the vault identity
 
-Recover secret values from your vault: its own export, item history or recovery kit.
-On a fresh host, `keylatch setup vault --to` moves the items from a plan into the new vault.
+On macOS, `keylatch doctor --fix` deletes a vault identity item in the keychain
+whose value definitively does not open the vault keyring, and prints
+`removed vault identity item <account>: <reason>`. The vault then reports the
+identity as missing until it is restored. Keylatch cannot recreate it: the
+identity is the key that opens the vault keyring. An item doctor could not check
+is kept and reported as `kept vault identity item <account>` with the next step.
+
+- If you kept a copy of the identity, put it back in the item for that account,
+  then run `keylatch doctor`.
+- If the vault keyring is also wrapped under a passphrase,
+  `keylatch config keys rotate` needs a working key to start from and cannot
+  help without one.
+- Without a copy, the secrets in the old `file` vault cannot be read. Run
+  `keylatch setup vault` to choose a vault again, and re-add the secrets from
+  their source.
