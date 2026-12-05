@@ -1985,7 +1985,8 @@ keylatch ui [flags]
 Start a local HTTP server that serves the keylatch browser UI.
 
 The server binds only to 127.0.0.1 by default. A one-time bootstrap URL is
-handed to the OS browser opener and shown when stdout is a terminal; opening
+opened in the browser through a short-lived private page, so it never appears
+on a command line, and is shown when stdout is a terminal; opening
 it exchanges the token for a session cookie and redirects to the main UI.
 The default scope is read; any wider scope needs a human to approve at a
 terminal.

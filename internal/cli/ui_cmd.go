@@ -4,11 +4,18 @@ package cli
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"html"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -41,7 +48,8 @@ func newUICmd() *cobra.Command {
 		Long: `Start a local HTTP server that serves the keylatch browser UI.
 
 The server binds only to 127.0.0.1 by default. A one-time bootstrap URL is
-handed to the OS browser opener and shown when stdout is a terminal; opening
+opened in the browser through a short-lived private page, so it never appears
+on a command line, and is shown when stdout is a terminal; opening
 it exchanges the token for a session cookie and redirects to the main UI.
 The default scope is read; any wider scope needs a human to approve at a
 terminal.
@@ -161,7 +169,8 @@ Security notes:
 
 			if !noOpen {
 				// Attempt to open browser (best-effort; ignore errors).
-				_ = openBrowser(bootstrapURL)
+				cleanup, _ := openBrowser(bootstrapURL)
+				defer cleanup()
 			}
 
 			if demo {
@@ -216,23 +225,87 @@ func requireInsecureListen(bind string, insecureListen bool) error {
 	return NewUsageError("ui: %s is not a loopback address and the UI serves plain HTTP; pass --insecure-listen to accept a cleartext session cookie on the network", bind)
 }
 
-// openBrowser attempts to open url in the system browser. Best-effort.
-func openBrowser(url string) error {
-	candidates := []string{"open", "xdg-open"}
-	for _, bin := range candidates {
-		c := exec.Command(bin, url) //nolint:gosec // url is our own server URL
-		c.Stdout = nil
-		c.Stderr = nil
-		if err := c.Start(); err == nil {
-			// Reap in background so we don't block.
-			go func() { _ = c.Wait() }()
-			return nil
-		}
+// bootstrapPageTTL is how long the launch page stays on disk for the browser
+// to read it. Replaced in tests.
+var bootstrapPageTTL = 30 * time.Second
+
+// openBrowser opens the one-time bootstrap URL in the system browser without
+// putting it on any command line, where every local user could read it. The
+// URL goes into a launch page in a private directory that redirects to it, and
+// the opener gets only that page's file URL. The returned cleanup removes the
+// page at once; it is also removed after bootstrapPageTTL. Best-effort: a
+// failure leaves nothing behind and the URL is still on the terminal.
+func openBrowser(bootstrapURL string) (cleanup func(), err error) {
+	cleanup = func() {}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return cleanup, err
 	}
-	// Windows fallback.
-	c := exec.Command("cmd", "/c", "start", url) //nolint:gosec
-	_ = c.Start()
-	return nil
+	parent := filepath.Join(cacheDir, "keylatch")
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return cleanup, err
+	}
+	dir, err := os.MkdirTemp(parent, "ui-")
+	if err != nil {
+		return cleanup, err
+	}
+	remove := func() { _ = os.RemoveAll(dir) }
+	page := filepath.Join(dir, "open.html")
+	f, err := os.OpenFile(page, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		remove()
+		return cleanup, err
+	}
+	_, werr := f.WriteString(bootstrapPage(bootstrapURL))
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		remove()
+		return cleanup, werr
+	}
+
+	p := filepath.ToSlash(page)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	pageURL := (&url.URL{Scheme: "file", Path: p}).String()
+
+	var c *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		c = exec.Command("open", pageURL)
+	case "windows":
+		c = exec.Command("rundll32", "url.dll,FileProtocolHandler", pageURL)
+	default:
+		c = exec.Command("xdg-open", pageURL)
+	}
+	if err := c.Start(); err != nil {
+		remove()
+		return cleanup, err
+	}
+	done := make(chan struct{})
+	go func() { _ = c.Wait(); close(done) }()
+	timer := time.AfterFunc(bootstrapPageTTL, remove)
+	return func() {
+		timer.Stop()
+		// Let the opener finish reading the page before it goes.
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+		remove()
+	}, nil
+}
+
+// bootstrapPage is a self-contained page with no external resources that
+// sends the browser on to the bootstrap URL.
+func bootstrapPage(target string) string {
+	js, _ := json.Marshal(target)
+	return `<!doctype html><html><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">` +
+		`<meta http-equiv="refresh" content="0;url=` + html.EscapeString(target) + `">` +
+		`<title>Keylatch</title></head><body><p>Opening Keylatch…</p>` +
+		`<script>location.replace(` + string(js) + `)</script></body></html>`
 }
 
 // Approve/deny stubs — wired to root from ui_cmd_stubs.go.
