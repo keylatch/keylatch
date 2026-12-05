@@ -11,10 +11,34 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/contained"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/version"
 )
+
+// CodeVersionSkew answers a request from a client this server does not accept.
+const CodeVersionSkew = brokerapi.CodeVersionSkew
+
+// stampVersion marks a request with the client's protocol and product version.
+func stampVersion(req *Request) {
+	req.Proto, req.ClientVersion = brokerapi.ProtocolVersion, version.Version
+}
+
+// versionCheck answers a request from a client the daemon does not accept, and
+// reports false when the request may go on.
+func versionCheck(req Request) (Response, bool) {
+	skew, ok := brokerapi.Accepts(version.Version, req.ClientVersion, req.Proto)
+	if ok {
+		return Response{}, false
+	}
+	return Response{
+		Code: CodeVersionSkew, ExitCode: exitcode.UserError, Skew: &skew,
+		Error: skew.Message(),
+	}, true
+}
 
 // Kind classifies the process on the other end of the socket.
 type Kind = callerkind.Kind
@@ -53,6 +77,10 @@ const (
 // Request is one client message.
 type Request struct {
 	Op Op `json:"op"`
+	// Proto and ClientVersion are the wire protocol revision and product
+	// version of the client.
+	Proto         int    `json:"proto,omitempty"`
+	ClientVersion string `json:"client_version,omitempty"`
 	// Global holds the flags that precede the verb.
 	Global []string `json:"global,omitempty"`
 	Verb   string   `json:"verb,omitempty"`
@@ -184,6 +212,8 @@ type Response struct {
 	// More marks an intermediate frame that only carries Stdout or Stderr of a
 	// running verb; the reply ends with the first frame without it.
 	More bool `json:"more,omitempty"`
+	// Skew accompanies CodeVersionSkew.
+	Skew *brokerapi.Skew `json:"skew,omitempty"`
 }
 
 // maxFrame bounds one frame. Streams are cut into chunkSize pieces, far below
