@@ -9,10 +9,7 @@ import (
 
 func TestKnownCanonicalNames_SortedUniqueAndCanonical(t *testing.T) {
 	names := backend.KnownCanonicalNames()
-	want := []string{
-		"aws-sm", "azure-kv", "bw", "bws", "doppler", "file", "gcp-sm", "infisical",
-		"keychain", "op", "op-connect", "sops", "vault",
-	}
+	want := wantCanonicalNames
 	if !slices.Equal(names, want) {
 		t.Fatalf("KnownCanonicalNames() = %v, want %v", names, want)
 	}

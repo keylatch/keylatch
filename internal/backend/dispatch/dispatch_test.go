@@ -42,24 +42,6 @@ func TestSelect_NoImplicitDefault(t *testing.T) {
 	}
 }
 
-func TestSelect_UnsupportedBackendNeedsOptIn(t *testing.T) {
-	dispatch.ClearCached()
-	defer dispatch.ClearCached()
-	t.Setenv(backend.AllowUnsupportedEnv, "")
-
-	cfg := tempDirConfig(t)
-	cfg.Backend = "doppler"
-	_, err := dispatch.Select(context.Background(), cfg, fakeEnv(nil))
-	if !errors.Is(err, backend.ErrUnsupportedBackend) {
-		t.Fatalf("doppler without opt-in: got %v, want ErrUnsupportedBackend", err)
-	}
-	for _, want := range []string{`"doppler"`, "not supported", "bw, op", backend.AllowUnsupportedEnv} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not contain %q", err, want)
-		}
-	}
-}
-
 func TestSelect_OptInNamesOnlyThatBackend(t *testing.T) {
 	dispatch.ClearCached()
 	defer dispatch.ClearCached()

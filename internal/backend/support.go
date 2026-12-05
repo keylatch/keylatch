@@ -47,7 +47,7 @@ func MigrationDoc(_ string, optIn bool) string {
 	case !optIn:
 		return doc + "#backends-that-cannot-be-enabled"
 	}
-	return doc + "#other-opt-in-backends"
+	return doc + "#backends-that-are-not-in-this-release"
 }
 
 // OptInEnvValue is the opt-in list of this process reduced to the backends the
@@ -108,6 +108,9 @@ var (
 // lookup, so no caller can grant the opt-in on someone else's behalf.
 func CheckSupported(name string) error {
 	if err := checkRemoved(name); err != nil {
+		return err
+	}
+	if err := checkNotInRelease(name); err != nil {
 		return err
 	}
 	m := manifest.Current()

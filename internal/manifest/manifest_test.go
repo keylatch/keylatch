@@ -44,9 +44,9 @@ func TestCurrent_EveryEntryHasValidFields(t *testing.T) {
 func TestCurrent_BackendTiers(t *testing.T) {
 	m := manifest.Current()
 	tiers := map[manifest.Status][]string{
-		manifest.Supported: {"bw", "op", "vault", "aws-sm", "sops"},
-		manifest.Preview:   {"keychain", "file"},
-		manifest.Community: {"gcp-sm", "azure-kv", "doppler", "infisical", "op-connect", "bws"},
+		manifest.Supported: {"bw", "op", "vault", "aws-sm", "sops", "keychain"},
+		manifest.Preview:   {"file"},
+		manifest.Community: communityManagers,
 	}
 	total := 0
 	for status, ids := range tiers {
@@ -65,7 +65,7 @@ func TestCurrent_OnlySupportedAndPreviewAreEnabled(t *testing.T) {
 	for _, id := range []string{"op", "bw", "vault", "aws-sm", "sops", "keychain", "file", "linux", "macos", "windows"} {
 		assert.True(t, m.Enabled(id), "%q must be enabled", id)
 	}
-	for _, id := range []string{"op-connect", "doppler"} {
+	for _, id := range hiddenManagers {
 		assert.False(t, m.Enabled(id), "backend %q must not be enabled", id)
 	}
 	assert.Equal(t, manifest.Supported, m.Status("macos"))
@@ -163,5 +163,13 @@ func TestCurrent_OptInMarkerOnlyOnDisabledManagers(t *testing.T) {
 			assert.False(t, m.Enabled(e.ID), "%s: an enabled entry needs no marker", e.ID)
 		}
 	}
-	assert.True(t, m.OptInAllowed("gcp-sm"))
+	for _, id := range hiddenManagers {
+		assert.Equal(t, len(communityManagers) > 0, m.OptInAllowed(id), id)
+	}
+}
+
+func TestCurrent_KeychainIsSupported(t *testing.T) {
+	m := manifest.Current()
+	assert.Equal(t, manifest.Supported, m.Status("keychain"))
+	assert.True(t, m.Enabled("keychain"))
 }

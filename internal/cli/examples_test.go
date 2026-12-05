@@ -88,6 +88,9 @@ func TestReadmeBackendTable(t *testing.T) {
 	readme := lf(data)
 	m := manifest.Current()
 	for _, e := range m.ByCategory(manifest.CategoryManager) {
+		if e.Status == manifest.Community {
+			continue
+		}
 		row := "| `" + e.ID + "` | " + string(e.Status) + " |"
 		assert.Contains(t, readme, row, "README backend table must list %s as %s", e.ID, e.Status)
 	}

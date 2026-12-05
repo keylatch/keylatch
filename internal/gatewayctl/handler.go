@@ -157,7 +157,6 @@ func clip(msg string) string {
 // fail maps a service error to a status and a clipped message.
 func fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
-	var unsupported *backend.UnsupportedError
 	switch {
 	case errors.Is(err, ErrAuditUnavailable):
 		status = http.StatusServiceUnavailable
@@ -165,7 +164,7 @@ func fail(w http.ResponseWriter, err error) {
 		status = http.StatusNotFound
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnknownBackend):
 		status = http.StatusBadRequest
-	case errors.As(err, &unsupported):
+	case errors.Is(err, backend.ErrUnsupportedBackend):
 		status = http.StatusUnprocessableEntity
 	case errors.Is(err, ErrAlreadyRunning):
 		status = http.StatusConflict

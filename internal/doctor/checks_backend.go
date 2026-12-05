@@ -82,13 +82,13 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend"},
 			}
 		}
-		if re := removedBackend(canonical); re != nil {
+		if detail, supported, refused := refusedBackend(canonical); refused {
 			return Status{
 				Name:    "backend.selected",
 				Section: "backends",
 				OK:      false,
-				Detail:  re.Error(),
-				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(re.Supported, ", "),
+				Detail:  detail,
+				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(supported, ", "),
 				Tags:    []string{"backend"},
 			}
 		}

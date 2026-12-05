@@ -299,10 +299,10 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 		if canonical, ok := backend.CanonicalName(name); ok {
 			name = canonical
 		}
-		if re := removedBackend(name); re != nil {
+		if detail, supported, ok := refusedBackend(name); ok {
 			st.OK = false
-			st.Detail = re.Error()
-			st.Fix = "Move to " + strings.Join(re.Supported, " or ") + " (" + backend.MigrationDoc(name, false) + ")."
+			st.Detail = detail
+			st.Fix = "Move to " + strings.Join(supported, " or ") + " (" + backend.MigrationDoc(name, false) + ")."
 			return st
 		}
 		entry, ok := manifest.Current().Lookup(name)
@@ -332,11 +332,18 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 	}
 }
 
-// removedBackend returns the error for a configured backend Keylatch removed.
-func removedBackend(name string) *backend.RemovedError {
+// refusedBackend reports a configured backend Keylatch removed or this
+// release does not contain, with the sentence that says so and the supported
+// managers to move to.
+func refusedBackend(name string) (detail string, supported []string, ok bool) {
+	err := backend.CheckSupported(name)
 	var re *backend.RemovedError
-	if errors.As(backend.CheckSupported(name), &re) {
-		return re
+	var ne *backend.NotInReleaseError
+	switch {
+	case errors.As(err, &re):
+		return re.Error(), re.Supported, true
+	case errors.As(err, &ne):
+		return ne.Error(), ne.Supported, true
 	}
-	return nil
+	return "", nil, false
 }

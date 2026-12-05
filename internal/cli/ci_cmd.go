@@ -61,9 +61,9 @@ service_account; azure: tenant_id and client_id), exchange writes the verified
 token to a private file next to the session record and exports the variables
 the cloud SDKs read to federate with it: AWS_WEB_IDENTITY_TOKEN_FILE and
 AWS_ROLE_ARN, GOOGLE_APPLICATION_CREDENTIALS (an external-account file), or
-AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID and AZURE_CLIENT_ID. The aws-sm,
-gcp-sm and azure-kv backends use those default credential chains, so they
-authenticate as the job with no stored secret. The cloud provider, not
+AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID and AZURE_CLIENT_ID. The aws-sm
+backend uses that default credential chain, so it authenticates as the job
+with no stored secret. The cloud provider, not
 Keylatch, accepts or refuses the token. An invalid cloud identity denies the
 exchange.
 
