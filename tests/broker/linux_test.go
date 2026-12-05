@@ -5,6 +5,7 @@ package broker_test
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -161,6 +162,30 @@ func npmFixture(t *testing.T, b *brokertest.Broker, value string) {
 	}
 }
 
+// substitutedToRegistry returns the audit entry, among the latest, that
+// records the swap proxy putting the npm credential into a request to
+// registry.npmjs.org, or "" when there is none.
+func substitutedToRegistry(t *testing.T, b *brokertest.Broker) string {
+	t.Helper()
+	res := b.AsUser(t, keylatchBin, "audit", "tail", "-n", "50", "--json")
+	if res.Code != 0 {
+		t.Fatalf("keylatch audit tail exited %d:\n%s", res.Code, res.Output())
+	}
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		var e struct {
+			Action string         `json:"action"`
+			Extra  map[string]any `json:"extra"`
+		}
+		if json.Unmarshal([]byte(line), &e) != nil {
+			continue
+		}
+		if e.Action == "proxy.substituted" && e.Extra["host"] == "registry.npmjs.org" && e.Extra["provider"] == "npm" {
+			return line
+		}
+	}
+	return ""
+}
+
 var proxyPort = regexp.MustCompile(`127\.0\.0\.1:(\d+)`)
 
 // TestPlatformsLinuxPlaceholder selects the placeholder runtime through the
@@ -196,12 +221,19 @@ func TestPlatformsLinuxPlaceholder(t *testing.T) {
 		}
 		// The template binds registry.npmjs.org and the broker's dialer refuses
 		// loopback and private addresses, so a local stub registry cannot stand
-		// in for it; the real registry answers the swapped token with 401.
+		// in for it. The real registry refuses the swapped token, with 401 or,
+		// from some networks, 403; either is its answer. What shows the request
+		// went through the swap proxy is the proxy's own record, not the status.
 		// npm sends a token only when its config names one; a real setup has
 		// an npmrc that refers to $NPM_TOKEN, which the run sets.
 		npmrc := filepath.Join(b.UserDir(t), "npmrc")
 		if res := b.AsUser(t, "sh", "-c", `printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > "$1"`, "sh", npmrc); res.Code != 0 {
 			t.Fatalf("write %s: %s", npmrc, res.Output())
+		}
+		// The control: no request of this test has been swapped yet, so a record
+		// found after the run is the run's.
+		if swapped := substitutedToRegistry(t, b); swapped != "" {
+			t.Fatalf("the audit log records a swap to registry.npmjs.org before npm ran, so it cannot show npm's:\n%s", swapped)
 		}
 		res := b.AsUserWithEnv(t, []string{"NPM_CONFIG_USERCONFIG=" + npmrc}, keylatchBin, "run", "npm", "--", "npm", "whoami")
 		out := res.Output()
@@ -211,8 +243,17 @@ func TestPlatformsLinuxPlaceholder(t *testing.T) {
 		if regexp.MustCompile(`ENOTFOUND|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN`).MatchString(out) {
 			t.Skipf("the runner cannot reach registry.npmjs.org: %s", firstLine(out))
 		}
-		if !strings.Contains(out, "E401") && !strings.Contains(out, "401") && res.Code != 0 {
-			t.Fatalf("npm whoami exited %d without the registry's answer through the proxy:\n%s", res.Code, out)
+		// npm appends the error field of a JSON body to its message ("403
+		// Forbidden - GET <url> - <error>"). Every refusal of keylatch's proxy
+		// carries one; the registry's answer to an unknown token carries none.
+		if refused := regexp.MustCompile(`GET https://registry\.npmjs\.org/-/whoami - (\S+)`).FindStringSubmatch(out); refused != nil {
+			t.Fatalf("npm whoami was refused with %q, which is not the registry's answer: keylatch's proxy may have refused it:\n%s", refused[1], out)
+		}
+		if res.Code != 0 && !regexp.MustCompile(`\bE40[13]\b`).MatchString(out) {
+			t.Fatalf("npm whoami exited %d without the registry's answer (401 or 403):\n%s", res.Code, out)
+		}
+		if substitutedToRegistry(t, b) == "" {
+			t.Fatalf("npm whoami got an answer, but the audit log records no swap to registry.npmjs.org: the request did not go through the swap proxy:\n%s", out)
 		}
 	})
 
