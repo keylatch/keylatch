@@ -500,8 +500,9 @@ func newGatewayUpCmd() *cobra.Command {
 			opts := gateway.ServerOptions{
 				Info:              info,
 				AllowSources:      sourcePrefixes,
+				AllowAnySource:    cfgSettings.AllowAnySource,
 				GitHubMint:        mintOpts,
-				Bind:              bind,
+				Bind:             bind,
 				SigningKey:        signingKey,
 				Mode:              gateway.ModeLocalProcess,
 				Env:               env,

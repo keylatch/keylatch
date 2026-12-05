@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -553,9 +554,16 @@ func TestNew_BindPolicy(t *testing.T) {
 	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", Env: noLLM}); err == nil {
 		t.Fatal("non-loopback bind accepted without opt-in")
 	}
-	s, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, Env: noLLM})
+	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, Env: noLLM}); err == nil {
+		t.Fatal("non-loopback bind accepted without a source allowlist")
+	}
+	allow := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	s, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, AllowSources: allow, Env: noLLM})
 	if err != nil {
 		t.Fatalf("opt-in external bind outside LLM session: %v", err)
+	}
+	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, AllowAnySource: true, Env: noLLM}); err != nil {
+		t.Fatalf("explicit allow-any-source: %v", err)
 	}
 	if s.httpSrv.Addr != "0.0.0.0:7878" {
 		t.Fatalf("addr = %q", s.httpSrv.Addr)
