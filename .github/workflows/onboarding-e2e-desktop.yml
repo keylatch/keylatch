@@ -84,6 +84,8 @@ jobs:
         with:
           version: 0.0.0
       - name: install tauri-driver
+        # Windows attaches msedgedriver to the running app directly (see wizard.mjs).
+        if: runner.os == 'Linux'
         run: cargo binstall tauri-driver --version "=$TAURI_DRIVER_VERSION" --no-confirm --locked
       - name: build the sidecar
         run: bash scripts/build-desktop-sidecar.sh "${{ matrix.triple }}" 0.0.0
@@ -110,6 +112,7 @@ jobs:
           $client = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           $version = (Get-ItemProperty $client).pv
           if (-not $version) { throw 'the WebView2 runtime is not installed' }
+          Write-Host "WebView2 runtime $version"
           $dir = Join-Path $env:RUNNER_TEMP 'edgedriver'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir\edgedriver.zip"
@@ -119,6 +122,7 @@ jobs:
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
             throw "msedgedriver.exe is not signed by Microsoft Corporation (status $($sig.Status))"
           }
+          & "$dir\msedgedriver.exe" --version
           "NATIVE_DRIVER=$dir\msedgedriver.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: drive the wizard (Linux)
         if: runner.os == 'Linux'
