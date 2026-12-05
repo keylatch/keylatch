@@ -575,5 +575,72 @@ printf 'MIT\r\nApache-2.0\r\n' >"$work/crlf-allow.txt"
 expect pass "licences: a list file with CRLF line endings" bash "$lic" --allowlist "$work/crlf-allow.txt" "$work/clean.cdx.json"
 expect fail "licences: no SBOM" bash "$lic" "$work/no-such.cdx.json"
 
+# desktop-linux-packages against stub package tools
+if command -v yq >/dev/null; then
+  pk="$work/pkg"
+  mkdir -p "$pk/bin"
+  cat >"$pk/goreleaser.yml" <<'YAML'
+nfpms:
+  - id: keylatch-linux
+    contents:
+      - src: a
+        dst: /usr/lib/systemd/system/keylatchd.service
+      - src: b
+        dst: /usr/lib/sysusers.d/keylatch.conf
+YAML
+  cat >"$pk/bin/dpkg-deb" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  -c) cat "$PK/deb.list" ;;
+  -f) sed -n "s/^$3: //p" "$PK/deb.control" ;;
+  -I) cat "$PK/script.txt" ;;
+esac
+STUB
+  cat >"$pk/bin/rpm" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *--qf*) cat "$PK/rpm.list" ;;
+  *--provides*) cat "$PK/rpm.provides" ;;
+  *--conflicts*) cat "$PK/rpm.conflicts" ;;
+  *--obsoletes*) cat "$PK/rpm.obsoletes" ;;
+  *--scripts*) cat "$PK/script.txt" ;;
+esac
+STUB
+  chmod +x "$pk/bin"/*
+  pk_reset() {
+    printf -- '-rw-r--r-- root/root 10 2026-01-01 00:00 ./usr/lib/systemd/system/keylatchd.service\n-rw-r--r-- root/root 10 2026-01-01 00:00 ./usr/lib/sysusers.d/keylatch.conf\n-rwxr-xr-x root/root 10 2026-01-01 00:00 ./usr/bin/keylatch\n-rwxr-xr-x root/root 10 2026-01-01 00:00 ./usr/bin/keylatchd\n' >"$pk/deb.list"
+    printf -- '-rw-r--r-- /usr/lib/systemd/system/keylatchd.service\n-rw-r--r-- /usr/lib/sysusers.d/keylatch.conf\n-rwxr-xr-x /usr/bin/keylatch\n-rwxr-xr-x /usr/bin/keylatchd\n' >"$pk/rpm.list"
+    printf 'Package: keylatch-desktop\nProvides: keylatch\nConflicts: keylatch\nReplaces: keylatch\n' >"$pk/deb.control"
+    printf 'keylatch = 1.0.0\n' >"$pk/rpm.provides"
+    printf 'keylatch\n' >"$pk/rpm.conflicts"
+    printf 'keylatch\n' >"$pk/rpm.obsoletes"
+    printf 'systemd-sysusers keylatch.conf\nsystemctl daemon-reload\n' >"$pk/script.txt"
+  }
+  pkgs() { env PATH="$pk/bin:$PATH" PK="$pk" bash "$here/desktop-linux-packages.sh" x.deb x.rpm "$pk/goreleaser.yml"; }
+  pk_reset
+  expect pass "desktop packages carry the broker files and relations" pkgs
+  pk_reset
+  sed -i '/sysusers.d/d' "$pk/deb.list"
+  expect fail "desktop deb lacks a broker file" pkgs
+  pk_reset
+  sed -i 's#^-rw-r--r-- /usr/lib/systemd#-rwxr-xr-x /usr/lib/systemd#' "$pk/rpm.list"
+  expect fail "desktop rpm has another file mode" pkgs
+  pk_reset
+  sed -i '/keylatchd$/d' "$pk/rpm.list"
+  expect fail "desktop rpm lacks keylatchd" pkgs
+  pk_reset
+  sed -i '/^Replaces/d' "$pk/deb.control"
+  expect fail "desktop deb does not replace keylatch" pkgs
+  pk_reset
+  : >"$pk/rpm.obsoletes"
+  expect fail "desktop rpm does not obsolete keylatch" pkgs
+  pk_reset
+  printf 'keylatch-extra\n' >"$pk/rpm.conflicts"
+  expect fail "desktop rpm conflicts with another name" pkgs
+  pk_reset
+  printf 'nothing\n' >"$pk/script.txt"
+  expect fail "desktop install scripts lack the sysusers step" pkgs
+fi
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

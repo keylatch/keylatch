@@ -74,11 +74,32 @@
         "depends": ["libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37", "libappindicator3-1"],
         "provides": ["keylatch"],
         "conflicts": ["keylatch"],
-        "replaces": ["keylatch"]
+        "replaces": ["keylatch"],
+        "files": {
+          "/usr/lib/systemd/system/keylatchd.service": "../packaging/linux/systemd/keylatchd.service",
+          "/usr/lib/systemd/system/keylatchd.socket": "../packaging/linux/systemd/keylatchd.socket",
+          "/usr/lib/systemd/system/keylatch-sandbox.service": "../packaging/linux/systemd/keylatch-sandbox.service",
+          "/usr/lib/systemd/system/keylatch-sandbox.socket": "../packaging/linux/systemd/keylatch-sandbox.socket",
+          "/usr/lib/sysusers.d/keylatch.conf": "../packaging/linux/sysusers.d/keylatch.conf",
+          "/usr/share/polkit-1/actions/dev.keylatch.policy": "../packaging/linux/polkit/dev.keylatch.policy"
+        },
+        "postInstallScript": "../packaging/linux/scripts/postinstall.sh",
+        "postRemoveScript": "../packaging/linux/scripts/postremove.sh"
       },
       "rpm": {
         "provides": ["keylatch"],
-        "conflicts": ["keylatch"]
+        "conflicts": ["keylatch"],
+        "obsoletes": ["keylatch"],
+        "files": {
+          "/usr/lib/systemd/system/keylatchd.service": "../packaging/linux/systemd/keylatchd.service",
+          "/usr/lib/systemd/system/keylatchd.socket": "../packaging/linux/systemd/keylatchd.socket",
+          "/usr/lib/systemd/system/keylatch-sandbox.service": "../packaging/linux/systemd/keylatch-sandbox.service",
+          "/usr/lib/systemd/system/keylatch-sandbox.socket": "../packaging/linux/systemd/keylatch-sandbox.socket",
+          "/usr/lib/sysusers.d/keylatch.conf": "../packaging/linux/sysusers.d/keylatch.conf",
+          "/usr/share/polkit-1/actions/dev.keylatch.policy": "../packaging/linux/polkit/dev.keylatch.policy"
+        },
+        "postInstallScript": "../packaging/linux/scripts/postinstall.sh",
+        "postRemoveScript": "../packaging/linux/scripts/postremove.sh"
       },
       "appimage": {
         "bundleMediaFramework": false
