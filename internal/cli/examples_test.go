@@ -80,10 +80,10 @@ func TestExamplePolicyDocumentsDecideThroughEnforce(t *testing.T) {
 	assert.False(t, decide("anything-else", callerkind.Agent, "gateway", "").Allow)
 }
 
-// TestReadmeBackendTable keeps the README backend table identical to the
-// support manifest.
+// TestReadmeBackendTable keeps the vault support table in docs/vaults/index.md
+// identical to the support manifest.
 func TestReadmeBackendTable(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "README.md"))
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "vaults", "index.md"))
 	require.NoError(t, err)
 	readme := lf(data)
 	m := manifest.Current()

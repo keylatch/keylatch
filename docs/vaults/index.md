@@ -53,6 +53,20 @@ keylatch setup vault vault
 
 `setup vault <vault>` is human-only: it needs an interactive terminal, refuses agent sessions, asks a person to approve the change before it prompts, and takes the value from the prompt, never from a flag or a pipe. Credentials exported in the environment (`VAULT_TOKEN`, `AWS_ACCESS_KEY_ID`) are refused unless the config sets `backends.<id>.allow_env_credentials` to `true`, and `keylatch doctor` warns while it is on. Every command Keylatch runs for you starts with these variables and all `KEYLATCH_*` variables removed from its environment.
 
+## Support level of each vault
+
+The vault names that `keylatch setup vault` and the `backend` setting accept, with their support level from the support manifest.
+
+| Vault | Status | Notes |
+|-------|--------|-------|
+| `bw` | supported | Bitwarden CLI, including Vaultwarden servers |
+| `op` | supported | 1Password CLI |
+| `vault` | supported | HashiCorp Vault KV v1/v2, token or AppRole; live suite against a Vault dev server |
+| `aws-sm` | supported | AWS Secrets Manager; live suite against an emulator |
+| `sops` | supported | SOPS files encrypted to age, read-only; decrypted in memory by the daemon |
+| `keychain` | supported | This computer's OS keychain (macOS Keychain, Secret Service, Windows Credential Manager); no sync or recovery |
+| `file` | preview | Not recommended: Keylatch holds the secrets in its own encrypted files |
+
 ## Not in this release
 
 The secret backends `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release; the security workflow has scheduled live jobs for them, but none has a passing run. Asking for one stops with a message that names it. Move to one of the vaults above with `keylatch setup vault`.
