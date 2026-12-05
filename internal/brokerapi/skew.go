@@ -156,13 +156,6 @@ func Accepts(serverVersion, clientVersion string, clientProto int) (Skew, bool) 
 	return skew, s[0] == c[0] && s[1] == c[1]
 }
 
-// Message is the neutral text a server puts in a skew reply, for clients that
-// print the reply as it is. A current client builds its own sentence.
-func (s Skew) Message() string {
-	return fmt.Sprintf("version skew: this server runs keylatch %s (protocol %d) and the client runs %s (protocol %d); upgrade or restart so both run the same version",
-		orUnknown(s.ServerVersion), s.ServerProto, orUnknown(s.ClientVersion), s.ClientProto)
-}
-
 func orUnknown(v string) string {
 	if v == "" {
 		return "unknown"
