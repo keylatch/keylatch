@@ -374,7 +374,7 @@
     },
     {
       "code": "keychain_unavailable",
-      "message": "The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden.",
+      "message": "The OS keychain is locked or not available. On macOS, unlock the login keychain in Keychain Access; on Linux, start a keyring such as GNOME Keyring or KWallet. Otherwise choose 1Password or Bitwarden.",
       "next": "keylatch setup vault"
     },
     {
