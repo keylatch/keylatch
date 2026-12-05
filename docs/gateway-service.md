@@ -105,10 +105,6 @@ a config change. `keylatch gateway status` reports the unit, its state, the cred
 whether lingering is on, and `keylatch gateway down --service` removes the unit but keeps the
 config and the credentials.
 
-When `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` is set where `gateway up --service` runs, the unit carries it as an
-`Environment=` line, so a service on a backend that is no longer supported keeps starting; see
-[moving off the file backend](backends/moving-off-file.md).
-
 ### macOS
 
 `keylatch gateway up --service` installs a

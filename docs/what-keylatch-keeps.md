@@ -21,7 +21,7 @@ To open your vault, keylatch may need a credential of its own, such as a Bitward
 
 ## The `file` backend: not recommended
 
-With the `file` backend keylatch holds the secrets itself, as encrypted files on disk. Recovery, integrity and migration are unproven, so it is unavailable by default and opens only when you name it in `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND`. Prefer a vault. See [File backend](backends/file.md).
+With the `file` backend keylatch holds the secrets itself, as encrypted files on disk. Recovery, integrity and migration are unproven, so it is not recommended. Prefer a vault. See [File backend](backends/file.md).
 
 ## The broker store
 

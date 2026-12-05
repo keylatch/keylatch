@@ -4,7 +4,7 @@ title: Backends
 
 # Backends
 
-Keylatch has 16 credential store backends. Five are supported: `op`, `bw`, `vault`, `aws-sm` and `sops`. Two are preview and open without an opt-in: `keychain` (this computer's OS keychain) and `file` (not recommended: keylatch holds the secrets). The others open only with `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` or not at all; [backends.md](../backends.md) gives the reason for each and what "supported" requires.
+Keylatch has seven credential store backends. Six are supported: `op`, `bw`, `vault`, `aws-sm`, `sops` and `keychain` (this computer's OS keychain). `file` is preview and not recommended: keylatch holds the secrets. `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release; [backends.md](../backends.md) says what "supported" requires and what to do if you used one.
 
 Set the active backend:
 
@@ -26,19 +26,13 @@ keylatch config set backend op
 | Bitwarden | `bw` | All | Yes | No | Yes | Partial | `bw` |
 | HashiCorp Vault | `vault` | All | Yes | No | Yes | No | `vault` |
 | AWS Secrets Manager | `aws-sm` | All | Yes (cloud) | No | Yes | No | — (AWS SDK) |
-| 1Password Connect | `op-connect` | All | Yes | No | Yes | No | — (HTTP) |
-| GCP Secret Manager | `gcp-sm` | All | Yes (cloud) | No | Yes | No | — (GCP SDK) |
-| Azure Key Vault | `azure-kv` | All | Yes (cloud) | No | Yes | No | — (Azure SDK) |
-| Doppler | `doppler` | All | Yes (cloud) | No | Yes | No | — (HTTP) |
-| Infisical | `infisical` | All | Yes (cloud) | No | Yes | No | — (HTTP) |
-| Bitwarden Secrets Manager | `bws` | All | Yes (cloud) | No | Yes | No | `bws` |
 | SOPS (age) | `sops` | All | Yes (file) | No | Yes | Yes | — (built in) |
 
 ---
 
 ## Setup
 
-### `keychain` — OS keychain (preview)
+### `keychain` — OS keychain
 
 Keeps each secret as one item in this computer's credential store: the macOS login keychain, the Linux Secret Service, or Windows Credential Manager. It has no sync, sharing or recovery, and a config backup does not contain its values. It is unavailable, with the reason, in a headless Linux session, a container, a macOS build without cgo and a Windows service account; it never falls back to a file. See [OS keychain backend](keychain.md).
 
@@ -193,40 +187,15 @@ On EC2, ECS, EKS or with SSO, skip the login and let the AWS SDK chain supply cr
 
 A secret name uses letters, digits and `/_+=.@-`. Delete keeps the AWS recovery window by default; setting the same name again restores the secret first. A value that is not UTF-8 is stored as `SecretBinary`.
 
-### Opt-in and refused backends
+### Backends that are not in this release
 
-These need `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=<key>` (or cannot be enabled at all); see [backends.md](../backends.md#support-status) for why. `gcp-sm` and `azure-kv` use their SDK's default credential chain only with `backends.<id>.ambient_credentials: true`.
-
-| Backend | Config key | Docs |
-|---------|-----------|------|
-| 1Password Connect | `op-connect` | [1Password Connect docs](https://developer.1password.com/docs/connect/) |
-| GCP Secret Manager | `gcp-sm` | [GCP docs](https://cloud.google.com/secret-manager/docs) |
-| Azure Key Vault | `azure-kv` | [Azure docs](https://learn.microsoft.com/en-us/azure/key-vault/) |
-| Doppler | `doppler` | [doppler.com/docs](https://docs.doppler.com) |
-| Infisical | `infisical` | [infisical.com/docs](https://infisical.com/docs) |
-| Bitwarden Secrets Manager | `bws` | [bitwarden.com/help/secrets-manager-cli](https://bitwarden.com/help/secrets-manager-cli/) |
-
-Doppler secret names are upper-case only (letters, digits and `_`), so use names such as `STRIPE_API_KEY`. `gcp-sm` names use letters, digits, `-` and `_` and no `/`.
+`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release. Asking for one stops with a message that names it; move to `op`, `bw`, `keychain`, `vault`, `aws-sm` or `sops` with `keylatch setup vault`. See [backends.md](../backends.md#backends-that-are-not-in-this-release).
 
 ---
 
 ## Read-only backends for machine secrets
 
-Two backends read secrets that a team already keeps elsewhere: `sops` (supported) and `bws` (opt-in). Both are read-only: Keylatch never writes to them, and a `keylatch connection add` against them is refused.
-
-### `bws` — Bitwarden Secrets Manager
-
-A machine account's access token is held by Keylatch and given to the `bws` CLI in the CLI's environment, never on its command line. The CLI runs with a private home directory that is removed when the backend closes, so its state file does not land in your account.
-
-```bash
-keylatch setup vault bws                       # stores the access token wrapped by the KEK
-keylatch config set backends.bws.credential_ref bws
-export KEYLATCH_BWS_PROJECT_ID=<project uuid>    # the project this backend reads
-```
-
-A path is the secret's key name (`stripe/api_key`), or the secret's UUID. A key shared by several secrets in the project is refused; use the UUID. `server_url` points the CLI at a self-hosted server and must use `https`.
-
-Writes are refused because `bws secret create` takes the value as an argument, which would show it in the process list. Create and rotate secrets in Bitwarden.
+`sops` reads secrets that a team already keeps in files. It is read-only: Keylatch never writes to it, and a `keylatch connection add` against it is refused.
 
 ### `sops` — SOPS files encrypted to age
 
@@ -283,7 +252,7 @@ The passphrase env var is not read during setup or credential access.
 
 ## Backend credentials
 
-Remote backends (`op`, `opconnect`, `vault`, `awssm`, `gcpsm`, `azurekv`, `doppler`, `infisical`, `bws`, `sops`) authenticate with a credential: a service account or Connect token, a Vault token or AppRole, an AWS key pair, a Google credentials file, an Azure client secret, a Doppler token, an Infisical client ID and secret, a Secrets Manager machine-account token, an age identity. Keep it out of the environment:
+Remote backends (`op`, `vault`, `awssm`, `sops`) authenticate with a credential: a service account token, a Vault token or AppRole, an AWS key pair, an age identity. Keep it out of the environment:
 
 ```bash
 keylatch setup vault vault     # prompts on the terminal, stores it wrapped by the KEK
@@ -291,7 +260,7 @@ keylatch setup vault vault     # prompts on the terminal, stores it wrapped by t
 
 `setup vault <vault>` is human-only: it needs an interactive terminal, refuses agent sessions, asks a human to approve the change before it prompts, and takes the value from the prompt, never from a flag or a pipe. It sets `backends.<id>.credential_ref` in the config. The backend reads the stored credential first; a stale variable in the environment does not override it.
 
-Credentials exported in the environment (`VAULT_TOKEN`, `AWS_ACCESS_KEY_ID`, `DOPPLER_TOKEN`, ...) are refused with an explanation unless the config sets `backends.<id>.allow_env_credentials` to `true`; `keylatch doctor` warns while it is on. Every command Keylatch runs for you (`keylatch run`, the gateway runtimes, the MCP `keylatch_run` tool) starts with these variables and all `KEYLATCH_*` variables removed from its environment, whatever the parent exported.
+Credentials exported in the environment (`VAULT_TOKEN`, `AWS_ACCESS_KEY_ID`, ...) are refused with an explanation unless the config sets `backends.<id>.allow_env_credentials` to `true`; `keylatch doctor` warns while it is on. Every command Keylatch runs for you (`keylatch run`, the gateway runtimes, the MCP `keylatch_run` tool) starts with these variables and all `KEYLATCH_*` variables removed from its environment, whatever the parent exported.
 
 ---
 

@@ -4,17 +4,17 @@ title: Moving off the file backend
 
 # Moving off the file backend
 
-Keylatch sits between a password manager and an agent. It is not a password manager, so its own encrypted `file` store is not recommended: Keylatch itself holds the secrets, in its own files. The supported backends are `op` (1Password CLI), `bw` (Bitwarden CLI, including Vaultwarden), `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager) and `sops`. The [OS keychain](keychain.md) is a preview backend for a single computer.
+Keylatch sits between a password manager and an agent. It is not a password manager, so its own encrypted `file` store is not recommended: Keylatch itself holds the secrets, in its own files. The supported backends are `op` (1Password CLI), `bw` (Bitwarden CLI, including Vaultwarden), `vault` (HashiCorp Vault), `aws-sm` (AWS Secrets Manager), `sops` and `keychain` (the [OS keychain](keychain.md), for a single computer).
 
 `file` opens without an opt-in, and `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file` is accepted and does nothing. Nothing is deleted when you move: your vault stays where it is.
 
-A backend that is not enabled stops with a message such as:
+A backend that is not in this release stops with a message such as:
 
 ```
-backend "doppler" is not supported (community). Supported managers: bw, op, vault, aws-sm, sops. To keep using it for now, set KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=doppler; to move off it, see docs/backends/moving-off-file.md#other-opt-in-backends
+backend "doppler" is not in this release. Move your secrets to one of bw, op, vault, aws-sm, sops, keychain with `keylatch setup vault`, then select it. See docs/backends.md
 ```
 
-The message names the backend and says whether the opt-in applies to it. `keeper`, `lastpass` and `proton-pass` say they were removed, and link to [backends that cannot be enabled](#backends-that-cannot-be-enabled).
+The message names the backend. `keeper`, `lastpass` and `proton-pass` say they were removed, and link to [backends that cannot be enabled](#backends-that-cannot-be-enabled).
 
 ## Move to `op` or `bw`
 
@@ -54,9 +54,9 @@ No command copies values out of the file vault, by design. Move connections by c
 
 `keylatch config keys rotate` works on an existing file vault.
 
-## Other opt-in backends
+## Backends that are not in this release
 
-`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not certified; [backends.md](../backends.md#support-status) gives the reason for each. They keep working as a configured backend while `KEYLATCH_ALLOW_UNSUPPORTED_BACKEND` names them. Name them in the environment of every Keylatch process, including the gateway service; the value is a comma-separated list of backend names. `keylatch gateway up --service|print` and `keylatch gateway up --service` copy the opt-in from the environment they run in into the unit (`Environment=`) or the LaunchAgent (`EnvironmentVariables`), so the gateway service keeps opening the backend after an upgrade. Set the variable when you run them, and reinstall the service on an existing install. Each process prints one notice to stderr saying what is unproven, and `keylatch doctor` reports the backend as a warning while the opt-in is on and as a failure without it. Agent sessions never inherit the variable (`KEYLATCH_*` variables are stripped from child environments). To move off one, connect the provider again against a supported backend (steps above). To keep the secret where it is, store only a reference: `keylatch connection add <provider> --provider-ref <field>=aws-sm://...` or `hashivault://...` resolves it at use time without making that store the backend; see [external references](external-references.md).
+`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release, and no setting turns them on; [backends.md](../backends.md#backends-that-are-not-in-this-release) gives the reason. To move off one, connect the provider again against a supported backend (steps above). To keep the secret where it is, store only a reference: `keylatch connection add <provider> --provider-ref <field>=aws-sm://...` or `hashivault://...` resolves it at use time without making that store the backend; see [external references](external-references.md).
 
 ## Backends that cannot be enabled
 

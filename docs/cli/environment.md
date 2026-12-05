@@ -130,26 +130,26 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_AWS_SECRET_ACCESS_KEY` | AWS secret access key for static credentials | Yes | Never | `AWS_SECRET_ACCESS_KEY` |
 | `KEYLATCH_AWS_SM_FORCE_DELETE` | AWS Secrets Manager force-delete flag | No | Never | — |
 | `KEYLATCH_AWS_SM_ENDPOINT` | AWS Secrets Manager endpoint override (VPC endpoint, emulator); `https` unless loopback. `AWS_ENDPOINT_URL` is ignored | No | Never | — |
-| `KEYLATCH_GCP_PROJECT_ID` | GCP project ID for Secret Manager | No | Never | `GOOGLE_CLOUD_PROJECT`, then `GCLOUD_PROJECT` |
-| `KEYLATCH_GCP_CREDENTIALS_JSON` | Path to a GCP service-account JSON file | Yes | Never | `GOOGLE_APPLICATION_CREDENTIALS` |
-| `KEYLATCH_AZURE_KV_URL` | Azure Key Vault URL | No | Never | — |
-| `KEYLATCH_AZURE_VAULT_URL` | Alias for `KEYLATCH_AZURE_KV_URL` | No | Never | — |
-| `KEYLATCH_AZURE_TENANT_ID` | Azure tenant ID | No | Never | `AZURE_TENANT_ID` |
-| `KEYLATCH_AZURE_CLIENT_ID` | Azure client ID | No | Never | `AZURE_CLIENT_ID` |
-| `KEYLATCH_AZURE_CLIENT_SECRET` | Azure client secret | Yes | Never | `AZURE_CLIENT_SECRET` |
-| `KEYLATCH_DOPPLER_TOKEN` | Doppler API/service token | Yes | Never | `DOPPLER_TOKEN` |
-| `KEYLATCH_DOPPLER_PROJECT` | Doppler project name | No | Never | `DOPPLER_PROJECT` |
-| `KEYLATCH_DOPPLER_CONFIG` | Doppler config name | No | Never | `DOPPLER_CONFIG` |
-| `KEYLATCH_DOPPLER_BASE_URL` | Doppler API base URL override | No | Never | — |
-| `KEYLATCH_INFISICAL_BASE_URL` | Infisical API base URL override | No | Never | `INFISICAL_API_URL` |
-| `KEYLATCH_INFISICAL_CLIENT_ID` | Infisical Universal Auth client ID | No | Never | `INFISICAL_CLIENT_ID` |
-| `KEYLATCH_INFISICAL_CLIENT_SECRET` | Infisical Universal Auth client secret | Yes | Never | `INFISICAL_CLIENT_SECRET` |
-| `KEYLATCH_INFISICAL_WORKSPACE_ID` | Infisical workspace ID | No | Never | `INFISICAL_WORKSPACE_ID` |
-| `KEYLATCH_INFISICAL_ENVIRONMENT` | Infisical environment name | No | Never | `INFISICAL_ENVIRONMENT` |
-| `KEYLATCH_INFISICAL_SECRET_PATH` | Infisical secret path | No | Never | `INFISICAL_SECRET_PATH` |
-| `KEYLATCH_OP_CONNECT_URL` | 1Password Connect server URL | No | Never | `OP_CONNECT_HOST` |
-| `KEYLATCH_OP_CONNECT_TOKEN` | 1Password Connect bearer token | Yes | Never | `OP_CONNECT_TOKEN` |
-| `KEYLATCH_OP_CONNECT_VAULT_ID` | 1Password Connect vault UUID | No | Never | `OP_CONNECT_VAULT_ID` |
+| `KEYLATCH_GCP_PROJECT_ID` | GCP project ID for Secret Manager (read only by an experimental build) | No | Never | `GOOGLE_CLOUD_PROJECT`, then `GCLOUD_PROJECT` |
+| `KEYLATCH_GCP_CREDENTIALS_JSON` | Path to a GCP service-account JSON file (read only by an experimental build) | Yes | Never | `GOOGLE_APPLICATION_CREDENTIALS` |
+| `KEYLATCH_AZURE_KV_URL` | Azure Key Vault URL (read only by an experimental build) | No | Never | — |
+| `KEYLATCH_AZURE_VAULT_URL` | Alias for `KEYLATCH_AZURE_KV_URL` (read only by an experimental build) | No | Never | — |
+| `KEYLATCH_AZURE_TENANT_ID` | Azure tenant ID (read only by an experimental build) | No | Never | `AZURE_TENANT_ID` |
+| `KEYLATCH_AZURE_CLIENT_ID` | Azure client ID (read only by an experimental build) | No | Never | `AZURE_CLIENT_ID` |
+| `KEYLATCH_AZURE_CLIENT_SECRET` | Azure client secret (read only by an experimental build) | Yes | Never | `AZURE_CLIENT_SECRET` |
+| `KEYLATCH_DOPPLER_TOKEN` | Doppler API/service token (read only by an experimental build) | Yes | Never | `DOPPLER_TOKEN` |
+| `KEYLATCH_DOPPLER_PROJECT` | Doppler project name (read only by an experimental build) | No | Never | `DOPPLER_PROJECT` |
+| `KEYLATCH_DOPPLER_CONFIG` | Doppler config name (read only by an experimental build) | No | Never | `DOPPLER_CONFIG` |
+| `KEYLATCH_DOPPLER_BASE_URL` | Doppler API base URL override (read only by an experimental build) | No | Never | — |
+| `KEYLATCH_INFISICAL_BASE_URL` | Infisical API base URL override (read only by an experimental build) | No | Never | `INFISICAL_API_URL` |
+| `KEYLATCH_INFISICAL_CLIENT_ID` | Infisical Universal Auth client ID (read only by an experimental build) | No | Never | `INFISICAL_CLIENT_ID` |
+| `KEYLATCH_INFISICAL_CLIENT_SECRET` | Infisical Universal Auth client secret (read only by an experimental build) | Yes | Never | `INFISICAL_CLIENT_SECRET` |
+| `KEYLATCH_INFISICAL_WORKSPACE_ID` | Infisical workspace ID (read only by an experimental build) | No | Never | `INFISICAL_WORKSPACE_ID` |
+| `KEYLATCH_INFISICAL_ENVIRONMENT` | Infisical environment name (read only by an experimental build) | No | Never | `INFISICAL_ENVIRONMENT` |
+| `KEYLATCH_INFISICAL_SECRET_PATH` | Infisical secret path (read only by an experimental build) | No | Never | `INFISICAL_SECRET_PATH` |
+| `KEYLATCH_OP_CONNECT_URL` | 1Password Connect server URL (read only by an experimental build) | No | Never | `OP_CONNECT_HOST` |
+| `KEYLATCH_OP_CONNECT_TOKEN` | 1Password Connect bearer token (read only by an experimental build) | Yes | Never | `OP_CONNECT_TOKEN` |
+| `KEYLATCH_OP_CONNECT_VAULT_ID` | 1Password Connect vault UUID (read only by an experimental build) | No | Never | `OP_CONNECT_VAULT_ID` |
 
 ---
 
