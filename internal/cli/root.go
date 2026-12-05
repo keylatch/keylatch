@@ -569,7 +569,7 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().String("runtime", "",
 		"runtime mode (default: the connection template's preferred mode — run 'keylatch help modes' to see all options)")
 	cmd.Flags().String("mode", "", "operating mode (standard, canary, custom); overrides config file and KEYLATCH_MODE env var")
-	cmd.Flags().String("approval-jwt", "", "approval JWT for runtime modes that require approval")
+	cmd.Flags().String("approval-jwt", "", "approval token for runtime modes that require approval; it is passed through and not verified by this command")
 	cmd.Flags().StringArray("allow", nil, "allow this command prefix for this run only; repeat or comma-separate (blocked in LLM sessions)")
 	cmd.Flags().Bool("no-daemon-start", false, "do not auto-start keylatchd if it is not running")
 	cmd.Flags().String("repo", "", "minted GitHub App token: the one repository (owner/name) it may reach; needs keylatchd")

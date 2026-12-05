@@ -236,13 +236,13 @@ func proofExists(root, proof string) error {
 	if err != nil {
 		return err
 	}
-	decl := []byte("func " + name + "(")
+	decl := regexp.MustCompile(`(?m)^func ` + regexp.QuoteMeta(name) + `\(`)
 	for _, f := range files {
 		data, err := os.ReadFile(f) //nolint:gosec // G304: repository file
 		if err != nil {
 			return err
 		}
-		if bytes.Contains(data, decl) {
+		if decl.Match(data) {
 			return nil
 		}
 	}

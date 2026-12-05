@@ -1662,7 +1662,7 @@ harness name starts it through run --agent.
 | `--action` |  | call this provider action instead of starting a child process |
 | `--agent` |  | start this agent harness (claude-code, codex, cursor, gemini-cli, opencode, aider, copilot-cli) in a registered session |
 | `--allow` |  | allow this command prefix for this run only; repeat or comma-separate (blocked in LLM sessions) |
-| `--approval-jwt` |  | approval JWT for runtime modes that require approval |
+| `--approval-jwt` |  | approval token for runtime modes that require approval; it is passed through and not verified by this command |
 | `--clean-env` |  | exec the child with a minimal env (PATH, HOME, USER, SHELL, TERM, LANG + injected vars) |
 | `--database` |  | adapter runtime: database used when the client names none (default postgres) |
 | `--db-user` |  | adapter runtime: database role the adapter authenticates as (default postgres) |

@@ -22,8 +22,8 @@ var allowedInLLMSession = map[runtime.RuntimeMode]bool{
 // Returns (block=true, SecurityBlock) for disallowed modes in LLM sessions.
 // Covers all cells of the 30-cell matrix (IsLLMSession × RuntimeMode × ApprovalJWT).
 //
-// signingKey is the 32-byte HMAC key used to verify the approvalJWT signature.
-// When signingKey is nil or empty, the approval JWT is rejected (cannot verify).
+// approvalJWT and signingKey do not change the decision: no approval token
+// lifts the restriction, so the mode alone decides.
 func GuardRuntime(mode runtime.RuntimeMode, approvalJWT string, env llmcontext.Lookup, signingKey []byte) (block bool, code int) {
 	if !llmcontext.IsLLMSession(env) {
 		return false, exitcode.OK

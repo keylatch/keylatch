@@ -92,6 +92,8 @@ type Rule struct {
 	// release. This release has no hardware approval, so a rule that carries
 	// one denies what it matches instead of allowing it without the approval.
 	ApprovalRootReq json.RawMessage `json:"approval_root_req,omitempty"`
+	// ApprovalRoot is the older name of the same requirement and is refused the same way.
+	ApprovalRoot json.RawMessage `json:"approval_root,omitempty"`
 
 	// Budget caps the requests one actor may make through one connection
 	// while this rule is the one that allows them.
@@ -301,11 +303,11 @@ func (p Policy) Check(req Request) Decision {
 			continue
 		}
 
-		if len(rule.ApprovalRootReq) > 0 {
+		if len(rule.ApprovalRootReq) > 0 || len(rule.ApprovalRoot) > 0 {
 			return Decision{
 				Allow:   false,
 				Reason:  fmt.Sprintf("rule %s requires a hardware approval root, which this release does not support", rule.ID),
-				SafeFix: "remove approval_root_req from the rule and set approval: true",
+				SafeFix: "remove approval_root_req and approval_root from the rule and set approval: true",
 			}
 		}
 
