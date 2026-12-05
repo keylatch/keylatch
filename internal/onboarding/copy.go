@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"sort"
-
-	"github.com/keylatch/keylatch/internal/brokerd"
 )
 
 // Choice is one option of a prompt. ID is the value of the matching setup flag.
@@ -55,32 +53,37 @@ type Hints struct {
 	SmartScreen string `json:"smartscreen"`
 }
 
-// BrokerUnavailable is the step hint for a machine that cannot run the system
-// broker (Linux without systemd, WSL). The detailed text comes from the broker
-// package, see BrokerUnavailableDetail.
+// BrokerUnavailable is the step note for a machine that cannot run the system
+// broker when the platform check gives no detail. When it does (Linux without
+// systemd, WSL), its own text is the note; see BrokerUnavailableDetail.
 const BrokerUnavailable = "The system broker is not available on this machine. Keylatch runs in in-user mode instead."
 
 // BrokerAdoptHint explains what adopt does once the broker is installed.
-const BrokerAdoptHint = "With the system broker installed, keylatch broker adopt moves your secrets into the broker's store."
+const BrokerAdoptHint = "Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store."
 
-// BrokerUnavailableDetail returns the full explanation for err, which is the
-// result of brokerd.LinuxPlatform: the platform error's own text, or the
-// in-user mode explanation when err says nothing more.
+// ExtraEndpointSecurity is the ID of the macOS Endpoint Security item.
+const ExtraEndpointSecurity = "endpoint-security"
+
+// BrokerUnavailableDetail returns the note for a machine that cannot run the
+// broker. err is the result of the broker's platform check, whose text already
+// explains in-user mode; with no error the generic note is returned.
 func BrokerUnavailableDetail(err error) string {
 	if err == nil {
-		return brokerd.InUserModeExplanation
+		return BrokerUnavailable
 	}
-	return err.Error()
+	return sentence(err.Error())
 }
 
-// SetupFlags are the non-interactive flags of keylatch setup, with the values
-// each accepts (none for a free value or a switch).
-var SetupFlags = []SetupFlag{
-	{Flag: "--vault", Values: []string{"keychain", "1password", "bitwarden"}},
-	{Flag: "--connect"},
-	{Flag: "--broker", Values: []string{"auto", "yes", "no"}},
-	{Flag: "--agents"},
-	{Flag: "--yes"},
+// SetupFlags returns the non-interactive flags of keylatch setup, with the
+// values each accepts (none for a free value or a switch).
+func SetupFlags() []SetupFlag {
+	return []SetupFlag{
+		{Flag: "--vault", Values: []string{"keychain", "1password", "bitwarden"}},
+		{Flag: "--connect"},
+		{Flag: "--broker", Values: []string{"auto", "yes", "no"}},
+		{Flag: "--agents"},
+		{Flag: "--yes"},
+	}
 }
 
 // SetupFlag describes one flag of keylatch setup.
@@ -94,7 +97,7 @@ type SetupFlag struct {
 func VaultChoices() []Choice {
 	return []Choice{
 		{ID: "keychain", Label: "OS keychain", Default: true,
-			Hint: "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found."},
+			Hint: "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet."},
 		{ID: "1password", Label: "1Password",
 			Hint: "Uses the op command. Keylatch offers to sign in when you are not signed in."},
 		{ID: "bitwarden", Label: "Bitwarden",
@@ -126,7 +129,7 @@ func cliText(id StepID) StepCopy {
 		return StepCopy{
 			Title:   "Choose a vault",
 			Prompt:  "Where do you want your keys kept?",
-			Hint:    "Pick the OS keychain unless you already use 1Password or Bitwarden. " + BrokerAdoptHint,
+			Hint:    "Pick the OS keychain unless you already use 1Password or Bitwarden.",
 			Choices: VaultChoices(),
 			Command: "keylatch setup vault",
 			Flag:    "--vault",
@@ -146,8 +149,8 @@ func cliText(id StepID) StepCopy {
 	case StepBroker:
 		return StepCopy{
 			Title:   "Install the system broker",
-			Prompt:  "Install the system broker? It moves keys out of your account [Y/n]",
-			Hint:    "The broker runs as a separate operating system account, so a process running as you cannot read your keys. " + BrokerAdoptHint,
+			Prompt:  "Install the system broker?",
+			Hint:    "The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. " + BrokerAdoptHint,
 			Choices: yesNo(),
 			Command: "keylatch setup broker",
 			Flag:    "--broker",
@@ -176,7 +179,7 @@ func cliText(id StepID) StepCopy {
 	case StepTry:
 		return StepCopy{
 			Title:   "Try it",
-			Prompt:  "Send a test request now? [Y/n]",
+			Prompt:  "Send a test request now?",
 			Hint:    "This command makes one request through keylatch: keylatch run <conn> -- <provider command or curl>. Keylatch can run it for you.",
 			Choices: yesNo(),
 			Command: "keylatch run <conn> -- <command>",
@@ -242,7 +245,7 @@ func dockerText(id StepID) StepCopy {
 	case StepTry:
 		return StepCopy{
 			Title:   "Try it",
-			Prompt:  "Send a test request now? [Y/n]",
+			Prompt:  "Send a test request now?",
 			Hint:    "Keylatch prints a curl command that sends one request to the gateway with your token.",
 			Choices: yesNo(),
 			Command: "curl",
@@ -257,15 +260,20 @@ func desktopText(id StepID) StepCopy {
 	t := cliText(id)
 	switch id {
 	case StepVault:
-		t.Hint = "Pick the OS keychain unless you already use 1Password or Bitwarden. " + BrokerAdoptHint
+		t.Hint = "Pick the OS keychain unless you already use 1Password or Bitwarden."
+		t.Skipped = "Vault skipped. Come back to this step to choose one."
 	case StepConnect:
 		t.Hint = "Search the catalog and pick a provider. Then point to an item that is already in your vault, or paste the key (it is hidden). Keylatch checks it with one test call."
+		t.Skipped = "Provider skipped. Come back to this step to connect one."
 	case StepBroker:
-		t.Hint = "The broker runs as a separate operating system account, so a process running as you cannot read your keys. Your operating system asks for permission to install it. " + BrokerAdoptHint
+		t.Hint = "The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Your operating system asks for permission to install it. " + BrokerAdoptHint
+		t.Skipped = "System broker skipped. Come back to this step to install it."
 	case StepAgents:
 		t.Hint = "Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first."
+		t.Skipped = "Agents skipped. Come back to this step to set one up."
 	case StepCheck:
 		t.Hint = "Keylatch runs doctor and shows a summary, with the command that fixes each problem."
+		t.Skipped = "Check skipped. Come back to this step to check later."
 	case StepTry:
 		t.Prompt = "Send a test request?"
 		t.Hint = "The Send test request button sends one request through the gateway and shows the response with secrets hidden."
@@ -278,7 +286,7 @@ func desktopText(id StepID) StepCopy {
 // Extras are the step items that only some machines show.
 func Extras() []Extra {
 	return []Extra{{
-		ID:     "endpoint-security",
+		ID:     ExtraEndpointSecurity,
 		Path:   PathDesktop,
 		GOOS:   "darwin",
 		Title:  "Approve the Endpoint Security extension",
@@ -316,7 +324,7 @@ func Doc() Document {
 		Paths:             map[Path]map[StepID]StepCopy{},
 		Extras:            Extras(),
 		Hints:             hintTexts,
-		Flags:             SetupFlags,
+		Flags:             SetupFlags(),
 		BrokerUnavailable: BrokerUnavailable,
 	}
 	for _, p := range Paths() {
@@ -326,7 +334,7 @@ func Doc() Document {
 		}
 	}
 	for _, e := range Catalogue() {
-		d.Errors = append(d.Errors, ErrorCopy{Code: e.Code, Message: e.Message, Next: e.Next})
+		d.Errors = append(d.Errors, e.Public())
 	}
 	sort.Slice(d.Errors, func(i, j int) bool { return d.Errors[i].Code < d.Errors[j].Code })
 	return d

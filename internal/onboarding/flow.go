@@ -7,7 +7,10 @@ package onboarding
 //go:generate go run ./cmd/gencopy -root ../..
 
 import (
+	"errors"
 	"fmt"
+	"strings"
+	"sync"
 )
 
 // Path is how keylatch is installed.
@@ -85,9 +88,9 @@ type Env struct {
 	Path Path
 	// GOOS is the operating system: "linux", "darwin" or "windows".
 	GOOS string
-	// BrokerPlatform is the result of brokerd.LinuxPlatform on Linux, nil
-	// elsewhere and where the broker can run. A non-nil error skips the broker
-	// step and its text is shown as the explanation.
+	// BrokerPlatform is the result of the broker's platform check
+	// (brokerd.CheckPlatform): nil where the broker can run. A non-nil error
+	// skips the broker step, and its text is shown as the explanation.
 	BrokerPlatform error
 	// EndpointSecurity shows the macOS Endpoint Security step of the desktop
 	// path. It is off until the release includes the extension.
@@ -96,21 +99,27 @@ type Env struct {
 	Assets Assets
 }
 
-// StepState is one step as the CLI or the app shows it.
+// StepState is one step as the CLI or the app shows it. It is safe to encode
+// as JSON: the raw error stays out, and Error carries only the catalogue text.
 type StepState struct {
-	ID     StepID
-	Status Status
-	Title  string
+	ID     StepID `json:"id"`
+	Status Status `json:"status"`
+	Title  string `json:"title"`
 	// Note explains a skipped or not-applicable step.
-	Note string
-	// Err is set for a failed step.
-	Err error
+	Note string `json:"note,omitempty"`
+	// Error is the public form of Err for a failed step.
+	Error *ErrorCopy `json:"error,omitempty"`
+	// Err is set for a failed step. It can hold details from the vault or the
+	// provider, so it is never encoded.
+	Err error `json:"-"`
 }
 
-// Flow is the state machine of one run of onboarding.
+// Flow is the state machine of one run of onboarding. It is safe for
+// concurrent use.
 type Flow struct {
 	env      Env
 	probe    Probe
+	mu       sync.Mutex
 	recorded map[StepID]Observation
 }
 
@@ -121,23 +130,40 @@ func New(env Env, probe Probe) (*Flow, error) {
 	default:
 		return nil, fmt.Errorf("unknown onboarding path %q", env.Path)
 	}
+	switch env.GOOS {
+	case "linux", "darwin", "windows":
+	default:
+		return nil, fmt.Errorf("unknown operating system %q", env.GOOS)
+	}
 	return &Flow{env: env, probe: probe, recorded: map[StepID]Observation{}}, nil
 }
 
-// Record stores the outcome of a step the caller just ran. It takes
-// precedence over the probe until the probe reports the step done.
-func (f *Flow) Record(id StepID, o Observation) { f.recorded[id] = o }
+// Record stores the outcome of a step the caller just ran. A recorded outcome
+// stands until the probe reports the step done: a step that failed, or that
+// the person skipped, shows as done once the machine says it is.
+func (f *Flow) Record(id StepID, o Observation) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recorded[id] = o
+}
 
 func (f *Flow) observe(id StepID) Observation {
-	if o, ok := f.recorded[id]; ok && counts(o.Status) {
-		return o
-	}
+	probed := Observation{Status: StatusPending}
 	if f.probe != nil {
 		if o := f.probe.Observe(id); counts(o.Status) {
-			return o
+			probed = o
 		}
 	}
-	return Observation{Status: StatusPending}
+	if probed.Status == StatusDone {
+		return probed
+	}
+	f.mu.Lock()
+	o, ok := f.recorded[id]
+	f.mu.Unlock()
+	if ok && counts(o.Status) {
+		return o
+	}
+	return probed
 }
 
 func counts(s Status) bool {
@@ -163,12 +189,39 @@ func (f *Flow) state(id StepID) StepState {
 		return st
 	}
 	o := f.observe(id)
-	st.Status, st.Err = o.Status, o.Err
+	st.Status = o.Status
+	if o.Status == StatusFailed {
+		st.Err = o.Err
+		st.Error = publicError(id, o.Err)
+	}
+	if o.Status == StatusSkipped {
+		st.Note = text.Skipped
+	}
 	if id == StepBroker && f.env.BrokerPlatform != nil && o.Status != StatusDone {
-		st.Status, st.Err = StatusSkipped, nil
-		st.Note = BrokerUnavailable + "\n" + BrokerUnavailableDetail(f.env.BrokerPlatform)
+		st.Status, st.Err, st.Error = StatusSkipped, nil, nil
+		st.Note = BrokerUnavailableDetail(f.env.BrokerPlatform)
 	}
 	return st
+}
+
+// publicError reduces err to catalogue text. An error that is not from the
+// catalogue becomes the step's generic failure, so nothing from the vault or
+// the provider leaks into a response.
+func publicError(id StepID, err error) *ErrorCopy {
+	var n *NextStepError
+	if !errors.As(err, &n) {
+		n = stepFailure(id)
+	}
+	c := n.Public()
+	return &c
+}
+
+// sentence returns s with its first letter in upper case.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // Next returns the first step that is pending or failed. It reports false when
@@ -199,7 +252,7 @@ func (f *Flow) Extras() []Extra {
 		if x.Path != f.env.Path || x.GOOS != f.env.GOOS {
 			continue
 		}
-		if x.ID == "endpoint-security" && !f.env.EndpointSecurity {
+		if x.ID == ExtraEndpointSecurity && !f.env.EndpointSecurity {
 			continue
 		}
 		out = append(out, x)

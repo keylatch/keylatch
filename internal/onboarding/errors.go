@@ -1,6 +1,7 @@
 package onboarding
 
 import (
+	"encoding/json"
 	"errors"
 	"sort"
 )
@@ -19,12 +20,24 @@ type NextStepError struct {
 	Cause error
 }
 
+// Error returns the message, the cause and the next command, so the next
+// command is shown wherever the error is printed.
 func (e *NextStepError) Error() string {
-	if e.Cause == nil {
-		return e.Message
+	msg := e.Message
+	if e.Cause != nil {
+		msg += " (" + e.Cause.Error() + ")"
 	}
-	return e.Message + ": " + e.Cause.Error()
+	return msg + "\nNext: " + e.Next
 }
+
+// Public returns the error without its cause: the text that is safe to send
+// to the app or to write in a JSON result.
+func (e *NextStepError) Public() ErrorCopy {
+	return ErrorCopy{Code: e.Code, Message: e.Message, Next: e.Next}
+}
+
+// MarshalJSON encodes the public form, never the cause.
+func (e *NextStepError) MarshalJSON() ([]byte, error) { return json.Marshal(e.Public()) }
 
 // Unwrap returns the cause, so errors.Is and errors.As see through it.
 func (e *NextStepError) Unwrap() error { return e.Cause }
@@ -56,16 +69,16 @@ func newError(code, message, next string) *NextStepError {
 	return &NextStepError{Code: code, Message: message, Next: next}
 }
 
-// The onboarding errors.
+// The onboarding errors. Treat them as constants: match them with errors.Is
+// and add a cause with With. Catalogue returns copies.
 var (
 	ErrVaultNotFound       = newError("vault_not_found", "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.", "keylatch setup vault")
 	ErrVaultLocked         = newError("vault_locked", "The vault is locked or you are not signed in.", "keylatch setup vault")
 	ErrVaultUnknown        = newError("vault_unknown", "That vault is not one of keychain, 1password or bitwarden.", "keylatch setup vault")
-	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available.", "keylatch doctor --fix")
+	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden.", "keylatch setup vault")
 	ErrProviderUnknown     = newError("provider_unknown", "That provider is not in the catalog.", "keylatch connection add")
 	ErrConnectVerifyFailed = newError("connect_verify_failed", "The provider did not accept the key, so the connection was not saved.", "keylatch connection add")
 	ErrBrokerUnavailable   = newError("broker_unavailable", BrokerUnavailable, "keylatch doctor")
-	ErrBrokerDeclined      = newError("broker_declined", "The system broker was not installed.", "keylatch setup broker")
 	ErrBrokerInstallFailed = newError("broker_install_failed", "The system broker could not be installed.", "keylatch setup broker")
 	ErrBrokerAdoptFailed   = newError("broker_adopt_failed", "Your secrets could not be moved into the broker store.", "keylatch broker adopt")
 	ErrNoAgents            = newError("no_agents", "No agent was found on this machine.", "keylatch setup agent <name>")
@@ -83,11 +96,34 @@ func Catalogue() []*NextStepError {
 	all := []*NextStepError{
 		ErrVaultNotFound, ErrVaultLocked, ErrVaultUnknown, ErrKeychainUnavailable,
 		ErrProviderUnknown, ErrConnectVerifyFailed,
-		ErrBrokerUnavailable, ErrBrokerDeclined, ErrBrokerInstallFailed, ErrBrokerAdoptFailed,
+		ErrBrokerUnavailable, ErrBrokerInstallFailed, ErrBrokerAdoptFailed,
 		ErrNoAgents, ErrAgentSetupFailed,
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].Code < all[j].Code })
-	return all
+	out := make([]*NextStepError, len(all))
+	for i, e := range all {
+		c := *e
+		out[i] = &c
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
+	return out
+}
+
+// stepFailure is the catalogue error for a step that failed with an error
+// from outside the catalogue.
+func stepFailure(id StepID) *NextStepError {
+	switch id {
+	case StepVault:
+		return ErrVaultLocked
+	case StepConnect:
+		return ErrConnectVerifyFailed
+	case StepBroker:
+		return ErrBrokerInstallFailed
+	case StepAgents:
+		return ErrAgentSetupFailed
+	case StepCheck:
+		return ErrCheckFailed
+	}
+	return ErrTryFailed
 }
