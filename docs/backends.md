@@ -30,13 +30,13 @@ A backend is supported only when all of these hold:
 | `vault` | supported | per PR, Vault dev server (KV v1, KV v2, AppRole) | Meets the bar above. |
 | `aws-sm` | supported | per PR, moto Secrets Manager emulator | Meets the bar above. |
 | `sops` | supported | per PR, files written by the `sops` tool | Meets the bar above; read-only. |
-| `keychain` | supported | per-OS job on Linux, macOS and Windows | This computer's OS keychain (macOS login keychain, Secret Service, Windows Credential Manager). It has no sync or recovery and no per-read presence prompt. See [OS keychain backend](backends/keychain.md). |
+| `keychain` | supported | per-OS job on Linux and Windows | This computer's OS keychain (macOS login keychain, Secret Service, Windows Credential Manager). It has no sync or recovery and no per-read presence prompt. See [OS keychain backend](backends/keychain.md). |
 | `file` | preview | — | Not recommended: keylatch holds the secrets. Keylatch's own encrypted store, not a password manager; recovery, integrity and migration are unproven. See [file backend](backends/file.md) and [moving off the file backend](backends/moving-off-file.md). |
 | `keeper`, `lastpass`, `proton-pass` | removed | — | The vendor CLI keeps its own session that an agent can call directly, so Keylatch cannot broker it. A config that names one fails with an error that names it and lists the supported managers. |
 
 ## Backends that are not in this release
 
-`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release. No live suite has passed against any of them, so none meets the bar above. They are compiled only into a build made with the `experimental` tag (see [experimental features](experimental.md)); a release binary that is asked for one stops with a message that names it and says it is not in this release.
+`gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws` are not in this release. Each has scheduled live jobs in `security.yml` (GitHub Environment `backends-live`, owner-held secrets, default branch only), but none has a passing live run, so none meets the bar above. They are compiled only into a build made with the `experimental` tag (see [experimental features](experimental.md)); a release binary that is asked for one stops with a message that names it and says it is not in this release.
 
 If you used one, move your secrets to `op`, `bw`, `keychain`, `vault`, `aws-sm` or `sops`: run `keylatch setup vault` and pick the new backend, then connect each provider again ([moving off the file backend](backends/moving-off-file.md)). To keep a secret where it is without making that store the backend, store a reference with `--provider-ref` ([external references](backends/external-references.md)).
 

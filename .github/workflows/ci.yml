@@ -110,6 +110,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y dbus gnome-keyring
       - name: Verify Secret Service storage
         run: go test -p 2 -race -count=1 -run '^TestSecretService' ./internal/oskeystore/... ./internal/backend/keychain/...
+      - name: OS keychain backend live suite on Secret Service
+        run: |
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"' _ \
+            env KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run '^TestLiveCompliance$' ./internal/backend/keychain/
       - name: Build the macOS binary without cgo
         run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
 
@@ -431,7 +435,7 @@ jobs:
       - name: build with the experimental tag
         run: go build -tags experimental ./...
       - name: test the experimental code
-        run: go test -count=1 -tags experimental ./internal/team/... ./internal/trust/...
+        run: go test -count=1 -tags experimental ./internal/team/... ./internal/trust/... ./internal/backend/... ./internal/manifest/... ./internal/doctor/... ./internal/cli/...
       - name: release binary has no experimental symbols
         run: go test -count=1 ./internal/release/... -run '^TestReleaseBinaryHasNoExperimentalSymbols$'
       # The broker CI's test presence build (keylatch_ci_presence) answers the

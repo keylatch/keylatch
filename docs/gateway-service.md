@@ -158,11 +158,12 @@ keylatch gateway up --service \
 an env file, `ExecStart` or a log line. `--name` must match `<cred-name>`.
 
 `ENV_VAR` must be a variable a backend reads a secret from: `OP_SERVICE_ACCOUNT_TOKEN`,
-`OP_CONNECT_TOKEN`, `KEYLATCH_OP_CONNECT_TOKEN`, `BW_SESSION`, `VAULT_TOKEN`,
-`KEYLATCH_VAULT_TOKEN`, `KEYLATCH_VAULT_SECRET_ID`, `AWS_SECRET_ACCESS_KEY`,
-`KEYLATCH_AWS_SECRET_ACCESS_KEY`, `AZURE_CLIENT_SECRET`, `KEYLATCH_AZURE_CLIENT_SECRET`,
-`KEYLATCH_GCP_CREDENTIALS_JSON`, `DOPPLER_TOKEN`, `KEYLATCH_DOPPLER_TOKEN`,
-`INFISICAL_CLIENT_SECRET`, `KEYLATCH_INFISICAL_CLIENT_SECRET`. Anything else is refused, so the
+`BW_SESSION`, `VAULT_TOKEN`, `KEYLATCH_VAULT_TOKEN`, `KEYLATCH_VAULT_SECRET_ID`,
+`AWS_SECRET_ACCESS_KEY`, `KEYLATCH_AWS_SECRET_ACCESS_KEY`. The list also names the variables of
+backends that only an experimental build contains (`OP_CONNECT_TOKEN`, `KEYLATCH_OP_CONNECT_TOKEN`,
+`AZURE_CLIENT_SECRET`, `KEYLATCH_AZURE_CLIENT_SECRET`, `KEYLATCH_GCP_CREDENTIALS_JSON`,
+`DOPPLER_TOKEN`, `KEYLATCH_DOPPLER_TOKEN`, `INFISICAL_CLIENT_SECRET`,
+`KEYLATCH_INFISICAL_CLIENT_SECRET`); they do nothing in a release build. Anything else is refused, so the
 flag cannot set `PATH`, `LD_PRELOAD` and the like. Non-secret settings (vault address, project)
 stay in the config file or `systemd.env`.
 
