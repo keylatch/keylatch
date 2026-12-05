@@ -174,7 +174,9 @@ Without --as, append an allow rule for an actor to the rules file.`,
 			if err := policy.Save(policyPath, p); err != nil {
 				return err
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "allow", connection, proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "allow", connection, proof.Digest, ""); err != nil {
+				return unrecordedChange("the policy was changed", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "rule %s added\n", id)
 			return nil
 		},
@@ -438,7 +440,9 @@ func newPolicyRemoveCmd() *cobra.Command {
 			if err := policy.Save(policyPath, p); err != nil {
 				return err
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "remove", "", proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "remove", "", proof.Digest, ""); err != nil {
+				return unrecordedChange("the policy was changed", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "rule %s removed\n", ruleID)
 			return nil
 		},

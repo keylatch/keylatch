@@ -80,7 +80,9 @@ Grants written by an agent session are never honoured.`,
 			if err != nil {
 				return fmt.Errorf("grant create: %w", err)
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.create", connection, proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.create", connection, proof.Digest, ""); err != nil {
+				return unrecordedChange("the grant was created", err)
+			}
 
 			fmt.Fprintf(c.OutOrStdout(), "grant id:     %s\n", g.ID)
 			fmt.Fprintf(c.OutOrStdout(), "expires at:    %s\n", g.ExpiresAt.UTC().Format(time.RFC3339))
@@ -187,7 +189,9 @@ func newGrantRevokeCmd() *cobra.Command {
 			if err := grant.Revoke(context.Background(), grantPath, grantID); err != nil {
 				return fmt.Errorf("grant revoke: %w", err)
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.revoke", "", proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.revoke", "", proof.Digest, ""); err != nil {
+				return unrecordedChange("the grant was revoked", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "grant %s revoked\n", grantID)
 			return nil
 		},
