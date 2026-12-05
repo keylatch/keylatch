@@ -46,7 +46,7 @@
         "which-setup",
         "installation",
         "quickstart",
-        "docker",
+        "guides/docker",
         "desktop-app",
         "what-keylatch-keeps"
       ]

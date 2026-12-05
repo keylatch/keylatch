@@ -17,7 +17,7 @@ Pick one install path; each ends with an agent holding a session token. [Which s
 
 ## Container + CLI
 
-The gateway runs in a container; the CLI inside it sets it up and issues tokens. This section is the short form of [Container + CLI](docker.md), which has the 1Password recipe, tags and upgrades.
+The gateway runs in a container; the CLI inside it sets it up and issues tokens. This section is the short form of [Run the gateway in Docker](guides/docker.md), which has the 1Password recipe, the `docker run` path, the health check, tags and upgrades.
 
 1. **Install.** Get the compose recipe for a pinned release.
 
@@ -28,24 +28,22 @@ The gateway runs in a container; the CLI inside it sets it up and issues tokens.
    export KEYLATCH_VERSION
    ```
 
-2. **Choose the vault.** Create the Docker secrets for your Bitwarden API key and master password as described in [Container + CLI](docker.md#2-create-the-docker-secrets), then set keylatch up against that vault.
+2. **Choose the vault.** Create the Docker secrets for your Bitwarden API key and master password as described in [Run the gateway in Docker](guides/docker.md#1-choose-a-vault-and-log-in-from-a-secret-file), then set keylatch up against that vault.
 
    ```bash
    docker compose run --rm keylatch setup --headless --backend bw
    ```
 
-3. **Start the container and connect a provider.** Create the gateway key, start the container, then store the provider key as an item in your vault, not in the container.
+3. **Connect a provider and start the container.** The provider key is stored as an item in your vault, not in the container. `--wait` returns when the health check reports healthy.
 
    ```bash
-   docker compose run --rm keylatch gateway up
-   docker compose up -d
-   docker compose exec -it keylatch /keylatch connection add openrouter
+   docker compose run --rm keylatch connection add openrouter
+   docker compose up -d --wait
    ```
 
-4. **Restart the gateway and give the agent a session token.** The gateway reads its connections at start.
+4. **Give the agent a session token.**
 
    ```bash
-   docker compose restart keylatch
    docker compose exec -it keylatch /keylatch gateway token create my-agent --allow openrouter.chat.completion --ttl 1h
    ```
 

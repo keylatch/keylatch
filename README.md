@@ -18,7 +18,7 @@ Three paths reach the same result: the gateway holds the vault connection and th
 
 ### Container + CLI
 
-For servers, VMs and many agents. The gateway runs in a container next to your vault; the CLI inside it sets it up. Create the Docker secrets first; the full recipe, including 1Password, is [Container + CLI](docs/docker.md).
+For servers, VMs and many agents. The gateway runs in a container next to your vault; the CLI inside it sets it up. Create the Docker secrets first; the full recipe, including 1Password, is [Run the gateway in Docker](docs/guides/docker.md).
 
 ```bash
 export KEYLATCH_VERSION=0.1.0
