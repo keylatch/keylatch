@@ -23,11 +23,19 @@ import (
 type switchAudit struct {
 	*recorder
 	down atomic.Bool
+	// countdown, when positive, fails the Nth Emit from now on while Ready
+	// keeps answering nil, as a log does that fails in the middle of a request.
+	countdown atomic.Int64
 }
+
+func (a *switchAudit) failNth(n int64) { a.countdown.Store(n) }
 
 func (a *switchAudit) Emit(ctx context.Context, e audit.Event) error {
 	if a.down.Load() {
 		return audit.ErrUnavailable
+	}
+	if a.countdown.Load() > 0 && a.countdown.Add(-1) == 0 {
+		return errors.New("/var/lib/keylatch/audit/audit.log: input/output error")
 	}
 	return a.recorder.Emit(ctx, e)
 }
@@ -56,6 +64,9 @@ func requireUnavailable(t *testing.T, what string, resp brokerapi.Response) {
 	t.Helper()
 	if resp.OK || resp.Code != brokerapi.CodeUnavailable {
 		t.Fatalf("%s with the audit log down = %+v, want an unavailable refusal", what, resp)
+	}
+	if resp.Error != "the audit log is not available" {
+		t.Fatalf("%s tells the client %q; it must not carry the cause", what, resp.Error)
 	}
 }
 
@@ -217,3 +228,91 @@ func TestDaemonReportsAnAuditLogThatDoesNotCloseCleanly(t *testing.T) {
 type failingCloser struct{ err error }
 
 func (c failingCloser) Close() error { return c.err }
+
+func machineIssueRequest(t *testing.T, h *harness) brokerapi.Request {
+	t.Helper()
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	return h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpMachineIssue, Machine: &brokerapi.MachineRequest{
+		Name: "ci-1", Domain: "apps", Caps: []string{"call"}, TTLSeconds: 3600, PublicKey: pub,
+	}})
+}
+
+func TestMachineIssueWritesNothingWhenItsIntentCannotBeRecorded(t *testing.T) {
+	h, sw := newSwitchHarness(t, nil)
+	req := machineIssueRequest(t, h)
+	sw.failNth(1)
+	resp := h.send(t, 1000, req)
+	requireUnavailable(t, "machine.issue", resp)
+	if got := h.srv.machineStore().ownedBy(1000); len(got) != 0 {
+		t.Fatalf("a credential was stored before its intent was on record: %+v", got)
+	}
+}
+
+func TestMachineIssueIsRolledBackWhenItsOutcomeCannotBeRecorded(t *testing.T) {
+	h, sw := newSwitchHarness(t, nil)
+	req := machineIssueRequest(t, h)
+	sw.failNth(2)
+	resp := h.send(t, 1000, req)
+	requireUnavailable(t, "machine.issue", resp)
+	if resp.Machine != nil {
+		t.Fatal("a certificate left although its record failed")
+	}
+	if got := h.srv.machineStore().ownedBy(1000); len(got) != 0 {
+		t.Fatalf("the machine record was kept: %+v", got)
+	}
+	if h.rec.count(audit.ActionMachineIssue) != 1 {
+		t.Fatalf("only the intent should be on record, got %d events", h.rec.count(audit.ActionMachineIssue))
+	}
+}
+
+func TestPolicyAcceptWritesNothingWhenItsIntentCannotBeRecorded(t *testing.T) {
+	h, sw := newSwitchHarness(t, nil)
+	req := h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: map[string][]byte{"policy.json": []byte(`{}`)}})
+	sw.failNth(1)
+	requireUnavailable(t, "policy.accept", h.send(t, 1000, req))
+	p, _ := h.srv.partition(context.Background(), 1000)
+	if on, _ := p.policy.onDisk(); len(on) != 0 {
+		t.Fatalf("a policy was written before its intent was on record: %v", on)
+	}
+}
+
+func TestPolicyAcceptIsRolledBackWhenItsOutcomeCannotBeRecorded(t *testing.T) {
+	h, sw := newSwitchHarness(t, nil)
+	first := map[string][]byte{"policy.json": []byte(`{}`)}
+	if resp := h.send(t, 1000, h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: first})); !resp.OK {
+		t.Fatalf("first accept = %+v", resp)
+	}
+	p, _ := h.srv.partition(context.Background(), 1000)
+	before, err := p.policy.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second := map[string][]byte{"policy.json": []byte(`{"v":2}`)}
+	req := h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: second})
+	sw.failNth(2)
+	requireUnavailable(t, "policy.accept", h.send(t, 1000, req))
+	after, err := p.policy.snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after.files["policy.json"]) != string(before.files["policy.json"]) || string(after.sig) != string(before.sig) {
+		t.Fatalf("the previous policy was not restored: %q", after.files["policy.json"])
+	}
+	if st := p.policy.Verify(); st.State != PolicySigned {
+		t.Fatalf("restored policy state = %s", st.State)
+	}
+
+	// A first policy that cannot be recorded leaves none behind.
+	h2, sw2 := newSwitchHarness(t, nil)
+	req = h2.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpPolicyAccept, Files: first})
+	sw2.failNth(2)
+	requireUnavailable(t, "policy.accept", h2.send(t, 1000, req))
+	p2, _ := h2.srv.partition(context.Background(), 1000)
+	if on, _ := p2.policy.onDisk(); len(on) != 0 {
+		t.Fatalf("the policy stayed: %v", on)
+	}
+	if st := p2.policy.Verify(); st.State != PolicyAbsent {
+		t.Fatalf("state after rollback = %s", st.State)
+	}
+}

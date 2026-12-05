@@ -394,7 +394,7 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 	}
 	if p != nil && p.Audit != nil {
 		if err := audit.Ready(p.Audit); err != nil {
-			return brokerapi.Proof{}, fmt.Errorf("%w: the audit log cannot record the decision: %v", ErrPresenceUnavailable, err)
+			return brokerapi.Proof{}, newAuditDown(err)
 		}
 	}
 	switch {
@@ -430,7 +430,7 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 	}
 	p.outcome(s.lockKey(), nil)
 	if err := record("approved", ""); err != nil {
-		return brokerapi.Proof{}, fmt.Errorf("%w: the audit log cannot record the decision: %v", ErrPresenceUnavailable, err)
+		return brokerapi.Proof{}, newAuditDown(err)
 	}
 	return p.Proofs.Issue(s.UID, digest, p.Method.Name()), nil
 }

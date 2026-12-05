@@ -352,6 +352,58 @@ func (p *PolicyStore) Gate(ctx context.Context, res callerkind.Result) error {
 	return fmt.Errorf("the stored policy is %s (%s); the daemon ignores it and denies until a policy is accepted with presence", st.State, st.Detail)
 }
 
+// policySnapshot is the policy in force at a moment: its files and the raw
+// signature file, either of which may be absent.
+type policySnapshot struct {
+	files  map[string][]byte
+	sig    []byte
+	hasSig bool
+}
+
+func (p *PolicyStore) snapshot() (policySnapshot, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	files, err := p.onDisk()
+	if err != nil {
+		return policySnapshot{}, fmt.Errorf("brokerd: %w", err)
+	}
+	snap := policySnapshot{files: files}
+	raw, err := os.ReadFile(filepath.Join(p.Dir, sigFile)) //nolint:gosec // G304: inside the partition
+	switch {
+	case err == nil:
+		snap.sig, snap.hasSig = raw, true
+	case !errors.Is(err, os.ErrNotExist):
+		return policySnapshot{}, fmt.Errorf("brokerd: %w", err)
+	}
+	return snap, nil
+}
+
+// restore puts the policy back as it was when snap was taken.
+func (p *PolicyStore) restore(snap policySnapshot) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(snap.files) > 0 {
+		if err := p.replaceFiles(snap.files); err != nil {
+			return err
+		}
+	} else {
+		if err := os.RemoveAll(filepath.Join(p.Dir, policyDir)); err != nil {
+			return fmt.Errorf("brokerd: %w", err)
+		}
+		if err := os.Remove(filepath.Join(p.Dir, filepath.FromSlash(policyFile))); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("brokerd: %w", err)
+		}
+	}
+	sigPath := filepath.Join(p.Dir, sigFile)
+	if !snap.hasSig {
+		if err := os.Remove(sigPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("brokerd: %w", err)
+		}
+		return nil
+	}
+	return os.WriteFile(sigPath, snap.sig, 0o600)
+}
+
 // Export returns the signed policy as a bundle. It refuses a policy that does
 // not verify.
 func (p *PolicyStore) Export() (brokerapi.Bundle, error) {

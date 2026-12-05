@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -195,6 +196,21 @@ func (s *serviceStore) put(e Enrollment, keep bool) error {
 	return s.save()
 }
 
+// restore puts an enrollment back as it was; had is false when there was none.
+func (s *serviceStore) restore(owner uint32, connection string, prev Enrollment, had bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return err
+	}
+	if had {
+		s.m[enrollmentKey(owner, connection)] = prev
+	} else {
+		delete(s.m, enrollmentKey(owner, connection))
+	}
+	return s.save()
+}
+
 func (s *serviceStore) remove(owner uint32, connection, unit string) (removed []string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -334,16 +350,32 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	now := a.s.cfg.Now().UTC()
+	enrolled := func(stage string) error {
+		for _, r := range records {
+			if err := a.emit(ctx, audit.ActionServiceEnroll, audit.OutcomeOK, res, map[string]any{
+				"connection": sr.Connection, "unit": r.Unit, "scope": sr.Scope, "allow_transient": sr.AllowTransient,
+				"presence": req.Digest()[:16], "outcome": stage,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// The intent is recorded before the enrollment is stored, so a log that
+	// cannot record refuses it with nothing written. A log that fails after the
+	// write has the earlier enrollment put back; the capability has not left.
+	if err := enrolled("requested"); err != nil {
+		return auditFailure(err)
+	}
+	prev, had := svc.get(a.p.uid, sr.Connection)
 	if err := svc.put(Enrollment{Connection: sr.Connection, Scope: sr.Scope, Owner: a.p.uid, AllowTransient: sr.AllowTransient, CapHash: hash, Units: records, Enrolled: now}, !capabilityBound); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
-	for _, r := range records {
-		if err := a.emit(ctx, audit.ActionServiceEnroll, audit.OutcomeOK, res, map[string]any{
-			"connection": sr.Connection, "unit": r.Unit, "scope": sr.Scope, "allow_transient": sr.AllowTransient,
-			"presence": req.Digest()[:16], "outcome": "ok",
-		}); err != nil {
-			return auditFailure(err)
+	if err := enrolled("ok"); err != nil {
+		if rerr := svc.restore(a.p.uid, sr.Connection, prev, had); rerr != nil {
+			slog.Error("brokerd could not undo an enrollment after its record failed", "connection", sr.Connection, "error", rerr)
 		}
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Capability: capability, Services: infosOf(svc.mustGet(a.p.uid, sr.Connection), nil)}}
 }

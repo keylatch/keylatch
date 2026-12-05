@@ -20,7 +20,7 @@ func (s *Server) peerPresence(uid uint32) func(context.Context, control.Peer, pr
 		}
 		subject := Subject{UID: uid, PID: peer.PID, PIDVersion: peer.PIDVersion, Start: peer.Start, Exe: peer.Exe, Cgroup: peer.Cgroup}
 		if err := audit.Ready(s.cfg.Audit); err != nil {
-			return fmt.Errorf("%w: the audit log cannot record the decision: %v", ErrPresenceUnavailable, err)
+			return newAuditDown(err)
 		}
 		if s.presence.locked(subject.lockKey()) {
 			return ErrPresenceLocked

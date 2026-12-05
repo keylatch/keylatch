@@ -129,6 +129,17 @@ func (s *machineStore) put(r machineRecord) error {
 	return s.save()
 }
 
+// remove deletes the record with serial, to undo a put.
+func (s *machineStore) remove(serial string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return err
+	}
+	delete(s.m, serial)
+	return s.save()
+}
+
 func (s *machineStore) ownedBy(owner uint32) []machineRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -182,13 +193,25 @@ func (a *admin) issueMachine(ctx context.Context, res callerkind.Result, req bro
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	rec := machineRecord{Name: mr.Name, Owner: a.p.uid, Domain: mr.Domain, Caps: mr.Caps, Serial: serial.String(), Issued: now, NotAfter: notAfter}
+	issue := func(stage string) map[string]any {
+		return map[string]any{
+			"name": rec.Name, "domain": rec.Domain, "caps": strings.Join(rec.Caps, ","), "serial": rec.Serial,
+			"not_after": rec.NotAfter.Format(time.RFC3339), "presence": req.Digest()[:16], "outcome": stage,
+		}
+	}
+	// The intent is recorded before the credential is stored, so a log that
+	// cannot record refuses it with nothing written. A log that fails after
+	// the write has the record removed again; the certificate has not left.
+	if err := a.emit(ctx, audit.ActionMachineIssue, audit.OutcomeOK, res, issue("requested")); err != nil {
+		return auditFailure(err)
+	}
 	if err := store.put(rec); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
-	if err := a.emit(ctx, audit.ActionMachineIssue, audit.OutcomeOK, res, map[string]any{
-		"name": rec.Name, "domain": rec.Domain, "caps": strings.Join(rec.Caps, ","), "serial": rec.Serial,
-		"not_after": rec.NotAfter.Format(time.RFC3339), "presence": req.Digest()[:16], "outcome": "ok",
-	}); err != nil {
+	if err := a.emit(ctx, audit.ActionMachineIssue, audit.OutcomeOK, res, issue("ok")); err != nil {
+		if rerr := store.remove(rec.Serial); rerr != nil {
+			slog.Error("brokerd could not remove a machine credential after its record failed", "serial", rec.Serial, "error", rerr)
+		}
 		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Machine: &brokerapi.MachineResult{Certificate: machinecert.PEM(der), CA: machinecert.PEM(caDER)}}
