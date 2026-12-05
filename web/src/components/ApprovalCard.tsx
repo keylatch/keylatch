@@ -72,6 +72,9 @@ export function ApprovalCard({ approval, onApprove, onDeny, readOnly = false, cl
       <div className="flex items-center justify-between gap-4">
         <span className="font-medium text-foreground">
           {approval.connection}
+          {approval.capability.startsWith('run:') && (
+            <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-normal text-muted-foreground">Contained run</span>
+          )}
         </span>
         <span
           className={cn(

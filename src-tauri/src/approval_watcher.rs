@@ -19,6 +19,8 @@ struct ApprovalEntry {
     token: String,
     connection: String,
     actor: String,
+    #[serde(default)]
+    capability: String,
     status: String,
     expires_at: String,
 }
@@ -32,10 +34,12 @@ fn pending_at(approval: &ApprovalEntry, now: i64) -> bool {
 
 fn notification_body(approval: &ApprovalEntry) -> String {
     let actor: String = approval.actor.chars().take(8).collect();
-    crate::redaction::redact(&format!(
-        "{actor} requests access to {}",
-        approval.connection
-    ))
+    let text = if approval.capability.starts_with("run:") {
+        format!("Contained run on {} needs approval", approval.connection)
+    } else {
+        format!("{actor} requests access to {}", approval.connection)
+    };
+    crate::redaction::redact(&text)
     .chars()
     .filter(|c| !c.is_control())
     .take(60)
@@ -237,6 +241,7 @@ mod tests {
         let entry = ApprovalEntry {
             token: "never-show-this".into(),
             actor: "机器人🙂机器人🙂机器人🙂".into(),
+            capability: String::new(),
             connection: format!("\n{}", "db".repeat(100)),
             status: "pending".into(),
             expires_at: "".into(),
@@ -246,6 +251,22 @@ mod tests {
         assert!(body.chars().count() <= 60);
         assert!(!body.contains(&entry.token));
         assert!(!body.contains('\n'));
+    }
+
+    #[test]
+    fn a_contained_run_is_named_in_its_notification() {
+        let entry = ApprovalEntry {
+            token: "apv_x".into(),
+            actor: "daemon:host".into(),
+            capability: "run:contained".into(),
+            connection: "production".into(),
+            status: "pending".into(),
+            expires_at: "".into(),
+        };
+        assert_eq!(
+            notification_body(&entry),
+            "Contained run on production needs approval"
+        );
     }
 
     #[test]
