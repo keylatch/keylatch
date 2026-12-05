@@ -309,6 +309,15 @@ expect pass "notarized through Gatekeeper's install assessment" darwin
 expect fail "Gatekeeper does not report a notarized source" darwin STUB_SOURCE="Developer ID"
 expect pass "notarized through codesign --check-notarization" darwin STUB_CHECK_NOTARIZATION=1
 expect fail "codesign --check-notarization rejects" darwin STUB_CHECK_NOTARIZATION=1 STUB_VERIFY_RC=1
+DARWIN_ARGS=(--sidecar "$work/darwin/arm64/keylatch")
+expect pass "the bundled keylatch verifies" darwin STUB_ARCH="arm64 x86_64"
+expect fail "the bundled keylatch has one architecture" darwin STUB_ARCH=arm64
+expect fail "the bundled keylatch has another identifier" darwin STUB_ARCH="arm64 x86_64" STUB_IDENTIFIER=other
+expect fail "the bundled keylatch is not hardened" darwin STUB_ARCH="arm64 x86_64" STUB_FLAGS=0x2
+DARWIN_ARGS=(--sidecar "$work/darwin/arm64/docker-credential-keylatch")
+expect fail "only keylatch and keylatchd are bundled" darwin STUB_ARCH="arm64 x86_64"
+DARWIN_ARGS=(--sidecar "$work/darwin/arm64/keylatchd")
+expect pass "the bundled keylatchd verifies" darwin STUB_ARCH="arm64 x86_64"
 rm "$work/darwin/amd64/keylatchd"
 DARWIN_ARGS=("$work/darwin")
 expect fail "a binary is missing" darwin

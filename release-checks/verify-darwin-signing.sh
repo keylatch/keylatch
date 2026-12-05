@@ -8,7 +8,8 @@
 #   <dir>          holds arm64/ and amd64/, each with keylatch, keylatchd and
 #                  docker-credential-keylatch
 #   --notarization also require Apple's notarization, as Gatekeeper sees it
-#   --sidecar      check one universal keylatchd (the desktop app's sidecar)
+#   --sidecar      check one universal binary the desktop app bundles: keylatchd
+#                  (the sidecar) or keylatch (the command line tool)
 # Env:   APPLE_TEAM_ID  expected team ID
 #        DESIGNATED_REQ path of packaging/macos/designated.req with the team ID
 #                       substituted
@@ -72,7 +73,11 @@ check_notarized() {
 }
 
 if [[ -n "$sidecar" ]]; then
-  check_binary "$sidecar" keylatchd "arm64 x86_64" 0
+  case "$(basename "$sidecar")" in
+    keylatch | keylatchd) ;;
+    *) die "--sidecar takes the bundled keylatch or keylatchd, not $sidecar" ;;
+  esac
+  check_binary "$sidecar" "$(basename "$sidecar")" "arm64 x86_64" 0
   ((notarization == 0)) || check_notarized "$sidecar"
   echo "$sidecar: signature, identifier, team and requirement verified"
   exit 0

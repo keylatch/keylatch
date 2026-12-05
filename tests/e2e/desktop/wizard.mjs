@@ -146,6 +146,15 @@ async function walk(s) {
   await s.until("the finish page", () => s.xpath(`//*[normalize-space(.)="${ui.done_title}"]`));
   await s.until("the dashboard button", () => s.xpath(`//button[normalize-space(.)="${ui.done_home}"]`));
   log(`finish: ${ui.done_title}`);
+
+  // The desktop app offers to install the command line tool it bundles. The runner has none,
+  // so the shell must install it; the next workflow step runs the installed command.
+  const install = await s.until("the install button", () => s.xpath(`//button[normalize-space(.)="Install command line tool"]`));
+  await s.click(install);
+  const answer = await s.until("the install answer", () => s.xpath(`//*[@data-testid="install-cli"]//*[@data-status]`));
+  const status = await s.attribute(answer, "data-status");
+  if (status !== "installed") throw new Error(`installing the command line tool ended as ${status}: ${JSON.stringify(await s.text(answer))}`);
+  log("finish: command line tool installed");
 }
 
 function log(message) {

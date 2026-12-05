@@ -47,7 +47,8 @@
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "externalBin": [
-      "binaries/keylatchd"
+      "binaries/keylatchd",
+      "binaries/keylatch"
     ],
     "macOS": {
       "frameworks": [],
@@ -64,12 +65,20 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
       }
     },
     "linux": {
       "deb": {
-        "depends": ["libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37", "libappindicator3-1"]
+        "depends": ["libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37", "libappindicator3-1"],
+        "provides": ["keylatch"],
+        "conflicts": ["keylatch"],
+        "replaces": ["keylatch"]
+      },
+      "rpm": {
+        "provides": ["keylatch"],
+        "conflicts": ["keylatch"]
       },
       "appimage": {
         "bundleMediaFramework": false

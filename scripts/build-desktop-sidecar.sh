@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Build the keylatchd sidecar that the Tauri desktop shell bundles.
+# Build the keylatchd sidecar and the keylatch command line tool that the Tauri
+# desktop shell bundles.
 #
 # The WebView loads the UI from the sidecar's loopback origin, so the sidecar
 # must embed the browser bundle: run scripts/sync-embedded-ui.sh first. Flags
-# and tags match the keylatchd build in .goreleaser.yml; -trimpath and the
-# commit timestamp as build date keep the sidecar reproducible from the tag.
+# and tags match the keylatchd and keylatch builds in .goreleaser.yml (the two
+# share them); -trimpath and the commit timestamp as build date keep both
+# binaries reproducible from the tag.
 #
 # Usage: scripts/build-desktop-sidecar.sh <rust-target-triple> [version]
 #   x86_64-unknown-linux-gnu | x86_64-pc-windows-msvc | aarch64-apple-darwin
 #   x86_64-apple-darwin | universal-apple-darwin (lipo of both macOS slices)
-# Output: src-tauri/binaries/keylatchd-<triple>[.exe] (the name Tauri's
-# externalBin lookup expects).
+# Output: src-tauri/binaries/keylatchd-<triple>[.exe] and
+# src-tauri/binaries/keylatch-<triple>[.exe] (the names Tauri's externalBin
+# lookup expects).
 set -euo pipefail
 
 triple="${1:?usage: build-desktop-sidecar.sh <rust-target-triple> [version]}"
@@ -36,29 +39,37 @@ if [[ "$triple" == *apple-darwin && -n "${APPLE_TEAM_ID:-}" ]]; then
   ldflags="$ldflags -X 'github.com/keylatch/keylatch/internal/onboardsys.SigningTeamID=$APPLE_TEAM_ID'"
 fi
 
-build() { # <goos> <goarch> <cgo> <output>
+build() { # <goos> <goarch> <cgo> <output> <package directory under cmd/>
   echo "build-desktop-sidecar: $1/$2 (cgo=$3) -> ${4#"$root"/}"
   (cd "$root" && TZ=UTC CGO_ENABLED="$3" GOOS="$1" GOARCH="$2" go build \
     -trimpath -tags embedded_ui,production,release \
-    -ldflags "$ldflags" -o "$4" ./cmd/keylatchd)
+    -ldflags "$ldflags" -o "$4" "./cmd/$5")
 }
 
+binaries=(keylatchd keylatch)
+
 case "$triple" in
-  x86_64-unknown-linux-gnu) build linux amd64 0 "$out_dir/keylatchd-$triple" ;;
-  aarch64-unknown-linux-gnu) build linux arm64 0 "$out_dir/keylatchd-$triple" ;;
-  x86_64-pc-windows-msvc) build windows amd64 0 "$out_dir/keylatchd-$triple.exe" ;;
+  x86_64-unknown-linux-gnu) goos=linux goarch=amd64 cgo=0 ext="" ;;
+  aarch64-unknown-linux-gnu) goos=linux goarch=arm64 cgo=0 ext="" ;;
+  x86_64-pc-windows-msvc) goos=windows goarch=amd64 cgo=0 ext=.exe ;;
   # macOS needs cgo: presence uses LocalAuthentication (Touch ID).
-  aarch64-apple-darwin) build darwin arm64 1 "$out_dir/keylatchd-$triple" ;;
-  x86_64-apple-darwin) build darwin amd64 1 "$out_dir/keylatchd-$triple" ;;
-  universal-apple-darwin)
-    build darwin arm64 1 "$out_dir/keylatchd-aarch64-apple-darwin"
-    build darwin amd64 1 "$out_dir/keylatchd-x86_64-apple-darwin"
-    lipo -create -output "$out_dir/keylatchd-$triple" \
-      "$out_dir/keylatchd-aarch64-apple-darwin" "$out_dir/keylatchd-x86_64-apple-darwin"
-    lipo -info "$out_dir/keylatchd-$triple"
-    ;;
+  aarch64-apple-darwin) goos=darwin goarch=arm64 cgo=1 ext="" ;;
+  x86_64-apple-darwin) goos=darwin goarch=amd64 cgo=1 ext="" ;;
+  universal-apple-darwin) ;;
   *)
     echo "build-desktop-sidecar: unsupported target $triple" >&2
     exit 2
     ;;
 esac
+
+for name in "${binaries[@]}"; do
+  if [[ "$triple" == universal-apple-darwin ]]; then
+    build darwin arm64 1 "$out_dir/$name-aarch64-apple-darwin" "$name"
+    build darwin amd64 1 "$out_dir/$name-x86_64-apple-darwin" "$name"
+    lipo -create -output "$out_dir/$name-$triple" \
+      "$out_dir/$name-aarch64-apple-darwin" "$out_dir/$name-x86_64-apple-darwin"
+    lipo -info "$out_dir/$name-$triple"
+  else
+    build "$goos" "$goarch" "$cgo" "$out_dir/$name-$triple$ext" "$name"
+  fi
+done

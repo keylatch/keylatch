@@ -1,5 +1,6 @@
 mod approval_watcher;
 mod bundled;
+mod cli_install;
 mod csp;
 mod desktop_http;
 mod desktop_runtime;
@@ -40,7 +41,46 @@ fn sidecar_retry(
     Ok(())
 }
 
+/// Installs the bundled `keylatch` command line tool for the person using the app. The result
+/// says what happened and what to do next; a refusal is an answer, not an error. Only the
+/// main window showing the connected sidecar's own page may call it.
+#[tauri::command]
+async fn cli_install(
+    webview: tauri::Webview,
+    host: tauri::State<'_, Arc<webview::WebViewHost>>,
+    active: tauri::State<'_, desktop_runtime::ActiveConnection>,
+) -> Result<cli_install::Outcome, String> {
+    webview::require_sidecar_origin(&webview, &host)?;
+    if active.lock().unwrap().is_none() {
+        return Err("the keylatch daemon is not connected".to_string());
+    }
+    let run =
+        tauri::async_runtime::spawn_blocking(|| match tauri::utils::platform::current_exe() {
+            Ok(exe) => cli_install::install(&exe),
+            Err(_) => cli_install::Outcome::unavailable(
+                "The location of the app could not be determined.",
+            ),
+        });
+    Ok(run
+        .await
+        .unwrap_or_else(|_| cli_install::Outcome::failed("The install stopped unexpectedly.")))
+}
+
+/// The Windows uninstaller runs the app with this flag to take its folder out of the user PATH.
+fn remove_cli_path_and_exit() {
+    let result = tauri::utils::platform::current_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|exe| cli_install::remove_from_user_path(&exe));
+    if let Err(error) = &result {
+        eprintln!("keylatch-app: {error}");
+    }
+    std::process::exit(i32::from(result.is_err()));
+}
+
 pub fn run() {
+    if std::env::args().any(|arg| arg == "--remove-cli-path") {
+        remove_cli_path_and_exit();
+    }
     // Register the panic hook with redaction.
     // This MUST be the very first statement.
     register_panic_hook();
@@ -72,7 +112,11 @@ pub fn run() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![sidecar_status, sidecar_retry])
+        .invoke_handler(tauri::generate_handler![
+            sidecar_status,
+            sidecar_retry,
+            cli_install
+        ])
         .setup(|app| {
             // IsLLMSession() MUST be the absolute first statement in setup.
             if is_llm_session() {
@@ -154,6 +198,8 @@ pub fn run() {
             // The active connection exists once the sidecar is ready.
             let active: desktop_runtime::ActiveConnection = Arc::new(Mutex::new(None));
             let active_for_load = active.clone();
+            app.manage(webview_host.clone());
+            app.manage(active.clone());
 
             // Build the main window with the navigation hook wired.
             let guard_for_nav = nav_guard.clone();
