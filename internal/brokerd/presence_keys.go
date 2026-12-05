@@ -57,6 +57,11 @@ type DirKeys struct {
 	// Windows broker uses the account SID, which an administrator knows when
 	// enrolling and the service maps back from the number.
 	NameOf func(uid uint32) (string, bool)
+	// CheckOwner fails when path (the directory, or a key file) is not owned by
+	// an administrator or the system; nil does not check. The Windows broker sets
+	// it, because there a standard user can make a directory of its own under
+	// ProgramData.
+	CheckOwner func(path string) error
 }
 
 var keyFileName = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
@@ -82,6 +87,16 @@ func (d DirKeys) PresenceKey(uid uint32) (crypto.PublicKey, error) {
 	name, ok := d.nameOf(uid)
 	if !ok || !keyFileName.MatchString(name) {
 		return nil, ErrNoPresenceKey
+	}
+	if d.CheckOwner != nil {
+		for _, p := range []string{d.Dir, d.PathOf(name)} {
+			if _, err := os.Lstat(p); err != nil {
+				continue
+			}
+			if err := d.CheckOwner(p); err != nil {
+				return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
+			}
+		}
 	}
 	b, err := os.ReadFile(d.PathOf(name))
 	if errors.Is(err, os.ErrNotExist) {

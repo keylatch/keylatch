@@ -127,12 +127,18 @@ func (windowsHost) SetServiceImage(name, exe string, args []string) error {
 	return windows.ChangeServiceConfig(s.Handle, windows.SERVICE_NO_CHANGE, windows.SERVICE_NO_CHANGE, windows.SERVICE_NO_CHANGE, p, nil, nil, nil, nil, nil, nil)
 }
 
-// SecureDir creates path and replaces its DACL with sddl, protected so nothing
-// is inherited from ProgramData.
+// SecureDir makes path with an explicit owner (the Administrators) and the DACL
+// sddl names, protected so nothing is inherited from ProgramData. A directory
+// that is already there is used only when it is not a junction or other link and
+// an administrator or SYSTEM owns it; it is refused otherwise, and neither its
+// owner nor the permissions of what a link names are ever changed. The DACL is
+// set through the handle that was checked.
 func (windowsHost) SecureDir(path, sddl string) error {
-	if err := os.MkdirAll(path, 0o700); err != nil {
+	h, err := openSecureDir(path, sddl)
+	if err != nil {
 		return err
 	}
+	defer func() { _ = windows.CloseHandle(h) }()
 	sd, err := windows.SecurityDescriptorFromString(sddl)
 	if err != nil {
 		return err
@@ -141,8 +147,7 @@ func (windowsHost) SecureDir(path, sddl string) error {
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
 }
 
 func (windowsHost) ServiceExists(name string) (bool, error) {

@@ -3,6 +3,9 @@
 package brokerd
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
@@ -29,10 +32,16 @@ func (o *Options) applyWindows(root keys.RootStore, identify func(*AccountMap) f
 	if o.Identify == nil && identify != nil {
 		o.Identify = identify(accounts)
 	}
+	// The directory of presence keys is checked again at every start: a standard
+	// user could have made it, or replaced it, since the install.
+	admin := AdminDir(o.StateRoot)
+	if err := adminOwned(admin); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the presence keys are not trusted: %w", err)
+	}
 	if o.Presence == nil {
 		o.Presence = &WindowsPresence{
 			Prompt: &PromptPresence{Check: &PasswordCheck{Accounts: accounts}, Client: newPromptClient()},
-			Hello:  &HelloPresence{Keys: DirKeys{Dir: filepath.Join(AdminDir(o.StateRoot), "presence"), NameOf: accounts.SID}},
+			Hello:  &HelloPresence{Keys: DirKeys{Dir: filepath.Join(admin, "presence"), NameOf: accounts.SID, CheckOwner: adminOwned}},
 		}
 	}
 	return nil
