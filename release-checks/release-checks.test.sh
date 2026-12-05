@@ -862,5 +862,18 @@ for v in v0.1.0 v0.1.0-rc.1; do
 done
 expect fail "set-version rejects a malformed tag" bash "$here/../scripts/set-version.sh" v0.1 "$reset_root"
 
+# workflow injection lint
+inj="$work/inj"
+mkdir -p "$inj"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - name: x' '        run: echo "${{ inputs.version }}"' >"$inj/inline.yml"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - name: x' '        run: |' '          set -e' '          echo "${{ github.event.pull_request.title }}"' >"$inj/block.yml"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - run: |' '          echo "${{ github.head_ref }}"' >"$inj/dash.yml"
+printf '%s\n' 'jobs:' '  a:' '    steps:' '      - name: x' '        env:' '          V: ${{ inputs.version }}' '        run: |' '          echo "$V"' '      - name: y' '        if: ${{ inputs.x }}' '        with:' '          v: ${{ github.event.inputs.v }}' >"$inj/clean.yml"
+expect fail "inline run expands an input" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/inline.yml"
+expect fail "block run expands an event field" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/block.yml"
+expect fail "list-item run expands the head ref" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/dash.yml"
+expect pass "env-passed inputs are accepted" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/clean.yml"
+expect pass "repository workflows are clean" bash "$here/../scripts/ci/check-workflow-injection.sh"
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))
