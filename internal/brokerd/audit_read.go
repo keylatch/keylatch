@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/audit/fields"
 	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/exitcode"
 )
@@ -38,6 +42,26 @@ func (s *Server) auditFor(uid uint32) audit.Emitter {
 	return uidAudit{next: func() audit.Emitter { return s.cfg.Audit }, uid: uid}
 }
 
+// stampedKey marks a context that uidAudit made, so the daemon's own emitter
+// can tell an event stamped for a user from one that merely carries a uid.
+type stampedKey struct{}
+
+// daemonAudit is the daemon's emitter. An event that reaches it without having
+// passed through uidAudit loses any uid it carries, so no daemon-level event
+// can be read as a user's.
+type daemonAudit struct{ next audit.Emitter }
+
+func (d daemonAudit) Emit(ctx context.Context, e audit.Event) error {
+	if _, ok := e.Extra[fields.UIDKey]; ok && ctx.Value(stampedKey{}) == nil {
+		extra := maps.Clone(e.Extra)
+		delete(extra, fields.UIDKey)
+		e.Extra = extra
+	}
+	return d.next.Emit(ctx, e)
+}
+
+func (d daemonAudit) Ready() error { return audit.Ready(d.next) }
+
 func (u uidAudit) Emit(ctx context.Context, e audit.Event) error {
 	extra := make(map[string]any, len(e.Extra)+1)
 	for k, v := range e.Extra {
@@ -49,7 +73,7 @@ func (u uidAudit) Emit(ctx context.Context, e audit.Event) error {
 	if next == nil {
 		return audit.ErrNotConfigured
 	}
-	return next.Emit(ctx, e)
+	return next.Emit(context.WithValue(ctx, stampedKey{}, true), e)
 }
 
 func (u uidAudit) Log(ctx context.Context, e audit.Event) error { return u.Emit(ctx, e) }
@@ -68,6 +92,67 @@ func eventUID(e audit.Event) (uint32, bool) {
 }
 
 var errAuditUnreadable = errors.New("the audit log cannot be read")
+
+// auditThrottle bounds audit reads, which scan the log: each user may make
+// about two a second in bursts of five, and only one scan runs at a time across
+// the daemon. A read over either limit is refused, never queued.
+type auditThrottle struct {
+	mu       sync.Mutex
+	buckets  map[uint32]bucket
+	inflight atomic.Bool
+}
+
+type bucket struct {
+	tokens float64
+	at     time.Time
+}
+
+const (
+	auditReadsPerSecond = 2.0
+	auditReadBurst      = 5.0
+)
+
+// admit takes a token for uid and the single scan slot. The release func frees
+// the slot.
+func (t *auditThrottle) admit(uid uint32, now time.Time) (release func(), ok bool) {
+	t.mu.Lock()
+	if t.buckets == nil {
+		t.buckets = map[uint32]bucket{}
+	}
+	b, seen := t.buckets[uid]
+	if !seen {
+		b = bucket{tokens: auditReadBurst, at: now}
+	}
+	b.tokens = min(auditReadBurst, b.tokens+max(0, now.Sub(b.at).Seconds())*auditReadsPerSecond)
+	b.at = now
+	if ok = b.tokens >= 1; ok {
+		b.tokens--
+	}
+	t.buckets[uid] = b
+	t.mu.Unlock()
+	if !ok || !t.inflight.CompareAndSwap(false, true) {
+		return nil, false
+	}
+	return func() { t.inflight.Store(false) }, true
+}
+
+// auditRead serves audit.events and audit.verify. The log belongs to the
+// service account, so an agent session cannot read the trail: it would learn
+// which prompts the person approved and which signals classified it.
+func (a *admin) auditRead(peer control.Peer, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if !res.MayAskPresence() {
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot read the audit log"+agentSessionHint()))
+	}
+	release, ok := a.s.audits.admit(peer.UID, a.s.cfg.Now())
+	if !ok {
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errors.New(brokerapi.AuditBusy))
+	}
+	defer release()
+	if req.Op == brokerapi.OpAuditVerify {
+		return a.auditVerify()
+	}
+	return a.auditEvents(peer, req)
+}
 
 // auditEvents answers a user with their own events: those stamped with the uid
 // the daemon identified for this connection, never one the client names.
@@ -113,7 +198,8 @@ func fitFrame(events []audit.Event) ([]audit.Event, bool) {
 	return events, false
 }
 
-// auditVerify checks the broker's chain and answers with the summary alone.
+// auditVerify checks the broker's chain and answers whether it holds and, if
+// not, at which line. What failed stays in the daemon's log.
 func (a *admin) auditVerify() brokerapi.Response {
 	if a.s.cfg.AuditVerify == nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errAuditUnreadable)
@@ -123,7 +209,9 @@ func (a *admin) auditVerify() brokerapi.Response {
 		slog.Error("brokerd cannot verify the audit log", "error", err)
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errAuditUnreadable)
 	}
-	return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{
-		TotalLines: r.TotalLines, Verified: r.Verified, FirstBadLine: r.FirstBadLine, Reason: r.FirstBadReason,
-	}}
+	if r.FirstBadLine == 0 {
+		return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{OK: true}}
+	}
+	slog.Warn("the audit chain does not verify", "line", r.FirstBadLine, "reason", r.FirstBadReason)
+	return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{FirstBadLine: r.FirstBadLine, Reason: brokerapi.AuditChainBroken}}
 }

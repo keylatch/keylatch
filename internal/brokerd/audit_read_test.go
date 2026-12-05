@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,6 +60,7 @@ func (h *auditHarness) record(t *testing.T, uid uint32, at time.Time, reason str
 func (h *auditHarness) events(t *testing.T, uid uint32, req brokerapi.Request) brokerapi.Response {
 	t.Helper()
 	req.Op = brokerapi.OpAuditEvents
+	*h.now = h.now.Add(time.Second) // stay under the per-user rate
 	resp := h.send(t, uid, req)
 	require.True(t, resp.OK, resp.Error)
 	return resp
@@ -190,30 +194,115 @@ func TestAuditVerifyAnswersWithASummaryOnly(t *testing.T) {
 	require.True(t, resp.OK, resp.Error)
 	assert.Empty(t, resp.Events)
 	require.NotNil(t, resp.AuditVerify)
-	assert.Equal(t, 2, resp.AuditVerify.TotalLines)
-	assert.Equal(t, 2, resp.AuditVerify.Verified)
-	assert.Zero(t, resp.AuditVerify.FirstBadLine)
+	assert.Equal(t, &brokerapi.AuditVerify{OK: true}, resp.AuditVerify, "no count of the log, which would show others' activity")
 	b, _ := json.Marshal(resp)
 	assert.NotContains(t, string(b), `"uid"`)
+	assert.NotContains(t, string(b), "total")
 
 	f, err := os.OpenFile(h.path, os.O_APPEND|os.O_WRONLY, 0)
 	require.NoError(t, err)
 	_, err = f.WriteString("not a chain line\n")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
+	*h.now = h.now.Add(time.Second)
 	resp = h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpAuditVerify})
 	require.True(t, resp.OK)
+	assert.False(t, resp.AuditVerify.OK)
 	assert.Equal(t, 3, resp.AuditVerify.FirstBadLine)
-	assert.NotEmpty(t, resp.AuditVerify.Reason)
+	assert.Equal(t, brokerapi.AuditChainBroken, resp.AuditVerify.Reason, "the parser's text stays in the daemon's log")
 	assert.Empty(t, resp.Events)
 }
 
-func TestAuditReadsAreOpenToAgentsLikeTheLocalTail(t *testing.T) {
+func TestAgentsCannotReadTheAuditLog(t *testing.T) {
 	h := newAuditHarness(t)
 	h.record(t, 1000, time.Now(), "mine")
-	resp := h.sendAs(t, peerAs(1000, ""), callerkind.Result{Kind: callerkind.Agent}, brokerapi.Request{Op: brokerapi.OpAuditEvents})
-	require.True(t, resp.OK, resp.Error)
-	assert.Equal(t, []string{"mine"}, reasons(resp.Events))
+	for _, kind := range []callerkind.Kind{callerkind.Agent, callerkind.Service, callerkind.Machine, ""} {
+		for _, op := range []brokerapi.Op{brokerapi.OpAuditEvents, brokerapi.OpAuditVerify} {
+			resp := h.sendAs(t, peerAs(1000, ""), callerkind.Result{Kind: kind}, brokerapi.Request{Op: op})
+			assert.False(t, resp.OK, "%s as %q", op, kind)
+			assert.Equal(t, brokerapi.CodeRefused, resp.Code)
+			assert.Contains(t, resp.Error, "cannot read the audit log")
+			assert.Empty(t, resp.Events)
+			assert.Nil(t, resp.AuditVerify)
+		}
+	}
+	assert.Equal(t, []string{"mine"}, reasons(h.events(t, 1000, brokerapi.Request{}).Events), "the person still can")
+}
+
+func TestAuditReadsAreThrottledPerUser(t *testing.T) {
+	h := newAuditHarness(t)
+	h.record(t, 1000, time.Now(), "mine")
+	read := func(uid uint32) brokerapi.Response {
+		return h.send(t, uid, brokerapi.Request{Op: brokerapi.OpAuditEvents})
+	}
+	for i := 0; i < 5; i++ {
+		require.True(t, read(1000).OK, "burst read %d", i)
+	}
+	resp := read(1000)
+	assert.False(t, resp.OK)
+	assert.Equal(t, brokerapi.CodeUnavailable, resp.Code)
+	assert.Equal(t, brokerapi.AuditBusy, resp.Error)
+	assert.True(t, read(2000).OK, "another user has their own allowance")
+
+	*h.now = h.now.Add(500 * time.Millisecond)
+	assert.True(t, read(1000).OK, "two a second are refilled")
+	assert.False(t, read(1000).OK)
+	*h.now = h.now.Add(time.Second)
+	assert.True(t, read(1000).OK)
+	*h.now = h.now.Add(time.Second)
+	assert.True(t, h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpAuditVerify}).OK, "verify shares the allowance")
+}
+
+func TestOnlyOneAuditScanRunsAtATime(t *testing.T) {
+	var entered, release = make(chan struct{}), make(chan struct{})
+	h := newAuditHarness(t)
+	h.srv.cfg.AuditScan = func(time.Time) ([]audit.Event, error) {
+		close(entered)
+		<-release
+		return nil, nil
+	}
+	first := make(chan brokerapi.Response, 1)
+	go func() { first <- h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpAuditEvents}) }()
+	<-entered
+
+	for _, op := range []brokerapi.Op{brokerapi.OpAuditEvents, brokerapi.OpAuditVerify} {
+		resp := h.send(t, 2000, brokerapi.Request{Op: op})
+		assert.False(t, resp.OK, op)
+		assert.Equal(t, brokerapi.AuditBusy, resp.Error)
+	}
+	close(release)
+	assert.True(t, (<-first).OK)
+	assert.True(t, h.send(t, 2000, brokerapi.Request{Op: brokerapi.OpAuditVerify}).OK, "the slot is free again")
+}
+
+func TestADaemonEventCannotCarryAUID(t *testing.T) {
+	h := newAuditHarness(t)
+	require.NoError(t, h.srv.cfg.Audit.Emit(context.Background(), audit.Event{Action: audit.ActionSet, Outcome: audit.OutcomeOK, Extra: map[string]any{"uid": uint32(1000), "reason": "forged"}}))
+	assert.Empty(t, h.events(t, 1000, brokerapi.Request{}).Events)
+}
+
+// The raw emitter is for the daemon's own events. A partition's components get
+// the partition's stamped one: nothing built for a partition may read cfg.Audit.
+func TestNoPartitionComponentIsGivenTheRawEmitter(t *testing.T) {
+	fset := token.NewFileSet()
+	for _, file := range []string{"server.go", "partition_sessions.go", "approvals.go"} {
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		require.NoError(t, err)
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name.Name == "auditFor" || fn.Name.Name == "New" {
+				continue
+			}
+			ast.Inspect(fn, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Audit" {
+					if inner, ok := sel.X.(*ast.SelectorExpr); ok && inner.Sel.Name == "cfg" {
+						t.Errorf("%s: %s reads cfg.Audit; use the partition's stamped emitter", fset.Position(sel.Pos()), fn.Name.Name)
+					}
+				}
+				return true
+			})
+		}
+	}
 }
 
 func TestAuditReadsAreUnavailableWithoutALog(t *testing.T) {

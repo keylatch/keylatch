@@ -43,7 +43,7 @@ func auditBrokerFixture(t *testing.T, events ...audit.Event) *scriptedBroker {
 			}
 			return brokerapi.Response{OK: true, Events: out}
 		case brokerapi.OpAuditVerify:
-			return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{TotalLines: 12, Verified: 12}}
+			return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{OK: true}}
 		}
 		return brokerapi.Response{OK: true}
 	}
@@ -155,31 +155,83 @@ type lockedWriter struct {
 	mu *sync.Mutex
 }
 
-func (l *lockedWriter) Write(p []byte) (int, error) { return l.w.Write(p) }
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
 
 func TestBrokerModeAuditVerifyPrintsWhatInUserModePrints(t *testing.T) {
 	b := auditBrokerFixture(t)
 	out, _, err := auditRun(t, "verify")
 	require.NoError(t, err)
-	assert.Equal(t, "total_lines: 12\nverified: 12\nchain_ok: true\n", out)
+	assert.Equal(t, "audit chain verified\n", out)
 	assert.Equal(t, brokerapi.OpAuditVerify, b.requests[0].Op)
 
 	out, _, err = auditRun(t, "verify", "--json")
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"total_lines":12,"verified":12,"chain_ok":true}`, out)
+	assert.JSONEq(t, `{"chain_ok":true}`, out)
 
 	b.answer = func(brokerapi.Request) brokerapi.Response {
-		return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{TotalLines: 9, Verified: 4, FirstBadLine: 5, Reason: "chain HMAC mismatch"}}
+		return brokerapi.Response{OK: true, AuditVerify: &brokerapi.AuditVerify{FirstBadLine: 5, Reason: brokerapi.AuditChainBroken}}
 	}
 	_, _, err = auditRun(t, "verify")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "line 5: chain HMAC mismatch")
+	assert.Contains(t, err.Error(), "line 5: "+brokerapi.AuditChainBroken)
 
 	anchor := filepath.Join(t.TempDir(), "anchor.json")
 	require.NoError(t, os.WriteFile(anchor, []byte(`{}`), 0o600))
 	_, _, err = auditRun(t, "verify", "--anchor", anchor)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "system broker")
+}
+
+func TestBrokerModeAuditFollowKeepsGoingWhenTheBrokerIsBusy(t *testing.T) {
+	prev := brokerFollowInterval
+	brokerFollowInterval = 5 * time.Millisecond
+	t.Cleanup(func() { brokerFollowInterval = prev })
+	base := time.Unix(1_800_000_000, 0).UTC()
+	var mu sync.Mutex
+	polls, busy := 0, 3
+	b := auditBrokerFixture(t)
+	b.answer = func(req brokerapi.Request) brokerapi.Response {
+		mu.Lock()
+		defer mu.Unlock()
+		polls++
+		switch {
+		case polls == 1:
+			return brokerapi.Response{OK: true}
+		case busy > 0:
+			busy--
+			return brokerapi.Response{Code: brokerapi.CodeUnavailable, Error: brokerapi.AuditBusy}
+		}
+		return brokerapi.Response{OK: true, Events: []audit.Event{brokerEvent(base, audit.ActionSet, "after busy")}}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var out bytes.Buffer
+	lw := &lockedWriter{w: &out, mu: &mu}
+	done := make(chan error, 1)
+	go func() { done <- followBrokerAudit(ctx, lw, true) }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	require.NoError(t, <-done, "busy answers do not end the follower")
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, 1, strings.Count(out.String(), "after busy"))
+}
+
+func TestBrokerModeAuditRefusesAnAgentSession(t *testing.T) {
+	b := auditBrokerFixture(t)
+	b.answer = func(brokerapi.Request) brokerapi.Response {
+		return brokerapi.Response{Code: brokerapi.CodeRefused, ExitCode: 4, Error: "an agent session cannot read the audit log"}
+	}
+	for _, args := range [][]string{{"tail"}, {"verify"}} {
+		_, _, err := auditRun(t, args...)
+		var cliErr *CLIError
+		require.ErrorAs(t, err, &cliErr, args)
+		assert.Equal(t, "SecurityBlock", cliErr.Class)
+		assert.Contains(t, err.Error(), "cannot read the audit log")
+	}
 }
 
 func TestBrokerModeAuditExportWritesTheCallersEvents(t *testing.T) {

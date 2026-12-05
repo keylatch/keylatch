@@ -6,6 +6,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -13,8 +14,13 @@ import (
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/spf13/cobra"
 )
+
+// errAuditBusy is the broker's refusal of a read made too often.
+var errAuditBusy = withExitCode(exitcode.OperationFailed, errors.New("audit: "+brokerapi.AuditBusy))
 
 // brokerFollowInterval is how often tail -f asks the broker for new events.
 var brokerFollowInterval = time.Second
@@ -36,26 +42,54 @@ func brokerAuditEvents(limit int, since time.Time) ([]audit.Event, bool, error) 
 		return nil, false, withExitCodeOperation("audit", err)
 	}
 	if !resp.OK {
+		if resp.Code == brokerapi.CodeUnavailable && resp.Error == brokerapi.AuditBusy {
+			return nil, false, errAuditBusy
+		}
 		return nil, false, brokerFailure("audit", resp)
 	}
 	return resp.Events, resp.EventsTruncated, nil
 }
 
-// brokerAuditVerify asks the broker to check its audit chain.
-func brokerAuditVerify() (audit.ChainReport, error) {
+// brokerAuditVerify asks the broker to check its audit chain, which covers the
+// chain and not the event bodies.
+func brokerAuditVerify() (*brokerapi.AuditVerify, error) {
 	c, err := brokerClient(llmcontext.DefaultLookup)
 	if err != nil {
-		return audit.ChainReport{}, err
+		return nil, err
 	}
 	resp, err := c.Call(brokerapi.Request{Op: brokerapi.OpAuditVerify})
 	if err != nil {
-		return audit.ChainReport{}, withExitCodeOperation("audit verify", err)
+		return nil, withExitCodeOperation("audit verify", err)
 	}
 	if !resp.OK || resp.AuditVerify == nil {
-		return audit.ChainReport{}, brokerFailure("audit verify", resp)
+		return nil, brokerFailure("audit verify", resp)
 	}
-	v := resp.AuditVerify
-	return audit.ChainReport{TotalLines: v.TotalLines, Verified: v.Verified, FirstBadLine: v.FirstBadLine, FirstBadReason: v.Reason}, nil
+	return resp.AuditVerify, nil
+}
+
+// runBrokerVerify is audit verify for a user of the system broker.
+func runBrokerVerify(c *cobra.Command) error {
+	if c.Flags().Changed("anchor") {
+		return NewUsageError("audit verify --anchor is not available with the system broker: the broker holds the audit log and a user cannot check an anchor against it")
+	}
+	v, err := brokerAuditVerify()
+	if err != nil {
+		return err
+	}
+	var failure error
+	if !v.OK {
+		failure = fmt.Errorf("audit chain integrity failure at line %d: %s", v.FirstBadLine, v.Reason)
+	}
+	if asJSON, _ := c.Flags().GetBool("json"); asJSON {
+		result := map[string]any{"chain_ok": v.OK}
+		if !v.OK {
+			result["first_bad_line"], result["reason"] = v.FirstBadLine, v.Reason
+		}
+		_ = json.NewEncoder(c.OutOrStdout()).Encode(result)
+	} else if v.OK {
+		fmt.Fprintln(c.OutOrStdout(), "audit chain verified")
+	}
+	return failure
 }
 
 func warnTruncated(w io.Writer, truncated bool) {
@@ -102,6 +136,9 @@ func followBrokerAudit(ctx context.Context, w io.Writer, asJSON bool) error {
 		case <-tick.C:
 		}
 		events, _, err := brokerAuditEvents(brokerapi.MaxAuditEvents, at)
+		if errors.Is(err, errAuditBusy) {
+			continue
+		}
 		if err != nil {
 			return err
 		}

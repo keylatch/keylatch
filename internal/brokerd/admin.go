@@ -161,10 +161,8 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	switch req.Op {
 	case brokerapi.OpApprovalList:
 		return a.listApprovals(ctx, peer, res)
-	case brokerapi.OpAuditEvents:
-		return a.auditEvents(peer, req)
-	case brokerapi.OpAuditVerify:
-		return a.auditVerify()
+	case brokerapi.OpAuditEvents, brokerapi.OpAuditVerify:
+		return a.auditRead(peer, res, req)
 	case brokerapi.OpApprovalDecide:
 		return a.decideApproval(ctx, peer, res, req)
 	case brokerapi.OpStatus:

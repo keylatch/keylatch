@@ -269,15 +269,21 @@ type AuditHead struct {
 	Events int64  `json:"events"`
 }
 
-// AuditVerify summarises the check of the broker's audit chain: how many lines
-// the log holds, how many verified, and where and why the first bad one fails.
-// It holds no event.
+// AuditVerify summarises the check of the broker's audit chain: whether it
+// holds, and the line of the first failure with a fixed reason. It carries no
+// event and no count of the log, which would show other users' activity.
 type AuditVerify struct {
-	TotalLines   int    `json:"total_lines"`
-	Verified     int    `json:"verified"`
+	OK           bool   `json:"ok"`
 	FirstBadLine int    `json:"first_bad_line,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 }
+
+// AuditBusy is the answer to an audit read made too often or while another is
+// running; the caller tries again later.
+const AuditBusy = "the audit log is busy, try again"
+
+// AuditChainBroken is the fixed reason an audit.verify gives for a bad line.
+const AuditChainBroken = "the audit chain does not verify at this line"
 
 // SessionInfo answers a session registration or a ticket check. PID and Start
 // name the launcher process the ticket is bound to.
@@ -369,7 +375,7 @@ func (r Request) Validate() error {
 		return r.validateApproval()
 	case OpAuditEvents:
 		if r.Limit < 0 || r.Limit > MaxAuditEvents {
-			return fmt.Errorf("audit.events returns 1 to %d events", MaxAuditEvents)
+			return fmt.Errorf("audit.events takes a limit of 0 (the default of %d) to %d", DefaultAuditEvents, MaxAuditEvents)
 		}
 	case OpPresenceBegin:
 		if r.Target == nil {

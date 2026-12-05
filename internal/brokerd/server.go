@@ -101,6 +101,8 @@ type Server struct {
 	parts map[uint32]*partition
 
 	denials denyLimiter
+	// audits bounds audit reads.
+	audits auditThrottle
 	// serviceConns counts the service-only connections being served.
 	serviceConns connSlots
 
@@ -146,6 +148,7 @@ func New(cfg Config) (*Server, error) {
 	case cfg.StateRoot == "":
 		return nil, errors.New("brokerd: a state directory is required")
 	}
+	cfg.Audit = daemonAudit{cfg.Audit}
 	if cfg.Identify == nil {
 		cfg.Identify = Identify
 	}

@@ -44,25 +44,18 @@ beside it (audit.log.pruned); verify reports the sequence number the prune
 reached. A log that starts after seq 1 without a matching checkpoint fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			var keys *auditKeys
-			var report audit.ChainReport
-			var err error
-			auditPath := paths.Audit(os.Getenv)
 			if brokerStoreActive(llmcontext.DefaultLookup) {
-				if c.Flags().Changed("anchor") {
-					return NewUsageError("audit verify --anchor is not available with the system broker: the broker holds the audit log and a user cannot check an anchor against it")
-				}
-				if report, err = brokerAuditVerify(); err != nil {
-					return err
-				}
-			} else {
-				if keys, err = auditKeysForRead("audit verify"); err != nil {
-					return err
-				}
-				defer keys.zero()
-				if report, err = audit.VerifyChain(auditPath, keys.seed, nil); err != nil {
-					return fmt.Errorf("audit verify: %w", err)
-				}
+				return runBrokerVerify(c)
+			}
+			keys, err := auditKeysForRead("audit verify")
+			if err != nil {
+				return err
+			}
+			defer keys.zero()
+			auditPath := paths.Audit(os.Getenv)
+			report, err := audit.VerifyChain(auditPath, keys.seed, nil)
+			if err != nil {
+				return fmt.Errorf("audit verify: %w", err)
 			}
 			result := map[string]any{"total_lines": report.TotalLines, "verified": report.Verified, "chain_ok": report.FirstBadLine == 0}
 			if report.PrunedThrough > 0 {
