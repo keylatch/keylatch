@@ -10,6 +10,7 @@ mod redaction;
 mod session;
 mod sidecar;
 mod status;
+mod sysext;
 mod tray;
 mod webview;
 
@@ -77,6 +78,34 @@ fn remove_cli_path_and_exit() {
     std::process::exit(i32::from(result.is_err()));
 }
 
+/// Where the Endpoint Security extension stands. A build without the extension answers
+/// `unavailable`, which the page treats as nothing to offer. Only the main window showing the
+/// connected sidecar's own page may call it.
+#[tauri::command]
+async fn sysext_status(
+    webview: tauri::Webview,
+    host: tauri::State<'_, Arc<webview::WebViewHost>>,
+) -> Result<sysext::Status, String> {
+    webview::require_sidecar_origin(&webview, &host)?;
+    Ok(tauri::async_runtime::spawn_blocking(sysext::status)
+        .await
+        .unwrap_or(sysext::Status::Failed))
+}
+
+/// Asks the system to install the Endpoint Security extension; the system shows its own approval
+/// prompt, and the status follows as the person answers it. A request already in flight is not
+/// repeated. Same caller rule as `sysext_status`.
+#[tauri::command]
+async fn sysext_activate(
+    webview: tauri::Webview,
+    host: tauri::State<'_, Arc<webview::WebViewHost>>,
+) -> Result<sysext::Status, String> {
+    webview::require_sidecar_origin(&webview, &host)?;
+    Ok(tauri::async_runtime::spawn_blocking(sysext::activate)
+        .await
+        .unwrap_or(sysext::Status::Failed))
+}
+
 pub fn run() {
     if std::env::args().any(|arg| arg == "--remove-cli-path") {
         remove_cli_path_and_exit();
@@ -115,7 +144,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             sidecar_status,
             sidecar_retry,
-            cli_install
+            cli_install,
+            sysext_status,
+            sysext_activate
         ])
         .setup(|app| {
             // IsLLMSession() MUST be the absolute first statement in setup.

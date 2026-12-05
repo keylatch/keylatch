@@ -108,6 +108,9 @@ type macScopes struct {
 	table     procTable
 	live      func(id string) bool
 	peerToken func(control.Conn) (auditToken, error)
+	// lineage, when set, asks the Endpoint Security extension whether a peer
+	// descends from a launcher. It only adds to what the walk proves.
+	lineage *lineageSource
 
 	mu       sync.Mutex
 	sessions map[string]*macSession
@@ -166,7 +169,7 @@ func (m *macScopes) scope(uid uint32, peer procRef, proven bool) string {
 	for range macMaxDepth {
 		parent, top, ok := m.parent(cur)
 		if !ok || top || seen[parent] {
-			return unproven
+			return m.viaLineage(peer, mine, unproven)
 		}
 		for _, sc := range mine {
 			if parent == sc.launcher {
@@ -185,6 +188,34 @@ func (m *macScopes) scope(uid uint32, peer procRef, proven bool) string {
 		}
 		seen[parent] = true
 		cur = parent
+	}
+	return m.viaLineage(peer, mine, unproven)
+}
+
+// viaLineage settles a peer the parent walk could not follow, such as the child
+// of a double fork that was moved to launchd. The Endpoint Security extension,
+// when it runs, names the session whose launcher the peer descends from, the
+// nearest one when sessions are nested; without it the walk's answer, the
+// first session, stands. A peer the walk proved the user's own or a session's
+// never gets here, so nothing is asked about it.
+func (m *macScopes) viaLineage(peer procRef, mine []*macSession, unproven string) string {
+	roots := make([]procRef, len(mine))
+	for i, sc := range mine {
+		roots[i] = sc.launcher
+	}
+	root, ok := m.lineage.nearest(peer, roots)
+	if !ok {
+		return unproven
+	}
+	for _, sc := range mine {
+		if sc.launcher == root {
+			m.mu.Lock()
+			if len(sc.known) < maxKnownPerSession {
+				sc.known[peer] = struct{}{}
+			}
+			m.mu.Unlock()
+			return sc.cgroup
+		}
 	}
 	return unproven
 }

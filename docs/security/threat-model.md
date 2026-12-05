@@ -317,8 +317,8 @@ broker knows the session without trusting an environment variable.
   gets one of your long-lived processes to start (`osascript` telling Terminal to
   run a command, `open -a Terminal`, `tmux new-window`, keystrokes into a tty) is
   classified as yours. That removes only the agent label, never a presence check.
-  No Endpoint Security client ships in this release; classification uses the
-  process table only. Tests:
+  No Endpoint Security client ships in this release (the extension is built and
+  tested in CI but not shipped); classification uses the process table only. Tests:
   [`macsessions_classifier_test.go`](../../internal/brokerd/macsessions_classifier_test.go),
   [`TestMacHostPeerStillNeedsPresence`](../../internal/brokerd/macsessions_classifier_test.go).
 - **Windows.** The broker creates a job object for the session and the launcher

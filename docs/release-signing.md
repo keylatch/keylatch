@@ -16,6 +16,7 @@ For the desktop app itself, see [Desktop app](desktop-app.md).
 | Desktop installers (all five), their checksum file | cosign keyless, identity `release.yml` | No |
 | macOS `keylatch`, `keylatchd` and `docker-credential-keylatch` | Apple Developer ID certificate with the hardened runtime, then notarized | Yes, when `RELEASE_MACOS_SIGNED` is `true` |
 | macOS app and `.dmg` | Apple Developer ID certificate, then notarized and stapled | Yes, when `RELEASE_MACOS_SIGNED` is `true` |
+| macOS Endpoint Security extension, inside the app | Apple Developer ID certificate and the Endpoint Security provisioning profile | Yes, when `RELEASE_MACOS_SIGNED` is `true` and both profile secrets are set (see below) |
 | Windows `keylatch.exe`, `keylatchd.exe` and `docker-credential-keylatch.exe` | Azure Artifact Signing | Yes, when `RELEASE_WINDOWS_SIGNED` is `true` |
 | Windows `.exe` installer | Azure Artifact Signing | Yes, when `RELEASE_WINDOWS_SIGNED` is `true` |
 | Linux AppImage, `.deb`, `.rpm` | cosign only (no vendor signature) | No |
@@ -55,9 +56,9 @@ Both switches start off. Turn a platform on only after its dry run passes.
    fails the release, and nothing unsigned ships for macOS.
 
 The signing identity for the CLI is the same Developer ID Application
-certificate as for the app. No provisioning profile or entitlement is needed.
-Endpoint Security access is a separate Apple entitlement, and these workflows do
-not build or ship the Endpoint Security extension.
+certificate as for the app. No provisioning profile or entitlement is needed
+for that. Endpoint Security access is a separate Apple entitlement; see
+[Endpoint Security extension](#endpoint-security-extension) for what it adds.
 
 ### Windows
 
@@ -91,6 +92,47 @@ needed.
 The environment variable `APPLE_TEAM_ID` (not a secret) is also required; it
 fills the team ID into the designated requirement in
 `packaging/macos/designated.req`, which `keylatch` and `keylatchd` share.
+
+### Endpoint Security extension
+
+The desktop app can carry a system extension that follows every process start
+and exit on the Mac, so the broker can tell which processes an agent harness
+started even when a child detaches from its parent. Apple grants the Endpoint
+Security entitlement per team on request. Until it is granted nothing here is
+needed, and nothing is lost: the extension is built and unit-tested in CI on
+every run of `desktop-installers.yml` (the `endpoint-security` job, unsigned)
+but is not shipped in this release. It stays out of the app, the desktop shell does not link the code that installs it
+and the broker reads public process ancestry.
+
+Add these environment secrets to `desktop-signing` once Apple grants the
+entitlement:
+
+| Name | What it is |
+|---|---|
+| `APPLE_ES_PROVISIONING_PROFILE` | Developer ID provisioning profile for the App ID `com.keylatch.app.endpointsecurity`, with the Endpoint Security client capability and the app group `<team ID>.dev.keylatch`, as a base64-encoded `.provisionprofile` |
+| `APPLE_ES_APP_PROVISIONING_PROFILE` | Developer ID provisioning profile for the App ID `com.keylatch.app`, with the System Extension capability, as a base64-encoded `.provisionprofile` |
+
+The extension goes into `Contents/Library/SystemExtensions/` of the app only
+when all of these hold: `RELEASE_MACOS_SIGNED` is `true`, the app is being
+signed, and both secrets are present. Otherwise the job notes that it is left
+out, builds the app as before, and fails if the app carries any part of the
+extension: the bundle, a provisioning profile, or a link to the system
+extension framework. A missing profile never blocks a release.
+
+After the first signed build that carries it, check it on a real Mac: install
+the app from the `.dmg`, run the app's Endpoint Security step, approve the
+extension in System Settings, grant it Full Disk Access, then start two agent
+sessions with `keylatch run --agent` (call them A and B). From B's harness, run
+a command that detaches a child by forking twice. Confirm that the child is
+attributed to B and not to A, the session that sorts first. Then confirm that
+the signed `keylatchd` and `keylatch` inside the app do not hold the
+system-extension install entitlement
+(`codesign -d --entitlements - Keylatch.app/Contents/MacOS/keylatchd`).
+
+The extension only adds to what process ancestry proves: it attributes a
+detached child to the session it came from, and it never lowers a
+classification. A process that began before the extension started is unknown to
+it, and the broker falls back to process ancestry for that process.
 
 ### Environment secrets and variables: Windows
 

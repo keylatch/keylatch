@@ -74,3 +74,6 @@ windows-sys = { version = "0.61", features = [
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+# Links the system extension activation. Set only for a build that embeds the Endpoint
+# Security extension in the macOS bundle; every other build leaves it out.
+endpoint-security = []

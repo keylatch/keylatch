@@ -286,6 +286,18 @@ pub fn start<R: Runtime + 'static>(
                             port,
                             "allow-cli-install",
                         );
+                        crate::webview::grant_sidecar_origin(
+                            &app,
+                            "keylatch-sysext-status",
+                            port,
+                            "allow-sysext-status",
+                        );
+                        crate::webview::grant_sidecar_origin(
+                            &app,
+                            "keylatch-sysext-activate",
+                            port,
+                            "allow-sysext-activate",
+                        );
                         *active.lock().unwrap() = Some(connection.clone());
                         failures = 0;
                         let navigate_app = app.clone();
