@@ -511,7 +511,9 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				return nil
 			}
 
-			recordConnect(ctx, name, cfg.Backend, nil)
+			if err := recordConnect(ctx, name, cfg.Backend, nil); err != nil {
+				return unrecordedChange("the connection was saved", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "  Connected: custom/%s (%s saved)\n", name, field)
 			return nil
 		},
@@ -528,9 +530,17 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				}
 				args = []string{id}
 			}
+			if err := requireAuditReady("connection add"); err != nil {
+				return err
+			}
 			err := run(c, args)
 			if len(args) > 0 {
-				recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err)
+				if rerr := recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err); rerr != nil {
+					if err == nil {
+						return unrecordedChange("the connection was saved", rerr)
+					}
+					logRecordLoss("connect", rerr)
+				}
 			}
 			return err
 		}

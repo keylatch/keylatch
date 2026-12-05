@@ -62,6 +62,9 @@ Put it back with 'keylatch config restore'. See docs/backup.md.`,
 				return NewSecurityBlock("backup is blocked in LLM sessions: the archive maps references, hosts and allowlists; detected via: %s",
 					strings.Join(llmcontext.Reasons(env), ", "))
 			}
+			if err := requireAuditReady("backup"); err != nil {
+				return err
+			}
 			outputPath, _ := c.Flags().GetString("output")
 			asJSON, _ := c.Flags().GetBool("json")
 			now := backupNow()
@@ -98,7 +101,9 @@ Put it back with 'keylatch config restore'. See docs/backup.md.`,
 				slot, _, _ := strings.Cut(f.Name, "/")
 				res.Counts[slot]++
 			}
-			recordConfigBackup(c.Context(), len(files))
+			if err := recordConfigBackup(c.Context(), len(files)); err != nil {
+				return unrecordedChange("the backup was written", err)
+			}
 			if asJSON {
 				res.Files = append([]configbackup.ManifestFile{}, res.Files...)
 				b, _ := json.MarshalIndent(res, "", "  ")
@@ -118,8 +123,8 @@ Put it back with 'keylatch config restore'. See docs/backup.md.`,
 }
 
 // recordConfigBackup writes the audit event for a finished backup.
-func recordConfigBackup(ctx context.Context, files int) {
-	recordEvent(ctx, audit.Event{
+func recordConfigBackup(ctx context.Context, files int) error {
+	return recordEventStrict(ctx, audit.Event{
 		Action:  audit.ActionConfigBackup,
 		Outcome: audit.OutcomeOK,
 		Extra: map[string]any{

@@ -35,8 +35,8 @@ func fakeMachine(t *testing.T, tools map[string]toolAnswer) *System {
 		}
 		return "", exec.ErrNotFound
 	}
-	s.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
-		a := tools[name]
+	s.run = func(_ context.Context, name string, _ []string, _ ...string) ([]byte, error) {
+		a := tools[filepath.Base(name)]
 		return []byte(a.out), a.err
 	}
 	return s
@@ -122,10 +122,10 @@ func TestInstallBroker(t *testing.T) {
 		var ran []string
 		s := fakeMachine(t, nil)
 		s.CLIPath = func() (string, error) { return "/opt/keylatch/keylatch", nil }
-		s.trusted = func(p string) (string, bool) { return p, true }
+		s.trusted = func(p string) (string, string, bool) { return p, "abc", true }
 		up := false
 		s.installed = func() bool { return up }
-		s.elevate = func(_ context.Context, exe string) error { ran = append(ran, exe); up = true; return nil }
+		s.elevate = func(_ context.Context, exe, _ string) error { ran = append(ran, exe); up = true; return nil }
 		return s, &ran
 	}
 
@@ -144,7 +144,7 @@ func TestInstallBroker(t *testing.T) {
 	})
 	t.Run("program other users can change", func(t *testing.T) {
 		s, ran := newSys()
-		s.trusted = func(string) (string, bool) { return "", false }
+		s.trusted = func(string) (string, string, bool) { return "", "", false }
 		require.ErrorIs(t, s.InstallBroker(ctx), onboarding.ErrBrokerInstallFailed)
 		assert.Empty(t, *ran, "nothing runs with administrator rights")
 	})
@@ -156,7 +156,7 @@ func TestInstallBroker(t *testing.T) {
 	})
 	t.Run("prompt dismissed", func(t *testing.T) {
 		s, _ := newSys()
-		s.elevate = func(context.Context, string) error { return errors.New("dismissed") }
+		s.elevate = func(context.Context, string, string) error { return errors.New("dismissed") }
 		err := s.InstallBroker(ctx)
 		require.ErrorIs(t, err, onboarding.ErrBrokerInstallFailed)
 		var n *onboarding.NextStepError
@@ -165,7 +165,7 @@ func TestInstallBroker(t *testing.T) {
 	})
 	t.Run("install ends without a running broker", func(t *testing.T) {
 		s, _ := newSys()
-		s.elevate = func(context.Context, string) error { return nil }
+		s.elevate = func(context.Context, string, string) error { return nil }
 		require.ErrorIs(t, s.InstallBroker(ctx), onboarding.ErrBrokerInstallFailed)
 	})
 }

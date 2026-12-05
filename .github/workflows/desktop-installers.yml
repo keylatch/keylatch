@@ -93,6 +93,8 @@ jobs:
           version: ${{ inputs.version }}
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: build the universal sidecar
+        env:
+          APPLE_TEAM_ID: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
         run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "${{ inputs.version }}"
       - name: apple signing setup
         id: apple

@@ -79,7 +79,10 @@ The file becomes:
   Without it the gateway binds loopback only.
 - A non-loopback `listen` needs `allow_source` (CIDRs, canonicalised, IPv4 or IPv6) unless
   `"allow_any_source": true` is set explicitly. The gateway compares the TCP peer address before
-  authentication and never reads `X-Forwarded-For`.
+  authentication and never reads `X-Forwarded-For`. One exception: a `GET` or `HEAD` for `/health` whose
+  peer address is the gateway's own address (a health check run inside the container) is let through
+  and is not audited as a refusal. Every other request from that address is checked like any other.
+  The proxy listeners have no health route and have no such exception.
 - `github_mint` serves `POST /mint/github` for that `github-app` connection and its
   `mint.github_app` policy.
 - `KEYLATCH_GATEWAY_LISTEN` and `KEYLATCH_GATEWAY_ALLOW_SOURCE` (comma-separated CIDRs) set the listen address and the allowed sources of a gateway whose config sets none, as the container recipes do; `gateway up --proxy-listen` overrides the proxy listeners for one run.

@@ -6,7 +6,9 @@
 //
 // Security invariants:
 //   - Provider keys are decoded into sensitiveBytes, are never logged or echoed,
-//     and are zeroed once the connection is stored.
+//     and their byte slices are zeroed once the connection is stored. The JSON
+//     decoder and the store may hold other copies for a short time (Go strings are
+//     immutable), so zeroing narrows the exposure; it does not remove it.
 //   - Every error response is {code, message, next} from the onboarding
 //     catalogue. The cause of a failure stays in this process.
 //   - Reads need a session; every write also needs the CSRF token and is mounted
@@ -30,6 +32,7 @@ import (
 	"github.com/keylatch/keylatch/internal/onboarding"
 	"github.com/keylatch/keylatch/internal/onboardsys"
 	"github.com/keylatch/keylatch/internal/registry"
+	"github.com/keylatch/keylatch/internal/ui/csrf"
 )
 
 // OnboardingSystem is what the onboarding handlers need from the machine.
@@ -45,6 +48,7 @@ type OnboardingSystem interface {
 	AgentInstalled() bool
 	InstallAgents(ctx context.Context, ids []string, dryRun bool) ([]onboardsys.AgentResult, error)
 	RunCheck(ctx context.Context) (onboardsys.Check, error)
+	Try(ctx context.Context, provider string) (onboardsys.TryResult, error)
 }
 
 // OnboardingHandlers serves /api/onboarding and below.
@@ -62,13 +66,18 @@ type OnboardingHandlers struct {
 	Assets onboarding.Assets
 	// Errors receives each failure, for the status API.
 	Errors *ErrorLog
+	// CanInstall allows the steps that change the machine outside keylatch's own
+	// files: the broker install and the agent setup. The server sets it for
+	// admin sessions.
+	CanInstall bool
 	// HTTPClient makes the provider call that verifies a key; nil selects a
 	// client with a 10 second timeout.
 	HTTPClient *http.Client
 
-	once sync.Once
-	flow *onboarding.Flow
-	ferr error
+	once   sync.Once
+	flow   *onboarding.Flow
+	ferr   error
+	routed map[string]map[string]onboardingRoute
 }
 
 // onboardingState is the body of GET /api/onboarding.
@@ -90,16 +99,20 @@ type onboardingState struct {
 // maxOnboardingBody bounds a request body; a provider key is far smaller.
 const maxOnboardingBody = 64 << 10
 
+// setup builds the flow and the route table once.
+func (h *OnboardingHandlers) setup() {
+	h.routed = h.buildRoutes()
+	h.flow, h.ferr = onboarding.New(onboarding.Env{
+		Path:             onboarding.PathDesktop,
+		GOOS:             h.GOOS,
+		BrokerPlatform:   h.System.BrokerPlatformError(),
+		EndpointSecurity: h.EndpointSecurity,
+		Assets:           h.Assets,
+	}, onboarding.ProbeFunc(h.observe))
+}
+
 func (h *OnboardingHandlers) flowOnce() (*onboarding.Flow, error) {
-	h.once.Do(func() {
-		h.flow, h.ferr = onboarding.New(onboarding.Env{
-			Path:             onboarding.PathDesktop,
-			GOOS:             h.GOOS,
-			BrokerPlatform:   h.System.BrokerPlatformError(),
-			EndpointSecurity: h.EndpointSecurity,
-			Assets:           h.Assets,
-		}, onboarding.ProbeFunc(h.observe))
-	})
+	h.once.Do(h.setup)
 	return h.flow, h.ferr
 }
 
@@ -129,6 +142,11 @@ func (h *OnboardingHandlers) observe(id onboarding.StepID) onboarding.Observatio
 type onboardingRoute func(http.ResponseWriter, *http.Request, *onboarding.Flow)
 
 func (h *OnboardingHandlers) routes() map[string]map[string]onboardingRoute {
+	h.once.Do(h.setup)
+	return h.routed
+}
+
+func (h *OnboardingHandlers) buildRoutes() map[string]map[string]onboardingRoute {
 	return map[string]map[string]onboardingRoute{
 		"vault":          {http.MethodGet: h.getVault, http.MethodPost: h.postVault},
 		"connect/search": {http.MethodGet: h.searchConnect},
@@ -165,7 +183,7 @@ func (h *OnboardingHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	methods, ok := h.routes()[route]
 	if !ok {
-		http.NotFound(w, r)
+		onboardingFail(w, http.StatusNotFound, onboarding.ErrRequestInvalid)
 		return
 	}
 	fn, ok := methods[r.Method]
@@ -207,6 +225,23 @@ func onboardingFail(w http.ResponseWriter, status int, err *onboarding.NextStepE
 	_ = json.NewEncoder(w).Encode(err.Public())
 }
 
+// OnboardingCSRF is the CSRF check for the onboarding routes. A write the check
+// refuses is answered in the same {code, message, next} shape as every other
+// error of these routes, so the app never has to read plain text.
+func OnboardingCSRF(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			if csrf.Validate(r) != nil {
+				onboardingFail(w, http.StatusForbidden, onboarding.ErrRequestInvalid)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // asNextStep returns err's catalogue error, or fallback with err as its cause.
 func asNextStep(err error, fallback *onboarding.NextStepError) *onboarding.NextStepError {
 	var nse *onboarding.NextStepError
@@ -224,6 +259,12 @@ func (h *OnboardingHandlers) failStep(w http.ResponseWriter, flow *onboarding.Fl
 	pub := nse.Public()
 	h.Errors.Record(pub.Code, pub.Message)
 	onboardingFail(w, status, nse)
+}
+
+// done records a step that worked and clears the last error the tray shows.
+func (h *OnboardingHandlers) done(flow *onboarding.Flow, id onboarding.StepID) {
+	flow.Record(id, onboarding.Observation{Status: onboarding.StatusDone})
+	h.Errors.Clear()
 }
 
 // invalid answers a request that could not be read, without recording a failed step.
@@ -284,7 +325,7 @@ func (h *OnboardingHandlers) postVault(w http.ResponseWriter, r *http.Request, f
 		h.failStep(w, flow, onboarding.StepVault, http.StatusConflict, err, onboarding.ErrVaultLocked)
 		return
 	}
-	flow.Record(onboarding.StepVault, onboarding.Observation{Status: onboarding.StatusDone})
+	h.done(flow, onboarding.StepVault)
 	writeJSON(w, map[string]any{"ok": true, "vault": req.Vault})
 }
 
@@ -474,33 +515,46 @@ func (h *OnboardingHandlers) postConnect(w http.ResponseWriter, r *http.Request,
 		h.failStep(w, flow, onboarding.StepConnect, http.StatusInternalServerError, onboarding.ErrConnectVerifyFailed.With(err), onboarding.ErrConnectVerifyFailed)
 		return
 	}
-	res, verr := h.verify(r.Context(), store, tmpl.Provider)
-	if verr != nil {
-		// A key the provider does not accept is not kept.
-		if status == connectionStored {
-			if derr := connections.Delete(r.Context(), tmpl.Provider, "default", "default", store); derr != nil {
-				verr = fmt.Errorf("%w; removing it failed: %v", verr, derr)
-			}
-		}
-		h.failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, onboarding.ErrConnectVerifyFailed.With(verr), onboarding.ErrConnectVerifyFailed)
+	if status == connectionAlreadyConnected {
+		// The key that is already stored is not checked and the new one is not
+		// written: replacing a key is a decision for a person at a terminal.
+		onboardingFail(w, http.StatusConflict, onboarding.ErrConnectReplace)
 		return
 	}
-	flow.Record(onboarding.StepConnect, onboarding.Observation{Status: onboarding.StatusDone})
+	res, verr := h.verify(r.Context(), store, tmpl.Provider)
+	if verr != nil {
+		// Only a key the provider says is wrong is removed. When the provider
+		// could not be asked, the key is kept and the check can be run again.
+		if errors.Is(verr, onboarding.ErrConnectVerifyFailed) {
+			if derr := connections.Delete(r.Context(), tmpl.Provider, "default", "default", store); derr != nil {
+				verr = onboarding.ErrConnectVerifyFailed.With(fmt.Errorf("%w; removing it failed: %v", verr, derr))
+			}
+			h.failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, verr, onboarding.ErrConnectVerifyFailed)
+			return
+		}
+		h.failStep(w, flow, onboarding.StepConnect, http.StatusServiceUnavailable, verr, onboarding.ErrConnectRetry)
+		return
+	}
+	h.done(flow, onboarding.StepConnect)
 	writeJSON(w, map[string]any{"ok": true, "provider": tmpl.Provider, "status": status, "verify": res})
 }
 
-// verify makes the provider's test call with the stored key. It fails unless the
-// provider accepted the key. The result carries a status and a code, never text
-// from the provider.
+// verify makes the provider's test call with the stored key. It returns
+// ErrConnectVerifyFailed only when the provider rejected the key; any other
+// failure to get an answer (the network, a rate limit, a missing scope) is
+// ErrConnectRetry, because it says nothing about the key. The result carries a
+// status and a code, never text from the provider.
 func (h *OnboardingHandlers) verify(ctx context.Context, store connections.Store, provider string) (connections.TestResult, error) {
 	res, err := connections.Test(ctx, provider, "default", "default", store, h.httpClient())
-	if err != nil {
-		return res, err
+	switch {
+	case err != nil:
+		return res, onboarding.ErrConnectRetry.With(err)
+	case res.Status == connections.TestStatusConnected:
+		return res, nil
+	case res.Status == connections.TestStatusInvalid:
+		return res, onboarding.ErrConnectVerifyFailed.With(fmt.Errorf("the provider answered %q", res.Status))
 	}
-	if res.Status != connections.TestStatusConnected {
-		return res, fmt.Errorf("the provider answered %q", res.Status)
-	}
-	return res, nil
+	return res, onboarding.ErrConnectRetry.With(fmt.Errorf("the provider answered %q", res.Status))
 }
 
 func (h *OnboardingHandlers) postVerify(w http.ResponseWriter, r *http.Request, flow *onboarding.Flow) {
@@ -510,13 +564,17 @@ func (h *OnboardingHandlers) postVerify(w http.ResponseWriter, r *http.Request, 
 	if !decodeOnboarding(w, r, &req) {
 		return
 	}
-	provider, store, ok := h.provider(w, flow, onboarding.StepConnect, req.Provider)
+	provider, store, ok := h.provider(r.Context(), w, flow, onboarding.StepConnect, req.Provider)
 	if !ok {
 		return
 	}
 	res, err := h.verify(r.Context(), store, provider)
 	if err != nil {
-		h.failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, onboarding.ErrConnectVerifyFailed.With(err), onboarding.ErrConnectVerifyFailed)
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, onboarding.ErrConnectVerifyFailed) {
+			status = http.StatusUnprocessableEntity
+		}
+		h.failStep(w, flow, onboarding.StepConnect, status, err, onboarding.ErrConnectRetry)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "provider": provider, "verify": res})
@@ -524,7 +582,7 @@ func (h *OnboardingHandlers) postVerify(w http.ResponseWriter, r *http.Request, 
 
 // provider checks that a provider is named and known and that a store exists.
 // It answers the request itself when not.
-func (h *OnboardingHandlers) provider(w http.ResponseWriter, flow *onboarding.Flow, step onboarding.StepID, name string) (string, connections.Store, bool) {
+func (h *OnboardingHandlers) provider(ctx context.Context, w http.ResponseWriter, flow *onboarding.Flow, step onboarding.StepID, name string) (string, connections.Store, bool) {
 	store := h.store()
 	if store == nil {
 		h.failStep(w, flow, step, http.StatusServiceUnavailable, onboarding.ErrVaultLocked, onboarding.ErrVaultLocked)
@@ -532,7 +590,7 @@ func (h *OnboardingHandlers) provider(w http.ResponseWriter, flow *onboarding.Fl
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		name = h.firstConnected(context.Background(), store)
+		name = h.firstConnected(ctx, store)
 	}
 	if name == "" {
 		onboardingFail(w, http.StatusBadRequest, onboarding.ErrProviderUnknown)
@@ -574,15 +632,24 @@ func (h *OnboardingHandlers) postBroker(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, map[string]any{"ok": true, "skipped": true})
 		return
 	}
+	if !h.CanInstall {
+		onboardingFail(w, http.StatusForbidden, onboarding.ErrAdminRequired)
+		return
+	}
 	if err := h.System.InstallBroker(r.Context()); err != nil {
 		status := http.StatusInternalServerError
-		if errors.Is(err, onboarding.ErrBrokerUnavailable) {
+		switch {
+		case errors.Is(err, onboarding.ErrBrokerUnavailable):
 			status = http.StatusConflict
+		case errors.Is(err, onboarding.ErrBrokerBusy), errors.Is(err, onboarding.ErrBrokerCooldown):
+			// A busy or paused install is not a failed step: the person can try again.
+			onboardingFail(w, http.StatusTooManyRequests, asNextStep(err, onboarding.ErrBrokerInstallFailed))
+			return
 		}
 		h.failStep(w, flow, onboarding.StepBroker, status, err, onboarding.ErrBrokerInstallFailed)
 		return
 	}
-	flow.Record(onboarding.StepBroker, onboarding.Observation{Status: onboarding.StatusDone})
+	h.done(flow, onboarding.StepBroker)
 	writeJSON(w, map[string]any{"ok": true, "installed": true, "adopt": onboarding.BrokerAdoptHint})
 }
 
@@ -614,6 +681,10 @@ func (h *OnboardingHandlers) postAgents(w http.ResponseWriter, r *http.Request, 
 		writeJSON(w, map[string]any{"ok": true, "skipped": true})
 		return
 	}
+	if !req.DryRun && !h.CanInstall {
+		onboardingFail(w, http.StatusForbidden, onboarding.ErrAdminRequired)
+		return
+	}
 	results, err := h.System.InstallAgents(r.Context(), req.Agents, req.DryRun)
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -628,7 +699,7 @@ func (h *OnboardingHandlers) postAgents(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !req.DryRun {
-		flow.Record(onboarding.StepAgents, onboarding.Observation{Status: onboarding.StatusDone})
+		h.done(flow, onboarding.StepAgents)
 	}
 	writeJSON(w, map[string]any{"ok": true, "dry_run": req.DryRun, "results": results})
 }
@@ -642,7 +713,7 @@ func (h *OnboardingHandlers) postCheck(w http.ResponseWriter, r *http.Request, f
 		return
 	}
 	if res.Healthy {
-		flow.Record(onboarding.StepCheck, onboarding.Observation{Status: onboarding.StatusDone})
+		h.done(flow, onboarding.StepCheck)
 	} else {
 		flow.Record(onboarding.StepCheck, onboarding.Observation{Status: onboarding.StatusFailed, Err: onboarding.ErrCheckFailed})
 	}
@@ -658,34 +729,37 @@ func (h *OnboardingHandlers) postTry(w http.ResponseWriter, r *http.Request, flo
 	if !decodeOnboarding(w, r, &req) {
 		return
 	}
-	provider, store, ok := h.provider(w, flow, onboarding.StepTry, req.Provider)
+	provider, _, ok := h.provider(r.Context(), w, flow, onboarding.StepTry, req.Provider)
 	if !ok {
 		return
 	}
-	res, err := h.verify(r.Context(), store, provider)
+	res, err := h.System.Try(r.Context(), provider)
 	if err != nil {
-		h.failStep(w, flow, onboarding.StepTry, http.StatusBadGateway, onboarding.ErrTryFailed.With(err), onboarding.ErrTryFailed)
+		if errors.Is(err, onboarding.ErrTryBusy) {
+			onboardingFail(w, http.StatusTooManyRequests, onboarding.ErrTryBusy)
+			return
+		}
+		status := http.StatusBadGateway
+		if errors.Is(err, onboarding.ErrTryPolicy) || errors.Is(err, onboarding.ErrTryNotRunnable) {
+			status = http.StatusConflict
+		}
+		h.failStep(w, flow, onboarding.StepTry, status, err, onboarding.ErrTryFailed)
 		return
 	}
-	flow.Record(onboarding.StepTry, onboarding.Observation{Status: onboarding.StatusDone})
+	h.done(flow, onboarding.StepTry)
 	writeJSON(w, map[string]any{"ok": true, "provider": provider, "response": redactedResponse(res)})
 }
 
-// redactedResponse is the test request's answer as the person reads it. It holds
-// the status, the code and the allowlisted markers the test strategy looks for,
-// and nothing else the provider sent back, so it cannot carry a secret.
-func redactedResponse(res connections.TestResult) string {
+// redactedResponse is the test request's answer as the person reads it: whether
+// it worked, the status code and how long it took. The provider's answer is not
+// read at all, so it cannot carry a secret.
+func redactedResponse(res onboardsys.TryResult) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "status: %s\n", res.Status)
-	if res.StatusCode != 0 {
-		fmt.Fprintf(&b, "http: %d\n", res.StatusCode)
+	b.WriteString("status: ok\n")
+	if res.HTTP != 0 {
+		fmt.Fprintf(&b, "http: %d\n", res.HTTP)
 	}
-	if res.Duration != "" {
-		fmt.Fprintf(&b, "took: %s\n", res.Duration)
-	}
-	if len(res.Markers) > 0 {
-		fmt.Fprintf(&b, "found: %s\n", strings.Join(res.Markers, ", "))
-	}
+	fmt.Fprintf(&b, "took: %s\n", res.Took)
 	b.WriteString("body: hidden")
 	return b.String()
 }

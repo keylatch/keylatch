@@ -95,7 +95,11 @@ ENTRYPOINT ["/keylatch"]
 CMD ["gateway", "up"]
 
 # `keylatch health` is a value-free self-check for container orchestrators.
-HEALTHCHECK CMD ["/keylatch", "health"]
+# Exec form, because the image has no shell. Checked every 2 s while the
+# container starts (up to 30 s), then every 10 s; three failures in a row
+# mark it unhealthy.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --start-interval=2s --retries=3 \
+  CMD ["/keylatch", "health"]
 
 LABEL org.opencontainers.image.title="keylatch"
 LABEL org.opencontainers.image.description="keylatch gateway: agents get short-lived session tokens, secrets stay in your Bitwarden or 1Password vault"

@@ -12,6 +12,12 @@ import { NETWORK_MESSAGE } from '@/lib/errors'
 /** All onboarding text, generated from internal/onboarding. */
 export const copy = copyJson as OnboardingCopy
 
+/** A label or short message of the wizard. {name} placeholders are filled from vars. */
+export function ui(key: string, vars: Record<string, string | number> = {}): string {
+  const text = copy.ui[key] ?? key
+  return text.replace(/\{(\w+)\}/g, (whole, name: string) => (name in vars ? String(vars[name]) : whole))
+}
+
 /** One step as GET /api/onboarding returns it. */
 export interface StepState {
   id: OnboardingStepId

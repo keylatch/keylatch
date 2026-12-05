@@ -14,7 +14,8 @@ use std::path::PathBuf;
 fn main() {
     // Required by Tauri — must be called first. The window's start page may call the sidecar
     // commands, each listed as a permission in capabilities/keylatch-default.json. The UI the
-    // daemon serves may call cli_install only, through capabilities/keylatch-cli-install.json.
+    // daemon serves may call cli_install only, through a capability added at run time for the
+    // exact sidecar origin.
     // A new command belongs in this list, so it is never reachable without a permission.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
@@ -35,10 +36,7 @@ fn main() {
         .join("redaction-patterns.json");
 
     // Invalidate the build if the patterns file changes.
-    println!(
-        "cargo:rerun-if-changed={}",
-        patterns_path.display()
-    );
+    println!("cargo:rerun-if-changed={}", patterns_path.display());
 
     // Read and parse the JSON array of pattern strings.
     let json = fs::read_to_string(&patterns_path).unwrap_or_else(|e| {
@@ -78,11 +76,6 @@ fn main() {
         entries.join("\n")
     );
 
-    fs::write(&out_path, content).unwrap_or_else(|e| {
-        panic!(
-            "build.rs: failed to write {}: {}",
-            out_path.display(),
-            e
-        )
-    });
+    fs::write(&out_path, content)
+        .unwrap_or_else(|e| panic!("build.rs: failed to write {}: {}", out_path.display(), e));
 }

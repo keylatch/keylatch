@@ -304,3 +304,15 @@ func TestMachineListenerAsksForItsCertificateOnEveryHandshake(t *testing.T) {
 	_, err = NewMachineListener(MachineListenerConfig{Addr: "127.0.0.1:7443", ClientCAs: w.pool, Backend: w})
 	assert.Error(t, err, "a listener with no certificate source")
 }
+
+func TestMachineCallAnswers503WhileTheAuditLogIsUnavailable(t *testing.T) {
+	w := newMachineWorld(t)
+	w.failure = ErrMachineAuditUnavailable
+	srv, _ := w.start(t)
+	cert := w.client(t, "ci-1", "ci", []string{"call"}, time.Hour)
+
+	resp, out := post(t, w.httpClient(&cert, 0), srv.URL, MachineCall{Connection: "openai", Action: "list-models"})
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, "audit_unavailable", out["error"].(map[string]any)["code"])
+	assert.NotContains(t, out, "status_code", "no provider answer is relayed")
+}

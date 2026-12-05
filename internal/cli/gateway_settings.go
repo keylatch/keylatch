@@ -142,6 +142,10 @@ type gatewayInfo struct {
 	// schema 1.
 	ProxyCallerAuth []string `json:"proxy_caller_auth"`
 	CA              *caInfo  `json:"ca,omitempty"`
+	// Audit is "off" while the running gateway was started with --no-audit,
+	// which turns off the fail-closed audit protection on purpose, and "on"
+	// otherwise. Additive to schema 1.
+	Audit string `json:"audit"`
 }
 
 // mintPolicyInfo lists the effective limits of POST /mint/github: the default
@@ -192,7 +196,7 @@ func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcon
 		Schema: 1, Version: version.Version,
 		Listen: settings.Listen, AllowSource: append([]string{}, settings.AllowSource...),
 		AllowAnySource: settings.AllowAnySource, GitHubMint: settings.GitHubMint,
-		Proxies: []proxyInfo{}, ProxyCallerAuth: []string{},
+		Proxies: []proxyInfo{}, ProxyCallerAuth: []string{}, Audit: gatewayAuditState(lookup),
 	}
 	info.GitHubMintPolicy = mintPolicyInfoFor(cfg, settings.GitHubMint)
 	for _, pl := range proxyListenersFromConfig(cfg) {
@@ -226,4 +230,24 @@ func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcon
 func (i gatewayInfo) json() []byte {
 	b, _ := json.MarshalIndent(i, "", "  ")
 	return append(b, '\n')
+}
+
+// gatewayNoAuditMarker is written beside the PID file by a gateway started with
+// --no-audit and removed when it stops, so `gateway status` can say that the
+// running gateway does not record credential reads.
+func gatewayNoAuditMarker(lookup llmcontext.Lookup) string {
+	return paths.GatewayPID(lookup) + ".no-audit"
+}
+
+// gatewayAuditState is "off" while a gateway started with --no-audit is
+// running, and "on" otherwise; a marker left by a gateway that is gone counts
+// for nothing.
+func gatewayAuditState(lookup llmcontext.Lookup) string {
+	if _, err := os.Stat(gatewayNoAuditMarker(lookup)); err != nil {
+		return "on"
+	}
+	if _, running := gateway.IsRunning(paths.GatewayPID(lookup)); !running {
+		return "on"
+	}
+	return "off"
 }

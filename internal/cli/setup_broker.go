@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/onboarding"
 )
 
 // The values of `keylatch setup --broker`.
@@ -155,21 +157,45 @@ func (h brokerSetupHost) install(c *cobra.Command, out io.Writer, self string) e
 	return h.run(cmd)
 }
 
-// validateSetupBrokerFlag rejects a --broker value setup does not know and the
-// one combination that cannot do what it says: --headless prints only its JSON
-// result and installs nothing.
+// validateSetupBrokerFlag rejects a --broker value setup does not know.
 func validateSetupBrokerFlag(c *cobra.Command, _ []string) error {
 	mode, _ := c.Flags().GetString("broker")
 	switch mode {
-	case setupBrokerAuto, setupBrokerNo:
-		return nil
-	case setupBrokerYes:
-		if headless, _ := c.Flags().GetBool("headless"); headless {
-			return NewUsageError("setup: --broker=yes cannot be combined with --headless; run 'sudo keylatch setup broker' after it, or use --non-interactive")
-		}
+	case setupBrokerAuto, setupBrokerNo, setupBrokerYes:
 		return nil
 	}
-	return NewUsageError("setup: --broker takes auto, yes or no, not %q", mode)
+	return withExitCode(exitcode.UserError, onboarding.ErrSetupFlag.With(fmt.Errorf("--broker takes auto, yes or no, not %q", mode)))
+}
+
+// stepBroker is the broker step: --broker decides whether to install it, ask,
+// or print the command for later. A broker that is installed afterwards counts
+// as done; anything else is skipped, with the way to install it.
+func (r *setupRun) stepBroker() error {
+	text := r.flow.Text(onboarding.StepBroker)
+	if r.o.interactive {
+		r.say("%s", text.Hint)
+	}
+	if mode, _ := r.c.Flags().GetString("broker"); mode == setupBrokerYes {
+		if err := setupBrokerHost.platform(); err != nil {
+			return withExitCode(exitcode.OperationFailed, onboarding.ErrBrokerUnavailable.With(err))
+		}
+	}
+	if err := setupStepBroker(r.c, r.o.interactive); err != nil {
+		var n *onboarding.NextStepError
+		if errors.As(err, &n) {
+			return err
+		}
+		return withExitCode(exitcode.OperationFailed, onboarding.ErrBrokerInstallFailed.With(err))
+	}
+	if setupBrokerHost.installed(llmcontext.DefaultLookup) {
+		r.flow.Record(onboarding.StepBroker, onboarding.Observation{Status: onboarding.StatusDone})
+		return nil
+	}
+	r.flow.Record(onboarding.StepBroker, onboarding.Observation{Status: onboarding.StatusSkipped})
+	if mode, _ := r.c.Flags().GetString("broker"); mode == setupBrokerNo {
+		r.say("%s", text.Skipped)
+	}
+	return nil
 }
 
 // setupStepBroker offers the system broker at the end of the guided setup. The
@@ -180,10 +206,6 @@ func validateSetupBrokerFlag(c *cobra.Command, _ []string) error {
 func setupStepBroker(c *cobra.Command, interactive bool) error {
 	mode, _ := c.Flags().GetString("broker")
 	if mode == setupBrokerNo {
-		return nil
-	}
-	// A scripted run that did not ask about the broker keeps its output.
-	if !interactive && mode == setupBrokerAuto && !c.Flags().Changed("broker") {
 		return nil
 	}
 	h := setupBrokerHost

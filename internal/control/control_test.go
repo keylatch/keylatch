@@ -350,6 +350,13 @@ func TestParseRunArgs(t *testing.T) {
 		strings.Join(ra.extra, ",") != "A,B" || strings.Join(ra.command, " ") != "cmd --flag" {
 		t.Errorf("parsed %+v", ra)
 	}
+	ra, err = parseRunArgs([]string{"--repo", "example-org/app", "--permission", "contents=read", "--permission=issues=write", "github-app", "--", "gh", "api", "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ra.repository != "example-org/app" || strings.Join(ra.perms, ",") != "contents=read,issues=write" || ra.connection != "github-app" {
+		t.Errorf("--repo and --permission are sent to keylatchd: parsed %+v", ra)
+	}
 	for _, bad := range [][]string{
 		{"conn"},
 		{"conn", "--"},

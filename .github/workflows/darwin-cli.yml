@@ -105,6 +105,11 @@ jobs:
       - name: build keylatch and keylatchd with cgo, and the Docker credential helper
         env:
           VERSION: ${{ inputs.version }}
+          MACOS_SIGNED: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
+          WINDOWS_SIGNED: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' }}
+          # Stamped into the build so the desktop app's broker install checks the
+          # program's signature against this team; empty for an unsigned build.
+          APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
         run: |
           set -euo pipefail
           bash scripts/sync-embedded-ui.sh
@@ -112,12 +117,20 @@ jobs:
           version="${VERSION#v}"
           date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           pkg=github.com/keylatch/keylatch/internal/version
+          # The same published-assets list goreleaser gives the other builds;
+          # empty for a version that is not a release tag (a dry run).
+          assets=""
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            assets="$(bash scripts/release/published-assets.sh --compact "$VERSION" "$MACOS_SIGNED" "$WINDOWS_SIGNED")"
+          fi
+          onboarding=github.com/keylatch/keylatch/internal/onboarding
+          onboardsys=github.com/keylatch/keylatch/internal/onboardsys
           for arch in arm64 amd64; do
             mkdir -p "dist-darwin/$arch"
             for bin in keylatch keylatchd; do
               CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" go build \
                 -tags embedded_ui,production,release \
-                -ldflags "-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$(git rev-parse HEAD)' -X '$pkg.BuildDate=$date'" \
+                -ldflags "-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$(git rev-parse HEAD)' -X '$pkg.BuildDate=$date' -X '$onboarding.PublishedAssetsJSON=$assets' -X '$onboardsys.SigningTeamID=$APPLE_TEAM_ID'" \
                 -o "dist-darwin/$arch/$bin" "./cmd/$bin"
             done
             # The same flags goreleaser uses for this helper on other platforms.

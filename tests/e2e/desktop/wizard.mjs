@@ -19,7 +19,9 @@ import { Session, sleep } from "./webdriver.mjs";
 const application = resolve(process.argv[2] ?? "");
 const port = 4444;
 const artifacts = resolve(process.env.E2E_ARTIFACTS ?? "e2e-artifacts");
-const copy = JSON.parse(readFileSync(new URL("../../../web/src/lib/onboardingCopy.json", import.meta.url), "utf8")).paths.desktop;
+const document = JSON.parse(readFileSync(new URL("../../../web/src/lib/onboardingCopy.json", import.meta.url), "utf8"));
+const copy = document.paths.desktop;
+const ui = document.ui;
 
 if (!process.argv[2]) {
   console.error("usage: bun tests/e2e/desktop/wizard.mjs <path to the app binary>");
@@ -84,7 +86,7 @@ async function press(s, id, label) {
 async function expectNextCommand(s, id) {
   const alert = await s.until(`an error with a next command on ${id}`, () => s.xpath(`${step(id)}//*[@role="alert"][@data-error-code]`));
   const text = await s.text(alert);
-  if (!/Next:\s*keylatch\b/.test(text)) throw new Error(`the ${id} error names no next command: ${JSON.stringify(text)}`);
+  if (!new RegExp(`${ui.error_next}\\s*keylatch\\b`).test(text)) throw new Error(`the ${id} error names no next command: ${JSON.stringify(text)}`);
   log(`${id}: error shown with its next command`);
 }
 
@@ -96,7 +98,7 @@ async function walk(s) {
   const ids = [];
   for (const radio of radios) ids.push(await s.attribute(radio, "value"));
   if (ids.join(",") !== "keychain,1password,bitwarden") throw new Error(`the vault choices are ${ids.join(",")}`);
-  await press(s, "vault", "Use this vault");
+  await press(s, "vault", ui.vault_use);
   const outcome = await s.until("the vault to be set or refused", async () => {
     if (await s.xpath(step("connect"))) return "set";
     if (await s.xpath(`${step("vault")}//*[@role="alert"][@data-error-code]`)) return "refused";
@@ -104,46 +106,46 @@ async function walk(s) {
   });
   if (outcome === "refused") {
     await expectNextCommand(s, "vault");
-    await press(s, "vault", "Skip for now");
+    await press(s, "vault", ui.skip);
   }
 
   // 2. Connect: the catalog search lists providers; nothing is connected on a runner.
   await onStep(s, "connect");
-  const search = await s.until("the provider search", () => s.css(`[aria-label="Search providers"]`));
+  const search = await s.until("the provider search", () => s.css(`[aria-label="${ui.connect_find}"]`));
   await s.type(search, "open");
-  await s.until("provider results", async () => (await s.findAll("css selector", `[aria-label="Providers"] li`)).length > 0);
-  await press(s, "connect", "Skip for now");
+  await s.until("provider results", async () => (await s.findAll("css selector", `[aria-label="${ui.connect_list}"] li`)).length > 0);
+  await press(s, "connect", ui.skip);
 
   // 3. Broker: installing needs an operating system prompt, which a runner cannot
   // answer. The step must offer its choice (or say why the broker is unavailable).
   await onStep(s, "broker");
-  if (await s.xpath(button("broker", "Continue"))) await press(s, "broker", "Continue");
-  else await press(s, "broker", "Not now");
+  if (await s.xpath(button("broker", ui.continue))) await press(s, "broker", ui.continue);
+  else await press(s, "broker", ui.broker_no);
 
   // 4. Agents: the list loads; leave it.
   await onStep(s, "agents");
-  await press(s, "agents", "Skip for now");
+  await press(s, "agents", ui.skip);
 
   // 5. Check: doctor runs on its own and shows a summary.
   await onStep(s, "check");
   await s.until("the doctor summary", async () => (await s.xpath(`${step("check")}//p[@role="status"]`)) || (await s.xpath(`${step("check")}//*[@role="alert"]`)));
-  await press(s, "check", "Continue");
+  await press(s, "check", ui.continue);
 
   // 6. Try: with no connection the request fails with its next command.
   await onStep(s, "try");
-  await press(s, "try", "Send test request");
-  await s.until("the test request to end", async () => (await s.xpath(`${step("try")}//*[@role="alert"][@data-error-code]`)) || (await s.xpath(`${step("try")}//*[@aria-label="Response"]`)));
+  await press(s, "try", ui.try_send);
+  await s.until("the test request to end", async () => (await s.xpath(`${step("try")}//*[@role="alert"][@data-error-code]`)) || (await s.xpath(`${step("try")}//*[@aria-label="${ui.try_response}"]`)));
   if (await s.xpath(`${step("try")}//*[@role="alert"][@data-error-code]`)) {
     await expectNextCommand(s, "try");
-    await press(s, "try", "Skip for now");
+    await press(s, "try", ui.skip);
   } else {
-    await press(s, "try", "Finish");
+    await press(s, "try", ui.try_finish);
   }
 
   // The finish page.
-  await s.until("the finish page", () => s.xpath(`//*[normalize-space(.)="You're all set!"]`));
-  await s.until("the dashboard button", () => s.xpath(`//button[normalize-space(.)="Go to Dashboard"]`));
-  log("finish: You're all set!");
+  await s.until("the finish page", () => s.xpath(`//*[normalize-space(.)="${ui.done_title}"]`));
+  await s.until("the dashboard button", () => s.xpath(`//button[normalize-space(.)="${ui.done_home}"]`));
+  log(`finish: ${ui.done_title}`);
 
   // The desktop app offers to install the command line tool it bundles. The runner has none,
   // so the shell must install it; the next workflow step runs the installed command.

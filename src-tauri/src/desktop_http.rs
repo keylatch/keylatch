@@ -233,8 +233,14 @@ mod tests {
         let client = DesktopHttp::connect(&base, "token").unwrap();
         let ok: serde_json::Value = client.status().unwrap();
         assert_eq!(ok["ok"], true);
-        assert_eq!(client.status::<serde_json::Value>().unwrap_err(), SESSION_EXPIRED);
-        assert_eq!(client.status::<serde_json::Value>().unwrap_err(), "status poll failed");
+        assert_eq!(
+            client.status::<serde_json::Value>().unwrap_err(),
+            SESSION_EXPIRED
+        );
+        assert_eq!(
+            client.status::<serde_json::Value>().unwrap_err(),
+            "status poll failed"
+        );
         let requests = server.join().unwrap();
         assert!(requests[1].starts_with("GET /api/status HTTP/1.1\r\n"));
         assert!(requests[1]

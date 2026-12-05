@@ -3,7 +3,7 @@ import { CheckCircle2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { OnboardingStepCopy } from '@/lib/types'
 import { OnboardingError } from './OnboardingError'
-import type { StepState } from './onboarding'
+import { ui, type StepState } from './onboarding'
 import { StepHeading } from './StepHeading'
 
 export interface StepProps {
@@ -13,6 +13,8 @@ export interface StepProps {
   onDone: () => void
   /** Leave the step as it is and move on. */
   onSkip: () => void
+  /** The person chose to do a done step again. */
+  onAgain?: () => void
   focusHeading: boolean
 }
 
@@ -27,7 +29,7 @@ interface ShellProps extends StepProps {
  * earlier run left behind (done, skipped, failed with its next command) and, for a step
  * that is already done, a way to move on without doing it again.
  */
-export function StepShell({ step, text, onSkip, focusHeading, aside, children }: ShellProps) {
+export function StepShell({ step, text, onSkip, onAgain, focusHeading, aside, children }: ShellProps) {
   const [again, setAgain] = useState(false)
   const done = step.status === 'done' && !again
 
@@ -50,10 +52,13 @@ export function StepShell({ step, text, onSkip, focusHeading, aside, children }:
           </p>
           <div className="flex gap-2">
             <Button type="button" onClick={onSkip}>
-              Continue
+              {ui('continue')}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setAgain(true)}>
-              Do this step again
+            <Button type="button" variant="outline" onClick={() => {
+                setAgain(true)
+                onAgain?.()
+              }}>
+              {ui('do_again')}
             </Button>
           </div>
         </div>

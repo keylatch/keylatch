@@ -225,7 +225,9 @@ func setCallerRule(c *cobra.Command, change, connection string, kind callerkind.
 	if err := store.Replace(docs); err != nil {
 		return fmt.Errorf("policy %s: %w", change, err)
 	}
-	recordPolicyChange(c.Context(), audit.OutcomeOK, change, connection, proof.Digest, "")
+	if err := recordPolicyChange(c.Context(), audit.OutcomeOK, change, connection, proof.Digest, ""); err != nil {
+		return unrecordedChange("the policy was changed", err)
+	}
 	finish()
 	return nil
 }

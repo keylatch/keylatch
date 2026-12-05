@@ -187,6 +187,12 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(address string) 
 	if err != nil {
 		return fmt.Errorf("ui: listen on %s: %w", s.opts.Bind, err)
 	}
+	return s.ServeListener(ctx, ln, ready)
+}
+
+// ServeListener is ServeWithReady on a listener the caller already holds, whose
+// address is the server's Bind address. It closes the listener when it returns.
+func (s *Server) ServeListener(ctx context.Context, ln net.Listener, ready func(address string) error) error {
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
 		s.guard.setBoundPort(tcp.Port)
 	}
@@ -334,8 +340,8 @@ func (s *Server) registerRoutes() {
 
 		// First-run onboarding: session required, CSRF on every write.
 		if !s.opts.Demo {
-			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors}
-			onboardingRoutes := s.requireSession(csrf.Middleware(onboarding).ServeHTTP)
+			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors, CanInstall: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+			onboardingRoutes := s.requireSession(api.OnboardingCSRF(onboarding).ServeHTTP)
 			s.mux.HandleFunc("/api/onboarding", onboardingRoutes)
 			s.mux.HandleFunc("/api/onboarding/", onboardingRoutes)
 		}

@@ -5,7 +5,7 @@ import { Loading, ErrorState } from '@/components/state'
 import { useRequest } from '@/lib/useRequest'
 import type { OnboardingErrorCopy } from '@/lib/types'
 import { OnboardingError } from './OnboardingError'
-import { readOnboardingError, type ExtraItem } from './onboarding'
+import { readOnboardingError, ui, type ExtraItem } from './onboarding'
 import { StepShell, type StepProps } from './StepShell'
 
 interface BrokerInfo {
@@ -19,7 +19,7 @@ interface BrokerInfo {
 function Extras({ items }: { items: ExtraItem[] }) {
   if (items.length === 0) return null
   return (
-    <ul className="space-y-2" aria-label="More for this system">
+    <ul className="space-y-2" aria-label={ui('extras_label')}>
       {items.map((x) => (
         <li key={x.id} data-extra={x.id} className="space-y-1 rounded-lg border border-border bg-muted/40 px-3 py-2.5">
           <p className="text-sm font-medium text-foreground">{x.title}</p>
@@ -52,15 +52,15 @@ export function StepBroker({ extras, ...props }: StepProps & { extras: ExtraItem
 
   return (
     <StepShell {...props} aside={<Extras items={extras} />}>
-      {info.status === 'loading' && <Loading label="Checking the broker" inline />}
-      {info.status === 'error' && <ErrorState error={info.error} what="Could not check the broker" onRetry={info.reload} />}
+      {info.status === 'loading' && <Loading label={ui('broker_load')} inline />}
+      {info.status === 'error' && <ErrorState error={info.error} what={ui('broker_error')} onRetry={info.reload} />}
       {info.status === 'ready' && !info.data.available && (
         <div className="space-y-3">
           <p role="status" className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
             {info.data.note}
           </p>
           <Button type="button" onClick={props.onSkip}>
-            Continue
+            {ui('continue')}
           </Button>
         </div>
       )}
@@ -68,16 +68,16 @@ export function StepBroker({ extras, ...props }: StepProps & { extras: ExtraItem
         <div className="space-y-3">
           {busy && (
             <p role="status" className="text-sm text-muted-foreground">
-              Waiting for your system to ask for permission…
+              {ui('broker_wait')}
             </p>
           )}
           {error && <OnboardingError error={error} />}
           <div className="flex gap-2">
             <Button type="button" disabled={busy} onClick={() => void answer(true)}>
-              Install the broker
+              {ui('broker_go')}
             </Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => void answer(false)}>
-              Not now
+              {ui('broker_no')}
             </Button>
           </div>
         </div>

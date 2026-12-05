@@ -124,8 +124,8 @@ func TestSetup_NonTTY_NoStdin_Fails(t *testing.T) {
 		"setup must have --non-interactive flag for non-TTY enforcement")
 	assert.NotNil(t, setupCmd.Flags().Lookup("stdin-field"),
 		"setup must have --stdin-field for piped input support")
-	assert.NotNil(t, setupCmd.Flags().Lookup("backend"),
-		"setup must have --backend for non-interactive mode")
+	assert.NotNil(t, setupCmd.Flags().Lookup("vault"),
+		"setup must have --vault for non-interactive mode")
 }
 
 // ─── Task 2: first-run guard for keylatch run ─────────────────────────────────

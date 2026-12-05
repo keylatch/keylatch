@@ -155,7 +155,7 @@ func TestPlatformsContainedRunApprovedThroughTheUI(t *testing.T) {
 	project := b.ProjectDir(t)
 	probe := b.BuildProbe(t, project)
 
-	server := b.BuildGoProgram(t, project, "./tests/broker/uiserver", "uiserver")
+	server := b.BuildGoProgram(t, project, "./tests/broker/uiserver", "uiserver", "broker")
 	ui := signIn(t, b.StartAsUser(t, project, nil, server).FirstLine(t, 2*time.Minute))
 
 	run := func() func() (brokertest.Result, error) {
@@ -214,6 +214,13 @@ func TestPlatformsContainedRunApprovedThroughTheUI(t *testing.T) {
 			if res.Code == 0 || strings.Contains(res.Stdout, "KEYLATCH_RUNTIME") {
 				t.Fatalf("a denied run started (exit %d):\n%s", res.Code, res.Output())
 			}
+			if !strings.Contains(res.Output(), "denied") {
+				t.Fatalf("the run ended (exit %d) without saying the approval was denied:\n%s", res.Code, res.Output())
+			}
+			audit := b.AuditTail(t, 200)
+			if !strings.Contains(audit, "approval.denied") {
+				t.Fatalf("the audit log has no approval.denied event:\n%s", audit)
+			}
 		case <-time.After(2 * time.Minute):
 			t.Fatal("the denied run did not end")
 		}
@@ -230,6 +237,10 @@ func TestPlatformsContainedRunApprovedThroughTheUI(t *testing.T) {
 		if status := ui.decide(pending, "deny"); status != http.StatusOK {
 			t.Fatalf("deny through the UI API: status %d", status)
 		}
-		<-done
+		select {
+		case <-done:
+		case <-time.After(2 * time.Minute):
+			t.Fatal("the run did not end after its approval was denied")
+		}
 	})
 }

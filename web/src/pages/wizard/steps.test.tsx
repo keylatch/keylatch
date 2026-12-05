@@ -205,6 +205,15 @@ describe('step 2: connect', () => {
     expect(mockApi.get).toHaveBeenCalledWith('/api/onboarding/connect/search?q=open', expect.anything())
   })
 
+  it('marks required fields as required', async () => {
+    serveSearch()
+    show(<StepConnect {...props('connect')} />)
+    await userEvent.click(await screen.findByRole('button', { name: /OpenRouter/ }))
+    const field = await screen.findByLabelText(/API Key/)
+    expect(field).toBeRequired()
+    expect(field).toHaveAttribute('aria-required', 'true')
+  })
+
   it('says when nothing matches', async () => {
     serveSearch()
     show(<StepConnect {...props('connect')} />)
@@ -445,6 +454,12 @@ describe('step 5: check', () => {
     show(<StepCheck {...props('check')} />)
     expect(await screen.findByText(text('check').done, { selector: '[role="status"]' })).toBeInTheDocument()
     expect(mockApi.post).toHaveBeenCalledWith('/api/onboarding/check', {})
+  })
+
+  it('does not run again when the step is already done', async () => {
+    show(<StepCheck {...props('check', { status: 'done' })} />)
+    await screen.findByRole('heading', { level: 1, name: text('check').title })
+    expect(mockApi.post).not.toHaveBeenCalled()
   })
 
   it('shows only what failed, with the command that fixes it', async () => {

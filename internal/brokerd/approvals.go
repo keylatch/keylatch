@@ -135,7 +135,7 @@ func (a *admin) decideApproval(ctx context.Context, peer control.Peer, res calle
 	defer clear(key)
 	proof := approval.Presence{Digest: presence.Digest(action, summary), Method: a.s.presence.Method.Name()}
 	if err := a.emit(ctx, event, audit.OutcomeOK, res, map[string]any{"approval_id": d.Token, "connection": ar.Connection, "presence_digest": proof.Digest, "presence_method": proof.Method}); err != nil {
-		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
+		return auditFailure(err)
 	}
 	if d.Decision == "approve" {
 		err = approval.ApproveWithPresence(ctx, dir, d.Token, d.Digest, d.Reason, proof, key)

@@ -493,6 +493,9 @@ func newGatewayUpCmd() *cobra.Command {
 				effective.Listen = bind
 			}
 			info := buildGatewayInfo(opCfg, effective, env)
+			if noAudit {
+				info.Audit = "off"
+			}
 
 			opts := gateway.ServerOptions{
 				Info:              info,
@@ -531,6 +534,14 @@ func newGatewayUpCmd() *cobra.Command {
 				return fmt.Errorf("gateway up: write PID: %w", err)
 			}
 			defer func() { _ = os.Remove(pidPath) }() //nolint:errcheck // PID cleanup on exit; error non-actionable in defer
+			if noAudit {
+				marker := gatewayNoAuditMarker(env)
+				if err := os.WriteFile(marker, []byte("no-audit\n"), 0o600); err != nil {
+					return fmt.Errorf("gateway up: record that the audit log is off: %w", err)
+				}
+				defer func() { _ = os.Remove(marker) }() //nolint:errcheck // marker cleanup on exit
+				fmt.Fprintln(c.ErrOrStderr(), "gateway: --no-audit is on: credential reads are not recorded and are not refused when the audit log is unavailable")
+			}
 
 			fmt.Fprintf(c.OutOrStdout(), "gateway: listening on %s\n", bind)
 
@@ -779,6 +790,11 @@ func newGatewayStatusCmd() *cobra.Command {
 			tokenPath := paths.GatewayTokens(env)
 			toks, _ := token.List(token.ListOpts{}, tokenPath)
 			fmt.Fprintf(c.OutOrStdout(), "gateway: active tokens: %d\n", len(toks))
+			if gatewayAuditState(env) == "off" {
+				fmt.Fprintln(c.OutOrStdout(), "gateway: audit: off (started with --no-audit; credential reads are not recorded)")
+			} else {
+				fmt.Fprintln(c.OutOrStdout(), "gateway: audit: on")
+			}
 
 			return nil
 		},

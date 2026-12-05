@@ -179,6 +179,8 @@ export interface OnboardingErrorCopy {
 }
 
 export interface OnboardingCopy {
+  /** Labels and short messages around the step text, keyed by name. */
+  ui: Record<string, string>
   steps: OnboardingStepId[]
   statuses: OnboardingStatus[]
   paths: Record<OnboardingPath, Record<OnboardingStepId, OnboardingStepCopy>>
@@ -194,5 +196,6 @@ export interface OnboardingCopy {
   }[]
   hints: { desktop_app: string; quarantine: string; smartscreen: string }
   setup_flags: { flag: string; values?: string[] }[]
+  docker_command_prefixes: string[]
   broker_unavailable: string
 }

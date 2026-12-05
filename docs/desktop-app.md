@@ -64,6 +64,20 @@ cd src-tauri && cargo tauri build
 
 The sidecar must be built with the embedded UI, as the script does, or the window shows the "UI unavailable" page. The script builds `keylatchd` and `keylatch` with the flags, tags and linker settings of `.goreleaser.yml`, so both binaries are reproducible from the tag. Local builds are unsigned.
 
+## First-run setup
+
+A fresh install opens a six-step guide: choose a vault, connect a provider, install the system broker, set up your agents, check the setup and send a test request. The text of every step is the same as in `keylatch setup`; see the [onboarding spec](onboarding-spec.md). Steps that are already done show as done when you open the guide again.
+
+What the guide does not do, and what to run instead:
+
+- **Existing vault items.** The guide asks you to paste a key. To point a connection at an item that is already in 1Password or Bitwarden, run `keylatch connection add <provider> --provider-ref <field>=<reference>` in a terminal. A key you paste for a provider that is already connected is not written; the same command replaces it.
+- **Changing the vault.** When a different vault is already set up, the guide does not switch it, because that would leave your connections behind. Run `keylatch setup vault` in a terminal.
+- **The test request.** It runs the same request as `keylatch setup`, as a command you run yourself. If the connection's policy does not allow that yet, the guide names `keylatch policy allow <connection> --as host --runtime <mode>`, which asks for you at a terminal; the guide never grants it.
+- **Installing the broker and the agent guards** needs an admin session, which the desktop app opens. Only one broker install waits for your permission at a time, and a declined install pauses for a minute before it can be asked again. The broker program must be one only the administrator can change; the install is refused otherwise.
+- **macOS installs.** The broker install runs only a keylatch program that belongs to root and that other accounts cannot change. A `.dmg` you dragged into Applications belongs to your own account, so the app refuses to run it with administrator rights and the step shows the command to run instead: open a terminal and run `sudo keylatch setup broker`, because the terminal command refuses a program your own account can change when it is asked to raise its own rights. For a program that does pass, the permission prompt runs a copy that was checked against the digest of the file that passed, and, in a signed release, against Keylatch's signing team. Builds that are not signed by the release pipeline carry no signature check, only the digest.
+
+The tray menu shows the broker, the gateway and the last error. The error clears when a later step works and is dropped after a few minutes.
+
 ## Desktop sign-in
 
 The shell first loads a credential-free `/__bootstrap` page from the sidecar's exact HTTP loopback origin. After that page finishes loading, it requests a single-use token over authenticated local IPC and posts the token in a JSON body. The server sets the HttpOnly session cookie and returns HTTP 204; the WebView then opens `/`. Tokens are absent from the navigation URL and sidecar ready message.

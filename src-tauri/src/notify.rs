@@ -20,9 +20,9 @@ use tauri_plugin_notification::NotificationExt;
 /// Notification severity levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Urgency {
-    Normal,    // security-reviewed: 2026-05-14
-    Warning,   // security-reviewed: 2026-05-14
-    Urgent,    // security-reviewed: 2026-05-14
+    Normal,  // security-reviewed: 2026-05-14
+    Warning, // security-reviewed: 2026-05-14
+    Urgent,  // security-reviewed: 2026-05-14
 }
 
 /// Notification is the value-free notification payload.
@@ -95,9 +95,14 @@ impl<R: Runtime> NotifierImpl<R> {
         }
 
         // Coalesce: remove existing with same ID.
-        self.active.lock().unwrap().insert(notification.id.clone(), notification.clone());
+        self.active
+            .lock()
+            .unwrap()
+            .insert(notification.id.clone(), notification.clone());
 
-        let _ = self.app.notification()
+        let _ = self
+            .app
+            .notification()
             .builder()
             .title(&notification.title)
             .body(&notification.body)
@@ -111,7 +116,9 @@ impl<R: Runtime> NotifierImpl<R> {
         #[cfg(target_os = "macos")]
         {
             use std::process::Command;
-            let _ = Command::new("afplay").arg("/System/Library/Sounds/Ping.aiff").spawn();
+            let _ = Command::new("afplay")
+                .arg("/System/Library/Sounds/Ping.aiff")
+                .spawn();
         }
     }
 
@@ -159,10 +166,12 @@ mod tests {
 
     #[test]
     fn test_expired_notification_would_be_skipped() {
-        let n = Notification::new("id", "title", "body")
-            .with_ttl(Duration::from_secs(0)); // already expired
+        let n = Notification::new("id", "title", "body").with_ttl(Duration::from_secs(0)); // already expired
         assert!(n.expires_at.is_some());
-        let expired = n.expires_at.map(|e| e <= SystemTime::now()).unwrap_or(false);
+        let expired = n
+            .expires_at
+            .map(|e| e <= SystemTime::now())
+            .unwrap_or(false);
         assert!(expired);
     }
 }
