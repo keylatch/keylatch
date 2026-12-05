@@ -107,11 +107,17 @@ func TestCurrent_ExcludedFeatures(t *testing.T) {
 	excluded := []string{
 		"admin", "team", "sso", "hardware_attestation", "approval_inbox",
 		"hosted_telemetry", "community_loading",
-		"tauri_desktop", "manager_mutation",
+		"manager_mutation",
 	}
 	for _, id := range excluded {
 		assert.False(t, m.Enabled(id), "feature %q must not be enabled", id)
 	}
+}
+
+// TestCurrent_TauriDesktopPreview pins the packaged desktop as Preview: the
+// Linux packages are published, the other installers only when code-signed.
+func TestCurrent_TauriDesktopPreview(t *testing.T) {
+	assert.Equal(t, manifest.Preview, manifest.Current().Status("tauri_desktop"))
 }
 
 // TestUnknownID_DefaultsUnavailable proves the default-deny fallback: an ID

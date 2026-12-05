@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/keylatch/keylatch/security/policy
-    about: Do not open a public issue for a vulnerability. Follow SECURITY.md to report it privately.
+    url: https://github.com/keylatch/keylatch/security/advisories/new
+    about: Do not open a public issue for a vulnerability. Use private vulnerability reporting ("Report a vulnerability" on the Security tab).
   - name: Troubleshooting guide
     url: https://github.com/keylatch/keylatch/blob/main/docs/troubleshooting.md
     about: Check the troubleshooting guide before filing a bug.
+  - name: Known limitations
+    url: https://github.com/keylatch/keylatch/blob/main/docs/known-limitations.md
+    about: 0.1.0 is a public testing release; check whether what you found is listed.
