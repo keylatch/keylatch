@@ -74,6 +74,10 @@ type Store struct {
 	partition string
 	keys      KEKSource
 	now       func() time.Time
+	// rename and remove are the file operations that make a write or a
+	// delete visible: os.Rename and os.Remove, replaced only by tests.
+	rename func(oldpath, newpath string) error
+	remove func(name string) error
 
 	mu sync.Mutex
 }
@@ -86,7 +90,7 @@ func Open(dir, partition string, keys KEKSource) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("brokerstore: %w", err)
 	}
-	return &Store{dir: dir, partition: partition, keys: keys, now: time.Now}, nil
+	return &Store{dir: dir, partition: partition, keys: keys, now: time.Now, rename: os.Rename, remove: os.Remove}, nil
 }
 
 // Put stores value at p as the next version.
@@ -287,7 +291,7 @@ func (s *Store) Delete(_ context.Context, p string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	missing := false
-	if err := os.Remove(s.file(p)); err != nil {
+	if err := s.remove(s.file(p)); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("brokerstore: %w", err)
 		}
@@ -309,7 +313,7 @@ func (s *Store) removeHistory(p string) error {
 		return err
 	}
 	for _, file := range files {
-		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("brokerstore: remove history: %w", err)
 		}
 	}
@@ -435,7 +439,7 @@ func (s *Store) writeTo(dst string, rec record) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("brokerstore: %w", err)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := s.rename(tmp, dst); err != nil {
 		return fmt.Errorf("brokerstore: %w", err)
 	}
 	return nil

@@ -202,17 +202,22 @@ func TestPutWithPriorLeavesNothingWhenItFails(t *testing.T) {
 	if _, err := s.Put(ctx, "a/b", []byte("one")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(s.dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chmod(s.dir, 0o700) }()
-	if os.Geteuid() == 0 {
-		t.Skip("a read-only directory does not stop root")
+	// The history copy of version 1 is written, then the new record fails.
+	renames := 0
+	s.rename = func(oldpath, newpath string) error {
+		renames++
+		if renames == 2 {
+			return errors.New("disk full")
+		}
+		return os.Rename(oldpath, newpath)
 	}
 	if _, _, err := s.PutWithPrior(ctx, "a/b", []byte("two"), nil); err == nil {
-		t.Fatal("put into a read-only store succeeded")
+		t.Fatal("a put whose record could not be written succeeded")
 	}
-	_ = os.Chmod(s.dir, 0o700)
+	if renames != 2 {
+		t.Fatalf("%d renames, want the history copy and the record", renames)
+	}
+	s.rename = os.Rename
 	if v, ver := current(t, s, "a/b"); v != "one" || ver != 1 {
 		t.Fatalf("after the failed put: %q v%d", v, ver)
 	}

@@ -253,20 +253,13 @@ func TestStoreValidation(t *testing.T) {
 }
 
 func TestStoreWriteFailures(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows directory modes do not block writes")
-	}
-	if os.Getuid() == 0 {
-		t.Skip("directory permissions do not bind root")
-	}
 	ctx := context.Background()
 	dir := t.TempDir()
 	s := newStore(t, newKeys(t), dir, "1000")
 	putAll(t, s, map[string]string{"a": "alpha"})
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Chmod(dir, 0o700) }()
+	refused := errors.New("refused")
+	s.rename = func(string, string) error { return refused }
+	s.remove = func(string) error { return refused }
 	if _, err := s.Put(ctx, "b", []byte("v")); err == nil {
 		t.Fatal("Put into a read-only store must fail")
 	}
