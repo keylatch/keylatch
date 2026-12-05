@@ -1167,7 +1167,8 @@ Show whether the gateway is running and its effective settings, without any
 value. With --json the output also carries "config", the settings in
 the form "gateway apply -f" takes, and, when a proxy listener is configured, the proxy CA
 certificate. On Linux, --check-backend also checks that the service unit can reach
-the backend.
+the backend. It also says whether the audit log is on; "audit: off" means the
+running gateway was started with --no-audit.
 ```
 
 | Flag | Default | Description |
@@ -1318,6 +1319,12 @@ keylatch gateway up [flags]
 Start the local gateway. The first run creates the signing key and the gateway
 settings; later runs keep them. With --service, install and start the gateway as
 an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).
+
+While the audit log cannot record, the gateway refuses every request with 503
+audit_unavailable. --no-audit turns that protection off on purpose: the gateway
+then serves credentials without recording them and without refusing when the log
+is unavailable. It needs a human at the terminal and runs in the foreground only,
+and "gateway status" reports "audit: off" while it runs.
 ```
 
 | Flag | Default | Description |
