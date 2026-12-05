@@ -84,6 +84,9 @@ type MachineBackend interface {
 var (
 	ErrMachineNotFound = errors.New("gateway: no such connection or action in the machine's domain")
 	ErrMachineRevoked  = errors.New("gateway: the machine certificate is revoked or expired")
+	// ErrMachineAuditUnavailable is a call refused because the audit log cannot
+	// record it.
+	ErrMachineAuditUnavailable = errors.New("gateway: the audit log is not available")
 )
 
 // MachineListenerConfig configures a MachineListener.
@@ -194,6 +197,8 @@ func (l *MachineListener) call(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, ErrMachineRevoked):
 		machineError(w, http.StatusUnauthorized, "unauthenticated", "the certificate is not accepted")
+	case errors.Is(err, ErrMachineAuditUnavailable):
+		machineError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit log is not available")
 	case errors.Is(err, ErrMachineNotFound):
 		machineError(w, http.StatusNotFound, "not_found", "no such connection or action in this domain")
 	case err != nil:

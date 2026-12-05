@@ -123,8 +123,8 @@ func TestConnectSetAndGuardBlockAreAudited(t *testing.T) {
 	recordConnect(ctx, "openrouter", "file", nil)
 	recordConnect(ctx, "openrouter", "file", errors.New("boom"))
 	l := open()
-	recordSet(ctx, l, "default/ai/openrouter/api_key", "file", nil)
-	recordSet(ctx, l, "openrouter.api_key", "file", errors.New("boom"))
+	assert.NoError(t, recordSet(ctx, l, "default/ai/openrouter/api_key", "file", nil))
+	assert.NoError(t, recordSet(ctx, l, "openrouter.api_key", "file", errors.New("boom")))
 	_ = l.Close()
 	recordGuardBlock(ctx, "run", "runtime_mode:contained", "not permitted")
 

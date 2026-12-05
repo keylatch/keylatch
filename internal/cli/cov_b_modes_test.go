@@ -42,12 +42,12 @@ func TestModesCmd_MintedPointsToPlaceholderSessions(t *testing.T) {
 			minted = line
 		}
 	}
-	if !strings.Contains(minted, "placeholder sessions") || !strings.Contains(minted, "keylatchd") {
-		t.Errorf("minted row must say credentials come through placeholder sessions served by keylatchd: %q", minted)
+	if !strings.Contains(minted, "placeholder sessions") || !strings.Contains(minted, "--runtime minted is refused") {
+		t.Errorf("minted row must say --runtime minted is refused and credentials come through placeholder sessions: %q", minted)
 	}
 
 	for _, m := range mintedEntries(t) {
-		if m.Requires != "keylatchd serve" || !strings.Contains(m.UseWhen, "placeholder sessions") {
+		if m.Available || !strings.Contains(m.Reason, "--runtime minted is refused") || !strings.Contains(m.UseWhen, "placeholder sessions") {
 			t.Errorf("minted entry = %+v", m)
 		}
 	}

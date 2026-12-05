@@ -65,12 +65,14 @@ func denialHint(dec enforce.Decision, kind Kind, connection string, mode runtime
 }
 
 // approveSession collects the approval a gateway, placeholder or adapter request needs.
-func (s *Server) approveSession(ctx context.Context, kind Kind, rr *RunRequest, mode runtime.RuntimeMode, dec enforce.Decision) *refusal {
+// The prompt names hosts, the hosts the session's credential is actually sent
+// to, and the policy's TTL, which also bounds the session.
+func (s *Server) approveSession(ctx context.Context, kind Kind, rr *RunRequest, mode runtime.RuntimeMode, dec enforce.Decision, hosts []string) *refusal {
 	if s.cfg.Approve == nil {
 		return &refusal{CodeRefused, exitcode.ApprovalRequired, fmt.Sprintf("runtime %s needs an approval for %s callers and this daemon cannot collect one", mode, kind)}
 	}
 	req := ApprovalRequest{
-		Connection: rr.Connection, Runtime: mode, Argv: rr.Command, Hosts: dec.Hosts, TTL: dec.MaxTTL, Caller: kind, Project: rr.CWD,
+		Connection: rr.Connection, Runtime: mode, Argv: rr.Command, Hosts: hosts, TTL: dec.MaxTTL, Caller: kind, Project: rr.CWD,
 		Plan: fmt.Sprintf("run %s with %s access to %s", strings.Join(rr.Command, " "), mode, rr.Connection),
 	}
 	if _, err := s.cfg.Approve(ctx, req); err != nil {

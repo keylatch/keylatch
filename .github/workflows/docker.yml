@@ -62,7 +62,7 @@ jobs:
       - name: build the image
         run: docker build -t keylatch:dev .
 
-      - name: image contents (bw, its license, health)
+      - name: image contents (bw, its license, keylatch runs)
         run: |
           set -euo pipefail
           docker run --rm --entrypoint /usr/local/bin/bw keylatch:dev --version
@@ -72,7 +72,11 @@ jobs:
           grep -qx 'licenses/bitwarden-cli/LICENSE_GPL.txt' licenses.txt
           grep -qx 'licenses/bitwarden-cli/SOURCE.txt' licenses.txt
           grep -qx 'licenses/keylatch/LICENSE' licenses.txt
-          docker run --rm keylatch:dev health
+          # The image's own keylatch starts and reports its version. `health`
+          # checks a running gateway, which this container does not start.
+          version="$(docker run --rm keylatch:dev --version)"
+          echo "$version"
+          [[ -n "$version" ]]
 
       - name: container smoke test
         run: bash scripts/ci/docker-smoke.sh

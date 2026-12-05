@@ -2,7 +2,7 @@
   "templates": {
     "anthropic": ["gateway", "placeholder"],
     "github": ["gateway", "placeholder", "adapter"],
-    "github-app": ["minted"],
+    "github-app": ["placeholder"],
     "openai": ["gateway", "placeholder"],
     "openrouter": ["gateway"],
     "stripe": ["gateway"]

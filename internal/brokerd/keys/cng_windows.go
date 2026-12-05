@@ -59,7 +59,8 @@ func status(r uintptr) error {
 // CNGSealer wraps the device root with an RSA key held by CNG as a machine key.
 // The Platform Crypto Provider keeps the key in the TPM when there is one; the
 // software provider is the fallback. The key's DACL names only SYSTEM and the
-// service, so the sealed file opens for nobody else.
+// service, so the sealed file opens for nobody else; administrators may delete the
+// key and do nothing else with it, so an elevated purge can remove it.
 type CNGSealer struct {
 	KeyName string
 	// ServiceSID is granted use of the key.
@@ -103,7 +104,7 @@ func (p cngProv) create(name, serviceSID string) (uintptr, error) {
 		freeKey(k)
 		return 0, err
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")")
+	sd, err := windows.SecurityDescriptorFromString(CNGKeySDDL(serviceSID))
 	if err != nil {
 		freeKey(k)
 		return 0, err

@@ -45,7 +45,7 @@ func newMCPDispatcher() (runner.Dispatcher, func(), error) {
 	emitter := audit.AsEmitter(auditLog)
 
 	return mcpDispatchRunner(env, emitter, map[string]runner.Driver{
-		string(runtime.RuntimeGateway): runner.NewGatewayDriverWithSettings(gatewaySrv, signingKey, tokenStore, settings, nil),
+		string(runtime.RuntimeGateway): runner.NewGatewayDriverWithSettings(gatewaySrv, signingKey, tokenStore, settings, emitter),
 	}), cleanup, nil
 }
 

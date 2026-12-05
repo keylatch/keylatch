@@ -4,7 +4,7 @@ title: Provider Index
 
 # Provider Index
 
-All 35 providers supported in Keylatch 0.1.0, organized by category.
+The providers supported in Keylatch 0.1.0, organized by category.
 
 **Trust levels:** 0 = open API, 1 = team-scoped, 2 = elevated (infra/PII), 3 = privileged (financial/identity).
 

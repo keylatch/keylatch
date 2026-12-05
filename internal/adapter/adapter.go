@@ -11,6 +11,7 @@ import (
 	b32 "encoding/base32"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -74,6 +75,9 @@ type OpenRequest struct {
 	User string
 	// Database is used when the client names none.
 	Database string
+	// MaxLifetime caps this session below the Manager's lifetime; zero leaves
+	// the Manager's.
+	MaxLifetime time.Duration
 }
 
 // Manager opens and tracks sessions.
@@ -184,10 +188,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		target: target, user: user, database: req.Database, cfg: m.cfg, onEnd: m.forget,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	initial, lifetime := m.cfg.TTL, m.cfg.TTL
-	if m.cfg.Lease > 0 {
-		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
-	}
+	initial, lifetime := placeholder.SessionSpan(m.cfg.TTL, m.cfg.Lease, m.cfg.MaxLifetime, req.MaxLifetime)
 	now := time.Now()
 	s.expires, s.ceiling = now.Add(initial), now.Add(lifetime)
 	field := ad.Field
@@ -341,6 +342,15 @@ func (s *Session) Serve(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	s.mu.Unlock()
+	// The database credential is handed to a connection only while the audit
+	// log can record it, not only when the session was opened.
+	if err := audit.Ready(s.cfg.Audit); err != nil {
+		slog.Error("adapter session refused a connection: the audit log is not available", "error", err)
+		_ = conn.Close()
+		return
+	}
+	s.mu.Lock()
 	s.conns++
 	s.mu.Unlock()
 	s.server.Serve(s.ctx, conn)
@@ -366,7 +376,13 @@ func (s *Session) Close(reason string) {
 	_ = s.emitExtra(reason, map[string]any{"connections": conns})
 }
 
-func (s *Session) report(reason string) { _ = s.emit(reason) }
+// report records an event for a connection that was refused or has ended; a
+// failure is logged and the next connection is refused by Serve.
+func (s *Session) report(reason string) {
+	if err := s.emit(reason); err != nil {
+		slog.Error("adapter session could not record an event in the audit log", "reason", reason, "error", err)
+	}
+}
 
 func (s *Session) emit(reason string) error { return s.emitExtra(reason, nil) }
 

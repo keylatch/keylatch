@@ -9,17 +9,25 @@
 #   macOS, Windows app   final releases, only where the switch is on; an unsigned
 #                        installer is never published
 #
-# Usage: published-assets.sh <tag> <macos-signed> <windows-signed>
+# Usage: published-assets.sh [--compact] <tag> <macos-signed> <windows-signed>
 #   <macos-signed>, <windows-signed>  "true" turns the switch on; anything else is off
+#   --compact  one line with no spaces, the form a release build passes to
+#              -X github.com/keylatch/keylatch/internal/onboarding.PublishedAssetsJSON
+#              (inside single quotes, as one ldflags field)
 set -euo pipefail
 
-usage="usage: published-assets.sh <tag> <macos-signed> <windows-signed>"
+usage="usage: published-assets.sh [--compact] <tag> <macos-signed> <windows-signed>"
+jq_mode=()
+if [[ "${1:-}" == --compact ]]; then
+  jq_mode=(-c)
+  shift
+fi
 tag="${1:?$usage}"
 macos="${2:?$usage}"
 windows="${3:?$usage}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "published-assets: invalid release tag: $tag" >&2; exit 1; }
 
-jq -n --arg tag "$tag" --arg macos "$macos" --arg windows "$windows" '
+jq -n "${jq_mode[@]}" --arg tag "$tag" --arg macos "$macos" --arg windows "$windows" '
   ($macos == "true") as $mac
   | ($windows == "true") as $win
   | ($tag | contains("-") | not) as $final

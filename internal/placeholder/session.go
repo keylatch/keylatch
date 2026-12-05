@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -39,6 +40,10 @@ type OpenRequest struct {
 	RequirePlaceholder bool
 	// Observe is told once per request from the handling goroutine, so it must be concurrency-safe.
 	Observe func(Observation)
+	// MaxLifetime caps this session below the Manager's lifetime, for a policy
+	// whose decision limits how long anything issued for the run may last; zero
+	// leaves the Manager's.
+	MaxLifetime time.Duration
 }
 
 // Observation describes one request or tunnel setup the session handled.
@@ -202,10 +207,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if len(entries) == 0 {
 		return nil, ErrNoBinding
 	}
-	initial, lifetime := m.cfg.TTL, m.cfg.TTL
-	if m.cfg.Lease > 0 {
-		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
-	}
+	initial, lifetime := SessionSpan(m.cfg.TTL, m.cfg.Lease, m.cfg.MaxLifetime, req.MaxLifetime)
 	auditID := AuditID(m.auditKey, id)
 	ca, err := newSessionCA(auditID, hosts, lifetime)
 	if err != nil {
@@ -433,7 +435,7 @@ func (s *Session) Close(reason string) {
 	if s.onClose != nil {
 		s.onClose(s)
 	}
-	_ = s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
+	s.record(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"provider": s.connection, "reason": reason, "substitutions": subs, "session_id_hmac": s.auditID,
 	}})
 }
@@ -446,6 +448,15 @@ func (s *Session) note(o Observation) {
 		o.Host = string(s.decoyed.Redact([]byte(o.Host))) // a decoy may be the host name itself
 	}
 	s.observe(o)
+}
+
+// record writes an event for something that was refused or has already
+// happened. A failure is logged and the next substitution is refused, because
+// announce checks the log first.
+func (s *Session) record(ev audit.Event) {
+	if err := s.emit(ev); err != nil {
+		slog.Error("placeholder session could not record an event in the audit log", "action", string(ev.Action), "error", err)
+	}
 }
 
 func (s *Session) emit(ev audit.Event) error {

@@ -28,6 +28,10 @@ builds:
       - -X 'github.com/keylatch/keylatch/internal/version.Version={{.Version}}'
       - -X 'github.com/keylatch/keylatch/internal/version.Commit={{.Commit}}'
       - -X 'github.com/keylatch/keylatch/internal/version.BuildDate={{.Date}}'
+      # What the release publishes, for the onboarding copy: release.yml sets
+      # PUBLISHED_ASSETS_JSON from scripts/release/published-assets.sh --compact
+      # (one line, no spaces or single quotes). Empty outside a release.
+      - -X 'github.com/keylatch/keylatch/internal/onboarding.PublishedAssetsJSON={{ index .Env "PUBLISHED_ASSETS_JSON" }}'
 
   # keylatchd is the Tauri desktop sidecar. It is declared in
   # src-tauri/tauri.conf.json as externalBin and must be copied into
