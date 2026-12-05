@@ -30,6 +30,8 @@ pub enum Status {
     /// Approved, and finishing after a restart.
     AwaitingRestart,
     Active,
+    /// The app must be in the Applications folder before the system installs the extension.
+    NotInApplications,
     /// The last request failed.
     Failed,
 }
@@ -47,6 +49,7 @@ pub mod fact {
     pub const RESTART: u32 = 16;
     pub const FAILED: u32 = 32;
     pub const NO_ANSWER: u32 = 64;
+    pub const WRONG_LOCATION: u32 = 128;
 }
 
 /// Maps the facts of the system's last answer to a status. An extension that is known but
@@ -57,7 +60,9 @@ pub mod fact {
 )]
 pub fn status_from_facts(facts: u32) -> Status {
     let has = |f: u32| facts & f != 0;
-    if has(fact::FAILED) {
+    if has(fact::WRONG_LOCATION) {
+        Status::NotInApplications
+    } else if has(fact::FAILED) {
         Status::Failed
     } else if has(fact::NO_ANSWER) {
         Status::Checking
@@ -179,6 +184,14 @@ mod tests {
         assert_eq!(
             status_from_facts(PRESENT | ENABLED | FAILED),
             Status::Failed
+        );
+    }
+
+    #[test]
+    fn an_app_outside_applications_is_named() {
+        assert_eq!(
+            status_from_facts(FAILED | WRONG_LOCATION),
+            Status::NotInApplications
         );
     }
 

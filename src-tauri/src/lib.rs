@@ -43,9 +43,18 @@ fn sidecar_retry(
 }
 
 /// Installs the bundled `keylatch` command line tool for the person using the app. The result
-/// says what happened and what to do next; a refusal is an answer, not an error.
+/// says what happened and what to do next; a refusal is an answer, not an error. Only the
+/// main window showing the connected sidecar's own page may call it.
 #[tauri::command]
-async fn cli_install() -> cli_install::Outcome {
+async fn cli_install(
+    webview: tauri::Webview,
+    host: tauri::State<'_, Arc<webview::WebViewHost>>,
+    active: tauri::State<'_, desktop_runtime::ActiveConnection>,
+) -> Result<cli_install::Outcome, String> {
+    webview::require_sidecar_origin(&webview, &host)?;
+    if active.lock().unwrap().is_none() {
+        return Err("the keylatch daemon is not connected".to_string());
+    }
     let run =
         tauri::async_runtime::spawn_blocking(|| match tauri::utils::platform::current_exe() {
             Ok(exe) => cli_install::install(&exe),
@@ -53,29 +62,54 @@ async fn cli_install() -> cli_install::Outcome {
                 "The location of the app could not be determined.",
             ),
         });
-    run.await
-        .unwrap_or_else(|_| cli_install::Outcome::failed("The install stopped unexpectedly."))
+    Ok(run
+        .await
+        .unwrap_or_else(|_| cli_install::Outcome::failed("The install stopped unexpectedly.")))
+}
+
+/// The Windows uninstaller runs the app with this flag to take its folder out of the user PATH.
+fn remove_cli_path_and_exit() {
+    let result = tauri::utils::platform::current_exe()
+        .map_err(|e| e.to_string())
+        .and_then(|exe| cli_install::remove_from_user_path(&exe));
+    if let Err(error) = &result {
+        eprintln!("keylatch-app: {error}");
+    }
+    std::process::exit(i32::from(result.is_err()));
 }
 
 /// Where the Endpoint Security extension stands. A build without the extension answers
-/// `unavailable`, which the page treats as nothing to offer.
+/// `unavailable`, which the page treats as nothing to offer. Only the main window showing the
+/// connected sidecar's own page may call it.
 #[tauri::command]
-async fn sysext_status() -> sysext::Status {
-    tauri::async_runtime::spawn_blocking(sysext::status)
+async fn sysext_status(
+    webview: tauri::Webview,
+    host: tauri::State<'_, Arc<webview::WebViewHost>>,
+) -> Result<sysext::Status, String> {
+    webview::require_sidecar_origin(&webview, &host)?;
+    Ok(tauri::async_runtime::spawn_blocking(sysext::status)
         .await
-        .unwrap_or(sysext::Status::Failed)
+        .unwrap_or(sysext::Status::Failed))
 }
 
 /// Asks the system to install the Endpoint Security extension; the system shows its own approval
-/// prompt, and the status follows as the person answers it.
+/// prompt, and the status follows as the person answers it. A request already in flight is not
+/// repeated. Same caller rule as `sysext_status`.
 #[tauri::command]
-async fn sysext_activate() -> sysext::Status {
-    tauri::async_runtime::spawn_blocking(sysext::activate)
+async fn sysext_activate(
+    webview: tauri::Webview,
+    host: tauri::State<'_, Arc<webview::WebViewHost>>,
+) -> Result<sysext::Status, String> {
+    webview::require_sidecar_origin(&webview, &host)?;
+    Ok(tauri::async_runtime::spawn_blocking(sysext::activate)
         .await
-        .unwrap_or(sysext::Status::Failed)
+        .unwrap_or(sysext::Status::Failed))
 }
 
 pub fn run() {
+    if std::env::args().any(|arg| arg == "--remove-cli-path") {
+        remove_cli_path_and_exit();
+    }
     // Register the panic hook with redaction.
     // This MUST be the very first statement.
     register_panic_hook();
@@ -195,6 +229,8 @@ pub fn run() {
             // The active connection exists once the sidecar is ready.
             let active: desktop_runtime::ActiveConnection = Arc::new(Mutex::new(None));
             let active_for_load = active.clone();
+            app.manage(webview_host.clone());
+            app.manage(active.clone());
 
             // Build the main window with the navigation hook wired.
             let guard_for_nav = nav_guard.clone();

@@ -11,6 +11,9 @@
 //   16 it will finish after a restart
 //   32 the last request failed
 //   64 no answer has arrived yet
+//   128 the app is not in /Applications, where the system installs extensions from
+//
+// A failure stays until the next activation request.
 
 #import <Foundation/Foundation.h>
 #import <SystemExtensions/SystemExtensions.h>
@@ -24,6 +27,7 @@ enum {
 	KLFactRestart = 16,
 	KLFactFailed = 32,
 	KLFactNoAnswer = 64,
+	KLFactWrongLocation = 128,
 };
 
 static _Atomic unsigned int gFacts = KLFactNoAnswer;
@@ -57,6 +61,11 @@ static _Atomic bool gActivating = false;
 
 - (void)request:(OSSystemExtensionRequest *)request didFailWithError:(NSError *)error {
 	atomic_store(&gActivating, false);
+	if ([error.domain isEqualToString:OSSystemExtensionErrorDomain] &&
+	    error.code == OSSystemExtensionErrorUnsupportedParentBundleLocation) {
+		atomic_store(&gFacts, KLFactFailed | KLFactWrongLocation);
+		return;
+	}
 	atomic_store(&gFacts, KLFactFailed);
 }
 
@@ -80,10 +89,14 @@ static _Atomic bool gActivating = false;
 }
 
 - (void)request:(OSSystemExtensionRequest *)request didFailWithError:(NSError *)error {
+	if (atomic_load(&gActivating) || (atomic_load(&gFacts) & KLFactFailed)) {
+		return;
+	}
+	atomic_store(&gFacts, KLFactFailed);
 }
 
 - (void)request:(OSSystemExtensionRequest *)request foundProperties:(NSArray<OSSystemExtensionProperties *> *)properties {
-	if (atomic_load(&gActivating)) {
+	if (atomic_load(&gActivating) || (atomic_load(&gFacts) & KLFactFailed)) {
 		return;
 	}
 	unsigned int facts = 0;
@@ -123,7 +136,12 @@ static KLQueryDelegate *queryDelegate(void) {
 
 void kl_sysext_activate(const char *identifier) {
 	@autoreleasepool {
-		atomic_store(&gActivating, true);
+		// One request at a time: a second call while one waits for the person
+		// would stack prompts.
+		if (atomic_exchange(&gActivating, true)) {
+			return;
+		}
+		atomic_store(&gFacts, KLFactNoAnswer);
 		OSSystemExtensionRequest *request = [OSSystemExtensionRequest
 		    activationRequestForExtension:[NSString stringWithUTF8String:identifier]
 		                            queue:dispatch_get_main_queue()];

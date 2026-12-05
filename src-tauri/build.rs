@@ -15,7 +15,8 @@ use std::process::Command;
 fn main() {
     // Required by Tauri — must be called first. The window's start page may call the sidecar
     // commands, each listed as a permission in capabilities/keylatch-default.json. The UI the
-    // daemon serves may call cli_install only, through capabilities/keylatch-cli-install.json.
+    // daemon serves may call cli_install and the sysext commands only, through capabilities
+    // the shell grants at run time to the origin of the sidecar it is connected to.
     // A new command belongs in this list, so it is never reachable without a permission.
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[

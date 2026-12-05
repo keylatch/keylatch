@@ -90,7 +90,8 @@ jobs:
   # change that breaks it is seen on every run, whether or not it ships.
   endpoint-security:
     if: contains(inputs.platforms, 'macos')
-    runs-on: macos-latest
+    # The same runner image as the app job, so a toolchain difference shows here.
+    runs-on: macos-14
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -134,6 +135,26 @@ jobs:
           api-key-id: ${{ inputs.signing-environment != '' && secrets.APPLE_API_KEY_ID || '' }}
           api-issuer: ${{ inputs.signing-environment != '' && secrets.APPLE_API_ISSUER || '' }}
           team-id: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
+      - name: sign the bundled binaries with their identifiers
+        if: steps.apple.outputs.sign == 'true'
+        env:
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # Tauri signs what it bundles but names no identifier, so the CLI and the
+          # sidecar are signed first the way darwin-cli.yml signs them, with
+          # dev.keylatch.<name> and the shared designated requirement. The signature
+          # check below fails the build if the bundling step changes either.
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/" packaging/macos/designated.req >"$RUNNER_TEMP/designated.req"
+          for bin in keylatchd keylatch; do
+            codesign --force --timestamp --options runtime \
+              --identifier "dev.keylatch.$bin" \
+              --requirements "$RUNNER_TEMP/designated.req" \
+              --entitlements packaging/macos/Keylatch.entitlements \
+              --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" \
+              "src-tauri/binaries/$bin-universal-apple-darwin"
+          done
       - name: decide whether the Endpoint Security extension goes into the app
         id: es
         env:
@@ -148,7 +169,11 @@ jobs:
             echo "embed=true" >>"$GITHUB_OUTPUT"
           else
             echo "embed=false" >>"$GITHUB_OUTPUT"
-            echo "::notice::the Endpoint Security extension is left out of the app (needs RELEASE_MACOS_SIGNED=true, a signed build and both provisioning profile secrets)"
+            if [[ "$SWITCH" == "true" && "$SIGN" == "true" && ( -n "$ES_PROFILE" || -n "$APP_PROFILE" ) ]]; then
+              echo "::warning::only one of APPLE_ES_PROVISIONING_PROFILE and APPLE_ES_APP_PROVISIONING_PROFILE is set, so the Endpoint Security extension is left out of the app"
+            else
+              echo "::notice::the Endpoint Security extension is left out of the app (needs RELEASE_MACOS_SIGNED=true, a signed build and both provisioning profile secrets)"
+            fi
           fi
       - name: build and sign the Endpoint Security extension
         if: steps.es.outputs.embed == 'true'
@@ -169,11 +194,12 @@ jobs:
             bash src-tauri/macos/KeylatchES/build-extension.sh "$dir" --sign
           sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/g" packaging/macos/Keylatch-sysext.entitlements >"$dir/app.entitlements"
           # Tauri places the signed extension and the app's profile in the
-          # bundle and signs the app with the entitlements that allow it to
-          # install the extension.
+          # bundle and signs nothing in this build: the next steps sign the
+          # sidecars, the extension and the app, in that order, so each keeps
+          # its own entitlements.
           jq -n --arg ext "$dir/com.keylatch.app.endpointsecurity.systemextension" \
-                --arg profile "$dir/app.provisionprofile" --arg ent "$dir/app.entitlements" \
-            '{bundle: {macOS: {entitlements: $ent, files: {
+                --arg profile "$dir/app.provisionprofile" \
+            '{bundle: {macOS: {files: {
                "Library/SystemExtensions/com.keylatch.app.endpointsecurity.systemextension": $ext,
                "embedded.provisionprofile": $profile}}}}' >"$dir/tauri.endpoint-security.json"
           {
@@ -183,23 +209,69 @@ jobs:
       - name: build the app and .dmg
         env:
           SIGN: ${{ steps.apple.outputs.sign }}
+          EMBED: ${{ steps.es.outputs.embed }}
           SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          if [[ "$SIGN" == "true" ]]; then
+          bundles="app,dmg"
+          if [[ "$EMBED" == "true" ]]; then
+            # The app carries the extension: Tauri only assembles it, and the
+            # signing step below signs and notarizes it and makes the .dmg.
+            bundles="app"
+          elif [[ "$SIGN" == "true" ]]; then
             # Tauri signs the app, the bundled sidecar and the bundled CLI with
             # the hardened runtime, then notarizes and staples the app.
             export APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY"
             export APPLE_API_KEY="$API_KEY_ID" APPLE_API_ISSUER="$API_ISSUER"
             export APPLE_API_KEY_PATH="$RUNNER_TEMP/apple/AuthKey_${API_KEY_ID}.p8"
           fi
-          args=(--ci --target universal-apple-darwin --bundles "app,dmg")
+          args=(--ci --target universal-apple-darwin --bundles "$bundles")
           [[ -n "${KEYLATCH_TAURI_CONFIG:-}" ]] && args+=(--config "$KEYLATCH_TAURI_CONFIG")
           [[ -n "${KEYLATCH_TAURI_FEATURES:-}" ]] && args+=(--features "$KEYLATCH_TAURI_FEATURES")
           cd src-tauri
           cargo tauri build "${args[@]}"
+      - name: sign the app that carries the Endpoint Security extension
+        if: steps.es.outputs.embed == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          app=$(ls -d "$bundle"/macos/*.app)
+          dir="$RUNNER_TEMP/endpoint-security"
+          # Inside out. The sidecars keep Keylatch.entitlements and never hold the
+          # system extension entitlements; the extension was signed with its own
+          # when it was built; the app is signed last, with the entitlements that
+          # let it install the extension.
+          for bin in keylatchd keylatch; do
+            codesign --force --timestamp --options runtime \
+              --identifier "dev.keylatch.$bin" \
+              --requirements "$RUNNER_TEMP/designated.req" \
+              --entitlements packaging/macos/Keylatch.entitlements \
+              --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" \
+              "$app/Contents/MacOS/$bin"
+          done
+          codesign --force --timestamp --options runtime \
+            --entitlements "$dir/app.entitlements" \
+            --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/keylatch-app.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/keylatch-app.zip" --wait --timeout 45m \
+            --key "$RUNNER_TEMP/apple/AuthKey_${API_KEY_ID}.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER"
+          rm -f "$RUNNER_TEMP/keylatch-app.zip"
+          xcrun stapler staple "$app"
+          stage="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$stage" "$bundle/dmg"
+          mkdir -p "$stage" "$bundle/dmg"
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname Keylatch -srcfolder "$stage" -ov -format UDZO \
+            "$bundle/dmg/Keylatch_${VERSION#v}_universal.dmg"
+          rm -rf "$stage"
       - name: check the bundled command line tool
         env:
           VERSION: ${{ inputs.version }}
@@ -221,10 +293,23 @@ jobs:
             [[ -f "$app/Contents/embedded.provisionprofile" ]] || { echo "::error::the app carries no provisioning profile"; exit 1; }
             lipo "$ext/Contents/MacOS/KeylatchES" -verify_arch arm64 x86_64
             codesign --verify --strict --verbose=2 "$ext"
-            codesign --display --entitlements - "$ext" 2>&1 | grep -q 'com.apple.developer.endpoint-security.client' \
+            # Output goes to variables first: grep -q closing a pipe early would
+            # fail the step under pipefail.
+            entitlements=$(codesign --display --entitlements - "$ext" 2>&1)
+            grep -q 'com.apple.developer.endpoint-security.client' <<<"$entitlements" \
               || { echo "::error::the extension is not signed with the Endpoint Security entitlement"; exit 1; }
-            otool -L "$app/Contents/MacOS/keylatch-app" | grep -q 'SystemExtensions.framework' \
+            linked=$(otool -L "$app/Contents/MacOS/keylatch-app")
+            grep -q 'SystemExtensions.framework' <<<"$linked" \
               || { echo "::error::the app does not link the system extension activation"; exit 1; }
+            # The sidecars must hold neither the install right nor the team
+            # identifiers, which belong to the app and its profile alone.
+            for bin in keylatchd keylatch; do
+              held=$(codesign --display --entitlements - "$app/Contents/MacOS/$bin" 2>&1)
+              if grep -Eq 'system-extension\.install|application-identifier|team-identifier' <<<"$held"; then
+                echo "::error::$bin carries entitlements that belong to the app alone"
+                exit 1
+              fi
+            done
           else
             # Nothing of the extension may ship: no bundle, no activation code
             # in the shell and no extension profile.
@@ -232,7 +317,8 @@ jobs:
               || { echo "::error::the app carries a system extension although it is left out of this build"; exit 1; }
             [[ ! -e "$app/Contents/embedded.provisionprofile" ]] \
               || { echo "::error::the app carries a provisioning profile although the extension is left out of this build"; exit 1; }
-            if otool -L "$app/Contents/MacOS/keylatch-app" | grep -q 'SystemExtensions.framework'; then
+            linked=$(otool -L "$app/Contents/MacOS/keylatch-app")
+            if grep -q 'SystemExtensions.framework' <<<"$linked"; then
               echo "::error::the app links the system extension activation although the extension is left out of this build"
               exit 1
             fi
@@ -403,7 +489,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
+            librsvg2-dev libxdo-dev libssl-dev patchelf file rpm
       - uses: ./.github/actions/desktop-setup
         with:
           version: ${{ inputs.version }}
@@ -411,17 +497,28 @@ jobs:
         run: bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu "${{ inputs.version }}"
       - name: build the AppImage, .deb and .rpm
         # No OS signature on Linux: the cosign signature and SLSA provenance
-        # that release.yml adds are the integrity check.
-        run: cd src-tauri && cargo tauri build --ci --bundles appimage,deb,rpm
+        # that release.yml adds are the integrity check. The packages are named
+        # keylatch-desktop so they never share a name with the keylatch CLI
+        # package (the .deb and .rpm of goreleaser), which owns /usr/bin/keylatch
+        # and the broker's units; the collect step restores the Keylatch_* file names.
+        run: cd src-tauri && cargo tauri build --ci --bundles appimage,deb,rpm --config '{"productName":"keylatch-desktop"}'
       - name: check the bundled command line tool
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           b=src-tauri/target/release/bundle
-          # The .deb installs the tool as /usr/bin/keylatch.
+          # The .deb installs the tool as /usr/bin/keylatch, under a package name of its own.
           dpkg-deb -c "$b"/deb/*.deb | grep -Eq ' \./usr/bin/keylatch$' \
             || { echo "::error::the .deb does not install /usr/bin/keylatch"; exit 1; }
+          deb_name=$(dpkg-deb -f "$b"/deb/*.deb Package)
+          rpm_name=$(rpm -qp --qf '%{NAME}' "$b"/rpm/*.rpm)
+          for name in "$deb_name" "$rpm_name"; do
+            [[ "$name" != keylatch && "$name" == keylatch-desktop ]] \
+              || { echo "::error::a desktop package is named '$name', not keylatch-desktop"; exit 1; }
+          done
+          dpkg-deb -f "$b"/deb/*.deb Conflicts | grep -qw keylatch \
+            || { echo "::error::the .deb does not conflict with the keylatch package"; exit 1; }
           src-tauri/target/release/keylatch --version | grep -q "^keylatch ${VERSION#v} (" \
             || { echo "::error::the bundled keylatch does not report ${VERSION#v}"; exit 1; }
       - name: collect the installers
@@ -429,7 +526,10 @@ jobs:
           set -euo pipefail
           mkdir -p out
           b=src-tauri/target/release/bundle
-          cp "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm out/
+          for f in "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm; do
+            name=$(basename "$f")
+            cp "$f" "out/${name/#keylatch-desktop/Keylatch}"
+          done
           ls -l out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

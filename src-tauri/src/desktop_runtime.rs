@@ -278,7 +278,26 @@ pub fn start<R: Runtime + 'static>(
                             break;
                         }
                         let target = crate::session::bootstrap_url(&connection.base).unwrap();
-                        host.set_port(target.port().unwrap());
+                        let port = target.port().unwrap();
+                        host.set_port(port);
+                        crate::webview::grant_sidecar_origin(
+                            &app,
+                            "keylatch-cli-install",
+                            port,
+                            "allow-cli-install",
+                        );
+                        crate::webview::grant_sidecar_origin(
+                            &app,
+                            "keylatch-sysext-status",
+                            port,
+                            "allow-sysext-status",
+                        );
+                        crate::webview::grant_sidecar_origin(
+                            &app,
+                            "keylatch-sysext-activate",
+                            port,
+                            "allow-sysext-activate",
+                        );
                         *active.lock().unwrap() = Some(connection.clone());
                         failures = 0;
                         let navigate_app = app.clone();
