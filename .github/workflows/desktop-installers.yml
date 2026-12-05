@@ -283,9 +283,23 @@ jobs:
       - name: check what the app holds of the Endpoint Security extension
         env:
           EMBED: ${{ steps.es.outputs.embed }}
+          SIGN: ${{ steps.apple.outputs.sign }}
         run: |
           set -euo pipefail
           app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
+          if [[ "$SIGN" == "true" ]]; then
+            # Whoever signed them, the sidecars must hold neither the install
+            # right nor the team identifiers, which belong to the app and its
+            # profile alone. Output goes to a variable first so grep -q cannot
+            # fail the step by closing a pipe.
+            for bin in keylatchd keylatch; do
+              held=$(codesign --display --entitlements - "$app/Contents/MacOS/$bin" 2>&1)
+              if grep -Eq 'system-extension\.install|application-identifier|team-identifier' <<<"$held"; then
+                echo "::error::$bin carries entitlements that belong to the app alone"
+                exit 1
+              fi
+            done
+          fi
           ext="$app/Contents/Library/SystemExtensions/com.keylatch.app.endpointsecurity.systemextension"
           if [[ "$EMBED" == "true" ]]; then
             [[ -d "$ext" ]] || { echo "::error::the app does not carry the Endpoint Security extension"; exit 1; }
@@ -301,15 +315,6 @@ jobs:
             linked=$(otool -L "$app/Contents/MacOS/keylatch-app")
             grep -q 'SystemExtensions.framework' <<<"$linked" \
               || { echo "::error::the app does not link the system extension activation"; exit 1; }
-            # The sidecars must hold neither the install right nor the team
-            # identifiers, which belong to the app and its profile alone.
-            for bin in keylatchd keylatch; do
-              held=$(codesign --display --entitlements - "$app/Contents/MacOS/$bin" 2>&1)
-              if grep -Eq 'system-extension\.install|application-identifier|team-identifier' <<<"$held"; then
-                echo "::error::$bin carries entitlements that belong to the app alone"
-                exit 1
-              fi
-            done
           else
             # Nothing of the extension may ship: no bundle, no activation code
             # in the shell and no extension profile.

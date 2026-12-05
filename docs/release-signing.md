@@ -99,9 +99,9 @@ The desktop app can carry a system extension that follows every process start
 and exit on the Mac, so the broker can tell which processes an agent harness
 started even when a child detaches from its parent. Apple grants the Endpoint
 Security entitlement per team on request. Until it is granted nothing here is
-needed, and nothing is lost: the extension is built and unit-tested on every
-run of `desktop-installers.yml` (the `endpoint-security` job, unsigned) but
-stays out of the app, the desktop shell does not link the code that installs it
+needed, and nothing is lost: the extension is built and unit-tested in CI on
+every run of `desktop-installers.yml` (the `endpoint-security` job, unsigned)
+but is not shipped in this release. It stays out of the app, the desktop shell does not link the code that installs it
 and the broker reads public process ancestry.
 
 Add these environment secrets to `desktop-signing` once Apple grants the

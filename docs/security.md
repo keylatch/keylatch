@@ -50,7 +50,7 @@ the model.
   the agent has one of your long-lived processes start (Terminal, `tmux`) counts as yours. Windows uses a job
   object the broker creates that the agent cannot leave; a process started through WMI, Task Scheduler or
   COM lies outside it and counts as `host`. Classification never grants what presence protects. No macOS
-  Endpoint Security client ships in this release.
+  Endpoint Security client ships in this release: the extension is built and tested in CI but not shipped.
 - **Presence.** Only the OS prompt is a boundary against a determined same-user agent: polkit
   authentication on Linux, the Authorization Services dialog (password or Touch ID) on macOS, Windows Hello
   or the secure-desktop password on Windows. Where polkit is not installed, the in-user terminal check is
