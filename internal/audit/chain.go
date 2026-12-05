@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -32,19 +33,22 @@ type ChainReport struct {
 // salt is the chain seed (see ChainSeed) the log was written with. olderDEKs
 // open events sealed before the DEK changed.
 func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte) (ChainReport, error) {
-	chainMACKey := DeriveChainMACKey(salt)
-
 	f, err := os.Open(path)
 	if err != nil {
 		return ChainReport{}, fmt.Errorf("audit: open log: %w", err)
 	}
 	defer f.Close() //nolint:errcheck // defer close, error non-actionable after file is opened for reading
+	return verifyChain(f, path, salt, auditDEK, olderDEKs)
+}
 
+// verifyChain is VerifyChain over r, the contents of the log at path.
+func verifyChain(r io.Reader, path string, salt []byte, auditDEK []byte, olderDEKs [][]byte) (ChainReport, error) {
+	chainMACKey := DeriveChainMACKey(salt)
 	report := ChainReport{}
 	var prevComputedHMAC string
 	var prevSeq int64
 
-	scanner := newLineScanner(f)
+	scanner := newLineScanner(r)
 	lineNum := 0
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -141,6 +145,9 @@ func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte)
 		// Advance chain state.
 		prevComputedHMAC = audithmac.Of(chainMACKey, lineBytes)
 		prevSeq = hdr.Seq
+	}
+	if err := scanner.Err(); err != nil {
+		return ChainReport{}, fmt.Errorf("audit: read log: %w", err)
 	}
 
 	return report, nil

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,36 +137,26 @@ func (o SinceOpts) Match(e Event) bool {
 	return o.Outcome == "" || e.Outcome == o.Outcome
 }
 
-// Scan reads all events from the audit log that match opts. The log file is
-// read from the beginning. DEK must be present in the Logger for decryption.
-// Returns the matching events in chronological order.
+// Scan reads all events from the audit log that match opts, oldest first. It
+// reads without holding the logger's lock (see readLog), so a long scan never
+// delays a write; events appended after it started are not included.
 func (l *Logger) Scan(opts SinceOpts) ([]Event, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if _, err := l.file.Seek(0, 0 /* io.SeekStart */); err != nil {
-		return nil, err
-	}
-	defer func() {
-		_, _ = l.file.Seek(0, 2 /* io.SeekEnd */)
-	}()
-
 	var results []Event
-	scanner := newLineScanner(l.file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
+	err := l.readLog(func(r io.Reader, snap readSnapshot) error {
+		scanner := newLineScanner(r)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				continue
+			}
+			if e, ok := decodeAuditLine(line, snap.keys); ok && opts.Match(e) {
+				results = append(results, e)
+			}
 		}
-		e, ok := decodeAuditLine(line, l.keys())
-		if !ok {
-			continue
-		}
-
-		if !opts.Match(e) {
-			continue
-		}
-		results = append(results, e)
+		return scanner.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
 	return results, nil
 }
