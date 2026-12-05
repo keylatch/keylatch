@@ -8,13 +8,15 @@ import { api } from '@/lib/api'
 import { Loading, ErrorState } from '@/components/state'
 import type { OnboardingErrorCopy } from '@/lib/types'
 import { OnboardingError } from './OnboardingError'
-import { readOnboardingError } from './onboarding'
+import { readOnboardingError, ui } from './onboarding'
 import { StepShell, type StepProps } from './StepShell'
 
 interface Field {
   name: string
   label?: string
   required: boolean
+  /** False for a field that holds no secret, which is kept after a failed attempt. */
+  secret?: boolean
 }
 
 interface Provider {
@@ -65,7 +67,8 @@ export function StepConnect(props: StepProps) {
       setError(readOnboardingError(e))
     } finally {
       // The key has left the page, or never made it: either way it is not kept in state.
-      setValues({})
+      // A field that holds no secret stays, so a retry does not ask for it again.
+      setValues((v) => Object.fromEntries((selected.fields ?? []).filter((f) => f.secret === false && v[f.name]).map((f) => [f.name, v[f.name]])))
       setBusy(false)
     }
   }
@@ -99,16 +102,19 @@ export function StepConnect(props: StepProps) {
                 id={`field-${field.name}`}
                 type="password"
                 autoComplete="new-password"
+                required={field.required}
+                aria-required={field.required}
                 autoFocus={i === 0}
                 value={values[field.name] ?? ''}
                 onChange={(e) => setValues((v) => ({ ...v, [field.name]: e.target.value }))}
               />
             </div>
           ))}
+          <p className="text-xs text-muted-foreground">{ui('connect_ref')}</p>
           {error && <OnboardingError error={error} />}
           <div className="flex gap-2">
             <Button type="submit" disabled={!ready || busy}>
-              {busy ? 'Verifying…' : 'Connect'}
+              {busy ? ui('connect_busy') : ui('connect_go')}
             </Button>
             <Button
               type="button"
@@ -119,7 +125,7 @@ export function StepConnect(props: StepProps) {
                 setError(null)
               }}
             >
-              Choose another provider
+              {ui('connect_pick')}
             </Button>
           </div>
         </form>
@@ -132,15 +138,15 @@ export function StepConnect(props: StepProps) {
       <div className="space-y-4">
         <Input
           type="search"
-          placeholder="Search providers…"
-          aria-label="Search providers"
+          placeholder={ui('connect_hint')}
+          aria-label={ui('connect_find')}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         {searchError && (
           <ErrorState
             error={searchError.error}
-            what="Could not search the providers"
+            what={ui('connect_err')}
             onRetry={() => {
               setSearchError(null)
               setResults(null)
@@ -148,9 +154,9 @@ export function StepConnect(props: StepProps) {
             }}
           />
         )}
-        {!results && !searchError && <Loading label="Loading providers" inline />}
+        {!results && !searchError && <Loading label={ui('connect_load')} inline />}
         {results && !searchError && (
-          <ul className="flex flex-col gap-1.5" aria-label="Providers">
+          <ul className="flex flex-col gap-1.5" aria-label={ui('connect_list')}>
             {results.map((p) => (
               <li key={p.slug}>
                 <button
@@ -166,11 +172,11 @@ export function StepConnect(props: StepProps) {
                 </button>
               </li>
             ))}
-            {results.length === 0 && <li className="py-3 text-center text-sm text-muted-foreground">No providers found</li>}
+            {results.length === 0 && <li className="py-3 text-center text-sm text-muted-foreground">{ui('connect_none')}</li>}
           </ul>
         )}
         <Button type="button" variant="outline" onClick={props.onSkip}>
-          Skip for now
+          {ui('skip')}
         </Button>
       </div>
     </StepShell>

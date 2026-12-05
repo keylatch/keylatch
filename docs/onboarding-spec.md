@@ -123,6 +123,7 @@ A build without the list, such as a development build, does not suggest the desk
 
 | Code | Message | Next command |
 |---|---|---|
+| admin_required | This change needs an admin session. Run setup yourself in a terminal instead. | keylatch setup |
 | agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |

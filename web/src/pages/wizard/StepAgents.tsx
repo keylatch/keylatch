@@ -5,7 +5,7 @@ import { Loading, ErrorState } from '@/components/state'
 import { useRequest } from '@/lib/useRequest'
 import type { OnboardingErrorCopy } from '@/lib/types'
 import { OnboardingError } from './OnboardingError'
-import { readOnboardingError } from './onboarding'
+import { readOnboardingError, ui } from './onboarding'
 import { StepShell, type StepProps } from './StepShell'
 
 interface Agent {
@@ -51,8 +51,8 @@ export function StepAgents(props: StepProps) {
 
   return (
     <StepShell {...props}>
-      {list.status === 'loading' && <Loading label="Looking for agents" inline />}
-      {list.status === 'error' && <ErrorState error={list.error} what="Could not look for agents" onRetry={list.reload} />}
+      {list.status === 'loading' && <Loading label={ui('agents_load')} inline />}
+      {list.status === 'error' && <ErrorState error={list.error} what={ui('agents_error')} onRetry={list.reload} />}
       {list.status === 'ready' && (
         <div className="space-y-4">
           <fieldset className="space-y-2">
@@ -68,13 +68,13 @@ export function StepAgents(props: StepProps) {
                   }}
                 />
                 <span className="flex-1 text-sm font-medium text-foreground">{a.name}</span>
-                <span className="text-xs text-muted-foreground">{a.installed ? 'Set up' : a.present ? 'Found' : 'Not found'}</span>
+                <span className="text-xs text-muted-foreground">{a.installed ? ui('agents_done') : a.present ? ui('agents_found') : ui('agents_none')}</span>
               </label>
             ))}
           </fieldset>
 
           {review && (
-            <div className="space-y-2" aria-label="Changes to review">
+            <div className="space-y-2" aria-label={ui('agents_diffs')}>
               {review.map((r) => (
                 <div key={r.id} className="space-y-1">
                   <p className="text-sm font-medium text-foreground">{agents.find((a) => a.id === r.id)?.name ?? r.id}</p>
@@ -85,7 +85,7 @@ export function StepAgents(props: StepProps) {
                       </pre>
                     ))
                   ) : (
-                    <p className="text-xs text-muted-foreground">Already set up. Nothing to change.</p>
+                    <p className="text-xs text-muted-foreground">{ui('agents_same')}</p>
                   )}
                 </div>
               ))}
@@ -96,15 +96,15 @@ export function StepAgents(props: StepProps) {
           <div className="flex gap-2">
             {review ? (
               <Button type="button" disabled={busy} onClick={() => void send(false)}>
-                {busy ? 'Setting up…' : 'Apply these changes'}
+                {busy ? ui('working') : ui('agents_apply')}
               </Button>
             ) : (
               <Button type="button" disabled={busy || ids.length === 0} onClick={() => void send(true)}>
-                {busy ? 'Checking…' : 'Review changes'}
+                {busy ? ui('agents_check') : ui('agents_review')}
               </Button>
             )}
             <Button type="button" variant="outline" disabled={busy} onClick={props.onSkip}>
-              Skip for now
+              {ui('skip')}
             </Button>
           </div>
         </div>
