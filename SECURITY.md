@@ -1,110 +1,93 @@
 # Security Policy
 
+0.1.0 is a public testing release. 0.1.0 was reviewed by an automated security audit (an AI security-auditor agent), not by an independent security firm. Read [Known limitations](docs/known-limitations.md) before you rely on it.
+
 ## What Keylatch protects, and what it does not
 
-Keylatch runs in one of two modes, and `keylatch doctor` says which.
+**With the system broker** (`keylatch setup broker`, then `keylatch broker adopt`; Linux with systemd, macOS and Windows), `keylatchd` runs under its own operating-system account. It holds the key hierarchy, the secret store, the policy and the audit log. A process running as you cannot read them, forge gateway tokens or rewrite the audit chain, and an agent gets capabilities, never keys. Privileged changes need a proof of presence that the broker verifies itself. A compromised broker and root on the host are outside what it defends.
 
-**In-user mode** keeps keys out of model context and out of casual agent reach: the vault, its
-key-encryption key and the audit log live under your own user account. The agent exfiltration guard,
-the LLM-session checks and the policy make direct access by an agent hard and visible. They are
-**not a security boundary**: an agent that runs as you can still read files you own, use credentials
-your shell exports, and call the tools your shell can call.
+**Without the broker** (in-user mode), the vault, its key and the audit log live under your own account. The agent guard, the session checks and the policy make direct access by an agent hard and visible, but they are not a security boundary: a process that runs as you can still read files you own, use credentials your shell exports and read an unlocked OS keychain.
 
-**Broker mode** (Linux with systemd; `sudo keylatch setup broker`, then `keylatch broker adopt`) runs
-`keylatchd` under its own OS user. It holds the key hierarchy, the secret store, the policy and the audit
-log; your account, and so an agent running as you, cannot read them. Privileged changes need a proof of
-presence the daemon verifies itself, and an agent gets capabilities, never keys. A compromised daemon and
-root on the host are outside what it defends. See [docs/guides/broker-linux.md](docs/guides/broker-linux.md).
+`keylatch doctor` says which applies. [Residual risk](docs/security/residual-risk.md) states what each choice leaves open, and the [threat model](docs/security/threat-model.md) describes the attackers and the protection each mode gives.
 
-[docs/security/threat-model.md](docs/security/threat-model.md) states the protection each mode gives and
-the risks that remain.
-
-## Reporting a Vulnerability
-
-If you discover a security vulnerability in Keylatch, please report it privately.
-
-**Do not open a public GitHub issue for security vulnerabilities.**
-
-### Preferred contact
-
-- **Email**: security@keylatch.dev *(no PGP key is published yet; unencrypted reports are accepted)*
-- **GitHub**: Open a [private security advisory](https://github.com/keylatch/keylatch/security/advisories/new) for confidential disclosure
-
-### What to include
-
-- A clear description of the vulnerability and its impact
-- Steps to reproduce (proof-of-concept code or commands)
-- The version(s) affected
-- Any mitigations you have identified
-
-We acknowledge receipt within 2 business days and aim to provide a patch timeline within 7 days.
-
-## Supported Versions
+## Supported versions
 
 | Version | Supported |
 |---------|-----------|
-| The latest minor release | Yes |
-| The previous minor release | Yes (security fixes only) |
+| 0.1.x | Yes |
 | Anything older | No |
 
-## Artifact Signing
+## Reporting a vulnerability
 
-Releases built by the current release workflow are published only after every CLI archive
-(`keylatch_<version>_<os>_<arch>.tar.gz`, or `.zip` on Windows), the checksums file
-(`keylatch-<version>_checksums.txt`), both SBOMs and the release manifest carry a keyless
-[cosign](https://docs.sigstore.dev/cosign/overview/) signature and certificate, and SLSA
-provenance covers every archive. Homebrew and Scoop are updated only after that.
+Report vulnerabilities privately through GitHub private vulnerability reporting: open the **Security** tab of the repository and choose **Report a vulnerability**, or go to <https://github.com/keylatch/keylatch/security/advisories/new>.
 
-Not every past release meets this bar. **v0.9.7 was published with no signatures, SBOMs or
-provenance**; see the [v0.9.7 advisory](docs/security/advisory-v0.9.7-unsigned-release.md).
-[Verifying releases](docs/verifying-releases.md) lists what each release carries and how to
-verify it. To check the checksums file of a version (without the leading `v`):
+**Do not open a public issue or discussion for a security vulnerability.**
+
+Include:
+
+- a clear description of the vulnerability and its impact;
+- steps to reproduce (commands or proof-of-concept code);
+- the version and operating system affected;
+- any mitigation you have found.
+
+### Response targets
+
+| Step | Target |
+|------|--------|
+| Acknowledge your report | 2 business days |
+| Share an assessment and a timeline for a fix | 7 days |
+| Release a fix for a confirmed critical or high issue | as soon as it is verified; we keep you informed until then |
+
+We coordinate the disclosure date with you and credit you in the advisory if you wish.
+
+### Advisories only
+
+Security fixes are announced as GitHub security advisories on the repository. There is no mailing list and no other channel. Ordinary bugs and questions go to GitHub Issues.
+
+### Safe harbour
+
+We will not pursue or support legal action against you for good-faith security research on Keylatch that follows this policy: you test only against your own installations and accounts, you do not access or keep other people's data, you do not degrade services you do not own, and you give us a reasonable time to fix an issue before you disclose it.
+
+## Scope
+
+In scope:
+
+- credential exfiltration through any output channel (standard output, standard error, logs, temporary files, the audit log);
+- bypassing the agent guards, the session checks, the policy or the approval and presence checks;
+- vaults: authentication bypass, or a value read without the check that should guard it;
+- canary leakage;
+- injection of commands through provider templates;
+- the broker, its helpers and its sockets: privilege escalation, or reading its state as another user;
+- the release artifacts: a signature, checksum or provenance that does not verify.
+
+Out of scope:
+
+- vulnerabilities in third-party vaults and tools (report them to their authors);
+- issues that need physical access to the machine, or root on it;
+- social engineering;
+- a process that runs as your own user reading files you own while Keylatch runs without the broker, which is a documented limit.
+
+## Verifying releases
+
+Every CLI archive, the checksums file and the SBOMs carry a keyless [cosign](https://docs.sigstore.dev/cosign/overview/) signature, and SLSA provenance covers every archive. [Verifying releases](docs/verifying-releases.md) lists what a release carries and how to check it. To check the checksums file of a release (the version without its leading `v`):
 
 ```bash
-VERSION=0.1.0
+VERSION=<version>
 cosign verify-blob \
   --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --certificate "keylatch-${VERSION}_checksums.txt.pem" \
   --signature "keylatch-${VERSION}_checksums.txt.sig" \
   "keylatch-${VERSION}_checksums.txt"
-```
-
-Then check the archive against the verified checksums file:
-
-```bash
-VERSION=0.1.0
 sha256sum --check --ignore-missing "keylatch-${VERSION}_checksums.txt"
 ```
 
-## Security Advisories
-
-- [v0.9.7 published without signatures, SBOMs or provenance](docs/security/advisory-v0.9.7-unsigned-release.md)
+The macOS and Windows builds are not code-signed in this release; see [Known limitations](docs/known-limitations.md).
 
 ## Cipher suite
 
-Keylatch encrypts with `xchacha20-poly1305`. `keylatch doctor --json` reports the active
-`cipher_suite`. A FIPS-validated build is not available.
+Keylatch encrypts with `xchacha20-poly1305`. `keylatch doctor --json` reports the active `cipher_suite`. A FIPS-validated build is not available.
 
-## Provider Registry Signing
+## Provider templates
 
-Provider template bundles shipped inside the binary are covered by the release signature. Bundles
-are not signed separately.
-
-## Scope
-
-The following are in scope for security reports:
-
-- Credential exfiltration via any output channel (stdout, stderr, logs, temp files)
-- Bypassing the agent guards or the LLM-session checks (exit code 2)
-- Backend authentication bypass
-- Canary token leakage
-- Injection of arbitrary commands via provider templates
-
-The following are out of scope:
-
-- Vulnerabilities in third-party credential backends (report to them directly)
-- Issues requiring physical access to the machine
-- Social engineering attacks
-- An agent that runs as your own user reading files you own while Keylatch runs in in-user mode,
-  which is a documented limit unless the broker holds the keys outside your account
+Provider template bundles shipped inside the binary are covered by the release signature. Bundles are not signed separately.
