@@ -613,6 +613,27 @@ func TestSubstitutionRefusedOnceTheAuditLogFailsAfterTheFirst(t *testing.T) {
 	}
 }
 
+func TestAuditIsCheckedBeforeTheCredentialIsReadOrAUseIsSpent(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *OpenRequest) { c.MaxUses = 1 })
+	h.audit.mu.Lock()
+	h.audit.fail = true
+	h.audit.mu.Unlock()
+	c := h.client(false)
+	hdr := map[string]string{"Authorization": "Bearer " + h.placeholder()}
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("got %d", resp.StatusCode)
+	}
+	if h.res.calls != 0 {
+		t.Fatalf("the store was read %d times for a request the log could not record", h.res.calls)
+	}
+	h.audit.mu.Lock()
+	h.audit.fail = false
+	h.audit.mu.Unlock()
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the refused request spent the only use: %d", resp.StatusCode)
+	}
+}
+
 func TestManagerRequiresResolverAndAudit(t *testing.T) {
 	if _, err := NewManager(Config{Audit: &memAudit{}}); !errors.Is(err, errNoResolver) {
 		t.Errorf("no resolver: %v", err)

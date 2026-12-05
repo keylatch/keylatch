@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -616,6 +617,11 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 
 	real := map[string]string{}
 	if !p.empty() {
+		// Before a use is spent or the store is read; announce checks again.
+		if err := audit.Ready(s.cfg.Audit); err != nil {
+			s.refuseAudit(w, host, err)
+			return
+		}
 		if err := s.consume(p.entries()); err != nil {
 			status, outcome := http.StatusForbidden, OutcomeExpired
 			if errors.Is(err, errExhausted) {
@@ -635,8 +641,7 @@ func (s *Session) request(w http.ResponseWriter, r *http.Request, host, port str
 			real[e.field] = v
 		}
 		if err := s.announce(host, p); err != nil {
-			writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "keylatch: the audit log is not writable")
-			s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "audit_unavailable"})
+			s.refuseAudit(w, host, err)
 			return
 		}
 	}
@@ -713,6 +718,13 @@ func (s *Session) resolve(ctx context.Context, field string) (string, error) {
 	return v, nil
 }
 
+// refuseAudit answers a substitution that cannot be recorded.
+func (s *Session) refuseAudit(w http.ResponseWriter, host string, err error) {
+	slog.Error("placeholder session refused a substitution: the audit log is not available", "error", err)
+	writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "keylatch: the audit log is not writable")
+	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusServiceUnavailable, Outcome: OutcomeRefused, Reason: "audit_unavailable"})
+}
+
 // announce refuses a substitution while the audit log cannot record, and
 // records the first substitution toward each host.
 func (s *Session) announce(host string, p *plan) error {
@@ -725,7 +737,6 @@ func (s *Session) announce(host string, p *plan) error {
 		key := host + "\x00" + e.field
 		s.mu.Lock()
 		first := !s.announced[key]
-		s.announced[key] = true
 		s.mu.Unlock()
 		if !first {
 			continue
@@ -735,6 +746,9 @@ func (s *Session) announce(host string, p *plan) error {
 		}}); err != nil {
 			return err
 		}
+		s.mu.Lock()
+		s.announced[key] = true
+		s.mu.Unlock()
 	}
 	return nil
 }
