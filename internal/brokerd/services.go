@@ -462,6 +462,8 @@ func (a *admin) unitDrift(ctx context.Context, e Enrollment, u unitRecord) strin
 		return "the unit cannot be inspected: " + err.Error()
 	case info.Transient && !e.AllowTransient:
 		return "the unit is transient"
+	case info.BinarySHA256 != u.BinarySHA256 || info.BinaryPath != u.BinaryPath:
+		return "the program it runs (" + u.BinaryPath + ") changed or was not pinned when the unit was enrolled; enroll the unit again"
 	case info.SHA256 != u.SHA256:
 		return "the unit file or a drop-in changed"
 	case info.ExecStart != u.ExecStart:

@@ -4,6 +4,7 @@ package brokerd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +21,8 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/registry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var svcCanary = "canary" + "-service-" + "c4d1"
@@ -341,6 +344,7 @@ func TestSystemctlInspector(t *testing.T) {
 			}
 			return nil, os.ErrNotExist
 		},
+		hashProgram: func(string) (string, error) { return "00ff", nil },
 	}
 	info, err := in.Inspect(context.Background(), "system", 1000, "app.service")
 	if err != nil || info.Transient || info.FragmentPath != "/etc/app.service" || len(info.DropIns) != 1 || info.SHA256 == "" || !strings.Contains(info.ExecStart, "/bin/app") {
@@ -552,3 +556,63 @@ func TestServiceStoreKeepsTheOtherUnitsWhenAsked(t *testing.T) {
 		t.Fatalf("units replaced = %v, want b.service alone", got)
 	}
 }
+
+func TestSystemctlInspectorPinsTheProgramTheUnitRuns(t *testing.T) {
+	prog := filepath.Join(t.TempDir(), "app")
+	require.NoError(t, os.WriteFile(prog, []byte("program v1"), 0o755))
+	in := systemctlInspector{
+		run: func(context.Context, ...string) ([]byte, error) {
+			return []byte("Transient=no\nFragmentPath=/etc/app.service\nExecStart={ path=" + prog + " ; argv[]=" + prog + " --serve ; ignore_errors=no }\n"), nil
+		},
+		readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+	}
+	first, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	assert.Equal(t, prog, first.BinaryPath)
+	assert.Equal(t, hex.EncodeToString(sha256Of("program v1")), first.BinarySHA256)
+
+	require.NoError(t, os.WriteFile(prog, []byte("program v2"), 0o755))
+	second, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	assert.NotEqual(t, first.BinarySHA256, second.BinarySHA256)
+	assert.NotEqual(t, first.SHA256, second.SHA256, "the unit digest covers the program")
+
+	require.NoError(t, os.Remove(prog))
+	_, err = in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.Error(t, err, "a program that cannot be read is not enrolled")
+
+	// A link at the program's own name is followed to the file it names, once.
+	real := filepath.Join(t.TempDir(), "real")
+	require.NoError(t, os.WriteFile(real, []byte("program v1"), 0o755))
+	if err := os.Symlink(real, prog); err == nil {
+		linked, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+		require.NoError(t, err)
+		assert.Equal(t, first.BinarySHA256, linked.BinarySHA256)
+	}
+}
+
+func TestServiceDeniedWhenTheProgramItRunsChanged(t *testing.T) {
+	r := newSvcRig(t)
+	pinned := r.units.info["app.service"]
+	pinned.BinaryPath, pinned.BinarySHA256 = "/usr/bin/app", strings.Repeat("c3", 32)
+	r.units.info["app.service"] = pinned
+	cap := r.enroll(t, nil).Service.Capability
+	if resp := r.release(t, 1000, "/system.slice/app.service", cap, host); !resp.OK {
+		t.Fatalf("the unit as enrolled was refused: %+v", resp)
+	}
+	swapped := pinned
+	swapped.BinarySHA256 = strings.Repeat("d4", 32)
+	r.units.info["app.service"] = swapped
+	resp := r.release(t, 1000, "/system.slice/app.service", cap, host)
+	if resp.OK {
+		t.Fatal("a unit whose program was replaced received the secret")
+	}
+	ev, ok := r.h.rec.last(audit.ActionSecurityBlock)
+	require.True(t, ok, "the refusal is audited")
+	assert.Contains(t, fmt.Sprint(ev.Extra), "the program it runs")
+	list := r.h.send(t, r.uid, brokerapi.Request{Op: brokerapi.OpServiceList, Service: &brokerapi.ServiceRequest{}})
+	require.True(t, list.OK)
+	assert.True(t, list.Service.Services[0].Changed)
+}
+
+func sha256Of(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
