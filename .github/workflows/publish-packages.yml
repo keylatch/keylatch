@@ -34,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Signed, published release tag (for example v0.9.5)
+        description: Signed, published release tag (for example v0.1.0)
         required: true
         type: string
       winget-only:

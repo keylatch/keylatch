@@ -17,23 +17,23 @@ published.
 
 If any of them is missing, the release stays a draft, and Homebrew and Scoop are not updated.
 
-## What each release carries
-
-Older releases were not all built this way. Check the table before relying on a signature.
-
-| Release | Archive and checksums signatures | SBOM | SLSA provenance | Notes |
-|---|---|---|---|---|
-| v0.9.7 | **none at publication** | **none at publication** | **none** | Signatures made in the release run were not attached. Check the release page and the [v0.9.7 advisory](security/advisory-v0.9.7-unsigned-release.md) |
-| v0.9.5 | yes | CycloneDX signed, SPDX unsigned | yes | Linux desktop bundles signed; manifest signature has no certificate |
-| v0.9.4 | yes (no `.pem` files) | CycloneDX signed, SPDX unsigned | yes | Verify with the certificate from the Rekor entry |
-| v0.9.3 | yes (no `.pem` files) | CycloneDX signed, SPDX unsigned | yes | |
-| v0.9.3-alpha.2 | yes (no `.pem` files) | CycloneDX signed, SPDX unsigned | yes | Pre-release |
-| v0.9.2 | **none** | **none** | yes | Checksums and provenance only |
-| v0.9.1 | **none** | **none** | **none** | Checksums only |
-| v0.9.0 | yes | CycloneDX signed, SPDX unsigned | **none** | Desktop installers unsigned |
-
 A release without signatures gives you integrity (the checksum matches) but not origin (that the
-Keylatch pipeline built it). Prefer the newest release that has all three columns.
+Keylatch pipeline built it). Every release from v0.1.0 on carries all three. If a release you
+download lacks one, do not use it.
+
+## Installing over an earlier 0.9 install
+
+Homebrew, Scoop and winget compare version numbers, and 0.1.0 is lower than 0.9.x, so
+`brew upgrade`, `scoop update` and `winget upgrade` report that nothing is newer. Remove the old
+install first, then install again:
+
+```bash
+brew uninstall keylatch && brew install keylatch
+scoop uninstall keylatch; scoop install keylatch
+winget uninstall Keylatch.Keylatch; winget install Keylatch.Keylatch
+```
+
+A downloaded archive replaces the old binaries directly.
 
 ## Installing cosign
 
@@ -82,8 +82,8 @@ Expected output: `Verified OK`. A valid signature on the checksums file plus a m
 from step 1 verifies the archive. Each archive also has its own `.sig` and `.pem`.
 
 The identity is `release.yml` at a version tag for releases built by the release workflow. It is
-`attest-release.yml` on `main` for an older release that was published unsigned and later
-rebuilt reproducibly from its tag and signed.
+`attest-release.yml` on `main` for a release that was published unsigned and later rebuilt
+reproducibly from its tag and signed.
 
 ### Step 3: Verify the SLSA provenance
 
