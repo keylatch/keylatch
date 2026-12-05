@@ -502,11 +502,21 @@ func (c *clientWriter) flush() error {
 	})
 }
 
-// streamEndReason names how a stream ended, for the audit event.
+// What ended a stream first.
+const (
+	streamRunning int32 = iota
+	streamFinished
+	streamIdleCut
+	streamDurationCut
+)
+
+// streamEndReason names how a stream ended, for the audit event. A limit that
+// fired wins over a clean end, because the upstream may have closed its
+// response only because the limit cancelled it.
 func streamEndReason(err error, idleHit, durationHit, clientGone bool) string {
 	var cw *clientWriteError
 	switch {
-	case err == nil:
+	case err == nil && !durationHit && !idleHit:
 		return "ok"
 	case errors.As(err, &cw):
 		if errors.Is(err, os.ErrDeadlineExceeded) {
@@ -537,16 +547,21 @@ func (s *Server) streamResponse(w http.ResponseWriter, clientCtx context.Context
 	start time.Time,
 ) (audit.Outcome, bool) {
 	lim := s.streamLimits()
-	var idleHit, durationHit atomic.Bool
-	idleTimer := time.AfterFunc(lim.idle, func() {
-		idleHit.Store(true)
-		cancelUpstream()
-	})
+	// end records what ended the stream first. A limit that fires cancels the
+	// upstream, and an upstream can answer that by closing its response
+	// cleanly, so the relay's own result cannot tell a cut-short stream from a
+	// finished one: whichever claims end first decides.
+	var end atomic.Int32
+	limit := func(why int32) func() {
+		return func() {
+			if end.CompareAndSwap(streamRunning, why) {
+				cancelUpstream()
+			}
+		}
+	}
+	idleTimer := time.AfterFunc(lim.idle, limit(streamIdleCut))
 	defer idleTimer.Stop()
-	durationTimer := time.AfterFunc(lim.maxTime, func() {
-		durationHit.Store(true)
-		cancelUpstream()
-	})
+	durationTimer := time.AfterFunc(lim.maxTime, limit(streamDurationCut))
 	defer durationTimer.Stop()
 
 	plain, err := decodeStream(resp.Header.Get("Content-Encoding"), &idleReader{r: resp.Body, timer: idleTimer, idle: lim.idle})
@@ -584,7 +599,9 @@ func (s *Server) streamResponse(w http.ResponseWriter, clientCtx context.Context
 		untrustedSource: rt.UntrustedContentSource,
 	})
 
-	reason := streamEndReason(err, idleHit.Load(), durationHit.Load(), clientCtx.Err() != nil)
+	end.CompareAndSwap(streamRunning, streamFinished)
+	cut := end.Load()
+	reason := streamEndReason(err, cut == streamIdleCut, cut == streamDurationCut, clientCtx.Err() != nil)
 	outcome := audit.OutcomeOK
 	if reason != "ok" && reason != "client_disconnect" {
 		outcome = audit.OutcomeError
