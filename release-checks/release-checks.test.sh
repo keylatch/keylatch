@@ -642,5 +642,83 @@ STUB
   expect fail "desktop install scripts lack the sysusers step" pkgs
 fi
 
+# The Apple team ID is stamped into a macOS build (the CLI, or the desktop app's
+# sidecar) only when the macOS switch is on and that build is signed: a stamp on
+# an unsigned build makes every broker install refuse. The stamping step must
+# come after the apple signing step and take the switch and its sign output.
+team_stamp_follows_signing() { # team_stamp_follows_signing WORKFLOW
+  awk '
+    function close_step() { if (stamping && !(seen_apple && gated)) bad = 1; stamping = 0; gated = 0 }
+    /^      - / { close_step() }
+    /id: apple$/ { seen_apple = 1 }
+    /build-desktop-sidecar\.sh universal-apple-darwin|onboardsys\.SigningTeamID/ { stamping = 1 }
+    /APPLE_TEAM_ID: \$\{\{ vars\.RELEASE_MACOS_SIGNED == .true. && steps\.apple\.outputs\.sign == .true. && vars\.APPLE_TEAM_ID \|\| .. \}\}/ { gated = 1 }
+    /APPLE_TEAM_ID: \$\{\{ inputs\.signing-environment/ { bad = 1 }
+    END { close_step(); exit bad }
+  ' "$1"
+}
+expect pass "desktop sidecar stamps the team only when the switch is on and the app is signed" team_stamp_follows_signing "$here/../.github/workflows/desktop-installers.yml"
+expect pass "macOS CLI stamps the team only when the switch is on and it is signed" team_stamp_follows_signing "$here/../.github/workflows/darwin-cli.yml"
+cat >"$work/early-stamp.yml" <<'EOF'
+    steps:
+      - name: build the universal sidecar
+        env:
+          APPLE_TEAM_ID: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
+        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "1.2.3"
+      - name: apple signing setup
+        id: apple
+EOF
+expect fail "a sidecar stamped before the signing decision" team_stamp_follows_signing "$work/early-stamp.yml"
+cat >"$work/no-switch.yml" <<'EOF'
+    steps:
+      - name: apple signing setup
+        id: apple
+      - name: build the universal sidecar
+        env:
+          APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
+        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "1.2.3"
+EOF
+expect fail "a stamp that ignores the macOS switch" team_stamp_follows_signing "$work/no-switch.yml"
+sidecar_needs_signed() { grep -qF -- '"${SIDECAR_SIGNED:-}" == true && -n "${APPLE_TEAM_ID:-}"' "$here/../scripts/build-desktop-sidecar.sh"; }
+expect pass "the sidecar script stamps only when told the build is signed" sidecar_needs_signed
+
+# The keylatch deb and rpm never install beside keylatch-desktop, which bundles
+# the same CLI and broker files: both formats conflict with it, the deb also
+# replaces it, and nothing makes the rpm obsolete it (nfpm writes a
+# package-level replaces as rpm Obsoletes).
+cli_package_excludes_desktop() { # cli_package_excludes_desktop GORELEASER_YML
+  awk '
+    /^  - id: keylatch-linux$/ { inblock = 1; next }
+    inblock && (/^  - id: / || /^[a-z]/) { inblock = 0 }
+    !inblock { next }
+    /^    conflicts:$/ { section = "conflicts"; next }
+    /^    overrides:$/ { section = "overrides"; next }
+    /^    replaces:$/ { pkg_replaces = 1 }
+    /^      deb:$/ && section == "overrides" { section = "deb"; next }
+    /^        replaces:$/ && section == "deb" { section = "deb-replaces"; next }
+    /^    [a-z_]+:/ { section = "" }
+    section == "conflicts" && /^      - keylatch-desktop$/ { conflicts = 1 }
+    section == "deb-replaces" && /^          - keylatch-desktop$/ { deb_replaces = 1 }
+    END { exit !(conflicts && deb_replaces && !pkg_replaces) }
+  ' "$1"
+}
+expect pass "the CLI packages conflict with keylatch-desktop, and the deb replaces it" cli_package_excludes_desktop "$here/../.goreleaser.yml"
+cat >"$work/obsoletes.yml" <<'EOF'
+nfpms:
+  - id: keylatch-linux
+    package_name: keylatch
+    conflicts:
+      - keylatch-desktop
+    replaces:
+      - keylatch-desktop
+    overrides:
+      deb:
+        replaces:
+          - keylatch-desktop
+EOF
+expect fail "a package-level replaces would make the rpm obsolete keylatch-desktop" cli_package_excludes_desktop "$work/obsoletes.yml"
+sed '/^    replaces:$/,/^      - keylatch-desktop$/d' "$work/obsoletes.yml" >"$work/no-obsoletes.yml"
+expect pass "the same block without the package-level replaces passes" cli_package_excludes_desktop "$work/no-obsoletes.yml"
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

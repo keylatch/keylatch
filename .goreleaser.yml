@@ -131,6 +131,17 @@ nfpms:
       - systemd
     recommends:
       - polkitd
+    # keylatch-desktop bundles this CLI and the same broker files, so the two
+    # are never installed together. On Debian, Conflicts plus Replaces lets apt
+    # swap one for the other. nfpm writes replaces as rpm Obsoletes, which would
+    # say this smaller package supersedes the desktop one, so rpm gets only
+    # Conflicts; keylatch-desktop's own Obsoletes: keylatch covers the swap there.
+    conflicts:
+      - keylatch-desktop
+    overrides:
+      deb:
+        replaces:
+          - keylatch-desktop
     contents:
       - src: packaging/linux/systemd/keylatchd.service
         dst: /usr/lib/systemd/system/keylatchd.service

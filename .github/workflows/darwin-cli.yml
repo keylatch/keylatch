@@ -108,8 +108,9 @@ jobs:
           MACOS_SIGNED: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
           WINDOWS_SIGNED: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' }}
           # Stamped into the build so the desktop app's broker install checks the
-          # program's signature against this team; empty for an unsigned build.
-          APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
+          # program's signature against this team; empty unless the macOS switch
+          # is on and this build is signed.
+          APPLE_TEAM_ID: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
         run: |
           set -euo pipefail
           bash scripts/sync-embedded-ui.sh
