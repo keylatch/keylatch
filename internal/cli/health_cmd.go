@@ -17,8 +17,8 @@ import (
 //
 //	HEALTHCHECK CMD ["/keylatch", "health"]
 //
-// The command name MUST be exactly "health" — a parallel packaging lane's
-// Dockerfile already references ["/keylatch","health"].
+// The command name must stay exactly "health": the container images'
+// HEALTHCHECK instruction and the Docker guide both name it.
 //
 // docker HEALTHCHECK exit code contract: 0 = healthy, 1 = unhealthy, 2 =
 // reserved by Docker. This command therefore uses the literal exit codes 0/1
