@@ -26,15 +26,33 @@ type switchAudit struct {
 	// countdown, when positive, fails the Nth Emit from now on while Ready
 	// keeps answering nil, as a log does that fails in the middle of a request.
 	countdown atomic.Int64
+	// stickyFail makes the failure of that Nth Emit permanent, as in production:
+	// afterwards Emit and Ready fail until the daemon is restarted.
+	stickyFail atomic.Bool
+	// onFail, when set, runs at the moment the Nth Emit fails, to stand in for
+	// another request that changes the store while this one is in flight.
+	onFail func()
 }
 
 func (a *switchAudit) failNth(n int64) { a.countdown.Store(n) }
+
+// failNthSticky fails the Nth Emit from now on and every Emit and Ready after.
+func (a *switchAudit) failNthSticky(n int64) {
+	a.stickyFail.Store(true)
+	a.countdown.Store(n)
+}
 
 func (a *switchAudit) Emit(ctx context.Context, e audit.Event) error {
 	if a.down.Load() {
 		return audit.ErrUnavailable
 	}
 	if a.countdown.Load() > 0 && a.countdown.Add(-1) == 0 {
+		if a.onFail != nil {
+			a.onFail()
+		}
+		if a.stickyFail.Load() {
+			a.down.Store(true)
+		}
 		return errors.New("/var/lib/keylatch/audit/audit.log: input/output error")
 	}
 	return a.recorder.Emit(ctx, e)

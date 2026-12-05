@@ -90,6 +90,50 @@ jobs:
       - run: bash contrib/agent-guards/install-scripts.test.sh
       - run: KEYLATCH_TEST_NO_JQ=1 bash contrib/agent-guards/deny-corpus.test.sh
 
+  # Whether this tag must prove the broker upgrade from the previous published
+  # pre-release. Only the project's first pre-release has nothing to upgrade
+  # from, and it is recognised by both of two things: its tag is a first
+  # pre-release (-alpha.1, -beta.1 or -rc.1), and GitHub lists no published
+  # pre-release other than this tag. Every other tag requires the upgrade, so a
+  # missing or deleted pre-release fails the release instead of passing it
+  # untested.
+  upgrade-from:
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      require: ${{ steps.decide.outputs.require }}
+    steps:
+      - name: decide whether the upgrade is required
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          prior=$(gh release list --exclude-drafts --limit 200 --json tagName,isPrerelease \
+            --jq '[.[] | select(.isPrerelease and .tagName != env.TAG)] | length')
+          require=true
+          if [[ "$prior" == 0 && "$TAG" =~ -(alpha|beta|rc)\.1$ ]]; then
+            require=false
+            echo "::notice::$TAG is the first pre-release: no published pre-release precedes it, so the broker upgrade is not required"
+          fi
+          echo "published pre-releases before $TAG: $prior; broker upgrade required: $require"
+          echo "require=$require" >>"$GITHUB_OUTPUT"
+
+  # The broker on Linux, macOS and Windows, upgraded from the previous
+  # pre-release to this build, then serving each mode and purged twice.
+  broker-platforms:
+    needs: [test, upgrade-from]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/broker-platforms.yml
+    with:
+      require_upgrade: ${{ needs.upgrade-from.outputs.require == 'true' }}
+
   # macOS binaries are built with cgo (keychain and Touch ID presence);
   # goreleaser cannot cross-compile that from Linux and picks them up through
   # scripts/release-go.sh. They are signed and notarized when
@@ -691,7 +735,7 @@ jobs:
           echo "desktop=${desktop}" >>"$GITHUB_OUTPUT"
 
   publish:
-    needs: [build-cli, sbom, release-checks, cosign-sign, manifest, published-assets, verify-darwin, provenance-subjects, provenance, container-supply-chain]
+    needs: [build-cli, sbom, release-checks, cosign-sign, manifest, published-assets, verify-darwin, provenance-subjects, provenance, container-supply-chain, broker-platforms]
     # always(): a desktop build that is not published (a switch off, or a
     # prerelease) must not block the CLI release. Every other need must still
     # succeed, and provenance-subjects fails when published installers are
@@ -705,7 +749,8 @@ jobs:
       && needs.provenance-subjects.result == 'success'
       && (needs.verify-darwin.result == 'success'
       || (vars.RELEASE_MACOS_SIGNED != 'true' && needs.verify-darwin.result == 'skipped'))
-      && needs.provenance.result == 'success' && needs.container-supply-chain.result == 'success' }}
+      && needs.provenance.result == 'success' && needs.container-supply-chain.result == 'success'
+      && needs.broker-platforms.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

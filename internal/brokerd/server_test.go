@@ -205,7 +205,8 @@ func TestSecretOperations(t *testing.T) {
 	if resp := h.send(t, 1000, badSet); resp.OK || resp.Code != brokerapi.CodeBadRequest {
 		t.Fatalf("set of a bad path = %+v", resp)
 	}
-	if h.rec.count(audit.ActionSet) != 2 || h.rec.count(audit.ActionDelete) != 1 {
+	// Each set is on record twice: its intent, then its outcome.
+	if h.rec.count(audit.ActionSet) != 4 || h.rec.count(audit.ActionDelete) != 1 {
 		t.Fatalf("audit: %d sets, %d deletes", h.rec.count(audit.ActionSet), h.rec.count(audit.ActionDelete))
 	}
 	for _, e := range h.rec.events {
