@@ -256,6 +256,24 @@ func TestHandler_SuccessInjectsCredentialAndStripsInternalHeaders(t *testing.T) 
 	}
 }
 
+// The retry key a caller sends reaches the provider, so a retried request is
+// not run twice.
+func TestHandler_ForwardsTheIdempotencyKey(t *testing.T) {
+	h := scNewHarness(t, nil)
+	req := httptest.NewRequest(http.MethodPost, scRoutePath, strings.NewReader(`{"input":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+h.mint(t, nil))
+	req.Header.Set("Idempotency-Key", "retry-1234")
+	if rr := h.do(t, req); rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if len(h.upstream) != 1 {
+		t.Fatalf("upstream calls = %d, want 1", len(h.upstream))
+	}
+	if got := h.upstream[0].Header.Get("Idempotency-Key"); got != "retry-1234" {
+		t.Errorf("upstream Idempotency-Key = %q, want it forwarded", got)
+	}
+}
+
 // An upstream that echoes the injected credential back, in a header or a
 // body, does not hand it to the caller, on a built-in route as on a custom one.
 func TestHandler_BuiltInRouteScrubsAnEchoedCredential(t *testing.T) {
