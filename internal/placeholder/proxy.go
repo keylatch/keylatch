@@ -465,7 +465,7 @@ func (s *Session) noteRedirect(from string, resp *http.Response) {
 func (s *Session) misuse(w http.ResponseWriter, host string, f finding) {
 	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeMisuse, Reason: f.where})
 	s.suspend(w, audit.Event{Action: audit.ActionPlaceholderMisuse, Outcome: audit.OutcomeDenied, Extra: map[string]any{
-		"provider": s.connection, "field": f.field, "host": host, "where": f.where, "session_id_hmac": s.id,
+		"provider": s.connection, "field": f.field, "host": host, "where": f.where, "session_id_hmac": s.auditID,
 	}}, "placeholder_misuse", "keylatch: a placeholder was sent where it is not allowed; the session is suspended")
 }
 
@@ -475,7 +475,7 @@ func (s *Session) trip(w http.ResponseWriter, host, where string) {
 	host = string(s.decoyed.Redact([]byte(host))) // the decoy may be the host name itself
 	s.note(Observation{Host: host, Authority: authorityOf(w), Status: http.StatusForbidden, Outcome: OutcomeCanary, Reason: where})
 	ev := audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
-		"connection": s.connection, "host": host, "where": where, "session_id_hmac": s.id,
+		"connection": s.connection, "host": host, "where": where, "session_id_hmac": s.auditID,
 	}}
 	if s.onCanary != nil {
 		ev = audit.Event{} // the caller that took the trip audits it

@@ -286,8 +286,8 @@ them, forge gateway tokens or rewrite the audit chain.
 
 - In `gateway`, `placeholder` and `adapter` modes the real value never enters a
   process that runs as you.
-- In `minted` mode the child holds a short-lived, scoped credential. A process
-  that reads the child can use it until it expires, within its scope.
+- Minted credentials (GitHub App, Google Cloud, Azure, OAuth refresh) reach the
+  child only as placeholders, so a process that reads the child learns no token.
 - Root or an administrator, a compromised broker and kernel bugs are outside the
   model. The broker is the trusted computing base.
 - An agent that hides is `host`, not blocked. Classification only tightens a

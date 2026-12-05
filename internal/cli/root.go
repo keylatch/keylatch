@@ -29,7 +29,6 @@ import (
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/localonly"
-	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
@@ -367,18 +366,11 @@ func newRunCmd() *cobra.Command {
 
 			pidPath := paths.GatewayPID(env)
 
-			// The support manifest gates the minted runtime: WithManifestGuard
-			// makes it unreachable when the build excludes it, so a denied or
-			// unavailable gateway can never fall back into a direct
-			// secret-injection mode.
-			supported := manifest.Current()
 			auditLog, auditCleanup, auditErr := requireAuditLogger("run")
 			if auditErr != nil {
 				return auditErr
 			}
 			defer auditCleanup()
-			drivers[string(runtime.RuntimeMinted)] = runner.WithManifestGuard(
-				runner.NewMintedDriver(mintedOpener(loadCLIConfig(c), audit.AsEmitter(auditLog))), supported, "minted")
 			dr := runner.DispatchRunner{
 				Guard:   runtimeGuard(),
 				Enforce: ciScopedEnforce(enforce.Decide),

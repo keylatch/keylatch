@@ -164,8 +164,6 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_SESSION_TICKET` | Session ticket `keylatch run --agent` passes to the harness it starts. Signed, valid for 12 hours, and bound to the launching process; a valid ticket marks every descendant as an agent session. An absent, forged or foreign ticket changes nothing. | Yes | Set by `keylatch run --agent` only |
 | `KEYLATCH_AGENT_SESSION` | Set to `1` to mark a shell as an agent session by hand. | No | Never |
 
-> **Raw-credential access.** `keylatch run` in a raw-credential mode (`minted`) fails closed (exit code 2) for every session unless `allow_unverified_session: true` is set in the operator's default `config.json`: `~/.config/keylatch/config.json` on Linux, `~/.keylatch/config.json` elsewhere, with the home directory taken from the user database rather than `$HOME`. The file must belong to you and not be writable by group or others. `KEYLATCH_CONFIG`, `KEYLATCH_CONFIG_DIR` and `XDG_CONFIG_HOME` do not apply to this setting, and no environment variable or session ticket opens the gate. The gateway, placeholder and adapter modes are never gated: the child receives only a scoped session token.
-
 ---
 
 ## Team / Policy Variables
@@ -210,12 +208,6 @@ The runtime mode identifier `KEYLATCH_RUNTIME` is **written to** the child env (
 #                   plus, when the template declares SDK routes, the SDK base URL
 #                   variable and the provider key variables (set to the session token)
 #   Stripped:       ALL other KEYLATCH_* vars
-
-# Minted mode (minted):
-#   Child receives: PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG, LC_*, TMPDIR,
-#                   the variables --extra names, the minted credential variables
-#                   the template names, KEYLATCH_RUNTIME
-#   Stripped:       everything else, including ALL other KEYLATCH_* vars
 ```
 
-This is enforced by `runtime.FilterChildEnv` in the gateway and minted drivers; the placeholder, adapter and contained runtimes are served by keylatchd, which builds the child's environment from the session it returns.
+This is enforced by `runtime.FilterChildEnv` in the gateway driver; the placeholder, adapter and contained runtimes are served by keylatchd, which builds the child's environment from the session it returns.

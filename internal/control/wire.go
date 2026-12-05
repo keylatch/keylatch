@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
@@ -105,6 +106,10 @@ const (
 	OpProxy Op = "proxy"
 	// OpEndSession revokes a placeholder session.
 	OpEndSession Op = "end_session"
+	// OpRenewSession extends the lease of a placeholder or adapter session
+	// while the run that holds it is alive. It needs the session's lease key. A session whose client stops
+	// renewing ends when its lease runs out.
+	OpRenewSession Op = "renew_session"
 	// OpCredential asks for the placeholder a git credential helper returns.
 	OpCredential Op = "credential"
 	// OpRunExit reports how a run the client started ended.
@@ -140,6 +145,9 @@ type Request struct {
 	// belongs to, and Exit is the status OpRunExit reports.
 	RunID string `json:"run_id,omitempty"`
 	Exit  int    `json:"exit,omitempty"`
+	// LeaseKey is the secret an OpRenewSession request proves it may renew the
+	// session with; the daemon returns it as Session.LeaseKey.
+	LeaseKey string `json:"lease_key,omitempty"`
 }
 
 // Chunk carries client input to an executing verb or contained run: stdin
@@ -236,6 +244,46 @@ type Session struct {
 	RunID  string   `json:"run_id,omitempty"`
 	CAPEM  string   `json:"ca_pem,omitempty"`
 	CAVars []string `json:"ca_vars,omitempty"`
+	// LeaseSeconds is how long the session lives without a renewal. The
+	// client renews it with OpRenewSession well inside that span for as long
+	// as the child runs; zero means the session has a fixed lifetime of
+	// TTLSeconds.
+	LeaseSeconds int `json:"lease_seconds,omitempty"`
+	// LeaseKey is the secret that renews the session. The client keeps it to
+	// itself and never puts it in the child's environment, so a child that
+	// outlives its client cannot keep the session alive.
+	LeaseKey string `json:"lease_key,omitempty"`
+	// CredentialEndpoint asks the client to serve a loopback token endpoint
+	// to the child for SDKs that discover credentials through one. The
+	// endpoint serves the placeholder of Field, never a real value.
+	CredentialEndpoint *CredentialEndpoint `json:"credential_endpoint,omitempty"`
+}
+
+// Credential endpoint protocols.
+const (
+	// EndpointGCEMetadata is the Compute Engine metadata server protocol that
+	// Google client libraries fall back to.
+	EndpointGCEMetadata = "gce_metadata"
+	// EndpointAppServiceIdentity is the App Service managed identity protocol
+	// that Azure SDKs read from IDENTITY_ENDPOINT and IDENTITY_HEADER.
+	EndpointAppServiceIdentity = "app_service_identity"
+)
+
+// CredentialEndpoint describes the loopback token endpoint of a session.
+type CredentialEndpoint struct {
+	// Protocol is EndpointGCEMetadata or EndpointAppServiceIdentity.
+	Protocol string `json:"protocol"`
+	// Field is the session field whose placeholder the endpoint serves.
+	Field string `json:"field"`
+	// Token is the placeholder of Field. The endpoint hands it out as the
+	// access token; the session proxy swaps in the real value at egress.
+	Token string `json:"token"`
+	// Account is the service account e-mail the GCP endpoint reports.
+	Account string `json:"account,omitempty"`
+	// Scopes are the OAuth scopes the GCP endpoint reports and accepts.
+	Scopes []string `json:"scopes,omitempty"`
+	// Resource is the one Azure resource the identity endpoint serves.
+	Resource string `json:"resource,omitempty"`
 }
 
 // Response is one daemon message.
@@ -313,4 +361,13 @@ func decodeFrame(line []byte, v any) error {
 		return fmt.Errorf("control: malformed frame: %w", err)
 	}
 	return nil
+}
+
+// leaseSeconds is a lease in whole seconds, rounded up so a lease shorter than
+// a second is still renewed.
+func leaseSeconds(d time.Duration) int {
+	if d <= 0 {
+		return 0
+	}
+	return int((d + time.Second - 1) / time.Second)
 }

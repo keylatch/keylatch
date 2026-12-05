@@ -27,6 +27,8 @@ import (
 const (
 	defaultTTL = 15 * time.Minute
 	maxTTL     = 8 * time.Hour
+	// defaultMaxLifetime is the ceiling of a leased session when none is set.
+	defaultMaxLifetime = 7 * 24 * time.Hour
 	// TokenPrefix marks a session token so a secret scanner and a person can
 	// tell it from a database password.
 	TokenPrefix = "klph_"
@@ -48,6 +50,13 @@ type Config struct {
 	Audit audit.Emitter
 	// TTL bounds a session; zero selects fifteen minutes.
 	TTL time.Duration
+	// Lease, when set, replaces the fixed TTL: a session expires Lease after it
+	// opened or was last renewed with Session.Renew, so it lives as long as
+	// its run keeps renewing and ends soon after a run that vanished.
+	Lease time.Duration
+	// MaxLifetime is the absolute ceiling of a leased session, however often it
+	// is renewed; zero selects seven days.
+	MaxLifetime time.Duration
 	// Upstream controls how databases are reached. The zero value dials with
 	// the address guards the placeholder proxy uses.
 	Upstream placeholder.Upstream
@@ -65,11 +74,16 @@ type OpenRequest struct {
 	User string
 	// Database is used when the client names none.
 	Database string
+	// MaxLifetime caps this session below the Manager's lifetime; zero leaves
+	// the Manager's.
+	MaxLifetime time.Duration
 }
 
 // Manager opens and tracks sessions.
 type Manager struct {
 	cfg Config
+
+	auditKey []byte
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -87,12 +101,24 @@ func NewManager(cfg Config) (*Manager, error) {
 		cfg.TTL = defaultTTL
 	}
 	cfg.TTL = min(cfg.TTL, maxTTL)
-	return &Manager{cfg: cfg, sessions: map[string]*Session{}}, nil
+	if cfg.Lease > 0 {
+		if cfg.MaxLifetime <= 0 {
+			cfg.MaxLifetime = defaultMaxLifetime
+		}
+		cfg.Lease = min(cfg.Lease, cfg.MaxLifetime)
+	}
+	key, err := placeholder.NewAuditKey()
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{cfg: cfg, auditKey: key, sessions: map[string]*Session{}}, nil
 }
 
 // Session is one child's database access.
 type Session struct {
 	id         string
+	leaseKey   string
+	auditID    string
 	connection string
 	kind       registry.AdapterKind
 	token      string
@@ -107,7 +133,9 @@ type Session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	timer  *time.Timer
-	onEnd  func(*Session)
+	// expires and ceiling are guarded by mu.
+	expires, ceiling time.Time
+	onEnd            func(*Session)
 
 	mu     sync.Mutex
 	closed bool
@@ -145,16 +173,23 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	leaseKey, err := placeholder.NewLeaseKey()
+	if err != nil {
+		return nil, err
+	}
 	tokenBody, err := randomString(20)
 	if err != nil {
 		return nil, err
 	}
 
 	s := &Session{
-		id: id, connection: req.Template.Provider, kind: ad.Kind, token: TokenPrefix + tokenBody,
+		id: id, leaseKey: leaseKey, auditID: placeholder.AuditID(m.auditKey, id), connection: req.Template.Provider, kind: ad.Kind, token: TokenPrefix + tokenBody,
 		target: target, user: user, database: req.Database, cfg: m.cfg, onEnd: m.forget,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	initial, lifetime := placeholder.SessionSpan(m.cfg.TTL, m.cfg.Lease, m.cfg.MaxLifetime, req.MaxLifetime)
+	now := time.Now()
+	s.expires, s.ceiling = now.Add(initial), now.Add(lifetime)
 	field := ad.Field
 	password := func(ctx context.Context) ([]byte, error) {
 		return m.cfg.Resolver.Resolve(ctx, s.connection, field)
@@ -194,7 +229,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	m.sessions[id] = s
 	m.mu.Unlock()
 	s.mu.Lock()
-	s.timer = time.AfterFunc(m.cfg.TTL, func() { s.Close("expired") })
+	s.timer = time.AfterFunc(initial, s.expire)
 	s.mu.Unlock()
 	return s, nil
 }
@@ -244,6 +279,60 @@ func (s *Session) Target() string { return s.target }
 // Kind is the adapter protocol.
 func (s *Session) Kind() registry.AdapterKind { return s.kind }
 
+// TTL is the time the session has left.
+func (s *Session) TTL() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Until(s.expires)
+}
+
+// Lease is how long the session lives without a renewal; zero for a session
+// with a fixed lifetime.
+func (s *Session) Lease() time.Duration { return s.cfg.Lease }
+
+// LeaseKey is the secret a client presents to renew the session. The child
+// never holds it.
+func (s *Session) LeaseKey() string { return s.leaseKey }
+
+// Renew extends a leased session to a full lease from now, never past its
+// ceiling. It reports whether the session is still live; a closed or expired
+// session is not revived. A session with a fixed lifetime is left as it is.
+func (s *Session) Renew() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.closed || now.After(s.expires) {
+		return false
+	}
+	if s.cfg.Lease <= 0 {
+		return true
+	}
+	next := now.Add(s.cfg.Lease)
+	if next.After(s.ceiling) {
+		next = s.ceiling
+	}
+	if next.After(s.expires) {
+		s.expires = next
+		if s.timer != nil {
+			s.timer.Reset(time.Until(next))
+		}
+	}
+	return true
+}
+
+// expire ends the session when its expiry has passed; a renewal that raced
+// the timer re-arms it instead.
+func (s *Session) expire() {
+	s.mu.Lock()
+	if left := time.Until(s.expires); left > 0 && !s.closed {
+		s.timer.Reset(left)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.Close("expired")
+}
+
 // Serve handles one client connection until it ends or the session closes.
 func (s *Session) Serve(conn net.Conn) {
 	s.mu.Lock()
@@ -283,7 +372,7 @@ func (s *Session) emit(reason string) error { return s.emitExtra(reason, nil) }
 
 func (s *Session) emitExtra(reason string, extra map[string]any) error {
 	ev := audit.Event{Action: audit.ActionAdapterConnection, Outcome: audit.OutcomeOK, Timestamp: time.Now().UTC(), Extra: map[string]any{
-		"provider": s.connection, "adapter": string(s.kind), "host": s.target, "reason": reason, "session_id_hmac": s.id,
+		"provider": s.connection, "adapter": string(s.kind), "host": s.target, "reason": reason, "session_id_hmac": s.auditID,
 	}}
 	for k, v := range extra {
 		ev.Extra[k] = v
