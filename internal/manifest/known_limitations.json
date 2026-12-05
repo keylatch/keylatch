@@ -1,0 +1,42 @@
+{
+  "intro": [
+    "0.1.0 is a public testing release. Expect rough edges, report them on GitHub Issues, and read this page before you rely on it. It is generated from the support manifest and a reviewed list of residual risks; it lists what is limited, not what works.",
+    "0.1.0 was reviewed by an automated security audit (an AI security-auditor agent), not by an independent security firm."
+  ],
+  "groups": [
+    {
+      "title": "Security",
+      "entries": [
+        "in-user mode: an unlocked OS keychain is readable by other processes running as you. The system broker moves the keys out of your account; install it where it can run (`keylatch setup broker`).",
+        "Linux without systemd as the running init, and WSL2 without systemd, cannot run the system broker: Keylatch runs in in-user mode there. `keylatch setup` says so and completes.",
+        "macOS agent classification uses public process ancestry, where lost lineage counts as agent. There is no Endpoint Security extension in this release.",
+        "The keychain backend's live suite is proven in CI on Linux (Secret Service) and Windows only. On macOS the keychain is covered by the setup and broker suites, not by the live suite."
+      ]
+    },
+    {
+      "title": "Installing",
+      "entries": [
+        "The macOS and Windows builds are not code-signed. On Windows, SmartScreen shows no publisher and Smart App Control can block an unsigned binary. On macOS, Gatekeeper can block a downloaded archive until its quarantine flag is cleared (`xattr -dr com.apple.quarantine ./keylatch`); Homebrew does not quarantine. Verify the download with cosign first (see Verifying releases).",
+        "macOS needs 13.0 or later.",
+        "macOS: after upgrading an unsigned build, the Keychain asks again for access to Keylatch's items; run `keylatch doctor --fix` (signed releases do not re-prompt).",
+        "winget: the `Keylatch.Keylatch` package is submitted at the release candidate. If winget validation rejects the unsigned portable package, Scoop plus the release zip is the Windows path.",
+        "The Docker image is Linux-only. On macOS and Windows it runs through Docker Desktop.",
+        "The macOS and Windows desktop apps are not published in this release; the Linux AppImage, deb and rpm are."
+      ]
+    },
+    {
+      "title": "Testing coverage",
+      "entries": [
+        "There is no CI automation for the macOS desktop app; the desktop end-to-end check runs on Linux and Windows.",
+        "Provider templates outside the live-proven set are labelled community: they pass the schema and their own tests, but no real call backs them. `keylatch help providers` shows which is which.",
+        "`keylatch gateway egress serve` refuses to start on Windows; it needs Linux or macOS."
+      ]
+    },
+    {
+      "title": "Not part of this release",
+      "entries": [
+        "The secret backends gcp-sm, azure-kv, doppler, infisical, op-connect and bws are not in this release. They exist in source and are reachable only from an experimental build."
+      ]
+    }
+  ]
+}

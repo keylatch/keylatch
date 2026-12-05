@@ -67,6 +67,7 @@ REQUIRED_DOCS=(
   "docs/approval.md|${MIN_BYTES}|Approval"
   "docs/desktop-app.md|${MIN_BYTES}|Desktop App"
   "docs/desktop-parity.md|${MIN_BYTES}|Desktop Parity"
+  "docs/known-limitations.md|${MIN_BYTES}|Known Limitations"
 )
 
 check_doc() {

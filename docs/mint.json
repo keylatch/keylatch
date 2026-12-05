@@ -100,6 +100,7 @@
         "providers/index",
         "faq",
         "troubleshooting",
+        "known-limitations",
         "gateway-service",
         "gateway-apply",
         "performance",
