@@ -4,6 +4,7 @@ package brokertest
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -15,10 +16,11 @@ import (
 // standard input is open until Stop, so a command that ends at the end of its
 // input ends with the test.
 type UserProcess struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	out   *bufio.Reader
-	done  chan struct{}
+	cmd    *exec.Cmd
+	cancel context.CancelFunc
+	stdin  io.WriteCloser
+	out    *bufio.Reader
+	done   chan struct{}
 }
 
 // StartAsUser starts a command as the unprivileged user in dir and stops it
@@ -26,34 +28,41 @@ type UserProcess struct {
 func (b *Broker) StartAsUser(t *testing.T, dir string, extra []string, name string, args ...string) *UserProcess {
 	t.Helper()
 	env := append(append([]string{}, b.UserEnv...), extra...)
+	// The command is built with a context so that ownGroup may set Cancel,
+	// which kills the whole process group; Stop cancels the context when the
+	// command does not end by itself.
+	ctx, cancel := context.WithCancel(context.Background())
 	var cmd *exec.Cmd
 	if b.User.self {
 		// The runner account is the unprivileged user (Linux): there is no one
 		// to switch to, so the command runs as it is, with the same minimal
 		// environment the switched command gets.
-		cmd = exec.Command(name, args...)
+		cmd = exec.CommandContext(ctx, name, args...)
 		cmd.Dir, cmd.Env = dir, env
 	} else {
 		full := append([]string{"-n", "-u", b.User.Name, "-H", "env", "-i"}, env...)
 		full = append(full, "sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", dir, name)
 		full = append(full, args...)
-		cmd = exec.Command("sudo", full...)
+		cmd = exec.CommandContext(ctx, "sudo", full...)
 		cmd.Env = os.Environ()
 	}
 	ownGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		cancel()
 		t.Fatal(err)
 	}
 	cmd.Stderr = testWriter{t}
 	if err := cmd.Start(); err != nil {
+		cancel()
 		t.Fatalf("start %s as %s: %v", name, b.User.Name, err)
 	}
-	p := &UserProcess{cmd: cmd, stdin: stdin, out: bufio.NewReader(stdout), done: make(chan struct{})}
+	p := &UserProcess{cmd: cmd, cancel: cancel, stdin: stdin, out: bufio.NewReader(stdout), done: make(chan struct{})}
 	go func() {
 		_ = cmd.Wait()
 		close(p.done)
@@ -90,9 +99,10 @@ func (p *UserProcess) Stop() {
 	select {
 	case <-p.done:
 	case <-time.After(10 * time.Second):
-		_ = p.cmd.Cancel()
+		p.cancel()
 		<-p.done
 	}
+	p.cancel()
 }
 
 // testWriter sends a command's standard error to the test log.
