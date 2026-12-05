@@ -9,7 +9,10 @@ name: Broker platforms
 # credentials on macOS and Windows; and that the state directory is closed to
 # the user. Tests that cannot run on a hosted runner say why in their skip.
 # A second pass takes the latest published pre-release, upgrades its broker to
-# this build, serves each mode through it and purges it, twice.
+# this build, serves each mode through it and purges it, twice. Before the first
+# pre-release exists the upgrade is skipped with a notice and the pass installs
+# this build's broker instead; a caller that sets require_upgrade (the release
+# workflow, once an rc is out) makes a missing pre-release fail the job.
 on:
   push:
     branches: [main]
@@ -47,11 +50,20 @@ on:
       - 'tests/broker/**'
       - '.github/workflows/broker-platforms.yml'
   workflow_dispatch:
+    inputs:
+      require_upgrade:
+        description: Fail when there is no published pre-release to upgrade from
+        type: boolean
+        default: false
   # release-signing-dry-run calls this with signed: true to add the signed leg.
   workflow_call:
     inputs:
       signed:
         description: Also run the signed-build leg
+        type: boolean
+        default: false
+      require_upgrade:
+        description: Fail when there is no published pre-release to upgrade from
         type: boolean
         default: false
 
@@ -193,12 +205,17 @@ jobs:
           fi
       # The upgrade and purge pass starts from the latest published pre-release
       # (gh release list; this repository has no other record of "the previous
-      # release candidate"), so it needs at least one. The helper functions are
-      # kept in a file for the steps below.
-      - name: Install the previous pre-release and set up its broker
+      # release candidate"). With none published it installs this build's broker,
+      # skips the upgrade with a notice and still serves and purges, unless
+      # REQUIRED_UPGRADE is 1. The helper functions are kept in a file for the
+      # steps below.
+      - name: Install the broker to upgrade from
+        id: from
         if: '!matrix.signed'
         env:
           GH_TOKEN: ${{ github.token }}
+          BIN_DIR: ${{ runner.temp }}/bin
+          REQUIRED_UPGRADE: ${{ inputs.require_upgrade && '1' || '0' }}
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/lib.sh" <<'LIB'
@@ -229,9 +246,21 @@ jobs:
             esac
           }
           LIB
+          . "$RUNNER_TEMP/lib.sh"
           tag=$(gh release list --exclude-drafts --limit 50 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease)][0].tagName')
-          [ -n "$tag" ] || { echo "there is no published pre-release to upgrade from"; exit 1; }
+          if [ -z "$tag" ]; then
+            if [ "$REQUIRED_UPGRADE" = "1" ]; then
+              echo "::error::there is no published pre-release to upgrade from, and this run requires the upgrade"
+              exit 1
+            fi
+            echo "::notice::No pre-release is published yet, so the upgrade from the previous release is skipped. This build's broker is installed instead, and each mode, the purge and the second purge still run against it."
+            echo "upgrade=skip" >> "$GITHUB_OUTPUT"
+            place "$BIN_DIR"
+            priv "$(cli)" setup broker
+            exit 0
+          fi
           echo "upgrading from $tag"
+          echo "upgrade=run" >> "$GITHUB_OUTPUT"
           ver="${tag#v}"
           case "$RUNNER_OS" in Linux) os=linux ;; macOS) os=darwin ;; Windows) os=windows ;; esac
           case "$RUNNER_ARCH" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
@@ -241,7 +270,6 @@ jobs:
           mkdir -p "$prev"
           gh release download "$tag" --pattern "keylatch_${ver}_${os}_${arch}.${ext}" --dir "$prev"
           if [ "$ext" = "zip" ]; then unzip -q -o "$prev"/*.zip -d "$prev"; else tar -xzf "$prev"/*.tar.gz -C "$prev"; fi
-          . "$RUNNER_TEMP/lib.sh"
           place "$prev"
           priv "$(cli)" setup broker
       # The upgrade goes through the service manager and the files, not the
@@ -251,7 +279,7 @@ jobs:
       # "matches this CLI" line when the program the service runs, and the
       # broker, report this build's version.
       - name: Upgrade the broker to this build
-        if: '!matrix.signed'
+        if: "!matrix.signed && steps.from.outputs.upgrade == 'run'"
         env:
           BIN_DIR: ${{ runner.temp }}/bin
         run: |
@@ -264,9 +292,10 @@ jobs:
           place "$BIN_DIR"
           priv "$(cli)" broker upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.log"
           grep -q 'matches this CLI' "$RUNNER_TEMP/upgrade.log" || { echo "the upgrade did not report that the broker matches this CLI"; exit 1; }
-      # The suite's own tests of each mode, run against the upgraded broker. The
-      # suite neither installs nor removes it: the next steps remove it.
-      - name: Serve each mode through the upgraded broker
+      # The suite's own tests of each mode, run against the upgraded broker (or,
+      # before the first pre-release, this build's). The suite neither installs
+      # nor removes it: the next steps remove it.
+      - name: Serve each mode through the installed broker
         if: '!matrix.signed'
         env:
           KEYLATCH_BROKERTEST: '1'
@@ -284,7 +313,7 @@ jobs:
             Windows) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsWindowsContainedRunsAsTheCaller" ;;
           esac
           for name in $names; do
-            grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass on the upgraded broker"; exit 1; }
+            grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass on the installed broker"; exit 1; }
           done
       # No terminal and no AI session: --yes answers the question. The command
       # runs its own scan afterwards and exits non-zero when anything of the
