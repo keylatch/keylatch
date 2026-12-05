@@ -80,7 +80,7 @@ func newHelpTopicModesCmd() *cobra.Command {
 			fmt.Fprintln(c.OutOrStdout(), "Trust hierarchy (highest to lowest):")
 			fmt.Fprintln(c.OutOrStdout(), "  gateway > placeholder > adapter > contained")
 			fmt.Fprintln(c.OutOrStdout())
-			fmt.Fprintln(c.OutOrStdout(), "Full explainer: docs/architecture/modes.md")
+			fmt.Fprintln(c.OutOrStdout(), "Full explainer: docs/runtime-modes.md")
 			fmt.Fprintln(c.OutOrStdout(), "Diagnose a provider: keylatch doctor <provider>")
 			return nil
 		},
@@ -108,7 +108,7 @@ func newHelpTopicBackendsCmd() *cobra.Command {
 			_ = w.Flush()
 			fmt.Fprintln(c.OutOrStdout())
 			fmt.Fprintln(c.OutOrStdout(), "Set backend: keylatch config set backend <key>")
-			fmt.Fprintln(c.OutOrStdout(), "Full reference: docs/backends/index.md")
+			fmt.Fprintln(c.OutOrStdout(), "Full reference: docs/vaults/index.md")
 			return nil
 		},
 	}

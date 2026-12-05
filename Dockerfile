@@ -13,7 +13,7 @@
 #
 # The image runs the keylatch gateway against the user's existing Bitwarden
 # or 1Password vault. It keeps no secret store of its own: the state volume
-# holds configuration and keylatch's own keys only. See docs/docker.md.
+# holds configuration and keylatch's own keys only. See docs/guides/docker.md.
 #
 # Build locally:
 #   docker build -t keylatch:dev .

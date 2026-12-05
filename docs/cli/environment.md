@@ -116,7 +116,7 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_BW_CLIENTSECRET_FILE` | File holding the Bitwarden API key `client_secret`, for a headless login | Yes | Never | — |
 | `KEYLATCH_BW_PASSWORD_FILE` | File holding the Bitwarden master password; `bw unlock` reads it with `--passwordfile`. The session stays in memory | Yes | Never | — |
 | `KEYLATCH_BW_SESSION_DIR` | Directory for the sealed Bitwarden session and its expiry metadata (default: `<config dir>/sessions`) | Yes | Never | — |
-| `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build (see [mint conformance](../mint-conformance.md)) | No | Never | — |
+| `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build | No | Never | — |
 | `KEYLATCH_TEST_OS_KEYSTORE` | Set to `1` to let `go test` reach the real OS keychain; without it, tests are refused access. Read only by test binaries; the `keylatch` binary ignores it | No | Never | — |
 | `KEYLATCH_VAULT_ADDR` | HashiCorp Vault address | No | Never | `VAULT_ADDR` |
 | `KEYLATCH_VAULT_TOKEN` | HashiCorp Vault token | Yes | Never | `VAULT_TOKEN` |

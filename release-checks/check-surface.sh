@@ -40,7 +40,7 @@ REMOVED_PATTERNS=(
 )
 # Documents that name a removed item for another reason: the list of what only
 # an experimental build contains, and the vendor CLIs the agent guard blocks.
-REMOVED_ALLOWED_FILES=("docs/experimental.md" "docs/integrations/agents/claude-code.md")
+REMOVED_ALLOWED_FILES=("docs/experimental.md" "docs/harnesses/claude-code.md")
 
 command -v jq >/dev/null || { echo "error: jq is required" >&2; exit 2; }
 if ! jq -e '

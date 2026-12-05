@@ -13,7 +13,7 @@ type NotInReleaseError struct {
 }
 
 func (e *NotInReleaseError) Error() string {
-	return fmt.Sprintf("backend %q is not in this release. Move your secrets to one of %s with `keylatch setup vault`, then select it. See docs/backends.md",
+	return fmt.Sprintf("backend %q is not in this release. Move your secrets to one of %s with `keylatch setup vault`, then select it. See docs/vaults/index.md",
 		e.Name, strings.Join(e.Supported, ", "))
 }
 

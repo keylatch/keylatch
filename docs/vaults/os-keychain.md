@@ -56,6 +56,16 @@ A background read after an upgrade, such as the gateway opening the vault, may s
 
 The exfiltration guard denies an agent's direct reads of the store: `security find-generic-password`, `secret-tool lookup` and the PowerShell credential commands. Agents get secrets only through `keylatch run` and the gateway.
 
+## Legacy macOS keychain database
+
+Older releases could keep secrets in a dedicated keychain database, `~/.keylatch/keylatch.keychain-db`. The OS keychain vault keeps each secret as its own OS keychain item and does not read that file. While the file exists, `keylatch setup vault keychain` and any command that opens the vault stop with a message that names it, and `keylatch doctor` warns under `keychain.legacy_db`.
+
+Nothing is deleted for you. To move off it:
+
+1. With the release that created the database, read each secret and store it again (`keylatch connection add ...`), or connect it again from the provider's console.
+2. Check with `keylatch connection list` and `keylatch connection test`.
+3. Delete `~/.keylatch/keylatch.keychain-db`.
+
 ## Testing coverage
 
 The vault's live suite runs in CI on Linux (Secret Service) and Windows. On macOS it is covered by throwaway-keychain store tests and the setup end-to-end check, not by the live compliance suite. See [Known limitations](../known-limitations.md).
