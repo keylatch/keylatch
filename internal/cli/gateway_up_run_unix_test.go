@@ -40,24 +40,68 @@ func configureGateway(t *testing.T, st gatewaySettings) {
 	require.NoError(t, config.Save(path, cfg))
 }
 
+const (
+	gatewayUpHelperEnv     = "KEYLATCH_TEST_GATEWAY_UP_HELPER"
+	gatewayUpHomeEnv       = "KEYLATCH_TEST_GATEWAY_UP_OPERATOR_HOME"
+	gatewayUpReportEnvEnv  = "KEYLATCH_TEST_GATEWAY_UP_REPORT_ENV"
+	gatewayUpReportFileEnv = "KEYLATCH_TEST_GATEWAY_UP_REPORT_FILE"
+)
+
+// TestGatewayUpHelperProcess is the child half of the gateway up tests. It
+// only runs when re-executed by startGatewayUp; the interrupt is delivered to
+// this child, never to the test binary that drives it.
+func TestGatewayUpHelperProcess(t *testing.T) {
+	argv := os.Getenv(gatewayUpHelperEnv)
+	if argv == "" {
+		t.Skip("helper process only")
+	}
+	if h := os.Getenv(gatewayUpHomeEnv); h != "" {
+		operatorHome = func() (string, error) { return h, nil }
+	}
+	// Reports the value of an environment variable once `up` has exported it.
+	if name, file := os.Getenv(gatewayUpReportEnvEnv), os.Getenv(gatewayUpReportFileEnv); name != "" && file != "" {
+		go func() {
+			for os.Getenv(name) == "" {
+				time.Sleep(5 * time.Millisecond)
+			}
+			_ = os.WriteFile(file, []byte(os.Getenv(name)), 0o600)
+		}()
+	}
+	root := NewRootCommand()
+	root.SetOut(os.Stdout)
+	root.SetErr(os.Stderr)
+	root.SetArgs(strings.Split(argv, "\x1f"))
+	if err := root.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("gateway up returned %v", err)
+	}
+}
+
 type runningGateway struct {
 	out, errOut *caSyncBuffer
 	done        chan error
 	port        string
+	cmd         *exec.Cmd
 }
 
-// startGatewayUp runs `gateway up` in the foreground of the test process on a
-// free loopback port and waits until it listens.
+// startGatewayUp runs `gateway up` in a re-executed copy of the test binary on
+// a free loopback port and waits until it listens.
 func startGatewayUp(t *testing.T, args ...string) *runningGateway {
 	t.Helper()
 	_, port, err := net.SplitHostPort(freeLoopbackAddr(t))
 	require.NoError(t, err)
 	g := &runningGateway{out: &caSyncBuffer{}, errOut: &caSyncBuffer{}, done: make(chan error, 1), port: port}
-	root := NewRootCommand()
-	root.SetOut(g.out)
-	root.SetErr(g.errOut)
-	root.SetArgs(append([]string{"gateway", "up", "--port", port}, args...))
-	go func() { g.done <- root.ExecuteContext(context.Background()) }()
+	argv := strings.Join(append([]string{"gateway", "up", "--port", port}, args...), "\x1f")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGatewayUpHelperProcess$")
+	cmd.Env = append(os.Environ(), gatewayUpHelperEnv+"="+argv)
+	if home, err := operatorHome(); err == nil {
+		cmd.Env = append(cmd.Env, gatewayUpHomeEnv+"="+home)
+	}
+	cmd.Stdout = g.out
+	cmd.Stderr = g.errOut
+	require.NoError(t, cmd.Start())
+	g.cmd = cmd
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	go func() { g.done <- cmd.Wait() }()
 	caWaitFor(t, func() bool {
 		select {
 		case err := <-g.done:
@@ -92,11 +136,11 @@ func startGatewayUp(t *testing.T, args ...string) *runningGateway {
 	return g
 }
 
-// stop interrupts the process the way a terminal does and returns what `up`
-// returned.
+// stop interrupts the gateway process the way a terminal does and returns how
+// it exited: nil when `up` returned without error.
 func (g *runningGateway) stop(t *testing.T) error {
 	t.Helper()
-	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGINT))
+	require.NoError(t, g.cmd.Process.Signal(syscall.SIGINT))
 	select {
 	case err := <-g.done:
 		return err
@@ -113,7 +157,7 @@ func TestGatewayUp_ServesUntilInterruptedAndCleansUpItsPIDFile(t *testing.T) {
 	pidPath := paths.GatewayPID(os.Getenv)
 	data, err := os.ReadFile(pidPath)
 	require.NoError(t, err)
-	assert.Equal(t, strconv.Itoa(os.Getpid()), strings.TrimSpace(string(data)))
+	assert.Equal(t, strconv.Itoa(g.cmd.Process.Pid), strings.TrimSpace(string(data)))
 	assert.Contains(t, g.out.String(), "gateway: listening on 127.0.0.1:"+g.port)
 
 	resp, err := http.Get("http://127.0.0.1:" + g.port + "/info")
@@ -375,7 +419,7 @@ func TestGatewayUp_ForceRecoversAStalePIDFile(t *testing.T) {
 	assert.Contains(t, g.out.String(), "does not look like a keylatch process")
 	data, err := os.ReadFile(pidPath)
 	require.NoError(t, err)
-	assert.Equal(t, strconv.Itoa(os.Getpid()), strings.TrimSpace(string(data)), "the new gateway owns the PID file")
+	assert.Equal(t, strconv.Itoa(g.cmd.Process.Pid), strings.TrimSpace(string(data)), "the new gateway owns the PID file")
 	assert.NoError(t, child.Process.Signal(syscall.Signal(0)), "the unrelated process was left alone")
 	require.NoError(t, g.stop(t))
 }
@@ -387,10 +431,17 @@ func TestGatewayUp_ReportsTheBackendCredentialsItExported(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(credDir, "tok"), []byte("session-value\n"), 0o600))
 	t.Setenv("CREDENTIALS_DIRECTORY", credDir)
 
+	reportFile := filepath.Join(t.TempDir(), "bw_session")
+	t.Setenv(gatewayUpReportEnvEnv, "BW_SESSION")
+	t.Setenv(gatewayUpReportFileEnv, reportFile)
+
 	g := startGatewayUp(t, "--backend-credential", "tok=BW_SESSION")
 	assert.Contains(t, g.errOut.String(), "gateway: backend credential tok: BW_SESSION is present (no live check for this backend)")
 	assert.NotContains(t, g.errOut.String()+g.out.String(), "session-value", "the value is never printed")
-	assert.Equal(t, "session-value", os.Getenv("BW_SESSION"))
+	caWaitFor(t, func() bool { b, err := os.ReadFile(reportFile); return err == nil && len(b) > 0 }, "the gateway to report BW_SESSION")
+	exported, err := os.ReadFile(reportFile)
+	require.NoError(t, err)
+	assert.Equal(t, "session-value", string(exported))
 	require.NoError(t, g.stop(t))
 }
 
