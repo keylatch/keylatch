@@ -127,7 +127,7 @@ func TestRun_ExistingConfigIsNeverOverwritten(t *testing.T) {
 		body    string
 		warning string
 	}{
-		"future version": {`{"version":2}`, "config version mismatch: got 2"},
+		"future version": {`{"version":2}`, "config version 2 was written by a newer keylatch"},
 		"unreadable":     {`{not json`, "is unreadable"},
 	}
 	for name, tc := range cases {

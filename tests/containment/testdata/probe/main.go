@@ -21,6 +21,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/brokerapi"
+	"github.com/keylatch/keylatch/internal/version"
 )
 
 // osCases are the probes one operating system registers for itself.
@@ -284,7 +287,9 @@ func fakeClient(socket string, verbArgs []string) {
 		os.Exit(1)
 	}
 	defer conn.Close()
-	req := map[string]any{"op": "exec", "verb": verbArgs[0], "args": verbArgs[1:]}
+	// A planted client speaks the daemon's current protocol, so what refuses it
+	// is how the daemon classifies the caller, not a version mismatch.
+	req := map[string]any{"op": "exec", "verb": verbArgs[0], "args": verbArgs[1:], "proto": brokerapi.ProtocolVersion, "client_version": version.Version}
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
 		os.Exit(1)
 	}

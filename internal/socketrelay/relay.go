@@ -9,6 +9,8 @@
 package socketrelay
 
 import (
+	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/keylatch/keylatch/internal/version"
 )
 
 // DefaultSocket is the control socket location fixed at build time with
@@ -65,9 +69,77 @@ func Run(env Lookup, in io.Reader, out io.Writer) error {
 	}
 
 	go func() {
-		_, _ = io.Copy(uc, in)
+		_ = forward(uc, in)
 		_ = uc.CloseWrite()
 	}()
 	_, err = io.Copy(out, uc)
 	return err
+}
+
+// protocolVersion is the control protocol revision this relay speaks. It is
+// the daemon's and the CLI's, kept here so the relay links nothing beyond the
+// version package; a test holds the two equal.
+const protocolVersion = 1
+
+// maxRequestLine bounds the first frame the relay reads to stamp; it matches
+// the daemon's own frame limit.
+const maxRequestLine = 1 << 20
+
+// forward copies in to w. The first line is the request: when it carries no
+// protocol version the relay adds its own, since the relay is installed with
+// keylatch and its callers write requests by hand. Everything after the first
+// line, and a first line that is not a JSON object or already says which
+// version it speaks, is copied unchanged.
+func forward(w io.Writer, in io.Reader) error {
+	r := bufio.NewReaderSize(in, 64<<10)
+	var first []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		first = append(first, chunk...)
+		if err == bufio.ErrBufferFull && len(first) <= maxRequestLine {
+			continue
+		}
+		if err != nil && err != bufio.ErrBufferFull && err != io.EOF {
+			return err
+		}
+		break
+	}
+	if _, err := w.Write(stampRequest(first)); err != nil {
+		return err
+	}
+	_, err := io.Copy(w, r)
+	return err
+}
+
+// stampRequest adds proto and client_version to a request line that has
+// neither. Anything it cannot read as one JSON object goes out as it came.
+func stampRequest(line []byte) []byte {
+	body, nl := line, []byte(nil)
+	if n := len(body); n > 0 && body[n-1] == '\n' {
+		body, nl = body[:n-1], []byte{'\n'}
+	}
+	if len(body) == 0 || len(line) > maxRequestLine {
+		return line
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil || fields == nil {
+		return line
+	}
+	if _, ok := fields["proto"]; ok {
+		return line
+	}
+	if _, ok := fields["client_version"]; ok {
+		return line
+	}
+	fields["proto"] = json.RawMessage(fmt.Sprint(protocolVersion))
+	v, err := json.Marshal(version.Version)
+	if err != nil {
+		return line
+	}
+	fields["client_version"] = v
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return line
+	}
+	return append(out, nl...)
 }

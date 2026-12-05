@@ -14,7 +14,7 @@ Keylatch is a CLI, a per-user daemon (`keylatchd`) and an optional system broker
 - **The broker accepts clients of the same minor.** A 0.1.y broker serves a 0.1.x CLI. It refuses a 0.2 CLI, and a 0.2 broker refuses a 0.1 CLI.
 - **Audit logs stay readable forever.** A new version reads every audit log an older version wrote, and `keylatch audit verify` still checks it.
 
-Local and development builds have no release number, so they match any version and are never locked out.
+Local and development builds have no release number, so they match any version and are never locked out. That covers a build that reports `dev` or `0.0.0-devbuild`, and a plain `go build` of a checkout with no release tag behind it, which reports a Go pseudo-version such as `0.0.0-20261205122218-bfd4560ef34d`.
 
 ## Files from a newer keylatch
 

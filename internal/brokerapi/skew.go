@@ -2,6 +2,7 @@ package brokerapi
 
 import (
 	"fmt"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -121,16 +122,24 @@ func parseVersion(v string) ([3]int, bool) {
 	return out, true
 }
 
-// isDev reports a build with no release version: empty, "dev", or the
-// "0.0.0-devbuild" a local build carries. Nothing else gets the wildcard: a
-// version that is neither a release number nor one of these is skew.
+// isDev reports a build with no release version: empty, "dev", the
+// "0.0.0-devbuild" a local build carries, or the Go pseudo-version
+// 0.0.0-<yyyymmddhhmmss>-<12 hex> (optionally +dirty) that `go build` stamps
+// on a checkout with no release tag behind it. Nothing else gets the
+// wildcard: a version that is neither a release number nor one of these is
+// skew.
 func isDev(v string) bool {
-	switch strings.TrimPrefix(v, "v") {
+	v = strings.TrimPrefix(v, "v")
+	switch v {
 	case "", "dev", "0.0.0-devbuild":
 		return true
 	}
-	return false
+	return untaggedPseudoVersion.MatchString(v)
 }
+
+// untaggedPseudoVersion matches the pseudo-version Go gives a module with no
+// tag in its history.
+var untaggedPseudoVersion = regexp.MustCompile(`^0\.0\.0-[0-9]{14}-[0-9a-f]{12}(\+dirty)?$`)
 
 // Accepts decides whether a server running serverVersion serves a client that
 // sent clientVersion and clientProto, and returns the skew to report when it
