@@ -2,16 +2,23 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -80,7 +87,16 @@ func brokerRestartCommands() ([]brokerStep, error) {
 			{What: "restart the sandbox helper if it is running", Do: brokerd.RestartMacSandboxHelper},
 		}), nil
 	case "windows":
-		return []brokerStep{argvStep(windowsTool("WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "Restart-Service keylatch")}, nil
+		// The helpers are services the broker starts on demand and that run the
+		// keylatch binary too: one that is running is stopped, and starts again
+		// from the new binary at the next request. One that is not running
+		// fails to stop, which is no matter.
+		sc := windowsTool("sc.exe")
+		return []brokerStep{
+			argvStep(windowsTool("WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "Restart-Service keylatch"),
+			{argv: []string{sc, "stop", brokerd.WindowsSandboxServiceName}, tolerant: true},
+			{argv: []string{sc, "stop", brokerd.WindowsPromptServiceName}, tolerant: true},
+		}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
 }
@@ -170,6 +186,122 @@ func runPrivileged(c *cobra.Command, steps []brokerStep) error {
 	return nil
 }
 
+// brokerHost is the installed broker as the install family sees it.
+type brokerHost interface {
+	Leftovers(ctx context.Context) ([]brokerd.Leftover, error)
+	Purge(ctx context.Context) (brokerd.PurgeResult, error)
+}
+
+// systemBroker is this OS's installer, which reports what of the broker is on the
+// host and removes it; tests replace it.
+var systemBroker = func(out io.Writer) (brokerHost, error) {
+	switch runtime.GOOS {
+	case "linux":
+		return &brokerd.Installer{Root: "/", Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out}, nil
+	case "darwin":
+		return &brokerd.MacInstaller{Root: "/", Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out}, nil
+	case "windows":
+		return &brokerd.WindowsInstaller{Host: windowsHost(), Run: brokerd.ExecRunner{}, Out: out}, nil
+	}
+	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
+}
+
+// brokerOnHost reports whether a broker service or its definition is on this
+// host, by what the installer left, not by whether its socket answers: an
+// upgrade is for a broker that is down or does not match this CLI.
+func brokerOnHost(ctx context.Context) (bool, error) {
+	host, err := systemBroker(io.Discard)
+	if err != nil {
+		return false, err
+	}
+	left, err := host.Leftovers(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, l := range left {
+		if l.Kind == "service" || l.Kind == "property list" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// How long an upgrade waits for the restarted broker to answer, and how often
+// it asks.
+var (
+	upgradeWait = 30 * time.Second
+	upgradePoll = 500 * time.Millisecond
+)
+
+// errProbeAsRoot means the broker could not be asked from this root shell.
+var errProbeAsRoot = errors.New("the broker does not serve root")
+
+// brokerProbe asks the broker for its status. The broker serves ordinary
+// accounts only and refuses root, so under sudo the question is asked by the
+// account that ran sudo.
+var brokerProbe = func(ctx context.Context) (brokerDaemonStatus, error) {
+	if os.Geteuid() != 0 {
+		return brokerDaemonState(llmcontext.DefaultLookup), nil
+	}
+	uid := os.Getenv("SUDO_UID")
+	if _, err := strconv.ParseUint(uid, 10, 32); err != nil || uid == "0" {
+		return brokerDaemonStatus{}, errProbeAsRoot
+	}
+	sudo, self := systemSudo(), ""
+	if sudo != "" {
+		self, _ = os.Executable()
+	}
+	if sudo == "" || self == "" {
+		return brokerDaemonStatus{}, errProbeAsRoot
+	}
+	out, err := exec.CommandContext(ctx, sudo, "-n", "-u", "#"+uid, "--", self, "broker", "status", "--json").Output() //nolint:gosec // G204: the system's sudo and this program, with a numeric id
+	if err != nil {
+		return brokerDaemonStatus{}, fmt.Errorf("ask the broker as uid %s: %w", uid, err)
+	}
+	var st brokerStatusOutput
+	if err := json.Unmarshal(out, &st); err != nil {
+		return brokerDaemonStatus{}, fmt.Errorf("read the broker's status: %w", err)
+	}
+	return st.Daemon, nil
+}
+
+// waitBrokerVersion waits for the restarted broker to answer and checks that it
+// reports this CLI's version. A broker that answers with another version is
+// still the old binary: the upgrade did not take, and says so.
+func waitBrokerVersion(ctx context.Context, w io.Writer) error {
+	want := version.Version
+	deadline := time.Now().Add(upgradeWait)
+	var last string
+	for {
+		st, err := brokerProbe(ctx)
+		switch {
+		case errors.Is(err, errProbeAsRoot):
+			fmt.Fprintf(w, "could not ask the broker from a root shell: run 'keylatch broker status' as your own account and check that it reports %s\n", want)
+			return nil
+		case err != nil:
+			last = err.Error()
+		case st.Reachable && (brokerapi.IsDev(want) || st.Version == want):
+			fmt.Fprintf(w, "the broker answers as %s, which matches this CLI\n", st.Version)
+			return nil
+		case st.Reachable:
+			return withExitCode(exitcode.OperationFailed, fmt.Errorf("the broker answers as %s but this CLI is %s: the installed keylatchd is not this version; install the matching package, then run 'broker upgrade' again", st.Version, want))
+		default:
+			last = st.Error
+		}
+		if !time.Now().Add(upgradePoll).Before(deadline) {
+			if last == "" {
+				last = "no answer"
+			}
+			return withExitCode(exitcode.OperationFailed, fmt.Errorf("the broker did not answer as %s after the restart: %s", want, last))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(upgradePoll):
+		}
+	}
+}
+
 // newBrokerUpgradeCmd brings the installed broker to this CLI's version.
 func newBrokerUpgradeCmd() *cobra.Command {
 	install := newBrokerInstallCmd()
@@ -177,12 +309,29 @@ func newBrokerUpgradeCmd() *cobra.Command {
 		Use:   "upgrade",
 		Short: "Bring the installed broker to this CLI's version",
 		Long: `Rewrite the broker's service files from this CLI, keep its device root and
-state, and restart it so it runs the new version. Run it together with every CLI
-upgrade: a new CLI that talks to an older broker sends requests the broker does
-not know. Needs root or an administrator.`,
+state, restart the broker and the sandbox helper so they run the installed
+binaries, and check that the broker answers with this CLI's version. The
+programs themselves (keylatchd and keylatch) come from your package or archive:
+install the new ones first. Run it together with every CLI upgrade: a new CLI
+that talks to an older broker sends requests the broker does not know.
+
+The upgrade never goes through the broker's socket, so it works on a broker whose
+version this CLI does not match, or that does not answer. The broker applies its
+own state migrations when it starts. A broker that is not installed is not
+installed by this command: run 'keylatch setup broker'. Needs root or an
+administrator.`,
 		Example: `  sudo keylatch broker upgrade`,
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if canRunPrivileged() {
+				on, err := brokerOnHost(c.Context())
+				if err != nil {
+					return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker upgrade: %w", err))
+				}
+				if !on {
+					return NewUsageError("broker upgrade: the system broker is not installed on this machine; run 'sudo keylatch setup broker'")
+				}
+			}
 			if err := delegate(c, install, nil); err != nil {
 				return err
 			}
@@ -190,9 +339,57 @@ not know. Needs root or an administrator.`,
 			if err != nil {
 				return err
 			}
-			return runPrivileged(c, restart)
+			if err := runPrivileged(c, restart); err != nil {
+				return err
+			}
+			return waitBrokerVersion(c.Context(), c.OutOrStdout())
 		},
 	}
+}
+
+// purgeSummary says what --purge removes on this OS, for the question and the help.
+func purgeSummary() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return `the broker, presence helper and sandbox helper LaunchDaemons and their property lists and sockets, the dev.keylatch.presence right, the _keylatch account and group, the accounts of enrolled services, the state directory /var/db/keylatch (keys, secrets, audit log) and the device root`
+	case "windows":
+		return `the keylatch, keylatch-prompt and keylatch-sandbox services, the virtual account NT SERVICE\keylatch, the state directories (keys, secrets, audit log, sealed device root) and the AppContainer profiles of contained runs`
+	}
+	return `the keylatchd and keylatch-sandbox sockets and services, the polkit policy, the keylatch account and group, /var/lib/keylatch (keys, secrets, audit log), /etc/keylatch (the sealed device root) and the socket directories /run/keylatch and /run/keylatch-sandbox`
+}
+
+// runBrokerPurge removes everything the broker put on this machine.
+func runBrokerPurge(c *cobra.Command, doExport bool) error {
+	if doExport {
+		return NewUsageError("broker uninstall: --export needs your own account's presence and --purge needs root: run 'keylatch broker uninstall --export' first, then 'sudo keylatch broker uninstall --purge'")
+	}
+	host, err := systemBroker(c.OutOrStdout())
+	if err != nil {
+		return err
+	}
+	if !canRunPrivileged() {
+		who, how := privilegeWords()
+		return NewSecurityBlock("broker uninstall --purge needs %s: run it %s", who, how)
+	}
+	fmt.Fprintf(c.OutOrStdout(), "--purge removes %s.\nThe secrets the broker holds are lost unless you ran 'keylatch broker uninstall --export' or have a 'keylatch config backup'.\n", purgeSummary())
+	if !confirmPrompt(c, "Remove the system broker and all of its data? This cannot be undone. [y/N]: ") {
+		return NewUsageError("broker uninstall --purge: not confirmed, nothing was removed (it asks on a terminal and refuses without one)")
+	}
+	res, err := host.Purge(c.Context())
+	if err != nil {
+		return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker uninstall --purge: %w", err))
+	}
+	var removed, missing int
+	for _, it := range res.Items {
+		switch it.Status {
+		case brokerd.PurgeRemoved:
+			removed++
+		case brokerd.PurgeMissing:
+			missing++
+		}
+	}
+	fmt.Fprintf(c.OutOrStdout(), "purged: %d removed, %d already gone; a scan finds nothing of the broker left\n", removed, missing)
+	return nil
 }
 
 // newBrokerUninstallCmd stops and removes the broker's service.
@@ -202,18 +399,45 @@ func newBrokerUninstallCmd() *cobra.Command {
 		Use:   "uninstall",
 		Short: "Stop and remove the system broker",
 		Long: `Stop the broker and remove its service. The broker's own state (its keys,
-secrets and audit log) stays on disk; remove it by hand when you no longer need
-it. With --export, first copy every secret the broker holds for you back into an
-in-user install (needs your presence), so Keylatch keeps working without it.`,
+secrets and audit log), its device root and its system account stay, so a later
+'keylatch setup broker' brings the same broker back. On Linux the services are
+stopped and disabled and the unit files stay; on macOS the jobs are unloaded and
+their property lists, sockets and the presence right are removed; on Windows the
+services are deleted. With --export, first copy every secret the broker holds
+for you back into an in-user install (needs your presence), so Keylatch keeps
+working without it.
+
+With --purge, remove the broker completely instead, with everything it made:
+  Linux    the keylatchd and keylatch-sandbox sockets and services, the polkit
+           policy, the keylatch account and group, /var/lib/keylatch (keys,
+           secrets, audit log), /etc/keylatch (the sealed device root) and the
+           socket directories /run/keylatch and /run/keylatch-sandbox
+  macOS    the broker, presence helper and sandbox helper LaunchDaemons with
+           their property lists and sockets, the dev.keylatch.presence right,
+           the _keylatch account and group, the accounts of enrolled services
+           and /var/db/keylatch (keys, secrets, audit log, device root)
+  Windows  the keylatch, keylatch-prompt and keylatch-sandbox services, the
+           virtual account NT SERVICE\keylatch, the state directories (keys,
+           secrets, audit log, sealed device root) and the AppContainer
+           profiles of contained runs
+It asks for confirmation on a terminal and refuses without one, needs root (an
+administrator on Windows), reports each item it removed or found already gone,
+and can be run again after a failure to finish the job. It ends with a scan and
+fails if anything of the broker is left. The secrets it holds are gone with it:
+run --export first, or keep a 'keylatch config backup'.`,
 		Example: `  keylatch broker uninstall --export
-  sudo keylatch broker uninstall`,
+  sudo keylatch broker uninstall
+  sudo keylatch broker uninstall --purge`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			doExport, _ := c.Flags().GetBool("export")
+			if purge, _ := c.Flags().GetBool("purge"); purge {
+				return runBrokerPurge(c, doExport)
+			}
 			remove, err := brokerRemoveCommands()
 			if err != nil {
 				return err
 			}
-			doExport, _ := c.Flags().GetBool("export")
 			if doExport {
 				if err := delegate(c, export, nil); err != nil {
 					return err
@@ -234,5 +458,6 @@ in-user install (needs your presence), so Keylatch keeps working without it.`,
 		},
 	}
 	cmd.Flags().Bool("export", false, "first copy the broker's secrets back into an in-user install")
+	cmd.Flags().Bool("purge", false, "remove the broker completely: its account, state, helpers and socket directories (cannot be undone)")
 	return cmd
 }

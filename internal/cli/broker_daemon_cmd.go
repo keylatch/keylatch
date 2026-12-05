@@ -292,6 +292,11 @@ func brokerDaemonState(env llmcontext.Lookup) brokerDaemonStatus {
 		return st
 	}
 	resp, err := c.Call(brokerapi.Request{Op: brokerapi.OpStatus})
+	var skew *brokerapi.SkewError
+	if errors.As(err, &skew) {
+		st.Error = skew.Error()
+		return st
+	}
 	if err != nil || !resp.OK || resp.Status == nil {
 		st.Error = "the daemon did not answer a status request"
 		return st
