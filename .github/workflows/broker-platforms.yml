@@ -55,7 +55,10 @@ on:
         description: Fail when there is no published pre-release to upgrade from
         type: boolean
         default: false
-  # release-signing-dry-run calls this with signed: true to add the signed leg.
+  # release.yml calls this before publishing, with require_upgrade for every tag
+  # after the first pre-release. signed: true adds a leg built without the test
+  # presence and test upstream tags, as a release build is; this workflow signs
+  # nothing, and no workflow sets signed today.
   workflow_call:
     inputs:
       signed:
@@ -85,7 +88,7 @@ jobs:
       matrix:
         # windows-11-arm is GitHub's hosted Windows arm64 runner.
         os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
-        # The signed leg exists only when release-signing-dry-run asks for it.
+        # The leg built like a release (no test tags) exists only when a caller sets signed.
         signed: ${{ fromJSON(inputs.signed && '[false, true]' || '[false]') }}
     defaults:
       run:
