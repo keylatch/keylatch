@@ -1,11 +1,17 @@
 package gateway
 
 import (
+	"bytes"
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/keylatch/keylatch/internal/audit"
 )
 
 func newSourceTestServer(t *testing.T, cidrs ...string) *Server {
@@ -122,5 +128,108 @@ func TestParseAllowSources(t *testing.T) {
 		if _, err := ParseAllowSources([]string{bad}); err == nil {
 			t.Errorf("ParseAllowSources(%q) accepted a malformed CIDR", bad)
 		}
+	}
+}
+
+func serveFromLocal(s *Server, remoteAddr string, local net.Addr, path string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+path, nil)
+	req.RemoteAddr = remoteAddr
+	if local != nil {
+		req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, local))
+	}
+	w := httptest.NewRecorder()
+	s.httpSrv.Handler.ServeHTTP(w, req)
+	return w
+}
+
+func TestAllowSourceAcceptsASelfConnection(t *testing.T) {
+	s := newSourceTestServer(t, "192.168.122.0/24")
+	tcp := func(ip string) net.Addr { return &net.TCPAddr{IP: net.ParseIP(ip), Port: 8080} }
+	cases := []struct {
+		name    string
+		remote  string
+		local   net.Addr
+		refused bool
+	}{
+		{"own address", "172.18.0.2:41000", tcp("172.18.0.2"), false},
+		{"own ipv6 address", "[fd00:9::2]:41000", tcp("fd00:9::2"), false},
+		{"own loopback", "127.0.0.1:41000", tcp("127.0.0.1"), false},
+		{"mapped peer, plain local", "[::ffff:172.18.0.2]:41000", tcp("172.18.0.2"), false},
+		{"plain peer, mapped local", "172.18.0.2:41000", tcp("::ffff:172.18.0.2"), false},
+		{"another host", "172.18.0.9:41000", tcp("172.18.0.2"), true},
+		{"another host on loopback", "127.0.0.2:41000", tcp("127.0.0.1"), true},
+		{"unspecified local", "0.0.0.0:41000", tcp("0.0.0.0"), true},
+		{"unspecified ipv6 local", "[::]:41000", tcp("::"), true},
+		{"no local address", "172.18.0.2:41000", nil, true},
+		{"local address that is no ip", "172.18.0.2:41000", &net.UnixAddr{Name: "/run/gw.sock", Net: "unix"}, true},
+		{"still inside the prefixes", "192.168.122.5:41000", tcp("172.18.0.2"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serveFromLocal(s, tc.remote, tc.local, "/health")
+			if tc.refused {
+				if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "source_not_allowed") {
+					t.Fatalf("got %d %s, want 403 source_not_allowed", w.Code, w.Body.String())
+				}
+				return
+			}
+			if w.Code != http.StatusOK {
+				t.Fatalf("got %d, want 200", w.Code)
+			}
+		})
+	}
+}
+
+func TestAllowSourceDoesNotAuditASelfConnection(t *testing.T) {
+	prefixes, err := ParseAllowSources([]string{"192.168.122.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	auditDir := filepath.Join(dir, "audit")
+	if err := os.Mkdir(auditDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logger, err := audit.Open(filepath.Join(auditDir, "audit.log"), bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	s, err := New(ServerOptions{
+		SigningKey:     make([]byte, 32),
+		ApprovalsDir:   filepath.Join(dir, "approvals"),
+		TokenStorePath: filepath.Join(dir, "tokens.json"),
+		Env:            func(string) string { return "" },
+		AllowSources:   prefixes,
+		AuditLogger:    logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := func() int {
+		events, err := logger.Scan(audit.SinceOpts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, e := range events {
+			if e.Action == audit.ActionGatewayCall && e.Outcome == audit.OutcomeDenied {
+				n++
+			}
+		}
+		return n
+	}
+	local := &net.TCPAddr{IP: net.ParseIP("172.18.0.2"), Port: 8080}
+	if w := serveFromLocal(s, "172.18.0.2:41000", local, "/health"); w.Code != http.StatusOK {
+		t.Fatalf("self-connection = %d, want 200", w.Code)
+	}
+	if n := denied(); n != 0 {
+		t.Fatalf("a self-connection was audited as a refusal (%d events)", n)
+	}
+	if w := serveFromLocal(s, "172.18.0.9:41000", local, "/health"); w.Code != http.StatusForbidden {
+		t.Fatalf("another host = %d, want 403", w.Code)
+	}
+	if n := denied(); n != 1 {
+		t.Fatalf("refusals on record = %d, want 1", n)
 	}
 }

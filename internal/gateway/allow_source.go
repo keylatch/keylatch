@@ -58,6 +58,35 @@ func sourceAllowed(prefixes []netip.Prefix, remoteAddr string) bool {
 	return false
 }
 
+// selfConnection reports whether the request came from the machine it arrived
+// on: the peer address is the address of the connection's own local end, as for
+// a health probe run inside the container. An unspecified or missing local
+// address never matches.
+func selfConnection(r *http.Request) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || local == nil {
+		return false
+	}
+	lhost, _, err := net.SplitHostPort(local.String())
+	if err != nil {
+		return false
+	}
+	rhost, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	la, err := netip.ParseAddr(lhost)
+	if err != nil {
+		return false
+	}
+	ra, err := netip.ParseAddr(rhost)
+	if err != nil {
+		return false
+	}
+	la, ra = la.Unmap().WithZone(""), ra.Unmap().WithZone("")
+	return !la.IsUnspecified() && la == ra
+}
+
 // allowSourceMiddleware refuses callers outside prefixes before any other
 // processing, so a refused peer learns nothing about routes or tokens.
 func (s *Server) allowSourceMiddleware(next http.Handler, prefixes []netip.Prefix) http.Handler {
@@ -65,7 +94,7 @@ func (s *Server) allowSourceMiddleware(next http.Handler, prefixes []netip.Prefi
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !sourceAllowed(prefixes, r.RemoteAddr) {
+		if !selfConnection(r) && !sourceAllowed(prefixes, r.RemoteAddr) {
 			writeError(w, http.StatusForbidden, "source_not_allowed", "caller address is not allowed")
 			s.logAudit(r.Context(), audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
 				"error": "source_not_allowed",
