@@ -99,6 +99,8 @@ type Request struct {
 	Audit       audit.Emitter
 	RuntimeMode string
 	Endpoints   Endpoints
+	// Now replaces the clock of a Session. Only tests set it.
+	Now func() time.Time
 }
 
 // Secret is one minted credential. It holds values in memory only.
@@ -119,14 +121,6 @@ type Secret struct {
 func (s *Secret) Value(field string) ([]byte, bool) {
 	v, ok := s.Fields[field]
 	return slices.Clone(v), ok
-}
-
-// Release wipes the values but leaves the lease to run out. A caller that
-// hands the credential to another process (keylatch run) cannot revoke it
-// first; the lease is already capped at an hour.
-func (s *Secret) Release() {
-	s.revoke = nil
-	_ = s.Close()
 }
 
 // Close wipes the values and revokes the lease where the provider supports it.

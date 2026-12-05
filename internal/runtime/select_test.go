@@ -21,21 +21,21 @@ var selectorTable = map[string]struct{ local, daemon runtime.RuntimeMode }{
 	"anthropic-beta":        {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"atlassian":             {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"auth0":                 {runtime.RuntimeGateway, runtime.RuntimeGateway},
-	"aws":                   {runtime.RuntimeMinted, runtime.RuntimeMinted},
-	"azure":                 {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"aws":                   {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
+	"azure":                 {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"cargo":                 {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"cloudflare":            {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"cloudflare-d1":         {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"datadog":               {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"dropbox":               {runtime.RuntimeGateway, runtime.RuntimeGateway}, // unavailable: no runtime serves it
 	"elevenlabs":            {runtime.RuntimeGateway, runtime.RuntimeGateway},
-	"gcp":                   {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"gcp":                   {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"github":                {runtime.RuntimeGateway, runtime.RuntimePlaceholder},
-	"github-app":            {runtime.RuntimeMinted, runtime.RuntimePlaceholder},
+	"github-app":            {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"gitlab":                {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"google-ai":             {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"google_workspace":      {runtime.RuntimeGateway, runtime.RuntimeGateway}, // unavailable: no runtime serves it
-	"hashicorp-vault":       {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"hashicorp-vault":       {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"honeycomb":             {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"hubspot":               {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"intercom":              {runtime.RuntimeGateway, runtime.RuntimeGateway},
@@ -46,7 +46,7 @@ var selectorTable = map[string]struct{ local, daemon runtime.RuntimeMode }{
 	"n8n":                   {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"notion":                {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"npm":                   {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
-	"oauth-refresh":         {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"oauth-refresh":         {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"okta":                  {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"openai":                {runtime.RuntimeGateway, runtime.RuntimePlaceholder},
 	"openrouter":            {runtime.RuntimeGateway, runtime.RuntimeGateway},
@@ -87,6 +87,24 @@ func TestSelectOverAllTemplates(t *testing.T) {
 	}
 	for name := range selectorTable {
 		assert.True(t, seen[name], "selectorTable names %q, which is not a shipped template", name)
+	}
+}
+
+// TestNoTemplatePrefersMinted checks that a minting template never selects the
+// minted runtime, so a request for it fails with a daemon error and never hands
+// the command a real credential.
+func TestNoTemplatePrefersMinted(t *testing.T) {
+	require.NoError(t, registry.InitFromConfig(context.Background(), func(string) string { return "" }))
+	for _, tmpl := range registry.List() {
+		assert.NotEqual(t, registry.RuntimeMinted, tmpl.RuntimeSupport.Preferred, "%s prefers minted", tmpl.Provider)
+		assert.NotContains(t, tmpl.RuntimeSupport.Supported, registry.RuntimeMinted, "%s supports minted", tmpl.Provider)
+	}
+	for _, provider := range []string{"gcp", "azure", "oauth-refresh", "github-app"} {
+		tmpl, err := registry.Get(provider)
+		require.NoError(t, err)
+		for _, served := range []runtime.Served{{}, {Placeholder: true}, {Placeholder: true, Adapter: true}} {
+			assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(tmpl, served), provider)
+		}
 	}
 }
 

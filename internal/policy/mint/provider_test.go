@@ -163,3 +163,35 @@ func assertErr(t *testing.T, err error, want string) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), want)
 }
+
+func TestAPIHostsValidation(t *testing.T) {
+	bad := []string{"com", "*.com", "*", "*.co.uk", "10.0.0.1", "10.0.0.1:8443", "[::1]", "[::1]:443", "https://api.example.com", "*.*.example.com"}
+	for _, h := range bad {
+		t.Run(h, func(t *testing.T) {
+			_, _, err := mint.CheckOAuth(&config.OAuthMintPolicy{TokenEndpoint: "https://idp.example.com/token", Scopes: []string{"a"}, APIHosts: []string{h}}, mint.CallerService, nil)
+			assert.ErrorIs(t, err, mint.ErrInvalidProviderPolicy)
+			assert.Contains(t, err.Error(), "api_hosts")
+			_, err = mint.CheckAzure(&config.AzureMintPolicy{Resource: "https://vault.azure.net", APIHosts: []string{h}}, mint.CallerService, "")
+			assert.ErrorIs(t, err, mint.ErrInvalidProviderPolicy)
+		})
+	}
+	good := []string{"api.example.com", "*.api.example.com", "api.example.com:8443"}
+	_, _, err := mint.CheckOAuth(&config.OAuthMintPolicy{TokenEndpoint: "https://idp.example.com/token", Scopes: []string{"a"}, APIHosts: good}, mint.CallerService, nil)
+	require.NoError(t, err)
+	_, err = mint.CheckAzure(&config.AzureMintPolicy{Resource: "https://vault.azure.net", APIHosts: good}, mint.CallerService, "")
+	require.NoError(t, err)
+}
+
+func TestOAuthAPIHostsRequired(t *testing.T) {
+	_, err := mint.OAuthAPIHosts(&config.OAuthMintPolicy{})
+	assert.ErrorIs(t, err, mint.ErrInvalidProviderPolicy)
+	assert.Contains(t, err.Error(), "mint.oauth: api_hosts")
+	_, err = mint.OAuthAPIHosts(nil)
+	assert.ErrorIs(t, err, mint.ErrInvalidProviderPolicy)
+
+	hosts, err := mint.OAuthAPIHosts(&config.OAuthMintPolicy{APIHosts: []string{"api.example.com"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"api.example.com"}, hosts)
+	_, err = mint.OAuthAPIHosts(&config.OAuthMintPolicy{APIHosts: []string{"com"}})
+	assert.ErrorIs(t, err, mint.ErrInvalidProviderPolicy)
+}

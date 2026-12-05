@@ -20,7 +20,6 @@ import (
 	"github.com/keylatch/keylatch/internal/providermint"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
-	"github.com/keylatch/keylatch/internal/testutil"
 	"github.com/keylatch/keylatch/templates/providers"
 )
 
@@ -71,13 +70,25 @@ func TestMintedMetadataChildEnvironmentAndCleanup(t *testing.T) {
 			require.NoError(t, err)
 			var tmpl registry.ConnectionTemplate
 			require.NoError(t, yaml.Unmarshal(data, &tmpl))
-			cfg := cloudcreds.Config{Provider: provider, Connection: provider, Account: "app@project.iam.gserviceaccount.com", Scopes: []string{"scope"}, Resource: "https://management.azure.com/", Audit: &testutil.AuditRecorder{}}
+			// The in-process runtime serves the endpoint variables itself; the
+			// shipped templates no longer declare them.
+			tmpl.RuntimeSupport.Supported = []registry.RuntimeMode{registry.RuntimeMinted}
+			if provider == "gcp" {
+				tmpl.MintedFields = []string{"access_token", "metadata_host"}
+				tmpl.InjectionRules = []registry.InjectionRule{{EnvVar: "GCE_METADATA_HOST", Source: "metadata_host"}}
+			} else {
+				tmpl.MintedFields = []string{"access_token", "identity_endpoint", "identity_header"}
+				tmpl.InjectionRules = []registry.InjectionRule{
+					{EnvVar: "IDENTITY_ENDPOINT", Source: "identity_endpoint"}, {EnvVar: "IDENTITY_HEADER", Source: "identity_header"},
+				}
+			}
+			cfg := cloudcreds.Config{Provider: provider, Token: metadataTestToken, Account: "app@project.iam.gserviceaccount.com", Scopes: []string{"scope"}, Resource: "https://management.azure.com/"}
 			scope := map[string][]string{"scope": cfg.Scopes}
 			if provider == "azure" {
 				scope = map[string][]string{"resource": {cfg.Resource}}
 			}
-			cfg.Initial = &providermint.Secret{Fields: map[string][]byte{"access_token": []byte(metadataTestToken)}, ExpiresAt: time.Now().Add(5 * time.Minute), Scope: scope}
-			credential, err := openMetadataCredential(context.Background(), cfg)
+			secret := &providermint.Secret{Fields: map[string][]byte{"access_token": []byte(metadataTestToken)}, ExpiresAt: time.Now().Add(5 * time.Minute), Scope: scope}
+			credential, err := openMetadataCredential(context.Background(), cfg, secret)
 			require.NoError(t, err)
 			t.Cleanup(credential.Close)
 			_, err = credential.Value(context.Background(), "access_token")
@@ -114,7 +125,7 @@ func TestMintedMetadataChildEnvironmentAndCleanup(t *testing.T) {
 
 func TestMetadataStartFailureWipesMintedToken(t *testing.T) {
 	value := []byte(metadataTestToken)
-	_, err := openMetadataCredential(context.Background(), cloudcreds.Config{Provider: "gcp", Initial: &providermint.Secret{Fields: map[string][]byte{"access_token": value}}})
+	_, err := openMetadataCredential(context.Background(), cloudcreds.Config{Provider: "gcp"}, &providermint.Secret{Fields: map[string][]byte{"access_token": value}})
 	require.Error(t, err)
 	assert.Equal(t, strings.Repeat("\x00", len(value)), string(value))
 }

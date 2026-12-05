@@ -66,6 +66,7 @@ func newAWSFixture(t *testing.T) *awsFixture {
 	require.NoError(t, registry.InitFromConfig(context.Background(), func(string) string { return "" }))
 	tmpl, err := registry.Get("aws")
 	require.NoError(t, err)
+	tmpl.RuntimeSupport.Supported = []registry.RuntimeMode{registry.RuntimeMinted}
 
 	f := &awsFixture{tmpl: tmpl, audit: &testutil.AuditRecorder{}, forms: make(chan url.Values, 8)}
 	f.store = &fieldStore{m: map[string][]byte{

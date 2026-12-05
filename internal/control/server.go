@@ -28,6 +28,7 @@ import (
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/policy/mint"
+	"github.com/keylatch/keylatch/internal/providermint"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/keylatch/keylatch/internal/runtime"
@@ -250,6 +251,8 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 		s.proxy(conn, r, req.Proxy, s.runs.get(req.RunID))
 	case OpEndSession:
 		_ = writeFrame(conn, s.endSession(kind, req.Proxy))
+	case OpRenewSession:
+		_ = writeFrame(conn, s.renewSession(kind, req.Proxy, req.RunID))
 	case OpCredential:
 		_ = writeFrame(conn, s.credential(kind, req.Proxy, req.Credential))
 	default:
@@ -477,6 +480,10 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		if err != nil {
 			return mintRefusal(resp, err)
 		}
+		if tmpl, err = bindCredential(cred, tmpl); err != nil {
+			cred.Close()
+			return mintRefusal(resp, err)
+		}
 	}
 	sess, err := s.cfg.Placeholders.Open(placeholder.OpenRequest{Template: tmpl, UpstreamProxy: s.upstreamProxy(rr), Credential: cred})
 	if err != nil {
@@ -498,12 +505,15 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		env.Set = append(env.Set, runner.EnvAssign{Name: name, Value: sess.Canaries()[name]})
 	}
 	return Response{OK: true, Kind: kind, Session: &Session{
-		Runtime:    string(runtime.RuntimePlaceholder),
-		Env:        env,
-		TTLSeconds: int(sess.TTL().Seconds()),
-		ProxyID:    sess.ID(),
-		CAPEM:      string(sess.CAPEM()),
-		CAVars:     runner.CABundleVars,
+		Runtime:      string(runtime.RuntimePlaceholder),
+		Env:          env,
+		TTLSeconds:   int(sess.TTL().Seconds()),
+		ProxyID:      sess.ID(),
+		CAPEM:        string(sess.CAPEM()),
+		CAVars:       runner.CABundleVars,
+		LeaseSeconds: int(sess.Lease().Seconds()),
+
+		CredentialEndpoint: credentialEndpoint(cred, sess.Placeholders()),
 	}}
 }
 
@@ -520,9 +530,9 @@ func (s *Server) upstreamProxy(rr *RunRequest) string {
 // messages name policy and request problems only, never key material.
 func mintRefusal(resp Response, err error) Response {
 	switch {
-	case errors.Is(err, mint.ErrDenied), errors.Is(err, mint.ErrInvalidPolicy):
+	case errors.Is(err, mint.ErrDenied), errors.Is(err, mint.ErrInvalidPolicy), errors.Is(err, mint.ErrInvalidProviderPolicy):
 		resp.Code, resp.ExitCode = CodeRefused, exitcode.PolicyDeny
-	case errors.Is(err, mintsession.ErrUsage):
+	case errors.Is(err, mintsession.ErrUsage), errors.Is(err, providermint.ErrUsage):
 		resp.Code, resp.ExitCode = CodeBadRequest, exitcode.UserError
 	default:
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.OperationFailed
@@ -620,6 +630,30 @@ func (s *Server) endSession(kind Kind, id string) Response {
 		if sess, ok := s.cfg.Adapters.Get(id); ok {
 			sess.Close("run_ended")
 		}
+	}
+	return Response{OK: true, Kind: kind}
+}
+
+// renewSession extends the lease of the placeholder or adapter session id and
+// marks the run as alive. A session that is gone, suspended or past its lease
+// is not revived; the client learns it from the refusal.
+func (s *Server) renewSession(kind Kind, id, runID string) Response {
+	live := false
+	if s.cfg.Placeholders != nil {
+		if sess, ok := s.cfg.Placeholders.Get(id); ok {
+			live = sess.Renew()
+		}
+	}
+	if !live && s.cfg.Adapters != nil {
+		if sess, ok := s.cfg.Adapters.Get(id); ok {
+			live = sess.Renew()
+		}
+	}
+	if !live {
+		return Response{Kind: kind, Code: CodeNotFound, ExitCode: exitcode.Missing, Error: "no such live session"}
+	}
+	if run := s.runs.get(runID); run != nil {
+		run.touch()
 	}
 	return Response{OK: true, Kind: kind}
 }

@@ -26,6 +26,18 @@ var proxyVars = []string{
 	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
 }
 
+// ambientCredentialVars name, per provider, the variables that give a tool a
+// credential or a credential endpoint of its own. A placeholder run removes
+// them, so a tool cannot find a real credential beside the placeholder; the
+// client sets the endpoint variables it serves itself.
+var ambientCredentialVars = map[string][]string{
+	"gcp": {
+		"GOOGLE_APPLICATION_CREDENTIALS", "GCE_METADATA_HOST", "GCE_METADATA_IP",
+		"CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+	},
+	"azure": {"IDENTITY_ENDPOINT", "IDENTITY_HEADER", "MSI_ENDPOINT", "MSI_SECRET"},
+}
+
 // localNoProxy keeps traffic to the child's own loopback servers off the proxy.
 const localNoProxy = "localhost,127.0.0.1,::1"
 
@@ -34,11 +46,14 @@ const localNoProxy = "localhost,127.0.0.1,::1"
 // the placeholder for its field, or removed when the field has none, and
 // traffic is pointed at the session proxy. Caller proxy and CA variables are
 // replaced, so the child cannot reach a destination that bypasses the session.
+// Variables that hand the provider's tools a credential of their own are
+// removed too.
 func PlaceholderSessionEnv(tmpl registry.ConnectionTemplate, placeholders map[string]string, proxyURL string) SessionEnv {
 	env := SessionEnv{}
 	env.Strip = append(env.Strip, proxyVars...)
 	env.Strip = append(env.Strip, CABundleVars...)
 	env.Strip = append(env.Strip, "NODE_USE_ENV_PROXY")
+	env.Strip = append(env.Strip, ambientCredentialVars[tmpl.Provider]...)
 	for _, rule := range tmpl.InjectionRules {
 		env.Strip = append(env.Strip, rule.EnvVar)
 		if v, ok := placeholders[rule.Source]; ok {

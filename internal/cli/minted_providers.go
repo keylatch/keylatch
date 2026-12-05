@@ -45,7 +45,9 @@ func openProvider(ctx context.Context, cfg config.Config, em audit.Emitter, tmpl
 		return nil, err
 	}
 	if tmpl.Provider == "gcp" || tmpl.Provider == "azure" {
-		endpoint := cloudcreds.Config{Provider: tmpl.Provider, Connection: req.Connection, Initial: secret, Audit: em}
+		token, _ := secret.Value("access_token")
+		endpoint := cloudcreds.Config{Provider: tmpl.Provider, Token: string(token)}
+		clear(token)
 		policy := opCfg.Connections[req.Connection].Mint
 		if tmpl.Provider == "gcp" {
 			endpoint.Account = policy.GCP.ServiceAccount
@@ -53,25 +55,26 @@ func openProvider(ctx context.Context, cfg config.Config, em audit.Emitter, tmpl
 		} else {
 			endpoint.Resource = policy.Azure.Resource
 		}
-		return openMetadataCredential(ctx, endpoint)
+		return openMetadataCredential(ctx, endpoint, secret)
 	}
 	return &providerCredential{secret: secret}, nil
 }
 
 type metadataCredential struct {
 	server   *cloudcreds.Server
+	secret   *providermint.Secret
 	provider string
 }
 
-func openMetadataCredential(ctx context.Context, cfg cloudcreds.Config) (runner.MintedCredential, error) {
+// openMetadataCredential serves the minted secret's access token through a
+// loopback endpoint. It takes ownership of secret.
+func openMetadataCredential(ctx context.Context, cfg cloudcreds.Config, secret *providermint.Secret) (runner.MintedCredential, error) {
 	server, err := cloudcreds.Start(ctx, cfg)
 	if err != nil {
-		if cfg.Initial != nil {
-			_ = cfg.Initial.Close()
-		}
+		_ = secret.Close()
 		return nil, err
 	}
-	return &metadataCredential{server: server, provider: cfg.Provider}, nil
+	return &metadataCredential{server: server, secret: secret, provider: cfg.Provider}, nil
 }
 
 func (c *metadataCredential) Value(_ context.Context, field string) ([]byte, error) {
@@ -87,6 +90,15 @@ func (c *metadataCredential) Value(_ context.Context, field string) ([]byte, err
 	}
 }
 
-func (c *metadataCredential) Close() { c.server.Close() }
+func (c *metadataCredential) Close() {
+	c.server.Close()
+	_ = c.secret.Close()
+}
 
-func (c *metadataCredential) RedactionValues() [][]byte { return c.server.RedactionValues() }
+func (c *metadataCredential) RedactionValues() [][]byte {
+	value, ok := c.secret.Value("access_token")
+	if !ok {
+		return nil
+	}
+	return [][]byte{value}
+}

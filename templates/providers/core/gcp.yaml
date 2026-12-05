@@ -1,7 +1,7 @@
 provider: gcp
 display_name: Google Cloud
 category: cloud
-description: "Google Cloud access through service-account impersonation and a local metadata endpoint bound to the connection's mint.gcp policy."
+description: "Google Cloud access through service-account impersonation. The command gets a placeholder and Keylatch swaps in a short-lived access token for requests to Google APIs; the service-account key never reaches the command."
 docs_url: https://cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/generateAccessToken
 docs:
   credentials_url: https://console.cloud.google.com/iam-admin/serviceaccounts
@@ -20,19 +20,37 @@ storage_path_tpl: "{{.Namespace}}/cloud/gcp/{{.Account}}"
 trust_level: 2
 
 runtime_support:
-  preferred: minted
+  preferred: placeholder
   supported:
-    - minted
-  runtime_reason: "The command receives an access token for the impersonated service account, limited to the scopes in the connection's mint.gcp policy and at most an hour long. The source key never reaches the command."
+    - placeholder
+  runtime_reason: "The command receives a placeholder, not a token. Keylatch mints an access token for the impersonated service account, limited to the scopes in the connection's mint.gcp policy and at most an hour long, and swaps it in on requests to Google APIs. Neither the source key nor the token reaches the command."
   gateway_supported: false
 
 minted_fields:
   - access_token
-  - metadata_host
 
 injection_rules:
-  - env_var: GCE_METADATA_HOST
-    source: metadata_host
+  - env_var: GOOGLE_OAUTH_ACCESS_TOKEN
+    source: access_token
+
+hosts:
+  - "*.googleapis.com"
+
+slots:
+  - field: access_token
+    in: header
+    name: Authorization
+    scheme: Bearer
+    hosts:
+      - "*.googleapis.com"
+
+placeholder_shape:
+  # looks like a Google access token to clients that check the prefix
+  prefix: "ya29."
+  min_length: 120
+
+env_class:
+  default: prod
 
 allowed_command_prefixes:
   - "gcloud"

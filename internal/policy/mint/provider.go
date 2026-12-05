@@ -3,12 +3,14 @@ package mint
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/registry"
 )
 
 // MaxProviderTTL is the longest max_ttl an Azure or OAuth policy may set: the
@@ -160,6 +162,9 @@ func CheckAzure(p *config.AzureMintPolicy, caller CallerKind, resource string) (
 	if resource != "" && resource != p.Resource {
 		return 0, fmt.Errorf("%w: resource %q is not the policy's resource", ErrDenied, resource)
 	}
+	if err := validateAPIHosts("azure", p.APIHosts); err != nil {
+		return 0, err
+	}
 	return life, nil
 }
 
@@ -186,8 +191,41 @@ func CheckOAuth(p *config.OAuthMintPolicy, caller CallerKind, scopes []string) (
 	if err := checkCaller("oauth", p.Callers, caller); err != nil {
 		return nil, 0, err
 	}
+	if err := validateAPIHosts("oauth", p.APIHosts); err != nil {
+		return nil, 0, err
+	}
 	granted, err := withinScopes(p.Scopes, scopes)
 	return granted, life, err
+}
+
+// OAuthAPIHosts returns the hosts a placeholder session may send an OAuth
+// access token to. A policy without any is invalid for a placeholder session.
+func OAuthAPIHosts(p *config.OAuthMintPolicy) ([]string, error) {
+	if p == nil || len(p.APIHosts) == 0 {
+		return nil, invalid("oauth", "api_hosts is required for a placeholder session: name the hosts that take the token, for example mint.oauth.api_hosts: [api.example.com]")
+	}
+	if err := validateAPIHosts("oauth", p.APIHosts); err != nil {
+		return nil, err
+	}
+	return slices.Clone(p.APIHosts), nil
+}
+
+// validateAPIHosts refuses a host list that could send a token to a registry
+// suffix, a bare wildcard or an IP address.
+func validateAPIHosts(kind string, hosts []string) error {
+	for _, h := range hosts {
+		if err := registry.ValidateHostPattern(h); err != nil {
+			return invalid(kind, "api_hosts: %v", err)
+		}
+		host := strings.ToLower(strings.TrimSpace(h))
+		if sh, _, err := net.SplitHostPort(host); err == nil {
+			host = sh
+		}
+		if net.ParseIP(strings.Trim(host, "[]")) != nil {
+			return invalid(kind, "api_hosts: %q is an IP address; name a DNS host", h)
+		}
+	}
+	return nil
 }
 
 func withinScopes(allowed, requested []string) ([]string, error) {

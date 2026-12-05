@@ -269,7 +269,9 @@ func ValidateBindings(t ConnectionTemplate) error {
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("provider %q bindings: %s", t.Provider, fmt.Sprintf(format, a...))
 	}
-	if len(t.Hosts) == 0 {
+	// A minting template may leave its hosts to the connection's mint policy.
+	policyHosts := len(t.MintedFields) > 0 && len(t.Slots) == 0 && t.Adapter.Kind == "" && !required
+	if len(t.Hosts) == 0 && !policyHosts {
 		return fail("hosts required")
 	}
 	for _, h := range t.Hosts {
