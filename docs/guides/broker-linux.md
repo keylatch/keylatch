@@ -85,6 +85,29 @@ keylatch broker uninstall --export
 
 After a presence prompt, copies every secret the broker holds for you into an in-user install (creating one if you have none). The broker keeps its copy.
 
+## Upgrade and remove
+
+Install the new `keylatch` and `keylatchd` first (your package manager, or the archive into `/usr/bin`), then upgrade the broker to match:
+
+```bash
+sudo keylatch broker upgrade
+```
+
+The command rewrites the unit files from this CLI, keeps `/etc/keylatch/root.cred` and `/var/lib/keylatch`, restarts `keylatchd.service` and `keylatch-sandbox.service` (the helper runs the same binary; contained runs under way end), and then asks the broker for its status as the account that ran `sudo`, because the broker refuses root. It fails if the broker does not answer, or answers with a version other than the CLI's: that means the installed `keylatchd` is still the old one. The broker applies its own state migrations when it starts. The upgrade never goes through the broker's socket, so it works when the broker's version no longer matches the CLI's, which is when you need it ([compatibility](../compatibility.md)). A broker that is not installed is not installed by this command: run `sudo keylatch setup broker`.
+
+```bash
+sudo keylatch broker uninstall
+```
+
+stops and disables the sockets and services and keeps the unit files, the `keylatch` account, the device root and `/var/lib/keylatch`, so `sudo keylatch setup broker` brings the same broker back. To remove everything:
+
+```bash
+keylatch broker uninstall --export   # first, as yourself, if you want the secrets back in your account
+sudo keylatch broker uninstall --purge
+```
+
+`--purge` asks for confirmation on a terminal and refuses without one. It stops and removes the units, the sandbox helper's units and the polkit policy, deletes `/var/lib/keylatch` (keys, secrets, audit log) and `/etc/keylatch` (the sealed device root), the socket directories `/run/keylatch` and `/run/keylatch-sandbox`, and the `keylatch` user and group, and prints each item as removed or missing. Unit files that came from a package stay for the package manager to remove. It ends with a scan of what is left and fails if anything is; run it again to finish after a failure. The secrets in the broker are gone with it: see [recovering the broker](recovery.md).
+
 ## How it protects
 
 | Piece | What it does |

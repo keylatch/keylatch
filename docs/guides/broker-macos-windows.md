@@ -65,6 +65,27 @@ keylatch broker adopt
 
 Adopt moves your in-user secrets, policy and audit position into the broker exactly as on Linux, and asks for presence the way the section above describes. Every upstream key that sat in your account is listed afterwards and stays marked **rotate recommended** in `keylatch doctor`.
 
+## Upgrade and remove
+
+Install the new Keylatch package first, then upgrade the broker to match (as an administrator on Windows, in an elevated prompt; with `sudo` on macOS):
+
+```bash
+sudo keylatch broker upgrade
+```
+
+The command rewrites the property lists or service entries from this CLI, keeps the device root and the state, restarts the broker and the sandbox helper (on Windows it stops the on-demand helper services so that the next request starts them from the new binary), and then asks the broker for its status as the account that ran `sudo` on macOS, or directly on Windows. It fails when the broker does not answer or reports another version than the CLI's. The upgrade never goes through the broker's socket, so it works on a broker whose version no longer matches the CLI's. A broker that is not installed is not installed by it: run `keylatch setup broker`.
+
+`keylatch broker uninstall` stops the broker and removes its service (macOS: unloads the jobs and removes their property lists, sockets and the presence right; Windows: deletes the services) and keeps the device root, the state and the `_keylatch` account. `keylatch broker uninstall --purge` removes everything, after a confirmation on a terminal (it refuses without one):
+
+| | macOS | Windows |
+|---|---|---|
+| Services | `dev.keylatch.broker`, `dev.keylatch.authz` (presence helper) and `dev.keylatch.sandbox` jobs, their property lists and sockets | `keylatch`, `keylatch-prompt` (presence helper) and `keylatch-sandbox` services |
+| Account | `_keylatch` user and group, and the accounts of enrolled services | the virtual account `NT SERVICE\keylatch`, which goes with its service |
+| State | `/var/db/keylatch` (keys, secrets, audit log, device root) | the state directory and the `keylatch-admin` directory (sealed device root, presence enrolments) |
+| Other | the `dev.keylatch.presence` right and a device root an earlier build left in the System keychain | the AppContainer profiles that contained runs left behind |
+
+It prints each item as removed or missing, ends with a scan, and fails if anything is left; run it again to finish after a failure. On Windows the CNG key that sealed the device root is reported but not deleted: remove it with `certutil -csp "Microsoft Software Key Storage Provider" -delkey KeylatchDeviceRoot`. The secrets in the broker are gone with it: see [recovering the broker](recovery.md).
+
 ## How it protects
 
 | Piece | macOS | Windows |
