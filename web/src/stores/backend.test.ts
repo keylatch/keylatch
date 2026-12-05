@@ -56,6 +56,42 @@ describe('useBackend', () => {
     expect(result.current.check).toEqual({ ok: true, backend: 'file' })
   })
 
+  it('names the configured backend when it replaces it', async () => {
+    mockApi.get.mockImplementation(async (path: string) => (path === '/v1/backends' ? offered : { backend: 'file' }))
+    mockApi.put.mockResolvedValue({ ok: true, backend: 'op' })
+    mockApi.post.mockResolvedValue({ ok: true, backend: 'op' })
+    const { result } = renderHook(() => useBackend())
+    await act(() => result.current.load())
+
+    await act(async () => {
+      await result.current.choose('file')
+    })
+    expect(mockApi.put).toHaveBeenLastCalledWith('/api/backend', { backend: 'file' })
+
+    await act(async () => {
+      await result.current.choose('op')
+    })
+    expect(mockApi.put).toHaveBeenLastCalledWith('/api/backend', { backend: 'op', replace: 'file' })
+    expect(result.current.current).toBe('op')
+  })
+
+  it('keeps the configured backend when the server refuses to replace it', async () => {
+    mockApi.get.mockImplementation(async (path: string) => (path === '/v1/backends' ? offered : { backend: 'file' }))
+    mockApi.put.mockRejectedValue(apiError(403, '{"error":"presence: denied"}'))
+    const { result } = renderHook(() => useBackend())
+    await act(() => result.current.load())
+
+    let ok = true
+    await act(async () => {
+      ok = await result.current.choose('op')
+    })
+
+    expect(ok).toBe(false)
+    expect(result.current.current).toBe('file')
+    expect(result.current.error).toBe('presence: denied')
+    expect(mockApi.post).not.toHaveBeenCalled()
+  })
+
   it('stops at the server refusing a backend and does not check it', async () => {
     mockApi.put.mockRejectedValue(apiError(422, '{"error":"backend not supported"}'))
     const { result } = renderHook(() => useBackend())

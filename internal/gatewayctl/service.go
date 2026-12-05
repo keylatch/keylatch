@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
@@ -34,6 +35,10 @@ const defaultGatewayPort = 7878
 var (
 	// ErrAlreadyRunning is returned by Start when a gateway is up.
 	ErrAlreadyRunning = errors.New("the gateway is already running")
+	// ErrBackendAlreadySet is returned by ChooseBackend when a different backend is configured and the request does not name it as the one to replace.
+	ErrBackendAlreadySet = errors.New("a backend is already configured")
+	// ErrBackendAuditUnavailable is returned by ChooseBackend when the audit log cannot record the approval, so the backend was not changed.
+	ErrBackendAuditUnavailable = errors.New("the audit log cannot be written, so the backend was not changed")
 	// ErrNotVerified is returned by Stop when the PID file's process is not confirmed as the gateway.
 	ErrNotVerified = errors.New("the process in the gateway PID file could not be confirmed as the Keylatch gateway; it was not stopped and its PID file was left in place")
 	// ErrAuditUnavailable is returned by Issue when the audit log cannot record the decision.
@@ -321,9 +326,43 @@ func (s *Service) Stop(ctx context.Context) (GatewayStatus, error) {
 }
 
 // ChooseBackend prepares and selects a backend; it shares the lifecycle lock so it cannot interleave with a start.
-func (s *Service) ChooseBackend(ctx context.Context, name string) error {
+// The first choice needs nothing more. Once a backend is configured, choosing a different one is a change:
+// replace must name the configured backend, and a person must approve it at the platform prompt.
+// Choosing the configured backend again leaves the configuration as it is.
+func (s *Service) ChooseBackend(ctx context.Context, name, replace string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	want, ok := backend.CanonicalName(name)
+	if !ok {
+		return ErrUnknownBackend
+	}
+	current, err := s.opts.Backends.Current(ctx)
+	if err != nil {
+		return err
+	}
+	if current == "" {
+		return s.opts.Backends.Choose(ctx, name)
+	}
+	have, ok := backend.CanonicalName(current)
+	if !ok {
+		have = current
+	}
+	if want == have {
+		return nil
+	}
+	if r, _ := backend.CanonicalName(replace); replace == "" || r != have {
+		return fmt.Errorf("%w: the configured backend is %q; name it as the backend to replace to change it", ErrBackendAlreadySet, have)
+	}
+	summary := fmt.Sprintf("Change security setting backend from %q to %q", have, want)
+	actx, cancel := context.WithTimeout(ctx, approvalWait)
+	defer cancel()
+	if err := s.opts.Approve(actx, presence.ActionConfigSet, summary); err != nil {
+		_ = s.record(ctx, presenceEvent(presence.ActionConfigSet, summary, err))
+		return err
+	}
+	if err := s.record(ctx, presenceEvent(presence.ActionConfigSet, summary, nil)); err != nil {
+		return fmt.Errorf("%w: %v", ErrBackendAuditUnavailable, err)
+	}
 	return s.opts.Backends.Choose(ctx, name)
 }
 
@@ -434,10 +473,10 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 	ttl := time.Duration(req.TTLMinutes) * time.Minute
 	summary := fmt.Sprintf("Allow gateway token for %q: %s, ttl %s, max uses %d", req.Actor, strings.Join(req.Capabilities, ", "), ttl, req.MaxUses)
 	if err := s.opts.Approve(ctx, presence.ActionGatewayToken, summary); err != nil {
-		_ = s.record(ctx, presenceEvent(summary, err))
+		_ = s.record(ctx, presenceEvent(presence.ActionGatewayToken, summary, err))
 		return IssuedToken{}, err
 	}
-	if err := s.record(ctx, presenceEvent(summary, nil)); err != nil {
+	if err := s.record(ctx, presenceEvent(presence.ActionGatewayToken, summary, nil)); err != nil {
 		return IssuedToken{}, fmt.Errorf("%w: %v", ErrAuditUnavailable, err)
 	}
 	key, err := s.opts.SigningKey(false)
@@ -476,10 +515,10 @@ func (s *Service) Issue(ctx context.Context, req IssueRequest) (IssuedToken, err
 }
 
 // presenceEvent is the audit record of one approval attempt, shaped like the CLI's.
-func presenceEvent(summary string, err error) audit.Event {
+func presenceEvent(action presence.Action, summary string, err error) audit.Event {
 	ev := audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"operation": string(presence.ActionGatewayToken), "method": "platform", "result": "approved",
-		"digest": presence.Digest(presence.ActionGatewayToken, summary), "caller_kind": string(callerkind.Human),
+		"operation": string(action), "method": "platform", "result": "approved",
+		"digest": presence.Digest(action, summary), "caller_kind": string(callerkind.Human),
 	}}
 	if err != nil {
 		ev.Outcome = audit.OutcomeDenied

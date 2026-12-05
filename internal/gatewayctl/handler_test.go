@@ -3,6 +3,7 @@ package gatewayctl_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -137,5 +138,65 @@ func TestIssueFailuresMapToStatuses(t *testing.T) {
 				t.Error("the error must be explained")
 			}
 		})
+	}
+}
+
+func TestBackendReplaceNeedsTheChangeFlow(t *testing.T) {
+	fb := &fakeBackends{}
+	a := &approver{}
+	svc := gatewayctl.New(gatewayctl.Options{Env: isolatedEnv(t, nil), SigningKey: fixedKey(t), Backends: fb, Approve: a.approve, Record: a.record})
+	h := svc.BackendHandler()
+
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"op"}`); rec.Code != http.StatusOK {
+		t.Fatalf("first choice = %d %s", rec.Code, rec.Body)
+	}
+	if len(a.summaries) != 0 {
+		t.Fatalf("the first choice must not ask for approval: %q", a.summaries)
+	}
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"op"}`); rec.Code != http.StatusOK || fb.chosen != "op" {
+		t.Fatalf("choosing the configured backend again = %d %s", rec.Code, rec.Body)
+	}
+
+	rec := do(h, http.MethodPut, "/api/backend", `{"backend":"bw"}`)
+	if rec.Code != http.StatusConflict || fb.chosen != "op" {
+		t.Fatalf("a blind replace = %d %s, backend %q; want 409 and op kept", rec.Code, rec.Body, fb.chosen)
+	}
+	if !strings.Contains(errorOf(t, rec), `"op"`) {
+		t.Errorf("the refusal must name the configured backend: %s", rec.Body)
+	}
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"bw","replace":"keychain"}`); rec.Code != http.StatusConflict || fb.chosen != "op" {
+		t.Fatalf("a replace naming the wrong backend = %d %s, backend %q", rec.Code, rec.Body, fb.chosen)
+	}
+	if len(a.summaries) != 0 {
+		t.Fatalf("a refused replace must not reach the prompt: %q", a.summaries)
+	}
+
+	a.err = presence.ErrDenied
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"bw","replace":"op"}`); rec.Code != http.StatusForbidden || fb.chosen != "op" {
+		t.Fatalf("a denied replace = %d %s, backend %q; want 403 and op kept", rec.Code, rec.Body, fb.chosen)
+	}
+	if len(a.events) != 1 || a.events[0].Outcome != "denied" || a.events[0].Extra["operation"] != string(presence.ActionConfigSet) {
+		t.Fatalf("the denial must be audited as a config change: %+v", a.events)
+	}
+
+	a.err = nil
+	if rec := do(h, http.MethodPut, "/api/backend", `{"backend":"bw","replace":"op"}`); rec.Code != http.StatusOK || fb.chosen != "bw" {
+		t.Fatalf("an approved replace = %d %s, backend %q", rec.Code, rec.Body, fb.chosen)
+	}
+	if len(a.summaries) != 2 || !strings.Contains(a.summaries[1], `from "op" to "bw"`) {
+		t.Errorf("the prompt must say what changes: %q", a.summaries)
+	}
+	if len(a.events) != 2 || a.events[1].Outcome != "ok" {
+		t.Errorf("the approval must be audited: %+v", a.events)
+	}
+}
+
+func TestBackendReplaceIsRefusedWhenTheAuditLogFails(t *testing.T) {
+	fb := &fakeBackends{chosen: "op"}
+	a := &approver{recordErr: errors.New("disk full")}
+	svc := gatewayctl.New(gatewayctl.Options{Env: isolatedEnv(t, nil), SigningKey: fixedKey(t), Backends: fb, Approve: a.approve, Record: a.record})
+	rec := do(svc.BackendHandler(), http.MethodPut, "/api/backend", `{"backend":"bw","replace":"op"}`)
+	if rec.Code != http.StatusServiceUnavailable || fb.chosen != "op" {
+		t.Fatalf("replace without an audit log = %d %s, backend %q; want 503 and op kept", rec.Code, rec.Body, fb.chosen)
 	}
 }

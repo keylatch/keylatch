@@ -31,11 +31,12 @@ func (s *Service) BackendHandler() http.Handler {
 		case r.URL.Path == "/api/backend" && r.Method == http.MethodPut:
 			var req struct {
 				Backend string `json:"backend"`
+				Replace string `json:"replace,omitempty"`
 			}
 			if !decode(w, r, &req) {
 				return
 			}
-			if err := s.ChooseBackend(r.Context(), req.Backend); err != nil {
+			if err := s.ChooseBackend(r.Context(), req.Backend, req.Replace); err != nil {
 				fail(w, err)
 				return
 			}
@@ -158,7 +159,7 @@ func clip(msg string) string {
 func fail(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, ErrAuditUnavailable):
+	case errors.Is(err, ErrAuditUnavailable), errors.Is(err, ErrBackendAuditUnavailable):
 		status = http.StatusServiceUnavailable
 	case errors.Is(err, token.ErrTokenNotFound):
 		status = http.StatusNotFound
@@ -166,7 +167,7 @@ func fail(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, backend.ErrUnsupportedBackend):
 		status = http.StatusUnprocessableEntity
-	case errors.Is(err, ErrAlreadyRunning):
+	case errors.Is(err, ErrAlreadyRunning), errors.Is(err, ErrBackendAlreadySet):
 		status = http.StatusConflict
 	case errors.Is(err, ErrPresenceUnavailable), errors.Is(err, presence.ErrDenied), errors.Is(err, presence.ErrAgentTerminal), errors.Is(err, ErrNotVerified):
 		status = http.StatusForbidden
