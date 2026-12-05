@@ -495,3 +495,43 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 	}
 	return p.finish(in.Leftovers(ctx))
 }
+
+// Installed reports whether a broker service is set up on this host: a unit file
+// the installer wrote, a unit enabled in a target, or a unit that is running.
+// Nothing else is asked, so a host tool that fails does not hide a broker.
+func (in *Installer) Installed(ctx context.Context) (bool, error) {
+	for _, u := range linuxUnits {
+		if present(in.path(filepath.Join(unitDir, u.name))) {
+			return true, nil
+		}
+		for _, w := range linuxWantsDirs {
+			if present(in.path(filepath.Join(unitDir, w, u.name))) {
+				return true, nil
+			}
+		}
+		state, _ := in.Run.Run(ctx, nil, in.tool("systemctl"), "is-active", u.name)
+		if strings.TrimSpace(string(state)) == "active" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// DaemonPath is the program the broker's service runs, read from the ExecStart
+// of its unit: the file the service manager starts, whatever this CLI is.
+func (in *Installer) DaemonPath(context.Context) (string, error) {
+	for _, dir := range []string{unitDir, packagedDir} {
+		body, err := os.ReadFile(in.path(filepath.Join(dir, "keylatchd.service"))) //nolint:gosec // G304: a path under the installer's root
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(body), "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "ExecStart="); ok {
+				if f := strings.Fields(strings.TrimLeft(v, "@-+!:")); len(f) > 0 {
+					return f[0], nil
+				}
+			}
+		}
+	}
+	return "", errors.New("keylatchd.service has no ExecStart to read")
+}

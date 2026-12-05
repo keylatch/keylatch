@@ -48,6 +48,7 @@ import (
 	"github.com/keylatch/keylatch/internal/sidecar/events"
 	"github.com/keylatch/keylatch/internal/sidecar/ipc"
 	"github.com/keylatch/keylatch/internal/ui"
+	"github.com/keylatch/keylatch/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -73,6 +74,8 @@ func newRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "keylatchd",
 		Short: "Keylatch UI server (desktop sidecar or standalone)",
+		// --version lets 'keylatch broker upgrade' ask the installed program what it is.
+		Version: version.Version,
 		Long: `keylatchd is the keylatch UI server.
 
 When launched by the Tauri desktop shell, pass --from-desktop-shell and

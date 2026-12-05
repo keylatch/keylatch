@@ -63,11 +63,7 @@ func macSteps(in []brokerd.MacStep) []brokerStep {
 
 // windowsTool is a program of the system's own directory, by its path.
 func windowsTool(elems ...string) string {
-	root := os.Getenv("SystemRoot")
-	if root == "" {
-		root = `C:\Windows`
-	}
-	return filepath.Join(append([]string{root, "System32"}, elems...)...)
+	return filepath.Join(append([]string{systemDirectory()}, elems...)...)
 }
 
 // brokerRestartCommands restart the installed broker so it runs the binary
@@ -190,6 +186,11 @@ func runPrivileged(c *cobra.Command, steps []brokerStep) error {
 type brokerHost interface {
 	Leftovers(ctx context.Context) ([]brokerd.Leftover, error)
 	Purge(ctx context.Context) (brokerd.PurgeResult, error)
+	// Installed reports whether the broker's service is set up, asking only the
+	// service manager and the service files.
+	Installed(ctx context.Context) (bool, error)
+	// DaemonPath is the program the installed service runs.
+	DaemonPath(ctx context.Context) (string, error)
 }
 
 // systemBroker is this OS's installer, which reports what of the broker is on the
@@ -201,36 +202,29 @@ var systemBroker = func(out io.Writer) (brokerHost, error) {
 	case "darwin":
 		return &brokerd.MacInstaller{Root: "/", Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out}, nil
 	case "windows":
-		return &brokerd.WindowsInstaller{Host: windowsHost(), Run: brokerd.ExecRunner{}, Out: out}, nil
+		return &brokerd.WindowsInstaller{Host: windowsHost(), Run: brokerd.ExecRunner{}, Out: out, Native: brokerd.NewWindowsNative()}, nil
 	}
 	return nil, NewUsageError("the system broker runs on Linux, macOS and Windows only")
 }
 
 // brokerOnHost reports whether a broker service or its definition is on this
-// host, by what the installer left, not by whether its socket answers: an
-// upgrade is for a broker that is down or does not match this CLI.
+// host, by its service and property list, not by whether its socket answers: an
+// upgrade is for a broker that is down or does not match this CLI. It asks
+// nothing else, so a failing account or registry tool cannot stop an upgrade.
 func brokerOnHost(ctx context.Context) (bool, error) {
 	host, err := systemBroker(io.Discard)
 	if err != nil {
 		return false, err
 	}
-	left, err := host.Leftovers(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, l := range left {
-		if l.Kind == "service" || l.Kind == "property list" {
-			return true, nil
-		}
-	}
-	return false, nil
+	return host.Installed(ctx)
 }
 
-// How long an upgrade waits for the restarted broker to answer, and how often
-// it asks.
+// How long an upgrade waits for the restarted broker to answer, how often it
+// asks, and how long one question or one run of the installed program may take.
 var (
-	upgradeWait = 30 * time.Second
-	upgradePoll = 500 * time.Millisecond
+	upgradeWait         = 30 * time.Second
+	upgradePoll         = 500 * time.Millisecond
+	upgradeProbeTimeout = 10 * time.Second
 )
 
 // errProbeAsRoot means the broker could not be asked from this root shell.
@@ -241,7 +235,14 @@ var errProbeAsRoot = errors.New("the broker does not serve root")
 // account that ran sudo.
 var brokerProbe = func(ctx context.Context) (brokerDaemonStatus, error) {
 	if os.Geteuid() != 0 {
-		return brokerDaemonState(llmcontext.DefaultLookup), nil
+		answer := make(chan brokerDaemonStatus, 1)
+		go func() { answer <- brokerDaemonState(llmcontext.DefaultLookup) }()
+		select {
+		case st := <-answer:
+			return st, nil
+		case <-ctx.Done():
+			return brokerDaemonStatus{}, ctx.Err()
+		}
 	}
 	uid := os.Getenv("SUDO_UID")
 	if _, err := strconv.ParseUint(uid, 10, 32); err != nil || uid == "0" {
@@ -265,21 +266,61 @@ var brokerProbe = func(ctx context.Context) (brokerDaemonStatus, error) {
 	return st.Daemon, nil
 }
 
+// runVersion runs an installed program with --version; tests replace it.
+var runVersion = func(ctx context.Context, program string) (string, error) {
+	out, err := exec.CommandContext(ctx, program, "--version").CombinedOutput() //nolint:gosec // G204: the program the root-owned service definition names
+	return string(out), err
+}
+
+// checkInstalledProgram asks the program the broker's service actually runs, found
+// in its unit, property list or service entry and not next to this CLI, for its
+// version, with no socket involved. A program of another version is the old one
+// still installed: the restart brought the service back on it.
+func checkInstalledProgram(ctx context.Context, host brokerHost, w io.Writer) error {
+	want := version.Version
+	program, err := host.DaemonPath(ctx)
+	if err != nil {
+		return withExitCode(exitcode.OperationFailed, fmt.Errorf("the program the broker's service runs could not be found: %w", err))
+	}
+	rctx, cancel := context.WithTimeout(ctx, upgradeProbeTimeout)
+	defer cancel()
+	out, err := runVersion(rctx, program)
+	got := strings.TrimSpace(out)
+	if err != nil {
+		return withExitCode(exitcode.OperationFailed, fmt.Errorf("%s, which the broker's service runs, did not report its version (%v): install the matching package, then run 'broker upgrade' again", program, err))
+	}
+	if brokerapi.IsDev(want) {
+		fmt.Fprintf(w, "%s reports %q; this CLI is a development build, so the versions are not compared\n", program, got)
+		return nil
+	}
+	for _, f := range strings.FieldsFunc(got, func(r rune) bool { return r == ' ' || r == '(' || r == ')' || r == ',' }) {
+		if strings.TrimPrefix(f, "v") == want {
+			fmt.Fprintf(w, "%s, which the broker's service runs, is %s, which matches this CLI\n", program, want)
+			return nil
+		}
+	}
+	return withExitCode(exitcode.OperationFailed, fmt.Errorf("%s, which the broker's service runs, reports %q but this CLI is %s: install the matching package, then run 'broker upgrade' again", program, got, want))
+}
+
 // waitBrokerVersion waits for the restarted broker to answer and checks that it
-// reports this CLI's version. A broker that answers with another version is
-// still the old binary: the upgrade did not take, and says so.
+// reports this CLI's version. A skew reply is the answer: the broker is another
+// version, so it does not wait for a better one.
 func waitBrokerVersion(ctx context.Context, w io.Writer) error {
 	want := version.Version
 	deadline := time.Now().Add(upgradeWait)
 	var last string
 	for {
-		st, err := brokerProbe(ctx)
+		pctx, cancel := context.WithTimeout(ctx, upgradeProbeTimeout)
+		st, err := brokerProbe(pctx)
+		cancel()
 		switch {
 		case errors.Is(err, errProbeAsRoot):
-			fmt.Fprintf(w, "could not ask the broker from a root shell: run 'keylatch broker status' as your own account and check that it reports %s\n", want)
+			fmt.Fprintf(w, "the broker was not asked over its socket: it refuses root and sudo did not say who you are. Run 'keylatch broker status' as your own account and check that it reports %s\n", want)
 			return nil
 		case err != nil:
 			last = err.Error()
+		case st.Skew:
+			return withExitCode(exitcode.OperationFailed, fmt.Errorf("the broker does not match this CLI after the restart: %s", st.Error))
 		case st.Reachable && (brokerapi.IsDev(want) || st.Version == want):
 			fmt.Fprintf(w, "the broker answers as %s, which matches this CLI\n", st.Version)
 			return nil
@@ -342,6 +383,13 @@ administrator.`,
 			if err := runPrivileged(c, restart); err != nil {
 				return err
 			}
+			host, err := systemBroker(io.Discard)
+			if err != nil {
+				return err
+			}
+			if err := checkInstalledProgram(c.Context(), host, c.OutOrStdout()); err != nil {
+				return err
+			}
 			return waitBrokerVersion(c.Context(), c.OutOrStdout())
 		},
 	}
@@ -367,26 +415,36 @@ func runBrokerPurge(c *cobra.Command, doExport bool) error {
 	if err != nil {
 		return err
 	}
+	yes, _ := c.Flags().GetBool("yes")
+	if yes && setupBrokerHost.llmSession() {
+		return NewSecurityBlock("broker uninstall --purge --yes needs you at the keyboard: an AI session is running this command, and only you can approve removing the broker; run it yourself")
+	}
 	if !canRunPrivileged() {
 		who, how := privilegeWords()
 		return NewSecurityBlock("broker uninstall --purge needs %s: run it %s", who, how)
 	}
 	fmt.Fprintf(c.OutOrStdout(), "--purge removes %s.\nThe secrets the broker holds are lost unless you ran 'keylatch broker uninstall --export' or have a 'keylatch config backup'.\n", purgeSummary())
-	if !confirmPrompt(c, "Remove the system broker and all of its data? This cannot be undone. [y/N]: ") {
-		return NewUsageError("broker uninstall --purge: not confirmed, nothing was removed (it asks on a terminal and refuses without one)")
+	if !yes && !confirmPrompt(c, "Remove the system broker and all of its data? This cannot be undone. [y/N]: ") {
+		return NewUsageError("broker uninstall --purge: not confirmed, nothing was removed (it asks on a terminal and refuses without one; --yes answers for you)")
 	}
 	res, err := host.Purge(c.Context())
 	if err != nil {
 		return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker uninstall --purge: %w", err))
 	}
-	var removed, missing int
+	var removed, missing, kept int
 	for _, it := range res.Items {
 		switch it.Status {
 		case brokerd.PurgeRemoved:
 			removed++
 		case brokerd.PurgeMissing:
 			missing++
+		case brokerd.PurgeKept:
+			kept++
 		}
+	}
+	if kept > 0 {
+		fmt.Fprintf(c.OutOrStdout(), "purged: %d removed, %d already gone, %d kept (listed above; they are not the broker's to remove from here); the scan found nothing else of the broker\n", removed, missing, kept)
+		return nil
 	}
 	fmt.Fprintf(c.OutOrStdout(), "purged: %d removed, %d already gone; a scan finds nothing of the broker left\n", removed, missing)
 	return nil
@@ -420,14 +478,16 @@ With --purge, remove the broker completely instead, with everything it made:
            virtual account NT SERVICE\keylatch, the state directories (keys,
            secrets, audit log, sealed device root) and the AppContainer
            profiles of contained runs
-It asks for confirmation on a terminal and refuses without one, needs root (an
+It asks for confirmation on a terminal and refuses without one; --yes answers
+for you, for scripts, and is refused in an AI session. It needs root (an
 administrator on Windows), reports each item it removed or found already gone,
 and can be run again after a failure to finish the job. It ends with a scan and
 fails if anything of the broker is left. The secrets it holds are gone with it:
 run --export first, or keep a 'keylatch config backup'.`,
 		Example: `  keylatch broker uninstall --export
   sudo keylatch broker uninstall
-  sudo keylatch broker uninstall --purge`,
+  sudo keylatch broker uninstall --purge
+  sudo keylatch broker uninstall --purge --yes`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			doExport, _ := c.Flags().GetBool("export")
@@ -458,6 +518,7 @@ run --export first, or keep a 'keylatch config backup'.`,
 		},
 	}
 	cmd.Flags().Bool("export", false, "first copy the broker's secrets back into an in-user install")
+	cmd.Flags().Bool("yes", false, "with --purge, do not ask for confirmation (refused in an AI session)")
 	cmd.Flags().Bool("purge", false, "remove the broker completely: its account, state, helpers and socket directories (cannot be undone)")
 	return cmd
 }

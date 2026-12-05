@@ -114,3 +114,12 @@ func adminSID(sid *windows.SID) bool {
 	}
 	return false
 }
+
+// systemDirectory is the system directory as the shell reports it, which the
+// environment cannot change.
+func systemDirectory() string {
+	if dir, err := windows.KnownFolderPath(windows.FOLDERID_System, 0); err == nil {
+		return dir
+	}
+	return `C:\Windows\System32`
+}

@@ -566,3 +566,38 @@ func TestMacPurgeNeverDeletesAKeylatchAccountItDidNotMake(t *testing.T) {
 		assert.NotContains(t, strings.Join(s.calls, "\n"), "dscl . -delete /Users/_keylatch", name)
 	}
 }
+
+func TestTheProgramEachServiceRunsIsReadFromItsDefinition(t *testing.T) {
+	ctx := context.Background()
+
+	lin := &Installer{Root: t.TempDir(), Run: newSim()}
+	require.NoError(t, os.MkdirAll(filepath.Join(lin.Root, "usr/lib/systemd/system"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(lin.Root, "usr/lib/systemd/system/keylatchd.service"), []byte("[Service]\nExecStart=!/opt/kl/keylatchd broker\n"), 0o644))
+	got, err := lin.DaemonPath(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "/opt/kl/keylatchd", got)
+	on, err := lin.Installed(ctx)
+	require.NoError(t, err)
+	assert.False(t, on, "a packaged unit file alone is not a set-up broker")
+
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "Library/LaunchDaemons"), 0o755))
+	plist := `<plist><dict><key>ProgramArguments</key><array><string>/usr/local/libexec/keylatch/keylatchd</string><string>broker</string></array></dict></plist>`
+	require.NoError(t, os.WriteFile(filepath.Join(root, macDaemonPlist), []byte(plist), 0o644))
+	mac := &MacInstaller{Root: root, Run: newSim()}
+	got, err = mac.DaemonPath(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "/usr/local/libexec/keylatch/keylatchd", got)
+	on, _ = mac.Installed(ctx)
+	assert.True(t, on)
+
+	s := newSim("svc:keylatch")
+	s.output["sc.exe qc keylatch"] = "SERVICE_NAME: keylatch\r\n        BINARY_PATH_NAME   : \"C:\\Program Files\\Keylatch\\keylatchd.exe\" broker --service\r\n"
+	win := &WindowsInstaller{Host: &winSim{sim: s}, Run: s}
+	got, err = win.DaemonPath(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Program Files\Keylatch\keylatchd.exe`, got)
+	on, err = win.Installed(ctx)
+	require.NoError(t, err)
+	assert.True(t, on)
+}

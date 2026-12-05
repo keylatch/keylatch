@@ -424,3 +424,22 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 	}
 	return p.finish(in.Leftovers(ctx))
 }
+
+// Installed reports whether the broker's job is set up on this host: its property
+// list is in LaunchDaemons or launchd has it loaded.
+func (in *MacInstaller) Installed(ctx context.Context) (bool, error) {
+	return present(in.path(macDaemonPlist)) || in.has(ctx, macLaunchctl, "print", "system/"+MacBrokerLabel), nil
+}
+
+// DaemonPath is the program the broker's job runs, read from the property list.
+func (in *MacInstaller) DaemonPath(context.Context) (string, error) {
+	body, err := os.ReadFile(in.path(macDaemonPlist)) //nolint:gosec // G304: a path under the installer's root
+	if err != nil {
+		return "", err
+	}
+	args, err := macPlistProgram(body)
+	if err != nil || len(args) == 0 {
+		return "", fmt.Errorf("read the program of %s: %v", MacBrokerLabel, err)
+	}
+	return args[0], nil
+}

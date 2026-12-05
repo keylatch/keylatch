@@ -485,7 +485,8 @@ With --purge, remove the broker completely instead, with everything it made:
            virtual account NT SERVICE\keylatch, the state directories (keys,
            secrets, audit log, sealed device root) and the AppContainer
            profiles of contained runs
-It asks for confirmation on a terminal and refuses without one, needs root (an
+It asks for confirmation on a terminal and refuses without one; --yes answers
+for you, for scripts, and is refused in an AI session. It needs root (an
 administrator on Windows), reports each item it removed or found already gone,
 and can be run again after a failure to finish the job. It ends with a scan and
 fails if anything of the broker is left. The secrets it holds are gone with it:
@@ -496,6 +497,7 @@ run --export first, or keep a 'keylatch config backup'.
 |------|---------|-------------|
 | `--export` |  | first copy the broker's secrets back into an in-user install |
 | `--purge` |  | remove the broker completely: its account, state, helpers and socket directories (cannot be undone) |
+| `--yes` |  | with --purge, do not ask for confirmation (refused in an AI session) |
 
 Examples:
 
@@ -503,6 +505,7 @@ Examples:
 keylatch broker uninstall --export
 sudo keylatch broker uninstall
 sudo keylatch broker uninstall --purge
+sudo keylatch broker uninstall --purge --yes
 ```
 
 #### `keylatch broker upgrade`

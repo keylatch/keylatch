@@ -21,13 +21,23 @@ import (
 )
 
 type fakeSystemBroker struct {
-	left     []brokerd.Leftover
-	purge    brokerd.PurgeResult
-	purgeErr error
-	purged   int
+	left      []brokerd.Leftover
+	leftErr   error
+	on        bool
+	daemon    string
+	daemonErr error
+	purge     brokerd.PurgeResult
+	purgeErr  error
+	purged    int
 }
 
-func (f *fakeSystemBroker) Leftovers(context.Context) ([]brokerd.Leftover, error) { return f.left, nil }
+func (f *fakeSystemBroker) Leftovers(context.Context) ([]brokerd.Leftover, error) {
+	return f.left, f.leftErr
+}
+func (f *fakeSystemBroker) Installed(context.Context) (bool, error) { return f.on, nil }
+func (f *fakeSystemBroker) DaemonPath(context.Context) (string, error) {
+	return f.daemon, f.daemonErr
+}
 func (f *fakeSystemBroker) Purge(context.Context) (brokerd.PurgeResult, error) {
 	f.purged++
 	return f.purge, f.purgeErr
@@ -53,6 +63,64 @@ func TestPurgeAsksAndThenRemoves(t *testing.T) {
 	assert.Equal(t, 1, h.purged)
 	assert.Contains(t, out, "--purge removes")
 	assert.Contains(t, out, "1 removed, 1 already gone")
+	assert.Contains(t, out, "a scan finds nothing of the broker left")
+}
+
+func TestPurgeSaysWhenItKeptSomething(t *testing.T) {
+	setElevated(t, true)
+	h := &fakeSystemBroker{purge: brokerd.PurgeResult{Items: []brokerd.PurgeItem{
+		{Kind: "polkit policy", Name: "/usr/share/polkit-1/actions/dev.keylatch.policy", Status: brokerd.PurgeKept},
+		{Kind: "account", Name: "keylatch", Status: brokerd.PurgeRemoved},
+	}}}
+	useSystemBroker(t, h)
+	out, _, err := caRun(t, strings.NewReader("y\n"), "broker", "uninstall", "--purge")
+	require.NoError(t, err)
+	assert.Contains(t, out, "1 kept")
+	assert.NotContains(t, out, "nothing of the broker left")
+}
+
+func useAISession(t *testing.T, ai bool) {
+	t.Helper()
+	prev := setupBrokerHost.llmSession
+	setupBrokerHost.llmSession = func() bool { return ai }
+	t.Cleanup(func() { setupBrokerHost.llmSession = prev })
+}
+
+func TestPurgeYesSkipsThePrompt(t *testing.T) {
+	setElevated(t, true)
+	useAISession(t, false)
+	h := &fakeSystemBroker{}
+	useSystemBroker(t, h)
+	_, errOut, err := caRun(t, strings.NewReader(""), "broker", "uninstall", "--purge", "--yes")
+	require.NoError(t, err)
+	assert.Equal(t, 1, h.purged)
+	assert.NotContains(t, errOut, "[y/N]")
+}
+
+func TestPurgeYesIsRefusedInAnAISession(t *testing.T) {
+	setElevated(t, true)
+	useAISession(t, true)
+	h := &fakeSystemBroker{}
+	useSystemBroker(t, h)
+	_, _, err := caRun(t, strings.NewReader("y\n"), "broker", "uninstall", "--purge", "--yes")
+	require.Error(t, err)
+	assert.Equal(t, exitcode.SecurityBlock, caExitCode(err))
+	assert.Contains(t, err.Error(), "AI session")
+	assert.Zero(t, h.purged)
+}
+
+func TestPurgeYesStillNeedsRootAndRefusesExport(t *testing.T) {
+	useAISession(t, false)
+	h := &fakeSystemBroker{}
+	useSystemBroker(t, h)
+	setElevated(t, false)
+	_, _, err := caRun(t, nil, "broker", "uninstall", "--purge", "--yes")
+	require.Error(t, err)
+	assert.Equal(t, exitcode.SecurityBlock, caExitCode(err))
+	setElevated(t, true)
+	_, _, err = caRun(t, nil, "broker", "uninstall", "--purge", "--yes", "--export")
+	require.Error(t, err)
+	assert.Zero(t, h.purged)
 }
 
 func TestPurgeRefusesWithoutAnAnswerOrATerminal(t *testing.T) {
@@ -133,14 +201,14 @@ func TestUpgradeIsALocalCommandThatNeverUsesTheBrokerSocket(t *testing.T) {
 		return brokerDaemonStatus{}, nil
 	}
 	setElevated(t, true)
-	useSystemBroker(t, &fakeSystemBroker{left: []brokerd.Leftover{{Kind: "service", Name: "keylatchd.socket"}}})
+	useSystemBroker(t, &fakeSystemBroker{on: true, leftErr: errors.New("dscl failed")})
 	_, _, err := caRun(t, nil, "broker", "upgrade")
 	require.Error(t, err)
 }
 
 func TestUpgradeDoesNotInstallABrokerThatIsNotThere(t *testing.T) {
 	setElevated(t, true)
-	useSystemBroker(t, &fakeSystemBroker{left: []brokerd.Leftover{{Kind: "state", Name: "/var/lib/keylatch"}}})
+	useSystemBroker(t, &fakeSystemBroker{left: []brokerd.Leftover{{Kind: "state", Name: "/var/lib/keylatch"}}, leftErr: errors.New("reg failed")})
 	_, _, err := caRun(t, nil, "broker", "upgrade")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is not installed")
@@ -148,9 +216,9 @@ func TestUpgradeDoesNotInstallABrokerThatIsNotThere(t *testing.T) {
 
 func useProbe(t *testing.T, answers ...func() (brokerDaemonStatus, error)) *int {
 	t.Helper()
-	prev, prevWait, prevPoll := brokerProbe, upgradeWait, upgradePoll
+	prev, prevWait, prevPoll, prevT := brokerProbe, upgradeWait, upgradePoll, upgradeProbeTimeout
 	upgradeWait, upgradePoll = 50*time.Millisecond, time.Millisecond
-	t.Cleanup(func() { brokerProbe, upgradeWait, upgradePoll = prev, prevWait, prevPoll })
+	t.Cleanup(func() { brokerProbe, upgradeWait, upgradePoll, upgradeProbeTimeout = prev, prevWait, prevPoll, prevT })
 	n := 0
 	brokerProbe = func(context.Context) (brokerDaemonStatus, error) {
 		i := min(n, len(answers)-1)
@@ -205,5 +273,66 @@ func TestUpgradeFromARootShellSaysHowToCheck(t *testing.T) {
 	useProbe(t, func() (brokerDaemonStatus, error) { return brokerDaemonStatus{}, errProbeAsRoot })
 	var out bytes.Buffer
 	require.NoError(t, waitBrokerVersion(context.Background(), &out))
-	assert.Contains(t, out.String(), "run 'keylatch broker status' as your own account")
+	assert.Contains(t, out.String(), "as your own account")
+}
+
+func TestUpgradeChecksTheProgramTheServiceRuns(t *testing.T) {
+	prevRun, prevVer := runVersion, version.Version
+	version.Version = "0.1.2"
+	t.Cleanup(func() { runVersion, version.Version = prevRun, prevVer })
+	var ran string
+	runVersion = func(_ context.Context, program string) (string, error) {
+		ran = program
+		return "keylatchd version 0.1.2\n", nil
+	}
+	var out bytes.Buffer
+	require.NoError(t, checkInstalledProgram(context.Background(), &fakeSystemBroker{daemon: "/opt/kl/keylatchd"}, &out))
+	assert.Equal(t, "/opt/kl/keylatchd", ran, "the program of the service, not the one next to the CLI")
+	assert.Contains(t, out.String(), "matches this CLI")
+
+	runVersion = func(context.Context, string) (string, error) { return "keylatchd version 0.1.0\n", nil }
+	err := checkInstalledProgram(context.Background(), &fakeSystemBroker{daemon: "/opt/kl/keylatchd"}, io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `reports "keylatchd version 0.1.0" but this CLI is 0.1.2`)
+
+	runVersion = func(context.Context, string) (string, error) { return "", errors.New("exec format error") }
+	require.Error(t, checkInstalledProgram(context.Background(), &fakeSystemBroker{daemon: "/x"}, io.Discard))
+	require.Error(t, checkInstalledProgram(context.Background(), &fakeSystemBroker{daemonErr: errors.New("no ExecStart")}, io.Discard))
+}
+
+func TestUpgradeProgramCheckHasATimeout(t *testing.T) {
+	prevRun, prevT := runVersion, upgradeProbeTimeout
+	upgradeProbeTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { runVersion, upgradeProbeTimeout = prevRun, prevT })
+	runVersion = func(ctx context.Context, _ string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	err := checkInstalledProgram(context.Background(), &fakeSystemBroker{daemon: "/x"}, io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "deadline exceeded")
+}
+
+func TestUpgradeSkewFromTheProbeFailsAtOnce(t *testing.T) {
+	prev := version.Version
+	version.Version = "0.1.2"
+	t.Cleanup(func() { version.Version = prev })
+	n := useProbe(t, reply(brokerDaemonStatus{Mode: "broker", Skew: true, Error: "the system broker is 0.1.0 and this CLI is 0.1.2"}))
+	upgradeWait = time.Hour
+	err := waitBrokerVersion(context.Background(), io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "the system broker is 0.1.0")
+	assert.Equal(t, 1, *n, "one question, no waiting for a better answer")
+}
+
+func TestUpgradeProbeHasATimeout(t *testing.T) {
+	useProbe(t, func() (brokerDaemonStatus, error) { return brokerDaemonStatus{}, nil })
+	upgradeProbeTimeout = 5 * time.Millisecond
+	brokerProbe = func(ctx context.Context) (brokerDaemonStatus, error) {
+		<-ctx.Done()
+		return brokerDaemonStatus{}, ctx.Err()
+	}
+	err := waitBrokerVersion(context.Background(), io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "deadline exceeded")
 }

@@ -546,3 +546,33 @@ func (in *WindowsInstaller) outOrDiscard() io.Writer {
 	}
 	return in.Out
 }
+
+// Installed reports whether the broker's service is registered.
+func (in *WindowsInstaller) Installed(context.Context) (bool, error) {
+	return in.Host.ServiceExists(WindowsServiceName)
+}
+
+// DaemonPath is the program the broker's service runs: the image path the service
+// control manager holds, not the file next to this CLI.
+func (in *WindowsInstaller) DaemonPath(ctx context.Context) (string, error) {
+	out, err := in.Run.Run(ctx, nil, winSystem32("sc.exe"), "qc", WindowsServiceName)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		_, v, ok := strings.Cut(line, "BINARY_PATH_NAME")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), ":"))
+		if rest, ok := strings.CutPrefix(v, `"`); ok {
+			if end := strings.Index(rest, `"`); end > 0 {
+				return rest[:end], nil
+			}
+		}
+		if f := strings.Fields(v); len(f) > 0 {
+			return f[0], nil
+		}
+	}
+	return "", errors.New("the service control manager did not report an image path")
+}
