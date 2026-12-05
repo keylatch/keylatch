@@ -1,172 +1,125 @@
 ---
 title: Installation
-description: Install Keylatch as a container with the CLI, as the CLI alone, or as the browser UI.
+description: Install the Keylatch CLI with Homebrew, Scoop, winget or a release package, run the gateway in Docker, or use the desktop app. Upgrade and uninstall.
 ---
 
 # Installation
 
-Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
+There are three ways to install Keylatch. Each ends at `keylatch setup`, the [onboarding guide](get-started/onboarding.md).
 
-There are three install paths. [Which setup do I need?](which-setup.md) helps you choose, and the [quickstart](quickstart.md) walks each one to an agent holding a session token.
+| Path | Use it for |
+|------|------------|
+| [CLI](#cli) | One machine and a terminal |
+| [CLI with the Docker gateway](#cli-with-the-docker-gateway) | Servers, VMs, and agents in other containers |
+| [Desktop app with the CLI](#desktop-app-with-the-cli) | A window for setup, connections, tokens and approvals |
 
-| Path | Install | Then |
-|------|---------|------|
-| Container + CLI | Pull the image and use the compose recipe | [Container + CLI](guides/docker.md) |
-| CLI only | Homebrew, Scoop, a release download or `go install` | [Quickstart](quickstart.md#cli-only) |
-| App | The CLI, then `keylatch ui` | [Quickstart](quickstart.md#app) |
+On macOS, Keylatch needs macOS 13.0 or later. [Supported platforms](reference/support.md) lists what each platform supports, and [Known limitations](known-limitations.md) lists what it does not.
 
-## Container + CLI
+## CLI
 
-The image runs the keylatch gateway against the Bitwarden or 1Password vault you already use,
-with no secret store of its own. Agents in other containers or VMs get short-lived session
-tokens from it. It bundles the Bitwarden CLI; 1Password users add `op` with a two-line
-Dockerfile.
-
-```bash
-docker pull ghcr.io/keylatch/keylatch:latest
-```
-
-The image runs as UID 65532 (distroless, no shell), keeps configuration and keylatch's own keys
-on a volume at `/home/nonroot/.keylatch`, and starts `gateway up` by default. Pin a release tag
-rather than `latest`. The compose recipe, setup through `docker compose exec`, token issuance,
-tags and upgrades are in [Container + CLI](guides/docker.md).
-
-## CLI only
-
-### macOS and Linux — Homebrew
+### macOS and Linux: Homebrew
 
 ```bash
 brew install keylatch/tap/keylatch
 ```
 
-The formula installs `keylatch`, `keylatchd` and `docker-credential-keylatch`.
+The formula installs `keylatch`, `keylatchd` and `docker-credential-keylatch`. Homebrew does not quarantine the download, so Gatekeeper does not block it.
 
-### Windows — Scoop or winget
+### Windows: Scoop or winget
 
 ```powershell
 scoop bucket add keylatch https://github.com/keylatch/scoop
 scoop install keylatch/keylatch
 ```
 
-or, once the package is listed in the winget catalog:
+The `Keylatch.Keylatch` winget package is submitted to the winget catalog with the release candidate:
 
 ```powershell
 winget install Keylatch.Keylatch
 ```
 
-Both install the portable release zip (x64 or arm64) and put `keylatch`, `keylatchd` and
-`docker-credential-keylatch` on your `PATH`. Each new winget version is a pull request
-Microsoft reviews, so winget can trail a release by a few days; Scoop and the release zip
-are current as soon as a release is published.
+Microsoft reviews every winget version, and winget can reject an unsigned portable package. If `winget` does not find the package, use Scoop, or the release zip below. Both install the portable zip (x64 or arm64) and put the three programs on your `PATH`.
 
-### Linux — install from a release
+### Linux: packages and archives
 
-`installers/install.sh` downloads the archive for your architecture from a published
-release, checks its SHA-256 against the release checksums file, verifies that file with
-cosign (keyless, GitHub OIDC), and installs `keylatch`, `keylatchd` and
-`docker-credential-keylatch` into a directory you choose. It needs `curl`, `tar`,
-`sha256sum` and `cosign`.
+The release has a `.deb` (Debian, Ubuntu), an `.rpm` (Fedora, RHEL and derivatives) and an archive for linux/amd64 and linux/arm64. The packages install the programs in `/usr/bin` together with the system broker's service files. `installers/install.sh` downloads the archive or package for your architecture, checks its SHA-256 against the release checksums, verifies the checksums file with cosign, and installs it. It supports Linux only, and needs `curl`, `tar`, `sha256sum` and `cosign`.
 
 ```bash
 VERSION=X.Y.Z   # a published release, without the leading v
 curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${VERSION}/installers/install.sh"
 bash install.sh --version "${VERSION}" --prefix "$HOME/.local/bin"
-```
-
-`--system` installs the native package instead, after the same checks: the `.deb` with
-`apt-get` (Debian, Ubuntu) or the `.rpm` with `dnf` or `yum` (Fedora, RHEL and
-derivatives). It needs root, uses `sudo` when you are not root, puts the binaries in
-`/usr/bin` and adds the system broker's service files.
-
-```bash
 bash install.sh --version "${VERSION}" --system
 ```
 
-Fetch the installer from the same tag it installs. Pass `--skip-signature` only if you
-cannot install cosign: the checksum then proves integrity but not that the release
-pipeline built the archive. Releases are published as drafts and only become visible once
-every signature and the provenance are attached, so there is no `latest` shortcut; pin a
-version.
+The first command installs the archive into `--prefix` with no root. `--system` installs the native package instead, with `apt-get`, `dnf` or `yum`, using `sudo` when you are not root. Fetch the installer from the same tag it installs. Pass `--skip-signature` only when you cannot install cosign: the checksum then proves integrity, not that the release pipeline built the file. There is no `latest` shortcut; pin a version.
 
-#### Manual tarball
+### Release downloads
+
+Download `keylatch_VERSION_OS_ARCH.tar.gz` (`.zip` on Windows) and `keylatch-VERSION_checksums.txt` from the [releases page](https://github.com/keylatch/keylatch/releases), check the hash, and unpack the programs onto your `PATH`:
 
 ```bash
 VERSION=X.Y.Z
-curl -fsSLO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch_${VERSION}_linux_amd64.tar.gz"
-curl -fsSLO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-${VERSION}_checksums.txt"
 sha256sum --check --ignore-missing "keylatch-${VERSION}_checksums.txt"
 tar -xzf "keylatch_${VERSION}_linux_amd64.tar.gz"
 install -m 0755 keylatch keylatchd docker-credential-keylatch "$HOME/.local/bin/"
 ```
 
-Use `arm64` for ARM hosts. [Verifying releases](verifying-releases.md) covers the cosign
-and provenance checks.
+On macOS use `shasum -a 256 --check --ignore-missing` and the `darwin` archive (`arm64` or `amd64`). On Windows compare `(Get-FileHash keylatch.zip -Algorithm SHA256).Hash` with the line in the checksums file, then `Expand-Archive` the zip into a folder on your `PATH`. [Verifying releases](verifying-releases.md) covers the cosign signature and the SLSA provenance, and is the way to establish where a build came from.
 
-### Pre-releases
+### Unsigned builds
 
-Homebrew and Scoop carry stable releases only; winget also receives release candidates
-(`-rc` tags), once Microsoft has reviewed each one. A pre-release (a tag such as `v0.1.0-rc.1`) is
-published as a GitHub release download, so install it from there with its exact version.
+The macOS and Windows CLI builds are not code-signed unless the release's `published-assets.json` says so. Their integrity and origin rest on the cosign signature and the provenance.
 
-- **Linux**: use `install.sh` as described above, for example `--version 0.1.0-rc.1`.
-- **macOS**: `install.sh` supports Linux only. Use the manual tarball steps above with the
-  `darwin` archive (`keylatch_${VERSION}_darwin_arm64.tar.gz`, or `amd64` on Intel Macs), and
-  check it against the checksums file with `shasum -a 256 --check --ignore-missing`.
-- **Windows**: there is no installer script. Download the `windows` zip and the checksums
-  file from the release (`amd64`, or `arm64` on Windows on Arm), verify the checksum, then
-  unpack it somewhere on your `PATH`.
-
-```powershell
-$Version = "X.Y.Z-rc.N"
-$Base = "https://github.com/keylatch/keylatch/releases/download/v$Version"
-Invoke-WebRequest "$Base/keylatch_${Version}_windows_amd64.zip" -OutFile keylatch.zip
-Invoke-WebRequest "$Base/keylatch-${Version}_checksums.txt" -OutFile checksums.txt
-(Get-FileHash keylatch.zip -Algorithm SHA256).Hash.ToLower()
-Select-String "keylatch_${Version}_windows_amd64.zip" checksums.txt   # the two hashes must match
-Expand-Archive keylatch.zip -DestinationPath "$HOME\keylatch\bin"
-```
-
-[Verifying releases](verifying-releases.md) covers the cosign and provenance checks.
-
-### Binary download and checks
-
-Download `keylatch_VERSION_OS_ARCH.tar.gz` (`.zip` on Windows) from the [releases page](https://github.com/keylatch/keylatch/releases) and verify it against `keylatch-VERSION_checksums.txt`:
-
-```bash
-VERSION=0.1.0
-sha256sum --check --ignore-missing "keylatch-${VERSION}_checksums.txt"
-```
-
-Verify the checksums file with cosign (keyless signing through GitHub Actions OIDC):
-
-```bash
-VERSION=0.1.0
-cosign verify-blob \
-  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
-  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
-  --certificate "keylatch-${VERSION}_checksums.txt.pem" \
-  --signature "keylatch-${VERSION}_checksums.txt.sig" \
-  "keylatch-${VERSION}_checksums.txt"
-```
-
-v0.9.7 shipped without signatures, SBOMs or provenance; see the [advisory](security/advisory-v0.9.7-unsigned-release.md) and [Verifying releases](verifying-releases.md). The macOS and Windows CLI builds are not OS code-signed unless the release's `published-assets.json` says so; an unsigned build shows no publisher, and their integrity and origin rest on the cosign signature and SLSA provenance, which [Verifying releases](verifying-releases.md) walks through. Install through Homebrew or Scoop, which do not quarantine the download. If macOS blocks a raw download after you have verified it with cosign, `xattr -dr com.apple.quarantine ./keylatch` clears the quarantine flag for that file. A release whose CLI is signed says so in `published-assets.json`.
-
-### Build from source
-
-```bash
-go install github.com/keylatch/keylatch/cmd/keylatch@latest
-```
-
-A `go install` build has no embedded browser UI (`keylatch ui` serves a placeholder page) and takes its version from the Go build information. Release builds embed the UI and the tag version.
+- **macOS:** Homebrew does not quarantine. If macOS blocks a download you made yourself, verify it with cosign, then clear the flag: `xattr -dr com.apple.quarantine ./keylatch`. After you upgrade an unsigned build, the Keychain asks again for access to Keylatch's items; `keylatch doctor --fix` clears it.
+- **Windows:** SmartScreen shows no publisher: choose **More info**, then **Run anyway**, after you have verified the download. Smart App Control can block an unsigned binary outright; `keylatch doctor` reports it.
 
 ### Verify the installation
 
 ```bash
 keylatch --version
+keylatch doctor
 ```
 
-Next: [Quickstart](quickstart.md#cli-only).
+## CLI with the Docker gateway
 
-## App
+The image `ghcr.io/keylatch/keylatch` runs the gateway for linux/amd64 and linux/arm64 against the Bitwarden or 1Password vault you already use. On macOS and Windows it runs through Docker Desktop. Agents in other containers or VMs call it with short-lived session tokens. Pin a release tag rather than `latest`.
 
-The App path is the browser UI: install the CLI as above, then run `keylatch ui` to open it against the same gateway. The desktop app shares the configuration and vault of the CLI; see [Desktop app](desktop-app.md).
+The compose recipe, vault login from a secret file, token issuance, the health check, tags and upgrades are in [Run the gateway in Docker](guides/docker.md).
+
+## Desktop app with the CLI
+
+The desktop app bundles the CLI and installs it on your `PATH` from its finish page. This release publishes the Linux AppImage, `.deb` and `.rpm`. The macOS and Windows installers are published only when they are code-signed, and `published-assets.json` on the release lists what was published. See [Desktop app](desktop-app.md) for installation, the CLI install button and what the app does.
+
+## Upgrade
+
+| Installed with | Upgrade |
+|---|---|
+| Homebrew | `brew upgrade keylatch` |
+| Scoop | `scoop update keylatch` |
+| winget | `winget upgrade Keylatch.Keylatch` |
+| `.deb`, `.rpm`, `install.sh --system` | Install the new package |
+| Archive | Run `install.sh` again, or unpack the new archive over the old programs |
+| Docker | Change the pinned tag and run `docker compose up -d` ([Tags and upgrades](guides/docker.md#tags-and-upgrades)) |
+
+If you installed the [system broker](guides/broker.md), upgrade it to match the CLI as soon as you upgrade the programs:
+
+```bash
+sudo keylatch broker upgrade
+```
+
+A CLI that talks to an older broker sends requests the broker does not know, and says so with both versions. The upgrade rewrites the service files, keeps the keys, secrets and audit log, and restarts the broker. See [Compatibility](compatibility.md).
+
+## Uninstall
+
+Remove the broker first if you installed it, then the programs:
+
+```bash
+sudo keylatch broker uninstall --export   # optional: copy the broker's secrets back into your account first
+sudo keylatch broker uninstall --purge
+```
+
+`--purge` removes the broker's service, account, state, sandbox helper and sockets, asks for confirmation on a terminal and refuses without one; `--purge --yes` skips the question in a script. The secrets the broker held are gone with it, so export them first or keep a [backup](backup.md) of the configuration and your vault as the source. Then remove the programs: `brew uninstall keylatch`, `scoop uninstall keylatch`, `sudo apt remove keylatch`, `sudo dnf remove keylatch`, or delete the files you unpacked. Keylatch's own configuration stays in its configuration directory (`keylatch doctor --paths` prints it); delete it to remove everything Keylatch stored. Your secrets stay in your vault.
+
+## Installed a 0.9 release?
+
+0.1.0 does not upgrade a 0.9 install in place. Uninstall it first, including its broker if you installed one, then install 0.1.0 and run `keylatch setup`. [Verifying releases](verifying-releases.md) says how to check what you download.

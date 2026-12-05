@@ -1,13 +1,13 @@
 ---
-title: The Linux broker
-description: Install the system broker, adopt your in-user secrets, approve privileged changes, rotate its keys and go back.
+title: The broker on Linux
+description: Install the system broker on Linux, adopt your in-user secrets, approve privileged changes, rotate its keys, go back, upgrade and remove it. Non-systemd hosts and WSL2.
 ---
 
-# The Linux broker
+# The broker on Linux
 
 On Linux with systemd, Keylatch can run as a broker daemon under its own OS user. Agents get capabilities, never keys: the keys, the secret store, the policy and the audit log belong to the `keylatch` account, and a process running as you cannot read them.
 
-Without the broker, Keylatch runs in **in-user mode**: the same commands, but everything lives in your account, so it raises the cost of a leak and is not a boundary against a determined process running as you. `keylatch doctor` says which mode is active and warns while you are in in-user mode on a machine where the broker is available. See [Security](../security.md) and the [threat model](../security/threat-model.md).
+Without the broker, Keylatch runs in **in-user mode**: the same commands, but everything lives in your account, so it makes a leak harder and is not a boundary against a determined process running as you. `keylatch doctor` says which mode is active and warns while you are in in-user mode on a machine where the broker is available. [The system broker](broker.md) compares the two, and [Residual risk](../security/residual-risk.md) and the [threat model](../security/threat-model.md) say what each protects.
 
 ## What you need
 
@@ -19,19 +19,19 @@ Without the broker, Keylatch runs in **in-user mode**: the same commands, but ev
 
 On Linux without systemd as the running init (Alpine with OpenRC, Void with
 runit, most containers), the broker cannot run, and in-user mode is the
-supported setup. `keylatch setup` says so, lists what in-user mode protects and
-what it does not, and completes in in-user mode. `keylatch setup broker`
-refuses with the same explanation and changes nothing. The deb and rpm
-packages still install; their install script prints that the broker is not
-available. A broker under OpenRC or runit is not planned.
+setup. `keylatch setup` says so, lists what in-user mode protects and what it
+does not, and completes in in-user mode. `keylatch setup broker` refuses with
+the same explanation and changes nothing. The deb and rpm packages still
+install; their install script prints that the broker is not available. The
+broker needs systemd.
 
-On WSL, systemd is one setting away: add `systemd=true` under `[boot]` in
+On WSL2, the broker needs systemd: add `systemd=true` under `[boot]` in
 `/etc/wsl.conf`, run `wsl --shutdown` from Windows, and run
-`sudo keylatch setup broker` again. Setup prints these steps when it finds WSL
-without systemd.
+`sudo keylatch setup broker` again. Setup prints these steps when it finds WSL2
+without systemd, and in the meantime finishes in in-user mode.
 
 What in-user mode does and does not stop is in
-[the threat model](../security/threat-model.md#without-the-broker).
+[Residual risk](../security/residual-risk.md#linux).
 
 ## Install
 
@@ -74,7 +74,7 @@ The commands you know keep working; they go through the daemon and open no key f
 ```bash
 keylatch connection add openai.api_key
 keylatch run openai -- ./script.sh
-keylatch config restore ./policy.d
+keylatch config restore keylatch-backup.tar
 keylatch audit tail --json
 keylatch run --agent claude-code
 ```
@@ -94,7 +94,7 @@ keylatch config keys rotate
 
 Replaces the broker master key after a presence prompt. Every wrapped key and every stored data key is rewrapped; no stored value is re-encrypted. If the daemon is interrupted in the middle, it finishes the rotation when it starts.
 
-The broker store retains encrypted previous versions when a value changes. Key rotation includes those versions, and deleting a secret removes its history. Versions overwritten before history retention was added cannot be recovered. Sync rotation uses the preceding stored version for rollback. Retaining history does not revoke an old credential at its provider.
+The broker store retains encrypted previous versions when a value changes. Key rotation includes those versions, and deleting a secret removes its history. Retaining history does not revoke an old credential at its provider.
 
 ## Go back
 
@@ -139,20 +139,18 @@ sudo keylatch broker uninstall --purge
 | Hardening | The unit runs as `keylatch` with a strict filesystem view, no capabilities, a system call filter and no write-and-execute memory; the process is not dumpable and has no core dumps. `systemd-analyze security keylatchd.service` scores below 2.0. |
 | Sandbox helper | `keylatch-sandbox.service` starts each contained run as the user it is for. It runs as root with `CAP_SETUID` and `CAP_SETGID` only, reads the user's uid from the user's own connection, refuses root, system accounts and the broker's account, and holds no key, credential or store. Its socket is `0660` for the `keylatch` group, and it checks the peer's uid itself. It allows only the namespaces and system calls a sandbox needs. The `systemd-analyze security` score of this unit is higher than the broker's by design. |
 
-## Why the wire protocol is not gRPC
+The wire protocol is described in [Daemon socket](../daemon-socket.md).
 
-The broker speaks the control socket's JSON frames, extended with the broker operations. The socket is local, the kernel identifies the peer, and every frame is size-bounded, strictly decoded and fuzzed (`FuzzBrokerRequest`, `FuzzControlFrame`). gRPC would add a code-generation step and a second framing for no gain in security, and the thin client already speaks the JSON protocol. If a future need requires gRPC, it replaces the framing, not the operations.
-
-## Limits of this release
+## Limits
 
 - The `file` backend's metadata flags on `connection add` (`--expires-at`, and so on) are not stored by the broker; the command refuses them instead of dropping them.
 - Secrets reach a command through `run` (the daemon hosts a gateway for each partition and issues the session token) and through the commands the daemon runs for the user (`run --action`, `connection list`, `connection show`, `policy explain`, `doctor`). Those run as the `keylatch` user against the partition's configuration and read the partition's store over a descriptor the daemon passes them; they can read and list, never write. In the CLI, `connection add`, `connection remove` and deletes write through the daemon's presence-gated operations, and stored values are never returned to the CLI process, so `connection add` skips its live test.
-- The broker decides every run against the partition's signed policy with the same policy engine the in-user daemon uses. It serves the `gateway`, `placeholder` (placeholders), `adapter` (protocol adapters) and `contained` (a sandbox that holds placeholders) runtimes. The contained sandbox is started as you, not as the `keylatch` account, by a second socket-activated unit, `keylatch-sandbox.service`: it runs as root with only the capabilities to switch accounts, reads who you are from your own connection to the broker, and holds no key, so the broker's unit keeps all of its hardening. A project in your home directory works, and the sandbox opens nothing you could not; the project must be owned by you, and a project outside `/home` is read-only to the sandbox, and a project in `/tmp` is not visible to a run under the broker (the helper has a `/tmp` of its own), so keep projects under `/home`. A compromised helper is root without the capability to override file permissions in a restricted view: it can still write the root-owned files under `/home`, and nothing it owns elsewhere. One user's runs share the unit's task and memory cap with everyone else's, so they can starve the others'. Cgroup limits are not applied, and it needs unprivileged user namespaces like the in-user runtime (`keylatch doctor --sandbox`); see [the contained runtime](../contained-runtime.md). The egress proxy reaches public hosts only, like the swap proxy.
+- The broker decides every run against the partition's signed policy with the same policy engine the in-user daemon uses. It serves the `gateway`, `placeholder` (placeholders), `adapter` (protocol adapters) and `contained` (a sandbox that holds placeholders) runtimes. The contained sandbox is started as you, not as the `keylatch` account, by a second socket-activated unit, `keylatch-sandbox.service`: it runs as root with only the capabilities to switch accounts, reads who you are from your own connection to the broker, and holds no key, so the broker's unit keeps all of its hardening. A project in your home directory works, and the sandbox opens nothing you could not; the project must be owned by you, and a project outside `/home` is read-only to the sandbox, and a project in `/tmp` is not visible to a run under the broker (the helper has a `/tmp` of its own), so keep projects under `/home`. A compromised helper is root without the capability to override file permissions in a restricted view: it can still write the root-owned files under `/home`, and nothing it owns elsewhere. One user's runs share the unit's task and memory cap with everyone else's, so they can starve the others'. Cgroup limits are not applied, and it needs unprivileged user namespaces like the in-user runtime (`keylatch doctor --sandbox`); see [Contained mode](../modes/contained.md). The egress proxy reaches public hosts only, like the swap proxy.
 - The swap proxy and the protocol adapters run in the broker account. The real value and the session CA key stay in the broker's memory; the child holds a placeholder and trusts the session CA certificate only. Each run's proxy is reached through a loopback listener the client opens on its own free port, so runs can overlap.
 - A host caller (a process outside any agent scope) is not a human to the broker, and the default policy denies it. To use `placeholder` or `adapter` under the broker, run `keylatch policy allow <connection> --as host --runtime placeholder` (or `adapter`). It edits the broker's signed policy and asks for your presence. `keylatch broker adopt` prints the command for each adopted connection that has no host rule (run it only for connections you use from your own shell), and a refused host run names it. A refused agent run points at `keylatch policy check <connection> --as agent` instead.
 - `placeholder` and `adapter` under the broker reach public hosts only. The broker dials from its own account and refuses loopback, private, link-local, metadata and carrier-grade NAT addresses, so a database or API on the same machine or a private network cannot be a target. Use the in-user daemon for those.
 - Credentials that Keylatch mints at use time (a GitHub App installation token, for example) are not served by the `placeholder` runtime through the broker.
 - The broker serves ordinary accounts, UIDs 1000 to 60000. Root and system accounts are refused.
-- Presence uses polkit. A FIDO2 security-key path is not part of this release.
+- Presence uses polkit.
 - Root on the host, and a compromised daemon, are outside the model: the daemon is the trusted computing base.
-- macOS and Windows have their own broker; see [the macOS and Windows guide](broker-macos-windows.md).
+- macOS and Windows have their own broker; see [the macOS guide](broker-macos.md) and [the Windows guide](broker-windows.md).
