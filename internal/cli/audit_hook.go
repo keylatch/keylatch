@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -119,9 +120,10 @@ func recordGuardBlock(ctx context.Context, command, rule, reason string) {
 	})
 }
 
-// recordSet writes the event for one secret field written; path is a vault
-// path or its shorthand, and only the connection and field names are kept.
-func recordSet(ctx context.Context, l *audit.Logger, path, backend string, err error) {
+// recordSet writes the event for one secret field written and reports why it
+// could not; path is a vault path or its shorthand, and only the connection and
+// field names are kept.
+func recordSet(ctx context.Context, l *audit.Logger, path, backend string, err error) error {
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '.' })
 	connection, field := path, ""
 	if n := len(parts); n >= 2 {
@@ -138,7 +140,7 @@ func recordSet(ctx context.Context, l *audit.Logger, path, backend string, err e
 		outcome = audit.OutcomeError
 		extra["reason"] = "write failed"
 	}
-	_ = l.Log(ctx, audit.Event{Action: audit.ActionSet, Outcome: outcome, Extra: extra})
+	return l.Log(ctx, audit.Event{Action: audit.ActionSet, Outcome: outcome, Extra: extra})
 }
 
 // recordConnect writes the event for a connection create or update.
@@ -156,8 +158,9 @@ func recordConnect(ctx context.Context, connection, backend string, err error) {
 	recordEvent(ctx, audit.Event{Action: audit.ActionConnect, Outcome: outcome, Extra: extra})
 }
 
-// recordCall writes the single audit event for one `keylatch run --action`.
-func recordCall(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, res *runner.ActionResult, callErr error) {
+// recordCall writes the single audit event for one `keylatch run --action` and
+// reports why it could not.
+func recordCall(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, res *runner.ActionResult, callErr error) error {
 	outcome, status := audit.OutcomeOK, 0
 	if res != nil {
 		status = res.StatusCode
@@ -165,7 +168,7 @@ func recordCall(ctx context.Context, l *audit.Logger, connection, action string,
 	if callErr != nil || status < 200 || status >= 300 {
 		outcome = audit.OutcomeError
 	}
-	_ = l.Log(ctx, audit.Event{
+	return l.Log(ctx, audit.Event{
 		Action:  audit.ActionCall,
 		Outcome: outcome,
 		Extra: map[string]any{
@@ -177,9 +180,11 @@ func recordCall(ctx context.Context, l *audit.Logger, connection, action string,
 	})
 }
 
-// recordCallDenied writes the single audit event for a call policy refused.
+// recordCallDenied writes the single audit event for a call policy refused. The
+// call is refused whether or not the refusal could be recorded, so a failure is
+// logged.
 func recordCallDenied(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, reason string) {
-	_ = l.Log(ctx, audit.Event{
+	if err := l.Log(ctx, audit.Event{
 		Action:  audit.ActionCall,
 		Outcome: audit.OutcomeDenied,
 		Extra: map[string]any{
@@ -188,7 +193,9 @@ func recordCallDenied(ctx context.Context, l *audit.Logger, connection, action s
 			"caller_kind": string(kind),
 			"reason":      reason,
 		},
-	})
+	}); err != nil {
+		slog.Error("keylatch could not record a refused call in the audit log", "error", err)
+	}
 }
 
 // OpenAuditEmitter opens the audit log for a long-running process. The cleanup
