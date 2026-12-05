@@ -34,7 +34,7 @@ func TestVaultChoicesOrderAndIDs(t *testing.T) {
 	if want := []string{"1password", "bitwarden"}; !reflect.DeepEqual(docker, want) {
 		t.Errorf("docker vault choices = %v", docker)
 	}
-	for _, f := range SetupFlags {
+	for _, f := range SetupFlags() {
 		if f.Flag == "--vault" && !reflect.DeepEqual(f.Values, ids) {
 			t.Errorf("--vault values = %v, want %v", f.Values, ids)
 		}
@@ -43,7 +43,7 @@ func TestVaultChoicesOrderAndIDs(t *testing.T) {
 
 func TestSetupFlagsAreTheApprovedOnes(t *testing.T) {
 	var got []string
-	for _, f := range SetupFlags {
+	for _, f := range SetupFlags() {
 		got = append(got, f.Flag)
 	}
 	if want := []string{"--vault", "--connect", "--broker", "--agents", "--yes"}; !reflect.DeepEqual(got, want) {
@@ -80,8 +80,8 @@ func TestBrokerStepOffersInstallWithYesAsDefault(t *testing.T) {
 		if len(c.Choices) != 2 || c.Choices[0].ID != "yes" || !c.Choices[0].Default || c.Choices[1].Default {
 			t.Errorf("%s: choices = %+v", p, c.Choices)
 		}
-		if !strings.Contains(c.Prompt, "[Y/n]") && p == PathCLI {
-			t.Errorf("%s: prompt %q does not show the default", p, c.Prompt)
+		if strings.Contains(c.Prompt, "[") {
+			t.Errorf("%s: prompt %q carries a terminal affordance; the CLI renders it from Choices", p, c.Prompt)
 		}
 	}
 }

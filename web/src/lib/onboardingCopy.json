@@ -27,8 +27,8 @@
       },
       "broker": {
         "title": "Install the system broker",
-        "prompt": "Install the system broker? It moves keys out of your account [Y/n]",
-        "hint": "The broker runs as a separate operating system account, so a process running as you cannot read your keys. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store.",
+        "prompt": "Install the system broker?",
+        "hint": "The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store.",
         "choices": [
           {
             "id": "yes",
@@ -66,7 +66,7 @@
       },
       "try": {
         "title": "Try it",
-        "prompt": "Send a test request now? [Y/n]",
+        "prompt": "Send a test request now?",
         "hint": "This command makes one request through keylatch: keylatch run <conn> -- <provider command or curl>. Keylatch can run it for you.",
         "choices": [
           {
@@ -88,12 +88,12 @@
       "vault": {
         "title": "Choose a vault",
         "prompt": "Where do you want your keys kept?",
-        "hint": "Pick the OS keychain unless you already use 1Password or Bitwarden. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store.",
+        "hint": "Pick the OS keychain unless you already use 1Password or Bitwarden.",
         "choices": [
           {
             "id": "keychain",
             "label": "OS keychain",
-            "hint": "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found.",
+            "hint": "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet.",
             "default": true
           },
           {
@@ -121,12 +121,12 @@
         "command": "keylatch setup agent <name>",
         "flag": "--agents",
         "done": "Agents set up.",
-        "skipped": "Agents skipped. Run keylatch setup agent <name> to set one up."
+        "skipped": "Agents skipped. Come back to this step to set one up."
       },
       "broker": {
         "title": "Install the system broker",
-        "prompt": "Install the system broker? It moves keys out of your account [Y/n]",
-        "hint": "The broker runs as a separate operating system account, so a process running as you cannot read your keys. Your operating system asks for permission to install it. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store.",
+        "prompt": "Install the system broker?",
+        "hint": "The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Your operating system asks for permission to install it. Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store.",
         "choices": [
           {
             "id": "yes",
@@ -143,7 +143,7 @@
         "command": "keylatch setup broker",
         "flag": "--broker",
         "done": "System broker installed.",
-        "skipped": "System broker skipped. Run keylatch setup broker to install it."
+        "skipped": "System broker skipped. Come back to this step to install it."
       },
       "check": {
         "title": "Check your setup",
@@ -151,7 +151,7 @@
         "hint": "Keylatch runs doctor and shows a summary, with the command that fixes each problem.",
         "command": "keylatch doctor",
         "done": "Everything checks out.",
-        "skipped": "Check skipped. Run keylatch doctor to check later."
+        "skipped": "Check skipped. Come back to this step to check later."
       },
       "connect": {
         "title": "Connect a provider",
@@ -160,7 +160,7 @@
         "command": "keylatch connection add",
         "flag": "--connect",
         "done": "Provider connected.",
-        "skipped": "Provider skipped. Run keylatch connection add to connect one."
+        "skipped": "Provider skipped. Come back to this step to connect one."
       },
       "try": {
         "title": "Try it",
@@ -173,12 +173,12 @@
       "vault": {
         "title": "Choose a vault",
         "prompt": "Where do you want your keys kept?",
-        "hint": "Pick the OS keychain unless you already use 1Password or Bitwarden. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store.",
+        "hint": "Pick the OS keychain unless you already use 1Password or Bitwarden.",
         "choices": [
           {
             "id": "keychain",
             "label": "OS keychain",
-            "hint": "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found.",
+            "hint": "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet.",
             "default": true
           },
           {
@@ -195,7 +195,7 @@
         "command": "keylatch setup vault",
         "flag": "--vault",
         "done": "Vault ready.",
-        "skipped": "Vault skipped. Run keylatch setup vault to choose one."
+        "skipped": "Vault skipped. Come back to this step to choose one."
       }
     },
     "docker": {
@@ -234,7 +234,7 @@
       },
       "try": {
         "title": "Try it",
-        "prompt": "Send a test request now? [Y/n]",
+        "prompt": "Send a test request now?",
         "hint": "Keylatch prints a curl command that sends one request to the gateway with your token.",
         "choices": [
           {
@@ -288,11 +288,6 @@
       "next": "keylatch broker adopt"
     },
     {
-      "code": "broker_declined",
-      "message": "The system broker was not installed.",
-      "next": "keylatch setup broker"
-    },
-    {
       "code": "broker_install_failed",
       "message": "The system broker could not be installed.",
       "next": "keylatch setup broker"
@@ -334,8 +329,8 @@
     },
     {
       "code": "keychain_unavailable",
-      "message": "The OS keychain is locked or not available.",
-      "next": "keylatch doctor --fix"
+      "message": "The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden.",
+      "next": "keylatch setup vault"
     },
     {
       "code": "no_agents",

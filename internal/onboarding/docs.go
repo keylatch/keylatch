@@ -69,7 +69,7 @@ func DocsMarkdown() string {
 		for _, p := range Paths() {
 			b.WriteString(" " + pathHeadings[p] + " |")
 		}
-		b.WriteString("\n|---|---|---|---|\n")
+		b.WriteString("\n|---|" + strings.Repeat("---|", len(Paths())) + "\n")
 		for _, r := range rows {
 			vals := make([]string, 0, 3)
 			any := false
@@ -103,7 +103,7 @@ func DocsMarkdown() string {
 	}
 
 	b.WriteString("\n### Flags of setup\n\n| Flag | Values |\n|---|---|\n")
-	for _, f := range SetupFlags {
+	for _, f := range SetupFlags() {
 		v := "a name"
 		if len(f.Values) > 0 {
 			v = strings.Join(f.Values, ", ")

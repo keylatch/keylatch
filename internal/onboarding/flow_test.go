@@ -1,6 +1,7 @@
 package onboarding
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ func TestStepOrder(t *testing.T) {
 	if !reflect.DeepEqual(Steps(), want) {
 		t.Fatalf("steps = %v", Steps())
 	}
-	f, err := New(Env{Path: PathCLI}, nil)
+	f, err := New(Env{Path: PathCLI, GOOS: "linux"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,10 @@ func TestStepOrder(t *testing.T) {
 }
 
 func TestNewRejectsUnknownPath(t *testing.T) {
-	if _, err := New(Env{Path: "tablet"}, nil); err == nil {
+	if _, err := New(Env{Path: PathCLI, GOOS: "solaris"}, nil); err == nil {
+		t.Error("an unknown system was accepted")
+	}
+	if _, err := New(Env{Path: "tablet", GOOS: "linux"}, nil); err == nil {
 		t.Fatal("expected an error")
 	}
 }
@@ -159,7 +163,7 @@ func TestFlowPerPath(t *testing.T) {
 }
 
 func TestDockerBrokerNote(t *testing.T) {
-	f, _ := New(Env{Path: PathDocker}, nil)
+	f, _ := New(Env{Path: PathDocker, GOOS: "linux"}, nil)
 	for _, s := range f.State() {
 		if s.ID == StepBroker && s.Note != "Not needed in Docker: the container is the boundary." {
 			t.Errorf("note = %q", s.Note)
@@ -169,7 +173,7 @@ func TestDockerBrokerNote(t *testing.T) {
 
 func TestStateIsDerivedFromTheProbeEachTime(t *testing.T) {
 	vaultDone := false
-	f, _ := New(Env{Path: PathCLI}, ProbeFunc(func(id StepID) Observation {
+	f, _ := New(Env{Path: PathCLI, GOOS: "linux"}, ProbeFunc(func(id StepID) Observation {
 		if id == StepVault && vaultDone {
 			return Observation{Status: StatusDone}
 		}
@@ -185,7 +189,7 @@ func TestStateIsDerivedFromTheProbeEachTime(t *testing.T) {
 }
 
 func TestRecordAndFailure(t *testing.T) {
-	f, _ := New(Env{Path: PathCLI}, done(StepVault))
+	f, _ := New(Env{Path: PathCLI, GOOS: "linux"}, done(StepVault))
 	f.Record(StepConnect, Observation{Status: StatusFailed, Err: ErrConnectVerifyFailed})
 	next, more := f.Next()
 	if !more || next.ID != StepConnect || next.Status != StatusFailed {
@@ -198,10 +202,61 @@ func TestRecordAndFailure(t *testing.T) {
 	if next, _ := f.Next(); next.ID != StepBroker {
 		t.Fatalf("after recording done, next = %s", next.ID)
 	}
-	// A recorded outcome wins over a probe that has not seen the change yet.
+	// A probe that reports the step done wins over a recorded skip or failure.
 	f.Record(StepVault, Observation{Status: StatusSkipped})
-	if got := statuses(f)[StepVault]; got != StatusSkipped {
+	if got := statuses(f)[StepVault]; got != StatusDone {
 		t.Fatalf("vault = %s", got)
+	}
+}
+
+func TestRecordedFailureClearsWhenTheProbeSeesTheFix(t *testing.T) {
+	fixed := false
+	f, _ := New(Env{Path: PathDesktop, GOOS: "darwin"}, ProbeFunc(func(id StepID) Observation {
+		if id == StepConnect && fixed {
+			return Observation{Status: StatusDone}
+		}
+		return Observation{}
+	}))
+	f.Record(StepConnect, Observation{Status: StatusFailed, Err: errors.New("provider said: bad key 1234")})
+	if got := statuses(f)[StepConnect]; got != StatusFailed {
+		t.Fatalf("connect = %s", got)
+	}
+	fixed = true
+	if got := statuses(f)[StepConnect]; got != StatusDone {
+		t.Fatalf("after the fix, connect = %s", got)
+	}
+}
+
+func TestStateJSONCarriesNoCause(t *testing.T) {
+	f, _ := New(Env{Path: PathDesktop, GOOS: "windows"}, nil)
+	f.Record(StepVault, Observation{Status: StatusFailed, Err: ErrVaultLocked.With(errors.New("vault output 5678"))})
+	f.Record(StepConnect, Observation{Status: StatusFailed, Err: errors.New("provider body 9012")})
+	b, err := json.Marshal(f.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(b)
+	for _, leak := range []string{"5678", "9012"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("state JSON leaks %q: %s", leak, out)
+		}
+	}
+	for _, want := range []string{`"code":"vault_locked"`, `"code":"connect_verify_failed"`, `"next":"keylatch setup vault"`, `"status":"failed"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("state JSON lacks %s: %s", want, out)
+		}
+	}
+	if b, _ := json.Marshal(ErrVaultLocked.With(errors.New("secret 3456"))); strings.Contains(string(b), "3456") {
+		t.Errorf("error JSON leaks its cause: %s", b)
+	}
+}
+
+func TestHintsOnlyOnTheCLIPath(t *testing.T) {
+	for _, p := range []Path{PathDocker, PathDesktop} {
+		f, _ := New(Env{Path: p, GOOS: "darwin"}, nil)
+		if h := f.Hints(); len(h) != 0 {
+			t.Errorf("%s: hints = %v", p, h)
+		}
 	}
 }
 
@@ -230,10 +285,11 @@ func TestBrokerWithoutSystemd(t *testing.T) {
 		if broker.Status != StatusSkipped {
 			t.Fatalf("wsl=%v: status = %s", wsl, broker.Status)
 		}
-		for _, want := range []string{BrokerUnavailable, brokerd.InUserModeExplanation, platform.Error()} {
-			if !strings.Contains(broker.Note, want) {
-				t.Errorf("wsl=%v: note lacks %q", wsl, want)
-			}
+		if want := sentence(platform.Error()); broker.Note != want {
+			t.Errorf("wsl=%v: note = %q, want %q", wsl, broker.Note, want)
+		}
+		if strings.Count(broker.Note, "in-user mode") > strings.Count(platform.Error(), "in-user mode") {
+			t.Errorf("wsl=%v: the note repeats the in-user explanation", wsl)
 		}
 		if wsl && !strings.Contains(broker.Note, "wsl.conf") {
 			t.Errorf("the WSL note lacks the wsl.conf steps")
@@ -255,8 +311,8 @@ func TestBrokerAlreadyInstalledStaysDone(t *testing.T) {
 }
 
 func TestBrokerUnavailableDetailWithoutError(t *testing.T) {
-	if BrokerUnavailableDetail(nil) != brokerd.InUserModeExplanation {
-		t.Error("nil should give the in-user explanation")
+	if BrokerUnavailableDetail(nil) != BrokerUnavailable {
+		t.Error("nil should give the generic note")
 	}
 }
 

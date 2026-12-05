@@ -43,12 +43,12 @@ func TestCatalogueIsSortedAndComplete(t *testing.T) {
 	}
 	for _, want := range []*NextStepError{
 		ErrVaultNotFound, ErrVaultLocked, ErrConnectVerifyFailed, ErrBrokerUnavailable,
-		ErrBrokerDeclined, ErrBrokerInstallFailed, ErrNoAgents, ErrCheckFailed,
+		ErrBrokerInstallFailed, ErrNoAgents, ErrCheckFailed,
 		ErrTryFailed, ErrDockerTokenMissing,
 	} {
 		found := false
 		for _, e := range c {
-			found = found || e == want
+			found = found || *e == *want
 		}
 		if !found {
 			t.Errorf("%s is not in the catalogue", want.Code)
@@ -84,5 +84,21 @@ func TestNextStepErrorWrapping(t *testing.T) {
 	}
 	if ErrVaultLocked.Cause != nil {
 		t.Error("With changed the catalogue value")
+	}
+}
+
+func TestErrorTextNamesTheNextCommand(t *testing.T) {
+	for _, e := range Catalogue() {
+		if !strings.Contains(e.Error(), e.Next) {
+			t.Errorf("%s: Error() = %q lacks %q", e.Code, e.Error(), e.Next)
+		}
+	}
+}
+
+func TestCatalogueReturnsCopies(t *testing.T) {
+	c := Catalogue()
+	c[0].Next = "changed"
+	if Catalogue()[0].Next == "changed" {
+		t.Fatal("Catalogue hands out the shared values")
 	}
 }
