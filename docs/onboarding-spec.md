@@ -1,0 +1,178 @@
+---
+title: Onboarding
+description: The six steps of first-run setup on the CLI, in Docker and in the desktop app, with the exact words each one uses.
+---
+
+# Onboarding
+
+Every install path walks the same six steps, in the same order and with the same words: vault, connect a provider, broker, agents, check, try it. The CLI (keylatch setup), the Docker guide and the desktop app wizard all take their text from one place, `internal/onboarding/copy.go`. This page is generated from it, so the page and the product cannot differ.
+
+## Rules
+
+- Every error names the next command to run. An error that does not is a bug.
+- Setup can be run again. Steps that are already done show as done and are not repeated.
+- Every question has a flag, so setup can run with no terminal: --vault, --connect, --broker, --agents and --yes. --broker takes auto, yes or no. --vault takes keychain, 1password or bitwarden. --yes accepts the default for every question.
+- Setup only suggests commands that exist: setup, setup vault, setup agent, setup broker, connection add, doctor, doctor --fix, run, gateway up, gateway token create, broker adopt and health.
+
+## Vault order
+
+The vault step offers three vaults, always in this order:
+
+1. The OS keychain (macOS Keychain, Windows Credential Manager or Linux Secret Service). It needs nothing installed and is the default when no other vault is found. Its value for --vault is keychain.
+2. 1Password (1password). Keylatch finds the op command and offers to sign in when you are not signed in.
+3. Bitwarden (bitwarden). Keylatch finds the bw command and offers to log in when you are not logged in.
+
+The desktop app shows the same three choices. In Docker there is no OS keychain, so the step offers 1Password and Bitwarden, and logs in from a secret file.
+
+## The broker step
+
+The broker step offers to install the system broker, with Yes as the default, on every operating system.
+
+- Linux without systemd, and WSL, cannot run the broker. The step is skipped, keylatch runs in in-user mode, and the explanation printed is the one from the broker platform check, so the setup text and the command that refuses agree.
+- In Docker the step does not apply: the container is the boundary.
+- In the desktop app the operating system asks for permission to install the broker. A macOS step for the Endpoint Security extension exists in the copy and is hidden until a release includes the extension.
+
+## What the release publishes
+
+At build time the release gives setup the list of what it publishes (the JSON printed by scripts/release/published-assets.sh) through the `PublishedAssetsJSON` variable of the onboarding package. From it:
+
+- setup suggests the desktop app only for a system where the release publishes it;
+- the macOS quarantine command and the Windows SmartScreen hint appear only where the CLI is not signed.
+
+A build without the list, such as a development build, does not suggest the desktop app and shows the unsigned hints. A list that cannot be read is treated as no list.
+
+## Copy
+
+{/* onboarding-copy:begin */}
+
+### 1. Vault
+
+| | CLI | Docker | Desktop app |
+|---|---|---|---|
+| Title | Choose a vault | Choose a vault | Choose a vault |
+| Prompt | Where do you want your keys kept? | Which vault does the container use? | Where do you want your keys kept? |
+| Choices | 1. OS keychain (keychain, default): macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found.<br />2. 1Password (1password): Uses the op command. Keylatch offers to sign in when you are not signed in.<br />3. Bitwarden (bitwarden): Uses the bw command. Keylatch offers to log in when you are not logged in. | 1. 1Password (1password): Uses the op command with a service account token from a secret file.<br />2. Bitwarden (bitwarden): Uses the bw command with an API key from a secret file. | 1. OS keychain (keychain, default): macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found.<br />2. 1Password (1password): Uses the op command. Keylatch offers to sign in when you are not signed in.<br />3. Bitwarden (bitwarden): Uses the bw command. Keylatch offers to log in when you are not logged in. |
+| Hint | Pick the OS keychain unless you already use 1Password or Bitwarden. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. | The container logs in to the vault from a secret file you mount into it, so nothing is asked. The OS keychain does not exist inside a container. | Pick the OS keychain unless you already use 1Password or Bitwarden. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. |
+| Command | keylatch setup vault | docker compose run --rm keylatch setup vault | keylatch setup vault |
+| Flag | --vault | --vault | --vault |
+| When done | Vault ready. | Vault ready. | Vault ready. |
+| When skipped | Vault skipped. Run keylatch setup vault to choose one. | Vault skipped. Run keylatch setup vault in the container to choose one. | Vault skipped. Run keylatch setup vault to choose one. |
+
+### 2. Connect a provider
+
+| | CLI | Docker | Desktop app |
+|---|---|---|---|
+| Title | Connect a provider | Connect a provider | Connect a provider |
+| Prompt | Which provider do you want to connect? | Which provider do you want to connect? | Which provider do you want to connect? |
+| Hint | Search the catalog and pick a provider. Then point to an item that is already in your vault, or paste the key (nothing is shown as you type). Keylatch checks it with one test call. | Run the connect command in the container. Keylatch checks the key with one test call. | Search the catalog and pick a provider. Then point to an item that is already in your vault, or paste the key (it is hidden). Keylatch checks it with one test call. |
+| Command | keylatch connection add | docker compose run --rm keylatch connection add | keylatch connection add |
+| Flag | --connect | --connect | --connect |
+| When done | Provider connected. | Provider connected. | Provider connected. |
+| When skipped | Provider skipped. Run keylatch connection add to connect one. | Provider skipped. Run keylatch connection add in the container to connect one. | Provider skipped. Run keylatch connection add to connect one. |
+
+### 3. Broker
+
+| | CLI | Docker | Desktop app |
+|---|---|---|---|
+| Title | Install the system broker | System broker | Install the system broker |
+| Prompt | Install the system broker? It moves keys out of your account [Y/n] |  | Install the system broker? It moves keys out of your account [Y/n] |
+| Choices | 1. Yes (yes, default)<br />2. No (no) |  | 1. Yes (yes, default)<br />2. No (no) |
+| Hint | The broker runs as a separate operating system account, so a process running as you cannot read your keys. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. |  | The broker runs as a separate operating system account, so a process running as you cannot read your keys. Your operating system asks for permission to install it. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. |
+| Command | keylatch setup broker |  | keylatch setup broker |
+| Flag | --broker |  | --broker |
+| When done | System broker installed. |  | System broker installed. |
+| When skipped | System broker skipped. Run keylatch setup broker to install it. |  | System broker skipped. Run keylatch setup broker to install it. |
+| Not applicable |  | Not needed in Docker: the container is the boundary. |  |
+
+### 4. Agents
+
+| | CLI | Docker | Desktop app |
+|---|---|---|---|
+| Title | Set up your agents | Give agents a token | Set up your agents |
+| Prompt | Which agents do you want protected? | Which agents run in other containers? | Which agents do you want protected? |
+| Hint | Keylatch looks for agents on this machine. For each one it installs the guard and the rules that stop it reading keylatch's state, and shows you the change before it writes it. | Issue each one a token with keylatch gateway token create --actor &lt;name&gt;, then paste the environment lines it prints into that container's settings. | Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first. |
+| Command | keylatch setup agent &lt;name&gt; | keylatch gateway token create --actor &lt;name&gt; | keylatch setup agent &lt;name&gt; |
+| Flag | --agents | --agents | --agents |
+| When done | Agents set up. | Tokens issued. | Agents set up. |
+| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run keylatch gateway token create --actor &lt;name&gt; to issue one. | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. |
+
+### 5. Check
+
+| | CLI | Docker | Desktop app |
+|---|---|---|---|
+| Title | Check your setup | Check the container | Check your setup |
+| Prompt | Check that everything works? | Check that the gateway is healthy? | Check that everything works? |
+| Hint | Keylatch runs doctor and shows only what failed, with the command that fixes each problem. | The container health check runs keylatch health. docker inspect shows healthy when the gateway is up. | Keylatch runs doctor and shows a summary, with the command that fixes each problem. |
+| Command | keylatch doctor | keylatch health | keylatch doctor |
+| When done | Everything checks out. | The container is healthy. | Everything checks out. |
+| When skipped | Check skipped. Run keylatch doctor to check later. | Check skipped. Run docker inspect to see the container health. | Check skipped. Run keylatch doctor to check later. |
+
+### 6. Try it
+
+| | CLI | Docker | Desktop app |
+|---|---|---|---|
+| Title | Try it | Try it | Try it |
+| Prompt | Send a test request now? [Y/n] | Send a test request now? [Y/n] | Send a test request? |
+| Choices | 1. Yes (yes, default)<br />2. No (no) | 1. Yes (yes, default)<br />2. No (no) |  |
+| Hint | This command makes one request through keylatch: keylatch run &lt;conn&gt; -- &lt;provider command or curl&gt;. Keylatch can run it for you. | Keylatch prints a curl command that sends one request to the gateway with your token. | The Send test request button sends one request through the gateway and shows the response with secrets hidden. |
+| Command | keylatch run &lt;conn&gt; -- &lt;command&gt; | curl | Send test request |
+| When done | Test request succeeded. | Test request succeeded. | Test request succeeded. |
+| When skipped | Test request skipped. | Test request skipped. | Test request skipped. |
+
+### Errors
+
+| Code | Message | Next command |
+|---|---|---|
+| agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
+| broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
+| broker_declined | The system broker was not installed. | keylatch setup broker |
+| broker_install_failed | The system broker could not be installed. | keylatch setup broker |
+| broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
+| check_failed | The check found problems. | keylatch doctor --fix |
+| connect_verify_failed | The provider did not accept the key, so the connection was not saved. | keylatch connection add |
+| docker_token_missing | No gateway token was issued for the agents in other containers. | keylatch gateway token create --actor &lt;name&gt; |
+| docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
+| gateway_not_running | The gateway is not running. | keylatch gateway up |
+| input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
+| keychain_unavailable | The OS keychain is locked or not available. | keylatch doctor --fix |
+| no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
+| provider_unknown | That provider is not in the catalog. | keylatch connection add |
+| try_failed | The test request failed. | keylatch doctor |
+| vault_locked | The vault is locked or you are not signed in. | keylatch setup vault |
+| vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
+| vault_unknown | That vault is not one of keychain, 1password or bitwarden. | keylatch setup vault |
+
+### Text that depends on the release
+
+| Where | Text |
+|---|---|
+| Desktop app is published for this system | The desktop app is also available for this system: https://github.com/keylatch/keylatch/releases |
+| macOS CLI is not signed | If macOS says it cannot verify keylatch, run: xattr -dr com.apple.quarantine &lt;path to keylatch&gt; |
+| Windows CLI is not signed | If Windows SmartScreen stops keylatch, choose More info → Run anyway. |
+| Linux without systemd, or WSL | The system broker is not available on this machine. Keylatch runs in in-user mode instead. The full explanation is printed by the broker platform check. |
+
+### Items some machines show
+
+| Item | Path | System | Shown by default | Text |
+|---|---|---|---|---|
+| Approve the Endpoint Security extension | Desktop app | darwin | false | Install the extension, approve it in System Settings and give it Full Disk Access. The extension lets the broker tell which processes an agent started. This step shows live status until the extension is active. |
+
+### Flags of setup
+
+| Flag | Values |
+|---|---|
+| --vault | keychain, 1password, bitwarden |
+| --connect | a name |
+| --broker | auto, yes, no |
+| --agents | a name |
+| --yes | no value |
+
+{/* onboarding-copy:end */}
+
+## Changing the copy
+
+Edit `internal/onboarding/copy.go` or `internal/onboarding/errors.go`, then run the command below. It rewrites the generated part of this page and `web/src/lib/onboardingCopy.json`. A test fails when either file is out of date.
+
+```bash
+go generate ./internal/onboarding
+```
