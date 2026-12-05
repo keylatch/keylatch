@@ -1,6 +1,6 @@
 ---
 title: Compatibility
-description: Which keylatch versions work together in 0.x, and what to do when the CLI, keylatchd and the broker do not match.
+description: Which releases of keylatch work together in 0.x, and what to do when the CLI, keylatchd and the broker do not match.
 ---
 
 # Compatibility
