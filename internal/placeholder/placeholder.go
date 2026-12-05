@@ -28,6 +28,8 @@ const (
 	defaultTTL     = 15 * time.Minute
 	maxTTL         = 8 * time.Hour
 	defaultMaxUses = 500
+	// defaultMaxLifetime is the ceiling of a leased session when none is set.
+	defaultMaxLifetime = 7 * 24 * time.Hour
 )
 
 // Resolver reads a credential from the backing store. The proxy calls it at
@@ -44,6 +46,15 @@ type Config struct {
 	Audit audit.Emitter
 	// TTL bounds a session and its placeholders; zero selects fifteen minutes.
 	TTL time.Duration
+	// Lease, when set, replaces the fixed TTL: a session expires Lease after it
+	// opened or was last renewed with Session.Renew, so it lives as long as
+	// its run keeps renewing and ends soon after a run that vanished. TTL is
+	// ignored.
+	Lease time.Duration
+	// MaxLifetime is the absolute ceiling of a leased session, however often it
+	// is renewed, and the span its CA certificate is valid for; zero selects
+	// seven days.
+	MaxLifetime time.Duration
 	// MaxUses bounds the requests a placeholder may be substituted into; zero
 	// selects 500.
 	MaxUses int

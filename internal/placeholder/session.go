@@ -95,7 +95,8 @@ type Session struct {
 	finder             *finder
 	transport          *http.Transport
 	chain              *url.URL
-	expires            time.Time
+	expires            time.Time // guarded by mu
+	ceiling            time.Time // latest expiry a renewal may reach
 	timer              *time.Timer
 	onClose            func(*Session)
 	shared             *atomic.Int64
@@ -139,6 +140,12 @@ func NewManager(cfg Config) (*Manager, error) {
 		cfg.TTL = defaultTTL
 	}
 	cfg.TTL = min(cfg.TTL, maxTTL)
+	if cfg.Lease > 0 {
+		if cfg.MaxLifetime <= 0 {
+			cfg.MaxLifetime = defaultMaxLifetime
+		}
+		cfg.Lease = min(cfg.Lease, cfg.MaxLifetime)
+	}
 	if cfg.MaxUses <= 0 {
 		cfg.MaxUses = defaultMaxUses
 	}
@@ -184,7 +191,11 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if len(entries) == 0 {
 		return nil, ErrNoBinding
 	}
-	ca, err := newSessionCA(id, hosts, m.cfg.TTL)
+	initial, lifetime := m.cfg.TTL, m.cfg.TTL
+	if m.cfg.Lease > 0 {
+		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
+	}
+	ca, err := newSessionCA(id, hosts, lifetime)
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +227,8 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		finder:             newFinder(values),
 		transport:          m.cfg.Upstream.transport(chain),
 		chain:              chain,
-		expires:            time.Now().Add(m.cfg.TTL),
+		expires:            time.Now().Add(initial),
+		ceiling:            time.Now().Add(lifetime),
 		conns:              map[net.Conn]struct{}{},
 		redirects:          map[string]time.Time{},
 		announced:          map[string]bool{},
@@ -234,7 +246,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	m.sessions[id] = s
 	m.mu.Unlock()
 	s.mu.Lock()
-	s.timer = time.AfterFunc(m.cfg.TTL, func() { s.Close("expired") })
+	s.timer = time.AfterFunc(initial, s.expire)
 	s.mu.Unlock()
 	return s, nil
 }
@@ -279,7 +291,58 @@ func (s *Session) ID() string { return s.id }
 func (s *Session) CAPEM() []byte { return s.ca.pem }
 
 // TTL is the time the session has left.
-func (s *Session) TTL() time.Duration { return time.Until(s.expires) }
+func (s *Session) TTL() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Until(s.expires)
+}
+
+// Lease is how long the session lives without a renewal; zero for a session
+// with a fixed lifetime.
+func (s *Session) Lease() time.Duration { return s.cfg.Lease }
+
+// Renew extends a leased session to a full lease from now, never past its
+// ceiling. It reports whether the session is still live; a closed, suspended
+// or expired session is not revived. A session with a fixed lifetime is left
+// as it is.
+func (s *Session) Renew() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.closed || s.suspended || now.After(s.expires) {
+		return false
+	}
+	if s.cfg.Lease <= 0 {
+		return true
+	}
+	if next := minTime(now.Add(s.cfg.Lease), s.ceiling); next.After(s.expires) {
+		s.expires = next
+		if s.timer != nil {
+			s.timer.Reset(time.Until(next))
+		}
+	}
+	return true
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// expire ends the session when its expiry has passed; a renewal that raced
+// the timer re-arms it instead.
+func (s *Session) expire() {
+	s.mu.Lock()
+	if left := time.Until(s.expires); left > 0 && !s.closed {
+		s.timer.Reset(left)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.Close("expired")
+}
 
 // Placeholders maps each bound secret field to the placeholder the child holds.
 func (s *Session) Placeholders() map[string]string {

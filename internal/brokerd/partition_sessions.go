@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/adapter"
 	"github.com/keylatch/keylatch/internal/backend"
@@ -19,6 +20,10 @@ import (
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/registry"
 )
+
+// sessionLease is how long a placeholder or adapter session lives without a
+// renewal from the run that holds it.
+const sessionLease = 5 * time.Minute
 
 // partitionSessions are the placeholder and adapter runtime managers, and the
 // contained runtime's configuration, of one partition. Their swap proxies,
@@ -42,10 +47,10 @@ func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *par
 	resolver := storeResolver{store: store}
 	var ps partitionSessions
 	var err error
-	if ps.placeholders, err = placeholder.NewManager(placeholder.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream}); err != nil {
+	if ps.placeholders, err = placeholder.NewManager(placeholder.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, Lease: sessionLease}); err != nil {
 		slog.Warn("placeholder runtime unavailable for partition", "uid", uid, "error", err)
 	}
-	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS}); err != nil {
+	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS, Lease: sessionLease}); err != nil {
 		slog.Warn("protocol adapters unavailable for partition", "uid", uid, "error", err)
 	}
 	ps.contained, ps.containedWhy = s.containedConfig(uid, resolver)

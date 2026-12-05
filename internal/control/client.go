@@ -247,6 +247,69 @@ func (c *Client) EndSession(id string) error {
 	return err
 }
 
+// ErrSessionEnded is returned by RenewSession for a session the daemon no
+// longer has: it ended, was suspended or ran past its lease.
+var ErrSessionEnded = errors.New("control: the session has ended")
+
+// RenewSession extends the lease of a placeholder or adapter session and tells
+// the daemon the run set with SetRun is alive.
+func (c *Client) RenewSession(id string) error {
+	resp, err := c.roundTrip(Request{Op: OpRenewSession, Proxy: id})
+	if err != nil {
+		return err
+	}
+	switch {
+	case resp.OK:
+		return nil
+	case resp.Code == CodeNotFound:
+		return ErrSessionEnded
+	}
+	return fmt.Errorf("control: renew session: %s", resp.Error)
+}
+
+// KeepLeased renews the session every third of its lease until stop is called,
+// so a child that outlives one lease keeps its session. A failed renewal does
+// not end the child: transient errors are retried at the next tick, and
+// lost is called once, when the daemon reports that the session is gone. A
+// zero lease renews nothing.
+func (c *Client) KeepLeased(id string, lease time.Duration, lost func()) (stop func()) {
+	return keepLeased(func() error { return c.RenewSession(id) }, lease, lost)
+}
+
+func keepLeased(renew func() error, lease time.Duration, lost func()) (stop func()) {
+	every := lease / 3
+	if every <= 0 {
+		return func() {}
+	}
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+			}
+			if errors.Is(renew(), ErrSessionEnded) {
+				if lost != nil {
+					lost()
+				}
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() { close(quit) })
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
 // Credential asks the daemon for the placeholder a git credential helper
 // returns for a host. A nil result means the daemon has none to offer.
 func (c *Client) Credential(session string, req CredentialRequest) (*Credential, error) {

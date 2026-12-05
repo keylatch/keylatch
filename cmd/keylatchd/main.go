@@ -307,7 +307,7 @@ any agent sandbox.`,
 				cfg.Mint = mintCred
 			}
 			cfg.Custom = cli.CustomTemplates(env)
-			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter}); err != nil {
+			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter, Lease: sessionLease}); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: protocol adapters unavailable: %v\n", err)
 			} else {
 				defer mgr.Close()

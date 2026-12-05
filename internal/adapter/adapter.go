@@ -27,6 +27,8 @@ import (
 const (
 	defaultTTL = 15 * time.Minute
 	maxTTL     = 8 * time.Hour
+	// defaultMaxLifetime is the ceiling of a leased session when none is set.
+	defaultMaxLifetime = 7 * 24 * time.Hour
 	// TokenPrefix marks a session token so a secret scanner and a person can
 	// tell it from a database password.
 	TokenPrefix = "klph_"
@@ -48,6 +50,13 @@ type Config struct {
 	Audit audit.Emitter
 	// TTL bounds a session; zero selects fifteen minutes.
 	TTL time.Duration
+	// Lease, when set, replaces the fixed TTL: a session expires Lease after it
+	// opened or was last renewed with Session.Renew, so it lives as long as
+	// its run keeps renewing and ends soon after a run that vanished.
+	Lease time.Duration
+	// MaxLifetime is the absolute ceiling of a leased session, however often it
+	// is renewed; zero selects seven days.
+	MaxLifetime time.Duration
 	// Upstream controls how databases are reached. The zero value dials with
 	// the address guards the placeholder proxy uses.
 	Upstream placeholder.Upstream
@@ -87,6 +96,12 @@ func NewManager(cfg Config) (*Manager, error) {
 		cfg.TTL = defaultTTL
 	}
 	cfg.TTL = min(cfg.TTL, maxTTL)
+	if cfg.Lease > 0 {
+		if cfg.MaxLifetime <= 0 {
+			cfg.MaxLifetime = defaultMaxLifetime
+		}
+		cfg.Lease = min(cfg.Lease, cfg.MaxLifetime)
+	}
 	return &Manager{cfg: cfg, sessions: map[string]*Session{}}, nil
 }
 
@@ -107,7 +122,9 @@ type Session struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	timer  *time.Timer
-	onEnd  func(*Session)
+	// expires and ceiling are guarded by mu.
+	expires, ceiling time.Time
+	onEnd            func(*Session)
 
 	mu     sync.Mutex
 	closed bool
@@ -155,6 +172,12 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		target: target, user: user, database: req.Database, cfg: m.cfg, onEnd: m.forget,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	initial, lifetime := m.cfg.TTL, m.cfg.TTL
+	if m.cfg.Lease > 0 {
+		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
+	}
+	now := time.Now()
+	s.expires, s.ceiling = now.Add(initial), now.Add(lifetime)
 	field := ad.Field
 	password := func(ctx context.Context) ([]byte, error) {
 		return m.cfg.Resolver.Resolve(ctx, s.connection, field)
@@ -194,7 +217,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	m.sessions[id] = s
 	m.mu.Unlock()
 	s.mu.Lock()
-	s.timer = time.AfterFunc(m.cfg.TTL, func() { s.Close("expired") })
+	s.timer = time.AfterFunc(initial, s.expire)
 	s.mu.Unlock()
 	return s, nil
 }
@@ -243,6 +266,56 @@ func (s *Session) Target() string { return s.target }
 
 // Kind is the adapter protocol.
 func (s *Session) Kind() registry.AdapterKind { return s.kind }
+
+// TTL is the time the session has left.
+func (s *Session) TTL() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Until(s.expires)
+}
+
+// Lease is how long the session lives without a renewal; zero for a session
+// with a fixed lifetime.
+func (s *Session) Lease() time.Duration { return s.cfg.Lease }
+
+// Renew extends a leased session to a full lease from now, never past its
+// ceiling. It reports whether the session is still live; a closed or expired
+// session is not revived. A session with a fixed lifetime is left as it is.
+func (s *Session) Renew() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.closed || now.After(s.expires) {
+		return false
+	}
+	if s.cfg.Lease <= 0 {
+		return true
+	}
+	next := now.Add(s.cfg.Lease)
+	if next.After(s.ceiling) {
+		next = s.ceiling
+	}
+	if next.After(s.expires) {
+		s.expires = next
+		if s.timer != nil {
+			s.timer.Reset(time.Until(next))
+		}
+	}
+	return true
+}
+
+// expire ends the session when its expiry has passed; a renewal that raced
+// the timer re-arms it instead.
+func (s *Session) expire() {
+	s.mu.Lock()
+	if left := time.Until(s.expires); left > 0 && !s.closed {
+		s.timer.Reset(left)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.Close("expired")
+}
 
 // Serve handles one client connection until it ends or the session closes.
 func (s *Session) Serve(conn net.Conn) {

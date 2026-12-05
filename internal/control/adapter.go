@@ -45,8 +45,9 @@ func (s *Server) adapterSession(ctx context.Context, kind Kind, rr *RunRequest) 
 		return resp
 	}
 	return Response{OK: true, Kind: kind, Session: &Session{
-		Runtime: string(runtime.RuntimeAdapter),
-		Env:     runner.DatabaseAdapterEnv(tmpl, sess.User(), rr.Database, sess.Token()),
-		ProxyID: sess.ID(),
+		Runtime:      string(runtime.RuntimeAdapter),
+		Env:          runner.DatabaseAdapterEnv(tmpl, sess.User(), rr.Database, sess.Token()),
+		ProxyID:      sess.ID(),
+		LeaseSeconds: int(sess.Lease().Seconds()),
 	}}
 }
