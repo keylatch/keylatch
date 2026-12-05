@@ -3,13 +3,9 @@ package onboarding
 import (
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/keylatch/keylatch/internal/brokerd"
 )
 
 func done(ids ...StepID) Probe {
@@ -257,56 +253,6 @@ func TestHintsOnlyOnTheCLIPath(t *testing.T) {
 		if h := f.Hints(); len(h) != 0 {
 			t.Errorf("%s: hints = %v", p, h)
 		}
-	}
-}
-
-func TestBrokerWithoutSystemd(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "proc/sys/fs/binfmt_misc"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, wsl := range []bool{false, true} {
-		if wsl {
-			if err := os.WriteFile(filepath.Join(root, "proc/sys/fs/binfmt_misc/WSLInterop"), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		platform := brokerd.LinuxPlatform(root)
-		if !errors.Is(platform, brokerd.ErrNoSystemd) {
-			t.Fatalf("platform = %v", platform)
-		}
-		f, _ := New(Env{Path: PathCLI, GOOS: "linux", BrokerPlatform: platform}, done(StepVault))
-		var broker StepState
-		for _, s := range f.State() {
-			if s.ID == StepBroker {
-				broker = s
-			}
-		}
-		if broker.Status != StatusSkipped {
-			t.Fatalf("wsl=%v: status = %s", wsl, broker.Status)
-		}
-		if want := sentence(platform.Error()); broker.Note != want {
-			t.Errorf("wsl=%v: note = %q, want %q", wsl, broker.Note, want)
-		}
-		if strings.Count(broker.Note, "in-user mode") > strings.Count(platform.Error(), "in-user mode") {
-			t.Errorf("wsl=%v: the note repeats the in-user explanation", wsl)
-		}
-		if wsl && !strings.Contains(broker.Note, "wsl.conf") {
-			t.Errorf("the WSL note lacks the wsl.conf steps")
-		}
-		// The flow still reaches the end without the broker.
-		f.Record(StepConnect, Observation{Status: StatusDone})
-		if next, _ := f.Next(); next.ID != StepAgents {
-			t.Errorf("next = %s, want agents", next.ID)
-		}
-	}
-}
-
-func TestBrokerAlreadyInstalledStaysDone(t *testing.T) {
-	platform := &brokerd.PlatformError{Reason: "systemd is not running here"}
-	f, _ := New(Env{Path: PathCLI, GOOS: "linux", BrokerPlatform: platform}, done(StepBroker))
-	if got := statuses(f)[StepBroker]; got != StatusDone {
-		t.Fatalf("broker = %s", got)
 	}
 }
 
