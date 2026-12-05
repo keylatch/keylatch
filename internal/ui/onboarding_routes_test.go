@@ -36,6 +36,9 @@ func (s *stubSystem) AgentInstalled() bool                { return false }
 func (s *stubSystem) InstallAgents(context.Context, []string, bool) ([]onboardsys.AgentResult, error) {
 	return nil, nil
 }
+func (s *stubSystem) Try(context.Context, string) (onboardsys.TryResult, error) {
+	return onboardsys.TryResult{OK: true}, nil
+}
 func (s *stubSystem) RunCheck(context.Context) (onboardsys.Check, error) {
 	return onboardsys.Check{Healthy: true}, nil
 }
@@ -68,12 +71,17 @@ func TestOnboardingWritesNeedCSRF(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, rec.Code, path)
 	}
 	assert.Empty(t, sys.vaultChosen)
+	rec := call(srv, session, http.MethodPost, "/api/onboarding/vault", false)
+	var refused map[string]string
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &refused))
+	assert.Equal(t, "request_invalid", refused["code"], "a refused write answers in the catalogue shape")
+	assert.NotEmpty(t, refused["next"])
 
 	req := httptest.NewRequest(http.MethodPost, "/api/onboarding/vault", strings.NewReader(`{"vault":"keychain"}`))
 	req.AddCookie(session)
 	req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 	req.Header.Set("X-CSRF-Token", "synthetic-csrf")
-	rec := httptest.NewRecorder()
+	rec = httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "keychain", sys.vaultChosen)
@@ -146,5 +154,22 @@ func TestStatusOfAStatusOnlySessionCarriesNoComponents(t *testing.T) {
 	body := statusBody(t, srv, session)
 	for _, k := range []string{"broker", "gateway", "last_error"} {
 		assert.NotContains(t, body, k)
+	}
+}
+
+func TestOnboardingInstallsNeedAnAdminSession(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		scope ui.UISessionScope
+		want  int
+	}{{ui.ScopeSetup, http.StatusForbidden}, {ui.ScopeAdmin, http.StatusOK}} {
+		srv, session, _ := onboardingServer(t, c.scope, false)
+		req := httptest.NewRequest(http.MethodPost, "/api/onboarding/broker", strings.NewReader(`{"install":true}`))
+		req.AddCookie(session)
+		req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
+		req.Header.Set("X-CSRF-Token", "synthetic-csrf")
+		rec := httptest.NewRecorder()
+		srv.TestServeHTTP(rec, req)
+		assert.Equal(t, c.want, rec.Code, "%s: %s", c.scope, rec.Body.String())
 	}
 }

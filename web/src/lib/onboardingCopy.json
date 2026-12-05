@@ -293,6 +293,16 @@
       "next": "keylatch broker adopt"
     },
     {
+      "code": "broker_busy",
+      "message": "The broker install is already waiting for your answer.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "broker_cooldown",
+      "message": "The broker install was declined a moment ago. Wait a minute before asking again.",
+      "next": "keylatch setup broker"
+    },
+    {
       "code": "broker_install_failed",
       "message": "The system broker could not be installed.",
       "next": "keylatch setup broker"
@@ -316,6 +326,16 @@
       "code": "connect_key_missing",
       "message": "The key for this provider was not found where you said it is.",
       "next": "keylatch connection add"
+    },
+    {
+      "code": "connect_replace",
+      "message": "This provider is already connected. Replacing its key needs you in a terminal.",
+      "next": "keylatch connection add <provider>"
+    },
+    {
+      "code": "connect_retry",
+      "message": "The key was saved, but the provider could not be reached to check it. Check it again in a moment.",
+      "next": "keylatch doctor"
     },
     {
       "code": "connect_verify_failed",
@@ -376,6 +396,21 @@
       "code": "try_failed",
       "message": "The test request failed.",
       "next": "keylatch doctor"
+    },
+    {
+      "code": "try_not_runnable",
+      "message": "This provider has no generic test request. Run the provider's own tool with the run command instead.",
+      "next": "keylatch run <connection> -- <provider command>"
+    },
+    {
+      "code": "try_policy",
+      "message": "The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal.",
+      "next": "keylatch policy allow <connection> --as host --runtime <mode>"
+    },
+    {
+      "code": "vault_already_set",
+      "message": "A different vault is already set up. Changing it needs you in a terminal, so your connections are not left behind.",
+      "next": "keylatch setup vault"
     },
     {
       "code": "vault_change_blocked",

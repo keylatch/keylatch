@@ -35,8 +35,8 @@ func fakeMachine(t *testing.T, tools map[string]toolAnswer) *System {
 		}
 		return "", exec.ErrNotFound
 	}
-	s.run = func(_ context.Context, name string, _ ...string) ([]byte, error) {
-		a := tools[name]
+	s.run = func(_ context.Context, name string, _ []string, _ ...string) ([]byte, error) {
+		a := tools[filepath.Base(name)]
 		return []byte(a.out), a.err
 	}
 	return s

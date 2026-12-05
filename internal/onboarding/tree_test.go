@@ -22,6 +22,7 @@ var approved = map[string]map[string][]string{
 	"gateway token create": {"--actor": nil},
 	"broker adopt":         {},
 	"health":               {},
+	"policy allow":         {"--as": nil, "--runtime": nil},
 }
 
 var (

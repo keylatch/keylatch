@@ -11,14 +11,21 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"sync"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/policy/enforce"
 )
 
 // System is the machine the wizard acts on. The zero value is not usable: build
 // one with New.
 type System struct {
+	installMu  sync.Mutex
+	installing bool
+	declinedAt time.Time
+
 	// Env looks up environment variables; nil selects the process environment.
 	Env llmcontext.Lookup
 	// CLIPath returns the keylatch command line program the broker install and
@@ -30,10 +37,13 @@ type System struct {
 
 	// The fields below are replaced in tests.
 	lookPath  func(string) (string, error)
-	run       func(ctx context.Context, name string, args ...string) ([]byte, error)
+	run       func(ctx context.Context, name string, env []string, args ...string) ([]byte, error)
 	elevate   func(ctx context.Context, exe string) error
 	trusted   func(path string) (string, bool)
 	installed func() bool
+	clock     func() time.Time
+	decide    func(ctx context.Context, conn, mode string) enforce.Decision
+	runCLI    func(ctx context.Context, exe string, args []string, out *limitWriter) error
 }
 
 // New returns a System for the running machine.
@@ -44,13 +54,18 @@ func New(env llmcontext.Lookup, cliPath func() (string, error), brokerPlatform f
 	s := &System{
 		Env: env, CLIPath: cliPath, BrokerPlatform: brokerPlatform,
 		lookPath: exec.LookPath,
-		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // name is op or bw, found on PATH
+		run: func(ctx context.Context, name string, env []string, args ...string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // the absolute path lookPath found for op or bw
+			cmd.Env = env
+			return cmd.Output()
 		},
 		elevate: func(ctx context.Context, exe string) error { return ElevateBrokerInstall(ctx, exe, Elevation{}) },
 		trusted: TrustedExecutable,
+		clock:   time.Now,
+		decide:  defaultDecide,
+		runCLI:  defaultRunCLI,
 	}
-	s.installed = func() bool { return control.BrokerInstalled(s.lookup()) }
+	s.installed = func() bool { return brokerAnswers(s.lookup()) }
 	return s
 }
 
@@ -59,4 +74,22 @@ func (s *System) lookup() func(string) string {
 		return s.Env
 	}
 	return os.Getenv
+}
+
+// brokerAnswers reports whether the system broker is running here: its socket
+// exists and a daemon owned by the broker's account (or root) answers on it, as
+// the control client requires. KEYLATCH_SOCKET is ignored: it points commands at
+// another daemon, and what the wizard shows is the machine's broker.
+func brokerAnswers(lookup func(string) string) bool {
+	own := func(key string) string {
+		if key == "KEYLATCH_SOCKET" {
+			return ""
+		}
+		return lookup(key)
+	}
+	if !control.BrokerInstalled(own) {
+		return false
+	}
+	c, err := control.NewClient(own)
+	return err == nil && c.Broker()
 }

@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/keylatch/keylatch/internal/guard"
 	"github.com/keylatch/keylatch/internal/harness"
 	"github.com/keylatch/keylatch/internal/harness/installer"
 	"github.com/keylatch/keylatch/internal/onboarding"
+	"github.com/keylatch/keylatch/internal/runner"
 )
 
 // Agent is one agent harness the wizard can protect.
@@ -92,10 +94,38 @@ func (s *System) InstallAgents(ctx context.Context, ids []string, dryRun bool) (
 		r := AgentResult{ID: id, Changed: res.Changed(), Written: !dryRun && res.Changed()}
 		for _, c := range res.Changes {
 			if c.Changed && c.Diff != "" {
-				r.Diffs = append(r.Diffs, c.Diff)
+				r.Diffs = append(r.Diffs, ReviewDiff(c.Diff))
 			}
 		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// The most of a change that is sent to the app for review.
+const (
+	maxDiffLines = 200
+	maxDiffBytes = 16 << 10
+)
+
+// ReviewDiff reduces a unified diff to what a person reviews: the lines it adds
+// and removes, with no context lines or file headers. Anything shaped like a
+// credential is replaced, and the result is cut to a fixed size, so a change to
+// a file that holds a secret cannot carry it to the app.
+func ReviewDiff(diff string) string {
+	var kept []string
+	size := 0
+	for _, line := range strings.Split(diff, "\n") {
+		if len(line) == 0 || (line[0] != '+' && line[0] != '-') || strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---") {
+			continue
+		}
+		line = string(runner.Redact([]byte(line)))
+		if len(kept) == maxDiffLines || size+len(line) > maxDiffBytes {
+			kept = append(kept, "... the rest of the change is not shown")
+			break
+		}
+		kept = append(kept, line)
+		size += len(line) + 1
+	}
+	return strings.Join(kept, "\n")
 }

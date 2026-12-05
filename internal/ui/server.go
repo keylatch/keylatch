@@ -334,8 +334,8 @@ func (s *Server) registerRoutes() {
 
 		// First-run onboarding: session required, CSRF on every write.
 		if !s.opts.Demo {
-			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors}
-			onboardingRoutes := s.requireSession(csrf.Middleware(onboarding).ServeHTTP)
+			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors, CanInstall: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+			onboardingRoutes := s.requireSession(api.OnboardingCSRF(onboarding).ServeHTTP)
 			s.mux.HandleFunc("/api/onboarding", onboardingRoutes)
 			s.mux.HandleFunc("/api/onboarding/", onboardingRoutes)
 		}

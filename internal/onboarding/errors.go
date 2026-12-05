@@ -97,6 +97,14 @@ var (
 	ErrConnectKeyMissing   = newError("connect_key_missing", "The key for this provider was not found where you said it is.", "keylatch connection add")
 	ErrVaultChangeBlocked  = newError("vault_change_blocked", "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.", "keylatch setup")
 	ErrVaultChangeForce    = newError("vault_change_needs_force", "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.", "keylatch setup vault")
+	ErrTryPolicy           = newError("try_policy", "The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal.", "keylatch policy allow <connection> --as host --runtime <mode>")
+	ErrTryNotRunnable      = newError("try_not_runnable", "This provider has no generic test request. Run the provider's own tool with the run command instead.", "keylatch run <connection> -- <provider command>")
+	ErrBrokerBusy          = newError("broker_busy", "The broker install is already waiting for your answer.", "keylatch doctor")
+	ErrBrokerCooldown      = newError("broker_cooldown", "The broker install was declined a moment ago. Wait a minute before asking again.", "keylatch setup broker")
+	ErrVaultAlreadySet     = newError("vault_already_set", "A different vault is already set up. Changing it needs you in a terminal, so your connections are not left behind.", "keylatch setup vault")
+	ErrConnectReplace      = newError("connect_replace", "This provider is already connected. Replacing its key needs you in a terminal.", "keylatch connection add <provider>")
+	ErrConnectRetry        = newError("connect_retry", "The key was saved, but the provider could not be reached to check it. Check it again in a moment.", "keylatch doctor")
+	ErrAdminRequired       = newError("admin_required", "This change needs an admin session. Run setup yourself in a terminal instead.", "keylatch setup")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -110,6 +118,8 @@ func Catalogue() []*NextStepError {
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
 		ErrKeyRequired, ErrRequestInvalid,
+		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown,
+		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,
 		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
 		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
 	}

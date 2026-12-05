@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +44,11 @@ func (s *System) InstallBroker(ctx context.Context) error {
 	if s.BrokerInstalled() {
 		return nil
 	}
+	if err := s.beginInstall(); err != nil {
+		return err
+	}
+	declined := true
+	defer func() { s.endInstall(declined) }()
 	if s.CLIPath == nil {
 		return onboarding.ErrBrokerInstallFailed.With(errors.New("no keylatch program is bundled with this app"))
 	}
@@ -63,7 +68,38 @@ func (s *System) InstallBroker(ctx context.Context) error {
 	if !s.BrokerInstalled() {
 		return onboarding.ErrBrokerInstallFailed.With(errors.New("the install finished but the broker is not running"))
 	}
+	declined = false
 	return nil
+}
+
+// brokerCooldown is how long a failed or declined install blocks the next one,
+// so the permission prompt cannot be raised again and again.
+const brokerCooldown = time.Minute
+
+// beginInstall lets one install wait for its prompt at a time, and none right
+// after one failed.
+func (s *System) beginInstall() error {
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+	if s.installing {
+		return onboarding.ErrBrokerBusy
+	}
+	if !s.declinedAt.IsZero() && s.clock().Sub(s.declinedAt) < brokerCooldown {
+		return onboarding.ErrBrokerCooldown
+	}
+	s.installing = true
+	return nil
+}
+
+func (s *System) endInstall(failed bool) {
+	s.installMu.Lock()
+	defer s.installMu.Unlock()
+	s.installing = false
+	if failed {
+		s.declinedAt = s.clock()
+	} else {
+		s.declinedAt = time.Time{}
+	}
 }
 
 // ElevateExeVar carries the program path to the elevation helper, which reads it
@@ -192,7 +228,7 @@ func fileDigest(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
