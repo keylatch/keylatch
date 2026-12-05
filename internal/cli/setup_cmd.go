@@ -100,7 +100,7 @@ func readSetupOpts(c *cobra.Command) setupOpts {
 	o.fromEnv, _ = f.GetBool("from-env")
 	o.stdinFields, _ = f.GetStringArray("stdin-field")
 	nonInteractive, _ := f.GetBool("non-interactive")
-	o.interactive = !(o.yes || nonInteractive || o.fromEnv || len(o.stdinFields) > 0)
+	o.interactive = !o.yes && !nonInteractive && !o.fromEnv && len(o.stdinFields) == 0
 	o.vault = strings.ToLower(strings.TrimSpace(o.vault))
 	return o
 }
@@ -444,16 +444,6 @@ func (r *setupRun) finish(failure error) error {
 	return failure
 }
 
-// stepFailure turns err into a NextStepError of the catalogue, keeping an
-// error that already is one.
-func stepFailure(fallback *onboarding.NextStepError, err error) error {
-	var n *onboarding.NextStepError
-	if errors.As(err, &n) {
-		return err
-	}
-	return fallback.With(err)
-}
-
 // observe is the probe: it reads the machine to say which steps are done.
 func (r *setupRun) observe(id onboarding.StepID) onboarding.Observation {
 	switch id {
@@ -622,19 +612,6 @@ func checkOPAuthReady(ctx context.Context, env llmcontext.Lookup) error {
 	return nil
 }
 
-func persistSetupBackend(c *cobra.Command, chosen string) error {
-	cfgPath := paths.Config(llmcontext.DefaultLookup)
-	cfg, err := loadConfigOrWarn(c, cfgPath)
-	if err != nil {
-		return err
-	}
-	cfg.Backend = chosen
-	if saveErr := config.Save(cfgPath, cfg); saveErr != nil {
-		return fmt.Errorf("persist backend %q: %w", chosen, saveErr)
-	}
-	return nil
-}
-
 // loadConfigOrWarn loads the config at cfgPath, classifying failures into
 // three distinct cases so a transient/permission
 // read failure is never treated the same as a genuinely corrupt file —
@@ -694,39 +671,6 @@ func loadConfigOrWarn(c *cobra.Command, cfgPath string) (config.Config, error) {
 		fmt.Fprintf(c.ErrOrStderr(), "Warning: could not back up the unusable config at %s (%v) — proceeding without a backup.\n", cfgPath, writeErr)
 	}
 	return config.Default(), nil
-}
-
-// loadConfiguredBackend inspects cfgPath for an existing backend selection,
-// using the same three-way classification as loadConfigOrWarn (review
-// so a permission/IO read failure can't silently look like
-// "no existing config" and let a resume skip the switch-confirmation gate:
-//
-//  1. Not exist → ("", nil): fresh install, no configured backend.
-//  2. Read/IO error → ("", err): the caller must abort. Silently treating
-//     this as "no config" would let a resume that genuinely has a
-//     configured backend skip the confirmation entirely.
-//  3. Content unusable (parse/version/validation error) → ("", nil), but
-//     prints the same "existing config is unusable" warning
-//     loadConfigOrWarn prints, at prompt time — so the user sees this is a
-//     broken existing install, not a fresh one, before being asked to pick
-//     a backend. This function does not itself back up or reset the file:
-//     that happens exactly once, later, inside loadConfigOrWarn when the
-//     chosen backend is actually persisted.
-func loadConfiguredBackend(c *cobra.Command, cfgPath string) (string, error) {
-	data, readErr := os.ReadFile(cfgPath)
-	if readErr != nil {
-		if errors.Is(readErr, os.ErrNotExist) {
-			return "", nil
-		}
-		return "", fmt.Errorf("config at %s could not be read (%w) — refusing to continue setup; check file permissions and retry", cfgPath, readErr)
-	}
-
-	cfg, parseErr := config.LoadBytes(cfgPath, data)
-	if parseErr != nil {
-		fmt.Fprintf(c.ErrOrStderr(), "Warning: existing config at %s is unusable (%v); treating this as a fresh install for backend selection — it will be reset to defaults once setup finishes.\n", cfgPath, parseErr)
-		return "", nil
-	}
-	return cfg.Backend, nil
 }
 
 // setupPromptBasicBackend shows the supported password managers. An empty
