@@ -11,6 +11,7 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/runner"
 )
@@ -44,7 +45,7 @@ func recordSecurityBlock(ctx context.Context, e SecurityBlockEvent) {
 // happened or been refused. A log that cannot be opened loses the event; it
 // never undoes the action or turns a refusal into something else.
 func recordEvent(ctx context.Context, ev audit.Event) {
-	logRecordLoss(string(ev.Action), recordEventStrict(ctx, ev))
+	logRecordLoss(string(ev.Action), writeLocalEvent(ctx, ev))
 }
 
 // logRecordLoss reports an event that could not be written for something that
@@ -55,9 +56,21 @@ func logRecordLoss(what string, err error) {
 	}
 }
 
+// localAuditRequired reports whether this process's own audit log is the
+// record of the changes it makes. With the system broker, stored secrets,
+// connections and policy are changed inside the broker, which records them in
+// its own log and refuses when that log cannot record; the user then has no
+// local keyring, and a local log is written only when one can be opened.
+func localAuditRequired() bool {
+	return !brokerStoreActive(llmcontext.DefaultLookup)
+}
+
 // requireAuditReady refuses a change before it is made while the audit log
-// cannot record it.
+// cannot record it. With the system broker the broker's own log decides.
 func requireAuditReady(command string) error {
+	if !localAuditRequired() {
+		return nil
+	}
 	l, cleanup, err := openAuditLoggerFn()
 	if err != nil {
 		slog.Error("keylatch refused a change: the audit log cannot be opened", "command", command, "error", err)
@@ -80,8 +93,19 @@ func unrecordedChange(what string, err error) error {
 }
 
 // recordEventStrict writes ev and reports why it could not, for an action that
-// must not happen unless its event is on record.
+// must not happen unless its event is on record. With the system broker the
+// broker has already recorded the change, so a local event that cannot be
+// written is only logged.
 func recordEventStrict(ctx context.Context, ev audit.Event) error {
+	err := writeLocalEvent(ctx, ev)
+	if err != nil && !localAuditRequired() {
+		logRecordLoss(string(ev.Action), err)
+		return nil
+	}
+	return err
+}
+
+func writeLocalEvent(ctx context.Context, ev audit.Event) error {
 	l, cleanup, err := openAuditLoggerFn()
 	if err != nil {
 		return err
