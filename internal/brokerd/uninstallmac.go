@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -335,7 +336,7 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 		}
 	}
 	for _, f := range in.macServicePlists() {
-		out = append(out, Leftover{"property list", "/" + filepath.Join(macLaunchDaemonsDir, f)})
+		out = append(out, Leftover{"property list", "/" + path.Join(macLaunchDaemonsDir, f)})
 	}
 	if present(in.path(macStateDir)) {
 		out = append(out, Leftover{"state", "/" + macStateDir})
@@ -402,7 +403,7 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 		if in.has(ctx, macLaunchctl, "print", "system/"+label) {
 			_, _ = in.Run.Run(ctx, nil, macLaunchctl, "bootout", "system/"+label)
 		}
-		p.remove("property list", filepath.Join(in.path(macLaunchDaemonsDir), f), "/"+filepath.Join(macLaunchDaemonsDir, f))
+		p.remove("property list", filepath.Join(in.path(macLaunchDaemonsDir), f), "/"+path.Join(macLaunchDaemonsDir, f))
 	}
 	p.remove("state", in.path(macStateDir), "/"+macStateDir)
 	if in.has(ctx, macSecurity, "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain) {

@@ -64,15 +64,25 @@ func connectCustomFromFlags(c *cobra.Command, name string) error {
 	f := c.Flags()
 
 	// A binding decides which hosts may receive the credential, so it is not
-	// written while the audit log cannot record it.
-	al, cleanup, err := requireAuditLogger("connection add --custom")
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-	if err := al.Ready(); err != nil {
-		slog.Error("keylatch refused a binding change: the audit log is not ready", "error", err)
-		return NewSecurityBlock("connection add --custom: the audit log is not available, so nothing was changed. Keylatch does not change a binding without an audit trail.")
+	// written while the audit log cannot record it. With the system broker the
+	// binding is stored in the broker, which records the write in its own log
+	// and refuses it when that log cannot; a local log is then used only when
+	// one can be opened.
+	var al *audit.Logger
+	if localAuditRequired() {
+		l, cleanup, err := requireAuditLogger("connection add --custom")
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if err := l.Ready(); err != nil {
+			slog.Error("keylatch refused a binding change: the audit log is not ready", "error", err)
+			return NewSecurityBlock("connection add --custom: the audit log is not available, so nothing was changed. Keylatch does not change a binding without an audit trail.")
+		}
+		al = l
+	} else if l, cleanup, err := openAuditLoggerFn(); err == nil {
+		defer cleanup()
+		al = l
 	}
 
 	in := customConnectInput{Fields: map[string][]byte{}, Approve: bindingApproval(ctx, name)}
@@ -205,7 +215,10 @@ func connectCustom(ctx context.Context, out io.Writer, st connections.Store, nam
 		recErr = emitBinding(ctx, em, audit.ActionBindingNarrowed, audit.OutcomeOK, name, kind, change, "")
 	}
 	if recErr != nil {
-		return unrecordedChange("the binding was changed", recErr)
+		if localAuditRequired() {
+			return unrecordedChange("the binding was changed", recErr)
+		}
+		logRecordLoss("binding", recErr)
 	}
 	fmt.Fprintf(out, "v %s — custom binding %s (hosts: %s)\n", name, change.Kind, strings.Join(change.HostsAfter, ", "))
 	if in.TestURL != "" {

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -109,11 +110,11 @@ func (in *Installer) Install(ctx context.Context) (InstallResult, error) {
 	for _, unit := range []string{"keylatchd.service", "keylatchd.socket", "keylatch-sandbox.service", "keylatch-sandbox.socket"} {
 		// A package owns its units; the installer only supplies them for a
 		// tarball install.
-		if _, err := os.Stat(in.path(filepath.Join(packagedDir, unit))); err == nil {
-			res.Kept = append(res.Kept, filepath.Join(packagedDir, unit))
+		if _, err := os.Stat(in.path(path.Join(packagedDir, unit))); err == nil {
+			res.Kept = append(res.Kept, path.Join(packagedDir, unit))
 			continue
 		}
-		if err := put("systemd/"+unit, filepath.Join(unitDir, unit)); err != nil {
+		if err := put("systemd/"+unit, path.Join(unitDir, unit)); err != nil {
 			return res, err
 		}
 	}
@@ -326,12 +327,12 @@ func present(path string) bool {
 func (in *Installer) Leftovers(ctx context.Context) ([]Leftover, error) {
 	var out []Leftover
 	for _, u := range linuxUnits {
-		file := filepath.Join(unitDir, u.name)
+		file := path.Join(unitDir, u.name)
 		if present(in.path(file)) {
 			out = append(out, Leftover{u.kind, "/" + file})
 		}
 		for _, w := range linuxWantsDirs {
-			if link := filepath.Join(unitDir, w, u.name); present(in.path(link)) {
+			if link := path.Join(unitDir, w, u.name); present(in.path(link)) {
 				out = append(out, Leftover{u.kind, "/" + link})
 			}
 		}
@@ -442,8 +443,8 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 	systemctl := in.tool("systemctl")
 	accounts := in.accounts(ctx)
 	for _, u := range linuxUnits {
-		local := in.path(filepath.Join(unitDir, u.name))
-		packaged := present(in.path(filepath.Join(packagedDir, u.name)))
+		local := in.path(path.Join(unitDir, u.name))
+		packaged := present(in.path(path.Join(packagedDir, u.name)))
 		if !present(local) && !packaged {
 			p.record(u.kind, u.name, PurgeMissing, "", nil)
 			continue
@@ -463,7 +464,7 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 	// partly finished purge would keep the unit's name in the target's wants.
 	for _, u := range linuxUnits {
 		for _, w := range linuxWantsDirs {
-			_ = os.Remove(in.path(filepath.Join(unitDir, w, u.name)))
+			_ = os.Remove(in.path(path.Join(unitDir, w, u.name)))
 		}
 	}
 	if _, err := in.Run.Run(ctx, nil, systemctl, "daemon-reload"); err != nil {
@@ -508,11 +509,11 @@ func (in *Installer) Purge(ctx context.Context) (PurgeResult, error) {
 // Nothing else is asked, so a host tool that fails does not hide a broker.
 func (in *Installer) Installed(ctx context.Context) (bool, error) {
 	for _, u := range linuxUnits {
-		if present(in.path(filepath.Join(unitDir, u.name))) {
+		if present(in.path(path.Join(unitDir, u.name))) {
 			return true, nil
 		}
 		for _, w := range linuxWantsDirs {
-			if present(in.path(filepath.Join(unitDir, w, u.name))) {
+			if present(in.path(path.Join(unitDir, w, u.name))) {
 				return true, nil
 			}
 		}

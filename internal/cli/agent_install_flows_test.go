@@ -161,8 +161,9 @@ func TestAgentRemoveTakesOutTheSandboxAndDenyEntriesTheInstallAdded(t *testing.T
 
 	_, errOut, code := runCLI(t, "", "setup", "agent", "claude-code", "--guard", "--sandbox")
 	require.Equal(t, 0, code, errOut)
+	broker := paths.BrokerSocket(llmcontext.DefaultLookup)
 	installed := readTree(t, home)[".claude/settings.json"]
-	require.Contains(t, installed, "broker.sock", "the install allowed the broker's socket")
+	require.Contains(t, allowedSockets(t, installed), broker, "the install allowed the broker's socket")
 	require.Contains(t, installed, ".keylatch")
 	require.Contains(t, readTree(t, home), ".claude/settings.json.keylatch.denies.json")
 
@@ -170,9 +171,9 @@ func TestAgentRemoveTakesOutTheSandboxAndDenyEntriesTheInstallAdded(t *testing.T
 	_, errOut, code = runCLI(t, "", "setup", "agent", "claude-code", "--remove")
 	require.Equal(t, 0, code, errOut)
 	tree := readTree(t, home)
-	assert.NotContains(t, tree[".claude/settings.json"], "broker.sock")
+	assert.NotContains(t, allowedSockets(t, tree[".claude/settings.json"]), broker)
 	assert.NotContains(t, tree[".claude/settings.json"], "keylatch")
-	assert.Contains(t, tree[".claude/settings.json"], "/run/user/1000/mine.sock", "the user's own entry stays")
+	assert.Contains(t, allowedSockets(t, tree[".claude/settings.json"]), "/run/user/1000/mine.sock", "the user's own entry stays")
 	assert.Contains(t, tree[".claude/settings.json"], "Read(~/mine)")
 	assert.NotContains(t, tree, ".claude/settings.json.keylatch.denies.json")
 }
@@ -182,8 +183,11 @@ func TestAgentRemoveKeepsWhatTheUserSetBeforeTheInstall(t *testing.T) {
 	settings := filepath.Join(home, ".claude", "settings.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
 	mine := paths.BrokerSocket(llmcontext.DefaultLookup)
-	doc := `{"sandbox":{"network":{"allowAllUnixSockets":true,"allowLocalBinding":true,"allowUnixSockets":["` + mine + `","/run/other.sock"]}}}`
-	require.NoError(t, os.WriteFile(settings, []byte(doc), 0o600))
+	doc, err := json.Marshal(map[string]any{"sandbox": map[string]any{"network": map[string]any{
+		"allowAllUnixSockets": true, "allowLocalBinding": true, "allowUnixSockets": []string{mine, "/run/other.sock"},
+	}}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(settings, doc, 0o600))
 
 	_, errOut, code := runCLI(t, "", "setup", "agent", "claude-code", "--guard", "--sandbox")
 	require.Equal(t, 0, code, errOut)
@@ -204,4 +208,19 @@ func TestAgentRemoveKeepsWhatTheUserSetBeforeTheInstall(t *testing.T) {
 	assert.True(t, got.Sandbox.Network.Binding)
 	assert.Contains(t, got.Sandbox.Network.Sockets, mine, "a socket the user allowed by hand stays")
 	assert.Contains(t, got.Sandbox.Network.Sockets, "/run/other.sock")
+}
+
+// allowedSockets returns sandbox.network.allowUnixSockets from a Claude Code
+// settings document.
+func allowedSockets(t *testing.T, doc string) []string {
+	t.Helper()
+	var got struct {
+		Sandbox struct {
+			Network struct {
+				Sockets []string `json:"allowUnixSockets"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(doc), &got))
+	return got.Sandbox.Network.Sockets
 }
