@@ -12,7 +12,6 @@ on:
       - '!**/*.md'
       - '!web/**'
       - '!src-tauri/**'
-      - '!services/**'
       - '!Formula/**'
       - '!mise.toml'
 

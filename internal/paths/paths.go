@@ -358,15 +358,6 @@ func Sessions(env Lookup) string {
 	return filepath.Join(ConfigDir(env), "sessions.json")
 }
 
-// Receipts returns the path to the run receipts file.
-// Override: KEYLATCH_RECEIPTS_PATH
-func Receipts(env Lookup) string {
-	if v := env("KEYLATCH_RECEIPTS_PATH"); v != "" {
-		return v
-	}
-	return filepath.Join(ConfigDir(env), "receipts.json")
-}
-
 // DaemonState returns the path to the daemon lifecycle state file.
 // This file stores boolean flags such as first_launch_done.
 // Override: KEYLATCH_DAEMON_STATE_PATH

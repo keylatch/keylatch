@@ -24,7 +24,7 @@ func SandboxReadDenies(lookup Lookup) []string {
 		KeyringDir(lookup), KeyringPath(lookup), LegacyKeyringPath(lookup), ResolveKeyringPath(lookup), KeyringIdentityPath(lookup), SessionTicketKey(lookup),
 		GatewayDir(lookup), GatewayConfig(lookup), GatewaySigningKey(lookup), GatewaySigningKeyWrapped(lookup),
 		GatewayPID(lookup), GatewayLog(lookup), GatewayTokens(lookup), GatewayRules(lookup), GatewayBudgets(lookup),
-		ApprovalsDir(lookup), Sessions(lookup), Receipts(lookup), DaemonState(lookup),
+		ApprovalsDir(lookup), Sessions(lookup), DaemonState(lookup),
 		BrokerAdopted(lookup), KeyOperations(lookup),
 	}
 	out = append(out, BrokerStateDirs()...)

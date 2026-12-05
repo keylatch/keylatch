@@ -3,7 +3,6 @@
 //
 //	<root>/metadata/<canonical>.json   — value-free metadata
 //	<root>/values/<canonical>/<N>      — encrypted value records
-//	<root>/receipts/<canonical>/       — runtime delivery receipts
 //
 // All paths use filepath.FromSlash for cross-platform safety.
 package file

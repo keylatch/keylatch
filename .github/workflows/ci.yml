@@ -51,7 +51,6 @@ jobs:
               - '!**/*.md'
               - '!web/**'
               - '!src-tauri/**'
-              - '!services/**'
               - '!Formula/**'
               - '!.husky/**'
               - '!LICENSE'

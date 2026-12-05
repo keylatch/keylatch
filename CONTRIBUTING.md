@@ -18,7 +18,6 @@ Thank you for your interest in contributing to Keylatch.
 | `installers/` | The `install.sh` script and its tests |
 | `release-checks/` | Scripts the release workflow and CI run against built artifacts and docs |
 | `scripts/` | Build and CI helper scripts |
-| `services/` | Service units and configuration for running keylatch as a service |
 | `tests/` | Integration, containment, end-to-end and harness tests |
 | `examples/` | Runnable examples |
 | `actions/` | GitHub Actions that wrap keylatch |

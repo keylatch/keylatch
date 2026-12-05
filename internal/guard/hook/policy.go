@@ -159,7 +159,7 @@ func stateDirs(env Env, homes []string) []string {
 		paths.ConfigDir(l), filepath.Dir(paths.Config(l)), paths.Vault(l), filepath.Dir(paths.Audit(l)),
 		filepath.Dir(paths.Policy(l)), paths.PolicyDir(l), filepath.Dir(paths.Grants(l)), paths.GrantsDir(l),
 		paths.Sessions(l), paths.ApprovalsDir(l), paths.KeyringDir(l), paths.GatewayDir(l), paths.Projects(l),
-		paths.Actors(l), filepath.Dir(paths.Receipts(l)), filepath.Dir(paths.ControlSocket(l)),
+		paths.Actors(l), filepath.Dir(paths.ControlSocket(l)),
 	}
 	for _, h := range homes {
 		dirs = append(dirs, path.Join(h, ".keylatch"), path.Join(h, ".config", "keylatch"))

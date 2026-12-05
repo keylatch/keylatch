@@ -106,7 +106,7 @@ func TestCurrent_ExcludedFeatures(t *testing.T) {
 	m := manifest.Current()
 	excluded := []string{
 		"admin", "team", "sso", "hardware_attestation", "approval_inbox",
-		"hosted_telemetry", "receipt_sharing", "community_loading",
+		"hosted_telemetry", "community_loading",
 		"tauri_desktop", "manager_mutation",
 	}
 	for _, id := range excluded {
