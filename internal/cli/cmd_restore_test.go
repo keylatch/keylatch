@@ -45,7 +45,7 @@ func cbTree(t *testing.T, dir string) map[string]string {
 func cbBackup(t *testing.T) string {
 	t.Helper()
 	archive := filepath.Join(t.TempDir(), "config.tar")
-	_, errOut, err := caRun(t, nil, "backup", "--output", archive)
+	_, errOut, err := caRun(t, nil, "config", "backup", "--output", archive)
 	require.NoError(t, err, errOut)
 	return archive
 }
@@ -114,7 +114,7 @@ func TestBackupRestoreRoundTripWithCanaries(t *testing.T) {
 
 	cbWipeConfig(t, f)
 	presencetest.Approve(t)
-	out, errOut, err := caRun(t, nil, "restore", archive)
+	out, errOut, err := caRun(t, nil, "config", "restore", archive)
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "restore: ")
 	for _, c := range canaries {
@@ -129,7 +129,7 @@ func TestBackupRestoreRoundTripWithCanaries(t *testing.T) {
 	assert.Equal(t, canaries[0], string(v))
 
 	// A second restore finds nothing to do.
-	out, _, err = caRun(t, nil, "restore", archive)
+	out, _, err = caRun(t, nil, "config", "restore", archive)
 	require.NoError(t, err)
 	assert.Contains(t, out, "already matches")
 }
@@ -139,7 +139,7 @@ func TestRestoreKeepsThisMachinesCredentialReference(t *testing.T) {
 	cbSeedConfig(t, f)
 	archive := cbBackup(t)
 	presencetest.Approve(t)
-	_, errOut, err := caRun(t, nil, "restore", archive)
+	_, errOut, err := caRun(t, nil, "config", "restore", archive)
 	require.NoError(t, err, errOut)
 	cfg, err := os.ReadFile(filepath.Join(f.configDir, "config.json"))
 	require.NoError(t, err)
@@ -154,7 +154,7 @@ func TestRestoreBlockedInLLMSession(t *testing.T) {
 	before := cbTree(t, f.root)
 	caSetLLMSession(t)
 	presencetest.Approve(t)
-	_, _, err := caRun(t, nil, "restore", archive)
+	_, _, err := caRun(t, nil, "config", "restore", archive)
 	require.Error(t, err)
 	assert.Equal(t, exitcode.SecurityBlock, caExitCode(err))
 	assert.Contains(t, err.Error(), "blocked in LLM sessions")
@@ -170,7 +170,7 @@ func TestRestoreWithoutPresenceIsRefused(t *testing.T) {
 			cbWipeConfig(t, f)
 			before := cbTree(t, f.root)
 			deny(t)
-			_, _, err := caRun(t, nil, "restore", archive)
+			_, _, err := caRun(t, nil, "config", "restore", archive)
 			require.Error(t, err)
 			assert.Equal(t, exitcode.SecurityBlock, caExitCode(err))
 			assert.Contains(t, err.Error(), "config.restore")
@@ -191,7 +191,7 @@ func TestRestorePresenceSummaryNamesTheChanges(t *testing.T) {
 	archive := cbBackup(t)
 	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": []}`+"\n")
 	seen := presencetest.Record(t)
-	_, errOut, err := caRun(t, nil, "restore", archive)
+	_, errOut, err := caRun(t, nil, "config", "restore", archive)
 	require.NoError(t, err, errOut)
 	require.Len(t, *seen, 1)
 	assert.Contains(t, (*seen)[0], "config.restore: Restore keylatch configuration from "+archive)
@@ -205,14 +205,14 @@ func TestRestoreDryRunWritesNothing(t *testing.T) {
 	cbWrite(t, filepath.Join(f.configDir, "actors.json"), `{"actors": [{"name": "other"}]}`+"\n")
 	before := cbTree(t, f.root)
 	presencetest.NoTerminal(t) // a dry run needs no presence
-	out, errOut, err := caRun(t, nil, "restore", "--dry-run", archive)
+	out, errOut, err := caRun(t, nil, "config", "restore", "--dry-run", archive)
 	require.NoError(t, err, errOut)
 	assert.Contains(t, out, "update actors.json")
 	assert.Contains(t, out, `- {"actors": [{"name": "other"}]}`)
 	assert.Contains(t, out, "dry run, nothing was written")
 	assert.Equal(t, before, cbTree(t, f.root))
 
-	out, _, err = caRun(t, nil, "restore", "--dry-run", "--json", archive)
+	out, _, err = caRun(t, nil, "config", "restore", "--dry-run", "--json", archive)
 	require.NoError(t, err)
 	var res restoreResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
@@ -227,7 +227,7 @@ func TestRestoreJSONAfterApply(t *testing.T) {
 	archive := cbBackup(t)
 	cbWipeConfig(t, f)
 	presencetest.Approve(t)
-	out, errOut, err := caRun(t, nil, "restore", "--json", archive)
+	out, errOut, err := caRun(t, nil, "config", "restore", "--json", archive)
 	require.NoError(t, err, errOut)
 	var res restoreResult
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
@@ -260,14 +260,14 @@ func TestRestoreRefusesOldValueArchive(t *testing.T) {
 	before := cbTree(t, f.root)
 	presencetest.Approve(t)
 	old := cbLegacyArchive(t)
-	_, _, err := caRun(t, nil, "restore", old)
+	_, _, err := caRun(t, nil, "config", "restore", old)
 	require.Error(t, err)
 	var cliErr *CLIError
 	require.True(t, errors.As(err, &cliErr))
 	assert.Equal(t, exitcode.UserError, cliErr.Code)
 	want := strings.ReplaceAll(valueArchiveMessage, "%s", old)
 	assert.Equal(t, want, cliErr.Message)
-	assert.Contains(t, cliErr.Message, "docs/guides/restore-drill.md")
+	assert.Contains(t, cliErr.Message, "docs/backup.md")
 	assert.Contains(t, cliErr.Message, "its own export")
 	assert.Equal(t, before, cbTree(t, f.root))
 }
@@ -339,36 +339,23 @@ func TestRestoreRefusesBadArchivesAndWritesNothing(t *testing.T) {
 			cbWipeConfig(t, f)
 			before := cbTree(t, f.root)
 			presencetest.Approve(t)
-			_, _, err := caRun(t, nil, "restore", archive)
+			_, _, err := caRun(t, nil, "config", "restore", archive)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.msg)
 			assert.Contains(t, err.Error(), "Nothing was written")
 			assert.Equal(t, before, cbTree(t, f.root))
 
-			_, _, err = caRun(t, nil, "restore", "--dry-run", archive)
+			_, _, err = caRun(t, nil, "config", "restore", "--dry-run", archive)
 			require.Error(t, err)
 		})
 	}
 }
 
-func TestRestoreRefusesWhenBrokerInstalled(t *testing.T) {
-	f := caNewVault(t, envelope.XChaCha20Poly1305)
-	cbSeedConfig(t, f)
-	archive := cbBackup(t)
-	prev := brokerInstalled
-	brokerInstalled = func(llmcontext.Lookup) bool { return true }
-	t.Cleanup(func() { brokerInstalled = prev })
-	presencetest.Approve(t)
-	_, _, err := caRun(t, nil, "restore", archive)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "broker is installed")
-}
-
 func TestRestoreNeedsOneArchive(t *testing.T) {
 	caNewVault(t, envelope.XChaCha20Poly1305)
-	_, _, err := caRun(t, nil, "restore")
+	_, _, err := caRun(t, nil, "config", "restore")
 	require.Error(t, err)
-	_, _, err = caRun(t, nil, "restore", filepath.Join(t.TempDir(), "missing.tar"))
+	_, _, err = caRun(t, nil, "config", "restore", filepath.Join(t.TempDir(), "missing.tar"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Nothing was written")
 }

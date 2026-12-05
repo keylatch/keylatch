@@ -26,7 +26,7 @@ tree) is `host` at best, so policy should allow `host` only where that is accept
 ## Streaming
 
 Served verbs stream. Output reaches the caller as the verb produces it, in frames of at most 32 KiB, and
-standard input is forwarded the same way, so `keylatch call ... < body.json` and interactive verbs behave as
+standard input is forwarded the same way, so `keylatch run ... --action < body.json` and interactive verbs behave as
 they do locally. There is no limit on total output; a slow reader slows the verb instead of growing a buffer.
 A verb that runs longer than five minutes is stopped.
 
@@ -34,14 +34,14 @@ A verb that runs longer than five minutes is stopped.
 
 Every decision on the socket writes one value-free event, whether it allows or refuses:
 
-- `run.decided`: `op`, `verb`, `connection`, `tier`, `child_location` (`caller` when the client starts the child,
+- `run.decided`: `op`, `verb`, `connection`, `runtime`, `child_location` (`caller` when the client starts the child,
   `daemon` when the daemon does), `caller_kind`, `harness`, `argv_sha256`, `cwd_sha256`, `hosts`, `run_id`, and
   `reason` for a refusal.
 - `run.exited`: `run_id`, `exit`, `duration_ms` and `bytes_relayed`. For a session the client started, the exit
   status is what the client reports; a run whose client never reports is closed as `expired`.
 - `approval.requested`, `approval.granted` and `approval.denied` are reserved for decisions that wait on an
   approval; the daemon serves none yet.
-- A contained run (tier D5, see [contained-runtime.md](contained-runtime.md)) is decided and recorded the same
+- A contained run (the contained runtime, see [contained-runtime.md](contained-runtime.md)) is decided and recorded the same
   way, with `child_location` `daemon`, `sandbox_sha256` (a digest of the command, project, paths, hosts and
   limits, never of the environment) and `approval_id` when an approval was collected. Its `run.exited` adds the
   number of redactions, and `egress.denied`, `contained.leak_suspected` and `sandbox.degraded` events record what
@@ -49,7 +49,7 @@ Every decision on the socket writes one value-free event, whether it allows or r
 
 ## Contained runs
 
-A client asks for tier D5 with one `contained` request that stays open for the run. The daemon answers with a
+A client asks for the contained runtime with one `contained` request that stays open for the run. The daemon answers with a
 first frame that says the run started, then streams the child's output in frames, and the client sends frames
 for standard input, terminal resizes and signals. The final frame carries the exit status. The daemon starts the
 child in its own sandbox, so the client holds no value and the host sandbox around the client needs no change.
@@ -59,7 +59,7 @@ log cannot record a decision, the daemon refuses it: `keylatchd serve` does not 
 
 ## The system broker socket
 
-On Linux, `sudo keylatch broker install` adds a second daemon, `keylatchd broker`, under the `keylatch` OS user
+On Linux, `sudo keylatch setup broker` adds a second daemon, `keylatchd broker`, under the `keylatch` OS user
 (see [the broker guide](guides/broker-linux.md)). It listens on `/run/keylatch/broker.sock` (`KEYLATCH_BROKER_SOCKET`),
 which systemd creates with mode 0666: any local user may connect, and the daemon decides who is admitted.
 
@@ -85,7 +85,7 @@ approver pins that user's public key and consumes an approved decision once. A c
 different user or command. Standalone daemon approvals continue to use the locally configured approver passphrase.
 Shell arguments in review summaries retain newline and control bytes as visible escapes.
 
-`keylatch approve list`, `approve <token>`, `deny <token>` and `deny --all` use broker records when the system
+`keylatch policy approvals`, `approve <token>`, `deny <token>` and `deny --all` use broker records when the system
 broker is installed. Decisions still require a human terminal; the broker performs OS confirmation and signing,
 so no local approver passphrase is requested. Bulk denial authenticates each exact request, even with `--yes`;
 a refusal stops the operation and reports how many requests were already denied. An explicit `KEYLATCH_SOCKET`

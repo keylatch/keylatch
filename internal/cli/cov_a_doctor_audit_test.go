@@ -119,13 +119,13 @@ func TestPrintStatusLine_OK(t *testing.T) {
 func TestPrintStatusLine_Fail(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	s := doctor.Status{Name: "fail-check", OK: false, Detail: "something wrong", Fix: "run keylatch bootstrap"}
+	s := doctor.Status{Name: "fail-check", OK: false, Detail: "something wrong", Fix: "run keylatch setup"}
 	printStatusLine(&buf, s)
 	out := buf.String()
 	if !strings.Contains(out, "[FAIL]") {
 		t.Errorf("expected '[FAIL]' in output, got: %q", out)
 	}
-	if !strings.Contains(out, "fix: run keylatch bootstrap") {
+	if !strings.Contains(out, "fix: run keylatch setup") {
 		t.Errorf("expected fix line in output, got: %q", out)
 	}
 }

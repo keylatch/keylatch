@@ -33,27 +33,41 @@ type brokerStatusOutput struct {
 //
 // Table columns: Provider | Actor-HMAC | Scoped-Token-ID | Expires-At | Inserted-At
 // Empty state: "No active scoped tokens."
-// Out-of-process: exit 2 with ErrBrokerOutOfProcess message.
+// Without an in-process token cache (the CLI, in-user or system broker) it
+// prints the daemon state and exits 0.
 // No token value (sk-..., JWT) appears in any output path.
 func newBrokerStatusCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show active scoped tokens (no credential values)",
-		Long: `Show metadata for all active scoped tokens managed by the in-process broker.
+		Long: `Show whether the system broker serves you (mode: broker) or keys stay in
+your own account (mode: in-user), and the daemon's state.
 
-No credential values (sk-..., JWT, etc.) are ever included in the output.
-Columns: Provider | Actor-HMAC | Scoped-Token-ID | Expires-At | Inserted-At
-
-Requires the broker to be running in-process. If the broker is owned by a
-separate gateway process, use 'keylatch gateway status' instead.`,
+When this process holds the broker's token cache it also lists the active
+scoped tokens (Provider | Actor-HMAC | Scoped-Token-ID | Expires-At |
+Inserted-At). The cache normally lives in the gateway: 'keylatch gateway
+status' shows it. No credential values (sk-..., JWT, etc.) are ever printed.`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			jsonOut, _ := c.Root().PersistentFlags().GetBool("json")
 			if asJSON, _ := c.Flags().GetBool("json"); asJSON {
 				jsonOut = true
 			}
 			daemon := brokerDaemonState(llmcontext.DefaultLookup)
-			if daemon.Mode == "broker" {
-				// The system broker holds the grants; a user-level token cache is not where they are.
+			// Scoped tokens live in the token cache of the process that runs
+			// the broker (the gateway); the CLI is never that process.
+			var grants []*broker.Grant
+			outOfProcess := false
+			if daemon.Mode != "broker" {
+				var err error
+				grants, err = brokerHandleFactory().ListGrants()
+				outOfProcess = errors.Is(err, broker.ErrBrokerOutOfProcess)
+				if err != nil && !outOfProcess {
+					return NewInternalError("list grants: %v", err)
+				}
+			}
+			if daemon.Mode == "broker" || outOfProcess {
+				// The system broker or the gateway holds the grants; show the
+				// daemon state instead of failing on a cache this process lacks.
 				if jsonOut {
 					b, err := json.MarshalIndent(brokerStatusOutput{Daemon: daemon, Grants: []brokerStatusGrantRow{}}, "", "  ")
 					if err != nil {
@@ -63,22 +77,10 @@ separate gateway process, use 'keylatch gateway status' instead.`,
 					return nil
 				}
 				renderBrokerDaemon(c.OutOrStdout(), daemon)
-				return nil
-			}
-
-			// Obtain a handle — out-of-process returns ErrBrokerOutOfProcess.
-			handle := brokerHandleFactory()
-
-			grants, err := handle.ListGrants()
-			if err != nil {
-				if errors.Is(err, broker.ErrBrokerOutOfProcess) {
-					// Out-of-process — actionable error, exit 2. Returns a
-					// *CLIError without printing directly — main.go prints
-					// it exactly once; printing here too would
-					// double-print.
-					return NewSecurityBlock("broker not running in-process: %s", err.Error())
+				if daemon.Mode != "broker" {
+					fmt.Fprintln(c.OutOrStdout(), "scoped tokens: held by the gateway; 'keylatch gateway status' shows it")
 				}
-				return NewInternalError("list grants: %v", err)
+				return nil
 			}
 
 			rows := make([]brokerStatusGrantRow, 0, len(grants))

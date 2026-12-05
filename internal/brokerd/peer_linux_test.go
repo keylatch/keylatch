@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const fakeStat = "4242 (agent) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 555 1000 100 18446744073709551615"
@@ -65,6 +67,16 @@ func TestPidReuseRejected(t *testing.T) {
 		t.Fatalf("Verify after exit = %v, want ErrPeerGone", err)
 	}
 
+	// A live process of another user refuses signal 0 with EPERM; that is not an exit.
+	stat, signalErr = fakeStat, unix.EPERM
+	if err := id.Verify(); err != nil {
+		t.Fatalf("Verify of a live peer of another user = %v, want nil", err)
+	}
+	stat = "4242 (other) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 556 1000 100 18446744073709551615"
+	if err := id.Verify(); !errors.Is(err, ErrPeerGone) {
+		t.Fatalf("Verify of a recycled PID that answers EPERM = %v, want ErrPeerGone", err)
+	}
+
 	id.Close()
 	if *closed != 1 {
 		t.Fatalf("pidfd closed %d times, want 1", *closed)
@@ -88,6 +100,15 @@ func TestIdentifyRefusals(t *testing.T) {
 	if _, err := Identify(nil); !errors.Is(err, ErrPeerGone) {
 		t.Fatalf("a process that cannot be pinned = %v, want ErrPeerGone", err)
 	}
+	// The PID is recycled while the pidfd is opened by number: the start time differs.
+	sys.pidfdOpen = func(int) (int, error) {
+		stat = "4242 (other) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 556 1000 100 18446744073709551615"
+		return 5, nil
+	}
+	if _, err := Identify(nil); !errors.Is(err, ErrPeerGone) {
+		t.Fatalf("a PID recycled during pidfd_open = %v, want ErrPeerGone", err)
+	}
+	stat = fakeStat
 	sys.pidfdOpen = func(int) (int, error) { return 5, nil }
 	stat = "garbage"
 	if _, err := Identify(nil); err == nil {

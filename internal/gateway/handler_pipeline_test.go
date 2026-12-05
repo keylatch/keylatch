@@ -65,7 +65,7 @@ type scHarness struct {
 	respond  func(*http.Request) (*http.Response, error)
 }
 
-func scNewHarness(t *testing.T, vault VaultReader) *scHarness {
+func scNewHarness(t testing.TB, vault VaultReader) *scHarness {
 	t.Helper()
 	if vault == nil {
 		vault = &scVault{values: map[string][]byte{"default/ai/openai/api_key": scFakeCredential()}}
@@ -139,7 +139,7 @@ func (h *scHarness) route(t *testing.T) *route.Route {
 	return rt
 }
 
-func (h *scHarness) mint(t *testing.T, mutate func(*token.TokenSpec)) string {
+func (h *scHarness) mint(t testing.TB, mutate func(*token.TokenSpec)) string {
 	t.Helper()
 	spec := token.TokenSpec{
 		Actor:        "agent-a",
@@ -545,8 +545,6 @@ func TestInjectAuth_Placements(t *testing.T) {
 			func(r *http.Request) bool {
 				return r.URL.Query().Get("key") == string(cred) && r.URL.Query().Get("keep") == "1"
 			}},
-		{"body falls back to bearer", registry.AuthPlacement{In: "body", Name: "token"},
-			func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer "+string(cred) }},
 		{"unset defaults to bearer", registry.AuthPlacement{},
 			func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer "+string(cred) }},
 	}
@@ -554,7 +552,9 @@ func TestInjectAuth_Placements(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			u, _ := url.Parse("https://api.example.test/v1?keep=1")
 			req := &http.Request{Header: http.Header{}, URL: u}
-			injectAuth(req, tc.placement, cred)
+			if err := injectAuth(req, tc.placement, cred); err != nil {
+				t.Fatal(err)
+			}
 			if !tc.check(req) {
 				t.Fatalf("placement not applied: headers=%v url=%s", req.Header, req.URL)
 			}
@@ -563,7 +563,9 @@ func TestInjectAuth_Placements(t *testing.T) {
 
 	u, _ := url.Parse("https://api.example.test/v1")
 	req := &http.Request{Header: http.Header{}, URL: u}
-	injectAuth(req, registry.AuthPlacement{In: "header", Name: "Authorization"}, nil)
+	if err := injectAuth(req, registry.AuthPlacement{In: "header", Name: "Authorization"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if len(req.Header) != 0 || req.URL.RawQuery != "" {
 		t.Fatal("empty credential must not inject anything")
 	}

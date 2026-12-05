@@ -11,26 +11,25 @@ files from disk.
 ## Commands
 
 ```bash
-# Value from stdin (never as an argument)
-printf '%s' "$ACME_KEY" | keylatch secret add acme --value-stdin \
+# Value typed at a hidden prompt on your terminal (never as an argument, never piped)
+keylatch connection add acme --custom --value-stdin \
   --host api.acme.example --path /v1 --method GET --method POST \
   --header "Authorization: Bearer {value}" --base-url-env ACME_BASE_URL
 
 # Reference kept in a password manager; keylatch stores only the reference
-keylatch secret add acme --ref op://Private/acme/key \
+keylatch connection add acme --custom --ref op://Private/acme/key \
   --host api.acme.example --query api_key
 
-keylatch secret list              # name, hosts, injection kind, source (stored or reference scheme)
-keylatch secret show acme         # rules only, never the value
-keylatch secret add acme --replace ...   # change the rules and/or rotate the value or reference
-keylatch secret rm acme           # removes the rules and the stored value
-keylatch secret approve acme      # owner: activate what an agent session proposed
-keylatch secret reject acme       # owner: discard it
+keylatch connection add --custom      # no name: asks for the name, hosts and rule step by step
+keylatch connection list              # name, hosts, injection kind, source (stored or reference scheme)
+keylatch connection show acme         # rules only, never the value
+keylatch connection add acme --custom --replace ...   # change the rules and/or rotate the value or reference
+keylatch connection remove acme       # removes the rules and the stored value
 ```
 
 | Flag | Meaning |
 |------|---------|
-| `--value-stdin` / `--ref <uri>` | Exactly one. The value comes from stdin (or a hidden prompt on a terminal); a reference is validated locally and not resolved at add time. |
+| `--value-stdin` / `--ref <uri>` | Exactly one. With `--value-stdin` you type the value at a hidden prompt on your terminal; a reference is validated locally and not resolved at add time. |
 | `--host <host>` | Allowed upstream host, repeatable, at most 16. HTTPS only, exact DNS names (no wildcards). The first host receives `/sdk/<name>/v1/` requests; every listed host is reachable at `/sdk/<name>/h/<host>/`. |
 | `--path <prefix>` | Allowed upstream path prefix, repeatable. Default `/`. A prefix matches whole segments: `/v1` allows `/v1` and `/v1/x`, not `/v1beta`. |
 | `--method <M>` | Allowed HTTP method, repeatable. Default: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS. TRACE and CONNECT are never allowed. |
@@ -40,19 +39,20 @@ keylatch secret reject acme       # owner: discard it
 | `--base-url-env <ENV>` | Env var that `keylatch run` sets to the gateway URL (first host) for this secret. Must look like `*_BASE_URL`, `*_API_URL`, `*_URL`, `*_ENDPOINT` or `*_HOST`. |
 
 `--replace` changes an existing secret. Give all rule flags again; add `--value-stdin`
-or `--ref` to rotate the value, or omit both to keep the stored one. The value is
-written before the rules. Without `--replace`, a duplicate name is refused.
+(typed at the prompt) or `--ref` to rotate the value, or omit both to keep the stored
+one. The value is written before the rules. Without `--replace`, a duplicate name is
+refused.
 
 Exactly one of `--header`, `--query` and `--basic` is required.
 
-`add` takes effect at once only when stdin is a terminal and the approver passphrase
-(set with `keylatch approve init`) unlocks: you are the approver. Otherwise it only
-proposes the secret, which stays pending until `keylatch secret approve` (see "Agent
-sessions"). That includes a piped `printf ... | keylatch secret add --value-stdin`,
-because stdin is not a terminal; approve it afterwards. `rm`, `approve` and `reject`
-are refused inside an LLM session (exit 2). `list` and `show` are metadata only and
-work everywhere. `keylatch status` and `keylatch doctor` list custom secrets by name,
-state, hosts, injection kind and source.
+Adding or replacing a custom secret needs a human at a terminal and the approver
+passphrase (set with `keylatch policy approvals`): keylatch asks for the value at a
+hidden prompt, then for the passphrase. A value piped in
+(`printf ... | keylatch connection add --custom --value-stdin`) does not work, because
+stdin is not a terminal, and neither does adding from inside an LLM session. `remove`
+is also refused inside an LLM session (exit 2). `connection list` and
+`connection show` are metadata only and work everywhere; `keylatch doctor` lists
+custom secrets by name, state, hosts, injection kind and source.
 
 ## How requests are served
 
@@ -60,7 +60,7 @@ The gateway serves a custom secret at `/sdk/<name>/v1/<path>`, which it forwards
 `https://<first host>/<path>`. Any other listed host is reached at
 `/sdk/<name>/h/<host>/<path>`; the host segment must equal a listed host exactly
 (no case change, trailing dot, port, `user@`, encoded slash or IP form), otherwise
-the answer is 404 and nothing is sent upstream. `keylatch secret show` prints the
+the answer is 404 and nothing is sent upstream. `keylatch connection show` prints the
 gateway path for each host. Paths, methods and the injection rule apply to every
 listed host, and the key is sent to all of them: list only hosts that should receive it.
 
@@ -95,21 +95,21 @@ Restart the gateway after adding or removing a secret; it reads the rules at sta
 ## App catalog
 
 The binary carries a catalog of popular API-key apps, so the hosts and the injection
-rule need not be written by hand. An entry is only a preset for `secret add`:
+rule need not be written by hand. An entry is only a preset for `connection add --custom`:
 
 ```bash
-keylatch search groq                      # find the id
-keylatch connect groq                     # prompts for the key, or reads it from stdin
-keylatch connect groq --ref op://Private/groq/key
+keylatch connection add                           # on a terminal: search the catalog and pick an app
+keylatch connection add groq                      # prompts for the key
+keylatch connection add groq --ref op://Private/groq/key
 ```
 
-`connect` stores the app as a custom secret named after its id, with the entry's hosts,
+`connection add` stores the app as a custom secret named after its id, with the entry's hosts,
 rule and base-URL env var. Storage, host enforcement, redirects, scrubbing, agent
 sessions and approval are exactly those of any custom secret described here; the
 catalog adds no trust. The hosts and rule are printed before the key is read. An
 entry marked unverified has not been checked against the vendor's documentation, so
-`connect` asks for a `y` on a terminal, or `--accept-unverified` without one; neither
-replaces approval. A catalog id never shadows a provider template id: `connect <id>` uses
+`connection add` asks for a `y` on a terminal, or `--accept-unverified` without one; neither
+replaces approval. A catalog id never shadows a provider template id: `connection add <id>` uses
 the template when both exist.
 
 The gateway forwards `/sdk/<name>/v1/<path>` to `https://<host>/<path>`. When an API
@@ -143,8 +143,8 @@ name that category. They are compiled into the binary.
 Unknown fields are rejected. Check files with:
 
 ```bash
-keylatch catalog validate                      # the entries built into this binary
-keylatch catalog validate ./entries ./ai.jsonl # files, or directories of .jsonl files
+go test ./internal/cli -run TestEmbeddedCatalogIsValid                      # the entries built into this binary
+go test ./internal/cli -run TestEmbeddedCatalogIsValid ./entries ./ai.jsonl # files, or directories of .jsonl files
 ```
 
 Every problem is printed as `file:line: message`, and any problem exits non-zero. The
@@ -159,9 +159,9 @@ keylatch config directory (mode 0600, edited under an advisory file lock that a 
 seconds, then fails naming the lock file; on platforms without file locks, currently
 anything but Linux, macOS and the BSDs, there is no lock and two simultaneous
 commands can lose each other's change); the file never
-contains the value. Anyone who can write to the config directory can change the rules,
-or an agent's pending proposal, without the approver passphrase: approval protects
-against agent sessions, not against write access to your own config directory.
+contains the value. Anyone who can write to the config directory can change the rules
+without the approver passphrase: the passphrase protects against agent sessions, not
+against write access to your own config directory.
 
 ## Validation
 
@@ -183,28 +183,13 @@ credentials. Use a [provider template](./provider-templates.md) for those.
 ## Agent sessions
 
 An agent in an LLM session may use a custom secret, but only within its rules: the
-host, path prefixes and methods set with `secret add`. Anything else gets 404 and
+host, path prefixes and methods set when it was added. Anything else gets 404 and
 nothing is sent upstream. The agent never sees the value.
 
-An agent may also propose secrets, but they stay unusable until you approve them:
-
-- `keylatch secret add` (and `--replace`) in an LLM session saves the secret as
-  *pending*. A pending secret is never routed, and a pending change to an active
-  secret leaves the active rules and value serving unchanged. The proposed value or
-  reference waits at `default/custom/<name>/pending`, which the gateway never reads.
-- `keylatch secret list`, `show`, `status` and `doctor` mark pending entries, and
-  `gateway up` logs that a pending secret is skipped.
-- `keylatch secret approve <name>` (outside an LLM session, at a terminal) prints what
-  will activate: every host, paths, methods, injection rule (and the basic-auth
-  user), the base-URL env var, and the reference URI or "stored value" with its size
-  in bytes (never the value). The pending value is read once for that summary; after the
-  passphrase prompt the entry and value are read again, and if either changed while
-  the prompt was open nothing is done. It then asks for the approver passphrase set with
-  `keylatch approve init`, moves the pending value to its active path and activates the
-  rules. Restart the gateway afterwards.
-- `keylatch secret reject <name>` (same passphrase; works on an invalid proposal too) deletes the pending value and the
-  proposal; a never-approved secret is removed, an active one keeps serving.
-- An agent cannot `rm`, `approve` or `reject`.
+An agent cannot add, replace or remove a custom secret: the command is refused inside
+an LLM session (exit 2), and nothing is saved. Add the secret yourself at a terminal.
+Entries that an earlier release left pending are dropped when keylatch loads the
+rules, and `keylatch doctor` lists them so you can add them again.
 
 The usual flow is that you start the agent. Two ways work, and neither needs `--allow`
 from inside the session (`keylatch run --allow` is refused in LLM sessions):

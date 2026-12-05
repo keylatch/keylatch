@@ -56,7 +56,7 @@ var (
 // installed, so a command that needs it never falls back to local key files.
 func brokerClient(env llmcontext.Lookup) (brokerCaller, error) {
 	if !brokerInstalled(env) {
-		return nil, NewUsageError("the system broker is not installed; run 'sudo keylatch broker install' (Linux with systemd)")
+		return nil, NewUsageError("the system broker is not installed; run 'sudo keylatch setup broker' (Linux with systemd)")
 	}
 	c, err := dialBroker(env)
 	if err != nil {
@@ -111,15 +111,18 @@ units, the polkit policy and a device root sealed with systemd-creds (TPM2 and
 the host key when a TPM exists, the host key otherwise). Presence is asked of
 you through polkit: your own password, every time.
 
-macOS: the _keylatch account, the LaunchDaemon, the device root in the System
-keychain (readable only by keylatchd) and the presence LaunchAgent. Then run
-'sudo keylatch broker enroll-presence --user <you>' so Touch ID approves
-privileged requests.
+macOS: the _keylatch account, the LaunchDaemon, the device root (a file only the
+_keylatch account can read), the dev.keylatch.presence right and the root helper
+that evaluates it. Privileged requests then show the system's own dialog and
+need your account password or Touch ID, every time.
 
-Windows: the keylatch service (NT SERVICE\keylatch), the state directory with a
-service-only ACL, a device root sealed by a CNG key, and the named pipe. Run it
-from an elevated prompt, then 'keylatch broker enroll-presence' for Windows
-Hello.
+Windows: the keylatch broker service (NT SERVICE\keylatch), the state directory with a
+service-only ACL, a device root sealed by a CNG key, the named pipe, and the
+on-demand keylatch-prompt service that shows the password prompt and the
+on-demand keylatch-sandbox service that starts contained runs as you. Run it
+from an elevated prompt. Privileged requests then ask for your account password
+on the secure desktop, or a Windows Hello gesture once an administrator has run
+'keylatch setup broker'.
 
 Run it once. It never replaces an existing device root. After installing, run
 'keylatch broker adopt' to move your secrets into the broker.`,
@@ -179,7 +182,7 @@ process of your account could have read it.`,
 			if err != nil {
 				return err
 			}
-			src := newUserSource(c, env)
+			src := &adoptRecorder{userSource: newUserSource(c, env)}
 			res, err := brokerd.Adopt(c.Context(), src, bc, nil)
 			if err != nil {
 				if errors.Is(err, brokerd.ErrVerify) {
@@ -199,6 +202,12 @@ process of your account could have read it.`,
 			}
 			for _, p := range res.RotateUpstream {
 				fmt.Fprintf(c.OutOrStdout(), "rotate recommended: %s\n", p)
+			}
+			if cmds := src.hostAllowCommands(); len(cmds) > 0 {
+				fmt.Fprintln(c.OutOrStdout(), "the default policy denies a process outside any agent scope (a host caller); run these only for connections you use from your own shell:")
+				for _, cmd := range cmds {
+					fmt.Fprintf(c.OutOrStdout(), "  %s\n", cmd)
+				}
 			}
 			return nil
 		},
@@ -225,7 +234,7 @@ holds for you back into it. The broker keeps its copy. Needs your presence.`,
 			defer cleanup()
 			n, err := brokerd.ExportToUser(c.Context(), bc, sink)
 			if err != nil {
-				return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker export-to-user: %w", err))
+				return withExitCode(exitcode.OperationFailed, fmt.Errorf("broker uninstall --export: %w", err))
 			}
 			_ = os.Remove(paths.BrokerAdopted(env))
 			fmt.Fprintf(c.OutOrStdout(), "restored %d secret(s) into your in-user install\n", n)
@@ -268,6 +277,8 @@ type brokerDaemonStatus struct {
 	Presence  string   `json:"presence,omitempty"`
 	Secrets   int      `json:"secrets,omitempty"`
 	Leftovers []string `json:"in_user_leftovers,omitempty"`
+	// Skew is set when the broker refused the request as another version.
+	Skew bool `json:"skew,omitempty"`
 }
 
 // brokerDaemonState reports whether the system broker serves this user.
@@ -283,6 +294,11 @@ func brokerDaemonState(env llmcontext.Lookup) brokerDaemonStatus {
 		return st
 	}
 	resp, err := c.Call(brokerapi.Request{Op: brokerapi.OpStatus})
+	var skew *brokerapi.SkewError
+	if errors.As(err, &skew) {
+		st.Error, st.Skew = skew.Error(), true
+		return st
+	}
 	if err != nil || !resp.OK || resp.Status == nil {
 		st.Error = "the daemon did not answer a status request"
 		return st
@@ -296,7 +312,7 @@ func brokerDaemonState(env llmcontext.Lookup) brokerDaemonStatus {
 func renderBrokerDaemon(w io.Writer, st brokerDaemonStatus) {
 	fmt.Fprintf(w, "mode: %s\n", st.Mode)
 	if st.Mode == "in-user" {
-		fmt.Fprintln(w, "in-user mode: defense in depth, not a boundary; 'sudo keylatch broker install' installs the system broker")
+		fmt.Fprintln(w, "in-user mode: defense in depth, not a boundary; 'sudo keylatch setup broker' installs the system broker")
 		return
 	}
 	if !st.Reachable {

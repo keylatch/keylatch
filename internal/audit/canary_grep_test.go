@@ -1,4 +1,4 @@
-// canary_grep_test.go — T6-01
+// canary_grep_test.go
 // Tests that AEAD-encrypted canary tokens never appear in plaintext in the
 // audit log.
 package audit

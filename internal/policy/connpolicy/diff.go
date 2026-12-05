@@ -60,8 +60,8 @@ func Describe(d Document) string {
 
 func commandDetail(c CommandRule) string {
 	var parts []string
-	if len(c.Tiers) > 0 {
-		parts = append(parts, "tiers="+strings.Join(c.Tiers, ","))
+	if len(c.Runtimes) > 0 {
+		parts = append(parts, "runtimes="+strings.Join(c.Runtimes, ","))
 	}
 	if c.Approval != "" {
 		parts = append(parts, "approval="+c.Approval)
@@ -85,9 +85,6 @@ func ruleDetail(r CallerRule) string {
 	}
 	if len(r.Units) > 0 {
 		parts = append(parts, "units="+strings.Join(r.Units, ","))
-	}
-	if len(r.Tiers) > 0 {
-		parts = append(parts, "tiers="+strings.Join(r.Tiers, ","))
 	}
 	if r.Approval != "" {
 		parts = append(parts, "approval="+r.Approval)

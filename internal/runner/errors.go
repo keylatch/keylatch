@@ -19,7 +19,7 @@ type RuntimeError struct {
 	// Provider is the connection slug (e.g. "anthropic", "openrouter").
 	Provider string
 
-	// Mode is the runtime mode string (e.g. "gateway_typed", "minted").
+	// Mode is the runtime mode string (e.g. "gateway", "minted").
 	Mode string
 
 	// Reason is a short human-readable explanation of why the operation failed.
@@ -114,7 +114,7 @@ func ErrSecretNotFound(provider, mode string, wrapped error) *RuntimeError {
 		provider,
 		mode,
 		"no credential found for this connection",
-		fmt.Sprintf("Try: keylatch connect %s --field api_key=@prompt", provider),
+		fmt.Sprintf("Try: keylatch connection add %s --field api_key=@prompt", provider),
 		wrapped,
 	)
 }

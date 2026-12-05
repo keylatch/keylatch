@@ -198,7 +198,7 @@ func TestLockedFailure_CacheSourcedSession_InvalidatesCache(t *testing.T) {
 	_, _, err = b.Get(context.Background(), "default/openrouter/api_key")
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, backend.ErrLocked))
-	assert.Contains(t, err.Error(), "keylatch bw unlock")
+	assert.Contains(t, err.Error(), "keylatch setup vault bitwarden")
 
 	status, statErr := bw.StatSession(env)
 	require.NoError(t, statErr)

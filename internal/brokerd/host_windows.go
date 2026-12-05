@@ -76,10 +76,14 @@ func (windowsHost) CreateService(spec ServiceSpec) error {
 		return err
 	}
 	defer func() { _ = m.Disconnect() }()
+	start := uint32(mgr.StartAutomatic)
+	if spec.OnDemand {
+		start = mgr.StartManual
+	}
 	s, err := m.CreateService(spec.Name, spec.Exe, mgr.Config{
 		DisplayName:      spec.Display,
 		Description:      spec.Description,
-		StartType:        mgr.StartAutomatic,
+		StartType:        start,
 		ServiceStartName: spec.Account,
 		SidType:          windows.SERVICE_SID_TYPE_UNRESTRICTED,
 	}, spec.Args...)
@@ -87,7 +91,24 @@ func (windowsHost) CreateService(spec ServiceSpec) error {
 		return err
 	}
 	defer func() { _ = s.Close() }()
+	if spec.OnDemand {
+		return nil
+	}
 	return s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 2 * time.Second}}, 86400)
+}
+
+// SetServiceAccess replaces the DACL of a service, protected from inheritance.
+func (windowsHost) SetServiceAccess(name, sddl string) error {
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(name, windows.SE_SERVICE,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
 }
 
 func (windowsHost) StartService(name string) error {

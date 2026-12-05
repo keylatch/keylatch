@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "description": "Each caller kind lists the runtimes it may use.",
+  "connection": "tiers-by-kind",
+  "default": "deny",
+  "max_ttl": "30m",
+  "hosts": [
+    "api.example.test"
+  ],
+  "callers": {
+    "agent": {
+      "allow": true,
+      "runtimes": [
+        "gateway",
+        "placeholder",
+        "minted"
+      ]
+    },
+    "host": {
+      "allow": true,
+      "ttl": "10m",
+      "runtimes": [
+        "placeholder",
+        "minted"
+      ]
+    },
+    "service": {
+      "allow": true,
+      "approval": "ask",
+      "units": [
+        "deploy.service"
+      ],
+      "runtimes": [
+        "gateway",
+        "contained",
+        "minted"
+      ]
+    },
+    "human": {
+      "allow": true,
+      "runtimes": [
+        "gateway",
+        "placeholder",
+        "adapter",
+        "contained",
+        "raw",
+        "minted"
+      ]
+    },
+    "machine": {
+      "allow": true,
+      "max_requests": 5,
+      "runtimes": [
+        "gateway",
+        "minted"
+      ]
+    }
+  }
+}

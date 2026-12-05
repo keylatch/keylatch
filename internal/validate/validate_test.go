@@ -96,7 +96,7 @@ func TestStrictModeFailsOnUnknownKeys(t *testing.T) {
 
 	// Seed a connection metadata entry at the canonical path.
 	metaPath := "default/ai/openrouter/meta"
-	require.NoError(t, store.Set(ctx, metaPath, []byte(`{"provider":"openrouter","account":"default","namespace":"default","runtime":"gateway_sdk","status":"untested","fields":["api_key"]}`), backend.Meta{Path: metaPath}))
+	require.NoError(t, store.Set(ctx, metaPath, []byte(`{"provider":"openrouter","account":"default","namespace":"default","runtime":"gateway","status":"untested","fields":["api_key"]}`), backend.Meta{Path: metaPath}))
 
 	// Seed a required field.
 	apiKeyPath := "default/ai/openrouter/api_key"

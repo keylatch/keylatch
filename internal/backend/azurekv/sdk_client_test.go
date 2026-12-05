@@ -158,7 +158,10 @@ func TestAzureRealClient_ServiceErrorWrapped(t *testing.T) {
 
 	f, ok := backend.Default.Get("azure-kv")
 	require.True(t, ok)
-	b, err := f(context.Background(), backend.BackendConfig{Name: "azure-kv", Settings: map[string]any{"vault_url": vaultURL}})
+	_, err := f(context.Background(), backend.BackendConfig{Name: "azure-kv", Settings: map[string]any{"vault_url": vaultURL}})
+	require.ErrorIs(t, err, azurekv.ErrNoCredentials, "no client secret and no ambient opt-in must refuse")
+
+	b, err := f(context.Background(), backend.BackendConfig{Name: "azure-kv", Settings: map[string]any{"vault_url": vaultURL, "ambient_credentials": "true"}})
 	require.NoError(t, err, "default credential chain must construct without network")
 
 	_, _, err = b.Get(context.Background(), "x")

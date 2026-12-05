@@ -1,6 +1,5 @@
 ---
 title: Telemetry
-since: 1.0.0
 ---
 
 # Telemetry

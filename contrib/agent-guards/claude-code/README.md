@@ -1,6 +1,6 @@
 # Keylatch Agent Guard — `block-keylatch-exfiltration.sh`
 
-> Claude Code no longer runs this script: `keylatch install-guard claude-code` installs `keylatch guard hook --harness claude-code`, which parses commands with a shell syntax tree (`internal/guard/hook`). This script is the shared guard of the other harnesses (Codex, Cursor, Gemini CLI, Copilot, Antigravity) until each has a structured installer, and `deny-corpus.test.sh` runs it against the same payloads.
+> Claude Code no longer runs this script: `keylatch setup agent claude-code` installs `keylatch guard hook --harness claude-code`, which parses commands with a shell syntax tree (`internal/guard/hook`). This script is the shared guard of the other harnesses (Codex, Cursor, Gemini CLI, Copilot, Antigravity) until each has a structured installer, and `deny-corpus.test.sh` runs it against the same payloads.
 
 ## What this does
 
@@ -36,7 +36,7 @@ Before matching, the command text is normalised: quotes and backslashes are remo
 - `keylatch get --masked` — returns masked values only
 - `keylatch run <conn> -- <safe-cmd>` — runs whitelisted commands
 - `env [-C /abs/dir | --chdir=/abs/dir] [-i] [-u NAME] [NAME=value ...] <cmd>` — env only runs `<cmd>`, which is checked like any other command (`env -C /x printenv` stays blocked)
-- `keylatch list`, `keylatch describe`, `keylatch validate` — safe metadata commands
+- `keylatch connection list`, `keylatch connection show`, `keylatch connection test` — safe metadata commands
 - Commands that use a protected file without printing it, when they are the whole command (no pipe, `;`, `&&`, `||`, `$(...)` or backticks): `ls`, `stat`, `ssh`/`scp` with the key as the value of `-i`, `-F` or `-o IdentityFile`, `ssh-add`, `ssh-keygen`, `git clone|fetch|pull|push|ls-remote|init|remote|submodule|lfs`, `chmod`, `chown`, `mkdir`, `touch`
 - `kubectl`, `helm` and `gh` naming a protected file only as the value of `--kubeconfig` or `--config`, or in a `KUBECONFIG=` assignment (`--raw` and `--flatten` are still denied)
 - Writes through a redirection into a protected file (`echo x >> ~/.npmrc`) are denied, because a write into `authorized_keys` or a package-manager config is a persistence risk

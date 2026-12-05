@@ -7,12 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/store"
 	"github.com/spf13/cobra"
@@ -110,8 +110,17 @@ func TestSetupFromEnv_UsesKeylatchBackend(t *testing.T) {
 // PATH means no default, and a service-account token skips the live op probe.
 func setupMenuEnv(t *testing.T) {
 	t.Helper()
+	withOSKeychain(t, errors.New("no OS keychain in this test run"))
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test-token")
+}
+
+// withOSKeychain makes the OS keychain probe fail with err, or pass when err is nil.
+func withOSKeychain(t *testing.T, err error) {
+	t.Helper()
+	old := bootstrap.ProbeOSKeychain
+	t.Cleanup(func() { bootstrap.ProbeOSKeychain = old })
+	bootstrap.ProbeOSKeychain = func(context.Context) error { return err }
 }
 
 func TestSetupInteractive_BasicMenuChoices(t *testing.T) {
@@ -145,7 +154,7 @@ func TestSetupInteractive_BasicMenuChoices(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, out, "Backend \""+tc.want+"\" configured.")
 			assert.Contains(t, out, "Operating mode: standard")
-			assert.Contains(t, out, "Skipping — run `keylatch connect <provider>` when ready.")
+			assert.Contains(t, out, "Skipping — run `keylatch connection add <provider>` when ready.")
 			assert.Contains(t, out, "You're set up!")
 			assert.NotContains(t, out, "[3/5]")
 			assert.Equal(t, tc.want, cbLoadConfig(t, cfgDir).Backend)
@@ -203,15 +212,62 @@ func TestSetupInteractive_BootstrapFailureSurfaces(t *testing.T) {
 	assert.Contains(t, stderr, "bootstrap:")
 }
 
-func TestSetupInteractive_KeychainUnavailableOffLinux(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("keychain is available on macOS")
-	}
+func TestSetupInteractive_KeychainUnavailableNamesTheReason(t *testing.T) {
 	cbIsolate(t)
+	withOSKeychain(t, errors.New("no D-Bus session bus in this session"))
 	cbScriptStdin(t, "\n")
 	_, _, err := cbRun(t, "setup", "--backend", "keychain", "--no-daemon-start")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "macOS-only")
+	assert.Contains(t, err.Error(), "no D-Bus session bus in this session")
+}
+
+func TestSetupInteractive_RecommendsTheOSKeychainWhenNoManagerIsInstalled(t *testing.T) {
+	cfgDir := cbIsolate(t)
+	t.Setenv("PATH", t.TempDir())
+	withOSKeychain(t, nil)
+	// storage, accept the recommendation, mode, provider, open UI
+	cbScriptStdin(t, "local\n\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--no-daemon-start")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Recommended backend: keychain (OS keychain (no password manager found))")
+	assert.Contains(t, out, "Use recommended backend [keychain]? (Y/n)")
+	assert.Equal(t, "keychain", cbLoadConfig(t, cfgDir).Backend)
+}
+
+func TestSetupInteractive_BasicMenuOffersTheOSKeychain(t *testing.T) {
+	cfgDir := cbIsolate(t)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "test-token")
+	withOSKeychain(t, nil)
+	// storage, decline the recommendation, pick the OS keychain, mode, provider, open UI
+	cbScriptStdin(t, "local\nn\n3\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--no-daemon-start")
+	require.NoError(t, err)
+	assert.Contains(t, out, "3) OS keychain on this computer (preview)")
+	assert.NotContains(t, out, "unavailable here")
+	assert.Equal(t, "keychain", cbLoadConfig(t, cfgDir).Backend)
+}
+
+func TestSetupInteractive_BasicMenuShowsWhyTheOSKeychainIsUnavailable(t *testing.T) {
+	cbIsolate(t)
+	setupMenuEnv(t)
+	cbScriptStdin(t, "local\n3\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--no-daemon-start")
+	require.Error(t, err)
+	assert.Contains(t, out, "3) OS keychain on this computer (preview) - unavailable here: no OS keychain in this test run")
+	assert.Contains(t, err.Error(), "no OS keychain in this test run")
+}
+
+func TestSetupInteractive_AdvancedMenuListsFileLastAsNotRecommended(t *testing.T) {
+	cfgDir := cbIsolate(t)
+	setupMenuEnv(t)
+	// storage, advanced backend menu: file, mode, provider, open UI
+	cbScriptStdin(t, "local\n14\n\n\n\n")
+	out, _, err := cbRun(t, "setup", "--advanced", "--no-daemon-start")
+	require.NoError(t, err)
+	assert.Contains(t, out, "14) file            — Keylatch's own encrypted files (not recommended: keylatch holds the secrets)")
+	assert.Contains(t, out, "keychain and file are preview")
+	assert.Equal(t, "file", cbLoadConfig(t, cfgDir).Backend)
 }
 
 func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {
@@ -226,7 +282,7 @@ func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "[3/5] Gateway setup...")
 	assert.Contains(t, out, "Gateway ready.")
-	assert.Contains(t, out, "Running: keylatch connect ")
+	assert.Contains(t, out, "Running: keylatch connection add ")
 	assert.Contains(t, out, "Browser UI starting.")
 	assert.Contains(t, out, "You're set up!")
 
@@ -234,21 +290,9 @@ func TestSetupInteractive_FullFlowSpawnsGatewayConnectAndUI(t *testing.T) {
 		return strings.Contains(cbReadLog(t, argvLog), "ui\n")
 	}), "ui child was not started")
 	argv := cbReadLog(t, argvLog)
-	assert.Contains(t, argv, "gateway init\n")
+	assert.NotContains(t, argv, "gateway init", "gateway up creates the gateway configuration itself")
 	assert.Contains(t, argv, "gateway up --detach\n")
-	assert.Regexp(t, `(?m)^connect \S+$`, argv)
-}
-
-func TestSetupInteractive_GatewayInitFailureIsNonFatal(t *testing.T) {
-	cbIsolate(t)
-	argvLog := cbFakeSelf(t, "fail-gateway-init")
-	cbScriptStdin(t, "\n\n\n\n\n")
-	out, stderr, err := cbRun(t, "setup", "--backend", "file")
-	require.NoError(t, err)
-	assert.Contains(t, stderr, "gateway init: exit status 1")
-	assert.Contains(t, stderr, "retry later with: keylatch gateway init")
-	assert.NotContains(t, out, "Gateway ready.")
-	assert.NotContains(t, cbReadLog(t, argvLog), "gateway up")
+	assert.Regexp(t, `(?m)^connection add \S+$`, argv)
 }
 
 func TestSetupInteractive_GatewayUpFailureIsNonFatal(t *testing.T) {
@@ -288,9 +332,9 @@ func TestSetupStep4_ConnectByNameReportsChildFailure(t *testing.T) {
 
 	c, out, errBuf := cbBareCmd()
 	setupStep4ConnectProvider(c)
-	assert.Contains(t, out.String(), "Running: keylatch connect my-provider")
-	assert.Contains(t, errBuf.String(), "keylatch connect: exit status 1")
-	assert.Equal(t, "connect my-provider\n", cbReadLog(t, argvLog))
+	assert.Contains(t, out.String(), "Running: keylatch connection add my-provider")
+	assert.Contains(t, errBuf.String(), "keylatch connection add: exit status 1")
+	assert.Equal(t, "connection add my-provider\n", cbReadLog(t, argvLog))
 }
 
 type cbRefRunner struct {

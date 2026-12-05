@@ -3,11 +3,14 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/callerkind"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/runner"
 )
@@ -41,16 +44,54 @@ func recordSecurityBlock(ctx context.Context, e SecurityBlockEvent) {
 // happened or been refused. A log that cannot be opened loses the event; it
 // never undoes the action or turns a refusal into something else.
 func recordEvent(ctx context.Context, ev audit.Event) {
+	logRecordLoss(string(ev.Action), recordEventStrict(ctx, ev))
+}
+
+// logRecordLoss reports an event that could not be written for something that
+// was refused or has already happened.
+func logRecordLoss(what string, err error) {
+	if err != nil {
+		slog.Error("keylatch could not record an event in the audit log", "event", what, "error", err)
+	}
+}
+
+// requireAuditReady refuses a change before it is made while the audit log
+// cannot record it.
+func requireAuditReady(command string) error {
 	l, cleanup, err := openAuditLoggerFn()
 	if err != nil {
-		return
+		slog.Error("keylatch refused a change: the audit log cannot be opened", "command", command, "error", err)
+		return NewSecurityBlock("%s: the audit log is not available, so nothing was changed. Keylatch does not change policy, connections or configuration without an audit trail.", command)
 	}
 	defer cleanup()
-	_ = l.Log(ctx, ev)
+	if err := l.Ready(); err != nil {
+		slog.Error("keylatch refused a change: the audit log is not ready", "command", command, "error", err)
+		return NewSecurityBlock("%s: the audit log is not available, so nothing was changed. Keylatch does not change policy, connections or configuration without an audit trail.", command)
+	}
+	return nil
+}
+
+// unrecordedChange is the failure of a command whose change was made but whose
+// audit event could not be written. what names the change, for example "the
+// policy was changed".
+func unrecordedChange(what string, err error) error {
+	slog.Error("keylatch made a change that the audit log could not record", "change", what, "error", err)
+	return &CLIError{Class: "OperationFailed", Code: exitcode.OperationFailed, Message: fmt.Sprintf("keylatch: %s, but the audit log could not record it. Check the audit log before you rely on it.", what)}
+}
+
+// recordEventStrict writes ev and reports why it could not, for an action that
+// must not happen unless its event is on record.
+func recordEventStrict(ctx context.Context, ev audit.Event) error {
+	l, cleanup, err := openAuditLoggerFn()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return l.Log(ctx, ev)
 }
 
 // recordPresenceDecision writes the outcome of one human-presence check.
-func recordPresenceDecision(ctx context.Context, action presence.Action, proof presence.Proof, err error) {
+func recordPresenceDecision(ctx context.Context, action presence.Action, proof presence.Proof, err error) error {
 	ev := audit.Event{
 		Action:  audit.ActionPresenceDecision,
 		Outcome: audit.OutcomeOK,
@@ -67,7 +108,7 @@ func recordPresenceDecision(ctx context.Context, action presence.Action, proof p
 		ev.Extra["result"] = presenceResult(err)
 		ev.Extra["reason"] = err.Error()
 	}
-	recordEvent(ctx, ev)
+	return recordEventStrict(ctx, ev)
 }
 
 func presenceResult(err error) string {
@@ -85,7 +126,7 @@ func presenceResult(err error) string {
 // recordPolicyChange writes the event for an edit to policy or grants.
 // connection is empty when the change is not about one connection; reason
 // carries why a refused change was refused.
-func recordPolicyChange(ctx context.Context, outcome audit.Outcome, change, connection, digest, reason string) {
+func recordPolicyChange(ctx context.Context, outcome audit.Outcome, change, connection, digest, reason string) error {
 	extra := map[string]any{
 		"change":      change,
 		"caller_kind": callerKindOfProcess(),
@@ -95,7 +136,7 @@ func recordPolicyChange(ctx context.Context, outcome audit.Outcome, change, conn
 			extra[k] = v
 		}
 	}
-	recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: extra})
+	return recordEventStrict(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: extra})
 }
 
 // recordGuardBlock writes the event for a command a guard refused before it
@@ -113,9 +154,10 @@ func recordGuardBlock(ctx context.Context, command, rule, reason string) {
 	})
 }
 
-// recordSet writes the event for one secret field written; path is a vault
-// path or its shorthand, and only the connection and field names are kept.
-func recordSet(ctx context.Context, l *audit.Logger, path, backend string, err error) {
+// recordSet writes the event for one secret field written and reports why it
+// could not; path is a vault path or its shorthand, and only the connection and
+// field names are kept.
+func recordSet(ctx context.Context, l *audit.Logger, path, backend string, err error) error {
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '.' })
 	connection, field := path, ""
 	if n := len(parts); n >= 2 {
@@ -132,11 +174,11 @@ func recordSet(ctx context.Context, l *audit.Logger, path, backend string, err e
 		outcome = audit.OutcomeError
 		extra["reason"] = "write failed"
 	}
-	_ = l.Log(ctx, audit.Event{Action: audit.ActionSet, Outcome: outcome, Extra: extra})
+	return l.Log(ctx, audit.Event{Action: audit.ActionSet, Outcome: outcome, Extra: extra})
 }
 
 // recordConnect writes the event for a connection create or update.
-func recordConnect(ctx context.Context, connection, backend string, err error) {
+func recordConnect(ctx context.Context, connection, backend string, err error) error {
 	extra := map[string]any{
 		"connection":  connection,
 		"backend":     backend,
@@ -147,11 +189,12 @@ func recordConnect(ctx context.Context, connection, backend string, err error) {
 		outcome = audit.OutcomeError
 		extra["reason"] = "connect failed"
 	}
-	recordEvent(ctx, audit.Event{Action: audit.ActionConnect, Outcome: outcome, Extra: extra})
+	return recordEventStrict(ctx, audit.Event{Action: audit.ActionConnect, Outcome: outcome, Extra: extra})
 }
 
-// recordCall writes the single audit event for one `keylatch call`.
-func recordCall(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, res *runner.ActionResult, callErr error) {
+// recordCall writes the single audit event for one `keylatch run --action` and
+// reports why it could not.
+func recordCall(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, res *runner.ActionResult, callErr error) error {
 	outcome, status := audit.OutcomeOK, 0
 	if res != nil {
 		status = res.StatusCode
@@ -159,7 +202,7 @@ func recordCall(ctx context.Context, l *audit.Logger, connection, action string,
 	if callErr != nil || status < 200 || status >= 300 {
 		outcome = audit.OutcomeError
 	}
-	_ = l.Log(ctx, audit.Event{
+	return l.Log(ctx, audit.Event{
 		Action:  audit.ActionCall,
 		Outcome: outcome,
 		Extra: map[string]any{
@@ -171,9 +214,11 @@ func recordCall(ctx context.Context, l *audit.Logger, connection, action string,
 	})
 }
 
-// recordCallDenied writes the single audit event for a call policy refused.
+// recordCallDenied writes the single audit event for a call policy refused. The
+// call is refused whether or not the refusal could be recorded, so a failure is
+// logged.
 func recordCallDenied(ctx context.Context, l *audit.Logger, connection, action string, kind callerkind.Kind, reason string) {
-	_ = l.Log(ctx, audit.Event{
+	if err := l.Log(ctx, audit.Event{
 		Action:  audit.ActionCall,
 		Outcome: audit.OutcomeDenied,
 		Extra: map[string]any{
@@ -182,5 +227,17 @@ func recordCallDenied(ctx context.Context, l *audit.Logger, connection, action s
 			"caller_kind": string(kind),
 			"reason":      reason,
 		},
-	})
+	}); err != nil {
+		slog.Error("keylatch could not record a refused call in the audit log", "error", err)
+	}
+}
+
+// OpenAuditEmitter opens the audit log for a long-running process. The cleanup
+// function closes the log and zeroes its key.
+func OpenAuditEmitter() (audit.Emitter, func(), error) {
+	l, cleanup, err := OpenAuditLogger()
+	if err != nil {
+		return nil, nil, err
+	}
+	return audit.AsEmitter(l), cleanup, nil
 }

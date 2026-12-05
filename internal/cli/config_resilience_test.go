@@ -69,7 +69,7 @@ func TestLoadConfigOrWarn_CorruptConfig(t *testing.T) {
 func TestLoadConfigOrWarn_VersionMismatch(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
-	data := `{"version":99,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
+	data := `{"version":-1,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
 	require.NoError(t, os.WriteFile(cfgPath, []byte(data), 0o600))
 
 	var stderr bytes.Buffer
@@ -85,6 +85,29 @@ func TestLoadConfigOrWarn_VersionMismatch(t *testing.T) {
 	matches, globErr := filepath.Glob(cfgPath + ".bak.*")
 	require.NoError(t, globErr)
 	require.Len(t, matches, 1)
+}
+
+// TestLoadConfigOrWarn_NewerVersionIsRefused verifies a config written by a
+// newer keylatch is neither reset nor backed up: the command stops and says
+// to upgrade.
+func TestLoadConfigOrWarn_NewerVersionIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	data := []byte(`{"version":99,"future_field":{"x":1},"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`)
+	require.NoError(t, os.WriteFile(cfgPath, data, 0o600))
+
+	cmd := &cobra.Command{}
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	_, err := loadConfigOrWarn(cmd, cfgPath)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "upgrade keylatch")
+	require.Empty(t, stderr.String())
+	got, readErr := os.ReadFile(cfgPath)
+	require.NoError(t, readErr)
+	require.Equal(t, data, got)
+	matches, _ := filepath.Glob(cfgPath + ".bak.*")
+	require.Empty(t, matches)
 }
 
 // TestLoadConfigOrWarn_PermissionDenied verifies the requirement

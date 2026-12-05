@@ -79,7 +79,9 @@ func (m MacIdentifier) Identify(c control.Conn) (*Identity, error) {
 	if err != nil {
 		return nil, errors.Join(ErrPeerGone, err)
 	}
-	id := &Identity{UID: uid, PID: pid, Start: proc.Start, Exe: proc.Exe, ParentPID: proc.PPID, pin: &macPin{sys: m.Sys}}
+	// An account in the service range is served a release and nothing else,
+	// whether or not a service is enrolled for it.
+	id := &Identity{UID: uid, PID: pid, PIDVersion: tok.pidVersion(), Start: proc.Start, Exe: proc.Exe, ParentPID: proc.PPID, ServiceOnly: macServiceUID(uid), pin: &macPin{sys: m.Sys, tok: tok}}
 	if m.Code != nil && proc.Exe != "" {
 		// A binary that cannot be read for its signature has no code identity;
 		// rules that need one then fail closed.
@@ -95,7 +97,11 @@ func (m MacIdentifier) Identify(c control.Conn) (*Identity, error) {
 	return id, nil
 }
 
-type macPin struct{ sys macSystem }
+// macPin ties an Identity to the process its audit token named.
+type macPin struct {
+	sys macSystem
+	tok auditToken
+}
 
 func (p *macPin) verify(id *Identity) error {
 	proc, err := p.sys.Process(id.PID)
@@ -205,14 +211,17 @@ func (c *Codesign) Satisfies(ctx context.Context, pid int, exe, requirement stri
 }
 
 // DesignatedRequirement returns the designated requirement of the binary at
-// path, the text enrollment pins.
+// path, the text enrollment pins. An ad-hoc signature, which the Go linker
+// gives every binary it builds for macOS, has an implicit requirement naming
+// its cdhash, which codesign prints as a comment; it pins that one build.
 func (c *Codesign) DesignatedRequirement(ctx context.Context, path string) (string, error) {
 	out, err := c.Run.Run(ctx, nil, codesignBin, "-d", "-r-", path)
 	if err != nil {
 		return "", err
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if req, ok := strings.CutPrefix(strings.TrimSpace(line), "designated => "); ok {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "# ")
+		if req, ok := strings.CutPrefix(line, "designated => "); ok {
 			return req, nil
 		}
 	}

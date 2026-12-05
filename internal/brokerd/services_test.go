@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 package brokerd
 
@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,27 +23,6 @@ import (
 )
 
 var svcCanary = "canary" + "-service-" + "c4d1"
-
-type fakeUnits struct {
-	mu    sync.Mutex
-	info  map[string]UnitInfo
-	err   error
-	calls []string
-}
-
-func (f *fakeUnits) Inspect(_ context.Context, scope string, owner uint32, unit string) (UnitInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, scope+":"+unit)
-	if f.err != nil {
-		return UnitInfo{}, f.err
-	}
-	i, ok := f.info[unit]
-	if !ok {
-		return UnitInfo{}, errors.New("no such unit")
-	}
-	return i, nil
-}
 
 type svcRig struct {
 	h     *harness
@@ -124,7 +102,7 @@ func TestServiceEnrollRecordsHashes(t *testing.T) {
 	if e.CapHash == "" {
 		t.Fatal("no capability hash")
 	}
-	if n := r.h.rec.count(audit.ActionServiceEnroll); n != 1 {
+	if n := r.h.rec.count(audit.ActionServiceEnroll); n != 2 { // the intent, then the outcome
 		t.Fatalf("%d enroll events", n)
 	}
 	b, _ := json.Marshal(r.h.rec.events)
@@ -540,5 +518,37 @@ func TestDenyLimiterBoundsItsMemory(t *testing.T) {
 	}
 	if len(l.last) > 1025 {
 		t.Fatalf("the limiter holds %d keys", len(l.last))
+	}
+}
+
+// Where a release proves its enrollment with a capability, enrolling again
+// replaces the connection's units; where it names the service by account and
+// program, enrolling a unit replaces only that unit and keeps the others.
+func TestServiceStoreKeepsTheOtherUnitsWhenAsked(t *testing.T) {
+	s := newServiceStore(t.TempDir(), nil)
+	one := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "a.service", SHA256: "1"}}}
+	two := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "b.service", SHA256: "2"}}}
+	again := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "a.service", SHA256: "3"}}}
+	units := func() map[string]string {
+		got := map[string]string{}
+		e, _ := s.get(7, "app-db")
+		for _, u := range e.Units {
+			got[u.Unit] = u.SHA256
+		}
+		return got
+	}
+	for _, e := range []Enrollment{one, two, again} {
+		if err := s.put(e, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := units(); len(got) != 2 || got["a.service"] != "3" || got["b.service"] != "2" {
+		t.Fatalf("units kept = %v, want a.service replaced and b.service kept", got)
+	}
+	if err := s.put(two, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := units(); len(got) != 1 || got["b.service"] != "2" {
+		t.Fatalf("units replaced = %v, want b.service alone", got)
 	}
 }

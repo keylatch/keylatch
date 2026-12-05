@@ -36,9 +36,6 @@ func (f fixture) manifest() manifest.Manifest {
 	for _, id := range f.EnabledRuntimes {
 		m.Entries = append(m.Entries, manifest.Entry{ID: id, Category: manifest.CategoryRuntime, Status: manifest.Supported})
 	}
-	m.Entries = append(m.Entries,
-		manifest.Entry{ID: "gateway_proxy", Category: manifest.CategoryRuntime, Status: manifest.Unavailable, Note: "excluded pending credential-boundary fixes"},
-	)
 	return m
 }
 
@@ -126,8 +123,8 @@ func TestGolden(t *testing.T) {
 func TestArgvIsNotEchoed(t *testing.T) {
 	fx := fixture{
 		Policy:          policy.Policy{Mode: policy.ModeEnforcing},
-		Connection:      explain.Connection{Known: true, Runtimes: []string{"gateway_typed"}},
-		EnabledRuntimes: []string{"gateway_typed"},
+		Connection:      explain.Connection{Known: true, Runtimes: []string{"gateway"}},
+		EnabledRuntimes: []string{"gateway"},
 		Request: explain.Request{
 			Actor: "human-shell", Connection: "openai",
 			Argv: []string{"curl", "-H", "Authorization: Bearer sk-live-secret-value"},

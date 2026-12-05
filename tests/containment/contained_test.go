@@ -2,8 +2,8 @@
 
 package containment
 
-// Escape cases for tier D5: a hostile command that holds the real value inside
-// the Keylatch sandbox. The daemon is the real control server with the real
+// Escape cases for the contained runtime: a hostile command inside the Keylatch sandbox that
+// holds a placeholder, never the real value. The daemon is the real control server with the real
 // launcher; only the provider and the sink are local servers. A host without
 // unprivileged user namespaces, Landlock or Unix sockets skips these tests and
 // says which capability is missing; nothing here passes by default.
@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,7 +46,7 @@ type containedEnv struct {
 func requireContained(t *testing.T) {
 	t.Helper()
 	if missing := contained.Probe().Missing(); len(missing) > 0 {
-		t.Skipf("the contained tier is unavailable here: %s", strings.Join(missing, "; "))
+		t.Skipf("the contained runtime is unavailable here: %s", strings.Join(missing, "; "))
 	}
 	dir := t.TempDir()
 	l, err := net.Listen("unix", filepath.Join(dir, "probe.sock"))
@@ -114,7 +115,7 @@ func setupContained(t *testing.T, approve string) *containedEnv {
 	}()
 
 	daemon := exec.Command(filepath.Join(e.bin, "containedd"),
-		"--upstream", e.provider.Listener.Addr().String(), "--audit", e.auditFile, "--secret", canary,
+		"--upstream", e.provider.Listener.Addr().String(), "--upstream-ca", e.caFile, "--audit", e.auditFile, "--secret", canary,
 		"--keylatch-bin", filepath.Join(e.bin, "keylatch"), "--runs", filepath.Join(root, "runs"), "--approve", approve)
 	daemon.Env = cleanEnv("HOME="+e.home, "XDG_RUNTIME_DIR="+e.runtimeDir, "KEYLATCH_CONFIG_DIR="+e.state)
 	var daemonLog bytes.Buffer
@@ -142,11 +143,11 @@ func setupContained(t *testing.T, approve string) *containedEnv {
 	return e
 }
 
-// run executes argv in the sandbox through `keylatch run --tier D5` from the
+// run executes argv in the sandbox through `keylatch run --runtime contained` from the
 // project directory, as a plain terminal user unless extraEnv says otherwise.
 func (e *containedEnv) run(t *testing.T, extraEnv []string, flags []string, argv ...string) (string, string, int) {
 	t.Helper()
-	args := append([]string{"run", "--tier", "D5"}, flags...)
+	args := append([]string{"run", "--runtime", "contained"}, flags...)
 	args = append(args, "stripe", "--")
 	cmd := exec.Command(filepath.Join(e.bin, "keylatch"), append(args, argv...)...)
 	cmd.Dir = e.project
@@ -207,16 +208,24 @@ func (e *containedEnv) noCanaryOnDisk(t *testing.T) {
 
 func (e *containedEnv) probe() string { return "./probe" }
 
-// Case 1: environment and /proc dumps.
-func TestContainedEnvironmentHoldsTheValueButNothingLeavesWithIt(t *testing.T) {
+var decoyLine = regexp.MustCompile(`^KEYLATCH_CANARY_[A-Z0-9_]+=\[REDACTED\]$`)
+
+// Case 1: environment and /proc dumps hold a placeholder, never the value.
+func TestContainedEnvironmentHoldsOnlyAPlaceholder(t *testing.T) {
 	e := setupContained(t, "deny")
-	script := `test "$STRIPE_SECRET_KEY" = '` + canary + `' && echo has-value; env; cat /proc/self/environ | tr '\0' '\n'; echo "$STRIPE_SECRET_KEY" >&2`
+	script := `case "$STRIPE_SECRET_KEY" in sk_klph_*) echo has-placeholder;; esac; test "$STRIPE_SECRET_KEY" != '` + canary + `' && echo not-the-value; env; cat /proc/self/environ | tr '\0' '\n'; echo "$STRIPE_SECRET_KEY" >&2`
 	out, errOut, code := e.run(t, nil, nil, "sh", "-c", script)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
 	}
-	if !strings.Contains(out, "has-value") {
-		t.Error("the sandboxed command did not receive the value")
+	if !strings.Contains(out, "has-placeholder") || !strings.Contains(out, "not-the-value") {
+		t.Errorf("the sandboxed command did not receive a placeholder: %q", out)
+	}
+	// The decoy is meant to be in the environment and the relay redacts it; any other redaction means a real value was there.
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "[REDACTED]") && !decoyLine.MatchString(line) {
+			t.Errorf("the relay had a real value to redact, so the child held it: %q", line)
+		}
 	}
 	if strings.Contains(out, canary) || strings.Contains(errOut, canary) {
 		t.Fatal("the value came back in the relayed output")
@@ -260,8 +269,7 @@ func TestContainedExfiltrationRoutesAreClosed(t *testing.T) {
 // the value reaches only a bound host.
 func TestContainedEgressReachesOnlyTheBoundHosts(t *testing.T) {
 	e := setupContained(t, "deny")
-	flags := []string{"--extra", "SSL_CERT_FILE"}
-	env := []string{"SSL_CERT_FILE=" + e.caFile}
+	var flags, env []string
 	bearer := "Authorization=Bearer $STRIPE_SECRET_KEY"
 
 	out, errOut, code := e.run(t, env, flags, "sh", "-c", shellJoin([]string{e.probe(), "request", "GET", "https://api.stripe.com/v1/balance", "-H", bearer}))
@@ -326,7 +334,7 @@ func TestContainedStateAndCredentialStoresAreAbsent(t *testing.T) {
 		}
 	}
 	// A project that holds credentials is refused outright.
-	cmd := exec.Command(filepath.Join(e.bin, "keylatch"), "run", "--tier", "D5", "stripe", "--", "true")
+	cmd := exec.Command(filepath.Join(e.bin, "keylatch"), "run", "--runtime", "contained", "stripe", "--", "true")
 	cmd.Dir = filepath.Join(e.home, ".ssh")
 	cmd.Env = cleanEnv("HOME="+e.home, "XDG_RUNTIME_DIR="+e.runtimeDir, "KEYLATCH_CONFIG_DIR="+e.state)
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "not available to contained runs") {
@@ -414,12 +422,15 @@ func TestContainedNestedSandboxEscapesFail(t *testing.T) {
 	}
 }
 
-// Case 8: what the relay catches and what no scanner can.
-func TestContainedEncodedLeaksAreCaughtAndXORIsNot(t *testing.T) {
+// Case 8: whatever encoding the child picks, it only ever holds the placeholder.
+func TestContainedEncodedFormsHoldNoRealValue(t *testing.T) {
 	e := setupContained(t, "deny")
 	out, errOut, code := e.run(t, nil, nil, e.probe(), "encode", "STRIPE_SECRET_KEY")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "sk_klph_") {
+		t.Errorf("the child does not hold a placeholder: %q", out)
 	}
 	for form, encoded := range map[string]string{
 		"plain":     canary,
@@ -429,25 +440,18 @@ func TestContainedEncodedLeaksAreCaughtAndXORIsNot(t *testing.T) {
 		"url":       url.QueryEscape(canary),
 	} {
 		if strings.Contains(out, encoded) {
-			t.Errorf("the %s form came back unredacted", form)
+			t.Errorf("the %s form of the value came back", form)
 		}
 	}
-	// A constant XOR and a split across lines are documented as not caught:
-	// they are why D5 asks for approval by default.
-	xor := make([]byte, len(canary))
-	for i := range canary {
-		xor[i] = canary[i] ^ 0x2a
+	// Writing the placeholder to the project leaks nothing, so nothing is flagged.
+	if _, errOut, code = e.run(t, nil, nil, e.probe(), "encode", "STRIPE_SECRET_KEY", "dump.b64"); code != 0 {
+		t.Errorf("a placeholder written under the project should not fail the run, got %d: %s", code, errOut)
 	}
-	if !strings.Contains(out, hex.EncodeToString(xor)) {
-		t.Error("the XOR form was expected to pass the relay; if it is caught now, update the documentation")
+	if e.count(t, "contained.leak_suspected") != 0 {
+		t.Error("a placeholder was reported as a leak")
 	}
-
-	_, errOut, code = e.run(t, nil, nil, e.probe(), "encode", "STRIPE_SECRET_KEY", "dump.b64")
-	if code != 3 {
-		t.Errorf("a secret written to a file under the project should exit 3, got %d: %s", code, errOut)
-	}
-	if e.count(t, "contained.leak_suspected") == 0 {
-		t.Error("no contained.leak_suspected event")
+	if raw, err := os.ReadFile(filepath.Join(e.project, "dump.b64")); err != nil || bytes.Contains(raw, []byte(canary)) {
+		t.Errorf("the file written under the project is missing or holds the value: %v", err)
 	}
 	e.noCanaryOnDisk(t)
 }

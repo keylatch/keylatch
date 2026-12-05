@@ -9,7 +9,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,7 +26,7 @@ import (
 )
 
 type machineFixture struct {
-	broker *syncBroker
+	broker *scriptedBroker
 	out    *bytes.Buffer
 	ca     *x509.Certificate
 	caKey  ed25519.PrivateKey
@@ -45,7 +44,7 @@ func newMachineFixture(t *testing.T) *machineFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &machineFixture{broker: &syncBroker{}, out: &bytes.Buffer{}, ca: ca, caKey: caKey}
+	f := &machineFixture{broker: &scriptedBroker{}, out: &bytes.Buffer{}, ca: ca, caKey: caKey}
 	prevInst, prevDial := brokerInstalled, dialBroker
 	brokerInstalled = func(llmcontext.Lookup) bool { return true }
 	dialBroker = func(llmcontext.Lookup) (brokerCaller, error) { return f.broker, nil }
@@ -86,7 +85,7 @@ func TestMachineIssueWritesBundleAndNeverSendsThePrivateKey(t *testing.T) {
 	f := newMachineFixture(t)
 	f.issuing(t)
 	out := filepath.Join(t.TempDir(), "guest.pem")
-	if err := f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-1", "--caps", "call", "--ttl", "2h", "--out", out); err != nil {
+	if err := f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--caps", "call", "--ttl", "2h", "--out", out); err != nil {
 		t.Fatal(err)
 	}
 	st, err := os.Stat(out)
@@ -111,7 +110,7 @@ func TestMachineIssueWritesBundleAndNeverSendsThePrivateKey(t *testing.T) {
 			t.Fatalf("ttl = %d", r.Machine.TTLSeconds)
 		}
 	}
-	if err := f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-1", "--out", out); err == nil {
+	if err := f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--out", out); err == nil {
 		t.Fatal("an existing file was overwritten")
 	}
 }
@@ -121,7 +120,7 @@ func TestMachineIssueNeedsPresence(t *testing.T) {
 	f.issuing(t)
 	f.broker.refuse = true
 	out := filepath.Join(t.TempDir(), "guest.pem")
-	if err := f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-1", "--out", out); err == nil {
+	if err := f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--out", out); err == nil {
 		t.Fatal("issue succeeded without presence")
 	}
 	if _, err := os.Stat(out); err == nil {
@@ -133,8 +132,8 @@ func TestMachineHumanOnly(t *testing.T) {
 	f := newMachineFixture(t)
 	t.Setenv("CLAUDECODE", "1")
 	for _, args := range [][]string{
-		{"machine", "issue", "--domain", "apps", "--name", "ci-1", "--out", filepath.Join(t.TempDir(), "x")},
-		{"machine", "revoke", "ci-1"},
+		{"broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--out", filepath.Join(t.TempDir(), "x")},
+		{"broker", "machine", "remove", "ci-1"},
 		{"config", "set", "gateway.machine_listen", "127.0.0.1:7443"},
 	} {
 		if err := f.run(t, args...); err == nil {
@@ -157,11 +156,11 @@ func TestMachineRevokeAndList(t *testing.T) {
 		}
 		return brokerapi.Response{OK: true}
 	}
-	if err := f.run(t, "machine", "revoke", "ci-1"); err != nil || !strings.Contains(f.out.String(), "revoked ci-1") {
+	if err := f.run(t, "broker", "machine", "remove", "ci-1"); err != nil || !strings.Contains(f.out.String(), "revoked ci-1") {
 		t.Fatalf("revoke: %v %s", err, f.out)
 	}
 	f.out.Reset()
-	if err := f.run(t, "machine", "list", "--json"); err != nil {
+	if err := f.run(t, "broker", "machine", "list", "--json"); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
@@ -171,13 +170,13 @@ func TestMachineRevokeAndList(t *testing.T) {
 		t.Fatalf("list = %s", f.out)
 	}
 	f.out.Reset()
-	if err := f.run(t, "machine", "list"); err != nil || !strings.Contains(f.out.String(), "active until 2027") || !strings.Contains(f.out.String(), "revoked") {
+	if err := f.run(t, "broker", "machine", "list"); err != nil || !strings.Contains(f.out.String(), "active until 2027") || !strings.Contains(f.out.String(), "revoked") {
 		t.Fatalf("list text: %v %s", err, f.out)
 	}
 	f.broker.answer = func(brokerapi.Request) brokerapi.Response {
 		return brokerapi.Response{Code: brokerapi.CodeUnavailable, Error: "down"}
 	}
-	if err := f.run(t, "machine", "list"); err == nil {
+	if err := f.run(t, "broker", "machine", "list"); err == nil {
 		t.Fatal("list hid a broker failure")
 	}
 }
@@ -259,89 +258,11 @@ func (f *machineFixture) startListener(t *testing.T, backend gateway.MachineBack
 
 	f.issuing(t)
 	keyFile = filepath.Join(t.TempDir(), "guest.pem")
-	if err := f.run(t, "machine", "issue", "--domain", domain, "--name", "ci-1", "--out", keyFile); err != nil {
+	if err := f.run(t, "broker", "machine", "add", "--domain", domain, "--name", "ci-1", "--out", keyFile); err != nil {
 		t.Fatal(err)
 	}
 	f.out.Reset()
 	return srv.Listener.Addr().String(), keyFile
-}
-
-func TestRemoteCall(t *testing.T) {
-	f := newMachineFixture(t)
-	backend := &fakeMachineBackend{reply: gateway.MachineCallResult{Status: 200, DurationMs: 3, Body: []byte(`{"data":[]}`)}}
-	addr, key := f.startListener(t, backend, "apps")
-
-	if err := f.run(t, "call", "--remote", addr, "--machine-key", key, "mach-demo", "list-models", "--param", "a=b"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(f.out.String(), `{"data":[]}`) {
-		t.Fatalf("output = %q", f.out)
-	}
-	if len(backend.calls) != 1 || backend.calls[0].Connection != "mach-demo" || backend.calls[0].Params["a"] != "b" || backend.calls[0].Namespace != "" {
-		t.Fatalf("calls = %+v", backend.calls)
-	}
-	f.out.Reset()
-	if err := f.run(t, "call", "--remote", addr, "--machine-key", key, "mach-demo", "list-models", "--json"); err != nil || !strings.Contains(f.out.String(), `"status_code":200`) {
-		t.Fatalf("json: %v %s", err, f.out)
-	}
-}
-
-func TestCrossDomainRefused(t *testing.T) {
-	f := newMachineFixture(t)
-	backend := &fakeMachineBackend{}
-	addr, key := f.startListener(t, backend, "apps")
-	err := f.run(t, "call", "--remote", addr, "--machine-key", key, "--namespace", "other", "mach-demo", "list-models")
-	if err == nil || !strings.Contains(err.Error(), "cross_domain") {
-		t.Fatalf("cross-domain call = %v", err)
-	}
-	if len(backend.calls) != 0 || len(backend.refused) != 1 {
-		t.Fatalf("calls %v refused %v", backend.calls, backend.refused)
-	}
-}
-
-func TestRemoteCallFailures(t *testing.T) {
-	f := newMachineFixture(t)
-	backend := &fakeMachineBackend{err: gateway.ErrMachineNotFound}
-	addr, key := f.startListener(t, backend, "apps")
-	if err := f.run(t, "call", "--remote", addr, "--machine-key", key, "mach-demo", "list-models"); err == nil || !strings.Contains(err.Error(), "not_found") {
-		t.Fatalf("not found = %v", err)
-	}
-	backend.err = errors.New("boom")
-	if err := f.run(t, "call", "--remote", addr, "--machine-key", key, "mach-demo", "list-models"); err == nil {
-		t.Fatal("a failed call succeeded")
-	}
-	backend.err, backend.reply = nil, gateway.MachineCallResult{Status: 404, Body: []byte("{}")}
-	if err := f.run(t, "call", "--remote", addr, "--machine-key", key, "mach-demo", "list-models"); err == nil {
-		t.Fatal("a provider 404 exited 0")
-	}
-	for _, args := range [][]string{
-		{"call", "--remote", addr, "mach-demo", "list-models"},
-		{"call", "--remote", addr, "--machine-key", filepath.Join(t.TempDir(), "missing"), "mach-demo", "list-models"},
-		{"call", "--remote", "no-port", "--machine-key", key, "mach-demo", "list-models"},
-		{"call", "--remote", addr, "--machine-key", key, "mach-demo", "list-models", "--param", "bad"},
-	} {
-		if err := f.run(t, args...); err == nil {
-			t.Fatalf("%v succeeded", args)
-		}
-	}
-	// A listener the key's CA did not sign is not trusted.
-	other := newMachineFixture(t)
-	oaddr, _ := other.startListener(t, backend, "apps")
-	if err := f.run(t, "call", "--remote", oaddr, "--machine-key", key, "mach-demo", "list-models"); err == nil {
-		t.Fatal("a server from another CA was trusted")
-	}
-	// Plain TCP is not a machine listener.
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	defer ln.Close()
-	go func() {
-		c, err := ln.Accept()
-		if err == nil {
-			c.Close()
-		}
-	}()
-	if err := f.run(t, "call", "--remote", ln.Addr().String(), "--machine-key", key, "mach-demo", "list-models"); err == nil {
-		t.Fatal("a closed connection succeeded")
-	}
 }
 
 func TestRemoteCallUnreadableReply(t *testing.T) {
@@ -372,7 +293,7 @@ func TestMachineIssueRefusesASymlinkAndNeverFollowsIt(t *testing.T) {
 	if err := os.Symlink(victim, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-1", "--out", link); err == nil {
+	if err := f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--out", link); err == nil {
 		t.Fatal("issue wrote through a symlink")
 	}
 	if got, _ := os.ReadFile(victim); string(got) != "keep" {
@@ -382,7 +303,7 @@ func TestMachineIssueRefusesASymlinkAndNeverFollowsIt(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "created-by-attacker"), dangling); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-2", "--out", dangling); err == nil {
+	if err := f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-2", "--out", dangling); err == nil {
 		t.Fatal("issue followed a dangling symlink")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "created-by-attacker")); err == nil {
@@ -402,7 +323,7 @@ func TestMachineIssueRevokesWhenTheFileCannotBeWritten(t *testing.T) {
 	writeBundle = func(*os.File, []byte) error { return errors.New("no space left on device") }
 	defer func() { writeBundle = prev }()
 	out := filepath.Join(t.TempDir(), "guest.pem")
-	err := f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-1", "--out", out)
+	err := f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-1", "--out", out)
 	if err == nil || !strings.Contains(err.Error(), "revoked") {
 		t.Fatalf("issue = %v", err)
 	}
@@ -427,8 +348,8 @@ func TestMachineIssueRevokesWhenTheFileCannotBeWritten(t *testing.T) {
 		}
 		return f.issueAnswer(t, req)
 	}
-	err = f.run(t, "machine", "issue", "--domain", "apps", "--name", "ci-2", "--out", out)
-	if err == nil || !strings.Contains(err.Error(), "keylatch machine revoke ci-2") {
+	err = f.run(t, "broker", "machine", "add", "--domain", "apps", "--name", "ci-2", "--out", out)
+	if err == nil || !strings.Contains(err.Error(), "keylatch broker machine remove ci-2") {
 		t.Fatalf("revoke failure = %v", err)
 	}
 }

@@ -1,6 +1,5 @@
 ---
 title: Audit Log Architecture
-since: 1.0.0
 ---
 
 # Audit Log Architecture
@@ -90,6 +89,19 @@ no file can be written at all, `Log` returns `audit.ErrUnavailable` and every
 audited secret access through the broker and the vault is refused until the
 log can be opened again. `keylatch doctor` reports this as `audit.writable`.
 
+### Durability
+
+Each event is written to the log file before the request's response is sent, so
+a crash of the process never loses an event. The fsync follows within 100 ms or
+64 events, whichever comes first, so a power cut can lose the events written in
+the last 100 ms. Rotation and shutdown fsync first. If a write or an fsync
+fails, the log stays failed: every later event is refused with
+`audit.ErrUnavailable` and the operations that must be audited answer `503`.
+A failed write can leave an incomplete last line. When the log is next opened,
+those bytes are appended to `audit.log.torn` beside the log and the log is cut
+back to its last complete line, so the chain continues and nothing is dropped
+unseen.
+
 ### Chain key
 
 The chain MAC key is derived from `HKDF(secret, audit-salt, "keylatch/audit/v1")`,
@@ -119,10 +131,9 @@ cannot be opened loses the event but never undoes the action. `release` is
 reserved for a verb that hands a stored value to a caller; none exists.
 
 Audit is required, not best-effort. The broker and the vault refuse any
-operation that carries no audit emitter. `keylatch gateway up`, `keylatch set`
-and `keylatch list --raw` open the audit log first and exit with a security
-error when it cannot be opened, for example before the keyring exists; run
-`keylatch bootstrap --backend <op|bw>`.
+operation that carries no audit emitter. `keylatch gateway up` and `keylatch connection add`
+open the audit log first and exit with a security error when it cannot be opened, for example before the keyring exists; run
+`keylatch setup --headless --backend <op|bw>`.
 
 ### Cross-File Chain Invariant
 
@@ -141,6 +152,38 @@ continuity must:
 4. Assert that (2) == (3).
 5. Compute `VerifyChain(new_file)` — verify the internal chain of the new file.
 
+### Pruning and the prune checkpoint
+
+`keylatch audit export --prune` (and the daemon's daily sweep) removes the
+oldest lines of the live log. Only a prefix is removed and the kept lines are
+not rewritten, so the first kept line's `prev_hmac` still equals the chain hash
+of the last removed line. A line Prune cannot decode ends the prefix: it is
+kept, with everything after it.
+
+Before the shorter log replaces the old one, Prune writes `audit.log.pruned`
+(mode 0600, replaced atomically): the sequence number and chain hash of the
+last removed line, a MAC over both under the chain MAC key with its own label
+(`keylatch/audit/prune-checkpoint/v1`), and the point the log satisfied before
+(`previous`). `VerifyChain` accepts a first line with `seq > 1` only when the
+checkpoint authenticates, its `seq + 1` equals the first line's `seq` and its
+hash equals the first line's `prev_hmac`. Without a matching checkpoint the
+rule stays: seq 1 and a zero `prev_hmac`. `keylatch audit verify` reports
+`starts_after_prune: seq N`. The checkpoint moves with the log when it is
+rotated or retired (`audit.log.1.pruned`).
+
+Why this adds no forgery power: whoever can forge the checkpoint MAC holds the
+chain MAC key and can already forge chain lines. Deleting lines from the middle
+still breaks the chain. Deleting the head without a checkpoint still fails. A
+saved checkpoint cannot hide a later deletion of more head lines, because the
+first line's `seq` and `prev_hmac` would no longer match it. Deleting the tail
+is what `audit verify --anchor` detects, unchanged; an anchor taken before a
+prune names a line the prune removed, so it is not found afterwards.
+
+Crash order: the checkpoint is written first, then the log is swapped. A crash
+between the two leaves the old log, which still starts at the point `previous`
+names (or at seq 1), and verification accepts it; running Prune again finishes
+the job.
+
 ### Why Sentinel Events Instead of a Header
 
 Log entries are line-oriented and append-only. There is no structured file header
@@ -156,7 +199,7 @@ lines themselves.
   OR it may be a `rotation-continued` sentinel with `prev_file_hmac` in `Extra`.
 - `VerifyChain` verifies the intra-file chain from line 1 → last line.
 - Cross-file verification is the responsibility of the auditor tool
-  (`keylatch audit --verify-chain` checks the current file only).
+  (`keylatch audit verify` checks the current file only).
 
 ### Test Coverage
 
@@ -177,7 +220,7 @@ verifies the full rotation protocol:
 - **Size**: 32 bytes (256 bits), randomly generated on bootstrap
 - **Purpose**: HMAC key for chain integrity headers
 
-The salt is generated once during `keylatch bootstrap` and never rotated. It is NOT the DEK — it does not decrypt event bodies.
+The salt is generated once during `keylatch setup` and never rotated. It is NOT the DEK — it does not decrypt event bodies.
 
 ---
 

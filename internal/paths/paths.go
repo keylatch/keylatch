@@ -203,7 +203,7 @@ func KeyringDir(env Lookup) string {
 }
 
 // SessionTicketKey returns the path to the key that signs the session
-// tickets `keylatch launch` issues. It has no override: the key's location is
+// tickets `keylatch run --agent` issues. It has no override: the key's location is
 // not something a caller's environment may choose.
 func SessionTicketKey(env Lookup) string {
 	return filepath.Join(KeyringDir(env), "session-ticket.key")
@@ -315,6 +315,12 @@ func GatewayLog(env Lookup) string {
 	return filepath.Join(GatewayDir(env), "gateway.log")
 }
 
+// GatewayBudgets returns the directory where the gateway keeps its request
+// budget counters, so a restart does not forget them.
+func GatewayBudgets(env Lookup) string {
+	return filepath.Join(GatewayDir(env), "budgets")
+}
+
 // GatewayTokens returns the path to the gateway tokens JSON file.
 // Override: KEYLATCH_GATEWAY_TOKENS
 func GatewayTokens(env Lookup) string {
@@ -342,7 +348,8 @@ func ApprovalsDir(env Lookup) string {
 	return filepath.Join(ConfigDir(env), "approvals")
 }
 
-// Sessions returns the path to the sessions file (not yet wired up).
+// Sessions returns the path to the sessions file. It is a protected path for
+// the agent guard; no command writes it.
 // Override: KEYLATCH_SESSIONS_PATH
 func Sessions(env Lookup) string {
 	if v := env("KEYLATCH_SESSIONS_PATH"); v != "" {
@@ -378,6 +385,9 @@ func ControlSocket(env Lookup) string {
 	if v := env("KEYLATCH_SOCKET"); v != "" {
 		return v
 	}
+	if pipe := defaultControlPipe(env); pipe != "" {
+		return pipe
+	}
 	if xdg := env("XDG_RUNTIME_DIR"); xdg != "" {
 		return filepath.Join(xdg, "keylatch", "keylatchd.sock")
 	}
@@ -406,16 +416,6 @@ func BrokerAdopted(env Lookup) string {
 // daemon.
 func KeyOperations(env Lookup) string {
 	return filepath.Join(ConfigDir(env), "key-operations.json")
-}
-
-// SSHAgentSocket returns the path of the ssh-agent endpoint served by keylatchd.
-// Override: KEYLATCH_SSH_AGENT_SOCKET
-// Default: ssh-agent.sock next to the control socket.
-func SSHAgentSocket(env Lookup) string {
-	if v := env("KEYLATCH_SSH_AGENT_SOCKET"); v != "" {
-		return v
-	}
-	return filepath.Join(filepath.Dir(ControlSocket(env)), "ssh-agent.sock")
 }
 
 // UnsafeMode is returned by AssertSafeModes when the file or directory has

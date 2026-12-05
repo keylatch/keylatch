@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api } from '../lib/api'
-import { ApiError } from '../lib/api'
-import { safeInvoke, safeRelaunch } from '../lib/tauri'
+import { errorMessage } from '../lib/errors'
+import { Loading, ErrorState, EmptyState } from '../components/state'
+import { safeRelaunch } from '../lib/tauri'
+import { useSession } from '../lib/session'
 import { useSaveStatus } from '@/stores/saveStatus'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -49,6 +51,8 @@ export const DEFAULT_APPROVAL_TTL_S = 60
  * - "Approval TTL" — configurable timeout for auto-deny (server-validated).
  */
 export function Settings() {
+  // A demo server mounts no backend routes, so the backend section is not offered there.
+  const showBackend = !useSession().demo
   const { setSaving, setSaved, setError, reset } = useSaveStatus()
 
   const [clearInput, setClearInput] = useState('')
@@ -61,6 +65,8 @@ export function Settings() {
   const [approvalTtlMax, setApprovalTtlMax] = useState<number>(3600)
   const [ttlLoading, setTtlLoading] = useState(true)
   const [ttlError, setTtlError] = useState<string | null>(null)
+  const [settingsError, setSettingsError] = useState<unknown>(null)
+  const [settingsAttempt, setSettingsAttempt] = useState(0)
 
   // Advanced mode toggle.
   const [advancedMode, setAdvancedMode] = useState(false)
@@ -83,11 +89,11 @@ export function Settings() {
   // Credential backend.
   const [backends, setBackends] = useState<BackendItem[]>([])
   const [backendsLoading, setBackendsLoading] = useState(true)
-  const [backendsError, setBackendsError] = useState<string | null>(null)
+  const [backendsError, setBackendsError] = useState<unknown>(null)
   const [activeBackend, setActiveBackend] = useState<string>('')
   const [pendingBackend, setPendingBackend] = useState<string | null>(null)
   const [backendSwitching, setBackendSwitching] = useState(false)
-  const [_backendDone, setBackendDone] = useState<string | null>(null)
+  const [backendDone, setBackendDone] = useState<string | null>(null)
   const [backendError, setBackendError] = useState<string | null>(null)
   const retryControllerRef = useRef<AbortController | null>(null)
 
@@ -101,28 +107,35 @@ export function Settings() {
       })
       .catch((e: unknown) => {
         if (e instanceof Error && e.name === 'AbortError') return
-        setBackendsError('Could not load backends. Check your connection and try again.')
+        setBackendsError(e)
         setBackendsLoading(false)
       })
   }, [])
 
   // Password managers availability.
-  const [pmAvailable, setPmAvailable] = useState<{ op: boolean; aws_sm: boolean; hashivault: boolean }>({
-    op: false,
-    aws_sm: false,
-    hashivault: false,
-  })
+  // null until the server has answered: a manager is never shown as missing before that.
+  const [pmAvailable, setPmAvailable] = useState<{ op: boolean; aws_sm: boolean; hashivault: boolean } | null>(null)
+  const [pmError, setPmError] = useState<unknown>(null)
+  const [pmAttempt, setPmAttempt] = useState(0)
 
   // Fetch password manager availability on mount.
   useEffect(() => {
-    api.get<{ op: boolean; aws_sm: boolean; hashivault: boolean }>('/api/password-managers')
-      .then(setPmAvailable)
-      .catch(() => {})
-  }, [])
+    const controller = new AbortController()
+    setPmError(null)
+    api.get<{ op: boolean; aws_sm: boolean; hashivault: boolean }>('/api/password-managers', { signal: controller.signal })
+      .then((data) => { if (!controller.signal.aborted) setPmAvailable(data) })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        setPmError(err)
+      })
+    return () => controller.abort()
+  }, [pmAttempt])
 
   // Load current settings from server on mount.
   useEffect(() => {
     let cancelled = false
+    setTtlLoading(true)
+    setSettingsError(null)
     api.get<SettingsResponse>('/api/settings')
       .then((data) => {
         if (!cancelled) {
@@ -136,20 +149,21 @@ export function Settings() {
           setTtlLoading(false)
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!cancelled) {
+          setSettingsError(err)
           setTtlLoading(false)
         }
       })
     return () => { cancelled = true }
-  }, [])
+  }, [settingsAttempt])
 
   // Load backends list on mount.
   useEffect(() => {
     const controller = new AbortController()
-    fetchBackends(controller.signal)
+    if (showBackend) fetchBackends(controller.signal)
     return () => { controller.abort() }
-  }, [fetchBackends])
+  }, [fetchBackends, showBackend])
 
   // Once backends load, set activeBackend to first available if not set or if stale.
   useEffect(() => {
@@ -170,19 +184,13 @@ export function Settings() {
     setBackendSwitching(true)
     setSaving()
     try {
-      const result = await safeInvoke<{ ok: boolean; error?: string }>('bootstrap', { backend: target })
-      if (!result.ok) {
-        setBackendError(result.error ?? 'Migration failed')
-        setError()
-        reset()
-        return
-      }
+      await api.put('/api/backend', { backend: target })
       setActiveBackend(target)
       setBackendDone(backends.find((b) => b.name === target)?.display_name ?? target)
       setSaved()
       await safeRelaunch()
     } catch (e) {
-      setBackendError(e instanceof Error ? e.message : 'Migration failed')
+      setBackendError(errorMessage(e, 'Could not switch the backend'))
       setError()
       reset()
     } finally {
@@ -199,8 +207,7 @@ export function Settings() {
       setClearInput('')
       setClearStatus('done')
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to clear connections'
-      setClearError(msg)
+      setClearError(errorMessage(err, 'Failed to clear connections'))
       setClearStatus('idle')
     }
   }
@@ -217,8 +224,7 @@ export function Settings() {
       setSaved()
       setTimeout(() => reset(), 2500)
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Failed to save TTL'
-      setTtlError(msg)
+      setTtlError(errorMessage(err, 'Failed to save TTL'))
       setError()
     }
   }
@@ -235,8 +241,7 @@ export function Settings() {
       setTimeout(() => reset(), 2500)
     } catch (err) {
       setOperatingMode(previous)
-      const msg = err instanceof ApiError ? err.message : 'Failed to save operating mode'
-      setOperatingModeError(msg)
+      setOperatingModeError(errorMessage(err, 'Failed to save operating mode'))
       setError()
     }
   }
@@ -253,8 +258,7 @@ export function Settings() {
       setTimeout(() => reset(), 2500)
     } catch (err) {
       setExperimental(!enabled)
-      const msg = err instanceof ApiError ? err.message : 'Failed to save experimental setting'
-      setExperimentalError(msg)
+      setExperimentalError(errorMessage(err, 'Failed to save experimental setting'))
       setError()
     } finally {
       setExperimentalLoading(false)
@@ -273,8 +277,7 @@ export function Settings() {
       setTimeout(() => reset(), 2500)
     } catch (err) {
       setApprovalPolicy(previous)
-      const msg = err instanceof ApiError ? err.message : 'Failed to save approval policy'
-      setApprovalPolicyError(msg)
+      setApprovalPolicyError(errorMessage(err, 'Failed to save approval policy'))
       setError()
     }
   }
@@ -299,12 +302,24 @@ export function Settings() {
     } catch (err) {
       setAdvancedMode(!enabled)
       if (revertMode) setOperatingMode(operatingMode)
-      const msg = err instanceof ApiError ? err.message : 'Failed to save advanced mode'
-      setAdvancedError(msg)
+      setAdvancedError(errorMessage(err, 'Failed to save advanced mode'))
       setError()
     } finally {
       setAdvancedLoading(false)
     }
+  }
+
+  if (ttlLoading || settingsError !== null) {
+    return (
+      <div className="space-y-6">
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">Settings</h1>
+        {ttlLoading ? (
+          <Loading label="Loading settings" />
+        ) : (
+          <ErrorState error={settingsError} what="Could not load the settings" onRetry={() => setSettingsAttempt((n) => n + 1)} />
+        )}
+      </div>
+    )
   }
 
   return (
@@ -470,31 +485,34 @@ export function Settings() {
       {/* ── Advanced-only sections ─────────────────────────────────────────── */}
 
       {/* Credential backend */}
-      {advancedMode && (
+      {advancedMode && showBackend && (
         <>
           <Card>
             <CardHeader className="pb-4">
               <CardTitle className="text-base">Credential backend</CardTitle>
               <CardDescription>
-                Where Keylatch stores your vault key. Switching migrates your key and automatically restarts.
+                Where Keylatch stores your vault key. Switching migrates your key; restart Keylatch afterwards to use it.
               </CardDescription>
             </CardHeader>
             <CardContent className="pb-4 pt-0 space-y-2">
-              {backendsLoading && (
-                <p role="status" aria-live="polite" className="text-sm text-muted-foreground">Loading…</p>
-              )}
-              {backendsError && !backendsLoading && (
-                <div className="space-y-2">
-                  <p className="text-sm text-destructive" role="alert">{backendsError}</p>
-                  <Button type="button" variant="outline" size="sm" onClick={() => {
+              {backendsLoading && <Loading label="Loading the credential backends" inline />}
+              {backendsError !== null && !backendsLoading && (
+                <ErrorState
+                  error={backendsError}
+                  what="Could not load the credential backends"
+                  compact
+                  onRetry={() => {
                     retryControllerRef.current?.abort()
                     const c = new AbortController()
                     retryControllerRef.current = c
                     fetchBackends(c.signal)
-                  }}>Retry</Button>
-                </div>
+                  }}
+                />
               )}
-              {!backendsLoading && !backendsError && backends.map((b) => {
+              {!backendsLoading && backendsError === null && backends.length === 0 && (
+                <EmptyState title="No credential backends" description="This build offers no vault backend." />
+              )}
+              {!backendsLoading && backendsError === null && backends.map((b) => {
                 const isCurrent = b.name === activeBackend
                 return (
                   <div
@@ -542,8 +560,14 @@ export function Settings() {
               {backendSwitching && (
                 <div className="flex items-center gap-2 pt-1 text-sm text-muted-foreground" role="status" aria-live="polite">
                   <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary shrink-0" />
-                  Migrating vault key… Keylatch will restart shortly.
+                  Migrating vault key…
                 </div>
+              )}
+
+              {backendDone && (
+                <p className="text-sm text-foreground" role="status">
+                  Your vault key now uses {backendDone}. Restart Keylatch to finish the switch.
+                </p>
               )}
 
               {backendError && (
@@ -563,7 +587,7 @@ export function Settings() {
                   </DialogHeader>
                   <p className="text-sm text-muted-foreground">
                     Your vault key will be migrated locally to <strong className="text-foreground">{target?.display_name}</strong>. This operation is local-only — no data is uploaded or sent to any cloud service.
-                    Keylatch will restart automatically once migration completes.
+                    Restart Keylatch once migration completes.
                   </p>
                   <div className="flex justify-end gap-2 pt-2">
                     <Button variant="outline" onClick={() => setPendingBackend(null)}>Cancel</Button>
@@ -586,7 +610,11 @@ export function Settings() {
             </CardDescription>
           </CardHeader>
           <CardContent className="pb-4 pt-0">
-            <div className="divide-y divide-border">
+            {pmError !== null && (
+              <ErrorState error={pmError} what="Could not check the password managers" compact onRetry={() => setPmAttempt((n) => n + 1)} />
+            )}
+            {pmError === null && pmAvailable === null && <Loading label="Checking the password managers" inline />}
+            {pmAvailable !== null && <div className="divide-y divide-border">
               {[
                 { key: 'op' as const, label: '1Password', hint: 'brew install 1password-cli', scheme: 'op://' },
                 { key: 'aws_sm' as const, label: 'AWS Secrets Manager', hint: 'brew install awscli', scheme: 'aws-sm://' },
@@ -605,7 +633,7 @@ export function Settings() {
                   )}
                 </div>
               ))}
-            </div>
+            </div>}
           </CardContent>
         </Card>
       )}

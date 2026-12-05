@@ -1,7 +1,8 @@
 name: mint-smoke
 
-# Mints a contents:read token for one test repository with a freshly built
-# keylatch and checks the JSON shape and the scope. It needs a GitHub App
+# Runs gh through keylatchd with a minted contents:read token for one test
+# repository, using a freshly built keylatch, and checks the scope and that the
+# child holds only a placeholder. It needs a GitHub App
 # installed on that repository only; without the MINT_SMOKE_* secrets the run
 # ends with a notice and no failure.
 on:
@@ -40,7 +41,9 @@ jobs:
           cache: true
       - name: build
         if: steps.gate.outputs.run == 'true'
-        run: go build -o "$RUNNER_TEMP/keylatch" ./cmd/keylatch
+        run: |
+          go build -o "$RUNNER_TEMP/keylatch" ./cmd/keylatch
+          go build -o "$RUNNER_TEMP/keylatchd" ./cmd/keylatchd
       - name: mint and check the scope
         if: steps.gate.outputs.run == 'true'
         env:
@@ -48,4 +51,4 @@ jobs:
           MINT_SMOKE_INSTALLATION_ID: ${{ secrets.MINT_SMOKE_INSTALLATION_ID }}
           MINT_SMOKE_PRIVATE_KEY: ${{ secrets.MINT_SMOKE_PRIVATE_KEY }}
           MINT_SMOKE_REPO: ${{ secrets.MINT_SMOKE_REPO }}
-        run: bash scripts/mint-smoke.sh "$RUNNER_TEMP/keylatch"
+        run: bash scripts/mint-smoke.sh "$RUNNER_TEMP/keylatch" "$RUNNER_TEMP/keylatchd"

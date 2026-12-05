@@ -2,7 +2,7 @@
 
 ## Overview
 
-The keylatch token broker is the component that mediates short-lived credential
+The token broker is the component that mediates short-lived credential
 exchanges between LLM sessions (actors) and registered provider strategies
 (OAuth, AWS STS, GitHub App, etc.). It runs entirely in-process — there is no
 separate broker daemon or socket.
@@ -74,9 +74,9 @@ func NewBrokerHandle(b *BrokerImpl) BrokerHandle {
 
 `inProcessHandle` delegates directly to the live `BrokerImpl`. Used by:
 
-- `keylatch broker status` — lists live cache entries.
-- `keylatch broker dry-run` — simulates an exchange without mutating the cache.
-- `keylatch broker revoke` — evicts a cache entry and emits an audit event.
+- `keylatch broker status` — lists live cache entries when the process holds the cache.
+- `keylatch policy check` — simulates an exchange without mutating the cache.
+- `keylatch policy deny` — evicts a cache entry and emits an audit event.
 
 ### Out-of-process handle
 
@@ -89,8 +89,9 @@ Use the gateway process (keylatch gateway up) to exchange or revoke tokens,
 or run this command from within the same process that constructed the broker.
 ```
 
-CLI commands surface this as exit code 2 (`SecurityBlock`) so callers can
-detect it programmatically.
+`policy deny` and other commands that act on the cache surface this as exit code 2
+(`SecurityBlock`) so callers can detect it. `broker status` instead prints the
+broker mode and daemon state and exits 0, since a CLI never holds the cache.
 
 ## Split-brain: internal/broker vs internal/gateway/broker
 
@@ -112,8 +113,9 @@ in-process broker.
 
 1. Verifies the provider has a registered strategy.
 2. Derives scopes from the `command` string (first binary name → `provider.binary`).
-3. Runs a policy check (currently always `allow`; future phases will consult the
-   policy engine).
+3. Reports a policy decision of `not_evaluated` (`PolicyNotEvaluated`) with the
+   reason `policy not evaluated`. The policy engine is not consulted, so the
+   report never claims `allow` and does not reflect your policy files.
 4. Emits a `broker.dry_run_requested` audit event.
 5. Returns a `DryRunResult` — no cache mutation, no provider call.
 

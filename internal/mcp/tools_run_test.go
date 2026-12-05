@@ -96,8 +96,8 @@ func shellProvider(t *testing.T, slug string, entries ...string) (string, string
 		SecretFields:           []registry.SecretField{{Name: "api_key", Required: true, Sensitive: true}},
 		AllowedCommandPrefixes: entries,
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 		Redaction:    []registry.RedactionRule{{Pattern: `leak-[0-9]+`, Replacement: "****"}},
 		TestStrategy: registry.TestStrategy{Kind: "http_get", Endpoint: "https://example.com/health", Expect: registry.TestExpectation{StatusCode: 200}},
@@ -188,7 +188,7 @@ func TestMCPExactAllowlist(t *testing.T) {
 func TestMCPRunUsesEnforce(t *testing.T) {
 	provider, _ := shellProvider(t, "mcp-run-dispatch", "sh ")
 	d := &stubDispatcher{
-		receipt: runner.RuntimeReceipt{Runtime: "gateway_typed", ExitCode: 3},
+		receipt: runner.RuntimeReceipt{Runtime: "gateway", ExitCode: 3},
 		stdout:  "out leak-12345",
 		stderr:  "err",
 	}
@@ -206,7 +206,7 @@ func TestMCPRunUsesEnforce(t *testing.T) {
 	var result map[string]any
 	require.NoError(t, json.Unmarshal([]byte(text), &result))
 	receipt := result["receipt"].(map[string]any)
-	assert.Equal(t, "gateway_typed", receipt["runtime"])
+	assert.Equal(t, "gateway", receipt["runtime"])
 	assert.Equal(t, float64(3), receipt["exit_code"])
 	assert.Equal(t, "prod/"+provider+"/myaccount", receipt["connection"])
 	assert.Equal(t, "out ****", result["stdout"], "template redaction applies to the output")
@@ -229,7 +229,7 @@ func TestMCPRunUsesEnforce(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// End to end through the real DispatchRunner and the gateway_typed driver.
+// End to end through the real DispatchRunner and the gateway driver.
 // ---------------------------------------------------------------------------
 
 type fakeGateway struct{}
@@ -254,12 +254,12 @@ func realDispatcher(t *testing.T, em audit.Emitter) runner.DispatchRunner {
 	return runner.DispatchRunner{
 		Audit: em,
 		Drivers: map[string]runner.Driver{
-			string(runtime.RuntimeGatewayTyped): runner.NewGatewayTypedDriver(fakeGateway{}, make([]byte, 32), filepath.Join(t.TempDir(), "tokens.json")),
+			string(runtime.RuntimeGateway): runner.NewGatewayDriver(fakeGateway{}, make([]byte, 32), filepath.Join(t.TempDir(), "tokens.json")),
 		},
 	}
 }
 
-// A permitted run goes through the gateway_typed runtime with exactly one
+// A permitted run goes through the gateway runtime with exactly one
 // audit event, and the child sees no backend credential.
 func TestMCPRunAudited(t *testing.T) {
 	provider, sh := shellProvider(t, "mcp-run-audited", "sh ")
@@ -272,14 +272,14 @@ func TestMCPRunAudited(t *testing.T) {
 
 	var result map[string]any
 	require.NoError(t, json.Unmarshal([]byte(text), &result))
-	assert.Equal(t, "gateway_typed", result["receipt"].(map[string]any)["runtime"])
+	assert.Equal(t, "gateway", result["receipt"].(map[string]any)["runtime"])
 	assert.Contains(t, result["stdout"], "ran")
 
 	require.Len(t, em.events, 1, "one audit event per run")
 	ev := em.events[0]
 	assert.Equal(t, audit.ActionRun, ev.Action)
 	assert.Equal(t, "agent", ev.Extra["caller_kind"])
-	assert.Equal(t, "gateway_typed", ev.Extra["runtime"])
+	assert.Equal(t, "gateway", ev.Extra["runtime"])
 	assert.Equal(t, provider, ev.Extra["connection"])
 }
 

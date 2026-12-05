@@ -122,7 +122,7 @@ func TestDoctorGuardCurrent(t *testing.T) {
 	checks = run()
 	assert.True(t, checks["guard.installed"].OK)
 	assert.False(t, checks["guard.current"].OK)
-	assert.Equal(t, "Run `keylatch install-guard claude-code --upgrade` to replace it.", checks["guard.current"].Fix)
+	assert.Equal(t, "Run `keylatch setup agent claude-code --upgrade` to replace it.", checks["guard.current"].Fix)
 
 	// A guard whose binary is gone fails the same check.
 	missing := filepath.ToSlash(filepath.Join(home, "gone", "keylatch"))

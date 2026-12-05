@@ -38,6 +38,10 @@ func validProof() trust.PresenceProof {
 	}
 }
 
+type okVerifier struct{}
+
+func (okVerifier) VerifyPresenceProof(context.Context, trust.PresenceProof) error { return nil }
+
 func TestCreate_Read_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	alice, alicePriv := newTestMember(t, "alice")
@@ -67,7 +71,7 @@ func TestCreate_Read_RoundTrip(t *testing.T) {
 	// Update recipient HMAC to match.
 	s.Recipients[0].MemberIDHMAC = alice.HMAC
 
-	got, err := sharedsecret.Read(ctx, s, aliceWithPriv, validProof())
+	got, err := sharedsecret.Read(ctx, s, aliceWithPriv, validProof(), okVerifier{})
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -87,7 +91,7 @@ func TestRead_LLMSessionBlocked(t *testing.T) {
 	aliceWithPriv := alice
 	aliceWithPriv.AgePublicKey = alicePriv
 
-	_, err = sharedsecret.Read(ctx, s, aliceWithPriv, validProof())
+	_, err = sharedsecret.Read(ctx, s, aliceWithPriv, validProof(), okVerifier{})
 	if err != sharedsecret.ErrLLMSessionBlocked {
 		t.Errorf("Read in LLM session: got %v, want ErrLLMSessionBlocked", err)
 	}
@@ -105,7 +109,7 @@ func TestRead_HardwarePresenceRequired(t *testing.T) {
 	aliceWithPriv.AgePublicKey = alicePriv
 
 	emptyProof := trust.PresenceProof{}
-	_, err = sharedsecret.Read(ctx, s, aliceWithPriv, emptyProof)
+	_, err = sharedsecret.Read(ctx, s, aliceWithPriv, emptyProof, okVerifier{})
 	if err != sharedsecret.ErrHardwarePresenceRequired {
 		t.Errorf("Read without proof: got %v, want ErrHardwarePresenceRequired", err)
 	}
@@ -143,7 +147,7 @@ func TestRotateWithPlaintext_ExcludesRemovedMember(t *testing.T) {
 	// Alice can still read.
 	aliceWithPriv := alice
 	aliceWithPriv.AgePublicKey = alicePriv
-	got, err := sharedsecret.Read(ctx, rotated, aliceWithPriv, validProof())
+	got, err := sharedsecret.Read(ctx, rotated, aliceWithPriv, validProof(), okVerifier{})
 	if err != nil {
 		t.Fatalf("Read after rotation: %v", err)
 	}
@@ -169,7 +173,7 @@ func TestAGEStrictFail_CorruptedCiphertext(t *testing.T) {
 	aliceWithPriv := alice
 	aliceWithPriv.AgePublicKey = alicePriv
 
-	_, err = sharedsecret.Read(ctx, s, aliceWithPriv, validProof())
+	_, err = sharedsecret.Read(ctx, s, aliceWithPriv, validProof(), okVerifier{})
 	if err == nil {
 		t.Fatal("expected error for corrupted ciphertext, got nil")
 	}

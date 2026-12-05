@@ -54,10 +54,8 @@ func TestRunServesTheConfiguredListener(t *testing.T) {
 		Identify: func(control.Conn) (*Identity, error) {
 			return &Identity{UID: 1000, PID: 1, Start: "1", pin: noPin{}}, nil
 		},
-		Presence:    approvingPresence{},
-		Helpers:     NewHelperHub(),
-		HelperAdmit: func(context.Context, control.Peer) error { return nil },
-		Out:         out,
+		Presence: approvingPresence{},
+		Out:      out,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

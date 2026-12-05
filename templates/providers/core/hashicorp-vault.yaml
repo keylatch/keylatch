@@ -1,7 +1,7 @@
 provider: hashicorp-vault
 display_name: HashiCorp Vault dynamic secrets
 category: cloud
-description: "Vault dynamic secrets (database, AWS and similar engines). keylatch run --runtime minted reads one lease, gives the command its credentials and revokes the lease when the command exits; the Vault token stays in Keylatch."
+description: "Vault dynamic secrets (database, AWS and similar engines), read under a lease and revoked when done. Unavailable: the command uses these credentials itself, over database protocols that are not HTTP or to sign AWS requests, so Keylatch cannot swap them in."
 docs_url: https://developer.hashicorp.com/vault/docs/concepts/lease
 docs:
   credentials_url: https://developer.hashicorp.com/vault/docs/auth/token
@@ -25,11 +25,11 @@ storage_path_tpl: "{{.Namespace}}/cloud/hashicorp-vault/{{.Account}}"
 trust_level: 2
 
 runtime_support:
-  preferred: minted
-  supported:
-    - minted
-  runtime_reason: "The command receives the credentials of one lease read from the path in the connection's mint.vault policy. The lease is at most an hour long and is revoked when the command exits; the Vault token never reaches the command."
+  preferred: placeholder
+  runtime_reason: "Unavailable. Vault dynamic secrets are database credentials used over non-HTTP protocols, or AWS keys the command signs requests with; the placeholder runtime cannot keep either out of the command."
   gateway_supported: false
+
+unavailable: "Vault dynamic secrets are database credentials used over non-HTTP protocols, or AWS keys the command signs requests with, so Keylatch cannot keep them out of the command."
 
 minted_fields:
   - username

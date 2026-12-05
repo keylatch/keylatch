@@ -8,18 +8,19 @@ import _ "embed"
 //go:embed connection-policy.schema.json
 var ConnectionPolicy []byte
 
-// Sync is the JSON Schema of keylatch.sync.yaml.
-//
-//go:embed sync.schema.json
-var Sync []byte
-
-// MigrateMap is the JSON Schema of the map 'keylatch migrate inventory' reads.
+// MigrateMap is the JSON Schema of the map 'keylatch setup vault --to' reads.
 //
 //go:embed migrate-map.schema.json
 var MigrateMap []byte
 
-// MigratePlan is the JSON Schema of the plan 'keylatch migrate inventory'
-// prints and 'keylatch migrate import' reads.
+// MigratePlan is the JSON Schema of the plan 'keylatch setup vault --to'
+// prints and 'keylatch setup vault --to' reads.
 //
 //go:embed migrate-plan.schema.json
 var MigratePlan []byte
+
+// GatewayApply is the JSON Schema of the desired-state file 'keylatch gateway
+// apply' reads and 'keylatch gateway status --json' writes.
+//
+//go:embed gateway-apply.schema.json
+var GatewayApply []byte

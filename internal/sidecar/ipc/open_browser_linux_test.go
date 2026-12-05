@@ -39,7 +39,7 @@ func gdWaitFile(t *testing.T, path string) string {
 
 func TestOpenSystemBrowser_LaunchesOnlyValidatedURL(t *testing.T) {
 	h := openSystemBrowserHandler()
-	for _, u := range []string{"https://keylatch.example/approvals/1?x=y", "keylatch://approvals/abc"} {
+	for _, u := range []string{"https://keylatch.example/approvals/1?x=y", "https://keylatch.dev/docs"} {
 		out := gdFakeOpener(t)
 		res, err := h(context.Background(), map[string]any{"url": u}, nil)
 		if err != nil {
@@ -57,7 +57,7 @@ func TestOpenSystemBrowser_LaunchesOnlyValidatedURL(t *testing.T) {
 func TestOpenSystemBrowser_RejectedSchemeNeverLaunches(t *testing.T) {
 	out := gdFakeOpener(t)
 	h := openSystemBrowserHandler()
-	for _, u := range []string{"file:///etc/shadow", "HTTP://x", "-https://x", "data:text/html,x"} {
+	for _, u := range []string{"file:///etc/shadow", "keylatch://approvals/abc", "HTTP://x", "-https://x", "data:text/html,x"} {
 		if _, err := h(context.Background(), map[string]any{"url": u}, nil); err == nil {
 			t.Errorf("%q must be rejected", u)
 		}

@@ -68,6 +68,16 @@ func IdentityKEK(identity, salt []byte) (KEK, error) {
 	return &ageEnvKEK{wrappingKey: wrappingKey, salt: salt}, nil
 }
 
+// Zero wipes the derived wrapping key.
+func (k *ageEnvKEK) Zero() { zero(k.wrappingKey) }
+
+// ZeroKEK wipes the key material of a KEK that holds any; the KEK is unusable afterwards.
+func ZeroKEK(k KEK) {
+	if z, ok := k.(interface{ Zero() }); ok {
+		z.Zero()
+	}
+}
+
 func readIdentityFile(identityPath string) ([]byte, error) {
 	if identityPath == "" {
 		return nil, fmt.Errorf("%w: identity path is empty", ErrKEKUnavailable)

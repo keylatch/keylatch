@@ -30,6 +30,13 @@ type BWConfig struct {
 	// OrganizationID is the organization whose collections hold the items
 	// when namespaces are mapped. Optional.
 	OrganizationID string `mapstructure:"organization_id"`
+
+	// ClientIDFile, ClientSecretFile and PasswordFile name the secret files of
+	// a headless login (see headless.go). Optional; the KEYLATCH_BW_*_FILE
+	// variables fill the ones not set here.
+	ClientIDFile     string `mapstructure:"client_id_file"`
+	ClientSecretFile string `mapstructure:"client_secret_file"`
+	PasswordFile     string `mapstructure:"password_file"`
 }
 
 func init() {
@@ -76,5 +83,10 @@ func bwFactory(_ context.Context, cfg backend.BackendConfig) (backend.Backend, e
 		Bin:            typed.Bin,
 		Runner:         kexec.DefaultRunner,
 		Env:            envFn,
+		Headless: Headless{
+			ClientIDFile:     typed.ClientIDFile,
+			ClientSecretFile: typed.ClientSecretFile,
+			PasswordFile:     typed.PasswordFile,
+		},
 	})
 }

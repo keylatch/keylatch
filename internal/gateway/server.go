@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -91,7 +92,18 @@ type ServerOptions struct {
 	PolicyPath string
 	// MaxBody is the largest request body inspected and forwarded; larger
 	// bodies are rejected. Zero means DefaultMaxBody.
-	MaxBody           int64
+	MaxBody int64
+	// StreamIdleTimeout ends a streamed response (SSE, newline-delimited or
+	// chunked JSON) that has had no upstream bytes for this long. Zero means
+	// DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
+	// StreamMaxBytes is the most a streamed response may carry, after
+	// decoding; the per-response size limit of buffered responses does not
+	// apply to streams. Zero means DefaultStreamMaxBytes.
+	StreamMaxBytes int64
+	// StreamMaxDuration is the longest a streamed response may stay open. Zero
+	// means DefaultStreamMaxDuration.
+	StreamMaxDuration time.Duration
 	SigningKey        []byte // 32-byte; unwrapped from the KEK-wrapped gateway signing key
 	AuditLogger       *audit.Logger
 	NoAudit           bool // credential reads proceed with AuditLogger nil; set only for a gateway a human started
@@ -112,6 +124,12 @@ type ServerOptions struct {
 	// Budget enforces per-actor budget limits on gateway requests. When nil,
 	// no budget enforcement is applied.
 	Budget budget.BudgetCounter
+
+	// DefaultBudgets are operator-wide request budgets, each counted per actor
+	// across every connection, beside the budgets the policy's rules carry.
+	// Either kind makes the gateway keep persistent counters under
+	// paths.GatewayBudgets(Env) unless Budget is set.
+	DefaultBudgets []policy.RequestBudget
 
 	// AllowSources restricts callers to these source prefixes, checked against
 	// the TCP peer address before any other processing. Empty allows every
@@ -142,6 +160,8 @@ type Server struct {
 	defaultHTTPClient *http.Client
 	// budget enforces per-actor limits; nil → no enforcement.
 	budget budget.BudgetCounter
+	// budgetCloser flushes the counter the gateway opened itself.
+	budgetCloser io.Closer
 	// actorHashKey is the domain-separated key for HMAC'ing actor IDs in
 	// budget denial receipts (derived from SigningKey, never the raw key).
 	actorHashKey []byte
@@ -301,6 +321,11 @@ func New(opts ServerOptions) (*Server, error) {
 		}
 	}
 
+	counter, budgetCloser, err := openBudget(opts, loadedPolicy)
+	if err != nil {
+		return nil, err
+	}
+
 	b := staticbroker.New()
 
 	// Build per-provider HTTP client pool (gap P1).
@@ -334,7 +359,8 @@ func New(opts ServerOptions) (*Server, error) {
 		vault:             opts.Vault,
 		httpClients:       httpClients,
 		defaultHTTPClient: defaultClient,
-		budget:            opts.Budget,
+		budget:            counter,
+		budgetCloser:      budgetCloser,
 		actorHashKey:      budget.DeriveActorHashKey(opts.SigningKey),
 		policy:            loadedPolicy,
 		enforcer:          enforcer,
@@ -369,6 +395,7 @@ func New(opts ServerOptions) (*Server, error) {
 	proxy := http.Handler(http.HandlerFunc(s.gatewayHandler))
 	proxy = hostOverrideBlockerMiddleware(proxy, allowedHosts)
 	proxy = authBlockerMiddleware(proxy, false /* allowSelfAuth */, opts.MaxBody)
+	proxy = s.auditReadyMiddleware(proxy)
 	mux.Handle("/", proxy)
 	if opts.GitHubMint != nil {
 		mux.HandleFunc("POST "+MintGitHubPath, s.mintGitHubHandler)
@@ -427,9 +454,10 @@ func (s *Server) Serve(ctx context.Context) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return s.httpSrv.Shutdown(shutdownCtx)
+		err := s.httpSrv.Shutdown(shutdownCtx)
+		return errors.Join(err, s.closeBudget())
 	case err := <-errCh:
-		return err
+		return errors.Join(err, s.closeBudget())
 	}
 }
 
@@ -441,7 +469,16 @@ func (s *Server) Stop() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return s.httpSrv.Shutdown(ctx)
+	return errors.Join(s.httpSrv.Shutdown(ctx), s.closeBudget())
+}
+
+// closeBudget flushes and releases the budget counter the server opened. The
+// counter outlives the HTTP server's last request, so it closes after it.
+func (s *Server) closeBudget() error {
+	if s.budgetCloser == nil {
+		return nil
+	}
+	return s.budgetCloser.Close()
 }
 
 // Routes returns all compiled routes.
@@ -492,7 +529,7 @@ func isLoopbackBind(addr string) bool {
 
 // reserveApprovalPaths answers 404 for every path under the former approval
 // routes, in any letter case, before routing, so none of them reaches the
-// proxy. Approval decisions are made only by `keylatch approve` and `deny`
+// proxy. Approval decisions are made only by `keylatch policy approvals` and `deny`
 // on a human's terminal.
 func reserveApprovalPaths(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

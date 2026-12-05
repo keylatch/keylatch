@@ -28,11 +28,3 @@ func newToolResultError(msg string) *sdkmcp.CallToolResult {
 func newToolResultErrorf(format string, args ...any) *sdkmcp.CallToolResult {
 	return newToolResultError(fmt.Sprintf(format, args...))
 }
-
-// newTextContent wraps a string in a *TextContent Content value.
-// Mirrors mark3labs's mcpgo.NewTextContent(s).
-//
-//nolint:unused // planned: used by MCP tool handlers when JSON result types are unified
-func newTextContent(text string) sdkmcp.Content {
-	return &sdkmcp.TextContent{Text: text}
-}

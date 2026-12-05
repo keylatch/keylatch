@@ -17,10 +17,14 @@ import (
 // currentVersion is the schema version this code understands.
 const currentVersion = 1
 
+// SchemaVersion is the config schema version this build reads and writes. It
+// is the value of the file's "version" key.
+const SchemaVersion = currentVersion
+
 // Config is the on-disk shape of ~/.keylatch/config.json.
 // Every field is non-secret. Secret values live in the backend, never here.
 type Config struct {
-	Version          int    `json:"version"`            // schema version, currently 1
+	Version          int    `json:"version"`            // schema version, currently 1; a file without it reads as the current one
 	Backend          string `json:"backend"`            // "file" | "keychain" | "op" | "bw"
 	DataDir          string `json:"data_dir,omitempty"` // file backend root; default ~/.keylatch/vault
 	DefaultNamespace string `json:"default_namespace"`  // e.g. "default" or "personal"
@@ -36,7 +40,7 @@ type Config struct {
 	Mode   string            `json:"mode,omitempty"`   // operating mode (standard/canary/custom)
 	Custom *CustomModeConfig `json:"custom,omitempty"` // custom mode feature overrides
 
-	// AllowUnverifiedSession lets `keylatch get` and `keylatch run` in
+	// AllowUnverifiedSession lets `keylatch run` in
 	// raw-credential runtime modes expose a raw provider credential. Gateway
 	// and proxy modes never do. Default: false (fail closed).
 	AllowUnverifiedSession bool `json:"allow_unverified_session,omitempty"`
@@ -55,7 +59,7 @@ type Config struct {
 	// op, opconnect, vault, awssm, gcpsm, azurekv, doppler, infisical, bws, sops.
 	Backends map[string]BackendCredentials `json:"backends,omitempty"`
 
-	// CI holds the workload identities `keylatch ci exchange` accepts. Only
+	// CI holds the workload identities `keylatch setup ci` accepts. Only
 	// the operator's default config file is consulted for it.
 	CI *CIConfig `json:"ci,omitempty"`
 }
@@ -137,8 +141,13 @@ type GitHubProxyPolicy struct {
 	Listen string `json:"listen"`
 	// Host is the GitHub flavour: github.com (default), SUBDOMAIN.ghe.com, or
 	// a GitHub Enterprise Server hostname.
-	Host          string                     `json:"host,omitempty"`
-	Installations []GitHubInstallationPolicy `json:"installations"`
+	Host string `json:"host,omitempty"`
+	// AllowPrivateHost lets Host, a GitHub Enterprise Server hostname named
+	// here, resolve to a private (RFC 1918 or unique-local) address. Loopback,
+	// link-local and metadata addresses stay refused. It is refused for
+	// github.com and SUBDOMAIN.ghe.com.
+	AllowPrivateHost bool                       `json:"allow_private_host,omitempty"`
+	Installations    []GitHubInstallationPolicy `json:"installations"`
 }
 
 // GitHubInstallationPolicy limits the one installation token minted for an
@@ -158,7 +167,7 @@ type GitHubInstallationPolicy struct {
 	AllowAdminPermissions bool `json:"allow_admin_permissions,omitempty"`
 }
 
-// MintPolicy governs `keylatch mint` for a connection.
+// MintPolicy governs `keylatch run` for a connection.
 type MintPolicy struct {
 	GitHubApp *GitHubAppMintPolicy `json:"github_app,omitempty"`
 	AWS       *AWSMintPolicy       `json:"aws,omitempty"`
@@ -208,6 +217,12 @@ type AzureMintPolicy struct {
 	// ID picks the lifetime itself, between 60 and 90 minutes by default, so
 	// a token that outlives the limit is refused. Zero means 3600.
 	MaxTTL int `json:"max_ttl,omitempty"`
+	// APIHosts are the hosts a placeholder session may send the token to
+	// (host[:443], a leading "*." allowed; no IP, local or single-label names,
+	// no wildcard over a public suffix). For a known public-cloud Resource it
+	// may only narrow that service's hosts, and without it they are all of
+	// them; any other resource needs it.
+	APIHosts []string `json:"api_hosts,omitempty"`
 }
 
 // OAuthMintPolicy limits the access tokens minted from a stored refresh token.
@@ -221,6 +236,11 @@ type OAuthMintPolicy struct {
 	// MaxTTL is the longest token lifetime accepted in seconds, 1–5400. The
 	// provider picks the lifetime, so a longer token is refused. Zero means 3600.
 	MaxTTL int `json:"max_ttl,omitempty"`
+	// APIHosts are the hosts a placeholder session may send the token to
+	// (host[:443], a leading "*." allowed; no IP, local or single-label names,
+	// no wildcard over a public suffix). A placeholder session needs at least
+	// one.
+	APIHosts []string `json:"api_hosts,omitempty"`
 }
 
 // AWSMintPolicy limits the STS sessions an AWS connection may mint for a
@@ -271,13 +291,22 @@ type CustomModeConfig struct {
 // BackendCredentials says where a remote backend's credential comes from.
 // The credential itself never appears in the config.
 type BackendCredentials struct {
-	// CredentialRef names the credential stored by `keylatch backend login`,
+	// CredentialRef names the credential stored by `keylatch setup vault`,
 	// wrapped by the KEK. It is read before anything in the environment.
 	CredentialRef string `json:"credential_ref,omitempty"`
 	// AllowEnvCredentials accepts credentials from environment variables
 	// when no credential_ref is set. doctor warns while it is on.
 	AllowEnvCredentials bool `json:"allow_env_credentials,omitempty"`
+	// AmbientCredentials lets a cloud backend (awssm, gcpsm, azurekv) use its
+	// SDK's own credential chain (instance or workload identity, SSO, a
+	// profile) when no static credential is configured. Off by default, so a
+	// credential Keylatch does not know about is never picked up silently.
+	// Only the config file sets it.
+	AmbientCredentials bool `json:"ambient_credentials,omitempty"`
 }
+
+// AmbientCredentialBackendIDs are the backends that accept AmbientCredentials.
+var AmbientCredentialBackendIDs = []string{"awssm", "gcpsm", "azurekv"}
 
 // RemoteBackendIDs are the backends that authenticate with a credential and so
 // take BackendCredentials.
@@ -292,6 +321,9 @@ func validateBackends(m map[string]BackendCredentials) error {
 	for id, b := range m {
 		if !slices.Contains(RemoteBackendIDs, id) {
 			return fmt.Errorf("backends.%s: not a backend that takes credentials (one of %s)", id, strings.Join(RemoteBackendIDs, ", "))
+		}
+		if b.AmbientCredentials && !slices.Contains(AmbientCredentialBackendIDs, id) {
+			return fmt.Errorf("backends.%s.ambient_credentials: only %s take it", id, strings.Join(AmbientCredentialBackendIDs, ", "))
 		}
 		if b.CredentialRef != "" && !ValidCredentialRef(b.CredentialRef) {
 			return fmt.Errorf("backends.%s.credential_ref %q: use 1-64 letters, digits, '.', '_' or '-'", id, b.CredentialRef)
@@ -337,6 +369,11 @@ type GatewayServiceConfig struct {
 	AllowAnySource bool     `json:"allow_any_source,omitempty"`
 	// GitHubMint is the github-app connection POST /mint/github is served from.
 	GitHubMint string `json:"github_mint,omitempty"`
+	// ProxyStaticToken says whether the GitHub proxy still accepts the static
+	// proxy-token file as a caller credential, next to a gateway session token
+	// with the github.proxy capability. Unset: accepted only while the file
+	// exists (installs from before session tokens), with a warning at start.
+	ProxyStaticToken *bool `json:"proxy_static_token,omitempty"`
 }
 
 // OPConfig holds 1Password-specific settings.
@@ -372,7 +409,7 @@ type BWConfig struct {
 	// (for example "Work/infra"). A namespace that is not listed is refused.
 	// It needs OrganizationID and replaces Folder and Collection.
 	Namespaces map[string]string `json:"namespaces,omitempty"`
-	// SessionTTL is how long `keylatch bw unlock` keeps a session, as a Go
+	// SessionTTL is how long `keylatch setup vault bitwarden` keeps a session, as a Go
 	// duration (default 1h, at most 8h).
 	SessionTTL string `json:"session_ttl,omitempty"`
 	Bin        string `json:"bin"`
@@ -479,8 +516,14 @@ type VersionMismatch struct {
 }
 
 func (e *VersionMismatch) Error() string {
-	return fmt.Sprintf("config version mismatch: got %d, want %d", e.Got, e.Want)
+	if e.Got > e.Want {
+		return fmt.Sprintf("config version %d was written by a newer keylatch than this one (it reads version %d): upgrade keylatch to read this config", e.Got, e.Want)
+	}
+	return fmt.Sprintf("config version %d is not supported (this keylatch reads version %d)", e.Got, e.Want)
 }
+
+// Newer reports whether the file was written by a newer keylatch.
+func (e *VersionMismatch) Newer() bool { return e.Got > e.Want }
 
 // migrations maps a source schema version to the function that upgrades a
 // Config from that version to the next one. Currently empty: v1 is the only
@@ -527,7 +570,10 @@ func Default() Config {
 }
 
 // Load reads and parses the config file at path. Unknown fields are rejected.
-// Returns *VersionMismatch if version != 1.
+// A file without a version reads as the current version. The version is read
+// before the strict decode, so a file from a newer keylatch that has fields
+// this build does not know is reported as newer, not as malformed. Returns
+// *VersionMismatch if the version is not the current one.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -546,12 +592,22 @@ func Load(path string) (Config, error) {
 // distinction to avoid silently resetting a config it was merely unable to
 // open.
 func LoadBytes(path string, data []byte) (Config, error) {
+	var probe struct {
+		Version *int `json:"version"`
+	}
+	if json.Unmarshal(data, &probe) == nil && probe.Version != nil && *probe.Version > currentVersion {
+		return Config{}, &VersionMismatch{Got: *probe.Version, Want: currentVersion}
+	}
+
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
 	var c Config
 	if err := dec.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	if probe.Version == nil {
+		c.Version = currentVersion
 	}
 
 	if c.Version != currentVersion {

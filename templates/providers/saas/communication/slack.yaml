@@ -35,10 +35,10 @@ storage_path_tpl: "{{.Namespace}}/communication/slack/{{.Account}}"
 trust_level: 1
 
 runtime_support:
-  preferred: gateway_typed
+  sdk_routes: true
+  preferred: gateway
   supported:
-    - gateway_typed
-    - gateway_sdk
+    - gateway
 
 capabilities:
   - name: messaging.send

@@ -2,9 +2,11 @@ package connections
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
+	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
@@ -32,8 +34,12 @@ func Status(ctx context.Context, opts StatusOptions, store Store) ([]ConnectionS
 		}
 		metaPath := connectionMetaPath(ns, cat, tmpl.Provider)
 		_, _, err := store.Get(ctx, metaPath)
-		if err == nil {
+		switch {
+		case err == nil:
 			seen[connKey{category: cat, provider: tmpl.Provider}] = struct{}{}
+		case errors.Is(err, backend.ErrUnavailable):
+			// A store that cannot answer is not one without connections.
+			return nil, err
 		}
 	}
 
@@ -63,6 +69,9 @@ func Status(ctx context.Context, opts StatusOptions, store Store) ([]ConnectionS
 		if k.category == "custom" {
 			metaPath := connectionMetaPath(ns, k.category, k.provider)
 			data, _, getErr := store.Get(ctx, metaPath)
+			if errors.Is(getErr, backend.ErrUnavailable) {
+				return nil, getErr
+			}
 			if getErr != nil {
 				continue
 			}

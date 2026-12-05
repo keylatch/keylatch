@@ -103,6 +103,11 @@
       "minimum": 0,
       "maximum": 4
     },
+    "unavailable": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Why no runtime serves this provider. A template that sets it is listed and can store a credential, but run refuses it with this reason."
+    },
     "multi_account": {
       "type": "boolean"
     },
@@ -113,15 +118,16 @@
       "properties": {
         "preferred": {
           "type": "string",
-          "enum": ["gateway_typed", "gateway_sdk", "minted", "gateway_proxy"]
+          "enum": ["gateway", "placeholder", "adapter", "minted", "contained"]
         },
         "supported": {
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["gateway_typed", "gateway_sdk", "minted", "gateway_proxy"]
+            "enum": ["gateway", "placeholder", "adapter", "minted", "contained"]
           }
         },
+        "sdk_routes": { "type": "boolean" },
         "default_runtime":  { "type": "string" },
         "runtime_reason":   { "type": "string" },
         "gateway_supported":{ "type": "boolean" }
@@ -238,6 +244,19 @@
         "min_length": { "type": "integer", "minimum": 0 }
       }
     },
+    "field_placeholders": {
+      "type": "object",
+      "description": "Per secret field placeholder shape; opt_in fields get a placeholder only when a session asks for them.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "prefix":     { "type": "string" },
+          "min_length": { "type": "integer", "minimum": 0 },
+          "opt_in":     { "type": "boolean" }
+        }
+      }
+    },
     "adapter": {
       "type": "object",
       "required": ["kind", "field", "hosts"],
@@ -247,6 +266,11 @@
         "field": { "type": "string" },
         "hosts": { "type": "array", "items": { "type": "string" } }
       }
+    },
+    "allow_routes": {
+      "type": "array",
+      "description": "When set, the only provider routes a request may use while it carries the credential through a placeholder session; every other route is answered 403 route_not_allowed. Each entry is an HTTP method and a path (GET /v1/models/*); * matches within one path segment and a final ** matches the rest. deny_routes still applies.",
+      "items": { "type": "string", "pattern": "^[A-Z]+ /" }
     },
     "env_class": {
       "type": "object",

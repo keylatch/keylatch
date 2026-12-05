@@ -1,0 +1,10 @@
+# Reviewed licence exceptions.
+# Format: scope | purl-prefix | spdx-id | reason
+# scope is "source" (the repository SBOM) or "image" (the container image SBOM).
+# An exception allows one id for packages whose package URL starts with the prefix;
+# "*" allows every id (and a package that records none).
+
+image | pkg:npm/%40bitwarden/cli@ | GPL-3.0-only | `bw` is Bitwarden's separately distributed command line, copied into the image as its own executable (never linked); its licence text, source pointer and checksum ship under /licenses/bitwarden-cli
+image | pkg:deb/debian/ | * | the distroless base image's Debian system packages (glibc and its runtime), unmodified, each with its licence and copyright file under /usr/share/doc in the image; Keylatch is a separate program that runs on them
+source | pkg:golang/github.com/opencontainers/go-digest@ | CC-BY-SA-4.0 | covers the specification text in the module's documentation; the code is Apache-2.0 and the documentation is not compiled in
+source | pkg:golang/github.com/modelcontextprotocol/go-sdk@ | CC-BY-4.0 | covers documentation in the module; the code is Apache-2.0 or MIT

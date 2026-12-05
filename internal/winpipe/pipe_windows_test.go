@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -241,4 +243,217 @@ func TestCloseWriteEndsTheStream(t *testing.T) {
 	if err != nil || string(b) != "bye" {
 		t.Fatalf("stream = %q, %v", b, err)
 	}
+}
+
+func TestSingleInstanceListenerIsBusyOnceConnected(t *testing.T) {
+	name := pipeName(t)
+	l, err := ListenMax(name, openToEveryone, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	c, err := Dial(name, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if other, err := Dial(name, 200*time.Millisecond); err == nil {
+		_ = other.Close()
+		t.Fatal("a second client reached a single-instance pipe")
+	}
+	if _, err := l.Accept(); err == nil {
+		t.Fatal("a single-instance listener accepted twice")
+	}
+}
+
+// A reply the server ends with CloseWhenRead reaches a client that reads it
+// late, and the server closes as soon as the client has closed its end.
+func TestCloseWhenReadKeepsTheReplyForALateReader(t *testing.T) {
+	l, name := listen(t)
+	for i := range 50 {
+		srv := make(chan *Conn, 1)
+		go func() {
+			c, _ := l.Accept()
+			srv <- c
+		}()
+		c, err := Dial(name, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := <-srv
+		closed := make(chan time.Duration, 1)
+		go func() {
+			_, _ = s.Write([]byte("reply\n"))
+			start := time.Now()
+			_ = s.CloseWhenRead()
+			closed <- time.Since(start)
+		}()
+		if i%10 == 0 {
+			time.Sleep(200 * time.Millisecond)
+		}
+		line, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil || line != "reply\n" {
+			t.Fatalf("round %d: reply = %q, %v", i, line, err)
+		}
+		_ = c.Close()
+		if took := <-closed; took >= closeWait {
+			t.Fatalf("round %d: the server waited %v after the client closed", i, took)
+		}
+	}
+}
+
+// A client that keeps its end open does not hold the server past closeWait.
+func TestCloseWhenReadLetsGoOfAClientThatStays(t *testing.T) {
+	l, name := listen(t)
+	srv := make(chan *Conn, 1)
+	go func() {
+		c, _ := l.Accept()
+		srv <- c
+	}()
+	c, err := Dial(name, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s := <-srv
+	go func() { _, _ = io.Copy(io.Discard, c) }()
+	start := time.Now()
+	if _, err := s.Write([]byte("reply\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.CloseWhenRead()
+	if took := time.Since(start); took > closeWait+flushTimeout {
+		t.Fatalf("the server waited %v for a client that stayed", took)
+	}
+}
+
+// A server that serves each client on its own goroutine while it accepts the
+// next, as the daemons do, answers every client of a run of requests. The
+// server reports each step that fails, so a lost reply names the step.
+func TestAcceptAnswersEveryClientInTurn(t *testing.T) {
+	l, name := listen(t)
+	var mu sync.Mutex
+	var steps []string
+	report := func(i int, format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		steps = append(steps, fmt.Sprintf("conn %d: ", i)+fmt.Sprintf(format, args...))
+	}
+	go func() {
+		for i := 0; ; i++ {
+			c, err := l.Accept()
+			if err != nil {
+				report(i, "accept: %v", err)
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				br := bufio.NewReader(c)
+				_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+				if _, err := br.Peek(1); err != nil {
+					report(i, "peek: %v", err)
+					return
+				}
+				_ = c.SetReadDeadline(time.Time{})
+				if _, err := c.ClientSID(); err != nil {
+					report(i, "client account: %v", err)
+				}
+				line, err := br.ReadString('\n')
+				if err != nil {
+					report(i, "request: %q %v", line, err)
+					return
+				}
+				if _, err := c.Write([]byte("reply " + line)); err != nil {
+					report(i, "reply: %v", err)
+					return
+				}
+				if err := c.CloseWhenRead(); err != nil {
+					report(i, "close: %v", err)
+				}
+			}()
+		}
+	}()
+	for i := range 200 {
+		start := time.Now()
+		c, err := Dial(name, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		want := fmt.Sprintf("request %d\n", i)
+		_, err = c.Write([]byte(want))
+		var got string
+		if err == nil {
+			got, err = bufio.NewReader(c).ReadString('\n')
+		}
+		_ = c.Close()
+		if err != nil || got != "reply "+want {
+			mu.Lock()
+			seen := strings.Join(steps, "\n")
+			mu.Unlock()
+			t.Fatalf("request %d after %v: reply %q, %v; the server saw:\n%s", i, time.Since(start), got, err, seen)
+		}
+	}
+}
+
+// A read that is pending while its goroutine's stack grows still gets its
+// data: the kernel completes into the operation's OVERLAPPED and buffer after
+// the read call has returned, so neither may move with the stack. Each round
+// reads at a different stack depth, and deadline changes wake the read's wait
+// while it is pending, so in some round the wait grows the stack.
+func TestReadSurvivesTheStackGrowingWhileItWaits(t *testing.T) {
+	l, name := listen(t)
+	srv := make(chan *Conn, 1)
+	go func() {
+		c, _ := l.Accept()
+		srv <- c
+	}()
+	client, err := Dial(name, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	s := <-srv
+	defer s.Close()
+	for depth := range 300 {
+		got := make(chan string, 1)
+		go func() { got <- readAtDepth(s, depth) }()
+		for range 3 {
+			time.Sleep(time.Millisecond)
+			_ = s.SetReadDeadline(time.Now().Add(5 * time.Second))
+		}
+		if _, err := client.Write([]byte{byte(depth)}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-got:
+			if r != string([]byte{byte(depth)}) {
+				t.Fatalf("depth %d: read %q", depth, r)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("depth %d: the read never completed", depth)
+		}
+	}
+}
+
+// readAtDepth reads one byte into a buffer of its own after recursing depth
+// frames, and returns it or the error.
+func readAtDepth(c *Conn, depth int) string {
+	var pad [48]byte
+	if depth > 0 {
+		r := readAtDepth(c, depth-1)
+		pad[0] = r[0]
+		return r
+	}
+	var b [1]byte
+	if _, err := c.Read(b[:]); err != nil {
+		return "error: " + err.Error()
+	}
+	_ = pad
+	return string(b[:])
 }

@@ -4,7 +4,7 @@ Keylatch enforces five user-facing security properties at runtime:
 
 | # | Invariant | What it means |
 |---|-----------|---------------|
-| 1 | Agents use secrets only through brokered actions | An agent uses a secret through `run`, `call`, the gateway or `mint`, under policy and with audit, and never receives the credential. The protection differs by mode, stated below. |
+| 1 | Agents use secrets only through brokered actions | An agent uses a secret through `run`, `run --action`, the gateway or a minted credential, under policy and with audit, and never receives the credential. The protection differs by mode, stated below. |
 | 2 | Every secret use is logged | Every read, write, decrypt, and policy-check is written to the append-only HMAC-chained audit log. |
 | 3 | Revoking access is instant | Removing a grant or connection takes effect on the next request — no TTL propagation delay. |
 | 4 | Approvals expire automatically | Gateway tokens and approval JWTs have mandatory TTLs. Unlimited-TTL tokens are rejected. |
@@ -15,7 +15,7 @@ Keylatch enforces five user-facing security properties at runtime:
 | Mode | Statement |
 |------|-----------|
 | In-user (this release) | Brokered actions never hand an agent the credential, and policy denies by default. An agent running as your own user can still read files your account can read or run a modified binary, so this is defense in depth, not a boundary. See [`threat-model.md`](threat-model.md). |
-| Broker daemon (v0.11.0 and later) | Every key lives under a separate OS user. An agent reaches only connections whose policy allows its caller kind, and privileged changes need a presence proof the daemon verifies. |
+| Broker daemon | Every key lives under a separate OS user. An agent reaches only connections whose policy allows its caller kind, and privileged changes need a presence proof the daemon verifies. |
 
 ## Cross-reference: internal IDs
 
@@ -32,9 +32,9 @@ The invariants above correspond to the following internal security requirements.
 ## User-facing command reference
 
 ```
-keylatch security          — print the five invariants
+keylatch help security          — print the five invariants
 keylatch audit tail        — watch the audit log live
-keylatch audit since 1h    — review events from the past hour
+keylatch audit tail --since 1h    — review events from the past hour
 keylatch doctor            — system health check
 ```
 

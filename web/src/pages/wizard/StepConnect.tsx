@@ -1,11 +1,14 @@
 // StepConnect — provider picker + API key input + inline verification.
-import { useState, useEffect } from "react";
-import { safeInvoke as invoke } from "@/lib/tauri";
+import { useState } from "react";
+import { errorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ProviderBadge } from "@/components/ProviderBadge";
 import { api } from "@/lib/api";
+import { useRequest } from "@/lib/useRequest";
+import { Loading, ErrorState, EmptyState } from "@/components/state";
+import { StepHeading } from "./StepHeading";
 
 interface ProviderTemplate {
   slug: string;
@@ -19,36 +22,36 @@ interface StepConnectProps {
 }
 
 export function StepConnect({ backend, onSuccess }: StepConnectProps) {
-  const [providers, setProviders] = useState<ProviderTemplate[]>([]);
+  const catalog = useRequest((signal) => api.get<ProviderTemplate[]>("/v1/providers", { signal }));
+  const providers = catalog.status === "ready" ? catalog.data : [];
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<ProviderTemplate | null>(null);
   const [key, setKey] = useState("");
   const [status, setStatus] = useState<"idle" | "verifying" | "ok" | "error">("idle");
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    api.get<ProviderTemplate[]>("/v1/providers").then(setProviders).catch(() => {});
-  }, []);
-
   const connect = async () => {
     if (!selected) return;
     setStatus("verifying");
     setError("");
     try {
-      const result = await invoke<{ verified: boolean; error?: string }>(
-        "connect_provider",
-        { provider: selected.slug, key, backend }
-      );
-      if (result.verified) {
+      const result = await api.post<{ ok: boolean; error?: string }>("/v1/connect", {
+        provider: selected.slug,
+        api_key: key,
+        backend,
+      });
+      // The key has left the page; do not keep it in state.
+      setKey("");
+      if (result.ok) {
         setStatus("ok");
         onSuccess(selected.slug);
       } else {
         setStatus("error");
-        setError(result.error ?? "Verification failed");
+        setError(result.error ?? "Could not store the key");
       }
     } catch (e) {
       setStatus("error");
-      setError(String(e));
+      setError(errorMessage(e, "Could not store the key"));
     }
   };
 
@@ -64,7 +67,7 @@ export function StepConnect({ backend, onSuccess }: StepConnectProps) {
     return (
       <div className="space-y-4">
         <div>
-          <h2 className="text-xl font-semibold text-foreground">Connect a Provider</h2>
+          <StepHeading>Connect a Provider</StepHeading>
           <p className="text-sm text-muted-foreground mt-1">
             Choose a provider and enter your API key.
           </p>
@@ -93,15 +96,17 @@ export function StepConnect({ backend, onSuccess }: StepConnectProps) {
         </div>
 
         {/* Provider list */}
-        {providers.length === 0 ? (
-          <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary" />
-            Loading providers…
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-1.5" role="listbox">
+        {catalog.status === "loading" && <Loading label="Loading providers" inline />}
+        {catalog.status === "error" && (
+          <ErrorState error={catalog.error} what="Could not load the providers" onRetry={catalog.reload} />
+        )}
+        {catalog.status === "ready" && providers.length === 0 && (
+          <EmptyState title="No providers" description="This build offers no provider templates." />
+        )}
+        {catalog.status === "ready" && providers.length > 0 && (
+          <ul className="flex flex-col gap-1.5" aria-label="Providers">
             {filtered.map((p) => (
-              <li key={p.slug} role="option" aria-selected={false}>
+              <li key={p.slug}>
                 <button
                   type="button"
                   className="w-full flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5 text-left hover:bg-accent hover:border-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
@@ -119,7 +124,7 @@ export function StepConnect({ backend, onSuccess }: StepConnectProps) {
               </li>
             ))}
             {filtered.length === 0 && (
-              <p className="py-3 text-center text-sm text-muted-foreground">No providers found</p>
+              <li className="py-3 text-center text-sm text-muted-foreground">No providers found</li>
             )}
           </ul>
         )}
@@ -133,13 +138,13 @@ export function StepConnect({ backend, onSuccess }: StepConnectProps) {
       <div className="flex items-center gap-3">
         <ProviderBadge provider={selected.slug} className="h-8 w-8 text-xs" />
         <div>
-          <p className="text-sm font-semibold text-foreground">{selected.display_name}</p>
+          <StepHeading className="text-base">Connect {selected.display_name}</StepHeading>
           <p className="text-xs text-muted-foreground capitalize">{selected.category}</p>
         </div>
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="api-key-input">API Key <span className="text-destructive">*</span></Label>
+        <Label htmlFor="api-key-input">API Key <span className="text-destructive" aria-hidden="true">*</span></Label>
         <Input
           id="api-key-input"
           type="password"
@@ -147,6 +152,7 @@ export function StepConnect({ backend, onSuccess }: StepConnectProps) {
           value={key}
           onChange={(e) => { setKey(e.target.value); setStatus("idle"); }}
           autoComplete="new-password"
+          required
         />
       </div>
 

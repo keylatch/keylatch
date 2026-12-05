@@ -31,7 +31,7 @@ keylatch run --mode standard anthropic -- env
 A synthetic canary token is injected into the child process environment next to the gateway token.
 The token follows the pattern:
 
-```
+```text
 klc-canary-<provider>-<random16hex>
 ```
 

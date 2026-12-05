@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Solutions to the top 10 user issues and a KL-error-code index.
+description: Solutions to the top user issues and a KL-error-code index.
 ---
 
 # Troubleshooting
@@ -51,15 +51,15 @@ keylatch doctor  # check which backend row fails
 ### 3. LLM session block (KL-0500–0599)
 
 **Symptom:** Exit code 2 (`SecurityBlock`). Error message:
-`keylatch get is not permitted in AI agent sessions`.
+`Blocked in LLM session`.
 
-**Fix:** Use `keylatch run <connection> -- <command>` instead of
-`keylatch get`. The `run` command never exposes raw credential values to the
-calling process.
+**Fix:** Use `keylatch run <connection> -- <command>` for commands that would
+expose a raw credential value. The `run` command never exposes raw credential
+values to the calling process.
 
 If you need to debug, run the command yourself from a terminal that is not
 inside an agent session. `keylatch doctor --category environment` lists the
-signals that fired; `keylatch env` lists every recognized signal.
+signals that fired; `keylatch doctor --env` lists every recognized signal.
 
 ---
 
@@ -87,14 +87,14 @@ Or set `gateway.endpoint` in `~/.keylatch/config.json`:
 
 ---
 
-### 6. Bootstrap fails (KL-0001–0099)
+### 6. Setup fails (KL-0001–0099)
 
-**Symptom:** `bootstrap: ...` error on first run.
+**Symptom:** a `setup` error on first run.
 
 **Fix:**
 ```bash
-keylatch bootstrap --backend op --dry-run  # diagnose without making changes (or --backend bw)
-keylatch bootstrap --backend op            # repair
+keylatch doctor                                # diagnose without making changes
+keylatch setup --headless --backend op         # repair (or --backend bw)
 ```
 
 If the issue persists, check that `~/.keylatch/` is writable and that you have
@@ -104,12 +104,12 @@ network access for provider template download.
 
 ### 7. No providers registered (KL-0200–0299)
 
-**Symptom:** `no providers registered` error or empty `keylatch list` output.
+**Symptom:** `no providers registered` error or empty `keylatch connection list` output.
 
 **Fix:**
 ```bash
-keylatch bootstrap --backend op  # loads embedded provider templates
-keylatch registry reload  # reloads from all template sources
+keylatch setup --headless --backend op  # loads embedded provider templates
+# templates are read when a command starts; restart keylatchd to pick up a change
 ```
 
 ---
@@ -161,6 +161,16 @@ Read the reported rule violations and fix them in `docs/api/openapi.yaml`. See
 
 ---
 
+### 11. UI answers 421 or 403 behind a proxy, port-forward or Docker
+
+**Symptom:** the UI returns `421 misdirected request`, or a write returns `403 forbidden: cross-origin request`.
+
+**Cause:** the UI only accepts a `Host` that names its listen address (`127.0.0.1`, `localhost`, `[::1]`, the `--listen` host) and only accepts a write whose `Origin` matches that `Host`. A reverse proxy or port-forward that rewrites `Host`, or a hostname that is not the listen host, is refused.
+
+**Fix:** reach the UI by the address it listens on. For Docker, publish the port on loopback and open `http://127.0.0.1:7890`. To bind a non-loopback address, set `--listen` (or `KEYLATCH_UI_LISTEN`) and pass `--insecure-listen`; the UI serves plain HTTP, so the session cookie is sent in cleartext on that network. A wildcard bind accepts IP-literal hosts only.
+
+---
+
 ## KL-error-code index
 
 | Range | Area | Examples |
@@ -172,7 +182,7 @@ Read the reported rule violations and fix them in `docs/api/openapi.yaml`. See
 | KL-0400–0499 | Gateway | Gateway not running, token expired, SSRF blocked |
 | KL-0500–0599 | Security | LLM session block, access denied |
 | KL-0600–0699 | Audit | Audit log write failure, chain verification error |
-| KL-4100–4199 | Approvals and approver passphrase | `approve`, `deny`, `grant`, `launch`, `secret approve|reject|add`: no terminal (4105, 4123), agent session (4101, 4122), no approver passphrase set (4106, 4124), wrong passphrase (4107, 4125) |
+| KL-4100–4199 | Approvals and approver passphrase | `policy approvals`, `policy allow`, `policy deny`, `run --agent`, `connection add --custom`: no terminal (4105, 4123), agent session (4101, 4122), no approver passphrase set (4106, 4124), wrong passphrase (4107, 4125) |
 
 Error codes are stamped on structured errors returned by internal packages. Use
 `--json` to see the `code` field in machine-readable output.
@@ -182,7 +192,7 @@ Error codes are stamped on structured errors returned by internal packages. Use
 ## Getting more help
 
 ```bash
-keylatch help-topic troubleshooting  # inline CLI reference
+keylatch help troubleshooting  # inline CLI reference
 keylatch doctor --json               # full diagnostic JSON
 ```
 

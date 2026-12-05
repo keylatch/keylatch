@@ -77,12 +77,13 @@ func fileFactory(_ context.Context, cfg backend.BackendConfig) (backend.Backend,
 	// On error, fail closed with a bootstrap hint.
 	k, err := LoadKeyringKEK(krPath)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot load keyring KEK: %v — run 'keylatch bootstrap' first", backend.ErrBootstrapRequired, err)
+		return nil, fmt.Errorf("%w: cannot load keyring KEK: %v — run 'keylatch setup' first", backend.ErrBootstrapRequired, err)
 	}
 
 	kr, err := keyring.Open(krPath, k)
 	if err != nil {
-		return nil, fmt.Errorf("%w: cannot open keyring at %q: %v — run 'keylatch bootstrap' first", backend.ErrBootstrapRequired, krPath, err)
+		kek.ZeroKEK(k)
+		return nil, fmt.Errorf("%w: cannot open keyring at %q: %v — run 'keylatch setup' first", backend.ErrBootstrapRequired, krPath, err)
 	}
 
 	return OpenWithKeyring(Options{Dir: typed.DataDir}, kr)
@@ -109,7 +110,7 @@ func LoadKeyringKEK(krPath string) (kek.KEK, error) {
 
 	switch kekType {
 	case "keychain":
-		return kek.KeychainKEK("keylatch-vault-kek")
+		return kek.KeychainKEK()
 	case "passphrase":
 		// The passphrase is read from a terminal and nowhere else: not from
 		// a file, a pipe or the environment, which anything that can run
@@ -134,7 +135,7 @@ func LoadKeyringKEK(krPath string) (kek.KEK, error) {
 		secureVaultIdentity(vi, os.Stderr)
 		return vi.KEK(kf.Salt)
 	default:
-		return nil, fmt.Errorf("unsupported KEK type %q: run 'keylatch bootstrap' to re-initialize", kekType)
+		return nil, fmt.Errorf("unsupported KEK type %q: run 'keylatch setup' to re-initialize", kekType)
 	}
 }
 
@@ -165,7 +166,7 @@ func secureVaultIdentity(vi kek.VaultIdentity, warn io.Writer) {
 	}
 	if err != nil {
 		plaintextIdentityWarned.Do(func() {
-			fmt.Fprintf(warn, "keylatch: WARNING: the vault key is stored in plaintext at %s and could not be moved into an OS keyring (%v). Any process running as your user can decrypt the vault offline. Run `keylatch doctor` for details, then `keylatch keys rewrap --to keystore` or `--to passphrase` from a terminal.\n", vi.Path, err)
+			fmt.Fprintf(warn, "keylatch: WARNING: the vault key is stored in plaintext at %s and could not be moved into an OS keyring (%v). Any process running as your user can decrypt the vault offline. Run `keylatch doctor` for details, then `keylatch config keys rotate --to keystore` or `--to passphrase` from a terminal.\n", vi.Path, err)
 		})
 	}
 }

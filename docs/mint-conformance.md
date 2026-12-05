@@ -1,6 +1,6 @@
 # Mint conformance testing
 
-`keylatch mint` asks GitHub for an installation token limited to one repository and the permissions you list, and checks the reply before it trusts it: the repository and permissions must equal the request and the lifetime must not exceed `max_ttl`, or the token is revoked and the mint fails. This page covers how to test that against a stub or against GitHub itself.
+`keylatch run` asks GitHub for an installation token limited to one repository and the permissions you list, and checks the reply before it trusts it: the repository and permissions must equal the request and the lifetime must not exceed `max_ttl`, or the token is revoked and the mint fails. This page covers how to test that against a stub or against GitHub itself.
 
 ## The test endpoint build
 
@@ -11,7 +11,7 @@ go build -tags mint_test_endpoint -o keylatch-testendpoint ./cmd/keylatch
 KEYLATCH_TEST_GITHUB_API_URL=http://127.0.0.1:8099 ./keylatch-testendpoint mint ...
 ```
 
-In that build `KEYLATCH_TEST_GITHUB_API_URL` replaces the API root for every GitHub App request (token minting, revocation), whatever base a caller passed. Without the variable it talks to GitHub. `keylatch version` ends with `testendpoint` (and `--json` carries `"Variant": "testendpoint"`), so it cannot be mistaken for a release.
+In that build `KEYLATCH_TEST_GITHUB_API_URL` replaces the API root for every GitHub App request (token minting, revocation), whatever base a caller passed. Without the variable it talks to GitHub. `keylatch --version` ends with `testendpoint` (and `--json` carries `"Variant": "testendpoint"`), so it cannot be mistaken for a release.
 
 Releases publish it as `keylatch-testendpoint_<version>_linux_amd64.tar.gz`. It is listed in the checksums file, signed with cosign like the other archives, and its release note says it is for conformance testing only. It is not in the packages or the container images. Do not run it with real credentials: whoever controls the variable receives the App's signed JWT.
 
@@ -24,7 +24,7 @@ go test -tags mint_test_endpoint ./internal/broker/strategies/ -run '^TestTestBu
 
 ## What a stub must answer
 
-`POST /app/installations/{id}/access_tokens` with a JSON body naming one repository and the permissions, answered with `token`, `expires_at`, `repositories` and `permissions`; and `DELETE /installation/token` for the revocation after a mismatch. A reply that names a different repository, wider permissions or a longer lifetime must make `keylatch mint` exit 5 after revoking the token.
+`POST /app/installations/{id}/access_tokens` with a JSON body naming one repository and the permissions, answered with `token`, `expires_at`, `repositories` and `permissions`; and `DELETE /installation/token` for the revocation after a mismatch. A reply that names a different repository, wider permissions or a longer lifetime must make `keylatch run` exit 5 after revoking the token.
 
 ## The nightly smoke run
 

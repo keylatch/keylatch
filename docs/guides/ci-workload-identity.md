@@ -4,7 +4,7 @@ title: CI workload identity
 
 # CI workload identity
 
-A CI job proves who it is with the OIDC token its CI provider issues, instead of holding a long-lived Keylatch credential. `keylatch ci exchange` verifies that token against the trust entries in your `config.json` and limits the rest of the job to the connections the matching entry lists.
+A CI job proves who it is with the OIDC token its CI provider issues, instead of holding a long-lived Keylatch credential. `keylatch setup ci` verifies that token against the trust entries in your `config.json` and limits the rest of the job to the connections the matching entry lists.
 
 ## Trust configuration
 
@@ -55,12 +55,12 @@ permissions:
 steps:
   - uses: keylatch/keylatch/actions/setup@<commit sha>
     with:
-      version: v0.13.0
+      version: v0.1.0
       audience: keylatch-ci
-  - run: keylatch run github-app -- gh api /repos/acme/app
+  - run: keylatch run --repo acme/app github-app -- gh api /repos/acme/app
 ```
 
-`actions/setup` downloads the release you pin, verifies the cosign signature on its checksums and the archive's checksum, puts `keylatch` on `PATH`, and runs `keylatch ci exchange`. There is no "latest": a job that does not name a version fails.
+`actions/setup` downloads the release you pin, verifies the cosign signature on its checksums and the archive's checksum, puts `keylatch` on `PATH`, and runs `keylatch setup ci`. There is no "latest": a job that does not name a version fails.
 
 The runner needs the connection's backend credentials from its own federation (below) and an operator config with the `ci.trust` entry.
 
@@ -72,14 +72,14 @@ job:
     KEYLATCH_CI_ID_TOKEN:
       aud: keylatch-ci
   script:
-    - keylatch ci exchange --provider gitlab --env-file "$CI_PROJECT_DIR/keylatch.env"
+    - keylatch setup ci --provider gitlab --env-file "$CI_PROJECT_DIR/keylatch.env"
     - export "$(cat "$CI_PROJECT_DIR/keylatch.env")"
-    - keylatch run github-app -- gh api /repos/acme/app
+    - keylatch run --repo acme/app github-app -- gh api /repos/acme/app
 ```
 
-## What the exchange writes
+## What `setup ci` writes in a job
 
-`ci exchange` never prints a token or a secret. It writes a session record (provider, repository, ref, environment, connections, expiry; no secret) under `$RUNNER_TEMP/keylatch`, appends `KEYLATCH_CI_SESSION=<path>` to `$GITHUB_ENV` or `--env-file`, and prints one JSON line without values to standard error, which is the job log:
+`keylatch setup ci` never prints a token or a secret. It writes a session record (provider, repository, ref, environment, connections, expiry; no secret) under `$RUNNER_TEMP/keylatch`, appends `KEYLATCH_CI_SESSION=<path>` to `$GITHUB_ENV` or `--env-file`, and prints one JSON line without values to standard error, which is the job log:
 
 ```json
 {"event":"ci.exchange","outcome":"ok","provider":"github-actions","repository":"acme/app","ref":"refs/heads/main","connections":["github-app"],"expires":"2026-10-16T12:00:00Z"}
@@ -100,5 +100,7 @@ Add a `cloud` object to a trust entry to prepare the cloud SDK's workload identi
 The trust entry's audience must also be accepted by the cloud provider's federation configuration. Configure that provider to trust only the intended issuer, repository and job identity. Keylatch verifies its own trust rules first; the cloud SDK exchanges the token with the provider when it needs credentials. The provider still decides whether to grant access.
 
 Each exchange writes its OIDC token into a separate private directory under the session directory, with a private token file. The GCP credential file contains a path to that token, not the token itself. Keep these files out of artifacts and caches and remove the runner's temporary directory after the job. Tokens and cloud credentials are never printed to the job log. The `aws-sm`, `gcp-sm` and `azure-kv` backends use these default credential chains; existing static environment credentials can take precedence in an SDK, so remove those when using federation.
+
+These variables give the runner's own tools and the secret-manager backends access to the cloud. They are not minted credentials. A connection that mints its credential is served through a placeholder session; AWS and HashiCorp Vault connections are unavailable. See [Minted credentials through placeholders](../runtime-modes.md#minted-credentials-through-placeholders).
 
 Without `cloud`, configure the SDK's workload identity separately or use a machine account from the CI secret store.

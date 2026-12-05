@@ -1,6 +1,6 @@
 # Keylatch Makefile
 
-.PHONY: build test lint security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
+.PHONY: build test lint tool-versions product-language retired-names security-grep check test-e2e-op test-e2e-bw test-core-packages test-canary test-canary-meta test-containment test-hook test-security-suite test-prop test-bench test-ui test-team test-team-e2e ci coverage test-integration-examples docker-build govulncheck
 
 ## build: compile all packages
 build:
@@ -10,9 +10,18 @@ build:
 test:
 	go test ./...
 
-## lint: vet all packages
+# mise.toml is the one source of the golangci-lint version; `make tool-versions` checks CI against it.
+GOLANGCI_LINT_VERSION ?= v$(shell sed -n 's/^golangci-lint[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml)
+
+## tool-versions: fail when the CI workflows pin a different golangci-lint than mise.toml (BUN=1 adds the bun pins)
+tool-versions:
+	scripts/ci/check-tool-versions.sh --self-test
+	scripts/ci/check-tool-versions.sh $(if $(BUN),--bun)
+
+## lint: vet all packages and run golangci-lint with the CI version and config
 lint:
 	go vet ./...
+	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run --config=.golangci.yml --timeout=10m
 
 ## coverage: run the tests with the CI profile and check the coverage floors
 coverage:
@@ -70,7 +79,6 @@ test-hook:
 
 ## test-security-suite: run the security regression tests (memory-heavy; CI runs it, not `make ci`)
 test-security-suite:
-	bash scripts/ci/check-known-failing.sh
 	bash scripts/ci/security-suite.sh
 
 ## test-prop: run property-based tests in internal/vault
@@ -127,12 +135,22 @@ govulncheck:
 ## test-integration-examples: smoke-test all integration example scripts (syntax + dry-run)
 test-integration-examples:
 	@echo "==> Syntax-checking shell integration examples"
-	@find docs/integration/examples -name "*.sh" -exec bash -n {} \; && echo "  shell: OK"
+	@find docs/integrations/examples -name "*.sh" -exec bash -n {} \; && echo "  shell: OK"
 	@echo "==> Syntax-checking Python integration examples"
-	@find docs/integration/examples -name "*.py" -exec python3 -m py_compile {} \; && echo "  python: OK"
+	@find docs/integrations/examples -name "*.py" -exec python3 -m py_compile {} \; && echo "  python: OK"
 	@echo "==> Syntax-checking JS integration examples"
-	@find docs/integration/examples -name "*.js" -exec node --check {} \; 2>/dev/null && echo "  js: OK" || echo "  js: (no .js examples found)"
+	@find docs/integrations/examples -name "*.js" -exec node --check {} \; 2>/dev/null && echo "  js: OK" || echo "  js: (no .js examples found)"
 	@echo "==> All integration example syntax checks passed"
 
-## ci: full CI pipeline (lint + test + canary meta + hook)
-ci: lint test test-canary-meta test-hook
+## product-language: no unfinished-work markers or planning vocabulary in tracked files
+product-language:
+	scripts/ci/check-product-language.sh --self-test
+	scripts/ci/check-product-language.sh --all
+
+## retired-names: no retired runtime or tier names in tracked files
+retired-names:
+	scripts/ci/check-retired-names.sh --self-test
+	scripts/ci/check-retired-names.sh
+
+## ci: full CI pipeline (lint + product language + retired names + test + canary meta + hook)
+ci: lint product-language retired-names test test-canary-meta test-hook

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -24,13 +25,13 @@ type Options struct {
 	// Listen opens the client endpoint. Nil adopts the socket systemd passed or
 	// binds Socket; the Windows broker supplies its named pipe.
 	Listen func() (Listener, error)
-	// Helpers and HelperAdmit connect per-user presence helpers (see Config).
-	Helpers     *HelperHub
-	HelperAdmit func(ctx context.Context, peer control.Peer) error
 	// Identify pins each peer. Nil uses the platform default.
 	Identify func(control.Conn) (*Identity, error)
 	// Allow overrides which users may use the broker.
 	Allow func(uid uint32) bool
+	// Home returns the home directory of uid's account. Nil reads the system's
+	// account database; the Windows broker reads the profile of the account.
+	Home func(uid uint32) (string, error)
 	// Binary is the keylatch executable the daemon runs for served verbs.
 	Binary string
 	// Env reads the environment (os.Getenv in production).
@@ -53,7 +54,7 @@ type Options struct {
 // Run starts the broker and serves until ctx is done. It refuses to start
 // without a device root, an audit log or a hardened process: a daemon that
 // cannot protect its keys must not hold them.
-func Run(ctx context.Context, o Options) error {
+func Run(ctx context.Context, o Options) (runErr error) {
 	if o.Harden != nil {
 		if err := o.Harden(); err != nil {
 			return fmt.Errorf("keylatchd: the process cannot be hardened: %w", err)
@@ -77,7 +78,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	root, err := loadRoot()
 	if err != nil {
-		return fmt.Errorf("keylatchd: %w (run 'sudo keylatch broker install')", err)
+		return fmt.Errorf("keylatchd: %w (run 'sudo keylatch setup broker')", err)
 	}
 	h, err := keys.Open(filepath.Join(o.StateRoot, "keys"), root, o.RequireLock)
 	clear(root)
@@ -99,7 +100,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return fmt.Errorf("keylatchd: the audit log cannot be opened, and Keylatch does not serve without an audit trail: %w", err)
 	}
-	defer func() { _ = logger.Close() }()
+	defer closeAudit(logger, &runErr)
 	if err := logger.Anchor(); err != nil {
 		fmt.Fprintf(o.Out, "keylatchd: audit anchor not written to the OS log: %v\n", err)
 	}
@@ -110,19 +111,19 @@ func Run(ctx context.Context, o Options) error {
 			presence = p
 		}
 	}
+	o.accountDefaults()
 	srv, err := New(Config{
-		Version:     o.Version,
-		StateRoot:   o.StateRoot,
-		Binary:      o.Binary,
-		Keys:        h,
-		Audit:       audit.AsEmitter(logger),
-		AuditHead:   logger.Head,
-		Presence:    presence,
-		Identify:    o.Identify,
-		Allow:       o.Allow,
-		Helpers:     o.Helpers,
-		HelperAdmit: o.HelperAdmit,
-		Gateway:     Gateway(logger),
+		Home:      o.Home,
+		Version:   o.Version,
+		StateRoot: o.StateRoot,
+		Binary:    o.Binary,
+		Keys:      h,
+		Audit:     audit.AsEmitter(logger),
+		AuditHead: logger.Head,
+		Presence:  presence,
+		Identify:  o.Identify,
+		Allow:     o.Allow,
+		Gateway:   Gateway(logger),
 	})
 	if err != nil {
 		return err
@@ -154,4 +155,13 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	return nil
+}
+
+// closeAudit closes the audit log and reports a failure, which means the last
+// events may not be on disk: it is logged and joined to the error Run returns.
+func closeAudit(l io.Closer, runErr *error) {
+	if err := l.Close(); err != nil {
+		slog.Error("keylatchd could not close the audit log cleanly; recent events may not be on disk", "error", err)
+		*runErr = errors.Join(*runErr, fmt.Errorf("keylatchd: close the audit log: %w", err))
+	}
 }

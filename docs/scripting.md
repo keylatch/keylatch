@@ -12,7 +12,7 @@ description: How to call provider APIs from Python, Bash, and Node.js scripts us
 When you run a script inside `keylatch run`:
 
 - The raw API key stays in the encrypted backend. The child process never receives it.
-- In `gateway_typed` mode (the default), only `KEYLATCH_GATEWAY_TOKEN` and `KEYLATCH_GATEWAY_URL` are injected into the child environment.
+- In `gateway` mode (the default), only `KEYLATCH_GATEWAY_TOKEN` and `KEYLATCH_GATEWAY_URL` are injected into the child environment.
 - The gateway token expires with the session. If the token leaks, it cannot be replayed after expiry.
 - `--clean-env` strips all host environment variables except `PATH`, `HOME`, `USER`, `SHELL`, `TERM`, `LANG`, and the injected credential vars — preventing accidental env propagation into subprocesses.
 
@@ -25,7 +25,7 @@ For a full list of which variables are injected and which are blocked, see [CLI 
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connect <provider>
+keylatch connection add openrouter
 
 # 3. Start the local gateway
 keylatch gateway up --detach
@@ -34,7 +34,7 @@ keylatch gateway up --detach
 keylatch gateway status
 ```
 
-The gateway must be running for `gateway_typed` mode. If you prefer a mode that does not require a running gateway, use `--runtime minted` with a connection whose template mints credentials. See [Configuration](./configuration.md) for gateway settings.
+The gateway must be running for `gateway` mode. If you prefer a mode that does not require a running gateway, start `keylatchd serve` and use a connection that is served through placeholders, such as `github-app`. See [Configuration](./configuration.md) for gateway settings.
 
 ---
 
@@ -78,14 +78,14 @@ with urllib.request.urlopen(req) as resp:
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connect openrouter
-keylatch run --clean-env --runtime gateway_typed openrouter -- python3 call_provider.py
+keylatch connection add openrouter
+keylatch run --clean-env --runtime gateway openrouter -- python3 call_provider.py
 ```
 
 The `--clean-env` flag gives `call_provider.py` a minimal environment. If your script needs additional host variables (for example, `PYTHONPATH`), pass them with `--extra`:
 
 ```bash
-keylatch run --clean-env --extra PYTHONPATH --runtime gateway_typed openrouter -- python3 call_provider.py
+keylatch run --clean-env --extra PYTHONPATH --runtime gateway openrouter -- python3 call_provider.py
 ```
 
 ---
@@ -115,7 +115,7 @@ EOF
 
 ```bash
 chmod +x call_provider.sh
-keylatch run --clean-env --runtime gateway_typed openrouter -- bash call_provider.sh
+keylatch run --clean-env --runtime gateway openrouter -- bash call_provider.sh
 ```
 
 Use a heredoc (`<<'EOF' ... EOF`) so the JSON payload is not subject to shell variable expansion.
@@ -176,8 +176,8 @@ req.end();
 keylatch setup
 
 # 2. Store the provider credential
-keylatch connect openrouter
-keylatch run --clean-env --runtime gateway_typed openrouter -- node call_provider.mjs
+keylatch connection add openrouter
+keylatch run --clean-env --runtime gateway openrouter -- node call_provider.mjs
 ```
 
 For CommonJS projects, require `node:https` and `node:http` instead of importing.
@@ -228,15 +228,15 @@ keylatch run --dry-run --json openrouter -- python3 call_provider.py
 
 ## CI environments
 
-In CI, use a service account or a one-time token rather than an interactive session. Export the service account token as a CI secret, then bootstrap:
+In CI, use a service account or a one-time token rather than an interactive session. Export the service account token as a CI secret, then run setup:
 
 ```bash
 # CI step — configure backend and run
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch bootstrap --backend op
+keylatch setup --headless --backend op
 
 keylatch gateway up --detach
-keylatch run --clean-env --runtime gateway_typed openrouter -- python3 call_provider.py  # gateway_typed is the default; stated explicitly for clarity
+keylatch run --clean-env --runtime gateway openrouter -- python3 call_provider.py  # gateway is the default; stated explicitly for clarity
 keylatch gateway down
 ```
 

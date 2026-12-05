@@ -32,7 +32,7 @@ func TestValidateRejects(t *testing.T) {
 		"caller kind":          func(d *Document) { d.Callers = map[callerkind.Kind]CallerRule{"root": {Allow: true}} },
 		"runtime":              func(d *Document) { d.Callers[callerkind.Human] = CallerRule{Allow: true, Runtimes: []string{"warp"}} },
 		"units on a human":     func(d *Document) { d.Callers[callerkind.Human] = CallerRule{Allow: true, Units: []string{"a.service"}} },
-		"denied with runtimes": func(d *Document) { d.Callers[callerkind.Human] = CallerRule{Runtimes: []string{"gateway_typed"}} },
+		"denied with runtimes": func(d *Document) { d.Callers[callerkind.Human] = CallerRule{Runtimes: []string{"gateway"}} },
 	} {
 		d := validDocument()
 		mutate(&d)
@@ -65,7 +65,7 @@ func TestCallerRuleJSON(t *testing.T) {
 	if err != nil || string(b) != `"deny"` {
 		t.Fatalf("deny marshals to %s, %v", b, err)
 	}
-	b, err = json.Marshal(CallerRule{Allow: true, Runtimes: []string{"gateway_typed"}})
+	b, err = json.Marshal(CallerRule{Allow: true, Runtimes: []string{"gateway"}})
 	if err != nil || !strings.Contains(string(b), `"allow":true`) {
 		t.Fatalf("allow marshals to %s, %v", b, err)
 	}

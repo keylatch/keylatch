@@ -132,9 +132,9 @@ func generateNonce() (string, error) {
 // 0.0.0.0 is rejected in New(); no --unsafe-bind-all flag exists.
 //
 // Note: the TCP path accepts and authenticates connections but does
-// not yet speak the MCP protocol over them. The official SDK server is
+// not speak the MCP protocol over them. The official SDK server is
 // constructed for RegisterTools but no SDK transport is attached to the
-// net.Listener. Full MCP-over-TCP is deferred to a future phase.
+// net.Listener. Use the stdio transport for MCP sessions.
 func (s *Server) ServeTCP(ctx context.Context, store connections.Store, dispatch runner.Dispatcher) error {
 	if s.opts.Transport != TransportTCP {
 		return fmt.Errorf("mcp: ServeTCP called with transport %q", s.opts.Transport)

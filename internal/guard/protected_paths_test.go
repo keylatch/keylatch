@@ -17,14 +17,14 @@ func TestProtectedPaths_DocsAgreeWithScript(t *testing.T) {
 	assert.Contains(t, paths, ".kube")
 	assert.Contains(t, paths, ".netrc")
 
-	pages, err := filepath.Glob("../../docs/integrations/*.md")
+	pages, err := filepath.Glob("../../docs/integrations/agents/*.md")
 	require.NoError(t, err)
 	readmes, err := filepath.Glob("../../contrib/agent-guards/*/README.md")
 	require.NoError(t, err)
 
 	for _, page := range append(pages, readmes...) {
 		base := filepath.Base(page)
-		if base == "aider.md" || base == "opencode.md" || strings.Contains(page, "opencode") || strings.Contains(page, "claude-code") {
+		if base == "aider.md" || base == "opencode.md" || base == "generic.md" || strings.Contains(page, "opencode") || strings.Contains(page, "claude-code") {
 			continue
 		}
 		data, err := os.ReadFile(page)
@@ -34,7 +34,7 @@ func TestProtectedPaths_DocsAgreeWithScript(t *testing.T) {
 		}
 	}
 
-	cursor, err := os.ReadFile("../../docs/integrations/cursor.md")
+	cursor, err := os.ReadFile("../../docs/integrations/agents/cursor.md")
 	require.NoError(t, err)
 	lines := strings.Split(strings.ReplaceAll(string(cursor), "\r\n", "\n"), "\n")
 	for _, pattern := range guard.CursorIgnorePatterns() {

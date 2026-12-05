@@ -185,8 +185,8 @@ func runReexecCase(t *testing.T, args ...string) {
 	if exitErr.ExitCode() != 10 {
 		t.Errorf("expected exit code 10 (exitcode.NotImplemented), got %d (stderr: %s)", exitErr.ExitCode(), stderr.String())
 	}
-	if !strings.Contains(stderr.String(), "not yet implemented") {
-		t.Errorf("expected tracking message on stderr, got %q", stderr.String())
+	if !strings.Contains(stderr.String(), "not available in this release") {
+		t.Errorf("expected unavailable message on stderr, got %q", stderr.String())
 	}
 }
 

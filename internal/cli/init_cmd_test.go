@@ -1,6 +1,6 @@
 package cli_test
 
-// init_cmd_test.go tests §2.4 keylatch init --ci command.
+// init_cmd_test.go tests §2.4 keylatch setup ci command.
 
 import (
 	"bytes"
@@ -10,40 +10,11 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/cli"
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestInitCI_Registered verifies that `keylatch init` with a `ci` subcommand
-// is registered in the command tree.
-func TestInitCI_Registered(t *testing.T) {
-	t.Parallel()
-
-	root := cli.NewRootCommand()
-	var initCmd *cobra.Command
-	for _, c := range root.Commands() {
-		if c.Name() == "init" {
-			initCmd = c
-			break
-		}
-	}
-	require.NotNil(t, initCmd, "init command must be registered")
-
-	var ciCmd *cobra.Command
-	for _, c := range initCmd.Commands() {
-		if c.Name() == "ci" {
-			ciCmd = c
-			break
-		}
-	}
-	require.NotNil(t, ciCmd, "init ci subcommand must be registered")
-	assert.NotNil(t, ciCmd.Flags().Lookup("write"), "init ci must have --write flag")
-	assert.NotNil(t, ciCmd.Flags().Lookup("config"), "init ci must have --config flag")
-	assert.NotNil(t, ciCmd.Flags().Lookup("force"), "init ci must have --force flag")
-}
-
-// TestInitCI_WritesConfigSkeleton verifies that `keylatch init ci --config=<path>`
+// TestInitCI_WritesConfigSkeleton verifies that `keylatch setup ci --config=<path>`
 // writes a keylatch.yaml skeleton to the specified path.
 func TestInitCI_WritesConfigSkeleton(t *testing.T) {
 	tmp := t.TempDir()
@@ -53,7 +24,7 @@ func TestInitCI_WritesConfigSkeleton(t *testing.T) {
 	var outBuf bytes.Buffer
 	root.SetOut(&outBuf)
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"init", "ci", "--config=" + configPath})
+	root.SetArgs([]string{"setup", "ci", "--config=" + configPath})
 
 	err := root.Execute()
 	// os.Exit is not called by init ci — it returns errors normally.
@@ -84,7 +55,7 @@ func TestInitCI_Idempotent(t *testing.T) {
 	var outBuf bytes.Buffer
 	root.SetOut(&outBuf)
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"init", "ci", "--config=" + configPath})
+	root.SetArgs([]string{"setup", "ci", "--config=" + configPath})
 
 	require.NoError(t, root.Execute())
 
@@ -107,7 +78,7 @@ func TestInitCI_Force_OverwritesExisting(t *testing.T) {
 	root := cli.NewRootCommand()
 	root.SetOut(&bytes.Buffer{})
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"init", "ci", "--config=" + configPath, "--force"})
+	root.SetArgs([]string{"setup", "ci", "--config=" + configPath, "--force"})
 
 	require.NoError(t, root.Execute())
 
@@ -126,7 +97,7 @@ func TestInitCI_PrintsGitHubActionsSnippet(t *testing.T) {
 	var outBuf bytes.Buffer
 	root.SetOut(&outBuf)
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"init", "ci", "--config=" + configPath})
+	root.SetArgs([]string{"setup", "ci", "--config=" + configPath})
 
 	require.NoError(t, root.Execute())
 
@@ -145,7 +116,7 @@ func TestInitCI_PrintsGetStartedHint(t *testing.T) {
 	var outBuf bytes.Buffer
 	root.SetOut(&outBuf)
 	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"init", "ci", "--config=" + configPath})
+	root.SetArgs([]string{"setup", "ci", "--config=" + configPath})
 
 	require.NoError(t, root.Execute())
 

@@ -1,5 +1,5 @@
 // Package connpolicy is the per-connection policy document: which caller
-// kinds may use a connection, under which runtimes, tiers and executables, to
+// kinds may use a connection, under which runtimes and executables, to
 // which hosts, with which filesystem and egress, and with what approval. It
 // validates documents against schemas/connection-policy.schema.json, stores
 // them as one file per connection and decides requests. internal/policy/enforce
@@ -22,7 +22,6 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v5"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
-	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/schemas"
 )
 
@@ -58,7 +57,7 @@ type Document struct {
 	Egress *Egress `json:"egress,omitempty"`
 	// FS bounds what a contained run may read and write.
 	FS *FS `json:"fs,omitempty"`
-	// Commands pin argv patterns to tiers and approvals.
+	// Commands pin argv patterns to runtimes and approvals.
 	Commands []CommandRule `json:"commands,omitempty"`
 	// Host records the limits of the agent's own sandbox, imported with
 	// `policy import --from`; they only narrow the document.
@@ -88,13 +87,12 @@ type FS struct {
 // CallerRule says whether a caller kind may use the connection. The zero value
 // denies.
 type CallerRule struct {
-	Allow    bool
+	Allow bool
+	// Runtimes lists the runtime modes the kind may use; empty selects
+	// DefaultRuntimes.
 	Runtimes []string
 	Exe      []string
 	Units    []string
-	// Tiers lists the delivery tiers the kind may use; empty selects
-	// DefaultTiers.
-	Tiers []string
 	// Approval is one of the approval modes; empty selects DefaultApproval.
 	Approval string
 	// TTL caps the lifetime of a session or child for this kind.
@@ -108,14 +106,13 @@ type callerRuleObject struct {
 	Runtimes    []string `json:"runtimes,omitempty"`
 	Exe         []string `json:"exe,omitempty"`
 	Units       []string `json:"units,omitempty"`
-	Tiers       []string `json:"tiers,omitempty"`
 	Approval    string   `json:"approval,omitempty"`
 	TTL         string   `json:"ttl,omitempty"`
 	MaxRequests int      `json:"max_requests,omitempty"`
 }
 
 func (r CallerRule) isDeny() bool {
-	return !r.Allow && len(r.Runtimes) == 0 && len(r.Exe) == 0 && len(r.Units) == 0 && len(r.Tiers) == 0 &&
+	return !r.Allow && len(r.Runtimes) == 0 && len(r.Exe) == 0 && len(r.Units) == 0 &&
 		r.Approval == "" && r.TTL == "" && r.MaxRequests == 0
 }
 
@@ -156,23 +153,34 @@ type Request struct {
 	Command []string
 	// Unit is the systemd unit of a service caller, when known.
 	Unit string
-	// Tier is the delivery tier asked for; empty for requests that choose none.
-	Tier string
 	// Exe is the real path of the executable Command[0] resolves to.
 	Exe string
 	// Pins verifies a pinned executable; nil selects VerifyPinned.
 	Pins func(path, sha256 string) error
 }
 
+// DenyCause says why a document denied a request, for the denials a policy
+// change can lift.
+type DenyCause string
+
+const (
+	// CauseCaller is a denial because the document does not allow the caller kind.
+	CauseCaller DenyCause = "caller"
+	// CauseRuntime is a denial because the caller kind may not use the runtime asked for.
+	CauseRuntime DenyCause = "runtime"
+)
+
 // Decision is a document's verdict.
 type Decision struct {
 	Allow  bool
 	Reason string
+	// Cause is set on the denials a change to the caller's own entry lifts.
+	Cause  DenyCause
 	MaxTTL time.Duration
-	// Tiers are the tiers the caller kind may use here.
-	Tiers []string
+	// Runtimes are the runtimes the caller kind may use here.
+	Runtimes []string
 	// Approval is what the request needs first: "auto", "ask" or "presence".
-	// It is empty for a request that asks for no tier.
+	// It is empty for a request that asks for no runtime.
 	Approval string
 	// Pinned is set when a command rule with a verified executable hash matched.
 	Pinned      bool
@@ -198,12 +206,17 @@ func (d Document) Decide(req Request) Decision {
 	deny := func(format string, args ...any) Decision {
 		return Decision{Reason: fmt.Sprintf(format, args...)}
 	}
+	denyBy := func(cause DenyCause, format string, args ...any) Decision {
+		out := deny(format, args...)
+		out.Cause = cause
+		return out
+	}
 	rule, ok := d.Callers[req.Caller]
 	if !ok {
-		return deny("connection %q has no callers.%s entry, so %s callers are denied", d.Connection, req.Caller, req.Caller)
+		return denyBy(CauseCaller, "connection %q has no callers.%s entry, so %s callers are denied", d.Connection, req.Caller, req.Caller)
 	}
 	if !rule.Allow {
-		return deny("connection %q denies %s callers", d.Connection, req.Caller)
+		return denyBy(CauseCaller, "connection %q denies %s callers", d.Connection, req.Caller)
 	}
 	if len(rule.Runtimes) > 0 && !slices.Contains(rule.Runtimes, req.Runtime) {
 		if req.Runtime == "" {
@@ -221,11 +234,11 @@ func (d Document) Decide(req Request) Decision {
 		return deny("connection %q does not allow the %q capability", d.Connection, req.Action)
 	}
 
-	tiers := rule.Tiers
-	if len(tiers) == 0 {
-		tiers = DefaultTiers(req.Caller)
+	runtimes := rule.Runtimes
+	if len(runtimes) == 0 {
+		runtimes = DefaultRuntimes(req.Caller)
 	}
-	out := Decision{Allow: true, Tiers: slices.Clone(tiers), MaxRequests: rule.MaxRequests, Hosts: slices.Clone(d.Hosts)}
+	out := Decision{Allow: true, Runtimes: slices.Clone(runtimes), MaxRequests: rule.MaxRequests, Hosts: slices.Clone(d.Hosts)}
 	out.MaxTTL, _ = d.TTL()
 	if t, _ := ttl(rule.TTL); t > 0 && (out.MaxTTL == 0 || t < out.MaxTTL) {
 		out.MaxTTL = t
@@ -245,9 +258,9 @@ func (d Document) Decide(req Request) Decision {
 	}
 	var pinnedDenied string
 	if match := d.matchCommand(req); match != nil {
-		// A matched command rule narrows the tiers and may set the approval.
-		if len(match.Tiers) > 0 {
-			out.Tiers = intersectStrings(out.Tiers, match.Tiers)
+		// A matched command rule narrows the runtimes and may set the approval.
+		if len(match.Runtimes) > 0 {
+			out.Runtimes = intersectStrings(out.Runtimes, match.Runtimes)
 		}
 		if match.Approval != "" {
 			mode = match.Approval
@@ -264,17 +277,17 @@ func (d Document) Decide(req Request) Decision {
 			}
 		}
 	}
-	if req.Tier != "" {
-		if !slices.Contains(out.Tiers, req.Tier) {
-			return deny("connection %q does not allow %s callers tier %s (allowed: %s)", d.Connection, req.Caller, req.Tier, strings.Join(out.Tiers, ", "))
+	if req.Runtime != "" {
+		if !slices.Contains(out.Runtimes, req.Runtime) {
+			return denyBy(CauseRuntime, "connection %q does not allow %s callers the %s runtime (allowed: %s)", d.Connection, req.Caller, req.Runtime, strings.Join(out.Runtimes, ", "))
 		}
-		if pinnedDenied != "" && req.Tier == D5 {
+		if pinnedDenied != "" && req.Runtime == RuntimeContained {
 			// The rule asked for a pinned executable and this is not it: the
 			// command does not run at all rather than falling back to an
 			// unpinned run.
 			return deny("connection %q pins this command to an executable that no longer matches: %s", d.Connection, pinnedDenied)
 		}
-		out.Approval = ResolveApproval(mode, req.Tier, out.Pinned)
+		out.Approval = ResolveApproval(mode, req.Runtime, out.Pinned)
 	}
 	return out
 }
@@ -322,10 +335,19 @@ func capabilityAllowed(patterns []string, action string) bool {
 	return false
 }
 
+// versionError explains a schema_version this build does not read and what to
+// do about it.
+func versionError(prefix string, got int) error {
+	if got > SchemaVersion {
+		return fmt.Errorf("%sschema_version %d was written by a newer keylatch than this one (it reads schema_version %d): upgrade keylatch", prefix, got, SchemaVersion)
+	}
+	return fmt.Errorf("%sschema_version must be %d, got %d: edit the file to schema_version %d", prefix, SchemaVersion, got, SchemaVersion)
+}
+
 // Validate checks the rules the JSON Schema cannot express.
 func (d Document) Validate() error {
 	if d.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("schema_version must be %d, got %d", SchemaVersion, d.SchemaVersion)
+		return versionError("", d.SchemaVersion)
 	}
 	if !connectionRe.MatchString(d.Connection) {
 		return fmt.Errorf("connection %q must be * or a name of letters, digits, '.', '_' and '-'", d.Connection)
@@ -384,10 +406,8 @@ func (d Document) Validate() error {
 		if !slices.Contains(DocumentKinds, kind) {
 			return fmt.Errorf("callers.%s is not a caller kind (agent, host, service, human, machine)", kind)
 		}
-		for _, r := range rule.Runtimes {
-			if err := policy.ValidateRuntimeMode(r); err != nil {
-				return fmt.Errorf("callers.%s: %w", kind, err)
-			}
+		if err := validRuntimes(kind, rule.Runtimes); err != nil {
+			return fmt.Errorf("callers.%s.runtimes: %w", kind, err)
 		}
 		if len(rule.Units) > 0 && kind != callerkind.Service {
 			return fmt.Errorf("callers.%s: units apply to service callers only", kind)
@@ -396,10 +416,7 @@ func (d Document) Validate() error {
 			continue
 		}
 		if !rule.Allow && !rule.isDeny() {
-			return fmt.Errorf("callers.%s: a denied caller cannot list runtimes, exe, units, tiers, approval, ttl or max_requests", kind)
-		}
-		if err := validTiers(kind, rule.Tiers); err != nil {
-			return fmt.Errorf("callers.%s.tiers: %w", kind, err)
+			return fmt.Errorf("callers.%s: a denied caller cannot list runtimes, exe, units, approval, ttl or max_requests", kind)
 		}
 		if rule.Approval != "" && !slices.Contains(approvalModes, rule.Approval) {
 			return fmt.Errorf("callers.%s.approval %q must be one of %s", kind, rule.Approval, strings.Join(approvalModes, ", "))
@@ -423,7 +440,7 @@ func (c CommandRule) validate() error {
 			return errors.New(`"**" is allowed only as the last argument`)
 		}
 	}
-	if err := validTiers(callerkind.Human, c.Tiers); err != nil {
+	if err := validRuntimes(callerkind.Human, c.Runtimes); err != nil {
 		return err
 	}
 	if c.Approval != "" && !slices.Contains(approvalModes, c.Approval) {
@@ -448,6 +465,12 @@ var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 
 // Parse validates data against the schema and the document rules.
 func Parse(data []byte) (Document, error) {
+	var probe struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	if json.Unmarshal(data, &probe) == nil && probe.SchemaVersion != nil && *probe.SchemaVersion > SchemaVersion {
+		return Document{}, versionError("", *probe.SchemaVersion)
+	}
 	schema, err := compiledSchema()
 	if err != nil {
 		return Document{}, fmt.Errorf("connection policy schema: %w", err)

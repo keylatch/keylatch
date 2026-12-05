@@ -94,15 +94,6 @@ func New(opts Options) (*Adapter, error) {
 		return nil, fmt.Errorf("%w: module not found: %v", trust.ErrRootUnavailable, err)
 	}
 
-	label := opts.Label
-	if label == "" {
-		label = opts.SlotLabel
-	}
-	if label == "" {
-		label = opts.ModulePath
-	}
-	_ = label // planned: passed to adapter display name
-
 	return &Adapter{
 		opts: opts,
 		id:   fmt.Sprintf("pkcs11:%s:%s", opts.ModulePath, opts.SlotLabel),

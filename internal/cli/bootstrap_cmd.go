@@ -95,7 +95,7 @@ older install into the keyring.`,
 
 	cmd.Flags().Bool("dry-run", false, "plan steps without writing any files")
 	cmd.Flags().Bool("json", false, "output plan as JSON")
-	cmd.Flags().String("backend", "", "manager to connect: op or bw (required)")
+	cmd.Flags().String("backend", "", "backend to set up (required): op, bw, keychain, file or another backend id")
 	cmd.Flags().Bool("force", false, "destroy existing keyring and re-initialize (prompts for confirmation)")
 	cmd.Flags().String("kek", "", "how the vault key is held: keystore or passphrase (default: keystore, then passphrase when no keyring is usable)")
 

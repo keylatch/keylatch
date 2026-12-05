@@ -52,12 +52,18 @@ fixture a "$(run failure 2026-01-01T00:00:00Z)" "$(run success 2026-01-02T00:00:
 fixture b "$(run success 2026-01-01T00:00:00Z)" "$(run failure 2026-01-02T00:00:00Z)"
 fixture c "$(run null 2026-01-03T00:00:00Z in_progress)" "$(run success 2026-01-01T00:00:00Z)"
 fixture d
+fixture e "$(run success 2026-01-01T00:00:00Z)" "$(run cancelled 2026-01-02T00:00:00Z)"
+fixture f "$(run cancelled 2026-01-01T00:00:00Z)" "$(run success 2026-01-02T00:00:00Z)"
+fixture g "$(run cancelled 2026-01-01T00:00:00Z)"
 sha=0123456789abcdef0123456789abcdef01234567
 checks() { REQUIRED_CHECKS="$1" CHECK_RUNS_DIR="$runs" bash "$here/required-checks-passed.sh" "$sha"; }
 expect pass "latest run succeeded" checks "a"
 expect fail "latest run failed" checks "b"
 expect pass "in-progress rerun ignored" checks "c"
 expect fail "check never ran" checks "d"
+expect fail "latest run cancelled" checks "e"
+expect pass "superseded cancelled run ignored" checks "f"
+expect fail "only a cancelled run" checks "g"
 expect fail "one of several failed" checks "a b c"
 protected_runs="$work/protected-runs"
 mkdir -p "$protected_runs"
@@ -76,7 +82,7 @@ mkdir -p "$rel"
 make_release() {
   rm -rf "$rel" && mkdir -p "$rel"
   local p ext
-  for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64; do
+  for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do
     ext=tar.gz
     [[ $p == windows_* ]] && ext=zip
     echo "$p" >"$rel/keylatch_1.2.3_${p}.${ext}"
@@ -96,6 +102,18 @@ make_release
 expect pass "complete release" assets
 rm "$rel/keylatch_1.2.3_linux_arm64.tar.gz.sig"
 expect fail "missing archive signature" assets
+make_release
+for pkg in amd64.deb amd64.rpm arm64.deb arm64.rpm; do
+  echo "$pkg" >"$rel/keylatch_1.2.3_linux_${pkg}"
+  touch "$rel/keylatch_1.2.3_linux_${pkg}.sig" "$rel/keylatch_1.2.3_linux_${pkg}.pem"
+done
+(cd "$rel" && sha256sum keylatch_1.2.3_linux_*.deb keylatch_1.2.3_linux_*.rpm >>keylatch-1.2.3_checksums.txt)
+expect pass "complete release with Linux packages" assets
+rm "$rel/keylatch_1.2.3_linux_arm64.rpm.sig"
+expect fail "missing package signature" assets
+make_release
+expect pass "no packages and none listed" assets
+expect fail "packages required but absent" bash "$here/verify-release-assets.sh" --presence-only --require-packages "$rel" "$tag"
 make_release
 rm "$rel/keylatch-testendpoint_1.2.3_linux_amd64.tar.gz.sig"
 expect fail "missing test endpoint signature" assets
@@ -138,6 +156,166 @@ expect fail "release manifest without certificate" assets
 make_release
 expect fail "malformed tag" bash "$here/verify-release-assets.sh" --presence-only "$rel" 1.2.3
 
+# published-assets.json: one switch per platform, and nothing else moves
+pa() { bash "$here/../scripts/release/published-assets.sh" "$@"; }
+changed() { # platforms whose entries differ between two renderings
+  jq -n --argjson a "$1" --argjson b "$2" '[range(0; $a | length) | select($a[.] != $b[.]) | $a[.].platform] | unique | join(",")' -r
+}
+expect pass "published-assets renders valid JSON" bash -c "'$here/../scripts/release/published-assets.sh' v1.2.3 false false | jq -e 'length == 6' >/dev/null"
+expect fail "published-assets rejects a malformed tag" pa 1.2.3 false false
+expect pass "both switches off: nothing but the CLI and Linux app" bash -c "[[ \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false | jq -c '[.[] | select(.published) | .platform + \":\" + .artefact]')\" == '[\"darwin:cli\",\"linux:cli\",\"linux:desktop\",\"windows:cli\"]' ]]"
+expect pass "flipping the macOS switch changes only darwin" bash -c "[[ \"\$(jq -n -r --argjson a \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false)\" --argjson b \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 true false)\" '[range(0; \$a | length) | select(\$a[.] != \$b[.]) | \$a[.].platform] | unique | join(\",\")')\" == darwin ]]"
+expect pass "flipping the Windows switch changes only windows" bash -c "[[ \"\$(jq -n -r --argjson a \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false)\" --argjson b \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false true)\" '[range(0; \$a | length) | select(\$a[.] != \$b[.]) | \$a[.].platform] | unique | join(\",\")')\" == windows ]]"
+expect pass "macOS switch publishes and signs the macOS app" bash -c "bash '$here/../scripts/release/published-assets.sh' v1.2.3 true false | jq -e '.[] | select(.platform == \"darwin\" and .artefact == \"desktop\") | .published and .signed' >/dev/null"
+expect pass "a prerelease publishes no desktop app" bash -c "bash '$here/../scripts/release/published-assets.sh' v1.2.3-rc.1 true true | jq -e '[.[] | select(.artefact == \"desktop\") | .published] | any | not' >/dev/null"
+# --compact is what a release build passes as one single-quoted -X ldflags field.
+ldflag_safe() { # every switch state: one line, no whitespace or single quote, same list
+  local mac win compact
+  for mac in true false; do
+    for win in true false; do
+      compact="$(pa --compact v1.2.3 "$mac" "$win")" || return 1
+      [[ "$compact" != *[[:space:]]* && "$compact" != *"'"* ]] || return 1
+      [[ "$(jq -c . <<<"$compact")" == "$(pa v1.2.3 "$mac" "$win" | jq -c .)" ]] || return 1
+    done
+  done
+}
+expect pass "published-assets --compact is safe as one -X ldflags field" ldflag_safe
+expect fail "published-assets --compact still rejects a malformed tag" pa --compact 1.2.3 false false
+goreleaser_ldflag_ok() {
+  grep -qF -- "-X 'github.com/keylatch/keylatch/internal/onboarding.PublishedAssetsJSON={{ index .Env \"PUBLISHED_ASSETS_JSON\" }}'" "$here/../.goreleaser.yml" &&
+    grep -q 'published-assets.sh --compact' "$here/../.github/workflows/release.yml" &&
+    grep -q "onboarding.PublishedAssetsJSON=\$assets" "$here/../.github/workflows/darwin-cli.yml" &&
+    grep -q "onboarding.PublishedAssetsJSON=\$assets" "$here/../.github/workflows/windows-cli.yml"
+}
+expect pass "every keylatch release build sets PublishedAssetsJSON" goreleaser_ldflag_ok
+
+# verify-release-assets with published-assets.json, both switch states
+fakepe() { # fakepe FILE SIGNED(0|1): a 64-bit PE header, with a certificate table when signed
+  head -c 320 /dev/zero >"$1"
+  printf 'MZ' | dd of="$1" bs=1 seek=0 conv=notrunc status=none
+  printf '\200' | dd of="$1" bs=1 seek=60 conv=notrunc status=none
+  printf '\013\002' | dd of="$1" bs=1 seek=152 conv=notrunc status=none
+  if (($2)); then printf '\010' | dd of="$1" bs=1 seek=300 conv=notrunc status=none; fi
+}
+make_pa_release() { # make_pa_release MACOS WINDOWS CLI_EXE_SIGNED [installers: dmg setup] (HELPER_SIGNED overrides the helper)
+  local mac="$1" win="$2" cli_signed="$3" i
+  shift 3
+  make_release
+  mkdir -p "$work/zipdir"
+  rm -f "$work"/zipdir/*
+  fakepe "$work/zipdir/keylatch.exe" "$cli_signed"
+  fakepe "$work/zipdir/keylatchd.exe" "$cli_signed"
+  fakepe "$work/zipdir/docker-credential-keylatch.exe" "${HELPER_SIGNED:-$cli_signed}"
+  for i in amd64 arm64; do
+    rm "$rel/keylatch_1.2.3_windows_${i}.zip"
+    (cd "$work/zipdir" && zip -q "$rel/keylatch_1.2.3_windows_${i}.zip" keylatch.exe keylatchd.exe docker-credential-keylatch.exe)
+  done
+  (cd "$rel" && sha256sum keylatch_1.2.3_* keylatch-testendpoint_1.2.3_* >keylatch-1.2.3_checksums.txt)
+  pa "$tag" "$mac" "$win" >"$rel/published-assets.json"
+  for i in Keylatch_1.2.3_amd64.AppImage Keylatch_1.2.3_amd64.deb Keylatch-1.2.3-1.x86_64.rpm; do echo "$i" >"$rel/$i"; done
+  for i in "$@"; do
+    case "$i" in
+      dmg) echo dmg >"$rel/Keylatch_1.2.3_universal.dmg" ;;
+      setup) fakepe "$rel/Keylatch_1.2.3_x64-setup.exe" 1 ;;
+      unsigned-setup) fakepe "$rel/Keylatch_1.2.3_x64-setup.exe" 0 ;;
+    esac
+  done
+  (cd "$rel" && sha256sum Keylatch* >keylatch-desktop-1.2.3_checksums.txt)
+  for f in "$rel"/keylatch_1.2.3_* "$rel"/Keylatch* "$rel"/keylatch-desktop-1.2.3_checksums.txt "$rel"/published-assets.json; do
+    [[ -f "$f" && "$f" != *.sig && "$f" != *.pem ]] && touch "$f.sig" "$f.pem"
+  done
+}
+pa_assets() { env RELEASE_MACOS_SIGNED="$1" RELEASE_WINDOWS_SIGNED="$2" bash "$here/verify-release-assets.sh" --presence-only --require-published-assets "$rel" "$tag"; }
+make_pa_release false false 0
+expect pass "switches off: CLI and Linux app only, nothing signed is checked" pa_assets false false
+make_pa_release false false 0 dmg
+expect fail "switch off: an unsigned macOS app is published" pa_assets false false
+make_pa_release false false 0 setup
+expect fail "switch off: a Windows installer is published" pa_assets false false
+make_pa_release true false 0 dmg
+expect pass "macOS switch on: the macOS app is published" pa_assets true false
+make_pa_release true false 0
+expect fail "macOS switch on: the macOS app is missing" pa_assets true false
+make_pa_release false true 1 setup
+expect pass "Windows switch on: signed executables and installer" pa_assets false true
+make_pa_release false true 0 setup
+expect fail "Windows switch on: unsigned executables in the archive" pa_assets false true
+make_pa_release false true 1 unsigned-setup
+expect fail "Windows switch on: unsigned installer" pa_assets false true
+HELPER_SIGNED=0 make_pa_release false true 1 setup
+expect fail "Windows switch on: unsigned Docker credential helper in the archive" pa_assets false true
+make_pa_release true true 1 dmg setup
+expect pass "both switches on" pa_assets true true
+make_pa_release false false 0
+expect fail "the switch says on but the file was rendered with it off" pa_assets true false
+echo '[]' >"$rel/published-assets.json"
+expect fail "published-assets.json does not match any switch state" bash "$here/verify-release-assets.sh" --presence-only "$rel" "$tag"
+make_pa_release false false 0
+rm "$rel/published-assets.json"
+expect fail "published-assets.json required but absent" pa_assets false false
+make_pa_release false false 0
+rm "$rel/published-assets.json.sig"
+expect fail "published-assets.json without a signature" pa_assets false false
+make_pa_release false false 0
+jq '(.[] | select(.platform == "linux" and .artefact == "desktop") | .published) = false' "$rel/published-assets.json" >"$work/pa.json"
+cp "$work/pa.json" "$rel/published-assets.json"
+expect fail "an installer that the file says is not published" pa_assets false false
+
+# verify-darwin-signing against stub macOS tools
+stubs="$work/stubs"
+mkdir -p "$stubs" "$work/darwin/arm64" "$work/darwin/amd64"
+cat >"$stubs/codesign" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "") echo "usage: codesign -s identity [-fv] path ...${STUB_CHECK_NOTARIZATION:+ --check-notarization}" >&2; exit 2 ;;
+  *-dv*)
+    printf 'Identifier=dev.keylatch.%s\nCodeDirectory v=20500 flags=%s hashes=1\nTeamIdentifier=%s\n' \
+      "${STUB_IDENTIFIER:-$(basename "${@: -1}")}" "${STUB_FLAGS:-0x10000(runtime)}" "${STUB_TEAM:-ABCDE12345}" >&2 ;;
+  *"-d -r-"*)
+    echo "Executable=${*: -1}"
+    sed 's/ exists/ \/* exists *\//' "${STUB_REQ:?}" ;;
+  *--verify*) exit "${STUB_VERIFY_RC:-0}" ;;
+esac
+STUB
+cat >"$stubs/lipo" <<'STUB'
+#!/usr/bin/env bash
+if [[ -n "${STUB_ARCH:-}" ]]; then echo "$STUB_ARCH"; elif [[ "$2" == */arm64/* ]]; then echo arm64; else echo x86_64; fi
+STUB
+cat >"$stubs/go" <<'STUB'
+#!/usr/bin/env bash
+printf '%s: go1.27.4\n\tbuild\tCGO_ENABLED=%s\n' "$3" "${STUB_CGO:-1}"
+STUB
+cat >"$stubs/spctl" <<'STUB'
+#!/usr/bin/env bash
+echo "$3: accepted"
+echo "source=${STUB_SOURCE:-Notarized Developer ID}"
+STUB
+chmod +x "$stubs"/*
+for a in arm64 amd64; do for b in keylatch keylatchd docker-credential-keylatch; do echo "$a $b" >"$work/darwin/$a/$b"; done; done
+sed 's/\$APPLE_TEAM_ID/ABCDE12345/' "$here/../packaging/macos/designated.req" >"$work/designated.req"
+darwin() { env PATH="$stubs:$PATH" APPLE_TEAM_ID=ABCDE12345 DESIGNATED_REQ="$work/designated.req" STUB_REQ="$work/designated.req" "$@" bash "$here/verify-darwin-signing.sh" "${DARWIN_ARGS[@]}"; }
+DARWIN_ARGS=("$work/darwin")
+expect pass "signed macOS binaries verify" darwin
+expect fail "codesign verification fails" darwin STUB_VERIFY_RC=1
+expect fail "no hardened runtime" darwin STUB_FLAGS=0x2
+expect fail "wrong team" darwin STUB_TEAM=ZZZZZ99999
+expect fail "wrong identifier" darwin STUB_IDENTIFIER=other
+expect fail "wrong architecture" darwin STUB_ARCH=arm64
+expect fail "built without cgo" darwin STUB_CGO=0
+echo "designated => anchor apple generic" >"$work/other.req"
+expect fail "different designated requirement" env DESIGNATED_REQ="$work/other.req" PATH="$stubs:$PATH" APPLE_TEAM_ID=ABCDE12345 STUB_REQ="$work/designated.req" bash "$here/verify-darwin-signing.sh" "$work/darwin"
+DARWIN_ARGS=(--notarization "$work/darwin")
+expect pass "notarized through Gatekeeper's install assessment" darwin
+expect fail "Gatekeeper does not report a notarized source" darwin STUB_SOURCE="Developer ID"
+expect pass "notarized through codesign --check-notarization" darwin STUB_CHECK_NOTARIZATION=1
+expect fail "codesign --check-notarization rejects" darwin STUB_CHECK_NOTARIZATION=1 STUB_VERIFY_RC=1
+rm "$work/darwin/amd64/keylatchd"
+DARWIN_ARGS=("$work/darwin")
+expect fail "a binary is missing" darwin
+echo "amd64 keylatchd" >"$work/darwin/amd64/keylatchd"
+rm "$work/darwin/arm64/docker-credential-keylatch"
+expect fail "the Docker credential helper is missing" darwin
+
 out="$work/manifests"
 make_release
 render() { bash "$here/render-package-manifests.sh" "$tag" "$rel/keylatch-1.2.3_checksums.txt" "$out"; }
@@ -157,8 +335,30 @@ scoop_ok() {
     [[ "$(jq -r '.version' "$out/keylatch.json")" == "1.2.3" ]]
 }
 expect pass "scoop manifest points at the release" scoop_ok
+formula_bins_ok() { grep -q 'bin.install "keylatch", "keylatchd", "docker-credential-keylatch"' "$out/keylatch.rb" && ! grep -q completion "$out/keylatch.rb"; }
+expect pass "formula installs all three binaries" formula_bins_ok
+scoop_arm_ok() {
+  local sha
+  sha=$(awk '$2 == "keylatch_1.2.3_windows_arm64.zip" { print $1 }' "$rel/keylatch-1.2.3_checksums.txt")
+  [[ "$(jq -r '.architecture.arm64.hash' "$out/keylatch.json")" == "$sha" ]] &&
+    [[ "$(jq -c '.bin' "$out/keylatch.json")" == '["keylatch.exe","keylatchd.exe","docker-credential-keylatch.exe"]' ]]
+}
+expect pass "scoop manifest covers arm64 and all three binaries" scoop_arm_ok
+winget_ok() {
+  local inst="$out/winget/Keylatch.Keylatch.installer.yaml" sha
+  sha=$(awk '$2 == "keylatch_1.2.3_windows_arm64.zip" { print toupper($1) }' "$rel/keylatch-1.2.3_checksums.txt")
+  [[ -f "$out/winget/Keylatch.Keylatch.yaml" && -f "$out/winget/Keylatch.Keylatch.locale.en-US.yaml" ]] &&
+    grep -q '^PackageVersion: 1.2.3$' "$inst" &&
+    grep -q '^NestedInstallerType: portable$' "$inst" &&
+    grep -q "InstallerSha256: $sha" "$inst" &&
+    grep -q 'releases/download/v1.2.3/keylatch_1.2.3_windows_amd64.zip' "$inst" &&
+    grep -q '^Publisher: Michalicka Consulting s.r.o.$' "$out/winget/Keylatch.Keylatch.locale.en-US.yaml"
+}
+expect pass "winget manifests point at both windows archives" winget_ok
 grep -v windows_amd64 "$rel/keylatch-1.2.3_checksums.txt" >"$work/partial.txt"
 expect fail "render without windows archive" bash "$here/render-package-manifests.sh" "$tag" "$work/partial.txt" "$work/partial"
+grep -v windows_arm64 "$rel/keylatch-1.2.3_checksums.txt" >"$work/partial-arm.txt"
+expect fail "render without the windows arm64 archive" bash "$here/render-package-manifests.sh" "$tag" "$work/partial-arm.txt" "$work/partial-arm"
 
 # push-package-manifest against a local bare repository
 remote="$work/remote"
@@ -178,6 +378,10 @@ expect pass "unchanged manifest push" push
 unchanged_ok() { [[ "$(git -C "$remote/keylatch/homebrew-tap.git" rev-list --count main)" == "$commits_before" ]]; }
 expect pass "unchanged manifest adds no commit" unchanged_ok
 expect fail "push without token" env -u PUSH_TOKEN PACKAGE_REPO_BASE="file://$remote" bash "$here/push-package-manifest.sh" keylatch/homebrew-tap keylatch.rb "$out/keylatch.rb" "$tag"
+push_dir() { PUSH_TOKEN=test PACKAGE_REPO_BASE="file://$remote" bash "$here/push-package-manifest.sh" keylatch/homebrew-tap Formula/keylatch.rb "$out/keylatch.rb" "$tag"; }
+expect pass "push into a directory the tap does not have yet" push_dir
+pushed_dir_ok() { cmp -s <(git -C "$remote/keylatch/homebrew-tap.git" show main:Formula/keylatch.rb) "$out/keylatch.rb"; }
+expect pass "tap holds Formula/keylatch.rb" pushed_dir_ok
 
 # coverage-threshold
 cov="$work/cov"
@@ -216,6 +420,151 @@ floors "total 80" "default 80" "internal/sec 120" "cmd/tool exempt main package"
 expect fail "floor out of range" threshold
 expect fail "missing profile" bash "$here/coverage-threshold.sh" --floors "$cov/floors.txt" "$cov/absent.out"
 expect pass "checked-in floors file parses" bash -c "bash '$here/coverage-threshold.sh' --floors '$here/coverage-floors.txt' '$cov/profile.out' 2>&1 | grep -q 'matches no package'"
+
+# image-tag-order: no user-facing tag or image signature before trivy passes
+wfdir="$work/wf"
+mkdir -p "$wfdir"
+real_wf="$here/../.github/workflows/release.yml"
+real_gr="$here/../.goreleaser.yml"
+order() { bash "$here/image-tag-order.sh" "$1" "${2:-$real_gr}"; }
+variant() { yq "$2" "$real_wf" >"$wfdir/$1.yml"; }
+expect pass "release workflow scans before tagging and signing" order "$real_wf"
+variant tag-first '.jobs.container-supply-chain.steps |= ([.[] | select(.name | test("user-facing tags"))] + [.[] | select(.name | test("user-facing tags") | not)])'
+expect fail "user-facing tags created before trivy" order "$wfdir/tag-first.yml"
+variant sign-first '.jobs.container-supply-chain.steps |= ([.[] | select(.name | test("sign container"))] + [.[] | select(.name | test("sign container") | not)])'
+expect fail "image signed before trivy" order "$wfdir/sign-first.yml"
+retag='{"runs-on": "ubuntu-latest", "steps": [{"run": "docker buildx imagetools create --tag ghcr.io/keylatch/keylatch:latest ghcr.io/keylatch/keylatch@sha256:0000000000000000000000000000000000000000000000000000000000000000"}]}'
+variant retag-job ".jobs.retag = $retag | .jobs.retag.needs = [\"build-cli\"]"
+expect fail "tag job that does not need the scan job" order "$wfdir/retag-job.yml"
+variant retag-after ".jobs.retag = $retag | .jobs.retag.needs = [\"container-supply-chain\"]"
+expect pass "tag job that needs the scan job" order "$wfdir/retag-after.yml"
+variant tolerant-scan '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | ."continue-on-error") = true'
+expect fail "trivy scan that cannot fail the job" order "$wfdir/tolerant-scan.yml"
+variant no-exit-code '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("--exit-code 1", "--exit-code 0")'
+expect fail "trivy scan without exit code 1" order "$wfdir/no-exit-code.yml"
+variant no-scan 'del(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")))'
+expect fail "no trivy scan at all" order "$wfdir/no-scan.yml"
+{
+  cat "$real_gr"
+  printf '%s\n' 'docker_manifests:' '  - name_template: ghcr.io/keylatch/keylatch:{{ .Version }}' '    image_templates:' '      - ghcr.io/keylatch/keylatch:{{ .Version }}-amd64'
+} >"$wfdir/manifests.goreleaser.yml"
+expect fail "goreleaser publishes a manifest" order "$real_wf" "$wfdir/manifests.goreleaser.yml"
+sed 's/{{ .Version }}-amd64$/{{ .Version }}/' "$real_gr" >"$wfdir/unsuffixed.goreleaser.yml"
+expect fail "goreleaser pushes an unsuffixed tag" order "$real_wf" "$wfdir/unsuffixed.goreleaser.yml"
+variant one-arch 'del(.jobs.container-supply-chain.steps[] | select(.name | test("linux/arm64")))'
+expect fail "no trivy scan for one staging architecture" order "$wfdir/one-arch.yml"
+variant exit-word '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("--exit-code 1", "--exit-code 10")'
+expect fail "exit code 1 must be a whole word" order "$wfdir/exit-word.yml"
+variant exit-comment '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("--exit-code 1", "--exit-code 0 # was --exit-code 1")'
+expect fail "exit code 1 only in a comment" order "$wfdir/exit-comment.yml"
+variant low-severity '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("CRITICAL,HIGH", "CRITICAL")'
+expect fail "trivy severity without HIGH" order "$wfdir/low-severity.yml"
+variant scan-if '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .if) = "false"'
+expect fail "trivy scan with an if" order "$wfdir/scan-if.yml"
+variant tag-if '(.jobs.container-supply-chain.steps[] | select(.name | test("user-facing tags")) | .if) = "always()"'
+expect fail "tag step with an if" order "$wfdir/tag-if.yml"
+variant tag-coe '(.jobs.container-supply-chain.steps[] | select(.name | test("user-facing tags")) | ."continue-on-error") = true'
+expect fail "tag step with continue-on-error" order "$wfdir/tag-coe.yml"
+variant scan-by-tag '(.jobs.container-supply-chain.steps[] | select(.name | test("trivy scan")) | .run) |= sub("keylatch@[^\"]*\"", "keylatch:latest\"")'
+expect fail "trivy scans a moving tag" order "$wfdir/scan-by-tag.yml"
+variant tag-from-tags '(.jobs.container-supply-chain.steps[] | select(.name | test("user-facing tags")) | .run) |= sub("keylatch@", "keylatch:")'
+expect fail "user-facing tags built from tags" order "$wfdir/tag-from-tags.yml"
+for tool in crane-copy crane-tag skopeo-copy oras-tag; do
+  variant "tool-$tool" ".jobs.retag = $retag | .jobs.retag.needs = [\"build-cli\"] | .jobs.retag.steps[0].run = \"${tool%-*} ${tool#*-} a b\""
+  expect fail "${tool%-*} ${tool#*-} before the scan" order "$wfdir/tool-$tool.yml"
+done
+variant publish-no-scan '.jobs.publish.needs -= ["container-supply-chain"]'
+expect fail "publish does not need the scan job" order "$wfdir/publish-no-scan.yml"
+
+# presence-marker-scan: no release binary built with a test tag. Both commands
+# of every release platform are scanned.
+. "$here/lib.sh"
+pdist="$work/presence-dist"
+presence_dist() {
+  rm -rf "$pdist"
+  local platform cmd ext
+  for platform in "${RELEASE_PLATFORMS[@]}"; do
+    ext=""
+    [[ "$platform" == windows_* ]] && ext=".exe"
+    for cmd in keylatch keylatchd; do
+      mkdir -p "$pdist/${cmd}_${platform}_v1"
+      printf 'release binary\0' >"$pdist/${cmd}_${platform}_v1/$cmd$ext"
+    done
+  done
+}
+presence() { bash "$here/presence-marker-scan.sh" "$pdist"; }
+presence_dist
+expect pass "release binaries without markers" presence
+printf '\0C:\\ProgramData\\keylatch-ci-presence\0' >>"$pdist/keylatchd_windows_amd64_v1/keylatchd.exe"
+expect fail "windows daemon with the answer directory" presence
+presence_dist
+printf '\0 (test presence build)\0' >>"$pdist/keylatchd_darwin_arm64_v1/keylatchd"
+expect fail "darwin daemon with the presence note" presence
+presence_dist
+printf '\0test presence build\0' >>"$pdist/keylatchd_darwin_arm64_v1/keylatchd"
+expect pass "doctor's phrase without the note" presence
+for platform in "${RELEASE_PLATFORMS[@]}"; do
+  ext=""
+  [[ "$platform" == windows_* ]] && ext=".exe"
+  presence_dist
+  printf '\0keylatch-ci-upstream\0' >>"$pdist/keylatchd_${platform}_v1/keylatchd$ext"
+  expect fail "$platform daemon with the test upstream file name" presence
+  presence_dist
+  printf '\0keylatch-ci-upstream\0' >>"$pdist/keylatch_${platform}_v1/keylatch$ext"
+  expect fail "$platform command line carrying only the test upstream file name" presence
+done
+presence_dist
+rm "$pdist/keylatch_windows_amd64_v1/keylatch.exe"
+expect fail "a windows binary is missing" presence
+presence_dist
+rm "$pdist/keylatch_linux_arm64_v1/keylatch"
+expect fail "a linux command line is missing" presence
+expect fail "no dist directory" bash "$here/presence-marker-scan.sh" "$work/no-such-dist"
+
+# check-sbom-licences against small CycloneDX SBOMs, using the real lists
+lic="$here/../scripts/ci/check-sbom-licences.sh"
+sbom() { # sbom FILE COMPONENT_JSON...
+  local f="$1"
+  shift
+  jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", components: $ARGS.positional}' --jsonargs "$@" >"$f"
+}
+comp() { # comp PURL LICENCE [PATH]; an empty licence records none, "expr:..." an expression
+  local licences='[]'
+  case "$2" in
+    "") ;;
+    expr:*) licences="$(jq -n --arg e "${2#expr:}" '[{expression: $e}]')" ;;
+    *) licences="$(jq -n --arg id "$2" '[{license: {id: $id}}]')" ;;
+  esac
+  jq -n --arg purl "$1" --argjson l "$licences" --arg path "${3:-/go.mod}" \
+    '{type: "library", name: ($purl | split("/") | last), purl: $purl, licenses: $l,
+      properties: [{name: "syft:location:0:path", value: $path}]}'
+}
+mit="$(comp pkg:golang/example.com/mit@v1.0.0 MIT)"
+sbom "$work/clean.cdx.json" "$mit" "$(comp pkg:golang/example.com/apache@v1.0.0 Apache-2.0)" \
+  "$(comp pkg:golang/example.com/dual@v1.0.0 'expr:MIT OR GPL-2.0-only')"
+expect pass "licences: every package is allowed" bash "$lic" "$work/clean.cdx.json"
+sbom "$work/gpl.cdx.json" "$mit" "$(comp pkg:golang/example.com/copyleft@v1.0.0 GPL-3.0-only)"
+expect fail "licences: a GPL package in what ships" bash "$lic" "$work/gpl.cdx.json"
+sbom "$work/and.cdx.json" "$(comp pkg:golang/example.com/both@v1.0.0 'expr:MIT AND GPL-2.0-only')"
+expect fail "licences: an AND expression with a GPL side" bash "$lic" "$work/and.cdx.json"
+sbom "$work/unknown.cdx.json" "$mit" "$(comp pkg:golang/example.com/nolicence@v1.0.0 '')"
+expect fail "licences: a package with no licence recorded" bash "$lic" "$work/unknown.cdx.json"
+sbom "$work/opaque.cdx.json" "$(comp pkg:golang/example.com/opaque@v1.0.0 sha256:0123abcd)"
+expect fail "licences: licence text that was not identified" bash "$lic" "$work/opaque.cdx.json"
+sbom "$work/testonly.cdx.json" "$mit" "$(comp pkg:npm/copyleft-tool@1.0.0 GPL-3.0-only /tests/e2e/bun.lock)"
+expect pass "licences: a GPL package under an excluded test path" bash "$lic" "$work/testonly.cdx.json"
+sbom "$work/bw.cdx.json" "$mit" "$(comp 'pkg:npm/%40bitwarden/cli@2026.1.0' GPL-3.0-only /licenses/bitwarden-cli/package.json)"
+expect pass "licences: bw in the image is the reviewed exception" bash "$lic" --scope image "$work/bw.cdx.json"
+expect fail "licences: the bw exception does not apply to the source scan" bash "$lic" "$work/bw.cdx.json"
+sbom "$work/deb.cdx.json" "$mit" "$(comp pkg:deb/debian/libc6@2.36 'expr:LGPL-2.1-or-later AND GPL-2.0-or-later' /var/lib/dpkg/status.d/libc6)"
+expect pass "licences: the base image's Debian packages in the image scan" bash "$lic" --scope image "$work/deb.cdx.json"
+expect fail "licences: Debian packages are not excepted in the source scan" bash "$lic" "$work/deb.cdx.json"
+sbom "$work/gonolic.cdx.json" "$mit" "$(comp pkg:golang/example.com/inbinary@v1.0.0 '' /keylatch)"
+expect fail "licences: a Go module with no licence in the image scan" bash "$lic" --scope image "$work/gonolic.cdx.json"
+expect pass "licences: Go modules skipped in the image scan" bash "$lic" --scope image --skip-purl pkg:golang/ "$work/gonolic.cdx.json"
+printf 'MIT\r\nApache-2.0\r\n' >"$work/crlf-allow.txt"
+expect pass "licences: a list file with CRLF line endings" bash "$lic" --allowlist "$work/crlf-allow.txt" "$work/clean.cdx.json"
+expect fail "licences: no SBOM" bash "$lic" "$work/no-such.cdx.json"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

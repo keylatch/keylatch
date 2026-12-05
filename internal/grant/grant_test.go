@@ -14,7 +14,7 @@ import (
 // canaryKey is the canary value that must never appear in grant output.
 const canaryKey = "KEYLATCH_CANARY_POLICY_0xDEADBEEF"
 
-// tempEnv returns a Lookup that uses a temp dir for all keylatch paths.
+// tempEnv returns a Lookup that uses a temp dir for all keylatch doctor --paths.
 func tempEnv(t *testing.T) func(string) string {
 	t.Helper()
 	dir := t.TempDir()

@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"runtime"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -33,10 +36,7 @@ func (a *admin) Handle(ctx context.Context, conn control.Conn, peer control.Peer
 	var resp brokerapi.Response
 	if req, err := brokerapi.Decode(raw); err != nil {
 		resp = fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
-	} else if req.Op == brokerapi.OpPresenceHelper {
-		a.serveHelper(ctx, conn, peer, res)
-		return true
-	} else if req.Op == brokerapi.OpApprovalDecide {
+	} else if clearRaw(raw, req); req.Op == brokerapi.OpApprovalDecide {
 		requestCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
 		// Decisions have no further client frames; disconnects cancel the OS prompt.
@@ -58,36 +58,60 @@ func (a *admin) Handle(ctx context.Context, conn control.Conn, peer control.Peer
 	return true
 }
 
-// serveHelper keeps the connection as the user's presence helper. Agents never
-// get here: a helper that an agent could register would let it intercept the
-// challenges meant for the human.
-func (a *admin) serveHelper(ctx context.Context, conn control.Conn, peer control.Peer, res callerkind.Result) {
-	reply := func(r brokerapi.Response) {
-		b, _ := json.Marshal(r)
-		_, _ = conn.Write(append(b, '\n'))
+// clearRaw zeroes a request frame that carried an answer to the presence
+// prompt, now that the request is decoded: the frame holds the secret in the
+// form it was sent.
+func clearRaw(raw []byte, req brokerapi.Request) {
+	if len(req.Answer) > 0 {
+		clear(raw)
 	}
-	switch {
-	case a.s.cfg.Helpers == nil:
-		reply(fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errors.New("this broker has no presence helper support")))
-		return
-	case res.Kind == callerkind.Agent:
-		_ = a.emit(ctx, audit.ActionPresenceDecision, audit.OutcomeDenied, res, map[string]any{"operation": "presence.helper", "result": "refused", "reason": "agent session"})
-		reply(fail(brokerapi.CodeRefused, exitcode.SecurityBlock, ErrAgentPresence))
-		return
-	}
-	if v := a.s.cfg.HelperAdmit; v != nil {
-		if err := v(ctx, peer); err != nil {
-			_ = a.emit(ctx, audit.ActionPresenceDecision, audit.OutcomeDenied, res, map[string]any{"operation": "presence.helper", "result": "refused", "reason": err.Error()})
-			reply(fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err))
-			return
-		}
-	}
-	reply(brokerapi.Response{OK: true})
-	a.s.cfg.Helpers.Serve(peer.UID, conn)
 }
 
 func fail(code string, exit int, err error) brokerapi.Response {
 	return brokerapi.Response{Code: code, ExitCode: exit, Error: err.Error()}
+}
+
+// auditFailure is the answer to a request whose audit record could not be
+// written or cannot be written now: the action is not carried out. The client
+// is told only that the log is not available; the cause, which can name a path
+// or an operating system error, stays in the daemon's log.
+func auditFailure(err error) brokerapi.Response {
+	slog.Error("brokerd refused a request: the audit log cannot record it", "error", err)
+	return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errAuditNotAvailable)
+}
+
+var errAuditNotAvailable = errors.New("the audit log is not available")
+
+// auditDown is the error a presence check returns when the audit log cannot
+// record its decision. It prints a fixed text, is ErrPresenceUnavailable for
+// the client's answer and unwraps to the cause, so in-process callers can
+// still match audit.ErrUnavailable.
+type auditDown struct{ cause error }
+
+func (e *auditDown) Error() string   { return errAuditNotAvailable.Error() }
+func (e *auditDown) Unwrap() []error { return []error{ErrPresenceUnavailable, e.cause} }
+
+func newAuditDown(cause error) error {
+	slog.Error("brokerd cannot record a presence decision in the audit log", "error", cause)
+	return &auditDown{cause: cause}
+}
+
+// audited reports whether op writes an audit event, so it is refused before it
+// starts while the log cannot record one.
+func audited(op brokerapi.Op) bool {
+	switch op {
+	case brokerapi.OpPresenceBegin, brokerapi.OpApprovalDecide, brokerapi.OpServiceRelease:
+		return true
+	}
+	return brokerapi.Privileged(op)
+}
+
+// logAuditLoss reports an event that could not be recorded for something that
+// already happened or was refused; the next audited request is refused.
+func logAuditLoss(what string, err error) {
+	if err != nil {
+		slog.Error("brokerd could not record an event in the audit log", "event", what, "error", err)
+	}
 }
 
 func (a *admin) emit(ctx context.Context, action audit.Action, outcome audit.Outcome, res callerkind.Result, extra map[string]any) error {
@@ -102,10 +126,17 @@ func (a *admin) emit(ctx context.Context, action audit.Action, outcome audit.Out
 // with a proof issued for exactly that request, so a client that skips the
 // presence step gets a refusal no matter what it sends.
 func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if audited(req.Op) {
+		if err := audit.Ready(a.s.cfg.Audit); err != nil {
+			return auditFailure(err)
+		}
+	}
 	if brokerapi.Privileged(req.Op) {
-		if resp, ok := a.authorize(ctx, peer, res, req); !ok {
+		resp, ok := a.authorize(ctx, peer, res, req)
+		if !ok {
 			return resp
 		}
+		ctx = context.WithValue(ctx, provenKey{}, req.Op)
 	}
 	switch req.Op {
 	case brokerapi.OpApprovalList:
@@ -115,7 +146,18 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	case brokerapi.OpStatus:
 		return a.status(ctx)
 	case brokerapi.OpPresenceBegin:
-		proof, err := a.s.presence.Begin(ctx, subjectOf(peer.PID, peer.Start, peer.UID), res, *req.Target)
+		current, err := a.p.policy.onDisk()
+		if err != nil || current == nil {
+			current = map[string][]byte{}
+		}
+		subject := subjectOf(peer.PID, peer.Start, peer.UID)
+		// The PID version is how the macOS prompt helper knows the requester
+		// is still the process that asked.
+		subject.PIDVersion = peer.PIDVersion
+		subject.Exe, subject.Cgroup = peer.Exe, peer.Cgroup
+		subject.Answer = req.Answer
+		subject.Session = peer.Session
+		proof, err := a.s.presence.begin(ctx, subject, res, *req.Target, current)
 		if err != nil {
 			return presenceFailure(err)
 		}
@@ -126,6 +168,10 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 		return a.deleteSecret(ctx, res, req)
 	case brokerapi.OpSecretList:
 		return a.listSecrets(ctx)
+	case brokerapi.OpSecretExpiry:
+		return a.setExpiry(ctx, res, req)
+	case brokerapi.OpConnectionMeta:
+		return a.connectionMeta(ctx, req)
 	case brokerapi.OpPolicyCheck:
 		st := a.p.policy.Verify()
 		return brokerapi.Response{OK: true, Policy: &st}
@@ -136,7 +182,7 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 		}
 		return brokerapi.Response{OK: true, Bundle: &b}
 	case brokerapi.OpPolicyAccept:
-		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.Accept(req.Files, req.Digest()) })
+		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.AcceptBase(req.Files, req.Digest(), req.Base) })
 	case brokerapi.OpPolicyImport:
 		return a.changePolicy(ctx, res, req, func() error { return a.p.policy.Import(*req.Bundle, req.Digest()) })
 	case brokerapi.OpAuditHead:
@@ -148,23 +194,20 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	case brokerapi.OpMigrateImport, brokerapi.OpMigrateSources:
 		return a.migrateIn(ctx, res, req)
 	case brokerapi.OpMigrateExport:
-		return a.migrateOut(ctx, res)
+		return a.migrateOut(ctx, res, req)
 	case brokerapi.OpRotateKeys:
-		return a.rotate(ctx, res)
+		return a.rotate(ctx, res, req)
 	case brokerapi.OpSessionRegister:
-		ticket, err := a.s.sessions.Register(peer.UID, req.Session.ID, req.Session.Cgroup)
+		ticket, l, err := a.s.sessions.RegisterFor(peer, req.Session.ID, req.Session.Cgroup)
 		if err != nil {
 			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 		}
-		start, _ := strconv.ParseUint(peer.Start, 10, 64)
-		l := Launcher{PID: peer.PID, Start: start}
-		a.s.sessions.Bind(peer.UID, req.Session.ID, l)
 		return brokerapi.Response{OK: true, Session: &brokerapi.SessionInfo{ID: req.Session.ID, Ticket: ticket, PID: l.PID, Start: l.Start}}
 	case brokerapi.OpSessionEnd:
-		a.s.sessions.End(peer.UID, req.Session.ID)
+		if !a.s.sessions.EndBy(peer, req.Session.ID) {
+			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("only the launcher that registered the session can end it"))
+		}
 		return brokerapi.Response{OK: true}
-	case brokerapi.OpSyncDiff, brokerapi.OpSyncDrift, brokerapi.OpSyncApply, brokerapi.OpSyncRotate:
-		return a.syncOp(ctx, peer, res, req)
 	case brokerapi.OpServiceEnroll:
 		return a.enrollService(ctx, res, req)
 	case brokerapi.OpServiceRevoke:
@@ -191,9 +234,23 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	return fail(brokerapi.CodeBadRequest, exitcode.UserError, errors.New("unknown operation"))
 }
 
+// agentSessionHint tells a user refused as an agent what to do. On macOS a
+// process whose lineage to the user's terminal cannot be proven counts as an
+// agent while a session is live, so the user's own process can be refused.
+func agentSessionHint() string { return agentSessionHintFor(runtime.GOOS) }
+
+func agentSessionHintFor(goos string) string {
+	if goos != "darwin" {
+		return ""
+	}
+	return "; while an agent session is live, run human-only commands from the terminal that launched it"
+}
+
 func presenceFailure(err error) brokerapi.Response {
 	switch {
 	case errors.Is(err, ErrAgentPresence):
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, fmt.Errorf("%w%s", err, agentSessionHint()))
+	case errors.Is(err, ErrPresenceLocked):
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 	case errors.Is(err, ErrPresenceUnavailable):
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -201,21 +258,35 @@ func presenceFailure(err error) brokerapi.Response {
 	return fail(brokerapi.CodePresenceRequired, exitcode.SecurityBlock, err)
 }
 
-// authorize decides whether a privileged request may proceed. An agent never
-// may; everyone else needs a proof for this request.
+// provenKey marks a context whose request passed authorize.
+type provenKey struct{}
+
+// notProven is the check each human-only handler repeats: the request reached
+// it only through authorize, with a proof consumed for this very operation. It
+// holds even if a new route reaches the handler without going through dispatch.
+func notProven(ctx context.Context, op brokerapi.Op) (brokerapi.Response, bool) {
+	if got, _ := ctx.Value(provenKey{}).(brokerapi.Op); got != op || op == "" {
+		return fail(brokerapi.CodePresenceRequired, exitcode.SecurityBlock, ErrPresenceRequired), true
+	}
+	return brokerapi.Response{}, false
+}
+
+// authorize decides whether a privileged request may proceed, whatever the
+// caller was classified as. A caller with evidence against it never may; every
+// other caller, Host included, needs a proof for this request.
 func (a *admin) authorize(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) (brokerapi.Response, bool) {
 	action, _ := req.Describe()
-	if res.Kind == callerkind.Agent {
-		_ = a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	if !res.MayAskPresence() {
+		logAuditLoss("security.block", a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": string(req.Op), "signals": res.Reasons, "caller_kind": string(res.Kind),
-		}})
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests")), false
+		}}))
+		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests"+agentSessionHint())), false
 	}
 	if err := a.s.presence.Require(peer.UID, req); err != nil {
 		reason := err.Error()
-		_ = a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("presence.decision", a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"operation": action, "method": a.s.presence.MethodName(), "result": "refused", "digest": req.Digest(), "caller_kind": string(res.Kind), "reason": reason,
-		}})
+		}}))
 		resp := presenceFailure(err)
 		if errors.Is(err, ErrPresenceRequired) || errors.Is(err, ErrProofInvalid) || errors.Is(err, ErrProofExpired) {
 			resp.Code = brokerapi.CodePresenceRequired
@@ -238,16 +309,26 @@ func (a *admin) status(ctx context.Context) brokerapi.Response {
 }
 
 func (a *admin) setSecret(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	if _, err := a.p.store.Put(ctx, req.Path, req.Value); err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
+	// One operation can slip through: dispatch refused the request while the log
+	// could not record it, but a write that fails only now leaves the stored
+	// value in place and answers with the failure. The next request is refused.
+	// A secret is not a grant of trust, so it is not rolled back.
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker"}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
 }
 
 func (a *admin) deleteSecret(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	entries, err := a.p.store.List(ctx, req.Path)
 	if err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -262,7 +343,7 @@ func (a *admin) deleteSecret(ctx context.Context, res callerkind.Result, req bro
 	// The record is written first: a delete that cannot be audited does not
 	// happen, as for every other change.
 	if err := a.emit(ctx, audit.ActionDelete, audit.OutcomeOK, res, map[string]any{"backend": "broker"}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	if err := a.p.store.Delete(ctx, req.Path); err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
@@ -285,13 +366,85 @@ func (a *admin) listSecrets(ctx context.Context) brokerapi.Response {
 	return brokerapi.Response{OK: true, Entries: out}
 }
 
+// connectionMeta answers with one connection's metadata record. The stored
+// bytes are decoded into the allowlisted record and wiped; only the decoded
+// record is sent, so no value crosses even if one sits at a metadata path.
+func (a *admin) connectionMeta(ctx context.Context, req brokerapi.Request) brokerapi.Response {
+	raw, _, err := a.p.store.Get(ctx, req.Path)
+	defer clear(raw)
+	switch {
+	case errors.Is(err, backend.ErrNotFound):
+		return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no connection metadata at %s", req.Path))
+	case err != nil:
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
+	}
+	m, err := brokerapi.DecodeConnectionMeta(req.Path, raw)
+	if err != nil {
+		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+	}
+	// The expiry is the broker's own record of the connection's fields, never
+	// what the stored metadata claims.
+	m.ExpiresAt = nil
+	dir := path.Dir(req.Path)
+	for _, field := range m.Fields {
+		at, err := a.p.store.ExpiresAt(ctx, dir+"/"+field)
+		if errors.Is(err, backend.ErrNotFound) || (err == nil && at == nil) {
+			continue
+		}
+		if err != nil {
+			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, fmt.Errorf("read the expiry of %s: %w", field, err))
+		}
+		if m.ExpiresAt == nil || at.Before(*m.ExpiresAt) {
+			m.ExpiresAt = at
+		}
+	}
+	return brokerapi.Response{OK: true, Connection: &m}
+}
+
+// setExpiry records when the credential at a path expires, once the person
+// approved exactly that date.
+func (a *admin) setExpiry(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
+	// Like setSecret, an expiry has a one-operation window: a record that fails
+	// after the write leaves the date in place, and the next request is refused.
+	if err := a.p.store.SetExpiry(ctx, req.Path, *req.ExpiresAt); err != nil {
+		if errors.Is(err, backend.ErrNotFound) {
+			return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no secret at %s", req.Path))
+		}
+		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+	}
+	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}); err != nil {
+		return auditFailure(err)
+	}
+	return brokerapi.Response{OK: true}
+}
+
+// changePolicy applies a signed policy change. The intent is recorded first,
+// so a log that cannot record refuses the change before anything is written;
+// the outcome is recorded after, and a log that fails then has the previous
+// policy put back.
 func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req brokerapi.Request, apply func() error) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
+	if err := a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeOK, res, map[string]any{"change": string(req.Op), "digest": req.Digest(), "reason": "requested"}); err != nil {
+		return auditFailure(err)
+	}
+	before, err := a.p.policy.snapshot()
+	if err != nil {
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
+	}
 	if err := apply(); err != nil {
-		_ = a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeError, res, map[string]any{"change": string(req.Op), "reason": err.Error()})
+		logAuditLoss("policy.change", a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeError, res, map[string]any{"change": string(req.Op), "reason": err.Error()}))
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
 	if err := a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeOK, res, map[string]any{"change": string(req.Op), "digest": req.Digest()}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		if rerr := a.p.policy.restore(before); rerr != nil {
+			slog.Error("brokerd could not put the previous policy back after its record failed", "error", rerr)
+		}
+		return auditFailure(err)
 	}
 	st := a.p.policy.Verify()
 	return brokerapi.Response{OK: true, Policy: &st}
@@ -301,10 +454,18 @@ func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req bro
 // hash of each value read back from the store, so the client can check that
 // every secret arrived intact without the daemon ever returning a value.
 func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	macs := make(map[string]string, len(req.Items))
 	for _, it := range req.Items {
 		if _, err := a.p.store.Put(ctx, it.Path, it.Value); err != nil {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+		}
+		if it.ExpiresAt != nil {
+			if err := a.p.store.SetExpiry(ctx, it.Path, *it.ExpiresAt); err != nil {
+				return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+			}
 		}
 	}
 	for _, it := range req.Items {
@@ -322,12 +483,15 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 		extra = map[string]any{"count": len(req.Items), "request_digest": req.Digest()}
 	}
 	if err := a.emit(ctx, action, audit.OutcomeOK, res, extra); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, MACs: macs}
 }
 
-func (a *admin) migrateOut(ctx context.Context, res callerkind.Result) brokerapi.Response {
+func (a *admin) migrateOut(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	entries, err := a.p.store.List(ctx, "")
 	if err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -338,21 +502,37 @@ func (a *admin) migrateOut(ctx context.Context, res callerkind.Result) brokerapi
 		if err != nil {
 			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 		}
-		items = append(items, brokerapi.Item{Path: e.Path, Value: v})
+		expires, err := a.p.store.ExpiresAt(ctx, e.Path)
+		if err != nil {
+			clear(v)
+			for _, it := range items {
+				clear(it.Value)
+			}
+			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, fmt.Errorf("read the expiry of %s: %w", e.Path, err))
+		}
+		items = append(items, brokerapi.Item{Path: e.Path, Value: v, ExpiresAt: expires})
 	}
 	if err := a.emit(ctx, audit.ActionBrokerExport, audit.OutcomeOK, res, map[string]any{"count": len(items)}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Items: items}
 }
 
-func (a *admin) rotate(ctx context.Context, res callerkind.Result) brokerapi.Response {
+func (a *admin) rotate(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	old := a.s.cfg.Keys.KeyID()
 	if err := a.s.cfg.Keys.Rotate(a.s.rewrapAll); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	extra := map[string]any{"old_kek_type": "bmk:" + old, "new_kek_type": "bmk:" + a.s.cfg.Keys.KeyID()}
-	_ = a.emit(ctx, audit.ActionKEKRotate, audit.OutcomeOK, res, extra)
+	// The keys are already rotated and cannot be put back, so the answer says the
+	// record is missing; the next audited request is refused.
+	if err := a.emit(ctx, audit.ActionKEKRotate, audit.OutcomeOK, res, extra); err != nil {
+		slog.Error("brokerd rotated the keys but could not record it in the audit log", "error", err)
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, errors.New("the keys were rotated, but the audit log is not available to record it"))
+	}
 	return a.status(ctx)
 }
 

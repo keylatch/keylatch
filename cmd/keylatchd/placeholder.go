@@ -14,6 +14,7 @@ import (
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/mint"
+	"github.com/keylatch/keylatch/internal/providermint"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/vault"
 )
@@ -49,8 +50,8 @@ func (r vaultResolver) Resolve(ctx context.Context, connection, field string) ([
 	return vault.Get(ctx, "default/"+category+"/"+connection+"/"+field, r.cfg, r.env)
 }
 
-// newPlaceholders opens the audit log and builds the manager that serves tier
-// D3, with the function that opens minted credentials for it. The returned
+// newPlaceholders opens the audit log and builds the manager that serves the
+// placeholder runtime, with the function that opens minted credentials for it. The returned
 // function releases the audit log.
 func newPlaceholders(env llmcontext.Lookup) (*placeholder.Manager, control.MintFunc, func(), error) {
 	logger, closeLog, err := cli.OpenAuditLogger()
@@ -62,25 +63,47 @@ func newPlaceholders(env llmcontext.Lookup) (*placeholder.Manager, control.MintF
 		cfg = loaded
 	}
 	em := audit.AsEmitter(logger)
-	mgr, err := placeholder.NewManager(placeholder.Config{Resolver: vaultResolver{cfg: cfg, env: env, log: em}, Audit: em})
+	mgr, err := placeholder.NewManager(placeholder.Config{Resolver: vaultResolver{cfg: cfg, env: env, log: em}, Audit: em, Lease: placeholder.DefaultRunLease})
 	if err != nil {
 		closeLog()
 		return nil, nil, nil, err
 	}
-	return mgr, mintFunc(cli.NewMintSessions(env, em)), func() { mgr.Close(); closeLog() }, nil
+	return mgr, mintFunc(cli.NewMintSessions(env, em), cli.NewProviderSessions(env, em).Open), func() { mgr.Close(); closeLog() }, nil
 }
 
-func mintFunc(m *mintsession.Minter) control.MintFunc {
+// providerGitHubApp is the template whose tokens mintsession mints.
+const providerGitHubApp = "github-app"
+
+// providerOpener opens the credential of a GCP, Azure or OAuth connection.
+type providerOpener func(ctx context.Context, tmpl registry.ConnectionTemplate, connection string, caller mint.CallerKind) (*providermint.Session, error)
+
+// mintFunc opens the credential behind a minting connection, by provider.
+func mintFunc(m *mintsession.Minter, open providerOpener) control.MintFunc {
 	return func(ctx context.Context, kind control.Kind, rr *control.RunRequest) (placeholder.Credential, error) {
-		cred, err := m.Open(ctx, mintsession.Request{
-			Connection:  rr.Connection,
-			Repository:  rr.Repository,
-			Permissions: rr.Permissions,
-			Caller:      mint.CallerKind(kind),
-		})
+		tmpl, err := registry.Get(rr.Connection)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: connection %q cannot be served through placeholders", mintsession.ErrUsage, rr.Connection)
 		}
-		return cred, nil
+		caller := mint.CallerKind(kind)
+		switch tmpl.Provider {
+		case providerGitHubApp:
+			cred, err := m.Open(ctx, mintsession.Request{
+				Connection:  rr.Connection,
+				Repository:  rr.Repository,
+				Permissions: rr.Permissions,
+				Caller:      caller,
+			})
+			if err != nil {
+				return nil, err
+			}
+			return cred, nil
+		case providermint.ProviderGCP, providermint.ProviderAzure, providermint.ProviderOAuth:
+			cred, err := open(ctx, tmpl, rr.Connection, caller)
+			if err != nil {
+				return nil, err
+			}
+			return cred, nil
+		}
+		return nil, fmt.Errorf("%w: connection %q cannot be served through placeholders", mintsession.ErrUsage, rr.Connection)
 	}
 }

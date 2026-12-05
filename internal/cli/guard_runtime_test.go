@@ -56,9 +56,9 @@ func makeInvalidApprovalJWT(t *testing.T, key []byte) string {
 	return tok
 }
 
-// 24-cell matrix test: IsLLMSession(2) × RuntimeMode(4) × ApprovalJWT(3) = 24 cells.
-// RuntimeMode(4) = gateway_typed, gateway_sdk, minted, gateway_proxy.
-const expectedCells = 2 * 4 * 3 // 24
+// 30-cell matrix test: IsLLMSession(2) × RuntimeMode(5) × ApprovalJWT(3) = 30 cells.
+// RuntimeMode(5) = gateway, placeholder, adapter, minted, contained.
+const expectedCells = 2 * 5 * 3 // 30
 
 func TestGuardRuntimeMatrix(t *testing.T) {
 	t.Parallel()
@@ -87,10 +87,10 @@ func TestGuardRuntimeMatrix(t *testing.T) {
 
 				if isLLM {
 					switch mode {
-					case runtime.RuntimeGatewayTyped,
-						runtime.RuntimeGatewaySDK,
-						runtime.RuntimeMinted,
-						runtime.RuntimeGatewayProxy:
+					case runtime.RuntimeGateway,
+						runtime.RuntimePlaceholder,
+						runtime.RuntimeAdapter,
+						runtime.RuntimeMinted:
 						wantBlock = false
 					default:
 						wantBlock = true
@@ -141,10 +141,10 @@ func TestGuardRuntimeMatrix_NoOutputWhenAllowed(t *testing.T) {
 	}
 
 	for _, mode := range []runtime.RuntimeMode{
-		runtime.RuntimeGatewayTyped,
-		runtime.RuntimeGatewaySDK,
+		runtime.RuntimeGateway,
+		runtime.RuntimePlaceholder,
+		runtime.RuntimeAdapter,
 		runtime.RuntimeMinted,
-		runtime.RuntimeGatewayProxy,
 	} {
 		block, code := cli.GuardRuntime(mode, "", llmcontext.Lookup(env), key)
 		assert.False(t, block, "mode %s must be allowed in LLM session", mode)

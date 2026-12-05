@@ -6,7 +6,7 @@
 # are required.
 #
 # What is tested:
-#   1. `keylatch connect --provider-ref` stores the URI verbatim (not plaintext).
+#   1. `keylatch connection add --provider-ref` stores the URI verbatim (not plaintext).
 #   2. The mock binary is invoked by the resolver and returns the canary value.
 #   3. The canary does NOT appear in the child process environment.
 #   4. In a simulated LLM session (CLAUDE_CODE=1), the resolver is blocked (exit 2).

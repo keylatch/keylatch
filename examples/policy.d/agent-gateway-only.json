@@ -5,8 +5,15 @@
   "default": "deny",
   "max_ttl": "15m",
   "callers": {
-    "agent": { "allow": true, "runtimes": ["gateway_typed", "gateway_sdk"] },
-    "human": { "allow": true },
+    "agent": {
+      "allow": true,
+      "runtimes": [
+        "gateway"
+      ]
+    },
+    "human": {
+      "allow": true
+    },
     "host": "deny",
     "service": "deny"
   }

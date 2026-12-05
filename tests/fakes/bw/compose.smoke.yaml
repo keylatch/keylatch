@@ -1,0 +1,56 @@
+# TEST ONLY. Overlay on examples/docker/compose.yaml for
+# scripts/ci/docker-smoke.sh: the fake bw from this directory replaces the
+# real Bitwarden CLI, and a stub provider stands in for openrouter.ai. Every
+# value is a canary generated per run under $SMOKE_DIR. Never use it for a
+# real deployment.
+services:
+  keylatch:
+    image: ${KEYLATCH_IMAGE:-keylatch:dev}
+    restart: "no"
+    environment:
+      # Narrower than the recipe's /24, so the smoke test can call from an
+      # address on the same network that the allowlist refuses. The listen
+      # address comes from the recipe.
+      KEYLATCH_GATEWAY_ALLOW_SOURCE: 172.30.0.16/28
+      # The fake's state stands in for the Bitwarden server, so it lives
+      # outside the container and survives a restart, as a real vault does.
+      FAKE_BW_STATE: /fakebw/state.json
+      FAKE_BW_SEED: /smoke/seed.json
+      # Trust the throwaway CA that signed the stub's certificate.
+      SSL_CERT_FILE: /smoke/ca.pem
+    volumes:
+      - ${SMOKE_DIR:?}/bw:/usr/local/bin/bw:ro,z
+      - ${SMOKE_DIR:?}/public:/smoke:ro,z
+      - ${SMOKE_DIR:?}/fakebw:/fakebw:z
+    extra_hosts:
+      - "openrouter.ai:198.18.0.10"
+    networks:
+      upstream:
+        ipv4_address: 198.18.0.2
+
+  stub:
+    image: docker.io/library/nginx:1.27-alpine
+    volumes:
+      - ${SMOKE_DIR:?}/stub/nginx.conf:/etc/nginx/nginx.conf:ro,z
+      - ${SMOKE_DIR:?}/stub/tls:/etc/nginx/tls:ro,z
+    networks:
+      upstream:
+        ipv4_address: 198.18.0.10
+
+networks:
+  # 198.18.0.0/15 is a benchmarking range the gateway's SSRF gate does not
+  # deny, unlike the private ranges Docker uses by default.
+  upstream:
+    ipam:
+      config:
+        - subnet: 198.18.0.0/24
+
+secrets:
+  keylatch_age_identity:
+    file: ${SMOKE_DIR:?}/secrets/keylatch_age_identity
+  bw_clientid:
+    file: ${SMOKE_DIR:?}/secrets/bw_clientid
+  bw_clientsecret:
+    file: ${SMOKE_DIR:?}/secrets/bw_clientsecret
+  bw_password:
+    file: ${SMOKE_DIR:?}/secrets/bw_password

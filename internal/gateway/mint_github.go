@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -27,6 +28,10 @@ const MintGitHubPath = "/mint/github"
 
 // MintGitHubCapability is the session-token capability the endpoint requires.
 const MintGitHubCapability = "github.mint"
+
+// ProxyGitHubCapability lets a gateway session token stand in for the static
+// proxy token as the GitHub proxy's caller credential.
+const ProxyGitHubCapability = "github.proxy"
 
 // maxMintBodyBytes bounds the request body; a mint request is a few hundred bytes.
 const maxMintBodyBytes = 4096
@@ -264,5 +269,7 @@ func (s *Server) logMint(ctx context.Context, opts *GitHubMintOptions, req mint.
 	if s.opts.AuditLogger == nil {
 		return
 	}
-	_ = s.opts.AuditLogger.Log(ctx, mintEvent(opts, req, expiresAt, outcome, reason))
+	if err := s.opts.AuditLogger.Log(ctx, mintEvent(opts, req, expiresAt, outcome, reason)); err != nil {
+		slog.Error("gateway mint audit event was not recorded", "error", err)
+	}
 }

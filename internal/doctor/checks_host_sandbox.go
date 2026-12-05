@@ -80,7 +80,7 @@ func scanExclusions(lookup llmcontext.Lookup) (found []sandboxExclusion, checked
 
 // checkHostSandboxKeylatchExcluded fails when a Claude Code settings file
 // excludes keylatch from the agent sandbox. An excluded `keylatch run` or
-// `keylatch launch` starts its child process outside the sandbox with
+// `keylatch run --agent` starts its child process outside the sandbox with
 // credentials injected, so anything the child executes escapes containment.
 func checkHostSandboxKeylatchExcluded(lookup llmcontext.Lookup) Check {
 	return func(_ context.Context) Status {
@@ -122,7 +122,7 @@ func checkHostSandboxKeylatchExcluded(lookup llmcontext.Lookup) Check {
 
 		if runExcluded {
 			st.OK = false
-			st.Fix = exclusionFix(found, "Excluding `keylatch run` or `keylatch launch` starts its child process, and any project code it runs, outside the agent sandbox. Agents use `keylatch call`; run `keylatch run` yourself with `! keylatch run <connection> -- <command>`.")
+			st.Fix = exclusionFix(found, "Excluding `keylatch run` or `keylatch run --agent` starts its child process, and any project code it runs, outside the agent sandbox. Agents use `keylatch run --action`; run `keylatch run` yourself with `! keylatch run <connection> -- <command>`.")
 			return st
 		}
 

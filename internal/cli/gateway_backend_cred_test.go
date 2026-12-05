@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -8,6 +10,8 @@ import (
 	"testing"
 
 	kexec "github.com/keylatch/keylatch/internal/exec"
+	"github.com/keylatch/keylatch/internal/oskeystore"
+	"github.com/keylatch/keylatch/internal/oskeystore/oskeystoretest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -68,14 +72,14 @@ func TestExportBackendCredentials_Refusals(t *testing.T) {
 	}
 	t.Setenv("CREDENTIALS_DIRECTORY", "")
 	// Without a credentials directory macOS falls back to the Keychain; keep the
-	// test off the real Keychain by hiding the security tool.
-	prev := resolveBinFunc
-	resolveBinFunc = func(string) string { return "" }
-	t.Cleanup(func() { resolveBinFunc = prev })
+	// test off the real Keychain with a store that is unavailable.
+	prev := openOSKeystore
+	openOSKeystore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "no keychain here"} }
+	t.Cleanup(func() { openOSKeystore = prev })
 	err := exportBackendCredentials([]backendCredential{{"x", "BW_SESSION"}})
 	require.Error(t, err)
 	if runtime.GOOS == "darwin" {
-		assert.Contains(t, err.Error(), "security tool was not found")
+		assert.Contains(t, err.Error(), "no keychain here")
 	} else {
 		assert.Contains(t, err.Error(), "CREDENTIALS_DIRECTORY")
 	}
@@ -103,7 +107,7 @@ func TestSystemdInstall_BackendCredentials(t *testing.T) {
 	installFakeUserManager(t)
 	opCred := filepath.Join(home, "gw", "op-sa.cred")
 	dpCred := filepath.Join(home, "gw", "doppler.cred")
-	base := []string{"print", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary}
+	base := []string{"print", "--binary", binary}
 
 	out, err := runSystemd(t, append(base, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+opCred, "--backend-credential", "doppler=DOPPLER_TOKEN:"+dpCred)...)
 	require.NoError(t, err)
@@ -124,7 +128,7 @@ func TestSystemdInstall_BackendCredentialRefusals(t *testing.T) {
 	_, binary := systemdTestEnv(t)
 	installFakeUserManager(t)
 	for _, bad := range []string{"op-sa=OP_SERVICE_ACCOUNT_TOKEN", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:op.cred", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:/tmp/a b.cred", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:/tmp/%d.cred", "x=LD_PRELOAD:/tmp/x.cred", "kek=BW_SESSION:/tmp/x.cred"} {
-		_, err := runSystemd(t, "print", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary, "--backend-credential", bad)
+		_, err := runSystemd(t, "print", "--binary", binary, "--backend-credential", bad)
 		assert.Error(t, err, bad)
 	}
 }
@@ -132,7 +136,7 @@ func TestSystemdInstall_BackendCredentialRefusals(t *testing.T) {
 func TestSystemdInstall_WarnsWhenBackendCredentialMissing(t *testing.T) {
 	home, binary := systemdTestEnv(t)
 	installFakeUserManager(t)
-	out, err := runSystemd(t, "install", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+filepath.Join(home, "gw", "op-sa.cred"))
+	out, err := runSystemd(t, "install", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+filepath.Join(home, "gw", "op-sa.cred"))
 	require.NoError(t, err)
 	assert.Contains(t, out, "backend credential op-sa missing")
 }
@@ -143,7 +147,7 @@ func TestSystemdStatus_CheckBackendDecryptsForOneCallAndHidesToken(t *testing.T)
 	cred := filepath.Join(home, "gw", "op-sa.cred")
 	require.NoError(t, os.MkdirAll(filepath.Dir(cred), 0o700))
 	require.NoError(t, os.WriteFile(cred, []byte("sealed"), 0o600))
-	_, err := runSystemd(t, "install", "--listen", "10.0.2.2:7878", "--allow-source", "10.0.2.0/24", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+cred)
+	_, err := runSystemd(t, "install", "--binary", binary, "--backend-credential", "op-sa=OP_SERVICE_ACCOUNT_TOKEN:"+cred)
 	require.NoError(t, err)
 	fake.outputs["loginctl"] = "yes\n"
 
@@ -166,4 +170,98 @@ func TestSystemdStatus_CheckBackendDecryptsForOneCallAndHidesToken(t *testing.T)
 	require.NoError(t, err)
 	assert.Contains(t, plain, "backend cred")
 	assert.NotContains(t, plain, "backend auth")
+}
+
+// withKeystore makes the gateway credential reads use store.
+func withKeystore(t *testing.T, store oskeystore.Store) {
+	t.Helper()
+	prev := openOSKeystore
+	openOSKeystore = func() (oskeystore.Store, error) { return store, nil }
+	t.Cleanup(func() { openOSKeystore = prev })
+}
+
+func TestGatewayCredential_MovesTheInboxItemAndDeletesIt(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte(fakeSAToken+"\n")))
+
+	tok, err := gatewayCredential(ctx, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, fakeSAToken, tok)
+
+	inbox, err := f.List(ctx, oskeystore.LegacyServiceBackend)
+	require.NoError(t, err)
+	assert.Empty(t, inbox, "the inbox item is deleted once moved")
+	kept, err := f.Get(ctx, oskeystore.ServiceGatewayCredential, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, fakeSAToken+"\n", string(kept))
+}
+
+func TestGatewayCredential_NewerInboxValueReplacesTheStoredOne(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceGatewayCredential, "op-sa", []byte("old")))
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte("new")))
+
+	tok, err := gatewayCredential(ctx, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, "new", tok)
+}
+
+func TestGatewayCredential_ReadsTheStoredItemWithoutAnInbox(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceGatewayCredential, "op-sa", []byte(" kept \n")))
+
+	tok, err := gatewayCredential(ctx, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, "kept", tok)
+}
+
+func TestGatewayCredential_KeepsWorkingWhenTheInboxItemCannotBeDeleted(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+	require.NoError(t, f.Set(ctx, oskeystore.LegacyServiceBackend, "op-sa", []byte("v")))
+	f.FailNext("delete", errors.New("locked"))
+
+	tok, err := gatewayCredential(ctx, "op-sa")
+	require.NoError(t, err)
+	assert.Equal(t, "v", tok)
+}
+
+func TestGatewayCredential_Refusals(t *testing.T) {
+	ctx := context.Background()
+	f := oskeystoretest.NewFake()
+	withKeystore(t, f)
+
+	_, err := gatewayCredential(ctx, "missing")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no keychain item for backend credential missing")
+	assert.Contains(t, err.Error(), "docs/gateway-service.md#macos-backend-credentials")
+
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceGatewayCredential, "blank", []byte(" \n")))
+	_, err = gatewayCredential(ctx, "blank")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is empty")
+
+	require.NoError(t, f.Set(ctx, oskeystore.ServiceGatewayCredential, "foreign", []byte("v")))
+	f.Foreign(oskeystore.Item{Service: oskeystore.ServiceGatewayCredential, Account: "foreign"})
+	_, err = gatewayCredential(ctx, "foreign")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), oskeystore.ApprovalAdvice(runtime.GOOS))
+
+	f.FailNext("list", errors.New("boom"))
+	_, err = gatewayCredential(ctx, "x")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read backend credential x from the keychain: boom")
+
+	prev := openOSKeystore
+	openOSKeystore = func() (oskeystore.Store, error) { return nil, &oskeystore.UnavailableError{Reason: "no keychain here"} }
+	t.Cleanup(func() { openOSKeystore = prev })
+	_, err = gatewayCredential(ctx, "x")
+	require.EqualError(t, err, "no keychain here")
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/machinecert"
+	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -128,6 +129,17 @@ func (s *machineStore) put(r machineRecord) error {
 	return s.save()
 }
 
+// remove deletes the record with serial, to undo a put.
+func (s *machineStore) remove(serial string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return err
+	}
+	delete(s.m, serial)
+	return s.save()
+}
+
 func (s *machineStore) ownedBy(owner uint32) []machineRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -181,14 +193,26 @@ func (a *admin) issueMachine(ctx context.Context, res callerkind.Result, req bro
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	rec := machineRecord{Name: mr.Name, Owner: a.p.uid, Domain: mr.Domain, Caps: mr.Caps, Serial: serial.String(), Issued: now, NotAfter: notAfter}
+	issue := func(stage string) map[string]any {
+		return map[string]any{
+			"name": rec.Name, "domain": rec.Domain, "caps": strings.Join(rec.Caps, ","), "serial": rec.Serial,
+			"not_after": rec.NotAfter.Format(time.RFC3339), "presence": req.Digest()[:16], "outcome": stage,
+		}
+	}
+	// The intent is recorded before the credential is stored, so a log that
+	// cannot record refuses it with nothing written. A log that fails after
+	// the write has the record removed again; the certificate has not left.
+	if err := a.emit(ctx, audit.ActionMachineIssue, audit.OutcomeOK, res, issue("requested")); err != nil {
+		return auditFailure(err)
+	}
 	if err := store.put(rec); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
-	if err := a.emit(ctx, audit.ActionMachineIssue, audit.OutcomeOK, res, map[string]any{
-		"name": rec.Name, "domain": rec.Domain, "caps": strings.Join(rec.Caps, ","), "serial": rec.Serial,
-		"not_after": rec.NotAfter.Format(time.RFC3339), "presence": req.Digest()[:16], "outcome": "ok",
-	}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+	if err := a.emit(ctx, audit.ActionMachineIssue, audit.OutcomeOK, res, issue("ok")); err != nil {
+		if rerr := store.remove(rec.Serial); rerr != nil {
+			slog.Error("brokerd could not remove a machine credential after its record failed", "serial", rec.Serial, "error", rerr)
+		}
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Machine: &brokerapi.MachineResult{Certificate: machinecert.PEM(der), CA: machinecert.PEM(caDER)}}
 }
@@ -207,7 +231,7 @@ func (a *admin) revokeMachine(ctx context.Context, res callerkind.Result, req br
 	if err := a.emit(ctx, audit.ActionMachineRevoke, audit.OutcomeOK, res, map[string]any{
 		"name": rec.Name, "serial": rec.Serial, "presence": req.Digest()[:16], "outcome": "ok",
 	}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
 }
@@ -230,7 +254,7 @@ func (a *admin) setMachineListen(ctx context.Context, res callerkind.Result, req
 	}
 	// Audit first: the listener only changes once the change is on record.
 	if err := a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeOK, res, map[string]any{"change": "machine.listen", "digest": req.Digest(), "after": mr.Listen}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	if err := os.MkdirAll(a.s.cfg.StateRoot, 0o700); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -272,9 +296,9 @@ func (b machineBackend) Refused(ctx context.Context, p *gateway.MachinePrincipal
 	if p != nil {
 		who = p.Name
 	}
-	_ = b.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	logAuditLoss("security.block", b.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"command": "machine.call " + who, "signals": []string{reason}, "caller_kind": string(callerkind.Machine),
-	}})
+	}}))
 }
 
 // audit writes the call event of a machine: which certificate called what.
@@ -299,6 +323,12 @@ func baseURLOf(tmpl registry.ConnectionTemplate) (string, error) {
 }
 
 func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c gateway.MachineCall) (gateway.MachineCallResult, error) {
+	// A call whose record cannot be written is refused before the credential is
+	// read; the one record of its outcome is written before the answer leaves.
+	if err := audit.Ready(b.s.cfg.Audit); err != nil {
+		slog.Error("brokerd refused a machine call: the audit log is not available", "error", err)
+		return gateway.MachineCallResult{}, fmt.Errorf("%w: %v", gateway.ErrMachineAuditUnavailable, err)
+	}
 	rec, ok := b.s.machineStore().bySerial(p.Serial)
 	if !ok || !rec.active(b.s.cfg.Now()) {
 		return gateway.MachineCallResult{}, gateway.ErrMachineRevoked
@@ -321,21 +351,24 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 	// The policy decides every machine call like any other: the connection's
 	// document must list machine callers, and the domain is the namespace.
 	if d := enforce.New(part.env).Decide(ctx, enforce.Request{
-		Connection: c.Connection, Action: "call", Caller: callerkind.Machine, Namespace: rec.Domain, Tier: "D2",
+		Connection: c.Connection, Action: "call", Caller: callerkind.Machine, Namespace: rec.Domain, Runtime: string(policy.RuntimeGateway),
 	}); !d.Allow || d.ApprovalRequired || d.Approval == "ask" || d.Approval == "presence" {
 		reason := d.Reason
 		if reason == "" {
 			reason = "the policy needs an approval a remote machine cannot give"
 		}
-		_ = b.audit(ctx, audit.OutcomeDenied, rec, c, map[string]any{"reason": reason})
+		if err := b.audit(ctx, audit.OutcomeDenied, rec, c, map[string]any{"reason": reason}); err != nil {
+			return gateway.MachineCallResult{}, fmt.Errorf("%w: %v", gateway.ErrMachineAuditUnavailable, err)
+		}
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound
 	}
 	var src secretStore = part.store
-	if part.syncStore != nil {
-		src = part.syncStore
+	if part.sourceStore != nil {
+		src = part.sourceStore
 	}
 	// The domain is the certificate's, never the request's.
-	path := connections.SecretFieldPath(rec.Domain, tmpl.Category, c.Connection, tmpl.SecretFields[0].Name)
+	field, _ := tmpl.CredentialField() // a template with no secret field was refused above
+	path := connections.SecretFieldPath(rec.Domain, tmpl.Category, c.Connection, field.Name)
 	cred, _, err := src.Get(ctx, path)
 	if err != nil {
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound
@@ -358,7 +391,8 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 		extra["status"] = result.StatusCode
 	}
 	if err := b.audit(ctx, outcome, rec, c, extra); err != nil {
-		return gateway.MachineCallResult{}, err
+		slog.Error("brokerd made a machine call but could not record it; the answer is withheld", "error", err)
+		return gateway.MachineCallResult{}, fmt.Errorf("%w: %v", gateway.ErrMachineAuditUnavailable, err)
 	}
 	if callErr != nil {
 		return gateway.MachineCallResult{}, callErr

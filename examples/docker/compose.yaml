@@ -1,0 +1,73 @@
+# keylatch gateway in a container, against an existing Bitwarden vault.
+#
+# Usage and the full walkthrough: docs/docker.md. In short:
+#   1. Put the four secret files in ./secrets (see docs/docker.md).
+#   2. export KEYLATCH_VERSION=<a release, e.g. 1.4.2>   (pin it; see "Tags")
+#   3. docker compose run --rm keylatch setup --backend bw
+#   4. docker compose up -d
+#   5. docker compose exec -it keylatch keylatch gateway token create <agent> --allow <capability>
+#
+# The gateway listens on 172.30.0.2:7878 inside the `agents` network and
+# refuses callers outside 172.30.0.0/24. Put your agent containers on that
+# network. No port is published to the host.
+name: keylatch
+
+services:
+  keylatch:
+    image: ghcr.io/keylatch/keylatch:${KEYLATCH_VERSION:?set KEYLATCH_VERSION to a release tag}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # bw keeps its login state here; a tmpfs keeps it off the state volume
+    # and out of image layers, and a restart starts it clean.
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      # Where the gateway listens and who may call it; the image's default
+      # command is `gateway up`.
+      KEYLATCH_GATEWAY_LISTEN: 172.30.0.2:7878
+      KEYLATCH_GATEWAY_ALLOW_SOURCE: 172.30.0.0/24
+      KEYLATCH_AGE_IDENTITY: /run/secrets/keylatch_age_identity
+      KEYLATCH_BW_CLIENTID_FILE: /run/secrets/bw_clientid
+      KEYLATCH_BW_CLIENTSECRET_FILE: /run/secrets/bw_clientsecret
+      KEYLATCH_BW_PASSWORD_FILE: /run/secrets/bw_password
+      # Self-hosted Vaultwarden or Bitwarden EU: uncomment and set.
+      # KEYLATCH_BW_SERVER: https://vault.example.com
+    secrets:
+      - keylatch_age_identity
+      - bw_clientid
+      - bw_clientsecret
+      - bw_password
+    volumes:
+      - keylatch-state:/home/nonroot/.keylatch
+    networks:
+      agents:
+        ipv4_address: 172.30.0.2
+
+  # An example agent. Replace it with your own; give it the session token
+  # from step 5 as KEYLATCH_GATEWAY_TOKEN and the gateway URL below.
+  # agent:
+  #   image: your-agent-image
+  #   environment:
+  #     KEYLATCH_GATEWAY_URL: http://172.30.0.2:7878
+  #   networks: [agents]
+
+networks:
+  agents:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  keylatch-state:
+
+secrets:
+  keylatch_age_identity:
+    file: ./secrets/keylatch_age_identity
+  bw_clientid:
+    file: ./secrets/bw_clientid
+  bw_clientsecret:
+    file: ./secrets/bw_clientsecret
+  bw_password:
+    file: ./secrets/bw_password

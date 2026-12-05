@@ -8,6 +8,8 @@ interface ApprovalCardProps {
   approval: Approval
   onApprove?: (approval: Approval) => Promise<void>
   onDeny?: (approval: Approval) => Promise<void>
+  /** Hide the approve and deny buttons: the session may look but not decide. */
+  readOnly?: boolean
   className?: string
 }
 
@@ -19,7 +21,7 @@ interface ApprovalCardProps {
  * - Deny: immediate removal.
  * - role="region" for landmark navigation.
  */
-export function ApprovalCard({ approval, onApprove, onDeny, className }: ApprovalCardProps) {
+export function ApprovalCard({ approval, onApprove, onDeny, readOnly = false, className }: ApprovalCardProps) {
   const [ttlSeconds, setTtlSeconds] = useState(() => {
     const expires = new Date(approval.expires_at).getTime()
     return Math.max(0, Math.floor((expires - Date.now()) / 1000))
@@ -92,9 +94,13 @@ export function ApprovalCard({ approval, onApprove, onDeny, className }: Approva
         <p className="break-all">Request hash: {approval.request_hash}</p>
         <p className="break-all">Reviewed digest: {approval.digest}</p>
       </details>
-      <p className="mt-2 text-sm text-muted-foreground">Approve or deny requires confirmation through your operating system.</p>
+      {readOnly ? (
+        <p className="mt-2 text-sm text-muted-foreground">This session can view requests but not decide them.</p>
+      ) : (
+        <p className="mt-2 text-sm text-muted-foreground">Approve or deny requires confirmation through your operating system.</p>
+      )}
 
-      <div className="mt-3 flex gap-2">
+      {!readOnly && <div className="mt-3 flex gap-2">
         <Button
           type="button"
           variant="default"
@@ -115,7 +121,7 @@ export function ApprovalCard({ approval, onApprove, onDeny, className }: Approva
         >
           {state === 'denying' ? 'Denying…' : 'Deny'}
         </Button>
-      </div>
+      </div>}
     </Card>
   )
 }

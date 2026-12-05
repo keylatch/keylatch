@@ -145,6 +145,11 @@ const (
 	ActionEgressDenied      Action = "egress.denied"
 	ActionProxySession      Action = "proxy.session"
 
+	// ActionEgressSession records a per-job egress session's life and totals; never a value.
+	ActionEgressSession Action = "egress.session"
+	// ActionEgressPolicy records a live allowlist change with its added and removed hosts.
+	ActionEgressPolicy Action = "egress.policy"
+
 	// ActionAdapterConnection records a protocol adapter connection: opened,
 	// refused for a wrong session token, or failed upstream. Extra carries the
 	// provider, adapter kind, upstream host and a short reason.
@@ -335,8 +340,21 @@ type Logger struct {
 	// openFile opens the log file for appending; replaced in tests.
 	openFile func(path string) (*os.File, error)
 
-	// fsyncFailHook is used for fault-injection tests.
+	// fsyncFailHook replaces every fsync of the log file; set in tests.
 	fsyncFailHook func() error
+
+	// pending counts events written since the last fsync. failed is the
+	// first write or fsync error; once set, every write fails with it.
+	pending int
+	failed  error
+	// dirty and full wake the syncer: a first unsynced event, and a full
+	// batch. stop ends it and syncDone reports that it has.
+	dirty     chan struct{}
+	full      chan struct{}
+	stop      chan struct{}
+	syncDone  chan struct{}
+	stopOnce  sync.Once
+	syncEvery time.Duration
 
 	// anchorSink receives the head hash every AnchorEvery events.
 	anchorSink func(Head) error
@@ -372,6 +390,9 @@ func Open(path string, salt []byte, auditDEK []byte) (*Logger, error) {
 		return nil, err
 	}
 
+	if err := trimTornTail(path); err != nil {
+		return nil, err
+	}
 	f, err := openLogFile(path)
 	if err != nil {
 		return nil, err
@@ -390,6 +411,11 @@ func Open(path string, salt []byte, auditDEK []byte) (*Logger, error) {
 		maxSize:     maxLogSize,
 		retainFiles: DefaultRetainFiles,
 		openFile:    openLogFile,
+		dirty:       make(chan struct{}, 1),
+		full:        make(chan struct{}, 1),
+		stop:        make(chan struct{}),
+		syncDone:    make(chan struct{}),
+		syncEvery:   syncInterval,
 	}
 
 	// Seed chain state from the last line of an existing log.
@@ -398,6 +424,7 @@ func Open(path string, salt []byte, auditDEK []byte) (*Logger, error) {
 		return nil, err
 	}
 
+	go l.syncer()
 	return l, nil
 }
 
@@ -417,17 +444,27 @@ func (l *Logger) Path() string {
 	return l.path
 }
 
-// Close flushes and closes the audit log file.
+// Close stops the background syncer, fsyncs what is still pending and closes
+// the audit log file. It reports an fsync failure, now or earlier, and is safe
+// to call more than once.
 func (l *Logger) Close() error {
+	l.stopOnce.Do(func() { close(l.stop) })
+	<-l.syncDone
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.closed = true
-	if l.file != nil {
-		err := l.file.Close()
-		l.file = nil
-		return err
+	if l.file == nil {
+		return l.failed
 	}
-	return nil
+	err := l.failed
+	if err == nil {
+		err = l.syncNow()
+	}
+	if cerr := l.file.Close(); err == nil {
+		err = cerr
+	}
+	l.file = nil
+	return err
 }
 
 // Ready reports whether events can be written now. It returns ErrLogClosed
@@ -440,8 +477,10 @@ func (l *Logger) Ready() error {
 }
 
 // Log appends an audit event to the log.
-// It seals the event under the AuditDEK, updates the HMAC chain,
-// and fsyncs before returning.
+// It seals the event under the AuditDEK, updates the HMAC chain and writes the
+// line before returning. The fsync follows within syncInterval or syncBatch
+// events, so a power cut can lose the last events but a crash of the process
+// cannot. Once a write or fsync has failed, Log returns that error for good.
 func (l *Logger) Log(_ context.Context, e Event) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

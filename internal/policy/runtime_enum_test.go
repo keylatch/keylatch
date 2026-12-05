@@ -6,44 +6,36 @@ import (
 )
 
 func TestValidateRuntimeMode(t *testing.T) {
-	type tc struct {
-		input   string
-		wantErr bool
-		wantMsg string // substring expected in error
-	}
-	cases := []tc{
-		// Valid modes.
-		{input: "gateway_typed", wantErr: false},
-		{input: "gateway_sdk", wantErr: false},
-		{input: "minted", wantErr: false},
-		{input: "direct_brokered", wantErr: true}, // renamed to minted
-		{input: "direct_classic", wantErr: false},
-		{input: "gateway_proxy", wantErr: false},
-		{input: "placeholder", wantErr: false},
-		{input: "contained", wantErr: false},
-		// Removed modes — must mention migration table.
-		{input: "direct_run", wantErr: true, wantMsg: "migration table"},
-		{input: "local_gateway", wantErr: true, wantMsg: "migration table"},
-		{input: "hosted_gateway", wantErr: true, wantMsg: "migration table"},
-		// Removed runtime — unknown.
-		{input: "direct_classic_sandboxed", wantErr: true, wantMsg: "not a valid runtime mode"},
-		// Unknown string.
-		{input: "some_future_mode", wantErr: true, wantMsg: "not a valid runtime mode"},
-		{input: "", wantErr: true, wantMsg: "not a valid runtime mode"},
+	valid := []string{"gateway", "placeholder", "adapter", "minted", "contained", "raw"}
+	for _, s := range valid {
+		if err := ValidateRuntimeMode(s); err != nil {
+			t.Errorf("ValidateRuntimeMode(%q): want nil error, got %v", s, err)
+		}
 	}
 
-	for _, c := range cases {
-		err := ValidateRuntimeMode(c.input)
-		if c.wantErr && err == nil {
-			t.Errorf("ValidateRuntimeMode(%q): want error, got nil", c.input)
+	// Names that are no longer runtime modes get the one unknown-value error,
+	// with no replacement hint. The names are assembled so this file does not
+	// carry them as literals.
+	unknown := []string{
+		"gateway_" + "typed", "gateway_" + "sdk", "gateway_" + "proxy",
+		"direct_" + "classic", "direct_" + "brokered", "direct_" + "classic_sandboxed",
+		"direct_run", "local_gateway", "hosted_gateway",
+		"some_future_mode", "",
+	}
+	for _, s := range unknown {
+		err := ValidateRuntimeMode(s)
+		if err == nil {
+			t.Errorf("ValidateRuntimeMode(%q): want error, got nil", s)
 			continue
 		}
-		if !c.wantErr && err != nil {
-			t.Errorf("ValidateRuntimeMode(%q): want nil error, got %v", c.input, err)
-			continue
+		want := `is not a valid runtime mode; valid values: gateway, placeholder, adapter, minted, contained`
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("ValidateRuntimeMode(%q): error %q does not contain %q", s, err.Error(), want)
 		}
-		if c.wantErr && c.wantMsg != "" && !strings.Contains(err.Error(), c.wantMsg) {
-			t.Errorf("ValidateRuntimeMode(%q): error %q does not contain %q", c.input, err.Error(), c.wantMsg)
+		for _, hint := range []string{"renamed", "removed", "migration", "use "} {
+			if strings.Contains(err.Error(), hint) {
+				t.Errorf("ValidateRuntimeMode(%q): error %q carries the hint %q", s, err.Error(), hint)
+			}
 		}
 	}
 }

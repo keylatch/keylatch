@@ -2,8 +2,6 @@
   "schema_version": 1,
   "kind": "run",
   "decision": "deny",
-  "tier": null,
-  "tier_name": null,
   "runtime": null,
   "child_location": "none",
   "containment": {
@@ -31,41 +29,35 @@
     "ttl_seconds": null
   },
   "reasons": [
-    "D3: no_binding: the connection declares no hosts and slots for a placeholder to be substituted into",
-    "fix: keylatch connect legacy-api --provider custom --host \u003capi-host:443\u003e --slot \"header:Authorization:Bearer\" --env \u003cENV_NAME\u003e",
-    "no delivery tier is eligible for this run"
+    "placeholder: no_binding: the connection declares no hosts and slots for a placeholder to be substituted into",
+    "fix: keylatch connection add legacy-api --provider custom --host \u003capi-host:443\u003e --slot \"header:Authorization:Bearer\" --env \u003cENV_NAME\u003e",
+    "no runtime is eligible for this run"
   ],
-  "rejected_tiers": [
+  "rejected_runtimes": [
     {
-      "tier": "D1",
-      "tier_name": "typed_action",
-      "why": "typed actions run without a child process; use keylatch call"
+      "runtime": "gateway",
+      "why": "runtime gateway is not supported in this build"
     },
     {
-      "tier": "D2",
-      "tier_name": "gateway_session",
-      "why": "runtime gateway_typed is not supported in this build; runtime gateway_sdk is not supported in this build"
-    },
-    {
-      "tier": "D3",
-      "tier_name": "placeholder_substitution",
+      "runtime": "placeholder",
       "why": "no_binding: the connection declares no hosts and slots for a placeholder to be substituted into",
       "code": "no_binding",
-      "fix": "keylatch connect legacy-api --provider custom --host \u003capi-host:443\u003e --slot \"header:Authorization:Bearer\" --env \u003cENV_NAME\u003e"
+      "fix": "keylatch connection add legacy-api --provider custom --host \u003capi-host:443\u003e --slot \"header:Authorization:Bearer\" --env \u003cENV_NAME\u003e"
     },
     {
-      "tier": "D4",
-      "tier_name": "protocol_adapter",
+      "runtime": "adapter",
       "why": "runtime adapter is not supported in this build"
     },
     {
-      "tier": "D5",
-      "tier_name": "contained_raw",
+      "runtime": "minted",
+      "why": "runtime minted is not supported in this build"
+    },
+    {
+      "runtime": "contained",
       "why": "runtime contained is not supported in this build"
     },
     {
-      "tier": "D6",
-      "tier_name": "uncontained_raw",
+      "runtime": "raw",
       "why": "uncontained raw delivery is human-only"
     }
   ],

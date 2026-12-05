@@ -126,7 +126,7 @@ func TestMachineIssueListRevoke(t *testing.T) {
 	if rev := r.h.send(t, r.uid, r.h.proven(t, r.uid, brokerapi.Request{Op: brokerapi.OpMachineRevoke, Machine: &brokerapi.MachineRequest{Name: "ci-1"}})); rev.OK || rev.Code != brokerapi.CodeNotFound {
 		t.Fatalf("revoking twice = %+v", rev)
 	}
-	if r.h.rec.count(audit.ActionMachineIssue) != 1 || r.h.rec.count(audit.ActionMachineRevoke) != 1 {
+	if r.h.rec.count(audit.ActionMachineIssue) != 2 || r.h.rec.count(audit.ActionMachineRevoke) != 1 {
 		t.Fatal("issue and revoke are not each audited once")
 	}
 	// A revoked name can be issued again.

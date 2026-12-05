@@ -199,6 +199,9 @@ const (
 	ActionRunApprove     Action = "run.approve"
 	ActionConfigSet      Action = "config.set"
 	ActionGatewayNoAudit Action = "gateway.no-audit"
+	// ActionGatewayApply approves a gateway apply that changes a
+	// credential-bearing setting, bound to the changes the human was shown.
+	ActionGatewayApply   Action = "gateway.apply"
 	ActionGatewayToken   Action = "gateway.token.create"
 	ActionGrantCreate    Action = "grant.create"
 	ActionGrantRevoke    Action = "grant.revoke"

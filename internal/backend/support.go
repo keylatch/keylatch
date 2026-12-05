@@ -39,15 +39,13 @@ func (e *UnsupportedError) Error() string {
 		e.Name, e.Status, strings.Join(e.Supported, ", "), AllowUnsupportedEnv, e.Name, MigrationDoc(e.Name, true))
 }
 
-// MigrationDoc is the page that explains how to move off name; optIn says
+// MigrationDoc is the page that explains how to move off a backend; optIn says
 // whether the manifest lets the operator keep it through AllowUnsupportedEnv.
-func MigrationDoc(name string, optIn bool) string {
+func MigrationDoc(_ string, optIn bool) string {
 	const doc = "docs/backends/moving-off-file.md"
 	switch {
 	case !optIn:
 		return doc + "#backends-that-cannot-be-enabled"
-	case name == "file":
-		return doc
 	}
 	return doc + "#other-opt-in-backends"
 }
@@ -72,12 +70,22 @@ func (e *UnsupportedError) Is(target error) bool {
 	return target == ErrUnsupportedBackend || (!e.OptIn && target == ErrUnavailable)
 }
 
-// SupportedManagers lists the manager backends the manifest enables, in manifest order.
+// SupportedManagers lists the manager backends with Supported status, in manifest order.
 func SupportedManagers() []string {
-	var ids []string
+	return managers(func(e manifest.Entry) bool { return e.Status == manifest.Supported })
+}
+
+// SelectableManagers lists every manager backend a user can choose (Supported and
+// Preview), in manifest order.
+func SelectableManagers() []string {
 	m := manifest.Current()
-	for _, e := range m.ByCategory(manifest.CategoryManager) {
-		if m.Enabled(e.ID) {
+	return managers(func(e manifest.Entry) bool { return m.Enabled(e.ID) })
+}
+
+func managers(keep func(manifest.Entry) bool) []string {
+	var ids []string
+	for _, e := range manifest.Current().ByCategory(manifest.CategoryManager) {
+		if keep(e) {
 			ids = append(ids, e.ID)
 		}
 	}
@@ -99,6 +107,9 @@ var (
 // says what is unproven. It reads the process environment, not an injected
 // lookup, so no caller can grant the opt-in on someone else's behalf.
 func CheckSupported(name string) error {
+	if err := checkRemoved(name); err != nil {
+		return err
+	}
 	m := manifest.Current()
 	if m.Enabled(name) {
 		return nil

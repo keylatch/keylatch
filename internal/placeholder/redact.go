@@ -19,23 +19,32 @@ func replaceAll(s string, swaps []swap) string {
 	return s
 }
 
-// swapReader applies swaps to a stream, holding back enough of the tail that
-// a value split across two reads is still replaced.
+// swapReader applies swaps to a stream, holding back only a tail that could still become a value.
 type swapReader struct {
 	r     io.Reader
 	swaps []swap
-	keep  int
 	carry []byte
+	buf   []byte
 	out   []byte
 	err   error
 }
 
 func newSwapReader(r io.Reader, swaps []swap) *swapReader {
-	keep := 0
-	for _, w := range swaps {
-		keep = max(keep, len(w.old)-1)
+	return &swapReader{r: r, swaps: swaps}
+}
+
+// pendingTail is the length of the longest suffix of data that is a proper prefix of a value.
+func (s *swapReader) pendingTail(data []byte) int {
+	longest := 0
+	for _, w := range s.swaps {
+		for l := min(len(w.old)-1, len(data)); l > longest; l-- {
+			if bytes.HasSuffix(data, w.old[:l]) {
+				longest = l
+				break
+			}
+		}
 	}
-	return &swapReader{r: r, swaps: swaps, keep: keep}
+	return longest
 }
 
 func (s *swapReader) Read(p []byte) (int, error) {
@@ -43,8 +52,16 @@ func (s *swapReader) Read(p []byte) (int, error) {
 		if s.err != nil {
 			return 0, s.err
 		}
-		chunk := make([]byte, 32<<10)
+		if s.buf == nil {
+			s.buf = make([]byte, 32<<10)
+		}
+		chunk := s.buf
 		n, err := s.r.Read(chunk)
+		if err != nil && err != io.EOF {
+			// A broken stream must not release the held tail: it may be a prefix of the real value.
+			s.out, s.carry, s.err = nil, nil, err
+			continue
+		}
 		data := append(s.carry, chunk[:n]...)
 		for _, w := range s.swaps {
 			if len(w.old) > 0 {
@@ -55,7 +72,7 @@ func (s *swapReader) Read(p []byte) (int, error) {
 			s.out, s.carry, s.err = data, nil, err
 			continue
 		}
-		cut := max(len(data)-s.keep, 0)
+		cut := len(data) - s.pendingTail(data)
 		s.out = data[:cut]
 		s.carry = append([]byte(nil), data[cut:]...)
 	}

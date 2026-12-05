@@ -55,7 +55,7 @@ func TestMacIdentifierBuildsAnIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer id.Close()
-	if id.UID != 501 || id.PID != 777 || id.Start != "1790000000.000123" || id.ParentPID != 1 || id.Code != "team=ABCDE12345;id=dev.keylatch.cli" || id.Exe == "" {
+	if id.UID != 501 || id.PID != 777 || id.Start != "1790000000.000123" || id.ParentPID != 1 || id.PIDVersion != 3 || id.Code != "team=ABCDE12345;id=dev.keylatch.cli" || id.Exe == "" {
 		t.Fatalf("identity = %+v", id)
 	}
 	if p := id.Peer(); p.Code != id.Code || p.ParentPID != 1 || p.Exe != id.Exe || p.Verify == nil {
@@ -195,6 +195,10 @@ func TestDesignatedRequirement(t *testing.T) {
 	got, err := (&Codesign{Run: r}).DesignatedRequirement(context.Background(), "/x")
 	if err != nil || got != `identifier "dev.keylatch.broker" and anchor apple generic` {
 		t.Fatalf("requirement = %q, %v", got, err)
+	}
+	adhoc := &scriptRunner{out: map[string]string{"/usr/bin/codesign -d -r-": "Executable=/x\n# designated => cdhash H\"0123456789abcdef0123456789abcdef01234567\"\n"}}
+	if got, err := (&Codesign{Run: adhoc}).DesignatedRequirement(context.Background(), "/x"); err != nil || got != `cdhash H"0123456789abcdef0123456789abcdef01234567"` {
+		t.Fatalf("the implicit requirement of an ad-hoc signature = %q, %v", got, err)
 	}
 	none := &Codesign{Run: &scriptRunner{out: map[string]string{"/usr/bin/codesign": "Executable=/x\n"}}}
 	if _, err := none.DesignatedRequirement(context.Background(), "/x"); err == nil {

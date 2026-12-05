@@ -13,7 +13,7 @@ func FuzzPolicyParse(f *testing.F) {
 	f.Add([]byte(`{"default_deny":true,"rules":[]}`))
 	f.Add([]byte(`{"default_deny":false,"rules":[{"id":"r","actor":"*","connections":["*"],"capabilities":["*"]}]}`))
 	f.Add([]byte(`{"rules":[{"runtime":"bogus"}]}`))
-	f.Add([]byte(`{"rules":[{"rate_limit":{"max_calls":1}}]}`))
+	f.Add([]byte(`{"rules":[{"budget":{"max_requests":1,"window":"1h"}}]}`))
 	f.Add([]byte(`{"rules":`))
 	f.Add([]byte("\x00"))
 

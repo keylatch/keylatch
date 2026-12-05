@@ -8,7 +8,7 @@ harness: copilot-cli
 Support level: guard plus detection
 
 ```sh
-keylatch agent install copilot-cli
+keylatch setup agent copilot-cli
 ```
 
 | What | Where |

@@ -37,8 +37,8 @@ func consumeUseLog(g *Grant) bool {
 		return false
 	}
 	defer func() {
-		lockFile.Close()
-		os.Remove(lockPath)
+		_ = lockFile.Close()
+		_ = os.Remove(lockPath)
 	}()
 
 	// Count existing uses.
@@ -55,7 +55,7 @@ func consumeUseLog(g *Grant) bool {
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	rec := map[string]interface{}{
 		"grant_id": g.ID,
@@ -80,7 +80,7 @@ func countLines(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	sc := bufio.NewScanner(f)
 	n := 0
 	for sc.Scan() {

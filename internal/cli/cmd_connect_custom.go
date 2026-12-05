@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -30,7 +31,7 @@ type customConnectInput struct {
 	Fields    map[string][]byte
 	// Approve asks a human to accept a creation or a widening; nil asks nobody.
 	Approve func(connections.BindingChange) error
-	// TestURL, when set, is requested through the placeholder tier after the
+	// TestURL, when set, is requested through the placeholder runtime after the
 	// binding is saved, and the status must equal Expect.
 	TestURL string
 	Expect  int
@@ -61,6 +62,18 @@ func connectCustomFromFlags(c *cobra.Command, name string) error {
 	cfg := loadCLIConfig(c)
 	st := newDispatchedStore(cfg, llmcontext.DefaultLookup)
 	f := c.Flags()
+
+	// A binding decides which hosts may receive the credential, so it is not
+	// written while the audit log cannot record it.
+	al, cleanup, err := requireAuditLogger("connection add --custom")
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := al.Ready(); err != nil {
+		slog.Error("keylatch refused a binding change: the audit log is not ready", "error", err)
+		return NewSecurityBlock("connection add --custom: the audit log is not available, so nothing was changed. Keylatch does not change a binding without an audit trail.")
+	}
 
 	in := customConnectInput{Fields: map[string][]byte{}, Approve: bindingApproval(ctx, name)}
 	in.Namespace, _ = f.GetString("namespace")
@@ -98,13 +111,7 @@ func connectCustomFromFlags(c *cobra.Command, name string) error {
 		}
 	}
 
-	var em audit.Emitter
-	if al, cleanup, err := OpenAuditLogger(); err == nil {
-		defer cleanup()
-		em = audit.AsEmitter(al)
-	} else {
-		fmt.Fprintf(c.ErrOrStderr(), "warning: audit logger unavailable (%v) — binding change will not be audited\n", err)
-	}
+	em := audit.AsEmitter(al)
 	return connectCustom(ctx, c.OutOrStdout(), st, name, in, callerKind(llmcontext.DefaultLookup), em)
 }
 
@@ -174,27 +181,31 @@ func connectCustom(ctx context.Context, out io.Writer, st connections.Store, nam
 	switch {
 	case errors.As(err, &cliErr):
 		// A human who did not approve the exact change: nothing was written.
-		emitBinding(ctx, em, audit.ActionBindingRefused, audit.OutcomeDenied, name, kind, change, change.Kind)
+		logRecordLoss("binding.refused", emitBinding(ctx, em, audit.ActionBindingRefused, audit.OutcomeDenied, name, kind, change, change.Kind))
 		return cliErr
 	case errors.Is(err, connections.ErrBindingHumanOnly):
-		emitBinding(ctx, em, audit.ActionBindingRefused, audit.OutcomeDenied, name, kind, change, change.Kind)
+		logRecordLoss("binding.refused", emitBinding(ctx, em, audit.ActionBindingRefused, audit.OutcomeDenied, name, kind, change, change.Kind))
 		return &CLIError{
 			Class: "SecurityBlock",
 			Code:  exitcode.SecurityBlock,
-			Message: fmt.Sprintf("connect: %s a binding is human-only; run `keylatch connect %s --provider custom ...` from a terminal outside an agent session",
+			Message: fmt.Sprintf("connect: %s a binding is human-only; run `keylatch connection add %s --provider custom ...` from a terminal outside an agent session",
 				map[string]string{connections.ChangeCreated: "creating", connections.ChangeWidened: "widening"}[change.Kind], name),
 		}
 	case err != nil:
 		return &CLIError{Class: "OperationFailed", Code: exitcode.OperationFailed, Message: fmt.Sprintf("connect: %v", err)}
 	}
 
+	var recErr error
 	switch change.Kind {
 	case connections.ChangeCreated:
-		emitBinding(ctx, em, audit.ActionBindingCreated, audit.OutcomeOK, name, kind, change, "")
+		recErr = emitBinding(ctx, em, audit.ActionBindingCreated, audit.OutcomeOK, name, kind, change, "")
 	case connections.ChangeWidened:
-		emitBinding(ctx, em, audit.ActionBindingWidened, audit.OutcomeOK, name, kind, change, "")
+		recErr = emitBinding(ctx, em, audit.ActionBindingWidened, audit.OutcomeOK, name, kind, change, "")
 	case connections.ChangeNarrowed:
-		emitBinding(ctx, em, audit.ActionBindingNarrowed, audit.OutcomeOK, name, kind, change, "")
+		recErr = emitBinding(ctx, em, audit.ActionBindingNarrowed, audit.OutcomeOK, name, kind, change, "")
+	}
+	if recErr != nil {
+		return unrecordedChange("the binding was changed", recErr)
 	}
 	fmt.Fprintf(out, "v %s — custom binding %s (hosts: %s)\n", name, change.Kind, strings.Join(change.HostsAfter, ", "))
 	if in.TestURL != "" {
@@ -240,9 +251,9 @@ func buildCustomBinding(in customConnectInput, fields []string) (registry.Custom
 	return b, nil
 }
 
-func emitBinding(ctx context.Context, em audit.Emitter, action audit.Action, outcome audit.Outcome, name string, kind connections.CallerKind, c connections.BindingChange, attempted string) {
+func emitBinding(ctx context.Context, em audit.Emitter, action audit.Action, outcome audit.Outcome, name string, kind connections.CallerKind, c connections.BindingChange, attempted string) error {
 	if em == nil {
-		return
+		return nil
 	}
 	extra := map[string]any{
 		"connection":   name,
@@ -253,5 +264,5 @@ func emitBinding(ctx context.Context, em audit.Emitter, action audit.Action, out
 	if attempted != "" {
 		extra["attempted"] = attempted
 	}
-	_ = em.Emit(ctx, audit.Event{Action: action, Outcome: outcome, Extra: extra})
+	return em.Emit(ctx, audit.Event{Action: action, Outcome: outcome, Extra: extra})
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	kexec "github.com/keylatch/keylatch/internal/exec"
+	"github.com/keylatch/keylatch/internal/oskeystore"
 )
 
 // backendCredentialEnv is every environment variable a keylatch backend reads
@@ -74,7 +75,7 @@ func exportBackendCredentials(creds []backendCredential) error {
 	for _, c := range creds {
 		dir := os.Getenv("CREDENTIALS_DIRECTORY")
 		if dir == "" && runtime.GOOS == "darwin" {
-			tok, err := keychainSecret(c.Name)
+			tok, err := gatewayCredential(context.Background(), c.Name)
 			if err != nil {
 				return fmt.Errorf("--backend-credential %s: %w", c.flag(), err)
 			}
@@ -173,20 +174,57 @@ func unitBackendCredentials(unitPath string) (creds []backendCredential, files m
 	return creds, files
 }
 
-// keychainSecret reads the secret stored for a backend credential in the login
-// Keychain: service "keylatch-backend", account <name>.
-func keychainSecret(name string) (string, error) {
-	bin := resolveBinFunc("security")
-	if bin == "" {
-		return "", errors.New("the security tool was not found")
+// openOSKeystore is replaced in tests.
+var openOSKeystore = oskeystore.Default
+
+const credentialDoc = "docs/gateway-service.md#macos-backend-credentials"
+
+// gatewayCredential returns the backend credential name from the OS keychain.
+// A value the user stored under the older service name (the inbox) is moved
+// into keylatch's own item first, so the user never needs another command.
+func gatewayCredential(ctx context.Context, name string) (string, error) {
+	store, err := openOSKeystore()
+	if err != nil {
+		return "", err
 	}
-	out, _, code, err := opSARunner.Run(context.Background(), bin, []string{"find-generic-password", "-s", keychainBackendService, "-a", name, "-w"}, nil)
-	defer clear(out)
-	tok := strings.TrimSpace(string(out))
-	if err != nil || code != 0 || tok == "" {
-		return "", fmt.Errorf("no Keychain item (service %q, account %q); add it with: security add-generic-password -s %s -a %s -w", keychainBackendService, name, keychainBackendService, name)
+	inbox, err := store.List(ctx, oskeystore.LegacyServiceBackend)
+	if err != nil && !errors.Is(err, oskeystore.ErrNotFound) {
+		return "", gatewayCredentialErr(name, err)
+	}
+	if slices.Contains(inbox, name) {
+		if err := moveGatewayInbox(ctx, store, name); err != nil {
+			return "", gatewayCredentialErr(name, err)
+		}
+	}
+	v, err := store.Get(ctx, oskeystore.ServiceGatewayCredential, name)
+	if err != nil {
+		return "", gatewayCredentialErr(name, err)
+	}
+	defer clear(v)
+	tok := strings.TrimSpace(string(v))
+	if tok == "" {
+		return "", fmt.Errorf("the keychain item for backend credential %s is empty; store it again as shown in %s", name, credentialDoc)
 	}
 	return tok, nil
 }
 
-const keychainBackendService = "keylatch-backend"
+// moveGatewayInbox moves the inbox item for name into keylatch's own item, replacing a stored value.
+func moveGatewayInbox(ctx context.Context, store oskeystore.Store, name string) error {
+	err := oskeystore.Move(ctx, store,
+		oskeystore.Item{Service: oskeystore.ServiceGatewayCredential, Account: name},
+		oskeystore.Legacy{Store: store, Item: oskeystore.Item{Service: oskeystore.LegacyServiceBackend, Account: name}})
+	if errors.Is(err, oskeystore.ErrLegacyKept) {
+		return nil
+	}
+	return err
+}
+
+func gatewayCredentialErr(name string, err error) error {
+	switch {
+	case errors.Is(err, oskeystore.ErrNotFound):
+		return fmt.Errorf("no keychain item for backend credential %s; store it as shown in %s", name, credentialDoc)
+	case errors.Is(err, oskeystore.ErrDenied):
+		return fmt.Errorf("the keychain needs approval to read backend credential %s: %s", name, oskeystore.ApprovalAdvice(runtime.GOOS))
+	}
+	return fmt.Errorf("read backend credential %s from the keychain: %w", name, err)
+}

@@ -5,10 +5,11 @@ release-manifest
 *.test
 *.out
 
-# Node / VitePress
+# Node
 node_modules/
-docs/.vitepress/dist/
-docs/.vitepress/cache/
+
+# Python bytecode (make test-integration-examples compiles the examples)
+__pycache__/
 
 # macOS
 .DS_Store
@@ -47,3 +48,15 @@ coverage/
 /CLAUDE.md
 /AGENTS.md
 .agent-handoff.json
+
+# Home-directory dotfiles that sometimes land in the repository root
+/.aws/
+/.bashrc
+/.bash_profile
+/.gitconfig
+/.gitmodules
+/.profile
+/.ripgreprc
+/.rtk
+/.zprofile
+/.zshrc

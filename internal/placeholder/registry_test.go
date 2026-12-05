@@ -99,7 +99,7 @@ func TestRegistryPublishSlots(t *testing.T) {
 
 func TestNPMClientAuthenticatesWithOnlyPlaceholder(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("npm process conformance requires the Linux D3 runtime")
+		t.Skip("npm process conformance requires the Linux placeholder runtime")
 	}
 	npm, err := exec.LookPath("npm")
 	if err != nil {

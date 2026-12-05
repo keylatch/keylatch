@@ -188,7 +188,7 @@ func (e *mintEnv) sandboxed(t *testing.T, env map[string]string, keylatchArgs ..
 
 func (e *mintEnv) runApp(t *testing.T, env map[string]string, script string) (string, string, int) {
 	t.Helper()
-	return e.sandboxed(t, env, "run", "--tier", "D3", "--repo", "example-org/app",
+	return e.sandboxed(t, env, "run", "--runtime", "placeholder", "--repo", "example-org/app",
 		"--permission", "contents=write", "--permission", "pull_requests=write", "github-app", "--", "sh", "-c", script)
 }
 
@@ -253,17 +253,6 @@ printf 'protocol=https\nhost=github.com\n\n' | git credential fill`
 	}
 }
 
-func TestMintToStdoutRefusedInsideSandbox(t *testing.T) {
-	e := setupMint(t)
-	for name, env := range map[string]map[string]string{"agent": {"CLAUDECODE": "1"}, "host": nil} {
-		out, errOut, code := e.sandboxed(t, env, "mint", "github-app", "--repo", "example-org/app", "--permission", "contents=write", "--format", "json")
-		if code != 2 || out != "" {
-			t.Errorf("%s: exit %d stdout %q stderr %q", name, code, out, errOut)
-		}
-		e.leaks(t, out, errOut)
-	}
-}
-
 func TestMintedRunOutsidePolicyIsRefused(t *testing.T) {
 	e := setupMint(t)
 	for _, args := range [][]string{
@@ -272,7 +261,7 @@ func TestMintedRunOutsidePolicyIsRefused(t *testing.T) {
 		{"--repo", "example-org/app", "--permission", "administration=write"},
 	} {
 		out, errOut, code := e.sandboxed(t, map[string]string{"CLAUDECODE": "1"},
-			append(append([]string{"run", "--tier", "D3"}, args...), "github-app", "--", "true")...)
+			append(append([]string{"run", "--runtime", "placeholder"}, args...), "github-app", "--", "true")...)
 		if code == 0 || !strings.Contains(errOut, "denied by policy") {
 			t.Errorf("%v: exit %d stdout %q stderr %q", args, code, out, errOut)
 		}

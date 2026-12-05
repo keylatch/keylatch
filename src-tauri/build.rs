@@ -12,8 +12,15 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
-    // Required by Tauri — must be called first.
-    tauri_build::build();
+    // Required by Tauri — must be called first. The window's start page may call exactly these
+    // app commands; each is also listed as a permission in capabilities/keylatch-default.json.
+    // A new command belongs in this list, so it is never reachable without a permission.
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&["sidecar_status", "sidecar_retry"]),
+        ),
+    )
+    .expect("build.rs: tauri build failed");
 
     // Locate the redaction patterns JSON relative to the workspace root.
     // CARGO_MANIFEST_DIR is src-tauri/, so we go one level up.

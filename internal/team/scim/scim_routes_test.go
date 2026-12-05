@@ -110,7 +110,9 @@ func TestSCIM_Groups(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"totalResults":0`)
 	assert.Equal(t, http.StatusMethodNotAllowed, mxCall(h, http.MethodPost, "/scim/v2/Groups", "{}", true).Code)
-	assert.Equal(t, http.StatusNotImplemented, mxCall(h, http.MethodGet, "/scim/v2/Groups/g1", "", true).Code)
+	rec = mxCall(h, http.MethodGet, "/scim/v2/Groups/g1", "", true)
+	assert.Equal(t, http.StatusNotImplemented, rec.Code)
+	assert.Contains(t, rec.Body.String(), "SCIM Groups is not supported")
 }
 
 func TestSCIM_ServeLoopbackOnly(t *testing.T) {

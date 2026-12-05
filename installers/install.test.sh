@@ -22,8 +22,11 @@ release="${work}/releases/v${version}"
 mkdir -p "$release" "${work}/pkg" "${work}/bin"
 printf '#!/bin/sh\necho keylatch\n' >"${work}/pkg/keylatch"
 printf '#!/bin/sh\necho keylatchd\n' >"${work}/pkg/keylatchd"
-tar -czf "${release}/${archive}" -C "${work}/pkg" keylatch keylatchd
-(cd "$release" && sha256sum "$archive" >"$sums")
+printf '#!/bin/sh\necho helper\n' >"${work}/pkg/docker-credential-keylatch"
+tar -czf "${release}/${archive}" -C "${work}/pkg" keylatch keylatchd docker-credential-keylatch
+printf 'deb' >"${release}/keylatch_${version}_linux_${arch}.deb"
+printf 'rpm' >"${release}/keylatch_${version}_linux_${arch}.rpm"
+(cd "$release" && sha256sum "$archive" "keylatch_${version}_linux_${arch}.deb" "keylatch_${version}_linux_${arch}.rpm" >"$sums")
 printf 'sig' >"${release}/${sums}.sig"
 printf 'pem' >"${release}/${sums}.pem"
 
@@ -56,6 +59,7 @@ prefix="${work}/prefix1"
 check run_installer --version "$version" --prefix "$prefix"
 check test -x "${prefix}/keylatch"
 check test -x "${prefix}/keylatchd"
+check test -x "${prefix}/docker-credential-keylatch"
 check grep -q 'verify-blob' "$COSIGN_LOG"
 check grep -q 'certificate-oidc-issuer=https://token.actions.githubusercontent.com' "$COSIGN_LOG"
 
@@ -79,7 +83,7 @@ check test ! -e "${prefix}/keylatch"
 # Missing cosign refuses unless --skip-signature is explicit.
 no_cosign_path="${work}/nocosign"
 mkdir -p "$no_cosign_path"
-for t in bash curl tar sha256sum install uname mktemp grep rm mkdir cat dirname gzip; do
+for t in bash curl tar sha256sum install uname mktemp grep rm mkdir cat dirname gzip chmod; do
   ln -sf "$(command -v "$t")" "${no_cosign_path}/${t}"
 done
 prefix="${work}/prefix5"
@@ -87,6 +91,37 @@ check env PATH="$no_cosign_path" bash -c '! bash "$0" --version "$1" --prefix "$
 check test ! -e "${prefix}/keylatch"
 check env PATH="$no_cosign_path" bash "$installer" --version "$version" --prefix "$prefix" --skip-signature
 check test -x "${prefix}/keylatch"
+
+# --system installs the native package with the system's package manager.
+# Fake apt-get, dnf and sudo record what they were asked to do.
+pm="${work}/pm"
+mkdir -p "${pm}/apt" "${pm}/dnf" "${pm}/none"
+for t in bash curl sha256sum uname mktemp grep rm mkdir cat chmod id cosign; do
+  for d in apt dnf none; do ln -sf "$(command -v "$t")" "${pm}/${d}/${t}"; done
+done
+for d in apt dnf none; do
+  printf '#!/bin/sh\necho "sudo $*" >>"$PM_LOG"\nexec "$@"\n' >"${pm}/${d}/sudo"
+done
+printf '#!/bin/sh\necho "apt-get $*" >>"$PM_LOG"\n' >"${pm}/apt/apt-get"
+printf '#!/bin/sh\necho "dnf $*" >>"$PM_LOG"\n' >"${pm}/dnf/dnf"
+chmod +x "${pm}"/*/sudo "${pm}/apt/apt-get" "${pm}/dnf/dnf"
+export PM_LOG="${work}/pm.log"
+
+: >"$PM_LOG"
+check env PATH="${pm}/apt" bash "$installer" --version "$version" --system
+check grep -q "apt-get install -y .*/keylatch_${version}_linux_${arch}.deb" "$PM_LOG"
+
+: >"$PM_LOG"
+check env PATH="${pm}/dnf" bash "$installer" --version "$version" --system
+check grep -q "dnf install -y .*/keylatch_${version}_linux_${arch}.rpm" "$PM_LOG"
+
+check env PATH="${pm}/none" bash -c '! bash "$0" --version "$1" --system >/dev/null 2>&1' "$installer" "$version"
+
+# A tampered package is refused before the package manager runs.
+printf 'tampered' >>"${release}/keylatch_${version}_linux_${arch}.deb"
+: >"$PM_LOG"
+check env PATH="${pm}/apt" bash -c '! bash "$0" --version "$1" --system >/dev/null 2>&1' "$installer" "$version"
+check test ! -s "$PM_LOG"
 
 # Input validation.
 check bash -c '! bash "$0" --version latest >/dev/null 2>&1' "$installer"

@@ -4,11 +4,11 @@
  * Security: all write methods include the X-CSRF-Token header read from
  * the kl_csrf cookie (double-submit pattern).
  *
- * Mock mode: when VITE_DEV_MOCK=true the real server is never contacted.
- * mockGet() returns stub data for known paths; write methods succeed silently.
+ * Mock mode: only in `vite dev` with VITE_DEV_MOCK=true. The mock data is
+ * imported behind import.meta.env.DEV, so production bundles never contain it.
  */
 
-import { mockGet, mockPatch } from './mockData'
+import { NETWORK_MESSAGE, kindFromStatus, type ErrorKind } from './errors'
 
 function getCsrfToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)kl_csrf=([^;]+)/)
@@ -23,18 +23,19 @@ export interface RequestOptions {
   signal?: AbortSignal
 }
 
-/** True when the dev server is running with VITE_DEV_MOCK=true. */
-export const DEV_MOCK = import.meta.env.VITE_DEV_MOCK === 'true'
+/** True only in the Vite dev server with VITE_DEV_MOCK=true; always false in a production build. */
+export const DEV_MOCK = import.meta.env.DEV && import.meta.env.VITE_DEV_MOCK === 'true'
 
 async function request<T>(method: Method, path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
   // Mock mode: return stub data, skip CSRF / network entirely.
   if (DEV_MOCK) {
+    const mock = await import('./mockData')
     if (WRITE_METHODS.includes(method)) {
-      const patched = mockPatch(path, body)
+      const patched = mock.mockPatch(path, body)
       if (patched !== undefined) return patched as T
       return undefined as T
     }
-    const stub = mockGet(path)
+    const stub = mock.mockGet(path)
     if (stub !== undefined) return stub as T
     // Unknown GET: fall through to real fetch so Vite HMR still works.
   }
@@ -46,18 +47,25 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: R
   if (WRITE_METHODS.includes(method)) {
     const csrf = getCsrfToken()
     if (!csrf) {
-      throw new ApiError(0, 'CSRF token not available — try refreshing the page')
+      throw new ApiError(0, 'CSRF token not available — try refreshing the page', 'request')
     }
     headers['X-CSRF-Token'] = csrf
   }
 
-  const res = await fetch(path, {
-    method,
-    headers,
-    credentials: 'same-origin',
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal: opts?.signal,
-  })
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: opts?.signal,
+    })
+  } catch (err) {
+    // An aborted request is the caller's own doing, not a failure to report.
+    if (err instanceof Error && err.name === 'AbortError') throw err
+    throw new ApiError(0, NETWORK_MESSAGE, 'network')
+  }
 
   if (!res.ok) {
     const text = await res.text().catch(() => 'unknown error')
@@ -73,12 +81,18 @@ async function request<T>(method: Method, path: string, body?: unknown, opts?: R
 }
 
 export class ApiError extends Error {
+  /** What kind of failure this was, so a view can say the right thing. */
+  public readonly kind: ErrorKind
+
   constructor(
     public readonly status: number,
-    message: string
+    /** The response body as sent, so callers can read a server-supplied reason. */
+    public readonly body: string,
+    kind?: ErrorKind
   ) {
-    super(`API ${status}: ${message}`)
+    super(`API ${status}: ${body}`)
     this.name = 'ApiError'
+    this.kind = kind ?? kindFromStatus(status)
   }
 }
 

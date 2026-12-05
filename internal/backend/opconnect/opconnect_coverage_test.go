@@ -39,7 +39,7 @@ func TestOPName(t *testing.T) {
 
 func TestOPID(t *testing.T) {
 	b, err := opconnect.Open(opconnect.Options{
-		ConnectURL: "http://myserver:8080",
+		ConnectURL: "https://myserver:8080",
 		Token:      "tok",
 		VaultID:    "vault-123",
 	})
@@ -116,7 +116,7 @@ func TestOPDelete_Success(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {
@@ -159,7 +159,7 @@ func TestOPDelete_ItemNotFoundHTTP(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {
@@ -198,7 +198,7 @@ func TestOPGet_LabelFallback(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {
@@ -224,45 +224,27 @@ func TestOPGet_LabelFallback(t *testing.T) {
 	assert.Equal(t, []byte("label-secret"), val)
 }
 
-func TestOPGet_FirstFieldFallback(t *testing.T) {
-	// Test the extractOPValue fallback: first field value when no purpose or label match.
+func TestOPGet_UnlabelledFieldIsNotReturned(t *testing.T) {
+	// A field that is neither the PASSWORD field nor labelled with the path
+	// may be the username, so it is never returned.
 	const vaultID = "vault-firstfield-test"
 	items := []opItem{
 		{
 			ID:    "ff-item-001",
 			Title: "myapp/ff_key",
 			Fields: []opField{
-				{Label: "something_else", Value: "first-secret"},
+				{Label: "username", Purpose: "USERNAME", Value: "someone@example.com"},
+				{Label: "something_else", Value: "other-value"},
 			},
 		},
 	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
-		var result []opItem
-		for _, it := range items {
-			if title == "" || it.Title == title {
-				result = append(result, it)
-			}
-		}
-		_ = json.NewEncoder(w).Encode(result)
-	})
-	for _, item := range items {
-		it := item
-		mux.HandleFunc("/v1/vaults/"+vaultID+"/items/"+it.ID, func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodGet {
-				_ = json.NewEncoder(w).Encode(it)
-			}
-		})
-	}
-	srv := httptest.NewServer(mux)
+	srv := newTestServer(vaultID, items)
 	defer srv.Close()
 
 	b := openOPConnect(t, srv, vaultID)
 	val, _, err := b.Get(context.Background(), "myapp/ff_key")
-	require.NoError(t, err)
-	assert.Equal(t, []byte("first-secret"), val)
+	require.ErrorIs(t, err, backend.ErrNotFound)
+	assert.Empty(t, val)
 }
 
 func TestOPGet_NoFields(t *testing.T) {
@@ -274,7 +256,7 @@ func TestOPGet_NoFields(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/vaults/"+vaultID+"/items", func(w http.ResponseWriter, r *http.Request) {
-		title := r.URL.Query().Get("title")
+		title := titleFilter(r)
 		var result []opItem
 		for _, it := range items {
 			if title == "" || it.Title == title {

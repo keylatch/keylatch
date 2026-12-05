@@ -8,7 +8,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// TicketTTL is the lifetime of a session ticket issued by `keylatch launch`.
+// TicketTTL is the lifetime of a session ticket issued by `keylatch run --agent`.
 const TicketTTL = 12 * time.Hour
 
 const (

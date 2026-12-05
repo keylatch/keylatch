@@ -1,8 +1,8 @@
 # Desktop App
 
-The Keylatch desktop app (Tauri) bundles the Go backend and a React SPA into a single native window. All API routes are served locally on `127.0.0.1:7890`.
+The Keylatch desktop app (Tauri) bundles the Go backend and a React SPA into a single native window. All API routes are served locally on `127.0.0.1`; the app starts its sidecar on an ephemeral port. The server answers `421` to any request whose `Host` is not `127.0.0.1`, `localhost` or `[::1]` on that port, and `403` to a write from another origin.
 
-> **Availability:** Release installers are attached to a final release once the release pipeline publishes them (the repository variable `DESKTOP_ARTIFACTS_PUBLISH`). Until a release lists them, build the shell from `src-tauri` or use the CLI; `keylatch ui` serves the same UI in your browser. Auto-update is off: install a new version by downloading its installer.
+> **Availability:** Release installers are attached to a final release once the release pipeline publishes them. The Linux installers ship with every final release; the macOS and Windows installers ship only once they are code-signed, and `published-assets.json` on the release says which are. Until a release lists them, build the shell from `src-tauri` or use the CLI; `keylatch ui` serves the same UI in your browser. Auto-update is off: install a new version by downloading its installer.
 
 ## Install
 
@@ -16,17 +16,17 @@ Download the installer for your platform from the [releases page](https://github
 
 Every installer also has a keyless cosign signature (`.sig`, `.pem`) and is covered by the release's SLSA provenance and SBOM, like the CLI archives.
 
-- **macOS:** open the `.dmg` and drag Keylatch to Applications. Gatekeeper accepts it without `xattr` workarounds.
+- **macOS:** open the `.dmg` and drag Keylatch to Applications. A published `.dmg` is signed and notarized, so Gatekeeper accepts it without `xattr` workarounds.
 - **Windows:** run the setup program. SmartScreen can still warn about a newly signed publisher until it builds reputation; check that the publisher shown is the Keylatch signer before you continue.
 - **Debian, Ubuntu:** `sudo apt install ./Keylatch_<version>_amd64.deb`. **Fedora, RHEL:** `sudo dnf install ./Keylatch-<version>-1.x86_64.rpm`. **AppImage:** `chmod +x Keylatch_<version>_amd64.AppImage` and run it; it needs WebKitGTK 4.1 on the host.
 
-The desktop app and the CLI share the same configuration and vault. Installing the app does not install the `keylatch` command; install the CLI separately (see the [README](../README.md#install)).
+The desktop app and the CLI share the same configuration and vault. Installing the app does not install the `keylatch` command; install the CLI separately (see [Installation](installation.md#cli-only)).
 
 ### Build from source
 
 ```bash
 bash scripts/sync-embedded-ui.sh
-bash scripts/build-desktop-sidecar.sh <rust-target-triple>   # e.g. x86_64-unknown-linux-gnu
+bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu   # the Rust target triple of this machine
 cd src-tauri && cargo tauri build
 ```
 
@@ -44,7 +44,9 @@ Before opening the WebView, the shell checks the bootstrap response's enforced C
 
 The shell launches the bundled `keylatchd` executable beside the application (`keylatchd.exe` on Windows), without searching the working directory or PATH. A missing, linked, or non-executable sidecar is an error. The sidecar binds an available loopback port and reports it after both listeners are ready. Native CI exercises the actual Go/Rust bootstrap exchange, one-use token rejection, IPC key rotation on restart, and shutdown.
 
-The desktop checks its owned sidecar every five seconds. After three failed checks, it stops approval polling, blocks the previous origin and shows the bundled error page while recovering. Recovery permits five attempts with increasing delays; sixty seconds of healthy operation resets that budget. Each replacement gets fresh IPC keys, a newly validated CSP and a new bootstrap exchange before the WebView reconnects. Requests and unsaved edits are not replayed. Quitting interrupts retry delays, joins the workers and stops the owned process.
+The window opens at once on the app's own start page and the sidecar starts behind it, so a slow start shows a loading state and never a blank window. That page reads the sidecar's status from the shell: the `sidecar_status` command returns the latest status and the `sidecar-status` event announces each change. The status is one of `starting`, `running`, `restarting` (with the attempt number), `failed` and `stopped`. A failure carries a fixed sentence that says what went wrong, for example that the daemon did not report ready within 15 seconds or that the bundled daemon is missing. It never repeats the raw error, so no path, address or key material reaches the window. A final failure also shows a **Try again** button. It calls the `sidecar_retry` command, which starts the daemon again in place with a fresh recovery budget; it does nothing unless the status is `failed`. Quitting the app cancels a start in progress and cuts short a wait for a daemon that ignores the shutdown request. Both commands are listed in the app manifest in `build.rs` and granted to the local window only, in the `allow-sidecar-status` and `allow-sidecar-retry` permissions, so the UI the sidecar serves cannot call them.
+
+The desktop checks its owned sidecar every five seconds. After three failed checks, it stops approval polling, blocks the previous origin and shows the start page, with its restarting state, while recovering. The window shows `running` only after the new origin has passed the security-policy check and the native connection check. The first start follows the same path without a delay and does not use up the recovery budget. Recovery permits five attempts with increasing delays; sixty seconds of healthy operation resets that budget. When the attempts run out the page shows the failure and the reason, and the supervisor waits for a retry or for the app to quit. Each replacement gets fresh IPC keys, a newly validated CSP and a new bootstrap exchange before the WebView reconnects. Requests and unsaved edits are not replayed. Quitting interrupts retry delays, joins the workers and stops the owned process.
 
 Each sidecar startup attempt allows 15 seconds and at most 64 KiB of output before a valid ready message. Silence and incomplete lines cannot extend that deadline. Failed startup kills and reaps the child. Shutdown requests the authenticated IPC shutdown method, waits for exit, and escalates only while the child remains unobserved as exited.
 
@@ -54,7 +56,7 @@ The **Connections** page (`/connections`) replaces the old single-provider `<sel
 
 ### ProviderList
 
-`ProviderList` renders all wired provider connections simultaneously — there is no "active" provider. Multiple providers can be connected at once (matching `keylatch modes`).
+`ProviderList` renders all wired provider connections simultaneously — there is no "active" provider. Multiple providers can be connected at once (matching `keylatch help modes`).
 
 - Cards are ordered by last-modified descending (server-controlled).
 - Clicking **+ Add Provider** opens the `ProviderWizard` sheet.
@@ -104,6 +106,24 @@ Each `ProviderCard` shows a coloured status dot in the top-right corner:
 
 The dot polls `GET /api/doctor?connection=<provider>&json=true` on mount and every 60 seconds. Polls are debounced: a new request is never started while one is in flight. Clicking the dot expands an inline table of check results with fix hints.
 
+## Gateway and session tokens
+
+The **Gateway** page (`/gateway`) and the **Tokens** page (`/tokens`) run the default gateway story without a terminal. The first-run wizard walks the same steps: choose a vault backend, connect a provider, start the gateway.
+
+### Vault backend
+
+The wizard and **Settings** list the backends this build enables, read from the server. Choosing one prepares it, saves it as the configured backend and checks it by opening it and reading from it. **Gateway > Check backend** repeats the check later. A backend that needs a terminal to set up (the local file backend on a machine with no OS keyring and no plaintext-identity opt-in asks for a passphrase) reports that and leaves the CLI as the way.
+
+### Gateway
+
+**Start gateway** runs `gateway up` from the sidecar's own executable, so no `keylatch` command has to be installed. It creates the default-deny policy when none exists and the gateway signing key when none exists, then waits for the gateway to answer. A start that fails shows the last lines the gateway logged. The gateway runs in its own session and keeps running when the app closes; **Stop gateway** ends it only after confirming that the process in the PID file is a Keylatch `gateway` command; otherwise it leaves the process and the PID file alone and says so. (On Windows the check covers the executable only.) The page shows the listen address from `KEYLATCH_GATEWAY_LISTEN` or the operator config, `127.0.0.1:7878` by default.
+
+### Session tokens
+
+**Issue token** takes an agent name, the actions to allow, a lifetime of 10, 30 or 60 minutes and a use limit. The allowed actions are the gateway actions of the providers you have connected. Issuing needs approval on the system prompt (polkit on Linux, Touch ID on macOS, Windows Hello on Windows), shown with the agent, actions, lifetime and use limit, as the CLI shows them. Where a system has no such prompt, or the app was started from an agent's session, the app refuses; use `keylatch gateway token create` in a terminal there. The desktop app's session has token-minting scope. In the browser, issuing needs a session opened with `keylatch ui --scope token-minting`; at admin scope the Tokens page lists and revokes tokens but reports that it cannot issue. Each approval, refusal, issue and revoke is written to the audit log.
+
+The token is shown once, as agent settings you can copy for a shell or PowerShell: `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`. The list of active tokens never contains the secret, and the provider key is never sent to the page. **Revoke** ends a token at once.
+
 ## Approval inbox
 
 The **Approval Inbox** page (`/approvals`) lists pending agent approval requests. Each request shows:
@@ -112,7 +132,7 @@ The **Approval Inbox** page (`/approvals`) lists pending agent approval requests
 - A risk label and readiness pill
 - Approve / Deny buttons
 
-Approved requests generate a signed receipt visible on the **Dashboard**.
+Approved requests are recorded in the audit log.
 
 ## Settings
 
@@ -130,15 +150,15 @@ Settings gated behind Advanced mode:
 
 | Setting | When hidden | CLI equivalent |
 |---------|-------------|----------------|
-| Canary operating mode | Advanced off | `keylatch modes` |
-| Custom operating mode | Advanced off | `keylatch modes` |
+| Canary operating mode | Advanced off | `keylatch help modes` |
+| Custom operating mode | Advanced off | `keylatch help modes` |
 | Experimental opt-in | Advanced off | `KEYLATCH_EXPERIMENTAL=1` |
 
 Settings always visible:
 
 | Setting | Section | CLI equivalent |
 |---------|---------|----------------|
-| Operating mode (standard) | Settings | `keylatch modes` |
+| Operating mode (standard) | Settings | `keylatch help modes` |
 | Approval policy default | Settings | `keylatch policy` |
 | Approval TTL | Settings | `keylatch config set approval_ttl` |
 
@@ -183,5 +203,16 @@ The **Approval policy** radio sets the default action when an agent requests cre
 | `GET` | `/api/pm-browse?pm=op\|aws_sm\|hashivault` | List items from a PM CLI |
 | `GET` | `/api/settings` | Load current settings |
 | `PUT` | `/api/settings` | Update settings (`approval_ttl_seconds`, `advanced_mode`, `operating_mode`, `experimental`, `approval_policy`) |
+| `GET` | `/v1/backends` | List the vault backends this build enables |
+| `GET` | `/api/backend` | The configured backend |
+| `PUT` | `/api/backend` | Prepare, choose and save a backend (`{"backend": "<name>"}`) |
+| `POST` | `/api/backend/check` | Open the configured backend and read from it |
+| `GET` | `/api/gateway` | Gateway state: running, address, URL, active token count (admin scope) |
+| `POST` | `/api/gateway/start` | Start the gateway (admin scope) |
+| `POST` | `/api/gateway/stop` | Stop the gateway (admin scope) |
+| `GET` | `/api/gateway/capabilities` | Actions a token may allow, from connected providers (admin scope) |
+| `GET` | `/api/gateway/tokens` | List active tokens without secrets (admin scope) |
+| `POST` | `/api/gateway/tokens` | Issue a token after system approval; the secret is in this response only (token-minting scope; 404 below it) |
+| `DELETE` | `/api/gateway/tokens/:id` | Revoke a token (admin scope) |
 | `GET` | `/api/doctor` | Run health checks (optionally filtered by `connection=` and `verbose=true`) |
 | `GET` | `/diagnostics` | Diagnostics page — full doctor report with section grouping and quiet-mode toggle |

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -111,4 +113,41 @@ func TestUI_NoOpenWithoutTerminalIsRefused(t *testing.T) {
 func TestOpenBrowser_NoLauncherAvailable(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	assert.NoError(t, openBrowser("http://127.0.0.1:1/"), "openBrowser is best-effort and never fails")
+}
+
+func TestUI_NonLoopbackListenNeedsInsecureListen(t *testing.T) {
+	cbIsolate(t)
+	cbStdoutTTY(t, true)
+	// Hold the port on every interface: a port held only on 127.0.0.1 can
+	// still be bound on 0.0.0.0 on Windows, and the server would then serve
+	// until the test times out.
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	_, _, err = cbRun(t, "ui", "--no-open", "--listen", "0.0.0.0:"+strconv.Itoa(port))
+	var cliErr *CLIError
+	require.ErrorAs(t, err, &cliErr)
+	assert.Equal(t, exitcode.UserError, cliErr.Code)
+	assert.Contains(t, cliErr.Message, "--insecure-listen")
+
+	_, _, err = cbRun(t, "ui", "--no-open", "--unsafe-bind-all", "--port", strconv.Itoa(port))
+	require.ErrorAs(t, err, &cliErr)
+	assert.Equal(t, exitcode.UserError, cliErr.Code)
+
+	// With the flag the command gets past the check and fails only because the port is busy.
+	_, _, err = cbRun(t, "ui", "--no-open", "--insecure-listen", "--listen", "0.0.0.0:"+strconv.Itoa(port))
+	require.Error(t, err)
+	assert.NotErrorAs(t, err, &cliErr)
+}
+
+func TestRequireInsecureListen(t *testing.T) {
+	for _, bind := range []string{"127.0.0.1:7890", "localhost:7890", "[::1]:7890"} {
+		assert.NoError(t, requireInsecureListen(bind, false), bind)
+	}
+	for _, bind := range []string{"0.0.0.0:7890", "192.168.1.5:7890", "ui.internal:7890", "[::]:7890"} {
+		assert.Error(t, requireInsecureListen(bind, false), bind)
+		assert.NoError(t, requireInsecureListen(bind, true), bind)
+	}
 }

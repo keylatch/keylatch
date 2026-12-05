@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "description": "Hosts, egress and filesystem bounds ride along with the decision.",
+  "connection": "bounds",
+  "default": "deny",
+  "max_ttl": "1h",
+  "hosts": ["api.example.test:443", "*.example.test"],
+  "egress": { "allow": ["registry.example.test"], "deny_private_ranges": true },
+  "fs": { "read": ["${project}"], "write": ["${project}/out"], "deny": ["~/.ssh"] },
+  "host": { "source": "harness", "write_restricted": true, "fs_write": ["/work"], "fs_deny": ["/etc"] },
+  "callers": {
+    "agent": { "allow": true, "ttl": "5m", "max_requests": 20 },
+    "service": { "allow": true },
+    "human": "deny"
+  }
+}

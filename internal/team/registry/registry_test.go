@@ -69,7 +69,7 @@ func newProvider(slug string) teamregistry.ProviderTemplate {
 		AuthFlow:     registry.AuthAPIKey,
 		TrustLevel:   registry.TrustInternal,
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
+			Preferred: registry.RuntimeGateway,
 		},
 		TestStrategy: registry.TestStrategy{},
 	}

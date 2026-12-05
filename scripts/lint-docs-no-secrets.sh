@@ -6,13 +6,13 @@
 #
 #   1. Positional connect form with hardcoded non-placeholder values
 #   2. Known API key prefixes in bare argument position
-#   3. Hardcoded secret values passed as positional args to keylatch connect
+#   3. Hardcoded secret values passed as positional args to keylatch connection add
 #
 # Safe patterns (allowed):
-#   - keylatch connect openrouter -f api_key=@-
-#   - keylatch connect openrouter --provider-ref api_key=op://...
-#   - printf '%s' "$KEY" | keylatch connect ...
-#   - keylatch connect openrouter   (interactive, no value)
+#   - keylatch connection add openrouter -f api_key=@-
+#   - keylatch connection add openrouter --provider-ref api_key=op://...
+#   - printf '%s' "$KEY" | keylatch connection add ...
+#   - keylatch connection add openrouter   (interactive, no value)
 #
 # Exit codes:
 #   0 — no violations found
@@ -65,9 +65,9 @@ for file in "${FILES[@]}"; do
     line_no=$((line_no + 1))
 
     # Pattern 1: positional connect form with a hardcoded value.
-    # Matches: keylatch connect <provider> <field> <value>
+    # Matches: keylatch connection add <provider> <field> <value>
     # where <value> does NOT start with @, $, or look like a known safe placeholder.
-    if echo "$line" | grep -qE 'keylatch connect [a-z_-]+ [a-z_]+ [^@$<>[:space:]]'; then
+    if echo "$line" | grep -qE 'keylatch connection add [a-z_-]+ [a-z_]+ [^@$<>[:space:]]'; then
       # Allow lines where the value looks like a documentation placeholder.
       if ! echo "$line" | grep -qE 'YOUR_|NEW_KEY|KEY_[A-Z]|_KEY[^a-z]'; then
         violation "$file" "$line_no" "positional-connect" "$line"
@@ -89,7 +89,7 @@ for file in "${FILES[@]}"; do
     fi
 
     # Pattern 4: --field/-f name=value with a hardcoded secret value.
-    # Catches: keylatch connect openai --field api_key=sk-realkey
+    # Catches: keylatch connection add openai --field api_key=sk-realkey
     # Allows safe patterns: @-, @prompt, op://, $VAR, <placeholder>
     # Allows short config values (< 8 chars) such as --field region=us-east-1.
     if echo "$line" | grep -qE '(--field|-f) [a-z_]+=([^@$<>[:space:]]{8,})'; then
@@ -109,9 +109,9 @@ else
   echo "lint-docs-no-secrets: $VIOLATIONS violation(s) found"
   echo ""
   echo "Fixes:"
-  echo "  Interactive:    keylatch connect <provider>"
-  echo "  Stdin (CI):     printf '%s' \"\$KEY\" | keylatch connect <provider> -f field=@-"
-  echo "  Provider-ref:   keylatch connect <provider> --provider-ref field=op://vault/item/field"
+  echo "  Interactive:    keylatch connection add <provider>"
+  echo "  Stdin (CI):     printf '%s' \"\$KEY\" | keylatch connection add <provider> -f field=@-"
+  echo "  Provider-ref:   keylatch connection add <provider> --provider-ref field=op://vault/item/field"
   echo ""
   exit 1
 fi

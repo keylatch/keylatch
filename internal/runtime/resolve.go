@@ -13,6 +13,10 @@ import (
 // that is not listed in the provider template's supported set.
 var ErrModeNotSupported = errors.New("runtime: requested mode not supported by provider")
 
+// ErrProviderUnavailable is returned for a provider whose template says no
+// runtime serves it; the message carries the template's reason.
+var ErrProviderUnavailable = errors.New("runtime: provider is unavailable")
+
 // ResolveRequest carries the caller-supplied context for mode selection.
 type ResolveRequest struct {
 	// RequestedMode is the runtime mode the caller explicitly requested.
@@ -45,23 +49,16 @@ const (
 // Resolve selects the runtime mode for an execution request.
 //
 // Selection order:
-//  1. Removed modes check — if RequestedMode is in removedModes, return ErrModeRemoved.
-//  2. Explicit caller request — if RequestedMode is set, it must appear in
+//  1. Explicit caller request — if RequestedMode is set, it must appear in
 //     tmpl.RuntimeSupport.Supported or ErrModeNotSupported is returned
 //     (no silent downgrade).
-//  3. Provider preferred mode — tmpl.RuntimeSupport.Preferred.
-//  4. Fallback hierarchy: gateway_typed → gateway_sdk → minted → gateway_proxy.
+//  2. Provider preferred mode — tmpl.RuntimeSupport.Preferred.
+//  3. Fallback hierarchy: gateway → minted → placeholder.
 //
 // If no mode can be selected, ErrModeNotSupported is returned.
 func Resolve(_ context.Context, req ResolveRequest, tmpl registry.ConnectionTemplate) (RuntimeDecision, error) {
-	// Step 1: check removed modes before anything else.
-	if req.RequestedMode != "" {
-		if hint, removed := removedModes[string(req.RequestedMode)]; removed {
-			return RuntimeDecision{
-				Mode:   req.RequestedMode,
-				Reason: hint,
-			}, fmt.Errorf("%w: %s", ErrModeRemoved, hint)
-		}
+	if tmpl.Unavailable != "" {
+		return RuntimeDecision{}, fmt.Errorf("%w: %s", ErrProviderUnavailable, tmpl.Unavailable)
 	}
 
 	supported := supportedSet(tmpl)
@@ -92,12 +89,11 @@ func Resolve(_ context.Context, req ResolveRequest, tmpl registry.ConnectionTemp
 		}
 	}
 
-	// Fallback hierarchy (v1.0.0 set — direct_classic removed).
+	// Fallback hierarchy.
 	for _, m := range []RuntimeMode{
-		RuntimeGatewayTyped,
-		RuntimeGatewaySDK,
+		RuntimeGateway,
 		RuntimeMinted,
-		RuntimeGatewayProxy,
+		RuntimePlaceholder,
 	} {
 		if supported[m] {
 			return RuntimeDecision{
@@ -126,10 +122,12 @@ func supportedSet(tmpl registry.ConnectionTemplate) map[RuntimeMode]bool {
 // surfaces the omission at test time (the matrix tests exercise all modes).
 func shapeFor(m RuntimeMode) CredentialDelivery {
 	switch m {
-	case RuntimeGatewayTyped, RuntimeGatewaySDK, RuntimeGatewayProxy:
+	case RuntimeGateway, RuntimePlaceholder, RuntimeAdapter:
 		return DeliveryKeylatchSessionToken
 	case RuntimeMinted:
 		return DeliveryProviderEphemeral
+	case RuntimeContained, RuntimeRaw:
+		return DeliveryProviderRoot
 	default:
 		panic(fmt.Sprintf("runtime: shapeFor: unrecognized mode %q — update shapeFor when adding to AllModes", m))
 	}

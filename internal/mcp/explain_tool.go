@@ -13,7 +13,7 @@ type ExplainRequest struct {
 	Connection string
 	Command    []string
 	CWD        string
-	Tier       string
+	Runtime    string
 }
 
 // ExplainFunc evaluates a run against policy without executing it and returns
@@ -56,7 +56,7 @@ func makeExplainHandler(explainer ExplainFunc) sdkmcp.ToolHandler {
 			Connection: connection,
 			Command:    command,
 			CWD:        getString(args, "cwd", ""),
-			Tier:       getString(args, "tier", ""),
+			Runtime:    getString(args, "runtime", ""),
 		})
 		if err != nil {
 			return newToolResultErrorf("explain: %s", sanitizeError(err)), nil

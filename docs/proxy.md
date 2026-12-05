@@ -1,104 +1,75 @@
-# Keylatch CONNECT Proxy
+# Keylatch HTTPS proxies
 
-The Keylatch CONNECT proxy is an HTTP CONNECT-based interception proxy that sits between your tool and the internet, injecting credentials into outbound HTTPS connections to provider APIs.
+Keylatch has two proxies a tool can reach through `HTTPS_PROXY`, both parts of the `placeholder` runtime. Neither hands the tool a real
+credential.
 
-## How it works
+| Proxy | Status | Use it for |
+|---|---|---|
+| Placeholder session proxy (the `placeholder` runtime) | Supported (Linux, macOS, Windows) | Any tool that honours `HTTPS_PROXY` and a custom CA bundle, for a connection whose template declares host bindings. `keylatch run <connection> -- <command>` picks it automatically. See [placeholder substitution](placeholder-substitution.md). |
+| Placeholder listener for GitHub App connections (`keylatch gateway up --proxy-listen`) | Supported (Linux, macOS, Windows) | git and `gh` in a sandbox or VM that must not hold a GitHub token. Runs in the gateway process: `keylatch gateway up --proxy-listen`. |
 
-When an LLM tool (or any HTTP client) makes a CONNECT request through the proxy, Keylatch intercepts the TLS tunnel and injects the appropriate API credentials before forwarding the request to the upstream provider. The proxy operates transparently from the tool's perspective.
+## Placeholder listener for GitHub App connections
 
-Because the proxy terminates TLS, it must present a locally-trusted CA certificate to the client. **The client must trust the Keylatch CA before using the proxy.** `keylatch run` hands the CA to the child through the CA bundle variables; trust it system-wide only for tools that ignore them.
+The listener is the network form of the `placeholder` runtime: a machine that reaches a remote
+gateway uses it instead of a local daemon. It runs on the same code as the session proxy: the
+CONNECT tunnel and the authority pinning, the resolved-address egress guard, the redirect handling
+and the response masking are the `placeholder` package's (`internal/placeholder`), and the listener
+adds caller authentication, installation selection and the GitHub route checks.
 
-## Choosing between proxy and gateway modes
+Configuration, installations, hosts and routes are described in
+[the gateway service guide](gateway-service.md#github-through-the-proxy-the-sandbox-holds-no-github-token).
+In short: the caller authenticates to the proxy with `Proxy-Authorization` (the proxy token, and
+the account login as the Basic user name to pick an installation), the proxy terminates TLS with a
+CA name-constrained to the configured GitHub hosts, removes the caller's `Authorization` and
+injects an installation token that never leaves the host.
 
-| Mode | When to use |
-|---|---|
-| `gateway_typed` | Default. Gateway speaks the provider's typed API. Best isolation. |
-| `gateway_sdk` | Gateway proxies to the provider SDK running inside a sandboxed sub-process. |
-| `gateway_proxy` | Use when the tool only supports HTTP_PROXY / HTTPS_PROXY environment variables and cannot be adapted to a gateway URL. |
+The client must trust the proxy CA. `keylatch gateway status --json` prints it (`proxy_ca_pem`); `keylatch run` hands it to the
+child through the CA bundle variables, so trust it system-wide only for tools that ignore them.
 
-Use `keylatch proxy` (this document) only when `gateway_typed` or `gateway_sdk` are not suitable — for example, when a tool does not accept a gateway URL but does respect `HTTP_PROXY` / `HTTPS_PROXY`.
+## What the proxy guarantees
 
-## Independent lifecycle
+These hold for every request the proxy serves, and are tested in
+`internal/proxy/github_security_test.go`, `internal/proxy/realclients_test.go` and, for the shared
+tunnel, `internal/placeholder`:
 
-The proxy and gateway have **independent lifecycles**:
-
-- `keylatch gateway down` does NOT stop the proxy.
-- `keylatch proxy down` does NOT stop the gateway.
-- You can run the proxy with or without the gateway.
-
-## Lifecycle commands
-
-### Start the proxy
-
-```
-keylatch proxy up [--port N] [--detach]
-```
-
-- Default port: **8888**
-- `--detach`: start the proxy as a background process. The parent waits up to 3 seconds for the PID file to appear before returning.
-- Refuses to start if the proxy is already running on that port.
-- Cleans up stale PID files automatically.
-- Writes a PID file to `~/.keylatch/proxy.pid` (or the path derived from `KEYLATCH_CONFIG_DIR`).
-
-### Stop the proxy
-
-```
-keylatch proxy down
-```
-
-- Sends SIGTERM. Waits up to 5 seconds for a graceful exit. Sends SIGKILL if the process does not exit in time.
-- If no PID file is found, exits 0 with "Proxy is not running."
-- If a stale PID file is found (process is dead), removes it and exits 0.
-
-### Check proxy status
-
-```
-keylatch proxy status [--json]
-```
-
-Three states:
-- **running** — PID file exists and the process is alive.
-- **not-running** — no PID file.
-- **stale** — PID file exists but the process is dead (does not auto-clean; run `proxy down` to clean).
-
-JSON output shape:
-
-```json
-{
-  "running": true,
-  "pid": 12345,
-  "address": "127.0.0.1:8888",
-  "uptimeSeconds": 3721
-}
-```
-
-When not running, `pid` and `uptimeSeconds` are `null` and `address` is omitted.
-
-## Gateway and proxy lifecycles
-
-The gateway and the proxy start and stop independently. `keylatch gateway down` does **not** stop the proxy; stop it with `keylatch proxy down`.
-
-## CA trust requirement
-
-The proxy must present a CA certificate the client trusts to intercept TLS connections. Without it, clients receive a certificate error when connecting through the proxy.
-
-## PID file location
-
-The proxy PID file is stored at:
-
-```
-~/.keylatch/proxy.pid
-```
-
-Override the config directory with `KEYLATCH_CONFIG_DIR`.
+- **Caller authentication first.** A request or CONNECT without valid proxy credentials gets
+  407 before the proxy says anything about hosts or routes. `Proxy-Authorization` is never
+  forwarded upstream, nor are `X-Keylatch-*` headers, hop-by-hop headers or headers a
+  `Connection` header lists.
+- **Destination pinned to host and port.** A tunnel or request must target a host the proxy
+  serves; an entry without a port admits port 443 only.
+- **Authority pinned to the tunnel.** Inside a tunnel, a request whose `Host` names another host
+  or port is refused with 421, an absolute-form target with 400, and a TLS SNI that names another
+  host closes the tunnel. Without a CA the proxy refuses the CONNECT with 503 rather than relay a
+  tunnel it cannot inspect.
+- **TLS only.** A credential is never sent upstream in cleartext; a plain `http://` request is
+  refused with 403 `cleartext_refused`.
+- **Resolved-address egress guard.** The proxy resolves every upstream name itself, refuses it
+  when any answer is loopback, private, link-local (including cloud metadata), shared or
+  multicast, and dials the address it checked, so a rebinding answer cannot move a connection.
+  A GitHub Enterprise Server host on a private network is refused with 403 `destination_refused`
+  unless the operator config names it with `allow_private_host`: that exact hostname may then
+  resolve to a private (RFC 1918 or unique-local) address, and loopback, link-local, metadata,
+  shared, multicast and unspecified addresses stay refused. No request can add a host. The DNS for
+  that host must be trusted, because it decides which private address is reached; the token goes
+  only to an endpoint whose certificate is valid for the host, checked against the system trust
+  store, so an internal CA must be installed there.
+- **No redirect replay.** A 3xx goes back to the caller. A client that follows it comes back
+  through the proxy and is checked like any other request; the credential is never replayed to
+  the redirect's target.
+- **Echoes masked.** If the upstream reflects the injected credential, in any header (including
+  `Location`) or anywhere in the body, raw or base64, URL, hex or JSON encoded, even split across
+  writes, the caller sees `[REDACTED]` instead.
+- **The repository list covers some routes only.** It restricts git paths, uploads and the
+  `/repos/{owner}/{repo}` REST routes. GraphQL and other REST routes (`/repositories/{id}`,
+  `/search/code`, `/orgs/...`) are limited by the installation's own grant. Scope the GitHub App
+  installation to the repositories it may reach.
+- **Clean paths.** A path with dot segments, doubled slashes or encoded separators is refused
+  before anything is sent upstream.
 
 ## Audit events
 
-The proxy emits the following audit events:
-
-| Event | When |
-|---|---|
-| `proxy.started` | `proxy up` succeeds (foreground mode) |
-| `proxy.stopped` | `proxy down` completes |
-
-The `proxy.stopped` event includes a `reason` field: `sigterm`, `sigkill`, or `already-dead`.
+Every refusal writes a `gateway_call` event with outcome `denied` and a `reason`
+(`host_not_allowed_connect`, `authority_mismatch`, `misdirected`, `absolute_form`,
+`cleartext_refused`, `destination_refused`, `tunnel_without_ca`, `leaf_unavailable`, `route_not_allowed`, …). Every token mint is audited as `mint` with
+`via: proxy`. No event carries a credential.

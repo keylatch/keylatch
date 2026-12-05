@@ -3,7 +3,7 @@
 # The agent receives the token and the gateway URL, never the provider key.
 set -euo pipefail
 
-keylatch gateway init
+keylatch gateway up
 keylatch gateway up --detach
 
 # One capability, one hour, at most 50 calls.

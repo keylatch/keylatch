@@ -7,11 +7,6 @@ import (
 	"github.com/keylatch/keylatch/internal/llmcontext"
 )
 
-// ExportCheckIntegrationMarkers exposes checkIntegrationMarkers for unit tests.
-func ExportCheckIntegrationMarkers() Check {
-	return checkIntegrationMarkers()
-}
-
 // ExportCheckGatewayRunning exposes checkGatewayRunning for unit tests.
 func ExportCheckGatewayRunning(env llmcontext.Lookup) Check {
 	return checkGatewayRunning(env)

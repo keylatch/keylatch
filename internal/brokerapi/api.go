@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Op names a broker operation. Every name contains a dot, so none collides
@@ -25,15 +26,21 @@ type Op string
 
 // Broker operations.
 const (
-	OpStatus          Op = "broker.status"
-	OpPresenceBegin   Op = "presence.begin"
-	OpPolicyAccept    Op = "policy.accept"
-	OpPolicyImport    Op = "policy.import"
-	OpPolicyExport    Op = "policy.export"
-	OpPolicyCheck     Op = "policy.check"
-	OpSecretSet       Op = "secret.set"
-	OpSecretDelete    Op = "secret.delete"
-	OpSecretList      Op = "secret.list"
+	OpStatus        Op = "broker.status"
+	OpPresenceBegin Op = "presence.begin"
+	OpPolicyAccept  Op = "policy.accept"
+	OpPolicyImport  Op = "policy.import"
+	OpPolicyExport  Op = "policy.export"
+	OpPolicyCheck   Op = "policy.check"
+	OpSecretSet     Op = "secret.set"
+	OpSecretDelete  Op = "secret.delete"
+	OpSecretList    Op = "secret.list"
+	// OpSecretExpiry records when the credential at a path expires. It
+	// carries no value and needs presence.
+	OpSecretExpiry Op = "secret.expiry" //nolint:gosec // G101: an operation name, not a credential
+	// OpConnectionMeta returns one connection's metadata record: what the
+	// connection is and which fields it holds, never a value.
+	OpConnectionMeta  Op = "connection.meta"
 	OpAuditHead       Op = "audit.head"
 	OpMigrateImport   Op = "migrate.import"
 	OpMigrateSources  Op = "migrate.import_sources"
@@ -42,16 +49,8 @@ const (
 	OpSessionRegister Op = "session.register"
 	OpSessionEnd      Op = "session.end"
 	OpSessionVerify   Op = "session.verify"
-	// OpPresenceHelper turns the connection into the link to the user's
-	// presence helper: the daemon sends it challenges and reads signatures.
-	OpPresenceHelper Op = "presence.helper"
-	OpApprovalList   Op = "approval.list"
-	OpApprovalDecide Op = "approval.decide"
-
-	OpSyncDiff   Op = "sync.diff"
-	OpSyncDrift  Op = "sync.drift"
-	OpSyncApply  Op = "sync.apply"
-	OpSyncRotate Op = "sync.rotate"
+	OpApprovalList    Op = "approval.list"
+	OpApprovalDecide  Op = "approval.decide"
 
 	OpServiceEnroll  Op = "service.enroll"
 	OpServiceRevoke  Op = "service.revoke"
@@ -66,9 +65,8 @@ const (
 
 var allOps = []Op{
 	OpStatus, OpPresenceBegin, OpPolicyAccept, OpPolicyImport, OpPolicyExport, OpPolicyCheck,
-	OpSecretSet, OpSecretDelete, OpSecretList, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
-	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify, OpPresenceHelper,
-	OpSyncDiff, OpSyncDrift, OpSyncApply, OpSyncRotate,
+	OpSecretSet, OpSecretDelete, OpSecretList, OpSecretExpiry, OpConnectionMeta, OpAuditHead, OpMigrateImport, OpMigrateSources, OpMigrateExport,
+	OpRotateKeys, OpSessionRegister, OpSessionEnd, OpSessionVerify,
 	OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 	OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen,
 	OpApprovalList, OpApprovalDecide,
@@ -86,6 +84,7 @@ const (
 // Bounds on what a client may send.
 const (
 	MaxValue    = 1 << 20
+	MaxAnswer   = 4 << 10
 	MaxItems    = 10000
 	MaxPathLen  = 512
 	MaxFiles    = 256
@@ -97,8 +96,8 @@ const (
 // presence proof bound to the request.
 func Privileged(op Op) bool {
 	switch op {
-	case OpPolicyAccept, OpPolicyImport, OpSecretSet, OpSecretDelete, OpMigrateImport, OpMigrateSources, OpMigrateExport, OpRotateKeys,
-		OpSyncApply, OpSyncRotate, OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke, OpMachineListen:
+	case OpPolicyAccept, OpPolicyImport, OpSecretSet, OpSecretDelete, OpSecretExpiry, OpMigrateImport, OpMigrateSources, OpMigrateExport, OpRotateKeys,
+		OpServiceEnroll, OpServiceRevoke, OpMachineIssue, OpMachineRevoke, OpMachineListen:
 		return true
 	}
 	return false
@@ -107,6 +106,10 @@ func Privileged(op Op) bool {
 // Request is one client message.
 type Request struct {
 	Op Op `json:"op"`
+	// Proto and ClientVersion are the wire protocol revision and product
+	// version of the client. The digest ignores them.
+	Proto         int    `json:"proto,omitempty"`
+	ClientVersion string `json:"client_version,omitempty"`
 	// Signals and Ticket are the agent signals and session ticket from the
 	// client's environment. They can only make the daemon stricter, and the
 	// digest ignores them.
@@ -116,12 +119,25 @@ type Request struct {
 	Proof string `json:"proof,omitempty"`
 	// Target is the privileged request OpPresenceBegin asks the human to approve.
 	Target *Request `json:"target,omitempty"`
+	// Answer is the human's answer to the platform's presence prompt as it
+	// travels: a Windows Hello signature. The macOS dialog and the Windows
+	// password prompt are shown by the broker's own helpers and send nothing
+	// with the request. Only presence.begin takes one. The digest ignores it,
+	// and the daemon never logs or audits it and clears it after use.
+	Answer []byte `json:"answer,omitempty"`
 
 	Path  string `json:"path,omitempty"`
 	Value []byte `json:"value,omitempty"`
+	// ExpiresAt is the time a secret.expiry records for the credential at Path.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Files is the policy a policy.accept or a bundle carries: relative name to
 	// file content.
 	Files map[string][]byte `json:"files,omitempty"`
+	// Base, on a policy.accept, is PolicyBase of the policy the change was made
+	// against. The daemon refuses the accept when the policy in force is no
+	// longer that one, so a change made from a stale read cannot undo another.
+	// Empty accepts whatever is in force.
+	Base string `json:"base,omitempty"`
 	// Bundle is the signed policy a policy.import carries.
 	Bundle *Bundle `json:"bundle,omitempty"`
 	// Items and Nonce carry a migration; the daemon answers with a keyed hash
@@ -132,7 +148,6 @@ type Request struct {
 	// Session registers or ends an agent session.
 	Session *SessionRequest `json:"session,omitempty"`
 
-	Sync     *SyncRequest      `json:"sync,omitempty"`
 	Service  *ServiceRequest   `json:"service,omitempty"`
 	Machine  *MachineRequest   `json:"machine,omitempty"`
 	Approval *ApprovalDecision `json:"approval,omitempty"`
@@ -144,6 +159,8 @@ type Item struct {
 	Value []byte `json:"value"`
 	// Source is the client's source reference, never the secret value.
 	Source string `json:"source,omitempty"`
+	// ExpiresAt is when the credential expires, when its source recorded it.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Bundle is a signed policy: the files, who signed them and the signature.
@@ -177,10 +194,14 @@ type Response struct {
 	Head    *AuditHead        `json:"head,omitempty"`
 	Session *SessionInfo      `json:"session,omitempty"`
 
-	Sync      *SyncResult     `json:"sync,omitempty"`
 	Service   *ServiceResult  `json:"service,omitempty"`
 	Machine   *MachineResult  `json:"machine,omitempty"`
 	Approvals []ApprovalEntry `json:"approvals,omitempty"`
+
+	Connection *ConnectionMeta `json:"connection,omitempty"`
+
+	// Skew accompanies CodeVersionSkew.
+	Skew *Skew `json:"skew,omitempty"`
 }
 
 // Proof is what the daemon hands back once the human approved a request.
@@ -231,6 +252,9 @@ type SessionInfo struct {
 	Ticket string `json:"ticket,omitempty"`
 	PID    int    `json:"pid,omitempty"`
 	Start  uint64 `json:"start,omitempty"`
+	// Job names the job object the Windows broker created for the session. The
+	// launcher assigns the harness to it before the harness runs.
+	Job string `json:"job,omitempty"`
 }
 
 var (
@@ -286,6 +310,12 @@ func (r Request) Validate() error {
 			return errors.New("oversized signal")
 		}
 	}
+	if len(r.Answer) > 0 && r.Op != OpPresenceBegin {
+		return errors.New("only presence.begin takes an answer")
+	}
+	if len(r.Answer) > MaxAnswer {
+		return errors.New("oversized presence answer")
+	}
 	if r.Target != nil {
 		if r.Op != OpPresenceBegin {
 			return errors.New("only presence.begin takes a target")
@@ -313,7 +343,24 @@ func (r Request) Validate() error {
 		}
 	case OpSecretDelete:
 		return validPath(r.Path)
+	case OpSecretExpiry:
+		if err := validPath(r.Path); err != nil {
+			return err
+		}
+		if r.ExpiresAt == nil || r.ExpiresAt.IsZero() {
+			return errors.New("secret.expiry needs the time the credential expires")
+		}
+	case OpConnectionMeta:
+		if err := validPath(r.Path); err != nil {
+			return err
+		}
+		if !IsConnectionMetaPath(r.Path) {
+			return errors.New("connection.meta takes a connection's metadata path: <namespace>/<category>/<provider>/meta")
+		}
 	case OpPolicyAccept:
+		if len(r.Base) > 64 {
+			return errors.New("malformed policy base")
+		}
 		return validFiles(r.Files)
 	case OpPolicyImport:
 		if r.Bundle == nil {
@@ -338,7 +385,7 @@ func (r Request) Validate() error {
 		if len(r.Session.Cgroup) > 1024 || strings.ContainsRune(r.Session.Cgroup, 0) {
 			return errors.New("malformed cgroup")
 		}
-	case OpSyncDiff, OpSyncDrift, OpSyncApply, OpSyncRotate,
+	case
 		OpServiceEnroll, OpServiceRevoke, OpServiceList, OpServiceRelease,
 		OpMachineIssue, OpMachineRevoke, OpMachineList, OpMachineListen:
 		return r.validateExtra()
@@ -422,7 +469,15 @@ func (r Request) Digest() string {
 	field([]byte(r.Path))
 	sum := sha256.Sum256(r.Value)
 	field(sum[:])
+	if r.ExpiresAt != nil {
+		field([]byte("expires_at"))
+		field([]byte(r.ExpiresAt.UTC().Format(time.RFC3339Nano)))
+	}
 	digestFiles(field, r.Files)
+	if r.Base != "" {
+		field([]byte("base"))
+		field([]byte(r.Base))
+	}
 	if r.Bundle != nil {
 		digestFiles(field, r.Bundle.Files)
 	}
@@ -435,10 +490,27 @@ func (r Request) Digest() string {
 		}
 		s := sha256.Sum256(it.Value)
 		field(s[:])
+		if it.ExpiresAt != nil {
+			field([]byte("expires_at"))
+			field([]byte(it.ExpiresAt.UTC().Format(time.RFC3339Nano)))
+		}
 	}
 	field(r.Nonce)
 	field([]byte(r.OldAuditHead))
 	r.digestExtra(field)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// PolicyBase names a set of policy files (relative name to content): the hex
+// SHA-256 over the sorted names and the hashes of their contents.
+func PolicyBase(files map[string][]byte) string {
+	h := sha256.New()
+	digestFiles(func(b []byte) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(b)))
+		h.Write(n[:])
+		h.Write(b)
+	}, files)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -465,6 +537,12 @@ func (r Request) Describe() (action, summary string) {
 		return "secret.set", fmt.Sprintf("Store a %d-byte secret at %q (request %s)", len(r.Value), r.Path, short)
 	case OpSecretDelete:
 		return "secret.delete", fmt.Sprintf("Delete the secret at %q (request %s)", r.Path, short)
+	case OpSecretExpiry:
+		at := ""
+		if r.ExpiresAt != nil {
+			at = r.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		return "secret.expiry", fmt.Sprintf("Record that the secret at %q expires at %s (request %s)", r.Path, at, short)
 	case OpPolicyAccept:
 		return "policy.change", fmt.Sprintf("Accept a policy of %d file(s) (request %s)", len(r.Files), short)
 	case OpPolicyImport:
@@ -474,6 +552,15 @@ func (r Request) Describe() (action, summary string) {
 		}
 		return "policy.change", fmt.Sprintf("Import a policy bundle of %d file(s) from another host (request %s)", n, short)
 	case OpMigrateImport:
+		dated := 0
+		for _, it := range r.Items {
+			if it.ExpiresAt != nil {
+				dated++
+			}
+		}
+		if dated > 0 {
+			return "broker.adopt", fmt.Sprintf("Move %d secret(s) from your account into the broker, %d with the date it expires (request %s)", len(r.Items), dated, short)
+		}
 		return "broker.adopt", fmt.Sprintf("Move %d secret(s) from your account into the broker (request %s)", len(r.Items), short)
 	case OpMigrateSources:
 		items := slices.Clone(r.Items)

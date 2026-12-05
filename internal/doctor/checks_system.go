@@ -168,7 +168,7 @@ func pathStatus(name, p string, err error) Status {
 			Name:   name,
 			OK:     false,
 			Detail: fmt.Sprintf("path=%s not found", p),
-			Fix:    "Run `keylatch bootstrap` to initialize the keylatch directory.",
+			Fix:    "Run `keylatch setup` to initialize the keylatch directory.",
 			Tags:   []string{"paths"},
 		}
 	}

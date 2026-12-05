@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package childstore
 
@@ -14,4 +14,8 @@ func Pair() (net.Conn, *os.File, error) {
 	return nil, nil, errors.New("the broker cannot give a served command its store on this platform; use 'keylatch run' instead")
 }
 
-func markCloseOnExec(int) {}
+func markPrivate(int) {}
+
+func connFromDescriptor(int) (net.Conn, error) {
+	return nil, errors.New("childstore: no broker store on this platform")
+}

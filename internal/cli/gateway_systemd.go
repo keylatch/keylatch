@@ -57,7 +57,7 @@ Documentation=https://github.com/keylatch/keylatch/blob/main/docs/runtime-modes.
 [Service]
 Type=simple
 # Listen address, allowed sources, mint connection and proxy listeners are read from the
-# operator config (keylatch gateway config get); changing them needs a restart, not a reinstall.
+# operator config (keylatch gateway status --json); changing them needs a restart, not a reinstall.
 # The vault key is a systemd credential decrypted for this service only, so the
 # vault opens without a login session, keyring or plaintext key file.
 LoadCredentialEncrypted={{.Credential}}:{{.CredentialFile}}
@@ -175,13 +175,13 @@ host key), so the unit starts at boot without a login session or OS keyring.
 Enable lingering for the user ('loginctl enable-linger') so the user manager
 runs before login. --insecure-file-kek is never used.
 
-Provision the credential once, before 'keylatch bootstrap':
+Provision the credential once, before 'keylatch setup':
 
   umask 077
   head -c 32 /dev/urandom > "$XDG_RUNTIME_DIR/kek"
   systemd-creds encrypt --user --name=kek --with-key=tpm2 \
     "$XDG_RUNTIME_DIR/kek" ~/.config/keylatch/gateway/kek.cred
-  KEYLATCH_AGE_IDENTITY="$XDG_RUNTIME_DIR/kek" keylatch bootstrap
+  KEYLATCH_AGE_IDENTITY="$XDG_RUNTIME_DIR/kek" keylatch setup
   shred -u "$XDG_RUNTIME_DIR/kek"
 
 Use --with-key=host (or omit --with-key) on machines without a TPM2.
@@ -194,7 +194,7 @@ from stdin, never from argv:
 
   systemd-creds encrypt --user --name=op-sa --with-key=tpm2 - \
     ~/.config/keylatch/gateway/op-sa.cred
-  keylatch gateway systemd install ... \
+  keylatch gateway up --service ... \
     --backend-credential op-sa=OP_SERVICE_ACCOUNT_TOKEN:$HOME/.config/keylatch/gateway/op-sa.cred
 
 Paste the secret, then press Ctrl-D twice (or pipe it from a password manager).`,
@@ -206,11 +206,9 @@ Paste the secret, then press Ctrl-D twice (or pipe it from a password manager).`
 type gatewaySystemdFlags struct {
 	binary      string
 	backendCred []string
-	settings    gatewaySettingsFlags
 }
 
 func (f *gatewaySystemdFlags) bind(cmd *cobra.Command) {
-	f.settings.bind(cmd)
 	cmd.Flags().StringVar(&f.binary, "binary", "", "absolute path of the keylatch binary (default: the running binary)")
 	cmd.Flags().StringArrayVar(&f.backendCred, "backend-credential", nil, "<cred-name>=<ENV_VAR>:<file.cred>, repeatable: a systemd-creds sealed secret exported as ENV_VAR from $CREDENTIALS_DIRECTORY at start (the name must match systemd-creds --name)")
 }
@@ -261,9 +259,6 @@ func newGatewaySystemdPrintCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, _, _, err := f.settings.effective(c); err != nil {
-				return err
-			}
 			unit, err := spec.render()
 			if err != nil {
 				return err
@@ -283,7 +278,7 @@ func newGatewaySystemdInstallCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Write the user unit (and, with settings flags, the gateway settings into the operator config)",
+		Short: "Write the user unit",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			env := llmcontext.DefaultLookup
@@ -293,9 +288,6 @@ func newGatewaySystemdInstallCmd() *cobra.Command {
 			}
 			unit, err := spec.render()
 			if err != nil {
-				return err
-			}
-			if err := f.settings.persist(c); err != nil {
 				return err
 			}
 			unitDir, err := systemdUserUnitDir()
@@ -315,11 +307,11 @@ func newGatewaySystemdInstallCmd() *cobra.Command {
 				return fmt.Errorf("gateway systemd install: systemctl daemon-reload: %v: %s", err, strings.TrimSpace(string(out)))
 			}
 			if _, err := os.Stat(spec.CredentialFile); errors.Is(err, os.ErrNotExist) {
-				fmt.Fprintf(c.OutOrStdout(), "vault key credential missing at %s; see 'keylatch gateway systemd --help' to create it before starting\n", spec.CredentialFile)
+				fmt.Fprintf(c.OutOrStdout(), "vault key credential missing at %s; see 'keylatch gateway up --service --help' to create it before starting\n", spec.CredentialFile)
 			}
 			for _, bc := range spec.BackendCredentials {
 				if _, err := os.Stat(bc.File); errors.Is(err, os.ErrNotExist) {
-					fmt.Fprintf(c.OutOrStdout(), "backend credential %s missing at %s; see 'keylatch gateway systemd --help' to create it before starting\n", bc.Name, bc.File)
+					fmt.Fprintf(c.OutOrStdout(), "backend credential %s missing at %s; see 'keylatch gateway up --service --help' to create it before starting\n", bc.Name, bc.File)
 				}
 			}
 			if now {

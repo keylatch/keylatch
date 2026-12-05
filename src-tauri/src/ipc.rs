@@ -158,7 +158,7 @@ impl IpcClient {
     }
 
     /// Call OpenSystemBrowser with the given URL.
-    /// Only https:// and keylatch:// URLs are accepted by the server.
+    /// Only https:// URLs are accepted by the server.
     pub fn open_system_browser(&self, url: &str) -> Result<(), IpcError> {
         let params = serde_json::json!({ "url": url });
         self.call(IpcMethod::OpenSystemBrowser, Some(params))?;

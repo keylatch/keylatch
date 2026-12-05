@@ -87,7 +87,7 @@ func installLaunchdPlist(plistPath string) error {
 	}
 
 	launchAgentsDir := filepath.Dir(plistPath)
-	if mkErr := os.MkdirAll(launchAgentsDir, 0o755); mkErr != nil {
+	if mkErr := os.MkdirAll(launchAgentsDir, 0o755); mkErr != nil { //nolint:gosec // G301: ~/Library/LaunchAgents is 0755 by macOS convention
 		return fmt.Errorf("install launchd plist: mkdir %q: %w", launchAgentsDir, mkErr)
 	}
 
@@ -96,7 +96,7 @@ func installLaunchdPlist(plistPath string) error {
 		env = "    <key>EnvironmentVariables</key><dict><key>" + backend.AllowUnsupportedEnv + "</key><string>" + xmlString(optIn) + "</string></dict>\n"
 	}
 	content := fmt.Sprintf(launchdPlistContentTpl, keylatchdPath, env, home, home)
-	if writeErr := os.WriteFile(plistPath, []byte(content), 0o644); writeErr != nil {
+	if writeErr := os.WriteFile(plistPath, []byte(content), 0o644); writeErr != nil { //nolint:gosec // G306: launchd property lists are world-readable by macOS convention
 		return fmt.Errorf("install launchd plist: write %q: %w", plistPath, writeErr)
 	}
 

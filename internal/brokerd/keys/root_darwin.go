@@ -152,7 +152,7 @@ func (k KeychainRoot) Create(rd io.Reader) (bool, error) {
 	return true, nil
 }
 
-// DefaultRootStore returns the System keychain item for the daemon binary.
-func DefaultRootStore(_ string, daemon string, _ func(string) error) RootStore {
+// keychainRootStore returns the System keychain item for the daemon binary.
+func keychainRootStore(daemon string) RootStore {
 	return KeychainRoot{Service: "dev.keylatch.broker.root", Account: CredentialName, Trusted: daemon}
 }

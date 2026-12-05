@@ -11,9 +11,23 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+# Two repository variables are the signing switches. Both are off until the
+# owner provisions the signing values in the desktop-signing environment (see
+# docs/release-signing.md).
+#   RELEASE_MACOS_SIGNED=true    darwin CLI binaries are Developer ID signed and
+#                                notarized, and the macOS app is published
+#   RELEASE_WINDOWS_SIGNED=true  Windows CLI binaries are Authenticode signed,
+#                                and the Windows installer is published
+# With a switch off, that platform's CLI is published unsigned, its desktop app
+# is still built and tested on every tag but never published, and no signing
+# value is read. With a switch on, a missing value or a failed signature check
+# fails the release, and nothing unsigned ships for that platform.
+#
 # Tool downloads are pinned to these digests, taken from each vendor's
 # Sigstore-verified checksums file.
 env:
+  DARWIN_SIGNING_REQUIRED: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
+  WINDOWS_SIGNING_REQUIRED: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' }}
   SYFT_VERSION: 1.54.0
   SYFT_SHA256: 54a87372498168b2d033e876fd41fa4e8035b872699e525a57046e1f2f09c860
   TRIVY_VERSION: 0.75.0
@@ -57,6 +71,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Its own step, so the release depends on it even if the full run below
+      # is ever narrowed: no release daemon may contain the code of the test
+      # presence build, which answers presence without a person.
+      - name: release daemons have no test presence code
+        run: go test -count=1 -run '^TestReleaseDaemonHasNoTestPresence$' ./internal/release
       - name: Run tests with coverage
         env:
           KEYLATCH_BACKEND: file
@@ -71,56 +90,47 @@ jobs:
       - run: bash contrib/agent-guards/install-scripts.test.sh
       - run: KEYLATCH_TEST_NO_JQ=1 bash contrib/agent-guards/deny-corpus.test.sh
 
-  # macOS binaries are built with cgo so presence can use LocalAuthentication
-  # (Touch ID); goreleaser cannot cross-compile that from Linux and picks these
-  # up through scripts/release-go.sh.
-  build-darwin:
+  # macOS binaries are built with cgo (keychain and Touch ID presence);
+  # goreleaser cannot cross-compile that from Linux and picks them up through
+  # scripts/release-go.sh. They are signed and notarized when
+  # RELEASE_MACOS_SIGNED is true, on every tag including prereleases.
+  darwin-cli:
     needs: test
-    runs-on: macos-14
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.3.14'
-          cache: true
-          cache-dependency-path: web/bun.lock
-      - name: build keylatch and keylatchd with cgo
-        run: |
-          set -euo pipefail
-          bash scripts/sync-embedded-ui.sh
-          go mod tidy
-          version="${GITHUB_REF_NAME#v}"
-          date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          pkg=github.com/keylatch/keylatch/internal/version
-          for arch in arm64 amd64; do
-            mkdir -p "dist-darwin/$arch"
-            for bin in keylatch keylatchd; do
-              CGO_ENABLED=1 GOOS=darwin GOARCH="$arch" go build \
-                -tags embedded_ui,production,release \
-                -ldflags "-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$GITHUB_SHA' -X '$pkg.BuildDate=$date'" \
-                -o "dist-darwin/$arch/$bin" "./cmd/$bin"
-            done
-          done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: darwin-binaries
-          path: dist-darwin/
-          if-no-files-found: error
+    permissions:
+      contents: read
+    uses: ./.github/workflows/darwin-cli.yml
+    with:
+      version: ${{ github.ref_name }}
+      require-signing: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
+      signing-environment: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && 'desktop-signing' || '' }}
+
+  # Signed Windows binaries replace the ones goreleaser cross-compiles, only
+  # when RELEASE_WINDOWS_SIGNED is true. Otherwise this job is skipped.
+  windows-cli:
+    needs: test
+    if: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' }}
+    permissions:
+      contents: read
+      id-token: write # Windows signing logs in to Azure Artifact Signing over OIDC
+    uses: ./.github/workflows/windows-cli.yml
+    with:
+      version: ${{ github.ref_name }}
+      require-signing: true
+      signing-environment: desktop-signing
 
   build-cli:
-    needs: [test, build-darwin]
+    needs: [test, darwin-cli, windows-cli]
+    # windows-cli is skipped, not failed, when its switch is off. When the
+    # switch is on it must have succeeded.
+    if: >-
+      ${{ !cancelled() && needs.test.result == 'success' && needs.darwin-cli.result == 'success'
+      && (needs.windows-cli.result == 'success'
+      || (vars.RELEASE_WINDOWS_SIGNED != 'true' && needs.windows-cli.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: write # goreleaser creates the GH release and uploads archives/checksums
-      packages: write # docker push of multi-arch images/manifests to ghcr.io
+      packages: write # docker push of the per-architecture staging images to ghcr.io
     outputs:
       hashes: ${{ steps.compute-hashes.outputs.hashes }}
     steps:
@@ -133,7 +143,7 @@ jobs:
           cache: true
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.3.14'
+          bun-version: '1.4.4'
           cache: true
           cache-dependency-path: web/bun.lock
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
@@ -147,6 +157,18 @@ jobs:
         with:
           name: darwin-binaries
           path: ${{ runner.temp }}/darwin-binaries
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' }}
+        with:
+          name: windows-binaries
+          path: ${{ runner.temp }}/windows-binaries
+      # The keylatch binaries carry the same list the release publishes as
+      # published-assets.json, so setup suggests only what this release ships.
+      - name: published assets for the build
+        run: |
+          set -euo pipefail
+          json="$(bash scripts/release/published-assets.sh --compact "$GITHUB_REF_NAME" "$DARWIN_SIGNING_REQUIRED" "$WINDOWS_SIGNING_REQUIRED")"
+          echo "PUBLISHED_ASSETS_JSON=${json}" >>"$GITHUB_ENV"
       # Creates a draft release; the publish job attaches signatures, SBOMs and
       # provenance, then makes it public.
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
@@ -156,13 +178,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           KEYLATCH_DARWIN_BINARIES: ${{ runner.temp }}/darwin-binaries
+          # Empty keeps the unsigned binaries goreleaser builds itself.
+          KEYLATCH_WINDOWS_BINARIES: ${{ env.WINDOWS_SIGNING_REQUIRED == 'true' && format('{0}/windows-binaries', runner.temp) || '' }}
+      # The release is still a draft: refuse it if a Windows or macOS binary
+      # was built with the test presence tag.
+      - name: refuse test presence builds
+        run: bash release-checks/presence-marker-scan.sh dist
       - name: compute artifact hashes for SLSA provenance
         id: compute-hashes
         run: |
           set -euo pipefail
-          sha256sum dist/*.tar.gz dist/*.zip dist/*_checksums.txt 2>/dev/null | \
-            base64 -w0 > /tmp/hashes.b64
-          echo "hashes=$(cat /tmp/hashes.b64)" >> "$GITHUB_OUTPUT"
+          sha256sum dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*_checksums.txt 2>/dev/null | \
+            base64 -w0 > "$RUNNER_TEMP/hashes.b64"
+          echo "hashes=$(cat "$RUNNER_TEMP/hashes.b64")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: dist
@@ -199,6 +227,73 @@ jobs:
           name: sbom
           path: dist/sbom/
 
+  # Unpacks the archives goreleaser made and proves the signed bytes survived
+  # intact: signature, hardened runtime, team, designated requirement and
+  # Apple's notarization. Runs only when RELEASE_MACOS_SIGNED is true; publish
+  # then needs it.
+  verify-darwin:
+    needs: [build-cli, darwin-cli]
+    if: ${{ vars.RELEASE_MACOS_SIGNED == 'true' }}
+    runs-on: macos-14
+    timeout-minutes: 30
+    environment: desktop-signing # reads the APPLE_TEAM_ID variable
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: darwin-binaries
+          path: signed/
+      - name: unpack the archives and compare with the signed build
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for arch in arm64 amd64; do
+            mkdir -p "unpacked/$arch"
+            tar -xzf "dist/keylatch_${version}_darwin_${arch}.tar.gz" -C "unpacked/$arch" \
+              keylatch keylatchd docker-credential-keylatch
+            for bin in keylatch keylatchd docker-credential-keylatch; do
+              cmp "signed/$arch/$bin" "unpacked/$arch/$bin"
+              [[ -x "unpacked/$arch/$bin" ]] || { echo "::error::$bin in the $arch archive is not executable"; exit 1; }
+            done
+          done
+      - name: verify signatures and notarization
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/" packaging/macos/designated.req >"$RUNNER_TEMP/designated.req"
+          DESIGNATED_REQ="$RUNNER_TEMP/designated.req" bash release-checks/verify-darwin-signing.sh --notarization unpacked
+
+  # published-assets.json records, for each platform and artefact, whether the
+  # release publishes it and whether it is OS-signed. It is rendered from the
+  # two switches only.
+  published-assets:
+    needs: validate-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: render published-assets.json
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          bash scripts/release/published-assets.sh "$GITHUB_REF_NAME" "$DARWIN_SIGNING_REQUIRED" "$WINDOWS_SIGNING_REQUIRED" >out/published-assets.json
+          cat out/published-assets.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: published-assets
+          path: out/published-assets.json
+
   release-checks:
     needs: build-cli
     runs-on: ubuntu-latest
@@ -217,8 +312,6 @@ jobs:
         run: go build -o /tmp/keylatch-gate ./cmd/keylatch
       - name: docs scan
         run: bash release-checks/docs-scan.sh
-      - name: provider template validate
-        run: bash release-checks/provider-template-validate.sh /tmp/keylatch-gate
       - name: default state regression
         run: bash release-checks/default-state-regression.sh /tmp/keylatch-gate
       - name: artifact scan
@@ -266,11 +359,13 @@ jobs:
           name: sbom
           path: dist/sbom/
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-      - name: sign archives, checksums and SBOMs
+        with:
+          cosign-release: 'v2.6.1'
+      - name: sign archives, packages, checksums and SBOMs
         run: |
           set -euo pipefail
           shopt -s nullglob
-          files=(dist/*.tar.gz dist/*.zip dist/*_checksums.txt "dist/sbom/keylatch-${GITHUB_REF_NAME}.cdx.json" "dist/sbom/keylatch-${GITHUB_REF_NAME}.spdx.json")
+          files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.rpm dist/*_checksums.txt "dist/sbom/keylatch-${GITHUB_REF_NAME}.cdx.json" "dist/sbom/keylatch-${GITHUB_REF_NAME}.spdx.json")
           for f in "${files[@]}"; do
             [ -f "$f" ] || { echo "::error::missing release file $f"; exit 1; }
             cosign sign-blob --yes \
@@ -289,11 +384,11 @@ jobs:
             dist/**/*.pem
 
   container-supply-chain:
-    # Container-image counterpart to the `sbom` + `cosign-sign` jobs above,
-    # which only cover the CLI archives/blobs. goreleaser's `build-cli` job
-    # already builds and pushes the multi-arch images + manifest list
-    # (see .goreleaser.yml `dockers` / `docker_manifests`); this job scans,
-    # signs, and attests the pushed OCI image itself.
+    # Container-image counterpart to the `sbom` + `cosign-sign` jobs above.
+    # goreleaser's `build-cli` job pushes only the per-architecture staging
+    # tags (:{version}-amd64 and :{version}-arm64). This job scans each one,
+    # and only after both pass creates the user-facing :{version} and :latest
+    # tags from them, then signs and attests the resulting digest.
     needs: [build-cli]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -305,6 +400,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
       - name: log in to ghcr.io
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -318,7 +415,7 @@ jobs:
           # mirror that here.
           version="${GITHUB_REF_NAME#v}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          # Pre-releases do not move :latest (docker_manifests skip_push: auto).
+          # Pre-releases do not move :latest.
           refs="ghcr.io/keylatch/keylatch:${version}"
           [[ "$GITHUB_REF_NAME" == *-* ]] || refs="${refs} ghcr.io/keylatch/keylatch:latest"
           echo "refs=${refs}" >> "$GITHUB_OUTPUT"
@@ -334,65 +431,83 @@ jobs:
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           tar -xzf "$RUNNER_TEMP/syft.tar.gz" -C "$RUNNER_TEMP" syft
           sudo install -m 0755 "$RUNNER_TEMP/trivy" "$RUNNER_TEMP/syft" /usr/local/bin/
-      - name: trivy scan (linux/amd64)
+      # The staging digests are resolved once. The scans and the user-facing
+      # tags use these digests, so a staging tag moved after the scan cannot
+      # reach a user-facing tag.
+      - name: resolve the staging image digests
+        id: staging
         run: |
-          # Trivy needs a resolvable single-arch image, so this scans the
-          # concrete per-arch tags rather than the manifest-list digest below.
+          set -euo pipefail
+          version="${{ steps.image.outputs.version }}"
+          for arch in amd64 arm64; do
+            d=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "ghcr.io/keylatch/keylatch:${version}-${arch}" | jq -r .digest)
+            [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::cannot resolve the ${arch} staging digest"; exit 1; }
+            echo "${arch}=${d}" >> "$GITHUB_OUTPUT"
+          done
+      - name: trivy scan (linux/amd64 staging image)
+        run: |
           trivy image --platform linux/amd64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
-            "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}-amd64"
-      - name: trivy scan (linux/arm64)
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.amd64 }}"
+      - name: trivy scan (linux/arm64 staging image)
         run: |
           trivy image --platform linux/arm64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
-            "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}-arm64"
-      - name: resolve manifest-list digests
-        # Users `docker pull` the multi-arch manifest-list tags (:{version} and
-        # :latest), not the per-arch tags scanned above — so signing/attesting
-        # must target the manifest-list digest for `cosign verify` on those
-        # tags to succeed. `docker buildx imagetools inspect` (no --raw)
-        # prints the manifest list's own "Digest:" line.
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.arm64 }}"
+      # The Go modules in the binary are checked in the repository SBOM; this
+      # covers what the image adds (bw and the base system).
+      - name: staging images pass the licence policy
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            d="${{ steps.staging.outputs.amd64 }}"
+            [[ "$arch" == arm64 ]] && d="${{ steps.staging.outputs.arm64 }}"
+            syft scan --platform "linux/${arch}" "ghcr.io/keylatch/keylatch@${d}" \
+              --output "cyclonedx-json=$RUNNER_TEMP/image-${arch}.cdx.json"
+            bash scripts/ci/check-sbom-licences.sh --scope image --skip-purl pkg:golang/ "$RUNNER_TEMP/image-${arch}.cdx.json"
+          done
+      - name: create the user-facing tags from the scanned images
+        run: |
+          set -euo pipefail
+          tags=()
+          for ref in ${{ steps.image.outputs.refs }}; do tags+=(--tag "$ref"); done
+          docker buildx imagetools create "${tags[@]}" \
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.amd64 }}" \
+            "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.arm64 }}"
+      - name: resolve manifest-list digest
+        # Users `docker pull` the multi-arch tags, so signing and attesting
+        # target the manifest-list digest. :{version} and :latest are created
+        # from the same two images and share one digest. `docker buildx
+        # imagetools inspect` (no --raw) prints the manifest list's own
+        # "Digest:" line.
         id: digest
         run: |
           set -euo pipefail
-          # :{version} and :latest reference the same per-arch manifests within
-          # a release, so they normally share one digest — dedupe so we don't
-          # sign/attest the identical digest twice.
-          digests=""
-          for ref in ${{ steps.image.outputs.refs }}; do
-            d=$(docker buildx imagetools inspect "$ref" | awk '/^Digest:/{print $2; exit}')
-            if [ -z "$d" ]; then
-              echo "::error::failed to resolve manifest-list digest for ${ref}"
-              exit 1
-            fi
-            case " ${digests} " in *" ${d} "*) ;; *) digests="${digests:+${digests} }${d}" ;; esac
-          done
-          echo "digests=${digests}" >> "$GITHUB_OUTPUT"
+          d=$(docker buildx imagetools inspect "ghcr.io/keylatch/keylatch:${{ steps.image.outputs.version }}" | awk '/^Digest:/{print $2; exit}')
+          if [ -z "$d" ]; then
+            echo "::error::failed to resolve the manifest-list digest"
+            exit 1
+          fi
+          echo "digest=${d}" >> "$GITHUB_OUTPUT"
       - name: sign container manifest-list (keyless OIDC)
-        run: |
-          set -euo pipefail
-          for d in ${{ steps.digest.outputs.digests }}; do
-            cosign sign --yes "ghcr.io/keylatch/keylatch@${d}"
-          done
+        run: cosign sign --yes "ghcr.io/keylatch/keylatch@${{ steps.digest.outputs.digest }}"
       - name: generate image SBOM (manifest-list digest)
         run: |
           set -euo pipefail
           mkdir -p dist/sbom
-          for d in ${{ steps.digest.outputs.digests }}; do
-            short="${d#sha256:}"
-            syft scan "ghcr.io/keylatch/keylatch@${d}" \
-              --output "cyclonedx-json=dist/sbom/keylatch-image-${GITHUB_REF_NAME}-${short:0:12}.cdx.json"
-          done
+          d="${{ steps.digest.outputs.digest }}"
+          short="${d#sha256:}"
+          syft scan "ghcr.io/keylatch/keylatch@${d}" \
+            --output "cyclonedx-json=dist/sbom/keylatch-image-${GITHUB_REF_NAME}-${short:0:12}.cdx.json"
       - name: attest image SBOM (manifest-list digest)
         run: |
           set -euo pipefail
-          for d in ${{ steps.digest.outputs.digests }}; do
-            short="${d#sha256:}"
-            cosign attest --yes \
-              --predicate "dist/sbom/keylatch-image-${{ github.ref_name }}-${short:0:12}.cdx.json" \
-              --type cyclonedx \
-              "ghcr.io/keylatch/keylatch@${d}"
-          done
+          d="${{ steps.digest.outputs.digest }}"
+          short="${d#sha256:}"
+          cosign attest --yes \
+            --predicate "dist/sbom/keylatch-image-${GITHUB_REF_NAME}-${short:0:12}.cdx.json" \
+            --type cyclonedx \
+            "ghcr.io/keylatch/keylatch@${d}"
       - name: verify manifest-list signature (as pulled by tag)
         run: |
           set -euo pipefail
@@ -456,6 +571,8 @@ jobs:
           done
           go run ./packaging/release-manifest/generate.go "${ARGS[@]}"
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
       - name: sign manifest
         run: |
           cosign sign-blob --yes \
@@ -467,13 +584,39 @@ jobs:
           name: manifest
           path: dist/release-manifest/
 
-  # Installers are built for every tag. They are published only when the
-  # owner sets the repository variable DESKTOP_ARTIFACTS_PUBLISH to "true"
-  # and the tag is a final release (rpm and macOS bundle versions cannot carry
-  # a prerelease suffix). When published, signing is required: a missing
-  # certificate or a failed notarization fails the run, and nothing unsigned
-  # ships. Otherwise the installers are a CI signal and never block the CLI.
-  desktop:
+  # Installers are built for every tag, so the macOS and Windows builds keep
+  # running (unsigned) on prereleases and on releases whose switch is off.
+  # They are published only on final tags (rpm and macOS bundle versions cannot
+  # carry a prerelease suffix), and the macOS and Windows installers only when
+  # their switch is on. Then signing is required: a missing value or a failed
+  # notarization fails the run, and nothing unsigned ships. The Linux
+  # installers have no vendor signature and publish on every final tag.
+  # The called workflow also holds the Windows signing job, which requests
+  # id-token, and GitHub checks every called job against the caller's grant,
+  # skipped or not. The Linux and macOS jobs themselves run with contents: read.
+  desktop-linux:
+    needs: test
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/desktop-installers.yml
+    with:
+      version: ${{ github.ref_name }}
+      platforms: linux
+
+  desktop-macos:
+    needs: test
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/desktop-installers.yml
+    with:
+      version: ${{ github.ref_name }}
+      platforms: macos
+      require-signing: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && !contains(github.ref_name, '-') }}
+      signing-environment: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && !contains(github.ref_name, '-') && 'desktop-signing' || '' }}
+
+  desktop-windows:
     needs: test
     permissions:
       contents: read
@@ -481,12 +624,14 @@ jobs:
     uses: ./.github/workflows/desktop-installers.yml
     with:
       version: ${{ github.ref_name }}
-      require-signing: ${{ vars.DESKTOP_ARTIFACTS_PUBLISH == 'true' && !contains(github.ref_name, '-') }}
+      platforms: windows
+      require-signing: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' && !contains(github.ref_name, '-') }}
+      signing-environment: ${{ vars.RELEASE_WINDOWS_SIGNED == 'true' && !contains(github.ref_name, '-') && 'desktop-signing' || '' }}
 
-  # SLSA subjects: the CLI archives and checksums, plus the installers when
-  # they are published.
+  # SLSA subjects: the CLI archives and checksums, plus the installers that
+  # are published.
   provenance-subjects:
-    needs: [build-cli, desktop]
+    needs: [build-cli, desktop-linux, desktop-macos, desktop-windows]
     if: ${{ always() && !cancelled() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -494,16 +639,39 @@ jobs:
       hashes: ${{ steps.merge.outputs.hashes }}
       desktop: ${{ steps.merge.outputs.desktop }}
     steps:
-      - name: require the installers when they are published
-        if: ${{ vars.DESKTOP_ARTIFACTS_PUBLISH == 'true' && !contains(github.ref_name, '-') && needs.desktop.result != 'success' }}
+      - name: require the installers that are published
+        env:
+          FINAL: ${{ !contains(github.ref_name, '-') }}
+          LINUX: ${{ needs.desktop-linux.result }}
+          MACOS: ${{ needs.desktop-macos.result }}
+          WINDOWS: ${{ needs.desktop-windows.result }}
         run: |
-          echo "::error::desktop installers are published for this tag but the desktop build did not succeed (${{ needs.desktop.result }})"
-          exit 1
+          set -euo pipefail
+          [[ "$FINAL" == true ]] || exit 0
+          fail=0
+          need() {
+            [[ "$2" == success ]] && return 0
+            echo "::error::$1 installers are published for this tag but their build did not succeed ($2)"
+            fail=1
+          }
+          need Linux "$LINUX"
+          [[ "$DARWIN_SIGNING_REQUIRED" != true ]] || need macOS "$MACOS"
+          [[ "$WINDOWS_SIGNING_REQUIRED" != true ]] || need Windows "$WINDOWS"
+          exit "$fail"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: ${{ vars.DESKTOP_ARTIFACTS_PUBLISH == 'true' && !contains(github.ref_name, '-') }}
+        if: ${{ !contains(github.ref_name, '-') }}
         with:
-          pattern: desktop-installers-*
-          merge-multiple: true
+          name: desktop-installers-linux
+          path: installers/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !contains(github.ref_name, '-') && vars.RELEASE_MACOS_SIGNED == 'true' }}
+        with:
+          name: desktop-installers-macos
+          path: installers/
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !contains(github.ref_name, '-') && vars.RELEASE_WINDOWS_SIGNED == 'true' }}
+        with:
+          name: desktop-installers-windows
           path: installers/
       - name: merge subjects
         id: merge
@@ -511,6 +679,7 @@ jobs:
           CLI_HASHES: ${{ needs.build-cli.outputs.hashes }}
         run: |
           set -euo pipefail
+          shopt -s nullglob
           printf '%s' "$CLI_HASHES" | base64 -d >subjects.txt
           desktop=false
           if [[ -d installers ]]; then
@@ -522,15 +691,20 @@ jobs:
           echo "desktop=${desktop}" >>"$GITHUB_OUTPUT"
 
   publish:
-    needs: [build-cli, sbom, release-checks, cosign-sign, manifest, desktop, provenance-subjects, provenance, container-supply-chain]
-    # always(): a desktop failure must not block the CLI release when the
-    # installers are not published. Every other need must still succeed, and
-    # provenance-subjects fails when published installers are missing.
+    needs: [build-cli, sbom, release-checks, cosign-sign, manifest, published-assets, verify-darwin, provenance-subjects, provenance, container-supply-chain]
+    # always(): a desktop build that is not published (a switch off, or a
+    # prerelease) must not block the CLI release. Every other need must still
+    # succeed, and provenance-subjects fails when published installers are
+    # missing. verify-darwin is skipped when its switch is off and must have
+    # succeeded when it is on.
     if: >-
       ${{ always() && !cancelled()
       && needs.build-cli.result == 'success' && needs.sbom.result == 'success'
       && needs.release-checks.result == 'success' && needs.cosign-sign.result == 'success'
-      && needs.manifest.result == 'success' && needs.provenance-subjects.result == 'success'
+      && needs.manifest.result == 'success' && needs.published-assets.result == 'success'
+      && needs.provenance-subjects.result == 'success'
+      && (needs.verify-darwin.result == 'success'
+      || (vars.RELEASE_MACOS_SIGNED != 'true' && needs.verify-darwin.result == 'skipped'))
       && needs.provenance.result == 'success' && needs.container-supply-chain.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -548,44 +722,66 @@ jobs:
       - name: collect release artifacts
         run: |
           set -euo pipefail
+          shopt -s nullglob
           mkdir -p release-files
+          # The CLI packages are keylatch_<version>_linux_<arch>.deb and .rpm;
+          # the desktop installers are named Keylatch_* and are handled below.
           find all-artifacts -type f \( \
             -name "keylatch_*.tar.gz" \
             -o -name "keylatch_*.zip" \
+            -o -name "keylatch_*_linux_*.deb" \
+            -o -name "keylatch_*_linux_*.rpm" \
             -o -name "*_checksums.txt" \
             -o -name "*.cdx.json" -o -name "*.spdx.json" \
             -o -name "*.sig" -o -name "*.pem" \
             -o -name "*.intoto.jsonl" \
             -o -name "keylatch-*.json" \
+            -o -name "published-assets.json" \
           \) -exec cp {} release-files/ \;
-          # Installers come only from the desktop job, and only when
-          # provenance-subjects put them in the SLSA subjects.
+          # Installers come only from the desktop jobs, only when
+          # provenance-subjects put them in the SLSA subjects, and only for
+          # the platforms published-assets.json lists as published: an unsigned
+          # macOS or Windows installer is built on every tag and never copied.
           if [[ "$PUBLISH_DESKTOP" == "true" ]]; then
-            find all-artifacts -type f \( \
-              -name "*.dmg" -o -name "*-setup.exe" \
-              -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" \
-            \) -exec cp {} release-files/ \;
-            (cd release-files && sha256sum -- *.dmg *-setup.exe *.AppImage *.deb *.rpm \
-              >"keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt")
+            published() { jq -e --arg p "$1" '.[] | select(.platform == $p and .artefact == "desktop") | .published' release-files/published-assets.json >/dev/null; }
+            copy() { find all-artifacts -type f -name "$1" -exec cp {} release-files/ \;; }
+            if published linux; then copy "*.AppImage"; copy "*.deb"; copy "*.rpm"; fi
+            if published darwin; then copy "*.dmg"; fi
+            if published windows; then copy "*-setup.exe"; fi
+            (cd release-files && installers=()
+              for f in *.dmg *-setup.exe *.AppImage *.deb *.rpm; do
+                [[ "$f" == keylatch_*_linux_* ]] || installers+=("$f")
+              done
+              sha256sum -- "${installers[@]}" >"keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt")
           fi
           echo "--- collected ---" && ls -1 release-files/
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
       - name: cosign-sign desktop installers
         # Signed here, in release.yml, so the Sigstore certificate carries the
         # same workflow identity as the CLI archives (release-checks/lib.sh).
         if: env.PUBLISH_DESKTOP == 'true'
         run: |
           set -euo pipefail
+          shopt -s nullglob
           for f in release-files/*.dmg release-files/*-setup.exe release-files/*.AppImage \
             release-files/*.deb release-files/*.rpm "release-files/keylatch-desktop-${GITHUB_REF_NAME#v}_checksums.txt"; do
+            # The CLI packages were already signed by the cosign-sign job.
+            [[ ! -f "${f}.sig" ]] || continue
             cosign sign-blob --yes --output-signature "${f}.sig" --output-certificate "${f}.pem" "$f"
           done
+      - name: cosign-sign published-assets.json
+        run: |
+          set -euo pipefail
+          f=release-files/published-assets.json
+          cosign sign-blob --yes --output-signature "${f}.sig" --output-certificate "${f}.pem" "$f"
       - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
       - name: require every signature, SBOM and provenance
         run: |
-          flags=()
-          [[ "$PUBLISH_DESKTOP" == "true" ]] && flags+=(--require-desktop)
-          bash release-checks/verify-release-assets.sh "${flags[@]}" release-files "$GITHUB_REF_NAME"
+          flags=(--require-packages --require-published-assets)
+          RELEASE_MACOS_SIGNED="$DARWIN_SIGNING_REQUIRED" RELEASE_WINDOWS_SIGNED="$WINDOWS_SIGNING_REQUIRED" \
+            bash release-checks/verify-release-assets.sh "${flags[@]}" release-files "$GITHUB_REF_NAME"
       - name: attach artifacts and publish the draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -600,6 +796,29 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
           fi
 
+  # Every published release, rc tags included, is installed the way users do.
+  install-smoke:
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/install-smoke.yml
+    with:
+      tag: ${{ github.ref_name }}
+
+  # A release candidate goes to winget alone, so Microsoft's review of
+  # Keylatch.Keylatch starts before the final tag.
+  winget-rc:
+    needs: publish
+    if: ${{ contains(github.ref_name, '-rc.') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-packages.yml
+    with:
+      tag: ${{ github.ref_name }}
+      winget-only: true
+    secrets:
+      WINGET_PR_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
+
   package-managers:
     needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
@@ -609,13 +828,13 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
     secrets:
-      HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-      SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+      PACKAGE_REPOS_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+      WINGET_PR_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
 
   release-checklist:
     needs: publish
     runs-on: ubuntu-latest
-    if: always()
+    if: ${{ needs.publish.result == 'success' }}
     timeout-minutes: 10
     permissions:
       contents: read

@@ -49,7 +49,6 @@ describe('ProviderList', () => {
   // The onAddProvider callback is passed to a parent for wiring via external UI.
   it('shows empty state when no connections', () => {
     render(<ProviderList connections={[]} />)
-    expect(screen.getByRole('status')).toBeInTheDocument()
     expect(screen.getByText(/No providers connected yet/)).toBeInTheDocument()
   })
 

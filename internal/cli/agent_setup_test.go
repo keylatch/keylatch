@@ -14,7 +14,7 @@ func TestCCAgentSetup_ClaudeCodeWritesSettings(t *testing.T) {
 	home := os.Getenv("HOME")
 	settings := filepath.Join(home, ".claude.json")
 
-	diffOut, _, err := ccRun(t, "", "agent", "setup", "claude-code", "--diff")
+	diffOut, _, err := ccRun(t, "", "setup", "agent", "claude-code", "--diff")
 	if err != nil {
 		t.Fatalf("agent setup --diff: %v", err)
 	}
@@ -25,7 +25,7 @@ func TestCCAgentSetup_ClaudeCodeWritesSettings(t *testing.T) {
 		t.Fatalf("--diff must not write files (stat err %v)", err)
 	}
 
-	dryOut, _, err := ccRun(t, "", "agent", "setup", "claude-code", "--dry-run")
+	dryOut, _, err := ccRun(t, "", "setup", "agent", "claude-code", "--dry-run")
 	if err != nil {
 		t.Fatalf("agent setup --dry-run: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestCCAgentSetup_ClaudeCodeWritesSettings(t *testing.T) {
 		t.Fatalf("--dry-run must not write files (stat err %v)", err)
 	}
 
-	out, _, err := ccRun(t, "", "agent", "setup", "claude-code", "--mode", "")
+	out, _, err := ccRun(t, "", "setup", "agent", "claude-code", "--mode", "")
 	if err != nil {
 		t.Fatalf("agent setup: %v", err)
 	}
@@ -60,44 +60,11 @@ func TestCCAgentSetup_ClaudeCodeWritesSettings(t *testing.T) {
 		}
 	}
 
-	again, _, err := ccRun(t, "", "agent", "setup", "claude-code", "--diff")
+	again, _, err := ccRun(t, "", "setup", "agent", "claude-code", "--diff")
 	if err != nil {
 		t.Fatalf("agent setup --diff after setup: %v", err)
 	}
 	if !strings.Contains(again, "MCP server already installed in: "+settings) {
 		t.Fatalf("diff after setup reports changes: %q", again)
-	}
-}
-
-func TestCCAgentSnippet_Formats(t *testing.T) {
-	ccEnv(t)
-
-	prose, _, err := ccRun(t, "", "agent", "snippet")
-	if err != nil {
-		t.Fatalf("snippet: %v", err)
-	}
-	if strings.TrimSpace(prose) == "" || !strings.Contains(strings.ToLower(prose), "keylatch") {
-		t.Fatalf("prose snippet = %q", prose)
-	}
-
-	mcpOut, _, err := ccRun(t, "", "agent", "snippet", "--format", "mcp-json")
-	if err != nil {
-		t.Fatalf("snippet mcp-json: %v", err)
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal([]byte(mcpOut), &cfg); err != nil {
-		t.Fatalf("mcp-json is not JSON: %v (%q)", err, mcpOut)
-	}
-
-	both, _, err := ccRun(t, "", "agent", "snippet", "--format", "both")
-	if err != nil {
-		t.Fatalf("snippet both: %v", err)
-	}
-	parts := strings.SplitN(both, "\n---\n", 2)
-	if len(parts) != 2 || parts[0] != prose {
-		t.Fatalf("both should be prose, separator, then mcp json: %q", both)
-	}
-	if err := json.Unmarshal([]byte(parts[1]), &cfg); err != nil {
-		t.Fatalf("both: trailing part is not JSON: %v", err)
 	}
 }

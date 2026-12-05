@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Renders the Homebrew formula and Scoop manifest for a release from its
-# checksums file.
+# Renders the Homebrew formula, the Scoop manifest and the winget manifests for
+# a release from its checksums file.
 # Usage: render-package-manifests.sh <tag> <checksums-file> <out-dir>
-# Writes <out-dir>/keylatch.rb and <out-dir>/keylatch.json.
+# Writes <out-dir>/keylatch.rb, <out-dir>/keylatch.json and
+# <out-dir>/winget/Keylatch.Keylatch*.yaml (portable zip, x64 and arm64).
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -28,8 +29,12 @@ for platform in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64; do
   formula_url[$platform]="${base_url}/${archive}"
   formula_sha[$platform]=$(sha_for "$archive")
 done
-windows_archive="keylatch_${version}_windows_amd64.zip"
-windows_sha=$(sha_for "$windows_archive")
+declare -A windows_url windows_sha
+for arch in amd64 arm64; do
+  archive="keylatch_${version}_windows_${arch}.zip"
+  windows_url[$arch]="${base_url}/${archive}"
+  windows_sha[$arch]=$(sha_for "$archive")
+done
 
 mkdir -p "$out"
 cat >"$out/keylatch.rb" <<EOF
@@ -65,8 +70,7 @@ class Keylatch < Formula
   end
 
   def install
-    bin.install "keylatch"
-    generate_completions_from_executable(bin/"keylatch", "completion")
+    bin.install "keylatch", "keylatchd", "docker-credential-keylatch"
   end
 
   test do
@@ -77,15 +81,80 @@ EOF
 
 jq -n \
   --arg version "$version" \
-  --arg url "${base_url}/${windows_archive}" \
-  --arg hash "$windows_sha" \
+  --arg url64 "${windows_url[amd64]}" \
+  --arg hash64 "${windows_sha[amd64]}" \
+  --arg urlarm "${windows_url[arm64]}" \
+  --arg hasharm "${windows_sha[arm64]}" \
   --arg description "$description" \
-  '{
+  '["keylatch.exe", "keylatchd.exe", "docker-credential-keylatch.exe"] as $bin
+  | {
     version: $version,
-    architecture: {"64bit": {url: $url, bin: ["keylatchd.exe", "keylatch.exe"], hash: $hash}},
+    architecture: {
+      "64bit": {url: $url64, hash: $hash64},
+      arm64: {url: $urlarm, hash: $hasharm}
+    },
+    bin: $bin,
     homepage: "https://github.com/keylatch/keylatch",
     license: "Apache-2.0",
     description: $description
   }' >"$out/keylatch.json"
 
-echo "rendered Homebrew formula and Scoop manifest for $tag in $out"
+# winget: a portable package (the release zip), published to
+# microsoft/winget-pkgs as Keylatch.Keylatch. The three files follow the
+# winget manifest schema 1.9.0.
+winget_id="Keylatch.Keylatch"
+mkdir -p "$out/winget"
+cat >"$out/winget/${winget_id}.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+PackageIdentifier: ${winget_id}
+PackageVersion: ${version}
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0
+EOF
+cat >"$out/winget/${winget_id}.installer.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+PackageIdentifier: ${winget_id}
+PackageVersion: ${version}
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: keylatch.exe
+    PortableCommandAlias: keylatch
+  - RelativeFilePath: keylatchd.exe
+    PortableCommandAlias: keylatchd
+  - RelativeFilePath: docker-credential-keylatch.exe
+    PortableCommandAlias: docker-credential-keylatch
+Installers:
+  - Architecture: x64
+    InstallerUrl: ${windows_url[amd64]}
+    InstallerSha256: ${windows_sha[amd64]^^}
+  - Architecture: arm64
+    InstallerUrl: ${windows_url[arm64]}
+    InstallerSha256: ${windows_sha[arm64]^^}
+ManifestType: installer
+ManifestVersion: 1.9.0
+EOF
+cat >"$out/winget/${winget_id}.locale.en-US.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+PackageIdentifier: ${winget_id}
+PackageVersion: ${version}
+PackageLocale: en-US
+Publisher: Michalicka Consulting s.r.o.
+PublisherUrl: https://keylatch.dev
+PackageName: Keylatch
+PackageUrl: https://github.com/keylatch/keylatch
+License: Apache-2.0
+LicenseUrl: https://github.com/keylatch/keylatch/blob/${tag}/LICENSE
+ShortDescription: ${description}
+Moniker: keylatch
+Tags:
+  - credentials
+  - secrets
+  - cli
+ReleaseNotesUrl: https://github.com/keylatch/keylatch/releases/tag/${tag}
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
+EOF
+
+echo "rendered Homebrew formula, Scoop manifest and winget manifests for $tag in $out"

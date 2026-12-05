@@ -54,6 +54,7 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			"llm_session_signal": true, "blocked_by": "llm_session_gate",
 			// gateway_call keys (proxy deny audit).
 			"reason": "ssrf_denied", "host": "api.example.com", "error": "capability_mismatch",
+			"streamed": true, "bytes_sent": int64(10),
 			// proxy lifecycle keys (proxy.started / proxy.stopped).
 			"port": 8888, "pid": os.Getpid(),
 			// placeholder proxy keys.
@@ -62,7 +63,7 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			"rotated_to": "/path/to/log.1", "rotated_from": "/path/to/log.1",
 			"prev_file_hmac": "abcdef0123456789",
 			// child-env hygiene keys.
-			"runtime":       "gateway_typed",
+			"runtime":       "gateway",
 			"stripped_vars": "KEYLATCH_BACKEND", "clean_env": false,
 			"preserved_vars": "PATH,HOME", "stripped_count": 5,
 			// sandbox action keys.
@@ -92,6 +93,9 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			"operation": "backup", "method": "tty", "digest": "abcdef0123456789",
 			// contained-run keys.
 			"run_id": "0123456789abcdef", "files": 2,
+			// egress session keys.
+			"denied": 1, "intercepted": 1, "bytes_in": int64(1), "bytes_out": int64(1),
+			"allow": "registry.npmjs.org", "added": "registry.npmjs.org", "removed": "example.com", "closed": 1,
 			// protocol adapter connection keys.
 			"adapter": "postgres", "connections": 1,
 			// service release keys.
@@ -99,6 +103,8 @@ func TestNoUnallowlistedExtraKeys(t *testing.T) {
 			// Sync destination identifiers and approved-request digest, never values.
 			"target": "web", "environment": "production", "name": "DATABASE_URL",
 			"presence": "0123456789abcdef", "retirement_scope": "backend",
+			// Gateway token issue: capability names and the HMAC'd token accessor.
+			"capabilities": "chat", "accessor": "0123456789abcdef0123456789abcdef",
 		}
 		salt := []byte("allowlist-discovery")
 		out := fields.Redact(salt, action, testExtra)

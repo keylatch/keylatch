@@ -1,0 +1,309 @@
+name: Broker platforms
+
+# Installs the real system broker on Linux (systemd), macOS and Windows runners
+# and checks it end to end with unsigned builds. The suite is tests/broker
+# (build tag "broker"). It covers install, status and upgrade; presence on each
+# platform; adopting a store and running a gateway through the broker; placeholder
+# and adapter runs; a contained run on each platform; that a launched agent is
+# classified as an agent and cannot leave its scope; handle passing for served commands on Windows; service
+# credentials on macOS and Windows; and that the state directory is closed to
+# the user. Tests that cannot run on a hosted runner say why in their skip.
+# A second pass takes the latest published pre-release, upgrades its broker to
+# this build, serves each mode through it and purges it, twice.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * *'
+  pull_request:
+    paths:
+      - 'internal/brokerd/**'
+      - 'internal/brokerapi/**'
+      - 'internal/paths/**'
+      - 'internal/presence/**'
+      - 'internal/winprompt/**'
+      - 'internal/release/**'
+      - 'internal/control/**'
+      - 'internal/winpipe/**'
+      - 'internal/winpeer/**'
+      - 'internal/callerkind/**'
+      - 'internal/llmcontext/**'
+      - 'internal/proc/**'
+      - 'internal/macright/**'
+      - 'internal/runner/**'
+      - 'internal/contained/**'
+      - 'internal/egress/**'
+      - 'internal/placeholder/**'
+      - 'tests/containment/testdata/probe/**'
+      - 'internal/policy/**'
+      - 'internal/cli/broker_*.go'
+      - 'internal/cli/cmd_broker_*.go'
+      - 'internal/cli/launch_*'
+      - 'packaging/linux/**'
+      - 'packaging/macos/**'
+      - 'cmd/keylatchd/**'
+      - 'cmd/keylatch/**'
+      - 'go.mod'
+      - 'tests/broker/**'
+      - '.github/workflows/broker-platforms.yml'
+  workflow_dispatch:
+  # release-signing-dry-run calls this with signed: true to add the signed leg.
+  workflow_call:
+    inputs:
+      signed:
+        description: Also run the signed-build leg
+        type: boolean
+        default: false
+
+# Runs on main and on the schedule are evidence; only a superseded PR run is cancelled.
+concurrency:
+  group: broker-platforms-${{ inputs.signed && 'signed' || 'plain' }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  broker:
+    name: broker (${{ matrix.os }}${{ matrix.signed && ', signed build' || '' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-11-arm is GitHub's hosted Windows arm64 runner.
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+        # The signed leg exists only when release-signing-dry-run asks for it.
+        signed: ${{ fromJSON(inputs.signed && '[false, true]' || '[false]') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Unsigned builds: the broker must work without Apple or Microsoft
+      # approval. macOS builds with cgo like release.yml's darwin job. The
+      # unsigned macOS and Windows legs are also test presence builds (the
+      # keylatch_ci_presence tag), because a hosted runner has no one to answer
+      # the authorization dialog or the secure password prompt; release builds
+      # never set that tag, and ci.yml checks a release daemon has none of it.
+      - name: Build keylatch and keylatchd
+        env:
+          BIN_DIR: ${{ runner.temp }}/bin
+          SIGNED: ${{ matrix.signed }}
+        run: |
+          ext=""
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          cgo=0
+          tags=""
+          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
+          if [ "$RUNNER_OS" != "Linux" ] && [ "$SIGNED" != "true" ]; then tags="keylatch_ci_presence"; fi
+          # The unsigned legs also build the test upstream, which points one bound
+          # host of a contained run at a server the test runs, so the run needs no
+          # network and no provider's answer. It reads only a file root or an
+          # administrator wrote, and no release binary contains it: a test in
+          # ci.yml and a scan of the release archives in release.yml check that.
+          if [ "$SIGNED" != "true" ]; then tags="${tags:+$tags,}keylatch_ci_upstream"; fi
+          mkdir -p "$BIN_DIR"
+          for bin in keylatch keylatchd; do
+            CGO_ENABLED=$cgo go build -tags "$tags" -o "$BIN_DIR/$bin$ext" "./cmd/$bin"
+          done
+      # Linux presence in the harness goes through polkit (a test-only rule the
+      # suite writes and removes), so polkitd and pkcheck must be there.
+      - name: Install polkit
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y polkitd
+          sudo systemctl start polkit.service
+      # The Windows test presence build reads the prompt's answer only from a
+      # file that SYSTEM and Administrators alone control; these tests prove it
+      # refuses any other. They set owners and access lists, so they run here,
+      # on the elevated runner.
+      - name: Test presence answer checks
+        if: runner.os == 'Windows' && !matrix.signed
+        run: go test -tags keylatch_ci_presence -count=1 -v ./internal/winprompt/...
+      # The contained runtime builds each sandbox as the user it is for, in
+      # unprivileged user namespaces, which Ubuntu runners restrict with AppArmor
+      # by default. A runner without them fails here, not in a run.
+      - name: Allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare --user --map-root-user true || { echo "this runner does not allow unprivileged user namespaces"; exit 1; }
+      - name: Broker suite
+        env:
+          KEYLATCH_BROKERTEST: '1'
+          KEYLATCH_BROKERTEST_BIN: ${{ runner.temp }}/bin
+          KEYLATCH_BROKERTEST_SIGNED: ${{ matrix.signed && '1' || '0' }}
+        run: |
+          set -o pipefail
+          go test -tags broker -count=1 -timeout 30m -v ./tests/broker/... | tee "$RUNNER_TEMP/broker-suite.log"
+      # When the helper's unit does not keep CAP_SETUID, this shows which of its
+      # directives takes it away: the capabilities a transient service gets with
+      # the unit's bounding set, then with each directive added.
+      - name: Capabilities a helper-like service keeps
+        if: failure() && runner.os == 'Linux'
+        run: |
+          show() { sudo systemd-run --quiet --wait --pipe --collect "$@" grep -E '^Cap(Prm|Eff|Bnd)' /proc/self/status | tr '\n' ' '; echo; }
+          bset='-pCapabilityBoundingSet=CAP_SETUID CAP_SETGID'
+          echo "bounding set only:";  show "$bset" --
+          echo "User=root:";          show "$bset" -pUser=root --
+          echo "NoNewPrivileges:";    show "$bset" -pNoNewPrivileges=yes --
+          echo "NNP and User=root:";  show "$bset" -pNoNewPrivileges=yes -pUser=root --
+          echo "no bounding set:";    show -pNoNewPrivileges=yes --
+      # A skipped lifecycle test exits 0; this step makes that red.
+      - name: Require the lifecycle to have passed
+        env:
+          SIGNED: ${{ matrix.signed }}
+        run: |
+          log="$RUNNER_TEMP/broker-suite.log"
+          grep -q -- '^--- PASS: TestPlatformsLifecycle ' "$log" || { echo "TestPlatformsLifecycle did not pass"; exit 1; }
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            grep -q -- '^--- PASS: TestPlatformsAdoptAndGateway ' "$log" || { echo "TestPlatformsAdoptAndGateway did not pass"; exit 1; }
+          fi
+          # The contained run needs the test upstream build, which only the unsigned
+          # legs carry. Linux, macOS and Windows start the sandbox as the caller
+          # through a sandbox helper.
+          if [ "$SIGNED" != "true" ]; then
+            case "$RUNNER_OS" in
+              Linux) names="TestPlatformsContainedRun TestPlatformsLinuxContainedRunsAsTheCaller" ;;
+              macOS) names="TestPlatformsContainedRun TestPlatformsMacContainedRunsAsTheCaller" ;;
+              Windows) names="TestPlatformsContainedRun TestPlatformsWindowsContainedRunsAsTheCaller" ;;
+            esac
+            for name in $names; do
+              grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
+            done
+          fi
+          # The broker account must not be able to replace the socket clients trust.
+          if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "macOS" ]; then
+            grep -q -- '^--- PASS: TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount ' "$log" || { echo "TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount did not pass"; exit 1; }
+          fi
+          if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
+            for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do
+              grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
+            done
+          fi
+      # The upgrade and purge pass starts from the latest published pre-release
+      # (gh release list; this repository has no other record of "the previous
+      # release candidate"), so it needs at least one. The helper functions are
+      # kept in a file for the steps below.
+      - name: Install the previous pre-release and set up its broker
+        if: '!matrix.signed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/lib.sh" <<'LIB'
+          priv() { if [ "$RUNNER_OS" = "Windows" ]; then "$@"; else sudo "$@"; fi; }
+          winpf() { cygpath -u "${ProgramFiles:-$PROGRAMFILES}/Keylatch"; }
+          # cli prints where the packages put keylatch.
+          cli() {
+            case "$RUNNER_OS" in
+              Linux) echo /usr/bin/keylatch ;;
+              macOS) echo /usr/local/bin/keylatch ;;
+              Windows) echo "$(winpf)/keylatch.exe" ;;
+            esac
+          }
+          # place DIR copies keylatch and keylatchd from DIR to where the packages put them.
+          place() {
+            case "$RUNNER_OS" in
+              Linux)
+                priv install -m 0755 "$1/keylatch" /usr/bin/keylatch
+                priv install -m 0755 "$1/keylatchd" /usr/bin/keylatchd ;;
+              macOS)
+                priv mkdir -p /usr/local/bin /usr/local/libexec/keylatch
+                priv install -m 0755 "$1/keylatch" /usr/local/bin/keylatch
+                priv install -m 0755 "$1/keylatchd" /usr/local/libexec/keylatch/keylatchd
+                priv install -m 0755 "$1/keylatch" /usr/local/libexec/keylatch/keylatch ;;
+              Windows)
+                mkdir -p "$(winpf)"
+                cp "$1/keylatch.exe" "$1/keylatchd.exe" "$(winpf)/" ;;
+            esac
+          }
+          LIB
+          tag=$(gh release list --exclude-drafts --limit 50 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease)][0].tagName')
+          [ -n "$tag" ] || { echo "there is no published pre-release to upgrade from"; exit 1; }
+          echo "upgrading from $tag"
+          ver="${tag#v}"
+          case "$RUNNER_OS" in Linux) os=linux ;; macOS) os=darwin ;; Windows) os=windows ;; esac
+          case "$RUNNER_ARCH" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
+          ext=tar.gz
+          if [ "$os" = "windows" ]; then ext=zip; fi
+          prev="$RUNNER_TEMP/prev"
+          mkdir -p "$prev"
+          gh release download "$tag" --pattern "keylatch_${ver}_${os}_${arch}.${ext}" --dir "$prev"
+          if [ "$ext" = "zip" ]; then unzip -q -o "$prev"/*.zip -d "$prev"; else tar -xzf "$prev"/*.tar.gz -C "$prev"; fi
+          . "$RUNNER_TEMP/lib.sh"
+          place "$prev"
+          priv "$(cli)" setup broker
+      # The upgrade goes through the service manager and the files, not the
+      # broker's socket. The new binaries are placed first (Windows cannot
+      # replace a running program, so its services are stopped), then
+      # 'broker upgrade' restarts the services on them. The command prints the
+      # "matches this CLI" line when the program the service runs, and the
+      # broker, report this build's version.
+      - name: Upgrade the broker to this build
+        if: '!matrix.signed'
+        env:
+          BIN_DIR: ${{ runner.temp }}/bin
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            for svc in keylatch keylatch-sandbox keylatch-prompt; do sc.exe stop "$svc" || true; done
+            sleep 5
+          fi
+          place "$BIN_DIR"
+          priv "$(cli)" broker upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.log"
+          grep -q 'matches this CLI' "$RUNNER_TEMP/upgrade.log" || { echo "the upgrade did not report that the broker matches this CLI"; exit 1; }
+      # The suite's own tests of each mode, run against the upgraded broker. The
+      # suite neither installs nor removes it: the next steps remove it.
+      - name: Serve each mode through the upgraded broker
+        if: '!matrix.signed'
+        env:
+          KEYLATCH_BROKERTEST: '1'
+          KEYLATCH_BROKERTEST_PREINSTALLED: '1'
+          KEYLATCH_BROKERTEST_BIN: ${{ runner.temp }}/bin
+          KEYLATCH_BROKERTEST_SIGNED: '0'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/upgraded-suite.log"
+          go test -tags broker -count=1 -timeout 25m -v -run '^(TestPlatformsAdoptAndGateway|TestPlatformsContainedRun|TestPlatformsLinuxPlaceholder|TestPlatformsLinuxAdapter|TestPlatformsLinuxContainedRunsAsTheCaller|TestPlatformsMacContainedRunsAsTheCaller|TestPlatformsWindowsContainedRunsAsTheCaller)$' ./tests/broker/... | tee "$log"
+          # A skipped test exits 0: name what must have passed on each system.
+          case "$RUNNER_OS" in
+            Linux) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsLinuxPlaceholder TestPlatformsLinuxAdapter" ;;
+            macOS) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsMacContainedRunsAsTheCaller" ;;
+            Windows) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsWindowsContainedRunsAsTheCaller" ;;
+          esac
+          for name in $names; do
+            grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass on the upgraded broker"; exit 1; }
+          done
+      # No terminal and no AI session: --yes answers the question. The command
+      # runs its own scan afterwards and exits non-zero when anything of the
+      # broker is left, which fails this step.
+      - name: Purge the broker
+        if: '!matrix.signed'
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          priv "$(cli)" broker uninstall --purge --yes 2>&1 | tee "$RUNNER_TEMP/purge.log"
+          grep -qE 'a scan finds nothing of the broker left|the scan found nothing else of the broker' "$RUNNER_TEMP/purge.log" || { echo "the purge did not report a clean scan"; exit 1; }
+          if grep -qE '^failed ' "$RUNNER_TEMP/purge.log"; then echo "the purge reported a failed item"; exit 1; fi
+      # Run again, the purge finds nothing of its own to remove: every item is
+      # missing or kept, and it exits 0.
+      - name: Purge again
+        if: '!matrix.signed'
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          priv "$(cli)" broker uninstall --purge --yes 2>&1 | tee "$RUNNER_TEMP/purge-again.log"
+          if grep -qE '^(removed|failed) ' "$RUNNER_TEMP/purge-again.log"; then echo "the second purge still found something to remove or fix"; exit 1; fi
+          grep -qE 'a scan finds nothing of the broker left|the scan found nothing else of the broker' "$RUNNER_TEMP/purge-again.log" || { echo "the second purge did not report a clean scan"; exit 1; }

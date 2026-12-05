@@ -173,7 +173,8 @@ type memSink struct {
 }
 
 func (s *memSink) Prepare(context.Context) error { s.prepared = true; return s.prepErr }
-func (s *memSink) Put(_ context.Context, p string, v []byte) error {
+func (s *memSink) Put(_ context.Context, it brokerapi.Item) error {
+	p, v := it.Path, it.Value
 	if s.putErr != nil {
 		return s.putErr
 	}

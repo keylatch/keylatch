@@ -9,7 +9,7 @@ Templates ship in `templates/providers/` and are validated against `templates/pr
 ## Listing providers
 
 ```bash
-keylatch registry list
+keylatch connection show
 ```
 
 Prints all registered providers — name, display name, category, and trust level.
@@ -17,7 +17,7 @@ Prints all registered providers — name, display name, category, and trust leve
 ## Validating a template
 
 ```bash
-keylatch registry validate templates/providers/my-provider.yaml
+go test ./internal/cmd/regvalidate
 ```
 
 Exits `0` on success, `1` on validation failure with a diagnostic message.
@@ -64,7 +64,7 @@ validate:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `name` | yes | Field identifier (used in `keylatch connect <provider> <name>`) |
+| `name` | yes | Field identifier (used in `keylatch connection add <provider> -f <name>=...`) |
 | `description` | yes | Human-readable description shown in connect wizard |
 | `env_var` | yes | Environment variable injected into the subprocess by `keylatch run` |
 
@@ -80,16 +80,17 @@ Templates can declare where a secret may be substituted into outgoing requests.
 | `adapter` | Protocol adapter (`postgres`, `mysql`, `redis`, `ssh_agent`, `git_credential`, `docker_credential`) with the secret `field` and `hosts` it authenticates to. |
 | `env_class` | `default` (`test`, `dev`, `prod`) and optional `by_prefix` overrides keyed on the secret value prefix. |
 
-`keylatch registry validate` rejects the core providers (GitHub, Vercel, Supabase, Stripe, OpenAI, Anthropic) when they omit `hosts`, `slots`, `placeholder_shape` or `env_class`. Go callers read the contract with `registry.BindingFor(provider)`.
+`go test ./internal/cmd/regvalidate` rejects the core providers (GitHub, Vercel, Supabase, Stripe, OpenAI, Anthropic) when they omit `hosts`, `slots`, `placeholder_shape` or `env_class`. Go callers read the contract with `registry.BindingFor(provider)`.
 
 ### Denied routes and forwarded headers
 
 | Field | Description |
 |-------|-------------|
-| `deny_routes` | Provider routes that create, read or list credentials or keys (create/roll/list API tokens, key and secret endpoints, token exchange). Each entry is a path, optionally prefixed by an HTTP method and a space (`PUT /v1/tokens/*/value`); each segment is a glob (`*` matches within one segment) and a final `**` matches the rest. The gateway answers `403 route_denied` for a route that matches, and `keylatch call` refuses an action that does. |
+| `deny_routes` | Provider routes that create, read or list credentials or keys (create/roll/list API tokens, key and secret endpoints, token exchange). Each entry is a path, optionally prefixed by an HTTP method and a space (`PUT /v1/tokens/*/value`); each segment is a glob (`*` matches within one segment) and a final `**` matches the rest. The gateway answers `403 route_denied` for a route that matches, and `keylatch run --action` refuses an action that does. |
+| `allow_routes` | When set, the only routes a request may use while it carries the real credential in a placeholder session (`placeholder`, `contained`, egress sessions); `METHOD /path` entries with the same globs as `deny_routes`. Others get `403 route_not_allowed`. `deny_routes` also applies there. |
 | `forward_headers` | Extra inbound header names the gateway forwards to the provider, beyond its built-in list (`Accept`, `Content-Type`, `User-Agent`, SDK version headers). Names that look like credentials (`key`, `token`, `auth`, `secret`, `cookie`, ...) are never forwarded. |
 
-Every core template lists its provider's credential routes in `deny_routes`. `keylatch registry validate` fails a template whose `actions` or `gateway_actions` expose a path with a segment such as `api_keys`, `keys`, `tokens`, `credentials` or `secrets` when `deny_routes` does not list it, and one that exposes a route its own `deny_routes` refuses.
+Every core template lists its provider's credential routes in `deny_routes`. `go test ./internal/cmd/regvalidate` fails a template whose `actions` or `gateway_actions` expose a path with a segment such as `api_keys`, `keys`, `tokens`, `credentials` or `secrets` when `deny_routes` does not list it, and one that exposes a route its own `deny_routes` refuses.
 
 ### `trust_level` values
 
@@ -105,12 +106,12 @@ Every core template lists its provider's credential routes in `deny_routes`. `ke
 2. Fill in all required fields.
 3. Validate locally:
    ```bash
-   keylatch registry validate templates/providers/my-provider.yaml
+   go test ./internal/cmd/regvalidate
    ```
 4. Test by connecting and running:
    ```bash
-   keylatch connect my-provider   # interactive prompt
-   keylatch test my-provider
+   keylatch connection add my-provider   # interactive prompt
+   keylatch connection test my-provider
    ```
 5. Open a pull request. CI validates the template automatically.
 
@@ -137,7 +138,7 @@ Every core template lists its provider's credential routes in `deny_routes`. `ke
 A connection without a template declares its own bindings:
 
 ```
-keylatch connect billing-internal --provider custom \
+keylatch connection add billing-internal --provider custom \
   --provider-ref api_key=op://Dev/Billing API/credential \
   --host api.billing.internal.example:443 \
   --slot "header:Authorization:Bearer" --env BILLING_API_KEY

@@ -1,5 +1,5 @@
 // Command placeholderd is a control-socket daemon for the containment tests.
-// It serves tier D3 with a fixed credential and sends every upstream
+// It serves the placeholder runtime with a fixed credential and sends every upstream
 // connection to one local TLS server, so no provider is ever contacted.
 package main
 

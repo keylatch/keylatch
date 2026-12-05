@@ -1,6 +1,8 @@
-import type { Receipt } from '../api/receipts'
 import type { DoctorResponse } from '../api/doctor'
-import type { AgentSnippet, Approval, Connection } from './types'
+import type { Approval, Connection } from './types'
+
+/** Marks mock data; scripts/ci/check-web-dist-no-mocks.sh looks for it in production bundles. */
+export const MOCK_SENTINEL = 'keylatch-dev-mock'
 
 const now = new Date()
 
@@ -80,7 +82,7 @@ export const mockApprovals: Approval[] = [
     token: 'appr_demo_01',
     connection: 'Stripe billing',
     actor: 'demo agent',
-    capability: 'run:D5',
+    capability: 'run:contained',
     summary: 'Command: ["billing-report"]\nHosts: ["api.stripe.com"]\nTTL: 5m',
     request_hash: 'demo-request-hash',
     digest: 'b'.repeat(64),
@@ -89,55 +91,6 @@ export const mockApprovals: Approval[] = [
     expires_at: addMinutes(4),
   },
 ]
-
-export const mockReceipts: Receipt[] = [
-  {
-    id: 'receipt-01',
-    runtime: 'gateway_typed',
-    provider: 'anthropic',
-    capability: 'messages.create',
-    policy_decision: 'allowed',
-    credential_shape: 'bearer_token',
-    exit_code: 0,
-    ttl: 900_000_000_000,
-  },
-  {
-    id: 'receipt-02',
-    runtime: 'gateway_typed',
-    provider: 'github',
-    capability: 'issues.write',
-    policy_decision: 'allowed',
-    credential_shape: 'fine_grained_pat',
-    exit_code: 0,
-    ttl: 600_000_000_000,
-  },
-  {
-    id: 'receipt-03',
-    runtime: 'gateway_classic',
-    provider: 'stripe',
-    capability: 'customers.read',
-    policy_decision: 'allowed',
-    credential_shape: 'restricted_key',
-    exit_code: 0,
-    ttl: 300_000_000_000,
-  },
-  {
-    id: 'receipt-04',
-    runtime: 'gateway_typed',
-    provider: 'openai',
-    capability: 'responses.create',
-    policy_decision: 'denied',
-    credential_shape: 'project_key',
-    exit_code: 1,
-    ttl: 0,
-  },
-]
-
-export const mockAgentSnippet: AgentSnippet = {
-  language: 'bash',
-  capabilities: ['anthropic:messages.create', 'github:issues.write'],
-  snippet: 'keylatch run claude -- claude "review the issue and open a PR"',
-}
 
 const mockDoctorResponse: DoctorResponse = {
   exit: 0,
@@ -174,7 +127,54 @@ const mockSettingsState = {
   active_backend: 'keychain',
 }
 
+const mockGatewayState = { running: false, pid: 4242, address: '127.0.0.1:7878', url: 'http://127.0.0.1:7878' }
+const mockTokens: Array<{
+  id: string
+  accessor: string
+  actor: string
+  capabilities: string[]
+  issued_at: string
+  expires_at: string
+}> = []
+
+function mockGatewayStatus() {
+  const { running, pid, address, url } = mockGatewayState
+  return { running, ...(running ? { pid } : {}), address, url, active_tokens: mockTokens.length }
+}
+
+/** Handles the gateway, backend and token writes in dev-mock mode. The token is a fixed placeholder, not a credential. */
+function mockGatewayWrite(path: string, body: unknown): unknown | undefined {
+  if (path === '/api/gateway/start' || path === '/api/gateway/stop') {
+    mockGatewayState.running = path.endsWith('start')
+    return mockGatewayStatus()
+  }
+  if (path === '/api/backend') return { ok: true, backend: (body as { backend?: string } | undefined)?.backend }
+  if (path === '/api/backend/check') return { ok: true, backend: mockSettingsState.active_backend }
+  if (path === '/api/gateway/tokens' && body !== null && typeof body === 'object') {
+    const req = body as { actor: string; capabilities: string[]; ttl_minutes: number }
+    const entry = {
+      id: `mock-token-${mockTokens.length + 1}`,
+      accessor: `mock-accessor-${mockTokens.length + 1}`,
+      actor: req.actor,
+      capabilities: req.capabilities,
+      issued_at: addMinutes(0),
+      expires_at: addMinutes(req.ttl_minutes),
+    }
+    mockTokens.push(entry)
+    const token = 'mock-session-token'
+    return { ...entry, token, env: { KEYLATCH_GATEWAY_URL: mockGatewayState.url, KEYLATCH_GATEWAY_TOKEN: token } }
+  }
+  if (path.startsWith('/api/gateway/tokens/')) {
+    const at = mockTokens.findIndex((t) => t.id === path.replace('/api/gateway/tokens/', ''))
+    if (at >= 0) mockTokens.splice(at, 1)
+    return {}
+  }
+  return undefined
+}
+
 export function mockPatch(path: string, body: unknown): unknown | undefined {
+  const gateway = mockGatewayWrite(path, body)
+  if (gateway !== undefined) return gateway
   if (path.startsWith('/api/settings') && body !== null && typeof body === 'object') {
     Object.assign(mockSettingsState, body)
     return { ...mockSettingsState }
@@ -192,11 +192,18 @@ export function mockPatch(path: string, body: unknown): unknown | undefined {
 
 export function mockGet(path: string): unknown | undefined {
   if (path === '/api/status') {
-    return { ok: true, kek_loaded: true, scope: 'demo', demo: true }
+    return { ok: true, kek_loaded: true, scope: 'demo', demo: true, source: MOCK_SENTINEL }
   }
 
   if (path.startsWith('/api/settings')) {
     return { ...mockSettingsState }
+  }
+
+  if (path === '/api/backend') return { backend: mockSettingsState.active_backend }
+  if (path === '/api/gateway') return mockGatewayStatus()
+  if (path === '/api/gateway/tokens') return { tokens: [...mockTokens] }
+  if (path === '/api/gateway/capabilities') {
+    return { capabilities: ['anthropic.messages', 'openai.chat.completion', 'openrouter.chat.completion'] }
   }
 
   if (path.startsWith('/api/doctor')) {
@@ -207,22 +214,12 @@ export function mockGet(path: string): unknown | undefined {
     return { op: true, aws_sm: false, hashivault: false }
   }
 
-  if (path === '/api/agent/snippet') {
-    return mockAgentSnippet
-  }
-
   if (path === '/api/connections') {
     return { connections: mockConnections }
   }
 
   if (path === '/api/approvals') {
     return mockApprovals
-  }
-
-  if (path.startsWith('/v1/receipts')) {
-    const url = new URL(path, window.location.origin)
-    const limit = Number(url.searchParams.get('limit') ?? '10')
-    return { receipts: mockReceipts.slice(0, Number.isFinite(limit) ? limit : 10) }
   }
 
   if (path === '/v1/backends') {
@@ -237,11 +234,11 @@ export function mockGet(path: string): unknown | undefined {
   if (path === '/v1/providers') {
     return [
       // ai
-      { slug: 'anthropic', display_name: 'Anthropic', category: 'ai', docs_url: 'https://docs.anthropic.com', runtime_modes: ['gateway_typed'] },
-      { slug: 'openai', display_name: 'OpenAI', category: 'ai', docs_url: 'https://platform.openai.com/docs', runtime_modes: ['gateway_typed'] },
-      { slug: 'openrouter', display_name: 'OpenRouter', category: 'ai', docs_url: 'https://openrouter.ai/docs', runtime_modes: ['gateway_typed'] },
-      { slug: 'elevenlabs', display_name: 'ElevenLabs', category: 'ai', docs_url: 'https://elevenlabs.io/docs', runtime_modes: ['gateway_typed'] },
-      { slug: 'replicate', display_name: 'Replicate', category: 'ai', docs_url: 'https://replicate.com/docs', runtime_modes: ['gateway_typed'] },
+      { slug: 'anthropic', display_name: 'Anthropic', category: 'ai', docs_url: 'https://docs.anthropic.com', runtime_modes: ['gateway'] },
+      { slug: 'openai', display_name: 'OpenAI', category: 'ai', docs_url: 'https://platform.openai.com/docs', runtime_modes: ['gateway'] },
+      { slug: 'openrouter', display_name: 'OpenRouter', category: 'ai', docs_url: 'https://openrouter.ai/docs', runtime_modes: ['gateway'] },
+      { slug: 'elevenlabs', display_name: 'ElevenLabs', category: 'ai', docs_url: 'https://elevenlabs.io/docs', runtime_modes: ['gateway'] },
+      { slug: 'replicate', display_name: 'Replicate', category: 'ai', docs_url: 'https://replicate.com/docs', runtime_modes: ['gateway'] },
       // devtools
       { slug: 'github', display_name: 'GitHub', category: 'devtools', docs_url: 'https://docs.github.com', runtime_modes: ['gateway_classic'] },
       { slug: 'gitlab', display_name: 'GitLab', category: 'devtools', docs_url: 'https://docs.gitlab.com', runtime_modes: ['gateway_classic'] },

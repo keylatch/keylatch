@@ -30,9 +30,9 @@ storage_path_tpl: "{{.Namespace}}/code-hosting/gitlab/{{.Account}}"
 trust_level: 2
 
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
   supported:
-    - gateway_typed
+    - gateway
 
 capabilities:
   - name: repos.read

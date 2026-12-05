@@ -3,13 +3,13 @@ package runner
 import (
 	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/registry"
-	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 var credentialEnvNames = []string{
@@ -54,9 +54,9 @@ func TestChildEnvScrubbed(t *testing.T) {
 	})
 
 	t.Run("gateway session", func(t *testing.T) {
-		env := gatewayTypedChildEnv(registry.ConnectionTemplate{}, "http://127.0.0.1:7878", "scoped", false, nil)
+		env := gatewayTestEnv(registry.ConnectionTemplate{}, "127.0.0.1:7878", "scoped", false, nil)
 		assertScrubbed(t, env)
-		clean := GatewaySessionEnv(runtime.RuntimeGatewaySDK, registry.ConnectionTemplate{Provider: "p"}, "http://127.0.0.1:1", "scoped").
+		clean := GatewaySessionEnv(registry.ConnectionTemplate{Provider: "p"}, "127.0.0.1:1", "scoped").
 			Apply(envFromTest(), true, []string{"AWS_ACCESS_KEY_ID", "KEYLATCH_BACKEND"})
 		assertScrubbed(t, clean)
 	})
@@ -67,7 +67,7 @@ func TestChildEnvScrubbed(t *testing.T) {
 			t.Skip("no env binary")
 		}
 		var out bytes.Buffer
-		d := NewGatewayTypedDriver(auditGateway{}, make([]byte, 32), filepath.Join(t.TempDir(), "tokens.json"))
+		d := NewGatewayDriver(auditGateway{}, make([]byte, 32), filepath.Join(t.TempDir(), "tokens.json"))
 		if _, err := d.Run(context.Background(), ExecRequest{Command: []string{path}, Stdout: &out}, registry.ConnectionTemplate{Provider: "audit"}); err != nil {
 			t.Fatal(err)
 		}
@@ -84,4 +84,9 @@ func envFromTest() []string {
 		out = append(out, n+"=synthetic-"+n)
 	}
 	return append(out, "PATH=/usr/bin")
+}
+
+// gatewayTestEnv is the environment a gateway run gives its child.
+func gatewayTestEnv(tmpl registry.ConnectionTemplate, addr, jwt string, cleanEnv bool, extra []string) []string {
+	return GatewaySessionEnv(tmpl, addr, jwt).Apply(os.Environ(), cleanEnv, extra)
 }

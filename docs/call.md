@@ -1,26 +1,29 @@
-# `keylatch call` — Provider Action Dispatch
+# `keylatch run --action` — Provider Action Dispatch
 
-`keylatch call` dispatches a single named HTTP action from a provider's action catalog.
+`keylatch run --action` dispatches a single named HTTP action from a provider's action catalog.
 It reads a stored credential from the vault, sends the request as a Bearer token, and
 returns the response — with credential-shaped bytes automatically redacted.
 
-## When to use `call` vs `run`
+## Running a command or one action
 
-| | `keylatch run` | `keylatch call` |
+| | `keylatch run` | `keylatch run --action` |
 |---|---|---|
 | **Purpose** | Inject credentials into a subprocess environment | Dispatch a single HTTP action directly |
-| **Usage** | `keylatch run openai -- node script.js` | `keylatch call openai list-models` |
+| **Usage** | `keylatch run openai -- node script.js` | `keylatch run openai --action list-models` |
 | **Output** | Child process stdout/stderr | JSON body of the HTTP response |
 | **Actions** | Any command in the provider's allowlist | Named actions in the provider's `actions:` catalog |
 | **LLM sessions** | Allowed (no raw credentials returned) | Allowed (response redacted before output) |
 
-Use `call` when you want to make a single, named API call to a provider without spawning
-a subprocess. Use `run` when you need to inject credentials into a long-running process.
+Use `run --action` when you want to make a single, named API call to a provider without
+spawning a subprocess. Use `run -- <command>` when you need to inject credentials into a
+long-running process.
+
+To see which actions a connection offers, run `keylatch connection show <connection>`.
 
 ## Usage
 
-```
-keylatch call <connection> <action> [--param key=value]... [--runtime <mode>] [--list] [--json] [--include-headers]
+```text
+keylatch run <connection> --action <action> [--param key=value]... [--runtime <mode>] [--json] [--include-headers]
 ```
 
 ### Arguments
@@ -36,7 +39,6 @@ keylatch call <connection> <action> [--param key=value]... [--runtime <mode>] [-
 |------|---------|-------------|
 | `--param key=value` | | Action parameter. Repeat for multiple params. |
 | `--runtime <mode>` | | Override the runtime mode for this call. |
-| `--list` | `false` | List available actions for the connection and exit. |
 | `--json` | `false` | Output as JSON Lines (`{"status_code":200,"duration_ms":42,"body":{...}}`). |
 | `--include-headers` | `false` | Append a trailing headers JSON line (Authorization header stripped). |
 | `--namespace` | `default` | Vault namespace to read credentials from. |
@@ -56,9 +58,9 @@ The catalog for headline providers is shipped with Keylatch core.
 | `list-files` | GET | `/v1/files` |
 
 ```bash
-keylatch call openai list-models
-keylatch call openai list-files
-keylatch call openai list-files --param purpose=fine-tune
+keylatch run openai --action list-models
+keylatch run openai --action list-files
+keylatch run openai --action list-files --param purpose=fine-tune
 ```
 
 ### Anthropic
@@ -68,7 +70,7 @@ keylatch call openai list-files --param purpose=fine-tune
 | `list-models` | GET | `/v1/models` |
 
 ```bash
-keylatch call anthropic list-models
+keylatch run anthropic --action list-models
 ```
 
 ### OpenRouter
@@ -78,7 +80,7 @@ keylatch call anthropic list-models
 | `list-models` | GET | `/api/v1/models` |
 
 ```bash
-keylatch call openrouter list-models
+keylatch run openrouter --action list-models
 ```
 
 ## Output format
@@ -186,13 +188,13 @@ actions:
 After adding the `actions:` block, validate the template:
 
 ```bash
-keylatch registry validate path/to/your-provider.yaml
+go test ./internal/cmd/regvalidate
 ```
 
 Then verify the action appears:
 
 ```bash
-keylatch call your-provider --list
+keylatch connection show your-provider
 ```
 
 ## Security
@@ -209,5 +211,5 @@ keylatch call your-provider --list
 ## See also
 
 - [`keylatch run`](cli-reference.md#keylatch-run) — inject credentials into a subprocess
-- [`keylatch registry list`](cli-reference.md) — list all registered providers
+- [`keylatch connection show`](cli-reference.md) — the actions a connection offers
 - [Provider templates](provider-templates.md) — how to write a provider template

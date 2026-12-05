@@ -136,6 +136,23 @@ func (m *Matcher) Contains(data []byte) bool {
 	return false
 }
 
+// StartsWith reports whether data begins with one of the values or encodings.
+func (m *Matcher) StartsWith(data []byte) bool {
+	if m.Empty() {
+		return false
+	}
+	var n int32
+	for _, b := range data {
+		if n = m.child(n, b); n < 0 {
+			return false
+		}
+		if m.nodes[n].match == m.nodes[n].depth {
+			return true
+		}
+	}
+	return false
+}
+
 // Redact returns data with every match replaced by Marker.
 func (m *Matcher) Redact(data []byte) []byte {
 	var out bytes.Buffer

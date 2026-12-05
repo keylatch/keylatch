@@ -23,8 +23,8 @@ func (s *stubDriver) Run(_ context.Context, _ runner.ExecRequest, _ registry.Con
 }
 
 // resolvedMode is the runtime mode that the real openrouter template resolves to.
-// openrouter prefers gateway_sdk and that is what Resolve() returns.
-const openrouterResolvedMode = string(runtime.RuntimeGatewaySDK)
+// openrouter prefers gateway and that is what Resolve() returns.
+const openrouterResolvedMode = string(runtime.RuntimeGateway)
 
 // TestDispatchRunner_GuardDeny verifies ErrGuardDenied is returned when the
 // guard hook blocks the request.
@@ -42,7 +42,7 @@ func TestDispatchRunner_GuardDeny(t *testing.T) {
 // TestDispatchRunner_UnknownRuntimeMode verifies ErrUnknownRuntime is returned
 // when the resolved mode has no registered Driver.
 func TestDispatchRunner_UnknownRuntimeMode(t *testing.T) {
-	// No drivers registered; resolved mode (gateway_sdk) has no handler.
+	// No drivers registered; resolved mode (gateway) has no handler.
 	dr := runner.DispatchRunner{
 		Guard:   func(_ runtime.RuntimeMode, _ string) bool { return false },
 		Drivers: map[string]runner.Driver{},

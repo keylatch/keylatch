@@ -49,6 +49,7 @@ func TestPathGetters_UnderConfigDir(t *testing.T) {
 		{"GatewayLog", paths.GatewayLog(lk), ""},
 		{"GatewayTokens", paths.GatewayTokens(lk), ""},
 		{"GatewayRules", paths.GatewayRules(lk), ""},
+		{"GatewayBudgets", paths.GatewayBudgets(lk), ""},
 		{"ApprovalsDir", paths.ApprovalsDir(lk), ""},
 		{"Sessions", paths.Sessions(lk), ""},
 		{"Receipts", paths.Receipts(lk), ""},

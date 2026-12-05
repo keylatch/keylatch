@@ -37,7 +37,10 @@ var safeLogFields = map[string][]string{
 	"audit_read":   {},
 	// forward-compat
 	"policy_check": {"policy_id", "result"},
-	"token_issue":  {"token_type", "ttl"},
+	// capabilities: names of the granted capabilities. accessor: HMAC of the
+	// token id under the signing key, a lookup handle that cannot be used as a
+	// credential (the signed token is the credential and is never logged).
+	"token_issue":  {"token_type", "ttl", "capabilities", "accessor"},
 	"token_revoke": {"token_type"},
 	// forward-compat
 	"share":    {"recipient_hmac"},
@@ -45,7 +48,10 @@ var safeLogFields = map[string][]string{
 	"delegate": {"delegate_type"},
 	// Gateway proxy actions. path and method are recorded for custom secrets,
 	// whose upstream path comes from the request; the query string never is.
-	"gateway_call": {"reason", "host", "error", "capability", "path", "method"},
+	// A streamed call also records that it streamed, the bytes it sent and its
+	// duration; none of them carries content. A request refused for its budget
+	// names the HMAC of the actor, the connection, and the limit and window.
+	"gateway_call": {"reason", "host", "error", "capability", "path", "method", "streamed", "bytes_sent", "duration_ms", "actor_hmac", "connection", "limit", "window"},
 	// Proxy lifecycle actions.
 	"proxy.started": {"port", "pid"},
 	"proxy.stopped": {"pid", "reason"},
@@ -96,7 +102,7 @@ var safeLogFields = map[string][]string{
 	// socket decisions: digests, names and counters only. argv_sha256 and
 	// cwd_sha256 are SHA-256 hex digests; hosts is a list of host names.
 	"run.decided": {
-		"op", "verb", "connection", "tier", "child_location", "caller_kind",
+		"op", "verb", "connection", "runtime", "child_location", "caller_kind",
 		"harness", "argv_sha256", "cwd_sha256", "hosts", "approval_id", "run_id", "reason", "sandbox_sha256",
 	},
 	// contained runs: counts, names and digests only.
@@ -106,9 +112,9 @@ var safeLogFields = map[string][]string{
 	"run.exited": {
 		"run_id", "op", "verb", "exit", "duration_ms", "bytes_relayed", "redactions", "reason",
 	},
-	"approval.requested": {"approval_id", "run_id", "connection", "tier", "caller_kind", "reason"},
-	"approval.granted":   {"approval_id", "run_id", "connection", "tier", "caller_kind", "reason"},
-	"approval.denied":    {"approval_id", "run_id", "connection", "tier", "caller_kind", "reason"},
+	"approval.requested": {"approval_id", "run_id", "connection", "runtime", "caller_kind", "reason"},
+	"approval.granted":   {"approval_id", "run_id", "connection", "runtime", "caller_kind", "reason"},
+	"approval.denied":    {"approval_id", "run_id", "connection", "runtime", "caller_kind", "reason"},
 
 	// operating-mode actions.
 	// ActionCanaryInjected — provider slug and session_id_hmac (no canary token value).
@@ -119,12 +125,15 @@ var safeLogFields = map[string][]string{
 	"proxy.substituted":  {"provider", "field", "host", "count"},
 	"egress.denied":      {"provider", "host", "reason"},
 	"proxy.session":      {"provider", "reason", "hosts", "substitutions", "session_id_hmac"},
+	// per-job egress sessions: counters, host patterns and the HMAC'd id.
+	"egress.session": {"reason", "session_id_hmac", "hosts", "connections", "denied", "intercepted", "substitutions", "bytes_in", "bytes_out"},
+	"egress.policy":  {"session_id_hmac", "version", "allow", "added", "removed", "closed"},
 	// protocol adapter connections: names only, never a token or a password.
 	"adapter.connection": {"provider", "adapter", "host", "reason", "connections", "session_id_hmac"},
 
 	// broker dry-run action.
 	// command: the binary/subcommand name requested (no credential content).
-	// policy_decision: "allow" or "deny" string — no secret content.
+	// policy_decision: "allow", "deny" or "not_evaluated" (dry-run does not consult the policy engine) — no secret content.
 	"broker.dry_run_requested": {
 		"provider", "command", "scopes_count", "policy_decision",
 	},
@@ -229,7 +238,7 @@ func AllActions() []string {
 		"audit_rotate", "audit_verify", "audit_read",
 		"policy_check", "token_issue", "token_revoke",
 		"share", "unshare", "delegate",
-		// gateway_proxy proxy deny action.
+		// placeholder listener deny action.
 		"gateway_call",
 		// Proxy lifecycle actions.
 		"proxy.started", "proxy.stopped",
@@ -247,6 +256,7 @@ func AllActions() []string {
 		"broker.dry_run_requested", "broker.token_revoked",
 		// placeholder proxy actions.
 		"placeholder.misuse", "proxy.substituted", "egress.denied", "proxy.session",
+		"egress.session", "egress.policy",
 		"adapter.connection",
 		"mint",
 		"run", "call", "release", "connect", "set", "policy.change",

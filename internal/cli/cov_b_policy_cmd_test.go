@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -32,71 +33,6 @@ func writeDefaultPolicy(t *testing.T, policyPath string) {
 	}
 	if err := policy.Save(policyPath, p); err != nil {
 		t.Fatalf("writeDefaultPolicy: %v", err)
-	}
-}
-
-// TestPolicyInitCmd_CreatesPolicy verifies that `policy init` creates a file.
-func TestPolicyInitCmd_CreatesPolicy(t *testing.T) {
-	_, policyPath := setupPolicyDir(t)
-
-	root := NewRootCommand()
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"policy", "init"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("policy init: %v", err)
-	}
-
-	if !strings.Contains(out.String(), "initialized") {
-		t.Errorf("expected 'initialized' in output, got: %s", out.String())
-	}
-
-	// Verify file exists and is valid.
-	p, err := policy.Load(policyPath)
-	if err != nil {
-		t.Fatalf("policy.Load after init: %v", err)
-	}
-	if p.SchemaVersion != 1 {
-		t.Errorf("expected SchemaVersion=1, got: %d", p.SchemaVersion)
-	}
-}
-
-func TestPolicyInitCmd_ErrorsIfExists(t *testing.T) {
-	_, policyPath := setupPolicyDir(t)
-	writeDefaultPolicy(t, policyPath)
-
-	root := NewRootCommand()
-	root.SetOut(bytes.NewBuffer(nil))
-	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"policy", "init"})
-
-	err := root.Execute()
-	if err == nil {
-		t.Fatal("expected error when policy already exists without --force")
-	}
-	if !strings.Contains(err.Error(), "already exists") {
-		t.Errorf("expected 'already exists' in error, got: %v", err)
-	}
-}
-
-func TestPolicyInitCmd_Force(t *testing.T) {
-	_, policyPath := setupPolicyDir(t)
-	writeDefaultPolicy(t, policyPath)
-
-	root := NewRootCommand()
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"policy", "init", "--force"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("policy init --force: %v", err)
-	}
-
-	if !strings.Contains(out.String(), "initialized") {
-		t.Errorf("expected 'initialized' in output, got: %s", out.String())
 	}
 }
 
@@ -148,9 +84,22 @@ func TestPolicyListCmd_JSON(t *testing.T) {
 		t.Fatalf("policy list --json: %v", err)
 	}
 
-	// Should be valid output (JSON or table).
-	if out.Len() == 0 {
-		t.Error("expected non-empty output from policy list")
+	// One JSON object with the rules and the grants, and nothing else.
+	var got map[string]json.RawMessage
+	dec := json.NewDecoder(&out)
+	if err := dec.Decode(&got); err != nil {
+		t.Fatalf("policy list --json is not one JSON object: %v", err)
+	}
+	if dec.More() {
+		t.Fatal("policy list --json printed more than one JSON value")
+	}
+	for _, key := range []string{"rules", "grants"} {
+		if _, ok := got[key]; !ok {
+			t.Errorf("policy list --json lacks %q: %v", key, got)
+		}
+	}
+	if string(got["rules"]) == "null" {
+		t.Error("the rules of an existing policy file must be listed")
 	}
 }
 
@@ -202,7 +151,7 @@ func TestPolicyRemoveCmd_RequiresID(t *testing.T) {
 	root := NewRootCommand()
 	root.SetOut(bytes.NewBuffer(nil))
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"policy", "remove"})
+	root.SetArgs([]string{"policy", "deny"})
 
 	err := root.Execute()
 	// Without rule-id arg should error.
@@ -216,7 +165,7 @@ func TestPolicyRemoveCmd_NotFound(t *testing.T) {
 	root := NewRootCommand()
 	root.SetOut(bytes.NewBuffer(nil))
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"policy", "remove", "nonexistent-rule-id"})
+	root.SetArgs([]string{"policy", "deny", "nonexistent-rule-id"})
 
 	err := root.Execute()
 	if err == nil {

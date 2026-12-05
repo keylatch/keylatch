@@ -28,7 +28,7 @@ func sandboxLookup(t *testing.T, home, project string) func(string) string {
 func TestHostSandboxKeylatchExcluded_UserSettingsRunExcluded_Fails(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
 	writeSettings(t, filepath.Join(home, ".claude"), "settings.json",
-		`{"sandbox":{"excludedCommands":["docker:*","${HOME}/.local/bin/keylatch run:*","keylatch call:*"]}}`)
+		`{"sandbox":{"excludedCommands":["docker:*","${HOME}/.local/bin/keylatch run:*","keylatch run --action:*"]}}`)
 
 	st := doctor.ExportCheckHostSandboxKeylatchExcluded(sandboxLookup(t, home, project))(context.Background())
 
@@ -37,7 +37,7 @@ func TestHostSandboxKeylatchExcluded_UserSettingsRunExcluded_Fails(t *testing.T)
 	assert.Contains(t, st.Detail, "keylatch run:*")
 	assert.Contains(t, st.Fix, "~/.claude/settings.json")
 	assert.Contains(t, st.Fix, "sandbox.excludedCommands")
-	assert.Contains(t, st.Fix, `"keylatch call:*"`)
+	assert.Contains(t, st.Fix, `"keylatch run --action:*"`)
 	assert.NotContains(t, st.Detail, "docker")
 }
 
@@ -83,7 +83,7 @@ func TestHostSandboxKeylatchExcluded_ConfigDirSet_IgnoresHomeClaude(t *testing.T
 func TestHostSandboxKeylatchExcluded_ManagedSettings_FailWithAdminFix(t *testing.T) {
 	home, project, managed := t.TempDir(), t.TempDir(), t.TempDir()
 	writeSettings(t, managed, "managed-settings.json", `{"sandbox":{"excludedCommands":["docker:*"]}}`)
-	writeSettings(t, filepath.Join(managed, "managed-settings.d"), "10-tools.json", `{"sandbox":{"excludedCommands":["keylatch launch:*"]}}`)
+	writeSettings(t, filepath.Join(managed, "managed-settings.d"), "10-tools.json", `{"sandbox":{"excludedCommands":["keylatch run --agent:*"]}}`)
 	lookup := makeEnv(map[string]string{"HOME": home, "CLAUDE_PROJECT_DIR": project})
 	t.Cleanup(doctor.ExportSetManagedSettingsDir(managed))
 
@@ -122,7 +122,7 @@ func TestHostSandboxKeylatchExcluded_PassNamesProjectAndFiles(t *testing.T) {
 func TestHostSandboxKeylatchExcluded_OtherVerbsOnly_Warns(t *testing.T) {
 	home, project := t.TempDir(), t.TempDir()
 	writeSettings(t, filepath.Join(home, ".claude"), "settings.json",
-		`{"sandbox":{"excludedCommands":["keylatch call:*","keylatch status:*"]}}`)
+		`{"sandbox":{"excludedCommands":["keylatch connection:*","keylatch doctor:*"]}}`)
 
 	st := doctor.ExportCheckHostSandboxKeylatchExcluded(sandboxLookup(t, home, project))(context.Background())
 
@@ -202,8 +202,8 @@ func TestMatchKeylatchExclusion(t *testing.T) {
 		{"${HOME}/.local/bin/keylatch run:*", true, true},
 		{"keylatch.exe run:*", true, true},
 		{"keylatch run *", true, true},
-		{"keylatch launch:*", true, true},
-		{"keylatch launch *", true, true},
+		{"keylatch run --agent:*", true, true},
+		{"keylatch run --agent *", true, true},
 		{"keylatch --quiet run:*", true, true},
 		{"keylatch --json run *", true, true},
 		{"keylatch --log-level debug run:*", true, true},
@@ -213,11 +213,11 @@ func TestMatchKeylatchExclusion(t *testing.T) {
 		{"keylatch.EXE run:*", true, true},
 		{`C:\tools\keylatch.exe`, true, true},
 		{`"C:\Program Files\keylatch\keylatch.exe" run:*`, true, true},
-		{`"C:\Program Files\keylatch\keylatch.exe" call:*`, true, false},
+		{`"C:\Program Files\keylatch\keylatch.exe" connection:*`, true, false},
 		{`"/opt/my apps/keylatch" run:*`, true, true},
 		{"~/bin/keylatch run *", true, true},
 		{"keylatch unknownverb:*", true, true},
-		{"keylatch call:*", true, false},
+		{"keylatch run --action:*", true, true},
 		{"keylatch doctor", true, false},
 		{"keylatchd:*", false, false},
 		{"docker:*", false, false},
@@ -235,7 +235,9 @@ func TestMatchKeylatchExclusion(t *testing.T) {
 
 func TestKeylatchSafeVerbs_AreRealSubcommands(t *testing.T) {
 	real := map[string]bool{}
-	for _, c := range cli.NewRootCommand().Commands() {
+	root := cli.NewRootCommand()
+	root.InitDefaultHelpCmd()
+	for _, c := range root.Commands() {
 		real[c.Name()] = true
 	}
 	for _, v := range doctor.ExportKeylatchSafeVerbs() {

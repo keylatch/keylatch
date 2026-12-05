@@ -47,7 +47,6 @@ var (
 		}
 		return backendStore{b}, nil
 	}
-	migrateNow = time.Now
 )
 
 // execRunner runs a tool and returns its standard output. The standard error
@@ -184,7 +183,7 @@ func newMigrateInventoryCmd() *cobra.Command {
 		Long: `Scan the sources named in a map (.env globs, the Secret Service, the macOS
 keychain, gh hosts and password-manager item names) and print a JSON plan of
 names, sources and target namespaces. The plan never contains a value; edit it,
-then pass it to 'keylatch migrate import'.`,
+then pass it to 'keylatch setup vault --to'.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			mapFile, _ := c.Flags().GetString("map")
@@ -222,8 +221,7 @@ The plan must match the map it was made from (--map): an item whose source,
 reference or path the map would not produce is refused before anything is read.
 
 --manifest-out records a keyed hash per item under a key derived from a
-recovery passphrase; 'keylatch migrate verify' and 'keylatch drill restore'
-check a backend against it on any host. The import needs your presence.`,
+recovery passphrase; 'keylatch setup vault --to' checks a backend against it on any host. The import needs your presence.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			planFile, _ := c.Flags().GetString("plan")
@@ -330,79 +328,4 @@ func describePlan(p migrate.Plan) string {
 		parts = append(parts, fmt.Sprintf("%s (%s) -> %s", it.Ref, it.Source, it.Path))
 	}
 	return strings.Join(parts, "; ")
-}
-
-// checkManifest fetches every item of a manifest from the backend and returns
-// the report. It is shared by 'migrate verify' and 'drill restore'.
-func checkManifest(c *cobra.Command, manifestFile, to string, stdinPass bool) (migrate.Report, error) {
-	data, err := os.ReadFile(filepath.Clean(manifestFile))
-	if err != nil {
-		return migrate.Report{}, NewUsageError("%v", err)
-	}
-	m, err := migrate.ParseManifest(data)
-	if err != nil {
-		return migrate.Report{}, NewUsageError("%v", err)
-	}
-	pass, err := readRecoveryPassphrase(c, "Recovery passphrase", stdinPass)
-	if err != nil {
-		return migrate.Report{}, err
-	}
-	defer clear(pass)
-	key, err := m.KDF.Key(pass)
-	if err != nil {
-		return migrate.Report{}, NewUsageError("%v", err)
-	}
-	defer clear(key)
-	cfg := loadCLIConfig(c)
-	if to == "" {
-		to = cfg.Backend
-	}
-	if to == "broker" {
-		return migrate.Report{}, NewUsageError("the system broker never returns a value, so a manifest cannot be checked against it; the broker's own adopt check covers its store")
-	}
-	store, err := openMigrateStore(c.Context(), to, cfg, llmcontext.DefaultLookup)
-	if err != nil {
-		return migrate.Report{}, withExitCode(exitcode.BackendUnavailable, err)
-	}
-	rep, err := migrate.Verify(c.Context(), m, key, store, migrateNow)
-	if err != nil {
-		return migrate.Report{}, withExitCode(exitcode.OperationFailed, err)
-	}
-	return rep, nil
-}
-
-func finishReport(c *cobra.Command, report string, rep migrate.Report) error {
-	if err := writeOut(c, report, rep); err != nil {
-		return err
-	}
-	if len(rep.Failed)+len(rep.Missing) > 0 {
-		return withExitCode(exitcode.OperationFailed, fmt.Errorf("%d item(s) differ and %d are missing", len(rep.Failed), len(rep.Missing)))
-	}
-	return nil
-}
-
-func newMigrateVerifyCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "verify --manifest <json>",
-		Short: "Check a backend against a keyed-hash manifest",
-		Long: `Fetch each manifest item from the backend and compare keyed hashes. It needs
-the recovery passphrase and backend access, nothing else. The report lists the
-count of matching items and the paths of those that differ or are missing.`,
-		Args: cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			manifest, _ := c.Flags().GetString("manifest")
-			to, _ := c.Flags().GetString("to")
-			stdinPass, _ := c.Flags().GetBool("passphrase-stdin")
-			rep, err := checkManifest(c, manifest, to, stdinPass)
-			if err != nil {
-				return err
-			}
-			return finishReport(c, "-", rep)
-		},
-	}
-	cmd.Flags().String("manifest", "", "manifest file written by 'migrate import' (required)")
-	cmd.Flags().String("to", "", "backend to check (default: the configured backend)")
-	cmd.Flags().Bool("passphrase-stdin", false, "read the recovery passphrase from standard input")
-	_ = cmd.MarkFlagRequired("manifest")
-	return cmd
 }

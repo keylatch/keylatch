@@ -100,7 +100,7 @@ func shutdownHandler(shutdown ShutdownFunc) HandlerFunc {
 }
 
 // openSystemBrowserHandler opens a URL in the system browser.
-// Only https:// and keylatch:// URLs are accepted.
+// Only https:// URLs with a host are accepted.
 // Uses full URL parsing for scheme validation — not prefix matching.
 func openSystemBrowserHandler() HandlerFunc {
 	return func(_ context.Context, params any, _ *FrameWriter) (any, error) {
@@ -112,8 +112,8 @@ func openSystemBrowserHandler() HandlerFunc {
 		// Validate scheme via full URL parsing, not prefix matching.
 		// Reject file://, unc://, ftp://, and any other non-allowed scheme.
 		parsed, err := url.Parse(rawURL)
-		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "keylatch") {
-			return nil, fmt.Errorf("OpenSystemBrowser: rejected URL scheme (only https:// and keylatch:// allowed): %q", rawURL)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			return nil, fmt.Errorf("OpenSystemBrowser: rejected URL scheme (only https:// URLs with a host allowed): %q", rawURL)
 		}
 
 		// Audit hook placeholder — wired to the audit system in production.

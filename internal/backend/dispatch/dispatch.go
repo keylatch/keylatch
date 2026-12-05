@@ -62,7 +62,7 @@ func Select(ctx context.Context, cfg config.Config, env llmcontext.Lookup) (back
 
 // ClearCached clears the cached backend instance so the next call to Select
 // will re-resolve the backend. Used by production commands that switch the
-// active backend (e.g. keylatch keychain, keylatch op, keylatch bw).
+// active backend (for example the keychain, 1Password or Bitwarden vault chosen with `keylatch setup vault`).
 //
 // NOT goroutine-safe against concurrent Select() calls. Callers must ensure
 // no Select() is in flight before calling ClearCached.
@@ -98,8 +98,8 @@ func selectBackend(ctx context.Context, cfg config.Config, env llmcontext.Lookup
 		name = env("KEYLATCH_BACKEND")
 	}
 	if name == "" {
-		return nil, fmt.Errorf("%w: run 'keylatch setup' and pick a manager (supported: %s)",
-			ErrNoBackend, strings.Join(backend.SupportedManagers(), ", "))
+		return nil, fmt.Errorf("%w: run 'keylatch setup' and pick a manager (one of: %s)",
+			ErrNoBackend, strings.Join(backend.SelectableManagers(), ", "))
 	}
 	canonicalName, ok := backend.CanonicalName(name)
 	if !ok {
@@ -189,26 +189,6 @@ func buildSettings(name string, cfg config.Config, env llmcontext.Lookup) map[st
 			setIfEnv(s, "bin", env, "KEYLATCH_BW_BIN")
 		}
 
-	case "proton-pass":
-		s["env"] = env
-		if env != nil {
-			setIfEnv(s, "vault", env, "KEYLATCH_PROTON_PASS_VAULT")
-			setIfEnv(s, "bin", env, "KEYLATCH_PROTON_PASS_BIN")
-			setIfEnv(s, "item_prefix", env, "KEYLATCH_PROTON_PASS_ITEM_PREFIX")
-		}
-
-	case "keeper":
-		if env != nil {
-			setIfEnv(s, "bin", env, "KEYLATCH_KEEPER_BIN")
-			setIfEnv(s, "account_uid", env, "KEYLATCH_KEEPER_ACCOUNT_UID")
-		}
-
-	case "lastpass":
-		if env != nil {
-			setIfEnv(s, "bin", env, "KEYLATCH_LASTPASS_BIN")
-			setIfEnv(s, "username", env, "KEYLATCH_LASTPASS_USERNAME")
-		}
-
 	case "vault":
 		if env != nil {
 			setIfEnv(s, "address", env, "KEYLATCH_VAULT_ADDR", "VAULT_ADDR")
@@ -221,6 +201,7 @@ func buildSettings(name string, cfg config.Config, env llmcontext.Lookup) map[st
 		if env != nil {
 			setIfEnv(s, "region", env, "KEYLATCH_AWS_SM_REGION", "AWS_REGION", "AWS_DEFAULT_REGION")
 			setIfEnv(s, "force_delete", env, "KEYLATCH_AWS_SM_FORCE_DELETE")
+			setIfEnv(s, "endpoint", env, "KEYLATCH_AWS_SM_ENDPOINT")
 		}
 
 	case "gcp-sm":

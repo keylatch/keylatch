@@ -1,8 +1,9 @@
 package brokerd
 
 import (
-	"os"
 	"path/filepath"
+
+	"github.com/keylatch/keylatch/internal/paths"
 )
 
 // DefaultStateRoot is where the service keeps its state, under %ProgramData%
@@ -12,11 +13,6 @@ var DefaultStateRoot = filepath.Join(programData(), "keylatch")
 // DefaultSocket is the named pipe the clients connect to.
 const DefaultSocket = `\\.\pipe\keylatch-broker`
 
-const presenceHint = "install the presence helper with 'keylatch broker enroll-presence'"
+const presenceHint = "run 'keylatch setup broker' from an elevated prompt"
 
-func programData() string {
-	if d := os.Getenv("ProgramData"); d != "" {
-		return d
-	}
-	return `C:\ProgramData`
-}
+func programData() string { return paths.ProgramData() }

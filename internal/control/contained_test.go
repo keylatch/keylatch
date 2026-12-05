@@ -6,7 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +34,8 @@ import (
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/redactor"
 	"github.com/keylatch/keylatch/internal/registry"
+	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 const containedSecret = "sk_live_CONTAINED-CANARY-0123456789abcdef"
@@ -51,6 +56,7 @@ type fakeChild struct {
 	resizes []contained.Winsize
 	stdin   bytes.Buffer
 	tty     bool
+	scan    *redactor.LeadReport
 }
 
 func newFakeChild(tty bool) *fakeChild {
@@ -112,6 +118,11 @@ func (c *fakeChild) Kill() {
 	}
 	c.finish(137)
 }
+func (c *fakeChild) LeakScan() *redactor.LeadReport {
+	<-c.done
+	return c.scan
+}
+
 func (c *fakeChild) Wait() (int, error) {
 	<-c.done
 	c.mu.Lock()
@@ -176,12 +187,12 @@ type containedWorld struct {
 
 func newContainedWorld(t *testing.T) *containedWorld {
 	t.Helper()
-	base, err := os.MkdirTemp("/tmp", "klcw")
+	base, err := os.MkdirTemp("", "klcw")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	state := filepath.Join(base, "state")
 	project := filepath.Join(base, "project")
-	for _, d := range []string{filepath.Join(state, "gateway"), project, filepath.Join(base, "runs")} {
+	for _, d := range []string{filepath.Join(state, "gateway"), project, filepath.Join(base, "runs"), filepath.Join(base, "home")} {
 		require.NoError(t, os.MkdirAll(d, 0o700))
 	}
 	env := map[string]string{"KEYLATCH_CONFIG_DIR": state, "KEYLATCH_SOCKET": filepath.Join(base, "s", "k.sock")}
@@ -219,6 +230,7 @@ func newContainedWorld(t *testing.T) *containedWorld {
 				return []byte("whsec_" + field), nil
 			},
 			StateDir: filepath.Join(base, "runs"),
+			Home:     filepath.Join(base, "home"),
 			Listen: func(string) (net.Listener, error) {
 				l, err := net.Listen("tcp", "127.0.0.1:0")
 				if err == nil {
@@ -226,7 +238,7 @@ func newContainedWorld(t *testing.T) *containedWorld {
 				}
 				return l, err
 			},
-			Resolver: fakeNames{"api.stripe.com": {"93.184.216.34"}, "evil.example": {"93.184.216.99"}},
+			Resolver: fakeNames{"api.stripe.com": {"93.184.216.34"}, "tunnel.example": {"93.184.216.35"}, "evil.example": {"93.184.216.99"}},
 			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 				w.mu.Lock()
 				d := w.dial
@@ -324,7 +336,7 @@ func (w *containedWorld) request(command ...string) Request {
 	if len(command) == 0 {
 		command = []string{"make", "test"}
 	}
-	return Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Tier: TierContained, Command: command, CWD: w.project}}
+	return Request{Op: OpContained, Run: &RunRequest{Connection: "stripe", Runtime: "contained", Command: command, CWD: w.project}}
 }
 
 func agentRequest(r Request) Request {
@@ -363,7 +375,7 @@ func TestContainedRunRelaysRedactedOutputAndExitStatus(t *testing.T) {
 	res := w.runRaw(w.request("make", "test"), nil)
 
 	require.True(t, res.first.OK, res.first.Error)
-	assert.Equal(t, TierContained, res.first.Session.Tier)
+	assert.Equal(t, "contained", res.first.Session.Runtime)
 	assert.Equal(t, "contained", res.first.Session.Runtime)
 	assert.NotEmpty(t, res.first.Session.RunID)
 	assert.NotContains(t, res.stdout, containedSecret)
@@ -375,7 +387,8 @@ func TestContainedRunRelaysRedactedOutputAndExitStatus(t *testing.T) {
 
 	spec := w.launcher.spec()
 	assert.Equal(t, []string{"make", "test"}, spec.Argv)
-	assert.Contains(t, spec.Env, "STRIPE_SECRET_KEY="+containedSecret, "the child gets the real value")
+	assert.NotContains(t, strings.Join(spec.Env, "\n"), containedSecret, "the child never holds the real value")
+	assert.True(t, slices.ContainsFunc(spec.Env, func(e string) bool { return strings.HasPrefix(e, "STRIPE_SECRET_KEY=sk_klph_") }), "the child holds a placeholder")
 	assert.Contains(t, spec.Env, "HTTPS_PROXY=http://127.0.0.1:3128")
 	assert.Contains(t, spec.Env, "HOME="+contained.DefaultHome)
 	for _, e := range spec.Env {
@@ -388,7 +401,7 @@ func TestContainedRunRelaysRedactedOutputAndExitStatus(t *testing.T) {
 	decided := w.events(audit.ActionRunDecided)
 	require.Len(t, decided, 1)
 	ex := decided[0].Extra
-	assert.Equal(t, "D5", ex["tier"])
+	assert.Equal(t, "contained", ex["runtime"])
 	assert.Equal(t, "daemon", ex["child_location"])
 	assert.Equal(t, "stripe", ex["connection"])
 	assert.NotEmpty(t, ex["sandbox_sha256"])
@@ -412,7 +425,6 @@ func TestContainedRunDecidesAgainstThePolicyEngine(t *testing.T) {
 	got := w.decided[0]
 	assert.Equal(t, "stripe", got.Connection)
 	assert.Equal(t, "contained", got.Runtime)
-	assert.Equal(t, "D5", got.Tier)
 	assert.Equal(t, []string{"true"}, got.Command)
 	assert.Equal(t, w.project, got.CWD)
 }
@@ -448,7 +460,7 @@ func TestContainedRunRefusals(t *testing.T) {
 			}
 		}, CodeRefused, exitcode.PolicyDeny, "does not allow writes"},
 		"policy reads credentials": {func(w *containedWorld, _ *Request) {
-			home, _ := os.UserHomeDir()
+			home := w.srv.cfg.Contained.Home
 			w.decide = func(enforce.Request) enforce.Decision {
 				return enforce.Decision{Allow: true, Approval: "auto", FSRead: []string{home}}
 			}
@@ -493,7 +505,7 @@ func TestContainedRunApprovalIsBoundToTheRun(t *testing.T) {
 	require.Len(t, w.asked, 1)
 	asked := w.asked[0]
 	assert.Equal(t, "stripe", asked.Connection)
-	assert.Equal(t, TierContained, asked.Tier)
+	assert.Equal(t, runtime.RuntimeContained, asked.Runtime)
 	assert.Equal(t, []string{"pnpm", "test"}, asked.Argv)
 	assert.Equal(t, []string{"api.stripe.com", "files.stripe.com"}, asked.Hosts)
 	assert.Equal(t, containedMaxRun, asked.TTL)
@@ -512,7 +524,7 @@ func TestContainedRunTellsTheCallerWhatToApproveBeforeItStarts(t *testing.T) {
 	w := newContainedWorld(t)
 	w.decide = func(enforce.Request) enforce.Decision { return enforce.Decision{Allow: true} }
 	w.srv.cfg.Approve = func(_ context.Context, r ApprovalRequest) (string, error) {
-		r.Notify("waiting: run `keylatch approve apv_x`\n")
+		r.Notify("waiting: run `keylatch policy approvals --approve apv_x`\n")
 		return "apv_x", nil
 	}
 	conn := w.connect(context.Background())
@@ -522,10 +534,10 @@ func TestContainedRunTellsTheCallerWhatToApproveBeforeItStarts(t *testing.T) {
 	require.NoError(t, readFrame(r, &notice, maxFrame))
 	assert.True(t, notice.More)
 	assert.Nil(t, notice.Session, "a message before the run starts is not the start")
-	assert.Contains(t, string(notice.Stderr), "keylatch approve apv_x")
+	assert.Contains(t, string(notice.Stderr), "keylatch policy approvals --approve apv_x")
 	require.NoError(t, readFrame(r, &started, maxFrame))
 	require.NotNil(t, started.Session)
-	assert.Equal(t, TierContained, started.Session.Tier)
+	assert.Equal(t, "contained", started.Session.Runtime)
 	assert.Equal(t, "apv_x", w.events(audit.ActionRunDecided)[0].Extra["approval_id"])
 }
 
@@ -654,6 +666,9 @@ func TestContainedRunKillsTheChildWhenTheClientDisconnects(t *testing.T) {
 
 func TestContainedEgressAllowsTheBoundHostAndRefusesTheRest(t *testing.T) {
 	w := newContainedWorld(t)
+	w.decide = func(enforce.Request) enforce.Decision {
+		return enforce.Decision{Allow: true, Approval: "auto", Source: "connection-policy", EgressAllow: []string{"tunnel.example"}}
+	}
 	upstreamHit := make(chan string, 4)
 	w.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
 		upstreamHit <- addr
@@ -685,8 +700,16 @@ func TestContainedEgressAllowsTheBoundHostAndRefusesTheRest(t *testing.T) {
 		b, _ := io.ReadAll(c)
 		return string(b)
 	}
-	assert.Contains(t, proxy("api.stripe.com:443"), "200 Connection Established")
-	assert.Equal(t, "93.184.216.34:443", <-upstreamHit)
+	assert.Contains(t, proxy("tunnel.example:443"), "200 Connection Established")
+	assert.Equal(t, "93.184.216.35:443", <-upstreamHit)
+	// The bound host is served by the placeholder session, which dials only once a request arrives.
+	bound, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	_ = bound.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = fmt.Fprintf(bound, "CONNECT api.stripe.com:443 HTTP/1.1\r\nHost: api.stripe.com:443\r\n\r\n")
+	status, _ := bufio.NewReader(bound).ReadString('\n')
+	_ = bound.Close()
+	assert.Contains(t, status, "200")
 	assert.Contains(t, proxy("evil.example:443"), "403")
 	assert.Len(t, upstreamHit, 0, "the refused host was never dialed")
 
@@ -710,10 +733,15 @@ func TestContainedEnvCarriesOnlyWhatWasOffered(t *testing.T) {
 		"TERM=xterm-256color", "LANG=C.UTF-8", "LC_ALL=C", "KEYLATCH_SOCKET=/x", "PATH=/evil", "HOME=/evil", "HTTPS_PROXY=http://evil",
 		"MY_FLAG=1", "1BAD=x", "NOEQUALS",
 	}}
-	env := containedEnv(rr, map[string][]byte{"STRIPE_SECRET_KEY": []byte(containedSecret)}, "/home/keylatch")
+	sess := runner.SessionEnv{
+		Strip: []string{"HTTPS_PROXY", "STRIPE_SECRET_KEY"},
+		Set: []runner.EnvAssign{{Name: "STRIPE_SECRET_KEY", Value: "sk_klph_x"}, {Name: "HTTPS_PROXY", Value: "http://127.0.0.1:3128"},
+			{Name: "NODE_USE_ENV_PROXY", Value: "1"}},
+	}
+	env := containedEnv(rr, sess, "/home/keylatch")
 	assert.True(t, slices.IsSorted(env))
-	for _, want := range []string{"TERM=xterm-256color", "LANG=C.UTF-8", "LC_ALL=C", "MY_FLAG=1", "STRIPE_SECRET_KEY=" + containedSecret,
-		"HOME=/home/keylatch", "HTTPS_PROXY=http://127.0.0.1:3128", "NODE_USE_ENV_PROXY=1"} {
+	for _, want := range []string{"TERM=xterm-256color", "LANG=C.UTF-8", "LC_ALL=C", "MY_FLAG=1", "STRIPE_SECRET_KEY=sk_klph_x",
+		"SSL_CERT_FILE=/home/keylatch/.keylatch/ca-bundle.pem", "HOME=/home/keylatch", "HTTPS_PROXY=http://127.0.0.1:3128", "NODE_USE_ENV_PROXY=1"} {
 		assert.Contains(t, env, want)
 	}
 	for _, bad := range []string{"KEYLATCH_SOCKET=/x", "PATH=/evil", "HOME=/evil", "HTTPS_PROXY=http://evil", "1BAD=x"} {
@@ -754,11 +782,11 @@ func TestTerminalSizeOfANonTerminal(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestSessionRequestsRefuseTierD5(t *testing.T) {
+func TestSessionRequestsRefuseTheContainedRuntime(t *testing.T) {
 	w := newContainedWorld(t)
 	var resp Response
 	conn := w.connect(context.Background())
-	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Tier: TierContained, Command: []string{"true"}}}))
+	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Runtime: "contained", Command: []string{"true"}}}))
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	assert.False(t, resp.OK)
 	assert.Contains(t, resp.Error, "contained run")
@@ -850,7 +878,7 @@ func TestPlaceholderSessionCarriesACanary(t *testing.T) {
 	w.srv.cfg.Placeholders = mgr
 
 	conn := w.connect(context.Background())
-	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Tier: TierPlaceholder, Command: []string{"true"}}}))
+	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Runtime: "placeholder", Command: []string{"true"}}}))
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	require.True(t, resp.OK, resp.Error)
@@ -880,14 +908,14 @@ func TestPlaceholderSessionServesACustomConnectionFromItsOwnBinding(t *testing.T
 	w.srv.cfg.Placeholders = mgr
 	w.srv.cfg.Custom = customBillingTemplate
 
-	assert.Equal(t, TierPlaceholder, w.srv.preferredTier(&RunRequest{Connection: "billing-internal"}), "a bound custom connection is served at D3 by default")
+	assert.Equal(t, runtime.RuntimePlaceholder, w.srv.selectRuntime(context.Background(), &RunRequest{Connection: "billing-internal"}), "a bound custom connection is served by the placeholder runtime by default")
 
 	conn := w.connect(context.Background())
 	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "billing-internal", Command: []string{"true"}}}))
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	require.True(t, resp.OK, resp.Error)
-	assert.Equal(t, TierPlaceholder, resp.Session.Tier)
+	assert.Equal(t, "placeholder", resp.Session.Runtime)
 	var key string
 	for _, e := range resp.Session.Env.Set {
 		assert.NotContains(t, e.Value, "billing-live-value")
@@ -906,7 +934,7 @@ func TestPlaceholderSessionRefusesAnUnknownConnectionWithoutACustomLookup(t *tes
 	w.srv.cfg.Placeholders = mgr
 
 	conn := w.connect(context.Background())
-	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "billing-internal", Tier: TierPlaceholder, Command: []string{"true"}}}))
+	require.NoError(t, writeFrame(conn, Request{Op: OpRunSession, Run: &RunRequest{Connection: "billing-internal", Runtime: "placeholder", Command: []string{"true"}}}))
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 	assert.False(t, resp.OK)
@@ -967,7 +995,7 @@ func TestContainedRunHonoursFilesystemLimitsFromThePolicy(t *testing.T) {
 	}
 }
 
-func TestSessionTiersAskThePolicyEngine(t *testing.T) {
+func TestSessionRuntimesAskThePolicyEngine(t *testing.T) {
 	newSessionWorld := func(t *testing.T, dec func(enforce.Request) enforce.Decision) *containedWorld {
 		w := newContainedWorld(t)
 		mgr, err := placeholder.NewManager(placeholder.Config{Resolver: fixedResolver{"secret_key": containedSecret}, Audit: w.audit})
@@ -977,47 +1005,47 @@ func TestSessionTiersAskThePolicyEngine(t *testing.T) {
 		w.decide = dec
 		return w
 	}
-	session := func(w *containedWorld, tier Tier) Response {
+	session := func(w *containedWorld, rt string) Response {
 		conn := w.connect(context.Background())
-		require.NoError(t, writeFrame(conn, agentRequest(Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Tier: tier, Command: []string{"true"}}})))
+		require.NoError(t, writeFrame(conn, agentRequest(Request{Op: OpRunSession, Run: &RunRequest{Connection: "stripe", Runtime: rt, Command: []string{"true"}}})))
 		var resp Response
 		require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxFrame))
 		return resp
 	}
 
 	w := newSessionWorld(t, func(r enforce.Request) enforce.Decision {
-		if r.Tier == "D3" {
-			return enforce.Decision{Reason: "agents get D2 only here"}
+		if r.Runtime == "placeholder" {
+			return enforce.Decision{Reason: "agents get the gateway only here"}
 		}
 		return enforce.Decision{Allow: true, Approval: "auto"}
 	})
-	denied := session(w, TierPlaceholder)
+	denied := session(w, "placeholder")
 	assert.False(t, denied.OK)
 	assert.Equal(t, exitcode.PolicyDeny, denied.ExitCode)
-	assert.Contains(t, denied.Error, "agents get D2 only here")
-	assert.Equal(t, "D3", w.decided[0].Tier)
+	assert.Contains(t, denied.Error, "agents get the gateway only here")
+	assert.Equal(t, "placeholder", w.decided[0].Runtime)
 
 	w = newSessionWorld(t, func(enforce.Request) enforce.Decision { return enforce.Decision{Allow: true, Approval: "ask"} })
-	needs := session(w, TierPlaceholder)
+	needs := session(w, "placeholder")
 	assert.False(t, needs.OK)
 	assert.Equal(t, exitcode.ApprovalRequired, needs.ExitCode)
 	assert.Contains(t, needs.Error, "approval refused")
 	approve := w.srv.cfg.Approve
 	w.srv.cfg.Approve = nil
-	assert.Contains(t, session(w, TierPlaceholder).Error, "cannot collect one")
+	assert.Contains(t, session(w, "placeholder").Error, "cannot collect one")
 	w.srv.cfg.Approve = approve
 
 	w.approve = func(r ApprovalRequest) (string, error) {
-		assert.Equal(t, TierPlaceholder, r.Tier)
+		assert.Equal(t, runtime.RuntimePlaceholder, r.Runtime)
 		assert.Equal(t, []string{"true"}, r.Argv)
 		return "apr-3", nil
 	}
-	ok := session(w, TierPlaceholder)
+	ok := session(w, "placeholder")
 	assert.True(t, ok.OK, ok.Error)
 	require.Len(t, w.asked, 2)
 
 	w.approve = func(ApprovalRequest) (string, error) { return "", errors.New("no") }
-	refused := session(w, TierPlaceholder)
+	refused := session(w, "placeholder")
 	assert.Equal(t, exitcode.ApprovalRequired, refused.ExitCode)
 	assert.Contains(t, refused.Error, "approval refused: no")
 }
@@ -1031,12 +1059,620 @@ func TestNeedsApproval(t *testing.T) {
 }
 
 func TestExpandPaths(t *testing.T) {
-	home, _ := os.UserHomeDir()
-	vars := map[string][]string{"project": {"/work/p"}, "toolchain_caches": {"/c/a", "/c/b"}}
+	vars := map[string][]string{"project": {"/work/p"}, "toolchain_caches": {"/c/a", "/c/b"}, "~": {"/home/u"}}
 	got := expandPaths([]string{"${project}", "${project}/sub", "${toolchain_caches}", "${unknown}", "~/x", "/abs//dir/", "relative", "${broken"}, vars)
-	want := []string{"/abs/dir", "/c/a", "/c/b", "/work/p", "/work/p/sub"}
-	if home != "" {
-		want = append(want, filepath.Join(home, "x"))
+	assert.ElementsMatch(t, []string{"/abs/dir", "/c/a", "/c/b", "/work/p", "/work/p/sub", "/home/u/x"}, got)
+	delete(vars, "~")
+	assert.NotContains(t, expandPaths([]string{"~/x"}, vars), filepath.Join("/home/u", "x"), "a ~ with no home is dropped, never the daemon's")
+	assert.Empty(t, expandPaths([]string{"~/x", "~"}, vars))
+}
+
+// beginRun starts a run whose child does nothing and returns the frames reader and the egress listener.
+func (w *containedWorld) beginRun(t *testing.T) (*bufio.Reader, net.Listener) {
+	t.Helper()
+	w.launcher.script = func(contained.Spec, *fakeChild) {}
+	conn := w.connect(context.Background())
+	require.NoError(t, writeFrame(conn, w.request()))
+	r := bufio.NewReader(conn)
+	var first Response
+	require.NoError(t, readFrame(r, &first, maxFrame))
+	require.True(t, first.More, first.Error)
+	select {
+	case l := <-w.egress:
+		return r, l
+	case <-time.After(5 * time.Second):
+		t.Fatal("the egress socket was never opened")
+		return nil, nil
 	}
-	assert.ElementsMatch(t, want, got)
+}
+
+// boundTLS connects to the run's egress socket as the child does and speaks TLS to the bound host through the session's CA.
+func (w *containedWorld) boundTLS(t *testing.T, l net.Listener) *tls.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	_, err = fmt.Fprintf(c, "CONNECT api.stripe.com:443 HTTP/1.1\r\nHost: api.stripe.com:443\r\n\r\n")
+	require.NoError(t, err)
+	br := bufio.NewReader(c)
+	status, err := br.ReadString('\n')
+	require.NoError(t, err)
+	require.Contains(t, status, "200")
+	_, err = br.ReadString('\n')
+	require.NoError(t, err)
+	roots := x509.NewCertPool()
+	for _, h := range w.launcher.spec().Honey {
+		if h.Path == caBundlePath {
+			require.True(t, roots.AppendCertsFromPEM([]byte(h.Content)))
+		}
+	}
+	tc := tls.Client(c, &tls.Config{RootCAs: roots, ServerName: "api.stripe.com", MinVersion: tls.VersionTLS12})
+	require.NoError(t, tc.Handshake())
+	return tc
+}
+
+func (w *containedWorld) envValue(name string) string {
+	for _, e := range w.launcher.spec().Env {
+		if v, ok := strings.CutPrefix(e, name+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+func TestContainedRunEndsWhenARunDecoyReachesABoundHost(t *testing.T) {
+	w := newContainedWorld(t)
+	r, l := w.beginRun(t)
+	decoy := w.envValue("KEYLATCH_CANARY_STRIPE")
+	require.NotEmpty(t, decoy)
+	tc := w.boundTLS(t, l)
+	_, err := fmt.Fprintf(tc, "GET /v1/charges HTTP/1.1\r\nHost: api.stripe.com\r\nAuthorization: Bearer %s\r\n\r\n", decoy)
+	require.NoError(t, err)
+	reply, _ := bufio.NewReader(tc).ReadString('\n')
+	assert.Contains(t, reply, "403")
+
+	select {
+	case <-w.launcher.last.killed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run kept going after a decoy reached a bound host")
+	}
+	var final Response
+	for {
+		require.NoError(t, readFrame(r, &final, maxFrame))
+		if !final.More {
+			break
+		}
+	}
+	assert.Equal(t, exitcode.SecurityBlock, final.ExitCode)
+	tripped := w.events(audit.ActionCanaryTripped)
+	require.Len(t, tripped, 1)
+	assert.NotContains(t, fmt.Sprint(tripped), decoy)
+}
+
+func TestContainedSubstitutionRefusesABoundHostThatResolvesToAnInternalAddress(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Contained.Resolver = fakeNames{"api.stripe.com": {"169.254.169.254"}}
+	dialed := make(chan string, 1)
+	w.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialed <- addr
+		return nil, errors.New("must not be dialed")
+	}
+	_, l := w.beginRun(t)
+	placeholderValue := w.envValue("STRIPE_SECRET_KEY")
+	require.NotEmpty(t, placeholderValue)
+	tc := w.boundTLS(t, l)
+	_, err := fmt.Fprintf(tc, "GET /v1/charges HTTP/1.1\r\nHost: api.stripe.com\r\nAuthorization: Bearer %s\r\n\r\n", placeholderValue)
+	require.NoError(t, err)
+	reply, _ := bufio.NewReader(tc).ReadString('\n')
+	assert.NotContains(t, reply, " 200 ")
+	assert.Empty(t, dialed, "the metadata address was never dialed")
+
+	denied := w.events(audit.ActionEgressDenied)
+	require.NotEmpty(t, denied)
+	assert.Equal(t, "api.stripe.com", denied[0].Extra["host"])
+	assert.Equal(t, "blocked_range", denied[0].Extra["reason"])
+}
+
+func TestContainedRunRefusesAConnectionWithoutHostBindingsBeforeApproval(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Custom = func(context.Context, string) (registry.ConnectionTemplate, error) {
+		return registry.ConnectionTemplate{
+			Provider: "unbound", Hosts: []string{"api.unbound.example:443"},
+			InjectionRules: []registry.InjectionRule{{EnvVar: "UNBOUND_KEY", Source: "token"}},
+		}, nil
+	}
+	w.decide = func(enforce.Request) enforce.Decision { return enforce.Decision{Allow: true} }
+	w.approve = func(ApprovalRequest) (string, error) { return "apr-unbound", nil }
+	req := agentRequest(w.request())
+	req.Run.Connection = "unbound"
+	res := w.runRaw(req, nil)
+	assert.False(t, res.final.OK)
+	assert.Equal(t, CodeRefused, res.final.Code)
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+	assert.Contains(t, res.final.Error, "no host bindings")
+	assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
+	assert.Zero(t, w.launcher.started())
+}
+
+// A required secret that no slot carries on the wire cannot be served: the child
+// holds placeholders only, so the daemon refuses the run before approval instead
+// of starting a tool that cannot work.
+func TestContainedRunRefusesARequiredSecretNoSlotCarries(t *testing.T) {
+	stripe := func(mutate func(*registry.ConnectionTemplate)) func(context.Context, string) (registry.ConnectionTemplate, error) {
+		return func(context.Context, string) (registry.ConnectionTemplate, error) {
+			tmpl, err := registry.Get("stripe")
+			if err != nil {
+				return tmpl, err
+			}
+			tmpl.Provider = "stripe-variant"
+			tmpl.SecretFields = slices.Clone(tmpl.SecretFields)
+			mutate(&tmpl)
+			return tmpl, nil
+		}
+	}
+	require := func(tmpl *registry.ConnectionTemplate, field string) {
+		for i := range tmpl.SecretFields {
+			if tmpl.SecretFields[i].Name == field {
+				tmpl.SecretFields[i].Required = true
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		mutate  func(*registry.ConnectionTemplate)
+		refused string
+	}{
+		"signing secret": {func(t *registry.ConnectionTemplate) { require(t, "webhook_signing_secret") }, "request signing"},
+		"opt-in slot": {func(t *registry.ConnectionTemplate) {
+			t.FieldPlaceholders = map[string]registry.FieldPlaceholder{"secret_key": {OptIn: true}}
+		}, "its slot is opt-in"},
+		"adapter-carried field": {func(t *registry.ConnectionTemplate) {
+			require(t, "webhook_signing_secret")
+			t.Adapter = registry.Adapter{Kind: registry.AdapterPostgres, Field: "webhook_signing_secret", Hosts: []string{"db.example"}}
+		}, "use the adapter runtime"},
+		"optional field": {func(*registry.ConnectionTemplate) {}, ""},
+		"required non-sensitive field": {func(t *registry.ConnectionTemplate) {
+			for i := range t.SecretFields {
+				if t.SecretFields[i].Name == "webhook_signing_secret" {
+					t.SecretFields[i].Required, t.SecretFields[i].Sensitive = true, false
+				}
+			}
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newContainedWorld(t)
+			w.srv.cfg.Custom = stripe(tc.mutate)
+			req := w.request()
+			req.Run.Connection = "stripe-variant"
+			res := w.runRaw(req, nil)
+			if tc.refused == "" {
+				assert.True(t, res.final.OK, res.final.Error)
+				return
+			}
+			assert.False(t, res.final.OK)
+			assert.Equal(t, CodeRefused, res.final.Code)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, tc.refused)
+			assert.NotContains(t, res.final.Error, containedSecret)
+			assert.Empty(t, w.asked, "the approver is never asked, so no approval is spent")
+			assert.Zero(t, w.launcher.started())
+		})
+	}
+}
+
+func TestContainedEnvStripsCredentialNamesIgnoringCaseWhereTheHostDoes(t *testing.T) {
+	defer func(old bool) { foldedEnvNames = old }(foldedEnvNames)
+	rr := &RunRequest{Env: []string{"stripe_secret_key=sk_live_real", "Stripe_Secret_Key=sk_live_real2"}}
+	sess := runner.SessionEnv{Strip: []string{"STRIPE_SECRET_KEY"}, Set: []runner.EnvAssign{{Name: "STRIPE_SECRET_KEY", Value: "sk_klph_x"}}}
+	foldedEnvNames = true
+	env := containedEnv(rr, sess, "/home/keylatch")
+	for _, e := range env {
+		assert.NotContains(t, e, "sk_live_real")
+	}
+	assert.Contains(t, env, "STRIPE_SECRET_KEY=sk_klph_x")
+	foldedEnvNames = false
+	assert.Contains(t, containedEnv(rr, sess, "/home/keylatch"), "stripe_secret_key=sk_live_real", "a case-sensitive host keeps it as a different variable")
+}
+
+// No spelling of a name the daemon sets survives beside it where names ignore
+// case: the caller cannot shadow PATH, the CA bundle or the runtime marker.
+func TestContainedEnvKeepsOneSpellingOfEachNameWhereTheHostIgnoresCase(t *testing.T) {
+	defer func(old bool) { foldedEnvNames = old }(foldedEnvNames)
+	foldedEnvNames = true
+	rr := &RunRequest{Env: []string{"path=C:\\evil", "ssl_cert_file=C:\\evil.pem", "keylatch_runtime=raw", "Home=C:\\evil", "lc_all=C"}}
+	env := containedEnv(rr, runner.SessionEnv{}, "/home/keylatch")
+	seen := map[string]int{}
+	for _, e := range env {
+		name, value, _ := strings.Cut(e, "=")
+		seen[strings.ToUpper(name)]++
+		assert.NotContains(t, value, "evil", e)
+	}
+	for name, n := range seen {
+		assert.Equal(t, 1, n, "%s appears %d times", name, n)
+	}
+	assert.Contains(t, env, "KEYLATCH_RUNTIME=contained")
+	assert.Contains(t, env, "lc_all=C", "a terminal setting the caller asked for still passes")
+}
+
+// loopbackLauncher is a launcher whose forwarder shares the host's loopback.
+type loopbackLauncher struct {
+	*fakeLauncher
+	opened []net.Listener
+}
+
+func (l *loopbackLauncher) ListenProxy() (net.Listener, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err == nil {
+		l.mu.Lock()
+		l.opened = append(l.opened, ln)
+		l.mu.Unlock()
+	}
+	return ln, err
+}
+
+func TestContainedRunsOnASharedLoopbackGetTheirOwnProxyPort(t *testing.T) {
+	w := newContainedWorld(t)
+	ll := &loopbackLauncher{fakeLauncher: w.launcher}
+	w.srv.cfg.Contained.Launcher = ll
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+		started <- struct{}{}
+		<-release
+		c.finish(0)
+	}
+
+	var wg sync.WaitGroup
+	results := make([]runResult, 2)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = w.runRaw(w.request("true"), nil)
+		}()
+	}
+	for range results {
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("two runs were not active at once")
+		}
+	}
+	w.launcher.mu.Lock()
+	specs := slices.Clone(w.launcher.specs)
+	w.launcher.mu.Unlock()
+	close(release)
+	wg.Wait()
+
+	require.Len(t, specs, 2)
+	assert.NotEqual(t, specs[0].ProxyPort, specs[1].ProxyPort)
+	for _, spec := range specs {
+		assert.NotEqual(t, contained.DefaultProxyPort, spec.ProxyPort)
+		require.NotNil(t, spec.ProxyListener, "the listener the run reserved is handed to the launcher")
+		assert.Equal(t, spec.ProxyPort, spec.ProxyListener.Addr().(*net.TCPAddr).Port)
+		assert.NotEmpty(t, spec.ProxyToken, "the forwarder wants a password of the run's own")
+		assert.Contains(t, spec.Env, fmt.Sprintf("HTTPS_PROXY=http://keylatch:%s@127.0.0.1:%d", spec.ProxyToken, spec.ProxyPort), "the child is pointed at its own port with the run's password")
+	}
+	assert.NotEqual(t, specs[0].ProxyToken, specs[1].ProxyToken)
+	for _, r := range results {
+		assert.True(t, r.final.OK, r.final.Error)
+	}
+	for _, ln := range ll.opened {
+		_, err := ln.Accept()
+		assert.Error(t, err, "the listener is closed when the run ends")
+	}
+}
+
+// When a run ends the daemon closes what it still holds: the connections a
+// command left open on the egress socket, the socket and the placeholder
+// session.
+func TestContainedRunEndClosesWhatItHolds(t *testing.T) {
+	w := newContainedWorld(t)
+	w.decide = func(enforce.Request) enforce.Decision {
+		return enforce.Decision{Allow: true, Approval: "auto", Source: "connection-policy", EgressAllow: []string{"tunnel.example"}}
+	}
+	upstreamClosed := make(chan struct{})
+	w.dial = func(context.Context, string, string) (net.Conn, error) {
+		a, b := net.Pipe()
+		go func() {
+			_, _ = io.Copy(io.Discard, b)
+			close(upstreamClosed)
+		}()
+		return a, nil
+	}
+	w.launcher.script = func(contained.Spec, *fakeChild) {}
+	conn := w.connect(context.Background())
+	require.NoError(t, writeFrame(conn, w.request()))
+	r := bufio.NewReader(conn)
+	var first Response
+	require.NoError(t, readFrame(r, &first, maxFrame))
+	require.True(t, first.More)
+	l := <-w.egress
+
+	open := func(target string) net.Conn {
+		c, err := net.Dial("tcp", l.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+		_, _ = fmt.Fprintf(c, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", target, target)
+		status, err := bufio.NewReader(c).ReadString('\n')
+		require.NoError(t, err)
+		require.Contains(t, status, "200")
+		return c
+	}
+	tunnel, swapped := open("tunnel.example:443"), open("api.stripe.com:443")
+
+	w.launcher.last.finish(0)
+	for {
+		var resp Response
+		require.NoError(t, readFrame(r, &resp, maxFrame))
+		if !resp.More {
+			break
+		}
+	}
+
+	for name, c := range map[string]net.Conn{"tunnel": tunnel, "swapped session": swapped} {
+		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_, err := io.ReadAll(c)
+		var ne net.Error
+		assert.False(t, errors.As(err, &ne) && ne.Timeout(), "the %s was still open after the run ended", name)
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tunnel's upstream connection outlived the run")
+	}
+	_, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+	assert.Error(t, err, "the egress listener is closed")
+	assert.Eventually(t, func() bool {
+		left, _ := os.ReadDir(w.srv.cfg.Contained.StateDir)
+		return len(left) == 0
+	}, 5*time.Second, 20*time.Millisecond, "the run's directories, with the egress socket, are removed")
+	assert.Eventually(t, func() bool { return len(w.events(audit.ActionProxySession)) > 0 }, 5*time.Second, 20*time.Millisecond,
+		"the placeholder session was closed, so its placeholders substitute nothing")
+}
+
+// A dial under way when the run ends is cancelled with it, so closing the run's
+// connections does not wait on an upstream that never answers.
+func TestContainedRunEndCancelsADialUnderWay(t *testing.T) {
+	w := newContainedWorld(t)
+	w.decide = func(enforce.Request) enforce.Decision {
+		return enforce.Decision{Allow: true, Approval: "auto", Source: "connection-policy", EgressAllow: []string{"tunnel.example"}}
+	}
+	dialing, cancelled := make(chan struct{}), make(chan struct{})
+	w.dial = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		close(dialing)
+		<-ctx.Done()
+		close(cancelled)
+		return nil, ctx.Err()
+	}
+	w.launcher.script = func(contained.Spec, *fakeChild) {}
+	conn := w.connect(context.Background())
+	require.NoError(t, writeFrame(conn, w.request()))
+	r := bufio.NewReader(conn)
+	var first Response
+	require.NoError(t, readFrame(r, &first, maxFrame))
+	l := <-w.egress
+	c, err := net.Dial("tcp", l.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	_, _ = fmt.Fprintf(c, "CONNECT tunnel.example:443 HTTP/1.1\r\nHost: tunnel.example:443\r\n\r\n")
+	<-dialing
+
+	w.launcher.last.finish(0)
+	for {
+		var resp Response
+		require.NoError(t, readFrame(r, &resp, maxFrame))
+		if !resp.More {
+			break
+		}
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dial was still under way after the run ended")
+	}
+}
+
+// A daemon that cannot open the caller's files (the broker) names the project by
+// path, checks it against the deny list as written and hands the launcher the
+// caller's connection to start the run as.
+func TestContainedRunNamesTheCallersFilesByPath(t *testing.T) {
+	w := newContainedWorld(t)
+	w.srv.cfg.Contained.CallerPaths = true
+	home := w.srv.cfg.Contained.Home
+	project := filepath.Join(home, "work", "..", "proj")
+	req := w.request("true")
+	req.Run.CWD = project
+
+	res := w.runRaw(req, nil)
+	require.True(t, res.first.OK, res.first.Error)
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode, "a launcher that ran and reported no scan is treated as a leak it may hide")
+	assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"], "and so is the audit trail")
+	spec := w.launcher.spec()
+	assert.Equal(t, filepath.Join(home, "proj"), spec.Project, "the project is cleaned and named, not resolved: it does not exist here")
+	assert.NotNil(t, spec.Caller, "the launcher gets the caller's connection")
+	assert.Zero(t, spec.ProjectIno, "the launcher records the project's identity")
+
+	for name, cwd := range map[string]string{
+		"relative":                "proj",
+		"the root":                "/",
+		"the account's own ssh":   filepath.Join(home, ".ssh"),
+		"the account's own home":  home,
+		"below a credential path": filepath.Join(home, ".aws", "cli"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := w.request("true")
+			bad.Run.CWD = cwd
+			res := w.runRaw(bad, nil)
+			assert.False(t, res.first.OK, cwd)
+		})
+	}
+}
+
+// A launcher that cannot apply limits is not promised any: the plan, and so the
+// approval it hashes, leaves them out.
+func TestContainedRunLeavesOutLimitsALauncherCannotApply(t *testing.T) {
+	limited := newContainedWorld(t)
+	require.True(t, limited.runRaw(limited.request("true"), nil).first.OK)
+	assert.NotZero(t, limited.launcher.spec().Limits)
+
+	free := newContainedWorld(t)
+	free.srv.cfg.Contained.NoLimits = true
+	require.True(t, free.runRaw(free.request("true"), nil).first.OK)
+	assert.Zero(t, free.launcher.spec().Limits)
+
+	a := &containedPlan{spec: contained.Spec{Argv: []string{"x"}, Limits: runLimits(limited.srv.cfg.Contained)}}
+	b := &containedPlan{spec: contained.Spec{Argv: []string{"x"}, Limits: runLimits(free.srv.cfg.Contained)}}
+	assert.NotEqual(t, planDigest(a), planDigest(b))
+}
+
+// Under the broker the process that acts as the caller scans the project, with
+// tags of the values and none of them: what it reports, the daemon confirms.
+func callerScanWorld(t *testing.T) (*containedWorld, string) {
+	t.Helper()
+	w := newContainedWorld(t)
+	w.srv.cfg.Contained.CallerPaths = true
+	project := t.TempDir()
+	return w, project
+}
+
+func (w *containedWorld) scanRequest(project string) Request {
+	req := w.request("true")
+	req.Run.CWD = project
+	return req
+}
+
+// scanning stands in for the launcher: it records the project, lets the run
+// write, and scans with the plan it was given.
+func scanning(t *testing.T, write func(spec contained.Spec, project string)) func(spec contained.Spec, c *fakeChild) {
+	t.Helper()
+	return func(spec contained.Spec, c *fakeChild) {
+		require.NotNil(t, spec.Scan, "the launcher is asked to scan")
+		body, err := json.Marshal(spec.Scan)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), containedSecret, "and is given no value")
+		assert.NotContains(t, string(body), base64.StdEncoding.EncodeToString([]byte(containedSecret)))
+		before, err := redactor.TakeSnapshot(spec.Project)
+		require.NoError(t, err)
+		write(spec, spec.Project)
+		rep := redactor.LeadScan(*spec.Scan, before)
+		c.scan = &rep
+		c.finish(0)
+	}
+}
+
+func TestContainedRunFlagsASecretTheCallersScanFound(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = scanning(t, func(_ contained.Spec, project string) {
+		_ = os.WriteFile(filepath.Join(project, "dump.txt"), []byte("key="+containedSecret), 0o600)
+		_ = os.WriteFile(filepath.Join(project, "encoded.txt"), []byte(base64.StdEncoding.EncodeToString([]byte(containedSecret))), 0o600)
+		_ = os.WriteFile(filepath.Join(project, "clean.txt"), []byte("nothing here"), 0o600)
+	})
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.False(t, res.final.OK)
+	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+	assert.Contains(t, res.final.Error, "2 file(s)")
+	assert.Contains(t, res.final.Error, "dump.txt")
+	assert.NotContains(t, res.final.Error, "clean.txt")
+	leaks := w.events(audit.ActionContainedLeakSuspected)
+	require.Len(t, leaks, 1)
+	assert.NotContains(t, fmt.Sprint(leaks[0]), containedSecret)
+	assert.NotContains(t, res.stderr, "not scanned", "a scan that ran says nothing of the kind")
+}
+
+func TestContainedRunFlagsADecoyTheCallersScanFound(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = scanning(t, func(spec contained.Spec, project string) {
+		for _, kv := range spec.Env {
+			if name, value, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(name, "KEYLATCH_CANARY_") {
+				_ = os.WriteFile(filepath.Join(project, "decoy.txt"), []byte(value), 0o600)
+			}
+		}
+	})
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.False(t, res.final.OK)
+	assert.Contains(t, res.final.Error, "decoy.txt")
+}
+
+func TestContainedRunSaysWhenTheCallersScanCouldNotLook(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+		c.scan = &redactor.LeadReport{Unavailable: "open /p: permission denied"}
+		c.finish(0)
+	}
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.True(t, res.final.OK, "a project nothing could be read of is a warning, not a leak: %s", res.final.Error)
+	assert.Contains(t, res.stderr, "not scanned for the credential")
+	assert.Contains(t, res.stderr, "permission denied")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "unavailable", exited[0].Extra["leak_scan"])
+}
+
+// A scan that did not cover what the run wrote is what a hostile child can cause
+// by writing a great deal, so it is treated as the leak it may be hiding.
+func TestContainedRunTreatsAnIncompleteScanAsALeak(t *testing.T) {
+	for name, rep := range map[string]*redactor.LeadReport{
+		"a scan that stopped":  {Incomplete: true},
+		"no report":            nil,
+		"too many files named": {Unscanned: make([]string, redactor.MaxUnscanned+1)},
+		"too many hits":        {Hits: make([]redactor.LeadHit, 513)},
+		"too long a candidate": {Hits: []redactor.LeadHit{{Path: "a", Data: make([]byte, 1<<20)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, project := callerScanWorld(t)
+			w.launcher.script = func(_ contained.Spec, c *fakeChild) { c.scan = rep; c.finish(0) }
+			res := w.runRaw(w.scanRequest(project), nil)
+			assert.False(t, res.final.OK)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
+			exited := w.events(audit.ActionRunExited)
+			require.Len(t, exited, 1)
+			assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+			assert.Equal(t, "scan_incomplete", exited[0].Extra["reason"])
+		})
+	}
+}
+
+// What the scan held is confirmed before it is called short.
+func TestContainedRunConfirmsWhatAnIncompleteScanHeld(t *testing.T) {
+	w, project := callerScanWorld(t)
+	w.launcher.script = func(spec contained.Spec, c *fakeChild) {
+		before, _ := redactor.TakeSnapshot(spec.Project)
+		_ = os.WriteFile(filepath.Join(spec.Project, "dump.txt"), []byte(containedSecret), 0o600)
+		rep := redactor.LeadScan(*spec.Scan, before)
+		rep.Incomplete = true
+		c.scan = &rep
+		c.finish(0)
+	}
+	res := w.runRaw(w.scanRequest(project), nil)
+	assert.Contains(t, res.final.Error, "dump.txt", "the leak is reported, not only the shortfall")
+	exited := w.events(audit.ActionRunExited)
+	require.Len(t, exited, 1)
+	assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+}
+
+// A report is the launcher's word, and the launcher is a process of the user: a
+// candidate counts only where the plan says a value starts, so a report of
+// guesses is no oracle for the broker's values.
+func TestContainedRunConfirmsOnlyWhereTheValueStartsAndTheTagFits(t *testing.T) {
+	for name, hit := range map[string]redactor.LeadHit{
+		"the value inside the bytes, not at their start": {Path: "a.txt", Data: []byte("xx" + containedSecret)},
+		"a guess":                     {Path: "a.txt", Data: []byte("guess-0123456789abcdefghijklmnop")},
+		"the value after other bytes": {Path: "a.txt", Data: []byte("pre-" + containedSecret)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, project := callerScanWorld(t)
+			w.launcher.script = func(_ contained.Spec, c *fakeChild) {
+				c.scan = &redactor.LeadReport{Hits: []redactor.LeadHit{hit}}
+				c.finish(0)
+			}
+			res := w.runRaw(w.scanRequest(project), nil)
+			assert.True(t, res.final.OK, "nothing was confirmed: %s", res.final.Error)
+		})
+	}
 }

@@ -46,7 +46,7 @@ func TestFilterChildEnv_KeepsAllowedKeylatchVars(t *testing.T) {
 		"KEYLATCH_BACKEND=file",
 		"KEYLATCH_GATEWAY_TOKEN=tok123",
 		"KEYLATCH_GATEWAY_URL=http://127.0.0.1:7878",
-		"KEYLATCH_RUNTIME=gateway_typed",
+		"KEYLATCH_RUNTIME=gateway",
 		"PATH=/usr/bin",
 	}
 
@@ -64,7 +64,7 @@ func TestFilterChildEnv_KeepsAllowedKeylatchVars(t *testing.T) {
 		if e == "KEYLATCH_BACKEND=file" {
 			t.Error("FilterChildEnv kept KEYLATCH_BACKEND which was not in the keep list")
 		}
-		if e == "KEYLATCH_RUNTIME=gateway_typed" {
+		if e == "KEYLATCH_RUNTIME=gateway" {
 			t.Error("FilterChildEnv kept KEYLATCH_RUNTIME which was not in the keep list")
 		}
 	}
@@ -259,7 +259,7 @@ func TestEnvFilter_RetainsGatewayVarsInGatewayModes(t *testing.T) {
 	}
 
 	out := runtime.Filter(context.Background(), env, runtime.FilterOpts{
-		Mode:         runtime.RuntimeGatewayTyped,
+		Mode:         runtime.RuntimeGateway,
 		GatewayToken: "fresh-token",
 		GatewayURL:   "http://127.0.0.1:7878",
 	})
@@ -333,7 +333,7 @@ func TestCleanEnv_StripsAllExceptAllowlist(t *testing.T) {
 	}
 
 	out := runtime.Filter(context.Background(), env, runtime.FilterOpts{
-		Mode:     runtime.RuntimeGatewayTyped,
+		Mode:     runtime.RuntimeGateway,
 		CleanEnv: true,
 	})
 
@@ -363,7 +363,7 @@ func TestCleanEnv_ExtraExtendsAllowlist(t *testing.T) {
 	}
 
 	out := runtime.Filter(context.Background(), env, runtime.FilterOpts{
-		Mode:     runtime.RuntimeGatewaySDK,
+		Mode:     runtime.RuntimeGateway,
 		CleanEnv: true,
 		Extras:   []string{"MY_TOKEN", "DEBUG"},
 	})
@@ -388,7 +388,7 @@ func TestFilter_EmitsAuditEvents(t *testing.T) {
 	}
 
 	_ = runtime.Filter(ctx, env, runtime.FilterOpts{
-		Mode:     runtime.RuntimeGatewayTyped,
+		Mode:     runtime.RuntimeGateway,
 		CleanEnv: true,
 		Extras:   []string{},
 	})
@@ -427,7 +427,7 @@ func TestFilter_DoesNotModifyInput(t *testing.T) {
 	original := append([]string{}, parent...) // clone before call
 
 	_ = runtime.Filter(context.Background(), parent, runtime.FilterOpts{
-		Mode:         runtime.RuntimeGatewayTyped,
+		Mode:         runtime.RuntimeGateway,
 		GatewayToken: "fresh",
 		GatewayURL:   "http://127.0.0.1:7878",
 	})

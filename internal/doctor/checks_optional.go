@@ -8,13 +8,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
-	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/customsecret"
 	kexec "github.com/keylatch/keylatch/internal/exec"
@@ -105,140 +103,6 @@ func checkExternalSOPS(probe kexec.Probe) Check {
 	}
 }
 
-// checkACLKeychainUnlock verifies the keychain ACL is correctly configured.
-func checkACLKeychainUnlock() Check {
-	return func(ctx context.Context) Status {
-		if runtime.GOOS != "darwin" {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Detail:  "keychain ACL check: skipped (not macOS)",
-				Tags:    []string{"acl"},
-			}
-		}
-
-		keychainDB, err := keychain.DefaultDBPath()
-		if err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Warn:    true,
-				Detail:  fmt.Sprintf("keychain ACL check: cannot resolve home: %v", err),
-				Tags:    []string{"acl"},
-			}
-		}
-		if _, err := os.Stat(keychainDB); err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Detail:  "keychain ACL check: skipped (keychain not initialised)",
-				Tags:    []string{"acl"},
-			}
-		}
-
-		kb, err := keychain.Open(keychain.Options{})
-		if err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Warn:    true,
-				Detail:  fmt.Sprintf("keychain ACL: could not open keychain backend: %v", err),
-				Fix:     "Run `keylatch keychain-repair-acl` to repair the ACL (re-check with `keylatch keychain-init --verify-acl`).",
-				Tags:    []string{"acl"},
-			}
-		}
-
-		if err := kb.VerifyACL(ctx); err != nil {
-			return Status{
-				Name:    "acl.keychain_unlock",
-				Section: "providers",
-				OK:      true,
-				Warn:    true,
-				Detail:  fmt.Sprintf("keychain ACL: %v", err),
-				Fix:     "Run `keylatch keychain-repair-acl` to repair the ACL (re-check with `keylatch keychain-init --verify-acl`).",
-				Tags:    []string{"acl"},
-			}
-		}
-		return Status{
-			Name:    "acl.keychain_unlock",
-			Section: "providers",
-			OK:      true,
-			Detail:  "keychain ACL: ok",
-			Tags:    []string{"acl"},
-		}
-	}
-}
-
-// checkKeychainDBPermissions verifies the keychain-db file is not
-// world/group-readable. `security create-keychain` creates the file
-// using the process's umask-derived default permissions, which can be as
-// loose as 0644 depending on the caller's umask — the db is only
-// password-protected, not filesystem-protected, unless the file mode is
-// tightened. Informational tier (OK, no Warn): loose permissions do not fail
-// the whole doctor run, matching the pattern where an optional/repairable
-// condition is surfaced without being exit-code-blocking.
-func checkKeychainDBPermissions() Check {
-	return func(_ context.Context) Status {
-		const checkName = "keychain.db_permissions"
-		const section = "providers"
-
-		if runtime.GOOS != "darwin" {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  "keychain-db permissions check: skipped (not macOS)",
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		keychainDB, err := keychain.DefaultDBPath()
-		if err != nil {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  fmt.Sprintf("keychain-db permissions check: cannot resolve home: %v", err),
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		info, statErr := os.Stat(keychainDB)
-		if statErr != nil {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  "keychain-db permissions check: skipped (keychain not initialised)",
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			return Status{
-				Name:    checkName,
-				Section: section,
-				OK:      true,
-				Detail:  fmt.Sprintf("keychain-db permissions are %04o (expected 0600) — the file is readable by more than its owner", perm),
-				Fix:     fmt.Sprintf("chmod 600 %s", keychainDB),
-				Tags:    []string{"acl", "permissions"},
-			}
-		}
-
-		return Status{
-			Name:    checkName,
-			Section: section,
-			OK:      true,
-			Detail:  "keychain-db permissions: ok (0600)",
-			Tags:    []string{"acl", "permissions"},
-		}
-	}
-}
-
 // checkCustomSecrets lists custom secrets by name, hosts, injection kind and
 // source (stored or reference scheme). It never reads a value.
 func checkCustomSecrets(env llmcontext.Lookup) Check {
@@ -251,19 +115,13 @@ func checkCustomSecrets(env llmcontext.Lookup) Check {
 				Detail: fmt.Sprintf("custom secrets file unreadable: %v", err),
 				Fix:    "repair or remove " + paths.CustomSecrets(env), Tags: tags}
 		}
-		if len(secrets) == 0 {
+		pending, _ := customsecret.Pending(paths.CustomSecrets(env))
+		if len(secrets) == 0 && len(pending) == 0 {
 			return Status{Name: checkName, Section: "providers", OK: true, Detail: "no custom secrets", Tags: tags}
 		}
-		var parts, invalid, pending []string
+		var parts, invalid []string
 		for _, s := range secrets {
-			v := s.Shown()
-			parts = append(parts, fmt.Sprintf("%s [%s] (%s, %s, %s)", s.Name, s.State(), strings.Join(v.Hosts, ","), v.Kind(), v.Source()))
-			if !s.Active() || s.Proposed != nil {
-				pending = append(pending, s.Name)
-			}
-			if !s.Active() {
-				continue
-			}
+			parts = append(parts, fmt.Sprintf("%s (%s, %s, %s)", s.Name, strings.Join(s.Hosts, ","), s.Kind(), s.Source()))
 			if verr := s.Normalize(); verr != nil {
 				invalid = append(invalid, fmt.Sprintf("%s: %v", s.Name, verr))
 			}
@@ -272,13 +130,13 @@ func checkCustomSecrets(env llmcontext.Lookup) Check {
 			Detail: fmt.Sprintf("%d custom secret(s): %s", len(secrets), strings.Join(parts, "; "))}
 		if len(pending) > 0 {
 			st.Warn = true
-			st.Detail += " — awaiting owner approval, not served: " + strings.Join(pending, ", ")
-			st.Fix = "review with 'keylatch secret show <name>', then 'keylatch secret approve <name>' or 'reject <name>'"
+			st.Detail += " — dropped: an earlier release left these awaiting approval and they are no longer served: " + strings.Join(pending, ", ")
+			st.Fix = "add them again from your own terminal with 'keylatch connection add <name> --custom'"
 		}
 		if len(invalid) > 0 {
 			st.Warn = true
 			st.Detail += " — invalid and skipped by the gateway: " + strings.Join(invalid, "; ")
-			st.Fix = "keylatch secret rm <name>, then add it again"
+			st.Fix = "keylatch connection remove <name>, then add it again"
 		}
 		return st
 	}
@@ -310,7 +168,7 @@ func checkAgentGuard() Check {
 			OK:      true,
 			Warn:    true,
 			Detail:  "no agent exfiltration guard detected",
-			Fix:     "keylatch install-guard <agent>",
+			Fix:     "keylatch setup agent <agent>",
 			Tags:    []string{"guard"},
 		}
 	}
@@ -345,7 +203,7 @@ func checkNoConnections(env llmcontext.Lookup) Check {
 				Section: "providers",
 				OK:      true,
 				Detail:  "no connections configured yet (optional — not required for a healthy install)",
-				Fix:     "Run `keylatch setup` or `keylatch connect <provider>` to add your first connection.",
+				Fix:     "Run `keylatch setup` or `keylatch connection add <provider>` to add your first connection.",
 				Tags:    []string{"connections"},
 			}
 		}
@@ -361,7 +219,7 @@ func checkNoConnections(env llmcontext.Lookup) Check {
 
 // checkGatewayRunning reports whether the gateway is running.
 //
-// The gateway is an optional runtime feature (gateway_typed mode) —
+// The gateway is an optional runtime feature (gateway runtime) —
 // most installs never start it, so "gateway not running" no longer sets
 // Warn (which forced doctor's exit code to 1 on every normal install that
 // hasn't opted into the gateway). A stale PID file (process no longer
@@ -377,7 +235,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 				Section: "daemon",
 				OK:      true,
 				Detail:  "gateway is not running (gateway.pid not found; optional feature)",
-				Fix:     "Run `keylatch gateway up` to enable gateway_typed runtime mode.",
+				Fix:     "Run `keylatch gateway up` to enable the gateway runtime.",
 				Tags:    []string{"gateway"},
 			}
 		}
@@ -388,7 +246,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 				Section: "daemon",
 				OK:      true,
 				Detail:  "gateway is not running (empty gateway.pid; optional feature)",
-				Fix:     "Run `keylatch gateway up` to enable gateway_typed runtime mode.",
+				Fix:     "Run `keylatch gateway up` to enable the gateway runtime.",
 				Tags:    []string{"gateway"},
 			}
 		}
@@ -429,7 +287,7 @@ func checkGatewayRunning(env llmcontext.Lookup) Check {
 	}
 }
 
-// checkCosignInstalled is a soft check that surfaces `keylatch verify --self`.
+// checkCosignInstalled is a soft check that surfaces `cosign verify-blob` (see docs/verifying-releases.md).
 // §4.6: doctor reports whether cosign is available for binary verification.
 func checkCosignInstalled(probe kexec.Probe) Check {
 	return func(ctx context.Context) Status {
@@ -441,7 +299,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  fmt.Sprintf("error probing cosign: %v (optional)", err),
-				Fix:     "Install cosign and run: keylatch verify --self",
+				Fix:     "Install cosign, then verify the release with cosign verify-blob (docs/verifying-releases.md)",
 				Tags:    []string{"security", "cosign"},
 			}
 		}
@@ -452,7 +310,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  "cosign not found; binary signature cannot be verified",
-				Fix:     "Install cosign (https://docs.sigstore.dev/cosign/installation/) then run: keylatch verify --self",
+				Fix:     "Install cosign (https://docs.sigstore.dev/cosign/installation/) then verify the release with cosign verify-blob (docs/verifying-releases.md)",
 				Tags:    []string{"security", "cosign"},
 			}
 		}
@@ -461,7 +319,7 @@ func checkCosignInstalled(probe kexec.Probe) Check {
 			Name:    "binary.cosign_verify",
 			Section: "environment",
 			OK:      true,
-			Detail:  fmt.Sprintf("cosign_bin=%s version=%s — run 'keylatch verify --self' to verify this binary", p, ver),
+			Detail:  fmt.Sprintf("cosign_bin=%s version=%s — verify this binary with cosign verify-blob (docs/verifying-releases.md)", p, ver),
 			Tags:    []string{"security", "cosign"},
 		}
 	}
@@ -611,7 +469,7 @@ func checkBootstrapKeyring(env llmcontext.Lookup) Check {
 					Section: "environment",
 					OK:      false,
 					Detail:  fmt.Sprintf("keyring not found at %s — keylatch not bootstrapped", p),
-					Fix:     "Run `keylatch bootstrap` to initialise the keyring.",
+					Fix:     "Run `keylatch setup` to initialise the keyring.",
 					Tags:    []string{"bootstrap", "keyring"},
 				}
 			}
@@ -629,7 +487,7 @@ func checkBootstrapKeyring(env llmcontext.Lookup) Check {
 				Section: "environment",
 				OK:      false,
 				Detail:  fmt.Sprintf("keyring file is empty at %s", p),
-				Fix:     "Run `keylatch bootstrap` to reinitialise the keyring.",
+				Fix:     "Run `keylatch setup` to reinitialise the keyring.",
 				Tags:    []string{"bootstrap", "keyring"},
 			}
 		}
@@ -658,7 +516,7 @@ func checkBootstrapConfig(env llmcontext.Lookup) Check {
 					Section: "environment",
 					OK:      false,
 					Detail:  fmt.Sprintf("config not found at %s — keylatch not bootstrapped", p),
-					Fix:     "Run `keylatch bootstrap` to create the default configuration.",
+					Fix:     "Run `keylatch setup` to create the default configuration.",
 					Tags:    []string{"bootstrap", "config"},
 				}
 			}
@@ -677,7 +535,7 @@ func checkBootstrapConfig(env llmcontext.Lookup) Check {
 				Section: "environment",
 				OK:      false,
 				Detail:  fmt.Sprintf("config at %s is not valid JSON: %v", p, err),
-				Fix:     "Run `keylatch bootstrap` to recreate the default configuration.",
+				Fix:     "Run `keylatch setup` to recreate the default configuration.",
 				Tags:    []string{"bootstrap", "config"},
 			}
 		}
@@ -744,14 +602,14 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("environment", checkOperatingMode(env)),
 		plain("backends", checkBackendSelected(env)),
 		plain("backends", checkBackendTier(env)),
-		plain("backends", checkBackendKeychain(probe)),
+		plain("backends", checkBackendKeychain(env)),
+		plain("backends", checkKeychainLegacyDB()),
+		plain("backends", checkKeychainItems()),
+		plain("backends", checkKeychainVaultIdentity()),
 		plain("backends", checkBackendOP(env, probe)),
 		plain("backends", checkBackendOPAuth(env, probe, runner)),
 		plain("backends", checkBackendBW(env, probe)),
 		plain("backends", checkBackendBWSession(env, probe)),
-		plain("backends", checkBackendProtonPass(probe)),
-		plain("backends", checkBackendKeeper(probe)),
-		plain("backends", checkBackendLastPass(probe)),
 		dependent("backends", "backend.file", checkBackendFile(env), causeBootstrap),
 		dependent("backends", "backend.kek", checkPlaintextKEK(env), causeBootstrap),
 		plain("backends", checkBackendEnvCredentials(env)),
@@ -762,22 +620,17 @@ func gatherChecks(env llmcontext.Lookup, probe kexec.Probe, runner kexec.Command
 		plain("external", checkExternalOP(env, probe, runner)),
 		plain("external", checkExternalAWSSM(env, probe)),
 		plain("external", checkExternalHashiVault(env, probe)),
-		plain("providers", checkACLKeychainUnlock()),
-		plain("providers", checkKeychainDBPermissions()),
 		plain("environment", checkHostSandboxKeylatchExcluded(env)),
 		plain("environment", checkCosignInstalled(probe)),
 		// Soft checks.
 		plain("providers", checkNoConnections(env)),
 		plain("daemon", checkGatewayRunning(env)),
 		plain("providers", checkCustomSecrets(env)),
-		plain("daemon", checkKeyOperations(env)),
 		plain("daemon", checkRelay(exec.LookPath)),
 		// Plaintext retention after run.
 		plain("daemon", checkPlaintextRetention(env)),
-		// Integration-marker checks.
-		plain("environment", checkIntegrationMarkers()),
 	}
+	checks = append(checks, ptraceScopeChecks()...)
 	checks = append(checks, brokerChecks(env, runner, probeBroker)...)
-	checks = append(checks, syncChecks(env, probeSync)...)
 	return append(checks, serviceChecks(env, probeServices)...)
 }

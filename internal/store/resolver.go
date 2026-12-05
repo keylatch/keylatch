@@ -9,7 +9,7 @@
 //
 // Each scheme shells out to the appropriate CLI tool (op, aws, vault). The
 // implementations are intentionally thin stubs that shell out so they remain
-// testable via mock runners. Full native SDK integration is planned for v1.1.0.
+// testable via mock runners.
 //
 // Security invariants:
 //   - Plaintext bytes are returned to the caller, never written to disk.

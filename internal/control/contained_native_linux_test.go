@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 }
 
 // nativeWorld is a containedWorld whose launcher is the real sandbox, so the
-// daemon's whole D5 path runs: policy, values, namespaces, relay, redaction
+// daemon's whole contained path runs: policy, values, namespaces, relay, redaction
 // and the post-run scan. Only the egress socket is replaced, because a forwarder
 // in the sandbox needs a Unix socket.
 func nativeWorld(t *testing.T) *containedWorld {
@@ -68,10 +68,12 @@ test "${#STRIPE_SECRET_KEY}" -gt 20 && echo holds-the-value`
 
 func TestNativeContainedRunReportsFilesThatHoldTheValue(t *testing.T) {
 	w := nativeWorld(t)
-	script := `printf %s "$STRIPE_SECRET_KEY" | base64 > dump.b64; echo harmless > clean.txt`
+	// The child holds a placeholder and a decoy, never the value: a file that holds the decoy is the one worth reporting.
+	script := `printf %s "$KEYLATCH_CANARY_STRIPE" | base64 > dump.b64; printf %s "$STRIPE_SECRET_KEY" > placeholder.txt; echo harmless > clean.txt`
 	res := w.runRaw(w.request("sh", "-c", script), nil)
 	assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
 	assert.Contains(t, res.final.Error, "dump.b64")
+	assert.NotContains(t, res.final.Error, "placeholder.txt", "a placeholder is not a leak")
 	require.Len(t, w.events(audit.ActionContainedLeakSuspected), 1)
 	b, err := os.ReadFile(filepath.Join(w.project, "dump.b64"))
 	require.NoError(t, err)

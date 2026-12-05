@@ -109,7 +109,7 @@ func IssueServer(ca *x509.Certificate, caKey ed25519.PrivateKey, pub ed25519.Pub
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial.Add(serial, big.NewInt(2)),
-		Subject:      pkix.Name{CommonName: "keylatch machine listener"},
+		Subject:      pkix.Name{CommonName: "keylatch broker machine listener"},
 		NotBefore:    now.Add(-time.Minute).UTC(),
 		NotAfter:     notAfter.UTC(),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

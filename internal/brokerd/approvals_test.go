@@ -29,7 +29,7 @@ func TestApprovalHandlerCompletesWithClientConnected(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := paths.ApprovalsDir(p.env)
-	ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:D5", "app", "hash", "argv: [\"safe\"]", time.Minute)
+	ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:contained", "app", "hash", "argv: [\"safe\"]", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestApprovalDisconnectCancelsPromptWithoutSigning(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := paths.ApprovalsDir(p.env)
-	ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:D5", "app", "hash", "argv: [\"safe\"]", time.Minute)
+	ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:contained", "app", "hash", "argv: [\"safe\"]", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestBrokerApprovalSignsExactRequestForOneUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := paths.ApprovalsDir(p.env)
-	ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:D5", "app", "request-hash", "argv: [\"deploy\"]\nhosts: [\"example.test\"]\nTTL: 1m", time.Minute)
+	ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:contained", "app", "request-hash", "argv: [\"deploy\"]\nhosts: [\"example.test\"]\nTTL: 1m", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestBrokerApprovalFailureDoesNotSign(t *testing.T) {
 				t.Fatal(err)
 			}
 			dir := paths.ApprovalsDir(p.env)
-			ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:D5", "app", "hash", "argv: [\"safe\"]", time.Minute)
+			ar, err := approval.RequestNewPlan(t.Context(), dir, "agent", "run:contained", "app", "hash", "argv: [\"safe\"]", time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -239,7 +239,7 @@ func TestBrokerRunApproverConsumesDesktopDecision(t *testing.T) {
 	notified := make(chan string, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.srv.approver(p)(ctx, control.ApprovalRequest{Connection: "app", Tier: control.TierContained, Caller: control.KindAgent, Argv: []string{"deploy", "--dry-run"}, Hosts: []string{"example.test"}, TTL: time.Minute, Notify: func(token string) { notified <- token }})
+		_, err := h.srv.approver(p)(ctx, control.ApprovalRequest{Connection: "app", Runtime: "contained", Caller: control.KindAgent, Argv: []string{"deploy", "--dry-run"}, Hosts: []string{"example.test"}, TTL: time.Minute, Notify: func(token string) { notified <- token }})
 		done <- err
 	}()
 	select {

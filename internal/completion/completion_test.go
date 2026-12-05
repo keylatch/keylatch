@@ -25,7 +25,7 @@ func TestGenerate_Zsh(t *testing.T) {
 	assert.Equal(t, "#compdef keylatch", lines[0])
 	// Must mention known subcommands.
 	assert.Contains(t, out, "doctor")
-	assert.Contains(t, out, "bootstrap")
+	assert.Contains(t, out, "connection")
 	// Must not contain secret-like tokens.
 	assert.NotContains(t, out, "password")
 	assert.NotContains(t, out, "sk-")
@@ -94,8 +94,8 @@ func TestGenerate_Zsh_RuntimeSubcommands(t *testing.T) {
 	out, err := completion.Generate(completion.Zsh, root)
 	require.NoError(t, err)
 
-	assert.Contains(t, out, "runtime", "zsh completion should mention 'runtime' subcommand")
-	assert.Contains(t, out, "proxy", "zsh completion should mention 'proxy' subcommand")
+	assert.Contains(t, out, "policy", "zsh completion should mention the policy command")
+	assert.Contains(t, out, "gateway", "zsh completion should mention the gateway command")
 	for _, c := range root.Commands() {
 		assert.NotEqual(t, "sandbox", c.Name(), "the removed sandbox command must not exist")
 	}

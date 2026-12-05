@@ -63,7 +63,10 @@ func TestClaudeInstallMergesExistingHooks(t *testing.T) {
 
 	got := readJSON(t, settings)
 	assert.Equal(t, "dark", got["theme"])
-	assert.JSONEq(t, `{"allow": ["Bash(go test:*)"], "deny": ["Read(./secrets/**)"]}`, string(mustMarshal(t, got["permissions"])))
+	perms := got["permissions"].(map[string]any)
+	assert.Equal(t, []any{"Bash(go test:*)"}, perms["allow"])
+	assert.Contains(t, perms["deny"], "Read(./secrets/**)", "what the user had stays")
+	assert.Contains(t, perms["deny"], "Read(~/.keylatch/**)")
 	hooks := got["hooks"].(map[string]any)
 	assert.JSONEq(t, `[{"matcher": "Edit", "hooks": [{"type": "command", "command": "/usr/local/bin/format.sh"}]}]`, string(mustMarshal(t, hooks["PostToolUse"])))
 	pre := hooks["PreToolUse"].([]any)
@@ -108,7 +111,61 @@ func TestClaudeSandboxInstallAndUninstall(t *testing.T) {
 	box = readJSON(t, settings)["sandbox"].(map[string]any)
 	assert.Equal(t, []any{"/other.sock"}, box["network"].(map[string]any)["allowUnixSockets"])
 	assert.Equal(t, false, box["allowUnsandboxedCommands"])
-	assert.Contains(t, box["filesystem"].(map[string]any)["denyRead"], "~/.keylatch")
+	assert.NotContains(t, box["filesystem"].(map[string]any)["denyRead"], "~/.keylatch", "uninstall removes the denies it added")
+	assert.Contains(t, box["filesystem"].(map[string]any)["denyRead"], "~/.ssh")
+	assert.NoFileExists(t, settings+".keylatch.denies.json")
+}
+
+func TestClaudeDefaultInstallDeniesStateWithoutSandbox(t *testing.T) {
+	home, bin := claudeHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	writeFile(t, settings, `{"permissions":{"deny":["Read(~/.keylatch/**)"]},"sandbox":{"filesystem":{"denyRead":["~/.ssh","~/.keylatch"]}}}`)
+	d, _ := harness.Lookup("claude-code")
+	opts := guard.InstallOpts{KeylatchPath: bin}
+	_, err := guard.InstallHarness(d, installer.Options{Parts: installer.Parts{Guard: true}}, opts)
+	require.NoError(t, err)
+	got := readJSON(t, settings)
+	box := got["sandbox"].(map[string]any)
+	assert.NotContains(t, box, "enabled", "the default install leaves the sandbox off")
+	denyRead := box["filesystem"].(map[string]any)["denyRead"].([]any)
+	assert.Contains(t, denyRead, "~/.config/keylatch")
+	assert.Contains(t, got["permissions"].(map[string]any)["deny"], "Read(~/.config/keylatch/**)")
+
+	_, err = guard.UninstallHarness(d, installer.Options{Parts: installer.Parts{Guard: true}}, opts)
+	require.NoError(t, err)
+	got = readJSON(t, settings)
+	assert.Equal(t, []any{"~/.ssh", "~/.keylatch"}, got["sandbox"].(map[string]any)["filesystem"].(map[string]any)["denyRead"], "what the user had stays")
+	assert.Equal(t, []any{"Read(~/.keylatch/**)"}, got["permissions"].(map[string]any)["deny"])
+}
+
+func TestClaudeUninstallWithoutOrWithCorruptRecordRemovesNothing(t *testing.T) {
+	for _, record := range []string{"", "not json"} {
+		home, bin := claudeHome(t)
+		settings := filepath.Join(home, ".claude", "settings.json")
+		d, _ := harness.Lookup("claude-code")
+		o := installer.Options{Parts: installer.Parts{Guard: true}}
+		opts := guard.InstallOpts{KeylatchPath: bin}
+		_, err := guard.InstallHarness(d, o, opts)
+		require.NoError(t, err)
+		if record == "" {
+			require.NoError(t, os.Remove(settings+".keylatch.denies.json"))
+		} else {
+			writeFile(t, settings+".keylatch.denies.json", record)
+		}
+		_, err = guard.UninstallHarness(d, o, opts)
+		require.NoError(t, err)
+		got := readJSON(t, settings)
+		assert.Contains(t, got["sandbox"].(map[string]any)["filesystem"].(map[string]any)["denyRead"], "~/.keylatch", record)
+		assert.NotContains(t, got, "hooks")
+	}
+}
+
+func TestClaudeDryRunInstallWritesNoRecord(t *testing.T) {
+	home, bin := claudeHome(t)
+	d, _ := harness.Lookup("claude-code")
+	_, err := guard.InstallHarness(d, installer.Options{Parts: installer.Parts{Guard: true}}, guard.InstallOpts{KeylatchPath: bin, DryRun: true})
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(home, ".claude", "settings.json.keylatch.denies.json"))
 }
 
 func TestClaudeInstallIdempotent(t *testing.T) {
@@ -174,11 +231,11 @@ func TestClaudeUpgradeRefreshesBinaryPathMatcherAndTimeout(t *testing.T) {
  {"matcher":"Bash","hooks":[{"type":"command","command":"\"/old/place/keylatch\" guard hook --harness claude-code","timeout":2}]}
 ]}}`)
 
-	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin})
+	_, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin})
 	require.NoError(t, err)
-	assert.False(t, changes[0].Changed, "without --upgrade an installed entry is left as it is")
+	assert.Contains(t, string(mustMarshal(t, readJSON(t, settings)["hooks"])), "/old/place/keylatch", "without --upgrade an installed entry is left as it is")
 
-	changes, err = guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
+	changes, err := guard.InstallClaudeCode(guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
 	require.NoError(t, err)
 	assert.True(t, changes[0].Changed)
 	pre := readJSON(t, settings)["hooks"].(map[string]any)["PreToolUse"].([]any)
@@ -328,4 +385,109 @@ func TestClaudeUninstallRemovesGuardFromEveryConfigDir(t *testing.T) {
 	_, removed, err = guard.Uninstall(guard.AgentClaudeCode, guard.InstallOpts{})
 	require.NoError(t, err)
 	assert.False(t, removed)
+}
+
+func denyRead(t *testing.T, path string) []any {
+	t.Helper()
+	return readJSON(t, path)["sandbox"].(map[string]any)["filesystem"].(map[string]any)["denyRead"].([]any)
+}
+
+func TestClaudeSecondInstallMergesRecordAndRemovedEntryIsHarmless(t *testing.T) {
+	home, bin := claudeHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	d, _ := harness.Lookup("claude-code")
+	o := installer.Options{Parts: installer.Parts{Guard: true}}
+	opts := guard.InstallOpts{KeylatchPath: bin}
+	_, err := guard.InstallHarness(d, o, opts)
+	require.NoError(t, err)
+	first, err := os.ReadFile(settings + ".keylatch.denies.json")
+	require.NoError(t, err)
+
+	// The user removes one recorded entry, then installs again: it comes back and is recorded once.
+	got := readJSON(t, settings)
+	sb := got["sandbox"].(map[string]any)["filesystem"].(map[string]any)
+	sb["denyRead"] = sb["denyRead"].([]any)[1:]
+	writeFile(t, settings, string(mustMarshal(t, got)))
+	_, err = guard.InstallHarness(d, o, opts)
+	require.NoError(t, err)
+	second, err := os.ReadFile(settings + ".keylatch.denies.json")
+	require.NoError(t, err)
+	assert.JSONEq(t, string(first), string(second))
+
+	// The user removes an entry for good: uninstall still works and cleans up.
+	got = readJSON(t, settings)
+	sb = got["sandbox"].(map[string]any)["filesystem"].(map[string]any)
+	sb["denyRead"] = sb["denyRead"].([]any)[1:]
+	writeFile(t, settings, string(mustMarshal(t, got)))
+	_, err = guard.UninstallHarness(d, o, opts)
+	require.NoError(t, err)
+	assert.NoFileExists(t, settings+".keylatch.denies.json")
+	assert.NotContains(t, readJSON(t, settings), "permissions")
+}
+
+func TestClaudeCorruptRecordIsNeverOverwritten(t *testing.T) {
+	home, bin := claudeHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	writeFile(t, settings, `{"theme":"dark"}`)
+	writeFile(t, settings+".keylatch.denies.json", "garbage")
+	d, _ := harness.Lookup("claude-code")
+	_, err := guard.InstallHarness(d, installer.Options{Parts: installer.Parts{Guard: true}}, guard.InstallOpts{KeylatchPath: bin})
+	require.NoError(t, err)
+	assert.NotContains(t, readJSON(t, settings), "sandbox", "no denies are added next to a record that cannot be read")
+	data, err := os.ReadFile(settings + ".keylatch.denies.json")
+	require.NoError(t, err)
+	assert.Equal(t, "garbage", string(data))
+}
+
+func TestClaudeOrphanRecordIsRemovedOnUninstall(t *testing.T) {
+	home, bin := claudeHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	writeFile(t, settings+".keylatch.denies.json", `{"denyRead":["~/.keylatch"]}`)
+	d, _ := harness.Lookup("claude-code")
+	_, err := guard.UninstallHarness(d, installer.Options{Parts: installer.Parts{Guard: true}}, guard.InstallOpts{KeylatchPath: bin})
+	require.NoError(t, err)
+	assert.NoFileExists(t, settings+".keylatch.denies.json")
+}
+
+func TestClaudeUpgradeClaimsIdenticalExistingEntries(t *testing.T) {
+	home, bin := claudeHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	writeFile(t, settings, `{"sandbox":{"enabled":true,"filesystem":{"denyRead":["~/.keylatch","~/.ssh"]}}}`)
+	d, _ := harness.Lookup("claude-code")
+	o := installer.Options{Parts: installer.Parts{Guard: true}}
+	_, err := guard.InstallHarness(d, o, guard.InstallOpts{KeylatchPath: bin})
+	require.NoError(t, err)
+	rec, err := os.ReadFile(settings + ".keylatch.denies.json")
+	require.NoError(t, err)
+	assert.NotContains(t, string(rec), `"~/.keylatch"`, "a plain install does not claim the user's entry")
+
+	_, err = guard.InstallHarness(d, o, guard.InstallOpts{KeylatchPath: bin, Upgrade: true})
+	require.NoError(t, err)
+	rec, err = os.ReadFile(settings + ".keylatch.denies.json")
+	require.NoError(t, err)
+	assert.Contains(t, string(rec), `"~/.keylatch"`)
+	_, err = guard.UninstallHarness(d, o, guard.InstallOpts{KeylatchPath: bin})
+	require.NoError(t, err)
+	assert.Equal(t, []any{"~/.ssh"}, denyRead(t, settings))
+	assert.Equal(t, true, readJSON(t, settings)["sandbox"].(map[string]any)["enabled"], "the user's sandbox setting stays")
+}
+
+func TestClaudeMultipleConfigDirsEachGetTheirOwnRecord(t *testing.T) {
+	home, bin := claudeHome(t)
+	extra := filepath.Join(t.TempDir(), "other-claude")
+	d, _ := harness.Lookup("claude-code")
+	o := installer.Options{Parts: installer.Parts{Guard: true}}
+	opts := guard.InstallOpts{KeylatchPath: bin, ConfigDirs: []string{extra}}
+	_, err := guard.InstallHarness(d, o, opts)
+	require.NoError(t, err)
+	for _, s := range []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(extra, "settings.json")} {
+		assert.Contains(t, denyRead(t, s), "~/.keylatch")
+		assert.FileExists(t, s+".keylatch.denies.json")
+	}
+	_, err = guard.UninstallHarness(d, o, opts)
+	require.NoError(t, err)
+	for _, s := range []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(extra, "settings.json")} {
+		assert.NotContains(t, readJSON(t, s), "permissions")
+		assert.NoFileExists(t, s+".keylatch.denies.json")
+	}
 }

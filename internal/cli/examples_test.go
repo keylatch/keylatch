@@ -13,7 +13,6 @@ import (
 	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/policy/connpolicy"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
-	keysync "github.com/keylatch/keylatch/internal/sync"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,18 +29,6 @@ func TestExamplesValidate(t *testing.T) {
 	for _, path := range configs {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			_, err := config.Load(path)
-			assert.NoError(t, err)
-		})
-	}
-
-	syncManifests, err := filepath.Glob(filepath.Join(root, "examples", "*.sync.yaml"))
-	require.NoError(t, err)
-	require.NotEmpty(t, syncManifests)
-	for _, path := range syncManifests {
-		t.Run(filepath.Base(path), func(t *testing.T) {
-			data, err := os.ReadFile(path) //nolint:gosec // G304: repository examples
-			require.NoError(t, err)
-			_, err = keysync.Parse(data, nil)
 			assert.NoError(t, err)
 		})
 	}
@@ -81,16 +68,16 @@ func TestExamplePolicyDocumentsDecideThroughEnforce(t *testing.T) {
 	decide := func(connection string, kind callerkind.Kind, runtime, unit string) enforce.Decision {
 		return e.Decide(context.Background(), enforce.Request{Connection: connection, Caller: kind, Runtime: runtime, Unit: unit})
 	}
-	assert.True(t, decide("openrouter", callerkind.Agent, "gateway_typed", "").Allow)
+	assert.True(t, decide("openrouter", callerkind.Agent, "gateway", "").Allow)
 	assert.False(t, decide("openrouter", callerkind.Agent, "minted", "").Allow, "an agent gets the gateway runtimes only")
-	assert.False(t, decide("openrouter", callerkind.Host, "gateway_typed", "").Allow)
+	assert.False(t, decide("openrouter", callerkind.Host, "gateway", "").Allow)
 	assert.True(t, decide("stripe", callerkind.Human, "", "").Allow)
-	assert.False(t, decide("stripe", callerkind.Agent, "gateway_typed", "").Allow)
-	assert.True(t, decide("vercel", callerkind.Service, "gateway_typed", "deploy.service").Allow)
-	assert.False(t, decide("vercel", callerkind.Service, "gateway_typed", "other.service").Allow)
+	assert.False(t, decide("stripe", callerkind.Agent, "gateway", "").Allow)
+	assert.True(t, decide("vercel", callerkind.Service, "gateway", "deploy.service").Allow)
+	assert.False(t, decide("vercel", callerkind.Service, "gateway", "other.service").Allow)
 	assert.False(t, decide("vercel", callerkind.Human, "", "").Allow)
 	assert.True(t, decide("anything-else", callerkind.Human, "", "").Allow, "the fallback lets a human use any connection")
-	assert.False(t, decide("anything-else", callerkind.Agent, "gateway_typed", "").Allow)
+	assert.False(t, decide("anything-else", callerkind.Agent, "gateway", "").Allow)
 }
 
 // TestReadmeBackendTable keeps the README backend table identical to the

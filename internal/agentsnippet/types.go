@@ -1,7 +1,7 @@
 // Package agentsnippet generates the copy-paste agent instruction prose, MCP
 // config JSON, and per-agent profile snippets. It is consumed by the UI
-// first-run step, the `keylatch agent snippet` CLI command, and the
-// `keylatch agent setup` installer.
+// first-run step, the `keylatch setup agent` CLI command, and the
+// `keylatch setup agent` installer.
 package agentsnippet
 
 import "os"

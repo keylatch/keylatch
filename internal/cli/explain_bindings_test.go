@@ -3,9 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,9 +11,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/explain"
 	"github.com/keylatch/keylatch/internal/llmcontext"
-	"github.com/keylatch/keylatch/internal/policy"
 	"github.com/keylatch/keylatch/internal/registry"
-	"github.com/keylatch/keylatch/internal/testutil"
 )
 
 func withCustomBinding(t *testing.T, known map[string]registry.CustomBinding) {
@@ -66,59 +62,13 @@ func TestResolveConnectionReadsHostsAndSlotsFromBindings(t *testing.T) {
 	assert.False(t, resolveConnection(ctx, "Not A Name").Known, "an invalid custom name never reaches the store")
 }
 
-func TestExplainRunReportsACustomConnectionAndAMissingBinding(t *testing.T) {
-	testutil.ClearLLMSessionEnv(t)
-	withCustomBinding(t, map[string]registry.CustomBinding{"billing-internal": billingBinding()})
-	path := filepath.Join(t.TempDir(), "policy.json")
-	require.NoError(t, policy.Save(path, policy.Policy{SchemaVersion: 1, Mode: policy.ModeEnforcing, DefaultDeny: false}))
-	t.Setenv("KEYLATCH_POLICY_PATH", path)
-
-	run := func(connection string) explain.Report {
-		root := NewRootCommand()
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&bytes.Buffer{})
-		root.SetArgs([]string{"explain", "--json", "run", "--actor", "human-shell", connection, "--", "node", "sync.js"})
-		require.NoError(t, root.Execute())
-		var rep explain.Report
-		require.NoError(t, json.Unmarshal(out.Bytes(), &rep))
-		return rep
-	}
-
-	rep := run("billing-internal")
-	require.NotNil(t, rep.Binding)
-	assert.Equal(t, explain.BindingCustom, rep.Binding.Source)
-	assert.Equal(t, []string{"api.billing.example:443"}, rep.Hosts)
-
-	// A provider whose template declares no bindings cannot be served at D3.
-	require.NoError(t, registry.InitFromConfig(context.Background(), llmcontext.DefaultLookup))
-	unbound := ""
-	for _, tmpl := range registry.List() {
-		if _, ok := tmpl.Binding(); !ok && len(tmpl.RuntimeSupport.Supported) > 0 {
-			unbound = tmpl.Provider
-			break
-		}
-	}
-	require.NotEmpty(t, unbound, "the catalog has a provider without bindings")
-	rep = run(unbound)
-	assert.Nil(t, rep.Binding)
-	var d3 explain.Rejected
-	for _, r := range rep.Rejected {
-		if r.Tier == "D3" {
-			d3 = r
-		}
-	}
-	assert.Equal(t, "no_binding", d3.Code)
-	assert.Contains(t, d3.Fix, "keylatch connect "+unbound+" --provider custom --host")
-}
-
 func TestWriteRunTextShowsTheBindingAndTheFix(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, writeRunText(&out, explain.Report{
 		Decision: "deny", ChildLocation: "none", Containment: explain.Containment{Verdict: "not_applicable"},
 		Binding:  &explain.BindingInfo{Source: "custom", Slots: []explain.SlotInfo{{Field: "token"}}},
-		Rejected: []explain.Rejected{{Tier: "D3", TierName: "placeholder_substitution", Why: "no_binding: x", Code: "no_binding", Fix: "keylatch connect x --provider custom"}},
+		Rejected: []explain.Rejected{{Runtime: "placeholder", Why: "no_binding: x", Code: "no_binding", Fix: "keylatch connection add x --provider custom"}},
 	}))
 	assert.Contains(t, out.String(), "binding:      custom, 1 slot(s)")
-	assert.Contains(t, out.String(), "fix: keylatch connect x --provider custom")
+	assert.Contains(t, out.String(), "fix: keylatch connection add x --provider custom")
 }

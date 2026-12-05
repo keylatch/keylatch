@@ -18,38 +18,47 @@ func newDopplerTestServer(secrets map[string]string) *httptest.Server {
 	mux := http.NewServeMux()
 
 	// GET /v3/configs/config/secret — single secret
+	// DELETE /v3/configs/config/secret — delete one secret by name
 	mux.HandleFunc("/v3/configs/config/secret", func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("name")
+		val, ok := secrets[name]
+		switch r.Method {
+		case http.MethodGet:
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"value": map[string]string{"raw": val}})
+		case http.MethodDelete:
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			delete(secrets, name)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	})
+
+	// GET /v3/configs/config/secrets/names — names only, in no fixed order
+	mux.HandleFunc("/v3/configs/config/secrets/names", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		name := r.URL.Query().Get("name")
-		val, ok := secrets[name]
-		if !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		resp := map[string]interface{}{
-			"value": map[string]string{"raw": val},
+		names := make([]string, 0, len(secrets))
+		for name := range secrets {
+			names = append(names, name)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"names": names})
 	})
 
-	// GET /v3/configs/config/secrets — list all
 	// POST /v3/configs/config/secrets — set
-	// DELETE /v3/configs/config/secrets — delete
 	mux.HandleFunc("/v3/configs/config/secrets", func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
-		case http.MethodGet:
-			list := make(map[string]map[string]string)
-			for name, val := range secrets {
-				list[name] = map[string]string{"raw": val}
-			}
-			resp := map[string]interface{}{"secrets": list}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(resp)
-
 		case http.MethodPost:
 			var payload struct {
 				Secrets map[string]string `json:"secrets"`
@@ -63,19 +72,6 @@ func newDopplerTestServer(secrets map[string]string) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusOK)
 			_ = json.NewEncoder(w).Encode(map[string]bool{"success": true})
-
-		case http.MethodDelete:
-			var payload struct {
-				Secrets []string `json:"secrets"`
-			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			for _, k := range payload.Secrets {
-				delete(secrets, k)
-			}
-			w.WriteHeader(http.StatusOK)
 
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -140,7 +136,26 @@ func TestDopplerList(t *testing.T) {
 
 	entries, err := b.List(context.Background(), "")
 	require.NoError(t, err)
-	assert.Len(t, entries, 2)
+	require.Len(t, entries, 2)
+	assert.Equal(t, []string{"KEY1", "KEY2"}, []string{entries[0].Path, entries[1].Path})
+}
+
+func TestDopplerListIsSorted(t *testing.T) {
+	srv := newDopplerTestServer(map[string]string{"C": "1", "A": "2", "D": "3", "B": "4", "E": "5"})
+	defer srv.Close()
+
+	b, err := doppler.Open(doppler.Options{Token: "dp.st.test", Project: "p", Config: "c", BaseURL: srv.URL, HTTPClient: srv.Client()})
+	require.NoError(t, err)
+
+	for range 5 {
+		entries, err := b.List(context.Background(), "")
+		require.NoError(t, err)
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Path)
+		}
+		assert.Equal(t, []string{"A", "B", "C", "D", "E"}, got)
+	}
 }
 
 func TestDopplerCapabilities(t *testing.T) {

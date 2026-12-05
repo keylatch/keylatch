@@ -18,6 +18,8 @@ type AWSConfig struct {
 	AccessKey   string `mapstructure:"access_key_id"`
 	SecretKey   string `mapstructure:"secret_access_key"`
 	ForceDelete string `mapstructure:"force_delete"` // "true"/"false"; was bool
+	Endpoint    string `mapstructure:"endpoint"`
+	Ambient     string `mapstructure:"ambient_credentials"` // set from backends.awssm.ambient_credentials
 }
 
 func init() {
@@ -48,5 +50,7 @@ func awsSMFactory(ctx context.Context, cfg backend.BackendConfig) (backend.Backe
 		AccessKey:   typed.AccessKey,
 		SecretKey:   typed.SecretKey,
 		ForceDelete: forceDelete,
+		Endpoint:    typed.Endpoint,
+		Ambient:     typed.Ambient == "true",
 	})
 }

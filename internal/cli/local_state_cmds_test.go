@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,11 +30,27 @@ func TestModes_AllAvailableExitsZero(t *testing.T) {
 	cdFakeBwrap(t)
 	gwPID := filepath.Join(dir, "gateway.pid")
 	t.Setenv("KEYLATCH_GATEWAY_PID", gwPID)
-	for _, p := range []string{gwPID, proxyPIDPathFromDir(dir)} {
-		if err := gateway.WritePID(p, os.Getpid()); err != nil {
-			t.Fatal(err)
-		}
+	if err := gateway.WritePID(gwPID, os.Getpid()); err != nil {
+		t.Fatal(err)
 	}
+	// A daemon answers on the control socket: the placeholder, adapter and
+	// contained runtimes are served by it.
+	sock := filepath.Join(t.TempDir(), "d.sock")
+	t.Setenv("KEYLATCH_SOCKET", sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Skipf("unix sockets unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
 
 	r := cdExec(t, newModesCmd(), nil, "--json")
 	if r.e != nil {
@@ -46,6 +63,12 @@ func TestModes_AllAvailableExitsZero(t *testing.T) {
 		t.Fatalf("json: %v %q", err, r.out)
 	}
 	for _, m := range doc.Modes {
+		if m.Name == mintedMode {
+			if m.Available {
+				t.Fatalf("minted is never served with --runtime minted: %+v", m)
+			}
+			continue
+		}
 		if !m.Available || m.Reason != "" && !strings.HasPrefix(m.Reason, "bwrap found") || m.Fix != "" {
 			t.Fatalf("mode %+v should be available with no fix", m)
 		}

@@ -65,8 +65,8 @@ func TestRunForwardsBytesBothWays(t *testing.T) {
 	if err := Run(env(map[string]string{SocketEnv: path}), strings.NewReader(`{"op":"exec"}`+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
-	if req := <-got; req != `{"op":"exec"}`+"\n" {
-		t.Errorf("daemon received %q", req)
+	if req, want := <-got, string(stampRequest([]byte(`{"op":"exec"}`+"\n"))); req != want {
+		t.Errorf("daemon received %q, want %q", req, want)
 	}
 	if out.String() != "reply\n" {
 		t.Errorf("caller received %q", out.String())

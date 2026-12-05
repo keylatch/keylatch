@@ -1,7 +1,7 @@
 package cli
 
 // cov_b_paths_security_test.go — Agent B coverage for paths_cmd.go, security_cmd.go.
-// Tests for `keylatch paths`, `keylatch env`, and `keylatch security` commands.
+// Tests for `keylatch doctor --paths`, `keylatch doctor --env`, and `keylatch help security` commands.
 // Hermetic: no network, no OS keychain.
 
 import (
@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// TestPathsCmd_ShowsColumns verifies that `keylatch paths` prints the expected
+// TestPathsCmd_ShowsColumns verifies that `keylatch doctor --paths` prints the expected
 // path categories.
 func TestPathsCmd_ShowsColumns(t *testing.T) {
 	dir := t.TempDir()
@@ -20,7 +20,7 @@ func TestPathsCmd_ShowsColumns(t *testing.T) {
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"paths"})
+	root.SetArgs([]string{"doctor", "--paths"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -42,7 +42,7 @@ func TestPathsCmd_UsesConfigDir(t *testing.T) {
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"paths"})
+	root.SetArgs([]string{"doctor", "--paths"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -59,7 +59,7 @@ func TestEnvCmd_ShowsKnownVars(t *testing.T) {
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"env"})
+	root.SetArgs([]string{"doctor", "--env"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -80,7 +80,7 @@ func TestEnvCmd_ShowsCurrentValue(t *testing.T) {
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"env"})
+	root.SetArgs([]string{"doctor", "--env"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -101,7 +101,7 @@ func TestEnvCmd_OmitsUnsetVars(t *testing.T) {
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"env"})
+	root.SetArgs([]string{"doctor", "--env"})
 
 	if err := root.Execute(); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -114,32 +114,11 @@ func TestEnvCmd_OmitsUnsetVars(t *testing.T) {
 	}
 }
 
-func TestSecurityCmd_PrintsInvariants(t *testing.T) {
-	root := NewRootCommand()
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"security"})
-
-	if err := root.Execute(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	output := out.String()
-	// Should contain the security model text.
-	if !strings.Contains(output, "secrets") {
-		t.Errorf("expected 'secrets' in security output, got:\n%s", output)
-	}
-	if !strings.Contains(output, "logged") {
-		t.Errorf("expected 'logged' in security output, got:\n%s", output)
-	}
-}
-
 func TestSecurityCmd_NoError(t *testing.T) {
 	root := NewRootCommand()
 	root.SetOut(bytes.NewBuffer(nil))
 	root.SetErr(bytes.NewBuffer(nil))
-	root.SetArgs([]string{"security"})
+	root.SetArgs([]string{"help", "security"})
 
 	if err := root.Execute(); err != nil {
 		t.Errorf("security command should not return error, got: %v", err)

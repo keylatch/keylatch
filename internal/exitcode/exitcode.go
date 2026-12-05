@@ -22,7 +22,7 @@ const (
 	// RuntimeNotAvailable is returned when a runtime mode is removed or unavailable.
 	RuntimeNotAvailable = 5 // alias for OperationFailed; distinct semantic use
 
-	// BootstrapMissing is returned when keylatch bootstrap has not been run.
+	// BootstrapMissing is returned when keylatch setup has not been run.
 	BootstrapMissing = 7
 
 	// InsecureArgv is returned when a sensitive value is passed via argv (shell history leak).

@@ -2,6 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import App from './App'
+import { DesktopStatus } from './pages/DesktopStatus'
+import { isBundledStartPage } from './lib/desktopShell'
 import { applyTheme, getStoredTheme } from './stores/theme'
 
 // Apply persisted theme before first render to avoid flash of wrong theme.
@@ -14,6 +16,6 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <App />
+    {isBundledStartPage() ? <DesktopStatus /> : <App />}
   </StrictMode>
 )

@@ -66,6 +66,9 @@ func resolveSettings(name string, cfg config.Config, env llmcontext.Lookup) (map
 	}
 	id := config.BackendID(name)
 	bc := cfg.Backends[id]
+	if bc.AmbientCredentials {
+		s["ambient_credentials"] = "true"
+	}
 
 	switch {
 	case bc.CredentialRef != "":
@@ -74,6 +77,7 @@ func resolveSettings(name string, cfg config.Config, env llmcontext.Lookup) (map
 			return nil, fmt.Errorf("backend %s: open the KEK for credential_ref %q: %w", id, bc.CredentialRef, err)
 		}
 		fields, err := credref.Load(env, k, bc.CredentialRef)
+		kek.ZeroKEK(k)
 		if err != nil {
 			return nil, fmt.Errorf("backend %s: %w", id, err)
 		}
@@ -102,7 +106,7 @@ func resolveSettings(name string, cfg config.Config, env llmcontext.Lookup) (map
 			}
 		}
 		if len(present) > 0 {
-			return nil, fmt.Errorf("%w: %s. Store them with 'keylatch backend login %s' and set backends.%s.credential_ref, or set backends.%s.allow_env_credentials to true",
+			return nil, fmt.Errorf("%w: %s. Store them with 'keylatch setup vault %s' and set backends.%s.credential_ref, or set backends.%s.allow_env_credentials to true",
 				ErrEnvCredentials, strings.Join(present, ", "), id, id, id)
 		}
 	}

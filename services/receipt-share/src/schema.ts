@@ -2,7 +2,7 @@
 // No credential values, no key material, no paths.
 export interface SanitisedReceipt {
   timestamp: string;        // ISO-8601
-  runtime_mode: string;     // e.g. "gateway_typed"
+  runtime_mode: string;     // e.g. "gateway"
   exit_code_class: string;  // "success" | "failure" | "error"
   provider_name: string;    // e.g. "openai"
   agent_name: string;       // e.g. "claude"

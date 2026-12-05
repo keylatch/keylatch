@@ -44,6 +44,9 @@ func (l *Logger) appendEvent(e Event) error {
 	if err := l.rotate(); err != nil {
 		l.nextRotate = time.Now().Add(rotateRetryInterval)
 		slog.Warn("audit log rotation failed; writing to the current file", "path", l.path, "error", err)
+		if l.failed != nil {
+			return l.failed
+		}
 		if l.file == nil {
 			return err
 		}
@@ -55,6 +58,9 @@ func (l *Logger) appendEvent(e Event) error {
 func (l *Logger) ensureFile() error {
 	if l.closed {
 		return ErrLogClosed
+	}
+	if l.failed != nil {
+		return l.failed
 	}
 	if l.file != nil {
 		return nil
@@ -129,29 +135,20 @@ func (l *Logger) writeEvent(e Event) error {
 	lineBytes := []byte(line)
 	lineForMAC := lineBytes[:len(lineBytes)-1] // exclude trailing newline
 
-	// Step 7: single Write call.
+	// Step 7: single Write call. The fsync is left to the syncer; a failed
+	// write may leave a partial line, so it ends the logger's use.
 	if _, err := l.file.Write(lineBytes); err != nil {
-		return fmt.Errorf("audit: write line: %w", err)
+		l.fail("write", err)
+		return l.failed
 	}
+	l.markWritten()
 
-	// Step 8: fsync before returning. Rollback seq/prevHMAC on failure.
-	var fsyncErr error
-	if l.fsyncFailHook != nil {
-		fsyncErr = l.fsyncFailHook()
-	} else {
-		fsyncErr = l.file.Sync()
-	}
-	if fsyncErr != nil {
-		// Rollback: do not advance chain state.
-		return ErrAuditFsyncFailed
-	}
-
-	// Step 9: update chain MAC state.
+	// Step 8: update chain MAC state.
 	l.seq = seq
 	l.prevHMAC = audithmac.Of(l.chainMACKey, lineForMAC)
 	l.anchorIfDue(e.Timestamp)
 
-	// Step 10: export to SIEM if registered.
+	// Step 9: export to SIEM if registered.
 	activeExporterOnce.Lock()
 	exp := activeExporter
 	activeExporterOnce.Unlock()
@@ -170,9 +167,11 @@ func (l *Logger) seedChainState() error {
 		return err
 	}
 	if info.Size() == 0 {
-		// Empty file — fresh start.
+		// Empty file: a fresh start, or a prune removed every line and the
+		// chain continues from its checkpoint.
 		l.seq = 0
 		l.prevHMAC = ""
+		l.seedFromCheckpoint()
 		return nil
 	}
 
@@ -344,7 +343,10 @@ func (l *Logger) rotate() error {
 	}
 	prevHMACForNewFile := l.prevHMAC
 
-	_ = l.file.Sync()
+	// The rotated file must be fully on disk before it is renamed.
+	if err := l.syncNow(); err != nil {
+		return err
+	}
 	_ = l.file.Close()
 	l.file = nil
 
@@ -354,10 +356,15 @@ func (l *Logger) rotate() error {
 	if err := os.Rename(l.path, rotated); err != nil {
 		return l.keepCurrent(fmt.Errorf("audit: rotate rename: %w", err))
 	}
+	if err := moveCheckpoint(l.path, rotated); err != nil {
+		_ = os.Rename(rotated, l.path)
+		return l.keepCurrent(err)
+	}
 
 	f, err := l.openFile(l.path)
 	if err != nil {
 		// Put the full file back so events keep chaining onto it.
+		_ = moveCheckpoint(rotated, l.path)
 		if rerr := os.Rename(rotated, l.path); rerr != nil {
 			return fmt.Errorf("%w: open new log after rotate: %v; restore %s: %v", ErrUnavailable, err, rotated, rerr)
 		}
@@ -398,7 +405,7 @@ func RetireLog(path string, retain int) error {
 	if err := os.Rename(path, rotatedName(path, 1)); err != nil {
 		return fmt.Errorf("audit: retire log: %w", err)
 	}
-	return nil
+	return moveCheckpoint(path, rotatedName(path, 1))
 }
 
 // keepCurrent reopens the current file after a failed rotation, keeping the
@@ -426,10 +433,16 @@ func shiftGenerations(path string, retain int) error {
 	if err := os.Remove(rotatedName(path, retain)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("audit: remove oldest generation: %w", err)
 	}
+	if err := os.Remove(CheckpointPath(rotatedName(path, retain))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("audit: remove oldest generation: %w", err)
+	}
 	for g := retain - 1; g >= 1; g-- {
 		err := os.Rename(rotatedName(path, g), rotatedName(path, g+1))
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("audit: shift generation %d: %w", g, err)
+		}
+		if err := moveCheckpoint(rotatedName(path, g), rotatedName(path, g+1)); err != nil {
+			return err
 		}
 	}
 	return nil

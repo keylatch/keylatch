@@ -6,8 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,25 +24,23 @@ import (
 	"github.com/keylatch/keylatch/internal/audit/fields"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/llmcontext"
-	"github.com/keylatch/keylatch/internal/presence/presencetest"
-	"golang.org/x/crypto/ssh"
 )
 
 const streamScript = `#!/bin/sh
-case "$1" in
-doctor)
+case "$1 $2" in
+doctor*)
   head -c 25165824 /dev/zero | tr '\0' 'x'
   echo "tail" >&2
   ;;
-call)
+"run c")
   while read -r line; do echo "got:$line"; done
   ;;
-list)
+"connection list")
   echo one
   while [ ! -e "$GATE" ]; do sleep 0.02; done
   echo two
   ;;
-describe)
+"connection show")
   exit 7
   ;;
 *)
@@ -113,15 +109,15 @@ func TestEveryDecisionProducesOneAuditEvent(t *testing.T) {
 	}
 	var token string
 	steps := []step{
-		{"served verb", func() error { _, err := human.Exec(nil, "status", nil); return err }, audit.OutcomeOK, "human", true},
-		{"agent served verb", func() error { _, err := agentClient.Exec(nil, "status", nil); return err }, audit.OutcomeOK, "agent", true},
-		{"value verb for an agent", func() error { _, err := agentClient.Exec(nil, "get", []string{"svc", "key"}); return err }, audit.OutcomeDenied, "agent", false},
-		{"value verb for a human runs locally", func() error { _, err := human.Exec(nil, "get", []string{"svc", "key"}); return err }, audit.OutcomeOK, "human", false},
+		{"served verb", func() error { _, err := human.Exec(nil, "doctor", nil); return err }, audit.OutcomeOK, "human", true},
+		{"agent served verb", func() error { _, err := agentClient.Exec(nil, "doctor", nil); return err }, audit.OutcomeOK, "agent", true},
+		{"value verb for an agent", func() error { _, err := agentClient.Exec(nil, "config", []string{"backup"}); return err }, audit.OutcomeDenied, "agent", false},
+		{"value verb for a human runs locally", func() error { _, err := human.Exec(nil, "config", []string{"backup"}); return err }, audit.OutcomeOK, "human", false},
 		{"unserved verb", func() error { _, err := human.Exec(nil, "bogus", nil); return err }, audit.OutcomeDenied, "human", false},
 		{"bare run", func() error { _, err := human.Exec(nil, "run", []string{"x"}); return err }, audit.OutcomeDenied, "human", false},
-		{"nul byte", func() error { _, err := human.Exec(nil, "status", []string{"a\x00b"}); return err }, audit.OutcomeDenied, "human", false},
-		{"uncontained tier", func() error {
-			_, err := agentClient.RunSession(RunRequest{Connection: "openrouter", Command: []string{"sh", "-c", "x"}, Tier: TierRaw})
+		{"nul byte", func() error { _, err := human.Exec(nil, "doctor", []string{"a\x00b"}); return err }, audit.OutcomeDenied, "human", false},
+		{"uncontained runtime", func() error {
+			_, err := agentClient.RunSession(RunRequest{Connection: "openrouter", Command: []string{"sh", "-c", "x"}, Runtime: "raw"})
 			return err
 		}, audit.OutcomeDenied, "agent", false},
 		{"unknown connection", func() error {
@@ -195,12 +191,12 @@ func TestEveryDecisionProducesOneAuditEvent(t *testing.T) {
 			session = e
 		}
 	}
-	for _, key := range []string{"tier", "child_location", "argv_sha256", "cwd_sha256", "connection", "run_id"} {
+	for _, key := range []string{"runtime", "child_location", "argv_sha256", "cwd_sha256", "connection", "run_id"} {
 		if session.Extra[key] == nil {
 			t.Errorf("session decision lacks %s: %+v", key, session.Extra)
 		}
 	}
-	if session.Extra["child_location"] != childInCaller || session.Extra["tier"] != string(TierGateway) {
+	if session.Extra["child_location"] != childInCaller || session.Extra["runtime"] != "gateway" {
 		t.Errorf("session decision = %+v", session.Extra)
 	}
 	exits := rec.byAction(audit.ActionRunExited)
@@ -224,7 +220,7 @@ func TestDecisionRefusedWhenAuditCannotRecord(t *testing.T) {
 	_, env := startDaemonWith(t, addr, streamScript, func(c *Config) { c.Audit = failingAudit{} })
 	c, _ := NewClient(lookupOf(env))
 
-	resp, err := c.Exec(nil, "status", nil)
+	resp, err := c.Exec(nil, "doctor", nil)
 	if err != nil || resp.OK || resp.Code != CodeRefused || len(resp.Stdout) != 0 {
 		t.Fatalf("exec without audit: %+v %v", resp, err)
 	}
@@ -305,7 +301,7 @@ func TestOutputArrivesBeforeTheVerbEnds(t *testing.T) {
 	})
 	done := make(chan int, 1)
 	go func() {
-		code, _ := Handle(context.Background(), lookupOf(env), []string{"list"}, IO{Out: w, ErrOut: io.Discard})
+		code, _ := Handle(context.Background(), lookupOf(env), []string{"connection", "list"}, IO{Out: w, ErrOut: io.Discard})
 		done <- code
 	}()
 	select {
@@ -328,7 +324,7 @@ func TestStdinReachesTheVerbInteractively(t *testing.T) {
 	outR, outW := io.Pipe()
 	done := make(chan int, 1)
 	go func() {
-		code, _ := Handle(context.Background(), lookupOf(env), []string{"call"}, IO{In: inR, Out: outW, ErrOut: io.Discard})
+		code, _ := Handle(context.Background(), lookupOf(env), []string{"run", "c", "--action", "a"}, IO{In: inR, Out: outW, ErrOut: io.Discard})
 		_ = outW.Close()
 		done <- code
 	}()
@@ -370,7 +366,7 @@ func TestStdinReachesTheVerbInteractively(t *testing.T) {
 func TestVerbExitStatusIsRelayed(t *testing.T) {
 	_, env := startDaemonWith(t, "", streamScript, nil)
 	var out, errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookupOf(env), []string{"describe"}, IO{Out: &out, ErrOut: &errOut})
+	code, handled := Handle(context.Background(), lookupOf(env), []string{"connection", "show"}, IO{Out: &out, ErrOut: &errOut})
 	if !handled || code != 7 {
 		t.Fatalf("handled=%v code=%d", handled, code)
 	}
@@ -379,8 +375,8 @@ func TestVerbExitStatusIsRelayed(t *testing.T) {
 func TestMissingBinaryIsReported(t *testing.T) {
 	_, env := startDaemonWith(t, "", streamScript, func(c *Config) { c.Binary = "/nonexistent/keylatch" })
 	var errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookupOf(env), []string{"status"}, IO{Out: io.Discard, ErrOut: &errOut})
-	if !handled || code == 0 || !strings.Contains(errOut.String(), "run status") {
+	code, handled := Handle(context.Background(), lookupOf(env), []string{"doctor"}, IO{Out: io.Discard, ErrOut: &errOut})
+	if !handled || code == 0 || !strings.Contains(errOut.String(), "run doctor") {
 		t.Fatalf("handled=%v code=%d stderr=%q", handled, code, errOut.String())
 	}
 }
@@ -425,7 +421,7 @@ func TestHelperPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := c.Exec(nil, "status", nil)
+	resp, err := c.Exec(nil, "doctor", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,33 +466,5 @@ func TestUnsandboxedChildOfAHarnessIsAnAgent(t *testing.T) {
 	decided := rec.byAction(audit.ActionRunDecided)
 	if len(decided) != 1 || decided[0].Extra["harness"] != "claude-code" || decided[0].Extra["caller_kind"] != "agent" {
 		t.Fatalf("decision = %+v", decided)
-	}
-}
-
-func TestHarnessAncestryConstrainsSSHAgentAndKeyOperations(t *testing.T) {
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	keys := memoryKeys{"ed": pemOf(t, priv), "aes": bytes.Repeat([]byte{1}, 32)}
-	harnessChain := func(int) []llmcontext.Process { return []llmcontext.Process{{PID: 9, Names: []string{"claude"}}} }
-	d := startKeyDaemonWith(t, keySeed, keys, func(c *Config) {
-		c.Callers = &callerkind.Classifier{Chain: harnessChain}
-	})
-
-	sshPub, _ := ssh.NewPublicKey(pub)
-	if _, err := dialAgent(t, d).Sign(sshPub, []byte("data")); err != nil {
-		t.Fatalf("an agent may still sign with an ssh_agent key: %v", err)
-	}
-	if !strings.Contains(d.audit.dump(), `"caller_kind":"agent"`) || strings.Contains(d.audit.dump(), `"caller_kind":"human"`) {
-		t.Fatalf("the ssh-agent socket did not classify the caller from its ancestry: %s", d.audit.dump())
-	}
-
-	d.audit.reset()
-	code, _, errOut := runKeyCLI(t, d.env, "", "key", "decrypt", "app-local", "--field", "DATA_KEY")
-	if code == 0 || !strings.Contains(errOut, "not available to agent callers") {
-		t.Fatalf("decrypt for a caller with a harness ancestor: exit %d %q", code, errOut)
-	}
-	presencetest.Approve(t)
-	code, _, errOut = runKeyCLI(t, d.env, "", "key", "allow", "app-local", "--field", "DATA_KEY", "--op", "decrypt", "--alg", "A256GCM")
-	if code == 0 || !strings.Contains(errOut, "not available to agent callers") {
-		t.Fatalf("a caller with a harness ancestor widened the allowlist: %q", errOut)
 	}
 }

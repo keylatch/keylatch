@@ -4,4 +4,7 @@ package paths
 // the leading underscore for service accounts.
 const BrokerUser = "_keylatch"
 
-const defaultBrokerSocket = "/var/db/keylatch/run/broker.sock"
+// defaultBrokerSocket is made by launchd in /var/run, which only root can
+// write: the broker's account can neither remove the socket nor put another in
+// its place.
+const defaultBrokerSocket = "/var/run/dev.keylatch.broker.sock"

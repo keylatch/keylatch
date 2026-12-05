@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Connection, ReadinessPill, ReadinessPillState } from '../lib/types'
 import { api } from '../lib/api'
 import { cn } from '@/lib/utils'
+import { Loading, ErrorState } from './state'
 
 /** Polling interval for daemon health when no SSE is available. */
 const HEALTH_POLL_MS = 5000
@@ -84,7 +85,11 @@ interface ReadinessPillWidgetProps {
 export function ReadinessPillWidget({ connections, onNavigate }: ReadinessPillWidgetProps) {
   const [daemonOk, setDaemonOk] = useState(false)
   const [kekLoaded, setKekLoaded] = useState(false)
+  // Until the first answer the pill says nothing; a failed read is its own state, not "daemon not running".
+  const [checked, setChecked] = useState(false)
+  const [statusError, setStatusError] = useState<unknown>(null)
   const mountedRef = useRef(true)
+  const fetchRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     mountedRef.current = true
@@ -95,14 +100,19 @@ export function ReadinessPillWidget({ connections, onNavigate }: ReadinessPillWi
           if (!mountedRef.current) return
           setDaemonOk(data.ok)
           setKekLoaded(data.kek_loaded ?? data.ok)
+          setStatusError(null)
+          setChecked(true)
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (!mountedRef.current) return
           setDaemonOk(false)
           setKekLoaded(false)
+          setStatusError(err)
+          setChecked(true)
         })
     }
 
+    fetchRef.current = fetchHealth
     fetchHealth()
     const id = setInterval(fetchHealth, HEALTH_POLL_MS)
 
@@ -111,6 +121,22 @@ export function ReadinessPillWidget({ connections, onNavigate }: ReadinessPillWi
       clearInterval(id)
     }
   }, [])
+
+  if (!checked) {
+    return (
+      <div aria-label="Keylatch readiness status">
+        <Loading label="Checking readiness" inline />
+      </div>
+    )
+  }
+
+  if (statusError !== null) {
+    return (
+      <div aria-label="Keylatch readiness status">
+        <ErrorState error={statusError} what="Could not read the daemon status" compact onRetry={() => fetchRef.current()} />
+      </div>
+    )
+  }
 
   const pill = computePillState(daemonOk, kekLoaded, connections)
   const config = BANNER_CONFIG[pill.state]

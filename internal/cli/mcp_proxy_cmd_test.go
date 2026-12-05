@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
@@ -11,6 +12,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// fieldStore is an in-memory connections.Store.
+type fieldStore struct {
+	mu sync.Mutex
+	m  map[string][]byte
+}
+
+func (s *fieldStore) Get(_ context.Context, p string) ([]byte, backend.Meta, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.m[p]
+	if !ok {
+		return nil, backend.Meta{}, backend.ErrNotFound
+	}
+	return append([]byte(nil), v...), backend.Meta{}, nil
+}
+func (s *fieldStore) Set(context.Context, string, []byte, backend.Meta) error { return nil }
+func (s *fieldStore) List(context.Context, string) ([]backend.Entry, error)   { return nil, nil }
+func (s *fieldStore) Delete(context.Context, string) error                    { return nil }
 
 func TestMCPProxyBindingOfATemplate(t *testing.T) {
 	require.NoError(t, registry.InitFromConfig(context.Background(), func(string) string { return "" }))

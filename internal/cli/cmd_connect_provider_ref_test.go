@@ -206,7 +206,7 @@ func TestConnect_ProviderRef_DryRunValidates(t *testing.T) {
 
 // TestResolveProviderRefs_DoesNotInvokeResolver verifies that resolveProviderRefs
 // does NOT call any external binary (no network, no subprocess). This ensures that
-// `keylatch connect --provider-ref` works offline and does not require the external
+// `keylatch connection add --provider-ref` works offline and does not require the external
 // PM to be reachable at connect time.
 func TestResolveProviderRefs_DoesNotInvokeResolver(t *testing.T) {
 	// Not parallel: t.Setenv is not safe with t.Parallel.

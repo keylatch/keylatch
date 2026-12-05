@@ -2,7 +2,7 @@ package runner_test
 
 // driver_classic_test.go — shared test helpers for the runner package.
 //
-// The direct_classic and direct_classic_sandboxed drivers were removed in
+// The classic direct-injection drivers were removed in
 // v1.0.0. The test stubs that exercised those drivers have been
 // deleted. This file retains only the shared infrastructure helpers used by
 // other test files in this package (classicMockBackend, classicSecretPath).

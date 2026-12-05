@@ -208,7 +208,7 @@ func (b *BrokerImpl) emitExchange(ctx context.Context, actor, sessionID, provide
 		Namespace:        namespace,
 		Capability:       capability,
 		TTLSeconds:       int64(result.TTLRemaining.Seconds()),
-		ScopesCount:      0, // populated when scopes are tracked in a future phase
+		ScopesCount:      0, // scopes are not tracked per exchange
 	}
 	ev := audit.Event{
 		Action:  audit.ActionBrokerExchange,

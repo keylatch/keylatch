@@ -41,7 +41,7 @@ type yamlConnection struct {
 type yamlCommand struct {
 	Match       []string `yaml:"match"`
 	Connections []string `yaml:"connections"`
-	Tiers       []string `yaml:"tiers"`
+	Runtimes    []string `yaml:"runtimes"`
 	Approval    string   `yaml:"approval"`
 	ExeSHA256   string   `yaml:"exe_sha256"`
 }
@@ -52,7 +52,6 @@ type yamlCaller struct {
 	Runtimes    []string `yaml:"runtimes"`
 	Exe         []string `yaml:"exe"`
 	Units       []string `yaml:"units"`
-	Tiers       []string `yaml:"tiers"`
 	Approval    string   `yaml:"approval"`
 	TTL         string   `yaml:"ttl"`
 	MaxRequests int      `yaml:"max_requests"`
@@ -66,6 +65,13 @@ func (c *yamlCaller) UnmarshalYAML(n *yaml.Node) error {
 		*c = yamlCaller{Deny: true}
 		return nil
 	}
+	// Decoding a node does not apply the decoder's KnownFields, so an unknown
+	// key would be dropped without a word; refuse it here.
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if k := n.Content[i]; !slices.Contains(yamlCallerKeys, k.Value) {
+			return fmt.Errorf("line %d: field %s not found in a caller entry (runtimes, exe, units, approval, ttl, max_requests)", k.Line, k.Value)
+		}
+	}
 	type plain yamlCaller
 	var p plain
 	if err := n.Decode(&p); err != nil {
@@ -75,6 +81,8 @@ func (c *yamlCaller) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+var yamlCallerKeys = []string{"runtimes", "exe", "units", "approval", "ttl", "max_requests"}
+
 // bindingKeys belong to a connection's definition, not to its policy.
 var bindingKeys = []string{"secret", "slots", "routes", "adapter", "upstream", "mint", "fields", "sql", "provider"}
 
@@ -82,8 +90,16 @@ var bindingKeys = []string{"secret", "slots", "routes", "adapter", "upstream", "
 // entries a connection does not list come from the defaults; command pins are
 // added to the connections they name. A key that defines how a connection
 // reaches its secret (secret, slots, adapter, ...) is refused: the policy says
-// who may use a connection, `keylatch connect` says what it is.
+// who may use a connection, `keylatch connection add` says what it is.
 func ParseYAML(data []byte) (map[string]Document, error) {
+	// A file from a newer keylatch is read for its version first: its other
+	// keys may be ones this build does not know.
+	var probe struct {
+		SchemaVersion *int `yaml:"schema_version"`
+	}
+	if yaml.Unmarshal(data, &probe) == nil && probe.SchemaVersion != nil && *probe.SchemaVersion > SchemaVersion {
+		return nil, versionError("policy YAML: ", *probe.SchemaVersion)
+	}
 	var generic struct {
 		Connections map[string]map[string]any `yaml:"connections"`
 	}
@@ -91,7 +107,7 @@ func ParseYAML(data []byte) (map[string]Document, error) {
 		for name, conn := range generic.Connections {
 			for _, k := range bindingKeys {
 				if _, ok := conn[k]; ok {
-					return nil, fmt.Errorf("connections.%s.%s: bindings belong to the connection definition (`keylatch connect`), not to the policy", name, k)
+					return nil, fmt.Errorf("connections.%s.%s: bindings belong to the connection definition (`keylatch connection add`), not to the policy", name, k)
 				}
 			}
 		}
@@ -103,7 +119,7 @@ func ParseYAML(data []byte) (map[string]Document, error) {
 		return nil, fmt.Errorf("policy YAML: %w", err)
 	}
 	if p.SchemaVersion != SchemaVersion {
-		return nil, fmt.Errorf("policy YAML: schema_version must be %d, got %d", SchemaVersion, p.SchemaVersion)
+		return nil, versionError("policy YAML: ", p.SchemaVersion)
 	}
 	if len(p.Connections) == 0 {
 		return nil, errors.New("policy YAML: no connections")
@@ -131,7 +147,7 @@ func ParseYAML(data []byte) (map[string]Document, error) {
 		}
 		for _, cmd := range p.Commands {
 			if slices.Contains(cmd.Connections, name) {
-				d.Commands = append(d.Commands, CommandRule{Match: cmd.Match, Tiers: cmd.Tiers, Approval: cmd.Approval, ExeSHA256: cmd.ExeSHA256})
+				d.Commands = append(d.Commands, CommandRule{Match: cmd.Match, Runtimes: cmd.Runtimes, Approval: cmd.Approval, ExeSHA256: cmd.ExeSHA256})
 			}
 		}
 		out[name] = d
@@ -164,7 +180,7 @@ func (c yamlCaller) rule() CallerRule {
 		return CallerRule{}
 	}
 	return CallerRule{
-		Allow: true, Runtimes: c.Runtimes, Exe: c.Exe, Units: c.Units, Tiers: c.Tiers,
+		Allow: true, Runtimes: c.Runtimes, Exe: c.Exe, Units: c.Units,
 		Approval: c.Approval, TTL: c.TTL, MaxRequests: c.MaxRequests,
 	}
 }

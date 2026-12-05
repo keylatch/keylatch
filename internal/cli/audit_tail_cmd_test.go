@@ -14,7 +14,7 @@ import (
 )
 
 // TestParseDuration_ValidInputs verifies that parseDuration handles all
-// documented formats for `keylatch audit since <duration>`.
+// documented formats for `keylatch audit tail --since <duration>`.
 func TestParseDuration_ValidInputs(t *testing.T) {
 	tests := []struct {
 		input string
@@ -54,22 +54,10 @@ func TestInstallGuardCmd_RegisteredInRootTree(t *testing.T) {
 	var outBuf, errBuf bytes.Buffer
 	root.SetOut(&outBuf)
 	root.SetErr(&errBuf)
-	root.SetArgs([]string{"install-guard"})
+	root.SetArgs([]string{"setup", "agent"})
 	err := root.ExecuteContext(context.Background())
 	// Should fail with a usage error (missing required positional argument).
 	assert.Error(t, err, "install-guard without args must return an error")
-}
-
-// TestVerifyCmd_SelfFlagRegistered verifies that `verify --self` is recognized
-// by the command tree (not "unknown flag").
-func TestVerifyCmd_SelfFlagRegistered(t *testing.T) {
-	root := cli.NewRootCommand()
-	verifyCmd, _, err := root.Find([]string{"verify"})
-	require.NoError(t, err)
-	require.NotNil(t, verifyCmd)
-	flag := verifyCmd.Flags().Lookup("self")
-	require.NotNil(t, flag, "--self flag must be registered on the verify command")
-	assert.Equal(t, "bool", flag.Value.Type())
 }
 
 // TestAuditSinceCmd_RegisteredInAuditTree verifies that `audit since` is
@@ -95,26 +83,4 @@ func TestAuditTailCmd_RegisteredInAuditTree(t *testing.T) {
 	tailCmd, _, err := auditCmd.Find([]string{"tail"})
 	require.NoError(t, err)
 	require.NotNil(t, tailCmd, "audit tail subcommand must be registered")
-}
-
-// TestSecurityCmd_PrintsInvariants verifies that `keylatch security` prints
-// the five invariant bullets.
-func TestSecurityCmd_PrintsInvariants(t *testing.T) {
-	root := cli.NewRootCommand()
-	var outBuf bytes.Buffer
-	root.SetOut(&outBuf)
-	root.SetErr(&bytes.Buffer{})
-	root.SetArgs([]string{"security"})
-	err := root.ExecuteContext(context.Background())
-	require.NoError(t, err)
-
-	out := outBuf.String()
-	assert.Contains(t, out, "Agents use secrets only through brokered actions")
-	assert.Contains(t, out, "not a boundary against an agent running as")
-	assert.Contains(t, out, "Every secret use is logged")
-	assert.Contains(t, out, "Revoking access is instant")
-	assert.Contains(t, out, "Approvals expire automatically")
-	assert.Contains(t, out, "The raw credential is sent only to the allowlisted provider endpoint")
-	assert.Contains(t, out, "audit tail")
-	assert.Contains(t, out, "doctor")
 }

@@ -32,6 +32,9 @@ type BrokerState struct {
 	Leftovers []string
 	// Adopted lists the upstream keys that sat in the user's account.
 	Adopted []string
+	// PresenceRight says why the macOS presence right in authorizationdb is not
+	// the one the installer defines; empty when it is, or not checked.
+	PresenceRight string
 }
 
 // brokerAvailable lists the platforms on which the system broker can be
@@ -80,6 +83,10 @@ func probeBroker(ctx context.Context, env llmcontext.Lookup, runner kexec.Comman
 		_, _, code, err := runner.Run(ctx, "/usr/bin/systemd-creds", []string{"has-tpm2"}, nil)
 		st.TPM = err == nil && code == 0
 	}
+	// A test presence build expects the right to be the allow rule.
+	if runner != nil && runtime.GOOS == "darwin" && !strings.Contains(st.Presence, "test presence build") {
+		st.PresenceRight = presenceRightProblem(ctx, runner)
+	}
 	return st
 }
 
@@ -121,13 +128,21 @@ func brokerChecks(env llmcontext.Lookup, runner kexec.CommandRunner, probe func(
 			return st
 		})
 	}
-	return []namedCheck{
+	checks := []namedCheck{
 		plain("environment", func(ctx context.Context) Status { return modeRow(state(ctx)) }),
 		row("broker.version", versionRow),
 		row("broker.tpm", tpmRow),
 		row("broker.leftovers", leftoversRow),
 		row("broker.adopted", adoptedRow),
 	}
+	if runtime.GOOS == "darwin" {
+		checks = append(checks, row("broker.presence_right", presenceRightRow))
+	}
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		socket, status := sandboxHelperPlace(runtime.GOOS)
+		checks = append(checks, row("broker.sandbox_helper", func(b BrokerState) Status { return sandboxHelperRow(b, socket, status) }))
+	}
+	return append(checks, smartAppControlChecks()...)
 }
 
 // modeRow reports which mode is active. The daemon mode passes; the in-user
@@ -146,9 +161,9 @@ func modeRow(b BrokerState) Status {
 		st.Detail = "in-user mode: keys are held by your own account, so protection depends on the agent guard and policy, not on a separate OS user"
 		if brokerAvailable() {
 			st.Warn = true
-			st.Fix = "Run: sudo keylatch broker install, then: keylatch broker adopt"
+			st.Fix = "Run: sudo keylatch setup broker, then: keylatch broker adopt"
 			if runtime.GOOS == "windows" {
-				st.Fix = "Run, as an administrator: keylatch broker install, then: keylatch broker adopt"
+				st.Fix = "Run, as an administrator: keylatch setup broker, then: keylatch broker adopt"
 			}
 		}
 	}
@@ -206,7 +221,36 @@ func adoptedRow(b BrokerState) Status {
 	if len(b.Adopted) > 0 {
 		st.Warn = true
 		st.Detail = "rotate recommended: these upstream keys were stored in your account and a process of that account could have read them: " + strings.Join(b.Adopted, ", ")
-		st.Fix = "Rotate each key at its provider, then store the new value with: keylatch set <path>"
+		st.Fix = "Rotate each key at its provider, then store the new value with: keylatch connection add <path>"
 	}
+	return st
+}
+
+// sandboxHelperPlace is where the sandbox helper listens (brokerd.SandboxSocket;
+// doctor cannot import it) and the command that shows whether its service
+// manager has the job.
+func sandboxHelperPlace(goos string) (socket, status string) {
+	if goos == "darwin" {
+		return "/var/run/dev.keylatch.sandbox.sock", "launchctl print system/dev.keylatch.sandbox"
+	}
+	return "/run/keylatch-sandbox/sandbox.sock", "systemctl status keylatch-sandbox.socket"
+}
+
+// sandboxHelperRow reports whether the broker's contained runtime has its
+// helper: without its socket a contained run through the broker fails. A host
+// without the broker has nothing to report.
+func sandboxHelperRow(b BrokerState, socket, status string) Status {
+	st := Status{OK: true}
+	if !b.Installed {
+		st.Detail = "no system broker is installed, so there is no sandbox helper to check"
+		return st
+	}
+	if _, err := os.Stat(socket); err != nil {
+		st.OK = false
+		st.Detail = "the sandbox helper's socket " + socket + " is not there, so contained runs through the broker fail"
+		st.Fix = "run: sudo keylatch setup broker, then check: " + status
+		return st
+	}
+	st.Detail = "the sandbox helper's socket is there (" + socket + ")"
 	return st
 }

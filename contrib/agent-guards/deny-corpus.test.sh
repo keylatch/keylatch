@@ -103,7 +103,7 @@ ALLOW=(
 	"git config --get user.name"
 	"echo hello"
 	"keylatch get --masked clockify api_key"
-	"keylatch list"
+	"keylatch connection list"
 	"direnv allow"
 	"direnv reload"
 	"direnv exec . npm test"
@@ -197,11 +197,11 @@ for h in claude-code codex; do
 	read_tool_check "Glob of ~/.ssh" deny "$h" "$(jq -nc --arg p "$HOME/.ssh/**" '{tool_name:"Glob",tool_input:{pattern:$p}}')"
 	read_tool_check "Glob wildcard in the home directory" deny "$h" "$(jq -nc --arg p "$HOME" '{tool_name:"Glob",tool_input:{pattern:".ss*/*",path:$p}}')"
 	read_tool_check "Glob wildcard on a protected name" deny "$h" "$(jq -nc --arg p "$HOME/.ss*/id_*" '{tool_name:"Glob",tool_input:{pattern:$p}}')"
-	read_tool_check "Grep of a project" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"TODO","path":"/work/src"}}'
+	read_tool_check "Grep of a project" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"needle","path":"/work/src"}}'
 	read_tool_check "Glob of a project" allow "$h" '{"tool_name":"Glob","tool_input":{"pattern":"/work/src/**/*.go"}}'
 	read_tool_check "Grep regex that starts with a slash" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"/\\*","path":"/work/src"}}'
-	read_tool_check "Grep regex with a double slash" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"//.*TODO"}}'
-	read_tool_check "Grep without a path" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"TODO"}}'
+	read_tool_check "Grep regex with a double slash" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"//.*needle"}}'
+	read_tool_check "Grep without a path" allow "$h" '{"tool_name":"Grep","tool_input":{"pattern":"needle"}}'
 done
 read_tool_check "read_many_files with a protected path" deny gemini "$(jq -nc --arg p "$HOME/.ssh/id_rsa" '{tool_name:"read_many_files",tool_input:{paths:["/work/a.go",$p]}}')"
 read_tool_check "read_many_files with a protected glob" deny gemini "$(jq -nc --arg p "$HOME/.aws/**" '{tool_name:"read_many_files",tool_input:{paths:[$p]}}')"

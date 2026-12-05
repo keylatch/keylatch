@@ -14,9 +14,9 @@ const yamlPolicyFile = `
 schema_version: 2
 defaults:
   caller:
-    agent: { tiers: [D1, D2, D3, D4], approval: auto_if_contained, ttl: 15m, max_requests: 500 }
-    host:  { tiers: [D1, D2, D3, D4], approval: auto_if_contained, ttl: 15m }
-    human: { tiers: [D1, D2, D3, D4, D5, D6], approval: presence_for_D6 }
+    agent: { runtimes: [gateway, placeholder, adapter], approval: auto_if_contained, ttl: 15m, max_requests: 500 }
+    host:  { runtimes: [gateway, placeholder, adapter], approval: auto_if_contained, ttl: 15m }
+    human: { runtimes: [gateway, placeholder, adapter, contained, raw], approval: auto }
     service: deny
   egress:
     allow: [registry.npmjs.org]
@@ -31,21 +31,21 @@ connections:
     hosts: ["api.stripe.com:443", "files.stripe.com:443"]
     capabilities: ["*"]
     callers:
-      agent: { tiers: [D2, D3], approval: auto }
+      agent: { runtimes: [gateway, placeholder], approval: auto }
   stripe-live:
     hosts: ["api.stripe.com:443"]
     callers:
-      agent: { tiers: [D1, D3], approval: ask }
+      agent: { runtimes: [placeholder], approval: ask }
   app-local:
     fs:
       deny: ["~/.kube"]
     callers:
-      agent: { tiers: [D1, D3], approval: auto }
+      agent: { runtimes: [placeholder], approval: auto }
 
 commands:
   - match: ["/usr/bin/pnpm", "test", "**"]
     connections: [stripe-test, app-local]
-    tiers: [D3, D4]
+    runtimes: [placeholder, adapter]
 `
 
 func TestParseYAMLCompilesOneDocumentPerConnection(t *testing.T) {
@@ -56,24 +56,24 @@ func TestParseYAMLCompilesOneDocumentPerConnection(t *testing.T) {
 	test := docs["stripe-test"]
 	assert.Equal(t, []string{"api.stripe.com:443", "files.stripe.com:443"}, test.Hosts)
 	assert.Equal(t, []string{"*"}, test.Capabilities)
-	assert.Equal(t, "ask", docs["stripe-live"].Decide(Request{Caller: callerkind.Agent, Tier: D3}).Approval)
-	got := test.Decide(Request{Caller: callerkind.Agent, Tier: D3})
+	assert.Equal(t, "ask", docs["stripe-live"].Decide(Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder}).Approval)
+	got := test.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder})
 	assert.True(t, got.Allow)
 	assert.Equal(t, "auto", got.Approval)
 	assert.Equal(t, 0, got.MaxRequests, "the connection's agent entry replaces the default entry")
-	assert.False(t, test.Decide(Request{Caller: callerkind.Agent, Tier: D4}).Allow, "D4 is not in the connection's tiers")
+	assert.False(t, test.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimeAdapter}).Allow, "adapter is not in the connection's runtimes")
 
-	assert.True(t, test.Decide(Request{Caller: callerkind.Human, Tier: D6}).Allow, "a kind the connection does not list takes the default entry")
-	assert.False(t, test.Decide(Request{Caller: callerkind.Service, Tier: D2}).Allow, "the default entry may be a denial")
+	assert.True(t, test.Decide(Request{Caller: callerkind.Human, Runtime: RuntimeRaw}).Allow, "a kind the connection does not list takes the default entry")
+	assert.False(t, test.Decide(Request{Caller: callerkind.Service, Runtime: RuntimeGateway}).Allow, "the default entry may be a denial")
 
-	assert.Equal(t, []string{"registry.npmjs.org"}, test.Decide(Request{Caller: callerkind.Agent, Tier: D3}).Egress, "egress comes from the defaults")
-	assert.Equal(t, []string{"${keylatch_state}", "~/.aws", "~/.kube", "~/.ssh"}, docs["app-local"].Decide(Request{Caller: callerkind.Agent, Tier: D3}).FSDeny, "a connection adds to the default denies and never drops one")
+	assert.Equal(t, []string{"registry.npmjs.org"}, test.Decide(Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder}).Egress, "egress comes from the defaults")
+	assert.Equal(t, []string{"${keylatch_state}", "~/.aws", "~/.kube", "~/.ssh"}, docs["app-local"].Decide(Request{Caller: callerkind.Agent, Runtime: RuntimePlaceholder}).FSDeny, "a connection adds to the default denies and never drops one")
 
 	require.Len(t, test.Commands, 1)
 	assert.Equal(t, []string{"/usr/bin/pnpm", "test", "**"}, test.Commands[0].Match)
 	assert.Empty(t, docs["stripe-live"].Commands)
-	pnpm := Request{Caller: callerkind.Agent, Command: []string{"pnpm", "test"}, Exe: "/usr/bin/pnpm", Tier: D2}
-	assert.False(t, test.Decide(pnpm).Allow, "a pinned command is narrowed to its tiers")
+	pnpm := Request{Caller: callerkind.Agent, Command: []string{"pnpm", "test"}, Exe: "/usr/bin/pnpm", Runtime: RuntimeGateway}
+	assert.False(t, test.Decide(pnpm).Allow, "a pinned command is narrowed to its runtimes")
 }
 
 func TestParseYAMLRefusesWhatItCannotCompile(t *testing.T) {
@@ -88,8 +88,8 @@ func TestParseYAMLRefusesWhatItCannotCompile(t *testing.T) {
 		"adapter is a binding": {"schema_version: 2\nconnections:\n  a:\n    adapter: postgres\n", "connections.a.adapter"},
 		"caller scalar":        {"schema_version: 2\nconnections:\n  a:\n    callers:\n      agent: allow\n", "the word deny"},
 		"caller kind":          {"schema_version: 2\nconnections:\n  a:\n    callers:\n      root: deny\n", "not a caller kind"},
-		"bad tier":             {"schema_version: 2\nconnections:\n  a:\n    callers:\n      agent: {tiers: [D9]}\n", "schema"},
-		"D6 for an agent":      {"schema_version: 2\nconnections:\n  a:\n    callers:\n      agent: {tiers: [D6]}\n", "D6"},
+		"bad runtime":          {"schema_version: 2\nconnections:\n  a:\n    callers:\n      agent: {runtimes: [nope]}\n", "schema"},
+		"raw for an agent":     {"schema_version: 2\nconnections:\n  a:\n    callers:\n      agent: {runtimes: [raw]}\n", "raw"},
 		"command unknown conn": {"schema_version: 2\nconnections: {a: {}}\ncommands:\n  - {match: [/usr/bin/x], connections: [b]}\n", `connection "b"`},
 		"command no conns":     {"schema_version: 2\nconnections: {a: {}}\ncommands:\n  - {match: [/usr/bin/x]}\n", "names no connections"},
 		"relative command":     {"schema_version: 2\nconnections: {a: {}}\ncommands:\n  - {match: [x], connections: [a]}\n", "absolute path"},
@@ -113,16 +113,44 @@ func TestParseYAMLDocumentsSurviveARoundTrip(t *testing.T) {
 	}
 }
 
-func TestDescribeShowsTiersApprovalAndHostBounds(t *testing.T) {
+func TestDescribeShowsRuntimesApprovalAndHostBounds(t *testing.T) {
 	docs, err := ParseYAML([]byte(yamlPolicyFile))
 	require.NoError(t, err)
 	line := Describe(docs["stripe-test"])
 	assert.Contains(t, line, "agent=allow[")
-	assert.Contains(t, line, "tiers=D2,D3")
+	assert.Contains(t, line, "runtimes=gateway,placeholder")
 	assert.Contains(t, line, "approval=auto")
 	assert.Contains(t, line, "hosts=api.stripe.com:443,files.stripe.com:443")
 	bounded := docs["stripe-test"].WithHost(HostBounds{Source: "codex", EgressRestricted: true})
 	assert.Contains(t, Describe(bounded), "host=codex")
 	assert.True(t, strings.Contains(strings.Join(Diff(map[string]Document{"stripe-test": docs["stripe-test"]}, map[string]Document{"stripe-test": bounded}), "\n"), "host=codex"),
 		"importing host bounds shows in the diff a human approves")
+}
+
+func TestSchemaVersionMismatchSaysWhatToDo(t *testing.T) {
+	_, err := ParseYAML([]byte("schema_version: 7\nconnections: {a: {}}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "schema_version 7")
+	assert.Contains(t, err.Error(), "reads schema_version 2")
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+
+	_, err = ParseYAML([]byte("schema_version: 1\nconnections: {a: {}}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be 2, got 1")
+	assert.Contains(t, err.Error(), "edit the file")
+
+	err = Document{SchemaVersion: 3, Connection: "a"}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+}
+
+func TestNewerSchemaVersionWinsOverUnknownKeys(t *testing.T) {
+	_, err := ParseYAML([]byte("schema_version: 3\nfuture_key: 1\nconnections: {a: {tiers: 9}}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+	assert.NotContains(t, err.Error(), "future_key")
+
+	_, err = Parse([]byte(`{"schema_version":3,"connection":"a","future_key":{"x":1}}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upgrade keylatch")
 }

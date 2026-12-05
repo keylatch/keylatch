@@ -70,6 +70,9 @@ func Connect(ctx context.Context, provider string, opts ConnectOptions, store St
 		// Single-account provider: return ErrConnectionExists.
 		return nil, ErrConnectionExists
 	}
+	if !errors.Is(existErr, backend.ErrNotFound) {
+		return nil, fmt.Errorf("connections: check existing connection: %w", existErr)
+	}
 
 	// Determine runtime mode.
 	mode := opts.Mode

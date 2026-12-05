@@ -9,7 +9,7 @@ inputs:
     description: Release tag to install, for example v0.13.0. Required; there is no "latest".
     required: true
   exchange:
-    description: Set to "false" to install the binary without running `keylatch ci exchange`.
+    description: Set to "false" to install the binary without running `keylatch setup ci`.
     required: false
     default: "true"
   audience:
@@ -76,6 +76,6 @@ runs:
         AUDIENCE: ${{ inputs.audience }}
       run: |
         set -euo pipefail
-        args=(ci exchange --provider github-actions)
+        args=(setup ci --provider github-actions)
         [[ -z "$AUDIENCE" ]] || args+=(--audience "$AUDIENCE")
         "$RUNNER_TEMP/keylatch-release/bin/keylatch" "${args[@]}"

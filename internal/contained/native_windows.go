@@ -11,14 +11,18 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/keylatch/keylatch/internal/redactor"
 )
 
 const (
 	procThreadAttributeHandleList           = 0x00020002
+	procThreadAttributeJobList              = 0x0002000D
 	procThreadAttributeSecurityCapabilities = 0x00020009
 	errorAlreadyExists                      = 0x800700B7
 	jobObjectCPUEnable                      = 0x1
@@ -36,7 +40,6 @@ var (
 	firewallapi     = windows.NewLazySystemDLL("firewallapi.dll")
 	netIsoGetConfig = firewallapi.NewProc("NetworkIsolationGetAppContainerConfig")
 	netIsoSetConfig = firewallapi.NewProc("NetworkIsolationSetAppContainerConfig")
-	netIsoFree      = firewallapi.NewProc("NetworkIsolationFreeAppContainers")
 	createJob       = windows.NewLazySystemDLL("kernel32.dll").NewProc("CreateJobObjectW")
 )
 
@@ -68,12 +71,19 @@ type winChild struct {
 	err     error
 	cleanup func()
 	once    sync.Once
+	mu      sync.Mutex
+	over    bool
+	// scan, when set, scans the project as the account the run is for once the
+	// run has ended and before its grants are taken back; scanned is its report.
+	scan    func() *redactor.LeadReport
+	scanned *redactor.LeadReport
 }
 
 // Start launches spec in an AppContainer that holds no capabilities, inside a
 // job object that bounds it. An AppContainer cannot reach the network or other
 // users' files unless granted; the loopback exemption and the directory grants
-// below are everything the child is given.
+// below are everything the child is given. The exemption covers every loopback
+// port, so connection filters narrow the container to the forwarder's ports.
 func (n *Native) Start(spec Spec) (Child, error) {
 	if err := spec.Validate(); err != nil {
 		return nil, err
@@ -90,17 +100,29 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	if err := writeHoney(home, spec.Honey); err != nil {
 		return nil, err
 	}
-	env := hostEnv(spec)
+	systemRoot := os.Getenv("SystemRoot")
+	if systemRoot == "" {
+		systemRoot = `C:\Windows`
+	}
+	env := windowsEnv(hostEnv(spec), home, tmp, systemRoot)
+	if spec.Dir == "" {
+		spec.Dir = spec.Project
+	}
 	target, err := lookPathIn(env, spec.Argv[0], []string{".exe", ".com"})
 	if err != nil {
 		return nil, err
 	}
-	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", spec.ProxyPort))
+	l, err := proxyListener(spec)
 	if err != nil {
-		return nil, fmt.Errorf("contained: the proxy port %d is in use: %w", spec.ProxyPort, err)
+		return nil, err
 	}
 	egress := filepath.Join(spec.EgressDir, EgressSocket)
-	go Forward(l, func() (net.Conn, error) { return net.Dial("unix", egress) })
+	dial := func() (net.Conn, error) { return net.Dial("unix", egress) }
+	if spec.ProxyToken != "" {
+		go ForwardAuthenticated(l, dial, spec.ProxyToken)
+	} else {
+		go Forward(l, dial)
+	}
 
 	var undo []func()
 	cleanup := func() {
@@ -111,7 +133,17 @@ func (n *Native) Start(spec Spec) (Child, error) {
 		_ = os.RemoveAll(home)
 		_ = os.RemoveAll(tmp)
 	}
-	c, err := startAppContainer(spec, target, env, home, tmp, &undo)
+	self, err := ownAccount()
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	name, err := newContainerName(spec.RootDir)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	c, err := startAppContainer(appContainerRun{spec: spec, target: target, env: env, grants: planGrants(spec, home, tmp), as: self, container: name}, &undo)
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -121,12 +153,95 @@ func (n *Native) Start(spec Spec) (Child, error) {
 	return c, nil
 }
 
-func startAppContainer(spec Spec, target string, env []string, home, tmp string, undo *[]func()) (_ *winChild, retErr error) {
+// account is who an AppContainer runs as: the calling process's own, or the
+// holder of a primary token the caller was given.
+type account struct {
+	// token is the primary token of the account; zero is the process's own.
+	token windows.Token
+	// user is the account's SID.
+	user *windows.SID
+	// profile names the account's profile directory where the token cannot (a
+	// test's); empty asks the token.
+	profile string
+}
+
+// profileDir is the account's profile directory, which holds its credentials and
+// its caches.
+func (a account) profileDir() (string, error) {
+	switch {
+	case a.profile != "":
+		return a.profile, nil
+	case a.token != 0:
+		return a.token.GetUserProfileDirectory()
+	}
+	return os.UserHomeDir()
+}
+
+// ownAccount is the account of the calling process.
+func ownAccount() (account, error) {
+	u, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return account{}, fmt.Errorf("contained: read the user of the process: %w", err)
+	}
+	return account{user: u.User.Sid}, nil
+}
+
+// do runs f with the permissions of the account, so the system decides what
+// the account may open and change. On a thread of its own: a thread that cannot
+// give the token back is not returned to the pool.
+func (a account) do(f func() error) error {
+	if a.token == 0 {
+		return f()
+	}
+	runtime.LockOSThread()
+	var imp windows.Token
+	if err := windows.DuplicateTokenEx(a.token, windows.MAXIMUM_ALLOWED, nil, windows.SecurityImpersonation, windows.TokenImpersonation, &imp); err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("contained: copy the account's token: %w", err)
+	}
+	defer func() { _ = imp.Close() }()
+	if err := windows.SetThreadToken(nil, imp); err != nil {
+		runtime.UnlockOSThread()
+		return fmt.Errorf("contained: act as the account: %w", err)
+	}
+	defer func() {
+		if windows.RevertToSelf() == nil {
+			runtime.UnlockOSThread()
+		}
+	}()
+	return f()
+}
+
+// appContainerRun is one run for startAppContainer.
+type appContainerRun struct {
+	spec   Spec
+	target string
+	env    []string
+	grants []aclGrant
+	as     account
+	// container names the AppContainer profile of the run.
+	container string
+	// stdio are the child's standard input, output and error, inheritable
+	// handles the caller keeps ownership of. Without them the run makes pipes
+	// and holds their parent ends.
+	stdio []windows.Handle
+	// heldOnly refuses a grant to a directory that is not held open: the run is
+	// started for another account, whose paths are never changed by name.
+	heldOnly bool
+}
+
+// newContainerName names the profile of one run: the daemon's, and a nonce.
+func newContainerName(rootDir string) (string, error) {
 	var nonce [6]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return nil, err
+		return "", err
 	}
-	name := appContainerName(spec.RootDir) + "." + hex.EncodeToString(nonce[:])
+	return appContainerName(rootDir) + "." + hex.EncodeToString(nonce[:]), nil
+}
+
+func startAppContainer(r appContainerRun, undo *[]func()) (_ *winChild, retErr error) {
+	spec := r.spec
+	name := r.container
 	sid, err := createAppContainer(name)
 	if err != nil {
 		return nil, fmt.Errorf("contained: create the AppContainer: %w", err)
@@ -135,13 +250,31 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	if err := exemptLoopback(sid, undo); err != nil {
 		return nil, fmt.Errorf("contained: allow loopback for the AppContainer (the service account is required): %w", err)
 	}
-	for _, g := range planGrants(spec, home, tmp) {
-		if err := changeAccess(g.Path, sid, g.Write, windows.GRANT_ACCESS); err != nil {
+	unrestrict, err := restrictConnections(sid, append([]int{spec.ProxyPort}, spec.ConnectPorts...))
+	if err != nil {
+		return nil, fmt.Errorf("contained: limit the AppContainer to the forwarder's ports: %w", err)
+	}
+	*undo = append(*undo, unrestrict)
+	for _, g := range r.grants {
+		change := func(mode windows.ACCESS_MODE) error {
+			if held, ok := g.Held.(*heldDir); ok && held != nil {
+				return grantHeld(held, sid, g.Write, mode)
+			}
+			if r.heldOnly {
+				return errors.New("the directory is not held open, and a run for another account changes no access list by name")
+			}
+			return changeAccess(g.Path, sid, g.Write, mode)
+		}
+		if err := r.as.do(func() error { return change(windows.GRANT_ACCESS) }); err != nil {
 			return nil, fmt.Errorf("contained: grant access to %s: %w", g.Path, err)
 		}
-		*undo = append(*undo, func() { _ = changeAccess(g.Path, sid, g.Write, windows.REVOKE_ACCESS) })
+		*undo = append(*undo, func() { _ = r.as.do(func() error { return change(windows.REVOKE_ACCESS) }) })
 	}
-	job, err := newJob(planJob(spec.Limits, runtime.NumCPU()))
+	jobSA, err := jobSecurity(r.heldOnly)
+	if err != nil {
+		return nil, err
+	}
+	job, err := newJob(planJob(spec.Limits, runtime.NumCPU()), jobSA)
 	if err != nil {
 		return nil, err
 	}
@@ -150,31 +283,28 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	// c is a local, not a named result: `return nil, err` clears a named result
 	// before the deferred cleanup below runs.
 	c := &winChild{job: job, done: make(chan struct{})}
-	inR, inW, err := pipeEnds(false)
-	if err != nil {
-		return nil, err
-	}
-	outR, outW, err := pipeEnds(true)
-	if err != nil {
-		return nil, err
-	}
-	errR, errW, err := pipeEnds(true)
-	if err != nil {
-		return nil, err
-	}
-	c.stdin, c.stdout, c.stderr = os.NewFile(uintptr(inW), "stdin"), os.NewFile(uintptr(outR), "stdout"), os.NewFile(uintptr(errR), "stderr")
-	childEnds := []windows.Handle{inR, outW, errW}
-	defer func() {
-		if retErr != nil {
-			closeAll(c.stdin, c.stdout, c.stderr)
+	childEnds := r.stdio
+	if childEnds == nil {
+		var parent [3]*os.File
+		if parent, childEnds, err = childPipes(); err != nil {
+			return nil, err
 		}
-		for _, h := range childEnds {
-			_ = windows.CloseHandle(h)
-		}
-	}()
+		c.stdin, c.stdout, c.stderr = parent[0], parent[1], parent[2]
+		defer func() {
+			if retErr != nil {
+				closeAll(c.stdin, c.stdout, c.stderr)
+			}
+			for _, h := range childEnds {
+				_ = windows.CloseHandle(h)
+			}
+		}()
+	}
 
 	caps := securityCapabilities{AppContainerSid: sid}
-	al, err := windows.NewProcThreadAttributeList(2)
+	// The process is created inside its job: assigning it afterwards was refused
+	// for a process made with another account's token.
+	jobs := []windows.Handle{job}
+	al, err := windows.NewProcThreadAttributeList(3)
 	if err != nil {
 		return nil, err
 	}
@@ -185,16 +315,19 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	if err := al.Update(procThreadAttributeHandleList, unsafe.Pointer(&childEnds[0]), unsafe.Sizeof(childEnds[0])*uintptr(len(childEnds))); err != nil {
 		return nil, err
 	}
+	if err := al.Update(procThreadAttributeJobList, unsafe.Pointer(&jobs[0]), unsafe.Sizeof(jobs[0])*uintptr(len(jobs))); err != nil {
+		return nil, err
+	}
 	si := windows.StartupInfoEx{ProcThreadAttributeList: al.List()}
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.Flags = windows.STARTF_USESTDHANDLES
-	si.StdInput, si.StdOutput, si.StdErr = inR, outW, errW
+	si.StdInput, si.StdOutput, si.StdErr = childEnds[0], childEnds[1], childEnds[2]
 
-	app, err := windows.UTF16PtrFromString(target)
+	app, err := windows.UTF16PtrFromString(r.target)
 	if err != nil {
 		return nil, err
 	}
-	cmdline, err := windows.UTF16PtrFromString(composeCommandLine(append([]string{target}, spec.Argv[1:]...)))
+	cmdline, err := windows.UTF16PtrFromString(composeCommandLine(append([]string{r.target}, spec.Argv[1:]...)))
 	if err != nil {
 		return nil, err
 	}
@@ -202,25 +335,70 @@ func startAppContainer(spec Spec, target string, env []string, home, tmp string,
 	if err != nil {
 		return nil, err
 	}
-	block := envBlock(env)
+	block := envBlock(r.env)
+	// The process lets the user wait and query the exit code; the thread only wait.
+	psa, err := privateProcessSecurity(sid, r.as.user, "0x101000")
+	if err != nil {
+		return nil, err
+	}
+	tsa, err := privateProcessSecurity(sid, r.as.user, "0x100000")
+	if err != nil {
+		return nil, err
+	}
 	var pi windows.ProcessInformation
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)
-	if err := windows.CreateProcess(app, cmdline, nil, nil, true, flags, &block[0], dir, &si.StartupInfo, &pi); err != nil {
-		return nil, fmt.Errorf("contained: start the sandbox: %w", err)
+	if r.as.token != 0 {
+		// The caller of the helper has no console of its own to give.
+		flags |= windows.CREATE_NO_WINDOW
+		err = windows.CreateProcessAsUser(r.as.token, app, cmdline, psa, tsa, true, flags, &block[0], dir, &si.StartupInfo, &pi)
+	} else {
+		err = windows.CreateProcess(app, cmdline, psa, tsa, true, flags, &block[0], dir, &si.StartupInfo, &pi)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("contained: start the sandbox: %w (sessions: token %s, this process %s)", err, tokenSession(r.as.token), tokenSession(0))
 	}
 	defer windows.CloseHandle(pi.Thread) //nolint:errcheck
 	c.process = pi.Process
-	if err := windows.AssignProcessToJobObject(job, pi.Process); err != nil {
-		_ = windows.TerminateProcess(pi.Process, 1)
-		_ = windows.CloseHandle(pi.Process)
-		return nil, fmt.Errorf("contained: place the process in its job: %w", err)
-	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
 		_ = windows.TerminateJobObject(job, 1)
 		_ = windows.CloseHandle(pi.Process)
 		return nil, err
 	}
 	return c, nil
+}
+
+// childPipes makes the child's standard streams: the parent's ends as files and
+// the child's as inheritable handles.
+func childPipes() (parent [3]*os.File, child []windows.Handle, err error) {
+	inR, inW, err := pipeEnds(false)
+	if err != nil {
+		return parent, nil, err
+	}
+	outR, outW, err := pipeEnds(true)
+	if err != nil {
+		_ = windows.CloseHandle(inR)
+		_ = windows.CloseHandle(inW)
+		return parent, nil, err
+	}
+	errR, errW, err := pipeEnds(true)
+	if err != nil {
+		for _, h := range []windows.Handle{inR, inW, outR, outW} {
+			_ = windows.CloseHandle(h)
+		}
+		return parent, nil, err
+	}
+	parent = [3]*os.File{os.NewFile(uintptr(inW), "stdin"), os.NewFile(uintptr(outR), "stdout"), os.NewFile(uintptr(errR), "stderr")}
+	return parent, []windows.Handle{inR, outW, errW}, nil
+}
+
+// privateProcessSecurity limits the user to userRights on the child's process or thread, owner rights included, so no same-user process can read its memory.
+func privateProcessSecurity(ac, user *windows.SID, userRights string) (*windows.SecurityAttributes, error) {
+	sddl := "D:P(A;;;;;OW)(A;;GA;;;SY)(A;;GA;;;" + ac.String() + ")(A;;" + userRights + ";;;" + user.String() + ")"
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		return nil, fmt.Errorf("contained: build the process security descriptor: %w", err)
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
 }
 
 // pipeEnds makes a pipe whose child end is inheritable; parentReads says which
@@ -260,7 +438,22 @@ func createAppContainer(name string) (*windows.SID, error) {
 	if hr != errorAlreadyExists {
 		return nil, fmt.Errorf("CreateAppContainerProfile: HRESULT %#x", hr)
 	}
-	if hr, _, _ = deriveSID.Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(out))); hr != 0 {
+	return deriveAppContainerSID(name)
+}
+
+// deriveAppContainerSID returns the SID of the AppContainer called name, which
+// the name alone determines: a profile need not exist for it.
+func deriveAppContainerSID(name string) (*windows.SID, error) {
+	n, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	out := new(*windows.SID)
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(n)
+	pin.Pin(out)
+	if hr, _, _ := deriveSID.Call(uintptr(unsafe.Pointer(n)), uintptr(unsafe.Pointer(out))); hr != 0 {
 		return nil, fmt.Errorf("DeriveAppContainerSidFromAppContainerName: HRESULT %#x", hr)
 	}
 	return *out, nil
@@ -272,10 +465,18 @@ func dropAppContainer(name string) {
 	}
 }
 
+// loopbackMu serialises the machine's one loopback exemption list: it is read,
+// extended and written back whole, so two runs doing that at once would drop
+// each other's entries.
+var loopbackMu sync.Mutex
+
 // exemptLoopback lets the AppContainer reach 127.0.0.1, which is blocked for
 // every AppContainer by default. The system keeps one list of exempt
-// containers, so the list is read, extended and written back.
+// containers, so the list is read, extended and written back under loopbackMu;
+// entries of other applications are always kept.
 func exemptLoopback(sid *windows.SID, undo *[]func()) error {
+	loopbackMu.Lock()
+	defer loopbackMu.Unlock()
 	list, err := loopbackExempt()
 	if err != nil {
 		return err
@@ -284,6 +485,8 @@ func exemptLoopback(sid *windows.SID, undo *[]func()) error {
 		return err
 	}
 	*undo = append(*undo, func() {
+		loopbackMu.Lock()
+		defer loopbackMu.Unlock()
 		cur, err := loopbackExempt()
 		if err != nil {
 			return
@@ -312,10 +515,7 @@ func loopbackExempt() ([]windows.SIDAndAttributes, error) {
 	if p == nil || n == 0 {
 		return nil, nil
 	}
-	defer netIsoFree.Call(uintptr(unsafe.Pointer(p))) //nolint:errcheck
-	// The system frees the whole buffer on return, and each entry's SID points
-	// into it: a shallow copy would hand a later Set call freed memory, so every
-	// SID is copied into Go memory.
+	// The buffer is never freed (a few bytes per run): a wrong free here corrupted the heap, so each SID is copied out of it instead.
 	src := unsafe.Slice(p, n)
 	out := make([]windows.SIDAndAttributes, 0, len(src)+1)
 	for _, e := range src {
@@ -342,6 +542,24 @@ func setLoopbackExempt(list []windows.SIDAndAttributes) error {
 	return nil
 }
 
+// containerAccess is the access list entry the AppContainer is given.
+func containerAccess(sid *windows.SID, write bool, mode windows.ACCESS_MODE) windows.EXPLICIT_ACCESS {
+	perm := uint32(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE)
+	if write {
+		perm |= windows.FILE_GENERIC_WRITE | windows.DELETE
+	}
+	return windows.EXPLICIT_ACCESS{
+		AccessPermissions: windows.ACCESS_MASK(perm),
+		AccessMode:        mode,
+		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
+			TrusteeValue: windows.TrusteeValueFromSID(sid),
+		},
+	}
+}
+
 // changeAccess grants or revokes the AppContainer's access to a directory tree.
 func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS_MODE) error {
 	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
@@ -352,30 +570,36 @@ func changeAccess(path string, sid *windows.SID, write bool, mode windows.ACCESS
 	if err != nil {
 		return err
 	}
-	perm := uint32(windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE)
-	if write {
-		perm |= windows.FILE_GENERIC_WRITE | windows.DELETE
-	}
-	entry := windows.EXPLICIT_ACCESS{
-		AccessPermissions: windows.ACCESS_MASK(perm),
-		AccessMode:        mode,
-		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-		Trustee: windows.TRUSTEE{
-			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
-			TrusteeValue: windows.TrusteeValueFromSID(sid),
-		},
-	}
-	merged, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{entry}, dacl)
+	merged, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{containerAccess(sid, write, mode)}, dacl)
 	if err != nil {
 		return err
 	}
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, merged, nil)
 }
 
+// helperJobSDDL is the access list of the job a run for another account is placed
+// in: only the system that makes it may assign to it, query it or end it, so the
+// account the run is for cannot open it, and a medium label lets a process
+// of the account's own integrity be assigned by the service. The job otherwise
+// takes the integrity level of its creator, which is the system's.
+const helperJobSDDL = "D:P(A;;GA;;;SY)S:(ML;;NW;;;ME)"
+
+// jobSecurity is the access list of the job, or nil to give it the creator's
+// default where the run is the caller's own.
+func jobSecurity(forAnother bool) (*windows.SecurityAttributes, error) {
+	if !forAnother {
+		return nil, nil
+	}
+	sd, err := windows.SecurityDescriptorFromString(helperJobSDDL)
+	if err != nil {
+		return nil, fmt.Errorf("contained: build the job's access list: %w", err)
+	}
+	return &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}, nil
+}
+
 // newJob creates the job object that bounds the run and ends it when closed.
-func newJob(plan jobPlan) (windows.Handle, error) {
-	h, err := windows.CreateJobObject(nil, nil)
+func newJob(plan jobPlan, sa *windows.SecurityAttributes) (windows.Handle, error) {
+	h, err := windows.CreateJobObject(sa, nil)
 	if err != nil {
 		return 0, fmt.Errorf("contained: create the job object: %w", err)
 	}
@@ -384,6 +608,10 @@ func newJob(plan jobPlan) (windows.Handle, error) {
 	if plan.ProcessMemory > 0 {
 		ext.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_PROCESS_MEMORY
 		ext.ProcessMemoryLimit = uintptr(plan.ProcessMemory)
+	}
+	if plan.JobMemory > 0 {
+		ext.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+		ext.JobMemoryLimit = uintptr(plan.JobMemory)
 	}
 	if plan.ActiveProcesses > 0 {
 		ext.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_ACTIVE_PROCESS
@@ -430,6 +658,12 @@ func (c *winChild) wait() {
 	// A run that leaves processes behind does not outlive its job.
 	_ = windows.TerminateJobObject(c.job, uint32(code))
 	_ = windows.CloseHandle(c.process)
+	c.mu.Lock()
+	c.over = true
+	c.mu.Unlock()
+	if c.scan != nil {
+		c.scanned = c.scan()
+	}
 	c.once.Do(c.cleanup)
 	close(c.done)
 }
@@ -445,12 +679,39 @@ func (*winChild) Resize(uint16, uint16) error {
 // Signal ends the run: Windows has no signals, so any signal terminates the job
 // and the exit status is 128 plus its number, as for a signalled Unix process.
 func (c *winChild) Signal(sig int) error {
-	return windows.TerminateJobObject(c.job, uint32(128+sig)) //nolint:gosec // G115: a small signal number
+	return c.terminate(uint32(128 + sig)) //nolint:gosec // G115: a small signal number
 }
 
-func (c *winChild) Kill() { _ = windows.TerminateJobObject(c.job, 128+9) }
+func (c *winChild) Kill() { _ = c.terminate(128 + 9) }
+
+// terminate ends the job unless the run is over, when its closed handle value may name another object.
+func (c *winChild) terminate(code uint32) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.over {
+		return nil
+	}
+	return windows.TerminateJobObject(c.job, code)
+}
 
 func (c *winChild) Wait() (int, error) {
 	<-c.done
 	return c.exit, c.err
+}
+
+// tokenSession names the session of a token, or of this process when it is zero,
+// for the error of a start the system refused.
+func tokenSession(tok windows.Token) string {
+	var id uint32
+	var err error
+	if tok == 0 {
+		err = windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &id)
+	} else {
+		var n uint32
+		err = windows.GetTokenInformation(tok, windows.TokenSessionId, (*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id)), &n)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	return strconv.FormatUint(uint64(id), 10)
 }

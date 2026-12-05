@@ -16,25 +16,33 @@ keylatch\-run \- run a command with injected credentials
 .SH DESCRIPTION
 \fBkeylatch run\fR launches \fIcommand\fR with credentials for \fIconnection\fR
 injected via the selected runtime mode. In all modes, raw credential values are
-never returned to the calling process. The three available runtime modes
-are permitted in LLM sessions.
+never returned to the calling process. The modes that hand the command a token
+or a placeholder are permitted in LLM sessions.
 .SH OPTIONS
 .TP
 .B \-\-runtime \fImode\fR
 Runtime mode for credential exchange. Valid values:
 .RS
 .TP
-.B gateway_typed
-Gateway with typed, schema-validated exchange (default).
+.B gateway
+Gateway session token; SDK base URL and key variables too when the provider
+template declares SDK routes. The default for API-key HTTP services.
 .TP
-.B gateway_sdk
-Gateway with SDK-compatible exchange.
+.B placeholder
+Placeholders that keylatchd swaps for the real value toward the connection's
+own hosts (git, gh, npm, pip, cargo, docker). Served by keylatchd.
+.TP
+.B adapter
+A protocol adapter or credential helper authenticates for the command
+(databases, git credential, ssh-agent). Served by keylatchd.
 .TP
 .B minted
-A scoped credential minted for the command and revoked when it exits. No gateway required.
+A scoped credential minted for the command and revoked when it exits. No
+gateway required.
 .TP
-.B gateway_proxy
-Gateway via local credential proxy (HTTPS MITM).
+.B contained
+The real value in a Keylatch sandbox. Only with \-\-runtime contained, under
+policy and approval.
 .RE
 .TP
 .B \-\-dry\-run
@@ -66,6 +74,4 @@ Backend unavailable.
 .B 5
 Operation failed.
 .SH SEE ALSO
-.BR keylatch (1),
-.BR keylatch\-runtime\-doctor (1),
-.BR keylatch\-proxy (1)
+.BR keylatch (1)

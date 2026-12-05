@@ -263,16 +263,3 @@ func bytesReaderZero(b []byte) io.Reader {
 	}()
 	return pr
 }
-
-// stringReader is kept for non-sensitive reads only. It does NOT zero the string.
-// For sensitive data (tokens, passwords), use bytesReaderZero with a []byte.
-//
-//nolint:unused // planned: used by Vault HTTP request body construction in token auth
-func stringReader(s string) io.Reader {
-	pr, pw := io.Pipe()
-	go func() {
-		_, _ = pw.Write([]byte(s))
-		_ = pw.Close()
-	}()
-	return pr
-}

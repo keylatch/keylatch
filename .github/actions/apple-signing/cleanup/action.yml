@@ -1,0 +1,11 @@
+name: apple-signing-cleanup
+description: Delete the temporary keychain and API key that the apple-signing action created. Run it in an always() step.
+
+runs:
+  using: composite
+  steps:
+    - name: remove the temporary keychain and API key
+      shell: bash
+      run: |
+        [[ -n "${KEYLATCH_KEYCHAIN:-}" ]] && security delete-keychain "$KEYLATCH_KEYCHAIN" || true
+        rm -rf "$RUNNER_TEMP/apple" "$RUNNER_TEMP/designated.req"

@@ -11,10 +11,6 @@ var canonicalBackends = map[string]string{
 	"bw":             "bw",
 	"bws":            "bws",
 	"sops":           "sops",
-	"proton-pass":    "proton-pass",
-	"protonpass":     "proton-pass",
-	"keeper":         "keeper",
-	"lastpass":       "lastpass",
 	"vault":          "vault",
 	"hashivault":     "vault",
 	"aws-sm":         "aws-sm",
@@ -33,7 +29,10 @@ var canonicalBackends = map[string]string{
 
 // CanonicalName normalizes a backend name and reports whether it is known.
 func CanonicalName(name string) (string, bool) {
-	canonical, ok := canonicalBackends[name]
+	if canonical, ok := canonicalBackends[name]; ok {
+		return canonical, true
+	}
+	canonical, ok := removedBackends[name]
 	return canonical, ok
 }
 

@@ -91,11 +91,11 @@ func startDaemonWith(t *testing.T, gatewayAddr, script string, tune func(*Config
 func TestExecServedVerbForHuman(t *testing.T) {
 	_, env := startDaemon(t, "")
 	var out, errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookupOf(env), []string{"--json", "status", "--namespace", "x"}, IO{Out: &out, ErrOut: &errOut})
+	code, handled := Handle(context.Background(), lookupOf(env), []string{"--json", "doctor", "--namespace", "x"}, IO{Out: &out, ErrOut: &errOut})
 	if !handled || code != 0 {
 		t.Fatalf("handled=%v code=%d stderr=%q", handled, code, errOut.String())
 	}
-	for _, want := range []string{"args:--json status --namespace x", "local:1 agent:"} {
+	for _, want := range []string{"args:--json doctor --namespace x", "local:1 agent:"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output %q missing %q", out.String(), want)
 		}
@@ -118,9 +118,9 @@ func TestExecRunsAsAgentSessionWhenSignalsPresent(t *testing.T) {
 func TestValueVerbRefusedForAgent(t *testing.T) {
 	_, env := startDaemon(t, "")
 	env["KEYLATCH_AGENT_SESSION"] = "1"
-	for _, verb := range []string{"get", "export", "backup", "mint"} {
+	for _, verb := range []string{"backup"} {
 		var out, errOut bytes.Buffer
-		code, handled := Handle(context.Background(), lookupOf(env), []string{verb, "svc", "key"}, IO{Out: &out, ErrOut: &errOut})
+		code, handled := Handle(context.Background(), lookupOf(env), []string{"config", verb}, IO{Out: &out, ErrOut: &errOut})
 		if !handled || code != 2 {
 			t.Errorf("%s: handled=%v code=%d, want handled with exit 2", verb, handled, code)
 		}
@@ -133,7 +133,7 @@ func TestValueVerbRefusedForAgent(t *testing.T) {
 func TestValueVerbRunsLocallyForHuman(t *testing.T) {
 	_, env := startDaemon(t, "")
 	var out, errOut bytes.Buffer
-	if _, handled := Handle(context.Background(), lookupOf(env), []string{"get", "svc", "key"}, IO{Out: &out, ErrOut: &errOut}); handled {
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"config", "backup"}, IO{Out: &out, ErrOut: &errOut}); handled {
 		t.Fatalf("a human's get must fall through to local execution, got %q %q", out.String(), errOut.String())
 	}
 }
@@ -147,7 +147,10 @@ func TestUnservedVerbAndBareRunRejected(t *testing.T) {
 	for _, tc := range []struct {
 		verb string
 		args []string
-	}{{"setup", nil}, {"run", []string{"openrouter", "--", "true"}}} {
+	}{{"setup", nil}, {"run", []string{"openrouter", "--", "true"}},
+		{"run", []string{"c", "--dry-run=false", "--", "true"}},
+		{"run", []string{"c", "--action=", "--", "true"}},
+		{"run", []string{"c", "--param", "--dry-run", "--", "true"}}} {
 		resp, err := c.Exec(nil, tc.verb, tc.args)
 		if err != nil {
 			t.Fatal(err)
@@ -161,15 +164,26 @@ func TestUnservedVerbAndBareRunRejected(t *testing.T) {
 
 func TestNoDaemonFallsBackToLocal(t *testing.T) {
 	env := map[string]string{"KEYLATCH_SOCKET": "/tmp/klmissing/none.sock"}
-	if _, handled := Handle(context.Background(), lookupOf(env), []string{"status"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"doctor"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
 		t.Fatal("status must run locally when no daemon answers")
+	}
+}
+
+func TestHelpAfterDashDoesNotSkipTheDaemon(t *testing.T) {
+	_, env := startDaemon(t, "")
+	streams := IO{Out: io.Discard, ErrOut: io.Discard}
+	if code, handled := Handle(context.Background(), lookupOf(env), []string{"run", "openai", "--", "tool", "-h"}, streams); !handled || code == 0 {
+		t.Fatalf("a -h after -- belongs to the child; got handled=%v code=%d", handled, code)
+	}
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"run", "-h", "openai", "--", "tool"}, streams); handled {
+		t.Fatal("-h before -- must run locally")
 	}
 }
 
 func TestLocalOverrideBypassesDaemon(t *testing.T) {
 	_, env := startDaemon(t, "")
 	env[LocalEnv] = "1"
-	if _, handled := Handle(context.Background(), lookupOf(env), []string{"status"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
+	if _, handled := Handle(context.Background(), lookupOf(env), []string{"doctor"}, IO{Out: io.Discard, ErrOut: io.Discard}); handled {
 		t.Fatal("KEYLATCH_LOCAL=1 must skip the daemon")
 	}
 }
@@ -220,7 +234,7 @@ func TestRunSessionKeepsProviderKeyOutOfChild(t *testing.T) {
 
 	var out, errOut bytes.Buffer
 	code, handled := Handle(context.Background(), lookupOf(env),
-		[]string{"run", "--tier", "d2", "openrouter", "--", "sh", "-c", `printf "%s|%s|%s|%s|%s" "$OPENROUTER_API_KEY" "$KEYLATCH_GATEWAY_URL" "$KEYLATCH_GATEWAY_TOKEN" "$KEYLATCH_RUNTIME" "$KEYLATCH_STATE_HINT"`},
+		[]string{"run", "--runtime", "gateway", "openrouter", "--", "sh", "-c", `printf "%s|%s|%s|%s|%s" "$OPENROUTER_API_KEY" "$KEYLATCH_GATEWAY_URL" "$KEYLATCH_GATEWAY_TOKEN" "$KEYLATCH_RUNTIME" "$KEYLATCH_STATE_HINT"`},
 		IO{In: strings.NewReader(""), Out: &out, ErrOut: &errOut})
 	if !handled || code != 0 {
 		t.Fatalf("handled=%v code=%d stderr=%q", handled, code, errOut.String())
@@ -229,13 +243,13 @@ func TestRunSessionKeepsProviderKeyOutOfChild(t *testing.T) {
 	if len(parts) != 5 {
 		t.Fatalf("unexpected child output %q", out.String())
 	}
-	if parts[0] != "" || parts[4] != "" {
-		t.Errorf("provider key or Keylatch configuration reached the child: %q", out.String())
+	if parts[0] != parts[2] || strings.Contains(out.String(), "sk-or-real-provider-key") || parts[4] != "" {
+		t.Errorf("provider key or Keylatch configuration reached the child, or the SDK key variable is not the session token: %q", out.String())
 	}
 	if !strings.HasPrefix(parts[1], "http://127.0.0.1:") || strings.Contains(parts[1], addr) {
 		t.Errorf("gateway URL %q must point at the local forwarder, not %s", parts[1], addr)
 	}
-	if strings.Count(parts[2], ".") != 2 || parts[3] != "gateway_typed" {
+	if strings.Count(parts[2], ".") != 2 || parts[3] != "gateway" {
 		t.Errorf("token %q runtime %q", parts[2], parts[3])
 	}
 }
@@ -279,8 +293,8 @@ func TestRunSessionPolicy(t *testing.T) {
 		req  RunRequest
 		code string
 	}{
-		{"uncontained tier", RunRequest{Connection: "openrouter", Command: []string{"true"}, Tier: TierRaw}, CodeRefused},
-		{"unbuilt tier", RunRequest{Connection: "openrouter", Command: []string{"true"}, Tier: TierPlaceholder}, CodeUnavailable},
+		{"uncontained runtime", RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "raw"}, CodeRefused},
+		{"unbuilt runtime", RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "placeholder"}, CodeUnavailable},
 		{"unknown connection", RunRequest{Connection: "nope", Command: []string{"true"}}, CodeNotFound},
 		{"wrong runtime", RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "minted"}, CodeBadRequest},
 		{"no command", RunRequest{Connection: "openrouter"}, CodeBadRequest},
@@ -328,13 +342,20 @@ func TestClassify(t *testing.T) {
 }
 
 func TestParseRunArgs(t *testing.T) {
-	ra, err := parseRunArgs([]string{"--runtime=gateway_sdk", "--tier", "d2", "--clean-env", "--extra", "A,B", "conn", "--", "cmd", "--flag"})
+	ra, err := parseRunArgs([]string{"--runtime", "gateway", "--clean-env", "--extra", "A,B", "conn", "--", "cmd", "--flag"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ra.connection != "conn" || ra.runtime != "gateway_sdk" || ra.tier != TierGateway || !ra.clean ||
+	if ra.connection != "conn" || ra.runtime != "gateway" || !ra.clean ||
 		strings.Join(ra.extra, ",") != "A,B" || strings.Join(ra.command, " ") != "cmd --flag" {
 		t.Errorf("parsed %+v", ra)
+	}
+	ra, err = parseRunArgs([]string{"--repo", "example-org/app", "--permission", "contents=read", "--permission=issues=write", "github-app", "--", "gh", "api", "user"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ra.repository != "example-org/app" || strings.Join(ra.perms, ",") != "contents=read,issues=write" || ra.connection != "github-app" {
+		t.Errorf("--repo and --permission are sent to keylatchd: parsed %+v", ra)
 	}
 	for _, bad := range [][]string{
 		{"conn"},

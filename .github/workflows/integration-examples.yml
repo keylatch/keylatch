@@ -8,7 +8,7 @@ on:
     paths:
       - '**'
       - '!docs/**'
-      - 'docs/integration/examples/**'
+      - 'docs/integrations/examples/**'
       - '!**/*.md'
       - '!web/**'
       - '!src-tauri/**'
@@ -17,12 +17,12 @@ on:
       - '!mise.toml'
 
 # This workflow verifies that every integration example script in
-# docs/integration/examples/ is syntactically valid and exits 0 in dry-run / mock mode.
+# docs/integrations/examples/ is syntactically valid and exits 0 in dry-run / mock mode.
 # It does NOT require a real Keylatch vault or network access.
 
 concurrency:
-  group: integration-examples-${{ github.ref }}
-  cancel-in-progress: true
+  group: integration-examples-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -68,14 +68,14 @@ jobs:
         run: |
           set -euo pipefail
           echo "Checking shell examples..."
-          find docs/integration/examples -name "*.sh" -exec bash -n {} \;
+          find docs/integrations/examples -name "*.sh" -exec bash -n {} \;
           echo "All shell scripts passed syntax check."
 
       - name: Smoke-test Python examples (syntax check)
         run: |
           set -euo pipefail
           echo "Checking Python examples..."
-          find docs/integration/examples -name "*.py" | while read -r script; do
+          find docs/integrations/examples -name "*.py" | while read -r script; do
             echo "  python3 -m py_compile ${script}"
             python3 -m py_compile "${script}"
           done
@@ -88,8 +88,8 @@ jobs:
         run: |
           tsc --noEmit --module node16 --moduleResolution node16 \
             --strict false --skipLibCheck true \
-            docs/integration/examples/node/node-process.d.ts \
-            docs/integration/examples/node/fetchData.ts
+            docs/integrations/examples/node/node-process.d.ts \
+            docs/integrations/examples/node/fetchData.ts
 
       - name: Smoke-test Python fetch_data.py (mock mode)
         run: |
@@ -97,7 +97,7 @@ jobs:
           import importlib.util, os
           os.environ['KEYLATCH_GATEWAY_URL'] = 'http://mock'
           os.environ['KEYLATCH_GATEWAY_TOKEN'] = 'mock-token'
-          spec = importlib.util.spec_from_file_location('fetch_data', 'docs/integration/examples/python/fetch_data.py')
+          spec = importlib.util.spec_from_file_location('fetch_data', 'docs/integrations/examples/python/fetch_data.py')
           mod = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(mod)
           url, token = mod.get_gateway_vars()
@@ -105,66 +105,26 @@ jobs:
           print('fetch_data.py env guard: OK')
           "
 
-      - name: Smoke-test keylatch init integration command
+      - name: Smoke-test keylatch setup agent command
         run: |
           set -euo pipefail
-          TMPDIR_TEST=$(mktemp -d)
-          cd "${TMPDIR_TEST}"
+          # setup agent writes the harness's hook, MCP server and rules into
+          # the user's harness configuration; each run gets its own HOME.
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent claude-code </dev/null
+          jq -e '.hooks.PreToolUse[].hooks[].command | select(test("guard hook --harness claude-code"))' "$H/.claude/settings.json" >/dev/null
+          jq -e '.mcpServers.keylatch' "$H/.claude.json" >/dev/null
+          grep -q "keylatch connection list" "$H/.claude/CLAUDE.md"
+          echo "setup agent claude-code: OK"
 
-          # Test shell project
-          keylatch init integration --agent claude-code
-          test -f .keylatch/integration.yml
-          test -f scripts/keylatch-setup.sh
-          grep -q "agent: claude-code" .keylatch/integration.yml
-          echo "init integration --agent claude-code: OK"
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent gemini </dev/null
+          grep -q "guard hook" "$H/.gemini/settings.json"
+          test -s "$H/.gemini/GEMINI.md"
+          echo "setup agent gemini: OK"
 
-          # Test Python project detection
-          TMPDIR_PY=$(mktemp -d)
-          cd "${TMPDIR_PY}"
-          touch pyproject.toml
-          keylatch init integration --agent gemini
-          test -f scripts/keylatch_setup.py
-          echo "init integration Python detection: OK"
-
-          # Test Node project detection
-          TMPDIR_NODE=$(mktemp -d)
-          cd "${TMPDIR_NODE}"
-          echo '{"name":"test"}' > package.json
-          keylatch init integration --agent cursor
-          test -f scripts/keylatchSetup.ts
-          echo "init integration Node detection: OK"
-
-      - name: Smoke-test keylatch doctor I3 check (no markers)
-        run: |
-          set -euo pipefail
-          TMPDIR_DOCTOR=$(mktemp -d)
-          cd "${TMPDIR_DOCTOR}"
-
-          # Bootstrap keylatch so doctor can run
-          TMPDIR_KL=$(mktemp -d)
-          bash "$GITHUB_WORKSPACE/scripts/ci-operator-config.sh"
-          HOME="$TMPDIR_KL" keylatch bootstrap --backend=file
-
-          # Run doctor in JSON mode — should not fail hard on I3
-          HOME="$TMPDIR_KL" keylatch doctor --json --category environment || true
-          echo "doctor I3 (no markers): OK"
-
-      - name: Smoke-test keylatch doctor I3 check (with marker)
-        run: |
-          set -euo pipefail
-          TMPDIR_DOCTOR=$(mktemp -d)
-          cd "${TMPDIR_DOCTOR}"
-
-          # Bootstrap keylatch
-          TMPDIR_KL=$(mktemp -d)
-          bash "$GITHUB_WORKSPACE/scripts/ci-operator-config.sh"
-          HOME="$TMPDIR_KL" keylatch bootstrap --backend=file
-
-          # Create a Claude Code marker
-          mkdir -p .claude
-          echo '{}' > .claude/settings.json
-
-          # Doctor should warn (exit 1) but not fail hard (exit 2)
-          output=$(HOME="$TMPDIR_KL" keylatch doctor --json --category environment 2>&1 || true)
-          echo "${output}"
-          echo "doctor I3 (with marker): OK"
+          H=$(mktemp -d)
+          HOME="$H" keylatch setup agent cursor </dev/null
+          grep -q "guard hook" "$H/.cursor/hooks.json"
+          test -s "$H/.cursor/mcp.json"
+          echo "setup agent cursor: OK"

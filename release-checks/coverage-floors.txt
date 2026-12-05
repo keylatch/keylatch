@@ -23,6 +23,7 @@ internal/gateway/... 85
 internal/broker/... 85
 internal/policy/... 85
 internal/crypto/... 85
+internal/oskeystore/... 85
 internal/audit/... 85
 internal/vault/... 85
 internal/ui/session 85
@@ -34,8 +35,14 @@ cmd/keylatchd exempt main package
 packaging/release-manifest exempt main package
 cmd/docker-credential-keylatch exempt main package
 cmd/keylatch-relay exempt main package
+# The catalog generator has no smoke test; its logic is covered in internal/appcatalog/specgen.
+scripts/catalog-specgen exempt main package
+# The notices command only runs go list and cargo metadata; its logic is covered in scripts/notices/gen.
+scripts/notices exempt main package
 
 # Test helpers: fakes imported only by other packages' tests.
 internal/ci/citest exempt test helper
 internal/mintsession/mintsessiontest exempt test helper
+tests/fakes/bw exempt fake bw executable for the backend and container tests
 internal/presence/presencetest exempt test helper
+internal/oskeystore/oskeystoretest exempt test helper

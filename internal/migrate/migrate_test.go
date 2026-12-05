@@ -88,12 +88,18 @@ func testEnv(t *testing.T) (Env, string) {
 			return []byte(canary + "-ss\n"), nil
 		case "gh":
 			return []byte(canary + "-gh\n"), nil
-		case "bw", "op", "security":
+		case "bw", "op":
 			return []byte(canary + "-" + name + "\n"), nil
 		}
 		return nil, errors.New("unexpected " + name)
 	}
-	return Env{Home: home, GOOS: "linux", Run: run}, home
+	keychain := func(_ context.Context, svc, acct string) ([]byte, error) {
+		if svc != "svc" || acct != "one" {
+			return nil, errors.New("unexpected keychain item")
+		}
+		return []byte(canary + "-security\n"), nil
+	}
+	return Env{Home: home, GOOS: "linux", Run: run, Keychain: keychain}, home
 }
 
 func testMap(t *testing.T) Map {
@@ -378,5 +384,24 @@ func TestEnvDefaultsAndExpand(t *testing.T) {
 	e := Env{Home: "/h"}.withDefaults()
 	if e.ReadFile == nil || e.Glob == nil || e.expand("~/x") != filepath.Join("/h", "x") || e.expand("/a") != "/a" || e.expand("~") != filepath.Join("/h") {
 		t.Fatal("env defaults")
+	}
+}
+
+func TestReadValueKeychainReadsInProcess(t *testing.T) {
+	it := PlanItem{Name: "one", Source: SourceKeychain, Ref: "kc:svc:one"}
+	env, _ := testEnv(t)
+	env.Run = func(context.Context, string, ...string) ([]byte, error) {
+		t.Fatal("the keychain must not be read through another tool")
+		return nil, nil
+	}
+	got, err := ReadValue(context.Background(), it, env)
+	if err != nil || string(got) != canary+"-security" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+
+	boom := errors.New("denied")
+	env.Keychain = func(context.Context, string, string) ([]byte, error) { return nil, boom }
+	if _, err := ReadValue(context.Background(), it, env); !errors.Is(err, boom) || strings.Contains(err.Error(), canary) {
+		t.Fatalf("err = %v", err)
 	}
 }

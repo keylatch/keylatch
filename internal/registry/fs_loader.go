@@ -13,8 +13,8 @@ import (
 // each against the provider template schema, and returns LoadedTemplates.
 //
 // If Dir does not exist the method returns (nil, nil) — no error.
-// If RequireSig is true and a *.yaml.sig file is absent alongside the template,
-// the template is skipped with a warning.
+// If RequireSig is true, a template whose *.yaml.sig is absent or does not
+// verify against the trusted key is skipped with a warning.
 //
 // Built-in templates in the fs_loader are shipped with the binary and do not
 // require cosign verification. Only community bundles (LoadBundle) are subject
@@ -44,18 +44,25 @@ func (f *FSLoader) LoadAll(_ context.Context) ([]LoadedTemplate, error) {
 			return nil
 		}
 
-		if f.RequireSig {
-			sigPath := p + ".sig"
-			if _, serr := os.Stat(sigPath); os.IsNotExist(serr) {
-				// Community bundles require a .sig file. Skip unsigned templates.
-				slog.Warn("registry: skipping unsigned community template", "path", p)
-				return nil
-			}
-		}
-
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return fmt.Errorf("read %q: %w", p, err)
+		}
+
+		if f.RequireSig {
+			sig, serr := os.ReadFile(p + ".sig")
+			if serr != nil {
+				slog.Warn("registry: skipping unsigned community template", "path", p)
+				return nil
+			}
+			key := f.TrustedKey
+			if len(key) == 0 {
+				key = bundleVerifyKeyPEM
+			}
+			if verr := verifySignatureWithKey(key, data, sig); verr != nil {
+				slog.Warn("registry: skipping community template with invalid signature", "path", p, "error", verr)
+				return nil
+			}
 		}
 
 		if err := validateTemplateBytes(data); err != nil {

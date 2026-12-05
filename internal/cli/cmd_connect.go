@@ -96,9 +96,9 @@ func newConnectCmd() *cobra.Command {
 		Short: "Connect a credential provider or catalog app",
 		Long: `Connect a provider template or an app from the catalog by id.
 
-Without an id on a terminal, an interactive search picks one. Find ids with
-'keylatch search <query>'. A catalog app is stored as a custom secret that may
-only be sent to the app's own API host; see 'keylatch secret add --help'.`,
+Without an id on a terminal, an interactive search picks one. Without a terminal,
+name the id. A catalog app is stored as a custom secret that may
+only be sent to the app's own API host; see 'keylatch connection add --custom --help'.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
@@ -374,7 +374,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				if docsURL != "" {
 					fmt.Fprintf(c.ErrOrStderr(), "  Check your API key at: %s\n", docsURL)
 				}
-				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connect "+provider+"' once you have a valid key.")
+				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connection add "+provider+"' once you have a valid key.")
 				os.Exit(exitcode.OperationFailed)
 				return nil
 			}
@@ -511,7 +511,9 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				return nil
 			}
 
-			recordConnect(ctx, name, cfg.Backend, nil)
+			if err := recordConnect(ctx, name, cfg.Backend, nil); err != nil {
+				return unrecordedChange("the connection was saved", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "  Connected: custom/%s (%s saved)\n", name, field)
 			return nil
 		},
@@ -528,9 +530,17 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				}
 				args = []string{id}
 			}
+			if err := requireAuditReady("connection add"); err != nil {
+				return err
+			}
 			err := run(c, args)
 			if len(args) > 0 {
-				recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err)
+				if rerr := recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err); rerr != nil {
+					if err == nil {
+						return unrecordedChange("the connection was saved", rerr)
+					}
+					logRecordLoss("connect", rerr)
+				}
 			}
 			return err
 		}
@@ -549,60 +559,19 @@ func printConnectActionableError(c *cobra.Command, provider string, sf registry.
 	}
 	fmt.Fprintf(c.ErrOrStderr(), "Error: %s requires a %q field.\n\n", provider, label)
 	fmt.Fprintln(c.ErrOrStderr(), "  Interactive:")
-	fmt.Fprintf(c.ErrOrStderr(), "    keylatch connect %s\n", provider)
+	fmt.Fprintf(c.ErrOrStderr(), "    keylatch connection add %s\n", provider)
 	fmt.Fprintln(c.ErrOrStderr(), "    (you'll be prompted for the value)")
 	fmt.Fprintln(c.ErrOrStderr())
 	if sf.EnvVar != "" {
 		fmt.Fprintln(c.ErrOrStderr(), "  From an env var:")
-		fmt.Fprintf(c.ErrOrStderr(), "    %s=<value> keylatch connect %s --from-env\n", sf.EnvVar, provider)
+		fmt.Fprintf(c.ErrOrStderr(), "    %s=<value> keylatch connection add %s --from-env\n", sf.EnvVar, provider)
 		fmt.Fprintln(c.ErrOrStderr())
 	}
 	fmt.Fprintln(c.ErrOrStderr(), "  From stdin (CI):")
-	fmt.Fprintf(c.ErrOrStderr(), "    printf '%%s' \"$KEY\" | keylatch connect %s -f %s=@-\n", provider, sf.Name)
+	fmt.Fprintf(c.ErrOrStderr(), "    printf '%%s' \"$KEY\" | keylatch connection add %s -f %s=@-\n", provider, sf.Name)
 	if tmpl.DocsURL != "" {
 		fmt.Fprintln(c.ErrOrStderr())
 		fmt.Fprintf(c.ErrOrStderr(), "  Get an API key at: %s\n", tmpl.DocsURL)
-	}
-}
-
-// newListCmd returns the `list` command (provider/account/namespace columns).
-//
-//nolint:unused // planned: wired into connect command during a future promotion
-func newListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List connections (provider/account/namespace, no values)",
-		RunE: func(c *cobra.Command, args []string) error {
-			ctx := c.Context()
-			cfg := loadCLIConfig(c)
-			store := newDispatchedStore(cfg, llmcontext.DefaultLookup)
-			namespace, _ := c.Flags().GetString("namespace")
-
-			statuses, err := connections.Status(ctx, connections.StatusOptions{Namespace: namespace}, store)
-			if err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-			}
-
-			useJSON, _ := c.Flags().GetBool("json")
-			if useJSON {
-				data, _ := json.Marshal(statuses)
-				fmt.Fprintln(c.OutOrStdout(), string(data))
-				return nil
-			}
-
-			fmt.Fprintf(c.OutOrStdout(), "%-20s %-15s %-12s %-20s\n",
-				"PROVIDER", "ACCOUNT", "NAMESPACE", "RUNTIME")
-			for _, s := range statuses {
-				fmt.Fprintf(c.OutOrStdout(), "%-20s %-15s %-12s %-20s\n",
-					s.Connection.Provider,
-					s.Connection.Account,
-					s.Connection.Namespace,
-					string(s.Connection.Runtime),
-				)
-			}
-			return nil
-		},
 	}
 }
 

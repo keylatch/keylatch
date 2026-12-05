@@ -24,7 +24,7 @@ Copilot has no local OS sandbox, so this guard is the main host-side control for
 ## Install
 
 ```bash
-keylatch install-guard copilot
+keylatch setup agent copilot
 ```
 
 Or manually:
