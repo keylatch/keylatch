@@ -1,0 +1,59 @@
+---
+title: Compatibility
+description: Which keylatch versions work together in 0.x, and what to do when the CLI, keylatchd and the broker do not match.
+---
+
+# Compatibility
+
+Keylatch is a CLI, a per-user daemon (`keylatchd`) and an optional system broker. They talk over a local socket, and they keep files on disk. This page says which versions work together.
+
+## The 0.x rules
+
+- **Within a minor version, everything is compatible.** For 0.x the minor version is the second number: 0.1.2 and 0.1.9 are the same minor. Their config files, policy files and wire formats work with each other.
+- **A new minor version may change them.** When it does, keylatch migrates the file in the binary, and the [CHANGELOG](../CHANGELOG.md) has an entry that says what changed.
+- **The broker accepts clients of the same minor.** A 0.1.y broker serves a 0.1.x CLI. It refuses a 0.2 CLI, and a 0.2 broker refuses a 0.1 CLI.
+- **Audit logs stay readable forever.** A new version reads every audit log an older version wrote, and `keylatch audit verify` still checks it.
+
+Local and development builds have no release number, so they match any version and are never locked out.
+
+## Files from a newer keylatch
+
+`config.json` and policy files carry a `schema_version`. A file without one reads as the current version, so existing files keep loading.
+
+If a file has a higher `schema_version` than your keylatch reads, keylatch stops and names both versions:
+
+```text
+config schema_version 2 was written by a newer keylatch than this one (it reads schema_version 1): upgrade keylatch to read this config
+```
+
+Keylatch does not reset or overwrite that file. Upgrade keylatch, or restore the file from a backup made by this version.
+
+## When the versions do not match
+
+Every request carries the CLI's protocol and product version. A server that does not accept it answers with the versions on both sides, and the CLI turns that into one sentence.
+
+The broker is older than the CLI:
+
+```text
+the system broker is 0.1.2 and this CLI is 0.2.0: upgrade the broker with `sudo keylatch broker upgrade`
+```
+
+On Windows there is no `sudo`: run `keylatch broker upgrade` from an elevated (administrator) terminal.
+
+The broker is newer than the CLI:
+
+```text
+the system broker is 0.3.0 and this CLI is 0.2.0: upgrade the CLI to match it
+```
+
+The per-user daemon does not match the CLI:
+
+```text
+keylatchd is 0.1.2 and this CLI is 0.2.0: restart keylatchd so it runs the same version as the CLI (stop it and start it again), or upgrade keylatchd
+```
+
+When keylatchd runs as a service, restart the service instead. If keylatchd is newer than the CLI, upgrade the CLI.
+
+## Upgrading
+
+Upgrade the CLI and the broker together: install the new CLI, then run `sudo keylatch broker upgrade`. The command keeps the broker's keys and state and restarts it on the new version.

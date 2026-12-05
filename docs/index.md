@@ -43,6 +43,7 @@ Vault (1Password, Bitwarden, HashiCorp Vault, AWS Secrets Manager, SOPS)
 | Page | Description |
 |------|-------------|
 | [Configuration](./configuration.md) | Full reference for `config.json` keys |
+| [Compatibility](./compatibility.md) | Which versions work together, and what to do when they do not |
 | [CLI Environment Variables](./cli/environment.md) | Every `KEYLATCH_*` variable — purpose, sensitivity, child-env policy |
 
 ### Runtime

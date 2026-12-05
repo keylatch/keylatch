@@ -31,11 +31,15 @@ prints the resolved locations.
 | `gateway.mode` | string | `local` | Gateway mode. One of `local`, `docker`, `hosted`, `off`. |
 | `gateway.max_body` | int | `10485760` | Largest request body (bytes) the gateway inspects and forwards. Larger bodies are rejected with 413. |
 
+## Schema version
+
+`schema_version` says which layout the file uses. This release reads and writes `1`. A file without it reads as the current version, and the `version` key that earlier 0.x releases wrote still loads. A file with a higher `schema_version` was written by a newer keylatch: keylatch refuses it and tells you to upgrade, and does not reset it. See [Compatibility](compatibility.md).
+
 ## Example configuration
 
 ```json
 {
-  "version": 1,
+  "schema_version": 1,
   "backend": "op",
   "audit": {
     "enabled": true,
