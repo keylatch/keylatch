@@ -47,6 +47,11 @@ on:
         required: false
         type: string
         default: ""
+      stamp-team-when-signed:
+        description: Stamp the Apple team into the sidecar whenever this run signs the app, even with RELEASE_MACOS_SIGNED off (the signing dry run).
+        required: false
+        type: boolean
+        default: false
       platforms:
         description: Comma-separated platforms to build (macos, windows, linux).
         required: false
@@ -76,6 +81,11 @@ on:
         required: false
         type: string
         default: ""
+      stamp-team-when-signed:
+        description: Stamp the Apple team into the sidecar whenever this run signs the app, even with RELEASE_MACOS_SIGNED off (the signing dry run).
+        required: false
+        type: boolean
+        default: false
       platforms:
         description: Comma-separated platforms to build (macos, windows, linux).
         required: false
@@ -139,8 +149,8 @@ jobs:
       # so a team stamped on an unsigned app would refuse every install.
       - name: build the universal sidecar
         env:
-          SIDECAR_SIGNED: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && steps.apple.outputs.sign == 'true' }}
-          APPLE_TEAM_ID: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
+          SIDECAR_SIGNED: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) }}
+          APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) && vars.APPLE_TEAM_ID || '' }}
         run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "${{ inputs.version }}"
       - name: sign the bundled binaries with their identifiers
         if: steps.apple.outputs.sign == 'true'
@@ -376,6 +386,24 @@ jobs:
           xcrun stapler validate "$dmg"
           spctl --assess --type execute --verbose=2 "$app"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+      # A stamped sidecar's broker install runs this exact check (the root script
+      # in internal/onboardsys/broker.go, with the requirement signingRequirement
+      # builds) on the keylatch program it elevates, the app's bundled CLI. The
+      # elevation itself asks for an administrator password, which a hosted
+      # runner cannot answer, so only the signature check runs here.
+      - name: the broker install accepts the bundled keylatch
+        if: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) }}
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
+          req='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          req+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          req+=" and certificate leaf[subject.OU] = \"${APPLE_TEAM_ID}\""
+          req+=' and (identifier "dev.keylatch.keylatch" or identifier "dev.keylatch.keylatchd")'
+          /usr/bin/codesign --verify --strict -R="$req" "$app/Contents/MacOS/keylatch" \
+            || { echo "::error::the bundled keylatch does not meet the requirement the broker install checks; every install from this app would be refused"; exit 1; }
       - name: remove the temporary keychain and API key
         if: always()
         uses: ./.github/actions/apple-signing/cleanup

@@ -72,6 +72,8 @@ jobs:
       version: v0.0.0-dryrun
       require-signing: true
       signing-environment: desktop-signing
+      # Exercise the stamped path before RELEASE_MACOS_SIGNED is turned on.
+      stamp-team-when-signed: true
       ref: ${{ needs.resolve.outputs.ref }}
 
   macos-app:
@@ -89,6 +91,9 @@ jobs:
       platforms: macos
       require-signing: true
       signing-environment: desktop-signing
+      # Exercise the stamped sidecar and the broker install's signature check
+      # before RELEASE_MACOS_SIGNED is turned on.
+      stamp-team-when-signed: true
       ref: ${{ needs.resolve.outputs.ref }}
 
   # The same notarization check the release's verify-darwin job runs on the

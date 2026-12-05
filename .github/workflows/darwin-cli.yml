@@ -40,6 +40,11 @@ on:
         required: false
         type: string
         default: ""
+      stamp-team-when-signed:
+        description: Stamp the Apple team whenever this run signs, even with RELEASE_MACOS_SIGNED off (the signing dry run).
+        required: false
+        type: boolean
+        default: false
       ref:
         description: Commit to build. Empty builds the calling ref.
         required: false
@@ -110,7 +115,7 @@ jobs:
           # Stamped into the build so the desktop app's broker install checks the
           # program's signature against this team; empty unless the macOS switch
           # is on and this build is signed.
-          APPLE_TEAM_ID: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
+          APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) && vars.APPLE_TEAM_ID || '' }}
         run: |
           set -euo pipefail
           bash scripts/sync-embedded-ui.sh

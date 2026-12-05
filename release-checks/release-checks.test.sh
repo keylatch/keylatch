@@ -643,22 +643,45 @@ STUB
 fi
 
 # The Apple team ID is stamped into a macOS build (the CLI, or the desktop app's
-# sidecar) only when the macOS switch is on and that build is signed: a stamp on
-# an unsigned build makes every broker install refuse. The stamping step must
-# come after the apple signing step and take the switch and its sign output.
+# sidecar) only when that build is signed, and either the macOS switch is on or
+# the run is the signing dry run (stamp-team-when-signed): a stamp on an
+# unsigned build makes every broker install refuse. The stamping step must come
+# after the apple signing step and take its sign output.
 team_stamp_follows_signing() { # team_stamp_follows_signing WORKFLOW
   awk '
     function close_step() { if (stamping && !(seen_apple && gated)) bad = 1; stamping = 0; gated = 0 }
     /^      - / { close_step() }
     /id: apple$/ { seen_apple = 1 }
     /build-desktop-sidecar\.sh universal-apple-darwin|onboardsys\.SigningTeamID/ { stamping = 1 }
-    /APPLE_TEAM_ID: \$\{\{ vars\.RELEASE_MACOS_SIGNED == .true. && steps\.apple\.outputs\.sign == .true. && vars\.APPLE_TEAM_ID \|\| .. \}\}/ { gated = 1 }
+    /APPLE_TEAM_ID: \$\{\{ steps\.apple\.outputs\.sign == .true. && \(vars\.RELEASE_MACOS_SIGNED == .true. \|\| inputs\.stamp-team-when-signed\) && vars\.APPLE_TEAM_ID \|\| .. \}\}/ { gated = 1 }
     /APPLE_TEAM_ID: \$\{\{ inputs\.signing-environment/ { bad = 1 }
     END { close_step(); exit bad }
   ' "$1"
 }
-expect pass "desktop sidecar stamps the team only when the switch is on and the app is signed" team_stamp_follows_signing "$here/../.github/workflows/desktop-installers.yml"
-expect pass "macOS CLI stamps the team only when the switch is on and it is signed" team_stamp_follows_signing "$here/../.github/workflows/darwin-cli.yml"
+expect pass "desktop sidecar stamps the team only when the app is signed" team_stamp_follows_signing "$here/../.github/workflows/desktop-installers.yml"
+expect pass "macOS CLI stamps the team only when it is signed" team_stamp_follows_signing "$here/../.github/workflows/darwin-cli.yml"
+# The release never forces the stamp; the dry run does, on both macOS builds.
+stamp_override_only_in_dry_run() {
+  ! grep -q 'stamp-team-when-signed' "$here/../.github/workflows/release.yml" &&
+    [[ "$(grep -c 'stamp-team-when-signed: true' "$here/../.github/workflows/release-signing-dry-run.yml")" == 2 ]]
+}
+expect pass "only the signing dry run forces the team stamp" stamp_override_only_in_dry_run
+# The dry run checks the bundled keylatch against the requirement the broker
+# install builds; each fragment of that requirement in internal/onboardsys
+# must appear in the workflow's check, so the two cannot drift apart.
+broker_requirement_matches() {
+  local go="$here/../internal/onboardsys/broker.go" wf="$here/../.github/workflows/desktop-installers.yml" frag
+  [[ -f "$go" ]] || return 0
+  for frag in 'anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists' \
+    'certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
+    'certificate leaf[subject.OU] = ' \
+    'identifier "dev.keylatch.keylatch" or identifier "dev.keylatch.keylatchd"'; do
+    grep -qF -- "$frag" "$go" || return 1
+    grep -qF -- "$frag" "$wf" || return 1
+  done
+  grep -q 'codesign --verify --strict -R="\$req" "\$app/Contents/MacOS/keylatch"' "$wf"
+}
+expect pass "the dry run checks the bundled keylatch against the broker install's requirement" broker_requirement_matches
 cat >"$work/early-stamp.yml" <<'EOF'
     steps:
       - name: build the universal sidecar
