@@ -92,7 +92,9 @@ a Bash command such as cat can still read the state. Only Claude Code gets state
 read denies; the other harnesses get none. With --project
 only home-relative (~/...) entries are written, because a project file can be
 committed. Uninstall removes exactly the entries added, which are recorded in
-<settings>.keylatch.denies.json; --upgrade also claims identical entries already
+<settings>.keylatch.denies.json, which also records the sockets and switches
+--sandbox turned on, so a socket you allowed yourself, or allowAllUnixSockets
+set before the install, stays; --upgrade also claims identical entries already
 in the file (for example from an earlier --sandbox install), so an uninstall
 removes those too.
 Sandbox settings require --sandbox and are never part of the default install.

@@ -56,3 +56,6 @@ func trustedChain(path string, admin func(uid uint32) bool, stop string) (string
 		}
 	}
 }
+
+// systemDirectory is the Windows system directory; no program runs from it here.
+func systemDirectory() string { return `C:\Windows\System32` }

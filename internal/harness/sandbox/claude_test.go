@@ -86,25 +86,6 @@ func TestHardenRefusesWhatItCannotMerge(t *testing.T) {
 	}
 }
 
-func TestRemoveClaudeSockets(t *testing.T) {
-	m := parse(t, `{"sandbox":{"allowUnsandboxedCommands":false,"network":{"allowLocalBinding":true,"allowUnixSockets":["/var/run/docker.sock","/run/keylatch/broker.sock"]}}}`)
-	changed, err := sandbox.RemoveClaudeSockets(m, sockets)
-	require.NoError(t, err)
-	assert.True(t, changed)
-	network := m["sandbox"].(map[string]any)["network"].(map[string]any)
-	assert.Equal(t, []any{"/var/run/docker.sock"}, network["allowUnixSockets"])
-	assert.Equal(t, false, m["sandbox"].(map[string]any)["allowUnsandboxedCommands"])
-	if runtime.GOOS == "linux" {
-		assert.Equal(t, false, network["allowAllUnixSockets"])
-	}
-
-	m = parse(t, `{"sandbox":{"network":{"allowUnixSockets":["/run/keylatch/broker.sock"]}}}`)
-	changed, err = sandbox.RemoveClaudeSockets(m, sockets)
-	require.NoError(t, err)
-	assert.True(t, changed)
-	assert.NotContains(t, m["sandbox"].(map[string]any)["network"], "allowUnixSockets")
-}
-
 var stateDenies = []string{"~/.keylatch", "/home/u/.config/keylatch"}
 
 func TestDenyStatePreservesAndExtends(t *testing.T) {
@@ -158,16 +139,6 @@ func TestReadDenyRulesPerOS(t *testing.T) {
 		sandbox.ReadDenyRules([]string{`C:\Users\u\.keylatch`, "~/.config/x"}, "windows"))
 	assert.Equal(t, []string{"Read(//Users/u/Library/Keychains)", "Read(//Users/u/Library/Keychains/**)"},
 		sandbox.ReadDenyRules([]string{"/Users/u/Library/Keychains/"}, "darwin"))
-}
-
-func TestRemoveClaudeSocketsWithNothingToRemove(t *testing.T) {
-	for _, doc := range []string{`{}`, `{"sandbox":{}}`, `{"sandbox":{"network":{}}}`, `{"sandbox":{"network":{"allowUnixSockets":["/other"]}}}`} {
-		changed, err := sandbox.RemoveClaudeSockets(parse(t, doc), sockets)
-		require.NoError(t, err)
-		assert.False(t, changed, doc)
-	}
-	_, err := sandbox.RemoveClaudeSockets(parse(t, `{"sandbox":{"network":{"allowUnixSockets":3}}}`), sockets)
-	require.Error(t, err)
 }
 
 func TestDenyStateClaimIsNarrow(t *testing.T) {

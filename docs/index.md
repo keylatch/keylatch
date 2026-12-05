@@ -61,6 +61,7 @@ Vault (1Password, Bitwarden, HashiCorp Vault, AWS Secrets Manager, SOPS)
 |------|-------------|
 | [Verifying Releases](./verifying-releases.md) | Cosign verification, SLSA provenance, SBOM |
 | [Approval](./approval.md) | Pending approval requests: listing, approving and denying with `keylatch policy approvals` |
+| [Recover the system broker](./guides/recovery.md) | A lost device root or a new machine: start again, re-enroll presence, re-adopt, and what is lost |
 | [Architecture: Registry Signing](./architecture/registry-signing.md) | How provider templates are signed and verified |
 
 ### Architecture
