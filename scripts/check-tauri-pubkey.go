@@ -8,17 +8,10 @@ import (
 	"os"
 )
 
-// Verifies that tauri.conf.json has a non-empty updater pubkey whenever
-// TAURI_SIGNING_PRIVATE_KEY is configured. Full key-pair derivation isn't
-// possible without the passphrase and minisign decryption, so we check the
-// necessary condition: key present ↔ pubkey present.
+// Verifies that tauri.conf.json has a non-empty updater pubkey whenever it
+// configures an updater. It reads only the committed configuration and never
+// the private signing key, so it runs in jobs that hold no secrets.
 func main() {
-	privKey := os.Getenv("TAURI_SIGNING_PRIVATE_KEY")
-	if privKey == "" {
-		fmt.Println("TAURI_SIGNING_PRIVATE_KEY not configured; skipping pubkey check")
-		return
-	}
-
 	conf, err := os.ReadFile("src-tauri/tauri.conf.json")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -54,7 +47,7 @@ func main() {
 	}
 
 	if pubkey == "" {
-		fmt.Fprintln(os.Stderr, "ERROR: TAURI_SIGNING_PRIVATE_KEY is set but tauri.conf.json has no updater pubkey — set plugins.updater.pubkey before shipping")
+		fmt.Fprintln(os.Stderr, "ERROR: tauri.conf.json configures an updater without a pubkey; set plugins.updater.pubkey before shipping")
 		os.Exit(1)
 	}
 	fmt.Println("pubkey OK — updater pubkey present in tauri.conf.json")
