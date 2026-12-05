@@ -465,6 +465,12 @@ var compiledSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 
 // Parse validates data against the schema and the document rules.
 func Parse(data []byte) (Document, error) {
+	var probe struct {
+		SchemaVersion *int `json:"schema_version"`
+	}
+	if json.Unmarshal(data, &probe) == nil && probe.SchemaVersion != nil && *probe.SchemaVersion > SchemaVersion {
+		return Document{}, versionError("", *probe.SchemaVersion)
+	}
 	schema, err := compiledSchema()
 	if err != nil {
 		return Document{}, fmt.Errorf("connection policy schema: %w", err)

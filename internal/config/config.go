@@ -17,13 +17,14 @@ import (
 // currentVersion is the schema version this code understands.
 const currentVersion = 1
 
-// SchemaVersion is the config schema version this build reads and writes.
+// SchemaVersion is the config schema version this build reads and writes. It
+// is the value of the file's "version" key.
 const SchemaVersion = currentVersion
 
 // Config is the on-disk shape of ~/.keylatch/config.json.
 // Every field is non-secret. Secret values live in the backend, never here.
 type Config struct {
-	Version          int    `json:"schema_version"`     // schema version, currently 1; a file without it reads as the current one
+	Version          int    `json:"version"`            // schema version, currently 1; a file without it reads as the current one
 	Backend          string `json:"backend"`            // "file" | "keychain" | "op" | "bw"
 	DataDir          string `json:"data_dir,omitempty"` // file backend root; default ~/.keylatch/vault
 	DefaultNamespace string `json:"default_namespace"`  // e.g. "default" or "personal"
@@ -505,9 +506,9 @@ type VersionMismatch struct {
 
 func (e *VersionMismatch) Error() string {
 	if e.Got > e.Want {
-		return fmt.Sprintf("config schema_version %d was written by a newer keylatch than this one (it reads schema_version %d): upgrade keylatch to read this config", e.Got, e.Want)
+		return fmt.Sprintf("config version %d was written by a newer keylatch than this one (it reads version %d): upgrade keylatch to read this config", e.Got, e.Want)
 	}
-	return fmt.Sprintf("config schema_version %d is not supported (this keylatch reads schema_version %d)", e.Got, e.Want)
+	return fmt.Sprintf("config version %d is not supported (this keylatch reads version %d)", e.Got, e.Want)
 }
 
 // Newer reports whether the file was written by a newer keylatch.
@@ -558,8 +559,9 @@ func Default() Config {
 }
 
 // Load reads and parses the config file at path. Unknown fields are rejected.
-// A file without schema_version reads as the current version, and the
-// "version" key earlier 0.x builds wrote is accepted as its value. Returns
+// A file without a version reads as the current version. The version is read
+// before the strict decode, so a file from a newer keylatch that has fields
+// this build does not know is reported as newer, not as malformed. Returns
 // *VersionMismatch if the version is not the current one.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
@@ -579,22 +581,22 @@ func Load(path string) (Config, error) {
 // distinction to avoid silently resetting a config it was merely unable to
 // open.
 func LoadBytes(path string, data []byte) (Config, error) {
+	var probe struct {
+		Version *int `json:"version"`
+	}
+	if json.Unmarshal(data, &probe) == nil && probe.Version != nil && *probe.Version > currentVersion {
+		return Config{}, &VersionMismatch{Got: *probe.Version, Want: currentVersion}
+	}
+
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
-	var file struct {
-		Config
-		LegacyVersion *int `json:"version"`
-	}
-	if err := dec.Decode(&file); err != nil {
+	var c Config
+	if err := dec.Decode(&c); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
 	}
-	c := file.Config
-	if c.Version == 0 {
+	if probe.Version == nil {
 		c.Version = currentVersion
-		if file.LegacyVersion != nil {
-			c.Version = *file.LegacyVersion
-		}
 	}
 
 	if c.Version != currentVersion {

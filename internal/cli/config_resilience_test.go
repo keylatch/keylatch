@@ -69,7 +69,7 @@ func TestLoadConfigOrWarn_CorruptConfig(t *testing.T) {
 func TestLoadConfigOrWarn_VersionMismatch(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
-	data := `{"schema_version":-1,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
+	data := `{"version":-1,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
 	require.NoError(t, os.WriteFile(cfgPath, []byte(data), 0o600))
 
 	var stderr bytes.Buffer
@@ -93,7 +93,7 @@ func TestLoadConfigOrWarn_VersionMismatch(t *testing.T) {
 func TestLoadConfigOrWarn_NewerVersionIsRefused(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
-	data := []byte(`{"schema_version":99,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`)
+	data := []byte(`{"version":99,"future_field":{"x":1},"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`)
 	require.NoError(t, os.WriteFile(cfgPath, data, 0o600))
 
 	cmd := &cobra.Command{}

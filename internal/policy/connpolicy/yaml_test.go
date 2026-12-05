@@ -143,3 +143,14 @@ func TestSchemaVersionMismatchSaysWhatToDo(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "upgrade keylatch")
 }
+
+func TestNewerSchemaVersionWinsOverUnknownKeys(t *testing.T) {
+	_, err := ParseYAML([]byte("schema_version: 3\nfuture_key: 1\nconnections: {a: {tiers: 9}}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+	assert.NotContains(t, err.Error(), "future_key")
+
+	_, err = Parse([]byte(`{"schema_version":3,"connection":"a","future_key":{"x":1}}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+}

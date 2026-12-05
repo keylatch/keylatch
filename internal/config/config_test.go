@@ -85,13 +85,13 @@ func TestLoad_UnknownFieldsRejected(t *testing.T) {
 func TestLoad_VersionMismatch(t *testing.T) {
 	tmp := t.TempDir()
 	p := filepath.Join(tmp, "config.json")
-	data := `{"schema_version":99,"backend":"file","default_namespace":"default","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
+	data := `{"version":99,"backend":"file","default_namespace":"default","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
 	require.NoError(t, os.WriteFile(p, []byte(data), 0o600))
 
 	_, err := config.Load(p)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "schema_version 99")
-	assert.Contains(t, err.Error(), "schema_version 1")
+	assert.Contains(t, err.Error(), "version 99")
+	assert.Contains(t, err.Error(), "version 1")
 	assert.Contains(t, err.Error(), "upgrade keylatch")
 
 	var vm *config.VersionMismatch
@@ -103,9 +103,8 @@ func TestLoad_VersionMismatch(t *testing.T) {
 
 func TestLoad_VersionField(t *testing.T) {
 	for name, tc := range map[string]string{
-		"schema_version": `{"schema_version":1,"backend":"file"}`,
-		"no version":     `{"backend":"file"}`,
-		"legacy version": `{"version":1,"backend":"file"}`,
+		"version":    `{"version":1,"backend":"file"}`,
+		"no version": `{"backend":"file"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, err := config.LoadBytes("config.json", []byte(tc))
@@ -119,13 +118,28 @@ func TestLoad_VersionField(t *testing.T) {
 	assert.True(t, vm.Newer())
 }
 
-func TestSave_WritesSchemaVersion(t *testing.T) {
+// A config from a newer keylatch usually has fields this build does not know.
+// It must be reported as newer, not as malformed.
+func TestLoad_NewerVersionWithUnknownFieldsIsNewer(t *testing.T) {
+	_, err := config.LoadBytes("config.json", []byte(`{"version":2,"backend":"file","future_field":{"a":1}}`))
+	var vm *config.VersionMismatch
+	require.ErrorAs(t, err, &vm)
+	assert.True(t, vm.Newer())
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+	assert.NotContains(t, err.Error(), "unknown field")
+
+	_, err = config.LoadBytes("config.json", []byte(`{"version":1,"future_field":1}`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown field")
+}
+
+func TestSave_WritesVersion(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
 	require.NoError(t, config.Save(p, config.Default()))
 	raw, err := os.ReadFile(p)
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), `"schema_version": 1`)
-	assert.NotContains(t, string(raw), `"version":`)
+	assert.Contains(t, string(raw), `"version": 1`)
+	assert.NotContains(t, string(raw), "schema_version")
 }
 
 // TestMigrate_NoPathForUnknownVersion verifies the migration scaffold fails
