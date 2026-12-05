@@ -2,9 +2,10 @@
 // agents, check, try. The text of every step comes from onboardingCopy.json, so the app
 // says what the CLI and the docs say.
 import { useCallback, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { CheckCircle2 } from "lucide-react";
 import { useSession, canMintTokens } from "@/lib/session";
+import { scopeAtLeast } from "@/lib/scope";
 import { api } from "@/lib/api";
 import { useRequest } from "@/lib/useRequest";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import { StepHeading } from "./StepHeading";
 import { InstallCliTool } from "./InstallCliTool";
 import { StepTry } from "./StepTry";
 import { StepVault } from "./StepVault";
-import { stepCopy, type ExtraItem, type OnboardingState } from "./onboarding";
+import { stepCopy, ui, type ExtraItem, type OnboardingState } from "./onboarding";
 import type { StepProps } from "./StepShell";
 
 const STEP_IMAGES: Record<OnboardingStepId, string> = {
@@ -43,6 +44,13 @@ function OnboardingVisual({ src }: { src: string }) {
 
 /** FirstRun — loads the flow's state, then walks it. */
 export function FirstRun() {
+  const session = useSession();
+  // A demo or status-only session has nothing to set up: it goes to the dashboard.
+  if (session.demo || !scopeAtLeast(session.scope, "setup")) return <Navigate to="/" replace />;
+  return <FirstRunSteps />;
+}
+
+function FirstRunSteps() {
   const load = useRequest((signal) => api.get<OnboardingState>("/api/onboarding", { signal }));
   const { setData } = load;
   const refresh = useCallback(async () => {
@@ -60,8 +68,8 @@ export function FirstRun() {
           </header>
           <main id="main-content" className="flex-1 overflow-y-auto pt-16">
             <div className="mx-auto w-full px-8" style={{ maxWidth: 480 }}>
-              {load.status === "loading" && <Loading label="Loading setup" inline />}
-              {load.status === "error" && <ErrorState error={load.error} what="Could not load setup" onRetry={load.reload} />}
+              {load.status === "loading" && <Loading label={ui("first_load")} inline />}
+              {load.status === "error" && <ErrorState error={load.error} what={ui("first_error")} onRetry={load.reload} />}
             </div>
           </main>
         </>
@@ -119,7 +127,7 @@ function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Pro
             <button
               type="button"
               onClick={() => go(index - 1)}
-              aria-label="Go back"
+              aria-label={ui("go_back")}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -132,7 +140,7 @@ function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Pro
 
         <ol
           className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2"
-          aria-label="Wizard progress"
+          aria-label={ui("progress")}
         >
           {state.copy_keys.map((key, i) => {
             const step = state.steps.find((s) => s.id === key);
@@ -141,7 +149,7 @@ function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Pro
               <li
                 key={key}
                 aria-current={i === index ? "step" : undefined}
-                aria-label={`Step ${i + 1} of ${total}: ${step?.title ?? key}, ${status === "not-applicable" ? "not needed" : status}`}
+                aria-label={ui("step_of", { n: i + 1, total, title: step?.title ?? key, status: status === "not-applicable" ? ui("not_needed") : status })}
                 className={
                   i === index
                     ? "h-1.5 w-6 rounded-full bg-primary"
@@ -183,21 +191,21 @@ export function StepDone() {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <CheckCircle2 size={28} strokeWidth={1.5} className="text-emerald-500 shrink-0" aria-hidden="true" />
-        <StepHeading>You're all set!</StepHeading>
+        <StepHeading>{ui("done_title")}</StepHeading>
       </div>
 
       <p className="text-sm text-muted-foreground">
-        Your credentials are locked in the vault. Agents call the gateway with a short-lived token — raw API keys never leave your machine.
+        {ui("done_body")}
       </p>
 
       <div className="space-y-2 pt-2">
         {canMint && (
-          <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
-            Give an agent a token
+          <Button type="button" className="w-full" onClick={() => navigate("/tokens")}>
+            {ui("done_token")}
           </Button>
         )}
-        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate('/')}>
-          Go to Dashboard
+        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate("/")}>
+          {ui("done_home")}
         </Button>
       </div>
 

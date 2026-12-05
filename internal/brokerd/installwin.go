@@ -8,8 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 )
@@ -159,6 +164,9 @@ type WindowsInstaller struct {
 	AdminRoot string
 	Rand      io.Reader
 	Out       io.Writer
+	// Native is what a purge needs of Windows itself; NewWindowsNative on a real
+	// host. Without it a purge leaves the profiles and the CNG key alone.
+	Native WinNative
 }
 
 // Install runs the installation. It is safe to run again.
@@ -295,4 +303,295 @@ func EnrollWindows(host WinHost, adminRoot, account string, pemBytes []byte) (st
 		return "", err
 	}
 	return dk.PathOf(sid), nil
+}
+
+// windowsServices are the services the installer registers, the broker first:
+// it starts the helpers.
+var windowsServices = []struct{ name, kind string }{
+	{WindowsServiceName, "service"},
+	{WindowsPromptServiceName, "presence helper"},
+	{WindowsSandboxServiceName, "sandbox helper"},
+}
+
+const (
+	appContainerMappings = `Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings`
+	appContainerKind     = "AppContainer profile"
+	rootKeyKind          = "device root key"
+	// windowsRootKeyName is the machine key the device root is sealed with.
+	windowsRootKeyName = "KeylatchDeviceRoot"
+)
+
+// AppContainerEntry is a profile a contained run made, in the registry hive of
+// the account that made it. Key is its name under the hive's Mappings key.
+type AppContainerEntry struct{ Hive, Key, Name string }
+
+// WinNative is what a purge asks of Windows that no program does: the profiles
+// of contained runs and the CNG key that seals the device root. The real one is
+// NewWindowsNative; tests replace it.
+type WinNative interface {
+	// AppContainers lists the profiles contained runs left, in the user hives
+	// that are loaded, and the accounts whose hive is not loaded and so cannot be
+	// looked at.
+	AppContainers() (found []AppContainerEntry, unreached []string, err error)
+	// DeleteAppContainer deletes a profile and says how.
+	DeleteAppContainer(AppContainerEntry) (how string, err error)
+	// RootKeyExists reports whether the CNG key of the device root exists.
+	RootKeyExists() (bool, error)
+	// DeleteRootKey deletes the CNG key of the device root as the calling account,
+	// and returns ErrRootKeyRefused when the key's access list does not allow it.
+	DeleteRootKey() error
+}
+
+// ErrRootKeyRefused means the device root's CNG key does not let the account
+// that is purging delete it, as with a key made before administrators were
+// given that right.
+var ErrRootKeyRefused = errors.New("the key's access list does not let this account delete it")
+
+// winSystem32 is a program of the system's own directory, by its path.
+func winSystem32(name string) string { return filepath.Join(systemDirectory(), name) }
+
+func (in *WindowsInstaller) dirs() (state, admin string) {
+	state = in.StateRoot
+	if state == "" {
+		state = DefaultStateRoot
+	}
+	admin = in.AdminRoot
+	if admin == "" {
+		admin = AdminDir(state)
+	}
+	return state, admin
+}
+
+// Leftovers lists what of the broker is still on the host: its services and
+// helpers, state, the AppContainer profiles in loaded user hives and the device
+// root key. A user whose hive is not loaded cannot be looked at, so the scan
+// does not cover that user's profiles; Purge says which users those are.
+func (in *WindowsInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
+	var out []Leftover
+	for _, s := range windowsServices {
+		exists, err := in.Host.ServiceExists(s.name)
+		if err != nil {
+			return out, err
+		}
+		if exists {
+			out = append(out, Leftover{s.kind, s.name})
+		}
+	}
+	state, admin := in.dirs()
+	for _, d := range []string{state, admin} {
+		if present(d) {
+			out = append(out, Leftover{"state", d})
+		}
+	}
+	if in.Native == nil {
+		return out, nil
+	}
+	found, _, err := in.Native.AppContainers()
+	if err != nil {
+		return out, fmt.Errorf("list the AppContainer profiles: %w", err)
+	}
+	for _, e := range found {
+		out = append(out, Leftover{appContainerKind, e.Name})
+	}
+	if exists, err := in.Native.RootKeyExists(); err != nil {
+		return out, fmt.Errorf("look for the device root key: %w", err)
+	} else if exists {
+		out = append(out, Leftover{rootKeyKind, windowsRootKeyName})
+	}
+	return out, nil
+}
+
+// isLink reports a symbolic link, a junction or another reparse point.
+func isLink(m fs.FileMode) bool { return m&(fs.ModeSymlink|fs.ModeIrregular) != 0 }
+
+// removeTree removes the tree at dir. The service's ACL keeps administrators out,
+// so each directory is taken and opened to them before it is read. A link in the
+// tree (a junction or symbolic link) is removed itself and never entered: the
+// service account could have planted one that points at a directory elsewhere.
+func (in *WindowsInstaller) removeTree(ctx context.Context, dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if isLink(info.Mode()) {
+		return os.Remove(dir)
+	}
+	if err := in.unlockDir(ctx, dir); err != nil {
+		fmt.Fprintf(in.outOrDiscard(), "warning: %v\n", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		full := filepath.Join(dir, e.Name())
+		ei, err := e.Info()
+		switch {
+		case err != nil:
+			return err
+		case isLink(ei.Mode()):
+			if err := os.Remove(full); err != nil {
+				return fmt.Errorf("remove the link %s: %w", full, err)
+			}
+			fmt.Fprintf(in.outOrDiscard(), "removed  link %s (not followed)\n", full)
+		case ei.IsDir():
+			if err := in.removeTree(ctx, full); err != nil {
+				return err
+			}
+		}
+	}
+	return os.RemoveAll(dir)
+}
+
+// unlockDir takes one directory and gives the administrators full control of it,
+// without following links and without touching what is below it.
+func (in *WindowsInstaller) unlockDir(ctx context.Context, dir string) error {
+	if _, err := in.Run.Run(ctx, nil, winSystem32("takeown.exe"), "/F", dir, "/D", "Y"); err != nil {
+		return fmt.Errorf("take ownership of %s: %w", dir, err)
+	}
+	if _, err := in.Run.Run(ctx, nil, winSystem32("icacls.exe"), dir, "/grant", "*S-1-5-32-544:(OI)(CI)F", "/L", "/Q"); err != nil {
+		return fmt.Errorf("grant administrators %s: %w", dir, err)
+	}
+	return nil
+}
+
+// Purge removes the services and helpers, the AppContainer profiles that contained
+// runs made, the state directories and the CNG key of the device root. The
+// virtual account NT SERVICE\keylatch goes with its service. Profiles in the hive
+// of an account that is not signed in cannot be reached: they are named in the
+// output and are not covered by the scan. It ends with Leftovers and fails when
+// anything else is still there; run again after a failure it finishes the job.
+func (in *WindowsInstaller) Purge(ctx context.Context) (PurgeResult, error) {
+	if !in.Host.Elevated() {
+		return PurgeResult{}, ErrPurgeNotPrivileged
+	}
+	p := &purger{out: in.Out}
+	sc := winSystem32("sc.exe")
+	removed := map[string]bool{}
+	for _, s := range windowsServices {
+		exists, err := in.Host.ServiceExists(s.name)
+		switch {
+		case err != nil:
+			p.record(s.kind, s.name, "", "", err)
+		case !exists:
+			p.record(s.kind, s.name, PurgeMissing, "", nil)
+		default:
+			// A service that is not running fails to stop, which is no matter.
+			_, _ = in.Run.Run(ctx, nil, sc, "stop", s.name)
+			_, err := in.Run.Run(ctx, nil, sc, "delete", s.name)
+			p.record(s.kind, s.name, PurgeRemoved, "", err)
+			removed[s.name] = err == nil
+		}
+	}
+wait:
+	for deadline := time.Now().Add(unloadLimit); ; {
+		var pending bool
+		for _, s := range windowsServices {
+			if exists, _ := in.Host.ServiceExists(s.name); exists {
+				pending = true
+			}
+		}
+		if !pending || !time.Now().Add(unloadPoll).Before(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break wait
+		case <-time.After(unloadPoll):
+		}
+	}
+	account := `NT SERVICE\` + WindowsServiceName
+	if removed[WindowsServiceName] {
+		p.record("account", account, PurgeRemoved, "a virtual account: it went with its service", nil)
+	} else {
+		p.record("account", account, PurgeMissing, "", nil)
+	}
+	in.purgeNative(p)
+	state, admin := in.dirs()
+	for _, d := range []string{state, admin} {
+		if !present(d) {
+			p.record("state", d, PurgeMissing, "", nil)
+			continue
+		}
+		p.record("state", d, PurgeRemoved, "", in.removeTree(ctx, d))
+	}
+	left, err := in.Leftovers(ctx)
+	if p.rootKeyKept {
+		// Reported as kept with its manual step, not a failure of the purge.
+		left = slices.DeleteFunc(left, func(l Leftover) bool { return l.Kind == rootKeyKind })
+	}
+	return p.finish(left, err)
+}
+
+// purgeNative removes the AppContainer profiles and the device root key.
+func (in *WindowsInstaller) purgeNative(p *purger) {
+	if in.Native == nil {
+		return
+	}
+	found, unreached, err := in.Native.AppContainers()
+	if err != nil {
+		p.record(appContainerKind, "listing", "", "", err)
+	}
+	for _, e := range found {
+		how, err := in.Native.DeleteAppContainer(e)
+		p.record(appContainerKind, e.Name, PurgeRemoved, how, err)
+	}
+	if len(unreached) > 0 {
+		p.record(appContainerKind, fmt.Sprintf("%d account(s) not signed in", len(unreached)), PurgeKept,
+			"their profiles could not be looked at or removed from here (the scan does not cover them); sign those accounts in and run the purge again: "+strings.Join(unreached, ", "), nil)
+	}
+	switch exists, err := in.Native.RootKeyExists(); {
+	case err != nil:
+		p.record(rootKeyKind, windowsRootKeyName, "", "", err)
+	case !exists:
+		p.record(rootKeyKind, windowsRootKeyName, PurgeMissing, "", nil)
+	default:
+		switch err := in.Native.DeleteRootKey(); {
+		case errors.Is(err, ErrRootKeyRefused):
+			p.rootKeyKept = true
+			p.record(rootKeyKind, windowsRootKeyName, PurgeKept, rootKeyManualStep, nil)
+		default:
+			p.record(rootKeyKind, windowsRootKeyName, PurgeRemoved, "", err)
+		}
+	}
+}
+
+// rootKeyManualStep is what to do with a key this purge may not delete.
+const rootKeyManualStep = `not deleted: its access list was set by an install from before administrators could delete it. It opens nothing once the sealed root is gone. To remove it, delete the machine key ` + windowsRootKeyName + ` from a SYSTEM shell, for example: certutil -csp "Microsoft Software Key Storage Provider" -delkey ` + windowsRootKeyName
+
+func (in *WindowsInstaller) outOrDiscard() io.Writer {
+	if in.Out == nil {
+		return io.Discard
+	}
+	return in.Out
+}
+
+// Installed reports whether the broker's service is registered.
+func (in *WindowsInstaller) Installed(context.Context) (bool, error) {
+	return in.Host.ServiceExists(WindowsServiceName)
+}
+
+// DaemonPath is the program the broker's service runs: the image path the service
+// control manager holds, not the file next to this CLI.
+func (in *WindowsInstaller) DaemonPath(ctx context.Context) (string, error) {
+	out, err := in.Run.Run(ctx, nil, winSystem32("sc.exe"), "qc", WindowsServiceName)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		_, v, ok := strings.Cut(line, "BINARY_PATH_NAME")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v), ":"))
+		if rest, ok := strings.CutPrefix(v, `"`); ok {
+			if end := strings.Index(rest, `"`); end > 0 {
+				return rest[:end], nil
+			}
+		}
+		if f := strings.Fields(v); len(f) > 0 {
+			return f[0], nil
+		}
+	}
+	return "", errors.New("the service control manager did not report an image path")
 }

@@ -54,6 +54,8 @@ func Test(ctx context.Context, provider, account, namespace string, store Store,
 		httpClient = &http.Client{Timeout: 10 * time.Second}
 	}
 
+	httpClient = withoutCrossHostRedirects(httpClient)
+
 	start := time.Now()
 	result, err := executeTestStrategy(ctx, strategy, provider, account, namespace, conn, store, httpClient)
 	result.Duration = time.Since(start).String()
@@ -70,6 +72,29 @@ func Test(ctx context.Context, provider, account, namespace string, store Store,
 	_ = updateLastTested(ctx, namespace, provider, account, store)
 
 	return result, nil
+}
+
+// withoutCrossHostRedirects returns a copy of c that does not follow a redirect
+// to another host or from https to http. The test request carries the key in a
+// header or the query, and a provider (or anyone who controls a redirect) must not
+// be able to move it to a different server.
+func withoutCrossHostRedirects(c *http.Client) *http.Client {
+	out := *c
+	prev := c.CheckRedirect
+	out.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		first := via[0].URL
+		if req.URL.Host != first.Host || (first.Scheme == "https" && req.URL.Scheme != "https") {
+			return http.ErrUseLastResponse
+		}
+		if prev != nil {
+			return prev(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &out
 }
 
 // executeTestStrategy runs the appropriate strategy based on TestStrategy.Kind.

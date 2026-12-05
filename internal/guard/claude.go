@@ -115,13 +115,16 @@ func installClaudeFile(path, command string, opts InstallOpts) (ClaudeChange, er
 		return change, err
 	}
 	changed := false
+	var sockets sandbox.StateDenies
 	if !opts.HookOff {
 		if changed, err = mergeClaudeGuard(settings, command, opts.Upgrade); err != nil {
 			return change, fmt.Errorf("install-guard: %s: %w", path, err)
 		}
 	}
 	if opts.Sandbox {
-		hardened, err := sandbox.HardenClaudeSettings(settings, opts.SocketPaths)
+		var hardened bool
+		var err error
+		sockets, hardened, err = sandbox.HardenClaudeSettingsRecorded(settings, opts.SocketPaths, opts.Upgrade)
 		if err != nil {
 			return change, fmt.Errorf("install-guard: %s: %w", path, err)
 		}
@@ -131,6 +134,7 @@ func installClaudeFile(path, command string, opts InstallOpts) (ClaudeChange, er
 	if err != nil {
 		return change, err
 	}
+	added = added.With(sockets)
 	changed = changed || denied
 	if !opts.DryRun {
 		if err := recordStateDenies(path, added); err != nil {
@@ -223,16 +227,7 @@ func recordStateDenies(settingsPath string, added sandbox.StateDenies) error {
 	if st == recordCorrupt {
 		return nil
 	}
-	for _, p := range added.DenyRead {
-		if !slices.Contains(rec.DenyRead, p) {
-			rec.DenyRead = append(rec.DenyRead, p)
-		}
-	}
-	for _, r := range added.Deny {
-		if !slices.Contains(rec.Deny, r) {
-			rec.Deny = append(rec.Deny, r)
-		}
-	}
+	rec = rec.With(added)
 	data, err := json.MarshalIndent(rec, "", " ")
 	if err != nil {
 		return fmt.Errorf("install-guard: marshal deny record: %w", err)
@@ -294,13 +289,6 @@ func uninstallClaudeCode(opts InstallOpts) (string, bool, error) {
 			return "", false, err
 		}
 		did = did || dropped
-		if opts.Sandbox {
-			dropped, err := sandbox.RemoveClaudeSockets(settings, opts.SocketPaths)
-			if err != nil {
-				return "", false, fmt.Errorf("install-guard: %s: %w", path, err)
-			}
-			did = did || dropped
-		}
 		if !did {
 			continue
 		}

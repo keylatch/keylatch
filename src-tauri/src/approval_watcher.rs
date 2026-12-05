@@ -40,10 +40,10 @@ fn notification_body(approval: &ApprovalEntry) -> String {
         format!("{actor} requests access to {}", approval.connection)
     };
     crate::redaction::redact(&text)
-    .chars()
-    .filter(|c| !c.is_control())
-    .take(60)
-    .collect()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(60)
+        .collect()
 }
 
 pub struct ApprovalWatcher {
@@ -97,6 +97,8 @@ fn show_status<R: Runtime>(
     let Some(tray) = tray.clone() else { return };
     let lines = match client.status::<SidecarStatus>() {
         Ok(status) => StatusLines::from_status(&status),
+        // An expired session is renewed by the approval poll; it says nothing about the sidecar.
+        Err(reason) if reason == crate::desktop_http::SESSION_EXPIRED => return,
         Err(reason) => {
             log::debug!("status poll: {reason}");
             StatusLines::unreachable()

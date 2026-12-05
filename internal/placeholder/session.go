@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -434,7 +435,7 @@ func (s *Session) Close(reason string) {
 	if s.onClose != nil {
 		s.onClose(s)
 	}
-	_ = s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
+	s.record(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
 		"provider": s.connection, "reason": reason, "substitutions": subs, "session_id_hmac": s.auditID,
 	}})
 }
@@ -447,6 +448,15 @@ func (s *Session) note(o Observation) {
 		o.Host = string(s.decoyed.Redact([]byte(o.Host))) // a decoy may be the host name itself
 	}
 	s.observe(o)
+}
+
+// record writes an event for something that was refused or has already
+// happened. A failure is logged and the next substitution is refused, because
+// announce checks the log first.
+func (s *Session) record(ev audit.Event) {
+	if err := s.emit(ev); err != nil {
+		slog.Error("placeholder session could not record an event in the audit log", "action", string(ev.Action), "error", err)
+	}
 }
 
 func (s *Session) emit(ev audit.Event) error {

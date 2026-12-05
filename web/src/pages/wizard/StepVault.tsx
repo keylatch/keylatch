@@ -5,7 +5,7 @@ import { Loading, ErrorState } from '@/components/state'
 import { useRequest } from '@/lib/useRequest'
 import type { OnboardingChoice, OnboardingErrorCopy } from '@/lib/types'
 import { OnboardingError } from './OnboardingError'
-import { readOnboardingError } from './onboarding'
+import { readOnboardingError, ui } from './onboarding'
 import { StepShell, type StepProps } from './StepShell'
 
 interface VaultOption extends OnboardingChoice {
@@ -20,9 +20,9 @@ interface VaultList {
 }
 
 function availability(option: VaultOption): string {
-  if (option.configured) return 'In use'
-  if (!option.installed) return 'Not installed'
-  if (!option.signed_in) return 'Not signed in'
+  if (option.configured) return ui('vault_in_use')
+  if (!option.installed) return ui('vault_absent')
+  if (!option.signed_in) return ui('vault_locked')
   return ''
 }
 
@@ -48,8 +48,8 @@ export function StepVault(props: StepProps) {
 
   return (
     <StepShell {...props}>
-      {list.status === 'loading' && <Loading label="Looking for your vaults" inline />}
-      {list.status === 'error' && <ErrorState error={list.error} what="Could not list the vaults" onRetry={list.reload} />}
+      {list.status === 'loading' && <Loading label={ui('vault_load')} inline />}
+      {list.status === 'error' && <ErrorState error={list.error} what={ui('vault_error')} onRetry={list.reload} />}
       {list.status === 'ready' && (
         <form
           className="space-y-4"
@@ -60,7 +60,7 @@ export function StepVault(props: StepProps) {
           }}
         >
           <fieldset className="space-y-2">
-            <legend className="sr-only">Vault</legend>
+            <legend className="sr-only">{ui('vault_legend')}</legend>
             {list.data.choices.map((choice) => {
               const selected = (picked ?? list.data.choices.find((c) => c.default)?.id) === choice.id
               const note = availability(choice)
@@ -91,10 +91,10 @@ export function StepVault(props: StepProps) {
           {error && <OnboardingError error={error} />}
           <div className="flex gap-2">
             <Button type="submit" disabled={busy}>
-              {busy ? 'Setting up…' : 'Use this vault'}
+              {busy ? ui('working') : ui('vault_use')}
             </Button>
             <Button type="button" variant="outline" onClick={props.onSkip}>
-              Skip for now
+              {ui('skip')}
             </Button>
           </div>
         </form>

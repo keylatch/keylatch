@@ -37,6 +37,7 @@ struct StatusItems<R: Runtime> {
 pub struct TrayController<R: Runtime> {
     app: AppHandle<R>,
     items: StatusItems<R>,
+    shown: Mutex<StatusLines>,
     state: Arc<Mutex<TrayIconState>>,
     pending_approval_count: Arc<Mutex<u32>>,
 }
@@ -59,6 +60,7 @@ impl<R: Runtime> TrayController<R> {
         let ctrl = Self {
             app,
             items,
+            shown: Mutex::new(checking),
             state: Arc::new(Mutex::new(TrayIconState::Idle)),
             pending_approval_count: Arc::new(Mutex::new(0)),
         };
@@ -146,6 +148,11 @@ impl<R: Runtime> TrayController<R> {
     /// Show the sidecar's status in the menu. The lines come from `StatusLines`, which
     /// keeps them value-free.
     pub fn set_status(&self, lines: &StatusLines) {
+        let mut shown = self.shown.lock().unwrap();
+        if *shown == *lines {
+            return;
+        }
+        *shown = lines.clone();
         let _ = self.items.broker.set_text(&lines.broker);
         let _ = self.items.gateway.set_text(&lines.gateway);
         let _ = self.items.last_error.set_text(&lines.last_error);
@@ -156,7 +163,11 @@ impl<R: Runtime> TrayController<R> {
         match state {
             TrayIconState::Idle => "Keylatch — running".to_string(),
             TrayIconState::PendingApproval { count } => {
-                format!("Keylatch — {} pending approval{}", count, if *count == 1 { "" } else { "s" })
+                format!(
+                    "Keylatch — {} pending approval{}",
+                    count,
+                    if *count == 1 { "" } else { "s" }
+                )
             }
             TrayIconState::Processing => "Keylatch — processing".to_string(),
             TrayIconState::IconError => "Keylatch — error (click to retry)".to_string(),

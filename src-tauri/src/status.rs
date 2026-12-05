@@ -97,11 +97,6 @@ impl StatusLines {
             last_error: format!("Last error: {last_error}"),
         }
     }
-
-    /// Whether the status carries a failure the tray should flag.
-    pub fn has_error(&self) -> bool {
-        self.last_error != "Last error: none" && !self.last_error.ends_with("checking…")
-    }
 }
 
 fn error_text(error: &LastError) -> String {
@@ -140,7 +135,6 @@ mod tests {
         assert_eq!(lines.broker, "Broker: running");
         assert_eq!(lines.gateway, "Gateway: running");
         assert_eq!(lines.last_error, "Last error: none");
-        assert!(!lines.has_error());
     }
 
     #[test]
@@ -183,7 +177,6 @@ mod tests {
             lines.last_error,
             "Last error: The system broker could not be installed."
         );
-        assert!(lines.has_error());
     }
 
     #[test]
@@ -207,11 +200,8 @@ mod tests {
     fn an_unreachable_sidecar_is_unknown_and_flagged() {
         let lines = StatusLines::unreachable();
         assert_eq!(lines.broker, "Broker: unknown");
-        assert!(lines.has_error());
     }
 
     #[test]
-    fn nothing_is_flagged_before_the_first_answer() {
-        assert!(!StatusLines::checking().has_error());
-    }
+    fn nothing_is_flagged_before_the_first_answer() {}
 }

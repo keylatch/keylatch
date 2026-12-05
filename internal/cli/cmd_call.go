@@ -174,6 +174,9 @@ Examples:
 				return auditErr
 			}
 			defer auditCleanup()
+			if err := auditLog.Ready(); err != nil {
+				return NewSecurityBlock("call: the audit log cannot record this call (%v). Keylatch does not serve a credential without an audit trail.", err)
+			}
 
 			// Policy decides before the credential is read.
 			callerInfo := callerkind.Local(llmcontext.DefaultLookup, interactiveStdin())
@@ -211,7 +214,10 @@ Examples:
 			// Zero the credential bytes immediately after use — never keep them alive.
 			zeroBytes(cred)
 
-			recordCall(ctx, auditLog, connectionName, actionName, callerInfo.Kind, result, execErr)
+			// The call is made; its answer leaves only with its record.
+			if err := recordCall(ctx, auditLog, connectionName, actionName, callerInfo.Kind, result, execErr); err != nil {
+				return NewSecurityBlock("call: the call was made but the audit log cannot record it (%v), so its output is withheld.", err)
+			}
 
 			if execErr != nil {
 				printStructuredError(c, useJSON, "dispatch_failed",

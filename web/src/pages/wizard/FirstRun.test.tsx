@@ -39,6 +39,17 @@ describe('FirstRun final step', () => {
   })
 })
 
+describe('FirstRun access', () => {
+  it.each<Session>([
+    { scope: 'status-only', demo: false },
+    { scope: 'token-minting', demo: true },
+  ])('sends %o to the dashboard', (session) => {
+    serveApi()
+    inSession(session, <FirstRun />)
+    expect(screen.queryByRole('heading', { level: 1, name: title('vault') })).not.toBeInTheDocument()
+  })
+})
+
 describe('FirstRun', () => {
   const session: Session = { scope: 'token-minting', demo: false }
 

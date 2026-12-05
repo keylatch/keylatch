@@ -20,7 +20,7 @@ import (
 func cbGatewayInit(t *testing.T) string {
 	t.Helper()
 	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	_, _, err = cbRun(t, "gateway", "init")
 	require.NoError(t, err)
@@ -29,7 +29,7 @@ func cbGatewayInit(t *testing.T) string {
 
 func TestGatewayInit_WritesKeyAndConfigWithPrivatePerms(t *testing.T) {
 	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 
 	out, _, err := cbRun(t, "gateway", "init")
@@ -73,7 +73,7 @@ func TestGatewayInit_WritesKeyAndConfigWithPrivatePerms(t *testing.T) {
 
 func TestGatewayInit_DockerWritesCompose(t *testing.T) {
 	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	out, _, err := cbRun(t, "gateway", "init", "--docker")
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestGatewayInit_GatewayDirIsFile(t *testing.T) {
 
 func TestGatewayInit_ConfigWriteFails(t *testing.T) {
 	cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	t.Setenv("KEYLATCH_GATEWAY_CONFIG", filepath.Join(t.TempDir(), "missing", "config.json"))
 	_, _, err = cbRun(t, "gateway", "init")

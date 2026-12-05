@@ -36,6 +36,7 @@ import (
 	"github.com/keylatch/keylatch/internal/runtime"
 	"github.com/keylatch/keylatch/internal/version"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // DoctorHint is the hint printed when any non-trivial command exits non-zero.
@@ -202,6 +203,15 @@ func newRunCmd() *cobra.Command {
 				}
 			}
 
+			// --repo and --permission scope a credential keylatchd mints; with no
+			// daemon reachable the thin client never gets here, so a local run
+			// cannot honour them.
+			if msg := daemonOnlyFlags(c.Flags()); msg != "" {
+				cliErr := NewRuntimeNotAvailable("%s", msg)
+				fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
+				os.Exit(exitcode.RuntimeNotAvailable)
+			}
+
 			// --dry-run mode must bypass all infrastructure guards because it
 			// never decrypts credentials and must work on machines that have not yet
 			// been bootstrapped (e.g. CI canary tests, operator previews).
@@ -358,7 +368,12 @@ func newRunCmd() *cobra.Command {
 			// exited or allowed the request — the guard here provides defence-in-depth
 			// for the per-request path inside the runner pipeline.
 			env := llmcontext.DefaultLookup
-			drivers, addrErr := newGatewayDrivers(env, modeFlag)
+			auditLog, auditCleanup, auditErr := requireAuditLogger("run")
+			if auditErr != nil {
+				return auditErr
+			}
+			defer auditCleanup()
+			drivers, addrErr := newGatewayDrivers(env, modeFlag, audit.AsEmitter(auditLog))
 			if addrErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", addrErr)
 				os.Exit(exitcode.UserError)
@@ -366,11 +381,6 @@ func newRunCmd() *cobra.Command {
 
 			pidPath := paths.GatewayPID(env)
 
-			auditLog, auditCleanup, auditErr := requireAuditLogger("run")
-			if auditErr != nil {
-				return auditErr
-			}
-			defer auditCleanup()
 			dr := runner.DispatchRunner{
 				Guard:   runtimeGuard(),
 				Enforce: ciScopedEnforce(enforce.Decide),
@@ -562,6 +572,8 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().String("approval-jwt", "", "approval JWT for runtime modes that require approval")
 	cmd.Flags().StringArray("allow", nil, "allow this command prefix for this run only; repeat or comma-separate (blocked in LLM sessions)")
 	cmd.Flags().Bool("no-daemon-start", false, "do not auto-start keylatchd if it is not running")
+	cmd.Flags().String("repo", "", "minted GitHub App token: the one repository (owner/name) it may reach; needs keylatchd")
+	cmd.Flags().StringArray("permission", nil, "minted GitHub App token: a permission as name=level, repeatable; needs keylatchd")
 	cmd.Flags().String("target", "", "adapter runtime: database host:port the connection's adapter hosts cover")
 	cmd.Flags().String("db-user", "", "adapter runtime: database role the adapter authenticates as (default postgres)")
 	cmd.Flags().String("database", "", "adapter runtime: database used when the client names none (default postgres)")
@@ -908,4 +920,24 @@ func mapCustomConfig(cfg *config.CustomModeConfig) *runtime.CustomModeConfig {
 		CanaryInjectionEnabled: cfg.CanaryInjectionEnabled,
 		ExperimentalGated:      cfg.ExperimentalGated,
 	}
+}
+
+// daemonOnlyFlags names the flags of a run that only keylatchd can honour,
+// for a run that reached the command line because no daemon answered. It
+// returns "" when none is set.
+func daemonOnlyFlags(flags *pflag.FlagSet) string {
+	var set []string
+	for _, name := range []string{"repo", "permission"} {
+		if flags.Changed(name) {
+			set = append(set, "--"+name)
+		}
+	}
+	if len(set) == 0 {
+		return ""
+	}
+	verb := "scopes"
+	if len(set) > 1 {
+		verb = "scope"
+	}
+	return fmt.Sprintf("%s %s a token keylatchd mints, and no daemon answers; start it with `keylatchd serve` and run the command again", strings.Join(set, " and "), verb)
 }

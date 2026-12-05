@@ -97,6 +97,14 @@ func (d *gatewayDriver) Run(ctx context.Context, req ExecRequest, tmpl registry.
 		return receipt, ErrGatewayNotRunningStructured(tmpl.Provider, gatewayMode)
 	}
 
+	// A run whose events cannot be recorded does not get a token.
+	if d.auditEmitter != nil {
+		if err := audit.Ready(d.auditEmitter); err != nil {
+			receipt.PolicyDecision = "audit_unavailable"
+			return receipt, fmt.Errorf("gateway driver: the audit log cannot record this run: %w", err)
+		}
+	}
+
 	// Step 2: mint a scoped session token.
 	actor := req.Actor
 	if actor == "" {
@@ -126,7 +134,7 @@ func (d *gatewayDriver) Run(ctx context.Context, req ExecRequest, tmpl registry.
 			childEnv = appendOrReplace(childEnv, envVar, canaryToken)
 			// Emit audit event with metadata only — no token value.
 			if d.auditEmitter != nil {
-				_ = d.auditEmitter.Emit(ctx, audit.Event{
+				if err := d.auditEmitter.Emit(ctx, audit.Event{
 					Action:  audit.ActionCanaryInjected,
 					Outcome: audit.OutcomeOK,
 					Extra: map[string]any{
@@ -134,7 +142,11 @@ func (d *gatewayDriver) Run(ctx context.Context, req ExecRequest, tmpl registry.
 						// Use HMAC'd form — never log raw actor IDs.
 						"session_id_hmac": fmt.Sprintf("%x", sha256.Sum256([]byte(actor)))[:16],
 					},
-				})
+				}); err != nil {
+					// The decoy would go out unrecorded, so nothing is launched.
+					receipt.PolicyDecision = "audit_unavailable"
+					return receipt, fmt.Errorf("gateway driver: the audit log cannot record the canary: %w", err)
+				}
 			}
 		}
 	}

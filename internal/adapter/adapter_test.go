@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -281,6 +282,34 @@ func TestOpenFailsWhenTheAuditLogCannotRecord(t *testing.T) {
 	_, err = m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
 	assert.Error(t, err)
 	assert.Empty(t, m.sessions)
+}
+
+// downAudit is a log in its failed state.
+type downAudit struct{ *events }
+
+func (downAudit) Ready() error { return audit.ErrUnavailable }
+
+func TestServeRefusesAConnectionWhileTheAuditLogIsDown(t *testing.T) {
+	var dials atomic.Int32
+	m, ev := newManager(t, func(context.Context, string, string) (net.Conn, error) {
+		dials.Add(1)
+		return nil, io.ErrClosedPipe
+	})
+	s, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	s.cfg.Audit = downAudit{ev}
+
+	near, far := net.Pipe()
+	done := make(chan struct{})
+	go func() { s.Serve(far); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection was served although the audit log is down")
+	}
+	_, err = near.Write(startupPacket("klph"))
+	assert.Error(t, err, "the connection was closed")
+	assert.Zero(t, dials.Load(), "the database was never dialed with the credential")
 }
 
 func leasedSession(t *testing.T, lease, ceiling time.Duration) (*Manager, *Session) {

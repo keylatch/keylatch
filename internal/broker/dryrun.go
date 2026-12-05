@@ -49,6 +49,8 @@ func dryRunExchange(b *BrokerImpl, provider, command string) (*DryRunResult, err
 				"policy_decision": decision,
 			},
 		}
+		// A dry run reads no credential and decides nothing, so an event that
+		// cannot be written does not refuse it.
 		_ = b.auditEmitter.Emit(context.Background(), ev)
 	}
 

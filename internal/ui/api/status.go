@@ -24,23 +24,42 @@ type ErrorLog struct {
 }
 
 // Record stores a failure, replacing the one before it.
-func (l *ErrorLog) Record(code, message string) {
+func (l *ErrorLog) Record(code, message string) { l.RecordAt(code, message, time.Now()) }
+
+// RecordAt is Record for a failure that happened at a given time.
+func (l *ErrorLog) RecordAt(code, message string, at time.Time) {
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.last = &LoggedError{Code: code, Message: message, At: time.Now().UTC()}
+	l.last = &LoggedError{Code: code, Message: message, At: at.UTC()}
 }
 
-// Last returns the most recent failure, or nil when there has been none.
+// errorFreshness is how long a failure stays the "last error": an old one that
+// nothing has repeated no longer describes the machine.
+const errorFreshness = 5 * time.Minute
+
+// Clear forgets the last failure. A step that then works calls it, so the tray
+// stops showing an error that is over.
+func (l *ErrorLog) Clear() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.last = nil
+}
+
+// Last returns the most recent failure, or nil when there has been none or it is
+// older than a few minutes.
 func (l *ErrorLog) Last() *LoggedError {
 	if l == nil {
 		return nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.last == nil {
+	if l.last == nil || time.Since(l.last.At) > errorFreshness {
 		return nil
 	}
 	c := *l.last

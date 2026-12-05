@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -91,6 +91,24 @@ func (s *Server) record(ctx context.Context, d decision, outcome audit.Outcome) 
 	return s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunDecided, Outcome: outcome, Extra: extra})
 }
 
+// auditReady refuses a decision before anything is opened, read or asked of the
+// person while the audit log cannot record it. Without an audit emitter nothing
+// is recorded and nothing is refused.
+func (s *Server) auditReady() error {
+	if s.cfg.Audit == nil {
+		return nil
+	}
+	return audit.Ready(s.cfg.Audit)
+}
+
+// logAuditLoss reports an event that could not be recorded for something that
+// already happened or was refused. The next decision is refused by auditReady.
+func logAuditLoss(what string, err error) {
+	if err != nil {
+		slog.Error("the control socket could not record an event in the audit log", "event", what, "error", err)
+	}
+}
+
 func (s *Server) recordExit(ctx context.Context, op, verb, runID string, exit int, started time.Time, bytes int64, reason string) {
 	if s.cfg.Audit == nil {
 		return
@@ -112,13 +130,15 @@ func (s *Server) recordExit(ctx context.Context, op, verb, runID string, exit in
 	if exit != 0 {
 		outcome = audit.OutcomeError
 	}
-	_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunExited, Outcome: outcome, Extra: extra})
+	logAuditLoss("run.exited", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunExited, Outcome: outcome, Extra: extra}))
 }
 
 func auditRefusal(resp Response, err error) Response {
 	resp.OK, resp.Session, resp.Credential = false, nil, nil
 	resp.Code, resp.ExitCode = CodeRefused, exitcode.SecurityBlock
-	resp.Error = fmt.Sprintf("the audit log cannot record this decision (%v); Keylatch does not act without an audit trail", err)
+	// The cause can name a path or an operating system error; it stays in the log.
+	slog.Error("the control socket refused a decision: the audit log cannot record it", "error", err)
+	resp.Error = "the audit log cannot record this decision; Keylatch does not act without an audit trail"
 	return resp
 }
 
@@ -204,6 +224,10 @@ func (t *runTable) add(r *runState) (expired []*runState) {
 // decideRun answers a session request and records the decision. A decision
 // that cannot be recorded is refused.
 func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRequest) Response {
+	// Before a session is opened or a credential minted for it.
+	if err := s.auditReady(); err != nil {
+		return auditRefusal(Response{Kind: res.Kind}, err)
+	}
 	var revoke func()
 	var bound []string
 	resp := s.runSession(ctx, res.Kind, rr, &revoke, &bound)

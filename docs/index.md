@@ -7,7 +7,7 @@ description: Your secrets stay in the vault you already use, and agents get shor
 
 Your secrets stay in the vault you already use, such as 1Password or Bitwarden, and keylatch routes your agents through its local gateway to vault references, so agents and the processes they run get short-lived session tokens, never your keys. [What keylatch keeps](what-keylatch-keeps.md) lists what keylatch itself stores.
 
-Start with [Which setup do I need?](which-setup.md), then follow the [quickstart](quickstart.md) for one of three install paths: [Container + CLI](docker.md), CLI only, or the [browser UI](quickstart.md#app) described in [Desktop app](desktop-app.md).
+Start with [Which setup do I need?](which-setup.md), then follow the [quickstart](quickstart.md) for one of three install paths: [Container + CLI](guides/docker.md), CLI only, or the [browser UI](quickstart.md#app) described in [Desktop app](desktop-app.md).
 
 ## What keylatch does
 
@@ -61,6 +61,7 @@ Vault (1Password, Bitwarden, HashiCorp Vault, AWS Secrets Manager, SOPS)
 |------|-------------|
 | [Verifying Releases](./verifying-releases.md) | Cosign verification, SLSA provenance, SBOM |
 | [Approval](./approval.md) | Pending approval requests: listing, approving and denying with `keylatch policy approvals` |
+| [Recover the system broker](./guides/recovery.md) | A lost device root or a new machine: start again, re-enroll presence, re-adopt, and what is lost |
 | [Architecture: Registry Signing](./architecture/registry-signing.md) | How provider templates are signed and verified |
 
 ### Architecture

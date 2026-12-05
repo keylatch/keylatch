@@ -38,6 +38,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The driver is installed at exactly this version, so a new release cannot change
+  # what the job runs. Raise it on purpose.
+  TAURI_DRIVER_VERSION: 2.0.3
+
 jobs:
   wizard:
     name: wizard (${{ matrix.name }})
@@ -60,6 +65,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: install system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -70,7 +77,7 @@ jobs:
         with:
           version: 0.0.0
       - name: install tauri-driver
-        run: cargo binstall tauri-driver --version "^2" --no-confirm --locked
+        run: cargo binstall tauri-driver --version "=$TAURI_DRIVER_VERSION" --no-confirm --locked
       - name: build the sidecar
         run: bash scripts/build-desktop-sidecar.sh "${{ matrix.triple }}" 0.0.0
       - name: build the app
@@ -88,6 +95,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir\edgedriver.zip"
           Expand-Archive "$dir\edgedriver.zip" -DestinationPath $dir -Force
+          # The download is HTTPS only, so check that the program is Microsoft's.
+          $sig = Get-AuthenticodeSignature "$dir\msedgedriver.exe"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+            throw "msedgedriver.exe is not signed by Microsoft Corporation (status $($sig.Status))"
+          }
           "NATIVE_DRIVER=$dir\msedgedriver.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: drive the wizard (Linux)
         if: runner.os == 'Linux'

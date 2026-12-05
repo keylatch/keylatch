@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -46,6 +48,21 @@ func (s *System) ConfiguredVault() string {
 	return ""
 }
 
+// configuredBackend returns the backend named in the configuration file, "" when
+// there is no file yet, and an error when the file cannot be read: a vault is not
+// chosen on top of a configuration that could not be looked at.
+func (s *System) configuredBackend() (string, error) {
+	path := paths.Config(s.lookup())
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return "", err
+	}
+	return cfg.Backend, nil
+}
+
 // VaultStates returns the three vaults in the order the wizard shows them:
 // the OS keychain, 1Password, Bitwarden.
 func (s *System) VaultStates(ctx context.Context) []VaultState {
@@ -54,15 +71,15 @@ func (s *System) VaultStates(ctx context.Context) []VaultState {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	op := VaultState{ID: "1password", Configured: configured == "1password"}
-	if _, err := s.lookPath("op"); err == nil {
+	if path, err := s.lookPath("op"); err == nil {
 		op.Installed = true
-		_, werr := s.run(ctx, "op", "whoami")
-		op.SignedIn = werr == nil
+		_, werr := s.run(ctx, path, s.vaultEnv(opEnv), "whoami")
+		op.SignedIn = werr == nil || s.lookup()("OP_SERVICE_ACCOUNT_TOKEN") != ""
 	}
 	bw := VaultState{ID: "bitwarden", Configured: configured == "bitwarden"}
-	if _, err := s.lookPath("bw"); err == nil {
+	if path, err := s.lookPath("bw"); err == nil {
 		bw.Installed = true
-		bw.SignedIn = bitwardenUnlocked(s.run(ctx, "bw", "status"))
+		bw.SignedIn = bitwardenUnlocked(s.run(ctx, path, s.vaultEnv(bwEnv), "status"))
 	}
 	return append(out, op, bw)
 }
@@ -77,12 +94,39 @@ func bitwardenUnlocked(out []byte, err error) bool {
 	return json.Unmarshal(out, &st) == nil && st.Status == "unlocked"
 }
 
+// The variables a vault's own tool reads, besides HOME. A tool is run with
+// these and nothing else of the app's environment.
+var (
+	opEnv = []string{"OP_SERVICE_ACCOUNT_TOKEN", "OP_CONNECT_HOST", "OP_CONNECT_TOKEN", "OP_ACCOUNT"}
+	bwEnv = []string{"BW_SESSION", "BW_CLIENTID", "BW_CLIENTSECRET", "BITWARDENCLI_APPDATA_DIR"}
+)
+
+// vaultEnv is the environment of a vault tool: HOME (and the Windows profile
+// variables the tool needs to find its sign-in) plus the tool's own variables.
+func (s *System) vaultEnv(own []string) []string {
+	var env []string
+	look := s.lookup()
+	for _, k := range append([]string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "XDG_CONFIG_HOME"}, own...) {
+		if v := look(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
+}
+
 // ChooseVault sets keylatch up to keep its keys in the vault. The error is an
 // *onboarding.NextStepError.
 func (s *System) ChooseVault(ctx context.Context, id string) error {
 	name, ok := vaultBackends[id]
 	if !ok {
 		return onboarding.ErrVaultUnknown
+	}
+	current, err := s.configuredBackend()
+	if err != nil {
+		return onboarding.ErrConfigUnreadable.With(err)
+	}
+	if current != "" && current != name {
+		return onboarding.ErrVaultAlreadySet.With(fmt.Errorf("the vault is already %s", current))
 	}
 	if id != "keychain" {
 		for _, v := range s.VaultStates(ctx) {
@@ -97,7 +141,7 @@ func (s *System) ChooseVault(ctx context.Context, id string) error {
 			}
 		}
 	}
-	_, err := bootstrap.Run(ctx, bootstrap.Options{Backend: name, Env: s.lookup()})
+	_, err = bootstrap.Run(ctx, bootstrap.Options{Backend: name, Env: s.lookup()})
 	if err == nil {
 		return nil
 	}

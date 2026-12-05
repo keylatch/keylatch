@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
 import type { OnboardingErrorCopy } from '@/lib/types'
 import { OnboardingError } from './OnboardingError'
-import { readOnboardingError } from './onboarding'
+import { readOnboardingError, ui } from './onboarding'
 import { StepShell, type StepProps } from './StepShell'
 
 /** Step 6: send one request and show the response with everything secret hidden. */
@@ -34,7 +34,7 @@ export function StepTry(props: StepProps) {
             <p role="status" className="text-sm text-foreground">
               {props.text.done}
             </p>
-            <pre aria-label="Response" className="overflow-auto rounded-md bg-muted p-3 text-xs">
+            <pre aria-label={ui('try_response')} className="overflow-auto rounded-md bg-muted p-3 text-xs">
               {response}
             </pre>
           </div>
@@ -44,19 +44,19 @@ export function StepTry(props: StepProps) {
           {response === null ? (
             <>
               <Button type="button" disabled={busy} onClick={() => void send()}>
-                {busy ? 'Sending…' : 'Send test request'}
+                {busy ? ui('try_busy') : ui('try_send')}
               </Button>
               <Button type="button" variant="outline" disabled={busy} onClick={props.onSkip}>
-                Skip for now
+                {ui('skip')}
               </Button>
             </>
           ) : (
             <>
               <Button type="button" onClick={props.onDone}>
-                Finish
+                {ui('try_finish')}
               </Button>
               <Button type="button" variant="outline" disabled={busy} onClick={() => void send()}>
-                Send again
+                {ui('try_again')}
               </Button>
             </>
           )}

@@ -47,10 +47,7 @@ fn main() {
         .join("redaction-patterns.json");
 
     // Invalidate the build if the patterns file changes.
-    println!(
-        "cargo:rerun-if-changed={}",
-        patterns_path.display()
-    );
+    println!("cargo:rerun-if-changed={}", patterns_path.display());
 
     // Read and parse the JSON array of pattern strings.
     let json = fs::read_to_string(&patterns_path).unwrap_or_else(|e| {
@@ -90,13 +87,8 @@ fn main() {
         entries.join("\n")
     );
 
-    fs::write(&out_path, content).unwrap_or_else(|e| {
-        panic!(
-            "build.rs: failed to write {}: {}",
-            out_path.display(),
-            e
-        )
-    });
+    fs::write(&out_path, content)
+        .unwrap_or_else(|e| panic!("build.rs: failed to write {}: {}", out_path.display(), e));
 }
 
 /// Compiles macos/sysext_shim.m for the target architecture into a static library and links it.

@@ -464,20 +464,48 @@ keylatch broker uninstall [flags]
 
 ```text
 Stop the broker and remove its service. The broker's own state (its keys,
-secrets and audit log) stays on disk; remove it by hand when you no longer need
-it. With --export, first copy every secret the broker holds for you back into an
-in-user install (needs your presence), so Keylatch keeps working without it.
+secrets and audit log), its device root and its system account stay, so a later
+'keylatch setup broker' brings the same broker back. On Linux the services are
+stopped and disabled and the unit files stay; on macOS the jobs are unloaded and
+their property lists, sockets and the presence right are removed; on Windows the
+services are deleted. With --export, first copy every secret the broker holds
+for you back into an in-user install (needs your presence), so Keylatch keeps
+working without it.
+
+With --purge, remove the broker completely instead, with everything it made:
+  Linux    the keylatchd and keylatch-sandbox sockets and services, the polkit
+           policy, the keylatch account and group, /var/lib/keylatch (keys,
+           secrets, audit log), /etc/keylatch (the sealed device root) and the
+           socket directories /run/keylatch and /run/keylatch-sandbox
+  macOS    the broker, presence helper and sandbox helper LaunchDaemons with
+           their property lists and sockets, the dev.keylatch.presence right,
+           the _keylatch account and group, the accounts of enrolled services
+           and /var/db/keylatch (keys, secrets, audit log, device root)
+  Windows  the keylatch, keylatch-prompt and keylatch-sandbox services, the
+           virtual account NT SERVICE\keylatch, the state directories (keys,
+           secrets, audit log, sealed device root) and the AppContainer
+           profiles of contained runs
+It asks for confirmation on a terminal and refuses without one; --yes answers
+for you, for scripts, and is refused in an AI session. It needs root (an
+administrator on Windows), reports each item it removed or found already gone,
+and can be run again after a failure to finish the job. It ends with a scan and
+fails if anything of the broker is left. The secrets it holds are gone with it:
+run --export first, or keep a 'keylatch config backup'.
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--export` |  | first copy the broker's secrets back into an in-user install |
+| `--purge` |  | remove the broker completely: its account, state, helpers and socket directories (cannot be undone) |
+| `--yes` |  | with --purge, do not ask for confirmation (refused in an AI session) |
 
 Examples:
 
 ```
 keylatch broker uninstall --export
 sudo keylatch broker uninstall
+sudo keylatch broker uninstall --purge
+sudo keylatch broker uninstall --purge --yes
 ```
 
 #### `keylatch broker upgrade`
@@ -490,9 +518,17 @@ keylatch broker upgrade
 
 ```text
 Rewrite the broker's service files from this CLI, keep its device root and
-state, and restart it so it runs the new version. Run it together with every CLI
-upgrade: a new CLI that talks to an older broker sends requests the broker does
-not know. Needs root or an administrator.
+state, restart the broker and the sandbox helper so they run the installed
+binaries, and check that the broker answers with this CLI's version. The
+programs themselves (keylatchd and keylatch) come from your package or archive:
+install the new ones first. Run it together with every CLI upgrade: a new CLI
+that talks to an older broker sends requests the broker does not know.
+
+The upgrade never goes through the broker's socket, so it works on a broker whose
+version this CLI does not match, or that does not answer. The broker applies its
+own state migrations when it starts. A broker that is not installed is not
+installed by this command: run 'keylatch setup broker'. Needs root or an
+administrator.
 ```
 
 Examples:
@@ -1167,7 +1203,8 @@ Show whether the gateway is running and its effective settings, without any
 value. With --json the output also carries "config", the settings in
 the form "gateway apply -f" takes, and, when a proxy listener is configured, the proxy CA
 certificate. On Linux, --check-backend also checks that the service unit can reach
-the backend.
+the backend. It also says whether the audit log is on; "audit: off" means the
+running gateway was started with --no-audit.
 ```
 
 | Flag | Default | Description |
@@ -1318,6 +1355,12 @@ keylatch gateway up [flags]
 Start the local gateway. The first run creates the signing key and the gateway
 settings; later runs keep them. With --service, install and start the gateway as
 an OS service instead (a systemd user unit on Linux, a LaunchAgent on macOS).
+
+While the audit log cannot record, the gateway refuses every request with 503
+audit_unavailable. --no-audit turns that protection off on purpose: the gateway
+then serves credentials without recording them and without refusing when the log
+is unavailable. It needs a human at the terminal and runs in the foreground only,
+and "gateway status" reports "audit: off" while it runs.
 ```
 
 | Flag | Default | Description |
@@ -1632,7 +1675,9 @@ harness name starts it through run --agent.
 | `--namespace` | `default` | vault namespace |
 | `--no-daemon-start` |  | do not auto-start keylatchd if it is not running |
 | `--param` |  | action parameter as key=value (repeat for multiple) |
+| `--permission` |  | minted GitHub App token: a permission as name=level, repeatable; needs keylatchd |
 | `--remote` |  | host:port of a system broker's machine listener; the call runs there |
+| `--repo` |  | minted GitHub App token: the one repository (owner/name) it may reach; needs keylatchd |
 | `--runtime` |  | runtime mode (default: the connection template's preferred mode — run 'keylatch help modes' to see all options) |
 | `--target` |  | adapter runtime: database host:port the connection's adapter hosts cover |
 
@@ -1647,69 +1692,98 @@ keylatch run --agent claude-code -- --resume
 
 ### `keylatch setup`
 
-Interactive first-run wizard: configure backend, connect a provider, start daemon.
+Guided first run: vault, provider, broker, agents, check, test request.
 
 ```
 keylatch setup [flags]
 ```
 
 ```text
-setup walks you through the entire keylatch configuration in five steps:
+setup walks you through the first run in six steps and can be re-run: a step
+that is already done shows as done and is not asked again.
 
-  [1/5] Detect platform       — detect OS, recommend the best secret backend
-  [2/5] Backend setup         — confirm and configure the credential backend
-  [3/5] Start gateway         — initialise and start the local gateway
-  [4/5] Connect provider      — connect your first API key provider
-  [5/5] Open UI (optional)    — launch the browser UI
+  1. vault    choose where keys are kept: the OS keychain, 1Password or Bitwarden
+  2. connect  search the catalog, pick a provider, point to an item in your vault
+              or paste the key (nothing is shown as you type), then one test call
+  3. broker   install the system broker, which moves keys out of your account
+  4. agents   install the guard and the state read denies into each agent harness
+              found, with the diff shown, and offer to start it through run --agent
+  5. check    run doctor and show only what failed, with the command that fixes it
+  6. try      print one keylatch run command that makes a request, and run it on
+              request
 
-After step 4 setup offers the system broker, the recommended configuration: it
-moves your keys out of your own account. The default answer is Yes. It needs
-sudo (and systemd on Linux) or, on Windows, an administrator prompt; where that
-is missing, setup prints the command to run later and continues. --broker=yes
-installs without asking, --broker=no skips, --broker=auto (the default) asks a
-person and otherwise prints the command (only when --broker is given). A closed
-input counts as No, and a keylatch binary that other users can change is never
-run with more rights (the binary and every directory above it must belong to
-the administrator). sudo always asks for your password, so --broker=yes needs a
-terminal and refuses to run from an AI session; it cannot be combined with
---headless.
+Unattended use: each prompt has a flag with the same choices. --yes accepts the
+default of every prompt and never asks; the other flags answer one prompt each.
+Without --yes, --non-interactive runs only the steps whose flags are given. The
+vault is always needed: pass --vault, or have one set up already. With --yes and
+no --vault the vault is the OS keychain: an unattended run never picks a
+password manager for you.
 
-Non-interactive / headless usage:
+  keylatch setup --vault keychain --connect openrouter --from-env --agents claude-code --broker=no --yes
 
-  keylatch setup --headless --backend=bw
-  keylatch setup --headless --backend=op --config=./keylatch.yaml
+An unattended run never changes a vault that is already set up, nor the
+Bitwarden server or organization, unless you pass --force; inside an AI session
+it never does. It installs each agent's guard and read denies but does not write
+the shell alias or the wrapper: run keylatch setup agent <name> for that.
 
-Advanced mode (all backend options):
+--yes prints the test command and does not run it, because it makes a network
+request to the provider; run the printed command yourself. When the default
+policy would refuse that command, the result also holds "allow", the command
+that permits it; it asks for your presence, so run it in a terminal. An
+interactive run offers it, with No as the default.
 
-  keylatch setup --advanced
+A run that never prompts writes one JSON object as the last line of stderr and
+nothing to stdout:
+
+  {"ok":true,"vault":"keychain","policy":"created","steps":[{"id":"vault","status":"done",...}],
+   "doctor":{"ok":true,"fail":0,"warn":0},"try":"keylatch run <connection> -- ...",
+   "allow":"keylatch policy allow <connection> --as host --runtime gateway","warnings":[...]}
+
+On a failure "error" holds the code, a message and
+the "next" command to run. "vault" names the vault in use, "doctor" appears when
+the check ran, and "try" and "allow" appear when there is a command to run.
+
+--broker=yes installs the system broker without asking, --broker=no skips it and
+--broker=auto (the default) asks a person and otherwise prints the command to
+run later. sudo asks for your password, unless this account has passwordless sudo. Then anything running as you can install or remove the broker without one. --broker=yes needs a terminal and refuses to run from an AI
+session. Where the broker cannot run (Linux without systemd, WSL 2), setup says
+why and finishes in in-user mode.
+
+A secret for --connect comes from --from-env (the provider's own environment
+variable, such as OPENAI_API_KEY) or --stdin-field <name>=@- with the key piped
+in on standard input. --stdin-field <name>=<value> also works, but the value is
+then visible to other processes on the machine, and setup warns about it.
 
 Exit codes:
   0  success
-  1  user error (missing required field, invalid input)
-  2  security block (LLM session detected)
-  5  operation failed (backend error)
+  1  user error (missing answer, invalid flag, key not found)
+  2  security block (AI session, or a vault change from one)
+  5  operation failed (vault, provider, agents or check)
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--advanced` |  | show all backend options and advanced configuration (audit dir, signing key, ports) |
-| `--backend` |  | manager to connect: op or bw (required with --headless) |
+| `--advanced` |  | also name the vaults that setup vault can set up |
+| `--agents` |  | agent harnesses to set up, comma-separated (for example claude-code,codex) |
 | `--broker` | `auto` | install the system broker: auto (ask; without a prompt, print the command), yes or no |
 | `--config` |  | path to keylatch.yaml config file |
-| `--force` |  | re-run setup even if already configured |
-| `--from-env` |  | read field values from KEYLATCH_&lt;FIELD_NAME&gt; environment variables |
-| `--headless` |  | headless mode: no prompts, JSON result on stderr, deterministic exit codes |
-| `--namespace` |  | default vault namespace, or &lt;namespace&gt;=&lt;collection&gt; to place that namespace's items in a Bitwarden organization collection (bw backend; repeatable) |
-| `--no-daemon-start` |  | skip gateway start in step 3 (useful in CI or restricted environments) |
+| `--connect` |  | provider to connect (a catalog id) |
+| `--force` |  | re-run every step even if it is already done |
+| `--from-env` |  | read the key from the provider's own environment variable (for example OPENAI_API_KEY) |
+| `--namespace` |  | default vault namespace, or &lt;namespace&gt;=&lt;collection&gt; to place that namespace's items in a Bitwarden organization collection (repeatable) |
+| `--no-daemon-start` |  | skip gateway start (useful in CI or restricted environments) |
 | `--non-interactive` |  | fail instead of prompting when required fields are missing |
-| `--organization-id` |  | Bitwarden organization ID (bw backend) |
-| `--server` |  | Bitwarden server URL for a self-hosted or Vaultwarden server (bw backend, https only) |
-| `--stdin-field` |  | supply a field value as key=value (may be repeated) |
+| `--organization-id` |  | Bitwarden organization ID |
+| `--server` |  | Bitwarden server URL for a self-hosted or Vaultwarden server (https only) |
+| `--stdin-field` |  | supply a field as &lt;name&gt;=@- (the value is read from standard input) or &lt;name&gt;=&lt;value&gt; (visible to other processes) |
+| `--vault` |  | vault to keep keys in: keychain, 1password or bitwarden |
+| `--yes` |  | accept the default of every prompt and never ask |
 
 Examples:
 
 ```
 keylatch setup
+keylatch setup --vault keychain --connect openrouter --from-env --agents claude-code --broker=no --yes
 keylatch setup vault bitwarden
 keylatch setup agent claude-code
 keylatch setup broker

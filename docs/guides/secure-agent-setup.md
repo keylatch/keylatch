@@ -21,7 +21,7 @@ Other platforms and checksum verification: [Installation](../installation.md), [
 keylatch setup
 ```
 
-Setup picks the recommended backend (Bitwarden or 1Password, whichever is installed), writes a default-deny policy and ends with a doctor report. For scripts use the headless form, for example `keylatch setup --non-interactive --backend op`. Ready-made configs are in [examples/config](https://github.com/keylatch/keylatch/tree/main/examples/config).
+Setup offers the OS keychain, 1Password and Bitwarden, writes a default-deny policy and ends with a doctor report. For scripts use the unattended form, for example `keylatch setup --non-interactive --vault 1password`. Ready-made configs are in [examples/config](https://github.com/keylatch/keylatch/tree/main/examples/config).
 
 ## 3. Connect a provider
 

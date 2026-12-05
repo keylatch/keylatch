@@ -33,6 +33,11 @@ commit="$(git -C "$root" rev-parse HEAD)"
 build_date="$(git -C "$root" log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)"
 pkg=github.com/keylatch/keylatch/internal/version
 ldflags="-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$commit' -X '$pkg.BuildDate=$build_date'"
+# A signed macOS release stamps its Apple team, which the app's broker install
+# checks the bundled program's signature against. Unset, nothing is stamped.
+if [[ "$triple" == *apple-darwin && -n "${APPLE_TEAM_ID:-}" ]]; then
+  ldflags="$ldflags -X 'github.com/keylatch/keylatch/internal/onboardsys.SigningTeamID=$APPLE_TEAM_ID'"
+fi
 
 build() { # <goos> <goarch> <cgo> <output> <package directory under cmd/>
   echo "build-desktop-sidecar: $1/$2 (cgo=$3) -> ${4#"$root"/}"

@@ -180,6 +180,9 @@ func (f *Flow) State() []StepState {
 	return out
 }
 
+// StateOf returns one step, asking the probe about that step only.
+func (f *Flow) StateOf(id StepID) StepState { return f.state(id) }
+
 func (f *Flow) state(id StepID) StepState {
 	text := Text(f.env.Path, id)
 	st := StepState{ID: id, Title: text.Title}

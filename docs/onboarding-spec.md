@@ -90,11 +90,11 @@ A build without the list, such as a development build, does not suggest the desk
 |---|---|---|---|
 | Title | Set up your agents | Give agents a token | Set up your agents |
 | Prompt | Which agents do you want protected? | Which agents run in other containers? | Which agents do you want protected? |
-| Hint | Keylatch looks for agents on this machine. For each one it installs the guard and the rules that stop it reading keylatch's state, and shows you the change before it writes it. | Issue each one a token with keylatch gateway token create --actor &lt;name&gt;, then paste the environment lines it prints into that container's settings. | Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first. |
-| Command | keylatch setup agent &lt;name&gt; | keylatch gateway token create --actor &lt;name&gt; | keylatch setup agent &lt;name&gt; |
+| Hint | Keylatch looks for agents on this machine. For each one it installs the guard and the rules that stop it reading keylatch's state, and shows you the change before it writes it. | Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt;, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container. | Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first. |
+| Command | keylatch setup agent &lt;name&gt; | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; | keylatch setup agent &lt;name&gt; |
 | Flag | --agents | --agents | --agents |
 | When done | Agents set up. | Tokens issued. | Agents set up. |
-| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run keylatch gateway token create --actor &lt;name&gt; to issue one. | Agents skipped. Come back to this step to set one up. |
+| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; to issue one. | Agents skipped. Come back to this step to set one up. |
 
 ### 5. Check
 
@@ -103,7 +103,7 @@ A build without the list, such as a development build, does not suggest the desk
 | Title | Check your setup | Check the container | Check your setup |
 | Prompt | Check that everything works? | Check that the gateway is healthy? | Check that everything works? |
 | Hint | Keylatch runs doctor and shows only what failed, with the command that fixes each problem. | The container health check runs keylatch health. docker inspect shows healthy when the gateway is up. | Keylatch runs doctor and shows a summary, with the command that fixes each problem. |
-| Command | keylatch doctor | keylatch health | keylatch doctor |
+| Command | keylatch doctor | docker compose ps keylatch | keylatch doctor |
 | When done | Everything checks out. | The container is healthy. | Everything checks out. |
 | When skipped | Check skipped. Run keylatch doctor to check later. | Check skipped. Run docker inspect to see the container health. | Check skipped. Come back to this step to check later. |
 
@@ -123,14 +123,22 @@ A build without the list, such as a development build, does not suggest the desk
 
 | Code | Message | Next command |
 |---|---|---|
+| admin_required | This change needs an admin session. Run setup yourself in a terminal instead. | keylatch setup |
+| agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
+| broker_busy | The broker install is already waiting for your answer. | keylatch doctor |
+| broker_cooldown | The broker install was declined a moment ago. Wait a minute before asking again. | keylatch setup broker |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
 | check_failed | The check found problems. | keylatch doctor --fix |
-| connect_verify_failed | The provider did not accept the key, so the connection was not saved. | keylatch connection add |
-| docker_token_missing | No gateway token was issued for the agents in other containers. | keylatch gateway token create --actor &lt;name&gt; |
-| docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
+| config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
+| connect_key_missing | The key for this provider was not found where you said it is. | keylatch connection add |
+| connect_replace | This provider is already connected. Replacing its key needs you in a terminal. | keylatch connection add &lt;provider&gt; |
+| connect_retry | The key was saved, but the provider could not be reached to check it. Check it again in a moment. | keylatch doctor |
+| connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
+| docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |
+| docker_unhealthy | The gateway in the container is not healthy. | docker compose logs keylatch |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |
@@ -138,9 +146,17 @@ A build without the list, such as a development build, does not suggest the desk
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
+| setup_flag | A setup option is not valid here. | keylatch setup |
+| try_busy | A test request is already running. Wait for it to finish. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |
+| try_not_runnable | This provider has no generic test request. Run the provider's own tool with the run command instead. | keylatch run &lt;connection&gt; -- &lt;provider command&gt; |
+| try_policy | The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal. | keylatch policy allow &lt;connection&gt; --as host --runtime &lt;mode&gt; |
+| vault_already_set | A different vault is already set up. Changing it needs you in a terminal, so your connections are not left behind. | keylatch setup vault |
+| vault_change_blocked | An AI session cannot change the vault that is already set up. Run setup yourself in a terminal. | keylatch setup |
+| vault_change_needs_force | Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt. | keylatch setup vault |
 | vault_locked | The vault is locked or you are not signed in. | keylatch setup vault |
 | vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
+| vault_setup_failed | The vault could not be set up. | keylatch setup vault |
 | vault_unknown | That vault is not one of keychain, 1password or bitwarden. | keylatch setup vault |
 
 ### Text that depends on the release

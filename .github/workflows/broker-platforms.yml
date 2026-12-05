@@ -8,6 +8,11 @@ name: Broker platforms
 # classified as an agent and cannot leave its scope; handle passing for served commands on Windows; service
 # credentials on macOS and Windows; and that the state directory is closed to
 # the user. Tests that cannot run on a hosted runner say why in their skip.
+# A second pass takes the latest published pre-release, upgrades its broker to
+# this build, serves each mode through it and purges it, twice. Before the first
+# pre-release exists the upgrade is skipped with a notice and the pass installs
+# this build's broker instead; a caller that sets require_upgrade (the release
+# workflow, once an rc is out) makes a missing pre-release fail the job.
 on:
   push:
     branches: [main]
@@ -22,6 +27,7 @@ on:
       - 'internal/winprompt/**'
       - 'internal/release/**'
       - 'internal/control/**'
+      - 'internal/ui/**'
       - 'internal/winpipe/**'
       - 'internal/winpeer/**'
       - 'internal/callerkind/**'
@@ -35,6 +41,7 @@ on:
       - 'tests/containment/testdata/probe/**'
       - 'internal/policy/**'
       - 'internal/cli/broker_*.go'
+      - 'internal/cli/cmd_broker_*.go'
       - 'internal/cli/launch_*'
       - 'packaging/linux/**'
       - 'packaging/macos/**'
@@ -44,11 +51,23 @@ on:
       - 'tests/broker/**'
       - '.github/workflows/broker-platforms.yml'
   workflow_dispatch:
-  # release-signing-dry-run calls this with signed: true to add the signed leg.
+    inputs:
+      require_upgrade:
+        description: Fail when there is no published pre-release to upgrade from
+        type: boolean
+        default: false
+  # release.yml calls this before publishing, with require_upgrade for every tag
+  # after the first pre-release. signed: true adds a leg built without the test
+  # presence and test upstream tags, as a release build is; this workflow signs
+  # nothing, and no workflow sets signed today.
   workflow_call:
     inputs:
       signed:
         description: Also run the signed-build leg
+        type: boolean
+        default: false
+      require_upgrade:
+        description: Fail when there is no published pre-release to upgrade from
         type: boolean
         default: false
 
@@ -64,13 +83,13 @@ jobs:
   broker:
     name: broker (${{ matrix.os }}${{ matrix.signed && ', signed build' || '' }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
         # windows-11-arm is GitHub's hosted Windows arm64 runner.
         os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
-        # The signed leg exists only when release-signing-dry-run asks for it.
+        # The leg built like a release (no test tags) exists only when a caller sets signed.
         signed: ${{ fromJSON(inputs.signed && '[false, true]' || '[false]') }}
     defaults:
       run:
@@ -183,8 +202,161 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "macOS" ]; then
             grep -q -- '^--- PASS: TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount ' "$log" || { echo "TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount did not pass"; exit 1; }
           fi
+          # An approval decided through the UI server's API must let a contained run go on.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            grep -q -- '^--- PASS: TestPlatformsContainedRunApprovedThroughTheUI ' "$log" || { echo "TestPlatformsContainedRunApprovedThroughTheUI did not pass"; exit 1; }
+          fi
           if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
             for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do
               grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass"; exit 1; }
             done
           fi
+      # The upgrade and purge pass starts from the latest published pre-release
+      # (gh release list; this repository has no other record of "the previous
+      # release candidate"). That version is built from its tag here, with the
+      # same build tags as this leg, rather than taken from the published
+      # archive: a release build cannot answer presence on a hosted runner, so
+      # its 'setup broker' would wait for a person. With no pre-release published
+      # it installs this build's broker, skips the upgrade with a notice and
+      # still serves and purges, unless REQUIRED_UPGRADE is 1. The helper
+      # functions are kept in a file for the steps below.
+      - name: Install the broker to upgrade from
+        id: from
+        if: '!matrix.signed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BIN_DIR: ${{ runner.temp }}/bin
+          REQUIRED_UPGRADE: ${{ inputs.require_upgrade && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/lib.sh" <<'LIB'
+          priv() { if [ "$RUNNER_OS" = "Windows" ]; then "$@"; else sudo "$@"; fi; }
+          winpf() { cygpath -u "${ProgramFiles:-$PROGRAMFILES}/Keylatch"; }
+          # cli prints where the packages put keylatch.
+          cli() {
+            case "$RUNNER_OS" in
+              Linux) echo /usr/bin/keylatch ;;
+              macOS) echo /usr/local/bin/keylatch ;;
+              Windows) echo "$(winpf)/keylatch.exe" ;;
+            esac
+          }
+          # place DIR copies keylatch and keylatchd from DIR to where the packages put them.
+          place() {
+            case "$RUNNER_OS" in
+              Linux)
+                priv install -m 0755 "$1/keylatch" /usr/bin/keylatch
+                priv install -m 0755 "$1/keylatchd" /usr/bin/keylatchd ;;
+              macOS)
+                priv mkdir -p /usr/local/bin /usr/local/libexec/keylatch
+                priv install -m 0755 "$1/keylatch" /usr/local/bin/keylatch
+                priv install -m 0755 "$1/keylatchd" /usr/local/libexec/keylatch/keylatchd
+                priv install -m 0755 "$1/keylatch" /usr/local/libexec/keylatch/keylatch ;;
+              Windows)
+                mkdir -p "$(winpf)"
+                cp "$1/keylatch.exe" "$1/keylatchd.exe" "$(winpf)/" ;;
+            esac
+          }
+          LIB
+          . "$RUNNER_TEMP/lib.sh"
+          tag=$(gh release list --exclude-drafts --limit 50 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease)][0].tagName')
+          if [ -z "$tag" ]; then
+            if [ "$REQUIRED_UPGRADE" = "1" ]; then
+              echo "::error::there is no published pre-release to upgrade from, and this run requires the upgrade"
+              exit 1
+            fi
+            echo "::notice::No pre-release is published yet, so the upgrade from the previous release is skipped. This build's broker is installed instead, and each mode, the purge and the second purge still run against it."
+            echo "upgrade=skip" >> "$GITHUB_OUTPUT"
+            place "$BIN_DIR"
+            priv "$(cli)" setup broker
+            exit 0
+          fi
+          echo "upgrading from $tag"
+          echo "upgrade=run" >> "$GITHUB_OUTPUT"
+          # The checkout is shallow and carries no tags: fetch only this one.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --depth 1 --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+          src="$RUNNER_TEMP/prev-src"
+          git worktree add --detach "$src" "refs/tags/$tag"
+          prev="$RUNNER_TEMP/prev"
+          mkdir -p "$prev"
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          # The same tags as "Build keylatch and keylatchd" uses on an unsigned leg.
+          cgo=0
+          tags="keylatch_ci_upstream"
+          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
+          if [ "$RUNNER_OS" != "Linux" ]; then tags="keylatch_ci_presence,$tags"; fi
+          # Stamped with the tag's version, as the release build is, so the
+          # upgrade starts from a numbered release and not a development build.
+          ldflags="-X 'github.com/keylatch/keylatch/internal/version.Version=${tag#v}'"
+          for bin in keylatch keylatchd; do
+            (cd "$src" && CGO_ENABLED=$cgo go build -tags "$tags" -ldflags "$ldflags" -o "$prev/$bin$exe" "./cmd/$bin")
+          done
+          "$prev/keylatch$exe" --version
+          place "$prev"
+          priv "$(cli)" setup broker
+      # The upgrade goes through the service manager and the files, not the
+      # broker's socket. The new binaries are placed first (Windows cannot
+      # replace a running program, so its services are stopped), then
+      # 'broker upgrade' restarts the services on them. The command prints the
+      # "matches this CLI" line when the program the service runs, and the
+      # broker, report this build's version.
+      - name: Upgrade the broker to this build
+        if: "!matrix.signed && steps.from.outputs.upgrade == 'run'"
+        env:
+          BIN_DIR: ${{ runner.temp }}/bin
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            for svc in keylatch keylatch-sandbox keylatch-prompt; do sc.exe stop "$svc" || true; done
+            sleep 5
+          fi
+          place "$BIN_DIR"
+          priv "$(cli)" broker upgrade 2>&1 | tee "$RUNNER_TEMP/upgrade.log"
+          grep -q 'matches this CLI' "$RUNNER_TEMP/upgrade.log" || { echo "the upgrade did not report that the broker matches this CLI"; exit 1; }
+      # The suite's own tests of each mode, run against the upgraded broker (or,
+      # before the first pre-release, this build's). The suite neither installs
+      # nor removes it: the next steps remove it.
+      - name: Serve each mode through the installed broker
+        if: '!matrix.signed'
+        env:
+          KEYLATCH_BROKERTEST: '1'
+          KEYLATCH_BROKERTEST_PREINSTALLED: '1'
+          KEYLATCH_BROKERTEST_BIN: ${{ runner.temp }}/bin
+          KEYLATCH_BROKERTEST_SIGNED: '0'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/upgraded-suite.log"
+          go test -tags broker -count=1 -timeout 25m -v -run '^(TestPlatformsAdoptAndGateway|TestPlatformsContainedRun|TestPlatformsLinuxPlaceholder|TestPlatformsLinuxAdapter|TestPlatformsLinuxContainedRunsAsTheCaller|TestPlatformsMacContainedRunsAsTheCaller|TestPlatformsWindowsContainedRunsAsTheCaller)$' ./tests/broker/... | tee "$log"
+          # A skipped test exits 0: name what must have passed on each system.
+          case "$RUNNER_OS" in
+            Linux) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsLinuxPlaceholder TestPlatformsLinuxAdapter" ;;
+            macOS) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsMacContainedRunsAsTheCaller" ;;
+            Windows) names="TestPlatformsAdoptAndGateway TestPlatformsContainedRun TestPlatformsWindowsContainedRunsAsTheCaller" ;;
+          esac
+          for name in $names; do
+            grep -q -- "^--- PASS: $name " "$log" || { echo "$name did not pass on the installed broker"; exit 1; }
+          done
+      # No terminal and no AI session: --yes answers the question. The command
+      # runs its own scan afterwards and exits non-zero when anything of the
+      # broker is left, which fails this step.
+      - name: Purge the broker
+        if: '!matrix.signed'
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          priv "$(cli)" broker uninstall --purge --yes 2>&1 | tee "$RUNNER_TEMP/purge.log"
+          grep -qE 'a scan finds nothing of the broker left|the scan found nothing else of the broker' "$RUNNER_TEMP/purge.log" || { echo "the purge did not report a clean scan"; exit 1; }
+          if grep -qE '^failed ' "$RUNNER_TEMP/purge.log"; then echo "the purge reported a failed item"; exit 1; fi
+      # Run again, the purge finds nothing of its own to remove: every item is
+      # missing or kept, and it exits 0.
+      - name: Purge again
+        if: '!matrix.signed'
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          priv "$(cli)" broker uninstall --purge --yes 2>&1 | tee "$RUNNER_TEMP/purge-again.log"
+          if grep -qE '^(removed|failed) ' "$RUNNER_TEMP/purge-again.log"; then echo "the second purge still found something to remove or fix"; exit 1; fi
+          grep -qE 'a scan finds nothing of the broker left|the scan found nothing else of the broker' "$RUNNER_TEMP/purge-again.log" || { echo "the second purge did not report a clean scan"; exit 1; }

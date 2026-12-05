@@ -13,7 +13,7 @@ All three paths give the same result: the gateway holds the vault connection, an
 
 | Pick this | If | Start here |
 |-----------|----|------------|
-| Container + CLI | You run agents on servers or VMs, or many agents share one gateway | [Container + CLI](docker.md) |
+| Container + CLI | You run agents on servers or VMs, or many agents share one gateway | [Container + CLI](guides/docker.md) |
 | CLI only | You have one machine and a terminal | [Quickstart](quickstart.md#cli-only) |
 | App | You want a UI: the browser UI that `keylatch ui` opens, described in [Desktop app](desktop-app.md) | [Quickstart](quickstart.md#app) |
 

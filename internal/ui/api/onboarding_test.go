@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/onboarding"
 	"github.com/keylatch/keylatch/internal/onboardsys"
@@ -33,6 +35,9 @@ type fakeSystem struct {
 	agentErr       error
 	check          onboardsys.Check
 	checkErr       error
+	tryRes         onboardsys.TryResult
+	tryErr         error
+	tried          []string
 
 	chosen     string
 	installed  int
@@ -81,6 +86,10 @@ func (f *fakeSystem) InstallAgents(_ context.Context, ids []string, dry bool) ([
 	}
 	return out, nil
 }
+func (f *fakeSystem) Try(_ context.Context, provider string) (onboardsys.TryResult, error) {
+	f.tried = append(f.tried, provider)
+	return f.tryRes, f.tryErr
+}
 func (f *fakeSystem) RunCheck(context.Context) (onboardsys.Check, error) { return f.check, f.checkErr }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -99,9 +108,10 @@ func (c catalog) List() []registry.ConnectionTemplate { return c }
 
 func newOnboarding(sys *fakeSystem, goos string) *api.OnboardingHandlers {
 	return &api.OnboardingHandlers{
-		System: sys,
-		GOOS:   goos,
-		Wizard: &api.WizardHandlers{Store: newAPIMemoryStore()},
+		System:     sys,
+		GOOS:       goos,
+		CanInstall: true,
+		Wizard:     &api.WizardHandlers{Store: newAPIMemoryStore()},
 	}
 }
 
@@ -148,7 +158,6 @@ func TestOnboardingState_RerunShowsCompletedStepsAsDone(t *testing.T) {
 	sys := &fakeSystem{vault: "keychain", brokerUp: true, agents: []onboardsys.Agent{{ID: "claude-code", Installed: true}}}
 	h := newOnboarding(sys, "linux")
 	initAPIRegistry(t)
-	_, _, _ = onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect", `{"provider":"openrouter","api_key":"`+onboardingKey+`"}`)
 	h.HTTPClient = providerAnswers(200)
 	code, _, _ := onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect", `{"provider":"openrouter","api_key":"`+onboardingKey+`"}`)
 	require.Equal(t, http.StatusOK, code)
@@ -296,10 +305,37 @@ func TestOnboardingConnect_StoresVerifiesAndNeverEchoesTheKey(t *testing.T) {
 	_, state, _ := onboardingCall(t, h, http.MethodGet, "/api/onboarding", "")
 	assert.Equal(t, "done", stepStatuses(state)["connect"])
 
-	// A second run is not an error.
-	code, body, _ = onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect", `{"provider":"openrouter","api_key":"`+onboardingKey+`"}`)
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "already_connected", body["status"])
+	// A key for a connection that exists is not written and the old key is not
+	// checked: replacing it is a decision for a person at a terminal.
+	h.HTTPClient = providerAnswers(500)
+	code, body, raw = onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect", `{"provider":"openrouter","api_key":"`+onboardingKey+`2"}`)
+	require.Equal(t, http.StatusConflict, code)
+	assert.Equal(t, "connect_replace", body["code"])
+	assert.Equal(t, "keylatch connection add <provider>", body["next"])
+	assert.NotContains(t, raw, onboardingKey)
+}
+
+func TestOnboardingConnect_ProviderTroubleKeepsTheKeyAndAllowsAnotherCheck(t *testing.T) {
+	initAPIRegistry(t)
+	for name, status := range map[string]int{"provider outage": 500, "rate limit": 429, "missing scope": 403} {
+		t.Run(name, func(t *testing.T) {
+			h := newOnboarding(&fakeSystem{}, "linux")
+			h.HTTPClient = providerAnswers(status)
+			store := h.Wizard.Store.(*apiMemoryStore)
+
+			code, body, raw := onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect", `{"provider":"openrouter","api_key":"`+onboardingKey+`"}`)
+
+			assert.Equal(t, http.StatusServiceUnavailable, code)
+			assert.Equal(t, "connect_retry", body["code"])
+			assert.NotEmpty(t, body["next"])
+			assert.NotContains(t, raw, onboardingKey)
+			assert.NotEmpty(t, store.entries, "a key the provider did not reject is kept")
+
+			h.HTTPClient = providerAnswers(200)
+			code, _, raw = onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect/verify", `{"provider":"openrouter"}`)
+			assert.Equal(t, http.StatusOK, code, raw)
+		})
+	}
 }
 
 func TestOnboardingConnect_ARejectedKeyIsNotKept(t *testing.T) {
@@ -451,28 +487,45 @@ func TestOnboardingCheck_SummaryAndFailure(t *testing.T) {
 	assert.NotContains(t, raw, "/home/u")
 }
 
-func TestOnboardingTry_ShowsTheRedactedResponse(t *testing.T) {
+func TestOnboardingTry_GoesThroughTheSystemAndShowsOnlyTheStatus(t *testing.T) {
 	initAPIRegistry(t)
-	h := newOnboarding(&fakeSystem{}, "linux")
+	sys := &fakeSystem{tryRes: onboardsys.TryResult{OK: true, HTTP: 200, Took: 120 * time.Millisecond}}
+	h := newOnboarding(sys, "linux")
 	h.HTTPClient = providerAnswers(200)
 	onboardingCall(t, h, http.MethodPost, "/api/onboarding/connect", `{"provider":"openrouter","api_key":"`+onboardingKey+`"}`)
 
 	code, body, raw := onboardingCall(t, h, http.MethodPost, "/api/onboarding/try", `{}`)
 	require.Equal(t, http.StatusOK, code, raw)
 	assert.Equal(t, "openrouter", body["provider"], "the first connection is used when none is named")
-	assert.Contains(t, body["response"], "status: connected")
-	assert.Contains(t, body["response"], "body: hidden")
+	assert.Equal(t, []string{"openrouter"}, sys.tried)
+	assert.Equal(t, "status: ok\nhttp: 200\ntook: 120ms\nbody: hidden", body["response"])
 	assert.NotContains(t, raw, onboardingKey)
 
 	_, state, _ := onboardingCall(t, h, http.MethodGet, "/api/onboarding", "")
 	assert.Equal(t, "done", stepStatuses(state)["try"])
+}
 
-	h.HTTPClient = providerAnswers(500)
-	code, body, raw = onboardingCall(t, h, http.MethodPost, "/api/onboarding/try", `{"provider":"openrouter"}`)
-	assert.Equal(t, http.StatusBadGateway, code)
-	assert.Equal(t, "try_failed", body["code"])
-	assert.Equal(t, "keylatch doctor", body["next"])
-	assert.NotContains(t, raw, "500")
+func TestOnboardingTry_RefusalsNameTheNextCommandAndKeepTheCauseOut(t *testing.T) {
+	initAPIRegistry(t)
+	for _, c := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"policy refuses commands you run yourself", onboarding.ErrTryPolicy, http.StatusConflict, "try_policy"},
+		{"no generic request", onboarding.ErrTryNotRunnable, http.StatusConflict, "try_not_runnable"},
+		{"the request failed", onboarding.ErrTryFailed.With(errors.New("exit status 22 at /home/u")), http.StatusBadGateway, "try_failed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newOnboarding(&fakeSystem{tryErr: c.err}, "linux")
+			code, body, raw := onboardingCall(t, h, http.MethodPost, "/api/onboarding/try", `{"provider":"openrouter"}`)
+			assert.Equal(t, c.status, code)
+			assert.Equal(t, c.code, body["code"])
+			assert.True(t, strings.HasPrefix(body["next"].(string), "keylatch"))
+			assert.NotContains(t, raw, "/home/u")
+		})
+	}
 }
 
 func TestOnboardingTry_NothingConnectedIsACatalogueError(t *testing.T) {
@@ -495,8 +548,10 @@ func TestOnboardingRoutes_MethodsAndUnknownPaths(t *testing.T) {
 		assert.Equal(t, http.StatusMethodNotAllowed, code, c.method+" "+c.path)
 		assert.NotEmpty(t, body["next"])
 	}
-	code, _, _ := onboardingCall(t, h, http.MethodGet, "/api/onboarding/nope", "")
+	code, body, _ := onboardingCall(t, h, http.MethodGet, "/api/onboarding/nope", "")
 	assert.Equal(t, http.StatusNotFound, code)
+	assert.Equal(t, "request_invalid", body["code"], "an unknown route answers in the catalogue shape")
+	assert.NotEmpty(t, body["next"])
 }
 
 func TestOnboardingEveryErrorBodyNamesANextCommand(t *testing.T) {
@@ -505,7 +560,9 @@ func TestOnboardingEveryErrorBodyNamesANextCommand(t *testing.T) {
 		p := e.Public()
 		assert.NotEmpty(t, p.Code)
 		assert.NotEmpty(t, p.Message, p.Code)
-		assert.True(t, strings.HasPrefix(p.Next, "keylatch"), p.Code)
+		assert.True(t, strings.HasPrefix(p.Next, "keylatch ") || slices.ContainsFunc(onboarding.DockerCommandPrefixes, func(prefix string) bool {
+			return strings.HasPrefix(p.Next, prefix)
+		}), p.Code)
 	}
 }
 
@@ -534,4 +591,64 @@ func TestOnboardingFailuresAreRecordedForTheStatusAPI(t *testing.T) {
 	require.NotNil(t, last)
 	assert.Equal(t, "broker_install_failed", last.Code)
 	assert.NotContains(t, last.Message, "5ecret-cause-detail")
+}
+
+func TestOnboardingInstalls_NeedAnAdminSession(t *testing.T) {
+	sys := &fakeSystem{agents: []onboardsys.Agent{{ID: "claude-code", Present: true}}}
+	h := newOnboarding(sys, "linux")
+	h.CanInstall = false
+
+	code, body, _ := onboardingCall(t, h, http.MethodPost, "/api/onboarding/broker", `{"install":true}`)
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Equal(t, "admin_required", body["code"])
+	code, body, _ = onboardingCall(t, h, http.MethodPost, "/api/onboarding/agents", `{"agents":["claude-code"]}`)
+	assert.Equal(t, http.StatusForbidden, code)
+	assert.Equal(t, "admin_required", body["code"])
+	assert.Zero(t, sys.installed)
+	assert.Empty(t, sys.agentCalls)
+
+	code, _, _ = onboardingCall(t, h, http.MethodPost, "/api/onboarding/agents", `{"agents":["claude-code"],"dry_run":true}`)
+	assert.Equal(t, http.StatusOK, code, "reviewing the changes writes nothing")
+	code, _, _ = onboardingCall(t, h, http.MethodPost, "/api/onboarding/broker", `{"install":false}`)
+	assert.Equal(t, http.StatusOK, code, "declining needs no rights")
+}
+
+func TestOnboardingBroker_BusyAndPausedInstallsAreNotFailedSteps(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		code string
+	}{{onboarding.ErrBrokerBusy, "broker_busy"}, {onboarding.ErrBrokerCooldown, "broker_cooldown"}} {
+		h := newOnboarding(&fakeSystem{brokerErr: c.err}, "linux")
+		code, body, _ := onboardingCall(t, h, http.MethodPost, "/api/onboarding/broker", `{"install":true}`)
+		assert.Equal(t, http.StatusTooManyRequests, code)
+		assert.Equal(t, c.code, body["code"])
+		_, state, _ := onboardingCall(t, h, http.MethodGet, "/api/onboarding", "")
+		assert.Equal(t, "pending", stepStatuses(state)["broker"])
+	}
+}
+
+func TestOnboardingVault_AnotherVaultAlreadySetIsAConflictWithTheTerminalCommand(t *testing.T) {
+	h := newOnboarding(&fakeSystem{vault: "1password", vaultErr: onboarding.ErrVaultAlreadySet}, "linux")
+	code, body, _ := onboardingCall(t, h, http.MethodPost, "/api/onboarding/vault", `{"vault":"bitwarden"}`)
+	assert.Equal(t, http.StatusConflict, code)
+	assert.Equal(t, "vault_already_set", body["code"])
+	assert.Equal(t, "keylatch setup vault", body["next"])
+}
+
+func TestErrorLog_ClearsOnASuccessfulStepAndIgnoresOldFailures(t *testing.T) {
+	sys := &fakeSystem{brokerErr: errors.New("denied")}
+	h := newOnboarding(sys, "linux")
+	h.Errors = &api.ErrorLog{}
+
+	onboardingCall(t, h, http.MethodPost, "/api/onboarding/broker", `{"install":true}`)
+	require.NotNil(t, h.Errors.Last())
+
+	sys.brokerErr = nil
+	onboardingCall(t, h, http.MethodPost, "/api/onboarding/broker", `{"install":true}`)
+	assert.Nil(t, h.Errors.Last(), "a step that worked ends the last error")
+
+	h.Errors.Record("x", "old")
+	assert.NotNil(t, h.Errors.Last())
+	h.Errors.RecordAt("x", "old", time.Now().Add(-10*time.Minute))
+	assert.Nil(t, h.Errors.Last(), "an error nothing repeated is dropped after a few minutes")
 }
