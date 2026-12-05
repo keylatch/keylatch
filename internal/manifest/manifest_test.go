@@ -91,9 +91,10 @@ func TestCurrent_FileBackendIsPreviewAndNotRecommended(t *testing.T) {
 // so this file does not carry them.
 func TestCurrent_RuntimeCohort(t *testing.T) {
 	m := manifest.Current()
-	for _, id := range []string{"gateway", "placeholder", "adapter", "minted", "contained"} {
+	for _, id := range []string{"gateway", "placeholder", "adapter", "contained"} {
 		assert.True(t, m.Enabled(id), "runtime %q must be enabled", id)
 	}
+	assert.Equal(t, manifest.Unavailable, m.Status("minted"), "minted credentials are served through placeholder sessions, never with --runtime minted")
 	for _, id := range []string{"gateway_" + "typed", "gateway_" + "sdk", "gateway_" + "proxy", "github_app_" + "proxy", "direct_" + "brokered", "direct_" + "classic_sandboxed"} {
 		_, tracked := m.Lookup(id)
 		assert.False(t, tracked, "%q is not a runtime mode", id)
