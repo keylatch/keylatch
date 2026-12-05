@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -334,6 +335,20 @@ func TestSetupTry_DefaultPolicy(t *testing.T) {
 		assert.Less(t, strings.Index(stderr, allowLine), strings.Index(stderr, "keylatch run openrouter --"))
 		assert.Contains(t, stderr, onboarding.TryAllowNeedsTerminal)
 	})
+	t.Run("a service runner is asked for as a service, not as a host", func(t *testing.T) {
+		s := start(t)
+		old := setupTryCaller
+		setupTryCaller = func() callerkind.Kind { return callerkind.Service }
+		t.Cleanup(func() { setupTryCaller = old })
+		_, stderr, err := cbRun(t, "setup", "--vault", "1password", "--yes", "--broker=no", "--no-daemon-start")
+		require.NoError(t, err, stderr)
+		assert.Zero(t, s.allowCalls)
+		var res setupResult
+		require.NoError(t, json.Unmarshal([]byte(lastLine(stderr)), &res))
+		assert.Equal(t, "keylatch policy allow openrouter --as service --runtime "+hostRuntimeFor("openrouter"), res.Allow)
+		assert.Contains(t, stderr, onboarding.TryServiceDenied)
+		assert.Contains(t, res.Try, "keylatch run openrouter --")
+	})
 	t.Run("a connection the policy already allows has no allow command", func(t *testing.T) {
 		s := start(t)
 		s.hostAllowed = true
@@ -458,4 +473,15 @@ func TestSetupVault_OperatorChosenFileBackendNeedsNoAnswer(t *testing.T) {
 	configuredAs(t, "file")
 	out := observeVault(&cobra.Command{}, "")
 	assert.Equal(t, onboarding.StatusDone, out.Status)
+}
+
+func TestResolveExistingPath_ResolvesTheFolderOfAFileNotCreatedYet(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	want, err := filepath.EvalSymlinks(real)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(want, "a", "keylatch"), resolveExistingPath(filepath.Join(link, "a", "keylatch")))
 }

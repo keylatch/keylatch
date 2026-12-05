@@ -90,18 +90,26 @@ func tryCommand(conn string) (argv []string, runnable bool) {
 	return append(base, "curl", "-sS", "--fail", "--max-time", "30", endpoint), true
 }
 
-// setupHostDecision asks the policy whether a command you run yourself may use
-// the connection under the runtime mode. Tests replace it.
-var setupHostDecision = func(ctx context.Context, conn, mode string) enforce.Decision {
-	return enforce.Decide(ctx, enforce.Request{Connection: conn, Action: enforce.DefaultAction, Runtime: mode, Caller: callerkind.Host})
+// setupTryCaller is the kind the policy sees for the command setup prints: the
+// one `run` classifies this process as. It is a host in a terminal-less shell
+// and a service when the shell runs inside one, as a CI runner's does. Tests
+// replace it.
+var setupTryCaller = func() callerkind.Kind {
+	return callerkind.Local(llmcontext.DefaultLookup, false).Kind
 }
 
-// setupAllowHost runs `policy allow <conn> --as host --runtime <mode>` with the
-// terminal as it is, so the presence check and the audit entry are the ones
+// setupHostDecision asks the policy whether the caller kind the test request
+// runs as may use the connection under the runtime mode. Tests replace it.
+var setupHostDecision = func(ctx context.Context, conn, mode string, kind callerkind.Kind) enforce.Decision {
+	return enforce.Decide(ctx, enforce.Request{Connection: conn, Action: enforce.DefaultAction, Runtime: mode, Caller: kind})
+}
+
+// setupAllowHost runs `policy allow <conn> --as <kind> --runtime <mode>` with
+// the terminal as it is, so the presence check and the audit entry are the ones
 // that command always makes. Tests replace it.
-var setupAllowHost = func(c *cobra.Command, conn, mode string) error {
+var setupAllowHost = func(c *cobra.Command, conn, mode string, kind callerkind.Kind) error {
 	cmd := newPolicyAllowCmd()
-	if err := cmd.Flags().Set("as", string(callerkind.Host)); err != nil {
+	if err := cmd.Flags().Set("as", string(kind)); err != nil {
 		return err
 	}
 	if err := cmd.Flags().Set("runtime", mode); err != nil {
@@ -190,10 +198,11 @@ func (r *setupRun) stepTry() error {
 	argv, runnable := tryCommand(conn)
 	line := "keylatch " + strings.Join(argv, " ")
 	mode := hostRuntimeFor(conn)
-	decision := setupHostDecision(r.ctx(), conn, mode)
+	kind := setupTryCaller()
+	decision := setupHostDecision(r.ctx(), conn, mode, kind)
 	if !decision.Allow {
-		r.result.Allow = "keylatch policy allow " + conn + " --as host --runtime " + mode
-		r.say("%s", onboarding.TryHostDenied)
+		r.result.Allow = "keylatch policy allow " + conn + " --as " + string(kind) + " --runtime " + mode
+		r.say("%s", onboarding.TryDenied(string(kind)))
 		r.say("")
 		r.say("  %s", r.result.Allow)
 		r.say("")
@@ -218,17 +227,17 @@ func (r *setupRun) stepTry() error {
 		return skip(text.Skipped)
 	}
 	if !decision.Allow {
-		if ok, err = r.confirmNo(fmt.Sprintf(onboarding.TryAllowPrompt, conn)); err != nil {
+		if ok, err = r.confirmNo(onboarding.TryAllowQuestion(string(kind), conn)); err != nil {
 			return err
 		}
 		if ok {
-			if err := setupAllowHost(r.c, conn, mode); err != nil {
+			if err := setupAllowHost(r.c, conn, mode, kind); err != nil {
 				r.say("Not allowed: %v", err)
 				ok = false
 			}
 		}
 		if ok {
-			decision = setupHostDecision(r.ctx(), conn, mode)
+			decision = setupHostDecision(r.ctx(), conn, mode, kind)
 			ok = decision.Allow
 		}
 		if !ok {

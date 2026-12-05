@@ -25,15 +25,21 @@ type UserProcess struct {
 // when the test ends.
 func (b *Broker) StartAsUser(t *testing.T, dir string, extra []string, name string, args ...string) *UserProcess {
 	t.Helper()
-	if b.User.self {
-		t.Fatal("StartAsUser needs a user the runner can switch to")
-	}
 	env := append(append([]string{}, b.UserEnv...), extra...)
-	full := append([]string{"-n", "-u", b.User.Name, "-H", "env", "-i"}, env...)
-	full = append(full, "sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", dir, name)
-	full = append(full, args...)
-	cmd := exec.Command("sudo", full...)
-	cmd.Env = os.Environ()
+	var cmd *exec.Cmd
+	if b.User.self {
+		// The runner account is the unprivileged user (Linux): there is no one
+		// to switch to, so the command runs as it is, with the same minimal
+		// environment the switched command gets.
+		cmd = exec.Command(name, args...)
+		cmd.Dir, cmd.Env = dir, env
+	} else {
+		full := append([]string{"-n", "-u", b.User.Name, "-H", "env", "-i"}, env...)
+		full = append(full, "sh", "-c", `cd "$1" && shift && exec "$@"`, "sh", dir, name)
+		full = append(full, args...)
+		cmd = exec.Command("sudo", full...)
+		cmd.Env = os.Environ()
+	}
 	ownGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

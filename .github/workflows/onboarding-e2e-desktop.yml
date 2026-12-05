@@ -71,8 +71,15 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
+          # The WebKit driver package is webkitgtk-webdriver on current Ubuntu and
+          # webkit2gtk-driver on older releases.
+          driver=webkit2gtk-driver
+          if apt-cache show webkitgtk-webdriver >/dev/null 2>&1; then driver=webkitgtk-webdriver; fi
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file webkit2gtk-driver xvfb
+            librsvg2-dev libxdo-dev libssl-dev patchelf file "$driver" xvfb
+          # tauri-driver starts WebKitWebDriver from PATH.
+          command -v WebKitWebDriver \
+            || { echo "::error::$driver did not put WebKitWebDriver on PATH"; exit 1; }
       - uses: ./.github/actions/desktop-setup
         with:
           version: 0.0.0

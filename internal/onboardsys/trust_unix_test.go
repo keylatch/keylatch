@@ -3,6 +3,8 @@
 package onboardsys
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,7 +35,11 @@ func TestOnlyAdminWrites(t *testing.T) {
 }
 
 func TestTrustedProgram_PinsTheFileThatPassed(t *testing.T) {
-	dir := t.TempDir()
+	// macOS keeps temporary folders behind /var, a link to /private/var; the
+	// program is checked by its resolved path, so the walk must stop at the
+	// resolved folder.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	me := uint32(os.Geteuid()) //nolint:gosec // a user id
 	mine := func(uid uint32) bool { return uid == me }
 	prog := filepath.Join(dir, "keylatch")
@@ -51,4 +57,38 @@ func TestTrustedProgram_PinsTheFileThatPassed(t *testing.T) {
 
 	_, _, ok = trustedProgram(prog, func(uint32) bool { return false }, dir)
 	assert.False(t, ok, "a file the administrator does not own is refused")
+}
+
+func TestTrustedProgram_RefusesWhatIsNotARegularFile(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	me := uint32(os.Geteuid()) //nolint:gosec // a user id
+	mine := func(uid uint32) bool { return uid == me }
+
+	_, _, ok := trustedProgram(filepath.Join(dir, "missing"), mine, dir)
+	assert.False(t, ok, "a missing program")
+	_, _, ok = trustedProgram(dir, mine, dir)
+	assert.False(t, ok, "a folder")
+
+	_, _, ok = TrustedProgram(filepath.Join(dir, "missing"))
+	assert.False(t, ok)
+}
+
+func TestFixedProgramAndSystemTools(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "tool")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	assert.Equal(t, file, fixedProgram(filepath.Join(dir, "nothing"), file), "the first candidate that exists")
+	assert.Equal(t, "", fixedProgram(dir, filepath.Join(dir, "nothing")), "a folder is not a program")
+
+	assert.Equal(t, "", SystemPowerShell(), "no PowerShell outside Windows")
+	assert.NotEmpty(t, SystemDirectory())
+	assert.Equal(t, []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, ElevatedEnv("/x/keylatch"))
+}
+
+func TestDefaultRunCLI_CapturesOnlyTheLimitedStart(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, defaultRunCLI(context.Background(), "/bin/echo", []string{"0123456789"}, &limitWriter{w: &buf, left: 4}))
+	assert.Equal(t, "0123", buf.String())
+	assert.Error(t, defaultRunCLI(context.Background(), filepath.Join(t.TempDir(), "missing"), nil, &limitWriter{w: &buf, left: 4}))
 }

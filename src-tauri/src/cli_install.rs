@@ -1660,7 +1660,8 @@ mod tests {
 
     #[test]
     fn searches_the_folders_a_launcher_does_not_put_on_the_path() {
-        let gui = OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        // The PATH value is built with the platform's separator, as the system builds it.
+        let gui = std::env::join_paths(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]).unwrap();
         let dirs = search_dirs(Os::Macos, Some(&gui), Some(Path::new("/Users/a")));
         let want: Vec<PathBuf> = [
             "/usr/bin",
@@ -1677,11 +1678,16 @@ mod tests {
         .map(PathBuf::from)
         .collect();
         assert_eq!(dirs, want);
-        let brew = |p: &Path| p == Path::new("/opt/homebrew/bin/keylatch");
-        assert_eq!(
-            find_in(&dirs, "keylatch", brew),
-            Some("/opt/homebrew/bin/keylatch".into())
-        );
+        // `find_in` skips folders that are not absolute, and a path that starts with `/` is
+        // absolute only on Unix, so the lookup of a macOS folder is checked there.
+        #[cfg(unix)]
+        {
+            let brew = |p: &Path| p == Path::new("/opt/homebrew/bin/keylatch");
+            assert_eq!(
+                find_in(&dirs, "keylatch", brew),
+                Some("/opt/homebrew/bin/keylatch".into())
+            );
+        }
         // On Windows only the PATH is searched.
         let path = std::env::join_paths(["/a", "/b"]).unwrap();
         assert_eq!(search_dirs(Os::Windows, Some(&path), None).len(), 2);
@@ -1844,17 +1850,22 @@ mod tests {
 
     #[test]
     fn finds_the_first_command_on_the_path() {
-        let dirs: Vec<PathBuf> = ["relative/bin", "/usr/local/bin", "/usr/bin"]
-            .iter()
-            .map(PathBuf::from)
-            .collect();
-        let present = |p: &Path| {
-            p == Path::new("/usr/bin/keylatch") || p == Path::new("relative/bin/keylatch")
+        // Absolute folders need a drive on Windows.
+        let rooted = |p: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{p}"))
+            } else {
+                PathBuf::from(p)
+            }
         };
-        assert_eq!(
-            find_in(&dirs, "keylatch", present),
-            Some("/usr/bin/keylatch".into())
-        );
+        let dirs = vec![
+            PathBuf::from("relative/bin"),
+            rooted("/usr/local/bin"),
+            rooted("/usr/bin"),
+        ];
+        let want = rooted("/usr/bin").join("keylatch");
+        let present = |p: &Path| p == want || p == Path::new("relative/bin").join("keylatch");
+        assert_eq!(find_in(&dirs, "keylatch", present), Some(want.clone()));
         assert_eq!(find_in(&dirs, "keylatch.exe", present), None);
     }
 

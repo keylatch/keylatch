@@ -3,6 +3,7 @@ package onboarding
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
 )
 
@@ -478,10 +479,15 @@ const (
 	ReferenceFormat = "That is not a reference Keylatch can read. It must start with op://, aws-sm://, hashivault:// or bw://."
 	// TryHostDenied explains the default policy before the try request.
 	TryHostDenied = "The default policy refuses commands you run yourself, so this request would be turned away until you allow it. The command that allows it:"
+	// TryServiceDenied explains the policy for a request that runs inside a
+	// service, as an unattended runner's does.
+	TryServiceDenied = "The default policy refuses commands run from a service, so this request would be turned away until you allow it. The command that allows it:"
 	// TryAllowNeedsTerminal says an unattended run cannot grant the access.
 	TryAllowNeedsTerminal = "That command asks for your presence in a terminal, so an unattended setup does not run it."
 	// TryAllowPrompt asks whether to allow host callers; %s is the connection.
 	TryAllowPrompt = "Allow commands you run yourself to use %s?"
+	// TryAllowServicePrompt asks whether to allow service callers; %s is the connection.
+	TryAllowServicePrompt = "Allow commands run from a service to use %s?"
 	// TryAllowDeclined follows a refusal of the allow command.
 	TryAllowDeclined = "Not allowed, so the test request was skipped. Run the command above when you are ready."
 	// TryApprovalWaits names the step a request to the connection also waits on.
@@ -496,3 +502,20 @@ const (
 	// BrokerSudoNote belongs with the broker step: what sudo protects.
 	BrokerSudoNote = "sudo asks for your password, unless this account has passwordless sudo. Then anything running as you can install or remove the broker without one."
 )
+
+// TryDenied is the text before the command that allows the test request: what
+// the policy refuses depends on the kind of caller the request runs as.
+func TryDenied(kind string) string {
+	if kind == "service" {
+		return TryServiceDenied
+	}
+	return TryHostDenied
+}
+
+// TryAllowQuestion is the question before running that command for a kind.
+func TryAllowQuestion(kind, conn string) string {
+	if kind == "service" {
+		return fmt.Sprintf(TryAllowServicePrompt, conn)
+	}
+	return fmt.Sprintf(TryAllowPrompt, conn)
+}

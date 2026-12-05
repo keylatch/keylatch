@@ -80,7 +80,12 @@ if [[ $os != Darwin ]]; then
   if [[ -n $ext ]]; then USERPROFILE=$(cygpath -w "$scratch") && export USERPROFILE; fi
 fi
 cfg="$work/config"
-mkdir -m 700 "$cfg"
+# Git Bash on Windows cannot set a mode on a folder it makes (access there is
+# controlled by ACLs), so the mode is asked for everywhere else only.
+case "$os" in
+  MINGW* | MSYS* | CYGWIN*) mkdir "$cfg" ;;
+  *) mkdir -m 700 "$cfg" ;;
+esac
 if [[ -n $ext ]]; then cfg=$(cygpath -m "$cfg"); fi
 export KEYLATCH_CONFIG_DIR="$cfg"
 
@@ -150,11 +155,17 @@ jq -e '.doctor != null and .doctor.fail == 0' "$work/setup.json" >/dev/null || f
 try=$(jq -r '.try // empty' "$work/setup.json")
 allow=$(jq -r '.allow // empty' "$work/setup.json")
 [[ $try == "keylatch run openai -- "* ]] || fail "setup did not print the try command: $try"
-[[ $allow == "keylatch policy allow openai --as host --runtime "* ]] || fail "setup did not name the command that allows the request: $allow"
+[[ $allow == "keylatch policy allow openai --as "?*" --runtime "* ]] || fail "setup did not name the command that allows the request: $allow"
+# An unattended setup never grants access and never sends the request: it skips
+# the step and names the command that allows it, for the kind of caller this
+# machine's commands run as (a host in a plain shell, a service on a runner).
+jq -e '.steps[] | select(.id == "try") | .status == "skipped"' "$work/setup.json" >/dev/null || fail "the try step was not skipped"
+read -ra aw <<<"$allow"
+kind=${aw[5]}
+mode=${aw[7]}
 grep -rqF "$canary" "$work/first.err" "$work/setup.err" "$work/setup.out" && fail "setup printed the key"
 
 echo "== let commands you run yourself use the connection [$((SECONDS - start))s]"
-mode=${allow##* }
 if [[ $os == Linux ]]; then
   # The presence check wants a person at a terminal, so run the printed command
   # on a pseudo-terminal and type the answer.
@@ -164,10 +175,10 @@ if [[ $os == Linux ]]; then
 else
   # No terminal to drive here: write the document that command writes.
   mkdir -p "$cfg/policy.d"
-  printf '{"schema_version": 2, "connection": "openai", "default": "deny", "callers": {"host": {"allow": true}}}\n' >"$cfg/policy.d/openai.json"
+  printf '{"schema_version": 2, "connection": "openai", "default": "deny", "callers": {"%s": {"allow": true}}}\n' "$kind" >"$cfg/policy.d/openai.json"
   chmod 700 "$cfg/policy.d" && chmod 600 "$cfg/policy.d/openai.json"
 fi
-kl policy check openai --as host --runtime "$mode" >/dev/null || fail "the policy still refuses a command you run yourself"
+kl policy check openai --as "$kind" --runtime "$mode" >/dev/null || fail "the policy still refuses $kind callers"
 
 # keylatch starts its background daemon through the terminal user interface,
 # which needs a terminal. A script starts keylatchd itself, as a service would.
