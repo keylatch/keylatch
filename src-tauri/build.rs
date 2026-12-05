@@ -112,7 +112,7 @@ fn build_sysext_shim() {
     let object = out_dir.join("sysext_shim.o");
     let library = out_dir.join("libkl_sysext.a");
     run(Command::new("xcrun")
-        .args(["clang", "-fobjc-arc", "-Wall", "-mmacosx-version-min=12.0", "-arch", arch, "-c"])
+        .args(["clang", "-fobjc-arc", "-Wall", "-mmacosx-version-min=13.0", "-arch", arch, "-c"])
         .arg(&source)
         .arg("-o")
         .arg(&object));

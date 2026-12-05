@@ -83,14 +83,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring
       # The hosted runner's login keychain may be locked or not the default,
-      # so the tests get a keychain of their own: unlocked, with a long lock
-      # timeout, first in the search list and the default. The default does
-      # not carry over from one step to the next on a hosted runner, so each
-      # step that needs the keychain makes it the default again before its
-      # test. It is removed at the end of the job.
-      - name: Create a test keychain
-        if: runner.os == 'macOS'
-        run: bash tests/onboarding/macos-keychain.sh create
+      # so each step that needs a keychain creates one of its own: unlocked,
+      # with a long lock timeout, first in the search list and the default.
+      # The default does not carry over from one step to the next on a hosted
+      # runner, and a keychain item trusts only the program that created it,
+      # so the unit test's items would make the end-to-end run wait on a
+      # dialog. The last keychain is removed at the end of the job.
       - name: OS keychain setup test (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -100,7 +98,10 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then bash tests/onboarding/macos-keychain.sh use; fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash tests/onboarding/macos-keychain.sh create
+            bash tests/onboarding/macos-keychain.sh use
+          fi
           KEYLATCH_TEST_OS_KEYSTORE=1 go test -v -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
       - name: Setup, try request and agent check (Linux)
         if: runner.os == 'Linux'
@@ -113,7 +114,10 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = macOS ]; then bash tests/onboarding/macos-keychain.sh use; fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash tests/onboarding/macos-keychain.sh create
+            bash tests/onboarding/macos-keychain.sh use
+          fi
           bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
       - name: Remove the test keychain
         if: always() && runner.os == 'macOS'

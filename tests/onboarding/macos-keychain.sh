@@ -2,8 +2,14 @@
 # The test keychain of the macOS onboarding jobs.
 #
 #   macos-keychain.sh create   makes an unlocked keychain with a long lock
-#                              timeout and records its path and password in
-#                              files under $RUNNER_TEMP, readable by this user only
+#                              timeout, in place of any an earlier step made,
+#                              and records its path and password in files
+#                              under $RUNNER_TEMP, readable by this user only.
+#                              An item trusts only the program that created
+#                              it, so a step that runs other programs than the
+#                              last one needs a keychain of its own: otherwise
+#                              reading an earlier item waits on a dialog no one
+#                              can answer
 #   macos-keychain.sh use      makes it the default keychain and the first of the
 #                              search list for the shell it is run from, and
 #                              unlocks it; run it in each step that needs it,
@@ -19,6 +25,7 @@ pw_file="$dir/keylatch-e2e.keychain.pw"
 case "${1:-}" in
   create)
     kc="$dir/keylatch-e2e.keychain-db"
+    if [[ -e $kc ]]; then security delete-keychain "$kc"; fi
     pw="$(openssl rand -hex 24)"
     echo "::add-mask::$pw"
     (umask 077 && printf '%s' "$kc" >"$path_file" && printf '%s' "$pw" >"$pw_file")
