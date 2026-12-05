@@ -28,8 +28,11 @@ let table = LineageTable()
 let sweepQueue = DispatchQueue(label: "dev.keylatch.endpointsecurity.sweep")
 // Messages arrive on one serial queue, so the watch needs no lock.
 var watch = SequenceWatch()
-/// The first message version that numbers its messages.
+let sweepGate = SweepGate(minimumInterval: 1)
+/// Message version 2 numbers each event type (`seq_num`); version 4 adds the
+/// series over all events (`global_seq_num`), which is not read before it.
 let sequencedVersion: UInt32 = 2
+let globalSequencedVersion: UInt32 = 4
 
 var client: OpaquePointer?
 let created = es_new_client(&client) { _, message in
@@ -37,7 +40,7 @@ let created = es_new_client(&client) { _, message in
         let missed = watch.observe(
             kind: Int(message.pointee.event_type.rawValue),
             seq: message.pointee.seq_num,
-            global: message.pointee.global_seq_num)
+            global: message.pointee.version >= globalSequencedVersion ? message.pointee.global_seq_num : nil)
         if missed > 0 {
             log.error("\(missed, privacy: .public) Endpoint Security messages were dropped; the table is checked against the running processes")
             table.noteLost(missed)
@@ -46,8 +49,12 @@ let created = es_new_client(&client) { _, message in
     if let event = LineageEvents.event(from: message) {
         table.apply(event)
     }
-    if table.takeSweepRequest() {
+    // A full table asks for a sweep on every refused process; one at a time is
+    // enough, and the request stays for the next message when the gate is shut.
+    if table.hasSweepRequest(), sweepGate.begin(now: ProcessInfo.processInfo.systemUptime) {
+        _ = table.takeSweepRequest()
         sweepQueue.async {
+            defer { sweepGate.finish(now: ProcessInfo.processInfo.systemUptime) }
             let removed = table.sweep(isAlive: ProcessLiveness.isAlive)
             log.info("a sweep removed \(removed, privacy: .public) processes that had ended")
         }

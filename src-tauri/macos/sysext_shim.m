@@ -18,6 +18,7 @@
 #import <Foundation/Foundation.h>
 #import <SystemExtensions/SystemExtensions.h>
 #include <stdatomic.h>
+#include <time.h>
 
 enum {
 	KLFactPresent = 1,
@@ -34,6 +35,22 @@ static _Atomic unsigned int gFacts = KLFactNoAnswer;
 // Set while an activation is in flight: its answers are the truth, and a
 // properties answer must not overwrite them.
 static _Atomic bool gActivating = false;
+// When the activation in flight began, in seconds of the monotonic clock. A
+// request the system never answers is dropped after kActivationTimeout, so the
+// next activate can go out without restarting the app.
+static _Atomic uint64_t gActivatingSince = 0;
+static const uint64_t kActivationTimeout = 300;
+
+static uint64_t nowSeconds(void) {
+	return clock_gettime_nsec_np(CLOCK_MONOTONIC) / NSEC_PER_SEC;
+}
+
+static bool activationInFlight(void) {
+	if (!atomic_load(&gActivating)) {
+		return false;
+	}
+	return nowSeconds() - atomic_load(&gActivatingSince) < kActivationTimeout;
+}
 
 @interface KLActivationDelegate : NSObject <OSSystemExtensionRequestDelegate>
 @end
@@ -89,14 +106,14 @@ static _Atomic bool gActivating = false;
 }
 
 - (void)request:(OSSystemExtensionRequest *)request didFailWithError:(NSError *)error {
-	if (atomic_load(&gActivating) || (atomic_load(&gFacts) & KLFactFailed)) {
+	if (activationInFlight() || (atomic_load(&gFacts) & KLFactFailed)) {
 		return;
 	}
 	atomic_store(&gFacts, KLFactFailed);
 }
 
 - (void)request:(OSSystemExtensionRequest *)request foundProperties:(NSArray<OSSystemExtensionProperties *> *)properties {
-	if (atomic_load(&gActivating) || (atomic_load(&gFacts) & KLFactFailed)) {
+	if (activationInFlight() || (atomic_load(&gFacts) & KLFactFailed)) {
 		return;
 	}
 	unsigned int facts = 0;
@@ -138,9 +155,11 @@ void kl_sysext_activate(const char *identifier) {
 	@autoreleasepool {
 		// One request at a time: a second call while one waits for the person
 		// would stack prompts.
-		if (atomic_exchange(&gActivating, true)) {
+		if (activationInFlight()) {
 			return;
 		}
+		atomic_store(&gActivating, true);
+		atomic_store(&gActivatingSince, nowSeconds());
 		atomic_store(&gFacts, KLFactNoAnswer);
 		OSSystemExtensionRequest *request = [OSSystemExtensionRequest
 		    activationRequestForExtension:[NSString stringWithUTF8String:identifier]

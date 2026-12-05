@@ -74,6 +74,9 @@ public final class LineageTable {
         }
     }
 
+    /// Whether a sweep is wanted, without clearing the request.
+    public func hasSweepRequest() -> Bool { locked { sweepWanted } }
+
     /// Whether a sweep is wanted, because events were lost or the table filled
     /// up. Reading it clears it.
     public func takeSweepRequest() -> Bool {

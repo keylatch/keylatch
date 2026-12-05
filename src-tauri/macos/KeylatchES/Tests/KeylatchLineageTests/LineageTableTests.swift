@@ -284,6 +284,24 @@ final class LineageBoundsTests: XCTestCase {
     }
 }
 
+final class SweepGateTests: XCTestCase {
+    func testOnlyOneSweepRunsAtATime() {
+        let gate = SweepGate(minimumInterval: 1)
+        XCTAssertTrue(gate.begin(now: 10))
+        XCTAssertFalse(gate.begin(now: 10.1), "a sweep is already running")
+        gate.finish(now: 10.5)
+        XCTAssertFalse(gate.begin(now: 10.9), "too soon after the last one")
+        XCTAssertTrue(gate.begin(now: 11.6))
+    }
+
+    func testAFloodOfRequestsStartsOneSweep() {
+        let gate = SweepGate(minimumInterval: 1)
+        var started = 0
+        for i in 0..<1000 where gate.begin(now: 5 + Double(i) * 0.0001) { started += 1 }
+        XCTAssertEqual(started, 1)
+    }
+}
+
 final class SequenceWatchTests: XCTestCase {
     func testAContiguousSeriesMissesNothing() {
         var watch = SequenceWatch()
@@ -303,6 +321,13 @@ final class SequenceWatchTests: XCTestCase {
         _ = watch.observe(kind: 1, seq: 0, global: 0)
         _ = watch.observe(kind: 2, seq: 0, global: 1)
         XCTAssertEqual(watch.observe(kind: 1, seq: 3, global: 2), 2)
+    }
+
+    func testWithoutAGlobalNumberOnlyTheKindSeriesCounts() {
+        var watch = SequenceWatch()
+        _ = watch.observe(kind: 1, seq: 0, global: nil)
+        XCTAssertEqual(watch.observe(kind: 1, seq: 3, global: nil), 2)
+        XCTAssertEqual(watch.observe(kind: 2, seq: 9, global: nil), 0)
     }
 
     func testARestartedSeriesIsNotAGap() {
