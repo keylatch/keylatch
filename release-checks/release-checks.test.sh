@@ -862,6 +862,45 @@ for v in v0.1.0 v0.1.0-rc.1; do
 done
 expect fail "set-version rejects a malformed tag" bash "$here/../scripts/set-version.sh" v0.1 "$reset_root"
 
+# audit gate
+aud="$work/aud"
+mkdir -p "$aud"
+audit_report() {
+  local f="$aud/$1.md"
+  shift
+  {
+    echo '# Audit'
+    echo
+    echo '| ID | Severity | Area | Title | Status | Resolution |'
+    echo '|----|----------|------|-------|--------|------------|'
+    printf '%s\n' "$@"
+  } >"$f"
+}
+audit_report ok '| A-1 | high | ci | Injection | fixed | Moved to env |' '| A-2 | medium | cli | Argv | accepted | see known-limitations.md |' '| A-3 | low | docs | Typo | routed | |' '| A-4 | info | ci | Note | open | |'
+audit_report open-high '| A-1 | high | ci | Injection | open | |'
+audit_report accepted-high '| A-1 | high | ci | Injection | accepted | known-limitations.md |'
+audit_report critical-routed '| A-1 | critical | ci | Injection | routed | later |'
+audit_report accepted-no-ref '| A-1 | medium | ci | Thing | accepted | we live with it |'
+audit_report fixed-empty '| A-1 | low | ci | Thing | fixed | |'
+audit_report bad-severity '| A-1 | severe | ci | Thing | fixed | done |'
+audit_report bad-status '| A-1 | low | ci | Thing | wontfix | done |'
+printf '# Audit\n\nNo table here.\n' >"$aud/no-table.md"
+expect pass "audit report that satisfies the gate" bash "$here/check-audit.sh" "$aud/ok.md"
+expect fail "open high finding" bash "$here/check-audit.sh" "$aud/open-high.md"
+expect fail "accepted high finding" bash "$here/check-audit.sh" "$aud/accepted-high.md"
+expect fail "routed critical finding" bash "$here/check-audit.sh" "$aud/critical-routed.md"
+expect fail "accepted medium without a known-limitations reference" bash "$here/check-audit.sh" "$aud/accepted-no-ref.md"
+expect fail "fixed finding without a resolution" bash "$here/check-audit.sh" "$aud/fixed-empty.md"
+expect fail "unknown severity" bash "$here/check-audit.sh" "$aud/bad-severity.md"
+expect fail "unknown status" bash "$here/check-audit.sh" "$aud/bad-status.md"
+expect fail "report without a findings table" bash "$here/check-audit.sh" "$aud/no-table.md"
+expect fail "missing report" bash "$here/check-audit.sh" "$aud/absent.md"
+if [[ ! -e "$here/audit/0.1.0-audit.md" ]]; then
+  expect fail "absent default report is strict" bash "$here/check-audit.sh"
+  expect pass "absent default report is skipped when optional" env RELEASE_AUDIT_OPTIONAL=1 bash "$here/check-audit.sh"
+  expect fail "an explicit missing report is never skipped" env RELEASE_AUDIT_OPTIONAL=1 bash "$here/check-audit.sh" "$aud/absent.md"
+fi
+
 # desktop test features
 feat="$work/feat"
 mkdir -p "$feat"
