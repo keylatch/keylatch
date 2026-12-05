@@ -18,6 +18,7 @@ var securityToolExemptions = map[string]string{
 	"internal/doctor/checks_presence_right.go":  "`security authorizationdb read` reads the presence right, no secret values",
 	"internal/brokerd/presence_authz_darwin.go": "`security authorizationdb read` reads the presence right, no secret values",
 	"internal/brokerd/installmac.go":            "broker root in the System keychain, outside the user keychain store",
+	"internal/brokerd/uninstallmac.go":          "uninstall --purge finds and deletes the broker's own root item in the System keychain; the value is never read (no -w or -g)",
 	"tests/broker/brokertest/uninstall.go":      "the broker suite's teardown removes the presence right (`authorizationdb remove`) and the broker's own root item in the System keychain, on a host it installed the broker on; no user secret is read",
 }
 
