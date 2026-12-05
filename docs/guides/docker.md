@@ -21,7 +21,7 @@ The recipes are in [`examples/docker`](https://github.com/keylatch/keylatch/tree
 
 ## Before you start
 
-- Docker with Compose v2, on Linux, or Docker Desktop on macOS and Windows. Rootless Podman works too.
+- Docker Engine 25 or later with Compose 2.20.2 or later (the health check uses `start_interval`), on Linux, or a current Docker Desktop on macOS and Windows. Rootless Podman works too.
 - A Bitwarden or 1Password account that already exists. The OS keychain does not exist inside a container, so Docker offers these two vaults only.
 - A release to pin. Images are published to `ghcr.io/keylatch/keylatch` for linux/amd64 and linux/arm64. Pin an exact release and never run `latest`:
 
@@ -45,7 +45,7 @@ head -c 32 /dev/urandom > secrets/keylatch_age_identity
 read -rs -p 'Bitwarden API key client_id: ' v && printf '%s' "$v" > secrets/bw_clientid; unset v; echo
 read -rs -p 'Bitwarden API key client_secret: ' v && printf '%s' "$v" > secrets/bw_clientsecret; unset v; echo
 read -rs -p 'Bitwarden master password: ' v && printf '%s' "$v" > secrets/bw_password; unset v; echo
-sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*
+sudo chown 65532:65532 secrets secrets/* && sudo chmod 0500 secrets && sudo chmod 0400 secrets/*
 ```
 
 The container reads them through `KEYLATCH_BW_CLIENTID_FILE`, `KEYLATCH_BW_CLIENTSECRET_FILE` and `KEYLATCH_BW_PASSWORD_FILE`. For a self-hosted Vaultwarden or Bitwarden EU, also set `KEYLATCH_BW_SERVER`.
@@ -58,7 +58,7 @@ The container uses a [1Password service account](https://developer.1password.com
 mkdir -p secrets && chmod 700 secrets
 head -c 32 /dev/urandom > secrets/keylatch_age_identity
 read -rs -p '1Password service account token: ' v && printf '%s' "$v" > secrets/op_service_account_token; unset v; echo
-sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*
+sudo chown 65532:65532 secrets secrets/* && sudo chmod 0500 secrets && sudo chmod 0400 secrets/*
 ```
 
 The container reads the token through `KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE`, and `KEYLATCH_OP_VAULT` names the vault the service account can read. Set it in `compose.1password.yaml`. 1Password Connect is not usable in the image.
@@ -66,7 +66,7 @@ The container reads the token through `KEYLATCH_OP_SERVICE_ACCOUNT_TOKEN_FILE`, 
 ### About these files
 
 - `keylatch_age_identity` is the key that wraps keylatch's own keys on the state volume. Keep a copy somewhere safe: without it the volume cannot be opened.
-- The container runs as user 65532. A secret file must be a regular file that no group or other user can write, owned by that user or by root. With rootless Podman use `podman unshare chown 65532:65532 secrets/*` instead of `sudo chown`. On a host with SELinux, use `:ro,z` on the secrets mount of a `docker run` command.
+- The container runs as user 65532, so the `secrets` directory must be traversable by it too: the `chown` and `chmod 0500` above give it to that user. To change a file later, use `sudo`. A secret file must be a regular file that no group or other user can write, owned by that user or by root. With rootless Podman use `podman unshare chown 65532:65532 secrets/*` instead of `sudo chown`. On a host with SELinux, use `:ro,z` on the secrets mount of a `docker run` command.
 
 ## 2. Start the gateway and connect a provider
 
@@ -80,7 +80,7 @@ Get the recipe for your release, set the vault up once, connect a provider, then
 mkdir keylatch-gateway && cd keylatch-gateway
 curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${KEYLATCH_VERSION}/examples/docker/compose.yaml"
 # create ./secrets as in step 1, then:
-docker compose run --rm keylatch setup --headless --backend bw
+docker compose run --rm keylatch setup --vault bitwarden --broker=no --yes
 docker compose run --rm keylatch connection add openrouter
 docker compose up -d --wait
 ```
@@ -91,12 +91,12 @@ For 1Password, download `compose.1password.yaml` and `Dockerfile.op` instead, bu
 curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${KEYLATCH_VERSION}/examples/docker/compose.1password.yaml"
 curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${KEYLATCH_VERSION}/examples/docker/Dockerfile.op"
 docker compose -f compose.1password.yaml build
-docker compose -f compose.1password.yaml run --rm keylatch setup --headless --backend op
+docker compose -f compose.1password.yaml run --rm keylatch setup --vault 1password --broker=no --yes
 ```
 
-`connection add` asks for the provider key at a hidden prompt and stores it as an item in your vault, not in the container. To use an item you already have, pass a reference instead: `--provider-ref api_key=bw://personal/-/OpenRouter/api_key`, or `--provider-ref api_key=op://Keylatch/OpenRouter/api_key` for 1Password. `up -d --wait` returns when the health check reports healthy.
+`setup` is the guided first run; with `--yes` it never prompts and takes the vault from the flag. Without a terminal it prints its machine-readable result as the last line of stderr. `connection add` asks for the provider key at a hidden prompt and stores it as an item in your vault, not in the container. To use an item you already have, pass a reference instead: `--provider-ref api_key=bw://personal/-/OpenRouter/api_key`, or `--provider-ref api_key=op://Keylatch/OpenRouter/api_key` for 1Password. `up -d --wait` returns when the health check reports healthy.
 
-The gateway listens on `172.30.0.2:7878` inside the `agents` network and refuses callers outside `172.30.0.0/24`. A wildcard listen address is refused, which is why the recipe uses a fixed address. No port is published to the host.
+The gateway listens on `172.30.0.2:7878` inside the `agents` network and refuses callers outside `172.30.0.0/24`. Use the container's own address, not a wildcard: the health check reports a wildcard or a host name as unhealthy, which is why the recipe uses a fixed address. No port is published to the host.
 
 ### docker run
 
@@ -118,7 +118,7 @@ KL=(--network keylatch-agents --ip 172.30.0.2
     -e KEYLATCH_BW_PASSWORD_FILE=/run/secrets/bw_password)
 IMAGE="ghcr.io/keylatch/keylatch:${KEYLATCH_VERSION}"
 
-docker run --rm "${KL[@]}" "$IMAGE" setup --headless --backend bw
+docker run --rm "${KL[@]}" "$IMAGE" setup --vault bitwarden --broker=no --yes
 docker run --rm -it "${KL[@]}" "$IMAGE" connection add openrouter
 docker run -d --name keylatch --restart unless-stopped "${KL[@]}" "$IMAGE"
 ```
@@ -147,10 +147,10 @@ It prints `starting`, `healthy` or `unhealthy`. `docker compose ps` shows the sa
 
 The check is `keylatch health`, written in exec form (`["/keylatch", "health"]`) because the image is distroless and has no shell, so a shell one-liner such as `curl ... || exit 1` cannot run in it. It is a readiness probe only: it sends no token, reads no secret and prints no credential value. It exits 0 (healthy) when all of these hold, and 1 (unhealthy) otherwise:
 
-- the config file and the keyring exist and are readable, so a container that was not set up is unhealthy;
-- the gateway answers `GET /health` with a 2xx status at its listen address (`KEYLATCH_GATEWAY_LISTEN` in the recipe), within 3 seconds.
+- the config file and the keyring exist, are readable and the config loads, so a container that was not set up is unhealthy;
+- the gateway answers `GET /health` with a 2xx status at its listen address, within 3 seconds. The address is the one in the operator config, else `KEYLATCH_GATEWAY_LISTEN` (as in the recipe), else `127.0.0.1:7878`. It must be an IP address and port. Flags passed to `gateway up` are not seen by the check.
 
-The call comes from the container's own address, so `KEYLATCH_GATEWAY_ALLOW_SOURCE` must include it; the recipe's `172.30.0.0/24` does. The image sets the timings: a check every 2 seconds while the container starts, every 10 seconds after that, and unhealthy after three failures in a row. To see what the check prints and what the gateway is doing:
+The call comes from the container's own address, so `KEYLATCH_GATEWAY_ALLOW_SOURCE` must include it; the recipe's `172.30.0.0/24` does. If it does not, the gateway refuses every check: the container turns unhealthy and each refused check adds a denial to the audit log. The image sets the timings: a check every 2 seconds while the container starts, every 10 seconds after that, and unhealthy after three failures in a row. To see what the check prints and what the gateway is doing:
 
 ```bash
 docker compose exec keylatch /keylatch health
@@ -178,14 +178,14 @@ accessor: <accessor>
 expires: <expiry time>
 ```
 
-Paste these two lines into the agent container's environment, with the token you were given:
+The agent needs `KEYLATCH_GATEWAY_URL=http://172.30.0.2:7878` and the token as `KEYLATCH_GATEWAY_TOKEN`. Do not put the token on a command line or in a compose file. Save it in a file that only you and the container can read, typing it at a hidden prompt:
 
 ```bash
-KEYLATCH_GATEWAY_URL=http://172.30.0.2:7878
-KEYLATCH_GATEWAY_TOKEN=<the token>
+read -rs -p 'Gateway token: ' v && printf '%s' "$v" > secrets/agent_token; unset v; echo
+sudo chown 65532:65532 secrets/agent_token && sudo chmod 0400 secrets/agent_token
 ```
 
-In Compose, uncomment the `agent` service in `compose.yaml` and start it with `AGENT_TOKEN=<the token> docker compose up -d agent`. With `docker run`, add `-e KEYLATCH_GATEWAY_URL=... -e KEYLATCH_GATEWAY_TOKEN=...` and `--network keylatch-agents`.
+In Compose, uncomment the `agent` service and the `agent_token` secret in `compose.yaml`. The token then reaches the agent as the file `/run/secrets/agent_token`, and the `agent` service starts with `docker compose up -d agent`. If your agent can only read an environment variable, put `KEYLATCH_GATEWAY_TOKEN=<the token>` in a file `agent.env` with mode 0600 and name it in the service's `env_file:` instead. An environment variable is visible to anyone who can run `docker inspect` on the agent container, which a file secret is not. With `docker run`, mount the file the same way: `-v "$PWD/secrets/agent_token:/run/secrets/agent_token:ro" --network keylatch-agents`.
 
 A token lives at most one hour. Limit it with `--max-uses`, list the active ones with `gateway token list`, and end one with `gateway token revoke`. See [`gateway token create`](../cli-reference.md#keylatch-gateway-token-create). The agent's container must be on the `agents` network, with an address inside `172.30.0.0/24`.
 
@@ -194,12 +194,12 @@ A token lives at most one hour. Limit it with `--max-uses`, list the active ones
 From a container on the same network, call the gateway with the token. The gateway accepts a request only when its `Host` header is a loopback address or the provider's own host, and a caller on a container network reaches the gateway by its address, so name the provider host:
 
 ```bash
-docker run --rm --network keylatch-agents curlimages/curl:8.11.1 -sS \
-  -H "Authorization: Bearer $KEYLATCH_GATEWAY_TOKEN" -H "Host: openrouter.ai" \
-  http://172.30.0.2:7878/sdk/openrouter/api/v1/models
+read -rs -p 'Gateway token: ' t && printf 'header = "Authorization: Bearer %s"\nheader = "Host: openrouter.ai"\n' "$t" |
+  docker run --rm -i --network keylatch-agents curlimages/curl:8.11.1 -sS --config - \
+    http://172.30.0.2:7878/sdk/openrouter/api/v1/models; unset t
 ```
 
-With Compose the network is named `keylatch_agents`. The gateway checks the token's capabilities, reads the provider key from your vault and sends the request upstream. A list of models means it worked, and the key was never in the response. The route is the one an SDK reaches when its base URL is `http://172.30.0.2:7878/sdk/openrouter/api/v1`.
+The header goes to `curl` on its standard input, so the token never appears in a process list. With Compose the network is named `keylatch_agents`. The gateway checks the token's capabilities, reads the provider key from your vault and sends the request upstream. A list of models means it worked, and the key was never in the response. The route is the one an SDK reaches when its base URL is `http://172.30.0.2:7878/sdk/openrouter/api/v1`.
 
 ## Tags and upgrades
 
@@ -233,12 +233,14 @@ Every problem below names the next command to run.
 |--------------|-------|--------------|
 | `set KEYLATCH_VERSION to a release tag` | The version is not set in this shell | `export KEYLATCH_VERSION=0.1.0` |
 | Status stays `starting`, or the container restarts | The vault login failed or a secret file is wrong | `docker compose logs keylatch` |
-| The log says `the file does not exist`, `not a regular file`, `lets a group or other user write it` or `owned by uid` | A secret file has the wrong owner or mode | `sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*` |
+| The log says `the file does not exist`, `not a regular file`, `lets a group or other user write it` or `owned by uid` | A secret file has the wrong owner or mode | `sudo chown 65532:65532 secrets secrets/* && sudo chmod 0500 secrets && sudo chmod 0400 secrets/*` |
 | The log says `headless login needs all three secret files` | One of the three Bitwarden files is not mounted | `docker compose config` (check the `KEYLATCH_BW_*_FILE` lines and the `secrets` list) |
 | The log says `bw unlock refused the master password` | The master password file holds the wrong value | Rewrite `secrets/bw_password` as in step 1, then `docker compose restart keylatch` |
 | Status is `unhealthy` | The state is missing or unreadable, or the gateway does not answer `/health` | `docker compose exec keylatch /keylatch health` prints which one |
-| `health` prints `config: not present (not set up)` | The one-off setup did not run against this state volume | `docker compose run --rm keylatch setup --headless --backend bw` |
-| `health` prints `gateway: answered 403` | `KEYLATCH_GATEWAY_ALLOW_SOURCE` does not include the container's own address | Set it to a range that includes `172.30.0.2`, then `docker compose up -d --wait` |
+| `health` prints `config: unreadable or invalid` | The config file exists but does not load | `docker compose logs keylatch`, then restore the state volume or run the setup command again |
+| `health` prints `the listen address is not valid` | `KEYLATCH_GATEWAY_LISTEN` is a wildcard, a host name or has no port | Set it to the container's own `ip:port`, then `docker compose up -d --wait` |
+| `health` prints `config: not present (not set up)` | The one-off setup did not run against this state volume | `docker compose run --rm keylatch setup --vault bitwarden --broker=no --yes` |
+| `health` prints `gateway: answered 403` | `KEYLATCH_GATEWAY_ALLOW_SOURCE` does not include the container's own address, and each check adds a denial to the audit log | Set it to a range that includes `172.30.0.2`, then `docker compose up -d --wait` |
 | `docker inspect` prints an error about `Health` | The image has no health check (a locally built image) | `docker image inspect --format '{{json .Config.Healthcheck}}' ghcr.io/keylatch/keylatch:$KEYLATCH_VERSION` |
 | `Address already in use` from `docker compose run` | The gateway already holds the fixed address | `docker compose exec -it keylatch /keylatch connection add openrouter`, then `docker compose restart keylatch` |
 | A connection you added is not served | The gateway reads its connections at start | `docker compose restart keylatch` |

@@ -30,8 +30,9 @@ export KEYLATCH_IMAGE="${KEYLATCH_IMAGE:-keylatch:dev}"
 # The recipe requires a release tag; the overlay replaces the image anyway.
 export KEYLATCH_VERSION="smoke"
 PROJECT="keylatch-smoke"
-HELPER_IMAGE="docker.io/library/busybox:1.37"
-CLIENT_IMAGE="docker.io/curlimages/curl:8.11.1"
+HELPER_IMAGE="docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+CLIENT_IMAGE="docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69"
+export STUB_IMAGE="docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 
 log() { printf '==> %s\n' "$*"; }
 fail() {
@@ -169,7 +170,7 @@ EOF
 
 # --- first run, in the order of docs/guides/docker.md -----------------------
 # Pull what the steps below use first, so the clock does not count downloads.
-for image in "$CLIENT_IMAGE" "$HELPER_IMAGE" docker.io/library/nginx:1.27-alpine; do
+for image in "$CLIENT_IMAGE" "$HELPER_IMAGE" "$STUB_IMAGE"; do
   docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
 done
 onboarding_start=$SECONDS
