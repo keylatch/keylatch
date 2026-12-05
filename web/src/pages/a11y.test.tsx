@@ -6,7 +6,7 @@ import type { ReactElement } from 'react'
 import App from '@/App'
 import { AppShell } from '@/components/AppShell'
 import { SessionContext, type Session } from '@/lib/session'
-import { serveApi } from '@/test/server'
+import { onboardingState, serveApi } from '@/test/server'
 import { expectNoViolations } from '@/test/axe'
 import { Dashboard } from './Dashboard'
 import { Connections } from './Connections'
@@ -156,9 +156,7 @@ describe('accessibility: first-run wizard steps', () => {
   const next = async (name: string | RegExp) => userEvent.click(await screen.findByRole('button', { name }))
 
   it('every step', async () => {
-    serveApi({
-      '/api/gateway/start': { running: true, address: '127.0.0.1:7878', url: 'http://127.0.0.1:7878', active_tokens: 0 },
-    })
+    serveApi()
     render(
       <SessionContext.Provider value={session}>
         <MemoryRouter>
@@ -167,15 +165,12 @@ describe('accessibility: first-run wizard steps', () => {
       </SessionContext.Provider>,
     )
 
-    await screen.findByRole('heading', { name: 'Welcome to Keylatch' })
+    await screen.findByRole('heading', { name: 'Choose a vault' })
+    await screen.findByRole('radio', { name: /OS keychain/ })
     await expectNoViolations()
 
-    await next('Get Started')
-    await screen.findByRole('button', { name: /Local File/ })
-    await expectNoViolations()
-
-    await next(/Local File/)
-    await screen.findByRole('heading', { name: 'Connect a Provider' })
+    await next('Use this vault')
+    await screen.findByRole('heading', { name: 'Connect a provider' })
     await screen.findByRole('button', { name: /OpenRouter/ })
     await expectNoViolations()
 
@@ -186,12 +181,61 @@ describe('accessibility: first-run wizard steps', () => {
     await userEvent.type(screen.getByLabelText(/API Key/), 'test-key-value')
     await next('Connect')
 
-    await screen.findByRole('heading', { name: 'Start the gateway' })
-    await screen.findByRole('button', { name: 'Start gateway' })
+    await screen.findByRole('heading', { name: 'Install the system broker' })
+    await screen.findByRole('button', { name: 'Install the broker' })
     await expectNoViolations()
 
-    await next('Start gateway')
+    await next('Install the broker')
+    await screen.findByRole('heading', { name: 'Set up your agents' })
+    await screen.findByRole('checkbox', { name: /Claude Code/ })
+    await expectNoViolations()
+
+    await next('Review changes')
+    await screen.findByText('+ guard hook')
+    await expectNoViolations()
+
+    await next('Apply these changes')
+    await screen.findByRole('heading', { name: 'Check your setup' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled())
+    await expectNoViolations()
+
+    await next('Continue')
+    await screen.findByRole('heading', { name: 'Try it' })
+    await expectNoViolations()
+
+    await next('Send test request')
+    await screen.findByLabelText('Response')
+    await expectNoViolations()
+
+    await next('Finish')
     await screen.findByRole('heading', { name: "You're all set!" })
+    await expectNoViolations()
+  })
+
+  it('a step that is done and one that failed', async () => {
+    serveApi({
+      '/api/onboarding': {
+        ...onboardingState({ vault: 'done' }),
+        steps: onboardingState({ vault: 'done' }).steps.map((s) =>
+          s.id === 'connect'
+            ? { ...s, status: 'failed', error: { code: 'connect_verify_failed', message: 'The provider did not accept the key.', next: 'keylatch connection add' } }
+            : s,
+        ),
+      },
+    })
+    render(
+      <SessionContext.Provider value={session}>
+        <MemoryRouter>
+          <FirstRun />
+        </MemoryRouter>
+      </SessionContext.Provider>,
+    )
+    await screen.findByRole('alert')
+    await screen.findByRole('button', { name: /OpenRouter/ })
+    await expectNoViolations()
+
+    await next('Go back')
+    await screen.findByRole('status')
     await expectNoViolations()
   })
 })

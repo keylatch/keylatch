@@ -27,9 +27,7 @@ function renderWizard() {
 }
 
 beforeEach(() => {
-  serveApi({
-    '/api/gateway/start': { running: true, address: '127.0.0.1:7878', url: 'http://127.0.0.1:7878', active_tokens: 0 },
-  })
+  serveApi()
 })
 afterEach(() => {
   cleanup()
@@ -37,43 +35,70 @@ afterEach(() => {
 })
 
 describe('first-run wizard with the keyboard only', () => {
-  it('completes from the welcome step to the dashboard', async () => {
+  it('completes the six steps and leaves for the dashboard', async () => {
     const user = userEvent.setup()
     renderWizard()
 
-    // Step 1: Welcome.
-    await tabTo(user, 'Get Started', () => screen.queryByRole('button', { name: 'Get Started' }))
+    // Step 1: the three vaults are one radio group; the arrow keys move through it.
+    const keychain = await screen.findByRole('radio', { name: /OS keychain/ })
+    await tabTo(user, 'the vault choice', () => keychain)
+    expect(keychain).toBeChecked()
+    await user.keyboard('{ArrowDown}')
+    expect(screen.getByRole('radio', { name: /1Password/ })).toBeChecked()
+    await user.keyboard('{ArrowUp}')
+    expect(keychain).toBeChecked()
+    await tabTo(user, 'Use this vault', () => screen.queryByRole('button', { name: 'Use this vault' }))
     await user.keyboard('{Enter}')
 
-    // Step 2: the heading takes focus, then the backend list is reachable.
-    await waitFor(headingFocused('Choose a Credential Backend'))
-    const local = await screen.findByRole('button', { name: /Local File/ })
-    await tabTo(user, 'Local File', () => local)
-    // The backend that is not installed is not a dead stop: it is skipped, not trapped on.
-    expect(screen.getByRole('button', { name: /1Password CLI/ })).toBeDisabled()
-    await user.keyboard('{Enter}')
-
-    // Step 3: pick a provider, then enter a key.
-    await waitFor(headingFocused('Connect a Provider'))
+    // Step 2: search, pick a provider, type the key (the field takes focus), connect with Space.
+    await waitFor(headingFocused('Connect a provider'))
     await tabTo(user, 'search', () => screen.queryByRole('searchbox', { name: 'Search providers' }))
     await user.keyboard('open')
     const openrouter = await screen.findByRole('button', { name: /OpenRouter/ })
-    expect(screen.queryByRole('button', { name: /GitHub/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: /GitHub/ })).not.toBeInTheDocument())
     await tabTo(user, 'OpenRouter', () => openrouter)
     await user.keyboard('{Enter}')
-    await waitFor(headingFocused('Connect OpenRouter'))
-    await tabTo(user, 'API key', () => screen.queryByLabelText(/API Key/))
+    const key = await screen.findByLabelText(/API Key/)
+    await waitFor(() => expect(key).toHaveFocus())
     await user.keyboard('test-key-value')
     await tabTo(user, 'Connect', () => screen.queryByRole('button', { name: 'Connect' }))
     await user.keyboard(' ')
 
-    // Step 4: start the gateway with Space.
-    await waitFor(headingFocused('Start the gateway'))
-    const start = await screen.findByRole('button', { name: 'Start gateway' })
-    await tabTo(user, 'Start gateway', () => start)
-    await user.keyboard(' ')
+    // Step 3: install the broker.
+    await waitFor(headingFocused('Install the system broker'))
+    await tabTo(user, 'Install the broker', () => screen.queryByRole('button', { name: 'Install the broker' }))
+    await user.keyboard('{Enter}')
 
-    // Step 5: Done. Both shortcuts are reachable; Enter on the dashboard link leaves the wizard.
+    // Step 4: the checklist, then review and apply.
+    await waitFor(headingFocused('Set up your agents'))
+    const claude = await screen.findByRole('checkbox', { name: /Claude Code/ })
+    await tabTo(user, 'the Claude Code checkbox', () => claude)
+    await user.keyboard(' ')
+    expect(claude).not.toBeChecked()
+    await user.keyboard(' ')
+    expect(claude).toBeChecked()
+    await tabTo(user, 'Review changes', () => screen.queryByRole('button', { name: 'Review changes' }))
+    await user.keyboard('{Enter}')
+    const apply = await screen.findByRole('button', { name: 'Apply these changes' })
+    await tabTo(user, 'Apply these changes', () => apply)
+    await user.keyboard('{Enter}')
+
+    // Step 5: the check runs by itself; continue.
+    await waitFor(headingFocused('Check your setup'))
+    const next = await screen.findByRole('button', { name: 'Continue' })
+    await waitFor(() => expect(next).toBeEnabled())
+    await tabTo(user, 'Continue', () => next)
+    await user.keyboard('{Enter}')
+
+    // Step 6: send the test request, then finish.
+    await waitFor(headingFocused('Try it'))
+    await tabTo(user, 'Send test request', () => screen.queryByRole('button', { name: 'Send test request' }))
+    await user.keyboard('{Enter}')
+    const finish = await screen.findByRole('button', { name: 'Finish' })
+    await tabTo(user, 'Finish', () => finish)
+    await user.keyboard('{Enter}')
+
+    // Done: both shortcuts are reachable; Enter on the dashboard button leaves the wizard.
     await waitFor(headingFocused("You're all set!"))
     await tabTo(user, 'Give an agent a token', () => screen.queryByRole('button', { name: 'Give an agent a token' }))
     await tabTo(user, 'Go to Dashboard', () => screen.queryByRole('button', { name: 'Go to Dashboard' }))
@@ -84,14 +109,17 @@ describe('first-run wizard with the keyboard only', () => {
   it('goes back with Shift+Tab and Enter, and the earlier step takes focus', async () => {
     const user = userEvent.setup()
     renderWizard()
-    await tabTo(user, 'Get Started', () => screen.queryByRole('button', { name: 'Get Started' }))
+    await tabTo(user, 'Use this vault', () => screen.queryByRole('button', { name: 'Use this vault' }))
     await user.keyboard('{Enter}')
-    await waitFor(headingFocused('Choose a Credential Backend'))
+    await waitFor(headingFocused('Connect a provider'))
 
-    // From the heading, Shift+Tab walks back up to the header's Back button.
-    await tabTo(user, 'Go back', () => screen.queryByRole('button', { name: 'Go back' }))
+    // From the heading, Shift+Tab walks back up through the header to its Back button.
+    for (let i = 0; i < 4 && document.activeElement !== screen.getByRole('button', { name: 'Go back' }); i++) {
+      await user.tab({ shift: true })
+    }
+    expect(screen.getByRole('button', { name: 'Go back' })).toHaveFocus()
     await user.keyboard('{Enter}')
-    await waitFor(headingFocused('Welcome to Keylatch'))
+    await waitFor(headingFocused('Choose a vault'))
     expect(screen.queryByRole('button', { name: 'Go back' })).not.toBeInTheDocument()
   })
 
@@ -100,8 +128,9 @@ describe('first-run wizard with the keyboard only', () => {
     renderWizard()
 
     const check = async () => {
+      // A radio group is one stop: Tab reaches the checked radio and the arrow keys the rest.
       const expected = Array.from(document.querySelectorAll<HTMLElement>(TABBABLE)).filter(
-        (el) => el.tabIndex >= 0,
+        (el) => el.tabIndex >= 0 && !(el instanceof HTMLInputElement && el.type === 'radio' && !el.checked),
       )
       const { seen, left } = await tabCycle(user)
       expect(left, 'focus stayed inside the page past every control').toBe(true)
@@ -111,12 +140,9 @@ describe('first-run wizard with the keyboard only', () => {
       expect(document.activeElement).not.toBe(seen[0])
     }
 
+    await screen.findByRole('radio', { name: /OS keychain/ })
     await check()
-    await tabTo(user, 'Get Started', () => screen.queryByRole('button', { name: 'Get Started' }))
-    await user.keyboard('{Enter}')
-    const local = await screen.findByRole('button', { name: /Local File/ })
-    await check()
-    await tabTo(user, 'Local File', () => local)
+    await tabTo(user, 'Use this vault', () => screen.queryByRole('button', { name: 'Use this vault' }))
     await user.keyboard('{Enter}')
     const openrouter = await screen.findByRole('button', { name: /OpenRouter/ })
     await check()

@@ -15,9 +15,12 @@ import { Tokens } from './Tokens'
 import { AgentSetup } from './AgentSetup'
 import { Settings } from './Settings'
 import { Diagnostics } from './Diagnostics'
-import { StepBackend } from './wizard/StepBackend'
+import { StepAgents } from './wizard/StepAgents'
+import { StepBroker } from './wizard/StepBroker'
 import { StepConnect } from './wizard/StepConnect'
-import { StepGateway } from './wizard/StepGateway'
+import { StepVault } from './wizard/StepVault'
+import { copy } from './wizard/onboarding'
+import type { OnboardingStepId } from '@/lib/types'
 
 class FakeEventSource {
   onopen: (() => void) | null = null
@@ -47,6 +50,16 @@ interface Case {
   absent: (string | RegExp)[]
 }
 
+function stepProps(id: OnboardingStepId) {
+  return {
+    step: { id, status: 'pending' as const, title: copy.paths.desktop[id].title },
+    text: copy.paths.desktop[id],
+    onDone: () => {},
+    onSkip: () => {},
+    focusHeading: false,
+  }
+}
+
 const CASES: Case[] = [
   { name: 'Dashboard', page: () => <Dashboard />, absent: [/No connections yet/, 'Add connection', /Readiness|Ready for agents/] },
   { name: 'Connections', page: () => <Connections />, absent: [/No providers connected yet/, '+ Add Provider'] },
@@ -56,9 +69,10 @@ const CASES: Case[] = [
   { name: 'Agent Setup', page: () => <AgentSetup />, absent: [/No connections yet/, /keylatch run github/] },
   { name: 'Settings', page: () => <Settings />, absent: ['Operating mode', 'Approval policy', 'Danger zone'] },
   { name: 'Diagnostics', page: () => <Diagnostics />, absent: [/No checks returned/, /All checks passed|Warnings detected/] },
-  { name: 'Wizard: backend', page: () => <StepBackend onNext={() => {}} />, absent: [/No vault backend/, /Local File/] },
-  { name: 'Wizard: provider', page: () => <StepConnect backend="file" onSuccess={() => {}} />, absent: [/No providers/, /OpenRouter/] },
-  { name: 'Wizard: gateway', page: () => <StepGateway onSuccess={() => {}} />, absent: ['Stopped', 'Start gateway', /is running on/] },
+  { name: 'Wizard: vault', page: () => <StepVault {...stepProps('vault')} />, absent: ['Use this vault', 'Skip for now'] },
+  { name: 'Wizard: provider', page: () => <StepConnect {...stepProps('connect')} />, absent: [/No providers/, /OpenRouter/] },
+  { name: 'Wizard: broker', page: () => <StepBroker {...stepProps('broker')} extras={[]} />, absent: ['Install the broker', 'Not now'] },
+  { name: 'Wizard: agents', page: () => <StepAgents {...stepProps('agents')} />, absent: [/Claude Code/, 'Review changes'] },
 ]
 
 function show(page: ReactElement) {
