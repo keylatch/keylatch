@@ -38,7 +38,7 @@ between vaults.
   setup vault 1password [<service>] check 1Password sign-in, or store a credential
                                     (op --ref NAME stores the 1Password
                                     service-account credential like a remote vault)
-  setup vault <vault>               log in to a remote vault (` + strings.Join(config.RemoteBackendIDs, ", ") + `);
+  setup vault <vault>               log in to a remote vault (` + strings.Join(offeredRemoteBackendIDs(), ", ") + `);
                                     --ref names where the credential is kept
   setup vault file                  create the configuration directory and keyring
                                     (--kek chooses how the key is kept, --force re-creates it)
@@ -72,6 +72,9 @@ reads the recovery passphrase.`,
 			return delegate(c, listing, nil)
 		}
 		id, rest := strings.ToLower(args[0]), args[1:]
+		if err := refuseBackendNotInRelease(id); err != nil {
+			return err
+		}
 		switch {
 		case id == "bitwarden" || id == "bw":
 			if len(rest) > 0 {

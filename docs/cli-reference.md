@@ -1938,7 +1938,7 @@ between vaults.
   setup vault 1password [<service>] check 1Password sign-in, or store a credential
                                     (op --ref NAME stores the 1Password
                                     service-account credential like a remote vault)
-  setup vault <vault>               log in to a remote vault (op, opconnect, vault, awssm, gcpsm, azurekv, doppler, infisical, bws, sops);
+  setup vault <vault>               log in to a remote vault (op, vault, awssm, sops);
                                     --ref names where the credential is kept
   setup vault file                  create the configuration directory and keyring
                                     (--kek chooses how the key is kept, --force re-creates it)
