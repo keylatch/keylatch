@@ -161,6 +161,24 @@ func TestGatewayUp_ListenComesFromTheEnvironmentOutsideAnLLMSession(t *testing.T
 	require.NoError(t, g.stop(t))
 }
 
+// A listener on a non-loopback address is refused whichever way the address
+// was chosen, unless the callers are limited by a source allowlist.
+func TestGatewayUp_NonLoopbackBindWithoutAnAllowlistIsRefused(t *testing.T) {
+	cbGatewayInit(t)
+	t.Setenv("CLAUDECODE", "")
+
+	_, port, err := net.SplitHostPort(freeLoopbackAddr(t))
+	require.NoError(t, err)
+	_, _, err = cbRun(t, "gateway", "up", "--port", port, "--unsafe-bind-all")
+	require.Error(t, err, "--unsafe-bind-all alone")
+	assert.Contains(t, err.Error(), "source allowlist")
+
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", "0.0.0.0:"+port)
+	_, _, err = cbRun(t, "gateway", "up", "--port", port)
+	require.Error(t, err, "the listen address from the environment")
+	assert.Contains(t, err.Error(), "source allowlist")
+}
+
 func TestGatewayUp_RemovedSettingFlagsAreRefused(t *testing.T) {
 	cbGatewayInit(t)
 	for _, args := range [][]string{{"--listen", "127.0.0.1:7878"}, {"--allow-source", "10.0.0.0/8"}, {"--allow-any-source"}, {"--github-mint", "gh-app"}} {
