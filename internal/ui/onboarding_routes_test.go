@@ -1,0 +1,98 @@
+package ui_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/keylatch/keylatch/internal/onboardsys"
+	"github.com/keylatch/keylatch/internal/ui"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// stubSystem is a machine with nothing set up.
+type stubSystem struct{ vaultChosen string }
+
+func (s *stubSystem) ConfiguredVault() string                             { return "" }
+func (s *stubSystem) VaultStates(context.Context) []onboardsys.VaultState { return nil }
+func (s *stubSystem) ChooseVault(_ context.Context, id string) error {
+	s.vaultChosen = id
+	return nil
+}
+func (s *stubSystem) BrokerInstalled() bool               { return false }
+func (s *stubSystem) BrokerPlatformError() error          { return nil }
+func (s *stubSystem) InstallBroker(context.Context) error { return nil }
+func (s *stubSystem) Agents() []onboardsys.Agent          { return nil }
+func (s *stubSystem) AgentInstalled() bool                { return false }
+func (s *stubSystem) InstallAgents(context.Context, []string, bool) ([]onboardsys.AgentResult, error) {
+	return nil, nil
+}
+func (s *stubSystem) RunCheck(context.Context) (onboardsys.Check, error) {
+	return onboardsys.Check{Healthy: true}, nil
+}
+
+func onboardingServer(t *testing.T, scope ui.UISessionScope, demo bool) (*ui.Server, *http.Cookie, *stubSystem) {
+	t.Helper()
+	sys := &stubSystem{}
+	opts := defaultOpts(t)
+	opts.Scope, opts.Demo, opts.Onboarding = scope, demo, sys
+	srv, err := ui.New(opts)
+	require.NoError(t, err)
+	return srv, bootstrapSession(t, srv), sys
+}
+
+func TestOnboardingRoutesNeedASession(t *testing.T) {
+	t.Parallel()
+	srv, _, _ := onboardingServer(t, ui.ScopeSetup, false)
+	for _, path := range []string{"/api/onboarding", "/api/onboarding/vault", "/api/onboarding/agents"} {
+		rec := httptest.NewRecorder()
+		srv.TestServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, http.StatusUnauthorized, rec.Code, path)
+	}
+}
+
+func TestOnboardingWritesNeedCSRF(t *testing.T) {
+	t.Parallel()
+	srv, session, sys := onboardingServer(t, ui.ScopeSetup, false)
+	for _, path := range []string{"/api/onboarding/vault", "/api/onboarding/broker", "/api/onboarding/agents", "/api/onboarding/check", "/api/onboarding/try", "/api/onboarding/connect"} {
+		rec := call(srv, session, http.MethodPost, path, false)
+		assert.Equal(t, http.StatusForbidden, rec.Code, path)
+	}
+	assert.Empty(t, sys.vaultChosen)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/onboarding/vault", strings.NewReader(`{"vault":"keychain"}`))
+	req.AddCookie(session)
+	req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
+	req.Header.Set("X-CSRF-Token", "synthetic-csrf")
+	rec := httptest.NewRecorder()
+	srv.TestServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "keychain", sys.vaultChosen)
+}
+
+func TestOnboardingRoutesFollowTheSessionScope(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		scope   ui.UISessionScope
+		demo    bool
+		mounted bool
+	}{
+		{ui.ScopeStatusOnly, false, false},
+		{ui.ScopeSetup, false, true},
+		{ui.ScopeAdmin, false, true},
+		{ui.ScopeTokenMinting, false, true},
+		{ui.ScopeAdmin, true, false},
+	} {
+		srv, session, _ := onboardingServer(t, c.scope, c.demo)
+		rec := call(srv, session, http.MethodGet, "/api/onboarding", true)
+		if c.mounted {
+			assert.Equal(t, http.StatusOK, rec.Code, "%s demo=%v", c.scope, c.demo)
+			assert.Contains(t, rec.Body.String(), `"copy_path":"desktop"`)
+		} else {
+			assert.Equal(t, http.StatusNotFound, rec.Code, "%s demo=%v", c.scope, c.demo)
+		}
+	}
+}

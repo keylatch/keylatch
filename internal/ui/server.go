@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 	"github.com/keylatch/keylatch/internal/ui/api"
 	"github.com/keylatch/keylatch/internal/ui/csrf"
 	"github.com/keylatch/keylatch/internal/ui/session"
@@ -58,6 +60,18 @@ type ServerOptions struct {
 
 	// ApprovalBroker supplies authenticated per-user approvals; nil selects the local broker.
 	ApprovalBroker api.ApprovalBroker
+
+	// Onboarding does the machine-level work of the first-run wizard; nil selects
+	// one for this machine, built from CLIPath and BrokerPlatform.
+	Onboarding api.OnboardingSystem
+
+	// CLIPath returns the keylatch command line program the wizard installs the
+	// broker and the agent guards with; nil when the app has none.
+	CLIPath func() (string, error)
+
+	// BrokerPlatform is the broker's platform check (brokerd.CheckPlatform); nil
+	// counts as supported.
+	BrokerPlatform func() error
 
 	// Gateway builds the backend, gateway and session-token routes from the
 	// server's environment and connection store; nil leaves them unmounted.
@@ -299,6 +313,17 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/providers", s.requireSession(wizardHandlers.ProvidersHandler))
 		s.mux.HandleFunc("/v1/providers/", s.requireSession(wizardHandlers.ProviderDetailHandler))
 		s.mux.HandleFunc("/v1/connect", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.ConnectHandler)).ServeHTTP))
+
+		// First-run onboarding: session required, CSRF on every write.
+		if !s.opts.Demo {
+			onboarding := &api.OnboardingHandlers{System: s.opts.Onboarding, Wizard: wizardHandlers, GOOS: runtime.GOOS}
+			if onboarding.System == nil {
+				onboarding.System = onboardsys.New(s.opts.Env, s.opts.CLIPath, s.opts.BrokerPlatform)
+			}
+			onboardingRoutes := s.requireSession(csrf.Middleware(onboarding).ServeHTTP)
+			s.mux.HandleFunc("/api/onboarding", onboardingRoutes)
+			s.mux.HandleFunc("/api/onboarding/", onboardingRoutes)
+		}
 		s.mux.HandleFunc("/v1/agent/setup", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.AgentSetupHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/health/readiness", s.requireSession(wizardHandlers.ReadinessHandler))
 		// /v1/approvals — reuse the existing approvalsHandler logic via a path-rewriting wrapper.

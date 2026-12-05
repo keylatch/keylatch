@@ -133,9 +133,11 @@ A build without the list, such as a development build, does not suggest the desk
 | docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
+| key_required | Paste the provider's key to connect it. | keylatch connection add &lt;provider&gt; |
 | keychain_unavailable | The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden. | keylatch setup vault |
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
+| request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |
 | vault_locked | The vault is locked or you are not signed in. | keylatch setup vault |
 | vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
