@@ -277,6 +277,8 @@ type brokerDaemonStatus struct {
 	Presence  string   `json:"presence,omitempty"`
 	Secrets   int      `json:"secrets,omitempty"`
 	Leftovers []string `json:"in_user_leftovers,omitempty"`
+	// Skew is set when the broker refused the request as another version.
+	Skew bool `json:"skew,omitempty"`
 }
 
 // brokerDaemonState reports whether the system broker serves this user.
@@ -292,6 +294,11 @@ func brokerDaemonState(env llmcontext.Lookup) brokerDaemonStatus {
 		return st
 	}
 	resp, err := c.Call(brokerapi.Request{Op: brokerapi.OpStatus})
+	var skew *brokerapi.SkewError
+	if errors.As(err, &skew) {
+		st.Error, st.Skew = skew.Error(), true
+		return st
+	}
 	if err != nil || !resp.OK || resp.Status == nil {
 		st.Error = "the daemon did not answer a status request"
 		return st

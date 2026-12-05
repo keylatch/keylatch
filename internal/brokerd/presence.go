@@ -370,9 +370,9 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 			answerKind = k.AnswerKind(s)
 		}
 	}
-	record := func(result, reason string) {
+	record := func(result, reason string) error {
 		if p == nil || p.Audit == nil {
-			return
+			return nil
 		}
 		outcome := audit.OutcomeOK
 		if result != "approved" {
@@ -385,22 +385,32 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 		if reason != "" {
 			extra["reason"] = reason
 		}
-		_ = p.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: outcome, Extra: extra})
+		return p.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: outcome, Extra: extra})
+	}
+	// A decision that cannot be recorded is not made: no prompt is shown and no
+	// proof is issued. A refusal stands whether or not it could be recorded.
+	refuse := func(result, reason string) {
+		logAuditLoss("presence.decision", record(result, reason))
+	}
+	if p != nil && p.Audit != nil {
+		if err := audit.Ready(p.Audit); err != nil {
+			return brokerapi.Proof{}, newAuditDown(err)
+		}
 	}
 	switch {
 	case !res.MayAskPresence():
-		record("refused", "agent session")
+		refuse("refused", "agent session")
 		return brokerapi.Proof{}, ErrAgentPresence
 	case p == nil || p.Method == nil:
-		record("unavailable", "no presence method")
+		refuse("unavailable", "no presence method")
 		return brokerapi.Proof{}, ErrPresenceUnavailable
 	}
 	if p.locked(s.lockKey()) {
-		record("refused", "locked out after declined prompts")
+		refuse("refused", "locked out after declined prompts")
 		return brokerapi.Proof{}, ErrPresenceLocked
 	}
 	if !p.claim(s.UID) {
-		record("refused", "a prompt is already open")
+		refuse("refused", "a prompt is already open")
 		return brokerapi.Proof{}, ErrPromptOpen
 	}
 	defer p.release(s.UID)
@@ -412,14 +422,16 @@ func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, 
 	defer cancel()
 	if err := p.Method.Verify(vctx, s, action, withPeer(summary, s)); err != nil {
 		if p.outcome(s.lockKey(), err) {
-			record("denied", err.Error()+"; locked out for "+LockoutFor.String())
+			refuse("denied", err.Error()+"; locked out for "+LockoutFor.String())
 			return brokerapi.Proof{}, err
 		}
-		record("denied", err.Error())
+		refuse("denied", err.Error())
 		return brokerapi.Proof{}, err
 	}
 	p.outcome(s.lockKey(), nil)
-	record("approved", "")
+	if err := record("approved", ""); err != nil {
+		return brokerapi.Proof{}, newAuditDown(err)
+	}
 	return p.Proofs.Issue(s.UID, digest, p.Method.Name()), nil
 }
 

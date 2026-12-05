@@ -102,7 +102,7 @@ func TestServiceEnrollRecordsHashes(t *testing.T) {
 	if e.CapHash == "" {
 		t.Fatal("no capability hash")
 	}
-	if n := r.h.rec.count(audit.ActionServiceEnroll); n != 1 {
+	if n := r.h.rec.count(audit.ActionServiceEnroll); n != 2 { // the intent, then the outcome
 		t.Fatalf("%d enroll events", n)
 	}
 	b, _ := json.Marshal(r.h.rec.events)

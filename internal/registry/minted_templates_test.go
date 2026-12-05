@@ -78,8 +78,8 @@ func TestHostlessSlotsAreStillRefused(t *testing.T) {
 
 func TestAWSAndVaultAreUnavailable(t *testing.T) {
 	want := map[string]string{
-		"aws":             "AWS signs every request with the secret key inside the command, so Keylatch cannot keep the key out of the command; the placeholder runtime does not serve AWS yet.",
-		"hashicorp-vault": "Vault dynamic secrets are database or AWS credentials that the command uses itself; the placeholder runtime cannot keep them out of the command yet.",
+		"aws":             "the command signs every AWS request (SigV4) with the secret key itself, so Keylatch cannot keep the key out of the command.",
+		"hashicorp-vault": "Vault dynamic secrets are database credentials used over non-HTTP protocols, or AWS keys the command signs requests with, so Keylatch cannot keep them out of the command.",
 	}
 	for provider, reason := range want {
 		tmpl, err := Get(provider)

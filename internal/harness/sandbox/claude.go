@@ -19,76 +19,61 @@ import (
 //
 // Everything else in the document is left as the user wrote it.
 func HardenClaudeSettings(settings map[string]any, sockets []string) (bool, error) {
+	_, changed, err := HardenClaudeSettingsRecorded(settings, sockets, false)
+	return changed, err
+}
+
+// HardenClaudeSettingsRecorded is HardenClaudeSettings that also reports what it
+// added to the socket allowance: the sockets it put in allowUnixSockets and the
+// two network switches it turned on, so that an uninstall can take out those and
+// nothing the user set. With claim, sockets already allowed are reported as added
+// too when the sandbox is on (an upgrade adopting what an older install wrote);
+// the document is unchanged by them. A switch that was already on is never
+// reported: it is the user's.
+func HardenClaudeSettingsRecorded(settings map[string]any, sockets []string, claim bool) (added StateDenies, changed bool, err error) {
 	box, err := object(settings, "sandbox")
 	if err != nil {
-		return false, err
+		return added, false, err
 	}
-	changed, err := dropKeylatchExclusions(box)
+	changed, err = dropKeylatchExclusions(box)
 	if err != nil {
-		return false, err
+		return added, false, err
 	}
 	if v, ok := box["allowUnsandboxedCommands"]; !ok || v != false {
 		box["allowUnsandboxedCommands"], changed = false, true
 	}
-	if box["enabled"] != true {
+	wasEnabled := box["enabled"] == true
+	if !wasEnabled {
 		box["enabled"], changed = true, true
 	}
 	if len(sockets) == 0 {
-		return changed, nil
+		return added, changed, nil
 	}
 	network, err := object(box, "network")
 	if err != nil {
-		return false, err
+		return added, false, err
 	}
 	if v, ok := network["allowLocalBinding"]; !ok || v != true {
-		network["allowLocalBinding"], changed = true, true
+		network["allowLocalBinding"], changed, added.LocalBinding = true, true, true
 	}
 	// Linux seccomp cannot allow individual Unix socket paths.
 	if runtime.GOOS == "linux" && network["allowAllUnixSockets"] != true {
-		network["allowAllUnixSockets"], changed = true, true
+		network["allowAllUnixSockets"], changed, added.AllUnixSockets = true, true, true
 	}
 	allowed, err := stringList(network, "allowUnixSockets")
 	if err != nil {
-		return false, err
+		return added, false, err
 	}
 	for _, s := range sockets {
-		if !slices.Contains(allowed, s) {
-			allowed, changed = append(allowed, s), true
+		switch {
+		case !slices.Contains(allowed, s):
+			allowed, changed, added.Sockets = append(allowed, s), true, append(added.Sockets, s)
+		case claim && wasEnabled:
+			added.Sockets = append(added.Sockets, s)
 		}
 	}
 	network["allowUnixSockets"] = toAny(allowed)
-	return changed, nil
-}
-
-// RemoveClaudeSockets takes the sockets HardenClaudeSettings allowed out of a
-// settings document and reports whether it changed. The other hardening stays:
-// removing it would loosen the user's sandbox.
-func RemoveClaudeSockets(settings map[string]any, sockets []string) (bool, error) {
-	box, ok := settings["sandbox"].(map[string]any)
-	if !ok {
-		return false, nil
-	}
-	network, ok := box["network"].(map[string]any)
-	if !ok {
-		return false, nil
-	}
-	allowed, err := stringList(network, "allowUnixSockets")
-	if err != nil {
-		return false, err
-	}
-	kept := slices.DeleteFunc(slices.Clone(allowed), func(s string) bool { return slices.Contains(sockets, s) })
-	if len(kept) == len(allowed) {
-		return false, nil
-	}
-	if runtime.GOOS == "linux" {
-		network["allowAllUnixSockets"] = false
-	}
-	if len(kept) == 0 {
-		delete(network, "allowUnixSockets")
-	} else {
-		network["allowUnixSockets"] = toAny(kept)
-	}
-	return true, nil
+	return added, changed, nil
 }
 
 func dropKeylatchExclusions(box map[string]any) (bool, error) {
@@ -159,13 +144,44 @@ func toAny(ss []string) []any {
 type StateDenies struct {
 	DenyRead []string `json:"denyRead,omitempty"`
 	Deny     []string `json:"deny,omitempty"`
+	// Sockets are the entries an install added to sandbox.network.allowUnixSockets,
+	// and AllUnixSockets and LocalBinding the switches of sandbox.network it turned
+	// on. Only what is recorded is taken out again.
+	Sockets        []string `json:"allowUnixSockets,omitempty"`
+	AllUnixSockets bool     `json:"allowAllUnixSockets,omitempty"`
+	LocalBinding   bool     `json:"allowLocalBinding,omitempty"`
 	// Adopted counts the denyRead entries in DenyRead that were already present
 	// and claimed; it is not recorded.
 	Adopted int `json:"-"`
 }
 
 // Empty reports whether nothing was added.
-func (d StateDenies) Empty() bool { return len(d.DenyRead) == 0 && len(d.Deny) == 0 }
+func (d StateDenies) Empty() bool {
+	return len(d.DenyRead) == 0 && len(d.Deny) == 0 && len(d.Sockets) == 0 && !d.AllUnixSockets && !d.LocalBinding
+}
+
+// With is d together with o.
+func (d StateDenies) With(o StateDenies) StateDenies {
+	for _, p := range o.DenyRead {
+		if !slices.Contains(d.DenyRead, p) {
+			d.DenyRead = append(d.DenyRead, p)
+		}
+	}
+	for _, r := range o.Deny {
+		if !slices.Contains(d.Deny, r) {
+			d.Deny = append(d.Deny, r)
+		}
+	}
+	for _, sock := range o.Sockets {
+		if !slices.Contains(d.Sockets, sock) {
+			d.Sockets = append(d.Sockets, sock)
+		}
+	}
+	d.AllUnixSockets = d.AllUnixSockets || o.AllUnixSockets
+	d.LocalBinding = d.LocalBinding || o.LocalBinding
+	d.Adopted += o.Adopted
+	return d
+}
 
 // ReadDenyRules turns state paths into Claude Code permission rules, a file rule
 // and a directory rule for each. "~/x" stays home-relative, an absolute POSIX
@@ -258,7 +274,10 @@ func DenyStateRead(settings map[string]any, denyRead []string, goos string, clai
 // RemoveStateDenies takes exactly the entries in d out of a settings document
 // and reports whether it changed. Objects left empty by the removal are dropped.
 func RemoveStateDenies(settings map[string]any, d StateDenies) (bool, error) {
-	changed := false
+	changed, err := removeRecordedSockets(settings, d)
+	if err != nil {
+		return false, err
+	}
 	for _, t := range []struct {
 		parent []string
 		key    string
@@ -294,6 +313,49 @@ func RemoveStateDenies(settings map[string]any, d StateDenies) (bool, error) {
 		for i := len(chain) - 1; i > 0 && len(chain[i]) == 0; i-- {
 			delete(chain[i-1], t.parent[i-1])
 		}
+	}
+	return changed, nil
+}
+
+// removeRecordedSockets takes out of sandbox.network the entries and switches the
+// install recorded, and nothing else: a socket the user allowed by hand, or a
+// switch that was on before the install, stays.
+func removeRecordedSockets(settings map[string]any, d StateDenies) (bool, error) {
+	box, ok := settings["sandbox"].(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	network, ok := box["network"].(map[string]any)
+	if !ok {
+		return false, nil
+	}
+	changed := false
+	if len(d.Sockets) > 0 {
+		allowed, err := stringList(network, "allowUnixSockets")
+		if err != nil {
+			return false, err
+		}
+		kept := slices.DeleteFunc(slices.Clone(allowed), func(s string) bool { return slices.Contains(d.Sockets, s) })
+		if len(kept) != len(allowed) {
+			changed = true
+			if len(kept) == 0 {
+				delete(network, "allowUnixSockets")
+			} else {
+				network["allowUnixSockets"] = toAny(kept)
+			}
+		}
+	}
+	for _, sw := range []struct {
+		key      string
+		recorded bool
+	}{{"allowAllUnixSockets", d.AllUnixSockets}, {"allowLocalBinding", d.LocalBinding}} {
+		if _, set := network[sw.key]; set && sw.recorded {
+			delete(network, sw.key)
+			changed = true
+		}
+	}
+	if len(network) == 0 {
+		delete(box, "network")
 	}
 	return changed, nil
 }

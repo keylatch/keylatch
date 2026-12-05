@@ -8,11 +8,13 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,4 +145,37 @@ func TestGatewayLaunchd_CarriesTheUnsupportedBackendOptIn(t *testing.T) {
 	spec, err = f.launchdSpec(home)
 	require.NoError(t, err)
 	assert.NotContains(t, spec.render(), "EnvironmentVariables")
+}
+
+func TestGatewayStatusSaysWhenTheAuditLogIsOff(t *testing.T) {
+	home, _ := systemdTestEnv(t)
+	cfg := config.Default()
+	cfg.Gateway = &config.GatewayConfig{Service: &config.GatewayServiceConfig{Listen: "127.0.0.1:7878"}}
+	require.NoError(t, config.Save(paths.DefaultConfig(home), cfg))
+	status := func(args ...string) string {
+		cmd := newGatewayStatusCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs(args)
+		require.NoError(t, cmd.Execute())
+		return out.String()
+	}
+	pidPath := paths.GatewayPID(llmcontext.DefaultLookup)
+	require.NoError(t, os.MkdirAll(filepath.Dir(pidPath), 0o700))
+	require.NoError(t, os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600))
+
+	assert.Contains(t, status(), "gateway: audit: on")
+	var info gatewayInfo
+	require.NoError(t, json.Unmarshal([]byte(status("--json")), &info))
+	assert.Equal(t, "on", info.Audit)
+
+	// A gateway started with --no-audit leaves its marker while it runs.
+	require.NoError(t, os.WriteFile(gatewayNoAuditMarker(llmcontext.DefaultLookup), []byte("no-audit\n"), 0o600))
+	assert.Contains(t, status(), "gateway: audit: off (started with --no-audit")
+	require.NoError(t, json.Unmarshal([]byte(status("--json")), &info))
+	assert.Equal(t, "off", info.Audit)
+
+	// A marker left by a gateway that is gone says nothing.
+	require.NoError(t, os.Remove(pidPath))
+	assert.Contains(t, status(), "gateway: audit: on")
 }

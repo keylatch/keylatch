@@ -168,6 +168,26 @@ expect pass "flipping the macOS switch changes only darwin" bash -c "[[ \"\$(jq 
 expect pass "flipping the Windows switch changes only windows" bash -c "[[ \"\$(jq -n -r --argjson a \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false false)\" --argjson b \"\$(bash '$here/../scripts/release/published-assets.sh' v1.2.3 false true)\" '[range(0; \$a | length) | select(\$a[.] != \$b[.]) | \$a[.].platform] | unique | join(\",\")')\" == windows ]]"
 expect pass "macOS switch publishes and signs the macOS app" bash -c "bash '$here/../scripts/release/published-assets.sh' v1.2.3 true false | jq -e '.[] | select(.platform == \"darwin\" and .artefact == \"desktop\") | .published and .signed' >/dev/null"
 expect pass "a prerelease publishes no desktop app" bash -c "bash '$here/../scripts/release/published-assets.sh' v1.2.3-rc.1 true true | jq -e '[.[] | select(.artefact == \"desktop\") | .published] | any | not' >/dev/null"
+# --compact is what a release build passes as one single-quoted -X ldflags field.
+ldflag_safe() { # every switch state: one line, no whitespace or single quote, same list
+  local mac win compact
+  for mac in true false; do
+    for win in true false; do
+      compact="$(pa --compact v1.2.3 "$mac" "$win")" || return 1
+      [[ "$compact" != *[[:space:]]* && "$compact" != *"'"* ]] || return 1
+      [[ "$(jq -c . <<<"$compact")" == "$(pa v1.2.3 "$mac" "$win" | jq -c .)" ]] || return 1
+    done
+  done
+}
+expect pass "published-assets --compact is safe as one -X ldflags field" ldflag_safe
+expect fail "published-assets --compact still rejects a malformed tag" pa --compact 1.2.3 false false
+goreleaser_ldflag_ok() {
+  grep -qF -- "-X 'github.com/keylatch/keylatch/internal/onboarding.PublishedAssetsJSON={{ index .Env \"PUBLISHED_ASSETS_JSON\" }}'" "$here/../.goreleaser.yml" &&
+    grep -q 'published-assets.sh --compact' "$here/../.github/workflows/release.yml" &&
+    grep -q "onboarding.PublishedAssetsJSON=\$assets" "$here/../.github/workflows/darwin-cli.yml" &&
+    grep -q "onboarding.PublishedAssetsJSON=\$assets" "$here/../.github/workflows/windows-cli.yml"
+}
+expect pass "every keylatch release build sets PublishedAssetsJSON" goreleaser_ldflag_ok
 
 # verify-release-assets with published-assets.json, both switch states
 fakepe() { # fakepe FILE SIGNED(0|1): a 64-bit PE header, with a certificate table when signed

@@ -244,7 +244,7 @@ func TestAdminSurfacesAuditFailures(t *testing.T) {
 		h.rec.fail = errors.New("disk full")
 		resp := h.send(t, 1000, req)
 		h.rec.fail = nil
-		if resp.OK || resp.Code != brokerapi.CodeRefused {
+		if resp.OK || resp.Code != brokerapi.CodeUnavailable {
 			t.Errorf("%s with a failing audit log = %+v", name, resp)
 		}
 	}

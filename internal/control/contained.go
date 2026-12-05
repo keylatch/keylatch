@@ -480,6 +480,12 @@ func hostList(hosts []string) string {
 func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, res callerkind.Result, req Request) {
 	kind := res.Kind
 	rr := req.Run
+	// Before the person is asked to approve, a credential is read or a sandbox
+	// is prepared.
+	if err := s.auditReady(); err != nil {
+		_ = writeFrame(conn, auditRefusal(Response{Kind: kind}, err))
+		return
+	}
 	d := decision{op: string(OpContained), res: res, child: childInDaemon, runtime: runtime.RuntimeContained}
 	if rr != nil {
 		d.connection, d.argv, d.cwd = rr.Connection, rr.Command, rr.CWD
@@ -884,25 +890,25 @@ func (s *Server) recordContainedExit(ctx context.Context, d decision, begun time
 	if exit != 0 {
 		outcome = audit.OutcomeError
 	}
-	_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunExited, Outcome: outcome, Extra: extra})
+	logAuditLoss("run.exited", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunExited, Outcome: outcome, Extra: extra}))
 }
 
 func (s *Server) emitEgressDenied(ctx context.Context, connection, host, reason string) {
 	if s.cfg.Audit == nil {
 		return
 	}
-	_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	logAuditLoss("egress.denied", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionEgressDenied, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"provider": connection, "host": host, "reason": reason,
-	}})
+	}}))
 }
 
 func (s *Server) emitCanaryTripped(ctx context.Context, d decision, host, where string) {
 	if s.cfg.Audit == nil {
 		return
 	}
-	_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	logAuditLoss("canary.tripped", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionCanaryTripped, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"run_id": d.runID, "connection": d.connection, "caller_kind": string(d.res.Kind), "host": host, "where": where,
-	}})
+	}}))
 }
 
 func stringBytes(in []string) [][]byte {
@@ -917,9 +923,9 @@ func (s *Server) emitLeakSuspected(ctx context.Context, d decision, files int) {
 	if s.cfg.Audit == nil {
 		return
 	}
-	_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionContainedLeakSuspected, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	logAuditLoss("contained.leak_suspected", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionContainedLeakSuspected, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"run_id": d.runID, "connection": d.connection, "caller_kind": string(d.res.Kind), "files": files,
-	}})
+	}}))
 }
 
 func findingPaths(fs []redactor.Finding, root string) string {

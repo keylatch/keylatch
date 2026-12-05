@@ -1,13 +1,16 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/bootstrap"
+	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/doctor"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/presence"
@@ -49,10 +52,18 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	doctor.OverrideManagedSettingsDir(managed)
+	// Commands that change policy, connections or configuration refuse without
+	// an audit trail, so the test binary gives them a log of its own.
+	auditDir, err := os.MkdirTemp("", "keylatch-cli-audit-*")
+	if err != nil {
+		panic(err)
+	}
+	cli.UseTestAuditLog(filepath.Join(auditDir, "audit.log"), bytes.Repeat([]byte{7}, 32), bytes.Repeat([]byte{9}, 32))
 	presence.SetDefault(presencetest.Approver())
 	enforce.SetDefault(enforce.AllowAll())
 	code := m.Run()
 	_ = os.RemoveAll(managed)
+	_ = os.RemoveAll(auditDir)
 	if dir != "" {
 		_ = os.RemoveAll(dir)
 	}

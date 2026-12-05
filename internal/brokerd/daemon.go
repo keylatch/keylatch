@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -53,7 +54,7 @@ type Options struct {
 // Run starts the broker and serves until ctx is done. It refuses to start
 // without a device root, an audit log or a hardened process: a daemon that
 // cannot protect its keys must not hold them.
-func Run(ctx context.Context, o Options) error {
+func Run(ctx context.Context, o Options) (runErr error) {
 	if o.Harden != nil {
 		if err := o.Harden(); err != nil {
 			return fmt.Errorf("keylatchd: the process cannot be hardened: %w", err)
@@ -99,7 +100,7 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return fmt.Errorf("keylatchd: the audit log cannot be opened, and Keylatch does not serve without an audit trail: %w", err)
 	}
-	defer func() { _ = logger.Close() }()
+	defer closeAudit(logger, &runErr)
 	if err := logger.Anchor(); err != nil {
 		fmt.Fprintf(o.Out, "keylatchd: audit anchor not written to the OS log: %v\n", err)
 	}
@@ -154,4 +155,13 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	return nil
+}
+
+// closeAudit closes the audit log and reports a failure, which means the last
+// events may not be on disk: it is logged and joined to the error Run returns.
+func closeAudit(l io.Closer, runErr *error) {
+	if err := l.Close(); err != nil {
+		slog.Error("keylatchd could not close the audit log cleanly; recent events may not be on disk", "error", err)
+		*runErr = errors.Join(*runErr, fmt.Errorf("keylatchd: close the audit log: %w", err))
+	}
 }

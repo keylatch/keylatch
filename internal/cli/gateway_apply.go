@@ -496,7 +496,12 @@ asks. Approval reads the terminal, so use a file rather than -f - for a change.`
 				return err
 			}
 			class, err := writeGatewayApply(w, path, cfg, next, len(diff), noRestart)
-			recordGatewayApplyResult(c.Context(), fields, class, err)
+			if rerr := recordGatewayApplyResult(c.Context(), fields, class, err); rerr != nil {
+				if err == nil {
+					return unrecordedChange("the gateway settings were changed", rerr)
+				}
+				logRecordLoss("policy.change", rerr)
+			}
 			return err
 		},
 	}
@@ -751,12 +756,12 @@ func writeGatewayApply(w io.Writer, path string, cfg, next config.Config, change
 
 // recordGatewayApplyResult records how an approved change ended: applied, or
 // failed with its class, never a value.
-func recordGatewayApplyResult(ctx context.Context, fields []string, class string, err error) {
+func recordGatewayApplyResult(ctx context.Context, fields []string, class string, err error) error {
 	outcome, result := audit.OutcomeOK, "applied"
 	if err != nil {
 		outcome, result = audit.OutcomeError, "failed: "+class
 	}
-	recordEvent(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: map[string]any{
+	return recordEventStrict(ctx, audit.Event{Action: audit.ActionPolicyChange, Outcome: outcome, Extra: map[string]any{
 		"change": "gateway.apply.result", "reason": result, "caller_kind": callerKindOfProcess(), "after": namedSettings(fields),
 	}})
 }

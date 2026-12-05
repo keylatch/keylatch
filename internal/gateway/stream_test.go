@@ -810,6 +810,8 @@ func TestStreamEndReason(t *testing.T) {
 		{"total", errStreamTooLarge, false, false, false, "stream_too_large"},
 		{"duration", context.Canceled, true, true, false, "stream_duration"},
 		{"idle", context.Canceled, true, false, false, "idle_timeout"},
+		{"duration then clean close", nil, false, true, false, "stream_duration"},
+		{"idle then clean close", nil, true, false, false, "idle_timeout"},
 		{"client left", context.Canceled, false, false, true, "client_disconnect"},
 		{"upstream", errors.New("reset"), false, false, false, "upstream_read_error"},
 	} {

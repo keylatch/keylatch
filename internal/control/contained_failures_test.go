@@ -221,7 +221,7 @@ func TestAuditRefusalDropsWhatWasGranted(t *testing.T) {
 	assert.Equal(t, CodeRefused, resp.Code)
 	assert.Equal(t, exitcode.SecurityBlock, resp.ExitCode)
 	assert.Equal(t, KindAgent, resp.Kind)
-	assert.Contains(t, resp.Error, "disk full")
+	assert.NotContains(t, resp.Error, "disk full", "the cause stays in the daemon log")
 }
 
 func TestRunTableExpiresRunsWhoseClientNeverReportedAnExit(t *testing.T) {
