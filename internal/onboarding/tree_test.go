@@ -19,9 +19,18 @@ var approved = map[string]map[string][]string{
 	"doctor":               {"--fix": {}},
 	"run":                  {"--agent": nil},
 	"gateway up":           {},
-	"gateway token create": {},
+	"gateway token create": {"--allow": nil},
 	"broker adopt":         {},
 	"health":               {},
+}
+
+// dockerApproved is what a Docker-path command may start with. The host has
+// no keylatch command on that path, so each one runs it in the container.
+var dockerApproved = []string{
+	"docker compose run --rm keylatch ",
+	"docker compose exec -it keylatch /keylatch ",
+	"docker compose logs keylatch",
+	"docker compose ps keylatch",
 }
 
 var (
@@ -149,6 +158,23 @@ func TestCopyNamesOnlyApprovedCommands(t *testing.T) {
 			if f == "--headless" || f == "--backend" {
 				t.Errorf("retired flag %s in: %s", f, s)
 			}
+		}
+	}
+}
+
+func TestCopyNamesOnlyApprovedDockerCommands(t *testing.T) {
+	for _, s := range allCopy(t) {
+		for i := 0; ; {
+			j := strings.Index(s[i:], "docker compose ")
+			if j < 0 {
+				break
+			}
+			i += j
+			ok := slices.ContainsFunc(dockerApproved, func(p string) bool { return strings.HasPrefix(s[i:], p) })
+			if !ok {
+				t.Errorf("not an approved Docker command: %.60s\n  in: %s", s[i:], s)
+			}
+			i += len("docker compose ")
 		}
 	}
 }

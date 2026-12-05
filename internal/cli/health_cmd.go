@@ -2,10 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -37,7 +36,8 @@ import (
 // Healthy means all of: the config and the keyring exist and are readable,
 // and the gateway answers GET /health with a 2xx status at its configured
 // listen address (the operator config, else KEYLATCH_GATEWAY_LISTEN, else
-// 127.0.0.1:7878). A container that has not been set up yet is unhealthy.
+// 127.0.0.1:7878; flags passed to `gateway up` are not seen). A container that
+// has not been set up yet, or whose config does not load, is unhealthy.
 //
 // It is a pure readiness probe: it sends no token, reads no secret and
 // prints no credential value, only paths' readability and the listen address.
@@ -81,25 +81,27 @@ func httpGatewayProbe(url string) (int, error) {
 	return resp.StatusCode, nil
 }
 
-// gatewayHealthURL is where the gateway configured for env answers /health. A
-// wildcard listen address is reached through loopback.
-func gatewayHealthURL(env llmcontext.Lookup, cfgPath string) string {
-	var configured string
-	if cfg, err := config.Load(cfgPath); err == nil {
-		configured = settingsFromConfig(cfg).Listen
-	}
-	bind, _ := gateway.ResolveBindAddr(defaultGatewayPort, configured, false, env)
-	host, port, err := net.SplitHostPort(bind)
+// errHealthConfig says the config file exists but cannot be loaded.
+var errHealthConfig = errors.New("config: unreadable or invalid")
+
+// gatewayHealthURL is where the gateway configured for env answers /health:
+// the listen address of the operator config, else KEYLATCH_GATEWAY_LISTEN,
+// else 127.0.0.1:7878. Flags passed to `gateway up` are not seen. Either
+// listen value must be an IP address and port, as `gateway apply` requires,
+// so a wildcard or a host name is refused instead of probed.
+func gatewayHealthURL(env llmcontext.Lookup, cfgPath string) (string, error) {
+	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		return "http://" + bind + "/health"
+		return "", errHealthConfig
 	}
-	if ip, perr := netip.ParseAddr(host); host == "" || (perr == nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
-		if perr == nil && ip.Is6() {
-			host = "::1"
+	configured := settingsFromConfig(cfg).Listen
+	bind, _ := gateway.ResolveBindAddr(defaultGatewayPort, configured, false, env)
+	if configured != "" || env(gateway.EnvListenKey) != "" {
+		if err := validateGatewayListen(bind); err != nil {
+			return "", err
 		}
 	}
-	return "http://" + net.JoinHostPort(host, port) + "/health"
+	return "http://" + bind + "/health", nil
 }
 
 // checkHealth runs the readiness checks and returns a pure result. daemonUp
@@ -113,6 +115,7 @@ func checkHealth(env llmcontext.Lookup, probeServer bool, daemonUp func() bool, 
 	}
 
 	cfgPath := paths.Config(env)
+	cfgReadable := false
 	if _, err := os.Stat(cfgPath); err != nil {
 		if os.IsNotExist(err) {
 			fail("config: not present (not set up)")
@@ -120,6 +123,7 @@ func checkHealth(env llmcontext.Lookup, probeServer bool, daemonUp func() bool, 
 			fail("config: NOT READABLE")
 		}
 	} else {
+		cfgReadable = true
 		res.Lines = append(res.Lines, "config: ok")
 	}
 
@@ -133,16 +137,26 @@ func checkHealth(env llmcontext.Lookup, probeServer bool, daemonUp func() bool, 
 		res.Lines = append(res.Lines, "keyring: ok")
 	}
 
-	if probe != nil {
-		url := gatewayHealthURL(env, cfgPath)
-		status, err := probe(url)
+	// The address is read from the config, so nothing is probed until the
+	// config is present and loads.
+	if probe != nil && cfgReadable {
+		url, err := gatewayHealthURL(env, cfgPath)
+		addr := strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/health")
 		switch {
+		case errors.Is(err, errHealthConfig):
+			fail("config: unreadable or invalid")
 		case err != nil:
-			fail("gateway: not answering at " + strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/health"))
-		case status < 200 || status > 299:
-			fail(fmt.Sprintf("gateway: answered %d at %s", status, strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/health")))
+			fail("gateway: the listen address is not valid: " + err.Error())
 		default:
-			res.Lines = append(res.Lines, "gateway: serving")
+			status, perr := probe(url)
+			switch {
+			case perr != nil:
+				fail("gateway: not answering at " + addr)
+			case status < 200 || status > 299:
+				fail(fmt.Sprintf("gateway: answered %d at %s", status, addr))
+			default:
+				res.Lines = append(res.Lines, "gateway: serving")
+			}
 		}
 	}
 
@@ -176,9 +190,10 @@ otherwise. Never reads or prints credential values and sends no token.
 Ready means:
   - the config file and the keyring exist and are readable (a container that
     has not been set up is not ready)
-  - the gateway answers GET /health with a 2xx status at its configured
-    listen address (the operator config, else KEYLATCH_GATEWAY_LISTEN, else
-    127.0.0.1:7878), within 3 seconds
+  - the config loads, and the gateway answers GET /health with a 2xx status at
+    its listen address (the operator config, else KEYLATCH_GATEWAY_LISTEN,
+    else 127.0.0.1:7878), within 3 seconds. Flags passed to gateway up are not
+    seen, and the listen value must be an IP address and port, not a wildcard
   - --probe-server: best-effort check that a local keylatchd server responds;
     informational, it never fails the check on its own
 

@@ -3,6 +3,7 @@ package onboarding
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,11 +22,24 @@ func TestEveryErrorNamesAnApprovedNextCommand(t *testing.T) {
 			t.Errorf("%s has no next command", e.Code)
 			continue
 		}
-		if !strings.HasPrefix(e.Next, "keylatch ") {
+		next := e.Next
+		if strings.HasPrefix(next, "docker compose ") {
+			// A Docker-path command runs keylatch in the container.
+			if !slices.ContainsFunc(dockerApproved, func(p string) bool { return strings.HasPrefix(next, p) }) {
+				t.Errorf("%s: next %q is not an approved Docker command", e.Code, next)
+				continue
+			}
+			if i := strings.Index(next, "/keylatch "); i >= 0 {
+				next = strings.TrimPrefix(next[i:], "/")
+			} else {
+				continue
+			}
+		}
+		if !strings.HasPrefix(next, "keylatch ") {
 			t.Errorf("%s: next %q does not start with keylatch", e.Code, e.Next)
 			continue
 		}
-		if msg := checkCommand(strings.Fields(strings.TrimPrefix(e.Next, "keylatch ")), true); msg != "" {
+		if msg := checkCommand(strings.Fields(strings.TrimPrefix(next, "keylatch ")), true); msg != "" {
 			t.Errorf("%s: %s", e.Code, msg)
 		}
 	}

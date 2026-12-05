@@ -90,11 +90,11 @@ A build without the list, such as a development build, does not suggest the desk
 |---|---|---|---|
 | Title | Set up your agents | Give agents a token | Set up your agents |
 | Prompt | Which agents do you want protected? | Which agents run in other containers? | Which agents do you want protected? |
-| Hint | Keylatch looks for agents on this machine. For each one it installs the guard and the rules that stop it reading keylatch's state, and shows you the change before it writes it. | Issue each one a token with keylatch gateway token create &lt;actor&gt;, then paste the environment lines it prints into that container's settings. | Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first. |
-| Command | keylatch setup agent &lt;name&gt; | keylatch gateway token create &lt;actor&gt; | keylatch setup agent &lt;name&gt; |
+| Hint | Keylatch looks for agents on this machine. For each one it installs the guard and the rules that stop it reading keylatch's state, and shows you the change before it writes it. | Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt;, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container. | Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first. |
+| Command | keylatch setup agent &lt;name&gt; | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; | keylatch setup agent &lt;name&gt; |
 | Flag | --agents | --agents | --agents |
 | When done | Agents set up. | Tokens issued. | Agents set up. |
-| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run keylatch gateway token create &lt;actor&gt; to issue one. | Agents skipped. Come back to this step to set one up. |
+| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; to issue one. | Agents skipped. Come back to this step to set one up. |
 
 ### 5. Check
 
@@ -103,7 +103,7 @@ A build without the list, such as a development build, does not suggest the desk
 | Title | Check your setup | Check the container | Check your setup |
 | Prompt | Check that everything works? | Check that the gateway is healthy? | Check that everything works? |
 | Hint | Keylatch runs doctor and shows only what failed, with the command that fixes each problem. | The container health check runs keylatch health. docker inspect shows healthy when the gateway is up. | Keylatch runs doctor and shows a summary, with the command that fixes each problem. |
-| Command | keylatch doctor | keylatch health | keylatch doctor |
+| Command | keylatch doctor | docker compose ps keylatch | keylatch doctor |
 | When done | Everything checks out. | The container is healthy. | Everything checks out. |
 | When skipped | Check skipped. Run keylatch doctor to check later. | Check skipped. Run docker inspect to see the container health. | Check skipped. Come back to this step to check later. |
 
@@ -131,8 +131,8 @@ A build without the list, such as a development build, does not suggest the desk
 | check_failed | The check found problems. | keylatch doctor --fix |
 | config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
 | connect_verify_failed | The provider did not accept the key, so the connection was not saved. | keylatch connection add |
-| docker_token_missing | No gateway token was issued for the agents in other containers. | keylatch gateway token create &lt;actor&gt; |
-| docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
+| docker_token_missing | No gateway token was issued for the agents in other containers. | docker compose exec -it keylatch /keylatch gateway token create &lt;actor&gt; --allow &lt;capability&gt; |
+| docker_unhealthy | The gateway in the container is not healthy. | docker compose logs keylatch |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
 | keychain_unavailable | The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden. | keylatch setup vault |

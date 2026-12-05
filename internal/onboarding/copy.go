@@ -227,18 +227,18 @@ func dockerText(id StepID) StepCopy {
 		return StepCopy{
 			Title:   "Give agents a token",
 			Prompt:  "Which agents run in other containers?",
-			Hint:    "Issue each one a token with keylatch gateway token create <actor>, then paste the environment lines it prints into that container's settings.",
-			Command: "keylatch gateway token create <actor>",
+			Hint:    "Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container.",
+			Command: "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>",
 			Flag:    "--agents",
 			Done:    "Tokens issued.",
-			Skipped: "Tokens skipped. Run keylatch gateway token create <actor> to issue one.",
+			Skipped: "Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability> to issue one.",
 		}
 	case StepCheck:
 		return StepCopy{
 			Title:   "Check the container",
 			Prompt:  "Check that the gateway is healthy?",
 			Hint:    "The container health check runs keylatch health. docker inspect shows healthy when the gateway is up.",
-			Command: "keylatch health",
+			Command: "docker compose ps keylatch",
 			Done:    "The container is healthy.",
 			Skipped: "Check skipped. Run docker inspect to see the container health.",
 		}

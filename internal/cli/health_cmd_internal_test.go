@@ -96,15 +96,43 @@ func TestCheckHealth_Gateway(t *testing.T) {
 func TestGatewayHealthURL(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	writeHealthState(t, dir)
 	cfg := filepath.Join(dir, "config.json")
 	for listen, want := range map[string]string{
 		"":                "http://127.0.0.1:7878/health",
 		"172.30.0.2:7878": "http://172.30.0.2:7878/health",
-		"0.0.0.0:9000":    "http://127.0.0.1:9000/health",
-		"[::]:9000":       "http://[::1]:9000/health",
 	} {
-		assert.Equal(t, want, gatewayHealthURL(envWithConfigDir(dir, listen), cfg), listen)
+		got, err := gatewayHealthURL(envWithConfigDir(dir, listen), cfg)
+		require.NoError(t, err, listen)
+		assert.Equal(t, want, got, listen)
 	}
+	for _, bad := range []string{"0.0.0.0:9000", "[::]:9000", "gateway.local:9000", "172.30.0.2", "172.30.0.2:0"} {
+		_, err := gatewayHealthURL(envWithConfigDir(dir, bad), cfg)
+		assert.Error(t, err, bad)
+	}
+}
+
+func TestCheckHealth_ConfigThatDoesNotLoadIsUnhealthy(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeHealthState(t, dir)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{not json`), 0o600))
+	probed := false
+	res := checkHealth(envWithConfigDir(dir, ""), false, nil, func(string) (int, error) { probed = true; return 200, nil })
+	assert.False(t, res.Healthy)
+	assert.Contains(t, res.Lines, "config: unreadable or invalid")
+	assert.False(t, probed, "the default address must not be probed when the config does not load")
+}
+
+func TestCheckHealth_InvalidListenIsUnhealthy(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeHealthState(t, dir)
+	probed := false
+	res := checkHealth(envWithConfigDir(dir, "0.0.0.0:7878"), false, nil, func(string) (int, error) { probed = true; return 200, nil })
+	assert.False(t, res.Healthy)
+	assert.Contains(t, strings.Join(res.Lines, "\n"), "gateway: the listen address is not valid")
+	assert.False(t, probed)
 }
 
 func TestCheckHealth_UnreadableConfig_Unhealthy(t *testing.T) {
