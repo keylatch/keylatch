@@ -47,8 +47,8 @@ func New(env llmcontext.Lookup, cliPath func() (string, error), brokerPlatform f
 		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // name is op or bw, found on PATH
 		},
-		elevate: elevateInstall,
-		trusted: trustedExecutable,
+		elevate: func(ctx context.Context, exe string) error { return ElevateBrokerInstall(ctx, exe, Elevation{}) },
+		trusted: TrustedExecutable,
 	}
 	s.installed = func() bool { return control.BrokerInstalled(s.lookup()) }
 	return s

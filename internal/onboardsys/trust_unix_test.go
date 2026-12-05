@@ -18,10 +18,10 @@ func TestTrustedExecutable(t *testing.T) {
 	}
 	own := filepath.Join(t.TempDir(), "keylatch")
 	require.NoError(t, os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755)) //nolint:gosec // an executable test file
-	_, ok := trustedExecutable(own)
+	_, ok := TrustedExecutable(own)
 	assert.False(t, ok, "a program in the user's own directory is not trusted")
 
-	_, ok = trustedExecutable(filepath.Join(t.TempDir(), "missing"))
+	_, ok = TrustedExecutable(filepath.Join(t.TempDir(), "missing"))
 	assert.False(t, ok)
 }
 
