@@ -68,7 +68,7 @@ A build without the list, such as a development build, does not suggest the desk
 | Command | keylatch connection add | docker compose run --rm keylatch connection add | keylatch connection add |
 | Flag | --connect | --connect | --connect |
 | When done | Provider connected. | Provider connected. | Provider connected. |
-| When skipped | Provider skipped. Run keylatch connection add to connect one. | Provider skipped. Run keylatch connection add in the container to connect one. | Provider skipped. Come back to this step to connect one. |
+| When skipped | Provider skipped. Run keylatch connection add &lt;provider&gt; to connect one. | Provider skipped. Run keylatch connection add &lt;provider&gt; in the container to connect one. | Provider skipped. Come back to this step to connect one. |
 
 ### 3. Broker
 
