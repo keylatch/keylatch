@@ -1,0 +1,93 @@
+package onboarding
+
+import (
+	"errors"
+	"sort"
+)
+
+// NextStepError is an onboarding failure that tells the person what to run
+// next. Every error the flow reports is one of the catalogue values below,
+// optionally given a cause with With.
+type NextStepError struct {
+	// Code is the stable name of the failure.
+	Code string
+	// Message says what went wrong in one sentence.
+	Message string
+	// Next is the command to run next, starting with "keylatch".
+	Next string
+	// Cause is the underlying error, if any.
+	Cause error
+}
+
+func (e *NextStepError) Error() string {
+	if e.Cause == nil {
+		return e.Message
+	}
+	return e.Message + ": " + e.Cause.Error()
+}
+
+// Unwrap returns the cause, so errors.Is and errors.As see through it.
+func (e *NextStepError) Unwrap() error { return e.Cause }
+
+// Is reports whether target is a NextStepError with the same Code, so a
+// catalogue value matches every error built from it.
+func (e *NextStepError) Is(target error) bool {
+	t, ok := target.(*NextStepError)
+	return ok && t.Code == e.Code
+}
+
+// With returns a copy of the error that wraps cause.
+func (e *NextStepError) With(cause error) *NextStepError {
+	c := *e
+	c.Cause = cause
+	return &c
+}
+
+// NextOf returns the next command of the first NextStepError in err's chain.
+func NextOf(err error) (string, bool) {
+	var n *NextStepError
+	if errors.As(err, &n) {
+		return n.Next, true
+	}
+	return "", false
+}
+
+func newError(code, message, next string) *NextStepError {
+	return &NextStepError{Code: code, Message: message, Next: next}
+}
+
+// The onboarding errors.
+var (
+	ErrVaultNotFound       = newError("vault_not_found", "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.", "keylatch setup vault")
+	ErrVaultLocked         = newError("vault_locked", "The vault is locked or you are not signed in.", "keylatch setup vault")
+	ErrVaultUnknown        = newError("vault_unknown", "That vault is not one of keychain, 1password or bitwarden.", "keylatch setup vault")
+	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available.", "keylatch doctor --fix")
+	ErrProviderUnknown     = newError("provider_unknown", "That provider is not in the catalog.", "keylatch connection add")
+	ErrConnectVerifyFailed = newError("connect_verify_failed", "The provider did not accept the key, so the connection was not saved.", "keylatch connection add")
+	ErrBrokerUnavailable   = newError("broker_unavailable", BrokerUnavailable, "keylatch doctor")
+	ErrBrokerDeclined      = newError("broker_declined", "The system broker was not installed.", "keylatch setup broker")
+	ErrBrokerInstallFailed = newError("broker_install_failed", "The system broker could not be installed.", "keylatch setup broker")
+	ErrBrokerAdoptFailed   = newError("broker_adopt_failed", "Your secrets could not be moved into the broker store.", "keylatch broker adopt")
+	ErrNoAgents            = newError("no_agents", "No agent was found on this machine.", "keylatch setup agent <name>")
+	ErrAgentSetupFailed    = newError("agent_setup_failed", "The agent's settings could not be changed.", "keylatch setup agent <name>")
+	ErrGatewayNotRunning   = newError("gateway_not_running", "The gateway is not running.", "keylatch gateway up")
+	ErrCheckFailed         = newError("check_failed", "The check found problems.", "keylatch doctor --fix")
+	ErrTryFailed           = newError("try_failed", "The test request failed.", "keylatch doctor")
+	ErrDockerTokenMissing  = newError("docker_token_missing", "No gateway token was issued for the agents in other containers.", "keylatch gateway token create --actor <name>")
+	ErrDockerUnhealthy     = newError("docker_unhealthy", "The gateway in the container is not healthy.", "keylatch health")
+	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
+)
+
+// Catalogue returns every onboarding error, sorted by Code.
+func Catalogue() []*NextStepError {
+	all := []*NextStepError{
+		ErrVaultNotFound, ErrVaultLocked, ErrVaultUnknown, ErrKeychainUnavailable,
+		ErrProviderUnknown, ErrConnectVerifyFailed,
+		ErrBrokerUnavailable, ErrBrokerDeclined, ErrBrokerInstallFailed, ErrBrokerAdoptFailed,
+		ErrNoAgents, ErrAgentSetupFailed,
+		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
+		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Code < all[j].Code })
+	return all
+}

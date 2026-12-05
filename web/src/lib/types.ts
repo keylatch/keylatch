@@ -127,3 +127,72 @@ export interface ReadinessPill {
   /** Backend name that is failing (only present when state === 'degraded'). */
   failingBackend?: string
 }
+
+// ── Onboarding copy ──────────────────────────────────────────────────────────
+
+/**
+ * Shape of onboardingCopy.json, generated from internal/onboarding. Do not edit
+ * the JSON by hand: run `go generate ./internal/onboarding`.
+ */
+export type OnboardingStepId =
+  | 'vault'
+  | 'connect'
+  | 'broker'
+  | 'agents'
+  | 'check'
+  | 'try'
+
+export type OnboardingPath = 'cli' | 'docker' | 'desktop'
+
+export type OnboardingStatus =
+  | 'pending'
+  | 'done'
+  | 'skipped'
+  | 'failed'
+  | 'not-applicable'
+
+export interface OnboardingChoice {
+  /** The value of the matching `setup` flag, e.g. `keychain`. */
+  id: string
+  label: string
+  hint: string
+  default?: boolean
+}
+
+export interface OnboardingStepCopy {
+  title: string
+  prompt: string
+  hint: string
+  choices?: OnboardingChoice[]
+  command?: string
+  flag?: string
+  done: string
+  skipped?: string
+  not_applicable?: string
+}
+
+export interface OnboardingErrorCopy {
+  code: string
+  message: string
+  /** The command to run next. */
+  next: string
+}
+
+export interface OnboardingCopy {
+  steps: OnboardingStepId[]
+  statuses: OnboardingStatus[]
+  paths: Record<OnboardingPath, Record<OnboardingStepId, OnboardingStepCopy>>
+  errors: OnboardingErrorCopy[]
+  extras: {
+    id: string
+    path: OnboardingPath
+    goos: string
+    title: string
+    prompt: string
+    hint: string
+    visible_by_default: boolean
+  }[]
+  hints: { desktop_app: string; quarantine: string; smartscreen: string }
+  setup_flags: { flag: string; values?: string[] }[]
+  broker_unavailable: string
+}
