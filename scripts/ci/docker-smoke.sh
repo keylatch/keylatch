@@ -11,6 +11,9 @@
 #   - the stub received the canary key (it answers 200 only for that key);
 #   - neither the response nor any container log contains a canary;
 #   - a caller outside the allowlist is refused;
+#   - with an allowlist that leaves out the gateway's own address, the
+#     container still reports healthy, and any other request from that
+#     address is refused;
 #   - the state volume contains no canary value and no bw session.
 #
 # Usage: bash scripts/ci/docker-smoke.sh
@@ -50,10 +53,13 @@ docker image inspect "$KEYLATCH_IMAGE" >/dev/null 2>&1 ||
 SMOKE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/keylatch-smoke.XXXXXX")"
 export SMOKE_DIR
 
+# Overlays added after the first run, for the narrowed allowlist check.
+EXTRA_FILES=()
 dc() {
   docker compose -p "$PROJECT" \
     -f "$REPO_ROOT/examples/docker/compose.yaml" \
-    -f "$REPO_ROOT/tests/fakes/bw/compose.smoke.yaml" "$@"
+    -f "$REPO_ROOT/tests/fakes/bw/compose.smoke.yaml" \
+    ${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"} "$@"
 }
 
 cleanup() {
@@ -239,11 +245,34 @@ if [[ -n "${SMOKE_ONBOARDING_BUDGET:-}" && $elapsed -gt $SMOKE_ONBOARDING_BUDGET
   fail "the first run took ${elapsed}s, over the ${SMOKE_ONBOARDING_BUDGET}s budget"
 fi
 
+log "narrowing the allowlist to leave out the gateway's own address"
+cat >"$SMOKE_DIR/narrow.yaml" <<'NARROW'
+services:
+  keylatch:
+    environment:
+      KEYLATCH_GATEWAY_ALLOW_SOURCE: 172.30.0.16/28
+NARROW
+EXTRA_FILES=(-f "$SMOKE_DIR/narrow.yaml")
+dc up -d --force-recreate --no-deps keylatch >/dev/null
+health=""
+for _ in $(seq 1 60); do
+  health="$(docker inspect --format '{{.State.Health.Status}}' "$(dc ps -q keylatch)" 2>/dev/null || true)"
+  [[ "$health" == healthy ]] && break
+  sleep 1
+done
+[[ "$health" == healthy ]] ||
+  fail "with the gateway's own address left out of the allowlist the container did not report healthy (last status: ${health:-none})"
+log "calling the gateway from its own address is refused except for /health"
+resp_self="$(docker run --rm --network "container:$(dc ps -q keylatch)" "$CLIENT_IMAGE" -sS -o /dev/stdout -w '\nHTTP %{http_code}\n' \
+  -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
+  http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
+grep -q '^HTTP 403$' <<<"$resp_self" || fail "a request from the gateway's own address outside the allowlist was not refused: $(tail -n 1 <<<"$resp_self")"
+
 log "checking responses and logs for canaries"
 # shellcheck disable=SC2034 # read through ${!name} below
 logs="$(dc logs --no-color 2>&1)"
 for c in "${CANARIES[@]}"; do
-  for name in resp resp_noauth resp_out token_out logs; do
+  for name in resp resp_noauth resp_out resp_self token_out logs; do
     if grep -qF -- "$c" <<<"${!name}"; then
       fail "a canary value appears in $name"
     fi
