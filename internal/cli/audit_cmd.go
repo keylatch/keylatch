@@ -66,7 +66,7 @@ func requireAuditLogger(command string) (*audit.Logger, func(), error) {
 		return nil, nil, NewSecurityBlock("%s: the audit log cannot be opened: %v. Keylatch does not serve or change secrets without an audit trail. Run `chmod 0700 %s`, then retry.", command, err, unsafeDir.Dir)
 	}
 	if err != nil {
-		return nil, nil, NewSecurityBlock("%s: the audit log cannot be opened (%v). Keylatch does not serve or change secrets without an audit trail. Run `keylatch setup --backend <op|bw>`, then retry.", command, err)
+		return nil, nil, NewSecurityBlock("%s: the audit log cannot be opened (%v). Keylatch does not serve or change secrets without an audit trail. Run `keylatch setup --non-interactive --vault <1password|bitwarden>`, then retry.", command, err)
 	}
 	return l, cleanup, nil
 }

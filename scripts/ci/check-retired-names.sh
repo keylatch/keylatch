@@ -52,6 +52,8 @@ RULES=(
   "retired command name (binary behind a shell function)|${BEFORE}(kl|[a-z_]+_keylatch|keylatch_[a-z_]+) (${CMDS})\\b|*.yaml *.yml *.sh"
   "retired command as an argument list|${ARGV2}|*.go *.rs"
   "retired command as the first argument|${ARGV1_BIN}, *\"(${ARGV1_CMDS})\"|*.go *.rs"
+  "retired setup flag|${BEFORE}keylatch setup( [^|&;]*)? --(headless|backend)\\b|${TEXT_GLOBS}"
+  "retired setup flag as an argument list|\"setup\", *(\"[^\"]*\", *)*\"--(headless|backend)|*.go *.rs"
   "retired top-level command with a flag|${BEFORE}keylatch ((proxy|registry|agent) +-|audit +(-n\\b|--(since|until|head|prune|limit|last|follow|tail|format|output|older-than|keep|days)\\b))|${TEXT_GLOBS}"
 )
 
@@ -196,6 +198,12 @@ self_test() {
   case_run pass sample.md 'keylatch connection add openai' "the new connection command"
   case_run pass sample.md 'keylatch broker status' "a broker command that stayed"
   case_run pass sample.md 'keylatch audit verify' "an audit command that stayed"
+  case_run fail sample.md 'keylatch setup --headless --backend op' "setup --headless"
+  case_run fail sample.sh 'keylatch setup --backend=bw' "setup --backend"
+  case_run fail sample.yml 'run: keylatch setup --non-interactive --headless' "setup with --headless after another flag"
+  case_run fail tests/x_test.go 'run(t, bin, "setup", "--headless", "--backend", "file")' "setup --headless as an argument list"
+  case_run pass sample.md 'keylatch setup --vault bitwarden --yes' "setup with the new flags"
+  case_run pass sample.md 'keylatch gateway up --backend x' "another command may keep a flag of that name"
   case_run pass sample.go 'name: "keylatch_status"' "an MCP tool name is not a command"
   case_run pass sample.md 'the Keylatch status page' "prose with a capital letter"
   case_run fail tests/broker/seed_test.go 'res := b.AsUser(t, installedKeylatch(), "policy", "init")' "policy init as an argument list in tests/"

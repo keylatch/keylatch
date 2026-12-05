@@ -233,7 +233,7 @@ In CI, use a service account or a one-time token rather than an interactive sess
 ```bash
 # CI step — configure backend and run
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch setup --headless --backend op
+keylatch setup --non-interactive --vault 1password
 
 keylatch gateway up --detach
 keylatch run --clean-env --runtime gateway openrouter -- python3 call_provider.py  # gateway is the default; stated explicitly for clarity

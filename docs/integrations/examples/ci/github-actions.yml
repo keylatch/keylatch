@@ -27,7 +27,7 @@ jobs:
           echo "${HOME}/.local/bin" >> "$GITHUB_PATH"
 
       - name: Set up Keylatch
-        run: keylatch setup --headless --backend op
+        run: keylatch setup --non-interactive --vault 1password
 
       - name: Connect the provider by reference
         run: |

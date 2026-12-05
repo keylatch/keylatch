@@ -166,7 +166,7 @@ EOF
 log "setting up keylatch in the container (bootstrap, keyring, default policy)"
 # The gateway signing key and configuration are created by the gateway's own
 # start below; running "gateway up" here would block in the foreground.
-dc run --rm --no-deps keylatch setup --headless --backend bw >/dev/null
+dc run --rm --no-deps keylatch setup --non-interactive --vault bitwarden >/dev/null
 
 log "starting the gateway and the stub provider"
 dc up -d stub keylatch >/dev/null

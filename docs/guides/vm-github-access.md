@@ -23,7 +23,7 @@ Replace these placeholders everywhere they appear: `octo` (the GitHub account th
 ### 1. Connect the GitHub App
 
 ```bash
-keylatch setup --headless --backend op   # or: bw
+keylatch setup --non-interactive --vault 1password   # or: bw
 keylatch connection add github-app -f app_id=123456 -f installation_octo=7654321 -f private_key=@- < app.pem
 ```
 
