@@ -743,5 +743,45 @@ expect fail "a package-level replaces would make the rpm obsolete keylatch-deskt
 sed '/^    replaces:$/,/^      - keylatch-desktop$/d' "$work/obsoletes.yml" >"$work/no-obsoletes.yml"
 expect pass "the same block without the package-level replaces passes" cli_package_excludes_desktop "$work/no-obsoletes.yml"
 
+# check-surface
+surface_real="$here/surface.json"
+surface() { bash "$here/check-surface.sh" --surface "$1"; }
+mutate() { jq "$1" "$surface_real" >"$work/surface-$2.json"; }
+expect pass "the committed release surface is fully proven" bash "$here/check-surface.sh"
+mutate '(.commands[] | select(.hidden | not)) |= (if .path == "keylatch run" then .test = "" else . end)' command
+expect fail "a visible command with no proving test" surface "$work/surface-command.json"
+mutate '(.commands[] | select(.path == "keylatch run") | .flags[0].test) = ""' flag
+expect fail "a flag with no proving test" surface "$work/surface-flag.json"
+mutate '(.manifest[] | select(.id == "keychain") | .test) = ""' row
+expect fail "a Supported manifest row with no proving test" surface "$work/surface-row.json"
+mutate '(.manifest[] | select(.id == "file") | .test) = ""' preview
+expect pass "a Preview manifest row needs no proving test" surface "$work/surface-preview.json"
+mutate '(.pages[0].test) = ""' page
+expect fail "a web page with no proving test" surface "$work/surface-page.json"
+mutate '(.installers[0].test) = ""' installer
+expect fail "an installer with no proving test" surface "$work/surface-installer.json"
+mutate '.commands += [{path: "keylatch dump-secrets", hidden: true, test: "", flags: []}]' hidden
+expect fail "a hidden command that is not allowed plumbing" surface "$work/surface-hidden.json"
+mutate '.commands += [{path: "keylatch git-credential", hidden: true, test: "", flags: []}]' plumbing
+expect pass "a hidden plumbing command is allowed" surface "$work/surface-plumbing.json"
+mutate '(.commands[] | select(.path == "keylatch run") | .test) = "internal/cli:TestNothing" | (.commands[] | select(.path == "keylatch run") | .flags[].test) = "missing-dir/x_test.go"' missing
+expect fail "a proof that names a missing file" surface "$work/surface-missing.json"
+
+surface_root="$work/surface-root"
+mkdir -p "$surface_root"
+for entry in "$here"/../*; do
+  [[ "$(basename "$entry")" == docs ]] || ln -s "$entry" "$surface_root/$(basename "$entry")"
+done
+mkdir -p "$surface_root/docs"
+surface_docs() { bash "$here/check-surface.sh" --root "$surface_root" --surface "$surface_real"; }
+printf 'Use the `keylatch` command.\n' >"$surface_root/docs/clean.md"
+expect pass "a document that names nothing removed" surface_docs
+printf 'Set the backend to `gcp-sm`.\n' >"$surface_root/docs/stale.md"
+expect fail "a document that offers a removed backend" surface_docs
+printf '`gcp-sm` is not in this release.\n' >"$surface_root/docs/stale.md"
+expect pass "a document that says the backend is not in this release" surface_docs
+printf 'The receipts file is set by KEYLATCH_RECEIPTS_PATH.\n' >"$surface_root/docs/stale.md"
+expect fail "a document that names the removed receipts path" surface_docs
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

@@ -1,0 +1,1695 @@
+{
+  "commands": [
+    {
+      "path": "keylatch",
+      "hidden": false,
+      "test": "internal/cli:TestSurface_FullTree",
+      "flags": [
+        {
+          "name": "--version",
+          "test": "internal/cli:TestSurface_FullTree"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestSurface_FullTree"
+        },
+        {
+          "name": "--log-level",
+          "test": "internal/cli:TestSurface_FullTree"
+        },
+        {
+          "name": "--quiet",
+          "test": "internal/cli:TestSurface_FullTree"
+        }
+      ]
+    },
+    {
+      "path": "keylatch audit",
+      "hidden": false,
+      "test": "internal/cli:TestAuditTailShowsLastLines",
+      "flags": []
+    },
+    {
+      "path": "keylatch audit export",
+      "hidden": false,
+      "test": "internal/cli:TestAuditExport_RefusalsAndFileOutput",
+      "flags": [
+        {
+          "name": "--format",
+          "test": "internal/cli:TestAuditExport_RefusalsAndFileOutput"
+        },
+        {
+          "name": "--output",
+          "test": "internal/cli:TestAuditExport_RefusalsAndFileOutput"
+        },
+        {
+          "name": "--prune",
+          "test": "internal/cli:TestAuditExport_RefusalsAndFileOutput"
+        },
+        {
+          "name": "--since",
+          "test": "internal/cli:TestAuditExport_RefusalsAndFileOutput"
+        },
+        {
+          "name": "--until",
+          "test": "internal/cli:TestAuditExport_RefusalsAndFileOutput"
+        }
+      ]
+    },
+    {
+      "path": "keylatch audit tail",
+      "hidden": false,
+      "test": "internal/cli:TestAuditTailShowsLastLines",
+      "flags": [
+        {
+          "name": "--agent",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        },
+        {
+          "name": "--follow",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        },
+        {
+          "name": "--lines",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        },
+        {
+          "name": "--outcome",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        },
+        {
+          "name": "--provider",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        },
+        {
+          "name": "--since",
+          "test": "internal/cli:TestAuditTailShowsLastLines"
+        }
+      ]
+    },
+    {
+      "path": "keylatch audit verify",
+      "hidden": false,
+      "test": "internal/cli:TestAuditVerify_AnchorDetectsTruncation",
+      "flags": [
+        {
+          "name": "--anchor",
+          "test": "internal/cli:TestAuditVerify_AnchorDetectsTruncation"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestAuditVerify_AnchorDetectsTruncation"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker",
+      "hidden": false,
+      "test": "internal/cli:TestBrokerStatus_JSON",
+      "flags": []
+    },
+    {
+      "path": "keylatch broker adopt",
+      "hidden": false,
+      "test": "internal/cli:TestBrokerAdoptMovesTheInUserInstall",
+      "flags": []
+    },
+    {
+      "path": "keylatch broker machine",
+      "hidden": false,
+      "test": "internal/cli:TestMachineRevokeAndList",
+      "flags": []
+    },
+    {
+      "path": "keylatch broker machine add",
+      "hidden": false,
+      "test": "internal/cli:TestMachineIssueWritesBundleAndNeverSendsThePrivateKey",
+      "flags": [
+        {
+          "name": "--caps",
+          "test": "internal/cli:TestMachineIssueWritesBundleAndNeverSendsThePrivateKey"
+        },
+        {
+          "name": "--domain",
+          "test": "internal/cli:TestMachineIssueWritesBundleAndNeverSendsThePrivateKey"
+        },
+        {
+          "name": "--name",
+          "test": "internal/cli:TestMachineIssueWritesBundleAndNeverSendsThePrivateKey"
+        },
+        {
+          "name": "--out",
+          "test": "internal/cli:TestMachineIssueWritesBundleAndNeverSendsThePrivateKey"
+        },
+        {
+          "name": "--ttl",
+          "test": "internal/cli:TestMachineIssueWritesBundleAndNeverSendsThePrivateKey"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker machine list",
+      "hidden": false,
+      "test": "internal/cli:TestMachineRevokeAndList",
+      "flags": [
+        {
+          "name": "--json",
+          "test": "internal/cli:TestMachineRevokeAndList"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker machine remove",
+      "hidden": false,
+      "test": "internal/cli:TestMachineRevokeAndList",
+      "flags": []
+    },
+    {
+      "path": "keylatch broker service",
+      "hidden": false,
+      "test": "internal/cli:TestServiceListTextAndJSON",
+      "flags": []
+    },
+    {
+      "path": "keylatch broker service add",
+      "hidden": false,
+      "test": "internal/cli:TestServiceAddSealsTheCapabilityAndPrintsUnitLines",
+      "flags": [
+        {
+          "name": "--allow-transient",
+          "test": "internal/cli:TestServiceAddSealsTheCapabilityAndPrintsUnitLines"
+        },
+        {
+          "name": "--format",
+          "test": "internal/cli:TestServiceAddSealsTheCapabilityAndPrintsUnitLines"
+        },
+        {
+          "name": "--scope",
+          "test": "internal/cli:TestServiceAddSealsTheCapabilityAndPrintsUnitLines"
+        },
+        {
+          "name": "--unit",
+          "test": "internal/cli:TestServiceAddSealsTheCapabilityAndPrintsUnitLines"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker service list",
+      "hidden": false,
+      "test": "internal/cli:TestServiceListTextAndJSON",
+      "flags": [
+        {
+          "name": "--json",
+          "test": "internal/cli:TestServiceListTextAndJSON"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker service remove",
+      "hidden": false,
+      "test": "internal/cli:TestServiceRemoveSaysWhatItRevoked",
+      "flags": [
+        {
+          "name": "--unit",
+          "test": "internal/cli:TestServiceRemoveSaysWhatItRevoked"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker status",
+      "hidden": false,
+      "test": "internal/cli:TestBrokerStatus_JSON",
+      "flags": []
+    },
+    {
+      "path": "keylatch broker uninstall",
+      "hidden": false,
+      "test": "internal/cli:TestPurgeAsksAndThenRemoves",
+      "flags": [
+        {
+          "name": "--export",
+          "test": "internal/cli:TestPurgeAsksAndThenRemoves"
+        },
+        {
+          "name": "--purge",
+          "test": "internal/cli:TestPurgeAsksAndThenRemoves"
+        },
+        {
+          "name": "--yes",
+          "test": "internal/cli:TestPurgeAsksAndThenRemoves"
+        }
+      ]
+    },
+    {
+      "path": "keylatch broker upgrade",
+      "hidden": false,
+      "test": "internal/cli:TestBrokerUpgradeWithoutRootInstallsNothingAndRestartsNothing",
+      "flags": []
+    },
+    {
+      "path": "keylatch config",
+      "hidden": false,
+      "test": "internal/cli:TestConfigCmd_SetGetListPersist",
+      "flags": []
+    },
+    {
+      "path": "keylatch config backup",
+      "hidden": false,
+      "test": "internal/cli:TestBackupCmdJSONListsFilesAndCounts",
+      "flags": [
+        {
+          "name": "--json",
+          "test": "internal/cli:TestBackupCmdJSONListsFilesAndCounts"
+        },
+        {
+          "name": "--output",
+          "test": "internal/cli:TestBackupCmdJSONListsFilesAndCounts"
+        }
+      ]
+    },
+    {
+      "path": "keylatch config get",
+      "hidden": false,
+      "test": "internal/cli:TestConfigCmd_SetGetListPersist",
+      "flags": [
+        {
+          "name": "--json",
+          "test": "internal/cli:TestConfigCmd_SetGetListPersist"
+        }
+      ]
+    },
+    {
+      "path": "keylatch config keys",
+      "hidden": false,
+      "test": "internal/cli:TestRewrapUsesAFreshKey",
+      "flags": []
+    },
+    {
+      "path": "keylatch config keys rotate",
+      "hidden": false,
+      "test": "internal/cli:TestRewrapUsesAFreshKey",
+      "flags": [
+        {
+          "name": "--to",
+          "test": "internal/cli:TestRewrapUsesAFreshKey"
+        }
+      ]
+    },
+    {
+      "path": "keylatch config restore",
+      "hidden": false,
+      "test": "internal/cli:TestBackupRestoreRoundTripWithCanaries",
+      "flags": [
+        {
+          "name": "--dry-run",
+          "test": "internal/cli:TestBackupRestoreRoundTripWithCanaries"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestBackupRestoreRoundTripWithCanaries"
+        }
+      ]
+    },
+    {
+      "path": "keylatch config set",
+      "hidden": false,
+      "test": "internal/cli:TestConfigCmd_SetGetListPersist",
+      "flags": [
+        {
+          "name": "--allow-wildcard",
+          "test": "internal/cli:TestConfigCmd_SetGetListPersist"
+        }
+      ]
+    },
+    {
+      "path": "keylatch connection",
+      "hidden": false,
+      "test": "internal/cli:TestConnectionListShowsTheBrokersExpiry",
+      "flags": []
+    },
+    {
+      "path": "keylatch connection add",
+      "hidden": false,
+      "test": "internal/cli:TestConnectionAddExpiryArguments",
+      "flags": [
+        {
+          "name": "--accept-unverified",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--account",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--base-url-env",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--basic",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--class",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--custom",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--env",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--expect",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--expires-at",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--field",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--from-env",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--header",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--host",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--local-only",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--method",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--mode",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--no-test",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--non-interactive",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--path",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--placeholder-min-length",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--placeholder-prefix",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--provider",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--provider-ref",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--query",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--ref",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--replace",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--slot",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--stdin-field",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--test-url",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        },
+        {
+          "name": "--value-stdin",
+          "test": "internal/cli:TestConnectionAddExpiryArguments"
+        }
+      ]
+    },
+    {
+      "path": "keylatch connection list",
+      "hidden": false,
+      "test": "internal/cli:TestConnectionListShowsTheBrokersExpiry",
+      "flags": [
+        {
+          "name": "--json",
+          "test": "internal/cli:TestConnectionListShowsTheBrokersExpiry"
+        }
+      ]
+    },
+    {
+      "path": "keylatch connection remove",
+      "hidden": false,
+      "test": "internal/cli:TestConnectionRemoveDeletesAProvider",
+      "flags": [
+        {
+          "name": "--account",
+          "test": "internal/cli:TestConnectionRemoveDeletesAProvider"
+        },
+        {
+          "name": "--force",
+          "test": "internal/cli:TestConnectionRemoveDeletesAProvider"
+        },
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestConnectionRemoveDeletesAProvider"
+        }
+      ]
+    },
+    {
+      "path": "keylatch connection rollback",
+      "hidden": false,
+      "test": "internal/cli:TestConnectionRollbackRestoresThePreviousVersion",
+      "flags": [
+        {
+          "name": "--force",
+          "test": "internal/cli:TestConnectionRollbackRestoresThePreviousVersion"
+        },
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestConnectionRollbackRestoresThePreviousVersion"
+        }
+      ]
+    },
+    {
+      "path": "keylatch connection show",
+      "hidden": false,
+      "test": "internal/cli:TestConnectionShowMasksTheValueAndNamesTheClass",
+      "flags": []
+    },
+    {
+      "path": "keylatch connection test",
+      "hidden": false,
+      "test": "internal/cli:TestCCValidate_ReportsOverbroadScopeWarnings",
+      "flags": [
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestCCValidate_ReportsOverbroadScopeWarnings"
+        },
+        {
+          "name": "--strict",
+          "test": "internal/cli:TestCCValidate_ReportsOverbroadScopeWarnings"
+        }
+      ]
+    },
+    {
+      "path": "keylatch docker-credential",
+      "hidden": true,
+      "test": "",
+      "flags": []
+    },
+    {
+      "path": "keylatch doctor",
+      "hidden": false,
+      "test": "internal/cli:TestDoctorAgentsReportsEachHarness",
+      "flags": [
+        {
+          "name": "--agent-socket-probe",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--agents",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--category",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--env",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--fix",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--paths",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--quiet",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--redact-paths",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--sandbox",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--verbose",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        },
+        {
+          "name": "--yes",
+          "test": "internal/cli:TestDoctorAgentsReportsEachHarness"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayStatusJSON",
+      "flags": []
+    },
+    {
+      "path": "keylatch gateway apply",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayApply_WritesConfigAndIsIdempotent",
+      "flags": [
+        {
+          "name": "--dry-run",
+          "test": "internal/cli:TestGatewayApply_WritesConfigAndIsIdempotent"
+        },
+        {
+          "name": "--file",
+          "test": "internal/cli:TestGatewayApply_WritesConfigAndIsIdempotent"
+        },
+        {
+          "name": "--no-restart",
+          "test": "internal/cli:TestGatewayApply_WritesConfigAndIsIdempotent"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway down",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayDown_SendsSIGTERM",
+      "flags": [
+        {
+          "name": "--force",
+          "test": "internal/cli:TestGatewayDown_SendsSIGTERM"
+        },
+        {
+          "name": "--service",
+          "test": "internal/cli:TestGatewayDown_SendsSIGTERM"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway egress",
+      "hidden": false,
+      "test": "internal/cli:TestEgressServeAndInspect",
+      "flags": []
+    },
+    {
+      "path": "keylatch gateway egress inspect",
+      "hidden": false,
+      "test": "internal/cli:TestEgressServeAndInspect",
+      "flags": [
+        {
+          "name": "--check",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        },
+        {
+          "name": "--control",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        },
+        {
+          "name": "--policy",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        },
+        {
+          "name": "--resolve",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway egress serve",
+      "hidden": false,
+      "test": "internal/cli:TestEgressServeAndInspect",
+      "flags": [
+        {
+          "name": "--control",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        },
+        {
+          "name": "--listen",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        },
+        {
+          "name": "--policy",
+          "test": "internal/cli:TestEgressServeAndInspect"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway logs",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayLogs",
+      "flags": [
+        {
+          "name": "--follow",
+          "test": "internal/cli:TestGatewayLogs"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway status",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayStatusJSON",
+      "flags": [
+        {
+          "name": "--check-backend",
+          "test": "internal/cli:TestGatewayStatusJSON"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestGatewayStatusJSON"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway token",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone",
+      "flags": []
+    },
+    {
+      "path": "keylatch gateway token create",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone",
+      "flags": [
+        {
+          "name": "--allow",
+          "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone"
+        },
+        {
+          "name": "--max-uses",
+          "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone"
+        },
+        {
+          "name": "--out",
+          "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone"
+        },
+        {
+          "name": "--renewable-for",
+          "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone"
+        },
+        {
+          "name": "--save",
+          "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone"
+        },
+        {
+          "name": "--ttl",
+          "test": "internal/cli:TestGatewayTokenCreate_OutWritesTheTokenAlone"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway token list",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayTokenRevoke_ByFullAccessorAndListedPrefix",
+      "flags": [
+        {
+          "name": "--json",
+          "test": "internal/cli:TestGatewayTokenRevoke_ByFullAccessorAndListedPrefix"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway token revoke",
+      "hidden": false,
+      "test": "internal/cli:TestGatewayTokenRevoke_ByFullAccessorAndListedPrefix",
+      "flags": [
+        {
+          "name": "--all",
+          "test": "internal/cli:TestGatewayTokenRevoke_ByFullAccessorAndListedPrefix"
+        },
+        {
+          "name": "--keep-newest",
+          "test": "internal/cli:TestGatewayTokenRevoke_ByFullAccessorAndListedPrefix"
+        }
+      ]
+    },
+    {
+      "path": "keylatch gateway up",
+      "hidden": false,
+      "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning",
+      "flags": [
+        {
+          "name": "--backend-credential",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--budget-per-day",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--budget-per-hour",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--detach",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--force",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--no-audit",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--port",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--proxy-listen",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--service",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        },
+        {
+          "name": "--unsafe-bind-all",
+          "test": "internal/cli:TestResolveGatewayUpRunning_NotRunning"
+        }
+      ]
+    },
+    {
+      "path": "keylatch git-credential",
+      "hidden": true,
+      "test": "",
+      "flags": []
+    },
+    {
+      "path": "keylatch guard",
+      "hidden": true,
+      "test": "internal/cli:TestGuardHookDeniesWithExitTwoAndJSON",
+      "flags": []
+    },
+    {
+      "path": "keylatch guard hook",
+      "hidden": false,
+      "test": "internal/cli:TestGuardHookDeniesWithExitTwoAndJSON",
+      "flags": [
+        {
+          "name": "--harness",
+          "test": "internal/cli:TestGuardHookDeniesWithExitTwoAndJSON"
+        }
+      ]
+    },
+    {
+      "path": "keylatch guard scan",
+      "hidden": false,
+      "test": "internal/cli:TestScanPassesCleanTextAndFiles",
+      "flags": [
+        {
+          "name": "--redact",
+          "test": "internal/cli:TestScanPassesCleanTextAndFiles"
+        }
+      ]
+    },
+    {
+      "path": "keylatch health",
+      "hidden": true,
+      "test": "internal/cli:TestCheckHealth_Gateway",
+      "flags": [
+        {
+          "name": "--probe-server",
+          "test": "internal/cli:TestCheckHealth_Gateway"
+        }
+      ]
+    },
+    {
+      "path": "keylatch help",
+      "hidden": false,
+      "test": "internal/cli:TestHelpTopicBackends",
+      "flags": []
+    },
+    {
+      "path": "keylatch mcp",
+      "hidden": true,
+      "test": "internal/cli:TestMCPProxyOAuthFlags",
+      "flags": [
+        {
+          "name": "--port",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        },
+        {
+          "name": "--stdio",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        }
+      ]
+    },
+    {
+      "path": "keylatch mcp proxy",
+      "hidden": false,
+      "test": "internal/cli:TestMCPProxyOAuthFlags",
+      "flags": [
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        },
+        {
+          "name": "--oauth",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        },
+        {
+          "name": "--oauth-client-id",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        },
+        {
+          "name": "--oauth-scope",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        },
+        {
+          "name": "--oauth-token-url",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        },
+        {
+          "name": "--url",
+          "test": "internal/cli:TestMCPProxyOAuthFlags"
+        }
+      ]
+    },
+    {
+      "path": "keylatch policy",
+      "hidden": false,
+      "test": "internal/cli:TestPolicyCheckCmd_WithPolicy",
+      "flags": []
+    },
+    {
+      "path": "keylatch policy allow",
+      "hidden": false,
+      "test": "internal/cli:TestAllowCmd_NoFlag",
+      "flags": [
+        {
+          "name": "--approval",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--as",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--capability",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--command",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--cwd",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--max-requests",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--note",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--runtime",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        },
+        {
+          "name": "--ttl",
+          "test": "internal/cli:TestAllowCmd_NoFlag"
+        }
+      ]
+    },
+    {
+      "path": "keylatch policy approvals",
+      "hidden": false,
+      "test": "internal/cli:TestApproveCmd_Success",
+      "flags": [
+        {
+          "name": "--all",
+          "test": "internal/cli:TestApproveCmd_Success"
+        },
+        {
+          "name": "--approve",
+          "test": "internal/cli:TestApproveCmd_Success"
+        },
+        {
+          "name": "--deny",
+          "test": "internal/cli:TestApproveCmd_Success"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestApproveCmd_Success"
+        },
+        {
+          "name": "--reason",
+          "test": "internal/cli:TestApproveCmd_Success"
+        },
+        {
+          "name": "--yes",
+          "test": "internal/cli:TestApproveCmd_Success"
+        }
+      ]
+    },
+    {
+      "path": "keylatch policy check",
+      "hidden": false,
+      "test": "internal/cli:TestPolicyCheckCmd_WithPolicy",
+      "flags": [
+        {
+          "name": "--action",
+          "test": "internal/cli:TestPolicyCheckCmd_WithPolicy"
+        },
+        {
+          "name": "--actor",
+          "test": "internal/cli:TestPolicyCheckCmd_WithPolicy"
+        },
+        {
+          "name": "--as",
+          "test": "internal/cli:TestPolicyCheckCmd_WithPolicy"
+        },
+        {
+          "name": "--capability",
+          "test": "internal/cli:TestPolicyCheckCmd_WithPolicy"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestPolicyCheckCmd_WithPolicy"
+        },
+        {
+          "name": "--runtime",
+          "test": "internal/cli:TestPolicyCheckCmd_WithPolicy"
+        }
+      ]
+    },
+    {
+      "path": "keylatch policy deny",
+      "hidden": false,
+      "test": "internal/cli:TestDenyCmd_Success",
+      "flags": [
+        {
+          "name": "--actor",
+          "test": "internal/cli:TestDenyCmd_Success"
+        },
+        {
+          "name": "--all",
+          "test": "internal/cli:TestDenyCmd_Success"
+        },
+        {
+          "name": "--as",
+          "test": "internal/cli:TestDenyCmd_Success"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestDenyCmd_Success"
+        },
+        {
+          "name": "--yes",
+          "test": "internal/cli:TestDenyCmd_Success"
+        }
+      ]
+    },
+    {
+      "path": "keylatch policy explain",
+      "hidden": false,
+      "test": "internal/cli:TestExplainRun_Text",
+      "flags": [
+        {
+          "name": "--actor",
+          "test": "internal/cli:TestExplainRun_Text"
+        },
+        {
+          "name": "--cwd",
+          "test": "internal/cli:TestExplainRun_Text"
+        },
+        {
+          "name": "--runtime",
+          "test": "internal/cli:TestExplainRun_Text"
+        }
+      ]
+    },
+    {
+      "path": "keylatch policy list",
+      "hidden": false,
+      "test": "internal/cli:TestPolicyListCmd_WithPolicy",
+      "flags": [
+        {
+          "name": "--include-expired",
+          "test": "internal/cli:TestPolicyListCmd_WithPolicy"
+        },
+        {
+          "name": "--include-revoked",
+          "test": "internal/cli:TestPolicyListCmd_WithPolicy"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestPolicyListCmd_WithPolicy"
+        }
+      ]
+    },
+    {
+      "path": "keylatch run",
+      "hidden": false,
+      "test": "internal/cli:TestRun_DryRun_JSON",
+      "flags": [
+        {
+          "name": "--account",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--action",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--agent",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--allow",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--approval-jwt",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--clean-env",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--database",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--db-user",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--dry-run",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--extra",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--include-headers",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--machine-key",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--mode",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--no-daemon-start",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--param",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--permission",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--remote",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--repo",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--runtime",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        },
+        {
+          "name": "--target",
+          "test": "internal/cli:TestRun_DryRun_JSON"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup",
+      "hidden": false,
+      "test": "internal/cli:TestSetupAgents_NonInteractive",
+      "flags": [
+        {
+          "name": "--advanced",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--agents",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--broker",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--config",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--connect",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--force",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--from-env",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--no-daemon-start",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--non-interactive",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--organization-id",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--server",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--stdin-field",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--vault",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        },
+        {
+          "name": "--yes",
+          "test": "internal/cli:TestSetupAgents_NonInteractive"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup agent",
+      "hidden": false,
+      "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings",
+      "flags": [
+        {
+          "name": "--all",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--config-dir",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--diff",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--dry-run",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--force",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--guard",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--mcp",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--mcp-proxy",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--mode",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--namespace",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--project",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--remove",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--rules",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--sandbox",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        },
+        {
+          "name": "--upgrade",
+          "test": "internal/cli:TestCCAgentSetup_ClaudeCodeWritesSettings"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup broker",
+      "hidden": false,
+      "test": "internal/cli:TestSetupBroker_PromptDefaultsToYesOnEveryOS",
+      "flags": [
+        {
+          "name": "--key-file",
+          "test": "internal/cli:TestSetupBroker_PromptDefaultsToYesOnEveryOS"
+        },
+        {
+          "name": "--user",
+          "test": "internal/cli:TestSetupBroker_PromptDefaultsToYesOnEveryOS"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup ci",
+      "hidden": false,
+      "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory",
+      "flags": [
+        {
+          "name": "--audience",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        },
+        {
+          "name": "--config",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        },
+        {
+          "name": "--env-file",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        },
+        {
+          "name": "--force",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        },
+        {
+          "name": "--provider",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        },
+        {
+          "name": "--token-env",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        },
+        {
+          "name": "--write",
+          "test": "internal/cli:TestSetupCIWritesTheWorkflowAndTheSkeletonIntoTheWorkingDirectory"
+        }
+      ]
+    },
+    {
+      "path": "keylatch setup vault",
+      "hidden": false,
+      "test": "internal/cli:TestSetupVault_NonInteractive",
+      "flags": [
+        {
+          "name": "--dry-run",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--field",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--force",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--from-stdin",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--json",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--kek",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--manifest-out",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--map",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--passphrase-stdin",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--plan",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--ref",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--to",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        },
+        {
+          "name": "--ttl",
+          "test": "internal/cli:TestSetupVault_NonInteractive"
+        }
+      ]
+    },
+    {
+      "path": "keylatch ui",
+      "hidden": false,
+      "test": "internal/cli:TestUICmd_Flags",
+      "flags": [
+        {
+          "name": "--demo",
+          "test": "internal/cli:TestUICmd_Flags"
+        },
+        {
+          "name": "--insecure-listen",
+          "test": "internal/cli:TestUICmd_Flags"
+        },
+        {
+          "name": "--listen",
+          "test": "internal/cli:TestUICmd_Flags"
+        },
+        {
+          "name": "--no-open",
+          "test": "internal/cli:TestUICmd_Flags"
+        },
+        {
+          "name": "--port",
+          "test": "internal/cli:TestUICmd_Flags"
+        },
+        {
+          "name": "--scope",
+          "test": "internal/cli:TestUICmd_Flags"
+        },
+        {
+          "name": "--unsafe-bind-all",
+          "test": "internal/cli:TestUICmd_Flags"
+        }
+      ]
+    }
+  ],
+  "manifest": [
+    {
+      "id": "bw",
+      "category": "manager",
+      "status": "supported",
+      "test": "tests/e2e:TestVaultwardenCollections"
+    },
+    {
+      "id": "op",
+      "category": "manager",
+      "status": "supported",
+      "test": "internal/backend/op:TestOPFactory_EnvAsRawFunc"
+    },
+    {
+      "id": "vault",
+      "category": "manager",
+      "status": "supported",
+      "test": "internal/backend/vault:TestLiveCompliance"
+    },
+    {
+      "id": "aws-sm",
+      "category": "manager",
+      "status": "supported",
+      "test": "internal/backend/awssm:TestLiveCompliance"
+    },
+    {
+      "id": "sops",
+      "category": "manager",
+      "status": "supported",
+      "test": "internal/backend/sops:TestDecryptEachFormat"
+    },
+    {
+      "id": "keychain",
+      "category": "manager",
+      "status": "supported",
+      "test": "internal/backend/keychain:TestLiveCompliance"
+    },
+    {
+      "id": "file",
+      "category": "manager",
+      "status": "preview",
+      "test": "internal/backend/file:TestFileFactory_AgeEnvKeyring_RoundTrip"
+    },
+    {
+      "id": "gateway",
+      "category": "runtime",
+      "status": "supported",
+      "test": "internal/gateway:TestHandler_SuccessInjectsCredentialAndStripsInternalHeaders"
+    },
+    {
+      "id": "placeholder",
+      "category": "runtime",
+      "status": "supported",
+      "test": "tests/containment:TestPlaceholderEnvironmentHoldsOnlyPlaceholders"
+    },
+    {
+      "id": "contained",
+      "category": "runtime",
+      "status": "supported",
+      "test": "tests/containment:TestContainedEnvironmentHoldsOnlyAPlaceholder"
+    },
+    {
+      "id": "adapter",
+      "category": "runtime",
+      "status": "supported",
+      "test": "tests/broker:TestPlatformsLinuxAdapter"
+    },
+    {
+      "id": "minted",
+      "category": "runtime",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "linux",
+      "category": "platform",
+      "status": "supported",
+      "test": "tests/broker:TestPlatformsLinuxPlaceholderValueNeverInUserProcesses"
+    },
+    {
+      "id": "macos",
+      "category": "platform",
+      "status": "supported",
+      "test": "tests/broker:TestPlatformsLifecycle"
+    },
+    {
+      "id": "windows",
+      "category": "platform",
+      "status": "supported",
+      "test": "tests/broker:TestPlatformsLifecycle"
+    },
+    {
+      "id": "tauri_desktop",
+      "category": "platform",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "mcp_proxy",
+      "category": "feature",
+      "status": "preview",
+      "test": ""
+    },
+    {
+      "id": "mcp_explain",
+      "category": "feature",
+      "status": "supported",
+      "test": "internal/cli:TestMCPExplainEvaluatesAsAnAgent"
+    },
+    {
+      "id": "agent_sandbox_install",
+      "category": "feature",
+      "status": "preview",
+      "test": ""
+    },
+    {
+      "id": "admin",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "team",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "sso",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "hardware_attestation",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "approval_inbox",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "hosted_telemetry",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "community_loading",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    },
+    {
+      "id": "manager_mutation",
+      "category": "feature",
+      "status": "unavailable",
+      "test": ""
+    }
+  ],
+  "pages": [
+    {
+      "route": "/",
+      "test": "web/src/pages/Dashboard.test.tsx"
+    },
+    {
+      "route": "/agent",
+      "test": "web/src/pages/a11y.test.tsx"
+    },
+    {
+      "route": "/approvals",
+      "test": "web/src/pages/ApprovalInbox.test.tsx"
+    },
+    {
+      "route": "/connections",
+      "test": "web/src/pages/a11y.test.tsx"
+    },
+    {
+      "route": "/diagnostics",
+      "test": "web/src/pages/Diagnostics.test.tsx"
+    },
+    {
+      "route": "/first-run/*",
+      "test": "web/src/pages/wizard/FirstRun.test.tsx"
+    },
+    {
+      "route": "/gateway",
+      "test": "web/src/pages/Gateway.test.tsx"
+    },
+    {
+      "route": "/settings",
+      "test": "web/src/pages/a11y.test.tsx"
+    },
+    {
+      "route": "/tokens",
+      "test": "web/src/pages/Tokens.test.tsx"
+    }
+  ],
+  "installers": [
+    {
+      "name": "Linux release install",
+      "test": "installers/install.test.sh"
+    },
+    {
+      "name": "Homebrew (macOS, Linux)",
+      "test": "release-checks/release-checks.test.sh"
+    },
+    {
+      "name": "Scoop (Windows)",
+      "test": "release-checks/release-checks.test.sh"
+    },
+    {
+      "name": "winget (Windows)",
+      "test": "release-checks/release-checks.test.sh"
+    },
+    {
+      "name": "Docker",
+      "test": "scripts/ci/docker-smoke.sh"
+    },
+    {
+      "name": "deb / rpm",
+      "test": "installers/install.test.sh"
+    }
+  ]
+}

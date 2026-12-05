@@ -103,7 +103,8 @@
         "gateway-service",
         "gateway-apply",
         "performance",
-        "default-state-recommendations"
+        "default-state-recommendations",
+        "release-bar"
       ]
     },
     {
