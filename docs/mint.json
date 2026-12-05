@@ -195,7 +195,6 @@
     { "source": "/architecture/broker", "destination": "/guides/broker" },
     { "source": "/security/sandbox", "destination": "/modes/contained" },
     { "source": "/security/invariants", "destination": "/security" },
-    { "source": "/security/advisory-v0.9.7-unsigned-release", "destination": "/verifying-releases" },
     { "source": "/guides/secure-agent-setup", "destination": "/harnesses/index" },
     { "source": "/guides/broker-macos-windows", "destination": "/guides/broker" },
     { "source": "/guides/service-credentials-systemd", "destination": "/guides/service-credentials" },

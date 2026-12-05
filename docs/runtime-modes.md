@@ -23,11 +23,11 @@ Keylatch has five modes, which decide how a credential reaches a process. The pr
 
 | Mode | Holds |
 |---|---|
-| `gateway` | A gateway URL and a short-lived session token |
-| `placeholder` | Placeholders that are swapped for the real value on the way to the provider's own hosts |
-| `adapter` | A local endpoint or helper; no credential |
-| `minted` | A placeholder for a short-lived, scoped token that `keylatchd` mints and revokes or lets expire |
-| `contained` | Placeholders inside a sandbox; the real value appears only on the wire to the bound hosts |
+| **gateway** | A gateway URL and a short-lived session token |
+| **placeholder** | Placeholders that are swapped for the real value on the way to the provider's own hosts |
+| **adapter** | A local endpoint or helper; no credential |
+| **minted** | A placeholder for a short-lived, scoped token that `keylatchd` mints and revokes or lets expire |
+| **contained** | Placeholders inside a sandbox; the real value appears only on the wire to the bound hosts |
 
 ## How the mode is picked
 

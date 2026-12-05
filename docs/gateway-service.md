@@ -320,7 +320,7 @@ no tokens, keys, secret file paths or vault references:
 ```json
 {
   "schema": 1,
-  "version": "<keylatch version>",
+  "version": "<release version>",
   "listen": "10.0.2.2:7878",
   "allow_source": ["10.0.2.0/24"],
   "allow_any_source": false,
