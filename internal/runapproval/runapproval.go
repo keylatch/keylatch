@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -142,15 +143,23 @@ type Approver struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-func (a *Approver) emit(ctx context.Context, action audit.Action, outcome audit.Outcome, token string, p Plan, reason string) {
+func (a *Approver) emit(ctx context.Context, action audit.Action, outcome audit.Outcome, token string, p Plan, reason string) error {
 	if a.Audit == nil {
-		return
+		return nil
 	}
 	extra := map[string]any{"approval_id": token, "connection": p.Connection, "runtime": p.Runtime, "caller_kind": p.Caller}
 	if reason != "" {
 		extra["reason"] = reason
 	}
-	_ = a.Audit.Emit(ctx, audit.Event{Action: action, Outcome: outcome, Extra: extra})
+	return a.Audit.Emit(ctx, audit.Event{Action: action, Outcome: outcome, Extra: extra})
+}
+
+// note records an event for a request that ends without an approval. The
+// refusal stands whether or not it could be recorded, so a failure is logged.
+func (a *Approver) note(ctx context.Context, action audit.Action, outcome audit.Outcome, token string, p Plan, reason string) {
+	if err := a.emit(ctx, action, outcome, token, p, reason); err != nil {
+		slog.Error("run approval could not record an event in the audit log", "action", string(action), "error", err)
+	}
 }
 
 func realSleep(ctx context.Context, d time.Duration) error {
@@ -187,12 +196,20 @@ func (a *Approver) Approve(ctx context.Context, p Plan, notify func(string)) (st
 	if sleep == nil {
 		sleep = realSleep
 	}
+	// The person is not asked to approve what cannot be recorded.
+	if a.Audit != nil {
+		if err := audit.Ready(a.Audit); err != nil {
+			return "", fmt.Errorf("the audit log cannot record this approval: %w", err)
+		}
+	}
 	hash := p.Hash()
 	ar, err := approval.RequestNewPlan(ctx, a.Dir, "daemon:"+p.Caller, "run:"+p.Runtime, p.Connection, hash, p.Text(), wait)
 	if err != nil {
 		return "", err
 	}
-	a.emit(ctx, audit.ActionApprovalRequested, audit.OutcomeOK, ar.Token, p, "")
+	if err := a.emit(ctx, audit.ActionApprovalRequested, audit.OutcomeOK, ar.Token, p, ""); err != nil {
+		return "", fmt.Errorf("the audit log cannot record this approval: %w", err)
+	}
 	if notify != nil {
 		notify(fmt.Sprintf("keylatch: waiting for approval; run `keylatch policy approvals %s` in your terminal\n", ar.Token))
 	}
@@ -201,30 +218,32 @@ func (a *Approver) Approve(ctx context.Context, p Plan, notify func(string)) (st
 	for {
 		cur, err := approval.Get(ctx, a.Dir, ar.Token)
 		if err != nil {
-			a.emit(ctx, audit.ActionApprovalDenied, audit.OutcomeError, ar.Token, p, "request unreadable")
+			a.note(ctx, audit.ActionApprovalDenied, audit.OutcomeError, ar.Token, p, "request unreadable")
 			return "", fmt.Errorf("read the approval: %w", err)
 		}
 		switch cur.Status {
 		case approval.StatusApproved:
 			if err := approval.Verify(ctx, a.Dir, ar.Token, hash, pub); err != nil {
-				a.emit(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "decision does not verify")
+				a.note(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "decision does not verify")
 				return "", fmt.Errorf("the decision does not verify: %w", err)
 			}
-			a.emit(ctx, audit.ActionApprovalGranted, audit.OutcomeOK, ar.Token, p, "")
+			if err := a.emit(ctx, audit.ActionApprovalGranted, audit.OutcomeOK, ar.Token, p, ""); err != nil {
+				return "", fmt.Errorf("the audit log cannot record this approval: %w", err)
+			}
 			return ar.Token, nil
 		case approval.StatusDenied:
-			a.emit(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "denied")
+			a.note(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "denied")
 			return "", ErrDenied
 		case approval.StatusExpired:
-			a.emit(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "expired")
+			a.note(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "expired")
 			return "", ErrTimeout
 		}
 		if !time.Now().Before(deadline) {
-			a.emit(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "timeout")
+			a.note(ctx, audit.ActionApprovalDenied, audit.OutcomeDenied, ar.Token, p, "timeout")
 			return "", ErrTimeout
 		}
 		if err := sleep(ctx, poll); err != nil {
-			a.emit(ctx, audit.ActionApprovalDenied, audit.OutcomeError, ar.Token, p, "cancelled")
+			a.note(ctx, audit.ActionApprovalDenied, audit.OutcomeError, ar.Token, p, "cancelled")
 			return "", err
 		}
 	}
