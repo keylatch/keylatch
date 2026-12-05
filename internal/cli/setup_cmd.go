@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -459,7 +460,10 @@ func (r *setupRun) observe(id onboarding.StepID) onboarding.Observation {
 	case onboarding.StepVault:
 		return observeVault(r.c)
 	case onboarding.StepConnect:
-		if len(setupConnections(r.c)) > 0 {
+		// A provider named with --connect is done when that one exists; without
+		// the flag any connection means the step is done.
+		have := setupConnections(r.c)
+		if (r.o.connect == "" && len(have) > 0) || slices.Contains(have, r.o.connect) {
 			return onboarding.Observation{Status: onboarding.StatusDone}
 		}
 	case onboarding.StepBroker:

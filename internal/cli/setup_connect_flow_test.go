@@ -29,6 +29,8 @@ func TestSetupConnect_NonInteractive(t *testing.T) {
 		{name: "several stdin fields", args: []string{"--connect", "openrouter", "--stdin-field", "a=1", "--stdin-field", "b=2"}, code: "setup_flag"},
 		{name: "unknown provider", args: []string{"--connect", "no-such-provider", "--from-env"}, code: "provider_unknown"},
 		{name: "verify fails", args: []string{"--connect", "openrouter", "--from-env"}, selfErr: errors.New("exit status 5"), code: "connect_verify_failed"},
+		{name: "another provider is connected", args: []string{"--connect", "openrouter", "--from-env"}, connected: []string{"anthropic"},
+			wantArgs: []string{"connection", "add", "openrouter", "--non-interactive", "--from-env"}},
 		{name: "already connected", args: []string{"--connect", "openrouter", "--from-env"}, connected: []string{"openrouter"}},
 	}
 	for _, tc := range cases {

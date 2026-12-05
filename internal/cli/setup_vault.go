@@ -97,6 +97,8 @@ func bwReady(ctx context.Context, c *cobra.Command) error {
 	cfg := loadCLIConfig(c)
 	cfg.Backend = "bw"
 	dispatch.ClearCached()
+	// The probe must not leave Bitwarden as the selected store for what follows.
+	defer dispatch.ClearCached()
 	b, err := dispatch.Select(ctx, cfg, llmcontext.DefaultLookup)
 	if err != nil {
 		return err

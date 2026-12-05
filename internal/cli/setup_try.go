@@ -84,6 +84,9 @@ func (r *setupRun) stepTry() error {
 	text := r.flow.Text(onboarding.StepTry)
 	conn := r.connection
 	if conn == "" {
+		conn = r.o.connect
+	}
+	if conn == "" {
 		if names := setupConnections(r.c); len(names) > 0 {
 			conn = names[0]
 		}
