@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/keylatch/keylatch/internal/adapter"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -85,11 +86,14 @@ func TestRenewSessionOp(t *testing.T) {
 	require.NotNil(t, run)
 	assert.Zero(t, run.seen.Load())
 
-	got := renewRequest(t, w, Request{Proxy: id, RunID: runID})
+	key := resp.Session.LeaseKey
+	require.NotEmpty(t, key)
+
+	got := renewRequest(t, w, Request{Proxy: id, RunID: runID, LeaseKey: key})
 	require.True(t, got.OK, got.Error)
 	assert.NotZero(t, run.seen.Load(), "a renewal marks the run alive")
 
-	got = renewRequest(t, w, Request{Proxy: "no-such-session", RunID: runID})
+	got = renewRequest(t, w, Request{Proxy: "no-such-session", RunID: runID, LeaseKey: key})
 	assert.False(t, got.OK)
 	assert.Equal(t, CodeNotFound, got.Code)
 	assert.Equal(t, exitcode.Missing, got.ExitCode)
@@ -97,13 +101,63 @@ func TestRenewSessionOp(t *testing.T) {
 	sess, ok := w.srv.cfg.Adapters.Get(id)
 	require.True(t, ok)
 	sess.Close("test")
-	got = renewRequest(t, w, Request{Proxy: id, RunID: runID})
+	got = renewRequest(t, w, Request{Proxy: id, RunID: runID, LeaseKey: key})
 	assert.Equal(t, CodeNotFound, got.Code, "an ended session is not revived")
 }
 
-func TestRenewSessionOpIsNotGated(t *testing.T) {
-	assert.False(t, gated(Request{Op: OpRenewSession}), "renewing is held to the same rules as ending a session")
-	assert.Equal(t, gated(Request{Op: OpEndSession}), gated(Request{Op: OpRenewSession}))
+func TestRenewSessionNeedsTheLeaseKey(t *testing.T) {
+	w := leasedAdapterWorld(t, 5*time.Minute)
+	resp := session(t, w, adapterRequest())
+	require.True(t, resp.OK, resp.Error)
+	id, runID, key := resp.Session.ProxyID, resp.Session.RunID, resp.Session.LeaseKey
+	run := w.srv.runs.get(runID)
+	require.NotNil(t, run)
+
+	for name, req := range map[string]Request{
+		"no key":     {Proxy: id, RunID: runID},
+		"wrong key":  {Proxy: id, RunID: runID, LeaseKey: strings.Repeat("0", len(key))},
+		"id as key":  {Proxy: id, RunID: runID, LeaseKey: id},
+		"short key":  {Proxy: id, RunID: runID, LeaseKey: key[:len(key)-1]},
+		"longer key": {Proxy: id, RunID: runID, LeaseKey: key + "0"},
+	} {
+		got := renewRequest(t, w, req)
+		assert.False(t, got.OK, name)
+		assert.Equal(t, CodeNotFound, got.Code, name)
+		assert.Equal(t, "no such live session", got.Error, name+": a wrong key looks like a missing session")
+	}
+	assert.Zero(t, run.seen.Load(), "a refused renewal does not mark the run alive")
+
+	for _, env := range resp.Session.Env.Set {
+		assert.NotContains(t, env.Value, key, "the child environment never holds the lease key: %s", env.Name)
+	}
+	assert.True(t, renewRequest(t, w, Request{Proxy: id, RunID: runID, LeaseKey: key}).OK)
+}
+
+func TestRenewSessionOpIsGatedLikeTheProxy(t *testing.T) {
+	assert.True(t, gated(Request{Op: OpRenewSession}))
+	assert.Equal(t, gated(Request{Op: OpProxy}), gated(Request{Op: OpRenewSession}))
+	assert.False(t, gated(Request{Op: OpEndSession}), "ending a session stays open")
+}
+
+func TestRenewSessionRefusedWhenTheGateRefuses(t *testing.T) {
+	w := leasedAdapterWorld(t, 5*time.Minute)
+	resp := session(t, w, adapterRequest())
+	require.True(t, resp.OK, resp.Error)
+	req := Request{Proxy: resp.Session.ProxyID, RunID: resp.Session.RunID, LeaseKey: resp.Session.LeaseKey}
+	require.True(t, renewRequest(t, w, req).OK)
+
+	w.srv.cfg.Gate = func(context.Context, callerkind.Result) error { return errors.New("policy is revoked") }
+	got := renewRequest(t, w, req)
+	assert.False(t, got.OK)
+	assert.Equal(t, CodeRefused, got.Code, "a broken policy lets the lease lapse")
+}
+
+func TestLeaseSecondsRoundsUp(t *testing.T) {
+	assert.Equal(t, 0, leaseSeconds(0))
+	assert.Equal(t, 1, leaseSeconds(time.Millisecond))
+	assert.Equal(t, 1, leaseSeconds(time.Second))
+	assert.Equal(t, 2, leaseSeconds(1001*time.Millisecond))
+	assert.Equal(t, 300, leaseSeconds(5*time.Minute))
 }
 
 func TestFixedSessionReportsNoLease(t *testing.T) {
@@ -122,10 +176,12 @@ func TestClientRenewSession(t *testing.T) {
 	c, err := NewClient(lookupOf(map[string]string{"KEYLATCH_SOCKET": sock}))
 	require.NoError(t, err)
 	c.SetRun(resp.Session.RunID)
-	require.NoError(t, c.RenewSession(resp.Session.ProxyID))
-	assert.ErrorIs(t, c.RenewSession("no-such-session"), ErrSessionEnded)
+	key := resp.Session.LeaseKey
+	require.NoError(t, c.RenewSession(resp.Session.ProxyID, key))
+	assert.ErrorIs(t, c.RenewSession("no-such-session", key), ErrSessionEnded)
+	assert.ErrorIs(t, c.RenewSession(resp.Session.ProxyID, "wrong"), ErrSessionEnded, "the session id alone cannot renew")
 	require.NoError(t, c.EndSession(resp.Session.ProxyID))
-	assert.ErrorIs(t, c.RenewSession(resp.Session.ProxyID), ErrSessionEnded)
+	assert.ErrorIs(t, c.RenewSession(resp.Session.ProxyID, key), ErrSessionEnded)
 }
 
 // serveWorld listens for the world's server on a socket and returns its path.
@@ -150,7 +206,7 @@ func serveWorld(t *testing.T, w *containedWorld) string {
 func TestKeepLeasedRenewsUntilStopped(t *testing.T) {
 	var calls atomic.Int32
 	ticked := make(chan struct{}, 64)
-	stop := keepLeased(func() error {
+	stop := keepLeased(func(context.Context) error {
 		calls.Add(1)
 		select {
 		case ticked <- struct{}{}:
@@ -176,7 +232,7 @@ func TestKeepLeasedSurvivesTransientErrors(t *testing.T) {
 	var calls atomic.Int32
 	var lost atomic.Bool
 	ticked := make(chan struct{}, 64)
-	stop := keepLeased(func() error {
+	stop := keepLeased(func(context.Context) error {
 		n := calls.Add(1)
 		select {
 		case ticked <- struct{}{}:
@@ -201,7 +257,7 @@ func TestKeepLeasedSurvivesTransientErrors(t *testing.T) {
 func TestKeepLeasedReportsALostSessionOnceAndStops(t *testing.T) {
 	var calls atomic.Int32
 	lost := make(chan struct{}, 4)
-	stop := keepLeased(func() error { calls.Add(1); return fmt.Errorf("renew: %w", ErrSessionEnded) }, 30*time.Millisecond, func() { lost <- struct{}{} })
+	stop := keepLeased(func(context.Context) error { calls.Add(1); return fmt.Errorf("renew: %w", ErrSessionEnded) }, 30*time.Millisecond, func() { lost <- struct{}{} })
 	defer stop()
 	select {
 	case <-lost:
@@ -213,8 +269,42 @@ func TestKeepLeasedReportsALostSessionOnceAndStops(t *testing.T) {
 	assert.Len(t, lost, 0)
 }
 
+func TestKeepLeasedGivesEachRenewalADeadline(t *testing.T) {
+	var calls atomic.Int32
+	reached := make(chan error, 8)
+	stop := keepLeased(func(ctx context.Context) error {
+		calls.Add(1)
+		<-ctx.Done() // a daemon that never answers
+		reached <- ctx.Err()
+		return ctx.Err()
+	}, 3*time.Second, nil)
+	defer stop()
+	select {
+	case err := <-reached:
+		assert.ErrorIs(t, err, context.DeadlineExceeded, "the hung renewal was cut off by its own deadline")
+	case <-time.After(5 * time.Second):
+		t.Fatal("a hung renewal was never cut off")
+	}
+}
+
+func TestKeepLeasedStopDuringARenewalStaysQuiet(t *testing.T) {
+	inFlight := make(chan struct{})
+	release := make(chan struct{})
+	var lost atomic.Bool
+	stop := keepLeased(func(context.Context) error {
+		close(inFlight)
+		<-release
+		return ErrSessionEnded
+	}, 30*time.Millisecond, func() { lost.Store(true) })
+	<-inFlight
+	go func() { time.Sleep(20 * time.Millisecond); close(release) }()
+	stop()
+	time.Sleep(100 * time.Millisecond)
+	assert.False(t, lost.Load(), "a renewal that ends after stop does not report the session as ended")
+}
+
 func TestKeepLeasedWithoutALeaseDoesNothing(t *testing.T) {
-	stop := keepLeased(func() error { t.Error("renewed without a lease"); return nil }, 0, nil)
+	stop := keepLeased(func(context.Context) error { t.Error("renewed without a lease"); return nil }, 0, nil)
 	time.Sleep(20 * time.Millisecond)
 	stop()
 }
@@ -255,7 +345,16 @@ func TestStartCredentialEndpointGCP(t *testing.T) {
 	require.Equal(t, 200, resp.StatusCode)
 	assert.Contains(t, string(body), "klph_placeholder-token")
 
+	cfg := vars["CLOUDSDK_CONFIG"]
+	require.NotEmpty(t, cfg, "gcloud and Google ADC are pointed away from the user's own configuration")
+	entries, err := os.ReadDir(cfg)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "the configuration directory is empty")
+	assert.Equal(t, filepath.Dir(file), filepath.Dir(cfg), "it lives in the run's directory")
+
 	cleanup()
+	_, err = os.Stat(cfg)
+	assert.True(t, os.IsNotExist(err), "the configuration directory goes with the run")
 	_, err = os.Stat(file)
 	assert.True(t, os.IsNotExist(err), "the token file is removed")
 	_, err = os.Stat(filepath.Dir(file))
@@ -272,12 +371,21 @@ func TestStartCredentialEndpointAzure(t *testing.T) {
 		Protocol: EndpointAppServiceIdentity, Field: "access_token", Token: "klph_placeholder-token", Resource: "https://management.azure.com/",
 	})
 	require.NoError(t, err)
-	defer cleanup()
 	vars := map[string]string{}
 	for _, e := range env {
 		vars[e.Name] = e.Value
 	}
-	require.Len(t, vars, 2)
+	require.Len(t, vars, 3)
+	cfg := vars["AZURE_CONFIG_DIR"]
+	require.NotEmpty(t, cfg, "the Azure CLI is pointed away from the user's own sign-in")
+	entries, err := os.ReadDir(cfg)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+	defer func() {
+		cleanup()
+		_, err := os.Stat(cfg)
+		assert.True(t, os.IsNotExist(err), "the directory goes with the run")
+	}()
 	assert.True(t, strings.HasPrefix(vars["IDENTITY_ENDPOINT"], "http://127.0.0.1:"))
 	assert.NotEmpty(t, vars["IDENTITY_HEADER"])
 	assert.NotContains(t, vars["IDENTITY_ENDPOINT"]+vars["IDENTITY_HEADER"], "placeholder-token")

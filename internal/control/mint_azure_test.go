@@ -195,6 +195,8 @@ func TestAzureResourceOutsideTheTableBindsToItsAPIHosts(t *testing.T) {
 	_, err = run.get(azureBoundURL)
 	assert.Error(t, err, "the table's hosts do not apply once the policy names its own")
 	assert.Equal(t, 1, f.count(audit.ActionEgressDenied, map[string]any{"reason": "not_bound"}))
+	assert.Equal(t, 1, f.count(audit.ActionRunDecided, map[string]any{"connection": "azure", "hosts": []string{"api.contoso.example.com"}}),
+		"the decision records the policy's hosts, not the template's: "+f.auditJSON())
 }
 
 func TestAzureRunIsRefusedByPolicy(t *testing.T) {

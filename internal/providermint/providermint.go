@@ -101,6 +101,10 @@ type Request struct {
 	Endpoints   Endpoints
 	// Now replaces the clock of a Session. Only tests set it.
 	Now func() time.Time
+	// Policy reloads the configuration from the trusted source Config came
+	// from. A Session calls it before every mint, so a policy changed or
+	// withdrawn since Open takes effect; nil keeps Config.
+	Policy func() (config.Config, error)
 }
 
 // Secret is one minted credential. It holds values in memory only.

@@ -252,7 +252,7 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 	case OpEndSession:
 		_ = writeFrame(conn, s.endSession(kind, req.Proxy))
 	case OpRenewSession:
-		_ = writeFrame(conn, s.renewSession(kind, req.Proxy, req.RunID))
+		_ = writeFrame(conn, s.renewSession(kind, req.Proxy, req.LeaseKey, req.RunID))
 	case OpCredential:
 		_ = writeFrame(conn, s.credential(kind, req.Proxy, req.Credential))
 	default:
@@ -286,7 +286,7 @@ func gated(req Request) bool {
 	switch req.Op {
 	case OpExec:
 		return RouteOf(req.Verb, req.Args) == RouteValue || req.Verb == "run"
-	case OpRunSession, OpContained, OpGateway, OpProxy, OpCredential:
+	case OpRunSession, OpContained, OpGateway, OpProxy, OpRenewSession, OpCredential:
 		return true
 	}
 	return false
@@ -309,8 +309,9 @@ func (s *Server) validTicket(raw string, p Peer) bool {
 }
 
 // runSession answers a session request. When it issues a gateway token it
-// sets *revoke to the function that revokes it.
-func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revoke *func()) Response {
+// sets *revoke to the function that revokes it, and when it opens a placeholder
+// session it sets *hosts to the hosts the session is bound to.
+func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revoke *func(), hosts *[]string) Response {
 	resp := Response{Kind: kind, Code: CodeBadRequest, ExitCode: exitcode.UserError}
 	if rr == nil || rr.Connection == "" || len(rr.Command) == 0 {
 		resp.Error = "a connection and a command are required"
@@ -340,7 +341,7 @@ func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revo
 	switch mode {
 	case runtime.RuntimeGateway:
 	case runtime.RuntimePlaceholder:
-		return s.placeholderSession(ctx, kind, rr)
+		return s.placeholderSession(ctx, kind, rr, hosts)
 	case runtime.RuntimeAdapter:
 		return s.adapterSession(ctx, kind, rr)
 	case runtime.RuntimeContained:
@@ -452,7 +453,7 @@ func (s *Server) selectRuntime(ctx context.Context, rr *RunRequest) runtime.Runt
 	return runtime.Select(tmpl, runtime.Served{Placeholder: s.cfg.Placeholders != nil, Adapter: s.cfg.Adapters != nil})
 }
 
-func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunRequest) Response {
+func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunRequest, hosts *[]string) Response {
 	resp := Response{Kind: kind, Code: CodeBadRequest, ExitCode: exitcode.UserError}
 	if s.cfg.Placeholders == nil {
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.RuntimeNotAvailable
@@ -498,6 +499,9 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		resp.Error = fmt.Sprintf("could not open a placeholder session: %v", err)
 		return resp
 	}
+	if b, ok := tmpl.Binding(); ok && hosts != nil {
+		*hosts = slices.Clone(b.Hosts)
+	}
 	env := runner.PlaceholderSessionEnv(tmpl, sess.Placeholders(), "http://"+runner.GatewayAddrPlaceholder)
 	env.Set = append(env.Set, runner.GitCredentialEnv(tmpl, sess.ID())...)
 	env.Set = append(env.Set, runner.DockerCredentialEnv(tmpl, sess.ID())...)
@@ -511,7 +515,8 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		ProxyID:      sess.ID(),
 		CAPEM:        string(sess.CAPEM()),
 		CAVars:       runner.CABundleVars,
-		LeaseSeconds: int(sess.Lease().Seconds()),
+		LeaseSeconds: leaseSeconds(sess.Lease()),
+		LeaseKey:     sess.LeaseKey(),
 
 		CredentialEndpoint: credentialEndpoint(cred, sess.Placeholders()),
 	}}
@@ -635,17 +640,19 @@ func (s *Server) endSession(kind Kind, id string) Response {
 }
 
 // renewSession extends the lease of the placeholder or adapter session id and
-// marks the run as alive. A session that is gone, suspended or past its lease
-// is not revived; the client learns it from the refusal.
-func (s *Server) renewSession(kind Kind, id, runID string) Response {
+// marks the run as alive. The lease key is the proof that the caller is the
+// client that started the run, not the child, which holds the session id. A
+// session that is gone, suspended or past its lease, or a key that is wrong,
+// gets the same refusal.
+func (s *Server) renewSession(kind Kind, id, leaseKey, runID string) Response {
 	live := false
 	if s.cfg.Placeholders != nil {
-		if sess, ok := s.cfg.Placeholders.Get(id); ok {
+		if sess, ok := s.cfg.Placeholders.Get(id); ok && placeholder.LeaseKeyMatches(sess.LeaseKey(), leaseKey) {
 			live = sess.Renew()
 		}
 	}
 	if !live && s.cfg.Adapters != nil {
-		if sess, ok := s.cfg.Adapters.Get(id); ok {
+		if sess, ok := s.cfg.Adapters.Get(id); ok && placeholder.LeaseKeyMatches(sess.LeaseKey(), leaseKey) {
 			live = sess.Renew()
 		}
 	}

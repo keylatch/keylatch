@@ -165,7 +165,10 @@ func assertErr(t *testing.T, err error, want string) {
 }
 
 func TestAPIHostsValidation(t *testing.T) {
-	bad := []string{"com", "*.com", "*", "*.co.uk", "10.0.0.1", "10.0.0.1:8443", "[::1]", "[::1]:443", "https://api.example.com", "*.*.example.com"}
+	bad := []string{"com", "*.com", "*", "*.co.uk", "10.0.0.1", "10.0.0.1:8443", "[::1]", "[::1]:443", "https://api.example.com", "*.*.example.com",
+		"*.azurewebsites.net", "*.github.io", "*.s3.amazonaws.com", "github.io", "intranet", "*.intranet", "localhost", "localhost:443", "app.localhost", "*.localhost",
+		"printer.local", "db.internal", "*.internal", "router.home.arpa", "home.arpa", "127.1", "2130706433", "0x7f000001", "a.0x7f.example.com", "api.123.example.com", "api.example.com:8443", "api.example.com:80", "localhost.",
+	}
 	for _, h := range bad {
 		t.Run(h, func(t *testing.T) {
 			_, _, err := mint.CheckOAuth(&config.OAuthMintPolicy{TokenEndpoint: "https://idp.example.com/token", Scopes: []string{"a"}, APIHosts: []string{h}}, mint.CallerService, nil)
@@ -175,7 +178,7 @@ func TestAPIHostsValidation(t *testing.T) {
 			assert.ErrorIs(t, err, mint.ErrInvalidProviderPolicy)
 		})
 	}
-	good := []string{"api.example.com", "*.api.example.com", "api.example.com:8443"}
+	good := []string{"api.example.com", "*.api.example.com", "api.example.com:443", "myapp.azurewebsites.net", "myorg.github.io", "bucket.s3.amazonaws.com", "api.x1.example.com"}
 	_, _, err := mint.CheckOAuth(&config.OAuthMintPolicy{TokenEndpoint: "https://idp.example.com/token", Scopes: []string{"a"}, APIHosts: good}, mint.CallerService, nil)
 	require.NoError(t, err)
 	_, err = mint.CheckAzure(&config.AzureMintPolicy{Resource: "https://vault.azure.net", APIHosts: good}, mint.CallerService, "")

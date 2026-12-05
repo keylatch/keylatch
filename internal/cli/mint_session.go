@@ -58,6 +58,6 @@ func (p *ProviderSessions) Open(ctx context.Context, tmpl registry.ConnectionTem
 	}
 	return providermint.Open(ctx, providermint.Request{
 		Store: p.store, Template: tmpl, Config: cfg, Connection: connection, Namespace: "default",
-		Caller: caller, Audit: p.audit,
+		Caller: caller, Audit: p.audit, Policy: operatorConfig,
 	})
 }

@@ -229,7 +229,7 @@ func startMintedDaemon(t *testing.T, spec mintedSpec) *mintedFixture {
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f.env = map[string]string{"KEYLATCH_CONFIG_DIR": dir + "/state", "KEYLATCH_SOCKET": dir + "/s/k.sock"}
 	startServer(t, f.env, Config{
-		Env: lookupOf(f.env), Binary: "/bin/true", Placeholders: f.mgr,
+		Env: lookupOf(f.env), Binary: "/bin/true", Placeholders: f.mgr, Audit: f.audit,
 		// The wire request carries no provider scope, so the opener reads one from
 		// the request's permissions to let a test ask for more than the policy
 		// allows. The daemon's own opener passes none and mints the policy's.

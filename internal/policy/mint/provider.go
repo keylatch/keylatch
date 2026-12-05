@@ -11,6 +11,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/registry"
+	"golang.org/x/net/publicsuffix"
 )
 
 // MaxProviderTTL is the longest max_ttl an Azure or OAuth policy may set: the
@@ -210,22 +211,67 @@ func OAuthAPIHosts(p *config.OAuthMintPolicy) ([]string, error) {
 	return slices.Clone(p.APIHosts), nil
 }
 
-// validateAPIHosts refuses a host list that could send a token to a registry
-// suffix, a bare wildcard or an IP address.
+// validateAPIHosts refuses a host list that could send a token to somewhere
+// other than a named service on the public internet: a wildcard over a public
+// suffix (ICANN or private, such as github.io or azurewebsites.net), a bare or
+// single-label name, an IP address in any numeric spelling, a local or
+// internal name, or any port other than 443.
 func validateAPIHosts(kind string, hosts []string) error {
 	for _, h := range hosts {
 		if err := registry.ValidateHostPattern(h); err != nil {
 			return invalid(kind, "api_hosts: %v", err)
 		}
 		host := strings.ToLower(strings.TrimSpace(h))
-		if sh, _, err := net.SplitHostPort(host); err == nil {
+		if sh, port, err := net.SplitHostPort(host); err == nil {
+			if port != "443" {
+				return invalid(kind, "api_hosts: %q names port %s; only 443 takes a token", h, port)
+			}
 			host = sh
 		}
 		if net.ParseIP(strings.Trim(host, "[]")) != nil {
 			return invalid(kind, "api_hosts: %q is an IP address; name a DNS host", h)
 		}
+		base, wildcard := strings.CutPrefix(strings.TrimSuffix(host, "."), "*.")
+		if !strings.Contains(base, ".") {
+			return invalid(kind, "api_hosts: %q is a single-label name; name a full DNS host", h)
+		}
+		if base == "localhost" || base == "home.arpa" || slices.ContainsFunc([]string{".localhost", ".local", ".internal", ".home.arpa"}, func(s string) bool { return strings.HasSuffix(base, s) }) {
+			return invalid(kind, "api_hosts: %q is a local or internal name", h)
+		}
+		for _, label := range strings.Split(base, ".") {
+			if numericLabel(label) {
+				return invalid(kind, "api_hosts: %q has a numeric label, which some resolvers read as an IP address", h)
+			}
+		}
+		if suffix, _ := publicsuffix.PublicSuffix(base); suffix == base {
+			if wildcard {
+				return invalid(kind, "api_hosts: %q covers every tenant of the public suffix %q; name one host", h, base)
+			}
+			return invalid(kind, "api_hosts: %q is a public suffix", h)
+		}
 	}
 	return nil
+}
+
+// numericLabel reports whether a DNS label is all digits or 0x-prefixed hex,
+// the spellings of an IPv4 address that inet_aton accepts.
+func numericLabel(label string) bool {
+	if label == "" {
+		return false
+	}
+	digits, hex := label, false
+	if rest, ok := strings.CutPrefix(label, "0x"); ok {
+		digits, hex = rest, true
+	}
+	if hex && digits == "" {
+		return true
+	}
+	for _, r := range digits {
+		if !(r >= '0' && r <= '9' || hex && (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 func withinScopes(allowed, requested []string) ([]string, error) {

@@ -48,6 +48,7 @@ func (s *Server) adapterSession(ctx context.Context, kind Kind, rr *RunRequest) 
 		Runtime:      string(runtime.RuntimeAdapter),
 		Env:          runner.DatabaseAdapterEnv(tmpl, sess.User(), rr.Database, sess.Token()),
 		ProxyID:      sess.ID(),
-		LeaseSeconds: int(sess.Lease().Seconds()),
+		LeaseSeconds: leaseSeconds(sess.Lease()),
+		LeaseKey:     sess.LeaseKey(),
 	}}
 }

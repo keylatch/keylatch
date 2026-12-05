@@ -352,3 +352,37 @@ func TestRenewLeavesAFixedSessionAlone(t *testing.T) {
 	require.True(t, s.Renew())
 	assert.LessOrEqual(t, s.TTL(), defaultTTL)
 }
+
+func TestAdapterLeaseKeyIsPrivateToTheClient(t *testing.T) {
+	m, _ := newManager(t, nil)
+	a, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	b, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	assert.Len(t, a.LeaseKey(), 32)
+	assert.NotEqual(t, a.LeaseKey(), b.LeaseKey())
+	assert.NotEqual(t, a.ID(), a.LeaseKey())
+	assert.NotContains(t, a.Token(), a.LeaseKey())
+}
+
+func TestAdapterAuditCarriesAnHMACOfTheSessionID(t *testing.T) {
+	m, ev := newManager(t, nil)
+	s, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	s.report("bad_token")
+	s.Close("revoked")
+
+	want := placeholder.AuditID(m.auditKey, s.ID())
+	require.NotEqual(t, s.ID(), want)
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	require.GreaterOrEqual(t, len(ev.list), 3)
+	for _, e := range ev.list {
+		assert.Equal(t, want, e.Extra["session_id_hmac"])
+		assert.NotContains(t, e.Extra, "session_id")
+		for _, v := range e.Extra {
+			assert.NotEqual(t, s.ID(), v, "the raw id is a handle on the session")
+			assert.NotEqual(t, s.LeaseKey(), v)
+		}
+	}
+}

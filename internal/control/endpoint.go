@@ -13,7 +13,10 @@ import (
 // startCredentialEndpoint serves the session's credential endpoint on a
 // loopback port for the life of the child and returns the environment that
 // points the child's SDKs at it. The endpoint hands out the placeholder, never
-// a real value. cleanup stops the endpoint and removes the token file.
+// a real value. The child's cloud CLI configuration directory is an empty
+// directory of the run, so a credential the user's own login left behind is not
+// found beside the placeholder. cleanup stops the endpoint and removes the
+// run's directory.
 func startCredentialEndpoint(ctx context.Context, ep *CredentialEndpoint) (env []runner.EnvAssign, cleanup func(), err error) {
 	switch ep.Protocol {
 	case EndpointGCEMetadata:
@@ -23,12 +26,38 @@ func startCredentialEndpoint(ctx context.Context, ep *CredentialEndpoint) (env [
 		if err != nil {
 			return nil, nil, fmt.Errorf("start the credential endpoint: %w", err)
 		}
+		dir, cleanup, err := runDir(srv.Close, "azure-config")
+		if err != nil {
+			return nil, nil, err
+		}
 		return []runner.EnvAssign{
 			{Name: "IDENTITY_ENDPOINT", Value: srv.IdentityEndpoint()},
 			{Name: "IDENTITY_HEADER", Value: srv.IdentityHeader()},
-		}, srv.Close, nil
+			{Name: "AZURE_CONFIG_DIR", Value: dir},
+		}, cleanup, nil
 	}
 	return nil, nil, fmt.Errorf("the daemon asked for a credential endpoint of type %q, which this keylatch does not serve; update keylatch", ep.Protocol)
+}
+
+// runDir creates a temporary directory holding an empty subdirectory named
+// sub, and returns the subdirectory. The cleanup it returns runs stop and then
+// removes the whole directory; when creating it fails, stop runs at once.
+func runDir(stop func(), sub string) (string, func(), error) {
+	root, err := os.MkdirTemp("", "keylatch-run-")
+	if err != nil {
+		stop()
+		return "", nil, fmt.Errorf("create run directory: %w", err)
+	}
+	cleanup := func() {
+		stop()
+		_ = os.RemoveAll(root)
+	}
+	dir := filepath.Join(root, sub)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("create run directory: %w", err)
+	}
+	return dir, cleanup, nil
 }
 
 func startGCEMetadata(ctx context.Context, ep *CredentialEndpoint) ([]runner.EnvAssign, func(), error) {
@@ -36,16 +65,11 @@ func startGCEMetadata(ctx context.Context, ep *CredentialEndpoint) ([]runner.Env
 	if err != nil {
 		return nil, nil, fmt.Errorf("start the credential endpoint: %w", err)
 	}
-	dir, err := os.MkdirTemp("", "keylatch-token-")
+	config, cleanup, err := runDir(srv.Close, "gcloud-config")
 	if err != nil {
-		srv.Close()
-		return nil, nil, fmt.Errorf("create token file directory: %w", err)
+		return nil, nil, err
 	}
-	cleanup := func() {
-		srv.Close()
-		_ = os.RemoveAll(dir)
-	}
-	file := filepath.Join(dir, "access-token")
+	file := filepath.Join(filepath.Dir(config), "access-token")
 	if err := os.WriteFile(file, []byte(ep.Token), 0o600); err != nil {
 		cleanup()
 		return nil, nil, fmt.Errorf("write token file: %w", err)
@@ -54,5 +78,6 @@ func startGCEMetadata(ctx context.Context, ep *CredentialEndpoint) ([]runner.Env
 		{Name: "GCE_METADATA_HOST", Value: srv.MetadataHost()},
 		{Name: "GCE_METADATA_IP", Value: srv.Addr()},
 		{Name: "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", Value: file},
+		{Name: "CLOUDSDK_CONFIG", Value: config},
 	}, cleanup, nil
 }

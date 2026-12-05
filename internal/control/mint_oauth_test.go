@@ -111,6 +111,8 @@ func TestOAuthMintsOnceWithThePoliciesScopes(t *testing.T) {
 		"provider": "oauth-refresh", "scope": "scope=calendar.readonly,drive.readonly", "caller_kind": "human",
 	}), f.auditJSON())
 	requireNoneOf(t, map[string]string{"audit": f.auditJSON()}, st.token(1), oauthRefreshToken, oauthClientSecret)
+	assert.Equal(t, 1, f.count(audit.ActionRunDecided, map[string]any{"connection": "oauth-refresh", "hosts": []string{"api.example.com"}}),
+		"the decision records the hosts the session is bound to: "+f.auditJSON())
 }
 
 func TestOAuthChildHoldsOnlyThePlaceholder(t *testing.T) {

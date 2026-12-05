@@ -80,6 +80,8 @@ type OpenRequest struct {
 type Manager struct {
 	cfg Config
 
+	auditKey []byte
+
 	mu       sync.Mutex
 	sessions map[string]*Session
 }
@@ -102,12 +104,18 @@ func NewManager(cfg Config) (*Manager, error) {
 		}
 		cfg.Lease = min(cfg.Lease, cfg.MaxLifetime)
 	}
-	return &Manager{cfg: cfg, sessions: map[string]*Session{}}, nil
+	key, err := placeholder.NewAuditKey()
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{cfg: cfg, auditKey: key, sessions: map[string]*Session{}}, nil
 }
 
 // Session is one child's database access.
 type Session struct {
 	id         string
+	leaseKey   string
+	auditID    string
 	connection string
 	kind       registry.AdapterKind
 	token      string
@@ -162,13 +170,17 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	leaseKey, err := placeholder.NewLeaseKey()
+	if err != nil {
+		return nil, err
+	}
 	tokenBody, err := randomString(20)
 	if err != nil {
 		return nil, err
 	}
 
 	s := &Session{
-		id: id, connection: req.Template.Provider, kind: ad.Kind, token: TokenPrefix + tokenBody,
+		id: id, leaseKey: leaseKey, auditID: placeholder.AuditID(m.auditKey, id), connection: req.Template.Provider, kind: ad.Kind, token: TokenPrefix + tokenBody,
 		target: target, user: user, database: req.Database, cfg: m.cfg, onEnd: m.forget,
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
@@ -278,6 +290,10 @@ func (s *Session) TTL() time.Duration {
 // with a fixed lifetime.
 func (s *Session) Lease() time.Duration { return s.cfg.Lease }
 
+// LeaseKey is the secret a client presents to renew the session. The child
+// never holds it.
+func (s *Session) LeaseKey() string { return s.leaseKey }
+
 // Renew extends a leased session to a full lease from now, never past its
 // ceiling. It reports whether the session is still live; a closed or expired
 // session is not revived. A session with a fixed lifetime is left as it is.
@@ -356,7 +372,7 @@ func (s *Session) emit(reason string) error { return s.emitExtra(reason, nil) }
 
 func (s *Session) emitExtra(reason string, extra map[string]any) error {
 	ev := audit.Event{Action: audit.ActionAdapterConnection, Outcome: audit.OutcomeOK, Timestamp: time.Now().UTC(), Extra: map[string]any{
-		"provider": s.connection, "adapter": string(s.kind), "host": s.target, "reason": reason, "session_id_hmac": s.id,
+		"provider": s.connection, "adapter": string(s.kind), "host": s.target, "reason": reason, "session_id_hmac": s.auditID,
 	}}
 	for k, v := range extra {
 		ev.Extra[k] = v

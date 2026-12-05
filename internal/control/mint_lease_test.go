@@ -51,7 +51,7 @@ func TestMintedLeaseEndsOneLeaseAfterRenewalsStop(t *testing.T) {
 	id := run.sess.ProxyID
 
 	lost := make(chan struct{}, 1)
-	stopRenewing := run.c.KeepLeased(id, time.Duration(run.sess.LeaseSeconds)*time.Second, func() { lost <- struct{}{} })
+	stopRenewing := run.c.KeepLeased(id, run.sess.LeaseKey, time.Duration(run.sess.LeaseSeconds)*time.Second, func() { lost <- struct{}{} })
 	defer stopRenewing()
 
 	time.Sleep(3*leaseSpan + 200*time.Millisecond)
@@ -75,10 +75,27 @@ func TestMintedLeaseEndsOneLeaseAfterRenewalsStop(t *testing.T) {
 	assert.Error(t, err, "the credential is closed with the session")
 	assert.Equal(t, 1, st.issued())
 
-	assert.ErrorIs(t, run.c.RenewSession(id), ErrSessionEnded, "a lapsed session is not revived")
+	assert.ErrorIs(t, run.c.RenewSession(id, run.sess.LeaseKey), ErrSessionEnded, "a lapsed session is not revived")
 	fresh, stop := f.proxiedClient(t, f.connect(t), run.sess)
 	defer stop()
 	_, err = doRequest(fresh, http.MethodGet, gcpBoundURL, "", "")
 	assert.Error(t, err)
 	assert.Len(t, f.api.seen(), 1, "nothing reached the upstream after the lease ended")
+}
+
+// The session id reaches the child through credential-helper environments; the
+// lease key never does, so a child that outlives its client cannot keep the
+// session alive.
+func TestMintedSessionIDAloneCannotRenew(t *testing.T) {
+	f, _ := startGCPDaemon(t, withLease)
+	run := f.startRun(t, "gcp")
+	id, key := run.sess.ProxyID, run.sess.LeaseKey
+	require.Len(t, key, 32)
+	for _, e := range run.sess.Env.Set {
+		assert.NotContains(t, e.Value, key, "the child environment must not carry the lease key: %s", e.Name)
+	}
+
+	assert.ErrorIs(t, run.c.RenewSession(id, ""), ErrSessionEnded)
+	assert.ErrorIs(t, run.c.RenewSession(id, id), ErrSessionEnded)
+	assert.NoError(t, run.c.RenewSession(id, key))
 }

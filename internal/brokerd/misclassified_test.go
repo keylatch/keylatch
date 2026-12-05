@@ -654,7 +654,7 @@ func controlOps() map[control.Op]controlCase {
 			if resp := controlRequest(t, p, peer, control.Request{Op: control.OpRenewSession, Proxy: "none"}); resp.OK || resp.Code != control.CodeNotFound {
 				t.Errorf("renewing an unknown session: %+v", resp)
 			}
-		}, noAuthority: "extends the lease of a session by an unguessable id the caller must already hold; it never revives an ended session"},
+		}},
 		control.OpRunExit: {run: func(t *testing.T, h *harness, p *partition, peer control.Peer) {
 			controlRequest(t, p, peer, control.Request{Op: control.OpRunExit, RunID: "none"})
 		}, noAuthority: "reports an exit status for a run id the caller must already hold; an unknown id changes nothing"},

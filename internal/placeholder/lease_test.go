@@ -1,11 +1,14 @@
 package placeholder
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/keylatch/keylatch/internal/audit"
 )
 
 func leased(t *testing.T, lease, ceiling time.Duration) (*Manager, *Session) {
@@ -116,4 +119,92 @@ func TestSessionCAIsValidThroughTheCeiling(t *testing.T) {
 
 	h := newHarness(t)
 	assert.True(t, h.sess.ca.cert.NotAfter.Before(time.Now().Add(maxTTL+time.Hour)), "a fixed session keeps its short CA")
+}
+
+func TestLeaseKeyIsRandomAndCheckedInConstantTime(t *testing.T) {
+	_, a := leased(t, time.Hour, 0)
+	_, b := leased(t, time.Hour, 0)
+	assert.Len(t, a.LeaseKey(), 32, "128 bits, hex encoded")
+	assert.NotEqual(t, a.LeaseKey(), b.LeaseKey())
+	assert.NotEqual(t, a.ID(), a.LeaseKey())
+	assert.True(t, LeaseKeyMatches(a.LeaseKey(), a.LeaseKey()))
+	assert.False(t, LeaseKeyMatches(a.LeaseKey(), b.LeaseKey()))
+	assert.False(t, LeaseKeyMatches(a.LeaseKey(), a.ID()))
+	assert.False(t, LeaseKeyMatches(a.LeaseKey(), ""))
+	assert.False(t, LeaseKeyMatches("", ""), "an empty key never matches")
+	for _, v := range a.Placeholders() {
+		assert.NotContains(t, v, a.LeaseKey())
+	}
+}
+
+func TestRenewStartsTheUseBudgetAgain(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *OpenRequest) { c.MaxUses = 2; c.Lease = time.Hour })
+	c := h.client(false)
+	hdr := func() map[string]string { return map[string]string{"Authorization": "Bearer " + h.placeholder()} }
+	status := func() int {
+		resp, _ := h.do(c, "GET", "https://api.stripe.com/a", nil, hdr())
+		return resp.StatusCode
+	}
+	assert.Equal(t, http.StatusOK, status())
+	assert.Equal(t, http.StatusOK, status())
+	assert.Equal(t, http.StatusTooManyRequests, status(), "the budget of a renewal window is spent")
+
+	require.True(t, h.sess.Renew())
+	assert.Equal(t, http.StatusOK, status(), "a renewal starts a new window")
+	assert.Equal(t, http.StatusOK, status())
+	assert.Equal(t, http.StatusTooManyRequests, status())
+}
+
+func TestRenewKeepsTheManagerWideLimit(t *testing.T) {
+	m, err := NewManager(Config{Resolver: &staticResolver{}, Audit: &memAudit{}, Lease: time.Hour, MaxSubstitutions: 2, MaxUses: 100})
+	require.NoError(t, err)
+	t.Cleanup(m.Close)
+	sess, err := m.Open(OpenRequest{Template: stripeTemplate()})
+	require.NoError(t, err)
+	e := sess.entries
+	require.NoError(t, sess.consume(e))
+	require.NoError(t, sess.consume(e))
+	require.True(t, sess.Renew())
+	assert.ErrorIs(t, sess.consume(e), errExhausted, "renewing does not reset the manager-wide count")
+}
+
+func TestFixedSessionUseCountIsNotResetByRenew(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *OpenRequest) { c.MaxUses = 1 })
+	require.NoError(t, h.sess.consume(h.sess.entries))
+	require.True(t, h.sess.Renew())
+	assert.ErrorIs(t, h.sess.consume(h.sess.entries), errExhausted)
+}
+
+func TestAuditNeverCarriesTheSessionID(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *OpenRequest) { c.Lease = time.Hour })
+	c := h.client(false)
+	h.do(c, "GET", "https://api.stripe.com/a", nil, map[string]string{"Authorization": "Bearer " + h.placeholder()})
+	h.do(c, "GET", "https://api.stripe.com/a", nil, map[string]string{"X-Leak": h.placeholder()})
+	h.sess.Close("test")
+
+	dump := h.audit.dump()
+	assert.NotContains(t, dump, h.sess.ID(), "the raw id is a handle on the session")
+	assert.NotContains(t, dump, h.sess.LeaseKey())
+
+	want := AuditID(h.mgr.auditKey, h.sess.ID())
+	assert.NotEqual(t, h.sess.ID(), want)
+	var seen int
+	for _, action := range []audit.Action{audit.ActionProxySession, audit.ActionPlaceholderMisuse} {
+		for _, ev := range h.audit.actions(action) {
+			assert.Equal(t, want, ev.Extra["session_id_hmac"], string(action))
+			seen++
+		}
+	}
+	assert.GreaterOrEqual(t, seen, 3, "opened, misuse and closed events correlate")
+	assert.NotContains(t, h.sess.ca.cert.Subject.CommonName, h.sess.ID()[:8], "the CA the child holds does not name the session")
+}
+
+func TestAuditIDDependsOnTheManagerKey(t *testing.T) {
+	k1, err := NewAuditKey()
+	require.NoError(t, err)
+	k2, err := NewAuditKey()
+	require.NoError(t, err)
+	assert.Equal(t, AuditID(k1, "id"), AuditID(k1, "id"))
+	assert.NotEqual(t, AuditID(k1, "id"), AuditID(k2, "id"))
+	assert.NotEqual(t, AuditID(k1, "id"), AuditID(k1, "other"))
 }

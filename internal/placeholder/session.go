@@ -85,6 +85,8 @@ type entry struct {
 // Session is one child's placeholders, CA and proxy.
 type Session struct {
 	id                 string
+	leaseKey           string
+	auditID            string
 	connection         string
 	template           registry.ConnectionTemplate
 	binding            registry.Binding
@@ -121,7 +123,8 @@ type Session struct {
 type Manager struct {
 	cfg Config
 	// subs counts substituting requests of every session, for MaxSubstitutions.
-	subs atomic.Int64
+	subs     atomic.Int64
+	auditKey []byte
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -149,7 +152,11 @@ func NewManager(cfg Config) (*Manager, error) {
 	if cfg.MaxUses <= 0 {
 		cfg.MaxUses = defaultMaxUses
 	}
-	return &Manager{cfg: cfg, sessions: map[string]*Session{}}, nil
+	key, err := NewAuditKey()
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{cfg: cfg, auditKey: key, sessions: map[string]*Session{}}, nil
 }
 
 // Open creates a session for the template's bindings.
@@ -163,6 +170,10 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		return nil, err
 	}
 	id, err := randomID()
+	if err != nil {
+		return nil, err
+	}
+	leaseKey, err := NewLeaseKey()
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +206,8 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if m.cfg.Lease > 0 {
 		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
 	}
-	ca, err := newSessionCA(id, hosts, lifetime)
+	auditID := AuditID(m.auditKey, id)
+	ca, err := newSessionCA(auditID, hosts, lifetime)
 	if err != nil {
 		return nil, err
 	}
@@ -217,6 +229,8 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		observe:            req.Observe,
 		decoyed:            redactor.NewMatcher(stringsToBytes(decoys.Values)...),
 		id:                 id,
+		leaseKey:           leaseKey,
+		auditID:            auditID,
 		connection:         req.Template.Provider,
 		template:           req.Template,
 		binding:            b,
@@ -237,7 +251,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		requirePlaceholder: req.RequirePlaceholder,
 	}
 	if err := s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": id,
+		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": s.auditID,
 	}}); err != nil {
 		return nil, fmt.Errorf("placeholder: audit log: %w", err)
 	}
@@ -301,10 +315,14 @@ func (s *Session) TTL() time.Duration {
 // with a fixed lifetime.
 func (s *Session) Lease() time.Duration { return s.cfg.Lease }
 
+// LeaseKey is the secret a client presents to renew the session. The child
+// never holds it.
+func (s *Session) LeaseKey() string { return s.leaseKey }
+
 // Renew extends a leased session to a full lease from now, never past its
-// ceiling. It reports whether the session is still live; a closed, suspended
-// or expired session is not revived. A session with a fixed lifetime is left
-// as it is.
+// ceiling, and starts the per-placeholder use count again. It reports whether
+// the session is still live; a closed, suspended or expired session is not
+// revived. A session with a fixed lifetime is left as it is.
 func (s *Session) Renew() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -314,6 +332,9 @@ func (s *Session) Renew() bool {
 	}
 	if s.cfg.Lease <= 0 {
 		return true
+	}
+	for _, e := range s.entries {
+		e.uses = 0
 	}
 	if next := minTime(now.Add(s.cfg.Lease), s.ceiling); next.After(s.expires) {
 		s.expires = next
@@ -413,7 +434,7 @@ func (s *Session) Close(reason string) {
 		s.onClose(s)
 	}
 	_ = s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"provider": s.connection, "reason": reason, "substitutions": subs, "session_id_hmac": s.id,
+		"provider": s.connection, "reason": reason, "substitutions": subs, "session_id_hmac": s.auditID,
 	}})
 }
 

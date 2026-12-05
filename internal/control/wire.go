@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
@@ -106,7 +107,7 @@ const (
 	// OpEndSession revokes a placeholder session.
 	OpEndSession Op = "end_session"
 	// OpRenewSession extends the lease of a placeholder or adapter session
-	// while the run that holds it is alive. A session whose client stops
+	// while the run that holds it is alive. It needs the session's lease key. A session whose client stops
 	// renewing ends when its lease runs out.
 	OpRenewSession Op = "renew_session"
 	// OpCredential asks for the placeholder a git credential helper returns.
@@ -144,6 +145,9 @@ type Request struct {
 	// belongs to, and Exit is the status OpRunExit reports.
 	RunID string `json:"run_id,omitempty"`
 	Exit  int    `json:"exit,omitempty"`
+	// LeaseKey is the secret an OpRenewSession request proves it may renew the
+	// session with; the daemon returns it as Session.LeaseKey.
+	LeaseKey string `json:"lease_key,omitempty"`
 }
 
 // Chunk carries client input to an executing verb or contained run: stdin
@@ -245,6 +249,10 @@ type Session struct {
 	// as the child runs; zero means the session has a fixed lifetime of
 	// TTLSeconds.
 	LeaseSeconds int `json:"lease_seconds,omitempty"`
+	// LeaseKey is the secret that renews the session. The client keeps it to
+	// itself and never puts it in the child's environment, so a child that
+	// outlives its client cannot keep the session alive.
+	LeaseKey string `json:"lease_key,omitempty"`
 	// CredentialEndpoint asks the client to serve a loopback token endpoint
 	// to the child for SDKs that discover credentials through one. The
 	// endpoint serves the placeholder of Field, never a real value.
@@ -353,4 +361,13 @@ func decodeFrame(line []byte, v any) error {
 		return fmt.Errorf("control: malformed frame: %w", err)
 	}
 	return nil
+}
+
+// leaseSeconds is a lease in whole seconds, rounded up so a lease shorter than
+// a second is still renewed.
+func leaseSeconds(d time.Duration) int {
+	if d <= 0 {
+		return 0
+	}
+	return int((d + time.Second - 1) / time.Second)
 }

@@ -3,7 +3,9 @@ package providermint_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,13 +38,32 @@ func (c *countingStore) Get(ctx context.Context, path string) ([]byte, backend.M
 type tokenServer struct {
 	url    string
 	mints  atomic.Int32
+	calls  atomic.Int32
 	expire int
+	// mode makes the endpoint fail (tokenFail) or hang until the caller gives up.
+	mode atomic.Int32
 }
+
+const (
+	tokenOK int32 = iota
+	tokenFail
+	tokenHang
+)
 
 func newTokenServer(t *testing.T, expiresIn int) *tokenServer {
 	t.Helper()
 	ts := &tokenServer{expire: expiresIn}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ts.calls.Add(1)
+		switch ts.mode.Load() {
+		case tokenFail:
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		case tokenHang:
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+			return
+		}
 		n := ts.mints.Add(1)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": fmt.Sprintf("real-oauth-token-%d", n), "expires_in": ts.expire, "scope": "drive.readonly calendar.readonly",
@@ -207,7 +228,10 @@ func TestSessionAfterCloseErrors(t *testing.T) {
 func TestSessionAuditFailureDropsTheToken(t *testing.T) {
 	ts := newTokenServer(t, 3599)
 	em := &recorder{}
-	s, err := providermint.Open(context.Background(), oauthRequest(t, ts, em))
+	now := time.Now()
+	r := oauthRequest(t, ts, em)
+	r.Now = func() time.Time { return now }
+	s, err := providermint.Open(context.Background(), r)
 	require.NoError(t, err)
 	defer s.Close()
 
@@ -218,6 +242,7 @@ func TestSessionAuditFailureDropsTheToken(t *testing.T) {
 	assert.EqualValues(t, 1, ts.mints.Load())
 
 	em.fail = false
+	now = now.Add(time.Minute)
 	v, err = s.Value(context.Background(), "access_token")
 	require.NoError(t, err)
 	assert.Equal(t, "real-oauth-token-2", string(v), "the first token was not kept")
@@ -358,4 +383,157 @@ func TestSessionAzureMintsForThePolicysResource(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, v)
 	assert.Equal(t, "api://vault-reader/.default", form.Get("scope"))
+}
+
+func TestSessionKeepsTheOldTokenWhenAReMintFails(t *testing.T) {
+	ts := newTokenServer(t, 3599)
+	em := &recorder{}
+	now := time.Now()
+	r := oauthRequest(t, ts, em)
+	r.Now = func() time.Time { return now }
+	s, err := providermint.Open(context.Background(), r)
+	require.NoError(t, err)
+	defer s.Close()
+	v, err := s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	assert.Equal(t, "real-oauth-token-1", string(v))
+
+	ts.mode.Store(tokenFail)
+	now = now.Add(58*time.Minute + 30*time.Second)
+	v, err = s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	assert.Equal(t, "real-oauth-token-1", string(v), "the old token is still valid")
+	calls := ts.calls.Load()
+
+	_, err = s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	assert.Equal(t, calls, ts.calls.Load(), "a failed mint is remembered for a few seconds")
+
+	now = now.Add(10 * time.Second)
+	ts.mode.Store(tokenOK)
+	v, err = s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	assert.Equal(t, "real-oauth-token-2", string(v))
+
+	ts.mode.Store(tokenFail)
+	now = now.Add(time.Minute)
+	v, err = s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	assert.Equal(t, "real-oauth-token-2", string(v), "the old token has seconds left")
+	now = now.Add(10 * time.Minute)
+	_, err = s.Value(context.Background(), "access_token")
+	require.Error(t, err, "the old token expired")
+}
+
+func TestSessionRemembersAFailedMint(t *testing.T) {
+	ts := newTokenServer(t, 3599)
+	ts.mode.Store(tokenFail)
+	em := &recorder{}
+	now := time.Now()
+	r := oauthRequest(t, ts, em)
+	r.Now = func() time.Time { return now }
+	s, err := providermint.Open(context.Background(), r)
+	require.NoError(t, err)
+	defer s.Close()
+
+	for range 5 {
+		_, err = s.Value(context.Background(), "access_token")
+		require.Error(t, err)
+	}
+	assert.EqualValues(t, 1, ts.calls.Load())
+	assert.Len(t, em.events, 1, "one audit line, not one per request")
+
+	now = now.Add(6 * time.Second)
+	ts.mode.Store(tokenOK)
+	v, err := s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	assert.Equal(t, "real-oauth-token-1", string(v))
+}
+
+func TestSessionCloseDoesNotWaitOnAHungMint(t *testing.T) {
+	ts := newTokenServer(t, 3599)
+	ts.mode.Store(tokenHang)
+	s, err := providermint.Open(context.Background(), oauthRequest(t, ts, &recorder{}))
+	require.NoError(t, err)
+
+	errc := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := s.Value(context.Background(), "access_token"); errc <- err }()
+	}
+	require.Eventually(t, func() bool { return ts.calls.Load() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	closed := make(chan struct{})
+	go func() { s.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited on the mint")
+	}
+	for range 2 {
+		select {
+		case err := <-errc:
+			require.Error(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("Value waited on the mint")
+		}
+	}
+	assert.EqualValues(t, 1, ts.calls.Load(), "concurrent callers share one mint")
+}
+
+func TestSessionChecksThePolicyAtEveryMint(t *testing.T) {
+	ts := newTokenServer(t, 3599)
+	em := &recorder{}
+	now := time.Now()
+	r := oauthRequest(t, ts, em)
+	r.Now = func() time.Time { return now }
+	loaded := r.Config
+	var loadErr error
+	r.Policy = func() (config.Config, error) { return loaded, loadErr }
+	s, err := providermint.Open(context.Background(), r)
+	require.NoError(t, err)
+	defer s.Close()
+
+	_, err = s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+
+	now = now.Add(59 * time.Minute)
+	loaded = config.Config{}
+	_, err = s.Value(context.Background(), "access_token")
+	require.ErrorIs(t, err, mint.ErrDenied)
+	assert.EqualValues(t, 1, ts.mints.Load(), "a refused policy does not mint")
+	assert.Equal(t, []string{"ok:", "denied:policy_denied"}, em.reasons())
+	assert.NotContains(t, fmt.Sprint(em.events[1].Extra), "real-oauth-token")
+
+	now = now.Add(10 * time.Second)
+	loaded = r.Config
+	loadErr = errors.New("unreadable")
+	_, err = s.Value(context.Background(), "access_token")
+	require.ErrorIs(t, err, mint.ErrDenied)
+	assert.EqualValues(t, 1, ts.mints.Load())
+
+	now = now.Add(10 * time.Second)
+	loadErr = nil
+	narrowed := oauthSessionPolicy(ts.url)
+	narrowed.OAuth.Callers = []string{string(mint.CallerHuman)}
+	loaded = policyConfig(narrowed)
+	_, err = s.Value(context.Background(), "access_token")
+	require.ErrorIs(t, err, mint.ErrDenied, "the caller no longer qualifies")
+}
+
+func TestSessionReleasesOnlyWhatWasMinted(t *testing.T) {
+	ts := newTokenServer(t, 3599)
+	em := &recorder{}
+	s, err := providermint.Open(context.Background(), oauthRequest(t, ts, em))
+	require.NoError(t, err)
+	s.Close()
+	assert.Empty(t, em.events, "no token, nothing to release")
+
+	s, err = providermint.Open(context.Background(), oauthRequest(t, ts, em))
+	require.NoError(t, err)
+	_, err = s.Value(context.Background(), "access_token")
+	require.NoError(t, err)
+	em.fail = true
+	s.Close()
+	em.fail = false
+	assert.Equal(t, []string{"ok:"}, em.reasons(), "a failed release audit is logged, not fatal")
 }

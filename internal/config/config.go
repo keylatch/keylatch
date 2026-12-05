@@ -218,8 +218,10 @@ type AzureMintPolicy struct {
 	// a token that outlives the limit is refused. Zero means 3600.
 	MaxTTL int `json:"max_ttl,omitempty"`
 	// APIHosts are the hosts a placeholder session may send the token to
-	// (host[:port], a leading "*." allowed). Without it the hosts follow from
-	// Resource when it is a known Azure service; any other resource needs it.
+	// (host[:443], a leading "*." allowed; no IP, local or single-label names,
+	// no wildcard over a public suffix). For a known public-cloud Resource it
+	// may only narrow that service's hosts, and without it they are all of
+	// them; any other resource needs it.
 	APIHosts []string `json:"api_hosts,omitempty"`
 }
 
@@ -235,8 +237,9 @@ type OAuthMintPolicy struct {
 	// provider picks the lifetime, so a longer token is refused. Zero means 3600.
 	MaxTTL int `json:"max_ttl,omitempty"`
 	// APIHosts are the hosts a placeholder session may send the token to
-	// (host[:port], a leading "*." allowed). A placeholder session needs at
-	// least one.
+	// (host[:443], a leading "*." allowed; no IP, local or single-label names,
+	// no wildcard over a public suffix). A placeholder session needs at least
+	// one.
 	APIHosts []string `json:"api_hosts,omitempty"`
 }
 

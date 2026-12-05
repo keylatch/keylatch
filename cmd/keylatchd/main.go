@@ -43,6 +43,7 @@ import (
 	"github.com/keylatch/keylatch/internal/gatewayctl"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/sidecar/events"
@@ -307,7 +308,7 @@ any agent sandbox.`,
 				cfg.Mint = mintCred
 			}
 			cfg.Custom = cli.CustomTemplates(env)
-			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter, Lease: sessionLease}); err != nil {
+			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter, Lease: placeholder.DefaultRunLease}); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: protocol adapters unavailable: %v\n", err)
 			} else {
 				defer mgr.Close()

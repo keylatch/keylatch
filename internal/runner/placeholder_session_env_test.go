@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,8 +28,15 @@ func TestPlaceholderRunDropsAmbientCloudCredentials(t *testing.T) {
 		provider string
 		ambient  []string
 	}{
-		{"gcp", []string{"GOOGLE_APPLICATION_CREDENTIALS", "GCE_METADATA_HOST", "GCE_METADATA_IP", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "GOOGLE_OAUTH_ACCESS_TOKEN"}},
-		{"azure", []string{"IDENTITY_ENDPOINT", "IDENTITY_HEADER"}},
+		{"gcp", []string{
+			"GOOGLE_APPLICATION_CREDENTIALS", "GCE_METADATA_HOST", "GCE_METADATA_IP", "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "GOOGLE_OAUTH_ACCESS_TOKEN",
+			"CLOUDSDK_AUTH_ACCESS_TOKEN", "CLOUDSDK_CORE_ACCOUNT", "CLOUDSDK_CONFIG",
+		}},
+		{"azure", []string{
+			"IDENTITY_ENDPOINT", "IDENTITY_HEADER", "AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_CLIENT_SECRET",
+			"AZURE_CLIENT_CERTIFICATE_PATH", "AZURE_CLIENT_CERTIFICATE_PASSWORD", "AZURE_USERNAME", "AZURE_PASSWORD",
+			"AZURE_FEDERATED_TOKEN_FILE", "AZURE_AUTHORITY_HOST",
+		}},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
 			tmpl, err := registry.Get(tc.provider)
@@ -60,4 +68,33 @@ func TestPlaceholderRunLeavesOtherProvidersEnvAlone(t *testing.T) {
 	assert.NotContains(t, env.Strip, "GOOGLE_APPLICATION_CREDENTIALS")
 	assert.NotContains(t, env.Strip, "IDENTITY_ENDPOINT")
 	assert.Contains(t, env.Strip, "OAUTH_ACCESS_TOKEN")
+}
+
+func withFoldedEnvNames(t *testing.T, fold bool) {
+	t.Helper()
+	old := foldEnvNames
+	foldEnvNames = fold
+	t.Cleanup(func() { foldEnvNames = old })
+}
+
+func TestEnvNamesAreCaseInsensitiveWhereTheSystemIs(t *testing.T) {
+	tmpl, err := registry.Get("azure")
+	require.NoError(t, err)
+	env := PlaceholderSessionEnv(tmpl, map[string]string{"access_token": "p"}, "http://127.0.0.1:1")
+	env.Set = append(env.Set, EnvAssign{"AZURE_CONFIG_DIR", "/run/empty"})
+	base := []string{"Azure_Client_Secret=ambient", "azure_config_dir=/home/me/.azure", "Https_Proxy=http://corp", "KEEP_ME=1"}
+
+	withFoldedEnvNames(t, true)
+	got := env.Apply(base, false, nil)
+	joined := strings.Join(got, "\n")
+	assert.NotContains(t, joined, "ambient", "a differently cased name is still stripped")
+	assert.NotContains(t, joined, "corp")
+	assert.NotContains(t, joined, "/home/me/.azure", "the set value replaces a differently cased entry instead of sitting beside it")
+	assert.Equal(t, 1, strings.Count(strings.ToUpper(joined), "AZURE_CONFIG_DIR="))
+	assert.Contains(t, got, "AZURE_CONFIG_DIR=/run/empty")
+	assert.Contains(t, got, "KEEP_ME=1")
+
+	withFoldedEnvNames(t, false)
+	got = env.Apply(base, false, nil)
+	assert.Contains(t, got, "Azure_Client_Secret=ambient", "names are case-sensitive here")
 }

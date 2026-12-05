@@ -295,7 +295,7 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 	}
 	defer stop()
 	if sess.ProxyID != "" && sess.LeaseSeconds > 0 {
-		stopRenewing := c.KeepLeased(sess.ProxyID, time.Duration(sess.LeaseSeconds)*time.Second, func() {
+		stopRenewing := c.KeepLeased(sess.ProxyID, sess.LeaseKey, time.Duration(sess.LeaseSeconds)*time.Second, func() {
 			fmt.Fprintln(streams.ErrOut, "keylatch run: the daemon ended this session; the command can no longer use its credentials")
 		})
 		defer stopRenewing()

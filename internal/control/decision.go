@@ -205,7 +205,8 @@ func (t *runTable) add(r *runState) (expired []*runState) {
 // that cannot be recorded is refused.
 func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRequest) Response {
 	var revoke func()
-	resp := s.runSession(ctx, res.Kind, rr, &revoke)
+	var bound []string
+	resp := s.runSession(ctx, res.Kind, rr, &revoke, &bound)
 	d := decision{op: string(OpRunSession), res: res, child: childInCaller}
 	if rr != nil {
 		d.connection, d.argv, d.cwd, d.runtime = rr.Connection, rr.Command, rr.CWD, runtime.RuntimeMode(rr.Runtime)
@@ -223,6 +224,8 @@ func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRe
 		d.runtime = runtime.RuntimeMode(resp.Session.Runtime)
 		if d.runtime == runtime.RuntimeAdapter {
 			d.hosts = []string{rr.Target}
+		} else if len(bound) > 0 {
+			d.hosts = bound
 		}
 		d.runID = newRunID()
 		resp.Session.RunID = d.runID

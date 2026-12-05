@@ -66,6 +66,12 @@ A run's session lasts as long as the run. `keylatch run` renews it every few min
 command runs. If `keylatch run` dies, the daemon ends the session within five minutes of the last
 renewal. A session never lasts longer than seven days.
 
+Only `keylatch run` can renew its session. The renewal needs a secret that stays with `keylatch run`
+and is never put in the command's environment, so a command that outlives `keylatch run` cannot
+keep its own session alive. Renewing is refused while the connection's policy is broken or revoked,
+and the session then ends at the end of its lease. Each renewal also starts the session's request
+budget again, so a long run is not cut off after a fixed number of requests.
+
 ### What the command gets
 
 | Provider | The command gets | Token goes to |
@@ -77,9 +83,14 @@ renewal. A session never lasts longer than seven days.
 
 For Google Cloud and Azure, `keylatch run` also starts a loopback endpoint for the length of the
 run. It answers the SDK's token request with the placeholder, never the real token. For Google
-Cloud it writes the placeholder to a private file that `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` names. The
-environment variables that would point an SDK at other credentials, such as
-`GOOGLE_APPLICATION_CREDENTIALS`, are removed from the command's environment.
+Cloud it writes the placeholder to a private file that `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` names, and
+it sets `CLOUDSDK_CONFIG` to an empty directory of the run, so `gcloud` and Google application
+default credentials do not pick up your own `~/.config/gcloud` login. For Azure it sets
+`AZURE_CONFIG_DIR` to an empty directory of the run for the same reason. The directories are removed
+when the run ends. The environment variables that would point an SDK at other credentials, such as
+`GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` or
+`AZURE_FEDERATED_TOKEN_FILE`, are removed from the command's environment; on Windows the names are
+matched without regard to case.
 
 Which SDKs and tools pick these variables up is only partly proven. The tests prove that Keylatch
 sets them, that the loopback endpoint answers the metadata and managed-identity requests with the

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -222,9 +221,9 @@ func sdkBaseURLVar(tmpl registry.ConnectionTemplate) (string, bool) {
 
 // appendOrReplace sets key=value in env, replacing an existing entry if present.
 func appendOrReplace(env []string, key, value string) []string {
-	prefix := key + "="
+	prefix := envNameKey(key) + "="
 	for i, e := range env {
-		if strings.HasPrefix(e, prefix) {
+		if len(e) >= len(prefix) && envNameKey(e[:len(prefix)]) == prefix {
 			env[i] = key + "=" + value
 			return env
 		}

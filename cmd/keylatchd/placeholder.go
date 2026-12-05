@@ -63,7 +63,7 @@ func newPlaceholders(env llmcontext.Lookup) (*placeholder.Manager, control.MintF
 		cfg = loaded
 	}
 	em := audit.AsEmitter(logger)
-	mgr, err := placeholder.NewManager(placeholder.Config{Resolver: vaultResolver{cfg: cfg, env: env, log: em}, Audit: em, Lease: sessionLease})
+	mgr, err := placeholder.NewManager(placeholder.Config{Resolver: vaultResolver{cfg: cfg, env: env, log: em}, Audit: em, Lease: placeholder.DefaultRunLease})
 	if err != nil {
 		closeLog()
 		return nil, nil, nil, err
