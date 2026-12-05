@@ -18,19 +18,19 @@ Local and development builds have no release number, so they match any version a
 
 ## Files from a newer keylatch
 
-`config.json` and policy files carry a `schema_version`. A file without one reads as the current version, so existing files keep loading.
+`config.json` carries a `version`, and policy files carry a `schema_version`. A file without a version reads as the current one, so existing files keep loading.
 
-If a file has a higher `schema_version` than your keylatch reads, keylatch stops and names both versions:
+If a file has a higher version than your keylatch reads, keylatch stops and names both versions. It reads the version before anything else, so a file from a newer keylatch is reported as newer even when it has fields your version does not know:
 
 ```text
-config schema_version 2 was written by a newer keylatch than this one (it reads schema_version 1): upgrade keylatch to read this config
+config version 2 was written by a newer keylatch than this one (it reads version 1): upgrade keylatch to read this config
 ```
 
-Keylatch does not reset or overwrite that file. Upgrade keylatch, or restore the file from a backup made by this version.
+Keylatch does not reset, back up over or overwrite that file. Upgrade keylatch, or restore the file from a backup made by this version.
 
 ## When the versions do not match
 
-Every request carries the CLI's protocol and product version. A server that does not accept it answers with the versions on both sides, and the CLI turns that into one sentence.
+Every request carries the CLI's protocol and product version, and every reply from `keylatchd` names the server's. A server that does not accept a request answers with the versions on both sides, and the CLI turns that into one sentence.
 
 The broker is older than the CLI:
 
@@ -53,6 +53,18 @@ keylatchd is 0.1.2 and this CLI is 0.2.0: restart keylatchd so it runs the same 
 ```
 
 When keylatchd runs as a service, restart the service instead. If keylatchd is newer than the CLI, upgrade the CLI.
+
+A CLI from before versions were sent, such as 0.9.x, sends no version at all. A released broker or keylatchd refuses it and says to upgrade keylatch:
+
+```text
+the system broker is 0.1.2 and this CLI is older and does not report its version: upgrade keylatch so the CLI matches it
+```
+
+The other way round, a released CLI that gets a reply from keylatchd with no version in it knows keylatchd is older and says to restart or upgrade it.
+
+Local and development builds are exempt: they accept requests with no version and match any version. A version that is neither a release number nor a development marker counts as a mismatch.
+
+The version a client sends is what the client says about itself. It tells a server which protocol to expect. It is a compatibility signal, not a security control: who may do what is decided by the server's own checks, never by the version.
 
 ## Upgrading
 

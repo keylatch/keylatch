@@ -33,13 +33,13 @@ prints the resolved locations.
 
 ## Schema version
 
-`schema_version` says which layout the file uses. This release reads and writes `1`. A file without it reads as the current version, and the `version` key that earlier 0.x releases wrote still loads. A file with a higher `schema_version` was written by a newer keylatch: keylatch refuses it and tells you to upgrade, and does not reset it. See [Compatibility](compatibility.md).
+`version` is the config file's schema version. This release reads and writes `1`. A file without it reads as the current version. A file with a higher `version` was written by a newer keylatch: keylatch refuses it, tells you to upgrade, and leaves the file as it is, even when the file has fields this release does not know. See [Compatibility](compatibility.md).
 
 ## Example configuration
 
 ```json
 {
-  "schema_version": 1,
+  "version": 1,
   "backend": "op",
   "audit": {
     "enabled": true,
