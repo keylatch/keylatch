@@ -15,11 +15,9 @@ fn main() {
     // Required by Tauri — must be called first. The window's start page may call exactly these
     // app commands; each is also listed as a permission in capabilities/keylatch-default.json.
     // A new command belongs in this list, so it is never reachable without a permission.
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["sidecar_status", "sidecar_retry"]),
-        ),
-    )
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&["sidecar_status", "sidecar_retry"]),
+    ))
     .expect("build.rs: tauri build failed");
 
     // Locate the redaction patterns JSON relative to the workspace root.
@@ -32,10 +30,7 @@ fn main() {
         .join("redaction-patterns.json");
 
     // Invalidate the build if the patterns file changes.
-    println!(
-        "cargo:rerun-if-changed={}",
-        patterns_path.display()
-    );
+    println!("cargo:rerun-if-changed={}", patterns_path.display());
 
     // Read and parse the JSON array of pattern strings.
     let json = fs::read_to_string(&patterns_path).unwrap_or_else(|e| {
@@ -75,11 +70,6 @@ fn main() {
         entries.join("\n")
     );
 
-    fs::write(&out_path, content).unwrap_or_else(|e| {
-        panic!(
-            "build.rs: failed to write {}: {}",
-            out_path.display(),
-            e
-        )
-    });
+    fs::write(&out_path, content)
+        .unwrap_or_else(|e| panic!("build.rs: failed to write {}: {}", out_path.display(), e));
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -73,6 +74,41 @@ func (b *Broker) BuildProbe(t *testing.T, dir string) string {
 		t.Fatalf("install %s: %v %s", out, err, firstLine(res.Output()))
 	}
 	return out
+}
+
+// BuildGoProgram compiles the main package at pkg (relative to the repository)
+// (built with tags) and installs it in dir, which the user owns, as name. It
+// returns the path.
+// The runner cannot write to a project only the user can enter, so the file is
+// built in a directory of its own and installed as the user.
+func (b *Broker) BuildGoProgram(t *testing.T, dir, pkg, name string, tags ...string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	built := filepath.Join(t.TempDir(), name)
+	args := []string{"build", "-o", built}
+	if len(tags) > 0 {
+		args = append(args, "-tags", strings.Join(tags, ","))
+	}
+	if msg, err := execIn(repoRoot(t), nil, "go", append(args, pkg)...); err != nil {
+		t.Fatalf("go build %s: %v\n%s", pkg, err, msg)
+	}
+	out := filepath.Join(dir, name)
+	if res, err := priv("install", "-o", b.User.Name, "-m", "755", built, out); err != nil || res.Code != 0 {
+		t.Fatalf("install %s: %v %s", out, err, firstLine(res.Output()))
+	}
+	return out
+}
+
+// AuditTail returns the last n entries of the audit log, read as the user.
+func (b *Broker) AuditTail(t *testing.T, n int) string {
+	t.Helper()
+	res := b.AsUser(t, installedKeylatch(), "audit", "tail", "-n", strconv.Itoa(n))
+	if res.Code != 0 {
+		t.Fatalf("keylatch audit tail exited %d:\n%s", res.Code, res.Output())
+	}
+	return res.Output()
 }
 
 // AsUserIn runs a command as the unprivileged user in dir.

@@ -31,7 +31,8 @@ fn redact_pattern(input: &str, pattern: &str) -> String {
 
         // Skip the pattern and the following non-whitespace characters (the token value).
         let after = &remaining[idx + pattern.len()..];
-        let end = after.find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ')')
+        let end = after
+            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == ')')
             .unwrap_or(after.len());
         remaining = &after[end..];
     }
@@ -48,7 +49,10 @@ mod tests {
     fn test_redact_sk_prefix() {
         let input = "sk-or-v1-CANARYDEADBEEF is the key";
         let output = redact(input);
-        assert!(!output.contains("CANARYDEADBEEF"), "canary must be redacted, got: {output:?}");
+        assert!(
+            !output.contains("CANARYDEADBEEF"),
+            "canary must be redacted, got: {output:?}"
+        );
         assert!(output.contains("[REDACTED]"), "must have [REDACTED] marker");
     }
 
@@ -85,8 +89,14 @@ mod tests {
 
     #[test]
     fn test_patterns_array_not_empty() {
-        assert!(!REDACTION_PATTERNS.is_empty(), "REDACTION_PATTERNS must not be empty");
-        assert!(REDACTION_PATTERNS.len() >= 6, "must have at least 6 patterns");
+        assert!(
+            !REDACTION_PATTERNS.is_empty(),
+            "REDACTION_PATTERNS must not be empty"
+        );
+        assert!(
+            REDACTION_PATTERNS.len() >= 6,
+            "must have at least 6 patterns"
+        );
     }
 
     /// SC14-19: child process panics with canary in message → stderr must not contain canary.

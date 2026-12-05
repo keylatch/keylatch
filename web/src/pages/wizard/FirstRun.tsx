@@ -1,79 +1,133 @@
-// FirstRun — 5-step self-sufficient onboarding wizard.
-//
-// Steps:
-// 1. Welcome — "Get Started" button
-// 2. Backend — choose from the backends the server offers, then check it
-// 3. Connect — provider picker + API key
-// 4. Gateway — start the local gateway
-// 5. Done — next steps and optional CLI install
-import { useState } from "react";
-import { useSession, canMintTokens } from "@/lib/session";
-import { useNavigate } from "react-router-dom";
+// FirstRun — the six-step onboarding wizard on /api/onboarding: vault, connect, broker,
+// agents, check, try. The text of every step comes from onboardingCopy.json, so the app
+// says what the CLI and the docs say.
+import { useCallback, useState } from "react";
+import { Navigate, useNavigate } from "react-router-dom";
 import { CheckCircle2 } from "lucide-react";
+import { useSession, canMintTokens } from "@/lib/session";
+import { scopeAtLeast } from "@/lib/scope";
+import { api } from "@/lib/api";
+import { useRequest } from "@/lib/useRequest";
 import { Button } from "@/components/ui/button";
 import { KeylatchLogo } from "@/components/KeylatchLogo";
-import { StepBackend } from "./StepBackend";
-import { StepConnect } from "./StepConnect";
-import { StepGateway } from "./StepGateway";
-import { StepInstallCLI } from "./StepInstallCLI";
-import { StepHeading } from "./StepHeading";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { Loading, ErrorState } from "@/components/state";
+import type { OnboardingStepId } from "@/lib/types";
+import { StepAgents } from "./StepAgents";
+import { StepBroker } from "./StepBroker";
+import { StepCheck } from "./StepCheck";
+import { StepConnect } from "./StepConnect";
+import { StepHeading } from "./StepHeading";
+import { StepInstallCLI } from "./StepInstallCLI";
+import { StepTry } from "./StepTry";
+import { StepVault } from "./StepVault";
+import { stepCopy, ui, type ExtraItem, type OnboardingState } from "./onboarding";
+import type { StepProps } from "./StepShell";
 
-const TOTAL_STEPS = 5;
-
-// img01–img04 map to steps 1–4; step 5 (Done) reuses img04.
-const STEP_IMAGES: Record<number, string> = {
-  1: "/onboarding/img01.png",
-  2: "/onboarding/img02.png",
-  3: "/onboarding/img03.png",
-  4: "/onboarding/img04.png",
-  5: "/onboarding/img04.png",
+const STEP_IMAGES: Record<OnboardingStepId, string> = {
+  vault: "/onboarding/img01.png",
+  connect: "/onboarding/img02.png",
+  broker: "/onboarding/img03.png",
+  agents: "/onboarding/img04.png",
+  check: "/onboarding/img04.png",
+  try: "/onboarding/img04.png",
 };
 
 /** Side-panel illustration — full-height, 50% width, image covers the panel. */
-function OnboardingVisual({ step }: { step: number }) {
+function OnboardingVisual({ src }: { src: string }) {
   return (
     <div className="hidden lg:block lg:w-1/2 lg:shrink-0 relative overflow-hidden" style={{ maxWidth: 592 }} aria-hidden="true">
-      <img
-        key={step}
-        className="absolute inset-0 h-full w-full object-cover"
-        src={STEP_IMAGES[step]}
-        alt=""
-        draggable={false}
-      />
+      <img key={src} className="absolute inset-0 h-full w-full object-cover" src={src} alt="" draggable={false} />
     </div>
   );
 }
 
-/** FirstRun — zero-terminal onboarding wizard. */
+/** FirstRun — loads the flow's state, then walks it. */
 export function FirstRun() {
-  const [currentStep, setCurrentStep] = useState(1);
-  // The backend chosen in step 2, so StepConnect names it when it stores the key.
-  const [selectedBackend, setSelectedBackend] = useState("");
+  const session = useSession();
+  // A demo or status-only session has nothing to set up: it goes to the dashboard.
+  if (session.demo || !scopeAtLeast(session.scope, "setup")) return <Navigate to="/" replace />;
+  return <FirstRunSteps />;
+}
 
-  // Until the person moves, nothing takes focus; after that every step heading does.
-  const [moved, setMoved] = useState(false);
-
-  const advance = () => {
-    setMoved(true);
-    setCurrentStep((s) => Math.min(s + 1, TOTAL_STEPS));
-  };
-  const goBack = () => {
-    setMoved(true);
-    setCurrentStep((s) => Math.max(s - 1, 1));
-  };
+function FirstRunSteps() {
+  const load = useRequest((signal) => api.get<OnboardingState>("/api/onboarding", { signal }));
+  const { setData } = load;
+  const refresh = useCallback(async () => {
+    setData(await api.get<OnboardingState>("/api/onboarding"));
+  }, [setData]);
 
   return (
     <div className="flex h-[100dvh] bg-background overflow-hidden flex-col">
-      {/* Topbar */}
+      {load.status === "ready" ? (
+        <Wizard state={load.data} refresh={refresh} />
+      ) : (
+        <>
+          <header className="h-14 shrink-0 border-b border-border flex items-center px-6">
+            <KeylatchLogo className="h-7 w-auto" />
+          </header>
+          <main id="main-content" className="flex-1 overflow-y-auto pt-16">
+            <div className="mx-auto w-full px-8" style={{ maxWidth: 480 }}>
+              {load.status === "loading" && <Loading label={ui("first_load")} inline />}
+              {load.status === "error" && <ErrorState error={load.error} what={ui("first_error")} onRetry={load.reload} />}
+            </div>
+          </main>
+        </>
+      )}
+    </div>
+  );
+}
+
+const STEP_VIEWS: Record<OnboardingStepId, (p: StepProps, extras: ExtraItem[]) => React.ReactNode> = {
+  vault: (p) => <StepVault {...p} />,
+  connect: (p) => <StepConnect {...p} />,
+  broker: (p, extras) => <StepBroker {...p} extras={extras} />,
+  agents: (p) => <StepAgents {...p} />,
+  check: (p) => <StepCheck {...p} />,
+  try: (p) => <StepTry {...p} />,
+};
+
+function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Promise<void> }) {
+  const total = state.copy_keys.length;
+  // A re-run starts at the first step that is not done, or at the end when all are.
+  const [index, setIndex] = useState(() => {
+    const next = state.next ? state.copy_keys.indexOf(state.next) : total;
+    return next < 0 ? 0 : next;
+  });
+  // Until the person moves, nothing takes focus; after that every step heading does.
+  const [moved, setMoved] = useState(false);
+
+  const go = (to: number) => {
+    setMoved(true);
+    setIndex(Math.min(Math.max(to, 0), total));
+  };
+  const finished = index >= total;
+  const id = state.copy_keys[Math.min(index, total - 1)];
+
+  const props = (stepId: OnboardingStepId): StepProps | null => {
+    const step = state.steps.find((s) => s.id === stepId);
+    if (!step) return null;
+    return {
+      step,
+      text: stepCopy(state, stepId),
+      focusHeading: moved,
+      onDone: () => {
+        void refresh().finally(() => go(index + 1));
+      },
+      onSkip: () => go(index + 1),
+    };
+  };
+  const current = finished ? null : props(id);
+
+  return (
+    <>
       <header className="h-14 shrink-0 border-b border-border relative flex items-center px-6 z-10">
-        {/* Left — back + logo */}
         <div className="flex items-center gap-3 flex-1">
-          {currentStep > 1 && (
+          {index > 0 && (
             <button
               type="button"
-              onClick={goBack}
-              aria-label="Go back"
+              onClick={() => go(index - 1)}
+              aria-label={ui("go_back")}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -84,91 +138,49 @@ export function FirstRun() {
           <KeylatchLogo className="h-7 w-auto" />
         </div>
 
-        {/* Center — progress dots, truly centered */}
-        <div
+        <ol
           className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2"
-          role="progressbar"
-          aria-label="Wizard progress"
-          aria-valuemin={1}
-          aria-valuemax={TOTAL_STEPS}
-          aria-valuenow={currentStep}
-          aria-valuetext={`Step ${currentStep} of ${TOTAL_STEPS}`}
+          aria-label={ui("progress")}
         >
-          {Array.from({ length: TOTAL_STEPS }, (_, i) => (
-            <span
-              key={i}
-              className={
-                i + 1 === currentStep
-                  ? "h-1.5 w-6 rounded-full bg-primary"
-                  : i + 1 < currentStep
-                  ? "h-1.5 w-1.5 rounded-full bg-primary/40"
-                  : "h-1.5 w-1.5 rounded-full bg-border"
-              }
-            />
-          ))}
-        </div>
+          {state.copy_keys.map((key, i) => {
+            const step = state.steps.find((s) => s.id === key);
+            const status = step?.status ?? "pending";
+            return (
+              <li
+                key={key}
+                aria-current={i === index ? "step" : undefined}
+                aria-label={ui("step_of", { n: i + 1, total, title: step?.title ?? key, status: status === "not-applicable" ? ui("not_needed") : status })}
+                className={
+                  i === index
+                    ? "h-1.5 w-6 rounded-full bg-primary"
+                    : status === "done"
+                    ? "h-1.5 w-1.5 rounded-full bg-primary/60"
+                    : "h-1.5 w-1.5 rounded-full bg-border"
+                }
+              />
+            );
+          })}
+        </ol>
 
-        {/* Right — theme toggle */}
         <div className="flex items-center flex-1 justify-end">
           <ThemeToggle />
         </div>
       </header>
 
-      {/* Body: left content + right image */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Left: step content — top-aligned, max 480px centred */}
         <main id="main-content" className="flex-1 overflow-y-auto pt-16 pb-16">
           <div className="mx-auto w-full px-8" style={{ maxWidth: 480 }}>
-          {currentStep === 1 && <StepWelcome onNext={advance} focusHeading={moved} />}
-          {currentStep === 2 && (
-            <StepBackend
-              onNext={(backend) => {
-                setSelectedBackend(backend);
-                advance();
-              }}
-            />
-          )}
-          {currentStep === 3 && (
-            <StepConnect backend={selectedBackend} onSuccess={advance} />
-          )}
-          {currentStep === 4 && <StepGateway onSuccess={advance} />}
-          {currentStep === 5 && <StepDone />}
+            {current && STEP_VIEWS[id](current, state.extras)}
+            {finished && <StepDone />}
           </div>
         </main>
-
-        {/* Right: illustration — full height, 50% width */}
-        <OnboardingVisual step={currentStep} />
+        <OnboardingVisual src={STEP_IMAGES[id]} />
       </div>
-    </div>
+    </>
   );
 }
 
-// ── Step 1: Welcome ──────────────────────────────────────────────────────────
-
-function StepWelcome({ onNext, focusHeading }: { onNext: () => void; focusHeading: boolean }) {
-  return (
-    <div className="space-y-4 text-center">
-      <StepHeading className="text-2xl font-bold" focusOnMount={focusHeading}>
-        Welcome to Keylatch
-      </StepHeading>
-      <p className="text-muted-foreground">
-        Keylatch is your zero-trust credential broker for AI agents. Your
-        secrets stay locked — agents never see raw API keys.
-      </p>
-      <p className="text-muted-foreground">
-        Your credentials are encrypted and stored in your chosen backend (Keychain, 1Password, Bitwarden, or a local file). Keylatch never uploads them, never shares them with LLMs, and never includes them in MCP outputs. You stay in control.
-      </p>
-      <p className="text-muted-foreground">
-        This wizard will have you up and running in about 2 minutes.
-      </p>
-      <Button type="button" className="mt-2" onClick={onNext}>
-        Get Started
-      </Button>
-    </div>
-  );
-}
-
-// ── Step 5: Done ─────────────────────────────────────────────────────────────
+// ── Done ─────────────────────────────────────────────────────────────────────
 
 export function StepDone() {
   const navigate = useNavigate();
@@ -179,21 +191,21 @@ export function StepDone() {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <CheckCircle2 size={28} strokeWidth={1.5} className="text-emerald-500 shrink-0" aria-hidden="true" />
-        <StepHeading>You're all set!</StepHeading>
+        <StepHeading>{ui("done_title")}</StepHeading>
       </div>
 
       <p className="text-sm text-muted-foreground">
-        Your credentials are locked in the vault. Agents call the gateway with a short-lived token — raw API keys never leave your machine.
+        {ui("done_body")}
       </p>
 
       <div className="space-y-2 pt-2">
         {canMint && (
-          <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
-            Give an agent a token
+          <Button type="button" className="w-full" onClick={() => navigate("/tokens")}>
+            {ui("done_token")}
           </Button>
         )}
-        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate('/')}>
-          Go to Dashboard
+        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate("/")}>
+          {ui("done_home")}
         </Button>
       </div>
 
@@ -204,7 +216,10 @@ export function StepDone() {
 }
 
 // Re-export step components for testing / lazy-loading.
-export { StepBackend } from "./StepBackend";
+export { StepVault } from "./StepVault";
 export { StepConnect } from "./StepConnect";
-export { StepGateway } from "./StepGateway";
+export { StepBroker } from "./StepBroker";
+export { StepAgents } from "./StepAgents";
+export { StepCheck } from "./StepCheck";
+export { StepTry } from "./StepTry";
 export { StepInstallCLI } from "./StepInstallCLI";

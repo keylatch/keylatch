@@ -1,0 +1,117 @@
+name: Onboarding e2e (desktop)
+
+# Drives the first-run wizard of the built desktop app through tauri-driver, against the
+# real keylatchd sidecar, on Linux and Windows. The app starts with an empty configuration
+# directory; the test walks the six steps and the finish page, reading every title from the
+# shared onboarding copy. Steps a CI runner cannot complete (a keychain with no keyring, the
+# system broker's permission prompt, a test request with no connection) must show their next
+# command instead.
+#
+# macOS has no WebDriver for WKWebView, so it is not driven here.
+#
+# The workflow builds and tests only; it publishes nothing. It uses no secrets.
+on:
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'web/**'
+      - 'internal/onboarding/**'
+      - 'internal/onboardsys/**'
+      - 'internal/ui/**'
+      - 'cmd/keylatchd/**'
+      - 'scripts/build-desktop-sidecar.sh'
+      - 'scripts/sync-embedded-ui.sh'
+      - 'tests/e2e/desktop/**'
+      - '.github/actions/desktop-setup/**'
+      - '.github/workflows/onboarding-e2e-desktop.yml'
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+-rc*']
+  workflow_dispatch:
+
+concurrency:
+  group: onboarding-e2e-desktop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # The driver is installed at exactly this version, so a new release cannot change
+  # what the job runs. Raise it on purpose.
+  TAURI_DRIVER_VERSION: 2.0.3
+
+jobs:
+  wizard:
+    name: wizard (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-latest
+            triple: x86_64-unknown-linux-gnu
+            app: src-tauri/target/debug/keylatch-app
+          - name: windows
+            os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            app: src-tauri/target/debug/keylatch-app.exe
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev patchelf file webkit2gtk-driver xvfb
+      - uses: ./.github/actions/desktop-setup
+        with:
+          version: 0.0.0
+      - name: install tauri-driver
+        run: cargo binstall tauri-driver --version "=$TAURI_DRIVER_VERSION" --no-confirm --locked
+      - name: build the sidecar
+        run: bash scripts/build-desktop-sidecar.sh "${{ matrix.triple }}" 0.0.0
+      - name: build the app
+        # A debug build with no installer: the test runs the binary beside its sidecar.
+        run: cd src-tauri && cargo tauri build --debug --no-bundle --ci
+      - name: install the Edge driver for WebView2
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The driver must match the WebView2 runtime the app loads, not the Edge browser.
+          $client = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty $client).pv
+          if (-not $version) { throw 'the WebView2 runtime is not installed' }
+          $dir = Join-Path $env:RUNNER_TEMP 'edgedriver'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile "$dir\edgedriver.zip"
+          Expand-Archive "$dir\edgedriver.zip" -DestinationPath $dir -Force
+          # The download is HTTPS only, so check that the program is Microsoft's.
+          $sig = Get-AuthenticodeSignature "$dir\msedgedriver.exe"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+            throw "msedgedriver.exe is not signed by Microsoft Corporation (status $($sig.Status))"
+          }
+          "NATIVE_DRIVER=$dir\msedgedriver.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: drive the wizard (Linux)
+        if: runner.os == 'Linux'
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+        run: xvfb-run -a bun tests/e2e/desktop/wizard.mjs "${{ matrix.app }}"
+      - name: drive the wizard (Windows)
+        if: runner.os == 'Windows'
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+        run: bun tests/e2e/desktop/wizard.mjs "${{ matrix.app }}"
+      - name: keep the failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: onboarding-e2e-desktop-${{ matrix.name }}
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore

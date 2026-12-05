@@ -35,6 +35,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/adapter"
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
@@ -164,11 +165,13 @@ the terminal first, and serves the read scope when that does not happen.`,
 			defer cancel()
 
 			opts := ui.ServerOptions{
-				Bind:       fmt.Sprintf("127.0.0.1:%d", port),
-				SigningKey: signingKey,
-				Scope:      uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), parentBefore, cmd.ErrOrStderr()),
-				Demo:       demo,
-				Env:        env,
+				Bind:           fmt.Sprintf("127.0.0.1:%d", port),
+				SigningKey:     signingKey,
+				Scope:          uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), parentBefore, cmd.ErrOrStderr()),
+				Demo:           demo,
+				Env:            env,
+				CLIPath:        siblingKeylatch,
+				BrokerPlatform: brokerd.CheckPlatform,
 				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
 					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
 						SigningKey:   func(create bool) ([]byte, error) { return cli.LoadGatewaySigningKey(env, create) },

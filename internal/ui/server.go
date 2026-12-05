@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 	"github.com/keylatch/keylatch/internal/ui/api"
 	"github.com/keylatch/keylatch/internal/ui/csrf"
 	"github.com/keylatch/keylatch/internal/ui/session"
@@ -59,6 +61,18 @@ type ServerOptions struct {
 	// ApprovalBroker supplies authenticated per-user approvals; nil selects the local broker.
 	ApprovalBroker api.ApprovalBroker
 
+	// Onboarding does the machine-level work of the first-run wizard; nil selects
+	// one for this machine, built from CLIPath and BrokerPlatform.
+	Onboarding api.OnboardingSystem
+
+	// CLIPath returns the keylatch command line program the wizard installs the
+	// broker and the agent guards with; nil when the app has none.
+	CLIPath func() (string, error)
+
+	// BrokerPlatform is the broker's platform check (brokerd.CheckPlatform); nil
+	// counts as supported.
+	BrokerPlatform func() error
+
 	// Gateway builds the backend, gateway and session-token routes from the
 	// server's environment and connection store; nil leaves them unmounted.
 	Gateway func(env llmcontext.Lookup, store connections.Store) GatewayControl
@@ -78,6 +92,10 @@ type Server struct {
 	httpSrv *http.Server
 	Metrics *MetricsCollector
 	guard   *hostGuard
+	// errors holds the last failure a handler reported, for the status API.
+	errors *api.ErrorLog
+	// gatewayRunning reports whether the gateway runs; set once the gateway routes are mounted.
+	gatewayRunning func() bool
 }
 
 // New creates a new UI Server. Returns an error if the bind address is invalid
@@ -127,6 +145,7 @@ func New(opts ServerOptions) (*Server, error) {
 		mux:     http.NewServeMux(),
 		Metrics: NewMetricsCollector(),
 		guard:   newHostGuard(opts.Bind),
+		errors:  &api.ErrorLog{},
 	}
 	token.SetMintHook(func() { srv.Metrics.TokenMintsTotal.Add(1) })
 	token.SetRevokeHook(func() { srv.Metrics.TokenRevokesTotal.Add(1) })
@@ -168,6 +187,12 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(address string) 
 	if err != nil {
 		return fmt.Errorf("ui: listen on %s: %w", s.opts.Bind, err)
 	}
+	return s.ServeListener(ctx, ln, ready)
+}
+
+// ServeListener is ServeWithReady on a listener the caller already holds, whose
+// address is the server's Bind address. It closes the listener when it returns.
+func (s *Server) ServeListener(ctx context.Context, ln net.Listener, ready func(address string) error) error {
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
 		s.guard.setBoundPort(tcp.Port)
 	}
@@ -217,11 +242,24 @@ func (s *Server) registerRoutes() {
 	// rate-limited alongside bootstrap to prevent token enumeration.
 	s.mux.HandleFunc("/api/csrf", withBootstrapRateLimit(defaultRateLimiter, s.handleCSRF))
 
-	// Status endpoint (always available, even in LLM scope).
+	// Status endpoint (always available, even in LLM scope). From setup scope up it
+	// also reports the broker, the gateway and the last error, which the tray shows.
 	statusHandler := &api.StatusHandler{
 		Scope: s.opts.Scope.String(),
 		Demo:  s.opts.Demo,
 		Env:   s.opts.Env,
+	}
+	var onboardingSystem api.OnboardingSystem
+	if s.opts.Scope > ScopeStatusOnly && !s.opts.Demo {
+		onboardingSystem = s.opts.Onboarding
+		if onboardingSystem == nil {
+			onboardingSystem = onboardsys.New(s.opts.Env, s.opts.CLIPath, s.opts.BrokerPlatform)
+		}
+		statusHandler.Errors = s.errors
+		statusHandler.Broker = func() api.BrokerStatus {
+			return api.BrokerStatus{Installed: onboardingSystem.BrokerInstalled(), Available: onboardingSystem.BrokerPlatformError() == nil}
+		}
+		statusHandler.Gateway = func() bool { return s.gatewayRunning != nil && s.gatewayRunning() }
 	}
 	s.mux.HandleFunc("/api/status", s.requireSession(statusHandler.ServeHTTP))
 
@@ -271,7 +309,7 @@ func (s *Server) registerRoutes() {
 		if approvalBroker == nil && !s.opts.Demo {
 			approvalBroker = &localApprovalBroker{env: s.opts.Env}
 		}
-		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin), Errors: s.errors}
 		s.mux.HandleFunc("/api/approvals", s.requireSession(approvalsHandler.ServeHTTP))
 		s.mux.HandleFunc("/api/approvals/", s.requireSession(csrf.Middleware(approvalsHandler).ServeHTTP))
 
@@ -299,6 +337,14 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/providers", s.requireSession(wizardHandlers.ProvidersHandler))
 		s.mux.HandleFunc("/v1/providers/", s.requireSession(wizardHandlers.ProviderDetailHandler))
 		s.mux.HandleFunc("/v1/connect", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.ConnectHandler)).ServeHTTP))
+
+		// First-run onboarding: session required, CSRF on every write.
+		if !s.opts.Demo {
+			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors, CanInstall: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+			onboardingRoutes := s.requireSession(api.OnboardingCSRF(onboarding).ServeHTTP)
+			s.mux.HandleFunc("/api/onboarding", onboardingRoutes)
+			s.mux.HandleFunc("/api/onboarding/", onboardingRoutes)
+		}
 		s.mux.HandleFunc("/v1/agent/setup", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.AgentSetupHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/health/readiness", s.requireSession(wizardHandlers.ReadinessHandler))
 		// /v1/approvals — reuse the existing approvalsHandler logic via a path-rewriting wrapper.
@@ -334,6 +380,9 @@ func (s *Server) registerGatewayRoutes() {
 		return
 	}
 	svc := s.opts.Gateway(s.opts.Env, s.opts.Store)
+	if r, ok := svc.(interface{ Running() bool }); ok {
+		s.gatewayRunning = r.Running
+	}
 	guard := func(h http.Handler) http.HandlerFunc { return s.requireSession(csrf.Middleware(h).ServeHTTP) }
 	backendRoutes := guard(svc.BackendHandler())
 	s.mux.HandleFunc("/api/backend", backendRoutes)

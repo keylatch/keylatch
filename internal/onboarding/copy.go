@@ -320,6 +320,8 @@ type Document struct {
 	// InUserMode is the text of the broker-unavailable explanation that does not
 	// depend on the machine.
 	BrokerUnavailable string `json:"broker_unavailable"`
+	// UI holds the labels around the step text in the desktop app.
+	UI map[string]string `json:"ui"`
 }
 
 // ErrorCopy is one catalogue error as the web app reads it.
@@ -340,6 +342,7 @@ func Doc() Document {
 		Flags:                 SetupFlags(),
 		DockerCommandPrefixes: DockerCommandPrefixes,
 		BrokerUnavailable:     BrokerUnavailable,
+		UI:                    UI(),
 	}
 	for _, p := range Paths() {
 		d.Paths[p] = map[StepID]StepCopy{}

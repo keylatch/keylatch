@@ -15,13 +15,14 @@ var approved = map[string]map[string][]string{
 	"setup vault":          {},
 	"setup agent":          {},
 	"setup broker":         {},
-	"connection add":       {},
+	"connection add":       {"--provider-ref": nil},
 	"doctor":               {"--fix": {}},
 	"run":                  {"--agent": nil},
 	"gateway up":           {},
 	"gateway token create": {"--allow": nil},
 	"broker adopt":         {},
 	"health":               {},
+	"policy allow":         {"--as": nil, "--runtime": nil},
 }
 
 var (

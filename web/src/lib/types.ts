@@ -179,6 +179,8 @@ export interface OnboardingErrorCopy {
 }
 
 export interface OnboardingCopy {
+  /** Labels and short messages around the step text, keyed by name. */
+  ui: Record<string, string>
   steps: OnboardingStepId[]
   statuses: OnboardingStatus[]
   paths: Record<OnboardingPath, Record<OnboardingStepId, OnboardingStepCopy>>

@@ -52,9 +52,23 @@ impl DesktopHttp {
         })
     }
 
+    /// The pending and decided approval requests the broker holds.
     pub fn approvals<T: DeserializeOwned>(&self) -> Result<T, &'static str> {
+        self.get_json("/api/approvals", &APPROVAL_MESSAGES)
+    }
+
+    /// The sidecar's status: the broker, the gateway and the last error.
+    pub fn status<T: DeserializeOwned>(&self) -> Result<T, &'static str> {
+        self.get_json("/api/status", &STATUS_MESSAGES)
+    }
+
+    fn get_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        messages: &Messages,
+    ) -> Result<T, &'static str> {
         let mut url = self.origin.clone();
-        url.set_path("/api/approvals");
+        url.set_path(path);
         let response = self
             .agent
             .get(url.as_str())
@@ -62,23 +76,48 @@ impl DesktopHttp {
             .call()
             .map_err(|error| match error {
                 ureq::Error::Status(401, _) => SESSION_EXPIRED,
-                _ => "approval poll failed",
+                _ => messages.failed,
             })?;
         if response.status() != 200 {
-            return Err("approval poll refused");
+            return Err(messages.refused);
         }
         let mut body = Vec::new();
         response
             .into_reader()
             .take(1_048_577)
             .read_to_end(&mut body)
-            .map_err(|_| "approval response read failed")?;
+            .map_err(|_| messages.read_failed)?;
         if body.len() > 1_048_576 {
-            return Err("approval response too large");
+            return Err(messages.too_large);
         }
-        serde_json::from_slice(&body).map_err(|_| "invalid approval response")
+        serde_json::from_slice(&body).map_err(|_| messages.invalid)
     }
 }
+
+/// What a failed read says, so a log line names the call that failed.
+struct Messages {
+    failed: &'static str,
+    refused: &'static str,
+    read_failed: &'static str,
+    too_large: &'static str,
+    invalid: &'static str,
+}
+
+const APPROVAL_MESSAGES: Messages = Messages {
+    failed: "approval poll failed",
+    refused: "approval poll refused",
+    read_failed: "approval response read failed",
+    too_large: "approval response too large",
+    invalid: "invalid approval response",
+};
+
+const STATUS_MESSAGES: Messages = Messages {
+    failed: "status poll failed",
+    refused: "status poll refused",
+    read_failed: "status response read failed",
+    too_large: "status response too large",
+    invalid: "invalid status response",
+};
 
 #[cfg(test)]
 mod tests {
@@ -180,5 +219,32 @@ mod tests {
             assert_eq!(client.approvals::<Vec<serde_json::Value>>().unwrap_err(), expected);
             assert_eq!(server.join().unwrap().len(), 2);
         }
+    }
+
+    #[test]
+    fn status_poll_uses_the_native_session_and_reads_its_own_errors() {
+        let cookie = "0123456789abcdef0123456789abcdef";
+        let (base, server) = serve(vec![
+            format!("HTTP/1.1 204 No Content\r\nSet-Cookie: kl_session={cookie}; HttpOnly\r\nConnection: close\r\n\r\n"),
+            "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}".into(),
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        ]);
+        let client = DesktopHttp::connect(&base, "token").unwrap();
+        let ok: serde_json::Value = client.status().unwrap();
+        assert_eq!(ok["ok"], true);
+        assert_eq!(
+            client.status::<serde_json::Value>().unwrap_err(),
+            SESSION_EXPIRED
+        );
+        assert_eq!(
+            client.status::<serde_json::Value>().unwrap_err(),
+            "status poll failed"
+        );
+        let requests = server.join().unwrap();
+        assert!(requests[1].starts_with("GET /api/status HTTP/1.1\r\n"));
+        assert!(requests[1]
+            .to_ascii_lowercase()
+            .contains(&format!("cookie: kl_session={cookie}\r\n")));
     }
 }
