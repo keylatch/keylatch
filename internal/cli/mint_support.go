@@ -4,23 +4,14 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/keylatch/keylatch/internal/broker/strategies"
 	"github.com/keylatch/keylatch/internal/config"
-	"github.com/keylatch/keylatch/internal/connections"
-	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 )
 
 const mintCapability = "tokens.mint"
 
 // Replaced in tests.
-var (
-	mintGitHubAPIBase = strategies.DefaultGitHubAPIBase
-	mintStore         = func(cfg config.Config) connections.Store {
-		return newDispatchedStore(cfg, llmcontext.DefaultLookup)
-	}
-	mintPolicyConfig = operatorConfig
-)
+var mintPolicyConfig = operatorConfig
 
 func githubAppMintPolicy(cfg config.Config, connection string) *config.GitHubAppMintPolicy {
 	cp, ok := cfg.Connections[connection]

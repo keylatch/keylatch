@@ -33,7 +33,7 @@ printf '%s' "$OPENROUTER_API_KEY" | keylatch connection add openrouter -f api_ke
 | Provider | ID | Auth | Default Runtime | Status |
 |----------|----|------|-----------------|--------|
 | GitHub | `github` | api_key / oauth | gateway | live-proven |
-| GitHub App | `github-app` | certificate | minted | live-proven |
+| GitHub App | `github-app` | certificate | placeholder | live-proven |
 | GitLab | `gitlab` | api_key | gateway | community |
 
 **Example — GitHub:**
@@ -46,7 +46,7 @@ keylatch run github -- gh repo list
 printf '%s' "$GITHUB_PAT" | keylatch connection add github -f api_key=@-
 ```
 
-> **Note:** The GitHub App installation strategy supports the `minted` runtime: the command gets a GitHub App installation token for one repository, minted from the App key at run time and revoked when the command exits. The `aws` template does the same with STS credentials behind a loopback credential endpoint.
+> **Note:** Minting connections are served through placeholder sessions. For GitHub App, `keylatchd` mints an installation token for one repository from the App key and revokes it when the command exits; the command holds a placeholder. The `gcp`, `azure` and `oauth-refresh` templates work the same way with short-lived access tokens. `aws` and `hashicorp-vault` are listed and unavailable. See [Minted credentials through placeholders](runtime-modes.md#minted-credentials-through-placeholders).
 
 ## Cloud infrastructure
 
@@ -54,10 +54,10 @@ printf '%s' "$GITHUB_PAT" | keylatch connection add github -f api_key=@-
 |----------|----|------|-----------------|--------|
 | Cloudflare | `cloudflare` | api_key | gateway | community |
 | Vercel | `vercel` | api_key | gateway | community |
-| AWS | `aws` | custom | minted | community |
-| Microsoft Azure | `azure` | custom | minted | community |
-| Google Cloud | `gcp` | custom | minted | community |
-| HashiCorp Vault dynamic secrets | `hashicorp-vault` | custom | minted | community |
+| AWS | `aws` | custom | unavailable | community |
+| Microsoft Azure | `azure` | custom | placeholder | community |
+| Google Cloud | `gcp` | custom | placeholder | community |
+| HashiCorp Vault dynamic secrets | `hashicorp-vault` | custom | unavailable | community |
 
 ## Communication
 
@@ -94,7 +94,7 @@ printf '%s' "$GITHUB_PAT" | keylatch connection add github -f api_key=@-
 |----------|----|------|-----------------|--------|
 | Auth0 | `auth0` | oauth | gateway | community |
 | Okta | `okta` | oauth | gateway | community |
-| OAuth 2.0 refresh token | `oauth-refresh` | custom | minted | community |
+| OAuth 2.0 refresh token | `oauth-refresh` | custom | placeholder | community |
 
 ## Observability
 

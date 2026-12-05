@@ -132,30 +132,3 @@ func TestE2E_GatewayWithSDKRoutes(t *testing.T) {
 	assert.Contains(t, output, gwAddr,
 		"E2E gateway: OPENAI_BASE_URL must point to the mock gateway address")
 }
-
-// TestE2E_Minted uses a stub credential that returns a scoped token.
-// It asserts that:
-//   - the child env has the scoped token
-//   - RuntimeReceipt.Runtime == "minted"
-func TestE2E_Minted(t *testing.T) {
-	const scopedToken = "scoped-ephemeral-token-from-mint-e2e"
-	d := runner.NewMintedDriver((&stubOpener{cred: &stubMinted{value: scopedToken}}).open)
-
-	tmpl := mintedTmpl("myapi")
-	tmpl.InjectionRules = []registry.InjectionRule{{EnvVar: "MYAPI_KEY", Source: "token"}}
-
-	var outBuf strings.Builder
-	req := runner.ExecRequest{
-		ConnectionSlug: "myapi",
-		Capability:     "inject",
-		Command:        []string{"sh", "-c", "printenv MYAPI_KEY | tr a-z A-Z"},
-		Stdout:         &outBuf,
-		Stderr:         &strings.Builder{},
-	}
-
-	receipt, err := d.Run(context.Background(), req, tmpl)
-	require.NoError(t, err, "E2E minted: Run must succeed with a stub credential")
-	assert.Equal(t, string(runtime.RuntimeMinted), receipt.Runtime,
-		"E2E minted: RuntimeReceipt.Runtime must be minted")
-	assert.NotEmpty(t, outBuf.String(), "E2E minted: the command saw MYAPI_KEY")
-}

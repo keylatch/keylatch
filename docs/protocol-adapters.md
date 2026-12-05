@@ -106,18 +106,20 @@ the user's `~/.docker/config.json` for the child, and the wrapper is Unix only.
 
 ## Cloud metadata
 
-The minted GCP runtime exposes Google Compute metadata through `GCE_METADATA_HOST`, including
-a per-session path. It serves the configured account's email and scopes, project ID, and access
-token. The minted Azure runtime exposes `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`; Azure SDK
+For Google Cloud and Azure connections, `keylatch run` starts a loopback endpoint for the length of
+the run. The Google Cloud endpoint is reached through `GCE_METADATA_HOST` and `GCE_METADATA_IP`,
+including a per-session path. It serves the configured account's email and scopes, and an access
+token. The Azure endpoint is reached through `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`; Azure SDK
 managed-identity clients use the App Service request format. The same session-bound token route
-accepts the IMDS `Metadata: true` request format. Both protocols restrict token requests to the
-operator's configured scope or resource, audit each token response, and close at token expiry or
-command exit. They never inject the minted access token into the child environment.
+accepts the IMDS `Metadata: true` request format. Both endpoints restrict token requests to the
+operator's configured scope or resource and stop when the command exits. The token they serve is
+a placeholder: the daemon holds the real token and swaps it in toward the bound hosts.
 
 Conformance uses Google's metadata and OAuth2 libraries and Azure's ManagedIdentityCredential.
 Additional tests run an actual child process, check its environment, fetch the scoped token,
 verify output redaction, and verify that exit closes the endpoint. Provider issuance is tested
-separately; these local SDK checks do not replace real-cloud deployment proof. See
+separately; these local SDK checks do not replace real-cloud deployment proof, which is still
+outstanding for Google Cloud and Azure. See
 [runtime modes](runtime-modes.md) for policy configuration and credential-chain limitations.
 
 ## Package registries

@@ -128,7 +128,7 @@ Each page says which credential reaches the process.
 | `gateway` | `--runtime gateway` | Default for API-key HTTP services. The child gets a session token and a gateway URL, plus the SDK base URL and key variables when the provider template declares SDK routes; the gateway holds the real key. |
 | `placeholder` | `--runtime placeholder` | For tools with no base-URL setting (git over https, `gh`, npm, pip, cargo, docker). The child gets worthless placeholders and `HTTPS_PROXY`; keylatchd swaps in the real value only toward the connection's own hosts. Picked when the template has host-bound slots. |
 | `adapter` | `--runtime adapter` | For non-HTTP protocols and credential helpers (Postgres, MySQL, Redis, git credential, ssh-agent, docker credential). The child gets a local endpoint or helper; keylatchd authenticates upstream. |
-| `minted` | `--runtime minted` | A credential limited to one scope, minted for the command and revoked when it exits (GitHub App installation tokens, AWS STS sessions). |
+| `minted` | `--runtime minted` | Not served on its own. Minted credentials (GitHub App, Google Cloud, Azure, OAuth refresh) reach the command through placeholder sessions: keylatchd mints the token and the command holds a placeholder. |
 | `contained` | `--runtime contained` | Last resort, only on request and under policy and approval: a sandbox Keylatch builds, with no way out but the daemon's egress proxy, started as the calling user under the broker; the child holds placeholders and the real value appears only on the wire toward the connection's own hosts. |
 
 Preview what a run would inject, without running it:

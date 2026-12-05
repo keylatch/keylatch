@@ -73,7 +73,7 @@ func newHelpTopicModesCmd() *cobra.Command {
 			fmt.Fprintln(w, "gateway\tYes\tAllowed\tSession token for the gateway; SDKs reach it through their base URL variable (default for API-key HTTP services)")
 			fmt.Fprintln(w, "placeholder\tNo (keylatchd)\tAllowed\tPlaceholders keylatchd swaps for the real value toward the connection's own hosts (git, gh, npm, pip, cargo, docker)")
 			fmt.Fprintln(w, "adapter\tNo (keylatchd)\tAllowed\tProtocol adapters and credential helpers (Postgres, MySQL, Redis, git credential, ssh-agent)")
-			fmt.Fprintln(w, "minted\tNo\tPolicy\tScoped credential minted for the command, revoked on exit — no gateway needed")
+			fmt.Fprintln(w, "minted\tNo (keylatchd)\tPolicy\tNot served on its own; minted credentials (GitHub App, GCP, Azure, OAuth refresh) reach the command through placeholder sessions")
 			fmt.Fprintln(w, "contained\tNo (keylatchd)\tPolicy and approval\tA Keylatch sandbox holding placeholders; only with --runtime contained")
 			_ = w.Flush()
 			fmt.Fprintln(c.OutOrStdout())

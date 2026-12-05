@@ -26,7 +26,7 @@ Keylatch connects to the network only for what you configure or ask for:
   stay on the machine.
 - **Minted credentials.** A minting connection asks the provider for a
   short-lived credential (for example a GitHub App installation token from
-  `api.github.com`) and revokes it when the run ends where the provider allows.
+  `api.github.com`) and revokes it when the run ends where the provider allows. The command holds a placeholder, not the token.
 
 The desktop app's updater is turned off in this release, so the app does not
 contact any update server.
