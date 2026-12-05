@@ -123,12 +123,15 @@ A build without the list, such as a development build, does not suggest the desk
 
 | Code | Message | Next command |
 |---|---|---|
+| agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
 | check_failed | The check found problems. | keylatch doctor --fix |
-| connect_verify_failed | The provider did not accept the key, so the connection was not saved. | keylatch connection add |
+| config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
+| connect_key_missing | The key for this provider was not found where you said it is. | keylatch connection add |
+| connect_verify_failed | Keylatch could not add this connection or could not verify it with the provider, so nothing was saved. | keylatch connection add |
 | docker_token_missing | No gateway token was issued for the agents in other containers. | keylatch gateway token create --actor &lt;name&gt; |
 | docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
@@ -138,9 +141,13 @@ A build without the list, such as a development build, does not suggest the desk
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
+| setup_flag | A setup option is not valid here. | keylatch setup |
 | try_failed | The test request failed. | keylatch doctor |
+| vault_change_blocked | An AI session cannot change the vault that is already set up. Run setup yourself in a terminal. | keylatch setup |
+| vault_change_needs_force | Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt. | keylatch setup vault |
 | vault_locked | The vault is locked or you are not signed in. | keylatch setup vault |
 | vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
+| vault_setup_failed | The vault could not be set up. | keylatch setup vault |
 | vault_unknown | That vault is not one of keychain, 1password or bitwarden. | keylatch setup vault |
 
 ### Text that depends on the release

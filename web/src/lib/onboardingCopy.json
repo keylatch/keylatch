@@ -278,6 +278,11 @@
   },
   "errors": [
     {
+      "code": "agent_session",
+      "message": "Setup must be run by you in a terminal, not inside an AI session.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "agent_setup_failed",
       "message": "The agent's settings could not be changed.",
       "next": "keylatch setup agent <name>"
@@ -303,8 +308,18 @@
       "next": "keylatch doctor --fix"
     },
     {
+      "code": "config_unreadable",
+      "message": "Keylatch could not read its configuration file.",
+      "next": "keylatch doctor --fix"
+    },
+    {
+      "code": "connect_key_missing",
+      "message": "The key for this provider was not found where you said it is.",
+      "next": "keylatch connection add"
+    },
+    {
       "code": "connect_verify_failed",
-      "message": "The provider did not accept the key, so the connection was not saved.",
+      "message": "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.",
       "next": "keylatch connection add"
     },
     {
@@ -353,9 +368,24 @@
       "next": "keylatch doctor"
     },
     {
+      "code": "setup_flag",
+      "message": "A setup option is not valid here.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "try_failed",
       "message": "The test request failed.",
       "next": "keylatch doctor"
+    },
+    {
+      "code": "vault_change_blocked",
+      "message": "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "vault_change_needs_force",
+      "message": "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.",
+      "next": "keylatch setup vault"
     },
     {
       "code": "vault_locked",
@@ -365,6 +395,11 @@
     {
       "code": "vault_not_found",
       "message": "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_setup_failed",
+      "message": "The vault could not be set up.",
       "next": "keylatch setup vault"
     },
     {

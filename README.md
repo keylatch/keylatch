@@ -23,7 +23,7 @@ For servers, VMs and many agents. The gateway runs in a container next to your v
 ```bash
 export KEYLATCH_VERSION=0.1.0
 curl -fsSLO "https://raw.githubusercontent.com/keylatch/keylatch/v${KEYLATCH_VERSION}/examples/docker/compose.yaml"
-docker compose run --rm keylatch setup --headless --backend bw
+docker compose run --rm keylatch setup --non-interactive --vault bitwarden
 docker compose run --rm keylatch gateway up
 docker compose up -d
 docker compose exec -it keylatch /keylatch connection add openrouter
@@ -39,13 +39,13 @@ For one machine and a terminal.
 
 ```bash
 brew install keylatch/tap/keylatch
-keylatch setup --headless --backend op
+keylatch setup --non-interactive --vault 1password
 keylatch connection add openrouter
 keylatch gateway up --detach
 keylatch run openrouter --clean-env -- my-agent
 ```
 
-`my-agent` runs with a session token and the gateway URL, not the provider key. Use `--backend bw` for Bitwarden. Scoop, binary downloads and building from source are in [Installation](docs/installation.md); `keylatch setup` without flags is the guided version of the same steps, and `keylatch doctor` checks the result.
+`my-agent` runs with a session token and the gateway URL, not the provider key. Use `--vault bitwarden` for Bitwarden. Scoop, binary downloads and building from source are in [Installation](docs/installation.md); `keylatch setup` without flags is the guided version of the same steps, and `keylatch doctor` checks the result.
 
 ### App
 
@@ -168,7 +168,7 @@ More in [docs/advanced.md](docs/advanced.md).
 
 ```bash
 export OP_SERVICE_ACCOUNT_TOKEN="ops_..."
-keylatch setup --headless --backend op
+keylatch setup --non-interactive --vault 1password
 ```
 
 Keylatch refuses a backend credential exported in the environment unless
@@ -237,7 +237,7 @@ The full reference is [docs/cli-reference.md](docs/cli-reference.md). The common
 
 ```bash
 keylatch setup                                  # guided first-time setup; also writes shell completion
-keylatch setup --headless --backend op          # scriptable initialisation
+keylatch setup --non-interactive --vault 1password          # scriptable initialisation
 keylatch setup agent claude-code                # install the guard hook
 keylatch setup vault                            # vaults and their support tiers
 keylatch connection add openrouter              # store a credential

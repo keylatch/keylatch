@@ -66,7 +66,7 @@ sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*
 ### 3. Set up keylatch in the container (once)
 
 ```bash
-docker compose run --rm keylatch setup --headless --backend bw
+docker compose run --rm keylatch setup --non-interactive --vault bitwarden
 docker compose run --rm keylatch gateway up
 ```
 
@@ -154,7 +154,7 @@ head -c 32 /dev/urandom > secrets/keylatch_age_identity
 read -rs -p '1Password service account token: ' v && printf '%s' "$v" > secrets/op_service_account_token; unset v; echo
 sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*
 docker compose -f compose.1password.yaml build
-docker compose -f compose.1password.yaml run --rm keylatch setup --headless --backend op
+docker compose -f compose.1password.yaml run --rm keylatch setup --non-interactive --vault 1password
 docker compose -f compose.1password.yaml run --rm keylatch gateway up
 docker compose -f compose.1password.yaml up -d
 ```

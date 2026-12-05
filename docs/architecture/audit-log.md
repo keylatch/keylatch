@@ -133,7 +133,7 @@ reserved for a verb that hands a stored value to a caller; none exists.
 Audit is required, not best-effort. The broker and the vault refuse any
 operation that carries no audit emitter. `keylatch gateway up` and `keylatch connection add`
 open the audit log first and exit with a security error when it cannot be opened, for example before the keyring exists; run
-`keylatch setup --headless --backend <op|bw>`.
+`keylatch setup --non-interactive --vault <1password|bitwarden>`.
 
 ### Cross-File Chain Invariant
 

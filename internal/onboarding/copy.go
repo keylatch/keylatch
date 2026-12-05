@@ -447,3 +447,35 @@ func (a Assets) UnsignedHint(goos string) string {
 	}
 	return ""
 }
+
+// MintedHint explains a provider whose runs hold only placeholders. Keylatch
+// mints the short-lived token and swaps it in on the way out, so the token
+// never reaches the command.
+const MintedHint = "This provider runs on placeholders: the command you run holds a placeholder, and Keylatch mints the short-lived token and swaps it in on requests to the provider's hosts, so the token never reaches the command. The mint policy of this connection decides what may be minted."
+
+// Lines setup prints around the connect, agents and try steps and the broker.
+const (
+	// StdinFieldWarning follows a --stdin-field given with a literal value.
+	StdinFieldWarning = "Warning: a key given on the command line is visible to other processes on this machine. Pipe it in with --stdin-field <name>=@- or read it from the environment with --from-env."
+	// ReferenceFormat answers a reference that no vault reads.
+	ReferenceFormat = "That is not a reference Keylatch can read. It must start with op://, aws-sm://, hashivault:// or bw://."
+	// TryHostDenied explains the default policy before the try request.
+	TryHostDenied = "The default policy refuses commands you run yourself, so this request would be turned away until you allow it. The command that allows it:"
+	// TryAllowNeedsTerminal says an unattended run cannot grant the access.
+	TryAllowNeedsTerminal = "That command asks for your presence in a terminal, so an unattended setup does not run it."
+	// TryAllowPrompt asks whether to allow host callers; %s is the connection.
+	TryAllowPrompt = "Allow commands you run yourself to use %s?"
+	// TryAllowDeclined follows a refusal of the allow command.
+	TryAllowDeclined = "Not allowed, so the test request was skipped. Run the command above when you are ready."
+	// TryApprovalWaits names the step a request to the connection also waits on.
+	TryApprovalWaits = "Requests to this connection also wait for your approval: after you send one, list it with keylatch policy approvals and approve it there."
+	// TryWhich asks which of several connections to test.
+	TryWhich = "Which connection should the test request use?"
+	// TryWhichUnattended says an unattended run with several connections tests none.
+	TryWhichUnattended = "Several connections exist, so no test command is chosen. Pass --connect <provider> to name the one to try."
+	// LauncherLater names the command that starts a harness through Keylatch;
+	// the first %s is the harness name.
+	LauncherLater = "To start %s through Keylatch, run: keylatch setup agent %s"
+	// BrokerSudoNote belongs with the broker step: what sudo protects.
+	BrokerSudoNote = "sudo asks for your password, unless this account has passwordless sudo. Then anything running as you can install or remove the broker without one."
+)
