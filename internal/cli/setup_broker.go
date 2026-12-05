@@ -16,6 +16,7 @@ import (
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/onboarding"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 )
 
 // The values of `keylatch setup --broker`.
@@ -63,27 +64,19 @@ type brokerSetupHost struct {
 	run func(*exec.Cmd) error
 }
 
-// setupBrokerExeVar carries the executable path to PowerShell, which reads it
-// as data; the path never becomes part of the script text.
-const setupBrokerExeVar = "KEYLATCH_SETUP_EXE"
-
-// setupBrokerElevateScript starts this executable elevated, waits for it and
-// exits with its exit code, so a failed install is a failed command.
-const setupBrokerElevateScript = "$ErrorActionPreference = 'Stop'; " +
-	"$p = Start-Process -FilePath $env:" + setupBrokerExeVar + " -ArgumentList 'setup','broker' -Verb RunAs -Wait -PassThru; " +
-	"exit $p.ExitCode"
-
+// The tools that ask for the privilege, the trust check and the privileged
+// child's environment are the ones the desktop app's broker install uses.
 var setupBrokerHost = brokerSetupHost{
 	goos:       runtime.GOOS,
 	elevated:   elevated,
 	platform:   brokerd.CheckPlatform,
-	sudo:       systemSudo,
-	powershell: systemPowerShell,
-	trusted:    trustedExecutable,
+	sudo:       onboardsys.SystemSudo,
+	powershell: onboardsys.SystemPowerShell,
+	trusted:    onboardsys.TrustedExecutable,
 	executable: os.Executable,
 	llmSession: func() bool { return llmcontext.IsLLMSession(llmcontext.DefaultLookup) },
 	terminal:   func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
-	childEnv:   elevatedEnv,
+	childEnv:   onboardsys.ElevatedEnv,
 	installed:  func(lookup llmcontext.Lookup) bool { return brokerInstalled(lookup) },
 	installHere: func(c *cobra.Command, out io.Writer) error {
 		return delegateTo(c, newSetupBrokerCmd(), nil, out)
@@ -148,7 +141,7 @@ func (h brokerSetupHost) install(c *cobra.Command, out io.Writer, self string) e
 	}
 	var cmd *exec.Cmd
 	if h.goos == "windows" {
-		cmd = exec.CommandContext(c.Context(), h.powershell(), "-NoProfile", "-NonInteractive", "-Command", setupBrokerElevateScript) //nolint:gosec // the tool is a fixed system path and the script holds no input
+		cmd = exec.CommandContext(c.Context(), h.powershell(), "-NoProfile", "-NonInteractive", "-Command", onboardsys.WindowsElevateScript) //nolint:gosec // the tool is a fixed system path and the script holds no input
 	} else {
 		cmd = exec.CommandContext(c.Context(), h.sudo(), "-k", self, "setup", "broker") //nolint:gosec // the tool is a fixed system path and prepare checked the binary
 	}
