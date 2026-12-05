@@ -4,11 +4,13 @@ package control
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -17,6 +19,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/version"
 )
 
@@ -233,4 +236,27 @@ func rawRequest(t *testing.T, socket, frame string) Response {
 	var resp Response
 	require.NoError(t, readFrame(bufio.NewReader(conn), &resp, maxResponse))
 	return resp
+}
+
+func TestContainedRunAgainstDaemonOfAnotherMinor(t *testing.T) {
+	setVersions(t, "0.2.0", "0.1.2")
+	_, vars := startDaemon(t, "")
+	c, err := NewClient(lookupOf(vars))
+	require.NoError(t, err)
+	var out, errOut bytes.Buffer
+	code := runContained(context.Background(), c, lookupOf(vars), runArgs{connection: "x", command: []string{"true"}},
+		IO{In: strings.NewReader(""), Out: &out, ErrOut: &errOut})
+	assert.Equal(t, exitcode.OperationFailed, code)
+	assert.Contains(t, errOut.String(), "keylatch run: keylatchd is 0.1.2 and this CLI is 0.2.0: restart keylatchd")
+	assert.Empty(t, out.String())
+}
+
+func TestContainedRunAgainstADaemonThatPredatesVersioning(t *testing.T) {
+	setVersions(t, "0.2.0", "unused")
+	c := fakeDaemon(t)
+	var out, errOut bytes.Buffer
+	code := runContained(context.Background(), c, lookupOf(nil), runArgs{connection: "x", command: []string{"true"}},
+		IO{In: strings.NewReader(""), Out: &out, ErrOut: &errOut})
+	assert.Equal(t, exitcode.OperationFailed, code)
+	assert.Contains(t, errOut.String(), "keylatchd is unknown and this CLI is 0.2.0: restart keylatchd")
 }
