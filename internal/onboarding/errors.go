@@ -100,6 +100,7 @@ var (
 	ErrTryPolicy           = newError("try_policy", "The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal.", "keylatch policy allow <connection> --as host --runtime <mode>")
 	ErrTryNotRunnable      = newError("try_not_runnable", "This provider has no generic test request. Run the provider's own tool with the run command instead.", "keylatch run <connection> -- <provider command>")
 	ErrBrokerBusy          = newError("broker_busy", "The broker install is already waiting for your answer.", "keylatch doctor")
+	ErrTryBusy             = newError("try_busy", "A test request is already running. Wait for it to finish.", "keylatch doctor")
 	ErrBrokerCooldown      = newError("broker_cooldown", "The broker install was declined a moment ago. Wait a minute before asking again.", "keylatch setup broker")
 	ErrVaultAlreadySet     = newError("vault_already_set", "A different vault is already set up. Changing it needs you in a terminal, so your connections are not left behind.", "keylatch setup vault")
 	ErrConnectReplace      = newError("connect_replace", "This provider is already connected. Replacing its key needs you in a terminal.", "keylatch connection add <provider>")
@@ -118,7 +119,7 @@ func Catalogue() []*NextStepError {
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
 		ErrKeyRequired, ErrRequestInvalid,
-		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown,
+		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
 		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,
 		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
 		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,

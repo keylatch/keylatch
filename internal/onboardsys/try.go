@@ -30,6 +30,8 @@ const (
 	tryTimeout = 35 * time.Second
 	// tryOutputLimit bounds what is read of the request's output.
 	tryOutputLimit = 64 << 10
+	// tryWaitDelay is how long the request's output may stay open after it ends.
+	tryWaitDelay = 3 * time.Second
 )
 
 // TryResult is what the person sees of the test request: whether it worked, the
@@ -109,6 +111,10 @@ func (s *System) Try(ctx context.Context, conn string) (TryResult, error) {
 	if err != nil {
 		return TryResult{}, onboarding.ErrTryFailed.With(err)
 	}
+	if !s.tryMu.TryLock() {
+		return TryResult{}, onboarding.ErrTryBusy
+	}
+	defer s.tryMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, tryTimeout)
 	defer cancel()
 	var out bytes.Buffer
@@ -132,6 +138,8 @@ func defaultDecide(ctx context.Context, conn, mode string) enforce.Decision {
 func defaultRunCLI(ctx context.Context, exe string, args []string, out *limitWriter) error {
 	cmd := exec.CommandContext(ctx, exe, args...) //nolint:gosec // the bundled keylatch program and a fixed request
 	cmd.Stdout = out
+	// A grandchild that keeps the output pipe open must not hold Wait forever.
+	cmd.WaitDelay = tryWaitDelay
 	return cmd.Run()
 }
 

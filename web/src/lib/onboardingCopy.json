@@ -398,6 +398,11 @@
       "next": "keylatch setup"
     },
     {
+      "code": "try_busy",
+      "message": "A test request is already running. Wait for it to finish.",
+      "next": "keylatch doctor"
+    },
+    {
       "code": "try_failed",
       "message": "The test request failed.",
       "next": "keylatch doctor"

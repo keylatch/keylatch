@@ -2,14 +2,11 @@ package onboardsys
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -56,13 +53,13 @@ func (s *System) InstallBroker(ctx context.Context) error {
 	if err != nil {
 		return onboarding.ErrBrokerInstallFailed.With(err)
 	}
-	self, ok := s.trusted(exe)
+	self, digest, ok := s.trusted(exe)
 	if !ok {
 		return onboarding.ErrBrokerInstallFailed.With(fmt.Errorf("%s can be changed by other users, so it is not run with administrator rights", exe))
 	}
 	ctx, cancel := context.WithTimeout(ctx, brokerInstallTimeout)
 	defer cancel()
-	if err := s.elevate(ctx, self); err != nil {
+	if err := s.elevate(ctx, self, digest); err != nil {
 		return onboarding.ErrBrokerInstallFailed.With(err)
 	}
 	if !s.BrokerInstalled() {
@@ -149,6 +146,9 @@ type Elevation struct {
 	// Terminal reports that standard input is a person's terminal, where sudo's
 	// password prompt can be answered. The app has none.
 	Terminal bool
+	// Digest is the SHA-256 of the program, taken from the file that passed
+	// TrustedProgram. macOS runs a root-owned copy only when it matches.
+	Digest string
 }
 
 // ElevateBrokerInstall runs `<exe> setup broker` with administrator rights
@@ -164,13 +164,16 @@ func ElevateBrokerInstall(ctx context.Context, exe string, e Elevation) error {
 		if ps == "" {
 			return errors.New("PowerShell is not available to ask for administrator rights")
 		}
+		if _, ok := TrustedSystemTool(ps); !ok {
+			return errors.New("PowerShell can be changed by other users, so it is not used to ask for administrator rights")
+		}
 		cmd = exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", WindowsElevateScript) //nolint:gosec // a fixed system path and a script that holds no input
 		cmd.Env = ElevatedEnv(exe)
 	case "darwin":
-		return elevateOnMac(ctx, exe)
+		return elevateOnMac(ctx, exe, e.Digest)
 	default:
 		tool, args := "/usr/bin/pkexec", []string{exe, "setup", "broker"}
-		if _, ok := TrustedExecutable(tool); !ok {
+		if _, ok := TrustedSystemTool(tool); !ok {
 			sudo := SystemSudo()
 			if sudo == "" || !e.Terminal {
 				return errors.New("pkexec is not installed, so there is no way to ask for administrator rights")
@@ -186,54 +189,49 @@ func ElevateBrokerInstall(ctx context.Context, exe string, e Elevation) error {
 	return nil
 }
 
-func elevateOnMac(ctx context.Context, exe string) error {
+func elevateOnMac(ctx context.Context, exe, digest string) error {
 	const osascript = "/usr/bin/osascript"
-	if _, ok := TrustedExecutable(osascript); !ok {
+	if _, ok := TrustedSystemTool(osascript); !ok {
 		return errors.New("osascript is not where macOS keeps it, so there is no way to ask for administrator rights")
 	}
-	digest, err := fileDigest(exe)
-	if err != nil {
-		return err
+	if digest == "" {
+		return errors.New("the keylatch program was not checked, so it is not run with administrator rights")
 	}
 	cmd := exec.CommandContext(ctx, osascript, "-e", macAppleScript) //nolint:gosec // a fixed system path and fixed script text
-	cmd.Env = append(ElevatedEnv(exe),
-		ElevateExeVar+"="+exe, macScriptVar+"="+macRootScript, macDigestVar+"="+digest, macReqVar+"="+signingRequirement(ctx, exe))
+	cmd.Env = macElevationEnv(exe, digest, signingRequirement(SigningTeamID))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w: %s", err, lastLine(string(out)))
 	}
 	return nil
 }
 
-// signingRequirement returns the designated requirement of exe when its
-// signature is valid, and "" for an unsigned build, which has nothing to check.
-func signingRequirement(ctx context.Context, exe string) string {
-	const codesign = "/usr/bin/codesign"
-	if exec.CommandContext(ctx, codesign, "--verify", "--strict", exe).Run() != nil { //nolint:gosec // a fixed system path
-		return ""
-	}
-	out, err := exec.CommandContext(ctx, codesign, "-d", "-r-", exe).CombinedOutput() //nolint:gosec // a fixed system path
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if req, ok := strings.CutPrefix(line, "designated => "); ok {
-			return strings.TrimSpace(req)
-		}
-	}
-	return ""
+// macElevationEnv is the data the AppleScript hands the root script.
+func macElevationEnv(exe, digest, requirement string) []string {
+	return append(ElevatedEnv(exe),
+		ElevateExeVar+"="+exe, macScriptVar+"="+macRootScript, macDigestVar+"="+digest, macReqVar+"="+requirement)
 }
 
-func fileDigest(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // the program the person is installing
-	if err != nil {
-		return "", err
+// SigningTeamID is the Apple team that signs Keylatch's releases. The release
+// build stamps it in (-X .../internal/onboardsys.SigningTeamID=<team>); an
+// unsigned or development build leaves it empty and the install then relies on
+// the digest alone.
+var SigningTeamID string
+
+var teamIDPattern = regexp.MustCompile(`^[A-Z0-9]{10}$`)
+
+// signingRequirement is the requirement a release program must meet: Apple's
+// certificate chain, the developer ID of the Keylatch team, and Keylatch's own
+// identifier. It comes from the build, never from the program being checked,
+// which could carry any requirement it likes. "" means the build is not
+// stamped, and nothing is claimed about the signature.
+func signingRequirement(team string) string {
+	if !teamIDPattern.MatchString(team) {
+		return ""
 	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return `anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists` +
+		` and certificate leaf[field.1.2.840.113635.100.6.1.13] exists` +
+		` and certificate leaf[subject.OU] = "` + team + `"` +
+		` and (identifier "dev.keylatch.keylatch" or identifier "dev.keylatch.keylatchd")`
 }
 
 func lastLine(s string) string {

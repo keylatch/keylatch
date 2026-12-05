@@ -147,6 +147,7 @@ A build without the list, such as a development build, does not suggest the desk
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | request_invalid | The app sent a request that could not be read. Restart the app and try again. | keylatch doctor |
 | setup_flag | A setup option is not valid here. | keylatch setup |
+| try_busy | A test request is already running. Wait for it to finish. | keylatch doctor |
 | try_failed | The test request failed. | keylatch doctor |
 | try_not_runnable | This provider has no generic test request. Run the provider's own tool with the run command instead. | keylatch run &lt;connection&gt; -- &lt;provider command&gt; |
 | try_policy | The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal. | keylatch policy allow &lt;connection&gt; --as host --runtime &lt;mode&gt; |

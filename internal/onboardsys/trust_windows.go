@@ -46,12 +46,38 @@ func ElevatedEnv(self string) []string {
 // from it up to and including that folder. Above it, the drive root lets any
 // user create folders, which cannot replace a folder that is not theirs.
 func TrustedExecutable(exe string) (string, bool) {
+	return trustedUnder(exe, windows.FOLDERID_ProgramFiles, windows.FOLDERID_ProgramFilesX86)
+}
+
+// TrustedProgram is TrustedExecutable; Windows needs no digest, because the
+// check requires every place above the file to be closed to users.
+func TrustedProgram(exe string) (string, string, bool) {
+	path, ok := TrustedExecutable(exe)
+	return path, "", ok
+}
+
+// TrustedSystemTool resolves path and reports that it lies under the Windows
+// system directory and that only SYSTEM, the Administrators and
+// TrustedInstaller can change it and every folder up to the Windows folder.
+func TrustedSystemTool(path string) (string, bool) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	if sys, err := windows.KnownFolderPath(windows.FOLDERID_System, 0); err != nil || !strings.HasPrefix(strings.ToLower(resolved), strings.ToLower(filepath.Clean(sys))+`\`) {
+		return "", false
+	}
+	return trustedUnder(resolved, windows.FOLDERID_Windows)
+}
+
+// trustedUnder checks exe against the folders the shell reports for roots.
+func trustedUnder(exe string, roots ...*windows.KNOWNFOLDERID) (string, bool) {
 	resolved, err := filepath.EvalSymlinks(exe)
 	if err != nil {
 		return "", false
 	}
 	var top string
-	for _, id := range []*windows.KNOWNFOLDERID{windows.FOLDERID_ProgramFiles, windows.FOLDERID_ProgramFilesX86} {
+	for _, id := range roots {
 		if root, err := windows.KnownFolderPath(id, 0); err == nil && strings.HasPrefix(strings.ToLower(resolved), strings.ToLower(filepath.Clean(root))+`\`) {
 			top = filepath.Clean(root)
 		}
@@ -69,15 +95,6 @@ func TrustedExecutable(exe string) (string, bool) {
 		}
 	}
 }
-
-// The rights that let a holder change the object or what it protects: write
-// data, append, write extended attributes, delete child, write attributes,
-// delete, change the permissions, take ownership, and the generic write and
-// all rights.
-const (
-	changeRights    = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x10000 | 0x40000 | 0x80000 | 0x40000000 | 0x10000000
-	inheritOnlyFlag = 0x08
-)
 
 // adminOnlyDescriptor reports that the owner is the administrator and that
 // only SYSTEM, the Administrators and TrustedInstaller hold a right that
@@ -97,8 +114,11 @@ func adminOnlyDescriptor(sd *windows.SECURITY_DESCRIPTOR) bool {
 		if err := windows.GetAce(acl, i, &ace); err != nil {
 			return false
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&inheritOnlyFlag != 0 || uint32(ace.Mask)&changeRights == 0 {
+		switch classifyACE(ace.Header.AceType, ace.Header.AceFlags, uint32(ace.Mask)) {
+		case aceIgnore:
 			continue
+		case aceUnknown:
+			return false
 		}
 		if !adminSID((*windows.SID)(unsafe.Pointer(&ace.SidStart))) { //nolint:gosec // the SID is stored inline from SidStart, as the ACE layout defines
 			return false

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -45,6 +46,21 @@ func (s *System) ConfiguredVault() string {
 		}
 	}
 	return ""
+}
+
+// configuredBackend returns the backend named in the configuration file, "" when
+// there is no file yet, and an error when the file cannot be read: a vault is not
+// chosen on top of a configuration that could not be looked at.
+func (s *System) configuredBackend() (string, error) {
+	path := paths.Config(s.lookup())
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return "", err
+	}
+	return cfg.Backend, nil
 }
 
 // VaultStates returns the three vaults in the order the wizard shows them:
@@ -105,7 +121,11 @@ func (s *System) ChooseVault(ctx context.Context, id string) error {
 	if !ok {
 		return onboarding.ErrVaultUnknown
 	}
-	if current := s.ConfiguredVault(); current != "" && current != id {
+	current, err := s.configuredBackend()
+	if err != nil {
+		return onboarding.ErrConfigUnreadable.With(err)
+	}
+	if current != "" && current != name {
 		return onboarding.ErrVaultAlreadySet.With(fmt.Errorf("the vault is already %s", current))
 	}
 	if id != "keychain" {
@@ -121,7 +141,7 @@ func (s *System) ChooseVault(ctx context.Context, id string) error {
 			}
 		}
 	}
-	_, err := bootstrap.Run(ctx, bootstrap.Options{Backend: name, Env: s.lookup()})
+	_, err = bootstrap.Run(ctx, bootstrap.Options{Backend: name, Env: s.lookup()})
 	if err == nil {
 		return nil
 	}

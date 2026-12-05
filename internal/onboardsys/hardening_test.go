@@ -3,6 +3,8 @@ package onboardsys
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -61,12 +63,12 @@ func TestInstallBroker_OneAtATimeAndAPauseAfterAFailure(t *testing.T) {
 	now := time.Unix(1000, 0)
 	s := fakeMachine(t, nil)
 	s.CLIPath = func() (string, error) { return "/opt/keylatch/keylatch", nil }
-	s.trusted = func(p string) (string, bool) { return p, true }
+	s.trusted = func(p string) (string, string, bool) { return p, "abc", true }
 	s.clock = func() time.Time { return now }
 	s.installed = func() bool { return false }
 	release := make(chan struct{})
 	entered := make(chan struct{})
-	s.elevate = func(context.Context, string) error {
+	s.elevate = func(context.Context, string, string) error {
 		close(entered)
 		<-release
 		return errors.New("declined")
@@ -81,7 +83,7 @@ func TestInstallBroker_OneAtATimeAndAPauseAfterAFailure(t *testing.T) {
 
 	require.ErrorIs(t, s.InstallBroker(context.Background()), onboarding.ErrBrokerCooldown)
 	now = now.Add(brokerCooldown + time.Second)
-	s.elevate = func(context.Context, string) error { return errors.New("declined") }
+	s.elevate = func(context.Context, string, string) error { return errors.New("declined") }
 	require.ErrorIs(t, s.InstallBroker(context.Background()), onboarding.ErrBrokerInstallFailed, "asking is allowed again after the pause")
 }
 
@@ -158,4 +160,84 @@ func TestTry(t *testing.T) {
 		require.ErrorAs(t, err, &n)
 		assert.NotContains(t, n.Public().Message, "secret-detail")
 	})
+}
+
+func TestChooseVault_AnyOtherBackendIsAlreadySet(t *testing.T) {
+	for _, backend := range []string{"file", "aws-sm", "vault"} {
+		t.Run(backend, func(t *testing.T) {
+			s := fakeMachine(t, nil)
+			cfg := config.Default()
+			cfg.Backend = backend
+			require.NoError(t, config.Save(paths.Config(s.lookup()), cfg))
+
+			err := s.ChooseVault(context.Background(), "keychain")
+
+			require.ErrorIs(t, err, onboarding.ErrVaultAlreadySet)
+			assert.Contains(t, err.Error(), backend, "the message names the current backend")
+		})
+	}
+}
+
+func TestChooseVault_UnreadableConfigIsNotReplaced(t *testing.T) {
+	s := fakeMachine(t, nil)
+	path := paths.Config(s.lookup())
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
+
+	err := s.ChooseVault(context.Background(), "keychain")
+
+	require.ErrorIs(t, err, onboarding.ErrConfigUnreadable)
+	got, rerr := os.ReadFile(path) //nolint:gosec // a test file
+	require.NoError(t, rerr)
+	assert.Equal(t, "{not json", string(got), "nothing was written over it")
+}
+
+func TestSigningRequirement_ComesFromTheBuildNotTheProgram(t *testing.T) {
+	assert.Equal(t, "", signingRequirement(""), "an unstamped build checks nothing")
+	assert.Equal(t, "", signingRequirement(`ABCDE12345" or anchor apple`), "a team id with quotes is not used")
+	req := signingRequirement("ABCDE12345")
+	assert.Contains(t, req, `certificate leaf[subject.OU] = "ABCDE12345"`)
+
+	shipped, err := os.ReadFile("../../packaging/macos/designated.req")
+	require.NoError(t, err)
+	want := strings.ReplaceAll(strings.TrimPrefix(strings.Join(strings.Fields(string(shipped)), " "), "designated => "), "$APPLE_TEAM_ID", "ABCDE12345")
+	assert.Equal(t, want, req, "the requirement is the one the release signs with")
+
+	env := strings.Join(macElevationEnv("/Applications/Keylatch.app/Contents/MacOS/keylatch", "abc", req), "\n")
+	assert.Contains(t, env, macReqVar+"="+req)
+}
+
+func TestElevateOnMac_NeedsTheDigestOfTheCheckedFile(t *testing.T) {
+	err := elevateOnMac(context.Background(), "/x/keylatch", "")
+	require.Error(t, err)
+}
+
+func TestClassifyACE(t *testing.T) {
+	assert.Equal(t, aceCheckSID, classifyACE(aceAccessAllowed, 0, 0x2))
+	assert.Equal(t, aceIgnore, classifyACE(aceAccessAllowed, 0, 0x1), "read-only rights change nothing")
+	assert.Equal(t, aceIgnore, classifyACE(aceAccessAllowed, inheritOnlyFlag, 0x2), "inherit-only does not touch the object")
+	assert.Equal(t, aceIgnore, classifyACE(aceAccessDenied, 0, 0x2))
+	for _, kind := range []byte{0x4, 0x5, 0x9, 0xB, 0x7F} {
+		assert.Equal(t, aceUnknown, classifyACE(kind, 0, 0x2), "allow-type entries the check cannot read fail closed: %#x", kind)
+	}
+}
+
+func TestTry_OneRequestAtATime(t *testing.T) {
+	s := fakeMachine(t, nil)
+	s.CLIPath = func() (string, error) { return "/usr/bin/keylatch", nil }
+	s.decide = func(context.Context, string, string) enforce.Decision { return enforce.Decision{Allow: true} }
+	started, release := make(chan struct{}), make(chan struct{})
+	s.runCLI = func(context.Context, string, []string, *limitWriter) error {
+		close(started)
+		<-release
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { _, err := s.Try(context.Background(), "openrouter"); done <- err }()
+	<-started
+
+	_, err := s.Try(context.Background(), "openrouter")
+	require.ErrorIs(t, err, onboarding.ErrTryBusy)
+	close(release)
+	require.NoError(t, <-done)
 }

@@ -735,6 +735,10 @@ func (h *OnboardingHandlers) postTry(w http.ResponseWriter, r *http.Request, flo
 	}
 	res, err := h.System.Try(r.Context(), provider)
 	if err != nil {
+		if errors.Is(err, onboarding.ErrTryBusy) {
+			onboardingFail(w, http.StatusTooManyRequests, onboarding.ErrTryBusy)
+			return
+		}
 		status := http.StatusBadGateway
 		if errors.Is(err, onboarding.ErrTryPolicy) || errors.Is(err, onboarding.ErrTryNotRunnable) {
 			status = http.StatusConflict

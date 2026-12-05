@@ -25,6 +25,7 @@ type System struct {
 	installMu  sync.Mutex
 	installing bool
 	declinedAt time.Time
+	tryMu      sync.Mutex
 
 	// Env looks up environment variables; nil selects the process environment.
 	Env llmcontext.Lookup
@@ -38,8 +39,8 @@ type System struct {
 	// The fields below are replaced in tests.
 	lookPath  func(string) (string, error)
 	run       func(ctx context.Context, name string, env []string, args ...string) ([]byte, error)
-	elevate   func(ctx context.Context, exe string) error
-	trusted   func(path string) (string, bool)
+	elevate   func(ctx context.Context, exe, digest string) error
+	trusted   func(path string) (resolved, digest string, ok bool)
 	installed func() bool
 	clock     func() time.Time
 	decide    func(ctx context.Context, conn, mode string) enforce.Decision
@@ -59,8 +60,10 @@ func New(env llmcontext.Lookup, cliPath func() (string, error), brokerPlatform f
 			cmd.Env = env
 			return cmd.Output()
 		},
-		elevate: func(ctx context.Context, exe string) error { return ElevateBrokerInstall(ctx, exe, Elevation{}) },
-		trusted: TrustedExecutable,
+		elevate: func(ctx context.Context, exe, digest string) error {
+			return ElevateBrokerInstall(ctx, exe, Elevation{Digest: digest})
+		},
+		trusted: TrustedProgram,
 		clock:   time.Now,
 		decide:  defaultDecide,
 		runCLI:  defaultRunCLI,

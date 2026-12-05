@@ -3,6 +3,9 @@
 package onboardsys
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,6 +30,53 @@ func TrustedExecutable(exe string) (string, bool) {
 		return "", false
 	}
 	return TrustedChain(path, func(uid uint32) bool { return uid == 0 }, "/")
+}
+
+// TrustedSystemTool is TrustedExecutable for the tools that ask for
+// administrator rights (pkexec, osascript).
+func TrustedSystemTool(path string) (string, bool) { return TrustedExecutable(path) }
+
+// TrustedProgram checks the program an administrator-rights install will run
+// and returns the SHA-256 of exactly the file it checked. The file is opened
+// once; that open file must belong to root and not be writable by a group or
+// anyone else, every directory above it must pass the same walk as
+// TrustedExecutable, and the path must still name the open file afterwards. An
+// account that can only author its own files cannot make a file that passes, so
+// the digest pins content root installed even where a directory above is
+// writable by the admin group.
+func TrustedProgram(exe string) (resolved, digest string, ok bool) {
+	return trustedProgram(exe, func(uid uint32) bool { return uid == 0 }, "/")
+}
+
+func trustedProgram(exe string, admin func(uid uint32) bool, stop string) (string, string, bool) {
+	path, err := resolveExecutable(exe)
+	if err != nil {
+		return "", "", false
+	}
+	f, err := os.Open(path) //nolint:gosec // the program being checked
+	if err != nil {
+		return "", "", false
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return "", "", false
+	}
+	st, isStat := fi.Sys().(*syscall.Stat_t)
+	if !isStat || !admin(st.Uid) || fi.Mode()&0o022 != 0 {
+		return "", "", false
+	}
+	if _, ok := TrustedChain(path, admin, stop); !ok {
+		return "", "", false
+	}
+	if now, err := os.Lstat(path); err != nil || !os.SameFile(fi, now) {
+		return "", "", false
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", "", false
+	}
+	return path, hex.EncodeToString(h.Sum(nil)), true
 }
 
 // TrustedChain is TrustedExecutable with the owners that count as the
