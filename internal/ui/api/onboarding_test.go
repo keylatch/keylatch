@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -559,7 +560,9 @@ func TestOnboardingEveryErrorBodyNamesANextCommand(t *testing.T) {
 		p := e.Public()
 		assert.NotEmpty(t, p.Code)
 		assert.NotEmpty(t, p.Message, p.Code)
-		assert.True(t, strings.HasPrefix(p.Next, "keylatch") || strings.HasPrefix(p.Next, "docker compose "), p.Code)
+		assert.True(t, strings.HasPrefix(p.Next, "keylatch ") || slices.ContainsFunc(onboarding.DockerCommandPrefixes, func(prefix string) bool {
+			return strings.HasPrefix(p.Next, prefix)
+		}), p.Code)
 	}
 }
 
