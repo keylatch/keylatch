@@ -10,7 +10,7 @@ Download the installer for your platform from the [releases page](https://github
 
 | Platform | Installer | Signature |
 |----------|-----------|-----------|
-| macOS 12 or later (Apple silicon and Intel) | `Keylatch_<version>_universal.dmg` | Developer ID signed, notarized and stapled; the app and the bundled `keylatchd` use the Hardened Runtime |
+| macOS 12 or later (Apple silicon and Intel) | `Keylatch_<version>_universal.dmg` | Developer ID signed, notarized and stapled; the app and the bundled `keylatchd` and `keylatch` use the Hardened Runtime |
 | Windows 10 or later (x64) | `Keylatch_<version>_x64-setup.exe` (per-user install, no administrator rights) | Authenticode signed and timestamped |
 | Linux x64 | `Keylatch_<version>_amd64.AppImage`, `Keylatch_<version>_amd64.deb`, `Keylatch-<version>-1.x86_64.rpm` | cosign signature and SLSA provenance (no OS signature) |
 
@@ -20,17 +20,49 @@ Every installer also has a keyless cosign signature (`.sig`, `.pem`) and is cove
 - **Windows:** run the setup program. SmartScreen can still warn about a newly signed publisher until it builds reputation; check that the publisher shown is the Keylatch signer before you continue.
 - **Debian, Ubuntu:** `sudo apt install ./Keylatch_<version>_amd64.deb`. **Fedora, RHEL:** `sudo dnf install ./Keylatch-<version>-1.x86_64.rpm`. **AppImage:** `chmod +x Keylatch_<version>_amd64.AppImage` and run it; it needs WebKitGTK 4.1 on the host.
 
-The desktop app and the CLI share the same configuration and vault. Installing the app does not install the `keylatch` command; install the CLI separately (see [Installation](installation.md#cli-only)).
+The desktop app and the CLI share the same configuration and vault. The app bundles the `keylatch` command line tool beside its own executable, built from the same source and version as the app (it prints that version with `keylatch --version`), and installs it for you; see [Command line tool](#command-line-tool). You can also install the CLI separately (see [Installation](installation.md#cli-only)).
+
+### Command line tool
+
+The first-run wizard's finish page has an **Install command line tool** button. It installs the `keylatch` command that the app carries, with the same version as the app. It never copies the app's own executable and never edits a shell startup file (`.zshrc`, `.bashrc`, a PowerShell profile). The button shows what happened and, when one more step is yours, what it is.
+
+| System | What the button does |
+|--------|----------------------|
+| macOS | Links `/usr/local/bin/keylatch` to the `keylatch` inside `Keylatch.app`, after the system asks for an administrator password. If you cancel or the prompt fails, it links `~/.local/bin/keylatch` instead and tells you to add that folder to your `PATH` if it is not there. The app must be in Applications: from a disk image or a quarantined download, a link would break, so the button asks you to move the app first. |
+| Windows | Adds the app's install folder, the one that holds `keylatch.exe`, to your user `PATH` in `HKCU\Environment`. The value keeps its type (`REG_EXPAND_SZ` stays so) and every other entry; the folder is added once. Windows is told about the change, so a terminal opened afterwards finds `keylatch`; a terminal that was already open keeps the old `PATH`. No administrator rights are needed. |
+| Linux, `.deb` and `.rpm` | Nothing to do: the package installs `/usr/bin/keylatch` with the app, and the button says so. |
+| Linux, AppImage | An AppImage mounts at a different path on every launch, so a link into the mount would break at once. The button copies the bundled `keylatch` to `$XDG_DATA_HOME/keylatch/bin/keylatch` (`~/.local/share/keylatch/bin/keylatch` by default) and links `~/.local/bin/keylatch` to that copy. Run it again after updating the app to refresh the copy. |
+
+Before it changes anything, the button looks for a `keylatch` already on your `PATH` and runs `keylatch --version` on it:
+
+- A newer version is left alone (the install never downgrades), and the answer names it.
+- The same version is reported as already installed.
+- An older version that an earlier run of this button installed is replaced. An older version installed another way (Homebrew, Scoop, a download) is left alone, and the answer tells you to update it with that tool, so two installers never fight over one file.
+- A `keylatch` it cannot read a version from is left alone.
+- A file or link at the target that this app did not make is never replaced.
+
+On macOS and Linux, if `~/.local/bin` is not on your `PATH`, the answer says to add it; add it in your own startup file.
+
+The window shows the UI that the local daemon serves, which the shell does not trust with its other commands. The `cli_install` command is the one exception: the `keylatch-cli-install` capability grants only that permission to loopback pages in the app window, and the command takes no arguments, so a page cannot choose what is installed or where.
+
+### Unsigned builds
+
+macOS and Windows builds are signed only when the release's `published-assets.json` says so; until then those installers are built and tested but not published, and a build you make yourself is unsigned. In an unsigned build the bundled `keylatch` is unsigned too:
+
+- **macOS:** Gatekeeper can block the app and the command it links. After you have verified the download with cosign, `xattr -dr com.apple.quarantine /Applications/Keylatch.app` clears the flag for the app and for the `keylatch` inside it.
+- **Windows:** SmartScreen shows no publisher; choose **More info**, then **Run anyway**, after you have verified the installer. The `keylatch.exe` that the button puts on your `PATH` is unsigned and may be scanned on first use.
+
+[Verifying releases](verifying-releases.md) covers the cosign check. Signed builds carry the Developer ID or Authenticode signature on `keylatch` and `keylatchd` alike, and the release job verifies both.
 
 ### Build from source
 
 ```bash
 bash scripts/sync-embedded-ui.sh
-bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu   # the Rust target triple of this machine
+bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu   # the Rust target triple of this machine; builds keylatchd and keylatch
 cd src-tauri && cargo tauri build
 ```
 
-The sidecar must be built with the embedded UI, as the script does, or the window shows the "UI unavailable" page. Local builds are unsigned.
+The sidecar must be built with the embedded UI, as the script does, or the window shows the "UI unavailable" page. The script builds `keylatchd` and `keylatch` with the flags, tags and linker settings of `.goreleaser.yml`, so both binaries are reproducible from the tag. Local builds are unsigned.
 
 ## Desktop sign-in
 
