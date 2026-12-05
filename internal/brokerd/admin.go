@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
 	"runtime"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/backend/brokerstore"
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
@@ -308,18 +310,30 @@ func (a *admin) status(ctx context.Context) brokerapi.Response {
 	}}
 }
 
+// setSecret stores a secret. The intent is recorded before anything is written,
+// so a log that cannot record refuses it with the store untouched; a log that
+// fails after the write has the previous value, version and expiry put back, or
+// the secret removed when it is new.
 func (a *admin) setSecret(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
 	if r, bad := notProven(ctx, req.Op); bad {
 		return r
 	}
-	if _, err := a.p.store.Put(ctx, req.Path, req.Value); err != nil {
+	prior, err := a.p.store.Prior(ctx, req.Path)
+	if err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
-	// One operation can slip through: dispatch refused the request while the log
-	// could not record it, but a write that fails only now leaves the stored
-	// value in place and answers with the failure. The next request is refused.
-	// A secret is not a grant of trust, so it is not rolled back.
+	defer prior.Wipe()
+	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "reason": "requested"}); err != nil {
+		return auditFailure(err)
+	}
+	if _, err := a.p.store.Put(ctx, req.Path, req.Value); err != nil {
+		logAuditLoss("set", a.emit(ctx, audit.ActionSet, audit.OutcomeError, res, map[string]any{"connection": req.Path, "backend": "broker", "reason": err.Error()}))
+		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+	}
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker"}); err != nil {
+		if rerr := a.p.store.Restore(ctx, prior); rerr != nil {
+			slog.Error("brokerd could not put the previous secret back after its record failed", "path", req.Path, "error", rerr)
+		}
 		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
@@ -402,20 +416,34 @@ func (a *admin) connectionMeta(ctx context.Context, req brokerapi.Request) broke
 }
 
 // setExpiry records when the credential at a path expires, once the person
-// approved exactly that date.
+// approved exactly that date. The intent is recorded first; a log that fails
+// after the write has the previous expiry put back.
 func (a *admin) setExpiry(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
 	if r, bad := notProven(ctx, req.Op); bad {
 		return r
 	}
-	// Like setSecret, an expiry has a one-operation window: a record that fails
-	// after the write leaves the date in place, and the next request is refused.
-	if err := a.p.store.SetExpiry(ctx, req.Path, *req.ExpiresAt); err != nil {
+	before, err := a.p.store.ExpiresAt(ctx, req.Path)
+	if err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
 			return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no secret at %s", req.Path))
 		}
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
-	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}); err != nil {
+	extra := map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}
+	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry", "reason": "requested"}); err != nil {
+		return auditFailure(err)
+	}
+	if err := a.p.store.SetExpiry(ctx, req.Path, *req.ExpiresAt); err != nil {
+		logAuditLoss("set", a.emit(ctx, audit.ActionSet, audit.OutcomeError, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry", "reason": err.Error()}))
+		if errors.Is(err, backend.ErrNotFound) {
+			return fail(brokerapi.CodeNotFound, exitcode.Missing, fmt.Errorf("no secret at %s", req.Path))
+		}
+		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+	}
+	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, extra); err != nil {
+		if rerr := a.p.store.RestoreExpiry(ctx, req.Path, before); rerr != nil {
+			slog.Error("brokerd could not put the previous expiry back after its record failed", "path", req.Path, "error", rerr)
+		}
 		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
@@ -457,32 +485,67 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 	if r, bad := notProven(ctx, req.Op); bad {
 		return r
 	}
+	priors := make([]brokerstore.Prior, 0, len(req.Items))
+	defer func() {
+		for i := range priors {
+			priors[i].Wipe()
+		}
+	}()
+	for _, it := range req.Items {
+		prior, err := a.p.store.Prior(ctx, it.Path)
+		if err != nil {
+			return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+		}
+		priors = append(priors, prior)
+	}
+	// Every secret goes back as it was: an item written earlier in the request
+	// is restored, a new one is removed. The client shreds its own key material
+	// only after an answer that says the broker has everything, so a refusal
+	// leaves the source intact.
+	undo := func() {
+		for i := len(priors) - 1; i >= 0; i-- {
+			if err := a.p.store.Restore(ctx, priors[i]); err != nil {
+				slog.Error("brokerd could not put a secret back after a migration failed", "path", req.Items[i].Path, "error", err)
+			}
+		}
+	}
+	action := audit.ActionBrokerAdopt
+	extra := map[string]any{"count": len(req.Items), "old_audit_head": req.OldAuditHead}
+	if req.Op == brokerapi.OpMigrateSources {
+		action = audit.ActionMigrateImport
+		extra = map[string]any{"count": len(req.Items), "request_digest": req.Digest()}
+	}
+	intent := maps.Clone(extra)
+	intent["reason"] = "requested"
+	if err := a.emit(ctx, action, audit.OutcomeOK, res, intent); err != nil {
+		return auditFailure(err)
+	}
+	refused := func(code string, exit int, err error) brokerapi.Response {
+		undo()
+		logAuditLoss(string(action), a.emit(ctx, action, audit.OutcomeError, res, map[string]any{"count": len(req.Items), "reason": err.Error()}))
+		return fail(code, exit, err)
+	}
 	macs := make(map[string]string, len(req.Items))
 	for _, it := range req.Items {
 		if _, err := a.p.store.Put(ctx, it.Path, it.Value); err != nil {
-			return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+			return refused(brokerapi.CodeBadRequest, exitcode.UserError, err)
 		}
 		if it.ExpiresAt != nil {
 			if err := a.p.store.SetExpiry(ctx, it.Path, *it.ExpiresAt); err != nil {
-				return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
+				return refused(brokerapi.CodeBadRequest, exitcode.UserError, err)
 			}
 		}
 	}
 	for _, it := range req.Items {
 		got, _, err := a.p.store.Get(ctx, it.Path)
 		if err != nil {
-			return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
+			return refused(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 		}
 		macs[it.Path] = KeyedHash(req.Nonce, it.Path, got)
 		clear(got)
 	}
-	extra := map[string]any{"count": len(req.Items), "old_audit_head": req.OldAuditHead}
-	action := audit.ActionBrokerAdopt
-	if req.Op == brokerapi.OpMigrateSources {
-		action = audit.ActionMigrateImport
-		extra = map[string]any{"count": len(req.Items), "request_digest": req.Digest()}
-	}
 	if err := a.emit(ctx, action, audit.OutcomeOK, res, extra); err != nil {
+		undo()
 		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, MACs: macs}
@@ -513,6 +576,9 @@ func (a *admin) migrateOut(ctx context.Context, res callerkind.Result, req broke
 		items = append(items, brokerapi.Item{Path: e.Path, Value: v, ExpiresAt: expires})
 	}
 	if err := a.emit(ctx, audit.ActionBrokerExport, audit.OutcomeOK, res, map[string]any{"count": len(items)}); err != nil {
+		for _, it := range items {
+			clear(it.Value)
+		}
 		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Items: items}

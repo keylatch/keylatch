@@ -269,6 +269,17 @@ func (s *Store) Delete(_ context.Context, p string) error {
 		}
 		missing = true
 	}
+	if err := s.removeHistory(p); err != nil {
+		return err
+	}
+	if missing {
+		return backend.ErrNotFound
+	}
+	return nil
+}
+
+// removeHistory deletes every earlier version of p; the caller holds mu.
+func (s *Store) removeHistory(p string) error {
 	files, err := filepath.Glob(strings.TrimSuffix(s.file(p), ".json") + ".v*.json")
 	if err != nil {
 		return err
@@ -277,9 +288,6 @@ func (s *Store) Delete(_ context.Context, p string) error {
 		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("brokerstore: remove history: %w", err)
 		}
-	}
-	if missing {
-		return backend.ErrNotFound
 	}
 	return nil
 }
