@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
@@ -39,7 +40,68 @@ func (windowsHost) Executable() (string, error) { return os.Executable() }
 
 func (windowsHost) ProgramDir() (string, error) { return ProgramFilesKeylatch() }
 
-func (windowsHost) SecurePath(path string) error { return SecureProgramPath(path) }
+func (windowsHost) SecureProgramFile(f *os.File) error { return SecureProgramFile(f) }
+
+func (windowsHost) SecureProgramDir(path string) error { return SecureProgramDir(path) }
+
+// ServiceImage is the command line of a service's image path.
+func (windowsHost) ServiceImage(name string) (string, error) {
+	m, err := mgr.Connect()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = m.Disconnect() }()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = s.Close() }()
+	cfg, err := s.Config()
+	if err != nil {
+		return "", err
+	}
+	return cfg.BinaryPathName, nil
+}
+
+// StopService stops a service that is running and waits, for up to half a minute,
+// until it has stopped.
+func (windowsHost) StopService(name string) error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = m.Disconnect() }()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	st, err := s.Query()
+	if err != nil {
+		return err
+	}
+	if st.State == svc.Stopped {
+		return nil
+	}
+	if st.State != svc.StopPending {
+		if _, err := s.Control(svc.Stop); err != nil {
+			return err
+		}
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; {
+		st, err := s.Query()
+		if err != nil {
+			return err
+		}
+		if st.State == svc.Stopped {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the service did not stop within 30 seconds")
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
 
 // SetServiceImage points a service at exe and its arguments, leaving the rest of
 // its configuration as it is.

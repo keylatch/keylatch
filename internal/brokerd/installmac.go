@@ -78,9 +78,15 @@ type MacInstaller struct {
 	// system copy, Install copies it and the keylatchd beside it into the system
 	// location. Nil copies nothing.
 	Self func() (string, error)
-	// SystemOwn gives a copied program to root and sets mode 0755; nil is the real
-	// thing, and tests run unprivileged.
-	SystemOwn func(path string) error
+	// SystemOwnFile and SystemOwnDir give a copied program and its directory to
+	// root (mode 0755); nil is the real thing, and tests run unprivileged.
+	SystemOwnFile func(f *os.File, mode os.FileMode) error
+	SystemOwnDir  func(path string) error
+	// Closed fails unless path, and every directory above it up to the root, belong
+	// to root and are closed to other writers; for a path that is yet to be made,
+	// the nearest directory that exists. Nil is the real check on a real root and no
+	// check on a test root.
+	Closed func(path string) error
 
 	copyWrite func(f *os.File, data []byte) error
 }
@@ -99,7 +105,7 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 		res.Commands = append(res.Commands, strings.Join(append([]string{name}, args...), " "))
 		return in.Run.Run(ctx, nil, name, args...)
 	}
-	if err := in.installPrograms(); err != nil {
+	if err := in.installPrograms(ctx); err != nil {
 		return res, err
 	}
 	daemon := in.path(macLibexec + "/keylatchd")

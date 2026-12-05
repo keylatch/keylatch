@@ -3,17 +3,16 @@ package brokerd
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
 
-// ownSystem is not used on Windows, which gives its copies through SecureProgramPath.
-func ownSystem(string) error {
-	return errors.New("brokerd: this system's ownership is set through the Windows host")
-}
+// openProgram opens the resolved path for reading. Windows has no open flag that
+// refuses a link in Go's os package, so the caller compares the open file with
+// the one it looked at before.
+func openProgram(path string) (*os.File, error) { return os.Open(path) } //nolint:gosec // G304: the program being copied
 
 // replaceProgram renames tmp over dest. A program that is running cannot be
 // replaced but can be renamed, so on a refusal the old file is set aside under a
@@ -27,7 +26,7 @@ func replaceProgram(tmp, dest string) error {
 	if _, rerr := rand.Read(tag[:]); rerr != nil {
 		return err
 	}
-	aside := dest + ".old-" + hex.EncodeToString(tag[:])
+	aside := filepath.Join(filepath.Dir(dest), "."+filepath.Base(dest)+".old-"+hex.EncodeToString(tag[:]))
 	if os.Rename(dest, aside) != nil {
 		return err
 	}
@@ -42,32 +41,46 @@ func replaceProgram(tmp, dest string) error {
 // sidAdministrators is the Administrators group.
 const sidAdministrators = "S-1-5-32-544"
 
-// SecureProgramPath gives a copied program, or the directory that holds it, to
-// the Administrators and sets a protected DACL: SYSTEM and the Administrators have
-// full control and ordinary users may only read and run it.
-func SecureProgramPath(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
+// programDescriptor is the protected DACL of a copied program and of its
+// directory: SYSTEM and the Administrators have full control and ordinary users
+// may only read and run.
+func programDescriptor(dir bool) (*windows.SID, *windows.ACL, error) {
 	flags := ""
-	if info.IsDir() {
+	if dir {
 		flags = "OICI"
 	}
 	sd, err := windows.SecurityDescriptorFromString("D:PAI(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)(A;" + flags + ";FRFX;;;BU)")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	admins, err := windows.StringToSid(sidAdministrators)
+	return admins, dacl, err
+}
+
+const programSecurity = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
+
+// SecureProgramFile gives an open copied program to the Administrators and sets a
+// protected DACL, on the handle and not on a path.
+func SecureProgramFile(f *os.File) error {
+	admins, dacl, err := programDescriptor(false)
 	if err != nil {
 		return err
 	}
-	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, admins, nil, dacl, nil)
+	return windows.SetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, programSecurity, admins, nil, dacl, nil)
+}
+
+// SecureProgramDir gives the directory of the copies to the Administrators and sets
+// a protected DACL that its files inherit.
+func SecureProgramDir(path string) error {
+	admins, dacl, err := programDescriptor(true)
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, programSecurity, admins, nil, dacl, nil)
 }
 
 // ProgramFilesKeylatch is the directory the programs are copied into: Keylatch

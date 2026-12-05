@@ -161,11 +161,18 @@ type ProgramHost interface {
 	// ProgramDir is the directory the programs are copied into, as the shell
 	// reports the Program Files folder.
 	ProgramDir() (string, error)
-	// SecurePath gives a copied program or its directory to the administrators with
-	// an explicit DACL.
-	SecurePath(path string) error
+	// SecureProgramFile gives an open copied program to the administrators with an
+	// explicit protected DACL, on the handle.
+	SecureProgramFile(f *os.File) error
+	// SecureProgramDir gives the directory of the copies to the administrators with an
+	// explicit protected DACL.
+	SecureProgramDir(path string) error
+	// ServiceImage is the program an existing service runs, from its configuration.
+	ServiceImage(name string) (string, error)
 	// SetServiceImage points an existing service at a program and its arguments.
 	SetServiceImage(name, exe string, args []string) error
+	// StopService stops a service that is running and waits for it to stop.
+	StopService(name string) error
 }
 
 // WindowsInstaller puts the broker on a Windows host: the state directory with
@@ -205,7 +212,7 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	if err != nil {
 		return res, fmt.Errorf("find keylatchd: %w", err)
 	}
-	daemon, copied, err := in.installPrograms(daemon)
+	daemon, err = in.installPrograms(ctx, daemon)
 	if err != nil {
 		return res, err
 	}
@@ -235,10 +242,11 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	if err != nil {
 		return res, err
 	}
+	var repointed []string
 	brokerArgs := []string{"broker", "--service", "--state", state}
 	if exists {
 		res.Kept = append(res.Kept, "service "+WindowsServiceName)
-		if err := in.pointService(copied, WindowsServiceName, daemon, brokerArgs); err != nil {
+		if err := in.pointService(&repointed, WindowsServiceName, daemon, brokerArgs); err != nil {
 			return res, err
 		}
 	} else {
@@ -255,9 +263,14 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 		res.Written = append(res.Written, "service "+WindowsServiceName)
 	}
 	for _, h := range []helperService{promptHelper, sandboxHelper} {
-		if err := in.installHelper(&res, h, daemon, svcSID, copied); err != nil {
+		if err := in.installHelper(&res, h, daemon, svcSID, &repointed); err != nil {
 			return res, err
 		}
+	}
+	// A service that was running the old program runs it until it stops; the broker
+	// is started again below, and a helper starts on its next request.
+	if err := in.stopRepointed(repointed); err != nil {
+		return res, err
 	}
 	if err := in.Host.StartService(WindowsServiceName); err != nil {
 		return res, fmt.Errorf("start the service: %w", err)
@@ -268,14 +281,14 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 // installHelper registers an on-demand LocalSystem service. The keylatch broker
 // service starts it for each request; nothing else may start or stop it but an
 // administrator. It is not started here.
-func (in *WindowsInstaller) installHelper(res *InstallResult, h helperService, daemon, svcSID string, copied bool) error {
+func (in *WindowsInstaller) installHelper(res *InstallResult, h helperService, daemon, svcSID string, repointed *[]string) error {
 	exists, err := in.Host.ServiceExists(h.Name)
 	if err != nil {
 		return err
 	}
 	if exists {
 		res.Kept = append(res.Kept, "service "+h.Name)
-		if err := in.pointService(copied, h.Name, daemon, []string{h.Arg}); err != nil {
+		if err := in.pointService(repointed, h.Name, daemon, []string{h.Arg}); err != nil {
 			return err
 		}
 	} else {

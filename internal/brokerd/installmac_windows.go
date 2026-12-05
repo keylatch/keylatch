@@ -1,4 +1,14 @@
 package brokerd
 
+import "os"
+
 // verifyRootOwned has nothing to check on Windows, which has no macOS helper.
 func verifyRootOwned(string, string, uint32) error { return nil }
+
+// verifyRootClosed has nothing to check on Windows, which has no macOS installer.
+func verifyRootClosed(string, string) error { return nil }
+
+// ownSystemFile and ownSystemDir are for macOS; Windows gives its copies through
+// the Windows host.
+func ownSystemFile(*os.File, os.FileMode) error { return nil }
+func ownSystemDir(string) error                 { return nil }

@@ -15,14 +15,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// chmodOwn stands for the system's ownership, which an unprivileged test cannot set.
-func chmodOwn(owned *[]string) func(string) error {
-	return func(p string) error {
+// chmodOwn stands for the system's ownership, which an unprivileged test cannot
+// set: it sets the mode on the open file and records the call.
+func chmodOwn(owned *[]string) func(*os.File, os.FileMode) error {
+	return func(f *os.File, mode os.FileMode) error {
 		if owned != nil {
-			*owned = append(*owned, p)
+			*owned = append(*owned, f.Name())
 		}
-		return os.Chmod(p, 0o755)
+		return f.Chmod(mode)
 	}
+}
+
+func chmodDir(p string) error { return os.Chmod(p, 0o755) }
+
+func testCopier(owned *[]string) systemCopier {
+	return systemCopier{ownFile: chmodOwn(owned), ownDir: chmodDir}
 }
 
 func writeSource(t *testing.T, dir, name, body string) string {
@@ -80,7 +87,7 @@ func TestPutCopiesWithModeAndReplacesTheTarget(t *testing.T) {
 	img, err := readProgram(src)
 	require.NoError(t, err)
 	var owned []string
-	require.NoError(t, systemCopier{own: chmodOwn(&owned)}.put(dest, img))
+	require.NoError(t, testCopier(&owned).put(dest, img, 0o755))
 	got, err := os.ReadFile(dest)
 	require.NoError(t, err)
 	assert.Equal(t, "new build", string(got))
@@ -101,11 +108,12 @@ func TestPutRefusesACopyThatDoesNotReadBackAndLeavesNoTarget(t *testing.T) {
 	dest := filepath.Join(dir, "keylatch")
 	img, err := readProgram(src)
 	require.NoError(t, err)
-	c := systemCopier{own: chmodOwn(nil), write: func(f *os.File, data []byte) error {
+	c := testCopier(nil)
+	c.write = func(f *os.File, data []byte) error {
 		_, err := f.Write(append([]byte("tampered "), data...))
 		return err
-	}}
-	err = c.put(dest, img)
+	}
+	err = c.put(dest, img, 0o755)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not read back")
 	assert.NoFileExists(t, dest)
@@ -118,8 +126,9 @@ func TestPutRefusesAWriteThatFails(t *testing.T) {
 	dir := t.TempDir()
 	img, err := readProgram(src)
 	require.NoError(t, err)
-	c := systemCopier{own: chmodOwn(nil), write: func(*os.File, []byte) error { return errors.New("disk full") }}
-	require.Error(t, c.put(filepath.Join(dir, "keylatch"), img))
+	c := testCopier(nil)
+	c.write = func(*os.File, []byte) error { return errors.New("disk full") }
+	require.Error(t, c.put(filepath.Join(dir, "keylatch"), img, 0o755))
 	entries, _ := os.ReadDir(dir)
 	assert.Empty(t, entries)
 }
@@ -142,7 +151,7 @@ func macCopyInstaller(t *testing.T) (*MacInstaller, string, *bytes.Buffer) {
 	writeSource(t, brew, "keylatchd", "keylatchd build 1")
 	var out bytes.Buffer
 	in.Self = func() (string, error) { return self, nil }
-	in.SystemOwn = chmodOwn(nil)
+	in.SystemOwnFile, in.SystemOwnDir = chmodOwn(nil), chmodDir
 	in.Out = &out
 	return in, brew, &out
 }
@@ -162,7 +171,9 @@ func TestMacInstallCopiesTheProgramsIntoTheSystemLocation(t *testing.T) {
 	assert.Equal(t, "keylatchd build 1", readFile(t, filepath.Join(libexec, "keylatchd")))
 	assert.Equal(t, "keylatch build 1", readFile(t, filepath.Join(libexec, "keylatch")))
 	assert.Equal(t, "keylatch build 1", readFile(t, filepath.Join(in.Root, macBinDir, "keylatch")))
-	assert.True(t, hasCopyMarker(libexec))
+	names, marked := readCopyMarker(libexec, macCopyNames)
+	assert.True(t, marked)
+	assert.Equal(t, []string{"keylatchd", "keylatch", "bin/keylatch"}, names)
 	if runtime.GOOS != "windows" {
 		for _, p := range []string{filepath.Join(libexec, "keylatchd"), filepath.Join(libexec, "keylatch"), filepath.Join(in.Root, macBinDir, "keylatch")} {
 			info, err := os.Stat(p)
@@ -198,7 +209,8 @@ func TestMacInstallCopiesNothingWhenTheRunningProgramIsTheSystemCopy(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, "packaged keylatchd", readFile(t, filepath.Join(libexec, "keylatchd")))
 	assert.NotContains(t, out.String(), "copied ")
-	assert.False(t, hasCopyMarker(libexec))
+	_, marked := readCopyMarker(libexec, macCopyNames)
+	assert.False(t, marked)
 	assert.NoFileExists(t, filepath.Join(in.Root, macBinDir, "keylatch"))
 }
 
@@ -254,7 +266,7 @@ func TestMacPurgeRemovesTheCopiesAndTheScanListsThem(t *testing.T) {
 	mkfile(t, root, macLibexec+"/keylatchd")
 	mkfile(t, root, macLibexec+"/keylatch")
 	mkfile(t, root, macBinDir+"/keylatch")
-	require.NoError(t, writeCopyMarker(libexec))
+	require.NoError(t, testCopier(nil).writeCopyMarker(libexec, macCopyNames))
 
 	left, err := in.Leftovers(context.Background())
 	require.NoError(t, err)
@@ -291,23 +303,34 @@ type progHost struct {
 	*fakeWinHost
 	self, dir, daemon string
 	secured           []string
+	securedDirs       []string
 	images            map[string]string
+	// running is the image path each existing service has.
+	running map[string]string
+	stopped []string
 }
 
 func (h *progHost) Binary(string) (string, error) { return h.daemon, nil }
 func (h *progHost) Executable() (string, error)   { return h.self, nil }
 func (h *progHost) ProgramDir() (string, error)   { return h.dir, nil }
-func (h *progHost) SecurePath(p string) error {
-	h.secured = append(h.secured, p)
+func (h *progHost) SecureProgramFile(f *os.File) error {
+	h.secured = append(h.secured, f.Name())
+	return f.Chmod(0o755)
+}
+func (h *progHost) SecureProgramDir(p string) error {
+	h.securedDirs = append(h.securedDirs, p)
 	return os.Chmod(p, 0o755)
 }
+func (h *progHost) ServiceImage(name string) (string, error) { return h.running[name], nil }
 func (h *progHost) SetServiceImage(name, exe string, _ []string) error {
 	if h.images == nil {
 		h.images = map[string]string{}
 	}
 	h.images[name] = exe
+	h.running[name] = exe
 	return nil
 }
+func (h *progHost) StopService(name string) error { h.stopped = append(h.stopped, name); return nil }
 
 func newProgHost(t *testing.T) *progHost {
 	t.Helper()
@@ -317,6 +340,7 @@ func newProgHost(t *testing.T) *progHost {
 		self:        writeSource(t, scoop, "keylatch.exe", "keylatch build 1"),
 		daemon:      writeSource(t, scoop, "keylatchd.exe", "keylatchd build 1"),
 		dir:         filepath.Join(t.TempDir(), "Program Files", "Keylatch"),
+		running:     map[string]string{},
 	}
 }
 
@@ -328,9 +352,10 @@ func TestWindowsInstallCopiesTheProgramsAndTheServicesRunTheCopies(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, "keylatchd build 1", readFile(t, filepath.Join(host.dir, "keylatchd.exe")))
 	assert.Equal(t, "keylatch build 1", readFile(t, filepath.Join(host.dir, "keylatch.exe")))
-	assert.Contains(t, host.secured, host.dir, "the directory has its own DACL")
+	assert.Contains(t, host.securedDirs, host.dir, "the directory has its own DACL")
 	// Each program gets its DACL as a new file, before it replaces the target.
-	assert.Len(t, host.secured, 3)
+	assert.Len(t, host.secured, 3, "the marker and both programs")
+	assert.Contains(t, host.secured[0], copyMarker)
 	assert.Contains(t, host.secured[1], ".keylatchd.exe.new-")
 	assert.Contains(t, host.secured[2], ".keylatch.exe.new-")
 	require.Len(t, host.created, 3)
@@ -344,12 +369,16 @@ func TestWindowsInstallCopiesTheProgramsAndTheServicesRunTheCopies(t *testing.T)
 func TestWindowsInstallPointsExistingServicesAtTheCopies(t *testing.T) {
 	host := newProgHost(t)
 	host.exists = true
+	for _, n := range []string{WindowsServiceName, WindowsPromptServiceName, WindowsSandboxServiceName} {
+		host.running[n] = `"` + host.daemon + `" broker --service`
+	}
 	in := &WindowsInstaller{Host: host, Run: &scriptRunner{}, StateRoot: filepath.Join(t.TempDir(), "keylatch")}
 	_, err := in.Install(context.Background())
 	require.NoError(t, err)
 	want := filepath.Join(host.dir, "keylatchd.exe")
 	assert.Equal(t, map[string]string{WindowsServiceName: want, WindowsPromptServiceName: want, WindowsSandboxServiceName: want}, host.images)
 	assert.Empty(t, host.created)
+	assert.ElementsMatch(t, []string{WindowsServiceName, WindowsPromptServiceName, WindowsSandboxServiceName}, host.stopped, "the services that ran the old program are stopped")
 }
 
 func TestWindowsInstallCopiesNothingWhenTheRunningProgramIsTheSystemCopy(t *testing.T) {
@@ -357,13 +386,22 @@ func TestWindowsInstallCopiesNothingWhenTheRunningProgramIsTheSystemCopy(t *test
 	host.self = writeSource(t, host.dir, "keylatch.exe", "installed keylatch")
 	host.daemon = writeSource(t, host.dir, "keylatchd.exe", "installed keylatchd")
 	host.exists = true
+	scoop := `C:\Users\a\scoop\apps\keylatch\current\keylatchd.exe`
+	for _, n := range []string{WindowsServiceName, WindowsPromptServiceName, WindowsSandboxServiceName} {
+		host.running[n] = scoop + " broker --service"
+	}
 	var out bytes.Buffer
 	in := &WindowsInstaller{Host: host, Run: &scriptRunner{}, StateRoot: filepath.Join(t.TempDir(), "keylatch"), Out: &out}
 	_, err := in.Install(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "installed keylatchd", readFile(t, host.daemon))
-	assert.False(t, hasCopyMarker(host.dir))
-	assert.Empty(t, host.images)
+	assert.Len(t, host.images, 3, "services left on the Scoop path are pointed at the Program Files copy")
+	for n, exe := range host.images {
+		assert.Equal(t, host.daemon, exe, n)
+	}
+	assert.Contains(t, host.securedDirs, host.dir, "an existing directory gets its DACL again")
+	_, marked := readCopyMarker(host.dir, windowsPrograms)
+	assert.False(t, marked)
 	assert.NotContains(t, out.String(), "copied ")
 }
 
@@ -411,8 +449,11 @@ type progSim struct {
 
 func (h *progSim) Executable() (string, error)                    { return "", errScript }
 func (h *progSim) ProgramDir() (string, error)                    { return h.dir, nil }
-func (h *progSim) SecurePath(string) error                        { return nil }
+func (h *progSim) SecureProgramFile(*os.File) error               { return nil }
+func (h *progSim) SecureProgramDir(string) error                  { return nil }
+func (h *progSim) ServiceImage(string) (string, error)            { return "", nil }
 func (h *progSim) SetServiceImage(string, string, []string) error { return nil }
+func (h *progSim) StopService(string) error                       { return nil }
 
 func TestWindowsPurgeRemovesTheCopiesAndTheScanListsThem(t *testing.T) {
 	fastUnload(t)
@@ -420,7 +461,7 @@ func TestWindowsPurgeRemovesTheCopiesAndTheScanListsThem(t *testing.T) {
 	progs := filepath.Join(dir, "Program Files", "Keylatch")
 	mkfile(t, progs, "keylatch.exe")
 	mkfile(t, progs, "keylatchd.exe")
-	require.NoError(t, writeCopyMarker(progs))
+	require.NoError(t, testCopier(nil).writeCopyMarker(progs, windowsPrograms))
 	in.Host = &progSim{winSim: in.Host.(*winSim), dir: progs}
 
 	left, err := in.Leftovers(context.Background())
@@ -444,4 +485,212 @@ func TestWindowsPurgeLeavesProgramsAPackageInstalled(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PurgeMissing, statusOf(res, "program copy", progs))
 	assert.FileExists(t, filepath.Join(progs, "keylatch.exe"))
+}
+
+// ---- trust, ownership and race checks ----
+
+func withVersion(t *testing.T, v string) {
+	t.Helper()
+	old := runningVersion
+	runningVersion = func() string { return v }
+	t.Cleanup(func() { runningVersion = old })
+}
+
+func TestCheckProgramVersionRunsTheCopyAndComparesTheVersion(t *testing.T) {
+	withVersion(t, "1.2.3")
+	run := &scriptRunner{out: map[string]string{"keylatchd --version": "keylatchd 1.2.3 (abc)\n"}, baseNames: true}
+	require.NoError(t, checkProgramVersion(context.Background(), run, "/usr/local/libexec/keylatch/keylatchd"))
+	assert.Equal(t, []string{"/usr/local/libexec/keylatch/keylatchd"}, run.programs, "it is run from the copy")
+
+	run = &scriptRunner{out: map[string]string{"keylatchd --version": "keylatchd 1.2.4\n"}, baseNames: true}
+	err := checkProgramVersion(context.Background(), run, "/x/keylatchd")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "1.2.4")
+
+	run = &scriptRunner{fail: map[string]error{"keylatchd --version": errScript}, baseNames: true}
+	require.Error(t, checkProgramVersion(context.Background(), run, "/x/keylatchd"))
+}
+
+func TestMacInstallRefusesAKeylatchdOfAnotherVersionAndRunsOnlyTheCopy(t *testing.T) {
+	withVersion(t, "1.2.3")
+	in, _, _ := macCopyInstaller(t)
+	run := in.Run.(*scriptRunner)
+	run.out["keylatchd --version"] = "keylatchd 0.9.0\n"
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "0.9.0")
+	assert.NoFileExists(t, filepath.Join(in.Root, macLibexec, "keylatchd"), "the refused copy is removed")
+	for _, prog := range run.programs {
+		assert.NotContains(t, prog, "bin"+string(filepath.Separator)+"keylatchd", "the source is never run")
+	}
+	assert.Contains(t, strings.Join(run.programs, "\n"), filepath.Join(in.Root, macLibexec, "keylatchd"))
+}
+
+func TestMacInstallAcceptsAKeylatchdOfTheSameVersion(t *testing.T) {
+	withVersion(t, "1.2.3")
+	in, _, _ := macCopyInstaller(t)
+	in.Run.(*scriptRunner).out["keylatchd --version"] = "keylatchd 1.2.3\n"
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+}
+
+func TestMacInstallRefusesADirectoryAUserCanChangeBeforeWritingAnything(t *testing.T) {
+	for name, bad := range map[string]func(root string) string{
+		"libexec itself":     func(root string) string { return filepath.Join(root, macLibexec) },
+		"an ancestor of it":  func(root string) string { return filepath.Join(root, "usr", "local") },
+		"the directory root": func(root string) string { return root },
+	} {
+		t.Run(name, func(t *testing.T) {
+			in, _, out := macCopyInstaller(t)
+			var checked []string
+			in.Closed = func(p string) error {
+				checked = append(checked, p)
+				// A real check walks up from the path: this one fails when the
+				// directory it was asked about is, or is below, the one a user owns.
+				if rel, err := filepath.Rel(bad(in.Root), p); err == nil && !strings.HasPrefix(rel, "..") {
+					return errors.New("owned by a user")
+				}
+				return nil
+			}
+			_, err := in.Install(context.Background())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "owned by a user")
+			assert.NoDirExists(t, filepath.Join(in.Root, macLibexec))
+			assert.NoFileExists(t, filepath.Join(in.Root, macBinDir, "keylatch"))
+			assert.NotContains(t, out.String(), "copied ")
+			assert.NotEmpty(t, checked)
+		})
+	}
+}
+
+func TestMacInstallSkipsTheBinCopyWhenThatDirectoryIsNotClosed(t *testing.T) {
+	in, _, out := macCopyInstaller(t)
+	in.Closed = func(p string) error {
+		if strings.HasPrefix(p, filepath.Join(in.Root, macBinDir)) {
+			return errors.New("owned by a user")
+		}
+		return nil
+	}
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(in.Root, macLibexec, "keylatch"))
+	assert.NoFileExists(t, filepath.Join(in.Root, macBinDir, "keylatch"))
+	assert.Contains(t, out.String(), "not /usr/local/bin")
+	names, _ := readCopyMarker(filepath.Join(in.Root, macLibexec), macCopyNames)
+	assert.Equal(t, []string{"keylatchd", "keylatch"}, names)
+}
+
+func TestMacInstallChecksBothCopiesAfterWritingThem(t *testing.T) {
+	in, _, _ := macCopyInstaller(t)
+	var checked []string
+	in.Closed = func(p string) error { checked = append(checked, p); return nil }
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	libexec := filepath.Join(in.Root, macLibexec)
+	assert.Contains(t, checked, filepath.Join(libexec, "keylatchd"))
+	assert.Contains(t, checked, filepath.Join(libexec, "keylatch"))
+
+	in, _, _ = macCopyInstaller(t)
+	in.Closed = func(p string) error {
+		if filepath.Base(p) == "keylatch" && filepath.Base(filepath.Dir(p)) == "keylatch" {
+			return errors.New("not root's")
+		}
+		return nil
+	}
+	_, err = in.Install(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not root's")
+}
+
+func TestMacInstallDoesNotOverwriteWhatAPackageInstalled(t *testing.T) {
+	in, _, _ := macCopyInstaller(t)
+	libexec := filepath.Join(in.Root, macLibexec)
+	writeSource(t, libexec, "keylatchd", "packaged keylatchd")
+	writeSource(t, libexec, "keylatch", "packaged keylatch")
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "/usr/local/bin/keylatch setup broker")
+	assert.Equal(t, "packaged keylatchd", readFile(t, filepath.Join(libexec, "keylatchd")))
+	assert.Equal(t, "packaged keylatch", readFile(t, filepath.Join(libexec, "keylatch")))
+}
+
+func TestMarkerLinkIsNotFollowed(t *testing.T) {
+	dir := t.TempDir()
+	victim := writeSource(t, t.TempDir(), "victim", "do not touch")
+	link := filepath.Join(dir, copyMarker)
+	if err := os.Symlink(victim, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	require.NoError(t, testCopier(nil).writeCopyMarker(dir, []string{"keylatchd"}))
+	assert.Equal(t, "do not touch", readFile(t, victim), "the file the link named is unchanged")
+	info, err := os.Lstat(link)
+	require.NoError(t, err)
+	assert.True(t, info.Mode().IsRegular(), "the link was replaced by the marker")
+	names, ok := readCopyMarker(dir, []string{"keylatchd"})
+	assert.True(t, ok)
+	assert.Equal(t, []string{"keylatchd"}, names)
+}
+
+func TestReadProgramRefusesASourceSwappedForALinkAfterTheCheck(t *testing.T) {
+	dir := t.TempDir()
+	src := writeSource(t, dir, "keylatch", "checked bytes")
+	other := writeSource(t, dir, "other", "other bytes")
+	old := afterProgramCheck
+	t.Cleanup(func() { afterProgramCheck = old })
+	swapped := true
+	afterProgramCheck = func(p string) {
+		require.NoError(t, os.Remove(p))
+		if err := os.Symlink(other, p); err != nil {
+			swapped = false
+		}
+	}
+	_, err := readProgram(src)
+	if !swapped {
+		t.Skip("no symbolic links here")
+	}
+	require.Error(t, err)
+}
+
+func TestPurgeRemovesOnlyWhatTheMarkerListsAndTheStrayFilesOfThoseNames(t *testing.T) {
+	in, _, root := macHost(t)
+	libexec := filepath.Join(root, macLibexec)
+	mkfile(t, root, macLibexec+"/keylatchd")
+	mkfile(t, root, macLibexec+"/keylatch")
+	mkfile(t, root, macLibexec+"/other-tool")
+	mkfile(t, root, macLibexec+"/.keylatchd.new-0123")
+	mkfile(t, root, macLibexec+"/.keylatch.old-0123")
+	mkfile(t, root, macLibexec+"/.unrelated.new-0123")
+	mkfile(t, root, macBinDir+"/keylatch")
+	// The marker lists the libexec programs and not the one in /usr/local/bin, and
+	// a name that is no program of ours.
+	body := "# note\nkeylatchd\nkeylatch\n../../../etc/passwd\n"
+	require.NoError(t, os.WriteFile(filepath.Join(libexec, copyMarker), []byte(body), 0o644))
+
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "program copy", "/"+macLibexec))
+	for _, gone := range []string{"keylatchd", "keylatch", ".keylatchd.new-0123", ".keylatch.old-0123", copyMarker} {
+		assert.NoFileExists(t, filepath.Join(libexec, gone), gone)
+	}
+	assert.FileExists(t, filepath.Join(libexec, "other-tool"))
+	assert.FileExists(t, filepath.Join(libexec, ".unrelated.new-0123"))
+	assert.FileExists(t, filepath.Join(root, macBinDir, "keylatch"), "setup did not copy it")
+}
+
+func TestWindowsInstallRefusesAKeylatchdOfAnotherVersion(t *testing.T) {
+	withVersion(t, "1.2.3")
+	host := newProgHost(t)
+	run := &scriptRunner{out: map[string]string{"keylatchd.exe --version": "keylatchd 0.9.0\n"}, baseNames: true}
+	in := &WindowsInstaller{Host: host, Run: run, StateRoot: filepath.Join(t.TempDir(), "keylatch")}
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+	assert.NoFileExists(t, filepath.Join(host.dir, "keylatchd.exe"))
+	assert.Empty(t, host.created)
+	assert.Equal(t, []string{filepath.Join(host.dir, "keylatchd.exe")}, run.programs, "only the copy is run")
+}
+
+func TestCommandProgramReadsQuotedAndPlainImagePaths(t *testing.T) {
+	assert.Equal(t, `C:\Program Files\Keylatch\keylatchd.exe`, commandProgram(`"C:\Program Files\Keylatch\keylatchd.exe" broker --service`))
+	assert.Equal(t, `C:\k\keylatchd.exe`, commandProgram(`C:\k\keylatchd.exe broker`))
+	assert.Empty(t, commandProgram(""))
 }
