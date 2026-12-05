@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 
+	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/spf13/cobra"
 )
 
@@ -70,10 +71,14 @@ log still verifies: see 'keylatch audit verify'.`,
 	allFlagsFrom(cmd, export)
 	cmd.Flags().Bool("prune", false, "remove entries older than the retention period after exporting")
 	cmd.RunE = func(c *cobra.Command, _ []string) error {
+		p, _ := c.Flags().GetBool("prune")
+		if p && brokerStoreActive(llmcontext.DefaultLookup) {
+			return NewUsageError("audit export --prune is not available with the system broker: the broker prunes its own audit log, and a user cannot")
+		}
 		if err := delegate(c, export, nil); err != nil {
 			return err
 		}
-		if p, _ := c.Flags().GetBool("prune"); p {
+		if p {
 			return delegate(c, prune, nil)
 		}
 		return nil
