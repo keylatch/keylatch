@@ -19,7 +19,7 @@ var approved = map[string]map[string][]string{
 	"doctor":               {"--fix": {}},
 	"run":                  {"--agent": nil},
 	"gateway up":           {},
-	"gateway token create": {"--actor": nil},
+	"gateway token create": {},
 	"broker adopt":         {},
 	"health":               {},
 }
@@ -118,6 +118,7 @@ func TestCommandCheckerRejects(t *testing.T) {
 		"status",
 		"doctor --repair",
 		"setup --vault vim",
+		"gateway token create --actor <actor>",
 	} {
 		words := strings.Fields(bad)
 		if checkCommand(words, true) == "" {
@@ -127,7 +128,7 @@ func TestCommandCheckerRejects(t *testing.T) {
 	for _, good := range []string{
 		"setup --vault keychain --yes",
 		"run <conn> -- <command>",
-		"gateway token create --actor <name>",
+		"gateway token create <actor>",
 		"setup agent <name>",
 	} {
 		words := strings.Fields(good)

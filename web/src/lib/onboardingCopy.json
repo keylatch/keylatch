@@ -202,11 +202,11 @@
       "agents": {
         "title": "Give agents a token",
         "prompt": "Which agents run in other containers?",
-        "hint": "Issue each one a token with keylatch gateway token create --actor <name>, then paste the environment lines it prints into that container's settings.",
-        "command": "keylatch gateway token create --actor <name>",
+        "hint": "Issue each one a token with keylatch gateway token create <actor>, then paste the environment lines it prints into that container's settings.",
+        "command": "keylatch gateway token create <actor>",
         "flag": "--agents",
         "done": "Tokens issued.",
-        "skipped": "Tokens skipped. Run keylatch gateway token create --actor <name> to issue one."
+        "skipped": "Tokens skipped. Run keylatch gateway token create <actor> to issue one."
       },
       "broker": {
         "title": "System broker",
@@ -310,7 +310,7 @@
     {
       "code": "docker_token_missing",
       "message": "No gateway token was issued for the agents in other containers.",
-      "next": "keylatch gateway token create --actor <name>"
+      "next": "keylatch gateway token create <actor>"
     },
     {
       "code": "docker_unhealthy",

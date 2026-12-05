@@ -227,11 +227,11 @@ func dockerText(id StepID) StepCopy {
 		return StepCopy{
 			Title:   "Give agents a token",
 			Prompt:  "Which agents run in other containers?",
-			Hint:    "Issue each one a token with keylatch gateway token create --actor <name>, then paste the environment lines it prints into that container's settings.",
-			Command: "keylatch gateway token create --actor <name>",
+			Hint:    "Issue each one a token with keylatch gateway token create <actor>, then paste the environment lines it prints into that container's settings.",
+			Command: "keylatch gateway token create <actor>",
 			Flag:    "--agents",
 			Done:    "Tokens issued.",
-			Skipped: "Tokens skipped. Run keylatch gateway token create --actor <name> to issue one.",
+			Skipped: "Tokens skipped. Run keylatch gateway token create <actor> to issue one.",
 		}
 	case StepCheck:
 		return StepCopy{

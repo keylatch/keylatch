@@ -86,7 +86,7 @@ var (
 	ErrGatewayNotRunning   = newError("gateway_not_running", "The gateway is not running.", "keylatch gateway up")
 	ErrCheckFailed         = newError("check_failed", "The check found problems.", "keylatch doctor --fix")
 	ErrTryFailed           = newError("try_failed", "The test request failed.", "keylatch doctor")
-	ErrDockerTokenMissing  = newError("docker_token_missing", "No gateway token was issued for the agents in other containers.", "keylatch gateway token create --actor <name>")
+	ErrDockerTokenMissing  = newError("docker_token_missing", "No gateway token was issued for the agents in other containers.", "keylatch gateway token create <actor>")
 	ErrDockerUnhealthy     = newError("docker_unhealthy", "The gateway in the container is not healthy.", "keylatch health")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
