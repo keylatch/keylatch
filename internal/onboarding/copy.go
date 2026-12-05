@@ -227,18 +227,18 @@ func dockerText(id StepID) StepCopy {
 		return StepCopy{
 			Title:   "Give agents a token",
 			Prompt:  "Which agents run in other containers?",
-			Hint:    "Issue each one a token with keylatch gateway token create --actor <name>, then paste the environment lines it prints into that container's settings.",
-			Command: "keylatch gateway token create --actor <name>",
+			Hint:    "Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container.",
+			Command: "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>",
 			Flag:    "--agents",
 			Done:    "Tokens issued.",
-			Skipped: "Tokens skipped. Run keylatch gateway token create --actor <name> to issue one.",
+			Skipped: "Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability> to issue one.",
 		}
 	case StepCheck:
 		return StepCopy{
 			Title:   "Check the container",
 			Prompt:  "Check that the gateway is healthy?",
 			Hint:    "The container health check runs keylatch health. docker inspect shows healthy when the gateway is up.",
-			Command: "keylatch health",
+			Command: "docker compose ps keylatch",
 			Done:    "The container is healthy.",
 			Skipped: "Check skipped. Run docker inspect to see the container health.",
 		}
@@ -295,6 +295,17 @@ func Extras() []Extra {
 	}}
 }
 
+// DockerCommandPrefixes are the ways a command on the Docker path may start.
+// The host has no keylatch command on that path, so each one runs keylatch in
+// the container, or reads its state. Copy and errors name commands that start
+// with one of these, and the web app checks against the same list.
+var DockerCommandPrefixes = []string{
+	"docker compose run --rm keylatch ",
+	"docker compose exec -it keylatch /keylatch ",
+	"docker compose logs keylatch",
+	"docker compose ps keylatch",
+}
+
 // Document is everything onboarding says, in the shape the web app reads.
 type Document struct {
 	Steps    []StepID                     `json:"steps"`
@@ -304,6 +315,8 @@ type Document struct {
 	Extras   []Extra                      `json:"extras"`
 	Hints    Hints                        `json:"hints"`
 	Flags    []SetupFlag                  `json:"setup_flags"`
+	// DockerCommandPrefixes is DockerCommandPrefixes.
+	DockerCommandPrefixes []string `json:"docker_command_prefixes"`
 	// InUserMode is the text of the broker-unavailable explanation that does not
 	// depend on the machine.
 	BrokerUnavailable string `json:"broker_unavailable"`
@@ -321,14 +334,15 @@ type ErrorCopy struct {
 // Doc returns the whole copy. The result is deterministic.
 func Doc() Document {
 	d := Document{
-		Steps:             Steps(),
-		Statuses:          Statuses(),
-		Paths:             map[Path]map[StepID]StepCopy{},
-		Extras:            Extras(),
-		Hints:             hintTexts,
-		Flags:             SetupFlags(),
-		BrokerUnavailable: BrokerUnavailable,
-		UI:                UI(),
+		Steps:                 Steps(),
+		Statuses:              Statuses(),
+		Paths:                 map[Path]map[StepID]StepCopy{},
+		Extras:                Extras(),
+		Hints:                 hintTexts,
+		Flags:                 SetupFlags(),
+		DockerCommandPrefixes: DockerCommandPrefixes,
+		BrokerUnavailable:     BrokerUnavailable,
+		UI:                    UI(),
 	}
 	for _, p := range Paths() {
 		d.Paths[p] = map[StepID]StepCopy{}

@@ -19,7 +19,7 @@ var approved = map[string]map[string][]string{
 	"doctor":               {"--fix": {}},
 	"run":                  {"--agent": nil},
 	"gateway up":           {},
-	"gateway token create": {"--actor": nil},
+	"gateway token create": {"--allow": nil},
 	"broker adopt":         {},
 	"health":               {},
 	"policy allow":         {"--as": nil, "--runtime": nil},
@@ -119,6 +119,7 @@ func TestCommandCheckerRejects(t *testing.T) {
 		"status",
 		"doctor --repair",
 		"setup --vault vim",
+		"gateway token create --actor <actor>",
 	} {
 		words := strings.Fields(bad)
 		if checkCommand(words, true) == "" {
@@ -128,7 +129,7 @@ func TestCommandCheckerRejects(t *testing.T) {
 	for _, good := range []string{
 		"setup --vault keychain --yes",
 		"run <conn> -- <command>",
-		"gateway token create --actor <name>",
+		"gateway token create <actor>",
 		"setup agent <name>",
 	} {
 		words := strings.Fields(good)
@@ -149,6 +150,23 @@ func TestCopyNamesOnlyApprovedCommands(t *testing.T) {
 			if f == "--headless" || f == "--backend" {
 				t.Errorf("retired flag %s in: %s", f, s)
 			}
+		}
+	}
+}
+
+func TestCopyNamesOnlyApprovedDockerCommands(t *testing.T) {
+	for _, s := range allCopy(t) {
+		for i := 0; ; {
+			j := strings.Index(s[i:], "docker compose ")
+			if j < 0 {
+				break
+			}
+			i += j
+			ok := slices.ContainsFunc(DockerCommandPrefixes, func(p string) bool { return strings.HasPrefix(s[i:], p) })
+			if !ok {
+				t.Errorf("not an approved Docker command: %.60s\n  in: %s", s[i:], s)
+			}
+			i += len("docker compose ")
 		}
 	}
 }

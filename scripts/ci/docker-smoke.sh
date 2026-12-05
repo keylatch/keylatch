@@ -2,19 +2,27 @@
 # docker-smoke.sh — end-to-end smoke test of the gateway container image.
 #
 # Starts the compose recipe in examples/docker with the fake bw from
-# tests/fakes/bw and canary values only, sets the container up through
-# `docker compose run` and `docker compose exec`, issues a session token, and
-# calls a stub provider through the gateway from a second container. It
-# checks that:
+# tests/fakes/bw and canary values only, in the order docs/guides/docker.md
+# gives: set up and connect a provider with `docker compose run`, start the
+# gateway, wait for its health check to report healthy, issue a session token
+# with `docker compose exec`, and call a stub provider through the gateway
+# from a second container. It checks that:
+#   - the container reports healthy;
 #   - the stub received the canary key (it answers 200 only for that key);
 #   - neither the response nor any container log contains a canary;
 #   - a caller outside the allowlist is refused;
+#   - with an allowlist that leaves out the gateway's own address, the
+#     container still reports healthy, and any other request from that
+#     address is refused;
 #   - the state volume contains no canary value and no bw session.
 #
 # Usage: bash scripts/ci/docker-smoke.sh
 #   KEYLATCH_IMAGE  image under test (default keylatch:dev; build it first
 #                   with `docker build -t keylatch:dev .`)
 #   KEEP_SMOKE=1    leave the containers, volume and temp dir for debugging
+#   SMOKE_ONBOARDING_BUDGET  seconds the first-run steps may take, from
+#                   `docker compose run ... setup` to the first successful
+#                   request through the gateway; unset for no limit
 #
 # Needs docker with compose, go, openssl and python3. No real secret is used
 # and nothing is published to the host.
@@ -25,8 +33,9 @@ export KEYLATCH_IMAGE="${KEYLATCH_IMAGE:-keylatch:dev}"
 # The recipe requires a release tag; the overlay replaces the image anyway.
 export KEYLATCH_VERSION="smoke"
 PROJECT="keylatch-smoke"
-HELPER_IMAGE="docker.io/library/busybox:1.37"
-CLIENT_IMAGE="docker.io/curlimages/curl:8.11.1"
+HELPER_IMAGE="docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+CLIENT_IMAGE="docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69"
+export STUB_IMAGE="docker.io/library/nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 
 log() { printf '==> %s\n' "$*"; }
 fail() {
@@ -44,10 +53,13 @@ docker image inspect "$KEYLATCH_IMAGE" >/dev/null 2>&1 ||
 SMOKE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/keylatch-smoke.XXXXXX")"
 export SMOKE_DIR
 
+# Overlays added after the first run, for the narrowed allowlist check.
+EXTRA_FILES=()
 dc() {
   docker compose -p "$PROJECT" \
     -f "$REPO_ROOT/examples/docker/compose.yaml" \
-    -f "$REPO_ROOT/tests/fakes/bw/compose.smoke.yaml" "$@"
+    -f "$REPO_ROOT/tests/fakes/bw/compose.smoke.yaml" \
+    ${EXTRA_FILES[@]+"${EXTRA_FILES[@]}"} "$@"
 }
 
 cleanup() {
@@ -127,7 +139,7 @@ printf '%s' "$CANARY_CLIENT_SECRET" >"$SMOKE_DIR/secrets/bw_clientsecret"
 printf '%s' "$CANARY_PASSWORD" >"$SMOKE_DIR/secrets/bw_password"
 
 # Container user 65532 must own its secrets (mode 0400) and be able to read
-# the rest, as docs/docker.md tells users to set up.
+# the rest, as docs/guides/docker.md tells users to set up.
 chmod 0755 "$SMOKE_DIR" "$SMOKE_DIR/public" "$SMOKE_DIR/stub" "$SMOKE_DIR/stub/tls"
 chmod 0644 "$SMOKE_DIR/public/"* "$SMOKE_DIR/stub/nginx.conf" "$tls/"*
 chmod 0755 "$SMOKE_DIR/bw"
@@ -162,35 +174,34 @@ sys.stdout.buffer.write(out)
 sys.exit(os.waitstatus_to_exitcode(status))
 EOF
 
-# --- setup through the CLI in the container --------------------------------
+# --- first run, in the order of docs/guides/docker.md -----------------------
+# Pull what the steps below use first, so the clock does not count downloads.
+for image in "$CLIENT_IMAGE" "$HELPER_IMAGE" "$STUB_IMAGE"; do
+  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
+done
+onboarding_start=$SECONDS
+
+log "starting the stub provider"
+dc up -d stub >/dev/null
+
 log "setting up keylatch in the container (bootstrap, keyring, default policy)"
 # The gateway signing key and configuration are created by the gateway's own
 # start below; running "gateway up" here would block in the foreground.
-dc run --rm --no-deps keylatch setup --non-interactive --vault bitwarden >/dev/null
+dc run --rm --no-deps -T keylatch setup --vault bitwarden --broker=no --yes >/dev/null
 
-log "starting the gateway and the stub provider"
-dc up -d stub keylatch >/dev/null
-for _ in $(seq 1 60); do
-  if dc logs keylatch 2>/dev/null | grep -q 'gateway: listening on 172.30.0.2:7878'; then
-    break
-  fi
-  sleep 1
-done
-dc logs keylatch 2>/dev/null | grep -q 'gateway: listening on 172.30.0.2:7878' ||
-  fail "the gateway did not start"
-
-log "connecting openrouter through docker exec (value from stdin into the fake vault)"
-printf '%s' "$CANARY_API_KEY" | dc exec -T keylatch /keylatch connection add openrouter -f api_key=@- >/dev/null ||
+log "connecting openrouter with docker compose run (value from stdin into the fake vault)"
+printf '%s' "$CANARY_API_KEY" | dc run --rm --no-deps -T keylatch connection add openrouter -f api_key=@- >/dev/null ||
   fail "connect failed"
 
-log "restarting the gateway so it serves the new connection"
-dc restart keylatch >/dev/null
+log "starting the gateway and waiting for the health check"
+dc up -d keylatch >/dev/null
+health=""
 for _ in $(seq 1 60); do
-  if [[ "$(dc logs keylatch 2>/dev/null | grep -c 'gateway: listening on 172.30.0.2:7878')" -ge 2 ]]; then
-    break
-  fi
+  health="$(docker inspect --format '{{.State.Health.Status}}' "$(dc ps -q keylatch)" 2>/dev/null || true)"
+  [[ "$health" == healthy ]] && break
   sleep 1
 done
+[[ "$health" == healthy ]] || fail "the container did not report healthy (last status: ${health:-none})"
 
 log "issuing a session token through docker exec -it"
 token_out="$(python3 "$SMOKE_DIR/pty_yes.py" docker compose -p "$PROJECT" \
@@ -210,7 +221,7 @@ call() { # call <ip> <args...>: one request from a container on the agents netwo
 log "calling the stub through the gateway from a second container"
 # The gateway's substitution guard accepts only a loopback Host header or the
 # upstream host, so a caller on a container network names the upstream host.
-# See docs/docker.md, "Known limitation".
+# See docs/guides/docker.md, "Try it".
 # The route is the one an OpenAI SDK reaches with its base URL set to
 # http://172.30.0.2:7878/sdk/openrouter/api/v1: GET /models.
 resp="$(call 172.30.0.20 -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
@@ -228,11 +239,40 @@ log "calling from outside the source allowlist is refused"
 resp_out="$(call 172.30.0.100 -H "Authorization: Bearer $TOKEN" http://172.30.0.2:7878/health)"
 grep -q '^HTTP 403$' <<<"$resp_out" || fail "a caller outside the allowlist was not refused: $(tail -n 1 <<<"$resp_out")"
 
+elapsed=$((SECONDS - onboarding_start))
+log "first run took ${elapsed}s"
+if [[ -n "${SMOKE_ONBOARDING_BUDGET:-}" && $elapsed -gt $SMOKE_ONBOARDING_BUDGET ]]; then
+  fail "the first run took ${elapsed}s, over the ${SMOKE_ONBOARDING_BUDGET}s budget"
+fi
+
+log "narrowing the allowlist to leave out the gateway's own address"
+cat >"$SMOKE_DIR/narrow.yaml" <<'NARROW'
+services:
+  keylatch:
+    environment:
+      KEYLATCH_GATEWAY_ALLOW_SOURCE: 172.30.0.16/28
+NARROW
+EXTRA_FILES=(-f "$SMOKE_DIR/narrow.yaml")
+dc up -d --force-recreate --no-deps keylatch >/dev/null
+health=""
+for _ in $(seq 1 60); do
+  health="$(docker inspect --format '{{.State.Health.Status}}' "$(dc ps -q keylatch)" 2>/dev/null || true)"
+  [[ "$health" == healthy ]] && break
+  sleep 1
+done
+[[ "$health" == healthy ]] ||
+  fail "with the gateway's own address left out of the allowlist the container did not report healthy (last status: ${health:-none})"
+log "calling the gateway from its own address is refused except for /health"
+resp_self="$(docker run --rm --network "container:$(dc ps -q keylatch)" "$CLIENT_IMAGE" -sS -o /dev/stdout -w '\nHTTP %{http_code}\n' \
+  -H "Authorization: Bearer $TOKEN" -H "Host: openrouter.ai" \
+  http://172.30.0.2:7878/sdk/openrouter/api/v1/models)"
+grep -q '^HTTP 403$' <<<"$resp_self" || fail "a request from the gateway's own address outside the allowlist was not refused: $(tail -n 1 <<<"$resp_self")"
+
 log "checking responses and logs for canaries"
 # shellcheck disable=SC2034 # read through ${!name} below
 logs="$(dc logs --no-color 2>&1)"
 for c in "${CANARIES[@]}"; do
-  for name in resp resp_noauth resp_out token_out logs; do
+  for name in resp resp_noauth resp_out resp_self token_out logs; do
     if grep -qF -- "$c" <<<"${!name}"; then
       fail "a canary value appears in $name"
     fi

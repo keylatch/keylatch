@@ -202,11 +202,11 @@
       "agents": {
         "title": "Give agents a token",
         "prompt": "Which agents run in other containers?",
-        "hint": "Issue each one a token with keylatch gateway token create --actor <name>, then paste the environment lines it prints into that container's settings.",
-        "command": "keylatch gateway token create --actor <name>",
+        "hint": "Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container.",
+        "command": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>",
         "flag": "--agents",
         "done": "Tokens issued.",
-        "skipped": "Tokens skipped. Run keylatch gateway token create --actor <name> to issue one."
+        "skipped": "Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability> to issue one."
       },
       "broker": {
         "title": "System broker",
@@ -219,7 +219,7 @@
         "title": "Check the container",
         "prompt": "Check that the gateway is healthy?",
         "hint": "The container health check runs keylatch health. docker inspect shows healthy when the gateway is up.",
-        "command": "keylatch health",
+        "command": "docker compose ps keylatch",
         "done": "The container is healthy.",
         "skipped": "Check skipped. Run docker inspect to see the container health."
       },
@@ -350,12 +350,12 @@
     {
       "code": "docker_token_missing",
       "message": "No gateway token was issued for the agents in other containers.",
-      "next": "keylatch gateway token create --actor <name>"
+      "next": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>"
     },
     {
       "code": "docker_unhealthy",
       "message": "The gateway in the container is not healthy.",
-      "next": "keylatch health"
+      "next": "docker compose logs keylatch"
     },
     {
       "code": "gateway_not_running",
@@ -495,6 +495,12 @@
     {
       "flag": "--yes"
     }
+  ],
+  "docker_command_prefixes": [
+    "docker compose run --rm keylatch ",
+    "docker compose exec -it keylatch /keylatch ",
+    "docker compose logs keylatch",
+    "docker compose ps keylatch"
   ],
   "broker_unavailable": "The system broker is not available on this machine. Keylatch runs in in-user mode instead.",
   "ui": {

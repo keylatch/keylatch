@@ -47,7 +47,7 @@
         "installation",
         "quickstart",
         "onboarding-spec",
-        "docker",
+        "guides/docker",
         "desktop-app",
         "what-keylatch-keeps"
       ]

@@ -559,7 +559,7 @@ func TestOnboardingEveryErrorBodyNamesANextCommand(t *testing.T) {
 		p := e.Public()
 		assert.NotEmpty(t, p.Code)
 		assert.NotEmpty(t, p.Message, p.Code)
-		assert.True(t, strings.HasPrefix(p.Next, "keylatch"), p.Code)
+		assert.True(t, strings.HasPrefix(p.Next, "keylatch") || strings.HasPrefix(p.Next, "docker compose "), p.Code)
 	}
 }
 

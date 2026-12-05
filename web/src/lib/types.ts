@@ -196,5 +196,6 @@ export interface OnboardingCopy {
   }[]
   hints: { desktop_app: string; quarantine: string; smartscreen: string }
   setup_flags: { flag: string; values?: string[] }[]
+  docker_command_prefixes: string[]
   broker_unavailable: string
 }
