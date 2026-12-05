@@ -109,8 +109,10 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          sudo /usr/bin/keylatch broker uninstall --purge --yes
-          sudo apt-get remove -y keylatch
+          if [ -x /usr/bin/keylatch ]; then
+            sudo /usr/bin/keylatch broker uninstall --purge --yes
+          fi
+          if dpkg -s keylatch >/dev/null 2>&1; then sudo apt-get remove -y keylatch; fi
           if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
 
   fedora:
@@ -122,7 +124,7 @@ jobs:
       TAG: ${{ inputs.tag }}
     steps:
       - name: tools the installer needs
-        run: dnf install -y --setopt=install_weak_deps=False git-core findutils
+        run: dnf install -y --allowerasing --setopt=install_weak_deps=False git-core findutils curl
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -140,7 +142,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Secret Service keyring and tools for the OS keychain
-        run: dnf install -y --setopt=install_weak_deps=False dbus-daemon gnome-keyring jq python3 curl
+        run: dnf install -y --setopt=install_weak_deps=False dbus-daemon gnome-keyring jq python3
       - name: setup, one gateway run and agent check with the installed package
         run: bash tests/install-smoke/run.sh /usr/bin
       # A container has no systemd as init, so the system broker cannot run
@@ -196,9 +198,11 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          sudo /usr/local/bin/keylatch broker uninstall --purge --yes
+          if [ -x /usr/local/bin/keylatch ]; then
+            sudo /usr/local/bin/keylatch broker uninstall --purge --yes
+          fi
           sudo rm -rf /usr/local/libexec/keylatch /usr/local/bin/keylatch
-          brew uninstall keylatch/tap/keylatch
+          if brew list --formula keylatch >/dev/null 2>&1; then brew uninstall keylatch/tap/keylatch; fi
           if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
 
   windows:
@@ -226,13 +230,16 @@ jobs:
             $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
           }
           scoop bucket add keylatch https://github.com/keylatch/scoop
+          if ($LASTEXITCODE -ne 0) { throw "scoop bucket add exited $LASTEXITCODE" }
           $want = $env:TAG.TrimStart('v')
           for ($i = 0; $i -lt 20; $i++) {
             scoop update
+            if ($LASTEXITCODE -ne 0) { throw "scoop update exited $LASTEXITCODE" }
             if ((scoop info keylatch/keylatch | Out-String) -match [regex]::Escape($want)) { break }
             Start-Sleep -Seconds 30
           }
           scoop install keylatch/keylatch
+          if ($LASTEXITCODE -ne 0) { throw "scoop install exited $LASTEXITCODE" }
           $out = keylatch --version | Out-String
           if ($out -notmatch [regex]::Escape($want)) { throw "keylatch --version printed: $out" }
           $dir = (scoop prefix keylatch/keylatch)
@@ -259,8 +266,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $dest = Join-Path $env:ProgramFiles 'Keylatch'
-          & "$dest\keylatch.exe" broker uninstall --purge --yes
-          if ($LASTEXITCODE -ne 0) { throw "broker uninstall exited $LASTEXITCODE" }
-          Remove-Item -Recurse -Force $dest
-          scoop uninstall keylatch/keylatch
+          if (Test-Path "$dest\keylatch.exe") {
+            & "$dest\keylatch.exe" broker uninstall --purge --yes
+            if ($LASTEXITCODE -ne 0) { throw "broker uninstall exited $LASTEXITCODE" }
+            Remove-Item -Recurse -Force $dest
+          }
+          if ((Get-Command scoop -ErrorAction SilentlyContinue) -and (scoop list | Out-String) -match 'keylatch') {
+            scoop uninstall keylatch/keylatch
+            if ($LASTEXITCODE -ne 0) { throw "scoop uninstall exited $LASTEXITCODE" }
+          }
           if (Get-Command keylatch -ErrorAction SilentlyContinue) { throw "keylatch is still on PATH" }
