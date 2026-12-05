@@ -75,7 +75,7 @@ var (
 	ErrVaultNotFound       = newError("vault_not_found", "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.", "keylatch setup vault")
 	ErrVaultLocked         = newError("vault_locked", "The vault is locked or you are not signed in.", "keylatch setup vault")
 	ErrVaultUnknown        = newError("vault_unknown", "That vault is not one of keychain, 1password or bitwarden.", "keylatch setup vault")
-	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden.", "keylatch setup vault")
+	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available. On macOS, unlock the login keychain in Keychain Access; on Linux, start a keyring such as GNOME Keyring or KWallet. Otherwise choose 1Password or Bitwarden.", "keylatch setup vault")
 	ErrProviderUnknown     = newError("provider_unknown", "That provider is not in the catalog.", "keylatch connection add")
 	ErrConnectVerifyFailed = newError("connect_verify_failed", "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.", "keylatch connection add")
 	ErrBrokerUnavailable   = newError("broker_unavailable", BrokerUnavailable, "keylatch doctor")

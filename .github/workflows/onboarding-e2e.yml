@@ -82,9 +82,28 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends dbus gnome-keyring
-      - name: Unlock the login keychain
+      # The hosted runner's login keychain may be locked or not the default,
+      # so the tests get a keychain of their own: unlocked, with a long lock
+      # timeout, first in the search list and the default. It is removed at
+      # the end of the job.
+      - name: Create a test keychain
         if: runner.os == 'macOS'
-        run: security unlock-keychain -p "" "$HOME/Library/Keychains/login.keychain-db"
+        run: |
+          kc="$RUNNER_TEMP/keylatch-e2e.keychain-db"
+          pw="$(openssl rand -hex 24)"
+          echo "::add-mask::$pw"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          existing=()
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line#\"}"
+            existing+=("${line%\"}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$kc" "${existing[@]}"
+          security default-keychain -d user -s "$kc"
+          echo "KEYLATCH_E2E_KEYCHAIN=$kc" >>"$GITHUB_ENV"
       - name: OS keychain setup test (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -103,6 +122,11 @@ jobs:
       - name: Setup, try request and agent check
         if: runner.os != 'Linux'
         run: bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
+      - name: Remove the test keychain
+        if: always() && runner.os == 'macOS' && env.KEYLATCH_E2E_KEYCHAIN != ''
+        run: |
+          security default-keychain -d user -s "$HOME/Library/Keychains/login.keychain-db" || true
+          security delete-keychain "$KEYLATCH_E2E_KEYCHAIN"
 
   cli-bitwarden:
     name: cli (ubuntu-latest, Bitwarden)
