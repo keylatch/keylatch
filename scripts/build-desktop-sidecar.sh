@@ -34,8 +34,10 @@ build_date="$(git -C "$root" log -1 --format=%cd --date=format-local:%Y-%m-%dT%H
 pkg=github.com/keylatch/keylatch/internal/version
 ldflags="-s -w -X '$pkg.Version=$version' -X '$pkg.Commit=$commit' -X '$pkg.BuildDate=$build_date'"
 # A signed macOS release stamps its Apple team, which the app's broker install
-# checks the bundled program's signature against. Unset, nothing is stamped.
-if [[ "$triple" == *apple-darwin && -n "${APPLE_TEAM_ID:-}" ]]; then
+# then requires on the program it elevates. The caller sets SIDECAR_SIGNED=true
+# only when this build is signed; a stamp on an unsigned app would make every
+# broker install refuse. Without both, nothing is stamped.
+if [[ "$triple" == *apple-darwin && "${SIDECAR_SIGNED:-}" == true && -n "${APPLE_TEAM_ID:-}" ]]; then
   ldflags="$ldflags -X 'github.com/keylatch/keylatch/internal/onboardsys.SigningTeamID=$APPLE_TEAM_ID'"
 fi
 

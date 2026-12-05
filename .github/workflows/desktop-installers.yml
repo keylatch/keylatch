@@ -120,10 +120,6 @@ jobs:
         with:
           version: ${{ inputs.version }}
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - name: build the universal sidecar
-        env:
-          APPLE_TEAM_ID: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
-        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "${{ inputs.version }}"
       - name: apple signing setup
         id: apple
         uses: ./.github/actions/apple-signing
@@ -137,6 +133,15 @@ jobs:
           api-key-id: ${{ inputs.signing-environment != '' && secrets.APPLE_API_KEY_ID || '' }}
           api-issuer: ${{ inputs.signing-environment != '' && secrets.APPLE_API_ISSUER || '' }}
           team-id: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
+      # Built after the signing decision. The sidecar carries the Apple team only
+      # when the macOS switch is on and this app is actually signed: the app's
+      # broker install then requires that signature on the program it elevates,
+      # so a team stamped on an unsigned app would refuse every install.
+      - name: build the universal sidecar
+        env:
+          SIDECAR_SIGNED: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && steps.apple.outputs.sign == 'true' }}
+          APPLE_TEAM_ID: ${{ vars.RELEASE_MACOS_SIGNED == 'true' && steps.apple.outputs.sign == 'true' && vars.APPLE_TEAM_ID || '' }}
+        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "${{ inputs.version }}"
       - name: sign the bundled binaries with their identifiers
         if: steps.apple.outputs.sign == 'true'
         env:
