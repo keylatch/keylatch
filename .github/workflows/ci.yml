@@ -219,6 +219,9 @@ jobs:
         run: bash packaging/ci/lint-notification-fields.sh
       - name: desktop secret-in-storage
         run: bash packaging/ci/scan-no-secret-in-storage.sh
+      # The feature that opens the desktop window's DevTools port stays in its test build.
+      - name: desktop test feature not shipped
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: go mod tidy drift
         if: needs.changes.outputs.go == 'true'
         run: |

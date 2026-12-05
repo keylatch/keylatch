@@ -928,6 +928,33 @@ expect fail "block run expands an event field" bash "$here/../scripts/ci/check-w
 expect fail "list-item run expands the head ref" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/dash.yml"
 expect pass "env-passed inputs are accepted" bash "$here/../scripts/ci/check-workflow-injection.sh" "$inj/clean.yml"
 expect pass "repository workflows are clean" bash "$here/../scripts/ci/check-workflow-injection.sh"
+# e2e-devtools-unshipped
+devtools="$work/devtools"
+devtools_fixture() {
+  rm -rf "$devtools"
+  mkdir -p "$devtools/.github/workflows" "$devtools/src-tauri"
+  printf 'run: cargo tauri build --debug --no-bundle --ci --features e2e-devtools\n' >"$devtools/.github/workflows/onboarding-e2e-desktop.yml"
+  printf 'run: cargo tauri build --ci --bundles dmg\n' >"$devtools/.github/workflows/desktop-installers.yml"
+  printf 'run: goreleaser release\n' >"$devtools/.github/workflows/release.yml"
+  printf '[features]\ndefault = ["custom-protocol"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
+}
+devtools_check() { bash "$here/e2e-devtools-unshipped.sh" "$devtools"; }
+devtools_fixture
+expect pass "the feature only in the desktop test" devtools_check
+printf 'run: bash release-checks/e2e-devtools-unshipped.sh\n' >>"$devtools/.github/workflows/release.yml"
+expect pass "a workflow that runs this check" devtools_check
+devtools_fixture
+printf 'run: cargo tauri build --ci --features e2e-devtools\n' >>"$devtools/.github/workflows/desktop-installers.yml"
+expect fail "an installer build with the feature" devtools_check
+devtools_fixture
+printf 'run: cargo build --features "custom-protocol,e2e-devtools"\n' >"$devtools/.github/workflows/nightly.yml"
+expect fail "another workflow naming the feature" devtools_check
+devtools_fixture
+printf 'run: cargo tauri build --ci -- --all-features\n' >>"$devtools/.github/workflows/release.yml"
+expect fail "a release build with all features" devtools_check
+devtools_fixture
+printf '[features]\ndefault = ["custom-protocol", "e2e-devtools"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "the feature on by default" devtools_check
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))
