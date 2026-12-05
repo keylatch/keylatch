@@ -834,11 +834,11 @@ make_reset_release() {
     echo "$p" >"$reset_rel/keylatch_${v}_${p}.${ext}"
   done
   echo testendpoint >"$reset_rel/keylatch-testendpoint_${v}_linux_amd64.tar.gz"
-  (cd "$reset_rel" && sha256sum keylatch_${v}_* keylatch-testendpoint_${v}_* >"keylatch-${v}_checksums.txt")
+  (cd "$reset_rel" && sha256sum "keylatch_${v}_"* "keylatch-testendpoint_${v}_"* >"keylatch-${v}_checksums.txt")
   for f in "keylatch-v${v}.cdx.json" "keylatch-v${v}.spdx.json" "keylatch-v${v}-provenance.intoto.jsonl"; do
     echo '{}' >"$reset_rel/$f"
   done
-  for f in "$reset_rel"/keylatch_${v}_* "$reset_rel"/keylatch-testendpoint_${v}_* "$reset_rel/keylatch-${v}_checksums.txt" "$reset_rel"/*.cdx.json "$reset_rel"/*.spdx.json; do
+  for f in "$reset_rel/keylatch_${v}_"* "$reset_rel/keylatch-testendpoint_${v}_"* "$reset_rel/keylatch-${v}_checksums.txt" "$reset_rel"/*.cdx.json "$reset_rel"/*.spdx.json; do
     touch "$f.sig" "$f.pem"
   done
 }
