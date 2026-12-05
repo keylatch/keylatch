@@ -30,7 +30,7 @@ const openrouterResolvedMode = string(runtime.RuntimeGateway)
 // guard hook blocks the request.
 func TestDispatchRunner_GuardDeny(t *testing.T) {
 	dr := runner.DispatchRunner{
-		Guard: func(_ runtime.RuntimeMode, _ string) bool { return true },
+		Guard: func(_ runtime.RuntimeMode) bool { return true },
 	}
 	req := runner.ExecRequest{ConnectionSlug: "openrouter"}
 	receipt, err := dr.Run(context.Background(), req)
@@ -44,7 +44,7 @@ func TestDispatchRunner_GuardDeny(t *testing.T) {
 func TestDispatchRunner_UnknownRuntimeMode(t *testing.T) {
 	// No drivers registered; resolved mode (gateway) has no handler.
 	dr := runner.DispatchRunner{
-		Guard:   func(_ runtime.RuntimeMode, _ string) bool { return false },
+		Guard:   func(_ runtime.RuntimeMode) bool { return false },
 		Drivers: map[string]runner.Driver{},
 	}
 	// "node" is in openrouter's allowlist so the allowlist check passes.
@@ -63,7 +63,7 @@ func TestDispatchRunner_DriverReceiptPropagated(t *testing.T) {
 		receipt: runner.RuntimeReceipt{ExitCode: 0},
 	}
 	dr := runner.DispatchRunner{
-		Guard: func(_ runtime.RuntimeMode, _ string) bool { return false },
+		Guard: func(_ runtime.RuntimeMode) bool { return false },
 		Drivers: map[string]runner.Driver{
 			openrouterResolvedMode: stub,
 		},
@@ -86,7 +86,7 @@ func TestDispatchRunner_DriverErrorPropagated(t *testing.T) {
 		err:     driverErr,
 	}
 	dr := runner.DispatchRunner{
-		Guard: func(_ runtime.RuntimeMode, _ string) bool { return false },
+		Guard: func(_ runtime.RuntimeMode) bool { return false },
 		Drivers: map[string]runner.Driver{
 			openrouterResolvedMode: stub,
 		},
@@ -106,7 +106,7 @@ func TestDispatchRunner_DriverErrorPropagated(t *testing.T) {
 func TestDispatchRunner_GuardPassAllowsExecution(t *testing.T) {
 	stub := &stubDriver{receipt: runner.RuntimeReceipt{ExitCode: 0}}
 	dr := runner.DispatchRunner{
-		Guard: func(_ runtime.RuntimeMode, _ string) bool { return false },
+		Guard: func(_ runtime.RuntimeMode) bool { return false },
 		Drivers: map[string]runner.Driver{
 			openrouterResolvedMode: stub,
 		},
@@ -123,7 +123,7 @@ func TestDispatchRunner_GuardPassAllowsExecution(t *testing.T) {
 func TestDispatchRunner_AllowlistDenied(t *testing.T) {
 	stub := &stubDriver{receipt: runner.RuntimeReceipt{ExitCode: 0}}
 	dr := runner.DispatchRunner{
-		Guard: func(_ runtime.RuntimeMode, _ string) bool { return false },
+		Guard: func(_ runtime.RuntimeMode) bool { return false },
 		Drivers: map[string]runner.Driver{
 			openrouterResolvedMode: stub,
 		},

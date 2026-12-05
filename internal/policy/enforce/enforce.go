@@ -50,9 +50,8 @@ type Request struct {
 	Command []string
 	CWD     string
 	// Unit is the systemd unit of a service caller, when known.
-	Unit        string
-	ApprovalJWT string
-	Namespace   string
+	Unit      string
+	Namespace string
 }
 
 // Decision is the verdict and where it came from.
@@ -306,15 +305,14 @@ func checkRules(p policy.Policy, req Request) (d Decision) {
 		}
 	}()
 	pd := p.Check(policy.Request{
-		Actor:       name,
-		Connection:  req.Connection,
-		Capability:  req.Action,
-		Command:     req.Command,
-		CWD:         req.CWD,
-		LLMSession:  req.Caller == callerkind.Agent,
-		Runtime:     req.Runtime,
-		ApprovalJWT: req.ApprovalJWT,
-		Namespace:   req.Namespace,
+		Actor:      name,
+		Connection: req.Connection,
+		Capability: req.Action,
+		Command:    req.Command,
+		CWD:        req.CWD,
+		LLMSession: req.Caller == callerkind.Agent,
+		Runtime:    req.Runtime,
+		Namespace:  req.Namespace,
 	})
 	d = Decision{Allow: pd.Allow, ApprovalRequired: pd.ApprovalRequired, Reason: pd.Reason, SafeFix: pd.SafeFix, Source: "rules"}
 	if pd.MatchedRule != nil {

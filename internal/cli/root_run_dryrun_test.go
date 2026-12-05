@@ -86,10 +86,6 @@ func TestRunDryRunPerRuntime(t *testing.T) {
 			assert.NotContains(t, joined, secret)
 		})
 	}
-
-	w := caDryRunJSON(t, "openrouter", "--runtime", "minted", "--approval-jwt", "x.y.z", "--", "env")
-	assert.NotContains(t, strings.Join(w.Plan.EnvAdded, "\n"), secret)
-	assert.True(t, w.Plan.Policy.ApprovalRequired)
 }
 
 func TestRunDryRunHumanReadable(t *testing.T) {
@@ -139,7 +135,7 @@ func TestRunDryRunMintedShowsPlaceholder(t *testing.T) {
 	c := &cobra.Command{}
 	var out bytes.Buffer
 	c.SetOut(&out)
-	runDryRun(c, "openrouter", []string{"ls"}, runtime.RuntimeMinted, "", "", false)
+	runDryRun(c, "openrouter", []string{"ls"}, runtime.RuntimeMinted, "", false)
 	assert.Contains(t, out.String(), "OPENROUTER_API_KEY=<would-be-minted scoped token>")
 	assert.Contains(t, out.String(), "[dry-run] argv:       ls")
 }

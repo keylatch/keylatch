@@ -11,8 +11,8 @@ import (
 
 // runtimeGuard returns the LLM session guard injected into DispatchRunner.
 func runtimeGuard() runner.GuardFunc {
-	return func(m runtime.RuntimeMode, jwt string) bool {
-		blocked, _ := GuardRuntime(m, jwt, llmcontext.DefaultLookup, nil)
+	return func(m runtime.RuntimeMode) bool {
+		blocked, _ := GuardRuntime(m, llmcontext.DefaultLookup)
 		return blocked
 	}
 }

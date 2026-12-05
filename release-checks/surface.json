@@ -1112,10 +1112,6 @@
           "test": "internal/cli:TestRun_DryRun_JSON"
         },
         {
-          "name": "--approval-jwt",
-          "test": "internal/cli:TestRun_DryRun_JSON"
-        },
-        {
           "name": "--clean-env",
           "test": "internal/cli:TestRun_DryRun_JSON"
         },

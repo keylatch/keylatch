@@ -144,7 +144,7 @@ func addCmd(root *cobra.Command, cmd *cobra.Command, groupID string) {
 	root.AddCommand(cmd)
 }
 
-// newRunCmd returns the `run` subcommand with --runtime and --approval-jwt flags.
+// newRunCmd returns the `run` subcommand with the --runtime flag.
 // `run` is NOT value-bearing — not wrapped by GuardLLMSession.
 // GuardRuntime enforces mode restrictions for LLM sessions.
 // Actionable allowlist error with --allow flag.
@@ -159,7 +159,6 @@ func newRunCmd() *cobra.Command {
 				mode = templateRuntime(args)
 			}
 			modeFlag, _ := c.Flags().GetString("mode")
-			approvalJWT := c.Flag("approval-jwt").Value.String()
 			rawAllows, _ := c.Flags().GetStringArray("allow")
 			var stderrBuf bytes.Buffer
 
@@ -232,7 +231,7 @@ func newRunCmd() *cobra.Command {
 						fmt.Fprintln(c.ErrOrStderr(), "keylatch run: missing <command> after --")
 						os.Exit(exitcode.UserError)
 					}
-					runDryRun(c, connName, cmd, mode, modeFlag, approvalJWT, jsonOutEarly)
+					runDryRun(c, connName, cmd, mode, modeFlag, jsonOutEarly)
 					return nil
 				}
 			}
@@ -282,11 +281,7 @@ func newRunCmd() *cobra.Command {
 				os.Exit(exitcode.SecurityBlock)
 			}
 
-			// signingKey is nil here: the gateway signing key is not loaded at
-			// CLI startup. GuardRuntime will block any approval JWT because it
-			// cannot verify the signature — callers must obtain approval via a
-			// running gateway instance that holds the key.
-			if block, code := GuardRuntime(mode, approvalJWT, llmcontext.DefaultLookup, nil); block {
+			if block, code := GuardRuntime(mode, llmcontext.DefaultLookup); block {
 				recordGuardBlock(c.Context(), "run", "runtime_mode:"+string(mode), "runtime mode not permitted in an agent session")
 				WriteGuardRuntimeError(&stderrBuf, mode)
 				fmt.Fprint(c.ErrOrStderr(), stderrBuf.String())
@@ -335,7 +330,7 @@ func newRunCmd() *cobra.Command {
 			dryRun, _ := c.Flags().GetBool("dry-run")
 			jsonOut, _ := c.Flags().GetBool("json")
 			if dryRun {
-				runDryRun(c, connectionName, command, mode, modeFlag, approvalJWT, jsonOut)
+				runDryRun(c, connectionName, command, mode, modeFlag, jsonOut)
 				return nil
 			}
 
@@ -431,7 +426,6 @@ func newRunCmd() *cobra.Command {
 				Capability:           "inject",
 				TTL:                  0,
 				Runtime:              string(mode),
-				ApprovalJWT:          approvalJWT,
 				Caller:               callerInfo.Kind,
 				CallerUnit:           callerInfo.Unit,
 				Stdin:                c.InOrStdin(),
@@ -569,7 +563,6 @@ func newRunCmd() *cobra.Command {
 	cmd.Flags().String("runtime", "",
 		"runtime mode (default: the connection template's preferred mode — run 'keylatch help modes' to see all options)")
 	cmd.Flags().String("mode", "", "operating mode (standard, canary, custom); overrides config file and KEYLATCH_MODE env var")
-	cmd.Flags().String("approval-jwt", "", "approval token for runtime modes that require approval; it is passed through and not verified by this command")
 	cmd.Flags().StringArray("allow", nil, "allow this command prefix for this run only; repeat or comma-separate (blocked in LLM sessions)")
 	cmd.Flags().Bool("no-daemon-start", false, "do not auto-start keylatchd if it is not running")
 	cmd.Flags().String("repo", "", "minted GitHub App token: the one repository (owner/name) it may reach; needs keylatchd")
@@ -629,7 +622,7 @@ type dryRunWrapper struct {
 //   - Exits 0 if the plan is executable, non-zero if not.
 //   - Respects --json flag; JSON is: {"_schema":"v1","plan":{...}}.
 //   - When canary mode is active, KEYLATCH_CANARY_<PROVIDER> appears in env_added.
-func runDryRun(c *cobra.Command, connectionName string, command []string, mode runtime.RuntimeMode, modeFlag string, approvalJWT string, jsonOut bool) {
+func runDryRun(c *cobra.Command, connectionName string, command []string, mode runtime.RuntimeMode, modeFlag string, jsonOut bool) {
 	env := llmcontext.DefaultLookup
 	isLLM := llmcontext.IsLLMSession(env)
 
@@ -642,8 +635,7 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 		EnvStripped: []string{},
 		Argv:        command,
 		Policy: dryRunPolicy{
-			LLMSession:       isLLM,
-			ApprovalRequired: approvalJWT != "",
+			LLMSession: isLLM,
 		},
 	}
 
@@ -749,7 +741,6 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 	fmt.Fprintf(c.OutOrStdout(), "[dry-run] policy:     llm_session=%v approval_required=%v\n",
 		plan.Policy.LLMSession, plan.Policy.ApprovalRequired)
 	fmt.Fprintf(c.OutOrStdout(), "[dry-run] no command executed\n")
-	_ = approvalJWT // already captured in plan.Policy.ApprovalRequired
 }
 
 // printAllowlistError prints the actionable allowlist error message.

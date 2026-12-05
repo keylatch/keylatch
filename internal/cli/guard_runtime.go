@@ -20,11 +20,10 @@ var allowedInLLMSession = map[runtime.RuntimeMode]bool{
 
 // GuardRuntime enforces runtime mode restrictions for LLM sessions.
 // Returns (block=true, SecurityBlock) for disallowed modes in LLM sessions.
-// Covers all cells of the 30-cell matrix (IsLLMSession × RuntimeMode × ApprovalJWT).
+// Covers all cells of the 30-cell matrix (IsLLMSession × RuntimeMode).
 //
-// approvalJWT and signingKey do not change the decision: no approval token
-// lifts the restriction, so the mode alone decides.
-func GuardRuntime(mode runtime.RuntimeMode, approvalJWT string, env llmcontext.Lookup, signingKey []byte) (block bool, code int) {
+// No approval token lifts the restriction, so the mode alone decides.
+func GuardRuntime(mode runtime.RuntimeMode, env llmcontext.Lookup) (block bool, code int) {
 	if !llmcontext.IsLLMSession(env) {
 		return false, exitcode.OK
 	}

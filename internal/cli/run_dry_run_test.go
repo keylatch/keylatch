@@ -307,8 +307,8 @@ func TestCmdRun_RuntimeError_TranslatesToExitCode(t *testing.T) {
 				"run must have --runtime flag to reach driver dispatch")
 			assert.NotNil(t, cmd.Flags().Lookup("dry-run"),
 				"run must have --dry-run flag")
-			assert.NotNil(t, cmd.Flags().Lookup("approval-jwt"),
-				"run must have --approval-jwt flag")
+			assert.Nil(t, cmd.Flags().Lookup("approval-jwt"),
+				"run must not have the retired approval token flag")
 			return
 		}
 	}

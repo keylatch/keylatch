@@ -44,7 +44,7 @@ var (
 var (
 	runBoolFlags  = []string{"--clean-env", "--dry-run", "--include-headers", "--json", "--no-daemon-start", "--quiet", "--help"}
 	runValueFlags = []string{
-		"--account", "--action", "--agent", "--allow", "--approval-jwt", "--database", "--db-user", "--extra",
+		"--account", "--action", "--agent", "--allow", "--database", "--db-user", "--extra",
 		"--log-level", "--machine-key", "--mode", "--namespace", "--param", "--permission", "--remote", "--repo",
 		"--runtime", "--target",
 	}

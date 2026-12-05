@@ -46,6 +46,7 @@ ARGV1_CMDS='scaffold|export|init|ci|install-guard|bootstrap|launch|call|connect|
 RULES=(
   'retired mode name|gateway_typed|gateway_sdk|gateway_proxy|github_app_proxy|direct_classic|presence_for_D6|typed_action|gateway_session|'
   'retired --tier flag|--tier\b|'
+  "retired run flag|--approval-jwt\\b|${TEXT_GLOBS}"
   'retired tier id|\bD[1-6]\b|*.go *.md *.yaml *.yml *.json *.ts *.tsx *.rs *.sh *.toml'
   "retired command name|${BEFORE}keylatch (${CMDS})\\b|${TEXT_GLOBS}"
   "retired command name (binary in a shell variable)|${BINVAR} (${CMDS})\\b|*.go *.md *.yaml *.yml *.sh *.txt"
@@ -163,6 +164,7 @@ self_test() {
   case_run fail sample.yml 'run: echo D2' "D2 in a workflow file"
   case_run fail sample.toml 'tier = "D3"' "D3 in a toml file"
   case_run fail sample.go '// the gateway_session helper' "gateway_session"
+  case_run fail sample.md 'keylatch run openai --approval-jwt x -- env' "run --approval-jwt"
   case_run pass sample.md 'use --tiers' "--tiers is a different word"
   case_run pass sample.txt 'D5' "D5 outside the scanned extensions"
   case_run pass sample.go 'var hexD5x = 1' "D5 inside a longer word"

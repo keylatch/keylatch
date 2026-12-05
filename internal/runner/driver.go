@@ -35,7 +35,7 @@ type GatewayServerStarter interface {
 // GuardFunc is a hook called before any credential read. Return true to block.
 // The implementation lives in internal/cli/guard_runtime.go; it is injected
 // here via DispatchRunner.Guard to avoid a circular import.
-type GuardFunc func(mode runtime.RuntimeMode, approvalJWT string) (block bool)
+type GuardFunc func(mode runtime.RuntimeMode) (block bool)
 
 // DispatchRunner is the production Runner that calls runtime.Resolve(), applies
 // the LLM session guard, and dispatches to the per-mode Driver.
@@ -123,7 +123,7 @@ func (d DispatchRunner) run(ctx context.Context, req ExecRequest) (RuntimeReceip
 	// LLM session guard before any credential read.
 	mode := runtime.RuntimeMode(req.Runtime)
 	if d.Guard != nil {
-		if blocked := d.Guard(mode, req.ApprovalJWT); blocked {
+		if blocked := d.Guard(mode); blocked {
 			empty.PolicyDecision = "guard_denied"
 			return empty, ErrGuardDenied
 		}
@@ -179,15 +179,14 @@ func (d DispatchRunner) run(ctx context.Context, req ExecRequest) (RuntimeReceip
 			req.Caller = callerkind.Local(llmcontext.DefaultLookup, false).Kind
 		}
 		verdict := d.Enforce(ctx, enforce.Request{
-			Connection:  req.ConnectionSlug,
-			Action:      cap,
-			Runtime:     string(decision.Mode),
-			Caller:      req.Caller,
-			Actor:       req.Actor,
-			Command:     req.Command,
-			CWD:         req.WorkingDir,
-			Unit:        req.CallerUnit,
-			ApprovalJWT: req.ApprovalJWT,
+			Connection: req.ConnectionSlug,
+			Action:     cap,
+			Runtime:    string(decision.Mode),
+			Caller:     req.Caller,
+			Actor:      req.Actor,
+			Command:    req.Command,
+			CWD:        req.WorkingDir,
+			Unit:       req.CallerUnit,
 		})
 		if !verdict.Allow || verdict.ApprovalRequired {
 			empty.Runtime = string(decision.Mode)

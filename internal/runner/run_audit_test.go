@@ -57,7 +57,7 @@ func TestEveryBrokeredActionAudited(t *testing.T) {
 		decision string
 	}{
 		{"allowed", allowed, nil, false, "allowed"},
-		{"guard denied", allowed, func(runtime.RuntimeMode, string) bool { return true }, true, "guard_denied"},
+		{"guard denied", allowed, func(runtime.RuntimeMode) bool { return true }, true, "guard_denied"},
 		{"unknown provider", func() runner.ExecRequest { r := allowed; r.ConnectionSlug = "no-such-provider"; return r }(), nil, true, "provider_not_found"},
 		{"command not allowed", func() runner.ExecRequest {
 			r := allowed

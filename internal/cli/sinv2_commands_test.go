@@ -75,7 +75,7 @@ func TestSINV2_TheTokenModesAreAllowed(t *testing.T) {
 		mode := mode
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			block, code := cli.GuardRuntime(mode, "", llmEnv, nil)
+			block, code := cli.GuardRuntime(mode, llmEnv)
 			assert.False(t, block,
 				"GuardRuntime must not block mode %q in LLM session", mode)
 			assert.Equal(t, exitcode.OK, code)

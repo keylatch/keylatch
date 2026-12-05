@@ -149,15 +149,14 @@ func (b RequestBudget) Validate() error {
 
 // Request is the input to a policy check.
 type Request struct {
-	Actor       string
-	Connection  string
-	Capability  string
-	Command     []string
-	CWD         string
-	LLMSession  bool
-	Runtime     string
-	ApprovalJWT string
-	Namespace   string
+	Actor      string
+	Connection string
+	Capability string
+	Command    []string
+	CWD        string
+	LLMSession bool
+	Runtime    string
+	Namespace  string
 }
 
 // Decision is the output of a policy check.
