@@ -45,7 +45,7 @@ describe('DesktopStatus', () => {
     shell.read.mockResolvedValue({ state: 'failed', reason: 'The keylatch daemon exited before it was ready.' })
     render(<DesktopStatus />)
     expect(await screen.findByRole('alert')).toHaveTextContent('The keylatch daemon exited before it was ready.')
-    expect(screen.getByRole('heading', { name: 'Keylatch could not start' })).toHaveFocus()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Keylatch could not start' })).toHaveFocus())
   })
 
   it('follows the shell from starting through restarting to opening', async () => {

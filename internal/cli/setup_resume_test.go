@@ -248,7 +248,7 @@ func TestSetupResume_UnusableConfig_TreatedAsFreshWithWarning(t *testing.T) {
 	t.Setenv("PATH", fakeBin)
 
 	cfgPath := filepath.Join(configDir, "config.json")
-	data := `{"version":99,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
+	data := `{"version":-1,"backend":"op","default_namespace":"work","audit":{"enabled":true,"max_size_bytes":5242880},"ui":{"bind":"127.0.0.1"}}`
 	require.NoError(t, os.WriteFile(cfgPath, []byte(data), 0o600))
 
 	// storage branch, decline the recommended backend (avoids macOS keychain

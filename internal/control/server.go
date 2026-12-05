@@ -220,6 +220,10 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 			return
 		}
 	}
+	if resp, skew := versionCheck(req, s.cfg.Extension != nil); skew {
+		_ = writeFrame(conn, resp)
+		return
+	}
 	res := s.classify(peer, req)
 	kind := res.Kind
 

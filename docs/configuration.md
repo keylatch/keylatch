@@ -31,6 +31,10 @@ prints the resolved locations.
 | `gateway.mode` | string | `local` | Gateway mode. One of `local`, `docker`, `hosted`, `off`. |
 | `gateway.max_body` | int | `10485760` | Largest request body (bytes) the gateway inspects and forwards. Larger bodies are rejected with 413. |
 
+## Schema version
+
+`version` is the config file's schema version. This release reads and writes `1`. A file without it reads as the current version. A file with a higher `version` was written by a newer keylatch: keylatch refuses it, tells you to upgrade, and leaves the file as it is, even when the file has fields this release does not know. See [Compatibility](compatibility.md).
+
 ## Example configuration
 
 ```json

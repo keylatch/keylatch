@@ -213,6 +213,9 @@ func Load(path string) (Policy, error) {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return Policy{}, fmt.Errorf("policy: parse %q: %w", path, err)
 	}
+	if p.SchemaVersion > SchemaVersion {
+		return Policy{}, fmt.Errorf("policy: %q has schema_version %d, but this keylatch reads schema_version %d: the file was written by a newer keylatch, so upgrade keylatch", path, p.SchemaVersion, SchemaVersion)
+	}
 	// A file that does not say what happens to an unmatched request denies it:
 	// the zero value of a Go bool must not turn omission into allow.
 	var probe struct {
