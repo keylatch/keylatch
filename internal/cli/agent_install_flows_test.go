@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/presence/presencetest"
 )
 
@@ -164,13 +167,41 @@ func TestAgentRemoveTakesOutTheSandboxAndDenyEntriesTheInstallAdded(t *testing.T
 	require.Contains(t, readTree(t, home), ".claude/settings.json.keylatch.denies.json")
 
 	// No part is named: the whole install is removed, the socket allowance too.
-	out, errOut, code := runCLI(t, "", "setup", "agent", "claude-code", "--remove")
+	_, errOut, code = runCLI(t, "", "setup", "agent", "claude-code", "--remove")
 	require.Equal(t, 0, code, errOut)
-	assert.Contains(t, out, "Sandbox settings")
 	tree := readTree(t, home)
 	assert.NotContains(t, tree[".claude/settings.json"], "broker.sock")
 	assert.NotContains(t, tree[".claude/settings.json"], "keylatch")
 	assert.Contains(t, tree[".claude/settings.json"], "/run/user/1000/mine.sock", "the user's own entry stays")
 	assert.Contains(t, tree[".claude/settings.json"], "Read(~/mine)")
 	assert.NotContains(t, tree, ".claude/settings.json.keylatch.denies.json")
+}
+
+func TestAgentRemoveKeepsWhatTheUserSetBeforeTheInstall(t *testing.T) {
+	home := isolatedHome(t)
+	settings := filepath.Join(home, ".claude", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settings), 0o700))
+	mine := paths.BrokerSocket(llmcontext.DefaultLookup)
+	doc := `{"sandbox":{"network":{"allowAllUnixSockets":true,"allowLocalBinding":true,"allowUnixSockets":["` + mine + `","/run/other.sock"]}}}`
+	require.NoError(t, os.WriteFile(settings, []byte(doc), 0o600))
+
+	_, errOut, code := runCLI(t, "", "setup", "agent", "claude-code", "--guard", "--sandbox")
+	require.Equal(t, 0, code, errOut)
+	_, errOut, code = runCLI(t, "", "setup", "agent", "claude-code", "--remove")
+	require.Equal(t, 0, code, errOut)
+
+	var got struct {
+		Sandbox struct {
+			Network struct {
+				AllowAll bool     `json:"allowAllUnixSockets"`
+				Binding  bool     `json:"allowLocalBinding"`
+				Sockets  []string `json:"allowUnixSockets"`
+			} `json:"network"`
+		} `json:"sandbox"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(readTree(t, home)[".claude/settings.json"]), &got))
+	assert.True(t, got.Sandbox.Network.AllowAll, "allowAllUnixSockets was the user's before the install")
+	assert.True(t, got.Sandbox.Network.Binding)
+	assert.Contains(t, got.Sandbox.Network.Sockets, mine, "a socket the user allowed by hand stays")
+	assert.Contains(t, got.Sandbox.Network.Sockets, "/run/other.sock")
 }

@@ -92,8 +92,9 @@ a Bash command such as cat can still read the state. Only Claude Code gets state
 read denies; the other harnesses get none. With --project
 only home-relative (~/...) entries are written, because a project file can be
 committed. Uninstall removes exactly the entries added, which are recorded in
-<settings>.keylatch.denies.json; an uninstall that names no part also removes the
-socket allowance of an earlier --sandbox install; --upgrade also claims identical entries already
+<settings>.keylatch.denies.json, which also records the sockets and switches
+--sandbox turned on, so a socket you allowed yourself, or allowAllUnixSockets
+set before the install, stays; --upgrade also claims identical entries already
 in the file (for example from an earlier --sandbox install), so an uninstall
 removes those too.
 Sandbox settings require --sandbox and are never part of the default install.
@@ -314,18 +315,6 @@ func printInstall(w io.Writer, res installer.Result, dryRun bool) {
 	}
 }
 
-// uninstallParts is what an uninstall of d removes. With no part named it removes
-// everything an install can have added, which for Claude Code includes the socket
-// allowance of --sandbox (an install never adds that unasked, but one the user
-// asked for earlier would otherwise outlive the uninstall). Naming a part removes
-// that part only.
-func uninstallParts(d harness.Descriptor, named installer.Parts) installer.Parts {
-	if named.Guard || named.MCP || named.Rules || named.Sandbox || d.ID != string(guard.AgentClaudeCode) {
-		return named
-	}
-	return installer.Parts{Guard: true, MCP: true, Rules: true, Sandbox: true}
-}
-
 func runHarnessUninstall(cmd *cobra.Command, args []string, f installFlags) error {
 	ds, err := harnessTargets(args, f.all)
 	if err != nil {
@@ -344,7 +333,7 @@ func runHarnessUninstall(cmd *cobra.Command, args []string, f installFlags) erro
 			fmt.Fprintf(w, "%s: nothing to remove; Keylatch edits none of its files.\n", d.Name)
 			continue
 		}
-		res, err := guard.UninstallHarness(d, installer.Options{Parts: uninstallParts(d, f.parts)}, f.opts())
+		res, err := guard.UninstallHarness(d, installer.Options{Parts: f.parts}, f.opts())
 		if err != nil {
 			return fmt.Errorf("agent uninstall: %s: %w", d.ID, err)
 		}
