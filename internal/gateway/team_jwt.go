@@ -18,10 +18,9 @@ import (
 // TeamJWTClaims holds team-mode claims to add to a gateway JWT.
 // All sensitive values are HMACd per the value-free output invariant.
 type TeamJWTClaims struct {
-	TeamID           string `json:"team_id,omitempty"`
-	MemberIDHMAC     string `json:"member_id_hmac,omitempty"`
-	Role             string `json:"role,omitempty"`
-	ApprovalRootHMAC string `json:"approval_root_hmac,omitempty"`
+	TeamID       string `json:"team_id,omitempty"`
+	MemberIDHMAC string `json:"member_id_hmac,omitempty"`
+	Role         string `json:"role,omitempty"`
 }
 
 // CIJWTClaims holds CI OIDC identity claims for a gateway JWT.
@@ -50,17 +49,13 @@ func sha256ClaimKey(teamID string) []byte {
 }
 
 // BuildTeamClaims constructs a TeamJWTClaims for the given team context.
-// teamID, memberID, and role are required; approvalRootID is optional (empty = omitted).
-func BuildTeamClaims(teamID, memberID, role, approvalRootID string) TeamJWTClaims {
-	claims := TeamJWTClaims{
+// teamID, memberID, and role are required.
+func BuildTeamClaims(teamID, memberID, role string) TeamJWTClaims {
+	return TeamJWTClaims{
 		TeamID:       teamID,
 		MemberIDHMAC: hmacClaim(teamID, memberID),
 		Role:         role,
 	}
-	if approvalRootID != "" {
-		claims.ApprovalRootHMAC = hmacClaim(teamID, approvalRootID)
-	}
-	return claims
 }
 
 // BuildCIClaims constructs CIJWTClaims from a verified CI identity.

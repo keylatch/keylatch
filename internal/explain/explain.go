@@ -292,7 +292,6 @@ type runtimeEval struct {
 	why      string
 	fix      string
 	approval bool
-	rootReq  bool
 	rule     *policy.Rule
 }
 
@@ -349,7 +348,7 @@ func Run(in Input) Report {
 	if chosen.approval || rawRuntime {
 		rep.Decision = DecisionApproval
 		rep.Approval = ApprovalInfo{Required: true, Mode: ApprovalAsk}
-		if chosen.rootReq || rawRuntime {
+		if rawRuntime {
 			rep.Approval.Mode = ApprovalPresence
 		}
 	} else {
@@ -427,13 +426,12 @@ func evalMode(in Input, kind, rt string) runtimeEval {
 		return ev
 	}
 	ev.eligible = true
-	ev.approval, ev.rootReq, ev.rule = res.approval, res.rootReq, res.rule
+	ev.approval, ev.rule = res.approval, res.rule
 	return ev
 }
 
 type runtimeResult struct {
 	approval bool
-	rootReq  bool
 	rule     *policy.Rule
 }
 
@@ -487,7 +485,6 @@ func evalRuntime(in Input, kind, rt string) (failClass, string, string, runtimeR
 		return failPolicy, nonEmpty(d.Reason, "denied by policy"), d.SafeFix, res
 	}
 	res.approval = d.ApprovalRequired
-	res.rootReq = d.ApprovalRootReq != nil
 	res.rule = d.MatchedRule
 	return failNone, "", "", res
 }

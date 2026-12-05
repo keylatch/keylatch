@@ -9,10 +9,9 @@ import (
 
 // slidable reports whether a token may have its expiry slid forward on use:
 // it was created with a renewal limit and carries nothing a longer life would
-// widen (a use limit, a command or working-directory binding, approval claims).
+// widen (a use limit, a command or working-directory binding).
 func slidable(c *gatewayClaims) bool {
-	return c.RenewUntil > 0 && c.IssuedAt != nil && c.ExpiresAt != nil && c.MaxUses == 0 && c.CommandHash == "" && c.CWDHash == "" &&
-		c.ApprovalRootHMAC == "" && len(c.ApprovalRootHMACs) == 0 && c.ApprovalExpiry == ""
+	return c.RenewUntil > 0 && c.IssuedAt != nil && c.ExpiresAt != nil && c.MaxUses == 0 && c.CommandHash == "" && c.CWDHash == "" && !c.present()
 }
 
 // slidExpiry is the expiry a renewable token has reached by being used: the

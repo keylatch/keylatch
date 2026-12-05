@@ -15,7 +15,7 @@ func TestBuildTeamClaims_ValueFree(t *testing.T) {
 	memberID := "alice@example.com"
 	role := "developer"
 
-	claims := gateway.BuildTeamClaims(teamID, memberID, role, "")
+	claims := gateway.BuildTeamClaims(teamID, memberID, role)
 
 	// TeamID may be non-sensitive (it's an opaque ID), but MemberIDHMAC must not contain raw email.
 	if strings.Contains(claims.MemberIDHMAC, "alice@") {
@@ -29,17 +29,6 @@ func TestBuildTeamClaims_ValueFree(t *testing.T) {
 	}
 	if claims.TeamID != teamID {
 		t.Errorf("TeamID = %q, want %q", claims.TeamID, teamID)
-	}
-}
-
-func TestBuildTeamClaims_WithApprovalRoot(t *testing.T) {
-	claims := gateway.BuildTeamClaims("team-x", "member-1", "admin", "root-id-secret")
-
-	if claims.ApprovalRootHMAC == "" {
-		t.Error("ApprovalRootHMAC should not be empty when approvalRootID is provided")
-	}
-	if strings.Contains(claims.ApprovalRootHMAC, "root-id-secret") {
-		t.Error("ApprovalRootHMAC contains raw root ID — value-free invariant violated")
 	}
 }
 
@@ -72,14 +61,14 @@ func TestBuildCIClaims_ValueFree(t *testing.T) {
 
 func TestBuildTeamClaims_Stable(t *testing.T) {
 	// Same inputs should produce same HMACs.
-	c1 := gateway.BuildTeamClaims("team-a", "member-1", "developer", "")
-	c2 := gateway.BuildTeamClaims("team-a", "member-1", "developer", "")
+	c1 := gateway.BuildTeamClaims("team-a", "member-1", "developer")
+	c2 := gateway.BuildTeamClaims("team-a", "member-1", "developer")
 	if c1.MemberIDHMAC != c2.MemberIDHMAC {
 		t.Errorf("BuildTeamClaims not stable: %q != %q", c1.MemberIDHMAC, c2.MemberIDHMAC)
 	}
 
 	// Different teamID should produce different HMAC.
-	c3 := gateway.BuildTeamClaims("team-b", "member-1", "developer", "")
+	c3 := gateway.BuildTeamClaims("team-b", "member-1", "developer")
 	if c1.MemberIDHMAC == c3.MemberIDHMAC {
 		t.Error("BuildTeamClaims should produce different HMAC for different teamID")
 	}

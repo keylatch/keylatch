@@ -43,9 +43,9 @@ var (
 	// was edited, or written without the signing key.
 	ErrStoreTampered   = errors.New("token: store record failed its integrity check")
 	ErrMaxUsesRequired = errors.New("token: MaxUses required for runner-minted tokens")
-	// ErrHardwareApprovalUnsupported is returned when a TokenSpec carries
-	// hardware approval claim fields: this build has no hardware attestation
-	// or approval workflow, so no gateway token may be minted from one.
+	// ErrHardwareApprovalUnsupported means the token carries a hardware
+	// approval claim written by an older release. This release has no hardware
+	// approval, so such a token is refused rather than honored without it.
 	ErrHardwareApprovalUnsupported = errors.New("token: hardware approval claims are not supported")
 	// ErrNotRenewable means the token was not created renewable, or limits uses.
 	ErrNotRenewable = errors.New("token: not renewable")
@@ -118,23 +118,6 @@ type Token struct {
 	// RevokeAt is when a renewed token stops working (the overlap with its
 	// successor ends). Verify refuses it from then on.
 	RevokeAt *time.Time `json:"revoke_at,omitempty"`
-
-	// Approval root claims.
-	// All root IDs are HMAC'd; never raw.
-	// ApprovalRootHMAC is the HMAC of the primary approval root spec ID.
-	ApprovalRootHMAC string `json:"approval_root_hmac,omitempty"`
-	// ApprovalCapability is the capability that was approved (e.g. "inject").
-	ApprovalCapability string `json:"approval_capability,omitempty"`
-	// ApprovalMaxAgeSec is the maximum age (seconds) of a presence proof accepted for this token.
-	ApprovalMaxAgeSec int `json:"approval_max_age_sec,omitempty"`
-	// ApprovalExpiry is when the hardware approval expires (may be before TokenExpiry).
-	ApprovalExpiry *time.Time `json:"approval_expiry,omitempty"`
-	// ApprovalBinding is the binding mode for the approval challenge ("none", "command", "cwd", "full").
-	ApprovalBinding string `json:"approval_binding,omitempty"`
-	// TwoPerson indicates this token required two distinct hardware approvals.
-	TwoPerson bool `json:"two_person,omitempty"`
-	// ApprovalRootHMACs holds all HMAC'd root IDs that contributed approvals (two-person use).
-	ApprovalRootHMACs []string `json:"approval_root_hmacs,omitempty"`
 }
 
 // TokenSpec carries parameters for Mint.
@@ -153,22 +136,6 @@ type TokenSpec struct {
 	FDNonce    []byte // 32-byte ephemeral nonce from pipe
 	StorePath  string // defaults to paths.GatewayTokens(env)
 	SigningKey []byte // 32-byte; unwrapped from the KEK-wrapped gateway signing key
-
-	// Approval root parameters.
-	// ApprovalRootID is the raw root spec ID; it will be HMAC'd before embedding in JWT/Token.
-	ApprovalRootID string
-	// ApprovalCapability is the capability being approved.
-	ApprovalCapability string
-	// ApprovalMaxAgeSec is the maximum accepted presence proof age for this token.
-	ApprovalMaxAgeSec int
-	// ApprovalExpiry is the hardware approval expiry (independent of JWT exp).
-	ApprovalExpiry *time.Time
-	// ApprovalBinding is the challenge binding mode.
-	ApprovalBinding string
-	// TwoPerson requires two distinct root approvals.
-	TwoPerson bool
-	// ApprovalRootIDs are raw root spec IDs for two-person approvals; each HMAC'd.
-	ApprovalRootIDs []string
 
 	// SavedTo records the backend path the caller stores the token at; see
 	// Token.SavedTo.
@@ -200,14 +167,23 @@ type gatewayClaims struct {
 	// RenewUntil (unix seconds) is the end of the renewal window.
 	RenewUntil int64 `json:"renew_until,omitempty"`
 
-	// Approval root claims (root IDs are HMAC'd, never raw).
-	ApprovalRootHMAC  string   `json:"apv_root_hmac,omitempty"`
-	ApprovalCap       string   `json:"apv_cap,omitempty"`
-	ApprovalMaxAgeSec int      `json:"apv_max_age_sec,omitempty"`
-	ApprovalExpiry    string   `json:"apv_exp,omitempty"` // RFC3339; separate from JWT exp
-	ApprovalBinding   string   `json:"apv_binding,omitempty"`
-	TwoPerson         bool     `json:"apv_two_person,omitempty"`
-	ApprovalRootHMACs []string `json:"apv_root_hmacs,omitempty"`
+	legacyApprovalClaims
+}
+
+// legacyApprovalClaims are the hardware approval claims older releases could
+// sign into a token. They are read only to refuse such a token.
+type legacyApprovalClaims struct {
+	Root      string   `json:"apv_root_hmac,omitempty"`
+	Cap       string   `json:"apv_cap,omitempty"`
+	MaxAge    int      `json:"apv_max_age_sec,omitempty"`
+	Expiry    string   `json:"apv_exp,omitempty"`
+	Binding   string   `json:"apv_binding,omitempty"`
+	TwoPerson bool     `json:"apv_two_person,omitempty"`
+	Roots     []string `json:"apv_root_hmacs,omitempty"`
+}
+
+func (c legacyApprovalClaims) present() bool {
+	return c.Root != "" || c.Cap != "" || c.MaxAge != 0 || c.Expiry != "" || c.Binding != "" || c.TwoPerson || len(c.Roots) > 0
 }
 
 // Mint produces a HS256 JWT AND persists the Token record.
@@ -247,11 +223,6 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 
 	if spec.MaxUses > 0 && spec.StorePath == "" {
 		return "", nil, fmt.Errorf("token: MaxUses > 0 requires StorePath to be set for cross-process safety")
-	}
-
-	if spec.ApprovalRootID != "" || len(spec.ApprovalRootIDs) > 0 || spec.ApprovalExpiry != nil ||
-		spec.ApprovalCapability != "" || spec.ApprovalMaxAgeSec != 0 || spec.ApprovalBinding != "" || spec.TwoPerson {
-		return "", nil, ErrHardwareApprovalUnsupported
 	}
 
 	// Generate token ID (UUID v4).
@@ -294,20 +265,6 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		cwdHash = hmacHex(spec.SigningKey, []byte(spec.CWD))
 	}
 
-	// Compute HMAC'd approval root IDs (never embed raw root IDs).
-	var approvalRootHMAC string
-	var approvalRootHMACs []string
-	var approvalExpiryStr string
-	if spec.ApprovalRootID != "" {
-		approvalRootHMAC = hmacHex(spec.SigningKey, []byte(spec.ApprovalRootID))
-	}
-	for _, rid := range spec.ApprovalRootIDs {
-		approvalRootHMACs = append(approvalRootHMACs, hmacHex(spec.SigningKey, []byte(rid)))
-	}
-	if spec.ApprovalExpiry != nil {
-		approvalExpiryStr = spec.ApprovalExpiry.UTC().Format(time.RFC3339)
-	}
-
 	// Build JWT claims.
 	claims := gatewayClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -315,22 +272,15 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 		},
-		Actor:             spec.Actor,
-		Caps:              spec.Capabilities,
-		CommandHash:       cmdHash,
-		CWDHash:           cwdHash,
-		LLMSession:        spec.LLMSession,
-		CallerKind:        string(spec.Caller),
-		MaxUses:           spec.MaxUses,
-		Parent:            spec.Parent,
-		RenewUntil:        renewUntil,
-		ApprovalRootHMAC:  approvalRootHMAC,
-		ApprovalCap:       spec.ApprovalCapability,
-		ApprovalMaxAgeSec: spec.ApprovalMaxAgeSec,
-		ApprovalExpiry:    approvalExpiryStr,
-		ApprovalBinding:   spec.ApprovalBinding,
-		TwoPerson:         spec.TwoPerson,
-		ApprovalRootHMACs: approvalRootHMACs,
+		Actor:       spec.Actor,
+		Caps:        spec.Capabilities,
+		CommandHash: cmdHash,
+		CWDHash:     cwdHash,
+		LLMSession:  spec.LLMSession,
+		CallerKind:  string(spec.Caller),
+		MaxUses:     spec.MaxUses,
+		Parent:      spec.Parent,
+		RenewUntil:  renewUntil,
 	}
 
 	jwtToken := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -355,15 +305,6 @@ func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 		CallerKind:    spec.Caller,
 		SavedTo:       spec.SavedTo,
 		RenewUntil:    renewUntilPtr,
-
-		// Approval root fields (HMAC'd).
-		ApprovalRootHMAC:   approvalRootHMAC,
-		ApprovalCapability: spec.ApprovalCapability,
-		ApprovalMaxAgeSec:  spec.ApprovalMaxAgeSec,
-		ApprovalExpiry:     spec.ApprovalExpiry,
-		ApprovalBinding:    spec.ApprovalBinding,
-		TwoPerson:          spec.TwoPerson,
-		ApprovalRootHMACs:  approvalRootHMACs,
 	}
 
 	// FD nonce hash.
@@ -409,6 +350,10 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 		return nil, fmt.Errorf("token: not valid")
 	}
 
+	if claims.present() {
+		return nil, ErrHardwareApprovalUnsupported
+	}
+
 	// The signed claims are the authority. The store record can only narrow
 	// what they grant (revoked, uses consumed) and must carry a valid MAC, so
 	// editing the store can never widen a token. The one thing it moves is the
@@ -431,17 +376,6 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	now := time.Now().UTC()
 	if now.After(t.ExpiresAt) {
 		return nil, ErrTokenExpired
-	}
-
-	// Checked before the use count so an expired approval burns no use.
-	if rec.ApprovalExpiry != nil && !now.Before(*rec.ApprovalExpiry) {
-		return nil, ErrTokenExpired
-	}
-	if claims.ApprovalExpiry != "" {
-		exp, perr := time.Parse(time.RFC3339, claims.ApprovalExpiry)
-		if perr != nil || !now.Before(exp) {
-			return nil, ErrTokenExpired
-		}
 	}
 
 	// FD nonce verification.

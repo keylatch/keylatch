@@ -125,6 +125,8 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			code = "token_exhausted"
 		case isErr(err, token.ErrFDNonceMismatch):
 			code = "fd_nonce_mismatch"
+		case isErr(err, token.ErrHardwareApprovalUnsupported):
+			code = "token_approval_claim_unsupported"
 		}
 		writeError(w, http.StatusUnauthorized, code, "token verification failed")
 		s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
@@ -185,19 +187,6 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			outcome = audit.OutcomeDenied
 			return
 		}
-		// A token carrying an approval root in an LLM session requires
-		// two-person approval. token.Mint now rejects any hardware approval
-		// claim outright, so ApprovalRootHMAC is never set on a minted token;
-		// this check is retained as defense in depth.
-		if t.ApprovalRootHMAC != "" && !t.TwoPerson {
-			writeError(w, http.StatusForbidden, "llm_session_requires_two_person_approval",
-				"an approval root in an LLM session requires two-person approval")
-			s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
-				"error": "llm_session_requires_two_person_approval",
-			})
-			outcome = audit.OutcomeDenied
-			return
-		}
 	}
 
 	// Step 6: Policy check.
@@ -206,7 +195,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// the JWT-verified token and the route — never from client-supplied
 	// headers. With no policy at all the request is denied.
 	//
-	// ApprovalRequired decisions (rule.Approval or rule.ApprovalRootReq) are
+	// ApprovalRequired decisions (rule.Approval) are
 	// treated as denied here: the gateway request path is a single
 	// synchronous HTTP round-trip with no mechanism to solicit or await an
 	// out-of-band approval mid-request. Denying with a distinct error code

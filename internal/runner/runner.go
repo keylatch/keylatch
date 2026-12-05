@@ -62,7 +62,7 @@ type ExecRequest struct {
 	TTL time.Duration
 	// Runtime is the requested RuntimeMode. Empty triggers automatic selection.
 	Runtime string
-	// ApprovalJWT is the hardware/two-person approval token for sandboxed modes.
+	// ApprovalJWT is the approval token passed with --approval-jwt.
 	ApprovalJWT string
 	// Caller is the kind of process that asked for the run: it decides which
 	// callers entry of the connection's policy applies and is carried by any

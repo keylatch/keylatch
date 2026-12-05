@@ -356,31 +356,6 @@ func TestHandler_LLMSessionGates(t *testing.T) {
 			t.Fatalf("non-llm token should pass: %d %s", rr.Code, rr.Body.String())
 		}
 	})
-
-	t.Run("hardware approval claims are refused at mint", func(t *testing.T) {
-		h := scNewHarness(t, nil)
-		for name, mutate := range map[string]func(*token.TokenSpec){
-			"single root": func(s *token.TokenSpec) { s.ApprovalRootID = "root-1" },
-			"two person": func(s *token.TokenSpec) {
-				s.ApprovalRootID = "root-1"
-				s.TwoPerson = true
-				s.ApprovalRootIDs = []string{"root-1", "root-2"}
-			},
-		} {
-			spec := token.TokenSpec{
-				Actor:        "agent-a",
-				Capabilities: []string{"openai.embeddings"},
-				TTL:          time.Hour,
-				SigningKey:   h.key,
-				StorePath:    h.store,
-			}
-			llm(&spec)
-			mutate(&spec)
-			if _, _, err := token.Mint(spec); !errors.Is(err, token.ErrHardwareApprovalUnsupported) {
-				t.Errorf("%s: minted: %v", name, err)
-			}
-		}
-	})
 }
 
 func TestHandler_SubstitutionHostOverrideBlocked(t *testing.T) {

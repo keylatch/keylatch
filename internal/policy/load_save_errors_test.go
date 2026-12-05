@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/keylatch/keylatch/internal/trust"
 )
 
 func scWritePolicy(t *testing.T, body string, mode os.FileMode) string {
@@ -105,7 +103,7 @@ func TestSave_RoundTripAndErrors(t *testing.T) {
 	if err := Save(filepath.Join(dir, "missing", "p.json"), Policy{}); err == nil || !strings.Contains(err.Error(), "write") {
 		t.Fatalf("want write error, got %v", err)
 	}
-	bad := Policy{Rules: []Rule{{ID: "r", ApprovalRoot: []byte("{not json")}}}
+	bad := Policy{Rules: []Rule{{ID: "r", ApprovalRootReq: []byte("{not json")}}}
 	if err := Save(filepath.Join(dir, "bad.json"), bad); err == nil || !strings.Contains(err.Error(), "marshal") {
 		t.Fatalf("want marshal error, got %v", err)
 	}
@@ -180,28 +178,6 @@ func TestCheck_LLMSessionRuntimeOverrides(t *testing.T) {
 				t.Fatalf("reason = %q", d.Reason)
 			}
 		})
-	}
-}
-
-func TestCheck_ApprovalRuleRejectsStalePresenceProof(t *testing.T) {
-	rule := Rule{
-		ID: "r", Actor: "*", Connections: []string{"*"}, Capabilities: []string{"svc.write"},
-		Approval:        true,
-		ApprovalRootReq: &RootRequirement{MaxAgeSec: 30},
-	}
-	p := Policy{DefaultDeny: true, Rules: []Rule{rule}}
-	req := Request{Actor: "a", Connection: "c", Capability: "svc.write"}
-
-	req.PresenceProof = &trust.PresenceProof{Method: "fido2", ConfirmedAt: time.Now().Add(-time.Hour), RootID: "r1"}
-	d := p.Check(req)
-	if d.Allow || !strings.Contains(d.Reason, "stale") {
-		t.Fatalf("stale proof: %+v", d)
-	}
-
-	req.PresenceProof = &trust.PresenceProof{Method: "fido2", ConfirmedAt: time.Now(), RootID: "r1"}
-	d = p.Check(req)
-	if !d.Allow || !d.ApprovalRequired || d.ApprovalRootReq == nil || d.ApprovalToken == "" {
-		t.Fatalf("fresh proof: %+v", d)
 	}
 }
 

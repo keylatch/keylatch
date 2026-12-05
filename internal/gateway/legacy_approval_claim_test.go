@@ -3,7 +3,6 @@ package gateway_test
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -70,56 +70,61 @@ func readBody(t *testing.T, resp *http.Response) (int, string) {
 	return resp.StatusCode, code
 }
 
-// TestMint_RejectsHardwareApprovalClaims verifies token.Mint refuses
-// to produce a gateway token from a TokenSpec carrying hardware approval
-// claims, with or without TwoPerson set — this build has no hardware attestation
-// workflow, so no caller (CLI, API, or library) can mint a token the
-// downstream two-person LLM session gate would ever need to evaluate.
-func TestMint_RejectsHardwareApprovalClaims(t *testing.T) {
+// A token signed with the gateway key that still carries a hardware approval
+// claim from an older release is refused at the door, before any route runs.
+func TestGateway_RefusesLegacyApprovalClaim(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
-	dir := t.TempDir()
-	storePath := filepath.Join(dir, "tokens.json")
+	storePath := filepath.Join(t.TempDir(), "tokens.json")
 
-	_, _, err := token.Mint(token.TokenSpec{
-		Actor:          "llm-actor",
-		Capabilities:   []string{"sentry.error_reporting"},
-		TTL:            1 * time.Hour,
-		LLMSession:     true,
-		ApprovalRootID: "some-root-id",
-		TwoPerson:      false,
-		SigningKey:     key,
-		StorePath:      storePath,
+	_, tok, err := token.Mint(token.TokenSpec{
+		Actor:        "llm-actor",
+		Capabilities: []string{"sentry.error_reporting"},
+		TTL:          1 * time.Hour,
+		LLMSession:   true,
+		SigningKey:   key,
+		StorePath:    storePath,
 	})
-	if !errors.Is(err, token.ErrHardwareApprovalUnsupported) {
-		t.Fatalf("expected ErrHardwareApprovalUnsupported, got %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	_, _, err = token.Mint(token.TokenSpec{
-		Actor:           "llm-actor",
-		Capabilities:    []string{"sentry.error_reporting"},
-		TTL:             1 * time.Hour,
-		LLMSession:      true,
-		ApprovalRootID:  "root-a",
-		ApprovalRootIDs: []string{"root-a", "root-b"},
-		TwoPerson:       true,
-		SigningKey:      key,
-		StorePath:       storePath,
-	})
-	if !errors.Is(err, token.ErrHardwareApprovalUnsupported) {
-		t.Fatalf("expected ErrHardwareApprovalUnsupported, got %v", err)
+	for _, claim := range []string{"apv_root_hmac", "apv_exp", "apv_two_person", "apv_root_hmacs"} {
+		var value any = "deadbeef"
+		switch claim {
+		case "apv_two_person":
+			value = true
+		case "apv_root_hmacs":
+			value = []string{"a", "b"}
+		}
+		crafted, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"jti":         tok.ID,
+			"iat":         time.Now().Unix(),
+			"exp":         time.Now().Add(time.Hour).Unix(),
+			"actor":       "llm-actor",
+			"caps":        []string{"sentry.error_reporting"},
+			"llm_session": true,
+			claim:         value,
+		}).SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		port, cancel := approvalRootTestServer(t, key, storePath)
+		status, code := readBody(t, doApprovalRootRequest(t, port, crafted, "/api/sentry/error_reporting"))
+		cancel()
+		if status != http.StatusUnauthorized || code != "token_approval_claim_unsupported" {
+			t.Errorf("%s: got %d %q, want 401 token_approval_claim_unsupported", claim, status, code)
+		}
 	}
 }
 
-// TestGateway_LLMSession_NoApprovalRoot_NormalFlow verifies that llm_session=true
-// without an ApprovalRootHMAC does NOT trigger the two-person gate (normal flow).
-func TestGateway_LLMSession_NoApprovalRoot_NormalFlow(t *testing.T) {
+// TestGateway_LLMSession_NormalFlow verifies that a plain llm_session token is
+// not refused as a legacy approval token.
+func TestGateway_LLMSession_NormalFlow(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "tokens.json")
 
-	// No ApprovalRootID — plain LLM session token.
 	jwtStr, _, err := token.Mint(token.TokenSpec{
 		Actor:        "llm-actor",
 		Capabilities: []string{"sentry.error_reporting"},
@@ -137,8 +142,7 @@ func TestGateway_LLMSession_NoApprovalRoot_NormalFlow(t *testing.T) {
 
 	resp := doApprovalRootRequest(t, port, jwtStr, "/api/sentry/error_reporting")
 	status, errCode := readBody(t, resp)
-	// Must NOT be blocked by two-person gate.
-	if status == http.StatusForbidden && errCode == "llm_session_requires_two_person_approval" {
-		t.Errorf("plain LLM session should not be blocked by two-person gate")
+	if errCode == "token_approval_claim_unsupported" {
+		t.Errorf("plain LLM session refused as a legacy approval token: %d", status)
 	}
 }
