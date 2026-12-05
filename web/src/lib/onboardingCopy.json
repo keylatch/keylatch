@@ -328,6 +328,11 @@
       "next": "keylatch setup --vault keychain --yes"
     },
     {
+      "code": "key_required",
+      "message": "Paste the provider's key to connect it.",
+      "next": "keylatch connection add <provider>"
+    },
+    {
       "code": "keychain_unavailable",
       "message": "The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden.",
       "next": "keylatch setup vault"
@@ -341,6 +346,11 @@
       "code": "provider_unknown",
       "message": "That provider is not in the catalog.",
       "next": "keylatch connection add"
+    },
+    {
+      "code": "request_invalid",
+      "message": "The app sent a request that could not be read. Restart the app and try again.",
+      "next": "keylatch doctor"
     },
     {
       "code": "try_failed",

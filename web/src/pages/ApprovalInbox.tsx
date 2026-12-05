@@ -7,6 +7,27 @@ import { Loading, ErrorState, EmptyState } from '../components/state'
 import { scopeAtLeast } from '../lib/scope'
 import { useSession } from '../lib/session'
 
+const DECISION_REASONS: Record<string, string> = {
+  presence_required: 'Confirm with your operating system first: answer its password, fingerprint or approval prompt, then decide again.',
+  not_found: 'This request is no longer open. It may have been decided or have expired.',
+  unavailable: 'The approval broker is unavailable. Check that the keylatch broker is running, then try again.',
+  forbidden: 'Deciding needs an admin session.',
+}
+
+/** The sentence for a failed decision: the broker's reason code in plain words, else the error's own text. */
+function decisionMessage(err: unknown, action: 'approve' | 'deny'): string {
+  const body = err && typeof err === 'object' && 'body' in err ? (err as { body: unknown }).body : undefined
+  if (typeof body === 'string') {
+    try {
+      const code = (JSON.parse(body) as { error?: unknown }).error
+      if (typeof code === 'string' && DECISION_REASONS[code]) return DECISION_REASONS[code]
+    } catch {
+      // Not JSON: fall back to the generic message.
+    }
+  }
+  return errorMessage(err, `Failed to ${action} request`)
+}
+
 export function ApprovalInbox() {
   const canDecide = scopeAtLeast(useSession().scope, 'admin')
   const [approvals, setApprovals] = useState<Approval[]>([])
@@ -81,7 +102,7 @@ export function ApprovalInbox() {
       await api.post(`/api/approvals/${approval.token}/${action}`, { digest: approval.digest }, { signal: controller.signal })
       if (mounted.current) setApprovals((prev) => prev.filter((entry) => entry.token !== approval.token))
     } catch (err) {
-      if (mounted.current) setActionError(errorMessage(err, `Failed to ${action} request`))
+      if (mounted.current) setActionError(decisionMessage(err, action))
       throw err
     } finally {
       deciding.current.delete(approval.token)

@@ -396,19 +396,8 @@ func (h *WizardHandlers) ConnectHandler(w http.ResponseWriter, r *http.Request) 
 
 	// Store the credential via the connections package. req.APIKey is already a
 	// []byte (sensitiveBytes) and will be zeroed by the deferred call above.
-	_, err := connections.Connect(r.Context(), req.Provider, connections.ConnectOptions{
-		Namespace:      "default",
-		Account:        "default",
-		NonInteractive: true,
-		Fields:         map[string][]byte{"api_key": req.APIKey},
-	}, h.Store)
-
+	status, err := storeConnection(r.Context(), h.Store, req.Provider, map[string][]byte{"api_key": req.APIKey})
 	if err != nil {
-		// Re-running the wizard must not block users who already configured a key.
-		if errors.Is(err, connections.ErrConnectionExists) {
-			writeJSON(w, map[string]interface{}{"ok": true, "status": "already_connected"})
-			return
-		}
 		// ErrProviderNotFound means the slug is not in the registry — client error.
 		if errors.Is(err, connections.ErrProviderNotFound) {
 			writeJSON(w, map[string]interface{}{
@@ -425,7 +414,33 @@ func (h *WizardHandlers) ConnectHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	writeJSON(w, map[string]interface{}{"ok": true, "status": "stored"})
+	writeJSON(w, map[string]interface{}{"ok": true, "status": status})
+}
+
+// Statuses storeConnection reports.
+const (
+	connectionStored           = "stored"
+	connectionAlreadyConnected = "already_connected"
+)
+
+// storeConnection saves the fields of a provider connection in the default
+// namespace and account. Re-running the wizard must not block people who already
+// configured a key, so an existing connection counts as success. The caller owns
+// the field bytes and zeroes them.
+func storeConnection(ctx context.Context, store connections.Store, provider string, fields map[string][]byte) (string, error) {
+	_, err := connections.Connect(ctx, provider, connections.ConnectOptions{
+		Namespace:      "default",
+		Account:        "default",
+		NonInteractive: true,
+		Fields:         fields,
+	}, store)
+	if errors.Is(err, connections.ErrConnectionExists) {
+		return connectionAlreadyConnected, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return connectionStored, nil
 }
 
 // AgentSetupHandler handles POST /v1/agent/setup.

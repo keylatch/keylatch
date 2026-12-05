@@ -1,5 +1,6 @@
 use crate::notify::{Notification, NotifierImpl};
 use crate::session::DesktopSession;
+use crate::status::{SidecarStatus, StatusLines};
 use crate::tray::{TrayController, TrayIconState};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -18,6 +19,8 @@ struct ApprovalEntry {
     token: String,
     connection: String,
     actor: String,
+    #[serde(default)]
+    capability: String,
     status: String,
     expires_at: String,
 }
@@ -31,10 +34,12 @@ fn pending_at(approval: &ApprovalEntry, now: i64) -> bool {
 
 fn notification_body(approval: &ApprovalEntry) -> String {
     let actor: String = approval.actor.chars().take(8).collect();
-    crate::redaction::redact(&format!(
-        "{actor} requests access to {}",
-        approval.connection
-    ))
+    let text = if approval.capability.starts_with("run:") {
+        format!("Contained run on {} needs approval", approval.connection)
+    } else {
+        format!("{actor} requests access to {}", approval.connection)
+    };
+    crate::redaction::redact(&text)
     .chars()
     .filter(|c| !c.is_control())
     .take(60)
@@ -81,6 +86,30 @@ fn show_error<R: Runtime>(
     });
 }
 
+/// Ask the sidecar for its status and show it in the tray menu. A sidecar that does not
+/// answer reads as unknown, so the menu never keeps a stale "running".
+fn show_status<R: Runtime>(
+    app: &AppHandle<R>,
+    client: &crate::desktop_http::DesktopHttp,
+    tray: &Option<Arc<TrayController<R>>>,
+    stopped: &Arc<AtomicBool>,
+) {
+    let Some(tray) = tray.clone() else { return };
+    let lines = match client.status::<SidecarStatus>() {
+        Ok(status) => StatusLines::from_status(&status),
+        Err(reason) => {
+            log::debug!("status poll: {reason}");
+            StatusLines::unreachable()
+        }
+    };
+    let stopped = stopped.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !stopped.load(Ordering::Acquire) {
+            tray.set_status(&lines);
+        }
+    });
+}
+
 pub fn start<R: Runtime + 'static>(
     app: AppHandle<R>,
     base_url: String,
@@ -104,6 +133,7 @@ pub fn start<R: Runtime + 'static>(
             };
             let mut known = HashSet::new();
             while !stopping.load(Ordering::Acquire) {
+                show_status(&app, &client, &tray, &stopping);
                 match client.approvals::<Vec<ApprovalEntry>>() {
                     Ok(entries) => {
                         let now = SystemTime::now()
@@ -211,6 +241,7 @@ mod tests {
         let entry = ApprovalEntry {
             token: "never-show-this".into(),
             actor: "机器人🙂机器人🙂机器人🙂".into(),
+            capability: String::new(),
             connection: format!("\n{}", "db".repeat(100)),
             status: "pending".into(),
             expires_at: "".into(),
@@ -220,6 +251,22 @@ mod tests {
         assert!(body.chars().count() <= 60);
         assert!(!body.contains(&entry.token));
         assert!(!body.contains('\n'));
+    }
+
+    #[test]
+    fn a_contained_run_is_named_in_its_notification() {
+        let entry = ApprovalEntry {
+            token: "apv_x".into(),
+            actor: "daemon:host".into(),
+            capability: "run:contained".into(),
+            connection: "production".into(),
+            status: "pending".into(),
+            expires_at: "".into(),
+        };
+        assert_eq!(
+            notification_body(&entry),
+            "Contained run on production needs approval"
+        );
     }
 
     #[test]

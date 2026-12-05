@@ -75,6 +75,26 @@ func (b *Broker) BuildProbe(t *testing.T, dir string) string {
 	return out
 }
 
+// BuildGoProgram compiles the main package at pkg (relative to the repository)
+// and installs it in dir, which the user owns, as name. It returns the path.
+// The runner cannot write to a project only the user can enter, so the file is
+// built in a directory of its own and installed as the user.
+func (b *Broker) BuildGoProgram(t *testing.T, dir, pkg, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	built := filepath.Join(t.TempDir(), name)
+	if msg, err := execIn(repoRoot(t), nil, "go", "build", "-o", built, pkg); err != nil {
+		t.Fatalf("go build %s: %v\n%s", pkg, err, msg)
+	}
+	out := filepath.Join(dir, name)
+	if res, err := priv("install", "-o", b.User.Name, "-m", "755", built, out); err != nil || res.Code != 0 {
+		t.Fatalf("install %s: %v %s", out, err, firstLine(res.Output()))
+	}
+	return out
+}
+
 // AsUserIn runs a command as the unprivileged user in dir.
 func (b *Broker) AsUserIn(t *testing.T, dir string, extra []string, name string, args ...string) Result {
 	t.Helper()

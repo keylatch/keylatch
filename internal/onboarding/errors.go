@@ -88,6 +88,8 @@ var (
 	ErrTryFailed           = newError("try_failed", "The test request failed.", "keylatch doctor")
 	ErrDockerTokenMissing  = newError("docker_token_missing", "No gateway token was issued for the agents in other containers.", "keylatch gateway token create --actor <name>")
 	ErrDockerUnhealthy     = newError("docker_unhealthy", "The gateway in the container is not healthy.", "keylatch health")
+	ErrKeyRequired         = newError("key_required", "Paste the provider's key to connect it.", "keylatch connection add <provider>")
+	ErrRequestInvalid      = newError("request_invalid", "The app sent a request that could not be read. Restart the app and try again.", "keylatch doctor")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -100,6 +102,7 @@ func Catalogue() []*NextStepError {
 		ErrNoAgents, ErrAgentSetupFailed,
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
+		ErrKeyRequired, ErrRequestInvalid,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

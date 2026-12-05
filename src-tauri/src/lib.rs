@@ -8,6 +8,7 @@ mod notify;
 mod redaction;
 mod session;
 mod sidecar;
+mod status;
 mod tray;
 mod webview;
 

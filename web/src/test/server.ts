@@ -3,6 +3,8 @@
  * API does, or fails every call the way a broken server does. Nothing here is a credential.
  */
 import { vi } from 'vitest'
+import copy from '../lib/onboardingCopy.json'
+import type { OnboardingStatus } from '../lib/types'
 
 export const connection = {
   id: 'default/github/work',
@@ -56,7 +58,51 @@ const doctor = {
   ],
 }
 
+/** What GET /api/onboarding says on a machine where nothing is set up yet. */
+export function onboardingState(statuses: Partial<Record<string, OnboardingStatus>> = {}, extras: unknown[] = []) {
+  const steps = copy.steps.map((id) => ({
+    id,
+    status: statuses[id] ?? 'pending',
+    title: copy.paths.desktop[id as 'vault'].title,
+  }))
+  const next = steps.find((s) => s.status === 'pending' || s.status === 'failed')
+  return {
+    path: 'desktop',
+    goos: 'linux',
+    steps,
+    ...(next ? { next: next.id } : {}),
+    complete: !next,
+    extras,
+    copy_path: 'desktop',
+    copy_keys: copy.steps,
+  }
+}
+
+const vaultChoices = copy.paths.desktop.vault.choices!.map((c) => ({
+  ...c,
+  installed: c.id === 'keychain',
+  signed_in: c.id === 'keychain',
+  configured: false,
+}))
+
 const routes: Record<string, unknown> = {
+  '/api/onboarding': onboardingState(),
+  '/api/onboarding/vault': { choices: vaultChoices, configured: '' },
+  '/api/onboarding/connect/search': {
+    query: '',
+    results: [
+      { slug: 'openrouter', display_name: 'OpenRouter', category: 'llm', fields: [{ name: 'api_key', label: 'API Key', required: true }] },
+      { slug: 'github', display_name: 'GitHub', category: 'developer', fields: [{ name: 'api_key', label: 'API Key', required: true }] },
+    ],
+  },
+  '/api/onboarding/connect': { ok: true, provider: 'openrouter', status: 'stored', verify: { status: 'connected' } },
+  '/api/onboarding/broker': { installed: false, available: true, note: '', adopt: '' },
+  '/api/onboarding/agents': {
+    agents: [{ id: 'claude-code', name: 'Claude Code', present: true, installed: false }],
+    results: [{ id: 'claude-code', changed: true, written: false, diffs: ['+ guard hook'] }],
+  },
+  '/api/onboarding/check': { ok: true, check: { healthy: true, passed: 3, total: 3, problems: [] } },
+  '/api/onboarding/try': { ok: true, provider: 'openrouter', response: 'status: connected\nhttp: 200\nbody: hidden' },
   '/api/status': { ok: true, kek_loaded: true, scope: 'token-minting', demo: false },
   '/api/connections': { connections: [connection] },
   '/api/approvals': [approval],
@@ -96,7 +142,13 @@ export function serveApi(overrides: Record<string, unknown> = {}) {
   document.cookie = 'kl_csrf=test-csrf'
   const all = { ...routes, ...overrides }
   const fetchStub = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-    const path = String(input).split('?')[0]
+    const [path, query] = String(input).split('?')
+    if (path === '/api/onboarding/connect/search' && path in all) {
+      // The catalog search narrows its results to what the query names.
+      const q = (new URLSearchParams(query).get('q') ?? '').toLowerCase()
+      const body = all[path] as { results: { display_name: string }[] }
+      return json(200, { ...body, results: body.results.filter((r) => r.display_name.toLowerCase().includes(q)) })
+    }
     return path in all ? json(200, all[path]) : json(404, { error: 'not found' })
   })
   vi.stubGlobal('fetch', fetchStub)

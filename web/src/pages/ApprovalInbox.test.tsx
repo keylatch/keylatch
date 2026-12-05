@@ -46,6 +46,26 @@ it('retains the card and allows retry after a refused decision', async () => {
   expect(screen.getByLabelText('Requested operation')).toBeInTheDocument()
 })
 
+it.each([
+  ['presence_required', 'Confirm with your operating system first'],
+  ['not_found', 'no longer open'],
+  ['unavailable', 'approval broker is unavailable'],
+])('explains a %s refusal in plain words', async (code, words) => {
+  vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('refused'), { status: 403, body: JSON.stringify({ error: code, message: 'raw broker text' }) }))
+  render(<ApprovalInbox />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve request' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(words)
+  expect(alert).not.toHaveTextContent('raw broker text')
+  expect(screen.getByRole('button', { name: 'Approve request' })).toBeEnabled()
+})
+
+it('marks a contained run and shows its plan', async () => {
+  render(<ApprovalInbox />)
+  expect(await screen.findByText('Contained run')).toBeInTheDocument()
+  expect(screen.getByLabelText('Requested operation')).toHaveTextContent('deploy')
+})
+
 it('shows broker outages rather than claiming the inbox is empty', async () => {
   vi.mocked(api.get).mockRejectedValue(new Error('offline'))
   render(<ApprovalInbox />)
