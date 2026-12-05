@@ -479,10 +479,9 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	var scrub *credentialScrubber
-	if rt.Custom != nil {
-		scrub = newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
-	}
+	// The injected credential is masked wherever an upstream echoes it, on
+	// every route: in response headers, in a buffered body and in a stream.
+	scrub := newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
 
 	// Step 11: Redact response headers.
 	// Leakage reduction only, not a primary security control.
@@ -490,19 +489,11 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	for _, h := range responseHeadersDroppedAfterDecode {
 		redactedHeaders.Del(h)
 	}
-	if scrub != nil {
-		scrub.headers(redactedHeaders)
-	}
+	scrub.headers(redactedHeaders)
 
 	// Event streams and newline-delimited JSON are relayed frame by frame;
 	// every other response is read whole.
 	if kind := streamKindOf(resp, rt); kind != streamNone {
-		// Response headers were scrubbed above only on custom routes. The body
-		// of a stream is checked for the injected credential on every route,
-		// so the scrubber is built here for the routes that have none yet.
-		if scrub == nil {
-			scrub = newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
-		}
 		var abort bool
 		outcome, abort = s.streamResponse(w, ctx, cancelUpstream, resp, rt, scrub, redactedHeaders, kind, start)
 		if abort {
@@ -527,9 +518,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if scrub != nil {
-		respBody = scrub.bytes(respBody)
-	}
+	respBody = scrub.bytes(respBody)
 
 	// Collect redaction patterns from route.
 	var patterns []string
