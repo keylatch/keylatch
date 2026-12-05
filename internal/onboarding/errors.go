@@ -88,6 +88,10 @@ var (
 	ErrTryFailed           = newError("try_failed", "The test request failed.", "keylatch doctor")
 	ErrDockerTokenMissing  = newError("docker_token_missing", "No gateway token was issued for the agents in other containers.", "keylatch gateway token create --actor <name>")
 	ErrDockerUnhealthy     = newError("docker_unhealthy", "The gateway in the container is not healthy.", "keylatch health")
+	ErrAgentSession        = newError("agent_session", "Setup must be run by you in a terminal, not inside an AI session.", "keylatch setup")
+	ErrSetupFlag           = newError("setup_flag", "A setup option is not valid here.", "keylatch setup")
+	ErrConfigUnreadable    = newError("config_unreadable", "Keylatch could not read its configuration file.", "keylatch doctor --fix")
+	ErrVaultSetupFailed    = newError("vault_setup_failed", "The vault could not be set up.", "keylatch setup vault")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -100,6 +104,7 @@ func Catalogue() []*NextStepError {
 		ErrNoAgents, ErrAgentSetupFailed,
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
+		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

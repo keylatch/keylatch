@@ -278,6 +278,11 @@
   },
   "errors": [
     {
+      "code": "agent_session",
+      "message": "Setup must be run by you in a terminal, not inside an AI session.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "agent_setup_failed",
       "message": "The agent's settings could not be changed.",
       "next": "keylatch setup agent <name>"
@@ -300,6 +305,11 @@
     {
       "code": "check_failed",
       "message": "The check found problems.",
+      "next": "keylatch doctor --fix"
+    },
+    {
+      "code": "config_unreadable",
+      "message": "Keylatch could not read its configuration file.",
       "next": "keylatch doctor --fix"
     },
     {
@@ -343,6 +353,11 @@
       "next": "keylatch connection add"
     },
     {
+      "code": "setup_flag",
+      "message": "A setup option is not valid here.",
+      "next": "keylatch setup"
+    },
+    {
       "code": "try_failed",
       "message": "The test request failed.",
       "next": "keylatch doctor"
@@ -355,6 +370,11 @@
     {
       "code": "vault_not_found",
       "message": "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_setup_failed",
+      "message": "The vault could not be set up.",
       "next": "keylatch setup vault"
     },
     {
