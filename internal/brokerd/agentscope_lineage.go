@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -24,8 +25,16 @@ const (
 	// service name, which the system requires to start with the team.
 	endpointSecurityServiceSuffix = ".dev.keylatch.endpointsecurity"
 
-	// lineageTimeout bounds one question to the extension.
-	lineageTimeout = 2 * time.Second
+	// lineageBudget bounds all the questions one classification asks.
+	lineageBudget = 2 * time.Second
+	// lineageSlow is an answer so slow that the extension is left alone for a
+	// while after it: a classification must not wait on it again and again.
+	lineageSlow = 500 * time.Millisecond
+	// lineageSlowPause is how long that lasts.
+	lineageSlowPause = 10 * time.Second
+	// lineageNegativeFor is how long "not below any launcher" is remembered for
+	// a process, so a busy peer does not ask on every request.
+	lineageNegativeFor = time.Second
 	// lineageAbsentRetry is how long an absent extension is left alone. A
 	// classification must not pay for a lookup that will fail every time.
 	lineageAbsentRetry = 30 * time.Second
@@ -95,8 +104,18 @@ type lineageSource struct {
 	log    *slog.Logger
 	now    func() time.Time
 
-	mu    sync.Mutex
-	until time.Time // no question is asked before this time
+	mu       sync.Mutex
+	until    time.Time                // no question is asked before this time
+	negative map[procRef]time.Time    // peers found below no launcher, until when
+	flights  map[procRef]*lineageCall // questions in flight, by peer
+}
+
+// lineageCall is one classification's questions about a peer, shared by every
+// concurrent classification of the same peer.
+type lineageCall struct {
+	done chan struct{}
+	root procRef
+	ok   bool
 }
 
 func newLineageSource(client lineageClient) *lineageSource {
@@ -106,26 +125,107 @@ func newLineageSource(client lineageClient) *lineageSource {
 	return &lineageSource{client: client, log: slog.Default(), now: time.Now}
 }
 
-// descends reports whether the extension proves subject to be below root. Any
-// other outcome, whether an unknown or a refusal or a failure, is false: the
-// extension can only add to what public ancestry proves, never remove it.
-func (l *lineageSource) descends(subject, root procRef) bool {
-	if l == nil {
-		return false
+// nearest returns the launcher among roots that subject descends from, the
+// deepest one when it descends from several nested ones. Any other outcome,
+// whether an unknown or a refusal or a failure, is false: the extension can
+// only add to what public ancestry proves, never remove it. The questions of
+// one call share a single time budget.
+func (l *lineageSource) nearest(subject procRef, roots []procRef) (procRef, bool) {
+	if l == nil || len(roots) == 0 {
+		return procRef{}, false
 	}
 	l.mu.Lock()
-	if l.now().Before(l.until) {
+	now := l.now()
+	if now.Before(l.until) {
 		l.mu.Unlock()
-		return false
+		return procRef{}, false
 	}
+	if t, ok := l.negative[subject]; ok {
+		if now.Before(t) {
+			l.mu.Unlock()
+			return procRef{}, false
+		}
+		delete(l.negative, subject)
+	}
+	if c, ok := l.flights[subject]; ok {
+		l.mu.Unlock()
+		<-c.done
+		return c.root, c.ok && slices.Contains(roots, c.root)
+	}
+	c := &lineageCall{done: make(chan struct{})}
+	if l.flights == nil {
+		l.flights = map[procRef]*lineageCall{}
+	}
+	l.flights[subject] = c
 	l.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), lineageTimeout)
+	c.root, c.ok = l.ask(subject, roots)
+
+	l.mu.Lock()
+	delete(l.flights, subject)
+	if !c.ok && l.now().After(l.until) {
+		if l.negative == nil {
+			l.negative = map[procRef]time.Time{}
+		}
+		if len(l.negative) > 1024 {
+			clear(l.negative)
+		}
+		l.negative[subject] = l.now().Add(lineageNegativeFor)
+	}
+	l.mu.Unlock()
+	close(c.done)
+	return c.root, c.ok
+}
+
+func (l *lineageSource) ask(subject procRef, roots []procRef) (procRef, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), lineageBudget)
 	defer cancel()
+	var hits []procRef
+	for _, root := range roots {
+		v, ok := l.query(ctx, subject, root)
+		if !ok {
+			return procRef{}, false
+		}
+		if v == lineageYes {
+			hits = append(hits, root)
+		}
+	}
+	switch len(hits) {
+	case 0:
+		return procRef{}, false
+	case 1:
+		return hits[0], true
+	}
+	// Nested sessions: the nearest launcher is the one below all the others.
+	for _, c := range hits {
+		deepest := true
+		for _, d := range hits {
+			if c == d {
+				continue
+			}
+			if v, ok := l.query(ctx, c, d); !ok || v != lineageYes {
+				deepest = false
+				break
+			}
+		}
+		if deepest {
+			return c, true
+		}
+	}
+	return hits[0], true
+}
+
+// query asks once and handles a failure by leaving the extension alone for a
+// while. ok is false when no answer could be had.
+func (l *lineageSource) query(ctx context.Context, subject, root procRef) (lineageVerdict, bool) {
+	start := l.now()
 	verdict, err := l.client.Descends(ctx, subject, root)
 	switch {
 	case err == nil:
-		return verdict == lineageYes
+		if l.now().Sub(start) > lineageSlow {
+			l.pause(lineageSlowPause)
+		}
+		return verdict, true
 	case errors.Is(err, errLineageAbsent):
 		l.pause(lineageAbsentRetry)
 	case errors.Is(err, errLineagePeer):
@@ -135,7 +235,7 @@ func (l *lineageSource) descends(subject, root procRef) bool {
 		l.pause(lineageFaultRetry)
 		l.log.Warn("brokerd: the Endpoint Security extension did not answer and process ancestry is read from the process table instead", "error", err)
 	}
-	return false
+	return lineageUnknown, false
 }
 
 func (l *lineageSource) pause(d time.Duration) {

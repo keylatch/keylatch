@@ -16,7 +16,7 @@ package brokerd
 enum {
 	KL_XPC_OK = 0,
 	KL_XPC_ABSENT = 1,
-	KL_XPC_REJECTED = 2,
+	KL_XPC_REFUSED = 2,
 	KL_XPC_FAILED = 3,
 	KL_XPC_TIMEOUT = 4,
 	KL_XPC_UNSUPPORTED = 5,
@@ -45,10 +45,41 @@ static int kl_team_id(char *buf, long len) {
 	return rc;
 }
 
+// kl_xpc_open connects to the service with the connection bound to the
+// requirement before it is resumed, so the system drops it when the process
+// answering is not signed as the extension. A connection is cancelled only
+// after it was resumed: cancelling a suspended one is a fault of libxpc.
+static int kl_xpc_open(const char *service, const char *requirement, xpc_connection_t *out) {
+	xpc_connection_t conn = xpc_connection_create_mach_service(service, NULL, 0);
+	if (conn == NULL) {
+		return KL_XPC_FAILED;
+	}
+	xpc_connection_set_event_handler(conn, ^(xpc_object_t event) {
+		(void)event;
+	});
+	int rc = KL_XPC_OK;
+	if (__builtin_available(macOS 12.0, *)) {
+		if (xpc_connection_set_peer_code_signing_requirement(conn, requirement) != 0) {
+			rc = KL_XPC_FAILED;
+		}
+	} else {
+		rc = KL_XPC_UNSUPPORTED;
+	}
+	xpc_connection_resume(conn);
+	if (rc != KL_XPC_OK) {
+		xpc_connection_cancel(conn);
+		xpc_release(conn);
+		return rc;
+	}
+	*out = conn;
+	return KL_XPC_OK;
+}
+
 // kl_xpc_descends asks the extension whether the subject process descends from
-// the root process. The connection is bound to the requirement before it is
-// resumed, so the system drops it when the process answering is not signed as
-// the extension, and no message of a stranger is read.
+// the root process. KL_XPC_REFUSED means the lookup found the service and the
+// connection was then invalidated: the extension is not running, or the process
+// behind the service does not satisfy the requirement. The two cannot be told
+// apart from here.
 static int kl_xpc_descends(const char *service, const char *requirement,
                            int64_t subjectPID, int64_t subjectVersion,
                            int64_t rootPID, int64_t rootVersion,
@@ -59,25 +90,11 @@ static int kl_xpc_descends(const char *service, const char *requirement,
 	}
 	mach_port_deallocate(mach_task_self(), port);
 
-	xpc_connection_t conn = xpc_connection_create_mach_service(service, NULL, 0);
-	if (conn == NULL) {
-		return KL_XPC_FAILED;
+	xpc_connection_t conn = NULL;
+	int opened = kl_xpc_open(service, requirement, &conn);
+	if (opened != KL_XPC_OK) {
+		return opened;
 	}
-	xpc_connection_set_event_handler(conn, ^(xpc_object_t event) {
-		(void)event;
-	});
-	if (__builtin_available(macOS 12.0, *)) {
-		if (xpc_connection_set_peer_code_signing_requirement(conn, requirement) != 0) {
-			xpc_connection_cancel(conn);
-			xpc_release(conn);
-			return KL_XPC_FAILED;
-		}
-	} else {
-		xpc_connection_cancel(conn);
-		xpc_release(conn);
-		return KL_XPC_UNSUPPORTED;
-	}
-	xpc_connection_resume(conn);
 
 	xpc_object_t request = xpc_dictionary_create(NULL, NULL, 0);
 	xpc_dictionary_set_int64(request, "version", 1);
@@ -96,7 +113,7 @@ static int kl_xpc_descends(const char *service, const char *requirement,
 			answer = xpc_dictionary_get_int64(reply, "verdict");
 			result = KL_XPC_OK;
 		} else if (reply == XPC_ERROR_CONNECTION_INVALID) {
-			result = KL_XPC_REJECTED;
+			result = KL_XPC_REFUSED;
 		} else {
 			result = KL_XPC_FAILED;
 		}
@@ -192,8 +209,9 @@ func (c xpcLineage) Descends(ctx context.Context, subject, root procRef) (lineag
 		return lineageUnknown, fmt.Errorf("brokerd: the Endpoint Security extension answered %d", int64(verdict))
 	case C.KL_XPC_ABSENT:
 		return lineageUnknown, errLineageAbsent
-	case C.KL_XPC_REJECTED:
-		return lineageUnknown, errLineagePeer
+	case C.KL_XPC_REFUSED:
+		// A refused connection is not proof that the requirement failed.
+		return lineageUnknown, errors.New("brokerd: the connection to the Endpoint Security extension was refused; it is not running or does not satisfy its code requirement")
 	case C.KL_XPC_TIMEOUT:
 		return lineageUnknown, errors.New("brokerd: the Endpoint Security extension did not answer in time")
 	case C.KL_XPC_UNSUPPORTED:
