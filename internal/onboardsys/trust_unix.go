@@ -17,9 +17,11 @@ import (
 const macAdminGroup = 80
 
 // TrustedExecutable resolves exe and reports whether only the administrator can
-// change it: the file and every directory above it belong to root and cannot be
-// written by anyone else. The resolved path is returned, so the caller runs the
-// file that was checked and not a link someone can retarget.
+// change it: the file and every directory above it belong to root and no group
+// or other account can write to them. The resolved path is returned, so the
+// caller runs the file that was checked and not a link someone can retarget.
+// Nothing pins the content, so a program run by path (through sudo, say) must
+// pass this check and not the looser one of TrustedProgram.
 func TrustedExecutable(exe string) (string, bool) {
 	path, err := resolveExecutable(exe)
 	if err != nil {
@@ -39,11 +41,13 @@ func TrustedSystemTool(path string) (string, bool) { return TrustedExecutable(pa
 // TrustedProgram checks the program an administrator-rights install will run
 // and returns the SHA-256 of exactly the file it checked. The file is opened
 // once; that open file must belong to root and not be writable by a group or
-// anyone else, every directory above it must pass the same walk as
-// TrustedExecutable, and the path must still name the open file afterwards. An
-// account that can only author its own files cannot make a file that passes, so
-// the digest pins content root installed even where a directory above is
-// writable by the admin group.
+// anyone else, every directory above it must belong to root and be writable by
+// no one else except, on macOS, the admin group that owns the application
+// folders, and the path must still name the open file afterwards. An account
+// that can only author its own files cannot make a file that passes, so the
+// digest pins content root installed even where a directory above is writable
+// by the admin group. The digest is what makes that allowance safe: a caller
+// must run only a copy that matches it.
 func TrustedProgram(exe string) (resolved, digest string, ok bool) {
 	return trustedProgram(exe, func(uid uint32) bool { return uid == 0 }, "/")
 }
@@ -66,7 +70,7 @@ func trustedProgram(exe string, admin func(uid uint32) bool, stop string) (strin
 	if !isStat || !admin(st.Uid) || fi.Mode()&0o022 != 0 {
 		return "", "", false
 	}
-	if _, ok := TrustedChain(path, admin, stop); !ok {
+	if _, ok := trustedChain(path, admin, stop, adminGroupMayWrite); !ok {
 		return "", "", false
 	}
 	if now, err := os.Lstat(path); err != nil || !os.SameFile(fi, now) {
@@ -83,6 +87,12 @@ func trustedProgram(exe string, admin func(uid uint32) bool, stop string) (strin
 // administrator decided by admin, and the walk up ending at stop (the root of
 // the file system for the real check).
 func TrustedChain(path string, admin func(uid uint32) bool, stop string) (string, bool) {
+	return trustedChain(path, admin, stop, onlyOwnerWrites)
+}
+
+// trustedChain resolves path and walks from it up to stop, requiring each entry
+// to belong to an administrator and to pass writable.
+func trustedChain(path string, admin func(uid uint32) bool, stop string, writable func(os.FileMode, uint32) bool) (string, bool) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", false
@@ -93,7 +103,7 @@ func TrustedChain(path string, admin func(uid uint32) bool, stop string) (string
 			return "", false
 		}
 		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok || !admin(st.Uid) || !onlyAdminWrites(fi.Mode(), st.Gid) {
+		if !ok || !admin(st.Uid) || !writable(fi.Mode(), st.Gid) {
 			return "", false
 		}
 		if p == stop || p == filepath.Dir(p) {
@@ -102,7 +112,12 @@ func TrustedChain(path string, admin func(uid uint32) bool, stop string) (string
 	}
 }
 
-func onlyAdminWrites(mode os.FileMode, gid uint32) bool {
+// onlyOwnerWrites reports that neither a group nor other accounts can write.
+func onlyOwnerWrites(mode os.FileMode, _ uint32) bool { return mode&0o022 == 0 }
+
+// adminGroupMayWrite is onlyOwnerWrites that also lets the macOS admin group
+// write, for the directories of a program whose content is pinned by digest.
+func adminGroupMayWrite(mode os.FileMode, gid uint32) bool {
 	if mode&0o002 != 0 {
 		return false
 	}

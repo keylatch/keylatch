@@ -27,11 +27,111 @@ func TestTrustedExecutable(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestOnlyAdminWrites(t *testing.T) {
-	assert.True(t, onlyAdminWrites(0o755, 0))
-	assert.False(t, onlyAdminWrites(0o775, 0), "group writable")
-	assert.False(t, onlyAdminWrites(0o757, 0), "world writable")
-	assert.Equal(t, runtime.GOOS == "darwin", onlyAdminWrites(0o775, macAdminGroup), "the macOS admin group may own application directories")
+func TestAdminGroupMayWrite(t *testing.T) {
+	assert.True(t, adminGroupMayWrite(0o755, 0))
+	assert.False(t, adminGroupMayWrite(0o775, 0), "group writable")
+	assert.False(t, adminGroupMayWrite(0o757, 0), "world writable")
+	assert.Equal(t, runtime.GOOS == "darwin", adminGroupMayWrite(0o775, macAdminGroup), "the macOS admin group may own application directories")
+}
+
+func TestOnlyOwnerWrites(t *testing.T) {
+	assert.True(t, onlyOwnerWrites(0o755, 0))
+	assert.False(t, onlyOwnerWrites(0o775, 0), "group writable")
+	assert.False(t, onlyOwnerWrites(0o757, 0), "world writable")
+	assert.False(t, onlyOwnerWrites(0o775, macAdminGroup), "a program run by path has no digest to make the admin group's write safe")
+}
+
+// ownedByTester stands in for root: the test cannot make files root's, so the
+// owner of the fixtures counts as the administrator.
+func ownedByTester(uid uint32) bool { return int(uid) == os.Getuid() }
+
+// trustedTree makes root/a/b/keylatch. The directories above root belong to
+// the machine, so the checks stop at root.
+func trustedTree(t *testing.T) (root, exe string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	b := filepath.Join(root, "a", "b")
+	require.NoError(t, os.MkdirAll(b, 0o755))
+	exe = filepath.Join(b, "keylatch")
+	require.NoError(t, os.WriteFile(exe, []byte("x"), 0o755)) //nolint:gosec // an executable test file
+	return root, exe
+}
+
+func TestTrustedChain_AcceptsAClosedTree(t *testing.T) {
+	root, exe := trustedTree(t)
+
+	got, ok := TrustedChain(exe, ownedByTester, root)
+
+	assert.True(t, ok)
+	assert.Equal(t, exe, got)
+}
+
+func TestTrustedChain_ReturnsTheResolvedPathOfALink(t *testing.T) {
+	root, exe := trustedTree(t)
+	link := filepath.Join(root, "link")
+	require.NoError(t, os.Symlink(exe, link))
+
+	got, ok := TrustedChain(link, ownedByTester, root)
+
+	assert.True(t, ok)
+	assert.Equal(t, exe, got, "the file that is run is the one that was checked, not the link")
+}
+
+func TestTrustedChain_RefusesAWritableAncestor(t *testing.T) {
+	for name, mode := range map[string]os.FileMode{"group": 0o775, "other": 0o757} {
+		for _, dir := range []string{"", "a"} {
+			t.Run(name+" "+dir, func(t *testing.T) {
+				root, exe := trustedTree(t)
+				target := filepath.Join(root, dir)
+				require.NoError(t, os.Chmod(target, mode))        //nolint:gosec // the test opens the directory on purpose
+				t.Cleanup(func() { _ = os.Chmod(target, 0o755) }) //nolint:gosec // restores the fixture
+
+				_, ok := TrustedChain(exe, ownedByTester, root)
+
+				assert.False(t, ok, "a directory above the parent that others can write to lets them swap the tree")
+			})
+		}
+	}
+}
+
+func TestTrustedChain_RefusesAWritableFileAndParent(t *testing.T) {
+	root, exe := trustedTree(t)
+	require.NoError(t, os.Chmod(exe, 0o775)) //nolint:gosec // the test opens the file on purpose
+	_, ok := TrustedChain(exe, ownedByTester, root)
+	assert.False(t, ok)
+
+	require.NoError(t, os.Chmod(exe, 0o755))               //nolint:gosec // restores the fixture
+	require.NoError(t, os.Chmod(filepath.Dir(exe), 0o777)) //nolint:gosec // the test opens the directory on purpose
+	_, ok = TrustedChain(exe, ownedByTester, root)
+	assert.False(t, ok)
+}
+
+func TestTrustedChain_RefusesAnOwnerThatIsNotTheAdministrator(t *testing.T) {
+	root, exe := trustedTree(t)
+
+	_, ok := TrustedChain(exe, func(uid uint32) bool { return uid == uint32(os.Getuid())+1 }, root) //nolint:gosec // a uid, which fits
+
+	assert.False(t, ok)
+}
+
+func TestTrustedChain_WalksToTheRoot(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("everything belongs to root here")
+	}
+	_, exe := trustedTree(t)
+
+	_, ok := TrustedChain(exe, ownedByTester, "/")
+
+	assert.False(t, ok, "/ belongs to root, so the walk to it refuses a tree the tester owns")
+}
+
+func TestElevatedEnv_IsFixed(t *testing.T) {
+	t.Setenv("HOME", "/home/agent")
+	t.Setenv("SUDO_USER", "agent")
+	t.Setenv("KEYLATCH_CONFIG_DIR", "/agent")
+
+	assert.Equal(t, []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}, ElevatedEnv("/usr/bin/keylatch"))
 }
 
 func TestTrustedProgram_PinsTheFileThatPassed(t *testing.T) {

@@ -1,4 +1,4 @@
-package cli
+package onboardsys
 
 import (
 	"strings"
@@ -16,7 +16,7 @@ func descriptor(t *testing.T, sddl string) *windows.SECURITY_DESCRIPTOR {
 	return sd
 }
 
-func TestSetupBroker_DescriptorOfTheAdministratorsOnly(t *testing.T) {
+func TestAdminOnlyDescriptor(t *testing.T) {
 	cases := map[string]struct {
 		sddl string
 		want bool
@@ -41,20 +41,20 @@ func TestSetupBroker_DescriptorOfTheAdministratorsOnly(t *testing.T) {
 	}
 }
 
-func TestSetupBroker_WindowsChildEnvironmentIsFixed(t *testing.T) {
+func TestElevatedEnv_IsFixed(t *testing.T) {
 	t.Setenv("SystemRoot", `C:\agent`)
 	t.Setenv("ProgramData", `C:\agent\data`)
 	t.Setenv("KEYLATCH_CONFIG_DIR", `C:\agent`)
 
-	env := strings.Join(elevatedEnv(`C:\Program Files\Keylatch\keylatch.exe`), "\n")
+	env := strings.Join(ElevatedEnv(`C:\Program Files\Keylatch\keylatch.exe`), "\n")
 
-	assert.Contains(t, env, setupBrokerExeVar+`=C:\Program Files\Keylatch\keylatch.exe`)
+	assert.Contains(t, env, ElevateExeVar+`=C:\Program Files\Keylatch\keylatch.exe`)
 	assert.NotContains(t, env, `C:\agent`)
 	assert.NotContains(t, env, "KEYLATCH_CONFIG_DIR")
 }
 
-func TestSetupBroker_WindowsRefusesAnExecutableOutsideProgramFiles(t *testing.T) {
-	_, ok := trustedExecutable(`C:\Users\agent\keylatch.exe`)
+func TestTrustedExecutable_RefusesAProgramOutsideProgramFiles(t *testing.T) {
+	_, ok := TrustedExecutable(`C:\Users\agent\keylatch.exe`)
 
 	assert.False(t, ok)
 }
