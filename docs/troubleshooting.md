@@ -43,8 +43,8 @@ keylatch doctor  # check which backend row fails
 
 - **macOS Keychain:** unlock your Mac (Touch ID or password) and retry.
 - **1Password:** run `op signin` in the same terminal session.
-- **Bitwarden:** run `bw unlock` and export `BW_SESSION`.
-- **File backend:** check that `~/.keylatch/` exists and is writable.
+- **Bitwarden:** run `keylatch setup vault bitwarden` to unlock it again.
+- **Linux keychain:** start a keyring such as GNOME Keyring or KWallet.
 
 ---
 
@@ -97,8 +97,8 @@ keylatch doctor                                # diagnose without making changes
 keylatch setup --non-interactive --vault 1password         # repair (or --vault bitwarden)
 ```
 
-If the issue persists, check that `~/.keylatch/` is writable and that you have
-network access for provider template download.
+If the issue persists, check that the configuration directory is writable
+(`keylatch doctor --paths` prints it).
 
 ---
 
@@ -116,19 +116,15 @@ keylatch setup --non-interactive --vault 1password  # loads embedded provider te
 
 ### 8. Audit log missing or unwritable (KL-0600–0699)
 
-**Symptom:** `audit: write failure` error. No file at `~/.keylatch/audit.log`.
+**Symptom:** `audit: write failure` or `audit: log unavailable`, or the gateway answers `503 audit_unavailable`. Audit is required: while the log cannot record, credential requests are refused ([Audit log](reference/audit-log.md)).
 
 **Fix:**
 ```bash
-# Check permissions
-ls -la ~/.keylatch/audit.log
-
-# Fix permissions
-chmod 0600 ~/.keylatch/audit.log
-
-# Or override the path
-export KEYLATCH_AUDIT_PATH=/tmp/keylatch-audit.log
+keylatch doctor --paths          # where the audit log is
+keylatch doctor --category environment # includes the audit.writable check
 ```
+
+Make the log's file and directory writable by your account (the file mode is `0600`, the directory `0700`), or point `KEYLATCH_AUDIT_PATH` at a path you can write.
 
 ---
 
@@ -138,30 +134,10 @@ export KEYLATCH_AUDIT_PATH=/tmp/keylatch-audit.log
 reports `wizard: not completed`.
 
 **Fix:**
-Open `http://127.0.0.1:7890` in a browser and complete each wizard step:
-1. Backend selection
-2. Connect at least one provider
-3. Agent profile setup
-
-The wizard must be completed through the browser UI — there is no config flag to skip it.
-
+Open `http://127.0.0.1:7890` in a browser and complete each wizard step: choose a vault, connect at least one provider, set up an agent.
 ---
 
-### 10. Spectral lint failure (OpenAPI spec)
-
-**Symptom:** CI `openapi-lint` job fails.
-
-**Fix:**
-```bash
-npx --yes @stoplight/spectral-cli lint docs/api/openapi.yaml
-```
-
-Read the reported rule violations and fix them in `docs/api/openapi.yaml`. See
-`docs/api/README.md` for the full list of rules applied.
-
----
-
-### 11. UI answers 421 or 403 behind a proxy, port-forward or Docker
+### 10. UI answers 421 or 403 behind a proxy, port-forward or Docker
 
 **Symptom:** the UI returns `421 misdirected request`, or a write returns `403 forbidden: cross-origin request`.
 
@@ -196,4 +172,4 @@ keylatch help troubleshooting  # inline CLI reference
 keylatch doctor --json               # full diagnostic JSON
 ```
 
-For bugs or feature requests: [github.com/keylatch/keylatch/issues](https://github.com/keylatch/keylatch/issues)
+For bugs, questions and feature requests, open an issue on [GitHub Issues](https://github.com/keylatch/keylatch/issues) and say which mode you ran and whether the system broker is installed. Report a vulnerability privately; see [SECURITY.md](https://github.com/keylatch/keylatch/blob/main/SECURITY.md).
