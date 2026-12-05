@@ -17,6 +17,7 @@
       "title": "Installing",
       "entries": [
         "The macOS and Windows builds are not code-signed. On Windows, SmartScreen shows no publisher and Smart App Control can block an unsigned binary. On macOS, Gatekeeper can block a downloaded archive until its quarantine flag is cleared (`xattr -dr com.apple.quarantine ./keylatch`); Homebrew does not quarantine. Verify the download with cosign first (see Verifying releases).",
+        "The system broker on Linux runs the programs in `/usr/bin`, which the deb and rpm packages own, and setup copies nothing there. A Linuxbrew `keylatch` (or one from the release archive that is not in `/usr/bin`) cannot install the broker: use the deb or rpm package. On macOS and Windows setup copies the programs into the system location itself, so a Homebrew or Scoop install works.",
         "macOS 13.0 or later (the CLI and the desktop app's bundled CLI).",
         "macOS: after upgrading an unsigned build, the Keychain asks again for access to Keylatch's items; run `keylatch doctor --fix` (signed releases do not re-prompt).",
         "winget: the `Keylatch.Keylatch` package is submitted at the release candidate. If winget validation rejects the unsigned portable package, Scoop plus the release zip is the Windows path.",
