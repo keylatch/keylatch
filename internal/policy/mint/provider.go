@@ -267,7 +267,7 @@ func numericLabel(label string) bool {
 		return true
 	}
 	for _, r := range digits {
-		if !(r >= '0' && r <= '9' || hex && (r >= 'a' && r <= 'f')) {
+		if (r < '0' || r > '9') && (!hex || r < 'a' || r > 'f') {
 			return false
 		}
 	}
