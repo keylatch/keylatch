@@ -473,5 +473,50 @@ rm "$pdist/keylatch_linux_arm64_v1/keylatch"
 expect fail "a linux command line is missing" presence
 expect fail "no dist directory" bash "$here/presence-marker-scan.sh" "$work/no-such-dist"
 
+# check-sbom-licences against small CycloneDX SBOMs, using the real lists
+lic="$here/../scripts/ci/check-sbom-licences.sh"
+sbom() { # sbom FILE COMPONENT_JSON...
+  local f="$1"
+  shift
+  jq -n '{bomFormat: "CycloneDX", specVersion: "1.6", components: $ARGS.positional}' --jsonargs "$@" >"$f"
+}
+comp() { # comp PURL LICENCE [PATH]; an empty licence records none, "expr:..." an expression
+  local licences='[]'
+  case "$2" in
+    "") ;;
+    expr:*) licences="$(jq -n --arg e "${2#expr:}" '[{expression: $e}]')" ;;
+    *) licences="$(jq -n --arg id "$2" '[{license: {id: $id}}]')" ;;
+  esac
+  jq -n --arg purl "$1" --argjson l "$licences" --arg path "${3:-/go.mod}" \
+    '{type: "library", name: ($purl | split("/") | last), purl: $purl, licenses: $l,
+      properties: [{name: "syft:location:0:path", value: $path}]}'
+}
+mit="$(comp pkg:golang/example.com/mit@v1.0.0 MIT)"
+sbom "$work/clean.cdx.json" "$mit" "$(comp pkg:golang/example.com/apache@v1.0.0 Apache-2.0)" \
+  "$(comp pkg:golang/example.com/dual@v1.0.0 'expr:MIT OR GPL-2.0-only')"
+expect pass "licences: every package is allowed" bash "$lic" "$work/clean.cdx.json"
+sbom "$work/gpl.cdx.json" "$mit" "$(comp pkg:golang/example.com/copyleft@v1.0.0 GPL-3.0-only)"
+expect fail "licences: a GPL package in what ships" bash "$lic" "$work/gpl.cdx.json"
+sbom "$work/and.cdx.json" "$(comp pkg:golang/example.com/both@v1.0.0 'expr:MIT AND GPL-2.0-only')"
+expect fail "licences: an AND expression with a GPL side" bash "$lic" "$work/and.cdx.json"
+sbom "$work/unknown.cdx.json" "$mit" "$(comp pkg:golang/example.com/nolicence@v1.0.0 '')"
+expect fail "licences: a package with no licence recorded" bash "$lic" "$work/unknown.cdx.json"
+sbom "$work/opaque.cdx.json" "$(comp pkg:golang/example.com/opaque@v1.0.0 sha256:0123abcd)"
+expect fail "licences: licence text that was not identified" bash "$lic" "$work/opaque.cdx.json"
+sbom "$work/testonly.cdx.json" "$mit" "$(comp pkg:npm/copyleft-tool@1.0.0 GPL-3.0-only /tests/e2e/bun.lock)"
+expect pass "licences: a GPL package under an excluded test path" bash "$lic" "$work/testonly.cdx.json"
+sbom "$work/bw.cdx.json" "$mit" "$(comp 'pkg:npm/%40bitwarden/cli@2026.1.0' GPL-3.0-only /licenses/bitwarden-cli/package.json)"
+expect pass "licences: bw in the image is the reviewed exception" bash "$lic" --scope image "$work/bw.cdx.json"
+expect fail "licences: the bw exception does not apply to the source scan" bash "$lic" "$work/bw.cdx.json"
+sbom "$work/deb.cdx.json" "$mit" "$(comp pkg:deb/debian/libc6@2.36 'expr:LGPL-2.1-or-later AND GPL-2.0-or-later' /var/lib/dpkg/status.d/libc6)"
+expect pass "licences: the base image's Debian packages in the image scan" bash "$lic" --scope image "$work/deb.cdx.json"
+expect fail "licences: Debian packages are not excepted in the source scan" bash "$lic" "$work/deb.cdx.json"
+sbom "$work/gonolic.cdx.json" "$mit" "$(comp pkg:golang/example.com/inbinary@v1.0.0 '' /keylatch)"
+expect fail "licences: a Go module with no licence in the image scan" bash "$lic" --scope image "$work/gonolic.cdx.json"
+expect pass "licences: Go modules skipped in the image scan" bash "$lic" --scope image --skip-purl pkg:golang/ "$work/gonolic.cdx.json"
+printf 'MIT\r\nApache-2.0\r\n' >"$work/crlf-allow.txt"
+expect pass "licences: a list file with CRLF line endings" bash "$lic" --allowlist "$work/crlf-allow.txt" "$work/clean.cdx.json"
+expect fail "licences: no SBOM" bash "$lic" "$work/no-such.cdx.json"
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

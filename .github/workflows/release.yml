@@ -447,6 +447,18 @@ jobs:
           trivy image --platform linux/arm64 --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 \
             "ghcr.io/keylatch/keylatch@${{ steps.staging.outputs.arm64 }}"
+      # The Go modules in the binary are checked in the repository SBOM; this
+      # covers what the image adds (bw and the base system).
+      - name: staging images pass the licence policy
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            d="${{ steps.staging.outputs.amd64 }}"
+            [[ "$arch" == arm64 ]] && d="${{ steps.staging.outputs.arm64 }}"
+            syft scan --platform "linux/${arch}" "ghcr.io/keylatch/keylatch@${d}" \
+              --output "cyclonedx-json=$RUNNER_TEMP/image-${arch}.cdx.json"
+            bash scripts/ci/check-sbom-licences.sh --scope image --skip-purl pkg:golang/ "$RUNNER_TEMP/image-${arch}.cdx.json"
+          done
       - name: create the user-facing tags from the scanned images
         run: |
           set -euo pipefail
