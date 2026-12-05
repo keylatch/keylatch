@@ -13,10 +13,11 @@ see [Verifying releases](../verifying-releases.md).
 | **Provider registry signing** | cosign keyless (default) or keyed ECDSA-P256 (opt-in) | The provider template bundle (`community.json`) | Templates were published by Keylatch before the runtime loads them | **Active** — see [Registry Bundle Signing](registry-signing.md) |
 | **OS code-signing** | Apple notarization / Windows Authenticode certificates | The desktop app bundle, recognised by the OS | The OS will launch the app without a Gatekeeper / SmartScreen warning | **Not yet** — certificates not provisioned |
 
-> The **Tauri auto-updater** also has a signing key (`TAURI_SIGNING_PRIVATE_KEY`, minisign),
-> used to sign in-app update payloads. It is currently **dormant**: `updater.active` is
-> `false` and no updater artifacts are generated. It is unrelated to the three systems
-> above and produces nothing in today's releases.
+> The **Tauri auto-updater** would have a signing key of its own (`TAURI_SIGNING_PRIVATE_KEY`,
+> minisign) for in-app update payloads. The desktop app does not include the updater in this
+> release: it registers no updater plugin, `tauri.conf.json` configures none, and no updater
+> artifacts are generated. It is unrelated to the three systems above and produces nothing in
+> today's releases.
 
 ## Why cosign keyless needs no secrets
 

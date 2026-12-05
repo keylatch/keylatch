@@ -24,24 +24,32 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	type updater struct {
+		Pubkey string `json:"pubkey"`
+	}
 	var cfg struct {
 		Plugins struct {
-			Updater struct {
-				Pubkey string `json:"pubkey"`
-			} `json:"updater"`
+			Updater *updater `json:"updater"`
 		} `json:"plugins"`
 		App struct {
-			Updater struct {
-				Pubkey string `json:"pubkey"`
-			} `json:"updater"`
+			Updater *updater `json:"updater"`
 		} `json:"app"`
 	}
 	if err := json.Unmarshal(conf, &cfg); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	pubkey := cfg.Plugins.Updater.Pubkey
-	if pubkey == "" {
+	if cfg.Plugins.Updater == nil && cfg.App.Updater == nil {
+		// The app registers no updater and tauri.conf.json configures none, so the
+		// signing key signs nothing and there is no public key to match.
+		fmt.Println("no updater is configured in tauri.conf.json; skipping pubkey check")
+		return
+	}
+	var pubkey string
+	if cfg.Plugins.Updater != nil {
+		pubkey = cfg.Plugins.Updater.Pubkey
+	}
+	if pubkey == "" && cfg.App.Updater != nil {
 		pubkey = cfg.App.Updater.Pubkey
 	}
 
