@@ -3,11 +3,14 @@ package brokerd
 import (
 	"context"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
+
+	"github.com/keylatch/keylatch/internal/onboardsys"
 )
 
 // IsWindowsService reports whether the process was started by the service
@@ -22,8 +25,19 @@ func IsWindowsService() bool {
 // so its log goes to the Application event log under the service's name, where
 // an administrator reads it.
 func RunService(name string, fn func(ctx context.Context, args []string) error) error {
-	if l, err := eventlog.Open(name); err == nil {
+	l, logErr := eventlog.Open(name)
+	if logErr == nil {
 		defer func() { _ = l.Close() }()
+	}
+	// The service runs as SYSTEM or as the broker's account: it does not start
+	// from a program a user could replace.
+	if err := checkServiceImage(name, os.Executable, onboardsys.TrustedExecutable); err != nil {
+		if logErr == nil {
+			_ = l.Error(1, err.Error())
+		}
+		return err
+	}
+	if logErr == nil {
 		slog.SetDefault(slog.New(slog.NewTextHandler(eventWriter{l}, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	}
 	return svc.Run(name, &serviceHandler{run: fn})

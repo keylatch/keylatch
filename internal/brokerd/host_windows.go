@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 )
 
 // cngKeyName is the machine key that seals the device root.
@@ -41,6 +42,14 @@ func (windowsHost) Executable() (string, error) { return os.Executable() }
 func (windowsHost) ProgramDir() (string, error) { return ProgramFilesKeylatch() }
 
 func (windowsHost) SecureProgramFile(f *os.File) error { return SecureProgramFile(f) }
+
+// CheckTrusted is the check the service makes of its own program when it starts.
+func (windowsHost) CheckTrusted(path string) error {
+	if _, ok := onboardsys.TrustedExecutable(path); !ok {
+		return errors.New(path + " is not under Program Files, or a user can change it or a folder above it")
+	}
+	return nil
+}
 
 func (windowsHost) SecureProgramDir(path string) error { return SecureProgramDir(path) }
 

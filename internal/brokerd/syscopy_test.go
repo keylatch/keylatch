@@ -308,6 +308,8 @@ type progHost struct {
 	// running is the image path each existing service has.
 	running map[string]string
 	stopped []string
+	// untrusted is a path prefix CheckTrusted refuses.
+	untrusted string
 }
 
 func (h *progHost) Binary(string) (string, error) { return h.daemon, nil }
@@ -328,6 +330,12 @@ func (h *progHost) SetServiceImage(name, exe string, _ []string) error {
 	}
 	h.images[name] = exe
 	h.running[name] = exe
+	return nil
+}
+func (h *progHost) CheckTrusted(p string) error {
+	if h.untrusted != "" && strings.HasPrefix(p, h.untrusted) {
+		return errors.New("a user can change it")
+	}
 	return nil
 }
 func (h *progHost) StopService(name string) error { h.stopped = append(h.stopped, name); return nil }
@@ -454,6 +462,7 @@ func (h *progSim) SecureProgramDir(string) error                  { return nil }
 func (h *progSim) ServiceImage(string) (string, error)            { return "", nil }
 func (h *progSim) SetServiceImage(string, string, []string) error { return nil }
 func (h *progSim) StopService(string) error                       { return nil }
+func (h *progSim) CheckTrusted(string) error                      { return nil }
 
 func TestWindowsPurgeRemovesTheCopiesAndTheScanListsThem(t *testing.T) {
 	fastUnload(t)
@@ -774,4 +783,50 @@ func TestMacInstallRemovesALinkAtTheOldRunDirectoryWithoutEnteringIt(t *testing.
 	assert.NoFileExists(t, filepath.Join(state, "run"))
 	assert.FileExists(t, filepath.Join(outside, "broker.log"), "what the link named is untouched")
 	assert.NoFileExists(t, filepath.Join(state, "broker.log"))
+}
+
+func TestWindowsInstallRefusesServicesThatWouldRunAProgramAUserCanChange(t *testing.T) {
+	host := newProgHost(t)
+	// The check refuses the Program Files copy itself, as when a folder above it
+	// let users write: nothing is created or changed.
+	host.untrusted = host.dir
+	in := &WindowsInstaller{Host: host, Run: &scriptRunner{}, StateRoot: filepath.Join(t.TempDir(), "keylatch")}
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "which a user could change")
+	assert.Empty(t, host.created)
+	assert.Empty(t, host.images)
+	assert.Zero(t, host.started)
+}
+
+func TestInstallFromTheDesktopAppsCopyEndsWithServicesOnTheProtectedCopy(t *testing.T) {
+	host := newProgHost(t)
+	app := filepath.Join(t.TempDir(), "AppData", "Local", "Keylatch")
+	host.self = writeSource(t, app, "keylatch.exe", "desktop keylatch")
+	host.daemon = writeSource(t, app, "keylatchd.exe", "desktop keylatchd")
+	host.exists = true
+	for _, n := range []string{WindowsServiceName, WindowsPromptServiceName, WindowsSandboxServiceName} {
+		host.running[n] = host.daemon
+	}
+	host.untrusted = app
+	in := &WindowsInstaller{Host: host, Run: &scriptRunner{}, StateRoot: filepath.Join(t.TempDir(), "keylatch")}
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	want := filepath.Join(host.dir, "keylatchd.exe")
+	assert.Equal(t, map[string]string{WindowsServiceName: want, WindowsPromptServiceName: want, WindowsSandboxServiceName: want}, host.images)
+	assert.Equal(t, "desktop keylatchd", readFile(t, want))
+}
+
+func TestCheckServiceImageStopsAServiceStartedFromAProgramAUserCanChange(t *testing.T) {
+	const user = `C:\Users\a\AppData\Local\Keylatch\keylatchd.exe`
+	exe := func() (string, error) { return user, nil }
+	var asked string
+	err := checkServiceImage("keylatch-prompt", exe, func(p string) (string, bool) { asked = p; return "", false })
+	require.Error(t, err)
+	assert.Equal(t, user, asked)
+	assert.Contains(t, err.Error(), "keylatch-prompt")
+	assert.Contains(t, err.Error(), "keylatch setup broker")
+
+	require.NoError(t, checkServiceImage("keylatch", exe, func(p string) (string, bool) { return p, true }))
+	require.Error(t, checkServiceImage("keylatch", func() (string, error) { return "", errors.New("no") }, func(p string) (string, bool) { return p, true }))
 }

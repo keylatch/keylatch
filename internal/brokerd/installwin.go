@@ -171,6 +171,9 @@ type ProgramHost interface {
 	ServiceImage(name string) (string, error)
 	// SetServiceImage points an existing service at a program and its arguments.
 	SetServiceImage(name, exe string, args []string) error
+	// CheckTrusted fails unless path is a program only the administrators can
+	// change: under Program Files, with no user able to write it or a folder above.
+	CheckTrusted(path string) error
 	// StopService stops a service that is running and waits for it to stop.
 	StopService(name string) error
 }
@@ -215,6 +218,13 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	daemon, err = in.installPrograms(ctx, daemon)
 	if err != nil {
 		return res, err
+	}
+	// The services run as SYSTEM and as the broker's account: whatever they are
+	// pointed at has to be a program only administrators can change.
+	if ph, ok := in.Host.(ProgramHost); ok {
+		if err := ph.CheckTrusted(daemon); err != nil {
+			return res, fmt.Errorf("the services would run %s, which a user could change, so no service was created or changed: %w", daemon, err)
+		}
 	}
 	svcSID := ServiceSID(WindowsServiceName)
 	if err := in.Host.SecureDir(state, DirSDDL(svcSID)); err != nil {
