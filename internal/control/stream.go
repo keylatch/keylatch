@@ -212,7 +212,7 @@ func (c *Client) ExecStream(global []string, verb string, args []string, streams
 			return Response{}, err
 		}
 		if !resp.More {
-			return resp, nil
+			return resp, c.checkReply(resp)
 		}
 		if streams.Out != nil {
 			_, _ = streams.Out.Write(resp.Stdout)
