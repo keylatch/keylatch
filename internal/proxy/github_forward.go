@@ -82,6 +82,14 @@ func (s *Server) githubForward(w http.ResponseWriter, r *http.Request, host stri
 	used := tok
 	resp, err := do(tok)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized && canReplay {
+		// A re-mint is a credential action like the first one.
+		if s.AuditEmitter != nil {
+			if aerr := audit.Ready(s.AuditEmitter); aerr != nil {
+				_ = resp.Body.Close()
+				s.refuseAudit(w, aerr)
+				return
+			}
+		}
 		if fresh, rerr := inj.Refresh(ctx, tok); rerr == nil {
 			_ = resp.Body.Close() // replaced by the retry
 			used = fresh

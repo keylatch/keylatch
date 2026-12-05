@@ -837,3 +837,31 @@ func TestGitHubProxy_DiscardsATokenWhoseMintCannotBeRecorded(t *testing.T) {
 	assert.Contains(t, body, "audit_unavailable")
 	assert.Empty(t, h.upstream.seen(), "the minted token was used although its mint is not on record")
 }
+
+func TestGitHubProxy_RevokesATokenWhoseMintCannotBeRecorded(t *testing.T) {
+	h := newHarness(t)
+	var revoked []string
+	h.inj.OnMint = func(time.Time, error) error { return errors.New("disk full") }
+	h.inj.Revoke = func(_ context.Context, tok string) error { revoked = append(revoked, tok); return nil }
+	resp, _ := h.do("GET", "https://api.github.com/user", "Bearer placeholder", "")
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Equal(t, []string{"ghs_tok1"}, revoked, "the minted token is invalidated at GitHub")
+	assert.Empty(t, h.upstream.seen())
+}
+
+func TestGitHubProxy_NoReMintWhileTheAuditLogIsDown(t *testing.T) {
+	h := newHarness(t)
+	resp, _ := h.do("GET", "https://api.github.com/user", "Bearer placeholder", "")
+	require.Equal(t, 200, resp.StatusCode)
+	h.advance(2 * time.Minute)
+	// The upstream rejects the token and the log fails while it does.
+	h.upstream.respond = func(int, seenRequest) (int, http.Header, string) {
+		h.audit.down.Store(true)
+		return 401, nil, "Bad credentials"
+	}
+	resp, body := h.do("GET", "https://api.github.com/user", "Bearer placeholder", "")
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+	assert.Contains(t, body, "audit_unavailable")
+	assert.Equal(t, 1, h.minter.count(), "no replacement token was minted")
+	assert.Len(t, h.upstream.seen(), 2, "the rejected request was not replayed")
+}

@@ -405,7 +405,19 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 		permList = append(permList, k+"="+inst.Perms[k])
 	}
 	// A token whose mint cannot be recorded is discarded, never injected.
+	inj.Revoke = func(ctx context.Context, tok string) error {
+		strategy, err := gateway.NewGitHubAppStrategy(ctx, p.Vault, opts, inst.Repos[0])
+		if err != nil {
+			return err
+		}
+		return strategy.Revoke(ctx, []byte(tok))
+	}
 	inj.OnMint = func(exp time.Time, err error) error {
+		// Without an audit log (gateway up --no-audit) nothing is recorded and
+		// nothing is refused for want of a record.
+		if p.Audit == nil {
+			return nil
+		}
 		extra := map[string]any{
 			"connection":   p.Connection,
 			"host":         host,

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"path"
 	"slices"
@@ -31,6 +32,9 @@ const (
 	mintFailureBackoff   = 5 * time.Second
 )
 
+// revokeTimeout bounds the best-effort revocation of an unrecorded token.
+const revokeTimeout = 5 * time.Second
+
 var errRemintTooSoon = errors.New("github token was minted moments ago; not minting again")
 
 // TokenMinter mints one installation token. The injector never inspects how.
@@ -50,6 +54,11 @@ type GitHubInjector struct {
 	// the token (it does not receive it). When it returns an error for a mint
 	// that succeeded, the token is discarded and never injected.
 	OnMint func(expiresAt time.Time, err error) error
+
+	// Revoke, when set, invalidates a token at GitHub. It is called, best
+	// effort, for a token that was minted but is discarded because OnMint
+	// failed, so a token that is not on record does not stay valid.
+	Revoke func(ctx context.Context, token string) error
 
 	now           func() time.Time
 	refreshBefore time.Duration
@@ -220,6 +229,13 @@ func (g *GitHubInjector) mintLocked(ctx context.Context) (string, error) {
 	tok, exp, err := g.mint(ctx)
 	if g.OnMint != nil {
 		if rerr := g.OnMint(exp, err); rerr != nil && err == nil {
+			if g.Revoke != nil {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+				if revErr := g.Revoke(rctx, tok); revErr != nil {
+					slog.Warn("github proxy could not revoke a token whose mint was not recorded", "error", revErr)
+				}
+				cancel()
+			}
 			tok, err = "", fmt.Errorf("%w: %v", audit.ErrUnavailable, rerr)
 		}
 	}
