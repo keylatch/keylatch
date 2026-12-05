@@ -143,6 +143,20 @@ type Approver struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
+// auditError is the error an approval returns when the audit log cannot
+// record it. It prints a fixed text, because the text reaches the caller of the
+// daemon, and unwraps to the cause so in-process callers can match
+// audit.ErrUnavailable.
+type auditError struct{ cause error }
+
+func (e *auditError) Error() string { return "the audit log is not available" }
+func (e *auditError) Unwrap() error { return e.cause }
+
+func auditDown(cause error) error {
+	slog.Error("run approval cannot be recorded in the audit log", "error", cause)
+	return &auditError{cause: cause}
+}
+
 func (a *Approver) emit(ctx context.Context, action audit.Action, outcome audit.Outcome, token string, p Plan, reason string) error {
 	if a.Audit == nil {
 		return nil
@@ -199,7 +213,7 @@ func (a *Approver) Approve(ctx context.Context, p Plan, notify func(string)) (st
 	// The person is not asked to approve what cannot be recorded.
 	if a.Audit != nil {
 		if err := audit.Ready(a.Audit); err != nil {
-			return "", fmt.Errorf("the audit log cannot record this approval: %w", err)
+			return "", auditDown(err)
 		}
 	}
 	hash := p.Hash()
@@ -208,7 +222,7 @@ func (a *Approver) Approve(ctx context.Context, p Plan, notify func(string)) (st
 		return "", err
 	}
 	if err := a.emit(ctx, audit.ActionApprovalRequested, audit.OutcomeOK, ar.Token, p, ""); err != nil {
-		return "", fmt.Errorf("the audit log cannot record this approval: %w", err)
+		return "", auditDown(err)
 	}
 	if notify != nil {
 		notify(fmt.Sprintf("keylatch: waiting for approval; run `keylatch policy approvals %s` in your terminal\n", ar.Token))
@@ -228,7 +242,7 @@ func (a *Approver) Approve(ctx context.Context, p Plan, notify func(string)) (st
 				return "", fmt.Errorf("the decision does not verify: %w", err)
 			}
 			if err := a.emit(ctx, audit.ActionApprovalGranted, audit.OutcomeOK, ar.Token, p, ""); err != nil {
-				return "", fmt.Errorf("the audit log cannot record this approval: %w", err)
+				return "", auditDown(err)
 			}
 			return ar.Token, nil
 		case approval.StatusDenied:

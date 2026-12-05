@@ -29,6 +29,7 @@ func TestApprovalIsNotAskedForWhileTheAuditLogIsDown(t *testing.T) {
 	token, err := w.a.Approve(context.Background(), testPlan(), nil)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, audit.ErrUnavailable)
+	assert.Equal(t, "the audit log is not available", err.Error())
 	assert.Empty(t, token)
 	pending, lerr := approval.List(context.Background(), w.dir)
 	require.NoError(t, lerr)
