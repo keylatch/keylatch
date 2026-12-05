@@ -786,6 +786,13 @@ func loadConfigOrWarn(c *cobra.Command, cfgPath string) (config.Config, error) {
 		return cfg, nil
 	}
 
+	// A config from a newer keylatch is not broken: resetting it would discard
+	// settings this build cannot read.
+	var vm *config.VersionMismatch
+	if errors.As(parseErr, &vm) && vm.Newer() {
+		return config.Config{}, fmt.Errorf("config at %s: %w", cfgPath, parseErr)
+	}
+
 	// Case 3: bytes were read fine, content is unusable.
 	fmt.Fprintf(c.ErrOrStderr(), "Warning: existing config at %s is unusable (%v); resetting to defaults.\n", cfgPath, parseErr)
 	backupPath := fmt.Sprintf("%s.bak.%d", cfgPath, time.Now().UnixNano())

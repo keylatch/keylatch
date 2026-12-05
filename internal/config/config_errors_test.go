@@ -15,7 +15,11 @@ import (
 
 func TestErrorMessages(t *testing.T) {
 	assert.Equal(t, "bw: folder and collection are mutually exclusive; set only one", config.ErrBWMutualExclusion{}.Error())
-	assert.Equal(t, "config version mismatch: got 7, want 1", (&config.VersionMismatch{Got: 7, Want: 1}).Error())
+	newer := (&config.VersionMismatch{Got: 7, Want: 1}).Error()
+	assert.Contains(t, newer, "schema_version 7")
+	assert.Contains(t, newer, "schema_version 1")
+	assert.Contains(t, newer, "upgrade keylatch")
+	assert.Equal(t, "config schema_version 0 is not supported (this keylatch reads schema_version 1)", (&config.VersionMismatch{Got: 0, Want: 1}).Error())
 
 	err := config.ValidateSetKey("github.API_Token")
 	var blocked *config.BlockedConfigKey

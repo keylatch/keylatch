@@ -126,3 +126,20 @@ func TestDescribeShowsRuntimesApprovalAndHostBounds(t *testing.T) {
 	assert.True(t, strings.Contains(strings.Join(Diff(map[string]Document{"stripe-test": docs["stripe-test"]}, map[string]Document{"stripe-test": bounded}), "\n"), "host=codex"),
 		"importing host bounds shows in the diff a human approves")
 }
+
+func TestSchemaVersionMismatchSaysWhatToDo(t *testing.T) {
+	_, err := ParseYAML([]byte("schema_version: 7\nconnections: {a: {}}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "schema_version 7")
+	assert.Contains(t, err.Error(), "reads schema_version 2")
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+
+	_, err = ParseYAML([]byte("schema_version: 1\nconnections: {a: {}}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be 2, got 1")
+	assert.Contains(t, err.Error(), "edit the file")
+
+	err = Document{SchemaVersion: 3, Connection: "a"}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upgrade keylatch")
+}

@@ -111,7 +111,7 @@ func ParseYAML(data []byte) (map[string]Document, error) {
 		return nil, fmt.Errorf("policy YAML: %w", err)
 	}
 	if p.SchemaVersion != SchemaVersion {
-		return nil, fmt.Errorf("policy YAML: schema_version must be %d, got %d", SchemaVersion, p.SchemaVersion)
+		return nil, versionError("policy YAML: ", p.SchemaVersion)
 	}
 	if len(p.Connections) == 0 {
 		return nil, errors.New("policy YAML: no connections")

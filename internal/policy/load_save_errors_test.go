@@ -219,3 +219,20 @@ func TestLoad_AcceptsBudgetAndUnknownKeys(t *testing.T) {
 		t.Fatalf("window = %v, %v", d, err)
 	}
 }
+
+func TestLoad_SchemaVersionMismatchNamesBothVersionsAndTheFix(t *testing.T) {
+	_, err := Load(scWritePolicy(t, `{"schema_version":9,"rules":[]}`, 0o600))
+	if err == nil {
+		t.Fatal("a policy from a newer keylatch must be refused")
+	}
+	for _, want := range []string{"schema_version 9", "reads schema_version 1", "upgrade keylatch"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err, want)
+		}
+	}
+	for _, body := range []string{`{"schema_version":1,"rules":[]}`, `{"rules":[]}`} {
+		if _, err := Load(scWritePolicy(t, body, 0o600)); err != nil {
+			t.Fatalf("Load(%s): %v", body, err)
+		}
+	}
+}

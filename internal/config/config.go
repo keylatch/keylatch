@@ -17,10 +17,13 @@ import (
 // currentVersion is the schema version this code understands.
 const currentVersion = 1
 
+// SchemaVersion is the config schema version this build reads and writes.
+const SchemaVersion = currentVersion
+
 // Config is the on-disk shape of ~/.keylatch/config.json.
 // Every field is non-secret. Secret values live in the backend, never here.
 type Config struct {
-	Version          int    `json:"version"`            // schema version, currently 1
+	Version          int    `json:"schema_version"`     // schema version, currently 1; a file without it reads as the current one
 	Backend          string `json:"backend"`            // "file" | "keychain" | "op" | "bw"
 	DataDir          string `json:"data_dir,omitempty"` // file backend root; default ~/.keylatch/vault
 	DefaultNamespace string `json:"default_namespace"`  // e.g. "default" or "personal"
@@ -501,8 +504,14 @@ type VersionMismatch struct {
 }
 
 func (e *VersionMismatch) Error() string {
-	return fmt.Sprintf("config version mismatch: got %d, want %d", e.Got, e.Want)
+	if e.Got > e.Want {
+		return fmt.Sprintf("config schema_version %d was written by a newer keylatch than this one (it reads schema_version %d): upgrade keylatch to read this config", e.Got, e.Want)
+	}
+	return fmt.Sprintf("config schema_version %d is not supported (this keylatch reads schema_version %d)", e.Got, e.Want)
 }
+
+// Newer reports whether the file was written by a newer keylatch.
+func (e *VersionMismatch) Newer() bool { return e.Got > e.Want }
 
 // migrations maps a source schema version to the function that upgrades a
 // Config from that version to the next one. Currently empty: v1 is the only
@@ -549,7 +558,9 @@ func Default() Config {
 }
 
 // Load reads and parses the config file at path. Unknown fields are rejected.
-// Returns *VersionMismatch if version != 1.
+// A file without schema_version reads as the current version, and the
+// "version" key earlier 0.x builds wrote is accepted as its value. Returns
+// *VersionMismatch if the version is not the current one.
 func Load(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -571,9 +582,19 @@ func LoadBytes(path string, data []byte) (Config, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
-	var c Config
-	if err := dec.Decode(&c); err != nil {
+	var file struct {
+		Config
+		LegacyVersion *int `json:"version"`
+	}
+	if err := dec.Decode(&file); err != nil {
 		return Config{}, fmt.Errorf("decode config %q: %w", path, err)
+	}
+	c := file.Config
+	if c.Version == 0 {
+		c.Version = currentVersion
+		if file.LegacyVersion != nil {
+			c.Version = *file.LegacyVersion
+		}
 	}
 
 	if c.Version != currentVersion {
