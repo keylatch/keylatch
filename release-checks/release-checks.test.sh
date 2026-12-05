@@ -792,5 +792,75 @@ expect pass "a document that says the backend is not in this release" surface_do
 printf 'The receipts file is set by KEYLATCH_RECEIPTS_PATH.\n' >"$surface_root/docs/stale.md"
 expect fail "a document that names the removed receipts path" surface_docs
 
+# first release after a version reset: v0.1.0 and v0.1.0-rc.N pass whether or
+# not a higher v0.9.10 tag exists in the history, and nothing compares a new tag
+# with the existing ones
+reset_repo() {
+  local dir="$1" old="$2"
+  git init -q -b main "$dir"
+  git -C "$dir" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base
+  if [[ "$old" == with-old ]]; then
+    git -C "$dir" -c user.name=t -c user.email=t@example.com tag -a v0.9.10 -m old
+  fi
+  git -C "$dir" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m reset
+  git -C "$dir" -c user.name=t -c user.email=t@example.com tag -a v0.1.0 -m first
+  git -C "$dir" -c user.name=t -c user.email=t@example.com tag -a v0.1.0-rc.1 -m candidate
+}
+for history in with-old no-old; do
+  reset_dir="$work/reset-$history"
+  reset_repo "$reset_dir" "$history"
+  reset_on_main() { (cd "$reset_dir" && bash "$here/tag-on-main.sh" "$@"); }
+  expect pass "v0.1.0 on main ($history)" reset_on_main v0.1.0 main
+  expect pass "v0.1.0-rc.1 on main ($history)" reset_on_main v0.1.0-rc.1 main
+  expect fail "malformed v0.1 ($history)" reset_on_main v0.1 main
+  expect fail "tag without v ($history)" reset_on_main 0.1.0 main
+  expect fail "unknown prerelease label ($history)" reset_on_main v0.1.0-preview.1 main
+  expect fail "prerelease without a number ($history)" reset_on_main v0.1.0-rc main
+  expect fail "build metadata ($history)" reset_on_main v0.1.0+build main
+done
+expect pass "old v0.9.10 tag is still a valid tag" bash -c ". '$here/lib.sh'; require_tag v0.9.10"
+reset_identity() { printf '%s' "https://github.com/keylatch/keylatch/.github/workflows/release.yml@refs/tags/$1" | grep -qE "$(bash -c ". '$here/lib.sh'; printf %s \"\$COSIGN_IDENTITY_REGEXP\"")"; }
+expect pass "cosign identity accepts v0.1.0" reset_identity v0.1.0
+expect pass "cosign identity accepts v0.1.0-rc.1" reset_identity v0.1.0-rc.1
+expect fail "cosign identity rejects a branch ref" reset_identity ../heads/main
+
+reset_rel="$work/reset-release"
+make_reset_release() {
+  local v="$1" p ext f
+  rm -rf "$reset_rel" && mkdir -p "$reset_rel"
+  for p in darwin_amd64 darwin_arm64 linux_amd64 linux_arm64 windows_amd64 windows_arm64; do
+    ext=tar.gz
+    [[ $p == windows_* ]] && ext=zip
+    echo "$p" >"$reset_rel/keylatch_${v}_${p}.${ext}"
+  done
+  echo testendpoint >"$reset_rel/keylatch-testendpoint_${v}_linux_amd64.tar.gz"
+  (cd "$reset_rel" && sha256sum keylatch_${v}_* keylatch-testendpoint_${v}_* >"keylatch-${v}_checksums.txt")
+  for f in "keylatch-v${v}.cdx.json" "keylatch-v${v}.spdx.json" "keylatch-v${v}-provenance.intoto.jsonl"; do
+    echo '{}' >"$reset_rel/$f"
+  done
+  for f in "$reset_rel"/keylatch_${v}_* "$reset_rel"/keylatch-testendpoint_${v}_* "$reset_rel/keylatch-${v}_checksums.txt" "$reset_rel"/*.cdx.json "$reset_rel"/*.spdx.json; do
+    touch "$f.sig" "$f.pem"
+  done
+}
+for v in 0.1.0 0.1.0-rc.1; do
+  make_reset_release "$v"
+  expect pass "complete v$v release" bash "$here/verify-release-assets.sh" --presence-only "$reset_rel" "v$v"
+  expect fail "v$v assets under the v0.9.10 name" bash "$here/verify-release-assets.sh" --presence-only "$reset_rel" v0.9.10
+done
+
+# set-version stamps a v0.1.0 tag into every manifest and --check sees the placeholder
+reset_root="$work/reset-root"
+mkdir -p "$reset_root/src-tauri" "$reset_root/web"
+cp "$here/../src-tauri/tauri.conf.json" "$here/../src-tauri/Cargo.toml" "$here/../src-tauri/Cargo.lock" "$reset_root/src-tauri/"
+cp "$here/../web/package.json" "$reset_root/web/"
+expect pass "manifests hold the placeholder" bash "$here/../scripts/set-version.sh" --check "$reset_root"
+for v in v0.1.0 v0.1.0-rc.1; do
+  expect pass "set-version stamps $v" bash "$here/../scripts/set-version.sh" "$v" "$reset_root"
+  expect pass "tauri.conf.json holds ${v#v}" test "$(jq -r .version "$reset_root/src-tauri/tauri.conf.json")" = "${v#v}"
+  expect pass "web/package.json holds ${v#v}" test "$(jq -r .version "$reset_root/web/package.json")" = "${v#v}"
+  expect pass "Cargo.toml holds ${v#v}" grep -qx "version = \"${v#v}\"" "$reset_root/src-tauri/Cargo.toml"
+done
+expect fail "set-version rejects a malformed tag" bash "$here/../scripts/set-version.sh" v0.1 "$reset_root"
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))
