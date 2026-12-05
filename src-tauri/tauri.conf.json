@@ -107,7 +107,7 @@
     }
   },
   "plugins": {
-    "single-instance": {},
+    "single-instance": null,
     "updater": {
       "active": false,
       "endpoints": [
