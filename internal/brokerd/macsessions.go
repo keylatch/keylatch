@@ -108,6 +108,9 @@ type macScopes struct {
 	table     procTable
 	live      func(id string) bool
 	peerToken func(control.Conn) (auditToken, error)
+	// lineage, when set, asks the Endpoint Security extension whether a peer
+	// descends from a launcher. It only adds to what the walk proves.
+	lineage *lineageSource
 
 	mu       sync.Mutex
 	sessions map[string]*macSession
@@ -162,6 +165,18 @@ func (m *macScopes) scope(uid uint32, peer procRef, proven bool) string {
 		}
 	}
 	m.mu.Unlock()
+	// The extension sees every fork, so a process the parent walk cannot follow,
+	// such as the child of a double fork, still has its launcher in the answer.
+	for _, sc := range mine {
+		if m.lineage.descends(peer, sc.launcher) {
+			m.mu.Lock()
+			if len(sc.known) < maxKnownPerSession {
+				sc.known[peer] = struct{}{}
+			}
+			m.mu.Unlock()
+			return sc.cgroup
+		}
+	}
 	cur, seen := peer, map[procRef]bool{peer: true}
 	for range macMaxDepth {
 		parent, top, ok := m.parent(cur)

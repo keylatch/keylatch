@@ -11,6 +11,7 @@ import "github.com/keylatch/keylatch/internal/control"
 func bindSessions(cfg *Config, s *Sessions) func(control.Extension) control.Extension {
 	table := newProcTable()
 	m := newMacScopes(table, s.registered, darwinSystem{}.PeerToken)
+	m.lineage = newLineageSource(newLineageClient())
 	s.stat = func(pid int) (int, uint64, error) {
 		i, err := table.Info(pid)
 		return i.PPID, i.Start, err
