@@ -205,10 +205,13 @@ jobs:
           fi
       # The upgrade and purge pass starts from the latest published pre-release
       # (gh release list; this repository has no other record of "the previous
-      # release candidate"). With none published it installs this build's broker,
-      # skips the upgrade with a notice and still serves and purges, unless
-      # REQUIRED_UPGRADE is 1. The helper functions are kept in a file for the
-      # steps below.
+      # release candidate"). That version is built from its tag here, with the
+      # same build tags as this leg, rather than taken from the published
+      # archive: a release build cannot answer presence on a hosted runner, so
+      # its 'setup broker' would wait for a person. With no pre-release published
+      # it installs this build's broker, skips the upgrade with a notice and
+      # still serves and purges, unless REQUIRED_UPGRADE is 1. The helper
+      # functions are kept in a file for the steps below.
       - name: Install the broker to upgrade from
         id: from
         if: '!matrix.signed'
@@ -261,15 +264,28 @@ jobs:
           fi
           echo "upgrading from $tag"
           echo "upgrade=run" >> "$GITHUB_OUTPUT"
-          ver="${tag#v}"
-          case "$RUNNER_OS" in Linux) os=linux ;; macOS) os=darwin ;; Windows) os=windows ;; esac
-          case "$RUNNER_ARCH" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
-          ext=tar.gz
-          if [ "$os" = "windows" ]; then ext=zip; fi
+          # The checkout is shallow and carries no tags: fetch only this one.
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --depth 1 --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+          src="$RUNNER_TEMP/prev-src"
+          git worktree add --detach "$src" "refs/tags/$tag"
           prev="$RUNNER_TEMP/prev"
           mkdir -p "$prev"
-          gh release download "$tag" --pattern "keylatch_${ver}_${os}_${arch}.${ext}" --dir "$prev"
-          if [ "$ext" = "zip" ]; then unzip -q -o "$prev"/*.zip -d "$prev"; else tar -xzf "$prev"/*.tar.gz -C "$prev"; fi
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          # The same tags as "Build keylatch and keylatchd" uses on an unsigned leg.
+          cgo=0
+          tags="keylatch_ci_upstream"
+          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
+          if [ "$RUNNER_OS" != "Linux" ]; then tags="keylatch_ci_presence,$tags"; fi
+          # Stamped with the tag's version, as the release build is, so the
+          # upgrade starts from a numbered release and not a development build.
+          ldflags="-X 'github.com/keylatch/keylatch/internal/version.Version=${tag#v}'"
+          for bin in keylatch keylatchd; do
+            (cd "$src" && CGO_ENABLED=$cgo go build -tags "$tags" -ldflags "$ldflags" -o "$prev/$bin$exe" "./cmd/$bin")
+          done
+          "$prev/keylatch$exe" --version
           place "$prev"
           priv "$(cli)" setup broker
       # The upgrade goes through the service manager and the files, not the
