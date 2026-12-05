@@ -109,9 +109,9 @@ func HelperPipeSDDL(keylatchServiceSID string) string {
 
 // HelperServiceSDDL is the security descriptor of a helper's service: SYSTEM
 // and administrators manage it, and only the keylatch broker service may query, start
-// and stop it.
+// and stop it, and read its configuration (the program it runs).
 func HelperServiceSDDL(keylatchServiceSID string) string {
-	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPWP;;;" + keylatchServiceSID + ")"
+	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;CCLCRPWP;;;" + keylatchServiceSID + ")"
 }
 
 // ErrNotAdmin means the installer was not run from an elevated prompt.
@@ -135,6 +135,7 @@ type ServiceSpec struct {
 // calls the service control manager, the security APIs and CNG; tests replace
 // it.
 type WinHost interface {
+	ProgramHost
 	Elevated() bool
 	// Binary returns the path of an installed Keylatch binary.
 	Binary(name string) (string, error)
@@ -153,8 +154,8 @@ type WinHost interface {
 }
 
 // ProgramHost is what the installer needs to copy the programs into the system
-// location. The real host implements it; a host without it runs the programs
-// where they are.
+// location and to check what the services will run. Every host has it, so the
+// check cannot be skipped.
 type ProgramHost interface {
 	// Executable is the path of the running keylatch.
 	Executable() (string, error)
@@ -221,10 +222,8 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	}
 	// The services run as SYSTEM and as the broker's account: whatever they are
 	// pointed at has to be a program only administrators can change.
-	if ph, ok := in.Host.(ProgramHost); ok {
-		if err := ph.CheckTrusted(daemon); err != nil {
-			return res, fmt.Errorf("the services would run %s, which a user could change, so no service was created or changed: %w", daemon, err)
-		}
+	if err := in.Host.CheckTrusted(daemon); err != nil {
+		return res, fmt.Errorf("the services would run %s, which a user could change, so no service was created or changed: %w", daemon, err)
 	}
 	svcSID := ServiceSID(WindowsServiceName)
 	if err := in.Host.SecureDir(state, DirSDDL(svcSID)); err != nil {

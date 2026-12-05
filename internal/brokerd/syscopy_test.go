@@ -830,3 +830,22 @@ func TestCheckServiceImageStopsAServiceStartedFromAProgramAUserCanChange(t *test
 	require.NoError(t, checkServiceImage("keylatch", exe, func(p string) (string, bool) { return p, true }))
 	require.Error(t, checkServiceImage("keylatch", func() (string, error) { return "", errors.New("no") }, func(p string) (string, bool) { return p, true }))
 }
+
+func TestCheckHelperImageRefusesToStartAHelperWhoseProgramAUserCanChange(t *testing.T) {
+	var asked string
+	trusted := func(ok bool) func(string) (string, bool) {
+		return func(p string) (string, bool) { asked = p; return p, ok }
+	}
+	const image = `"C:\Users\a\AppData\Local\Keylatch\keylatchd.exe" keylatch-prompt-service`
+	err := checkHelperImage("keylatch-prompt", image, trusted(false))
+	require.Error(t, err)
+	assert.Equal(t, `C:\Users\a\AppData\Local\Keylatch\keylatchd.exe`, asked, "the program is the first word of the image path")
+	assert.Contains(t, err.Error(), "did not start it")
+
+	require.NoError(t, checkHelperImage("keylatch-sandbox", `C:\Program Files\Keylatch\keylatchd.exe keylatch-sandbox-service`, trusted(true)))
+	require.Error(t, checkHelperImage("keylatch-sandbox", "", trusted(true)))
+}
+
+func TestHelperServiceAccessLetsTheBrokerReadItsConfiguration(t *testing.T) {
+	assert.Contains(t, HelperServiceSDDL("S-1-5-80-1"), "(A;;CCLCRPWP;;;S-1-5-80-1)")
+}

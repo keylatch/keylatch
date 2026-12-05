@@ -20,10 +20,7 @@ func (in *WindowsInstaller) copier(ph ProgramHost) systemCopier {
 // services run. A user-owned package manager (Scoop) installs where any process
 // of the user could replace the service's program, which runs as SYSTEM.
 func (in *WindowsInstaller) installPrograms(ctx context.Context, daemon string) (string, error) {
-	ph, ok := in.Host.(ProgramHost)
-	if !ok {
-		return daemon, nil
-	}
+	ph := in.Host
 	self, err := ph.Executable()
 	if err != nil {
 		return "", fmt.Errorf("find the running keylatch: %w", err)
@@ -33,9 +30,11 @@ func (in *WindowsInstaller) installPrograms(ctx context.Context, daemon string) 
 		return "", fmt.Errorf("find the Program Files folder: %w", err)
 	}
 	c := in.copier(ph)
-	if resolved, err := filepath.EvalSymlinks(self); err == nil && sameProgram(resolved, filepath.Join(dir, "keylatch.exe")) {
+	system := filepath.Join(dir, "keylatch.exe")
+	resolved, rerr := filepath.EvalSymlinks(self)
+	if strings.EqualFold(filepath.Clean(self), filepath.Clean(system)) || (rerr == nil && sameProgram(resolved, system)) {
 		// Already the system copy: its directory is set again all the same.
-		if err := c.ensureDir(dir, true); err != nil {
+		if err := ph.SecureProgramDir(dir); err != nil {
 			return "", fmt.Errorf("secure %s: %w", dir, err)
 		}
 		return daemon, nil
@@ -88,10 +87,7 @@ func commandProgram(cmd string) string {
 // copied: a service left on another program by an earlier install is pointed at
 // it. The names of the services it changed are added to repointed.
 func (in *WindowsInstaller) pointService(repointed *[]string, name, exe string, args []string) error {
-	ph, ok := in.Host.(ProgramHost)
-	if !ok {
-		return nil
-	}
+	ph := in.Host
 	image, err := ph.ServiceImage(name)
 	if err != nil {
 		return fmt.Errorf("read the image path of the %s service: %w", name, err)
@@ -109,10 +105,7 @@ func (in *WindowsInstaller) pointService(repointed *[]string, name, exe string, 
 // stopRepointed stops the services that were pointed at another program, which
 // were running the old one.
 func (in *WindowsInstaller) stopRepointed(names []string) error {
-	ph, ok := in.Host.(ProgramHost)
-	if !ok {
-		return nil
-	}
+	ph := in.Host
 	for _, n := range names {
 		if err := ph.StopService(n); err != nil {
 			return fmt.Errorf("stop the %s service so that it starts from the new program: %w", n, err)
@@ -123,11 +116,7 @@ func (in *WindowsInstaller) stopRepointed(names []string) error {
 
 // programDir is the directory of the copies, or "" without a host that has one.
 func (in *WindowsInstaller) programDir() string {
-	ph, ok := in.Host.(ProgramHost)
-	if !ok {
-		return ""
-	}
-	dir, err := ph.ProgramDir()
+	dir, err := in.Host.ProgramDir()
 	if err != nil {
 		return ""
 	}

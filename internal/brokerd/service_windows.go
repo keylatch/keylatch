@@ -35,12 +35,24 @@ func RunService(name string, fn func(ctx context.Context, args []string) error) 
 		if logErr == nil {
 			_ = l.Error(1, err.Error())
 		}
+		// Tell the service manager the service stopped, with a code of its own,
+		// instead of leaving it to time out (error 1053) and be restarted.
+		_ = svc.Run(name, stopAtOnce{code: exitUntrustedImage})
 		return err
 	}
 	if logErr == nil {
 		slog.SetDefault(slog.New(slog.NewTextHandler(eventWriter{l}, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	}
 	return svc.Run(name, &serviceHandler{run: fn})
+}
+
+// stopAtOnce is the handler of a service that will not run: it reports the
+// service stopped, with the exit code, as soon as the manager asks it to start.
+type stopAtOnce struct{ code uint32 }
+
+func (h stopAtOnce) Execute(_ []string, _ <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+	status <- svc.Status{State: svc.StartPending}
+	return true, h.code
 }
 
 type serviceHandler struct {

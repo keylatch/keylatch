@@ -26,10 +26,18 @@ func (userHost) ServiceExists(string) (bool, error) { return false, nil }
 func (userHost) CreateService(brokerd.ServiceSpec) error {
 	return nil
 }
-func (userHost) StartService(string) error             { return nil }
-func (userHost) SetServiceAccess(string, string) error { return nil }
-func (userHost) RootStore(string) keys.RootStore       { return keys.SealedFile{} }
-func (userHost) ResolveSID(string) (string, error)     { return "", errors.New("none") }
+func (userHost) StartService(string) error                      { return nil }
+func (userHost) SetServiceAccess(string, string) error          { return nil }
+func (userHost) RootStore(string) keys.RootStore                { return keys.SealedFile{} }
+func (userHost) ResolveSID(string) (string, error)              { return "", errors.New("none") }
+func (userHost) Executable() (string, error)                    { return "", errors.New("none") }
+func (userHost) ProgramDir() (string, error)                    { return "", errors.New("none") }
+func (userHost) SecureProgramFile(*os.File) error               { return nil }
+func (userHost) SecureProgramDir(string) error                  { return nil }
+func (userHost) ServiceImage(string) (string, error)            { return "", nil }
+func (userHost) SetServiceImage(string, string, []string) error { return nil }
+func (userHost) CheckTrusted(string) error                      { return nil }
+func (userHost) StopService(string) error                       { return nil }
 
 func withUserHost(t *testing.T) {
 	t.Helper()

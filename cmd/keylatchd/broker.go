@@ -37,36 +37,41 @@ Windows), so run it through the service manager, not from a shell.
 			if !slices.Contains([]string{"linux", "darwin", "windows"}, runtime.GOOS) {
 				return fmt.Errorf("keylatchd: the system broker runs on Linux, macOS and Windows only")
 			}
-			if binary == "" {
-				resolved, err := siblingKeylatch()
-				if err != nil {
-					return err
+			// Under the service manager the service's own check of its program comes
+			// first, before anything else of the daemon starts.
+			start := func(ctx context.Context) error {
+				if binary == "" {
+					resolved, err := siblingKeylatch()
+					if err != nil {
+						return err
+					}
+					binary = resolved
 				}
-				binary = resolved
-			}
-			// The partitions serve placeholder and adapter sessions from the
-			// provider templates, so the broker loads the registry first.
-			if err := registry.InitFromConfig(cmd.Context(), os.Getenv); err != nil {
-				return fmt.Errorf("keylatchd: registry: %w", err)
-			}
-			opts := brokerd.Options{
-				Version:     version.Version,
-				StateRoot:   stateRoot,
-				Socket:      socket,
-				Binary:      binary,
-				Env:         os.Getenv,
-				PID:         os.Getpid(),
-				Harden:      proc.Harden,
-				Unsetenv:    os.Unsetenv,
-				RequireLock: true,
-				Out:         cmd.OutOrStdout(),
+				// The partitions serve placeholder and adapter sessions from the
+				// provider templates, so the broker loads the registry first.
+				if err := registry.InitFromConfig(cmd.Context(), os.Getenv); err != nil {
+					return fmt.Errorf("keylatchd: registry: %w", err)
+				}
+				opts := brokerd.Options{
+					Version:     version.Version,
+					StateRoot:   stateRoot,
+					Socket:      socket,
+					Binary:      binary,
+					Env:         os.Getenv,
+					PID:         os.Getpid(),
+					Harden:      proc.Harden,
+					Unsetenv:    os.Unsetenv,
+					RequireLock: true,
+					Out:         cmd.OutOrStdout(),
+				}
+				return brokerd.Run(ctx, opts)
 			}
 			if service || brokerd.IsWindowsService() {
-				return brokerd.RunService(brokerd.WindowsServiceName, func(ctx context.Context, _ []string) error { return brokerd.Run(ctx, opts) })
+				return brokerd.RunService(brokerd.WindowsServiceName, func(ctx context.Context, _ []string) error { return start(ctx) })
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
 			defer stop()
-			return brokerd.Run(ctx, opts)
+			return start(ctx)
 		},
 	}
 	cmd.Flags().BoolVar(&service, "service", false, "run under the Windows service control manager")

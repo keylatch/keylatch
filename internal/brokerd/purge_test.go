@@ -350,6 +350,9 @@ type winSim struct {
 }
 
 func (w *winSim) Elevated() bool { return w.elevated }
+
+// A purge asks only for the folder of the copies; this host has none.
+func (w *winSim) ProgramDir() (string, error) { return "", errScript }
 func (w *winSim) ServiceExists(name string) (bool, error) {
 	return w.has("svc:" + name), nil
 }
