@@ -358,7 +358,12 @@ func newRunCmd() *cobra.Command {
 			// exited or allowed the request — the guard here provides defence-in-depth
 			// for the per-request path inside the runner pipeline.
 			env := llmcontext.DefaultLookup
-			drivers, addrErr := newGatewayDrivers(env, modeFlag)
+			auditLog, auditCleanup, auditErr := requireAuditLogger("run")
+			if auditErr != nil {
+				return auditErr
+			}
+			defer auditCleanup()
+			drivers, addrErr := newGatewayDrivers(env, modeFlag, audit.AsEmitter(auditLog))
 			if addrErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", addrErr)
 				os.Exit(exitcode.UserError)
@@ -366,11 +371,6 @@ func newRunCmd() *cobra.Command {
 
 			pidPath := paths.GatewayPID(env)
 
-			auditLog, auditCleanup, auditErr := requireAuditLogger("run")
-			if auditErr != nil {
-				return auditErr
-			}
-			defer auditCleanup()
 			dr := runner.DispatchRunner{
 				Guard:   runtimeGuard(),
 				Enforce: ciScopedEnforce(enforce.Decide),

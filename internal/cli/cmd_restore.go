@@ -128,6 +128,11 @@ refused. Recover secret values from your vault; see docs/backup.md.`,
 				return printRestoreJSON(c, asJSON, res)
 			}
 
+			if (push != nil && push.pending()) || plan.Pending() {
+				if err := requireAuditReady("restore"); err != nil {
+					return err
+				}
+			}
 			if push != nil && push.pending() {
 				state, err := brokerAcceptFiles(env, "restore", push.files, push.base)
 				if err != nil {
@@ -145,10 +150,12 @@ refused. Recover secret values from your vault; see docs/backup.md.`,
 					return err
 				}
 				if err := plan.Apply(); err != nil {
-					recordConfigRestore(c.Context(), false, proof.Digest, counts)
+					logRecordLoss("config.restore", recordConfigRestore(c.Context(), false, proof.Digest, counts))
 					return NewInternalError("restore: %v", err)
 				}
-				recordConfigRestore(c.Context(), true, proof.Digest, counts)
+				if err := recordConfigRestore(c.Context(), true, proof.Digest, counts); err != nil {
+					return unrecordedChange("the configuration was restored", err)
+				}
 			}
 			res.Applied = true
 			if !asJSON {
@@ -203,12 +210,12 @@ func restoreSummary(changes []configbackup.Change) string {
 }
 
 // recordConfigRestore writes the audit event for an approved restore.
-func recordConfigRestore(ctx context.Context, ok bool, digest string, counts map[string]int) {
+func recordConfigRestore(ctx context.Context, ok bool, digest string, counts map[string]int) error {
 	outcome := audit.OutcomeOK
 	if !ok {
 		outcome = audit.OutcomeError
 	}
-	recordEvent(ctx, audit.Event{
+	return recordEventStrict(ctx, audit.Event{
 		Action:  audit.ActionConfigRestore,
 		Outcome: outcome,
 		Extra: map[string]any{

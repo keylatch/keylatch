@@ -59,7 +59,7 @@ func TestPolicySignedOnAccept(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cfg, sigFile)); err != nil {
 		t.Fatalf("no signature file: %v", err)
 	}
-	if h.rec.count(audit.ActionPolicyChange) != 1 {
+	if h.rec.count(audit.ActionPolicyChange) != 2 { // the intent, then the outcome
 		t.Fatalf("policy.change events = %d", h.rec.count(audit.ActionPolicyChange))
 	}
 

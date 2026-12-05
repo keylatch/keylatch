@@ -149,6 +149,7 @@ func TestRewrapUndoesTheNewKeyringItemWhenTheKeyringCannotBeWritten(t *testing.T
 		t.Skip("directory modes do not restrict this account")
 	}
 	f := plaintextInstall(t)
+	capturedAudit(t) // the audit log lives elsewhere, so the read-only keyring directory is what fails
 	dir := filepath.Dir(paths.ResolveKeyringPath(llmcontext.DefaultLookup))
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })

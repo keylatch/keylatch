@@ -46,6 +46,16 @@ func (m *memAudit) Emit(_ context.Context, e audit.Event) error {
 	return nil
 }
 
+// Ready is what a logger in its failed state answers.
+func (m *memAudit) Ready() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return audit.ErrUnavailable
+	}
+	return nil
+}
+
 func (m *memAudit) actions(a audit.Action) []audit.Event {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -581,6 +591,46 @@ func TestAuditFailureFailsTheRequest(t *testing.T) {
 	resp, _ := h.do(h.client(false), "GET", "https://api.stripe.com/v1/x", nil, map[string]string{"Authorization": "Bearer " + h.placeholder()})
 	if resp.StatusCode != http.StatusServiceUnavailable || len(h.up.requests()) != 0 {
 		t.Fatalf("got %d, upstream saw %d requests", resp.StatusCode, len(h.up.requests()))
+	}
+}
+
+func TestSubstitutionRefusedOnceTheAuditLogFailsAfterTheFirst(t *testing.T) {
+	h := newHarness(t)
+	c := h.client(false)
+	hdr := func() map[string]string { return map[string]string{"Authorization": "Bearer " + h.placeholder()} }
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first substitution = %d", resp.StatusCode)
+	}
+	served := len(h.up.requests())
+	// The first substitution toward the host is on record already; a log that
+	// fails afterwards still refuses the next one.
+	h.audit.mu.Lock()
+	h.audit.fail = true
+	h.audit.mu.Unlock()
+	resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr())
+	if resp.StatusCode != http.StatusServiceUnavailable || len(h.up.requests()) != served {
+		t.Fatalf("got %d, upstream saw %d requests after the failure", resp.StatusCode, len(h.up.requests())-served)
+	}
+}
+
+func TestAuditIsCheckedBeforeTheCredentialIsReadOrAUseIsSpent(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *OpenRequest) { c.MaxUses = 1 })
+	h.audit.mu.Lock()
+	h.audit.fail = true
+	h.audit.mu.Unlock()
+	c := h.client(false)
+	hdr := map[string]string{"Authorization": "Bearer " + h.placeholder()}
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("got %d", resp.StatusCode)
+	}
+	if h.res.calls != 0 {
+		t.Fatalf("the store was read %d times for a request the log could not record", h.res.calls)
+	}
+	h.audit.mu.Lock()
+	h.audit.fail = false
+	h.audit.mu.Unlock()
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the refused request spent the only use: %d", resp.StatusCode)
 	}
 }
 

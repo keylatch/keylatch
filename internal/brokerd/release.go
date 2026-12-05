@@ -172,9 +172,9 @@ func (s *Server) denyService(ctx context.Context, res callerkind.Result, c servi
 		if skipped > 0 {
 			signals = append(signals, fmt.Sprintf("%d similar refusals not recorded", skipped))
 		}
-		_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("security.block", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": "service.release " + connection, "signals": signals, "caller_kind": string(res.Kind),
-		}})
+		}}))
 	}
 	return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("the credential cannot be released to this process"))
 }
@@ -207,6 +207,9 @@ func (s *Server) releaseTo(ctx context.Context, c serviceCaller, res callerkind.
 	if err := p.policy.Gate(ctx, res); err != nil {
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
 	}
+	if err := audit.Ready(s.cfg.Audit); err != nil {
+		return auditFailure(err)
+	}
 	src := secretStore(p.store)
 	if p.sourceStore != nil {
 		src = p.sourceStore
@@ -222,7 +225,7 @@ func (s *Server) releaseTo(ctx context.Context, c serviceCaller, res callerkind.
 		"connection": sr.Connection, "unit": unit, "caller_kind": string(callerkind.Service),
 	}}); err != nil {
 		wipe(env)
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Env: env}}
 }
