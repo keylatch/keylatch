@@ -257,22 +257,46 @@ pub struct Layout {
 pub struct Owner {
     pub path: PathBuf,
     pub uid: u32,
-    pub gid: u32,
     pub mode: u32,
 }
 
-/// The `admin` group of macOS: its members can already become root.
-const MACOS_ADMIN_GID: u32 = 80;
-
-/// Whether root alone controls every step of the path: each entry is owned by root and
-/// nobody else can write to it. Group write is accepted only for the macOS `admin` group
-/// (`/Applications` is `root:admin`, mode 775), whose members can already act as root.
+/// Whether root alone controls every step of the path: each entry, the app and its
+/// folders included, is owned by root and cannot be written by its group or by anyone
+/// else. A folder that the `admin` group can write to (`/Applications` is `root:admin`,
+/// mode 775) fails: a program running as an administrator could swap the app there
+/// without a password.
 pub fn chain_is_root_owned(chain: &[Owner]) -> bool {
     !chain.is_empty()
-        && chain.iter().all(|entry| {
-            let group_ok = entry.mode & 0o020 == 0 || entry.gid == MACOS_ADMIN_GID;
-            entry.uid == 0 && entry.mode & 0o002 == 0 && group_ok
-        })
+        && chain
+            .iter()
+            .all(|entry| entry.uid == 0 && entry.mode & 0o022 == 0)
+}
+
+/// Whether the access list that `ls -led` prints for a folder lets anyone write to it or
+/// change what is in it (macOS prints one `N: user:name allow <rights>` line per entry).
+pub fn acl_grants_write(listing: &str) -> bool {
+    const WRITE: [&str; 11] = [
+        "write",
+        "append",
+        "delete",
+        "add_file",
+        "add_subdirectory",
+        "delete_child",
+        "writeattr",
+        "writeextattr",
+        "writesecurity",
+        "chown",
+        "all",
+    ];
+    listing.lines().any(|line| {
+        let Some((_, rest)) = line.trim().split_once(": ") else {
+            return false;
+        };
+        let Some((_, rights)) = rest.split_once(" allow ") else {
+            return false;
+        };
+        rights.split(',').any(|right| WRITE.contains(&right.trim()))
+    })
 }
 
 /// A `keylatch` found on PATH.
@@ -914,23 +938,37 @@ const PRIVILEGED_LINK_SH: &str = r#"set -eu
 target=$1
 link=$2
 [ "$link" = /usr/local/bin/keylatch ] || exit 64
-case "$target" in
-  /Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
-  /Users/*/Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
-  *) exit 64 ;;
-esac
+[ "$target" = /Applications/Keylatch.app/Contents/MacOS/keylatch ] || exit 64
+# Root alone must control every step of the path to the target.
+p=$target
+while :; do
+  [ ! -L "$p" ] || exit 67
+  [ "$(/usr/bin/stat -f %u "$p")" = 0 ] || exit 67
+  m=$(/usr/bin/stat -f %p "$p")
+  [ $((0$m & 022)) -eq 0 ] || exit 67
+  [ "$p" != / ] || break
+  p=$(/usr/bin/dirname "$p")
+done
 dir=/usr/local/bin
 [ ! -L "$dir" ] || exit 65
 /bin/mkdir -p "$dir"
 [ "$(/usr/bin/stat -f %u "$dir")" = 0 ] || exit 65
+m=$(/usr/bin/stat -f %p "$dir")
+[ $((0$m & 022)) -eq 0 ] || exit 65
 if [ -e "$link" ] || [ -L "$link" ]; then
   [ -L "$link" ] || exit 66
-  case "$(/usr/bin/readlink "$link")" in
-    /Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
-    /Users/*/Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
-    *) exit 66 ;;
-  esac
+  [ "$(/usr/bin/readlink "$link")" = "$target" ] || exit 66
 fi
+# Check the path again right before the link is made.
+p=$target
+while :; do
+  [ ! -L "$p" ] || exit 67
+  [ "$(/usr/bin/stat -f %u "$p")" = 0 ] || exit 67
+  m=$(/usr/bin/stat -f %p "$p")
+  [ $((0$m & 022)) -eq 0 ] || exit 67
+  [ "$p" != / ] || break
+  p=$(/usr/bin/dirname "$p")
+done
 /bin/ln -sfn "$target" "$link"
 "#;
 
@@ -948,15 +986,8 @@ pub fn authorized_link_args(target: &Path, link: &Path) -> Result<Vec<OsString>,
     }
     let text = target.to_str().ok_or("the target is not valid text")?;
     let tool = format!("/{APP_TOOL}");
-    let in_apps = text == tool
-        || text
-            .strip_prefix("/Users/")
-            .and_then(|rest| rest.split_once('/'))
-            .is_some_and(|(user, rest)| {
-                !user.is_empty() && !user.contains('\n') && format!("/{rest}") == tool
-            });
-    if !in_apps {
-        return Err("the target is not the tool inside Keylatch.app in an Applications folder");
+    if text != tool {
+        return Err("the target is not the tool inside /Applications/Keylatch.app");
     }
     Ok([
         "-e",
@@ -989,7 +1020,6 @@ mod unix {
                 Ok(m) if !m.file_type().is_symlink() => chain.push(Owner {
                     path: entry.to_path_buf(),
                     uid: m.uid(),
-                    gid: m.gid(),
                     mode: m.mode(),
                 }),
                 _ => return Vec::new(),
@@ -998,8 +1028,26 @@ mod unix {
         chain
     }
 
+    /// Root controls the whole path, and on macOS no access list on a folder of it lets
+    /// anyone write there.
     pub fn bundle_is_root_owned(bundled: &Path) -> bool {
-        chain_is_root_owned(&owner_chain(bundled))
+        let chain = owner_chain(bundled);
+        chain_is_root_owned(&chain)
+            && (!cfg!(target_os = "macos")
+                || chain
+                    .iter()
+                    .filter(|e| e.mode & 0o040000 != 0)
+                    .all(|entry| {
+                        Command::new("/bin/ls")
+                            .arg("-led")
+                            .arg(&entry.path)
+                            .stdin(Stdio::null())
+                            .output()
+                            .is_ok_and(|out| {
+                                out.status.success()
+                                    && !acl_grants_write(&String::from_utf8_lossy(&out.stdout))
+                            })
+                    }))
     }
 
     /// Refuses to replace a file or a link this app did not make.
@@ -1025,14 +1073,9 @@ mod unix {
 
     /// A name nobody can guess, for a file that is renamed into place a moment later.
     fn staged_name(parent: &Path) -> PathBuf {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let count = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+        let random: u64 = rand::random();
         parent.join(format!(
-            ".keylatch.{}.{nanos:x}.{count}.tmp",
+            ".keylatch.{}.{random:016x}.tmp",
             std::process::id()
         ))
     }
@@ -1645,41 +1688,83 @@ mod tests {
         assert!(search_dirs(Os::Linux, None, None).contains(&PathBuf::from("/usr/bin")));
     }
 
-    fn owner(path: &str, uid: u32, gid: u32, mode: u32) -> Owner {
+    fn owner(path: &str, uid: u32, mode: u32) -> Owner {
         Owner {
             path: path.into(),
             uid,
-            gid,
             mode,
         }
     }
 
     #[test]
     fn elevates_only_for_a_root_owned_chain() {
-        let root = |p, mode| owner(p, 0, 0, mode);
-        let apps = owner("/Applications", 0, 80, 0o40775);
         let good = [
-            root("/", 0o40755),
-            apps.clone(),
-            root("/Applications/Keylatch.app", 0o40755),
-            root(
+            owner("/", 0, 0o40755),
+            owner("/Applications", 0, 0o40755),
+            owner("/Applications/Keylatch.app", 0, 0o40755),
+            owner(
                 "/Applications/Keylatch.app/Contents/MacOS/keylatch",
+                0,
                 0o100755,
             ),
         ];
         assert!(chain_is_root_owned(&good));
         assert!(!chain_is_root_owned(&[]));
+        let with = |index: usize, entry: Owner| {
+            let mut chain = good.to_vec();
+            chain[index] = entry;
+            chain
+        };
+        // The real /Applications is root:admin with mode 775: an administrator can swap
+        // the app there without a password, so it never counts as root-locked.
+        assert!(!chain_is_root_owned(&with(
+            1,
+            owner("/Applications", 0, 0o40775)
+        )));
         // A drag-installed app belongs to the person who dragged it.
-        let mut dragged = good.to_vec();
-        dragged[2] = owner("/Applications/Keylatch.app", 501, 20, 0o40755);
-        assert!(!chain_is_root_owned(&dragged));
-        // Group write by any group but admin, and any world write, let others swap a folder.
-        let mut group = good.to_vec();
-        group[2] = owner("/Applications/Keylatch.app", 0, 20, 0o40775);
-        assert!(!chain_is_root_owned(&group));
-        let mut world = good.to_vec();
-        world[1] = owner("/Applications", 0, 80, 0o40777);
-        assert!(!chain_is_root_owned(&world));
+        assert!(!chain_is_root_owned(&with(
+            2,
+            owner("/Applications/Keylatch.app", 501, 0o40755)
+        )));
+        // Any group or world write lets someone else swap a folder.
+        for mode in [0o40775, 0o40757, 0o40777, 0o40770] {
+            assert!(
+                !chain_is_root_owned(&with(2, owner("/Applications/Keylatch.app", 0, mode))),
+                "{mode:o}"
+            );
+        }
+        assert!(!chain_is_root_owned(&with(
+            3,
+            owner(
+                "/Applications/Keylatch.app/Contents/MacOS/keylatch",
+                0,
+                0o100775
+            )
+        )));
+    }
+
+    #[test]
+    fn reads_write_rights_out_of_an_access_list() {
+        let plain = "drwxr-xr-x  5 root  wheel  160 Dec  5 10:00 /Applications/Keylatch.app\n";
+        assert!(!acl_grants_write(plain));
+        let read_only = format!(
+            "{plain} 0: group:everyone allow list,search,readattr,readextattr,readsecurity\n"
+        );
+        assert!(!acl_grants_write(&read_only));
+        for rights in [
+            "add_file",
+            "delete_child",
+            "write,append",
+            "writesecurity",
+            "all",
+            "list,chown",
+        ] {
+            let listing = format!("{plain} 0: user:a allow {rights}\n");
+            assert!(acl_grants_write(&listing), "{rights}");
+        }
+        // A deny entry grants nothing.
+        let deny = format!("{plain} 0: user:a deny write\n");
+        assert!(!acl_grants_write(&deny));
     }
 
     #[test]
@@ -1706,6 +1791,7 @@ mod tests {
             r#"stat -f %u "$dir""#,
             r#"[ "$link" = /usr/local/bin/keylatch ]"#,
             r#"[ -L "$link" ] || exit 66"#,
+            r#"[ $((0$m & 022)) -eq 0 ] || exit 65"#,
         ] {
             assert!(text[8].contains(check), "{check}");
         }
@@ -1732,10 +1818,10 @@ mod tests {
             );
         }
         assert!(authorized_link_args(
-            Path::new("/Users/a b/Applications/Keylatch.app/Contents/MacOS/keylatch"),
+            Path::new("/Users/a/Applications/Keylatch.app/Contents/MacOS/keylatch"),
             link
         )
-        .is_ok());
+        .is_err());
     }
 
     #[cfg(unix)]
