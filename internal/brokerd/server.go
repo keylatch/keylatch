@@ -19,6 +19,7 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/runner"
@@ -44,6 +45,11 @@ type Config struct {
 	Audit audit.Emitter
 	// AuditHead reports the audit chain head.
 	AuditHead func() audit.Head
+	// AuditScan returns the log's events at or after since, oldest first, and
+	// AuditVerify checks its chain. Nil leaves audit.events and audit.verify
+	// unavailable.
+	AuditScan   func(since time.Time) ([]audit.Event, error)
+	AuditVerify func() (audit.ChainReport, error)
 	// Presence verifies human presence; nil means privileged requests are refused.
 	Presence PresenceMethod
 	// Identify pins the peer; nil uses the platform's kernel facility (pidfd and
@@ -77,6 +83,8 @@ type GatewayPartition struct {
 	Env       func(string) string
 	// TokenKey returns the key this partition's session tokens are authenticated with.
 	TokenKey func() ([]byte, error)
+	// Audit records the partition's events with its user's uid; nil records nothing.
+	Audit gateway.AuditSink
 }
 
 // Server is the system broker.
@@ -93,6 +101,8 @@ type Server struct {
 	parts map[uint32]*partition
 
 	denials denyLimiter
+	// audits bounds audit reads.
+	audits auditThrottle
 	// serviceConns counts the service-only connections being served.
 	serviceConns connSlots
 
@@ -111,11 +121,13 @@ type Server struct {
 }
 
 type partition struct {
-	uid        uint32
-	dir        string
-	env        func(string) string
-	store      *brokerstore.Store
-	policy     *PolicyStore
+	uid    uint32
+	dir    string
+	env    func(string) string
+	store  *brokerstore.Store
+	policy *PolicyStore
+	// audit records events with the partition user's uid.
+	audit      audit.Emitter
 	ctl        *control.Server
 	sessions   *partitionSessions
 	approvalMu sync.Mutex
@@ -136,6 +148,7 @@ func New(cfg Config) (*Server, error) {
 	case cfg.StateRoot == "":
 		return nil, errors.New("brokerd: a state directory is required")
 	}
+	cfg.Audit = daemonAudit{cfg.Audit}
 	if cfg.Identify == nil {
 		cfg.Identify = Identify
 	}
@@ -307,8 +320,10 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 	env := &partEnv{vals: map[string]string{"KEYLATCH_CONFIG_DIR": cfgDir}}
 	childEnv := []string{"KEYLATCH_CONFIG_DIR=" + cfgDir}
 	tokenKey := func() ([]byte, error) { return s.cfg.Keys.TokenKeyFor(uidString(uid)) }
+	aud := s.auditFor(uid)
+	sink, _ := aud.(gateway.AuditSink)
 	if s.cfg.Gateway != nil {
-		addr, err := s.cfg.Gateway(ctx, GatewayPartition{UID: uid, ConfigDir: cfgDir, Store: store, Env: env.lookup, TokenKey: tokenKey})
+		addr, err := s.cfg.Gateway(ctx, GatewayPartition{UID: uid, ConfigDir: cfgDir, Store: store, Env: env.lookup, TokenKey: tokenKey, Audit: sink})
 		if err != nil {
 			slog.Warn("gateway unavailable for partition", "uid", uid, "error", err)
 		} else {
@@ -316,13 +331,13 @@ func (s *Server) partition(ctx context.Context, uid uint32) (*partition, error) 
 			childEnv = append(childEnv, "KEYLATCH_GATEWAY_ADDR="+addr)
 		}
 	}
-	pol := &PolicyStore{Dir: cfgDir, Keys: s.cfg.Keys, Audit: s.cfg.Audit, Now: s.cfg.Now}
-	p := &partition{uid: uid, dir: dir, env: env.lookup, store: store, policy: pol}
-	p.sessions = s.newPartitionSessions(uid, store)
+	pol := &PolicyStore{Dir: cfgDir, Keys: s.cfg.Keys, Audit: aud, Now: s.cfg.Now}
+	p := &partition{uid: uid, dir: dir, env: env.lookup, store: store, policy: pol, audit: aud}
+	p.sessions = s.newPartitionSessions(uid, store, aud)
 	ctlCfg := control.Config{
 		Env:        env.lookup,
 		Binary:     s.cfg.Binary,
-		Audit:      s.cfg.Audit,
+		Audit:      aud,
 		Callers:    s.callers,
 		SigningKey: tokenKey,
 		ChildEnv:   childEnv,

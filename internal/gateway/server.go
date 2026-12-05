@@ -23,7 +23,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/budget"
 	"github.com/keylatch/keylatch/internal/gateway/route"
@@ -105,7 +104,7 @@ type ServerOptions struct {
 	// means DefaultStreamMaxDuration.
 	StreamMaxDuration time.Duration
 	SigningKey        []byte // 32-byte; unwrapped from the KEK-wrapped gateway signing key
-	AuditLogger       *audit.Logger
+	AuditLogger       AuditSink
 	NoAudit           bool // credential reads proceed with AuditLogger nil; set only for a gateway a human started
 	Mode              Mode
 	Env               llmcontext.Lookup

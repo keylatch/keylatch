@@ -306,7 +306,7 @@ func (b machineBackend) audit(ctx context.Context, outcome audit.Outcome, rec ma
 	extra["connection"], extra["action"] = c.Connection, c.Action
 	extra["caller_kind"] = string(callerkind.Machine)
 	extra["machine"], extra["serial"] = rec.Name, rec.Serial
-	return b.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionCall, Outcome: outcome, Extra: extra})
+	return b.s.auditFor(rec.Owner).Emit(ctx, audit.Event{Action: audit.ActionCall, Outcome: outcome, Extra: extra})
 }
 
 func baseURLOf(tmpl registry.ConnectionTemplate) (string, error) {

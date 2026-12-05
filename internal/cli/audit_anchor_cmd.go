@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/audit/salt"
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -42,13 +44,15 @@ beside it (audit.log.pruned); verify reports the sequence number the prune
 reached. A log that starts after seq 1 without a matching checkpoint fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if brokerStoreActive(llmcontext.DefaultLookup) {
+				return runBrokerVerify(c)
+			}
 			keys, err := auditKeysForRead("audit verify")
 			if err != nil {
 				return err
 			}
 			defer keys.zero()
 			auditPath := paths.Audit(os.Getenv)
-
 			report, err := audit.VerifyChain(auditPath, keys.seed, nil)
 			if err != nil {
 				return fmt.Errorf("audit verify: %w", err)
@@ -113,6 +117,26 @@ func readAnchorFile(path string) (audit.Head, error) {
 	return h, nil
 }
 
+// exportFromBroker collects the caller's own events in the range from the
+// broker. The broker answers with the newest events, up to its limit for one
+// request; a range that holds more is cut and the caller is told.
+func exportFromBroker(stderr io.Writer, opts audit.ExportOpts) ([]audit.ExportedEvent, error) {
+	events, truncated, err := brokerAuditEvents(brokerapi.MaxAuditEvents, opts.Since)
+	if err != nil {
+		return nil, err
+	}
+	if truncated || len(events) == brokerapi.MaxAuditEvents {
+		fmt.Fprintf(stderr, "audit export: the broker returns at most the newest %d events of a range; narrow --since to see earlier ones\n", brokerapi.MaxAuditEvents)
+	}
+	var out []audit.ExportedEvent
+	for _, e := range events {
+		if opts.Until.IsZero() || !e.Timestamp.After(opts.Until) {
+			out = append(out, audit.ExportedEvent{Event: e})
+		}
+	}
+	return out, nil
+}
+
 func newAuditExportCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "export",
@@ -143,14 +167,21 @@ first and nothing is written when it fails. Blocked in LLM sessions.`,
 				*dst = t
 			}
 
-			keys, err := auditKeysForRead("audit export")
-			if err != nil {
-				return err
-			}
-			defer keys.zero()
-			events, err := audit.Export(paths.Audit(os.Getenv), keys.seed, keys.dek, keys.older, opts)
-			if err != nil {
-				return fmt.Errorf("audit export: %w", err)
+			var events []audit.ExportedEvent
+			var err error
+			if brokerStoreActive(llmcontext.DefaultLookup) {
+				if events, err = exportFromBroker(c.ErrOrStderr(), opts); err != nil {
+					return err
+				}
+			} else {
+				keys, err := auditKeysForRead("audit export")
+				if err != nil {
+					return err
+				}
+				defer keys.zero()
+				if events, err = audit.Export(paths.Audit(os.Getenv), keys.seed, keys.dek, keys.older, opts); err != nil {
+					return fmt.Errorf("audit export: %w", err)
+				}
 			}
 
 			out := c.OutOrStdout()

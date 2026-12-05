@@ -46,6 +46,10 @@ func Gateway(logger *audit.Logger) func(context.Context, GatewayPartition) (stri
 		if err != nil {
 			return "", err
 		}
+		sink := p.Audit
+		if sink == nil && logger != nil {
+			sink = logger
+		}
 		srv, err := gateway.New(gateway.ServerOptions{
 			Bind:           addr,
 			SigningKey:     key,
@@ -53,7 +57,7 @@ func Gateway(logger *audit.Logger) func(context.Context, GatewayPartition) (stri
 			Env:            p.Env,
 			ApprovalsDir:   paths.ApprovalsDir(p.Env),
 			TokenStorePath: paths.GatewayTokens(p.Env),
-			AuditLogger:    logger,
+			AuditLogger:    sink,
 			Vault:          p.Store,
 			PolicyPath:     paths.Policy(p.Env),
 		})

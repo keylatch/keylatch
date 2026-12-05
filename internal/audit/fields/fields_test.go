@@ -140,3 +140,16 @@ func TestEgressSessionActionsKeepCountersAndHashEverythingElse(t *testing.T) {
 		t.Errorf("egress.policy redaction: %v", policy)
 	}
 }
+
+func TestRedactKeepsTheUIDOfEveryAction(t *testing.T) {
+	salt := []byte("0123456789abcdef0123456789abcdef")
+	for _, action := range fields.AllActions() {
+		out := fields.Redact(salt, action, map[string]any{fields.UIDKey: uint32(1000), "not_listed": "x"})
+		if out[fields.UIDKey] != uint32(1000) {
+			t.Errorf("%s: uid = %v", action, out[fields.UIDKey])
+		}
+		if out["not_listed"] == "x" {
+			t.Errorf("%s: an unlisted key passed through", action)
+		}
+	}
+}

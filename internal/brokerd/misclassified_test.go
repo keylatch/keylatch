@@ -244,6 +244,8 @@ func brokerOps() map[brokerapi.Op]opCase {
 		brokerapi.OpPolicyCheck:     {why: "verification state of the stored policy"},
 		brokerapi.OpPolicyExport:    {why: "the signed policy files, which the user's agents can read from the config anyway"},
 		brokerapi.OpAuditHead:       {why: "hash and count of the audit chain"},
+		brokerapi.OpAuditEvents:     {why: "only the caller's own events, filtered on the uid the daemon identified; TestAuditEventsReturnOnlyTheCallersOwn"},
+		brokerapi.OpAuditVerify:     {why: "a summary of the chain check with no event; TestAuditVerifyAnswersWithASummaryOnly"},
 		brokerapi.OpApprovalList:    {why: "pending approvals; deciding needs presence"},
 		brokerapi.OpServiceList:     {why: "units and drift, no capability and no value"},
 		brokerapi.OpServiceRelease:  {why: "needs the capability and an enrolled systemd unit cgroup; agents are refused"},
