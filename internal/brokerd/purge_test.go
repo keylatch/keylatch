@@ -26,12 +26,14 @@ type sim struct {
 	output map[string]string
 	// onRun runs a side effect for a command line.
 	onRun func(line string)
+	// attrs overrides the answer of `dscl . -read <record> <key>`, by "<record> <key>".
+	attrs map[string]string
 	// passwd is the line `getent passwd keylatch` prints.
 	passwd string
 }
 
 func newSim(things ...string) *sim {
-	s := &sim{things: map[string]bool{}, fail: map[string]error{}, output: map[string]string{},
+	s := &sim{things: map[string]bool{}, fail: map[string]error{}, output: map[string]string{}, attrs: map[string]string{},
 		passwd: "keylatch:x:999:988:Keylatch broker:/var/lib/keylatch:/usr/sbin/nologin"}
 	for _, t := range things {
 		s.things[t] = true
@@ -117,6 +119,9 @@ func (s *sim) answer(line string) ([]byte, error) {
 		if !s.has("dscl:" + f[3]) {
 			return nil, errAbsent
 		}
+		if len(f) > 4 {
+			return s.attribute(f[3], f[4]), nil
+		}
 	case strings.HasPrefix(line, "dscl . -delete "):
 		s.drop("dscl:" + f[3])
 	case strings.HasPrefix(line, "dscl . -list /Users"):
@@ -127,6 +132,22 @@ func (s *sim) answer(line string) ([]byte, error) {
 		s.drop("reg:" + strings.TrimSuffix(strings.TrimPrefix(line, "reg.exe delete "), " /f"))
 	}
 	return nil, nil
+}
+
+// attribute answers `dscl . -read record key`: the ids of the service range and
+// the descriptions the install gives, unless the test says otherwise.
+func (s *sim) attribute(record, key string) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v, ok := s.attrs[record+" "+key]; ok {
+		return []byte(v)
+	}
+	switch key {
+	case "RealName":
+		return []byte("RealName:\n Keylatch broker\n")
+	default:
+		return []byte(key + ": 300\n")
+	}
 }
 
 func mkfile(t *testing.T, root, rel string) {
@@ -425,5 +446,61 @@ func TestLinuxPurgeNeverDeletesAnAccountItDidNotMake(t *testing.T) {
 		assert.NotContains(t, strings.Join(s.calls, "\n"), "userdel", name)
 		assert.NotContains(t, strings.Join(s.calls, "\n"), "groupdel", name)
 		assert.True(t, s.has("passwd:keylatch"), name)
+	}
+}
+
+func svcPlist(account string) string {
+	return "<plist><dict><key>UserName</key>\n  <string>" + account + "</string></dict></plist>"
+}
+
+func TestMacPurgeDeletesAServiceAccountOnlyWhenItsIdAndPlistAgree(t *testing.T) {
+	in, s, root := macHost(t)
+	s.output["dscl . -list /Users"] = "root\n_keylatch\n_kl_svc_web\n_kl_svc_idrange\n_kl_svc_nameless\n_kl_svc_wrongname\n"
+	for _, n := range []string{"web", "idrange", "nameless", "wrongname"} {
+		s.things["dscl:/Users/_kl_svc_"+n] = true
+		s.things["dscl:/Groups/_kl_svc_"+n] = true
+	}
+	s.attrs["/Users/_kl_svc_idrange UniqueID"] = "UniqueID: 501\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, macServicePlistPath("", "web")), []byte(svcPlist("_kl_svc_web")), 0o644))
+	for _, n := range []string{"idrange", "wrongname"} {
+		path := filepath.Join(root, macServicePlistPath("", n))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		account := "_kl_svc_" + n
+		if n == "wrongname" {
+			account = "someone_else"
+		}
+		require.NoError(t, os.WriteFile(path, []byte(svcPlist(account)), 0o644))
+	}
+	mkfile(t, root, "Library/LaunchDaemons/dev.keylatch.svc.orphan.plist")
+
+	left, err := in.Leftovers(context.Background())
+	require.NoError(t, err)
+	assert.Contains(t, left, Leftover{"service account", "_kl_svc_web"})
+	assert.NotContains(t, left, Leftover{"service account", "_kl_svc_idrange"}, "not ours: not a leftover")
+	assert.Contains(t, left, Leftover{"property list", "/Library/LaunchDaemons/dev.keylatch.svc.orphan.plist"})
+
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "service account", "_kl_svc_web"))
+	for _, n := range []string{"_kl_svc_idrange", "_kl_svc_nameless", "_kl_svc_wrongname"} {
+		assert.Equal(t, PurgeKept, statusOf(res, "service account", n), n)
+		assert.True(t, s.has("dscl:/Users/"+n), "%s is never deleted", n)
+	}
+	assert.False(t, s.has("dscl:/Users/_kl_svc_web"))
+	assert.NoFileExists(t, filepath.Join(root, "Library/LaunchDaemons/dev.keylatch.svc.orphan.plist"))
+}
+
+func TestMacPurgeNeverDeletesAKeylatchAccountItDidNotMake(t *testing.T) {
+	for name, attrs := range map[string]map[string]string{
+		"an id outside the range": {"/Users/_keylatch UniqueID": "UniqueID: 501\n"},
+		"another description":     {"/Users/_keylatch RealName": "RealName:\n Somebody\n"},
+	} {
+		in, s, _ := macHost(t)
+		s.attrs = attrs
+		res, err := in.Purge(context.Background())
+		require.NoError(t, err, name)
+		assert.Equal(t, PurgeKept, statusOf(res, "account", MacAccount), name)
+		assert.True(t, s.has("dscl:/Users/_keylatch"), name)
+		assert.NotContains(t, strings.Join(s.calls, "\n"), "dscl . -delete /Users/_keylatch", name)
 	}
 }

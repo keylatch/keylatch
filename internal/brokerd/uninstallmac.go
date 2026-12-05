@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -217,6 +219,84 @@ func macServiceNames(ctx context.Context, run Runner) ([]string, error) {
 	return names, nil
 }
 
+var macUserNameKey = regexp.MustCompile(`<key>UserName</key>\s*<string>([^<]*)</string>`)
+
+// macAttr reads one attribute of a directory record: the number after "Key:".
+func macNumber(ctx context.Context, run Runner, record, key string) (uint32, bool) {
+	out, err := run.Run(ctx, nil, macDscl, ".", "-read", record, key)
+	if err != nil {
+		return 0, false
+	}
+	_, v, _ := strings.Cut(strings.TrimSpace(string(out)), ":")
+	n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32)
+	return uint32(n), err == nil
+}
+
+// macServiceCheck says why a `_kl_svc_` account is not one the broker's CLI made,
+// or "" when it is: its id is in the range service accounts are given, and the
+// property list of its label names it as the user the job runs as. A name alone
+// proves nothing.
+func macServiceCheck(ctx context.Context, run Runner, root, name string) string {
+	account := MacServiceAccount(name)
+	uid, ok := macNumber(ctx, run, "/Users/"+account, "UniqueID")
+	if !ok || !macServiceUID(uid) {
+		return fmt.Sprintf("its id is not in the service range %d to %d", macFirstSvcID, macLastSvcID)
+	}
+	body, err := os.ReadFile(macServicePlistPath(root, name)) //nolint:gosec // G304: a path under the installer's root
+	if err != nil {
+		return "no property list of " + MacServiceLabel(name) + " names it"
+	}
+	if m := macUserNameKey.FindSubmatch(body); m == nil || string(m[1]) != account {
+		return "the property list of " + MacServiceLabel(name) + " does not name it as UserName"
+	}
+	return ""
+}
+
+// macBrokerAccount is the _keylatch user or group and whether it is the one the
+// install made: an id in the service range and the description the install gives
+// it. Anything else is another account of the same name and is never deleted.
+type macBrokerAccount struct {
+	kind, record, idKey string
+	present, ours       bool
+	reason              string
+}
+
+func (in *MacInstaller) brokerAccounts(ctx context.Context) []macBrokerAccount {
+	out := []macBrokerAccount{{kind: "account", record: "/Users/", idKey: "UniqueID"}, {kind: "group", record: "/Groups/", idKey: "PrimaryGroupID"}}
+	for i := range out {
+		a := &out[i]
+		if !in.has(ctx, macDscl, ".", "-read", a.record+MacAccount) {
+			continue
+		}
+		a.present = true
+		name, _ := in.Run.Run(ctx, nil, macDscl, ".", "-read", a.record+MacAccount, "RealName")
+		switch id, ok := macNumber(ctx, in.Run, a.record+MacAccount, a.idKey); {
+		case !ok || !macServiceUID(id):
+			a.reason = fmt.Sprintf("its id is not in the service range %d to %d", macFirstSvcID, macLastSvcID)
+		case !strings.Contains(string(name), "Keylatch broker"):
+			a.reason = "its description is not the one the install gives it"
+		default:
+			a.ours = true
+		}
+	}
+	return out
+}
+
+// macOrphanPlists are the property lists of enrolled services in LaunchDaemons.
+func (in *MacInstaller) macServicePlists() []string {
+	entries, err := os.ReadDir(in.path(macLaunchDaemonsDir))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), macServiceLabelPrefix) && strings.HasSuffix(e.Name(), ".plist") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
 func (in *MacInstaller) has(ctx context.Context, name string, args ...string) bool {
 	_, err := in.Run.Run(ctx, nil, name, args...)
 	return err == nil
@@ -240,8 +320,8 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 			out = append(out, Leftover{"socket", s})
 		}
 	}
-	for _, a := range []struct{ kind, record, key string }{{"account", "/Users/", "UniqueID"}, {"group", "/Groups/", "PrimaryGroupID"}} {
-		if in.has(ctx, macDscl, ".", "-read", a.record+MacAccount, a.key) {
+	for _, a := range in.brokerAccounts(ctx) {
+		if a.present && a.ours {
 			out = append(out, Leftover{a.kind, MacAccount})
 		}
 	}
@@ -250,7 +330,12 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 		return out, err
 	}
 	for _, n := range names {
-		out = append(out, Leftover{"service account", MacServiceAccount(n)})
+		if macServiceCheck(ctx, in.Run, in.Root, n) == "" {
+			out = append(out, Leftover{"service account", MacServiceAccount(n)})
+		}
+	}
+	for _, f := range in.macServicePlists() {
+		out = append(out, Leftover{"property list", "/" + filepath.Join(macLaunchDaemonsDir, f)})
 	}
 	if present(in.path(macStateDir)) {
 		out = append(out, Leftover{"state", "/" + macStateDir})
@@ -274,6 +359,7 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 		return PurgeResult{}, ErrPurgeNotPrivileged
 	}
 	p := &purger{out: in.Out}
+	accounts := in.brokerAccounts(ctx)
 	for _, j := range macJobs {
 		if !in.has(ctx, macLaunchctl, "print", "system/"+j.label) {
 			p.record(j.kind, j.label, PurgeMissing, "", nil)
@@ -304,7 +390,19 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 		p.record("service account", "listing", "", "", err)
 	}
 	for _, n := range names {
+		if why := macServiceCheck(ctx, in.Run, in.Root, n); why != "" {
+			p.record("service account", MacServiceAccount(n), PurgeKept, "not removed: "+why, nil)
+			continue
+		}
 		p.record("service account", MacServiceAccount(n), PurgeRemoved, "with its job and property list", removeMacService(ctx, in.Run, in.Root, n))
+	}
+	// A property list left without its account is a job definition of ours all the same.
+	for _, f := range in.macServicePlists() {
+		label := strings.TrimSuffix(f, ".plist")
+		if in.has(ctx, macLaunchctl, "print", "system/"+label) {
+			_, _ = in.Run.Run(ctx, nil, macLaunchctl, "bootout", "system/"+label)
+		}
+		p.remove("property list", filepath.Join(in.path(macLaunchDaemonsDir), f), "/"+filepath.Join(macLaunchDaemonsDir, f))
 	}
 	p.remove("state", in.path(macStateDir), "/"+macStateDir)
 	if in.has(ctx, macSecurity, "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain) {
@@ -313,13 +411,16 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 	} else {
 		p.record("keychain item", macKeychainRootService, PurgeMissing, "", nil)
 	}
-	for _, a := range []struct{ kind, record string }{{"account", "/Users/"}, {"group", "/Groups/"}} {
-		if !in.has(ctx, macDscl, ".", "-read", a.record+MacAccount) {
+	for _, a := range accounts {
+		switch {
+		case !a.present:
 			p.record(a.kind, MacAccount, PurgeMissing, "", nil)
-			continue
+		case !a.ours:
+			p.record(a.kind, MacAccount, PurgeKept, "not removed: "+a.reason, nil)
+		default:
+			_, err := in.Run.Run(ctx, nil, macDscl, ".", "-delete", a.record+MacAccount)
+			p.record(a.kind, MacAccount, PurgeRemoved, "", err)
 		}
-		_, err := in.Run.Run(ctx, nil, macDscl, ".", "-delete", a.record+MacAccount)
-		p.record(a.kind, MacAccount, PurgeRemoved, "", err)
 	}
 	return p.finish(in.Leftovers(ctx))
 }
