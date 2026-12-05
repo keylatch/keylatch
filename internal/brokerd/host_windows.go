@@ -35,6 +35,36 @@ func (windowsHost) Binary(name string) (string, error) {
 	return p, nil
 }
 
+func (windowsHost) Executable() (string, error) { return os.Executable() }
+
+func (windowsHost) ProgramDir() (string, error) { return ProgramFilesKeylatch() }
+
+func (windowsHost) SecurePath(path string) error { return SecureProgramPath(path) }
+
+// SetServiceImage points a service at exe and its arguments, leaving the rest of
+// its configuration as it is.
+func (windowsHost) SetServiceImage(name, exe string, args []string) error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = m.Disconnect() }()
+	s, err := m.OpenService(name)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	cmd := windows.EscapeArg(exe)
+	for _, a := range args {
+		cmd += " " + windows.EscapeArg(a)
+	}
+	p, err := windows.UTF16PtrFromString(cmd)
+	if err != nil {
+		return err
+	}
+	return windows.ChangeServiceConfig(s.Handle, windows.SERVICE_NO_CHANGE, windows.SERVICE_NO_CHANGE, windows.SERVICE_NO_CHANGE, p, nil, nil, nil, nil, nil, nil)
+}
+
 // SecureDir creates path and replaces its DACL with sddl, protected so nothing
 // is inherited from ProgramData.
 func (windowsHost) SecureDir(path, sddl string) error {

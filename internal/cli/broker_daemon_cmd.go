@@ -124,6 +124,13 @@ from an elevated prompt. Privileged requests then ask for your account password
 on the secure desktop, or a Windows Hello gesture once an administrator has run
 'keylatch setup broker'.
 
+On macOS and Windows, when the running keylatch is not already in the system
+location (a Homebrew or Scoop install, which your account owns), it first copies
+keylatch and the keylatchd beside it there, owned by root or the Administrators
+and closed to other writers: /usr/local/libexec/keylatch (and /usr/local/bin) on
+macOS, Keylatch under Program Files on Windows. The service runs those copies.
+Linux runs the programs the package put in /usr/bin and copies nothing.
+
 Run it once. It never replaces an existing device root. After installing, run
 'keylatch broker adopt' to move your secrets into the broker.`,
 		Args: cobra.NoArgs,

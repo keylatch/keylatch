@@ -48,6 +48,7 @@ const (
 	// helper's property list, where the socket's group has to be a number.
 	macBrokerGIDToken = "@BROKER_GID@"
 	macLibexec        = "usr/local/libexec/keylatch"
+	macBinDir         = "usr/local/bin"
 	macStateDir       = "var/db/keylatch"
 	macFirstSvcID     = 300
 	macLastSvcID      = 399
@@ -73,6 +74,15 @@ type MacInstaller struct {
 	// RootStore keeps the device root; it receives the daemon path and the
 	// ownership hook.
 	RootStore func(stateDir, daemon string, own func(string) error) keys.RootStore
+	// Self returns the path of the running keylatch. When it is not already the
+	// system copy, Install copies it and the keylatchd beside it into the system
+	// location. Nil copies nothing.
+	Self func() (string, error)
+	// SystemOwn gives a copied program to root and sets mode 0755; nil is the real
+	// thing, and tests run unprivileged.
+	SystemOwn func(path string) error
+
+	copyWrite func(f *os.File, data []byte) error
 }
 
 func (in *MacInstaller) path(rel string) string { return filepath.Join(in.Root, rel) }
@@ -88,6 +98,9 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	run := func(name string, args ...string) ([]byte, error) {
 		res.Commands = append(res.Commands, strings.Join(append([]string{name}, args...), " "))
 		return in.Run.Run(ctx, nil, name, args...)
+	}
+	if err := in.installPrograms(); err != nil {
+		return res, err
 	}
 	daemon := in.path(macLibexec + "/keylatchd")
 	if info, err := os.Stat(daemon); err != nil || info.IsDir() {

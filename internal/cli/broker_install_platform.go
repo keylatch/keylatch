@@ -39,7 +39,7 @@ func ownByBroker(path string) error {
 }
 
 func installMac(ctx context.Context, out io.Writer) (brokerd.InstallResult, error) {
-	in := &brokerd.MacInstaller{Root: "/", Files: macospkg.Files, Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out, Own: ownByBroker}
+	in := &brokerd.MacInstaller{Root: "/", Files: macospkg.Files, Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out, Own: ownByBroker, Self: os.Executable}
 	return in.Install(ctx)
 }
 
