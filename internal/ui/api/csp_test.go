@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/ui"
+	"github.com/keylatch/keylatch/internal/ui/session"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,9 +42,10 @@ func TestCSP_AllRoutesHaveSecurityHeaders(t *testing.T) {
 	bootstrapReq := httptest.NewRequest(http.MethodGet, path, nil)
 	bootstrapRec := httptest.NewRecorder()
 	srv.TestServeHTTP(bootstrapRec, bootstrapReq)
-	require.Equal(t, http.StatusSeeOther, bootstrapRec.Code)
+	require.Equal(t, http.StatusOK, bootstrapRec.Code)
 	sessionCookie := findCookieByName(bootstrapRec, "kl_session")
 	require.NotNil(t, sessionCookie)
+	proof := bootstrapProof(t, bootstrapRec)
 
 	routes := []string{"/", "/api/status"}
 	for _, route := range routes {
@@ -52,6 +55,7 @@ func TestCSP_AllRoutesHaveSecurityHeaders(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, route, nil)
 			if route != "/" {
 				req.AddCookie(sessionCookie)
+				req.Header.Set(session.ProofHeader, proof)
 			}
 			rec := httptest.NewRecorder()
 			srv.TestServeHTTP(rec, req)
@@ -83,6 +87,14 @@ func TestCSP_NoCaching(t *testing.T) {
 	srv.TestServeHTTP(rec, req)
 
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+}
+
+// bootstrapProof reads the session proof from the page the browser bootstrap returns.
+func bootstrapProof(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	m := regexp.MustCompile(`<meta name="keylatch-proof" content="([0-9a-f]{64})">`).FindStringSubmatch(rec.Body.String())
+	require.NotNil(t, m, "the bootstrap page must carry the proof")
+	return m[1]
 }
 
 func findCookieByName(rec *httptest.ResponseRecorder, name string) *http.Cookie {

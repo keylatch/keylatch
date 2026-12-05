@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -35,10 +36,11 @@ type uiSession struct {
 	base   string
 	client *http.Client
 	csrf   string
+	proof  string
 }
 
-// signIn follows the one-time sign-in address and fetches the CSRF token, as
-// the app does.
+// signIn follows the one-time sign-in address, keeps the session proof its page
+// carries and fetches the CSRF token, as the app does.
 func signIn(t *testing.T, bootstrap string) *uiSession {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
@@ -51,9 +53,15 @@ func signIn(t *testing.T, bootstrap string) *uiSession {
 	} else {
 		t.Fatalf("the sign-in address %q is not a bootstrap address", bootstrap)
 	}
-	if body, status := s.do(http.MethodGet, bootstrap, nil); status != http.StatusOK {
-		t.Fatalf("sign in: status %d: %s", status, body)
+	page, status := s.do(http.MethodGet, bootstrap, nil)
+	if status != http.StatusOK {
+		t.Fatalf("sign in: status %d: %s", status, page)
 	}
+	m := regexp.MustCompile(`<meta name="keylatch-proof" content="([0-9a-f]+)">`).FindSubmatch(page)
+	if m == nil {
+		t.Fatalf("sign in: the page carries no session proof: %s", page)
+	}
+	s.proof = string(m[1])
 	body, status := s.do(http.MethodGet, s.base+"/api/csrf", nil)
 	if status != http.StatusOK {
 		t.Fatalf("csrf: status %d: %s", status, body)
@@ -87,6 +95,9 @@ func (s *uiSession) do(method, url string, payload any) ([]byte, int) {
 	}
 	if method != http.MethodGet {
 		req.Header.Set("X-CSRF-Token", s.csrf)
+	}
+	if s.proof != "" {
+		req.Header.Set("X-Keylatch-Proof", s.proof)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {

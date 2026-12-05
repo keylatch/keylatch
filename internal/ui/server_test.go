@@ -86,10 +86,10 @@ func TestServer_BootstrapHandler(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
 
-	assert.Equal(t, http.StatusSeeOther, rec.Code, "bootstrap should redirect with 303")
-	// Token must not appear in redirect Location
-	location := rec.Header().Get("Location")
-	assert.NotContains(t, location, "b=", "token must not appear in redirect URL")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, rec.Header().Get("Location"), "the bootstrap must not redirect to a URL")
+	assert.Contains(t, rec.Body.String(), `<script src="/__bootstrap.js">`)
+	assert.Len(t, proofFrom(t, rec), 64)
 }
 
 func TestServer_BootstrapConsumedOnce(t *testing.T) {
@@ -103,7 +103,7 @@ func TestServer_BootstrapConsumedOnce(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
-	assert.Equal(t, http.StatusSeeOther, rec.Code)
+	assert.Equal(t, http.StatusOK, rec.Code)
 
 	// Second attempt must fail
 	req2 := httptest.NewRequest(http.MethodGet, path, nil)
@@ -134,11 +134,8 @@ func TestMetricsEndpoint(t *testing.T) {
 
 	bootstrap := httptest.NewRecorder()
 	srv.TestServeHTTP(bootstrap, httptest.NewRequest(http.MethodGet, srv.BootstrapURL()[len("http://127.0.0.1:0"):], nil))
-	require.Equal(t, http.StatusSeeOther, bootstrap.Code)
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
-	for _, c := range bootstrap.Result().Cookies() {
-		req.AddCookie(c)
-	}
+	signInFrom(t, bootstrap).attach(req)
 	rec = httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -158,14 +155,11 @@ func TestServer_StatusEndpoint_WithSession(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
-	require.Equal(t, http.StatusSeeOther, rec.Code)
+	signed := signInFrom(t, rec)
 
-	sessionCookie := findCookie(rec, "kl_session")
-	require.NotNil(t, sessionCookie)
-
-	// Now access /api/status with session cookie
+	// Now access /api/status with the session cookie and proof
 	req2 := httptest.NewRequest(http.MethodGet, "/api/status", nil)
-	req2.AddCookie(sessionCookie)
+	signed.attach(req2)
 	rec2 := httptest.NewRecorder()
 	srv.TestServeHTTP(rec2, req2)
 	assert.Equal(t, http.StatusOK, rec2.Code)
@@ -194,26 +188,22 @@ func TestServer_LLMScope_WritesReturn404(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
-	require.Equal(t, http.StatusSeeOther, rec.Code)
-	sessionCookie := findCookie(rec, "kl_session")
+	signed := signInFrom(t, rec)
 
 	// POST /api/connections must return 404 (not 403) in LLM scope
 	req2 := httptest.NewRequest(http.MethodPost, "/api/connections", nil)
-	req2.AddCookie(sessionCookie)
+	signed.attach(req2)
 	rec2 := httptest.NewRecorder()
 	srv.TestServeHTTP(rec2, req2)
 	assert.Equal(t, http.StatusNotFound, rec2.Code)
 }
 
-func bootstrapSession(t *testing.T, srv *ui.Server) *http.Cookie {
+func bootstrapSession(t *testing.T, srv *ui.Server) signedIn {
 	t.Helper()
 	path := srv.BootstrapURL()[len("http://127.0.0.1:0"):]
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-	require.Equal(t, http.StatusSeeOther, rec.Code)
-	c := findCookie(rec, "kl_session")
-	require.NotNil(t, c)
-	return c
+	return signInFrom(t, rec)
 }
 
 func TestServer_Settings_PersistWithoutInjectedStore(t *testing.T) {
@@ -223,7 +213,7 @@ func TestServer_Settings_PersistWithoutInjectedStore(t *testing.T) {
 	session := bootstrapSession(t, srv)
 
 	put := httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"approval_ttl_seconds":120}`))
-	put.AddCookie(session)
+	session.attach(put)
 	put.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 	put.Header.Set("X-CSRF-Token", "synthetic-csrf")
 	putRec := httptest.NewRecorder()
@@ -231,7 +221,7 @@ func TestServer_Settings_PersistWithoutInjectedStore(t *testing.T) {
 	require.Equal(t, http.StatusOK, putRec.Code)
 
 	get := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
-	get.AddCookie(session)
+	session.attach(get)
 	getRec := httptest.NewRecorder()
 	srv.TestServeHTTP(getRec, get)
 	require.Equal(t, http.StatusOK, getRec.Code)
@@ -247,7 +237,7 @@ func TestServer_StatusOnlyScope_SettingsReturn404(t *testing.T) {
 	session := bootstrapSession(t, srv)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)
-	req.AddCookie(session)
+	session.attach(req)
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
 	assert.Equal(t, http.StatusNotFound, rec.Code)

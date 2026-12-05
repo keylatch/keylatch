@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApprovalCard } from '../components/ApprovalCard'
 import type { Approval } from '../lib/types'
 import { api, DEV_MOCK } from '../lib/api'
+import { watchEvents } from '../lib/eventStream'
 import { errorMessage } from '../lib/errors'
 import { Loading, ErrorState, EmptyState } from '../components/state'
 import { scopeAtLeast } from '../lib/scope'
@@ -58,27 +59,24 @@ export function ApprovalInbox() {
 
   useEffect(() => {
     mounted.current = true
-    let events: EventSource | undefined
+    let stopEvents: (() => void) | undefined
     let poll: ReturnType<typeof setInterval> | undefined
     const startPolling = () => {
       if (!poll) poll = setInterval(() => { void fetchApprovals() }, 5000)
     }
     if (!DEV_MOCK) {
-      try {
-        events = new EventSource('/api/approvals/stream')
-        events.addEventListener('approval', () => { void fetchApprovals() })
-        events.onopen = () => {
+      stopEvents = watchEvents('/api/approvals/stream', 'approval', {
+        onEvent: () => { void fetchApprovals() },
+        onOpen: () => {
           setConnected(true)
           clearInterval(poll)
           poll = undefined
-        }
-        events.onerror = () => {
+        },
+        onError: () => {
           setConnected(false)
           startPolling()
-        }
-      } catch {
-        startPolling()
-      }
+        },
+      })
     } else {
       startPolling()
     }
@@ -86,7 +84,7 @@ export function ApprovalInbox() {
     return () => {
       mounted.current = false
       generation.current++
-      events?.close()
+      stopEvents?.()
       clearInterval(poll)
       for (const controller of deciding.current.values()) controller.abort()
     }

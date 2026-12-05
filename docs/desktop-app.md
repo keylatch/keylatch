@@ -80,7 +80,7 @@ The tray menu shows the broker, the gateway and the last error. The error clears
 
 ## Desktop sign-in
 
-The shell first loads a credential-free `/__bootstrap` page from the sidecar's exact HTTP loopback origin. After that page finishes loading, it requests a single-use token over authenticated local IPC and posts the token in a JSON body. The server sets the HttpOnly session cookie and returns HTTP 204; the WebView then opens `/`. Tokens are absent from the navigation URL and sidecar ready message.
+The shell first loads a credential-free `/__bootstrap` page from the sidecar's exact HTTP loopback origin. After that page finishes loading, it requests a single-use token over authenticated local IPC and posts the token in a JSON body. The server sets the HttpOnly session cookie and answers with the session proof; the page keeps the proof in `sessionStorage`, where only that origin can read it, and then opens `/`. The web client sends the proof in the `X-Keylatch-Proof` header with every request, and the native approval poller sends the proof from its own exchange. Tokens are absent from the navigation URL and sidecar ready message.
 
 Both platforms use an AF_UNIX socket for IPC. The shell sends the IPC authentication key through an inherited pipe: a dedicated file descriptor on Unix and child stdin on Windows. The Windows key is never passed through an environment variable.
 

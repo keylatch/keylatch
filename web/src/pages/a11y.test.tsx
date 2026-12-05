@@ -18,12 +18,8 @@ import { Settings } from './Settings'
 import { Diagnostics } from './Diagnostics'
 import { FirstRun } from './wizard/FirstRun'
 
-class FakeEventSource {
-  onopen: (() => void) | null = null
-  onerror: (() => void) | null = null
-  addEventListener() {}
-  close() {}
-}
+// The approval inbox would open its event stream; these tests read the page, not the stream.
+vi.mock('@/lib/eventStream', () => ({ watchEvents: () => () => {} }))
 
 const session: Session = { scope: 'token-minting', demo: false }
 
@@ -39,7 +35,6 @@ function inShell(page: ReactElement, route = '/') {
 
 beforeEach(() => {
   serveApi()
-  vi.stubGlobal('EventSource', FakeEventSource)
 })
 afterEach(() => {
   cleanup()

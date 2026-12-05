@@ -6,6 +6,8 @@
 //   3. complete_bootstrap posts a fresh token after the trusted page has loaded.
 //
 // The shell never reads the resulting session cookie (HttpOnly; SameSite=Strict).
+// The exchange also answers with the session proof, which the page keeps in
+// sessionStorage and the web client sends on every request.
 // The token is single-use (60 s TTL), never cached between calls.
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -47,6 +49,9 @@ fn bootstrap_script(url: &Url, token: &str) -> Result<String, String> {
                 body: JSON.stringify({{token: {token}}}), signal: controller.signal
             }});
             if (!response.ok) throw new Error('bootstrap refused');
+            const {{ proof }} = await response.json();
+            if (typeof proof !== 'string' || !/^[0-9a-f]{{64}}$/.test(proof)) throw new Error('no session proof');
+            sessionStorage.setItem('keylatch.proof', proof);
             window.location.replace('/');
         }} catch (_) {{
             document.body.textContent = 'Could not sign in to Keylatch. Restart the app to try again.';
@@ -199,6 +204,11 @@ mod tests {
         assert!(script.contains("window.location.href !== \"http://127.0.0.1:7890/__bootstrap\""));
         assert!(script.contains("method: 'POST'"));
         assert!(script.contains("redirect: 'error'"));
+        assert!(script.contains("sessionStorage.setItem('keylatch.proof', proof)"));
+        assert!(
+            script.find("sessionStorage.setItem").unwrap()
+                < script.find("window.location.replace('/')").unwrap()
+        );
         assert!(!script.contains("__kl_bootstrap_token"));
     }
 

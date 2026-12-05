@@ -26,7 +26,7 @@ func marker() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, gatewayMarker) })
 }
 
-func gatewayServer(t *testing.T, scope ui.UISessionScope, demo bool) (*ui.Server, *http.Cookie) {
+func gatewayServer(t *testing.T, scope ui.UISessionScope, demo bool) (*ui.Server, signedIn) {
 	t.Helper()
 	opts := defaultOpts(t)
 	opts.Scope, opts.Demo = scope, demo
@@ -36,9 +36,9 @@ func gatewayServer(t *testing.T, scope ui.UISessionScope, demo bool) (*ui.Server
 	return srv, bootstrapSession(t, srv)
 }
 
-func call(srv *ui.Server, session *http.Cookie, method, path string, csrf bool) *httptest.ResponseRecorder {
+func call(srv *ui.Server, session signedIn, method, path string, csrf bool) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader("{}"))
-	req.AddCookie(session)
+	session.attach(req)
 	if csrf {
 		req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 		req.Header.Set("X-CSRF-Token", "synthetic-csrf")
