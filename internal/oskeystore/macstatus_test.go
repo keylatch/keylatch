@@ -147,7 +147,7 @@ func TestPasswordPromptLabel(t *testing.T) {
 }
 
 func TestDocsGiveTheSameVaultIdentitySSHAdvice(t *testing.T) {
-	for _, doc := range []string{"backends/keychain.md", "backends/file.md", "security/threat-model.md"} {
+	for _, doc := range []string{"vaults/os-keychain.md", "backup.md", "security/threat-model.md"} {
 		b, err := os.ReadFile("../../docs/" + doc)
 		if err != nil {
 			t.Fatal(err)

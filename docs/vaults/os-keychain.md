@@ -48,7 +48,7 @@ The access list of an item is tied to the code signature of the program that cre
 
 To answer all the prompts in one go, run `keylatch doctor --fix` from Terminal on the Mac. It re-creates every item this binary cannot read without a prompt, so the access list trusts the running binary. Each item can still show one prompt while it is being moved.
 
-The prompts need the macOS login session. Over SSH they cannot appear, so opening the vault fails at once with a message that says what to do: run it at the Mac, or there switch the vault key to a passphrase with `keylatch config keys rotate --to passphrase`.
+The prompts need the macOS login session. Over SSH they cannot appear, so opening the vault fails at once with a message that says what to do: run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`.
 
 A background read after an upgrade, such as the gateway opening the vault, may show one macOS "allow access" dialog. If nobody answers, each keychain step gives up after 60 seconds, and each `keylatch doctor` keychain check after 5 seconds, which is then reported as skipped. Keylatch's own checks never show a dialog.
 
@@ -58,7 +58,7 @@ The exfiltration guard denies an agent's direct reads of the store: `security fi
 
 ## Legacy macOS keychain database
 
-Older releases could keep secrets in a dedicated keychain database, `~/.keylatch/keylatch.keychain-db`. The OS keychain vault keeps each secret as its own OS keychain item and does not read that file. While the file exists, `keylatch setup vault keychain` and any command that opens the vault stop with a message that names it, and `keylatch doctor` warns under `keychain.legacy_db`.
+The OS keychain vault keeps each secret as its own OS keychain item and does not read a dedicated keychain database. If the file `~/.keylatch/keylatch.keychain-db` exists, `keylatch setup vault keychain` and any command that opens the vault stop with a message that names it, and `keylatch doctor` warns under `keychain.legacy_db`.
 
 Nothing is deleted for you. To move off it:
 

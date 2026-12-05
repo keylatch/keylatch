@@ -129,6 +129,8 @@ is kept and reported as `kept vault identity item <account>` with the next step.
 
 - If you kept a copy of the identity, put it back in the item for that account,
   then run `keylatch doctor`.
+- Over SSH the keychain prompts cannot appear and reading the identity fails at
+  once: run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`.
 - If the vault keyring is also wrapped under a passphrase,
   `keylatch config keys rotate` needs a working key to start from and cannot
   help without one.
