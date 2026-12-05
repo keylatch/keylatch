@@ -145,7 +145,12 @@ docker inspect --format '{{.State.Health.Status}}' keylatch   # docker run path
 
 It prints `starting`, `healthy` or `unhealthy`. `docker compose ps` shows the same state in its status column.
 
-The check is `keylatch health`, written in exec form (`["/keylatch", "health"]`) because the image is distroless and has no shell, so a shell one-liner such as `curl ... || exit 1` cannot run in it. The command prints a short summary, never a credential value, and exits 0 when keylatch's state in the container is readable and 1 when it is not. The gateway is the container's main process, so a gateway that stops takes the container with it and `restart: unless-stopped` starts it again. The image sets the timings: a check every 2 seconds while the container starts, every 10 seconds after that, and unhealthy after three failures in a row. To see what the check prints and what the gateway is doing:
+The check is `keylatch health`, written in exec form (`["/keylatch", "health"]`) because the image is distroless and has no shell, so a shell one-liner such as `curl ... || exit 1` cannot run in it. It is a readiness probe only: it sends no token, reads no secret and prints no credential value. It exits 0 (healthy) when all of these hold, and 1 (unhealthy) otherwise:
+
+- the config file and the keyring exist and are readable, so a container that was not set up is unhealthy;
+- the gateway answers `GET /health` with a 2xx status at its listen address (`KEYLATCH_GATEWAY_LISTEN` in the recipe), within 3 seconds.
+
+The call comes from the container's own address, so `KEYLATCH_GATEWAY_ALLOW_SOURCE` must include it; the recipe's `172.30.0.0/24` does. The image sets the timings: a check every 2 seconds while the container starts, every 10 seconds after that, and unhealthy after three failures in a row. To see what the check prints and what the gateway is doing:
 
 ```bash
 docker compose exec keylatch /keylatch health
@@ -231,7 +236,9 @@ Every problem below names the next command to run.
 | The log says `the file does not exist`, `not a regular file`, `lets a group or other user write it` or `owned by uid` | A secret file has the wrong owner or mode | `sudo chown 65532:65532 secrets/* && sudo chmod 0400 secrets/*` |
 | The log says `headless login needs all three secret files` | One of the three Bitwarden files is not mounted | `docker compose config` (check the `KEYLATCH_BW_*_FILE` lines and the `secrets` list) |
 | The log says `bw unlock refused the master password` | The master password file holds the wrong value | Rewrite `secrets/bw_password` as in step 1, then `docker compose restart keylatch` |
-| Status is `unhealthy` | `keylatch health` found unreadable state | `docker compose exec keylatch /keylatch health` |
+| Status is `unhealthy` | The state is missing or unreadable, or the gateway does not answer `/health` | `docker compose exec keylatch /keylatch health` prints which one |
+| `health` prints `config: not present (not set up)` | The one-off setup did not run against this state volume | `docker compose run --rm keylatch setup --headless --backend bw` |
+| `health` prints `gateway: answered 403` | `KEYLATCH_GATEWAY_ALLOW_SOURCE` does not include the container's own address | Set it to a range that includes `172.30.0.2`, then `docker compose up -d --wait` |
 | `docker inspect` prints an error about `Health` | The image has no health check (a locally built image) | `docker image inspect --format '{{json .Config.Healthcheck}}' ghcr.io/keylatch/keylatch:$KEYLATCH_VERSION` |
 | `Address already in use` from `docker compose run` | The gateway already holds the fixed address | `docker compose exec -it keylatch /keylatch connection add openrouter`, then `docker compose restart keylatch` |
 | A connection you added is not served | The gateway reads its connections at start | `docker compose restart keylatch` |

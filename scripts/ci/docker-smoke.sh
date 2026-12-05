@@ -195,8 +195,6 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [[ "$health" == healthy ]] || fail "the container did not report healthy (last status: ${health:-none})"
-dc logs keylatch 2>/dev/null | grep -q 'gateway: listening on 172.30.0.2:7878' ||
-  fail "the gateway is healthy but not listening"
 
 log "issuing a session token through docker exec -it"
 token_out="$(python3 "$SMOKE_DIR/pty_yes.py" docker compose -p "$PROJECT" \
