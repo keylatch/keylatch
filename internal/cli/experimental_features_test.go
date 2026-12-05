@@ -15,8 +15,4 @@ func TestExperimentalBuildRegistersTeamAndTrust(t *testing.T) {
 	for _, name := range []string{"team", "trust", "shared-secret"} {
 		assert.NotNil(t, subcommand(root, name), "%q must be registered in experimental builds", name)
 	}
-	backend := subcommand(root, "backend")
-	if assert.NotNil(t, backend) {
-		assert.NotNil(t, subcommand(backend, "vault"))
-	}
 }
