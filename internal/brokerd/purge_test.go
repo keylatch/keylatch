@@ -354,49 +354,65 @@ func (w *winSim) ServiceExists(name string) (bool, error) {
 	return w.has("svc:" + name), nil
 }
 
-const regKey = `HKEY_USERS\S-1-5-18\` + appContainerMappings + `\S-1-15-2-1`
+// fakeNative is the profiles and the CNG key of a Windows host.
+type fakeNative struct {
+	profiles  []AppContainerEntry
+	unreached []string
+	key       bool
+	deleted   []string
+	keyErr    error
+}
 
-func winHost(t *testing.T) (*WindowsInstaller, *sim, string) {
+func (n *fakeNative) AppContainers() ([]AppContainerEntry, []string, error) {
+	return append([]AppContainerEntry(nil), n.profiles...), n.unreached, nil
+}
+
+func (n *fakeNative) DeleteAppContainer(e AppContainerEntry) (string, error) {
+	for i, p := range n.profiles {
+		if p == e {
+			n.profiles = append(n.profiles[:i], n.profiles[i+1:]...)
+			n.deleted = append(n.deleted, e.Name)
+			return "deleted", nil
+		}
+	}
+	return "", errors.New("no such profile")
+}
+
+func (n *fakeNative) RootKeyExists() (bool, error) { return n.key, nil }
+func (n *fakeNative) DeleteRootKey() error {
+	if n.keyErr != nil {
+		return n.keyErr
+	}
+	n.key = false
+	return nil
+}
+
+func winHost(t *testing.T) (*WindowsInstaller, *sim, *fakeNative, string) {
 	t.Helper()
 	dir := t.TempDir()
 	state := filepath.Join(dir, "keylatch")
 	mkfile(t, state, "audit/log")
 	mkfile(t, dir, WindowsAdminDirName+"/root.sealed")
-	s := newSim("svc:keylatch", "svc:keylatch-prompt", "svc:keylatch-sandbox", "reg:"+regKey)
-	s.output["reg.exe query HKU"] = "\r\nHKEY_USERS\\S-1-5-18\r\nHKEY_USERS\\S-1-5-18_Classes\r\n"
-	s.onRun = func(line string) {
-		if strings.HasPrefix(line, "reg.exe query HKEY_USERS") {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.output[line] = ""
-			if s.things["reg:"+regKey] {
-				s.output[line] = regKey + "\r\n    Moniker    REG_SZ    keylatch.contained.0123456789abcdef.0123456789ab\r\n" +
-					regKey + "2\r\n    Moniker    REG_SZ    another.app\r\n"
-			}
-		}
-	}
-	s.output["certutil.exe"] = "Microsoft Software Key Storage Provider:\r\n  KeylatchDeviceRoot\r\n"
+	s := newSim("svc:keylatch", "svc:keylatch-prompt", "svc:keylatch-sandbox")
+	native := &fakeNative{key: true, profiles: []AppContainerEntry{{Hive: "S-1-5-18", Key: "S-1-15-2-1", Name: "keylatch.contained.0123456789abcdef.0123456789ab"}}}
 	var out bytes.Buffer
 	host := &winSim{sim: s, elevated: true}
-	return &WindowsInstaller{Host: host, Run: s, StateRoot: state, Out: &out}, s, dir
+	return &WindowsInstaller{Host: host, Run: s, StateRoot: state, Out: &out, Native: native}, s, native, dir
 }
 
 func TestWindowsLeftoversNamesEveryKind(t *testing.T) {
-	in, _, _ := winHost(t)
+	in, _, _, _ := winHost(t)
 	left, err := in.Leftovers(context.Background())
 	require.NoError(t, err)
 	got := kinds(left)
 	for _, want := range []string{"service", "presence helper", "sandbox helper", "state", "AppContainer profile", "device root key"} {
 		assert.Contains(t, got, want)
 	}
-	assert.NotContains(t, left, Leftover{"AppContainer profile", "another.app"}, "another program's profile is not the broker's")
 }
 
-func TestWindowsPurgeRemovesEverythingButTheDeviceRootKey(t *testing.T) {
-	prevLimit, prevPoll := unloadLimit, unloadPoll
-	unloadLimit, unloadPoll = 20*time.Millisecond, time.Millisecond
-	t.Cleanup(func() { unloadLimit, unloadPoll = prevLimit, prevPoll })
-	in, s, dir := winHost(t)
+func TestWindowsPurgeRemovesEverythingAndRunsAgain(t *testing.T) {
+	fastUnload(t)
+	in, s, native, dir := winHost(t)
 	res, err := in.Purge(context.Background())
 	require.NoError(t, err)
 	assert.Empty(t, res.Leftovers)
@@ -404,7 +420,8 @@ func TestWindowsPurgeRemovesEverythingButTheDeviceRootKey(t *testing.T) {
 	assert.Equal(t, PurgeRemoved, statusOf(res, "presence helper", "keylatch-prompt"))
 	assert.Equal(t, PurgeRemoved, statusOf(res, "account", `NT SERVICE\keylatch`))
 	assert.Equal(t, PurgeRemoved, statusOf(res, "AppContainer profile", "keylatch.contained.0123456789abcdef.0123456789ab"))
-	assert.Equal(t, PurgeKept, statusOf(res, "device root key", "KeylatchDeviceRoot"))
+	assert.Equal(t, PurgeRemoved, statusOf(res, "device root key", "KeylatchDeviceRoot"))
+	assert.False(t, native.key)
 	assert.NoDirExists(t, filepath.Join(dir, "keylatch"))
 	assert.NoDirExists(t, filepath.Join(dir, WindowsAdminDirName))
 	assert.Contains(t, strings.Join(s.calls, "\n"), "takeown.exe /F")
@@ -413,6 +430,51 @@ func TestWindowsPurgeRemovesEverythingButTheDeviceRootKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PurgeMissing, statusOf(again, "service", "keylatch"))
 	assert.Equal(t, PurgeMissing, statusOf(again, "state", in.StateRoot))
+	assert.Equal(t, PurgeMissing, statusOf(again, "device root key", "KeylatchDeviceRoot"))
+}
+
+func TestWindowsPurgeSaysWhichProfilesItCouldNotReach(t *testing.T) {
+	fastUnload(t)
+	in, _, native, _ := winHost(t)
+	native.unreached = []string{"S-1-5-21-1-2-3-1001"}
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	var detail string
+	for _, it := range res.Items {
+		if it.Kind == "AppContainer profile" && it.Status == PurgeKept {
+			detail = it.Detail
+		}
+	}
+	assert.Contains(t, detail, "S-1-5-21-1-2-3-1001")
+	assert.Contains(t, detail, "the scan does not cover them")
+}
+
+func TestWindowsPurgeFailsWhileTheDeviceRootKeyStays(t *testing.T) {
+	fastUnload(t)
+	in, _, native, _ := winHost(t)
+	native.keyErr = errors.New("access denied")
+	_, err := in.Purge(context.Background())
+	require.ErrorIs(t, err, ErrLeftovers)
+	assert.Contains(t, err.Error(), "access denied")
+}
+
+func TestWindowsPurgeRemovesALinkAndNeverEntersIt(t *testing.T) {
+	fastUnload(t)
+	in, s, _, dir := winHost(t)
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	mkfile(t, outside, "precious.txt")
+	if err := os.Symlink(outside, filepath.Join(in.StateRoot, "audit", "junction")); err != nil {
+		t.Skipf("no links here: %v", err)
+	}
+	_, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(outside, "precious.txt"), "what a link points at is not removed")
+	assert.NoDirExists(t, filepath.Join(dir, "keylatch"))
+	for _, c := range s.calls {
+		assert.NotContains(t, c, outside, "no ownership or access list is changed beyond a link")
+		assert.NotContains(t, strings.Fields(c), "/R", "no recursive takeown")
+		assert.NotContains(t, strings.Fields(c), "/T", "no recursive icacls")
+	}
 }
 
 func TestLinuxPurgeLeavesFilesAPackageOwns(t *testing.T) {
