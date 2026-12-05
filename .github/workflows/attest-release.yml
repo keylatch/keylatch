@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Published release tag to attest (for example v0.9.7)
+        description: Published release tag to attest (for example v0.1.0)
         required: true
         type: string
 
