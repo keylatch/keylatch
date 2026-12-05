@@ -73,6 +73,10 @@ check_notarized() {
 }
 
 if [[ -n "$sidecar" ]]; then
+  case "$(basename "$sidecar")" in
+    keylatch | keylatchd) ;;
+    *) die "--sidecar takes the bundled keylatch or keylatchd, not $sidecar" ;;
+  esac
   check_binary "$sidecar" "$(basename "$sidecar")" "arm64 x86_64" 0
   ((notarization == 0)) || check_notarized "$sidecar"
   echo "$sidecar: signature, identifier, team and requirement verified"

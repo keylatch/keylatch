@@ -4,7 +4,7 @@
  */
 import { invoke } from '@tauri-apps/api/core'
 
-export type CliInstallStatus = 'installed' | 'already_installed' | 'refused' | 'unavailable' | 'failed'
+export type CliInstallStatus = 'installed' | 'already_installed' | 'refused' | 'unavailable' | 'failed' | 'busy'
 
 export interface CliInstallResult {
   status: CliInstallStatus

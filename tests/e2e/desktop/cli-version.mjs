@@ -31,7 +31,9 @@ function newTerminalPath() {
 }
 
 function version(program, path) {
-  return execFileSync(program, ["--version"], { encoding: "utf8", env: { ...process.env, PATH: path }, timeout: 30000 }).trim();
+  // Windows names the variable Path; setting PATH beside it would leave two.
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
+  return execFileSync(program, ["--version"], { encoding: "utf8", env: { ...process.env, [key]: path }, timeout: 30000 }).trim();
 }
 
 function fail(message) {

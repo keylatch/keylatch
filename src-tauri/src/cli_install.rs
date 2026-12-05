@@ -2,10 +2,13 @@
 //! executable. This module has no dependency on Tauri: the shell exposes `install` as a command.
 //!
 //! What it does on each system:
-//! - macOS: a symlink at `/usr/local/bin/keylatch` created through the system authorization
-//!   prompt, or at `~/.local/bin/keylatch` when authorization is not given.
+//! - macOS: a symlink at `~/.local/bin/keylatch`. When the whole path of the app is owned by
+//!   root and not writable by anyone else, it is a symlink at `/usr/local/bin/keylatch` made
+//!   through the system authorization prompt instead, because a root-owned link into a folder
+//!   a user can change would let that user run code as root.
 //! - Windows: the folder that holds the bundled tool is added to the user `PATH` in the
 //!   registry (the value keeps its type and every other entry), then the change is broadcast.
+//!   `remove_from_user_path` takes it out again when the app is uninstalled.
 //! - Linux: the .deb and .rpm already install `/usr/bin/keylatch`. An AppImage mounts at a new
 //!   path on every launch, so the tool is copied to a stable place under the user's data
 //!   directory and `~/.local/bin/keylatch` links to that copy.
@@ -16,16 +19,23 @@
 //! file is touched.
 
 use std::cmp::Ordering;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+/// An installed command answers at once; the bundled one may wait for the first-run check
+/// of the operating system.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+const BUNDLED_VERSION_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Only one install runs at a time.
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -177,6 +187,8 @@ pub enum Status {
     Unavailable,
     /// The install was attempted and failed.
     Failed,
+    /// Another install is still running.
+    Busy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -235,6 +247,32 @@ pub struct Layout {
     pub data_home: Option<PathBuf>,
     /// Linux: the app runs from an AppImage mount.
     pub appimage: bool,
+    /// macOS: every folder from `/` to the bundled file is owned by root and cannot be
+    /// changed by other users (see `chain_is_root_owned`).
+    pub root_owned_bundle: bool,
+}
+
+/// One folder or file on the path to the bundled tool.
+#[derive(Clone, Debug)]
+pub struct Owner {
+    pub path: PathBuf,
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+}
+
+/// The `admin` group of macOS: its members can already become root.
+const MACOS_ADMIN_GID: u32 = 80;
+
+/// Whether root alone controls every step of the path: each entry is owned by root and
+/// nobody else can write to it. Group write is accepted only for the macOS `admin` group
+/// (`/Applications` is `root:admin`, mode 775), whose members can already act as root.
+pub fn chain_is_root_owned(chain: &[Owner]) -> bool {
+    !chain.is_empty()
+        && chain.iter().all(|entry| {
+            let group_ok = entry.mode & 0o020 == 0 || entry.gid == MACOS_ADMIN_GID;
+            entry.uid == 0 && entry.mode & 0o002 == 0 && group_ok
+        })
 }
 
 /// A `keylatch` found on PATH.
@@ -251,12 +289,13 @@ pub enum Method {
     /// The package already put the command at this path.
     Packaged { path: PathBuf },
     /// `link` points at `target`. On macOS the system `link` needs authorization, and
-    /// `fallback` is used when it is not given.
+    /// `fallback` is used when it is not given. `note` is added to the answer.
     Symlink {
         link: PathBuf,
         target: PathBuf,
         elevated: bool,
         fallback: Option<PathBuf>,
+        note: Option<&'static str>,
     },
     /// `copy` is a stable copy of `source`, and `link` points at it.
     StableCopy {
@@ -302,12 +341,24 @@ pub fn select_method(os: Os, layout: &Layout) -> Result<Method, Outcome> {
                 .then("Drag Keylatch to Applications, open it from there, and install the command line tool again."));
             }
             let home = layout.home.as_deref().ok_or_else(no_home)?;
-            Ok(Method::Symlink {
-                link: Path::new(SYSTEM_BIN_MACOS).join("keylatch"),
-                target: layout.bundled.clone(),
-                elevated: true,
-                fallback: Some(user_bin(home).join("keylatch")),
-            })
+            let user_link = user_bin(home).join("keylatch");
+            if layout.root_owned_bundle {
+                Ok(Method::Symlink {
+                    link: Path::new(SYSTEM_BIN_MACOS).join("keylatch"),
+                    target: layout.bundled.clone(),
+                    elevated: true,
+                    fallback: Some(user_link),
+                    note: None,
+                })
+            } else {
+                Ok(Method::Symlink {
+                    link: user_link,
+                    target: layout.bundled.clone(),
+                    elevated: false,
+                    fallback: None,
+                    note: Some(" It is in your own bin folder because the app is not in a place only an administrator can change, and a link in /usr/local/bin made with administrator rights could then be used to run other code as root."),
+                })
+            }
         }
         Os::Windows => {
             let dir = layout
@@ -345,17 +396,24 @@ pub fn select_method(os: Os, layout: &Layout) -> Result<Method, Outcome> {
                     target: layout.bundled.clone(),
                     elevated: false,
                     fallback: None,
+                    note: None,
                 })
             }
         }
     }
 }
 
-/// Whether a link's target is one this app makes: the bundled file, a file inside a
-/// Keylatch application bundle, or the stable copy.
+const APP_TOOL: &str = "Applications/Keylatch.app/Contents/MacOS/keylatch";
+
+/// Whether a link's target is one this app makes: the bundled file, the tool inside
+/// `Keylatch.app` in `/Applications` or `~/Applications`, or the stable copy.
 pub fn is_managed_target(target: &Path, layout: &Layout) -> bool {
     target == layout.bundled
-        || target.ends_with("Keylatch.app/Contents/MacOS/keylatch")
+        || target == Path::new("/").join(APP_TOOL)
+        || layout
+            .home
+            .as_deref()
+            .is_some_and(|h| target == h.join(APP_TOOL))
         || layout
             .data_home
             .as_deref()
@@ -444,15 +502,53 @@ pub fn find_in(dirs: &[PathBuf], name: &str, is_file: impl Fn(&Path) -> bool) ->
         .find(|candidate| is_file(candidate))
 }
 
-/// Windows folder names compare without case and without a trailing separator.
-fn same_entry(a: &str, b: &str) -> bool {
-    let key = |s: &str| s.trim().trim_end_matches(['\\', '/']).to_lowercase();
+/// Expands `%NAME%` references with `get`; an unknown name stays as written.
+pub fn expand_vars(text: &str, get: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) if end > 0 => match get(&after[..end]) {
+                Some(value) => {
+                    out.push_str(&value);
+                    rest = &after[end + 1..];
+                }
+                None => {
+                    out.push('%');
+                    rest = after;
+                }
+            },
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Windows folder names compare after expanding variables, without case and without a
+/// trailing separator.
+fn same_entry(a: &str, b: &str, get: &dyn Fn(&str) -> Option<String>) -> bool {
+    let key = |s: &str| {
+        expand_vars(s.trim(), get)
+            .trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
     key(a) == key(b)
 }
 
 /// The user PATH with `dir` added, or `None` when it already lists it.
-pub fn add_path_entry(current: &str, dir: &str) -> Option<String> {
-    if current.split(';').any(|entry| same_entry(entry, dir)) {
+pub fn add_path_entry(
+    current: &str,
+    dir: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if current.split(';').any(|entry| same_entry(entry, dir, get)) {
         return None;
     }
     let current = current.trim_end_matches(';');
@@ -463,6 +559,61 @@ pub fn add_path_entry(current: &str, dir: &str) -> Option<String> {
     })
 }
 
+/// The user PATH without `dir`, or `None` when it does not list it.
+pub fn remove_path_entry(
+    current: &str,
+    dir: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let entries: Vec<&str> = current.split(';').collect();
+    if !entries.iter().any(|entry| same_entry(entry, dir, get)) {
+        return None;
+    }
+    let kept: Vec<&str> = entries
+        .into_iter()
+        .filter(|entry| !same_entry(entry, dir, get))
+        .collect();
+    Some(kept.join(";"))
+}
+
+/// Two Windows paths name the same place when they match after the `\\?\` prefix is
+/// dropped, ignoring case and a trailing separator.
+pub fn same_windows_path(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| {
+        let text = p.to_string_lossy();
+        text.strip_prefix(r"\\?\")
+            .unwrap_or(&text)
+            .trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    key(a) == key(b)
+}
+
+/// Where a program started from the dock, the Finder or a launcher looks for `keylatch`: the
+/// PATH it was given, which is short there, then the folders a person's installs use. No
+/// login shell is run to learn more.
+pub fn search_dirs(os: Os, path_var: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = path_var
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    if os != Os::Windows {
+        let mut extra: Vec<PathBuf> = vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
+        if let Some(home) = home {
+            extra.push(user_bin(home));
+            extra.push(home.join("bin"));
+            extra.push(home.join("go").join("bin"));
+        }
+        extra.push("/usr/bin".into());
+        for dir in extra {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    dirs
+}
+
 /// Whether `dir` is one of the directories of a PATH value.
 pub fn dir_on_path(path_var: &OsString, dir: &Path) -> bool {
     std::env::split_paths(path_var).any(|entry| entry == dir)
@@ -470,28 +621,71 @@ pub fn dir_on_path(path_var: &OsString, dir: &Path) -> bool {
 
 // ── Running ─────────────────────────────────────────────────────────────────
 
-/// Runs `<program> --version` and reads the version, giving up after five seconds.
-fn version_of(program: &Path) -> Option<Version> {
+/// The PATH `keylatch --version` runs with: the system folders only.
+fn version_path(os: Os) -> OsString {
+    if os == Os::Windows {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        format!(r"{root}\System32;{root}").into()
+    } else {
+        "/usr/bin:/bin".into()
+    }
+}
+
+/// Runs `<program> --version` and reads the version. The program gets a small fixed
+/// environment and a neutral working folder, runs in its own process group on Unix and is
+/// killed with that group when it overruns `timeout`.
+fn version_of(program: &Path, timeout: Duration) -> Option<Version> {
+    let os = Os::current();
     let mut command = Command::new(program);
     command
         .arg("--version")
+        .env_clear()
+        .env("PATH", version_path(os))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    for name in ["HOME", "USERPROFILE", "SystemRoot", "TEMP"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command.current_dir(if os == Os::Windows {
+        std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())
+    } else {
+        "/".into()
+    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // no console window
     }
-    let mut child = command.spawn().ok()?;
+    // A file written a moment ago can be busy for an instant while another thread forks.
+    let mut child = None;
+    for _ in 0..5 {
+        match command.spawn() {
+            Ok(spawned) => {
+                child = Some(spawned);
+                break;
+            }
+            Err(error) if error.raw_os_error() == Some(26) => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            Err(_) => return None,
+        }
+    }
+    let mut child = child?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
             Ok(Some(_)) | Err(_) => return None,
-            Ok(None) if started.elapsed() > VERSION_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
+            Ok(None) if started.elapsed() > timeout => {
+                kill_group(&mut child);
                 return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
@@ -505,6 +699,16 @@ fn version_of(program: &Path) -> Option<Version> {
         .read_to_string(&mut text)
         .ok()?;
     Version::from_output(&text)
+}
+
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    // SAFETY: the child leads its own process group, so the negated id names that group only.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -523,22 +727,51 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 fn find_existing(os: Os, layout: &Layout) -> Option<Existing> {
-    let path_var = std::env::var_os("PATH")?;
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+    let path_var = std::env::var_os("PATH");
+    let dirs = search_dirs(os, path_var.as_deref(), layout.home.as_deref());
     let path = find_in(&dirs, os.binary(), is_executable_file)?;
     let resolved = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-    let ours = resolved == layout.bundled
-        || is_managed_target(&resolved, layout)
-        || (os == Os::Windows && path.parent() == layout.bundled.parent());
+    let ours = if os == Os::Windows {
+        match (resolved.parent(), layout.bundled.parent()) {
+            (Some(a), Some(b)) => same_windows_path(a, b),
+            _ => false,
+        }
+    } else {
+        resolved == layout.bundled || is_managed_target(&resolved, layout)
+    };
     Some(Existing {
-        version: version_of(&path),
+        version: version_of(&path, VERSION_TIMEOUT),
         path,
         ours,
     })
 }
 
+/// Holds the single-flight flag for as long as an install runs.
+struct Running;
+
+impl Running {
+    fn begin() -> Option<Running> {
+        RUNNING
+            .compare_exchange(false, true, AtomicOrdering::AcqRel, AtomicOrdering::Acquire)
+            .is_ok()
+            .then_some(Running)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.store(false, AtomicOrdering::Release);
+    }
+}
+
 /// Installs the command line tool bundled beside `application` (the running app executable).
 pub fn install(application: &Path) -> Outcome {
+    let Some(_running) = Running::begin() else {
+        return Outcome::new(
+            Status::Busy,
+            "The command line tool is already being installed.",
+        );
+    };
     let os = Os::current();
     let Some(directory) = application.parent().filter(|_| application.is_absolute()) else {
         return Outcome::new(
@@ -563,12 +796,13 @@ pub fn install(application: &Path) -> Outcome {
         .filter(|p| p.is_absolute())
         .or_else(|| home.as_ref().map(|h| h.join(".local").join("share")));
     let layout = Layout {
+        root_owned_bundle: os == Os::Macos && unix::bundle_is_root_owned(&bundled),
         bundled,
         home,
         data_home,
         appimage: os == Os::Linux && std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()),
     };
-    let version = version_of(&layout.bundled);
+    let version = version_of(&layout.bundled, BUNDLED_VERSION_TIMEOUT);
     let existing = find_existing(os, &layout);
     match plan(os, &layout, version.as_ref(), existing.as_ref()) {
         Ok(method) => apply(&method, &layout, version.as_ref()),
@@ -587,8 +821,11 @@ fn apply(method: &Method, layout: &Layout, version: Option<&Version>) -> Outcome
         )
         .at(path, version);
         if let Some(dir) = path.parent() {
+            // /usr/local/bin is on the standard PATH of the system even when the app, started
+            // from the Finder, was not given it.
+            let standard = dir == Path::new(SYSTEM_BIN_MACOS);
             let on_path = std::env::var_os("PATH").is_some_and(|p| dir_on_path(&p, dir));
-            if !on_path {
+            if !standard && !on_path {
                 outcome = outcome.then(format!(
                     "Add {} to your PATH, then open a new terminal.",
                     dir.display()
@@ -629,13 +866,14 @@ fn apply(method: &Method, layout: &Layout, version: Option<&Version>) -> Outcome
             target,
             elevated,
             fallback,
+            note,
         } => {
             if let Err(outcome) = unix::check_link_target(link, layout) {
                 return outcome;
             }
             if !*elevated {
                 return match unix::link(link, target) {
-                    Ok(()) => installed_at(link, ""),
+                    Ok(()) => installed_at(link, note.unwrap_or("")),
                     Err(error) => failed("The command could not be linked", &error),
                 };
             }
@@ -670,10 +908,99 @@ fn apply(method: &Method, layout: &Layout, version: Option<&Version>) -> Outcome
     }
 }
 
+/// The program that makes the system link: it runs as root, so it re-checks everything it
+/// relies on. It receives the target and the link as arguments, never as part of its text.
+const PRIVILEGED_LINK_SH: &str = r#"set -eu
+target=$1
+link=$2
+[ "$link" = /usr/local/bin/keylatch ] || exit 64
+case "$target" in
+  /Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
+  /Users/*/Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
+  *) exit 64 ;;
+esac
+dir=/usr/local/bin
+[ ! -L "$dir" ] || exit 65
+/bin/mkdir -p "$dir"
+[ "$(/usr/bin/stat -f %u "$dir")" = 0 ] || exit 65
+if [ -e "$link" ] || [ -L "$link" ]; then
+  [ -L "$link" ] || exit 66
+  case "$(/usr/bin/readlink "$link")" in
+    /Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
+    /Users/*/Applications/Keylatch.app/Contents/MacOS/keylatch) ;;
+    *) exit 66 ;;
+  esac
+fi
+/bin/ln -sfn "$target" "$link"
+"#;
+
+/// The AppleScript that runs the program above with administrator rights. It has no
+/// path in it: the three values come in as arguments and are shell-quoted by AppleScript.
+const AUTHORIZED_RUN: &str = r#"do shell script "/bin/sh -c " & quoted form of (item 3 of argv) & " sh " & quoted form of (item 1 of argv) & " " & quoted form of (item 2 of argv) with administrator privileges"#;
+
+const SYSTEM_LINK: &str = "/usr/local/bin/keylatch";
+
+/// The `osascript` arguments that make the system link, or why they cannot be built. The
+/// link is always exactly `/usr/local/bin/keylatch` and the target a `Keylatch.app` tool.
+pub fn authorized_link_args(target: &Path, link: &Path) -> Result<Vec<OsString>, &'static str> {
+    if link != Path::new(SYSTEM_LINK) {
+        return Err("the link must be /usr/local/bin/keylatch");
+    }
+    let text = target.to_str().ok_or("the target is not valid text")?;
+    let tool = format!("/{APP_TOOL}");
+    let in_apps = text == tool
+        || text
+            .strip_prefix("/Users/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(user, rest)| {
+                !user.is_empty() && !user.contains('\n') && format!("/{rest}") == tool
+            });
+    if !in_apps {
+        return Err("the target is not the tool inside Keylatch.app in an Applications folder");
+    }
+    Ok([
+        "-e",
+        "on run argv",
+        "-e",
+        AUTHORIZED_RUN,
+        "-e",
+        "end run",
+        text,
+        SYSTEM_LINK,
+        PRIVILEGED_LINK_SH,
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect())
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::io::Write;
+    use std::os::unix::fs::{symlink, MetadataExt, OpenOptionsExt};
+
+    /// The owner and mode of every entry from `/` to `path`, or none when `path` or any
+    /// folder above it is a link (the chain would not be the path it seems to be).
+    pub fn owner_chain(path: &Path) -> Vec<Owner> {
+        let mut chain = Vec::new();
+        for entry in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+            match std::fs::symlink_metadata(entry) {
+                Ok(m) if !m.file_type().is_symlink() => chain.push(Owner {
+                    path: entry.to_path_buf(),
+                    uid: m.uid(),
+                    gid: m.gid(),
+                    mode: m.mode(),
+                }),
+                _ => return Vec::new(),
+            }
+        }
+        chain
+    }
+
+    pub fn bundle_is_root_owned(bundled: &Path) -> bool {
+        chain_is_root_owned(&owner_chain(bundled))
+    }
 
     /// Refuses to replace a file or a link this app did not make.
     pub fn check_link_target(link: &Path, layout: &Layout) -> Result<(), Outcome> {
@@ -696,8 +1023,18 @@ mod unix {
         .then("Remove it yourself, or use the keylatch command that is already there."))
     }
 
-    fn temporary(parent: &Path) -> PathBuf {
-        parent.join(format!(".keylatch.{}.tmp", std::process::id()))
+    /// A name nobody can guess, for a file that is renamed into place a moment later.
+    fn staged_name(parent: &Path) -> PathBuf {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let count = COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+        parent.join(format!(
+            ".keylatch.{}.{nanos:x}.{count}.tmp",
+            std::process::id()
+        ))
     }
 
     /// Points `link` at `target`, replacing a link this app made in one step.
@@ -706,42 +1043,44 @@ mod unix {
             .parent()
             .ok_or_else(|| std::io::Error::other("the link has no folder"))?;
         std::fs::create_dir_all(parent)?;
-        let staged = temporary(parent);
-        let _ = std::fs::remove_file(&staged);
+        let staged = staged_name(parent);
         symlink(target, &staged)?;
         std::fs::rename(&staged, link).inspect_err(|_| {
             let _ = std::fs::remove_file(&staged);
         })
     }
 
+    /// Copies `source` to `copy` through a new file with a random name that nobody else
+    /// can have made (`create_new`), flushed to disk before the rename.
     pub fn copy_stable(source: &Path, copy: &Path) -> std::io::Result<()> {
         let parent = copy
             .parent()
             .ok_or_else(|| std::io::Error::other("the copy has no folder"))?;
         std::fs::create_dir_all(parent)?;
-        let staged = temporary(parent);
-        let _ = std::fs::remove_file(&staged);
-        std::fs::copy(source, &staged)?;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-        std::fs::rename(&staged, copy).inspect_err(|_| {
-            let _ = std::fs::remove_file(&staged);
-        })
+        let staged = staged_name(parent);
+        let written = (|| {
+            let mut input = std::fs::File::open(source)?;
+            let mut output = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o755)
+                .open(&staged)?;
+            std::io::copy(&mut input, &mut output)?;
+            output.flush()?;
+            output.sync_all()
+        })();
+        written
+            .and_then(|()| std::fs::rename(&staged, copy))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&staged);
+            })
     }
 
-    /// Makes the link in the system folder through the macOS authorization prompt. The target
-    /// is passed as an argument and quoted by AppleScript, never spliced into the script.
+    /// Makes the link in the system folder through the macOS authorization prompt.
     pub fn link_with_authorization(link: &Path, target: &Path) -> Result<(), String> {
-        let parent = link
-            .parent()
-            .and_then(Path::to_str)
-            .ok_or("the link path is not valid")?;
-        let link = link.to_str().ok_or("the link path is not valid")?;
-        let script = format!(
-            "do shell script \"/bin/mkdir -p {parent} && /bin/ln -sfn \" & quoted form of item 1 of argv & \" {link}\" with administrator privileges"
-        );
+        let args = authorized_link_args(target, link).map_err(str::to_string)?;
         let output = Command::new("/usr/bin/osascript")
-            .args(["-e", "on run argv", "-e", &script, "-e", "end run"])
-            .arg(target)
+            .args(args)
             .stdin(Stdio::null())
             .output()
             .map_err(|e| e.to_string())?;
@@ -761,6 +1100,9 @@ mod unix {
 
     const UNSUPPORTED: &str = "links are not supported on this system";
 
+    pub fn bundle_is_root_owned(_: &Path) -> bool {
+        false
+    }
     pub fn check_link_target(_: &Path, _: &Layout) -> Result<(), Outcome> {
         Err(Outcome::new(Status::Unavailable, UNSUPPORTED))
     }
@@ -773,6 +1115,19 @@ mod unix {
     pub fn link_with_authorization(_: &Path, _: &Path) -> Result<(), String> {
         Err(UNSUPPORTED.to_string())
     }
+}
+
+/// Rewrites a PATH value: `(current, folder, variables)` gives the new value, or `None`.
+pub type PathEdit = fn(&str, &str, &dyn Fn(&str) -> Option<String>) -> Option<String>;
+
+/// Takes the folder of the bundled tool out of the user PATH. The Windows uninstaller runs
+/// the app with `--remove-cli-path` to do this.
+pub fn remove_from_user_path(application: &Path) -> Result<bool, String> {
+    let dir = application
+        .parent()
+        .and_then(Path::to_str)
+        .ok_or("the app folder is not valid text")?;
+    registry::edit_user_path(dir, remove_path_entry)
 }
 
 #[cfg(windows)]
@@ -791,9 +1146,13 @@ mod registry {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// Adds `dir` to the user PATH in `HKCU\Environment`, keeping the value's type (a new
-    /// value is `REG_EXPAND_SZ`), and tells running programs. `Ok(false)`: already listed.
     pub fn add_to_user_path(dir: &str) -> Result<bool, String> {
+        edit_user_path(dir, super::add_path_entry)
+    }
+
+    /// Rewrites the user PATH in `HKCU\Environment` with `edit`, keeping the value's type (a
+    /// new value is `REG_EXPAND_SZ`), and tells running programs. `Ok(false)`: no change.
+    pub fn edit_user_path(dir: &str, edit: super::PathEdit) -> Result<bool, String> {
         let mut key: HKEY = null_mut();
         let name = wide("Path");
         let environment = wide("Environment");
@@ -840,7 +1199,8 @@ mod registry {
                     }
                     (String::from_utf16_lossy(&buffer), kind)
                 };
-                let Some(updated) = super::add_path_entry(&current, dir) else {
+                let get = |name: &str| std::env::var(name).ok();
+                let Some(updated) = edit(&current, dir, &get) else {
                     return Ok(false);
                 };
                 let data = wide(&updated);
@@ -877,8 +1237,14 @@ mod registry {
 
 #[cfg(not(windows))]
 mod registry {
+    const ONLY_WINDOWS: &str = "the user PATH is only edited on Windows";
+
     pub fn add_to_user_path(_: &str) -> Result<bool, String> {
-        Err("the user PATH is only edited on Windows".to_string())
+        Err(ONLY_WINDOWS.to_string())
+    }
+
+    pub fn edit_user_path(_: &str, _: super::PathEdit) -> Result<bool, String> {
+        Err(ONLY_WINDOWS.to_string())
     }
 }
 
@@ -901,6 +1267,7 @@ mod tests {
             home: Some(PathBuf::from("/home/a")),
             data_home: Some(PathBuf::from("/home/a/.local/share")),
             appimage: false,
+            root_owned_bundle: false,
         }
     }
 
@@ -932,7 +1299,7 @@ mod tests {
             Some(v("0.1.0"))
         );
         assert_eq!(
-            read("keylatch v1.2.3-rc.1 (abc) built x testendpoint"),
+            read("keylatch v1.2.3-rc.1 (abc) built 2026-01-01T00:00:00Z"),
             Some(v("1.2.3-rc.1"))
         );
         assert_eq!(read("keylatch dev (unknown) built unknown"), None);
@@ -964,13 +1331,37 @@ mod tests {
 
     #[test]
     fn picks_the_install_method_for_each_system() {
+        // A drag-installed app is not root-owned: the link stays in the user's own folder.
+        match select_method(Os::Macos, &layout(Os::Macos)).unwrap() {
+            Method::Symlink {
+                link,
+                target,
+                elevated,
+                fallback,
+                note,
+            } => {
+                assert_eq!(link, Path::new("/home/a/.local/bin/keylatch"));
+                assert_eq!(
+                    target,
+                    Path::new("/Applications/Keylatch.app/Contents/MacOS/keylatch")
+                );
+                assert!(!elevated && fallback.is_none());
+                assert!(note.unwrap().contains("as root"));
+            }
+            other => panic!("unexpected method {other:?}"),
+        }
+        let root_owned = Layout {
+            root_owned_bundle: true,
+            ..layout(Os::Macos)
+        };
         assert_eq!(
-            select_method(Os::Macos, &layout(Os::Macos)).unwrap(),
+            select_method(Os::Macos, &root_owned).unwrap(),
             Method::Symlink {
                 link: "/usr/local/bin/keylatch".into(),
                 target: "/Applications/Keylatch.app/Contents/MacOS/keylatch".into(),
                 elevated: true,
                 fallback: Some("/home/a/.local/bin/keylatch".into()),
+                note: None,
             }
         );
         assert_eq!(
@@ -1004,6 +1395,7 @@ mod tests {
                 target: "/opt/keylatch/keylatch".into(),
                 elevated: false,
                 fallback: None,
+                note: None,
             }
         );
     }
@@ -1142,7 +1534,7 @@ mod tests {
         let l = layout(Os::Macos);
         for target in [
             "/Applications/Keylatch.app/Contents/MacOS/keylatch",
-            "/Users/a/Applications/Keylatch.app/Contents/MacOS/keylatch",
+            "/home/a/Applications/Keylatch.app/Contents/MacOS/keylatch",
             "/home/a/.local/share/keylatch/bin/keylatch",
         ] {
             assert!(is_managed_target(Path::new(target), &l), "{target}");
@@ -1151,27 +1543,217 @@ mod tests {
             "/usr/local/Cellar/keylatch/0.1.0/bin/keylatch",
             "/Applications/Keylatch.app/Contents/MacOS/keylatch-app",
             "/Applications/Other.app/Contents/MacOS/keylatch",
+            "/tmp/evil/Keylatch.app/Contents/MacOS/keylatch",
+            "/Volumes/x/Applications/Keylatch.app/Contents/MacOS/keylatch",
+            "/Users/b/Applications/Keylatch.app/Contents/MacOS/keylatch",
         ] {
             assert!(!is_managed_target(Path::new(target), &l), "{target}");
+        }
+    }
+
+    fn env(name: &str) -> Option<String> {
+        match name {
+            "LOCALAPPDATA" => Some(r"C:\Users\a\AppData\Local".to_string()),
+            _ => None,
         }
     }
 
     #[test]
     fn adds_a_path_entry_once() {
         let dir = r"C:\Users\a\AppData\Local\Keylatch";
-        assert_eq!(add_path_entry("", dir).as_deref(), Some(dir));
+        assert_eq!(add_path_entry("", dir, &env).as_deref(), Some(dir));
         assert_eq!(
-            add_path_entry(r"C:\tools;%USERPROFILE%\bin;", dir).as_deref(),
+            add_path_entry(r"C:\tools;%USERPROFILE%\bin;", dir, &env).as_deref(),
             Some(r"C:\tools;%USERPROFILE%\bin;C:\Users\a\AppData\Local\Keylatch")
         );
         for current in [
             r"C:\tools;C:\Users\a\AppData\Local\Keylatch",
             r"C:\Users\A\appdata\local\keylatch\;C:\tools",
             r"C:\tools;C:\Users\a\AppData\Local\Keylatch/",
+            r"%LOCALAPPDATA%\Keylatch;C:\tools",
         ] {
-            assert_eq!(add_path_entry(current, dir), None, "{current}");
+            assert_eq!(add_path_entry(current, dir, &env), None, "{current}");
         }
-        assert!(add_path_entry(r"C:\Users\a\AppData\Local\Keylatch2", dir).is_some());
+        assert!(add_path_entry(r"C:\Users\a\AppData\Local\Keylatch2", dir, &env).is_some());
+    }
+
+    #[test]
+    fn removes_only_its_own_path_entry() {
+        let dir = r"C:\Users\a\AppData\Local\Keylatch";
+        assert_eq!(
+            remove_path_entry(
+                r"C:\tools;%LOCALAPPDATA%\keylatch\;%USERPROFILE%\bin",
+                dir,
+                &env
+            )
+            .as_deref(),
+            Some(r"C:\tools;%USERPROFILE%\bin")
+        );
+        assert_eq!(remove_path_entry(dir, dir, &env).as_deref(), Some(""));
+        assert_eq!(remove_path_entry(r"C:\tools;C:\other", dir, &env), None);
+        assert_eq!(
+            remove_path_entry(r"C:\Users\a\AppData\Local\Keylatch2", dir, &env),
+            None
+        );
+    }
+
+    #[test]
+    fn expands_known_variables_and_keeps_the_rest() {
+        assert_eq!(
+            expand_vars(r"%LOCALAPPDATA%\x;%NOPE%;100%;%%", &env),
+            r"C:\Users\a\AppData\Local\x;%NOPE%;100%;%%"
+        );
+    }
+
+    #[test]
+    fn compares_windows_paths_without_prefix_or_case() {
+        let same = |a: &str, b: &str| same_windows_path(Path::new(a), Path::new(b));
+        assert!(same(
+            r"\\?\C:\Users\A\AppData\Local\Keylatch",
+            r"c:\users\a\appdata\local\keylatch\"
+        ));
+        assert!(!same(r"C:\Users\a\Keylatch", r"C:\Users\a\Keylatch2"));
+    }
+
+    #[test]
+    fn searches_the_folders_a_launcher_does_not_put_on_the_path() {
+        let gui = OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        let dirs = search_dirs(Os::Macos, Some(&gui), Some(Path::new("/Users/a")));
+        let want: Vec<PathBuf> = [
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/Users/a/.local/bin",
+            "/Users/a/bin",
+            "/Users/a/go/bin",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(dirs, want);
+        let brew = |p: &Path| p == Path::new("/opt/homebrew/bin/keylatch");
+        assert_eq!(
+            find_in(&dirs, "keylatch", brew),
+            Some("/opt/homebrew/bin/keylatch".into())
+        );
+        // On Windows only the PATH is searched.
+        let path = std::env::join_paths(["/a", "/b"]).unwrap();
+        assert_eq!(search_dirs(Os::Windows, Some(&path), None).len(), 2);
+        assert!(search_dirs(Os::Linux, None, None).contains(&PathBuf::from("/usr/bin")));
+    }
+
+    fn owner(path: &str, uid: u32, gid: u32, mode: u32) -> Owner {
+        Owner {
+            path: path.into(),
+            uid,
+            gid,
+            mode,
+        }
+    }
+
+    #[test]
+    fn elevates_only_for_a_root_owned_chain() {
+        let root = |p, mode| owner(p, 0, 0, mode);
+        let apps = owner("/Applications", 0, 80, 0o40775);
+        let good = [
+            root("/", 0o40755),
+            apps.clone(),
+            root("/Applications/Keylatch.app", 0o40755),
+            root(
+                "/Applications/Keylatch.app/Contents/MacOS/keylatch",
+                0o100755,
+            ),
+        ];
+        assert!(chain_is_root_owned(&good));
+        assert!(!chain_is_root_owned(&[]));
+        // A drag-installed app belongs to the person who dragged it.
+        let mut dragged = good.to_vec();
+        dragged[2] = owner("/Applications/Keylatch.app", 501, 20, 0o40755);
+        assert!(!chain_is_root_owned(&dragged));
+        // Group write by any group but admin, and any world write, let others swap a folder.
+        let mut group = good.to_vec();
+        group[2] = owner("/Applications/Keylatch.app", 0, 20, 0o40775);
+        assert!(!chain_is_root_owned(&group));
+        let mut world = good.to_vec();
+        world[1] = owner("/Applications", 0, 80, 0o40777);
+        assert!(!chain_is_root_owned(&world));
+    }
+
+    #[test]
+    fn builds_the_authorization_command_without_putting_paths_in_the_script() {
+        let target = "/Applications/Keylatch.app/Contents/MacOS/keylatch";
+        let args =
+            authorized_link_args(Path::new(target), Path::new("/usr/local/bin/keylatch")).unwrap();
+        let text: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(&text[0..2], ["-e", "on run argv"]);
+        assert_eq!(&text[4..6], ["-e", "end run"]);
+        // The target and the link travel as arguments; the scripts name neither.
+        assert_eq!(&text[6..8], [target, "/usr/local/bin/keylatch"]);
+        assert!(!text[3].contains(target) && !text[3].contains("/usr/local"));
+        assert!(text[3].contains("quoted form of (item 1 of argv)"));
+        assert!(text[3].contains("quoted form of (item 2 of argv)"));
+        assert!(text[3].contains("quoted form of (item 3 of argv)"));
+        assert!(text[3].contains("with administrator privileges"));
+        // The privileged program re-checks the folder, the existing link and the link name.
+        for check in [
+            r#"[ ! -L "$dir" ]"#,
+            r#"stat -f %u "$dir""#,
+            r#"[ "$link" = /usr/local/bin/keylatch ]"#,
+            r#"[ -L "$link" ] || exit 66"#,
+        ] {
+            assert!(text[8].contains(check), "{check}");
+        }
+        assert!(text[8].contains("/bin/ln -sfn"));
+    }
+
+    #[test]
+    fn the_authorization_command_refuses_other_links_and_targets() {
+        let tool = Path::new("/Applications/Keylatch.app/Contents/MacOS/keylatch");
+        let link = Path::new("/usr/local/bin/keylatch");
+        assert!(authorized_link_args(tool, Path::new("/usr/local/bin/other")).is_err());
+        assert!(authorized_link_args(tool, Path::new("/usr/bin/keylatch")).is_err());
+        assert!(authorized_link_args(tool, Path::new("/usr/local/bin/keylatch/")).is_ok());
+        for target in [
+            "/tmp/Keylatch.app/Contents/MacOS/keylatch",
+            "/Applications/Keylatch.app/Contents/MacOS/keylatch-app",
+            "/Volumes/x/Applications/Keylatch.app/Contents/MacOS/keylatch",
+            "/Users//Applications/Keylatch.app/Contents/MacOS/keylatch",
+            "/Applications/Keylatch.app/Contents/MacOS/keylatch\nrm",
+        ] {
+            assert!(
+                authorized_link_args(Path::new(target), link).is_err(),
+                "{target}"
+            );
+        }
+        assert!(authorized_link_args(
+            Path::new("/Users/a b/Applications/Keylatch.app/Contents/MacOS/keylatch"),
+            link
+        )
+        .is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_privileged_program_is_valid_shell() {
+        let status = Command::new("/bin/sh")
+            .args(["-n", "-c", PRIVILEGED_LINK_SH])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn serializes_the_busy_status() {
+        let busy = Outcome::new(Status::Busy, "x");
+        assert!(serde_json::to_string(&busy)
+            .unwrap()
+            .contains(r#""status":"busy""#));
     }
 
     #[test]
@@ -1206,7 +1788,12 @@ mod tests {
 
         fn tool(path: &Path, body: &str) {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, body).unwrap();
+            // Close and flush the file before anything runs it, or a fork in another test
+            // thread can hold it open and the run fails with "text file busy".
+            let mut file = std::fs::File::create(path).unwrap();
+            std::io::Write::write_all(&mut file, body.as_bytes()).unwrap();
+            file.sync_all().unwrap();
+            drop(file);
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
 
@@ -1221,6 +1808,7 @@ mod tests {
                 home: Some(root.join("home")),
                 data_home: Some(root.join("home/.local/share")),
                 appimage: true,
+                root_owned_bundle: false,
             }
         }
 
@@ -1228,11 +1816,14 @@ mod tests {
         fn reads_the_version_by_running_the_command() {
             let root = tempfile::tempdir().unwrap();
             let l = fixture(root.path());
-            assert_eq!(version_of(&l.bundled), Some(v("0.1.0")));
+            assert_eq!(version_of(&l.bundled, VERSION_TIMEOUT), Some(v("0.1.0")));
             let broken = root.path().join("broken");
             tool(&broken, "#!/bin/sh\nexit 3\n");
-            assert_eq!(version_of(&broken), None);
-            assert_eq!(version_of(&root.path().join("missing")), None);
+            assert_eq!(version_of(&broken, VERSION_TIMEOUT), None);
+            assert_eq!(
+                version_of(&root.path().join("missing"), VERSION_TIMEOUT),
+                None
+            );
         }
 
         #[test]
@@ -1259,7 +1850,7 @@ mod tests {
             assert_eq!(again.status, Status::Installed, "{}", again.message);
             // The mount disappearing leaves the command working.
             std::fs::remove_dir_all(root.path().join("mount")).unwrap();
-            assert_eq!(version_of(&link), Some(v("0.1.0")));
+            assert_eq!(version_of(&link, VERSION_TIMEOUT), Some(v("0.1.0")));
         }
 
         #[test]
@@ -1283,6 +1874,74 @@ mod tests {
                 Status::Refused
             );
             assert_eq!(std::fs::read_link(&link).unwrap(), Path::new(foreign));
+        }
+
+        #[test]
+        fn runs_the_version_command_with_a_clean_environment_and_stops_a_hang() {
+            let root = tempfile::tempdir().unwrap();
+            let probe = root.path().join("probe");
+            tool(
+                &probe,
+                "#!/bin/sh\n[ -z \"${KEYLATCH_PROBE:-}\" ] && [ \"$PWD\" = / ] || exit 9\necho 'keylatch 1.0.0 (a) built b'\n",
+            );
+            std::env::set_var("KEYLATCH_PROBE", "leak");
+            assert_eq!(version_of(&probe, VERSION_TIMEOUT), Some(v("1.0.0")));
+            std::env::remove_var("KEYLATCH_PROBE");
+            // A hang, and the child it started, are both stopped at the deadline.
+            let hang = root.path().join("hang");
+            let marker = root.path().join("child-alive");
+            tool(
+                &hang,
+                &format!(
+                    "#!/bin/sh\n(sleep 30; echo > '{}') &\nsleep 30\n",
+                    marker.display()
+                ),
+            );
+            let started = Instant::now();
+            assert_eq!(version_of(&hang, Duration::from_millis(300)), None);
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
+
+        #[test]
+        fn only_one_install_runs_at_a_time() {
+            let first = Running::begin().expect("the first install starts");
+            assert!(Running::begin().is_none());
+            drop(first);
+            assert!(Running::begin().is_some());
+        }
+
+        #[test]
+        fn reads_the_owners_of_every_folder_of_a_path() {
+            let root = tempfile::tempdir().unwrap();
+            let file = root.path().join("a/b/keylatch");
+            tool(&file, "x");
+            let chain = unix::owner_chain(&std::fs::canonicalize(&file).unwrap());
+            assert!(chain.len() >= 4);
+            assert_eq!(chain.last().unwrap().path, Path::new("/"));
+            // A linked path is not the path it seems to be.
+            let link = root.path().join("link");
+            symlink(root.path().join("a"), &link).unwrap();
+            assert!(unix::owner_chain(&link.join("b/keylatch")).is_empty());
+            // The temporary folder belongs to this person, so it is never root-owned.
+            assert!(!unix::bundle_is_root_owned(
+                &std::fs::canonicalize(&file).unwrap()
+            ));
+        }
+
+        #[test]
+        fn leaves_no_staging_file_behind_and_never_reuses_a_name() {
+            let root = tempfile::tempdir().unwrap();
+            let l = fixture(root.path());
+            let method = select_method(Os::Linux, &l).unwrap();
+            apply(&method, &l, Some(&v("0.1.0")));
+            apply(&method, &l, Some(&v("0.1.0")));
+            for dir in ["home/.local/bin", "home/.local/share/keylatch/bin"] {
+                let names: Vec<String> = std::fs::read_dir(root.path().join(dir))
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect();
+                assert_eq!(names, ["keylatch"], "{dir}");
+            }
         }
 
         #[test]

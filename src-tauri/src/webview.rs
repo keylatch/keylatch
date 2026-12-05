@@ -32,6 +32,71 @@ pub fn is_status_page(url: &Url) -> bool {
     bundled && matches!(url.path(), "/" | "/index.html")
 }
 
+/// Whether a command may run for the page that called it: the main window, showing the
+/// sidecar's own origin (`http://127.0.0.1:<port>`, no credentials) on the port the shell
+/// is connected to. The check is the command's own; a capability only grants the call.
+pub fn origin_allowed(label: &str, url: &Url, active_port: u16) -> Result<(), &'static str> {
+    if label != "main" {
+        return Err("this window cannot run that command");
+    }
+    if active_port == 0 {
+        return Err("the keylatch daemon is not connected");
+    }
+    let origin = url.scheme() == "http"
+        && url.host_str() == Some("127.0.0.1")
+        && url.port() == Some(active_port)
+        && url.username().is_empty()
+        && url.password().is_none();
+    if origin {
+        Ok(())
+    } else {
+        Err("this page cannot run that command")
+    }
+}
+
+/// `origin_allowed` for the webview that called a command. Commands that only the page of
+/// the running sidecar may use start with this.
+pub fn require_sidecar_origin<R: tauri::Runtime>(
+    webview: &tauri::Webview<R>,
+    host: &WebViewHost,
+) -> Result<(), String> {
+    let url = webview
+        .url()
+        .map_err(|_| "this page cannot run that command")?;
+    origin_allowed(webview.label(), &url, host.active_port()).map_err(str::to_string)
+}
+
+/// Lets the page of the sidecar on `port` call `permission` (a command permission of the
+/// app). The grant is for that exact origin and the main window; a capability cannot be
+/// taken back, so the command still checks the origin with `require_sidecar_origin`.
+pub fn grant_sidecar_origin<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    name: &str,
+    port: u16,
+    permission: &str,
+) {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    use tauri::Manager;
+    static GRANTED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let id = format!("{name}-{port}");
+    if !GRANTED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashSet::new)
+        .insert(id.clone())
+    {
+        return;
+    }
+    let capability = tauri::ipc::CapabilityBuilder::new(id)
+        .remote(format!("http://127.0.0.1:{port}/*"))
+        .window("main")
+        .permission(permission.to_string());
+    if let Err(error) = app.add_capability(capability) {
+        log::warn!("keylatch-app: could not grant {permission} to the sidecar origin: {error}");
+    }
+}
+
 /// NavigationPolicy decides whether a navigation should proceed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavigationPolicy {
@@ -54,6 +119,11 @@ impl WebViewHost {
 
     pub fn set_port(&self, port: u16) {
         self.active_port.store(port, Ordering::Release);
+    }
+
+    /// The port of the sidecar the window shows, or 0 while there is none.
+    pub fn active_port(&self) -> u16 {
+        self.active_port.load(Ordering::Acquire)
     }
 
     /// Evaluate the navigation policy for a target URL.
@@ -163,6 +233,38 @@ mod tests {
 
     fn host(port: u16) -> WebViewHost {
         WebViewHost::new(port)
+    }
+
+    #[test]
+    fn a_command_runs_only_for_the_sidecar_origin_of_the_main_window() {
+        let ok = |label: &str, url: &str, port: u16| {
+            origin_allowed(label, &Url::parse(url).unwrap(), port)
+        };
+        assert!(ok("main", "http://127.0.0.1:51842/approvals", 51842).is_ok());
+        assert!(ok("main", "http://127.0.0.1:51842", 51842).is_ok());
+        for (label, url, port) in [
+            ("other", "http://127.0.0.1:51842/", 51842),
+            ("main", "http://127.0.0.1:51842/", 0),
+            ("main", "http://127.0.0.1:51843/", 51842),
+            ("main", "http://127.0.0.1/", 51842),
+            ("main", "https://127.0.0.1:51842/", 51842),
+            ("main", "http://localhost:51842/", 51842),
+            ("main", "http://user@127.0.0.1:51842/", 51842),
+            ("main", "http://user:pw@127.0.0.1:51842/", 51842),
+            ("main", "http://127.0.0.1.attacker.example:51842/", 51842),
+            ("main", "tauri://localhost/index.html", 51842),
+            ("main", "http://tauri.localhost/index.html", 51842),
+        ] {
+            assert!(ok(label, url, port).is_err(), "{label} {url} {port}");
+        }
+    }
+
+    #[test]
+    fn reports_the_active_port() {
+        let h = host(0);
+        assert_eq!(h.active_port(), 0);
+        h.set_port(4000);
+        assert_eq!(h.active_port(), 4000);
     }
 
     #[test]

@@ -278,7 +278,14 @@ pub fn start<R: Runtime + 'static>(
                             break;
                         }
                         let target = crate::session::bootstrap_url(&connection.base).unwrap();
-                        host.set_port(target.port().unwrap());
+                        let port = target.port().unwrap();
+                        host.set_port(port);
+                        crate::webview::grant_sidecar_origin(
+                            &app,
+                            "keylatch-cli-install",
+                            port,
+                            "allow-cli-install",
+                        );
                         *active.lock().unwrap() = Some(connection.clone());
                         failures = 0;
                         let navigate_app = app.clone();

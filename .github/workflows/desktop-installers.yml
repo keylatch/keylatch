@@ -107,6 +107,25 @@ jobs:
           api-key-id: ${{ inputs.signing-environment != '' && secrets.APPLE_API_KEY_ID || '' }}
           api-issuer: ${{ inputs.signing-environment != '' && secrets.APPLE_API_ISSUER || '' }}
           team-id: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
+      - name: sign the bundled binaries with their identifiers
+        if: steps.apple.outputs.sign == 'true'
+        env:
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # Tauri signs what it bundles but names no identifier, so the CLI and the
+          # sidecar are signed first the way darwin-cli.yml signs them, with
+          # dev.keylatch.<name> and the shared designated requirement. The signature
+          # check below fails the build if the bundling step changes either.
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/" packaging/macos/designated.req >"$RUNNER_TEMP/designated.req"
+          for bin in keylatchd keylatch; do
+            codesign --force --timestamp --options runtime \
+              --identifier "dev.keylatch.$bin" \
+              --requirements "$RUNNER_TEMP/designated.req" \
+              --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" \
+              "src-tauri/binaries/$bin-universal-apple-darwin"
+          done
       - name: build the app and .dmg
         env:
           SIGN: ${{ steps.apple.outputs.sign }}
@@ -298,7 +317,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
+            librsvg2-dev libxdo-dev libssl-dev patchelf file rpm
       - uses: ./.github/actions/desktop-setup
         with:
           version: ${{ inputs.version }}
@@ -306,17 +325,28 @@ jobs:
         run: bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu "${{ inputs.version }}"
       - name: build the AppImage, .deb and .rpm
         # No OS signature on Linux: the cosign signature and SLSA provenance
-        # that release.yml adds are the integrity check.
-        run: cd src-tauri && cargo tauri build --ci --bundles appimage,deb,rpm
+        # that release.yml adds are the integrity check. The packages are named
+        # keylatch-desktop so they never share a name with the keylatch CLI
+        # package (the .deb and .rpm of goreleaser), which owns /usr/bin/keylatch
+        # and the broker's units; the collect step restores the Keylatch_* file names.
+        run: cd src-tauri && cargo tauri build --ci --bundles appimage,deb,rpm --config '{"productName":"keylatch-desktop"}'
       - name: check the bundled command line tool
         env:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           b=src-tauri/target/release/bundle
-          # The .deb installs the tool as /usr/bin/keylatch.
+          # The .deb installs the tool as /usr/bin/keylatch, under a package name of its own.
           dpkg-deb -c "$b"/deb/*.deb | grep -Eq ' \./usr/bin/keylatch$' \
             || { echo "::error::the .deb does not install /usr/bin/keylatch"; exit 1; }
+          deb_name=$(dpkg-deb -f "$b"/deb/*.deb Package)
+          rpm_name=$(rpm -qp --qf '%{NAME}' "$b"/rpm/*.rpm)
+          for name in "$deb_name" "$rpm_name"; do
+            [[ "$name" != keylatch && "$name" == keylatch-desktop ]] \
+              || { echo "::error::a desktop package is named '$name', not keylatch-desktop"; exit 1; }
+          done
+          dpkg-deb -f "$b"/deb/*.deb Conflicts | grep -qw keylatch \
+            || { echo "::error::the .deb does not conflict with the keylatch package"; exit 1; }
           src-tauri/target/release/keylatch --version | grep -q "^keylatch ${VERSION#v} (" \
             || { echo "::error::the bundled keylatch does not report ${VERSION#v}"; exit 1; }
       - name: collect the installers
@@ -324,7 +354,10 @@ jobs:
           set -euo pipefail
           mkdir -p out
           b=src-tauri/target/release/bundle
-          cp "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm out/
+          for f in "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm; do
+            name=$(basename "$f")
+            cp "$f" "out/${name/#keylatch-desktop/Keylatch}"
+          done
           ls -l out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
