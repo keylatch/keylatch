@@ -4,7 +4,7 @@
 <!-- Info.plist of the Endpoint Security system extension. build-extension.sh
      replaces the placeholders in braces: the version, the Mach service
      name (the team ID prefix the system requires of a service of a signed
-     extension) and the code requirement of the broker. -->
+     extension), the account the broker runs as and its code requirement. -->
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
@@ -29,6 +29,8 @@
   <string>{SERVICE}</string>
   <key>NSSystemExtensionUsageDescription</key>
   <string>Keylatch follows which processes an AI agent started, so the broker can tell the agent's commands from yours.</string>
+  <key>KeylatchBrokerAccount</key>
+  <string>{BROKER_ACCOUNT}</string>
   <key>KeylatchBrokerRequirement</key>
   <string>{BROKER_REQUIREMENT}</string>
 </dict>

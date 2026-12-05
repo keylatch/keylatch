@@ -8,6 +8,11 @@ import Foundation
 /// that is what makes a double fork visible. An exited process stays in the
 /// table, marked dead, only while a process below it is still recorded; the
 /// last descendant to go removes the chain.
+///
+/// Three bounds keep the table small when events are lost or a flood arrives:
+/// a cap on all processes, a cap on the dead ones kept for their descendants,
+/// and a sweep against the live process list that removes what only a lost exit
+/// event kept.
 public final class LineageTable {
     /// The most processes the table holds. Past it new processes are not
     /// recorded and answer `unknown`, so a fork flood cannot grow the table
@@ -19,6 +24,8 @@ public final class LineageTable {
     private struct Node {
         var parent: Int?
         var keys: Set<ProcessKey>
+        /// The key of the newest image of the process.
+        var current: ProcessKey
         var alive = true
         /// Whether the table saw this process begin, so the chain above it is
         /// whole. A process that was already running when the table started
@@ -29,20 +36,52 @@ public final class LineageTable {
 
     private let lock = NSLock()
     private let capacity: Int
+    private let maxTombstones: Int
     private var nodes: [Int: Node] = [:]
     private var ids: [ProcessKey: Int] = [:]
     private var nextID = 1
     private var rejected = 0
+    private var lost = 0
+    private var sweepWanted = false
+    private var deadCount = 0
+    private var deadOrder: [Int] = []
+    private var deadHead = 0
 
-    public init(capacity: Int = LineageTable.defaultCapacity) {
+    /// `maxTombstones` bounds the dead processes kept for live descendants; a
+    /// descendant whose chain was cut answers `unknown`.
+    public init(capacity: Int = LineageTable.defaultCapacity, maxTombstones: Int? = nil) {
         self.capacity = capacity
+        self.maxTombstones = maxTombstones ?? max(capacity / 4, 1)
     }
 
     /// The number of processes held, live or kept for a live descendant.
     public var count: Int { locked { nodes.count } }
 
-    /// The number of processes left unrecorded because the table was full.
-    public var droppedCount: Int { locked { rejected } }
+    /// The number of dead processes kept for a live descendant.
+    public var tombstoneCount: Int { locked { deadCount } }
+
+    /// The number of events the table did not record: those refused because it
+    /// was full and those the source reported lost.
+    public var droppedCount: Int { locked { rejected + lost } }
+
+    /// Records that the source lost `count` events. The table no longer knows
+    /// which processes ended, so it asks for a sweep.
+    public func noteLost(_ count: Int) {
+        guard count > 0 else { return }
+        locked {
+            lost += count
+            sweepWanted = true
+        }
+    }
+
+    /// Whether a sweep is wanted, because events were lost or the table filled
+    /// up. Reading it clears it.
+    public func takeSweepRequest() -> Bool {
+        locked {
+            defer { sweepWanted = false }
+            return sweepWanted
+        }
+    }
 
     public func apply(_ event: LineageEvent) {
         locked {
@@ -56,6 +95,24 @@ public final class LineageTable {
 
     public func apply(_ events: [LineageEvent]) {
         for event in events { apply(event) }
+    }
+
+    /// Removes the processes `isAlive` says are gone, and returns how many. The
+    /// check runs outside the lock, so a slow one does not hold up events; a
+    /// process that changed while it ran is left alone.
+    @discardableResult
+    public func sweep(isAlive: (ProcessKey) -> Bool) -> Int {
+        let candidates: [ProcessKey] = locked { nodes.values.filter { $0.alive }.map { $0.current } }
+        let gone = candidates.filter { !isAlive($0) }
+        return locked {
+            var removed = 0
+            for key in gone {
+                guard let id = ids[key], nodes[id]?.alive == true, nodes[id]?.current == key else { continue }
+                kill(id)
+                removed += 1
+            }
+            return removed
+        }
     }
 
     /// Whether `subject` is a descendant of `root`, below it at any depth. A
@@ -94,6 +151,7 @@ public final class LineageTable {
             if ids[after] == nil {
                 ids[after] = id
                 nodes[id]?.keys.insert(after)
+                nodes[id]?.current = after
             }
             return
         }
@@ -104,8 +162,7 @@ public final class LineageTable {
 
     private func exit(_ key: ProcessKey) {
         guard let id = ids[key] else { return }
-        nodes[id]?.alive = false
-        prune(id)
+        kill(id)
     }
 
     /// The id of a process, recorded as an unseen one when it is new. launchd
@@ -118,11 +175,12 @@ public final class LineageTable {
     private func create(_ key: ProcessKey, parent: Int?, seen: Bool) -> Int? {
         guard nodes.count < capacity else {
             rejected += 1
+            sweepWanted = true
             return nil
         }
         let id = nextID
         nextID += 1
-        nodes[id] = Node(parent: parent, keys: [key], seen: seen)
+        nodes[id] = Node(parent: parent, keys: [key], current: key, seen: seen)
         ids[key] = id
         if let parent { nodes[parent]?.children += 1 }
         return id
@@ -134,9 +192,26 @@ public final class LineageTable {
         guard let id = ids.removeValue(forKey: key) else { return }
         nodes[id]?.keys.remove(key)
         if nodes[id]?.keys.isEmpty == true {
-            nodes[id]?.alive = false
-            prune(id)
+            kill(id)
         }
+    }
+
+    /// Marks a process dead, removes it when nothing is below it, and keeps the
+    /// dead ones kept for descendants within bounds.
+    private func kill(_ id: Int) {
+        guard nodes[id]?.alive == true else { return }
+        nodes[id]?.alive = false
+        deadCount += 1
+        deadOrder.append(id)
+        prune(id)
+        evictOldTombstones()
+    }
+
+    private func remove(_ id: Int) {
+        guard let node = nodes.removeValue(forKey: id) else { return }
+        for key in node.keys { ids[key] = nil }
+        if !node.alive { deadCount -= 1 }
+        if let parent = node.parent { nodes[parent]?.children -= 1 }
     }
 
     /// Removes a dead process with no process below it, then the dead
@@ -144,10 +219,22 @@ public final class LineageTable {
     private func prune(_ start: Int) {
         var cur: Int? = start
         while let id = cur, let node = nodes[id], !node.alive, node.children == 0 {
-            for key in node.keys { ids[key] = nil }
-            nodes[id] = nil
-            if let parent = node.parent { nodes[parent]?.children -= 1 }
+            remove(id)
             cur = node.parent
+        }
+    }
+
+    /// Past the cap, the oldest dead processes go even with descendants below
+    /// them. A descendant whose chain was cut answers `unknown`.
+    private func evictOldTombstones() {
+        while deadCount > maxTombstones, deadHead < deadOrder.count {
+            let id = deadOrder[deadHead]
+            deadHead += 1
+            if nodes[id]?.alive == false { remove(id) }
+        }
+        if deadHead > 1024, deadHead * 2 > deadOrder.count {
+            deadOrder.removeFirst(deadHead)
+            deadHead = 0
         }
     }
 }

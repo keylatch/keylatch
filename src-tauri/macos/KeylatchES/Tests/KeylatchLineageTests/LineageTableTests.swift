@@ -223,6 +223,95 @@ final class LineageTableTests: XCTestCase {
     }
 }
 
+final class LineageBoundsTests: XCTestCase {
+    func testASweepRemovesProcessesWhoseExitWasLost() {
+        let root = key(100)
+        let table = replay([
+            .fork(parent: launchd, child: root),
+            .fork(parent: root, child: key(101)),
+            .fork(parent: root, child: key(102)),
+        ])
+        table.noteLost(3)
+        XCTAssertTrue(table.takeSweepRequest())
+        XCTAssertFalse(table.takeSweepRequest(), "a request is taken once")
+        let removed = table.sweep { $0 != key(102) }
+        // Only 102 is gone.
+        XCTAssertEqual(removed, 1)
+        XCTAssertEqual(table.verdict(subject: key(102), root: root), .unknown)
+        XCTAssertEqual(table.verdict(subject: key(101), root: root), .yes)
+        XCTAssertEqual(table.droppedCount, 3)
+    }
+
+    func testASweepKeepsADeadParentWhileADescendantLives() {
+        let root = key(100)
+        let table = replay([
+            .fork(parent: launchd, child: root),
+            .fork(parent: root, child: key(101)),
+        ])
+        // The root's exit was lost; its child lives.
+        table.sweep { $0 == key(101) || $0 == launchd }
+        XCTAssertEqual(table.verdict(subject: key(101), root: root), .yes)
+        table.sweep { $0 == launchd }
+        XCTAssertEqual(table.count, 1)
+    }
+
+    func testAFullTableAsksForASweepAndRecordsAgainAfterIt() {
+        let table = LineageTable(capacity: 3)
+        table.apply([
+            .fork(parent: launchd, child: key(100)),
+            .fork(parent: key(100), child: key(101)),
+            .fork(parent: key(100), child: key(102)),
+        ])
+        XCTAssertTrue(table.takeSweepRequest())
+        table.sweep { $0 == launchd || $0 == key(100) }
+        table.apply(.fork(parent: key(100), child: key(103)))
+        XCTAssertEqual(table.verdict(subject: key(103), root: key(100)), .yes)
+    }
+
+    func testTombstonesAreCapped() {
+        let table = LineageTable(capacity: 100, maxTombstones: 3)
+        var events: [LineageEvent] = [.fork(parent: launchd, child: key(10))]
+        for i in 11...20 {
+            events.append(.fork(parent: key(Int32(i - 1)), child: key(Int32(i))))
+        }
+        // Every process but the last exits, so each is kept for the one below.
+        for i in 10...19 { events.append(.exit(key(Int32(i)))) }
+        table.apply(events)
+        XCTAssertLessThanOrEqual(table.tombstoneCount, 3)
+        // The chain was cut above the newest ancestors: the answer is unknown, not wrong.
+        XCTAssertNotEqual(table.verdict(subject: key(20), root: key(10)), .yes)
+        XCTAssertEqual(table.verdict(subject: key(20), root: key(17)), .yes)
+    }
+}
+
+final class SequenceWatchTests: XCTestCase {
+    func testAContiguousSeriesMissesNothing() {
+        var watch = SequenceWatch()
+        for i in 0..<5 {
+            XCTAssertEqual(watch.observe(kind: 1, seq: UInt64(i), global: UInt64(i)), 0)
+        }
+    }
+
+    func testAGapInTheGlobalSeriesIsCounted() {
+        var watch = SequenceWatch()
+        _ = watch.observe(kind: 1, seq: 0, global: 0)
+        XCTAssertEqual(watch.observe(kind: 1, seq: 1, global: 4), 3)
+    }
+
+    func testAGapInOneEventTypeIsCounted() {
+        var watch = SequenceWatch()
+        _ = watch.observe(kind: 1, seq: 0, global: 0)
+        _ = watch.observe(kind: 2, seq: 0, global: 1)
+        XCTAssertEqual(watch.observe(kind: 1, seq: 3, global: 2), 2)
+    }
+
+    func testARestartedSeriesIsNotAGap() {
+        var watch = SequenceWatch()
+        _ = watch.observe(kind: 1, seq: 10, global: 10)
+        XCTAssertEqual(watch.observe(kind: 1, seq: 0, global: 0), 0)
+    }
+}
+
 final class LineageProtocolTests: XCTestCase {
     func testAKeyFromTheWire() {
         XCTAssertEqual(LineageProtocol.key(pid: 42, version: 7), key(42, 7))

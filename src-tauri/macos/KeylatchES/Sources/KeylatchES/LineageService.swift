@@ -13,18 +13,21 @@ final class LineageService {
     private let name: String
     private let requirement: String
     private let table: LineageTable
+    private let brokerAccount: String
+    private var unknownAnswers = 0
     private let queue = DispatchQueue(label: "dev.keylatch.endpointsecurity.xpc")
     private let log = Logger(subsystem: "com.keylatch.app.endpointsecurity", category: "xpc")
 
     /// Nil when the requirement does not parse, so a bad stamp refuses to
     /// serve instead of serving everyone.
-    init?(name: String, requirement: String, table: LineageTable) {
+    init?(name: String, requirement: String, brokerAccount: String, table: LineageTable) {
         var parsed: SecRequirement?
         guard SecRequirementCreateWithString(requirement as CFString, SecCSFlags(), &parsed) == errSecSuccess, parsed != nil else {
             return nil
         }
         self.name = name
         self.requirement = requirement
+        self.brokerAccount = brokerAccount
         self.table = table
     }
 
@@ -45,6 +48,14 @@ final class LineageService {
             xpc_connection_cancel(peer)
             return
         }
+        // The requirement says which program; this says which account runs it.
+        // The signed broker also runs for the person who installed it when they
+        // start it by hand, and that run must not be answered.
+        guard let broker = getpwnam(brokerAccount), xpc_connection_get_euid(peer) == broker.pointee.pw_uid else {
+            log.error("a connection was dropped: it does not run as the broker's account")
+            xpc_connection_cancel(peer)
+            return
+        }
         xpc_connection_set_target_queue(peer, queue)
         xpc_connection_set_event_handler(peer) { [self] message in
             guard xpc_get_type(message) == XPC_TYPE_DICTIONARY else { return }
@@ -56,6 +67,12 @@ final class LineageService {
     private func answer(_ message: xpc_object_t, on peer: xpc_connection_t) {
         guard let reply = xpc_dictionary_create_reply(message) else { return }
         let answer = verdict(of: message)
+        if answer == .unknown {
+            // Processes that began before the extension did are unknown to it;
+            // the broker reads the process table for those.
+            unknownAnswers += 1
+            log.debug("answered unknown (\(self.unknownAnswers, privacy: .public) so far)")
+        }
         xpc_dictionary_set_int64(reply, LineageProtocol.verdictKey, answer.rawValue)
         xpc_connection_send_message(peer, reply)
     }

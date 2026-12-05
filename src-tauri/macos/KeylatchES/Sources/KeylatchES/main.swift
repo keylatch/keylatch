@@ -25,11 +25,32 @@ guard let brokerRequirement = info["KeylatchBrokerRequirement"] as? String, !bro
 }
 
 let table = LineageTable()
+let sweepQueue = DispatchQueue(label: "dev.keylatch.endpointsecurity.sweep")
+// Messages arrive on one serial queue, so the watch needs no lock.
+var watch = SequenceWatch()
+/// The first message version that numbers its messages.
+let sequencedVersion: UInt32 = 2
 
 var client: OpaquePointer?
 let created = es_new_client(&client) { _, message in
+    if message.pointee.version >= sequencedVersion {
+        let missed = watch.observe(
+            kind: Int(message.pointee.event_type.rawValue),
+            seq: message.pointee.seq_num,
+            global: message.pointee.global_seq_num)
+        if missed > 0 {
+            log.error("\(missed, privacy: .public) Endpoint Security messages were dropped; the table is checked against the running processes")
+            table.noteLost(missed)
+        }
+    }
     if let event = LineageEvents.event(from: message) {
         table.apply(event)
+    }
+    if table.takeSweepRequest() {
+        sweepQueue.async {
+            let removed = table.sweep(isAlive: ProcessLiveness.isAlive)
+            log.info("a sweep removed \(removed, privacy: .public) processes that had ended")
+        }
     }
 }
 guard created == ES_NEW_CLIENT_RESULT_SUCCESS, let client else {
@@ -41,7 +62,10 @@ guard es_subscribe(client, events, UInt32(events.count)) == ES_RETURN_SUCCESS el
     fail("the Endpoint Security client could not subscribe", code: EX_UNAVAILABLE)
 }
 
-guard let service = LineageService(name: serviceName, requirement: brokerRequirement, table: table) else {
+guard let brokerAccount = info["KeylatchBrokerAccount"] as? String, !brokerAccount.isEmpty else {
+    fail("the bundle names no account for the broker", code: EX_CONFIG)
+}
+guard let service = LineageService(name: serviceName, requirement: brokerRequirement, brokerAccount: brokerAccount, table: table) else {
     fail("the code requirement for the broker is not valid", code: EX_CONFIG)
 }
 service.start()

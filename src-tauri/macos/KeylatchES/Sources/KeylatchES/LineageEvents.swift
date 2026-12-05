@@ -16,10 +16,11 @@ enum LineageEvents {
         let m = message.pointee
         switch m.event_type {
         case ES_EVENT_TYPE_NOTIFY_FORK:
-            guard let child = m.event.fork.child else { return nil }
+            // Endpoint Security never hands over a null process for these.
+            let child = m.event.fork.child
             return .fork(parent: key(m.process.pointee.audit_token), child: key(child.pointee.audit_token))
         case ES_EVENT_TYPE_NOTIFY_EXEC:
-            guard let target = m.event.exec.target else { return nil }
+            let target = m.event.exec.target
             // The audit token of the new image carries a new pid version. A
             // spawn that no fork event preceded names its parent only here.
             let parent = m.version >= parentTokenVersion ? key(target.pointee.parent_audit_token) : nil
