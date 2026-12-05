@@ -46,7 +46,7 @@ The `gateway`, `placeholder` and `adapter` modes are permitted in LLM sessions. 
 
 ## Commands
 
-This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Eleven commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
+This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Ten commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
 
 {/* cli-reference:begin */}
 ### `keylatch audit`

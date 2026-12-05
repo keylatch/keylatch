@@ -45,7 +45,9 @@ When Keylatch detects an agent session (`CLAUDECODE=1`, `CODEX_SANDBOX` set, a h
 
 Credentials are stored at a four-segment path in the vault: `<namespace>/<category>/<provider>/<field>`, for example `default/ai/openrouter/api_key`. The format is the same for every vault, CLI command and gateway lookup.
 
-## Remote MCP servers
+## Remote MCP servers (Preview)
+
+This command is Preview: it is covered by local protocol tests and has not been verified against live MCP services.
 
 `keylatch mcp proxy <connection> --url <remote MCP URL>` is an MCP stdio server that forwards to a remote Streamable HTTP MCP server and adds the connection's token as the header its slot names, so the agent's MCP configuration holds a connection name and a URL and no token:
 

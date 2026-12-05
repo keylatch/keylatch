@@ -45,7 +45,9 @@ run do not hold your keys.
   persistent request budgets and per-job egress sessions (`gateway egress serve`).
 - **Docker.** An image for linux/amd64 and linux/arm64.
 - **Desktop app.** Ships with the CLI on Windows, Linux and macOS and installs the
-  bundled CLI from its finish page. The Linux AppImage, deb and rpm are published.
+  bundled CLI from its finish page. Only the Linux desktop packages are published; macOS
+  and Windows installers are published when code-signed. The Linux AppImage, deb and rpm
+  are published.
 - **Distribution.** Homebrew (`keylatch/tap`), Scoop (the `keylatch` bucket) and winget
   (`Keylatch.Keylatch`, submitted with the release candidate). macOS 13.0 or later.
 - **Privacy.** No telemetry.

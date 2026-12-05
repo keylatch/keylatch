@@ -97,6 +97,8 @@ The broker needs systemd on Linux: Alpine with OpenRC, Void with runit, most con
 sudo keylatch broker uninstall --purge --yes
 ```
 
+On Windows run `keylatch broker uninstall --purge --yes` in an elevated terminal, without `sudo`.
+
 ## Agents
 
 `keylatch setup agent <harness>` installs a guard hook, an MCP server and a rules block into the harness's own configuration, and `keylatch doctor --agents` reports what is in place.

@@ -67,7 +67,7 @@ nothing a policy author writes is silently ignored.
   "max_ttl": "15m",
   "capabilities": ["inject", "openrouter.*"],
   "callers": {
-    "agent": { "allow": true, "runtimes": ["gateway", "gateway"], "exe": ["python3"] },
+    "agent": { "allow": true, "runtimes": ["gateway", "placeholder"], "exe": ["python3"] },
     "service": { "allow": true, "units": ["deploy.service"] },
     "human": { "allow": true },
     "host": "deny"
@@ -173,7 +173,7 @@ fixed moment: with 100 requests per hour, the 101st in any 60 minutes is refused
 when the oldest counted request leaves the window.
 
 A request over its budget is refused with `429`, a `Retry-After` header in whole seconds (the time
-until the oldest counted request leaves the window, rounded up, never below 1), and a receipt that
+until the oldest counted request leaves the window, rounded up, never below 1), and a response body that
 carries no values:
 
 ```json

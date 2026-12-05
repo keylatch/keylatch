@@ -45,7 +45,7 @@ The broker runs as a separate operating system account and holds your keys there
 - On Linux and macOS the install runs through `sudo`. On Windows it asks for administrator rights through a UAC prompt. Where that is not possible, setup prints the command and continues.
 - `--broker=yes` installs without asking, and needs a terminal; it is refused in an agent session. `--broker=no` skips the step. `--broker=auto`, the default, asks a person and otherwise prints the command to run later.
 - Linux without systemd, and WSL2 without systemd, cannot run the broker. The step says so and Keylatch runs in in-user mode.
-- In Docker the step does not apply: the container is the boundary.
+- In Docker the step does not apply: the system broker does not apply inside the container.
 
 See [the system broker](../guides/broker.md).
 

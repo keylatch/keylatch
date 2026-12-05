@@ -7,7 +7,7 @@ description: Start the keylatch gateway in a container against your Bitwarden or
 
 Your secrets stay in the vault you already use, such as 1Password or Bitwarden. In Docker the gateway runs in a container, and agents in other containers call it with a short-lived session token instead of a provider key.
 
-There is no system broker in this setup: the container is the boundary. The image runs the gateway and nothing else, the vault login comes from a secret file you mount, and the keylatch command line inside the container sets it up and issues tokens. What the gateway can do is described once, in the [docs home](../index.md).
+The system broker does not apply inside the container. The image runs the gateway and nothing else, the vault login comes from a secret file you mount, and the keylatch command line inside the container sets it up and issues tokens. What the gateway can do is described once, in the [docs home](../index.md).
 
 The steps are the same on both paths:
 
