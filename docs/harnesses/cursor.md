@@ -21,7 +21,7 @@ Use `keylatch setup agent cursor --mcp --mcp-proxy remote-docs=https://mcp.examp
 
 Each hook runs `keylatch guard hook --harness cursor` with the payload as JSON on stdin and `failClosed`: a hook that does not run blocks the action. A denial is exit status 2 plus `{"permission":"deny"}`.
 
-Cursor does not currently enforce a `beforeReadFile` deny for agent reads, so that hook is defence in depth; add the patterns `keylatch setup agent cursor` prints to each project's `.cursorignore`. The install also removes the guard entry an earlier release put in `~/.cursor/settings.json`, which Cursor does not read for hooks.
+Cursor does not currently enforce a `beforeReadFile` deny for agent reads, so that hook is defence in depth; add the patterns `keylatch setup agent cursor` prints to each project's `.cursorignore`. If `~/.cursor/settings.json` holds a Keylatch guard entry, the install removes it, because Cursor does not read that file for hooks.
 
 The guard denies a path that is, is inside, or contains a protected credential location: `~/.keylatch`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.local/share/atuin`, `~/.kube`, `~/.config/gcloud`, `~/.docker/config.json`, `~/.netrc`, `~/.config/gh/hosts.yml`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.azure` and `~/.terraform.d/credentials.tfrc.json`. The patterns for `.cursorignore` are:
 

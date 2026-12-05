@@ -120,6 +120,6 @@ sudo keylatch broker uninstall --purge
 
 `--purge` removes the broker's service, account, state, sandbox helper and sockets, asks for confirmation on a terminal and refuses without one; `--purge --yes` skips the question in a script. The secrets the broker held are gone with it, so export them first or keep a [backup](backup.md) of the configuration and your vault as the source. Then remove the programs: `brew uninstall keylatch`, `scoop uninstall keylatch`, `sudo apt remove keylatch`, `sudo dnf remove keylatch`, or delete the files you unpacked. Keylatch's own configuration stays in its configuration directory (`keylatch doctor --paths` prints it); delete it to remove everything Keylatch stored. Your secrets stay in your vault.
 
-## Installed a 0.9 release?
+## An older Keylatch is installed
 
-0.1.0 does not upgrade a 0.9 install in place. Uninstall it first, including its broker if you installed one, then install 0.1.0 and run `keylatch setup`. [Verifying releases](verifying-releases.md) says how to check what you download.
+If an older Keylatch is installed through Homebrew, Scoop or winget, uninstall it first, including its broker if you installed one, then install this release and run `keylatch setup`. The package managers do not upgrade it in place. [Installing over an earlier 0.9 install](verifying-releases.md#installing-over-an-earlier-09-install) has the steps, and [Verifying releases](verifying-releases.md) says how to check what you download.

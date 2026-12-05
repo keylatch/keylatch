@@ -30,7 +30,7 @@ keylatch doctor
 
 The install creates the `_keylatch` account in the service id range, the state directory, a fresh device root, and the `dev.keylatch.presence` right in `authorizationdb`. It writes three root-owned property lists in `/Library/LaunchDaemons` and loads them with `launchctl`: `dev.keylatch.broker.plist` for the daemon, `dev.keylatch.authz.plist` for a root helper that evaluates the presence right, and `dev.keylatch.sandbox.plist` for the sandbox helper. Nothing runs in your login session. The install refuses to continue when `/usr/local/libexec/keylatch/keylatchd` is missing, or when `keylatch` in that directory, or a directory above it, is not owned by root and closed to other writers, because the sandbox helper runs that program as root. It never replaces a device root, because every key is wrapped by it, and running it again keeps everything that exists.
 
-The device root is a file, so the install does not depend on the build being code-signed. If a broker of an earlier build kept its device root in the System keychain, `keylatch setup broker` moves it into the root file. When the keychain refuses to hand it over, the install stops, prints the command that moves it, and never creates a second root.
+The device root is a file, so the install does not depend on the build being code-signed. If a broker kept its device root in the System keychain, `keylatch setup broker` moves it into the root file. When the keychain refuses to hand it over, the install stops, prints the command that moves it, and never creates a second root.
 
 ## How presence is checked
 

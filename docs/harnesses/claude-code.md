@@ -19,7 +19,7 @@ keylatch setup agent claude-code
 
 The hook runs `keylatch guard hook --harness claude-code` for every tool call. It denies a read of a credential location, a secret-manager call, an environment dump and a change to the harness's own settings, with exit status 2 and `hookSpecificOutput.permissionDecision`. A guard that cannot parse its input denies.
 
-`--config-dir <dir>` installs into further Claude Code configuration directories. `--upgrade` rewrites an installed entry (new binary path, matcher, timeout) and replaces the shell-script guard of earlier releases. Every file is saved as `<name>.keylatch.bak` first.
+`--config-dir <dir>` installs into further Claude Code configuration directories. `--upgrade` rewrites an installed entry (new binary path, matcher, timeout) and replaces a shell-script guard if one is installed. Every file is saved as `<name>.keylatch.bak` first.
 
 For the `Bash` tool the guard parses the command into a syntax tree and judges commands, not substrings. Wrappers such as `bash -c`, `eval`, `sudo`, `env`, `xargs` and `exec` are unwrapped and the command inside is judged, and a command it cannot parse is denied. For file tools (`Read`, `Grep`, `Glob`, `Edit`, `Write` and the notebook tools) it checks the path after normalising it and resolving symlinks.
 
