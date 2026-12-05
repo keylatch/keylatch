@@ -21,21 +21,21 @@ var selectorTable = map[string]struct{ local, daemon runtime.RuntimeMode }{
 	"anthropic-beta":        {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"atlassian":             {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"auth0":                 {runtime.RuntimeGateway, runtime.RuntimeGateway},
-	"aws":                   {runtime.RuntimeMinted, runtime.RuntimeMinted},
-	"azure":                 {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"aws":                   {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
+	"azure":                 {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"cargo":                 {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"cloudflare":            {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"cloudflare-d1":         {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"datadog":               {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"dropbox":               {runtime.RuntimeGateway, runtime.RuntimeGateway}, // unavailable: no runtime serves it
 	"elevenlabs":            {runtime.RuntimeGateway, runtime.RuntimeGateway},
-	"gcp":                   {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"gcp":                   {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"github":                {runtime.RuntimeGateway, runtime.RuntimePlaceholder},
-	"github-app":            {runtime.RuntimeMinted, runtime.RuntimePlaceholder},
+	"github-app":            {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"gitlab":                {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"google-ai":             {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"google_workspace":      {runtime.RuntimeGateway, runtime.RuntimeGateway}, // unavailable: no runtime serves it
-	"hashicorp-vault":       {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"hashicorp-vault":       {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"honeycomb":             {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"hubspot":               {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"intercom":              {runtime.RuntimeGateway, runtime.RuntimeGateway},
@@ -46,7 +46,7 @@ var selectorTable = map[string]struct{ local, daemon runtime.RuntimeMode }{
 	"n8n":                   {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"notion":                {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"npm":                   {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
-	"oauth-refresh":         {runtime.RuntimeMinted, runtime.RuntimeMinted},
+	"oauth-refresh":         {runtime.RuntimePlaceholder, runtime.RuntimePlaceholder},
 	"okta":                  {runtime.RuntimeGateway, runtime.RuntimeGateway},
 	"openai":                {runtime.RuntimeGateway, runtime.RuntimePlaceholder},
 	"openrouter":            {runtime.RuntimeGateway, runtime.RuntimeGateway},
@@ -90,6 +90,24 @@ func TestSelectOverAllTemplates(t *testing.T) {
 	}
 }
 
+// TestNoTemplatePrefersMinted checks that a minting template never selects the
+// minted runtime, so a request for it fails with a daemon error and never hands
+// the command a real credential.
+func TestNoTemplatePrefersMinted(t *testing.T) {
+	require.NoError(t, registry.InitFromConfig(context.Background(), func(string) string { return "" }))
+	for _, tmpl := range registry.List() {
+		assert.NotEqual(t, registry.RuntimeMinted, tmpl.RuntimeSupport.Preferred, "%s prefers minted", tmpl.Provider)
+		assert.NotContains(t, tmpl.RuntimeSupport.Supported, registry.RuntimeMinted, "%s supports minted", tmpl.Provider)
+	}
+	for _, provider := range []string{"gcp", "azure", "oauth-refresh", "github-app"} {
+		tmpl, err := registry.Get(provider)
+		require.NoError(t, err)
+		for _, served := range []runtime.Served{{}, {Placeholder: true}, {Placeholder: true, Adapter: true}} {
+			assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(tmpl, served), provider)
+		}
+	}
+}
+
 func TestSelectRules(t *testing.T) {
 	slots := []registry.Slot{{Field: "token", In: registry.SlotHeader, Name: "Authorization", Hosts: []string{"api.example.test:443"}}}
 	bound := func(pref registry.RuntimeMode) registry.ConnectionTemplate {
@@ -107,8 +125,11 @@ func TestSelectRules(t *testing.T) {
 	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(bound(registry.RuntimeGateway), runtime.Served{}), "slots are not served without a daemon")
 	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(bound(registry.RuntimeGateway), daemon), "slots select placeholder when served")
 	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(bound(registry.RuntimePlaceholder), runtime.Served{}), "a template that prefers placeholder selects it")
-	assert.Equal(t, runtime.RuntimeMinted, runtime.Select(bound(registry.RuntimeMinted), runtime.Served{}), "a minted template on its own is minted")
-	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(bound(registry.RuntimeMinted), daemon), "a daemon mints inside the placeholder session")
+	minting := bound(registry.RuntimeMinted)
+	minting.MintedFields = []string{"token"}
+	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(minting, runtime.Served{}), "a minted credential is only served through placeholders")
+	assert.Equal(t, runtime.RuntimePlaceholder, runtime.Select(minting, daemon), "a daemon mints inside the placeholder session")
+	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(registry.ConnectionTemplate{RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeMinted}}, daemon), "minted is never selected on its own")
 	assert.Equal(t, runtime.RuntimeAdapter, runtime.Select(adapterOnly, daemon), "an adapter binding without slots selects the adapter")
 	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(adapterOnly, runtime.Served{}))
 	assert.Equal(t, runtime.RuntimeGateway, runtime.Select(registry.ConnectionTemplate{}, daemon), "nothing bound is the gateway")

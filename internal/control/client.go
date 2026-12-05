@@ -206,11 +206,22 @@ func (c *Client) stamp(req Request) Request {
 }
 
 func (c *Client) roundTrip(req Request) (Response, error) {
+	return c.roundTripContext(context.Background(), req)
+}
+
+// roundTripContext closes the connection when ctx ends, so a daemon that does
+// not answer cannot block the caller past it.
+func (c *Client) roundTripContext(ctx context.Context, req Request) (Response, error) {
+	if err := ctx.Err(); err != nil {
+		return Response{}, err
+	}
 	conn, err := c.dial()
 	if err != nil {
 		return Response{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if err := writeFrame(conn, c.stamp(req)); err != nil {
 		return Response{}, err
 	}
@@ -245,6 +256,88 @@ func (c *Client) ReportExit(code int) error {
 func (c *Client) EndSession(id string) error {
 	_, err := c.roundTrip(Request{Op: OpEndSession, Proxy: id})
 	return err
+}
+
+// ErrSessionEnded is returned by RenewSession for a session the daemon no
+// longer has: it ended, was suspended or ran past its lease.
+var ErrSessionEnded = errors.New("control: the session has ended")
+
+// renewTimeout bounds one renewal round trip, so a daemon that stops answering
+// cannot hold up the renewals after it.
+func renewTimeout(every time.Duration) time.Duration {
+	return min(max(every/2, time.Second), 30*time.Second)
+}
+
+// RenewSession extends the lease of a placeholder or adapter session and tells
+// the daemon the run set with SetRun is alive. The lease key comes from the
+// session response; the session id alone cannot renew.
+func (c *Client) RenewSession(id, leaseKey string) error {
+	return c.renewSession(context.Background(), id, leaseKey)
+}
+
+func (c *Client) renewSession(ctx context.Context, id, leaseKey string) error {
+	resp, err := c.roundTripContext(ctx, Request{Op: OpRenewSession, Proxy: id, LeaseKey: leaseKey})
+	if err != nil {
+		return err
+	}
+	switch {
+	case resp.OK:
+		return nil
+	case resp.Code == CodeNotFound:
+		return ErrSessionEnded
+	}
+	return fmt.Errorf("control: renew session: %s", resp.Error)
+}
+
+// KeepLeased renews the session every third of its lease until stop is called,
+// so a child that outlives one lease keeps its session. A failed renewal does
+// not end the child: transient errors are retried at the next tick, and
+// lost is called once, when the daemon reports that the session is gone. A
+// zero lease renews nothing. Each renewal gives up after a fraction of the
+// interval, and stop abandons one in flight.
+func (c *Client) KeepLeased(id, leaseKey string, lease time.Duration, lost func()) (stop func()) {
+	return keepLeased(func(ctx context.Context) error { return c.renewSession(ctx, id, leaseKey) }, lease, lost)
+}
+
+func keepLeased(renew func(context.Context) error, lease time.Duration, lost func()) (stop func()) {
+	every := lease / 3
+	if every <= 0 {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			rctx, rcancel := context.WithTimeout(ctx, renewTimeout(every))
+			err := renew(rctx)
+			rcancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, ErrSessionEnded) {
+				if lost != nil {
+					lost()
+				}
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(cancel)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // Credential asks the daemon for the placeholder a git credential helper

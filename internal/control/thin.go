@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -293,6 +294,12 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 		return exitcode.OperationFailed
 	}
 	defer stop()
+	if sess.ProxyID != "" && sess.LeaseSeconds > 0 {
+		stopRenewing := c.KeepLeased(sess.ProxyID, sess.LeaseKey, time.Duration(sess.LeaseSeconds)*time.Second, func() {
+			fmt.Fprintln(streams.ErrOut, "keylatch run: the daemon ended this session; the command can no longer use its credentials")
+		})
+		defer stopRenewing()
+	}
 
 	session := sess.Env
 	if helper := self(); helper != "" {
@@ -342,6 +349,15 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if sess.CredentialEndpoint != nil {
+		env, cleanup, err := startCredentialEndpoint(ctx, sess.CredentialEndpoint)
+		if err != nil {
+			fmt.Fprintf(streams.ErrOut, "keylatch run: %v\n", err)
+			return exitcode.OperationFailed
+		}
+		defer cleanup()
+		session.Set = append(session.Set, env...)
+	}
 	cmd := exec.CommandContext(ctx, ra.command[0], ra.command[1:]...) //nolint:gosec // G204: the child is the command the caller asked for, started inside the caller's own sandbox
 	cmd.Env = session.Apply(os.Environ(), ra.clean, ra.extra)
 	if dockerBin != "" {

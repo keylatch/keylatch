@@ -9,8 +9,8 @@ The three install paths in the [quickstart](quickstart.md) cover the common case
 
 | Feature | Credential that reaches the process | Read |
 |---------|-------------------------------------|------|
-| Run modes | Depends on the mode: a session token (`gateway`), a placeholder (`placeholder`), a local endpoint or helper (`adapter`), a one-command scoped credential (`minted`) or a placeholder in a sandbox (`contained`) | [Runtime modes](runtime-modes.md), `keylatch help modes` |
-| Minted credentials | A credential limited to one scope, revoked when the command exits | [Runtime modes](runtime-modes.md) |
+| Run modes | Depends on the mode: a session token (`gateway`), a placeholder (`placeholder`), a local endpoint or helper (`adapter`), a placeholder for a minted credential (`minted` credentials are served through `placeholder`) or a placeholder in a sandbox (`contained`) | [Runtime modes](runtime-modes.md), `keylatch help modes` |
+| Minted credentials | A short-lived token limited to one scope, held by keylatchd; the command holds a placeholder | [Runtime modes](runtime-modes.md) |
 | GitHub through the proxy | A gateway session token; the GitHub installation token stays on the host | [Give a VM agent GitHub access](guides/vm-github-access.md), [Proxy](proxy.md) |
 | Broker | Capabilities only; the keys stay under the broker's OS user | [The Linux broker](guides/broker-linux.md), [The macOS and Windows broker](guides/broker-macos-windows.md) |
 | CI | None held by the job: its CI identity token is verified, and the job is limited to the connections its trust entry lists | [CI workload identity](guides/ci-workload-identity.md), [CI integration](integrations/ci.md) |

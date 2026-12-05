@@ -29,11 +29,11 @@ keylatch policy explain [--json] [<connection>]                         # what p
 | `gateway` | a scoped, short-lived gateway token and a base URL |
 | `placeholder` | a placeholder that Keylatch swaps for the real value toward the connection's hosts only |
 | `adapter` | a credential-free local endpoint (database proxy, SSH agent, credential helper) |
-| `minted` | a scoped credential Keylatch mints for the command and revokes or lets expire (cloud tokens, GitHub App installation tokens, Vault leases) |
+| `minted` | serves no connection on its own; minted credentials (cloud tokens, GitHub App installation tokens) are delivered through `placeholder` |
 | `contained` | a placeholder, inside a sandbox Keylatch builds; the real value appears only on the wire to the bound hosts |
 | `raw` | the real value, in an uncontained process; human-only and never served, so a request cannot pin it |
 
-`explain` picks the strongest runtime that policy, the provider template and this build all allow. A runtime that this build does not implement is listed under `rejected_runtimes` with the reason. `minted` is evaluated like the others: a template that prefers it (AWS, Azure, GCP, Vault, OAuth refresh, GitHub App) supports no other runtime, so it is the one chosen.
+`explain` picks the strongest runtime that policy, the provider template and this build all allow. A runtime that this build does not implement is listed under `rejected_runtimes` with the reason. A template that mints its credential (Azure, GCP, OAuth refresh, GitHub App) is served by `placeholder`. AWS and HashiCorp Vault support no runtime and are reported as unavailable.
 
 ## Output (schema version 1)
 

@@ -153,8 +153,22 @@ type runState struct {
 	id      string
 	started time.Time
 	bytes   atomic.Int64
+	// seen is when a renewal last showed the run alive, in Unix nanoseconds;
+	// zero until the first one.
+	seen atomic.Int64
 	// revoke ends the gateway token issued for the run; nil when none was.
 	revoke func()
+}
+
+// touch records that the run's client is alive.
+func (r *runState) touch() { r.seen.Store(time.Now().UnixNano()) }
+
+// lastSeen is the later of the run's start and its last renewal.
+func (r *runState) lastSeen() time.Time {
+	if n := r.seen.Load(); n > r.started.UnixNano() {
+		return time.Unix(0, n)
+	}
+	return r.started
 }
 
 func (r *runState) end() {
@@ -189,8 +203,8 @@ func (t *runTable) take(id string) *runState {
 	return r
 }
 
-// add registers a run and returns the runs whose client never reported an
-// exit within twice the session lifetime.
+// add registers a run and returns the runs whose client neither reported an
+// exit nor renewed the run within twice the session lifetime.
 func (t *runTable) add(r *runState) (expired []*runState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -198,7 +212,7 @@ func (t *runTable) add(r *runState) (expired []*runState) {
 		t.runs = map[string]*runState{}
 	}
 	for id, old := range t.runs {
-		if time.Since(old.started) > 2*sessionTTL {
+		if time.Since(old.lastSeen()) > 2*sessionTTL {
 			expired = append(expired, old)
 			delete(t.runs, id)
 		}
@@ -215,7 +229,8 @@ func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRe
 		return auditRefusal(Response{Kind: res.Kind}, err)
 	}
 	var revoke func()
-	resp := s.runSession(ctx, res.Kind, rr, &revoke)
+	var bound []string
+	resp := s.runSession(ctx, res.Kind, rr, &revoke, &bound)
 	d := decision{op: string(OpRunSession), res: res, child: childInCaller}
 	if rr != nil {
 		d.connection, d.argv, d.cwd, d.runtime = rr.Connection, rr.Command, rr.CWD, runtime.RuntimeMode(rr.Runtime)
@@ -233,6 +248,8 @@ func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRe
 		d.runtime = runtime.RuntimeMode(resp.Session.Runtime)
 		if d.runtime == runtime.RuntimeAdapter {
 			d.hosts = []string{rr.Target}
+		} else if len(bound) > 0 {
+			d.hosts = bound
 		}
 		d.runID = newRunID()
 		resp.Session.RunID = d.runID

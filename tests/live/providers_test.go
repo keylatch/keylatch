@@ -22,7 +22,7 @@ var proofs = map[string][]string{
 	"anthropic":  {"gateway", "placeholder"},
 	"openrouter": {"gateway"},
 	"github":     {"gateway", "placeholder", "adapter"},
-	"github-app": {"minted"},
+	"github-app": {"placeholder"},
 	"stripe":     {"gateway"},
 }
 

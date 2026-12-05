@@ -34,10 +34,10 @@ Start the gateway first:
 keylatch gateway up --detach
 ```
 
-Then retry your `keylatch run` command. If you do not want to run the gateway, use a connection whose template mints credentials, for example:
+Then retry your `keylatch run` command. If you do not want to run the gateway, start the daemon with `keylatchd serve` and use a connection that the daemon can serve through placeholders, for example a GitHub App connection:
 
 ```bash
-keylatch run aws --runtime minted -- aws s3 ls
+keylatch run --repo owner/name github-app -- gh api repos/owner/name
 ```
 
 Check the current gateway state with `keylatch gateway status`.

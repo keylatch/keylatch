@@ -19,7 +19,7 @@ func TestEmbeddedMatchesReleaseChecks(t *testing.T) {
 func TestStatus(t *testing.T) {
 	assert.Equal(t, StatusLiveProven, Status("openai"))
 	assert.Equal(t, StatusCommunity, Status("sendgrid"))
-	assert.Equal(t, []string{"minted"}, Modes("github-app"))
+	assert.Equal(t, []string{"placeholder"}, Modes("github-app"))
 	assert.Nil(t, Modes("sendgrid"))
 }
 

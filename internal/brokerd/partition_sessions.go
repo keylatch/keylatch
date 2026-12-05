@@ -42,10 +42,10 @@ func (s *Server) newPartitionSessions(uid uint32, store *brokerstore.Store) *par
 	resolver := storeResolver{store: store}
 	var ps partitionSessions
 	var err error
-	if ps.placeholders, err = placeholder.NewManager(placeholder.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream}); err != nil {
+	if ps.placeholders, err = placeholder.NewManager(placeholder.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, Lease: placeholder.DefaultRunLease}); err != nil {
 		slog.Warn("placeholder runtime unavailable for partition", "uid", uid, "error", err)
 	}
-	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS}); err != nil {
+	if ps.adapters, err = adapter.NewManager(adapter.Config{Resolver: resolver, Audit: s.cfg.Audit, Upstream: s.upstream, TLS: s.dbTLS, Lease: placeholder.DefaultRunLease}); err != nil {
 		slog.Warn("protocol adapters unavailable for partition", "uid", uid, "error", err)
 	}
 	ps.contained, ps.containedWhy = s.containedConfig(uid, resolver)

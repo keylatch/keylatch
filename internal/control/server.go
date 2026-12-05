@@ -28,6 +28,7 @@ import (
 	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
 	"github.com/keylatch/keylatch/internal/policy/mint"
+	"github.com/keylatch/keylatch/internal/providermint"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/keylatch/keylatch/internal/runtime"
@@ -250,6 +251,8 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 		s.proxy(conn, r, req.Proxy, s.runs.get(req.RunID))
 	case OpEndSession:
 		_ = writeFrame(conn, s.endSession(kind, req.Proxy))
+	case OpRenewSession:
+		_ = writeFrame(conn, s.renewSession(kind, req.Proxy, req.LeaseKey, req.RunID))
 	case OpCredential:
 		_ = writeFrame(conn, s.credential(kind, req.Proxy, req.Credential))
 	default:
@@ -283,7 +286,7 @@ func gated(req Request) bool {
 	switch req.Op {
 	case OpExec:
 		return RouteOf(req.Verb, req.Args) == RouteValue || req.Verb == "run"
-	case OpRunSession, OpContained, OpGateway, OpProxy, OpCredential:
+	case OpRunSession, OpContained, OpGateway, OpProxy, OpRenewSession, OpCredential:
 		return true
 	}
 	return false
@@ -306,8 +309,9 @@ func (s *Server) validTicket(raw string, p Peer) bool {
 }
 
 // runSession answers a session request. When it issues a gateway token it
-// sets *revoke to the function that revokes it.
-func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revoke *func()) Response {
+// sets *revoke to the function that revokes it, and when it opens a placeholder
+// session it sets *hosts to the hosts the session is bound to.
+func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revoke *func(), hosts *[]string) Response {
 	resp := Response{Kind: kind, Code: CodeBadRequest, ExitCode: exitcode.UserError}
 	if rr == nil || rr.Connection == "" || len(rr.Command) == 0 {
 		resp.Error = "a connection and a command are required"
@@ -323,23 +327,37 @@ func (s *Server) runSession(ctx context.Context, kind Kind, rr *RunRequest, revo
 	if mode == "" {
 		mode = s.selectRuntime(ctx, rr)
 	}
+	var g grant
 	switch mode {
 	case runtime.RuntimeGateway, runtime.RuntimePlaceholder, runtime.RuntimeAdapter:
 		dec, f := s.gateRuntime(ctx, kind, rr, mode, false)
-		if f == nil && needsApproval(dec.Approval, kind) && dec.Approval != "" {
-			f = s.approveSession(ctx, kind, rr, mode, dec)
-		}
 		if f != nil {
 			resp.Code, resp.ExitCode, resp.Error = f.code, f.exit, f.msg
 			return resp
+		}
+		g = grant{maxTTL: dec.MaxTTL}
+		if needsApproval(dec.Approval, kind) && dec.Approval != "" {
+			g.approve = func(hosts []string) *refusal { return s.approveSession(ctx, kind, rr, mode, dec, hosts) }
+		}
+		// A placeholder session asks once it knows the hosts its credential is
+		// bound to, which for a minted credential come from the mint policy.
+		if mode != runtime.RuntimePlaceholder {
+			approvalHosts := dec.Hosts
+			if mode == runtime.RuntimeAdapter && rr.Target != "" {
+				approvalHosts = []string{rr.Target}
+			}
+			if f := g.ask(approvalHosts); f != nil {
+				resp.Code, resp.ExitCode, resp.Error = f.code, f.exit, f.msg
+				return resp
+			}
 		}
 	}
 	switch mode {
 	case runtime.RuntimeGateway:
 	case runtime.RuntimePlaceholder:
-		return s.placeholderSession(ctx, kind, rr)
+		return s.placeholderSession(ctx, kind, rr, hosts, g)
 	case runtime.RuntimeAdapter:
-		return s.adapterSession(ctx, kind, rr)
+		return s.adapterSession(ctx, kind, rr, g.maxTTL)
 	case runtime.RuntimeContained:
 		resp.Code, resp.ExitCode = CodeBadRequest, exitcode.UserError
 		resp.Error = "the contained runtime runs in the daemon's sandbox and is requested with a contained run, not a session"
@@ -449,7 +467,23 @@ func (s *Server) selectRuntime(ctx context.Context, rr *RunRequest) runtime.Runt
 	return runtime.Select(tmpl, runtime.Served{Placeholder: s.cfg.Placeholders != nil, Adapter: s.cfg.Adapters != nil})
 }
 
-func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunRequest) Response {
+// grant is what the policy decision attaches to a session: the most it may
+// live, and the approval it still needs, if any.
+type grant struct {
+	maxTTL  time.Duration
+	approve func(hosts []string) *refusal
+}
+
+// ask collects the approval for a session that reaches hosts; it passes when
+// none is needed.
+func (g grant) ask(hosts []string) *refusal {
+	if g.approve == nil {
+		return nil
+	}
+	return g.approve(hosts)
+}
+
+func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunRequest, hosts *[]string, g grant) Response {
 	resp := Response{Kind: kind, Code: CodeBadRequest, ExitCode: exitcode.UserError}
 	if s.cfg.Placeholders == nil {
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.RuntimeNotAvailable
@@ -477,8 +511,23 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		if err != nil {
 			return mintRefusal(resp, err)
 		}
+		if tmpl, err = bindCredential(cred, tmpl); err != nil {
+			cred.Close()
+			return mintRefusal(resp, err)
+		}
 	}
-	sess, err := s.cfg.Placeholders.Open(placeholder.OpenRequest{Template: tmpl, UpstreamProxy: s.upstreamProxy(rr), Credential: cred})
+	var bound []string
+	if b, ok := tmpl.Binding(); ok {
+		bound = b.Hosts
+	}
+	if f := g.ask(bound); f != nil {
+		if cred != nil {
+			cred.Close()
+		}
+		resp.Code, resp.ExitCode, resp.Error = f.code, f.exit, f.msg
+		return resp
+	}
+	sess, err := s.cfg.Placeholders.Open(placeholder.OpenRequest{Template: tmpl, UpstreamProxy: s.upstreamProxy(rr), Credential: cred, MaxLifetime: g.maxTTL})
 	if err != nil {
 		if cred != nil {
 			cred.Close()
@@ -491,6 +540,9 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		resp.Error = fmt.Sprintf("could not open a placeholder session: %v", err)
 		return resp
 	}
+	if b, ok := tmpl.Binding(); ok && hosts != nil {
+		*hosts = slices.Clone(b.Hosts)
+	}
 	env := runner.PlaceholderSessionEnv(tmpl, sess.Placeholders(), "http://"+runner.GatewayAddrPlaceholder)
 	env.Set = append(env.Set, runner.GitCredentialEnv(tmpl, sess.ID())...)
 	env.Set = append(env.Set, runner.DockerCredentialEnv(tmpl, sess.ID())...)
@@ -498,12 +550,16 @@ func (s *Server) placeholderSession(ctx context.Context, kind Kind, rr *RunReque
 		env.Set = append(env.Set, runner.EnvAssign{Name: name, Value: sess.Canaries()[name]})
 	}
 	return Response{OK: true, Kind: kind, Session: &Session{
-		Runtime:    string(runtime.RuntimePlaceholder),
-		Env:        env,
-		TTLSeconds: int(sess.TTL().Seconds()),
-		ProxyID:    sess.ID(),
-		CAPEM:      string(sess.CAPEM()),
-		CAVars:     runner.CABundleVars,
+		Runtime:      string(runtime.RuntimePlaceholder),
+		Env:          env,
+		TTLSeconds:   int(sess.TTL().Seconds()),
+		ProxyID:      sess.ID(),
+		CAPEM:        string(sess.CAPEM()),
+		CAVars:       runner.CABundleVars,
+		LeaseSeconds: leaseSeconds(sess.Lease()),
+		LeaseKey:     sess.LeaseKey(),
+
+		CredentialEndpoint: credentialEndpoint(cred, sess.Placeholders()),
 	}}
 }
 
@@ -520,9 +576,9 @@ func (s *Server) upstreamProxy(rr *RunRequest) string {
 // messages name policy and request problems only, never key material.
 func mintRefusal(resp Response, err error) Response {
 	switch {
-	case errors.Is(err, mint.ErrDenied), errors.Is(err, mint.ErrInvalidPolicy):
+	case errors.Is(err, mint.ErrDenied), errors.Is(err, mint.ErrInvalidPolicy), errors.Is(err, mint.ErrInvalidProviderPolicy):
 		resp.Code, resp.ExitCode = CodeRefused, exitcode.PolicyDeny
-	case errors.Is(err, mintsession.ErrUsage):
+	case errors.Is(err, mintsession.ErrUsage), errors.Is(err, providermint.ErrUsage):
 		resp.Code, resp.ExitCode = CodeBadRequest, exitcode.UserError
 	default:
 		resp.Code, resp.ExitCode = CodeUnavailable, exitcode.OperationFailed
@@ -620,6 +676,32 @@ func (s *Server) endSession(kind Kind, id string) Response {
 		if sess, ok := s.cfg.Adapters.Get(id); ok {
 			sess.Close("run_ended")
 		}
+	}
+	return Response{OK: true, Kind: kind}
+}
+
+// renewSession extends the lease of the placeholder or adapter session id and
+// marks the run as alive. The lease key is the proof that the caller is the
+// client that started the run, not the child, which holds the session id. A
+// session that is gone, suspended or past its lease, or a key that is wrong,
+// gets the same refusal.
+func (s *Server) renewSession(kind Kind, id, leaseKey, runID string) Response {
+	live := false
+	if s.cfg.Placeholders != nil {
+		if sess, ok := s.cfg.Placeholders.Get(id); ok && placeholder.LeaseKeyMatches(sess.LeaseKey(), leaseKey) {
+			live = sess.Renew()
+		}
+	}
+	if !live && s.cfg.Adapters != nil {
+		if sess, ok := s.cfg.Adapters.Get(id); ok && placeholder.LeaseKeyMatches(sess.LeaseKey(), leaseKey) {
+			live = sess.Renew()
+		}
+	}
+	if !live {
+		return Response{Kind: kind, Code: CodeNotFound, ExitCode: exitcode.Missing, Error: "no such live session"}
+	}
+	if run := s.runs.get(runID); run != nil {
+		run.touch()
 	}
 	return Response{OK: true, Kind: kind}
 }

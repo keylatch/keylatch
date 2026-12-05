@@ -311,3 +311,107 @@ func TestServeRefusesAConnectionWhileTheAuditLogIsDown(t *testing.T) {
 	assert.Error(t, err, "the connection was closed")
 	assert.Zero(t, dials.Load(), "the database was never dialed with the credential")
 }
+
+func leasedSession(t *testing.T, lease, ceiling time.Duration) (*Manager, *Session) {
+	t.Helper()
+	m, err := NewManager(Config{
+		Resolver: resolverFunc(func(context.Context, string, string) ([]byte, error) { return nil, nil }),
+		Audit:    &events{}, Lease: lease, MaxLifetime: ceiling,
+	})
+	require.NoError(t, err)
+	t.Cleanup(m.Close)
+	s, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	return m, s
+}
+
+func TestLeasedSessionExpiresWithoutRenewal(t *testing.T) {
+	m, s := leasedSession(t, 150*time.Millisecond, 0)
+	assert.Equal(t, 150*time.Millisecond, s.Lease())
+	require.Eventually(t, func() bool { _, ok := m.Get(s.ID()); return !ok }, 5*time.Second, 5*time.Millisecond)
+	assert.False(t, s.Renew())
+}
+
+func TestRenewedSessionOutlivesItsFirstLease(t *testing.T) {
+	m, s := leasedSession(t, time.Second, 0)
+	time.Sleep(600 * time.Millisecond)
+	require.True(t, s.Renew())
+	time.Sleep(600 * time.Millisecond)
+	_, ok := m.Get(s.ID())
+	require.True(t, ok, "the timer follows the renewed expiry")
+	require.Eventually(t, func() bool { _, ok := m.Get(s.ID()); return !ok }, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestRenewalNeverPassesTheCeiling(t *testing.T) {
+	_, s := leasedSession(t, time.Hour, 2*time.Hour)
+	s.mu.Lock()
+	s.expires, s.ceiling = time.Now().Add(10*time.Minute), time.Now().Add(30*time.Minute)
+	s.mu.Unlock()
+	require.True(t, s.Renew())
+	assert.LessOrEqual(t, s.TTL(), 30*time.Minute)
+	assert.Greater(t, s.TTL(), 29*time.Minute)
+}
+
+func TestSessionEndsAtTheCeilingDespiteRenewals(t *testing.T) {
+	m, s := leasedSession(t, 300*time.Millisecond, 600*time.Millisecond)
+	start := time.Now()
+	for {
+		if _, ok := m.Get(s.ID()); !ok {
+			break
+		}
+		require.Less(t, time.Since(start), 10*time.Second, "the session outlived its ceiling")
+		s.Renew()
+		time.Sleep(20 * time.Millisecond)
+	}
+	assert.GreaterOrEqual(t, time.Since(start), 500*time.Millisecond)
+}
+
+func TestRenewFailsOnceClosed(t *testing.T) {
+	_, s := leasedSession(t, time.Hour, 0)
+	require.True(t, s.Renew())
+	s.Close("test")
+	assert.False(t, s.Renew())
+}
+
+func TestRenewLeavesAFixedSessionAlone(t *testing.T) {
+	m, _ := newManager(t, nil)
+	s, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	assert.Zero(t, s.Lease())
+	require.True(t, s.Renew())
+	assert.LessOrEqual(t, s.TTL(), defaultTTL)
+}
+
+func TestAdapterLeaseKeyIsPrivateToTheClient(t *testing.T) {
+	m, _ := newManager(t, nil)
+	a, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	b, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	assert.Len(t, a.LeaseKey(), 32)
+	assert.NotEqual(t, a.LeaseKey(), b.LeaseKey())
+	assert.NotEqual(t, a.ID(), a.LeaseKey())
+	assert.NotContains(t, a.Token(), a.LeaseKey())
+}
+
+func TestAdapterAuditCarriesAnHMACOfTheSessionID(t *testing.T) {
+	m, ev := newManager(t, nil)
+	s, err := m.Open(OpenRequest{Template: supabase(), Target: "db.abc.supabase.co:5432"})
+	require.NoError(t, err)
+	s.report("bad_token")
+	s.Close("revoked")
+
+	want := placeholder.AuditID(m.auditKey, s.ID())
+	require.NotEqual(t, s.ID(), want)
+	ev.mu.Lock()
+	defer ev.mu.Unlock()
+	require.GreaterOrEqual(t, len(ev.list), 3)
+	for _, e := range ev.list {
+		assert.Equal(t, want, e.Extra["session_id_hmac"])
+		assert.NotContains(t, e.Extra, "session_id")
+		for _, v := range e.Extra {
+			assert.NotEqual(t, s.ID(), v, "the raw id is a handle on the session")
+			assert.NotEqual(t, s.LeaseKey(), v)
+		}
+	}
+}

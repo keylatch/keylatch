@@ -14,11 +14,11 @@ The modes from the strongest isolation to the weakest:
 gateway       (the gateway mediates every request; the child holds a session token)
 placeholder   (the child holds placeholders keylatchd swaps toward the connection's own hosts)
 adapter       (a protocol adapter or credential helper authenticates for the child)
-minted        (a scoped credential minted per command — no gateway required)
+minted        (not served on its own: minted credentials reach the command through placeholder sessions)
 contained     (placeholders inside a sandbox Keylatch builds; only on request)
 ```
 
-The modes that hand the child a token or a placeholder are permitted in LLM sessions. `minted` hands the command a real, scoped credential, so a connection's mint policy refuses agent sessions. `contained` needs a policy that lists it and an approval. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
+The modes that hand the child a token or a placeholder are permitted in LLM sessions. Minted credentials are delivered through placeholder sessions, so the command holds a placeholder; a connection's mint policy still refuses agent sessions for Google Cloud, Azure and OAuth refresh. `contained` needs a policy that lists it and an approval. Raw stored credential values are never returned to the agent process in any mode. No command prints a stored credential value.
 
 The runtime a request runs under is the one name that policy, the control socket, the audit log and `keylatch policy explain` all use.
 
@@ -79,27 +79,16 @@ When the provider template declares SDK routes (`runtime_support.sdk_routes`, or
 
 ### `minted`
 
-**What it does:** Mints a short-lived credential limited to one scope with the template's mint strategy, gives it to the subprocess in a clean environment and revokes it when the subprocess exits. No gateway required.
+**What it does:** Serves no connection on its own. A connection whose credential Keylatch mints (GitHub App, Google Cloud, Azure, OAuth refresh) is served through a placeholder session: keylatchd mints and renews the token, and the command holds a placeholder. `--runtime minted` is refused for these connections with a message that points to the daemon. AWS and HashiCorp Vault are listed and unavailable.
 
-**When to use:** Tools that need a real provider credential in their environment (`gh`, `aws`, `terraform`) where that credential can be limited: a GitHub App installation token for one repository, or AWS STS credentials limited by a session policy. See [Runtime modes](../runtime-modes.md#minted-credentials).
+**When to use:** Run the connection as usual with `keylatchd serve` running. See [Minted credentials through placeholders](../runtime-modes.md#minted-credentials-through-placeholders).
 
-**Required:** A connection whose template declares `minted_fields` and an operator `mint` policy for it.
+**Required:** keylatchd running and an operator `mint` policy for the connection.
 
 **Security invariants:**
-- The stored root credential is never read for the command; a template with only static fields refuses `minted`.
-- Agent sessions are refused.
-- The environment is an allowlist, not the parent environment.
-- Every mint writes an audit event without the credential, and the credential is revoked on exit.
-
-**Receipt shape:**
-```json
-{
-  "mode": "minted",
-  "provider": "github-app",
-  "credential_shape": "provider_ephemeral",
-  "exit_code": 0
-}
-```
+- The command never holds the real token or the stored root credential.
+- The token is swapped in only toward the connection's bound hosts.
+- Every mint writes an audit event with `runtime: placeholder` and no credential.
 
 ---
 
@@ -122,12 +111,12 @@ When Keylatch detects an active LLM session (via `CLAUDECODE`, `CLAUDE_CODE_ENTR
 | `gateway` | allowed | allowed |
 | `placeholder` | allowed | allowed |
 | `adapter` | allowed | allowed |
-| `minted` | allowed | refused by the mint policy |
+| `minted` | served as a placeholder session | refused by the mint policy for Google Cloud, Azure and OAuth refresh |
 | `contained` | policy and approval | policy and approval |
 
 **What gets blocked vs allowed:**
 
-- `keylatch run` — allowed for `gateway`, `placeholder` and `adapter` in LLM sessions; `minted` follows the mint policy and `contained` the connection's policy and approval
+- `keylatch run` — allowed for `gateway`, `placeholder` and `adapter` in LLM sessions; minted credentials follow the mint policy and `contained` the connection's policy and approval
 - `keylatch ui` — scope locked to `status-only` (read-only); cannot approve/deny from UI in session
 - `keylatch gateway token create --max-uses=0` — rejected; unlimited tokens are blocked in sessions
 
@@ -151,9 +140,8 @@ Any non-empty value triggers full session restrictions. The agent controls these
 One selector, `internal/runtime/select.go`, picks the mode when `--runtime` names none, for the command line and for keylatchd alike:
 
 1. `placeholder` when the template prefers it, or declares host-bound slots and the process serves placeholders (keylatchd or the broker). A template whose fields are minted is minted inside that session.
-2. `minted` when the template prefers it.
-3. `adapter` when the template binds a protocol adapter and no slots, and the process serves adapters.
-4. `gateway` otherwise.
+2. `adapter` when the template binds a protocol adapter and no slots, and the process serves adapters.
+3. `gateway` otherwise.
 
 `contained` is never selected on its own.
 
@@ -167,7 +155,7 @@ Am I in an LLM agent session?
          Yes → gateway
          No  → Is the gateway running?
                  Yes → gateway
-                 No  → minted, if the template mints (no gateway needed)
+                 No  → placeholder, if keylatchd runs and the template mints (no gateway needed)
 ```
 
 Quick reference:
@@ -176,7 +164,7 @@ Quick reference:
 |-----------|----------|
 | Best isolation for AI agent | `gateway` |
 | An unmodified provider SDK | `gateway` (the template declares SDK routes) |
-| A real provider credential, limited to one scope and revoked on exit | `minted` |
+| A short-lived provider token, limited to one scope, that the command never holds | `placeholder` (a minting template) |
 | Binary tool that hard-codes the endpoint but honours `HTTPS_PROXY` | `placeholder` (a template with host bindings) |
 | A database or a credential helper | `adapter` |
 | A command that must stay inside a sandbox | `contained` (explicit, with policy and approval) |

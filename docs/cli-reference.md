@@ -34,7 +34,7 @@ The `--runtime` flag is used with `keylatch run`.
 | Mode | LLM sessions | Description |
 |------|--------------|-------------|
 | `gateway` | Allowed | Default for API-key HTTP services. Credential injected via the local gateway with schema validation; SDK base URL and key variables as well when the template declares SDK routes. |
-| `minted` | Allowed; the mint policy refuses agents | A scoped credential minted for the command and revoked on exit. |
+| `minted` | Serves no connection on its own | Minted credentials (GitHub App, Google Cloud, Azure, OAuth refresh) reach the command as placeholders through keylatchd; the mint policy refuses agents for Google Cloud, Azure and OAuth refresh. |
 | `placeholder` | Allowed | Placeholders that keylatchd swaps for the real value toward the connection's own hosts (git, `gh`, npm, pip, cargo, docker). Served by keylatchd. |
 | `adapter` | Allowed | A protocol adapter or credential helper authenticates for the child (databases, git credential, ssh-agent). Served by keylatchd. |
 | `contained` | Policy and approval | A Keylatch sandbox that holds placeholders; the real value appears only on the wire to the bound hosts. Only with `--runtime contained`; never selected automatically. |

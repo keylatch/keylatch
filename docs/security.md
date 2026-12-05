@@ -30,7 +30,7 @@ layers work toward that:
 
 2. **Runtime mode guard.** `keylatch run` refuses a mode the support manifest does not enable;
    `keylatch doctor` lists them. `gateway`, `minted`, `adapter`, `placeholder`
-   and `contained` are supported on Linux, macOS and Windows. See [Runtime modes](runtime-modes.md).
+   and `contained` (`minted` serves no connection on its own; see below) are supported on Linux, macOS and Windows. See [Runtime modes](runtime-modes.md).
 
 3. **Gateway isolation.** In every gateway mode, agent processes receive only a short-lived
    Keylatch session token and a gateway URL. The gateway validates actor, capability and TTL before
@@ -42,8 +42,7 @@ layers work toward that:
 With the system broker, the keys, the store, the policy and the audit log belong to the broker's service
 account (`keylatch` on Linux, `_keylatch` on macOS, `NT SERVICE\keylatch` on Windows). A process running
 as you cannot read them, forge gateway tokens or rewrite the audit chain. In `gateway`, `placeholder` and
-`adapter` modes the real value never enters a process that runs as you; in `minted` mode the child holds a
-short-lived, scoped credential. Root or an administrator, a compromised broker and kernel bugs are outside
+`adapter` modes the real value never enters a process that runs as you; minted credentials reach the command only as placeholders. Root or an administrator, a compromised broker and kernel bugs are outside
 the model.
 
 - **Agent classification.** Linux uses the systemd scope of `keylatch run --agent <harness>`, plus the pinned
