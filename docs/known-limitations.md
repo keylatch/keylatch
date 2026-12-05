@@ -16,16 +16,16 @@ description: What 0.1.0 does not do, what is not proven, and the risks that rema
 - in-user mode: an unlocked OS keychain is readable by other processes running as you. The system broker moves the keys out of your account; install it where it can run (`keylatch setup broker`).
 - Linux without systemd as the running init, and WSL2 without systemd, cannot run the system broker: Keylatch runs in in-user mode there. `keylatch setup` says so and completes.
 - macOS agent classification uses public process ancestry, where lost lineage counts as agent. There is no Endpoint Security extension in this release.
-- The keychain backend's live suite is proven in CI on Linux (Secret Service) and Windows only. On macOS the keychain is covered by the setup and broker suites, not by the live suite.
+- The keychain backend's live suite is proven in CI on Linux (Secret Service) and Windows only. On macOS the keychain is covered by throwaway-keychain store tests and the setup end-to-end check, not by the live compliance suite.
 
 ## Installing
 
 - The macOS and Windows builds are not code-signed. On Windows, SmartScreen shows no publisher and Smart App Control can block an unsigned binary. On macOS, Gatekeeper can block a downloaded archive until its quarantine flag is cleared (`xattr -dr com.apple.quarantine ./keylatch`); Homebrew does not quarantine. Verify the download with cosign first (see Verifying releases).
-- macOS needs 13.0 or later.
+- macOS 13.0 or later (the CLI and the desktop app's bundled CLI).
 - macOS: after upgrading an unsigned build, the Keychain asks again for access to Keylatch's items; run `keylatch doctor --fix` (signed releases do not re-prompt).
 - winget: the `Keylatch.Keylatch` package is submitted at the release candidate. If winget validation rejects the unsigned portable package, Scoop plus the release zip is the Windows path.
 - The Docker image is Linux-only. On macOS and Windows it runs through Docker Desktop.
-- The macOS and Windows desktop apps are not published in this release; the Linux AppImage, deb and rpm are.
+- The Linux AppImage, deb and rpm desktop packages are published. The macOS and Windows desktop installers are published only when code-signed; the release's published-assets.json lists what is published.
 
 ## Testing coverage
 
@@ -44,12 +44,12 @@ Every row of this build's support manifest that is not Supported, with its note.
 | Id | Category | Status | Note |
 |----|----------|--------|------|
 | `file` | manager | preview | not recommended: keylatch holds the secrets |
-| `minted` | runtime | unavailable | not served on its own, and --runtime minted is refused: minted credentials are delivered through placeholder sessions, where keylatchd mints and renews the token and the command holds a placeholder (GitHub App, GCP, Azure and OAuth refresh); AWS and HashiCorp Vault are unavailable, because their requests are signed or used over non-HTTP protocols inside the command; issuance verified with stand-in servers, live-cloud proof outstanding |
-| `tauri_desktop` | platform | unavailable | packaged desktop excluded |
-| `mcp_proxy` | feature | preview | bound bearer and OAuth injection for remote MCP servers; local protocol tests, live harness verification pending |
+| `minted` | runtime | unavailable | not served on its own, and --runtime minted is refused: minted credentials are delivered through placeholder sessions, where keylatchd mints and renews the token and the command holds a placeholder (GitHub App, GCP, Azure and OAuth refresh); AWS and HashiCorp Vault are unavailable, because their requests are signed or used over non-HTTP protocols inside the command; issuance verified with stand-in servers, not verified against live cloud services |
+| `tauri_desktop` | platform | preview | Linux AppImage, deb and rpm are published; macOS and Windows installers are published only when code-signed |
+| `mcp_proxy` | feature | preview | bound bearer and OAuth injection for remote MCP servers; local protocol tests, not verified against live services |
 | `agent_sandbox_install` | feature | preview | explicit Claude Code sandbox settings merge; runtime isolation and socket reachability need host verification |
 | `admin` | feature | unavailable | team/admin console excluded |
-| `team` | feature | unavailable | team policy and delegated identities are not shipped yet |
+| `team` | feature | unavailable | team policy and delegated identities are excluded |
 | `sso` | feature | unavailable | OIDC/SSO excluded |
 | `hardware_attestation` | feature | unavailable | hardware attestation/approval claims excluded |
 | `approval_inbox` | feature | unavailable | approval inbox/actions/streams excluded; approval-required operations deny honestly |

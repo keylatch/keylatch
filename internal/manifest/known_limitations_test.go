@@ -17,6 +17,8 @@ import (
 // docs/known-limitations.md is generated, never edited by hand: it holds the
 // intro and the reviewed residual risks from known_limitations.json and every
 // manifest row that is not Supported, with its note.
+// The JSON entries are hand-checked, not derived from code: re-verify each
+// against the code at every release.
 // KEYLATCH_UPDATE_KNOWN_LIMITATIONS=1 rewrites it; without it the test fails
 // when the file no longer matches.
 

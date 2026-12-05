@@ -1558,7 +1558,7 @@
     {
       "id": "tauri_desktop",
       "category": "platform",
-      "status": "unavailable",
+      "status": "preview",
       "test": ""
     },
     {
