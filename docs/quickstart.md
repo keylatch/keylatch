@@ -31,7 +31,7 @@ The gateway runs in a container; the CLI inside it sets it up and issues tokens.
 2. **Choose the vault.** Create the Docker secrets for your Bitwarden API key and master password as described in [Run the gateway in Docker](guides/docker.md#1-choose-a-vault-and-log-in-from-a-secret-file), then set keylatch up against that vault.
 
    ```bash
-   docker compose run --rm keylatch setup --headless --backend bw
+   docker compose run --rm keylatch setup --non-interactive --vault bitwarden
    ```
 
 3. **Connect a provider and start the container.** The provider key is stored as an item in your vault, not in the container. `--wait` returns when the health check reports healthy.
@@ -63,7 +63,7 @@ The gateway runs in a container; the CLI inside it sets it up and issues tokens.
 2. **Choose the vault.** There is no default vault: pick a supported one, `op` for 1Password or `bw` for Bitwarden. `keylatch setup vault` lists every vault with its support tier.
 
    ```bash
-   keylatch setup --headless --backend op
+   keylatch setup --non-interactive --vault 1password
    ```
 
    `keylatch setup` without flags is the guided version: it detects your platform, confirms the backend, starts the gateway, connects a first provider and offers to open the UI. Running `keylatch run` before setup exits with code 7 and the message `"keylatch not bootstrapped — run: keylatch setup"`.

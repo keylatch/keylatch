@@ -269,8 +269,8 @@ func listedCommands(help string) []string {
 // reason as the commands: a new flag on the first command a person runs has to
 // be argued for.
 var setupFlags = []string{
-	"advanced", "backend", "broker", "config", "force", "from-env", "headless", "namespace",
-	"no-daemon-start", "non-interactive", "organization-id", "server", "stdin-field",
+	"advanced", "agents", "broker", "config", "connect", "force", "from-env", "namespace",
+	"no-daemon-start", "non-interactive", "organization-id", "server", "stdin-field", "vault", "yes",
 }
 
 func TestSurface_SetupFlags(t *testing.T) {

@@ -31,7 +31,7 @@ No command copies values out of the file vault, by design. Move connections by c
 3. Pick the manager. Nothing migrates when the backend changes: connections stored in `file` stop being visible until you switch back.
 
    ```bash
-   keylatch setup --headless --backend op      # or: --backend bw
+   keylatch setup --non-interactive --vault 1password      # or: --vault bitwarden
    ```
 
 4. Connect each provider again. Either keep the secret in the manager and let Keylatch resolve it, or supply the value from the provider's own console:
@@ -62,7 +62,7 @@ No command copies values out of the file vault, by design. Move connections by c
 
 `keeper`, `lastpass` and `proton-pass` were removed: no environment variable or config value turns them on, and a service that still names one stops at start with the message above. Nothing in your old store is deleted.
 
-1. Switch the backend: `keylatch setup --headless --backend op` (or `--backend bw`), after `op signin` or `bw login` and `keylatch setup vault bitwarden`.
+1. Switch the backend: `keylatch setup --non-interactive --vault 1password` (or `--vault bitwarden`), after `op signin` or `bw login` and `keylatch setup vault bitwarden`.
 2. Connect each provider again from the provider's console or from a manager reference:
 
    ```bash

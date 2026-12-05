@@ -123,11 +123,13 @@ A build without the list, such as a development build, does not suggest the desk
 
 | Code | Message | Next command |
 |---|---|---|
+| agent_session | Setup must be run by you in a terminal, not inside an AI session. | keylatch setup |
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
 | check_failed | The check found problems. | keylatch doctor --fix |
+| config_unreadable | Keylatch could not read its configuration file. | keylatch doctor --fix |
 | connect_verify_failed | The provider did not accept the key, so the connection was not saved. | keylatch connection add |
 | docker_token_missing | No gateway token was issued for the agents in other containers. | keylatch gateway token create &lt;actor&gt; |
 | docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
@@ -136,9 +138,11 @@ A build without the list, such as a development build, does not suggest the desk
 | keychain_unavailable | The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden. | keylatch setup vault |
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
+| setup_flag | A setup option is not valid here. | keylatch setup |
 | try_failed | The test request failed. | keylatch doctor |
 | vault_locked | The vault is locked or you are not signed in. | keylatch setup vault |
 | vault_not_found | Keylatch could not find the vault you chose. Install its command line tool, or pick another vault. | keylatch setup vault |
+| vault_setup_failed | The vault could not be set up. | keylatch setup vault |
 | vault_unknown | That vault is not one of keychain, 1password or bitwarden. | keylatch setup vault |
 
 ### Text that depends on the release

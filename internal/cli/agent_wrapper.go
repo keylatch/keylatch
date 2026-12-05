@@ -322,6 +322,13 @@ func pathBefore(dir, real string) bool {
 // the terminal agrees after seeing the diff, writes a shell alias or a wrapper
 // on PATH so typing the harness name starts it through run --agent.
 func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) error {
+	return offerAgentLauncherAs(c, d, dryRun, false)
+}
+
+// offerAgentLauncherAs is offerAgentLauncher; with accept it takes the default
+// without asking (the wrapper on PATH, or the alias where no wrapper can be
+// offered), for a setup run that never prompts.
+func offerAgentLauncherAs(c *cobra.Command, d harness.Descriptor, dryRun, accept bool) error {
 	env := llmcontext.DefaultLookup
 	out, errOut := c.OutOrStdout(), c.ErrOrStderr()
 	if llmcontext.IsLLMSession(env) {
@@ -359,16 +366,24 @@ func offerAgentLauncher(c *cobra.Command, d harness.Descriptor, dryRun bool) err
 	if dryRun {
 		return nil
 	}
-	if !interactiveStdin() {
+	if !accept && !interactiveStdin() {
 		fmt.Fprintln(out, "Not changing anything: no terminal to confirm on. Start it with: keylatch run --agent "+d.ID)
 		return nil
 	}
-	if wrapper.skip != "" {
-		fmt.Fprint(out, "Add [a]lias or [n]o? ")
-	} else {
-		fmt.Fprint(out, "Add [a]lias, [w]rapper, or [n]o? ")
+	var answer string
+	switch {
+	case accept && wrapper.skip == "":
+		answer = "w"
+	case accept:
+		answer = "a"
+	default:
+		if wrapper.skip != "" {
+			fmt.Fprint(out, "Add [a]lias or [n]o? ")
+		} else {
+			fmt.Fprint(out, "Add [a]lias, [w]rapper, or [n]o? ")
+		}
+		answer = strings.ToLower(strings.TrimSpace(readLine()))
 	}
-	answer := strings.ToLower(strings.TrimSpace(readLine()))
 	var plan agentLauncherPlan
 	switch {
 	case strings.HasPrefix(answer, "a"):

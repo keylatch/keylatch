@@ -180,7 +180,7 @@ dc up -d stub >/dev/null
 log "setting up keylatch in the container (bootstrap, keyring, default policy)"
 # The gateway signing key and configuration are created by the gateway's own
 # start below; running "gateway up" here would block in the foreground.
-dc run --rm --no-deps -T keylatch setup --headless --backend bw >/dev/null
+dc run --rm --no-deps -T keylatch setup --vault bitwarden --broker=no --yes >/dev/null
 
 log "connecting openrouter with docker compose run (value from stdin into the fake vault)"
 printf '%s' "$CANARY_API_KEY" | dc run --rm --no-deps -T keylatch connection add openrouter -f api_key=@- >/dev/null ||

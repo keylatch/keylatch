@@ -25,7 +25,7 @@ func TestHealthCmd_ReflectsTheGateway(t *testing.T) {
 	assert.True(t, strings.HasSuffix(out, "\nunhealthy\n"))
 	assert.Equal(t, []int{1}, exits, "a container that is not set up is unhealthy")
 
-	_, _, err = cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err = cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	t.Cleanup(srv.Close)

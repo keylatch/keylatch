@@ -128,7 +128,7 @@ keylatch connection add openrouter
 
 ```bash
 ORG_ID=00000000-0000-0000-0000-000000000000
-keylatch setup --headless --backend bw --organization-id "$ORG_ID" --server https://vault.example.com \
+keylatch setup --non-interactive --vault bitwarden --organization-id "$ORG_ID" --server https://vault.example.com \
   --namespace work=Work/infra --namespace ops=Ops
 ```
 

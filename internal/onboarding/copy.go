@@ -447,3 +447,8 @@ func (a Assets) UnsignedHint(goos string) string {
 	}
 	return ""
 }
+
+// MintedHint explains a provider whose runs hold only placeholders. Keylatch
+// mints the short-lived token and swaps it in on the way out, so the token
+// never reaches the command.
+const MintedHint = "This provider runs on placeholders: the command you run holds a placeholder, and Keylatch mints the short-lived token and swaps it in on requests to the provider's hosts, so the token never reaches the command. The mint policy of this connection decides what may be minted."
