@@ -24,6 +24,7 @@ on:
       - 'internal/winprompt/**'
       - 'internal/release/**'
       - 'internal/control/**'
+      - 'internal/ui/**'
       - 'internal/winpipe/**'
       - 'internal/winpeer/**'
       - 'internal/callerkind/**'
@@ -185,6 +186,10 @@ jobs:
           # The broker account must not be able to replace the socket clients trust.
           if [ "$RUNNER_OS" = "Linux" ] || [ "$RUNNER_OS" = "macOS" ]; then
             grep -q -- '^--- PASS: TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount ' "$log" || { echo "TestPlatformsBrokerSocketDirectoryIsClosedToTheBrokerAccount did not pass"; exit 1; }
+          fi
+          # An approval decided through the UI server's API must let a contained run go on.
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            grep -q -- '^--- PASS: TestPlatformsContainedRunApprovedThroughTheUI ' "$log" || { echo "TestPlatformsContainedRunApprovedThroughTheUI did not pass"; exit 1; }
           fi
           if [ "$RUNNER_OS" = "Windows" ] && [ "$SIGNED" != "true" ]; then
             for name in TestPlatformsAdoptAndGateway TestPlatformsConnectionAddAndListWithTheBroker TestMisclassifiedHostWithPresenceIsServed TestWindowsServiceCredentials TestWindowsPresenceRefusesAnotherAccountsPassword; do

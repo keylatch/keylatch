@@ -187,6 +187,12 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(address string) 
 	if err != nil {
 		return fmt.Errorf("ui: listen on %s: %w", s.opts.Bind, err)
 	}
+	return s.ServeListener(ctx, ln, ready)
+}
+
+// ServeListener is ServeWithReady on a listener the caller already holds, whose
+// address is the server's Bind address. It closes the listener when it returns.
+func (s *Server) ServeListener(ctx context.Context, ln net.Listener, ready func(address string) error) error {
 	if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
 		s.guard.setBoundPort(tcp.Port)
 	}

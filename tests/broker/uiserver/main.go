@@ -1,3 +1,5 @@
+//go:build broker
+
 // Command uiserver runs the keylatch UI server with an admin session on a free
 // loopback port and prints its one-time sign-in address on the first line of
 // standard output. The broker suite starts it as the unprivileged user, because
@@ -29,15 +31,13 @@ func run() error {
 		return err
 	}
 	bind := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		return err
-	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return err
 	}
 	srv, err := ui.New(ui.ServerOptions{Bind: bind, SigningKey: key, Scope: ui.ScopeAdmin})
 	if err != nil {
+		_ = ln.Close()
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -46,7 +46,7 @@ func run() error {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		cancel()
 	}()
-	return srv.ServeWithReady(ctx, func(string) error {
+	return srv.ServeListener(ctx, ln, func(string) error {
 		_, err := fmt.Println(srv.BootstrapURL())
 		return err
 	})
