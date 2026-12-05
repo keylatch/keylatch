@@ -792,5 +792,33 @@ expect pass "a document that says the backend is not in this release" surface_do
 printf 'The receipts file is set by KEYLATCH_RECEIPTS_PATH.\n' >"$surface_root/docs/stale.md"
 expect fail "a document that names the removed receipts path" surface_docs
 
+# e2e-devtools-unshipped
+devtools="$work/devtools"
+devtools_fixture() {
+  rm -rf "$devtools"
+  mkdir -p "$devtools/.github/workflows" "$devtools/src-tauri"
+  printf 'run: cargo tauri build --debug --no-bundle --ci --features e2e-devtools\n' >"$devtools/.github/workflows/onboarding-e2e-desktop.yml"
+  printf 'run: cargo tauri build --ci --bundles dmg\n' >"$devtools/.github/workflows/desktop-installers.yml"
+  printf 'run: goreleaser release\n' >"$devtools/.github/workflows/release.yml"
+  printf '[features]\ndefault = ["custom-protocol"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
+}
+devtools_check() { bash "$here/e2e-devtools-unshipped.sh" "$devtools"; }
+devtools_fixture
+expect pass "the feature only in the desktop test" devtools_check
+printf 'run: bash release-checks/e2e-devtools-unshipped.sh\n' >>"$devtools/.github/workflows/release.yml"
+expect pass "a workflow that runs this check" devtools_check
+devtools_fixture
+printf 'run: cargo tauri build --ci --features e2e-devtools\n' >>"$devtools/.github/workflows/desktop-installers.yml"
+expect fail "an installer build with the feature" devtools_check
+devtools_fixture
+printf 'run: cargo build --features "custom-protocol,e2e-devtools"\n' >"$devtools/.github/workflows/nightly.yml"
+expect fail "another workflow naming the feature" devtools_check
+devtools_fixture
+printf 'run: cargo tauri build --ci -- --all-features\n' >>"$devtools/.github/workflows/release.yml"
+expect fail "a release build with all features" devtools_check
+devtools_fixture
+printf '[features]\ndefault = ["custom-protocol", "e2e-devtools"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "the feature on by default" devtools_check
+
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))
