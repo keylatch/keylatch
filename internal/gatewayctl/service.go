@@ -186,6 +186,12 @@ func (s *Service) Status() GatewayStatus {
 	return st
 }
 
+// Running reports whether the gateway process is up.
+func (s *Service) Running() bool {
+	_, running := gateway.IsRunning(paths.GatewayPID(s.opts.Env))
+	return running
+}
+
 // Start launches `gateway up` as an independent process and returns once it
 // answers its health probe. A failed start returns the tail of the gateway log.
 func (s *Service) Start(ctx context.Context) (GatewayStatus, error) {

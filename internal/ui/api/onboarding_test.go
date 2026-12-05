@@ -508,3 +508,30 @@ func TestOnboardingEveryErrorBodyNamesANextCommand(t *testing.T) {
 		assert.True(t, strings.HasPrefix(p.Next, "keylatch"), p.Code)
 	}
 }
+
+func TestErrorLog_KeepsTheLastFailureAndToleratesNil(t *testing.T) {
+	var none *api.ErrorLog
+	none.Record("x", "dropped")
+	assert.Nil(t, none.Last())
+
+	l := &api.ErrorLog{}
+	assert.Nil(t, l.Last())
+	l.Record("first", "one")
+	l.Record("second", "two")
+	last := l.Last()
+	require.NotNil(t, last)
+	assert.Equal(t, "second", last.Code)
+	assert.Equal(t, "two", last.Message)
+	assert.False(t, last.At.IsZero())
+}
+
+func TestOnboardingFailuresAreRecordedForTheStatusAPI(t *testing.T) {
+	sys := &fakeSystem{brokerErr: onboarding.ErrBrokerInstallFailed.With(errors.New("pkexec: 5ecret-cause-detail"))}
+	h := newOnboarding(sys, "linux")
+	h.Errors = &api.ErrorLog{}
+	onboardingCall(t, h, http.MethodPost, "/api/onboarding/broker", `{"install":true}`)
+	last := h.Errors.Last()
+	require.NotNil(t, last)
+	assert.Equal(t, "broker_install_failed", last.Code)
+	assert.NotContains(t, last.Message, "5ecret-cause-detail")
+}

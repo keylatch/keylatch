@@ -92,6 +92,10 @@ type Server struct {
 	httpSrv *http.Server
 	Metrics *MetricsCollector
 	guard   *hostGuard
+	// errors holds the last failure a handler reported, for the status API.
+	errors *api.ErrorLog
+	// gatewayRunning reports whether the gateway runs; set once the gateway routes are mounted.
+	gatewayRunning func() bool
 }
 
 // New creates a new UI Server. Returns an error if the bind address is invalid
@@ -141,6 +145,7 @@ func New(opts ServerOptions) (*Server, error) {
 		mux:     http.NewServeMux(),
 		Metrics: NewMetricsCollector(),
 		guard:   newHostGuard(opts.Bind),
+		errors:  &api.ErrorLog{},
 	}
 	token.SetMintHook(func() { srv.Metrics.TokenMintsTotal.Add(1) })
 	token.SetRevokeHook(func() { srv.Metrics.TokenRevokesTotal.Add(1) })
@@ -231,11 +236,24 @@ func (s *Server) registerRoutes() {
 	// rate-limited alongside bootstrap to prevent token enumeration.
 	s.mux.HandleFunc("/api/csrf", withBootstrapRateLimit(defaultRateLimiter, s.handleCSRF))
 
-	// Status endpoint (always available, even in LLM scope).
+	// Status endpoint (always available, even in LLM scope). From setup scope up it
+	// also reports the broker, the gateway and the last error, which the tray shows.
 	statusHandler := &api.StatusHandler{
 		Scope: s.opts.Scope.String(),
 		Demo:  s.opts.Demo,
 		Env:   s.opts.Env,
+	}
+	var onboardingSystem api.OnboardingSystem
+	if s.opts.Scope > ScopeStatusOnly && !s.opts.Demo {
+		onboardingSystem = s.opts.Onboarding
+		if onboardingSystem == nil {
+			onboardingSystem = onboardsys.New(s.opts.Env, s.opts.CLIPath, s.opts.BrokerPlatform)
+		}
+		statusHandler.Errors = s.errors
+		statusHandler.Broker = func() api.BrokerStatus {
+			return api.BrokerStatus{Installed: onboardingSystem.BrokerInstalled(), Available: onboardingSystem.BrokerPlatformError() == nil}
+		}
+		statusHandler.Gateway = func() bool { return s.gatewayRunning != nil && s.gatewayRunning() }
 	}
 	s.mux.HandleFunc("/api/status", s.requireSession(statusHandler.ServeHTTP))
 
@@ -285,7 +303,7 @@ func (s *Server) registerRoutes() {
 		if approvalBroker == nil && !s.opts.Demo {
 			approvalBroker = &localApprovalBroker{env: s.opts.Env}
 		}
-		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin), Errors: s.errors}
 		s.mux.HandleFunc("/api/approvals", s.requireSession(approvalsHandler.ServeHTTP))
 		s.mux.HandleFunc("/api/approvals/", s.requireSession(csrf.Middleware(approvalsHandler).ServeHTTP))
 
@@ -316,10 +334,7 @@ func (s *Server) registerRoutes() {
 
 		// First-run onboarding: session required, CSRF on every write.
 		if !s.opts.Demo {
-			onboarding := &api.OnboardingHandlers{System: s.opts.Onboarding, Wizard: wizardHandlers, GOOS: runtime.GOOS}
-			if onboarding.System == nil {
-				onboarding.System = onboardsys.New(s.opts.Env, s.opts.CLIPath, s.opts.BrokerPlatform)
-			}
+			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors}
 			onboardingRoutes := s.requireSession(csrf.Middleware(onboarding).ServeHTTP)
 			s.mux.HandleFunc("/api/onboarding", onboardingRoutes)
 			s.mux.HandleFunc("/api/onboarding/", onboardingRoutes)
@@ -359,6 +374,9 @@ func (s *Server) registerGatewayRoutes() {
 		return
 	}
 	svc := s.opts.Gateway(s.opts.Env, s.opts.Store)
+	if r, ok := svc.(interface{ Running() bool }); ok {
+		s.gatewayRunning = r.Running
+	}
 	guard := func(h http.Handler) http.HandlerFunc { return s.requireSession(csrf.Middleware(h).ServeHTTP) }
 	backendRoutes := guard(svc.BackendHandler())
 	s.mux.HandleFunc("/api/backend", backendRoutes)

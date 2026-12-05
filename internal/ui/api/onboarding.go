@@ -60,6 +60,8 @@ type OnboardingHandlers struct {
 	EndpointSecurity bool
 	// Assets is what the release publishes.
 	Assets onboarding.Assets
+	// Errors receives each failure, for the status API.
+	Errors *ErrorLog
 	// HTTPClient makes the provider call that verifies a key; nil selects a
 	// client with a 10 second timeout.
 	HTTPClient *http.Client
@@ -216,9 +218,11 @@ func asNextStep(err error, fallback *onboarding.NextStepError) *onboarding.NextS
 
 // failStep records the failure of a step and answers with it. An error from
 // outside the catalogue becomes fallback.
-func failStep(w http.ResponseWriter, flow *onboarding.Flow, id onboarding.StepID, status int, err error, fallback *onboarding.NextStepError) {
+func (h *OnboardingHandlers) failStep(w http.ResponseWriter, flow *onboarding.Flow, id onboarding.StepID, status int, err error, fallback *onboarding.NextStepError) {
 	nse := asNextStep(err, fallback)
 	flow.Record(id, onboarding.Observation{Status: onboarding.StatusFailed, Err: nse})
+	pub := nse.Public()
+	h.Errors.Record(pub.Code, pub.Message)
 	onboardingFail(w, status, nse)
 }
 
@@ -277,7 +281,7 @@ func (h *OnboardingHandlers) postVault(w http.ResponseWriter, r *http.Request, f
 		return
 	}
 	if err := h.System.ChooseVault(r.Context(), req.Vault); err != nil {
-		failStep(w, flow, onboarding.StepVault, http.StatusConflict, err, onboarding.ErrVaultLocked)
+		h.failStep(w, flow, onboarding.StepVault, http.StatusConflict, err, onboarding.ErrVaultLocked)
 		return
 	}
 	flow.Record(onboarding.StepVault, onboarding.Observation{Status: onboarding.StatusDone})
@@ -458,7 +462,7 @@ func (h *OnboardingHandlers) postConnect(w http.ResponseWriter, r *http.Request,
 	}
 	store := h.store()
 	if store == nil {
-		failStep(w, flow, onboarding.StepConnect, http.StatusServiceUnavailable, onboarding.ErrVaultLocked, onboarding.ErrVaultLocked)
+		h.failStep(w, flow, onboarding.StepConnect, http.StatusServiceUnavailable, onboarding.ErrVaultLocked, onboarding.ErrVaultLocked)
 		return
 	}
 	status, err := storeConnection(r.Context(), store, tmpl.Provider, fields)
@@ -467,7 +471,7 @@ func (h *OnboardingHandlers) postConnect(w http.ResponseWriter, r *http.Request,
 			onboardingFail(w, http.StatusBadRequest, onboarding.ErrProviderUnknown)
 			return
 		}
-		failStep(w, flow, onboarding.StepConnect, http.StatusInternalServerError, onboarding.ErrConnectVerifyFailed.With(err), onboarding.ErrConnectVerifyFailed)
+		h.failStep(w, flow, onboarding.StepConnect, http.StatusInternalServerError, onboarding.ErrConnectVerifyFailed.With(err), onboarding.ErrConnectVerifyFailed)
 		return
 	}
 	res, verr := h.verify(r.Context(), store, tmpl.Provider)
@@ -478,7 +482,7 @@ func (h *OnboardingHandlers) postConnect(w http.ResponseWriter, r *http.Request,
 				verr = fmt.Errorf("%w; removing it failed: %v", verr, derr)
 			}
 		}
-		failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, onboarding.ErrConnectVerifyFailed.With(verr), onboarding.ErrConnectVerifyFailed)
+		h.failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, onboarding.ErrConnectVerifyFailed.With(verr), onboarding.ErrConnectVerifyFailed)
 		return
 	}
 	flow.Record(onboarding.StepConnect, onboarding.Observation{Status: onboarding.StatusDone})
@@ -512,7 +516,7 @@ func (h *OnboardingHandlers) postVerify(w http.ResponseWriter, r *http.Request, 
 	}
 	res, err := h.verify(r.Context(), store, provider)
 	if err != nil {
-		failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, onboarding.ErrConnectVerifyFailed.With(err), onboarding.ErrConnectVerifyFailed)
+		h.failStep(w, flow, onboarding.StepConnect, http.StatusUnprocessableEntity, onboarding.ErrConnectVerifyFailed.With(err), onboarding.ErrConnectVerifyFailed)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "provider": provider, "verify": res})
@@ -523,7 +527,7 @@ func (h *OnboardingHandlers) postVerify(w http.ResponseWriter, r *http.Request, 
 func (h *OnboardingHandlers) provider(w http.ResponseWriter, flow *onboarding.Flow, step onboarding.StepID, name string) (string, connections.Store, bool) {
 	store := h.store()
 	if store == nil {
-		failStep(w, flow, step, http.StatusServiceUnavailable, onboarding.ErrVaultLocked, onboarding.ErrVaultLocked)
+		h.failStep(w, flow, step, http.StatusServiceUnavailable, onboarding.ErrVaultLocked, onboarding.ErrVaultLocked)
 		return "", nil, false
 	}
 	name = strings.TrimSpace(name)
@@ -575,7 +579,7 @@ func (h *OnboardingHandlers) postBroker(w http.ResponseWriter, r *http.Request, 
 		if errors.Is(err, onboarding.ErrBrokerUnavailable) {
 			status = http.StatusConflict
 		}
-		failStep(w, flow, onboarding.StepBroker, status, err, onboarding.ErrBrokerInstallFailed)
+		h.failStep(w, flow, onboarding.StepBroker, status, err, onboarding.ErrBrokerInstallFailed)
 		return
 	}
 	flow.Record(onboarding.StepBroker, onboarding.Observation{Status: onboarding.StatusDone})
@@ -620,7 +624,7 @@ func (h *OnboardingHandlers) postAgents(w http.ResponseWriter, r *http.Request, 
 			onboardingFail(w, status, asNextStep(err, onboarding.ErrAgentSetupFailed))
 			return
 		}
-		failStep(w, flow, onboarding.StepAgents, status, err, onboarding.ErrAgentSetupFailed)
+		h.failStep(w, flow, onboarding.StepAgents, status, err, onboarding.ErrAgentSetupFailed)
 		return
 	}
 	if !req.DryRun {
@@ -634,7 +638,7 @@ func (h *OnboardingHandlers) postAgents(w http.ResponseWriter, r *http.Request, 
 func (h *OnboardingHandlers) postCheck(w http.ResponseWriter, r *http.Request, flow *onboarding.Flow) {
 	res, err := h.System.RunCheck(r.Context())
 	if err != nil {
-		failStep(w, flow, onboarding.StepCheck, http.StatusInternalServerError, err, onboarding.ErrCheckFailed)
+		h.failStep(w, flow, onboarding.StepCheck, http.StatusInternalServerError, err, onboarding.ErrCheckFailed)
 		return
 	}
 	if res.Healthy {
@@ -660,7 +664,7 @@ func (h *OnboardingHandlers) postTry(w http.ResponseWriter, r *http.Request, flo
 	}
 	res, err := h.verify(r.Context(), store, provider)
 	if err != nil {
-		failStep(w, flow, onboarding.StepTry, http.StatusBadGateway, onboarding.ErrTryFailed.With(err), onboarding.ErrTryFailed)
+		h.failStep(w, flow, onboarding.StepTry, http.StatusBadGateway, onboarding.ErrTryFailed.With(err), onboarding.ErrTryFailed)
 		return
 	}
 	flow.Record(onboarding.StepTry, onboarding.Observation{Status: onboarding.StatusDone})

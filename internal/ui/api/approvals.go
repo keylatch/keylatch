@@ -22,6 +22,8 @@ type ApprovalBroker interface {
 type ApprovalsHandler struct {
 	Broker    ApprovalBroker
 	CanDecide bool
+	// Errors receives the failures of the approval broker, for the status API.
+	Errors *ErrorLog
 }
 
 func (h *ApprovalsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +87,7 @@ func (h *ApprovalsHandler) decide(w http.ResponseWriter, r *http.Request, token,
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
 	resp, err := h.Broker.CallContext(ctx, req)
-	if !approvalResponseOK(w, resp, err) {
+	if !h.responseOK(w, resp, err) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -105,7 +107,7 @@ func (h *ApprovalsHandler) list(w http.ResponseWriter, r *http.Request, stream b
 		return h.Broker.CallContext(requestCtx, brokerapi.Request{Op: brokerapi.OpApprovalList})
 	}
 	resp, err := fetch()
-	if !approvalResponseOK(w, resp, err) {
+	if !h.responseOK(w, resp, err) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -152,8 +154,9 @@ func (h *ApprovalsHandler) list(w http.ResponseWriter, r *http.Request, stream b
 	}
 }
 
-func approvalResponseOK(w http.ResponseWriter, resp brokerapi.Response, err error) bool {
+func (h *ApprovalsHandler) responseOK(w http.ResponseWriter, resp brokerapi.Response, err error) bool {
 	if err != nil {
+		h.Errors.Record("approval_broker_unavailable", "The approval broker is unavailable.")
 		approvalHTTPError(w, http.StatusServiceUnavailable, "unavailable", "approval broker is unavailable")
 		return false
 	}

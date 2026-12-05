@@ -1,5 +1,6 @@
 use crate::notify::{Notification, NotifierImpl};
 use crate::session::DesktopSession;
+use crate::status::{SidecarStatus, StatusLines};
 use crate::tray::{TrayController, TrayIconState};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -81,6 +82,30 @@ fn show_error<R: Runtime>(
     });
 }
 
+/// Ask the sidecar for its status and show it in the tray menu. A sidecar that does not
+/// answer reads as unknown, so the menu never keeps a stale "running".
+fn show_status<R: Runtime>(
+    app: &AppHandle<R>,
+    client: &crate::desktop_http::DesktopHttp,
+    tray: &Option<Arc<TrayController<R>>>,
+    stopped: &Arc<AtomicBool>,
+) {
+    let Some(tray) = tray.clone() else { return };
+    let lines = match client.status::<SidecarStatus>() {
+        Ok(status) => StatusLines::from_status(&status),
+        Err(reason) => {
+            log::debug!("status poll: {reason}");
+            StatusLines::unreachable()
+        }
+    };
+    let stopped = stopped.clone();
+    let _ = app.run_on_main_thread(move || {
+        if !stopped.load(Ordering::Acquire) {
+            tray.set_status(&lines);
+        }
+    });
+}
+
 pub fn start<R: Runtime + 'static>(
     app: AppHandle<R>,
     base_url: String,
@@ -104,6 +129,7 @@ pub fn start<R: Runtime + 'static>(
             };
             let mut known = HashSet::new();
             while !stopping.load(Ordering::Acquire) {
+                show_status(&app, &client, &tray, &stopping);
                 match client.approvals::<Vec<ApprovalEntry>>() {
                     Ok(entries) => {
                         let now = SystemTime::now()
