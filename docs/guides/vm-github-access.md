@@ -13,7 +13,7 @@ The placeholder listener is a listener of the gateway process: the network form 
 
 - A Linux host that runs the VM, with `keylatch` installed by any path in [installation](../installation.md). The service steps use systemd user units; on another host run `keylatch gateway up` in a terminal instead.
 - A GitHub App installed on the account that owns the repositories, with its App ID, a private key (PEM) and the installation ID for each account.
-- A backend that holds the key, set up with `keylatch setup` (see the [quickstart](../quickstart.md)).
+- A backend that holds the key, set up with `keylatch setup` (see [Onboarding](../get-started/onboarding.md)).
 - A VM that reaches the host over a host-only bridge. The examples use `10.0.2.2` as the host's address on that bridge and `10.0.2.0/24` as the VM subnet.
 
 Replace these placeholders everywhere they appear: `octo` (the GitHub account that owns the repositories), `octo/app` and `octo/tools` (repositories), `123456` (App ID), `7654321` (installation ID), `devbox` (the guest's name), `10.0.2.2` and `10.0.2.0/24` (addresses), and the `op-sa` credential name and path.
