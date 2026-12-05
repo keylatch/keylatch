@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `keylatch broker upgrade` restarts the sandbox helper with the broker on all three systems (on Windows it stops the on-demand helper services), never goes through the broker's socket so it works on a broker whose version does not match the CLI, refuses to install a broker that is not there, and fails unless the restarted broker answers with the CLI's version.
+- `keylatch broker uninstall --purge` removes the broker completely after a confirmation on a terminal: services, sandbox helper, presence helper, polkit policy, property lists, service entries, the `keylatch` or `_keylatch` account, state, socket directories and the AppContainer profiles of contained runs. It reports each item removed or missing, ends with a scan for leftovers and fails if one is found, and can be run again after a failure. Without `--purge` uninstall is unchanged.
+- A guide to recovering the system broker: a lost device root or a new machine, re-enrolling presence, re-adopting from an in-user install or a configuration backup, and what is lost (secrets held only by the broker, and the continuity of the audit chain, which starts anew with a recorded link): `docs/guides/recovery.md`.
+
+### Fixed
+
+- `keylatch setup agent <harness> --remove` for Claude Code, with no part named, also removes the socket allowance an earlier `--sandbox` install added.
+
 ### Changed
 
 - **Breaking:** a 0.9.x CLI talking to a 0.1.0 `keylatchd` or system broker is refused with `version_skew`, and prints which side to upgrade: upgrade the CLI so it matches the daemon or broker.
