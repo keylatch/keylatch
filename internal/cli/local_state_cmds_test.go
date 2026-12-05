@@ -63,6 +63,12 @@ func TestModes_AllAvailableExitsZero(t *testing.T) {
 		t.Fatalf("json: %v %q", err, r.out)
 	}
 	for _, m := range doc.Modes {
+		if m.Name == mintedMode {
+			if m.Available {
+				t.Fatalf("minted is never served with --runtime minted: %+v", m)
+			}
+			continue
+		}
 		if !m.Available || m.Reason != "" && !strings.HasPrefix(m.Reason, "bwrap found") || m.Fix != "" {
 			t.Fatalf("mode %+v should be available with no fix", m)
 		}
