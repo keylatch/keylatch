@@ -104,7 +104,8 @@ and provenance checks.
 
 ### Pre-releases
 
-Homebrew, Scoop and winget carry stable releases only. A pre-release (a tag such as `v0.1.0-rc.1`) is
+Homebrew and Scoop carry stable releases only; winget also receives release candidates
+(`-rc` tags), once Microsoft has reviewed each one. A pre-release (a tag such as `v0.1.0-rc.1`) is
 published as a GitHub release download, so install it from there with its exact version.
 
 - **Linux**: use `install.sh` as described above, for example `--version 0.1.0-rc.1`.

@@ -11,15 +11,24 @@ name: Publish Packages
 #                        microsoft/winget-pkgs from its fork. Without it the
 #                        winget manifests are still validated and installed on
 #                        a Windows runner, and nothing is submitted.
+#
+# winget-only renders and submits the winget manifests and leaves Homebrew and
+# Scoop alone. Release candidates use it: the first Keylatch.Keylatch
+# submission goes to Microsoft's review with the rc, while the tap and bucket
+# stay on the last stable release.
 on:
   workflow_call:
     inputs:
       tag:
         required: true
         type: string
+      winget-only:
+        required: false
+        type: boolean
+        default: false
     secrets:
       PACKAGE_REPOS_TOKEN:
-        required: true
+        required: false
       WINGET_PR_TOKEN:
         required: false
   workflow_dispatch:
@@ -28,6 +37,11 @@ on:
         description: Signed, published release tag (for example v0.9.5)
         required: true
         type: string
+      winget-only:
+        description: Submit only to winget (allows a release candidate tag)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,6 +60,7 @@ jobs:
     timeout-minutes: 10
     env:
       TAG: ${{ inputs.tag }}
+      WINGET_ONLY: ${{ inputs.winget-only }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -60,7 +75,9 @@ jobs:
           set -euo pipefail
           . release-checks/lib.sh
           require_tag "$TAG"
-          if is_prerelease "$TAG"; then die "pre-releases are not published to package managers"; fi
+          if is_prerelease "$TAG"; then
+            [[ "$WINGET_ONLY" == true && "$TAG" == *-rc.* ]] || die "pre-releases are not published to package managers; a release candidate goes to winget alone, with winget-only"
+          fi
           [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == "false" ]] || die "release $TAG is not published"
           sums="keylatch-${TAG#v}_checksums.txt"
           mkdir -p "$RUNNER_TEMP/pkg"
@@ -73,10 +90,12 @@ jobs:
           path: ${{ runner.temp }}/pkg/out/winget/
           if-no-files-found: error
       - name: update Homebrew tap
+        if: ${{ !inputs.winget-only }}
         env:
           PUSH_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
         run: bash release-checks/push-package-manifest.sh keylatch/homebrew-tap Formula/keylatch.rb "$RUNNER_TEMP/pkg/out/keylatch.rb" "$TAG"
       - name: update Scoop bucket
+        if: ${{ !inputs.winget-only }}
         env:
           PUSH_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
         run: bash release-checks/push-package-manifest.sh keylatch/scoop bucket/keylatch.json "$RUNNER_TEMP/pkg/out/keylatch.json" "$TAG"

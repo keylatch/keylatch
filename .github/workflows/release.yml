@@ -798,6 +798,20 @@ jobs:
     with:
       tag: ${{ github.ref_name }}
 
+  # A release candidate goes to winget alone, so Microsoft's review of
+  # Keylatch.Keylatch starts before the final tag.
+  winget-rc:
+    needs: publish
+    if: ${{ contains(github.ref_name, '-rc.') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-packages.yml
+    with:
+      tag: ${{ github.ref_name }}
+      winget-only: true
+    secrets:
+      WINGET_PR_TOKEN: ${{ secrets.WINGET_PR_TOKEN }}
+
   package-managers:
     needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
