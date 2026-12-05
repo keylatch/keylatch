@@ -77,7 +77,7 @@ var (
 	ErrVaultUnknown        = newError("vault_unknown", "That vault is not one of keychain, 1password or bitwarden.", "keylatch setup vault")
 	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden.", "keylatch setup vault")
 	ErrProviderUnknown     = newError("provider_unknown", "That provider is not in the catalog.", "keylatch connection add")
-	ErrConnectVerifyFailed = newError("connect_verify_failed", "The provider did not accept the key, so the connection was not saved.", "keylatch connection add")
+	ErrConnectVerifyFailed = newError("connect_verify_failed", "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.", "keylatch connection add")
 	ErrBrokerUnavailable   = newError("broker_unavailable", BrokerUnavailable, "keylatch doctor")
 	ErrBrokerInstallFailed = newError("broker_install_failed", "The system broker could not be installed.", "keylatch setup broker")
 	ErrBrokerAdoptFailed   = newError("broker_adopt_failed", "Your secrets could not be moved into the broker store.", "keylatch broker adopt")
@@ -92,6 +92,9 @@ var (
 	ErrSetupFlag           = newError("setup_flag", "A setup option is not valid here.", "keylatch setup")
 	ErrConfigUnreadable    = newError("config_unreadable", "Keylatch could not read its configuration file.", "keylatch doctor --fix")
 	ErrVaultSetupFailed    = newError("vault_setup_failed", "The vault could not be set up.", "keylatch setup vault")
+	ErrConnectKeyMissing   = newError("connect_key_missing", "The key for this provider was not found where you said it is.", "keylatch connection add")
+	ErrVaultChangeBlocked  = newError("vault_change_blocked", "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.", "keylatch setup")
+	ErrVaultChangeForce    = newError("vault_change_needs_force", "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.", "keylatch setup vault")
 	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
 )
 
@@ -105,6 +108,7 @@ func Catalogue() []*NextStepError {
 		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
 		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
 		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
+		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
 	}
 	out := make([]*NextStepError, len(all))
 	for i, e := range all {

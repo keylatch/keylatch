@@ -77,6 +77,8 @@ func (r *setupRun) stepConnect() error {
 	id, ref := r.o.connect, ""
 	if id == "" {
 		if !r.o.interactive {
+			r.flow.Record(onboarding.StepConnect, onboarding.Observation{Status: onboarding.StatusSkipped})
+			r.say("%s", text.Skipped)
 			return nil
 		}
 		r.say("%s", text.Hint)
@@ -94,7 +96,7 @@ func (r *setupRun) stepConnect() error {
 		}
 	}
 	if !knownProvider(id) {
-		return onboarding.ErrProviderUnknown.With(fmt.Errorf("%q", id))
+		return onboarding.ErrProviderUnknown.With(fmt.Errorf("%s", shown(id)))
 	}
 	args, stdin, err := r.connectArgs(id, ref)
 	if err != nil {
@@ -126,11 +128,19 @@ func (r *setupRun) connectArgs(id, ref string) (args []string, stdin io.Reader, 
 	case ref != "":
 		args = append(args, "--ref", ref)
 	case r.o.fromEnv:
+		if missing := missingKeyVars(id); len(missing) > 0 {
+			return nil, nil, onboarding.ErrConnectKeyMissing.With(fmt.Errorf("set %s", strings.Join(missing, " and ")))
+		}
 		args = append(args, "--from-env")
 	case len(r.o.stdinFields) == 1:
 		fields, _ := ResolveStdinFields(r.o.stdinFields)
 		for name, value := range fields {
 			args = append(args, "-f", name+"=@-")
+			if value == "@-" {
+				stdin = r.c.InOrStdin()
+				continue
+			}
+			r.say("%s", onboarding.StdinFieldWarning)
 			stdin = strings.NewReader(value)
 		}
 	case len(r.o.stdinFields) > 1:
@@ -157,14 +167,19 @@ func (r *setupRun) interactiveConnectArgs(id, ref string) ([]string, io.Reader, 
 	if err != nil || !ok {
 		return args, nil, err
 	}
-	line, err := r.ask("Reference (op://, aws-sm:// or hashivault://): ")
-	if err != nil {
-		return nil, nil, err
+	for {
+		line, err := r.ask("Reference (op://, aws-sm://, hashivault:// or bw://), Enter to type the key: ")
+		if err != nil {
+			return nil, nil, err
+		}
+		if line == "" {
+			return args, nil, nil
+		}
+		if validReference(line) {
+			return append(args, "--provider-ref", t.SecretFields[0].Name+"="+line), nil, nil
+		}
+		r.say("%s", onboarding.ReferenceFormat)
 	}
-	if line == "" {
-		return args, nil, nil
-	}
-	return append(args, "--provider-ref", t.SecretFields[0].Name+"="+line), nil, nil
 }
 
 // confirmNo asks a yes or no question whose default is No.
@@ -178,4 +193,39 @@ func (r *setupRun) confirmNo(prompt string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// shown quotes a value an error repeats back, unless it is long or holds
+// white space: a pasted key or sentence is never echoed.
+func shown(v string) string {
+	if len(v) > 40 || strings.ContainsAny(v, " \t\r\n") {
+		return "(not shown)"
+	}
+	return fmt.Sprintf("%q", v)
+}
+
+// validReference reports whether ref starts with a scheme a vault reads.
+func validReference(ref string) bool {
+	for _, scheme := range []string{"op://", "aws-sm://", "hashivault://", "bw://"} {
+		if strings.HasPrefix(ref, scheme) && len(ref) > len(scheme) {
+			return true
+		}
+	}
+	return false
+}
+
+// missingKeyVars names the environment variables of the provider's secret
+// fields that --from-env would read and that are not set.
+func missingKeyVars(id string) []string {
+	t, err := registry.Get(id)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, f := range t.SecretFields {
+		if f.EnvVar != "" && llmcontext.DefaultLookup(f.EnvVar) == "" {
+			out = append(out, f.EnvVar)
+		}
+	}
+	return out
 }

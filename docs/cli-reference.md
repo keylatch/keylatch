@@ -1670,29 +1670,50 @@ that is already done shows as done and is not asked again.
 Unattended use: each prompt has a flag with the same choices. --yes accepts the
 default of every prompt and never asks; the other flags answer one prompt each.
 Without --yes, --non-interactive runs only the steps whose flags are given. The
-vault is always needed: pass --vault, or have one set up already.
+vault is always needed: pass --vault, or have one set up already. With --yes and
+no --vault the vault is the OS keychain: an unattended run never picks a
+password manager for you.
 
-  keylatch setup --vault keychain --connect openrouter --agents claude-code --broker=no --yes
+  keylatch setup --vault keychain --connect openrouter --from-env --agents claude-code --broker=no --yes
+
+An unattended run never changes a vault that is already set up, nor the
+Bitwarden server or organization, unless you pass --force; inside an AI session
+it never does. It installs each agent's guard and read denies but does not write
+the shell alias or the wrapper: run keylatch setup agent <name> for that.
 
 --yes prints the test command and does not run it, because it makes a network
-request to the provider; run the printed command yourself. A run that never
-prompts writes a JSON result as the last line of stderr.
+request to the provider; run the printed command yourself. When the default
+policy would refuse that command, the result also holds "allow", the command
+that permits it; it asks for your presence, so run it in a terminal. An
+interactive run offers it, with No as the default.
+
+A run that never prompts writes one JSON object as the last line of stderr and
+nothing to stdout:
+
+  {"ok":true,"vault":"keychain","policy":"created","steps":[{"id":"vault","status":"done",...}],
+   "doctor":{"ok":true,"fail":0,"warn":0},"try":"keylatch run <connection> -- ...",
+   "allow":"keylatch policy allow <connection> --as host --runtime gateway","warnings":[...]}
+
+On a failure "error" holds the code, a message and
+the "next" command to run. "vault" names the vault in use, "doctor" appears when
+the check ran, and "try" and "allow" appear when there is a command to run.
 
 --broker=yes installs the system broker without asking, --broker=no skips it and
 --broker=auto (the default) asks a person and otherwise prints the command to
-run later. sudo asks for your password, so --broker=yes needs a terminal and
-refuses to run from an AI session. Where the broker cannot run (Linux without
-systemd, WSL 2), setup says why and finishes in in-user mode.
+run later. sudo asks for your password, unless this account has passwordless sudo. Then anything running as you can install or remove the broker without one. --broker=yes needs a terminal and refuses to run from an AI
+session. Where the broker cannot run (Linux without systemd, WSL 2), setup says
+why and finishes in in-user mode.
 
-A secret for --connect comes from --from-env (the provider's environment
-variable) or --stdin-field name=value, never from the command line of the
-provider command.
+A secret for --connect comes from --from-env (the provider's own environment
+variable, such as OPENAI_API_KEY) or --stdin-field <name>=@- with the key piped
+in on standard input. --stdin-field <name>=<value> also works, but the value is
+then visible to other processes on the machine, and setup warns about it.
 
 Exit codes:
   0  success
-  1  user error (missing answer, invalid input)
-  2  security block (AI session detected)
-  5  operation failed (vault, provider or check)
+  1  user error (missing answer, invalid flag, key not found)
+  2  security block (AI session, or a vault change from one)
+  5  operation failed (vault, provider, agents or check)
 ```
 
 | Flag | Default | Description |
@@ -1703,13 +1724,13 @@ Exit codes:
 | `--config` |  | path to keylatch.yaml config file |
 | `--connect` |  | provider to connect (a catalog id) |
 | `--force` |  | re-run every step even if it is already done |
-| `--from-env` |  | read field values from KEYLATCH_&lt;FIELD_NAME&gt; environment variables |
+| `--from-env` |  | read the key from the provider's own environment variable (for example OPENAI_API_KEY) |
 | `--namespace` |  | default vault namespace, or &lt;namespace&gt;=&lt;collection&gt; to place that namespace's items in a Bitwarden organization collection (repeatable) |
 | `--no-daemon-start` |  | skip gateway start (useful in CI or restricted environments) |
 | `--non-interactive` |  | fail instead of prompting when required fields are missing |
 | `--organization-id` |  | Bitwarden organization ID |
 | `--server` |  | Bitwarden server URL for a self-hosted or Vaultwarden server (https only) |
-| `--stdin-field` |  | supply a field value as key=value (may be repeated) |
+| `--stdin-field` |  | supply a field as &lt;name&gt;=@- (the value is read from standard input) or &lt;name&gt;=&lt;value&gt; (visible to other processes) |
 | `--vault` |  | vault to keep keys in: keychain, 1password or bitwarden |
 | `--yes` |  | accept the default of every prompt and never ask |
 
@@ -1717,7 +1738,7 @@ Examples:
 
 ```
 keylatch setup
-keylatch setup --vault keychain --connect openrouter --agents claude-code --broker=no --yes
+keylatch setup --vault keychain --connect openrouter --from-env --agents claude-code --broker=no --yes
 keylatch setup vault bitwarden
 keylatch setup agent claude-code
 keylatch setup broker

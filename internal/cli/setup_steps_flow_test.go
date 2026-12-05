@@ -58,7 +58,7 @@ func TestSetupAgents_NonInteractive(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake harness is a shell script")
 	}
-	t.Run("--agents installs the guard and a wrapper that starts it through run --agent", func(t *testing.T) {
+	t.Run("--agents installs the guard and prints the command for the launcher, writing none", func(t *testing.T) {
 		stubSetup(t, readyOP)
 		fakeHarness(t, "claude")
 		home := os.Getenv("HOME")
@@ -67,9 +67,11 @@ func TestSetupAgents_NonInteractive(t *testing.T) {
 		settings, rerr := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
 		require.NoError(t, rerr)
 		assert.Contains(t, string(settings), "guard")
-		wrapper, rerr := os.ReadFile(filepath.Join(home, ".local", "bin", "claude"))
-		require.NoError(t, rerr)
-		assert.Contains(t, string(wrapper), "run --agent claude-code")
+		_, rerr = os.Stat(filepath.Join(home, ".local", "bin", "claude"))
+		assert.True(t, os.IsNotExist(rerr), "an unattended run writes no wrapper")
+		_, rerr = os.Stat(filepath.Join(home, ".bashrc"))
+		assert.True(t, os.IsNotExist(rerr), "an unattended run writes no alias")
+		assert.Contains(t, stderr, "keylatch setup agent claude-code")
 		var res setupResult
 		require.NoError(t, json.Unmarshal([]byte(lastLine(stderr)), &res))
 		assert.Equal(t, onboarding.StatusDone, res.Steps[3].Status)
@@ -212,7 +214,7 @@ func TestSetupTry(t *testing.T) {
 		stubSetup(t, readyOP)
 		_, stderr, err := cbRun(t, "setup", "--vault", "1password", "--yes", "--broker=no", "--no-daemon-start")
 		require.NoError(t, err, stderr)
-		assert.Contains(t, stderr, "nothing to try")
+		assert.Contains(t, stderr, "No connection to try yet")
 	})
 }
 

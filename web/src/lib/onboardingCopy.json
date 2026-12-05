@@ -313,8 +313,13 @@
       "next": "keylatch doctor --fix"
     },
     {
+      "code": "connect_key_missing",
+      "message": "The key for this provider was not found where you said it is.",
+      "next": "keylatch connection add"
+    },
+    {
       "code": "connect_verify_failed",
-      "message": "The provider did not accept the key, so the connection was not saved.",
+      "message": "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.",
       "next": "keylatch connection add"
     },
     {
@@ -361,6 +366,16 @@
       "code": "try_failed",
       "message": "The test request failed.",
       "next": "keylatch doctor"
+    },
+    {
+      "code": "vault_change_blocked",
+      "message": "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "vault_change_needs_force",
+      "message": "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.",
+      "next": "keylatch setup vault"
     },
     {
       "code": "vault_locked",

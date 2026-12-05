@@ -32,8 +32,8 @@ func TestSetupVault_NonInteractive(t *testing.T) {
 		{name: "unknown vault", state: readyOP, args: []string{"--vault", "file"}, code: "vault_unknown"},
 		{name: "retired alias is unknown", state: readyOP, args: []string{"--vault", "op"}, code: "vault_unknown"},
 		{name: "no vault and no --yes", state: readyOP, args: nil, code: "input_required"},
-		{name: "--yes takes a signed-in bitwarden", state: readyBW, args: []string{"--yes"}, backend: "bw"},
-		{name: "--yes takes a signed-in 1password", state: readyOP, args: []string{"--yes"}, backend: "op"},
+		{name: "--yes never picks a signed-in bitwarden", state: readyBW, args: []string{"--yes"}, backend: "keychain"},
+		{name: "--yes never picks a signed-in 1password", state: readyOP, args: []string{"--yes"}, backend: "keychain"},
 		{name: "--yes falls back to the OS keychain", state: noVault, args: []string{"--yes"}, code: "keychain_unavailable"},
 		{name: "--server needs bitwarden", state: readyOP, args: []string{"--vault", "1password", "--server", "https://vault.example"}, code: "setup_flag"},
 	}
@@ -134,7 +134,7 @@ func TestSetupVault_ConfiguredButNotSignedInFailsTheProbe(t *testing.T) {
 	stubSetup(t, readyOP)
 	_, stderr, err := cbRun(t, "setup", "--non-interactive", "--broker=no", "--vault", "1password")
 	require.NoError(t, err, stderr)
-	detectVaults = func(*cobra.Command) vaultState {
+	detectVaults = func(*cobra.Command, string) vaultState {
 		return vaultState{OPFound: true, OPErr: errors.New("not signed in")}
 	}
 	_, _, err = cbRun(t, "setup", "--non-interactive", "--broker=no")

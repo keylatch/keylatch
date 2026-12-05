@@ -1,8 +1,8 @@
 name: Onboarding end to end
 
 # Runs guided setup the way a script does, without a terminal, on each platform
-# a person can install keylatch on, and fails when it takes longer than 90
-# seconds. One job per path, so another path (a container image, say) is one
+# a person can install keylatch on, and fails when the script takes longer than
+# 90 seconds (the script times itself, as macOS has no timeout command). One job per path, so another path (a container image, say) is one
 # more job and nothing else changes.
 #
 #   cli            --vault keychain on Linux, macOS, Windows and Windows on Arm:
@@ -24,6 +24,14 @@ on:
       - 'internal/cli/connect_catalog.go'
       - 'internal/cli/agent_wrapper.go'
       - 'internal/onboarding/**'
+      - 'internal/bootstrap/**'
+      - 'internal/oskeystore/**'
+      - 'internal/policy/**'
+      - 'internal/control/**'
+      - 'internal/harness/**'
+      - 'cmd/keylatchd/**'
+      - 'go.mod'
+      - 'go.sum'
       - 'tests/onboarding/**'
       - 'tests/distro/**'
       - 'tests/fakes/bw/**'
@@ -77,6 +85,14 @@ jobs:
       - name: Unlock the login keychain
         if: runner.os == 'macOS'
         run: security unlock-keychain -p "" "$HOME/Library/Keychains/login.keychain-db"
+      - name: OS keychain setup test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"' _ \
+            env KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
+      - name: OS keychain setup test
+        if: runner.os != 'Linux'
+        run: KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
       - name: Setup, try request and agent check (Linux)
         if: runner.os == 'Linux'
         run: |

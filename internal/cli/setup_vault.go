@@ -10,9 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/onboarding"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -71,28 +73,37 @@ func (s vaultState) ready(id string) bool {
 	return s.BWFound && s.BWReady
 }
 
-// detectVaults looks for op and bw, asks each whether it is signed in, and
-// probes the OS keychain. Tests replace it.
-var detectVaults = func(c *cobra.Command) vaultState {
+// detectVaults checks the vault named by only, or all three when only is
+// empty: whether the OS keychain works, and whether op or bw exists and is
+// signed in. It checks nothing else, because each check can take seconds.
+// Tests replace it.
+var detectVaults = func(c *cobra.Command, only string) vaultState {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	s := vaultState{KeychainErr: probeOSKeychain()}
-	if _, err := exec.LookPath("op"); err == nil {
-		s.OPFound = true
-		s.OPErr = checkOPAuthReady(ctx, llmcontext.DefaultLookup)
-		s.OPReady = s.OPErr == nil
+	var s vaultState
+	if only == "" || only == vaultKeychain {
+		s.KeychainErr = probeOSKeychain()
 	}
-	if _, err := exec.LookPath("bw"); err == nil {
-		s.BWFound = true
-		s.BWErr = bwReady(ctx, c)
-		s.BWReady = s.BWErr == nil
+	if only == "" || only == vaultOnePass {
+		if _, err := exec.LookPath("op"); err == nil {
+			s.OPFound = true
+			s.OPErr = checkOPAuthReady(ctx, llmcontext.DefaultLookup)
+			s.OPReady = s.OPErr == nil
+		}
+	}
+	if only == "" || only == vaultBitwarden {
+		if _, err := exec.LookPath("bw"); err == nil {
+			s.BWFound = true
+			s.BWErr = bwReady(ctx, c)
+			s.BWReady = s.BWErr == nil
+		}
 	}
 	return s
 }
 
-// bwReady checks that Bitwarden is logged in and unlocked by listing one
-// namespace through the backend, which logs in itself where the headless
-// secret files are set.
+// bwReady checks that Bitwarden is logged in and unlocked with one read of an
+// item that does not exist: the backend logs in itself where the headless
+// secret files are set, and a missing item still proves the vault answers.
 func bwReady(ctx context.Context, c *cobra.Command) error {
 	cfg := loadCLIConfig(c)
 	cfg.Backend = "bw"
@@ -103,8 +114,10 @@ func bwReady(ctx context.Context, c *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.List(ctx, "default/")
-	return err
+	if _, _, err = b.Get(ctx, "default/keylatch-setup-probe/probe"); err != nil && !errors.Is(err, backend.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // defaultVault is what a prompt proposes and --yes takes: the vault that is
@@ -131,17 +144,26 @@ func configuredBackend(c *cobra.Command) string {
 }
 
 // observeVault is the probe for the vault step: done when a vault is
-// configured and can be used.
-func observeVault(c *cobra.Command) onboarding.Observation {
+// configured and can be used. A --vault that names another vault than the
+// configured one leaves the step pending, so the step runs and decides.
+func observeVault(c *cobra.Command, want string) onboarding.Observation {
 	name := configuredBackend(c)
 	if name == "" {
 		return onboarding.Observation{Status: onboarding.StatusPending}
 	}
 	id := vaultOfBackend(name)
+	if want != "" && want != id {
+		return onboarding.Observation{Status: onboarding.StatusPending}
+	}
 	if id == "" {
+		// A backend outside the menu (the file backend an operator opted into)
+		// is the operator's own choice; setup leaves it alone.
 		return onboarding.Observation{Status: onboarding.StatusDone}
 	}
-	if s := detectVaults(c); !s.ready(id) {
+	if cfg, err := config.Load(paths.Config(llmcontext.DefaultLookup)); err == nil && vaultChange(c, cfg, id) != "" {
+		return onboarding.Observation{Status: onboarding.StatusPending}
+	}
+	if s := detectVaults(c, id); !s.ready(id) {
 		return onboarding.Observation{Status: onboarding.StatusFailed, Err: vaultNotReady(id, s)}
 	}
 	return onboarding.Observation{Status: onboarding.StatusDone}
@@ -190,27 +212,35 @@ func vaultNotes(s vaultState, advanced bool) map[string]string {
 }
 
 func (r *setupRun) stepVault() error {
-	state := detectVaults(r.c)
 	configured := vaultOfBackend(configuredBackend(r.c))
 	text := r.flow.Text(onboarding.StepVault)
 	choice := r.o.vault
 	explicit := choice != ""
-	if choice == "" {
-		def := defaultVault(state, configured)
-		switch {
-		case r.o.interactive:
-			r.say("%s", text.Hint)
-			var err error
-			if choice, err = r.choose(text, def, vaultNotes(state, r.o.advanced)); err != nil {
-				return err
-			}
-		case r.o.yes:
-			choice = def
-		case configured != "":
-			return vaultNotReady(configured, state)
-		default:
-			return onboarding.ErrInputRequired
+	var state vaultState
+	detected := false
+	switch {
+	case explicit:
+	case r.o.interactive:
+		state, detected = detectVaults(r.c, ""), true
+		r.say("%s", text.Hint)
+		var err error
+		if choice, err = r.choose(text, defaultVault(state, configured), vaultNotes(state, r.o.advanced)); err != nil {
+			return err
 		}
+	case configured != "":
+		choice = configured
+	case r.o.yes:
+		// Nobody is here to say which vault to trust, so the one that needs
+		// nothing installed is the one setup takes.
+		choice = vaultKeychain
+	default:
+		return onboarding.ErrInputRequired
+	}
+	if !detected {
+		state = detectVaults(r.c, choice)
+	}
+	if err := r.guardVaultChange(choice); err != nil {
+		return err
 	}
 	if err := r.ensureVaultReady(choice, state); err != nil {
 		return err
@@ -245,6 +275,8 @@ func (r *setupRun) stepVault() error {
 	if err := r.saveVaultOptions(backendName); err != nil {
 		return err
 	}
+	// The configuration changed: a store chosen from the old one must not be reused.
+	dispatch.ClearCached()
 	switch created, err := ensureDefaultPolicy(); {
 	case err != nil:
 		return onboarding.ErrVaultSetupFailed.With(fmt.Errorf("write the default policy: %w", err))
@@ -325,4 +357,55 @@ func vaultLabel(id string) string {
 		}
 	}
 	return id
+}
+
+// guardVaultChange stops a run that never prompts from changing the vault, the
+// Bitwarden server or the organization of a machine that is already set up.
+// A person at a terminal confirms such a change at the prompt; an AI session
+// never makes it, and anything else must say so with --force.
+func (r *setupRun) guardVaultChange(choice string) error {
+	if r.o.interactive {
+		return nil
+	}
+	cfg, err := config.Load(paths.Config(llmcontext.DefaultLookup))
+	if err != nil || cfg.Backend == "" {
+		return nil
+	}
+	what := vaultChange(r.c, cfg, choice)
+	if what == "" {
+		return nil
+	}
+	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
+		return withExitCode(exitcode.SecurityBlock, onboarding.ErrVaultChangeBlocked.With(errors.New("the change "+what)))
+	}
+	if !r.o.force {
+		return onboarding.ErrVaultChangeForce.With(errors.New("the change " + what))
+	}
+	r.say("Changing the vault %s: items stored under the old one are not moved.", what)
+	return nil
+}
+
+// vaultChange says how choosing the vault (and the Bitwarden server and
+// organization the flags give) would change the machine's configuration, or ""
+// when it would not.
+func vaultChange(c *cobra.Command, cfg config.Config, choice string) string {
+	if cfg.Backend == "" {
+		return ""
+	}
+	want := vaultBackends[choice]
+	server, _ := c.Flags().GetString("server")
+	org, _ := c.Flags().GetString("organization-id")
+	switch {
+	case cfg.Backend != want:
+		old := vaultOfBackend(cfg.Backend)
+		if old == "" {
+			old = cfg.Backend
+		}
+		return "from " + old + " to " + choice
+	case want == "bw" && cfg.BW != nil && server != "" && server != cfg.BW.Server:
+		return "to another Bitwarden server"
+	case want == "bw" && cfg.BW != nil && org != "" && org != cfg.BW.OrganizationID:
+		return "to another Bitwarden organization"
+	}
+	return ""
 }
