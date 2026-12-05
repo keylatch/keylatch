@@ -47,7 +47,8 @@
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
     },
     "externalBin": [
-      "binaries/keylatchd"
+      "binaries/keylatchd",
+      "binaries/keylatch"
     ],
     "macOS": {
       "frameworks": [],

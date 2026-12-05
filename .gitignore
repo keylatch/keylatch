@@ -16,6 +16,7 @@ __pycache__/
 
 # Tauri sidecar binaries (staged at build time by goreleaser or go build)
 src-tauri/binaries/keylatchd-*
+src-tauri/binaries/keylatch-*
 
 # Cargo build artifacts
 src-tauri/target/
