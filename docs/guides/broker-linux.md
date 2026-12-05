@@ -43,7 +43,7 @@ From the `.deb` or `.rpm` package, or from the release archive, run once:
 sudo keylatch setup broker
 ```
 
-It creates the `keylatch` system user, places the `keylatchd` service and socket units and the polkit policy (a package already ships them), seals a fresh device root with `systemd-creds encrypt --with-key=auto` and starts `keylatchd.socket`. The device root is sealed to the TPM2 plus the host key when the machine has a TPM, and to the host key alone otherwise; `keylatch doctor` warns "no TPM binding" in the second case. The command never replaces an existing root, because every key is wrapped by it.
+The units run `/usr/bin/keylatchd` and `/usr/bin/keylatch`, which the packages own, so setup copies no programs on Linux. A `keylatch` from Linuxbrew or an archive outside `/usr/bin` cannot install the broker: use the deb or rpm package, or put the programs in `/usr/bin` yourself, owned by root. It creates the `keylatch` system user, places the `keylatchd` service and socket units and the polkit policy (a package already ships them), seals a fresh device root with `systemd-creds encrypt --with-key=auto` and starts `keylatchd.socket`. The device root is sealed to the TPM2 plus the host key when the machine has a TPM, and to the host key alone otherwise; `keylatch doctor` warns "no TPM binding" in the second case. The command never replaces an existing root, because every key is wrapped by it.
 
 Check the result:
 
