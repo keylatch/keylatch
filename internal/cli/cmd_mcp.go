@@ -45,8 +45,7 @@ func newMCPCmd() *cobra.Command {
 				Explain:   mcpExplain,
 			})
 			if err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return withExitCode(exitcode.OperationFailed, err)
 			}
 
 			// Log bind address to stderr (never log the session token).
@@ -69,8 +68,7 @@ func newMCPCmd() *cobra.Command {
 			}
 
 			if err := s.Serve(ctx, store, dispatch); err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return withExitCode(exitcode.OperationFailed, err)
 			}
 			return nil
 		},
