@@ -6,7 +6,7 @@ package onboarding
 // of its own for the wizard. Where a message needs a value, its placeholders are
 // written in braces, such as {passed}.
 func UI() map[string]string {
-	return map[string]string{
+	return map[string]string{ //nolint:gosec // G101: button and label text; the key names mention tokens and secrets, the values are not credentials
 		"continue":      "Continue",
 		"do_again":      "Do this step again",
 		"skip":          "Skip for now",
