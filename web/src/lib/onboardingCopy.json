@@ -62,7 +62,7 @@
         "command": "keylatch connection add",
         "flag": "--connect",
         "done": "Provider connected.",
-        "skipped": "Provider skipped. Run keylatch connection add to connect one."
+        "skipped": "Provider skipped. Run keylatch connection add <provider> to connect one."
       },
       "try": {
         "title": "Try it",
@@ -230,7 +230,7 @@
         "command": "docker compose run --rm keylatch connection add",
         "flag": "--connect",
         "done": "Provider connected.",
-        "skipped": "Provider skipped. Run keylatch connection add in the container to connect one."
+        "skipped": "Provider skipped. Run keylatch connection add <provider> in the container to connect one."
       },
       "try": {
         "title": "Try it",
