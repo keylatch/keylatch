@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"runtime"
 	"slices"
@@ -70,6 +71,31 @@ func fail(code string, exit int, err error) brokerapi.Response {
 	return brokerapi.Response{Code: code, ExitCode: exit, Error: err.Error()}
 }
 
+// auditFailure is the answer to a request whose audit record could not be
+// written or cannot be written now: the action is not carried out.
+func auditFailure(err error) brokerapi.Response {
+	slog.Error("brokerd refused a request: the audit log cannot record it", "error", err)
+	return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, fmt.Errorf("the audit log cannot record this request, and the broker does not act without an audit trail: %w", err))
+}
+
+// audited reports whether op writes an audit event, so it is refused before it
+// starts while the log cannot record one.
+func audited(op brokerapi.Op) bool {
+	switch op {
+	case brokerapi.OpPresenceBegin, brokerapi.OpApprovalDecide, brokerapi.OpServiceRelease:
+		return true
+	}
+	return brokerapi.Privileged(op)
+}
+
+// logAuditLoss reports an event that could not be recorded for something that
+// already happened or was refused; the next audited request is refused.
+func logAuditLoss(what string, err error) {
+	if err != nil {
+		slog.Error("brokerd could not record an event in the audit log", "event", what, "error", err)
+	}
+}
+
 func (a *admin) emit(ctx context.Context, action audit.Action, outcome audit.Outcome, res callerkind.Result, extra map[string]any) error {
 	if extra == nil {
 		extra = map[string]any{}
@@ -82,6 +108,11 @@ func (a *admin) emit(ctx context.Context, action audit.Action, outcome audit.Out
 // with a proof issued for exactly that request, so a client that skips the
 // presence step gets a refusal no matter what it sends.
 func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if audited(req.Op) {
+		if err := audit.Ready(a.s.cfg.Audit); err != nil {
+			return auditFailure(err)
+		}
+	}
 	if brokerapi.Privileged(req.Op) {
 		resp, ok := a.authorize(ctx, peer, res, req)
 		if !ok {
@@ -228,16 +259,16 @@ func notProven(ctx context.Context, op brokerapi.Op) (brokerapi.Response, bool) 
 func (a *admin) authorize(ctx context.Context, peer control.Peer, res callerkind.Result, req brokerapi.Request) (brokerapi.Response, bool) {
 	action, _ := req.Describe()
 	if !res.MayAskPresence() {
-		_ = a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("security.block", a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": string(req.Op), "signals": res.Reasons, "caller_kind": string(res.Kind),
-		}})
+		}}))
 		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, errors.New("an agent session cannot make privileged requests"+agentSessionHint())), false
 	}
 	if err := a.s.presence.Require(peer.UID, req); err != nil {
 		reason := err.Error()
-		_ = a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("presence.decision", a.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"operation": action, "method": a.s.presence.MethodName(), "result": "refused", "digest": req.Digest(), "caller_kind": string(res.Kind), "reason": reason,
-		}})
+		}}))
 		resp := presenceFailure(err)
 		if errors.Is(err, ErrPresenceRequired) || errors.Is(err, ErrProofInvalid) || errors.Is(err, ErrProofExpired) {
 			resp.Code = brokerapi.CodePresenceRequired
@@ -266,8 +297,11 @@ func (a *admin) setSecret(ctx context.Context, res callerkind.Result, req broker
 	if _, err := a.p.store.Put(ctx, req.Path, req.Value); err != nil {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
+	// dispatch has already refused the request while the log could not record
+	// it; a write that fails only now leaves the stored value in place and
+	// answers with the failure, and the next request is refused.
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker"}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
 }
@@ -290,7 +324,7 @@ func (a *admin) deleteSecret(ctx context.Context, res callerkind.Result, req bro
 	// The record is written first: a delete that cannot be audited does not
 	// happen, as for every other change.
 	if err := a.emit(ctx, audit.ActionDelete, audit.OutcomeOK, res, map[string]any{"backend": "broker"}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	if err := a.p.store.Delete(ctx, req.Path); err != nil {
 		if errors.Is(err, backend.ErrNotFound) {
@@ -361,7 +395,7 @@ func (a *admin) setExpiry(ctx context.Context, res callerkind.Result, req broker
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
 	if err := a.emit(ctx, audit.ActionSet, audit.OutcomeOK, res, map[string]any{"connection": req.Path, "backend": "broker", "change": "expiry"}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
 }
@@ -371,11 +405,11 @@ func (a *admin) changePolicy(ctx context.Context, res callerkind.Result, req bro
 		return r
 	}
 	if err := apply(); err != nil {
-		_ = a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeError, res, map[string]any{"change": string(req.Op), "reason": err.Error()})
+		logAuditLoss("policy.change", a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeError, res, map[string]any{"change": string(req.Op), "reason": err.Error()}))
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, err)
 	}
 	if err := a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeOK, res, map[string]any{"change": string(req.Op), "digest": req.Digest()}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	st := a.p.policy.Verify()
 	return brokerapi.Response{OK: true, Policy: &st}
@@ -414,7 +448,7 @@ func (a *admin) migrateIn(ctx context.Context, res callerkind.Result, req broker
 		extra = map[string]any{"count": len(req.Items), "request_digest": req.Digest()}
 	}
 	if err := a.emit(ctx, action, audit.OutcomeOK, res, extra); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, MACs: macs}
 }
@@ -444,7 +478,7 @@ func (a *admin) migrateOut(ctx context.Context, res callerkind.Result, req broke
 		items = append(items, brokerapi.Item{Path: e.Path, Value: v, ExpiresAt: expires})
 	}
 	if err := a.emit(ctx, audit.ActionBrokerExport, audit.OutcomeOK, res, map[string]any{"count": len(items)}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Items: items}
 }
@@ -458,7 +492,12 @@ func (a *admin) rotate(ctx context.Context, res callerkind.Result, req brokerapi
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	extra := map[string]any{"old_kek_type": "bmk:" + old, "new_kek_type": "bmk:" + a.s.cfg.Keys.KeyID()}
-	_ = a.emit(ctx, audit.ActionKEKRotate, audit.OutcomeOK, res, extra)
+	// The keys are already rotated and cannot be put back, so the answer says the
+	// record is missing; the next audited request is refused.
+	if err := a.emit(ctx, audit.ActionKEKRotate, audit.OutcomeOK, res, extra); err != nil {
+		slog.Error("brokerd rotated the keys but could not record it in the audit log", "error", err)
+		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, fmt.Errorf("the keys were rotated, but the audit log cannot record it: %w", err))
+	}
 	return a.status(ctx)
 }
 

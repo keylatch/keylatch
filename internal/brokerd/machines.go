@@ -189,7 +189,7 @@ func (a *admin) issueMachine(ctx context.Context, res callerkind.Result, req bro
 		"name": rec.Name, "domain": rec.Domain, "caps": strings.Join(rec.Caps, ","), "serial": rec.Serial,
 		"not_after": rec.NotAfter.Format(time.RFC3339), "presence": req.Digest()[:16], "outcome": "ok",
 	}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Machine: &brokerapi.MachineResult{Certificate: machinecert.PEM(der), CA: machinecert.PEM(caDER)}}
 }
@@ -208,7 +208,7 @@ func (a *admin) revokeMachine(ctx context.Context, res callerkind.Result, req br
 	if err := a.emit(ctx, audit.ActionMachineRevoke, audit.OutcomeOK, res, map[string]any{
 		"name": rec.Name, "serial": rec.Serial, "presence": req.Digest()[:16], "outcome": "ok",
 	}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true}
 }
@@ -231,7 +231,7 @@ func (a *admin) setMachineListen(ctx context.Context, res callerkind.Result, req
 	}
 	// Audit first: the listener only changes once the change is on record.
 	if err := a.emit(ctx, audit.ActionPolicyChange, audit.OutcomeOK, res, map[string]any{"change": "machine.listen", "digest": req.Digest(), "after": mr.Listen}); err != nil {
-		return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+		return auditFailure(err)
 	}
 	if err := os.MkdirAll(a.s.cfg.StateRoot, 0o700); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
@@ -273,9 +273,9 @@ func (b machineBackend) Refused(ctx context.Context, p *gateway.MachinePrincipal
 	if p != nil {
 		who = p.Name
 	}
-	_ = b.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+	logAuditLoss("security.block", b.s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 		"command": "machine.call " + who, "signals": []string{reason}, "caller_kind": string(callerkind.Machine),
-	}})
+	}}))
 }
 
 // audit writes the call event of a machine: which certificate called what.
@@ -300,6 +300,12 @@ func baseURLOf(tmpl registry.ConnectionTemplate) (string, error) {
 }
 
 func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c gateway.MachineCall) (gateway.MachineCallResult, error) {
+	// A call whose record cannot be written is refused before the credential is
+	// read; the one record of its outcome is written before the answer leaves.
+	if err := audit.Ready(b.s.cfg.Audit); err != nil {
+		slog.Error("brokerd refused a machine call: the audit log is not available", "error", err)
+		return gateway.MachineCallResult{}, fmt.Errorf("%w: %v", gateway.ErrMachineAuditUnavailable, err)
+	}
 	rec, ok := b.s.machineStore().bySerial(p.Serial)
 	if !ok || !rec.active(b.s.cfg.Now()) {
 		return gateway.MachineCallResult{}, gateway.ErrMachineRevoked
@@ -328,7 +334,9 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 		if reason == "" {
 			reason = "the policy needs an approval a remote machine cannot give"
 		}
-		_ = b.audit(ctx, audit.OutcomeDenied, rec, c, map[string]any{"reason": reason})
+		if err := b.audit(ctx, audit.OutcomeDenied, rec, c, map[string]any{"reason": reason}); err != nil {
+			return gateway.MachineCallResult{}, fmt.Errorf("%w: %v", gateway.ErrMachineAuditUnavailable, err)
+		}
 		return gateway.MachineCallResult{}, gateway.ErrMachineNotFound
 	}
 	var src secretStore = part.store
@@ -360,7 +368,8 @@ func (b machineBackend) Call(ctx context.Context, p gateway.MachinePrincipal, c 
 		extra["status"] = result.StatusCode
 	}
 	if err := b.audit(ctx, outcome, rec, c, extra); err != nil {
-		return gateway.MachineCallResult{}, err
+		slog.Error("brokerd made a machine call but could not record it; the answer is withheld", "error", err)
+		return gateway.MachineCallResult{}, fmt.Errorf("%w: %v", gateway.ErrMachineAuditUnavailable, err)
 	}
 	if callErr != nil {
 		return gateway.MachineCallResult{}, callErr

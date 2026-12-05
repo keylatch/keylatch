@@ -24,10 +24,13 @@ func TestDeleteNeedsItsAuditRecord(t *testing.T) {
 	del := func() brokerapi.Response {
 		return h.send(t, 1000, h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: "svc/key"}))
 	}
+	// The proof is issued while the log still records; only the delete itself
+	// meets the failure.
+	proven := h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpSecretDelete, Path: "svc/key"})
 	h.rec.mu.Lock()
 	h.rec.fail = errors.New("audit log is full")
 	h.rec.mu.Unlock()
-	if resp := del(); resp.OK {
+	if resp := h.send(t, 1000, proven); resp.OK {
 		t.Fatalf("a delete that could not be audited happened: %+v", resp)
 	}
 	if _, _, err := p.store.Get(context.Background(), "svc/key"); err != nil {
@@ -52,10 +55,10 @@ func TestDeleteNeedsItsAuditRecord(t *testing.T) {
 
 func TestMachineListenNeedsItsAuditRecord(t *testing.T) {
 	h := newHarness(t, nil)
+	req := h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpMachineListen, Machine: &brokerapi.MachineRequest{Listen: "127.0.0.1:7443"}})
 	h.rec.mu.Lock()
 	h.rec.fail = errors.New("audit log is full")
 	h.rec.mu.Unlock()
-	req := h.proven(t, 1000, brokerapi.Request{Op: brokerapi.OpMachineListen, Machine: &brokerapi.MachineRequest{Listen: "127.0.0.1:7443"}})
 	if resp := h.send(t, 1000, req); resp.OK {
 		t.Fatalf("an unaudited listener change was applied: %+v", resp)
 	}

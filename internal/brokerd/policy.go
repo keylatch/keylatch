@@ -345,9 +345,9 @@ func (p *PolicyStore) Gate(ctx context.Context, res callerkind.Result) error {
 	p.reported = st.State + st.Detail
 	p.mu.Unlock()
 	if first && p.Audit != nil {
-		_ = p.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
+		logAuditLoss("security.block", p.Audit.Emit(ctx, audit.Event{Action: audit.ActionSecurityBlock, Outcome: audit.OutcomeDenied, Extra: map[string]any{
 			"command": "policy.verify", "signals": []string{st.State}, "caller_kind": string(res.Kind),
-		}})
+		}}))
 	}
 	return fmt.Errorf("the stored policy is %s (%s); the daemon ignores it and denies until a policy is accepted with presence", st.State, st.Detail)
 }

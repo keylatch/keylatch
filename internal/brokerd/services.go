@@ -342,7 +342,7 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 			"connection": sr.Connection, "unit": r.Unit, "scope": sr.Scope, "allow_transient": sr.AllowTransient,
 			"presence": req.Digest()[:16], "outcome": "ok",
 		}); err != nil {
-			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+			return auditFailure(err)
 		}
 	}
 	return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Capability: capability, Services: infosOf(svc.mustGet(a.p.uid, sr.Connection), nil)}}
@@ -400,7 +400,7 @@ func (a *admin) revokeService(ctx context.Context, res callerkind.Result, req br
 		if err := a.emit(ctx, audit.ActionServiceRevoke, audit.OutcomeOK, res, map[string]any{
 			"connection": sr.Connection, "unit": u, "presence": req.Digest()[:16], "outcome": "ok",
 		}); err != nil {
-			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+			return auditFailure(err)
 		}
 	}
 	return brokerapi.Response{OK: true}
