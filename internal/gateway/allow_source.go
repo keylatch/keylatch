@@ -58,6 +58,40 @@ func sourceAllowed(prefixes []netip.Prefix, remoteAddr string) bool {
 	return false
 }
 
+// selfHealthCheck reports whether r is a health check from the gateway's own
+// address: a GET or HEAD for exactly /health whose peer address is the address
+// of the local end of the connection, as for a probe run inside the container.
+// Any other request from that address, and any request whose local address is
+// unspecified, missing or not an IP, is checked against the prefixes like every
+// other.
+func selfHealthCheck(r *http.Request) bool {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.URL == nil || r.URL.Path != "/health" {
+		return false
+	}
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || local == nil {
+		return false
+	}
+	lhost, _, err := net.SplitHostPort(local.String())
+	if err != nil {
+		return false
+	}
+	rhost, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	la, err := netip.ParseAddr(lhost)
+	if err != nil {
+		return false
+	}
+	ra, err := netip.ParseAddr(rhost)
+	if err != nil {
+		return false
+	}
+	la, ra = la.Unmap().WithZone(""), ra.Unmap().WithZone("")
+	return !la.IsUnspecified() && la == ra
+}
+
 // allowSourceMiddleware refuses callers outside prefixes before any other
 // processing, so a refused peer learns nothing about routes or tokens.
 func (s *Server) allowSourceMiddleware(next http.Handler, prefixes []netip.Prefix) http.Handler {
@@ -65,7 +99,7 @@ func (s *Server) allowSourceMiddleware(next http.Handler, prefixes []netip.Prefi
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !sourceAllowed(prefixes, r.RemoteAddr) {
+		if !selfHealthCheck(r) && !sourceAllowed(prefixes, r.RemoteAddr) {
 			writeError(w, http.StatusForbidden, "source_not_allowed", "caller address is not allowed")
 			s.logAudit(r.Context(), audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
 				"error": "source_not_allowed",
