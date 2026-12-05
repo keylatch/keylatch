@@ -106,17 +106,13 @@ async fn sysext_activate(
         .unwrap_or(sysext::Status::Failed))
 }
 
-pub fn run() {
-    if std::env::args().any(|arg| arg == "--remove-cli-path") {
-        remove_cli_path_and_exit();
-    }
-    // Register the panic hook with redaction.
-    // This MUST be the very first statement.
-    register_panic_hook();
-
-    let app = tauri::Builder::default()
-        // Single-instance plugin.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+/// The plugins the app registers, in order. Each is a `TauriPlugin<R>`, whose configuration type
+/// is `()`: Tauri reads `plugins.<name>` from tauri.conf.json as a unit, so the entry must be
+/// null or absent. A plugin with a configuration of its own does not fit this list's type, so
+/// adding one means deciding how it is configured and tested.
+fn plugins<R: tauri::Runtime>() -> Vec<tauri::plugin::TauriPlugin<R>> {
+    vec![
+        tauri_plugin_single_instance::init(|app: &tauri::AppHandle<R>, argv, _cwd| {
             if is_llm_session() {
                 return;
             }
@@ -125,22 +121,36 @@ pub fn run() {
                 let _ = window.set_focus();
             }
             log::info!("single-instance: second launch argv={:?}", argv);
-        }))
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_process::init())
+        }),
+        tauri_plugin_notification::init(),
+        tauri_plugin_process::init(),
         // Wrap every log message through redact().
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(log::LevelFilter::Info)
-                .format(|out, message, record| {
-                    out.finish(format_args!(
-                        "[{}] {}",
-                        record.level(),
-                        redact(&message.to_string())
-                    ))
-                })
-                .build(),
-        )
+        tauri_plugin_log::Builder::new()
+            .level(log::LevelFilter::Info)
+            .format(|out, message, record| {
+                out.finish(format_args!(
+                    "[{}] {}",
+                    record.level(),
+                    redact(&message.to_string())
+                ))
+            })
+            .build(),
+    ]
+}
+
+pub fn run() {
+    if std::env::args().any(|arg| arg == "--remove-cli-path") {
+        remove_cli_path_and_exit();
+    }
+    // Register the panic hook with redaction.
+    // This MUST be the very first statement.
+    register_panic_hook();
+
+    let mut builder = tauri::Builder::default();
+    for plugin in plugins() {
+        builder = builder.plugin(plugin);
+    }
+    let app = builder
         .invoke_handler(tauri::generate_handler![
             sidecar_status,
             sidecar_retry,
@@ -347,6 +357,37 @@ fn llm_session_in(get: impl Fn(&str) -> Option<String>) -> bool {
             Match::NotZero => !value.is_empty() && value != "0",
         }
     })
+}
+
+#[cfg(test)]
+mod plugin_config_tests {
+    use tauri::plugin::Plugin;
+
+    /// Tauri hands each registered plugin its `plugins.<name>` entry from tauri.conf.json (null
+    /// when absent) and deserializes it into the plugin's configuration type, which is `()` for
+    /// every plugin in `plugins()`. A map or any other value there stops the app at start-up, so
+    /// it fails here first. Building the plugins does not start them, so no display is needed.
+    #[test]
+    fn every_registered_plugin_accepts_its_configuration() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json is valid JSON");
+        let section = conf.get("plugins").cloned().unwrap_or_default();
+        let plugins = super::plugins::<tauri::Wry>();
+        assert!(!plugins.is_empty(), "the app registers its plugins");
+        for plugin in &plugins {
+            let name = plugin.name();
+            let entry = section.get(name).cloned().unwrap_or_default();
+            if let Err(err) = serde_json::from_value::<()>(entry.clone()) {
+                panic!("plugins.{name} in tauri.conf.json is {entry}, which the plugin cannot read: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_map_for_a_plugin_without_configuration_is_refused() {
+        let entry = serde_json::json!({ "permissions": [] });
+        assert!(serde_json::from_value::<()>(entry).is_err());
+    }
 }
 
 #[cfg(test)]
