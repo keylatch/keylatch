@@ -51,12 +51,12 @@ A build without the list, such as a development build, does not suggest the desk
 |---|---|---|---|
 | Title | Choose a vault | Choose a vault | Choose a vault |
 | Prompt | Where do you want your keys kept? | Which vault does the container use? | Where do you want your keys kept? |
-| Choices | 1. OS keychain (keychain, default): macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found.<br />2. 1Password (1password): Uses the op command. Keylatch offers to sign in when you are not signed in.<br />3. Bitwarden (bitwarden): Uses the bw command. Keylatch offers to log in when you are not logged in. | 1. 1Password (1password): Uses the op command with a service account token from a secret file.<br />2. Bitwarden (bitwarden): Uses the bw command with an API key from a secret file. | 1. OS keychain (keychain, default): macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install; the default when no other vault is found.<br />2. 1Password (1password): Uses the op command. Keylatch offers to sign in when you are not signed in.<br />3. Bitwarden (bitwarden): Uses the bw command. Keylatch offers to log in when you are not logged in. |
-| Hint | Pick the OS keychain unless you already use 1Password or Bitwarden. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. | The container logs in to the vault from a secret file you mount into it, so nothing is asked. The OS keychain does not exist inside a container. | Pick the OS keychain unless you already use 1Password or Bitwarden. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. |
+| Choices | 1. OS keychain (keychain, default): macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet.<br />2. 1Password (1password): Uses the op command. Keylatch offers to sign in when you are not signed in.<br />3. Bitwarden (bitwarden): Uses the bw command. Keylatch offers to log in when you are not logged in. | 1. 1Password (1password): Uses the op command with a service account token from a secret file.<br />2. Bitwarden (bitwarden): Uses the bw command with an API key from a secret file. | 1. OS keychain (keychain, default): macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet.<br />2. 1Password (1password): Uses the op command. Keylatch offers to sign in when you are not signed in.<br />3. Bitwarden (bitwarden): Uses the bw command. Keylatch offers to log in when you are not logged in. |
+| Hint | Pick the OS keychain unless you already use 1Password or Bitwarden. | The container logs in to the vault from a secret file you mount into it, so nothing is asked. The OS keychain does not exist inside a container. | Pick the OS keychain unless you already use 1Password or Bitwarden. |
 | Command | keylatch setup vault | docker compose run --rm keylatch setup vault | keylatch setup vault |
 | Flag | --vault | --vault | --vault |
 | When done | Vault ready. | Vault ready. | Vault ready. |
-| When skipped | Vault skipped. Run keylatch setup vault to choose one. | Vault skipped. Run keylatch setup vault in the container to choose one. | Vault skipped. Run keylatch setup vault to choose one. |
+| When skipped | Vault skipped. Run keylatch setup vault to choose one. | Vault skipped. Run keylatch setup vault in the container to choose one. | Vault skipped. Come back to this step to choose one. |
 
 ### 2. Connect a provider
 
@@ -68,20 +68,20 @@ A build without the list, such as a development build, does not suggest the desk
 | Command | keylatch connection add | docker compose run --rm keylatch connection add | keylatch connection add |
 | Flag | --connect | --connect | --connect |
 | When done | Provider connected. | Provider connected. | Provider connected. |
-| When skipped | Provider skipped. Run keylatch connection add to connect one. | Provider skipped. Run keylatch connection add in the container to connect one. | Provider skipped. Run keylatch connection add to connect one. |
+| When skipped | Provider skipped. Run keylatch connection add to connect one. | Provider skipped. Run keylatch connection add in the container to connect one. | Provider skipped. Come back to this step to connect one. |
 
 ### 3. Broker
 
 | | CLI | Docker | Desktop app |
 |---|---|---|---|
 | Title | Install the system broker | System broker | Install the system broker |
-| Prompt | Install the system broker? It moves keys out of your account [Y/n] |  | Install the system broker? It moves keys out of your account [Y/n] |
+| Prompt | Install the system broker? |  | Install the system broker? |
 | Choices | 1. Yes (yes, default)<br />2. No (no) |  | 1. Yes (yes, default)<br />2. No (no) |
-| Hint | The broker runs as a separate operating system account, so a process running as you cannot read your keys. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. |  | The broker runs as a separate operating system account, so a process running as you cannot read your keys. Your operating system asks for permission to install it. With the system broker installed, keylatch broker adopt moves your secrets into the broker's store. |
+| Hint | The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store. |  | The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Your operating system asks for permission to install it. Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store. |
 | Command | keylatch setup broker |  | keylatch setup broker |
 | Flag | --broker |  | --broker |
 | When done | System broker installed. |  | System broker installed. |
-| When skipped | System broker skipped. Run keylatch setup broker to install it. |  | System broker skipped. Run keylatch setup broker to install it. |
+| When skipped | System broker skipped. Run keylatch setup broker to install it. |  | System broker skipped. Come back to this step to install it. |
 | Not applicable |  | Not needed in Docker: the container is the boundary. |  |
 
 ### 4. Agents
@@ -94,7 +94,7 @@ A build without the list, such as a development build, does not suggest the desk
 | Command | keylatch setup agent &lt;name&gt; | keylatch gateway token create --actor &lt;name&gt; | keylatch setup agent &lt;name&gt; |
 | Flag | --agents | --agents | --agents |
 | When done | Agents set up. | Tokens issued. | Agents set up. |
-| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run keylatch gateway token create --actor &lt;name&gt; to issue one. | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. |
+| When skipped | Agents skipped. Run keylatch setup agent &lt;name&gt; to set one up. | Tokens skipped. Run keylatch gateway token create --actor &lt;name&gt; to issue one. | Agents skipped. Come back to this step to set one up. |
 
 ### 5. Check
 
@@ -105,14 +105,14 @@ A build without the list, such as a development build, does not suggest the desk
 | Hint | Keylatch runs doctor and shows only what failed, with the command that fixes each problem. | The container health check runs keylatch health. docker inspect shows healthy when the gateway is up. | Keylatch runs doctor and shows a summary, with the command that fixes each problem. |
 | Command | keylatch doctor | keylatch health | keylatch doctor |
 | When done | Everything checks out. | The container is healthy. | Everything checks out. |
-| When skipped | Check skipped. Run keylatch doctor to check later. | Check skipped. Run docker inspect to see the container health. | Check skipped. Run keylatch doctor to check later. |
+| When skipped | Check skipped. Run keylatch doctor to check later. | Check skipped. Run docker inspect to see the container health. | Check skipped. Come back to this step to check later. |
 
 ### 6. Try it
 
 | | CLI | Docker | Desktop app |
 |---|---|---|---|
 | Title | Try it | Try it | Try it |
-| Prompt | Send a test request now? [Y/n] | Send a test request now? [Y/n] | Send a test request? |
+| Prompt | Send a test request now? | Send a test request now? | Send a test request? |
 | Choices | 1. Yes (yes, default)<br />2. No (no) | 1. Yes (yes, default)<br />2. No (no) |  |
 | Hint | This command makes one request through keylatch: keylatch run &lt;conn&gt; -- &lt;provider command or curl&gt;. Keylatch can run it for you. | Keylatch prints a curl command that sends one request to the gateway with your token. | The Send test request button sends one request through the gateway and shows the response with secrets hidden. |
 | Command | keylatch run &lt;conn&gt; -- &lt;command&gt; | curl | Send test request |
@@ -125,7 +125,6 @@ A build without the list, such as a development build, does not suggest the desk
 |---|---|---|
 | agent_setup_failed | The agent's settings could not be changed. | keylatch setup agent &lt;name&gt; |
 | broker_adopt_failed | Your secrets could not be moved into the broker store. | keylatch broker adopt |
-| broker_declined | The system broker was not installed. | keylatch setup broker |
 | broker_install_failed | The system broker could not be installed. | keylatch setup broker |
 | broker_unavailable | The system broker is not available on this machine. Keylatch runs in in-user mode instead. | keylatch doctor |
 | check_failed | The check found problems. | keylatch doctor --fix |
@@ -134,7 +133,7 @@ A build without the list, such as a development build, does not suggest the desk
 | docker_unhealthy | The gateway in the container is not healthy. | keylatch health |
 | gateway_not_running | The gateway is not running. | keylatch gateway up |
 | input_required | Setup needs an answer and there is no terminal to ask. Pass the choice as a flag. | keylatch setup --vault keychain --yes |
-| keychain_unavailable | The OS keychain is locked or not available. | keylatch doctor --fix |
+| keychain_unavailable | The OS keychain is locked or not available. On Linux it needs a running keyring, such as GNOME Keyring or KWallet; without one, choose 1Password or Bitwarden. | keylatch setup vault |
 | no_agents | No agent was found on this machine. | keylatch setup agent &lt;name&gt; |
 | provider_unknown | That provider is not in the catalog. | keylatch connection add |
 | try_failed | The test request failed. | keylatch doctor |
