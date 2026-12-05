@@ -68,8 +68,8 @@ function FirstRunSteps() {
           </header>
           <main id="main-content" className="flex-1 overflow-y-auto pt-16">
             <div className="mx-auto w-full px-8" style={{ maxWidth: 480 }}>
-              {load.status === "loading" && <Loading label={ui('first_load')} inline />}
-              {load.status === "error" && <ErrorState error={load.error} what={ui('first_error')} onRetry={load.reload} />}
+              {load.status === "loading" && <Loading label={ui("first_load")} inline />}
+              {load.status === "error" && <ErrorState error={load.error} what={ui("first_error")} onRetry={load.reload} />}
             </div>
           </main>
         </>
@@ -127,7 +127,7 @@ function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Pro
             <button
               type="button"
               onClick={() => go(index - 1)}
-              aria-label={ui('go_back')}
+              aria-label={ui("go_back")}
               className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -140,7 +140,7 @@ function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Pro
 
         <ol
           className="absolute left-1/2 -translate-x-1/2 flex items-center gap-2"
-          aria-label={ui('progress')}
+          aria-label={ui("progress")}
         >
           {state.copy_keys.map((key, i) => {
             const step = state.steps.find((s) => s.id === key);
@@ -149,7 +149,7 @@ function Wizard({ state, refresh }: { state: OnboardingState; refresh: () => Pro
               <li
                 key={key}
                 aria-current={i === index ? "step" : undefined}
-                aria-label={ui('step_of', { n: i + 1, total, title: step?.title ?? key, status: status === "not-applicable" ? ui('not_needed') : status })}
+                aria-label={ui("step_of", { n: i + 1, total, title: step?.title ?? key, status: status === "not-applicable" ? ui("not_needed") : status })}
                 className={
                   i === index
                     ? "h-1.5 w-6 rounded-full bg-primary"
@@ -191,21 +191,21 @@ export function StepDone() {
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <CheckCircle2 size={28} strokeWidth={1.5} className="text-emerald-500 shrink-0" aria-hidden="true" />
-        <StepHeading>{ui('done_title')}</StepHeading>
+        <StepHeading>{ui("done_title")}</StepHeading>
       </div>
 
       <p className="text-sm text-muted-foreground">
-        {ui('done_body')}
+        {ui("done_body")}
       </p>
 
       <div className="space-y-2 pt-2">
         {canMint && (
-          <Button type="button" className="w-full" onClick={() => navigate('/tokens')}>
-            {ui('done_token')}
+          <Button type="button" className="w-full" onClick={() => navigate("/tokens")}>
+            {ui("done_token")}
           </Button>
         )}
-        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate('/')}>
-          {ui('done_home')}
+        <Button type="button" variant={canMint ? "outline" : "default"} className="w-full" onClick={() => navigate("/")}>
+          {ui("done_home")}
         </Button>
       </div>
 
