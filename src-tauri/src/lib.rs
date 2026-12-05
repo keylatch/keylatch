@@ -1,5 +1,6 @@
 mod approval_watcher;
 mod bundled;
+mod cli_install;
 mod csp;
 mod desktop_http;
 mod desktop_runtime;
@@ -40,6 +41,21 @@ fn sidecar_retry(
     Ok(())
 }
 
+/// Installs the bundled `keylatch` command line tool for the person using the app. The result
+/// says what happened and what to do next; a refusal is an answer, not an error.
+#[tauri::command]
+async fn cli_install() -> cli_install::Outcome {
+    let run =
+        tauri::async_runtime::spawn_blocking(|| match tauri::utils::platform::current_exe() {
+            Ok(exe) => cli_install::install(&exe),
+            Err(_) => cli_install::Outcome::unavailable(
+                "The location of the app could not be determined.",
+            ),
+        });
+    run.await
+        .unwrap_or_else(|_| cli_install::Outcome::failed("The install stopped unexpectedly."))
+}
+
 pub fn run() {
     // Register the panic hook with redaction.
     // This MUST be the very first statement.
@@ -72,7 +88,11 @@ pub fn run() {
                 })
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![sidecar_status, sidecar_retry])
+        .invoke_handler(tauri::generate_handler![
+            sidecar_status,
+            sidecar_retry,
+            cli_install
+        ])
         .setup(|app| {
             // IsLLMSession() MUST be the absolute first statement in setup.
             if is_llm_session() {

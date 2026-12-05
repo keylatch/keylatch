@@ -12,14 +12,17 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
-    // Required by Tauri — must be called first. The window's start page may call exactly these
-    // app commands; each is also listed as a permission in capabilities/keylatch-default.json.
+    // Required by Tauri — must be called first. The window's start page may call the sidecar
+    // commands, each listed as a permission in capabilities/keylatch-default.json. The UI the
+    // daemon serves may call cli_install only, through capabilities/keylatch-cli-install.json.
     // A new command belongs in this list, so it is never reachable without a permission.
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(
-            tauri_build::AppManifest::new().commands(&["sidecar_status", "sidecar_retry"]),
-        ),
-    )
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "sidecar_status",
+            "sidecar_retry",
+            "cli_install",
+        ]),
+    ))
     .expect("build.rs: tauri build failed");
 
     // Locate the redaction patterns JSON relative to the workspace root.

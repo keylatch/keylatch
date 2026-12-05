@@ -20,7 +20,7 @@
         "enable": true,
         "scope": ["$APP/**", "$RESOURCE/**"]
       },
-      "capabilities": ["keylatch-default"]
+      "capabilities": ["keylatch-default", "keylatch-cli-install"]
     },
     "trayIcon": {
       "iconPath": "icons/icon.png",
