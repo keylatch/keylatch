@@ -464,20 +464,48 @@ keylatch broker uninstall [flags]
 
 ```text
 Stop the broker and remove its service. The broker's own state (its keys,
-secrets and audit log) stays on disk; remove it by hand when you no longer need
-it. With --export, first copy every secret the broker holds for you back into an
-in-user install (needs your presence), so Keylatch keeps working without it.
+secrets and audit log), its device root and its system account stay, so a later
+'keylatch setup broker' brings the same broker back. On Linux the services are
+stopped and disabled and the unit files stay; on macOS the jobs are unloaded and
+their property lists, sockets and the presence right are removed; on Windows the
+services are deleted. With --export, first copy every secret the broker holds
+for you back into an in-user install (needs your presence), so Keylatch keeps
+working without it.
+
+With --purge, remove the broker completely instead, with everything it made:
+  Linux    the keylatchd and keylatch-sandbox sockets and services, the polkit
+           policy, the keylatch account and group, /var/lib/keylatch (keys,
+           secrets, audit log), /etc/keylatch (the sealed device root) and the
+           socket directories /run/keylatch and /run/keylatch-sandbox
+  macOS    the broker, presence helper and sandbox helper LaunchDaemons with
+           their property lists and sockets, the dev.keylatch.presence right,
+           the _keylatch account and group, the accounts of enrolled services
+           and /var/db/keylatch (keys, secrets, audit log, device root)
+  Windows  the keylatch, keylatch-prompt and keylatch-sandbox services, the
+           virtual account NT SERVICE\keylatch, the state directories (keys,
+           secrets, audit log, sealed device root) and the AppContainer
+           profiles of contained runs
+It asks for confirmation on a terminal and refuses without one; --yes answers
+for you, for scripts, and is refused in an AI session. It needs root (an
+administrator on Windows), reports each item it removed or found already gone,
+and can be run again after a failure to finish the job. It ends with a scan and
+fails if anything of the broker is left. The secrets it holds are gone with it:
+run --export first, or keep a 'keylatch config backup'.
 ```
 
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--export` |  | first copy the broker's secrets back into an in-user install |
+| `--purge` |  | remove the broker completely: its account, state, helpers and socket directories (cannot be undone) |
+| `--yes` |  | with --purge, do not ask for confirmation (refused in an AI session) |
 
 Examples:
 
 ```
 keylatch broker uninstall --export
 sudo keylatch broker uninstall
+sudo keylatch broker uninstall --purge
+sudo keylatch broker uninstall --purge --yes
 ```
 
 #### `keylatch broker upgrade`
@@ -490,9 +518,17 @@ keylatch broker upgrade
 
 ```text
 Rewrite the broker's service files from this CLI, keep its device root and
-state, and restart it so it runs the new version. Run it together with every CLI
-upgrade: a new CLI that talks to an older broker sends requests the broker does
-not know. Needs root or an administrator.
+state, restart the broker and the sandbox helper so they run the installed
+binaries, and check that the broker answers with this CLI's version. The
+programs themselves (keylatchd and keylatch) come from your package or archive:
+install the new ones first. Run it together with every CLI upgrade: a new CLI
+that talks to an older broker sends requests the broker does not know.
+
+The upgrade never goes through the broker's socket, so it works on a broker whose
+version this CLI does not match, or that does not answer. The broker applies its
+own state migrations when it starts. A broker that is not installed is not
+installed by this command: run 'keylatch setup broker'. Needs root or an
+administrator.
 ```
 
 Examples:

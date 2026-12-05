@@ -30,6 +30,10 @@ const (
 	// DestroyEnv allows the suite to delete broker state on a machine that is
 	// not a GitHub Actions runner. Never set it on a machine you use.
 	DestroyEnv = "KEYLATCH_BROKERTEST_DESTROY"
+	// PreinstalledEnv says the workflow installed the broker itself (an upgrade
+	// from the previous release candidate) and removes it itself: the suite uses
+	// that broker and leaves it in place instead of installing and uninstalling one.
+	PreinstalledEnv = "KEYLATCH_BROKERTEST_PREINSTALLED"
 )
 
 func inCI() bool { return os.Getenv("GITHUB_ACTIONS") == "true" }
@@ -151,7 +155,8 @@ var errExisting = errors.New("a broker or its files already exist on this host; 
 
 func installShared(t *testing.T) error {
 	t.Helper()
-	if p := existingBrokerPath(); p != "" {
+	preinstalled := os.Getenv(PreinstalledEnv) == "1"
+	if p := existingBrokerPath(); p != "" && !preinstalled {
 		return fmt.Errorf("%w (%s)", errExisting, p)
 	}
 	shared.signed = os.Getenv(SignedEnv) == "1"
@@ -165,6 +170,9 @@ func installShared(t *testing.T) error {
 		}
 		shared.users = append(shared.users, u)
 		shared.user = u
+	}
+	if preinstalled {
+		return nil
 	}
 	// Mark installed first: a half-finished install is still torn down.
 	shared.installed = true

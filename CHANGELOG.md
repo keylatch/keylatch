@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `keylatch broker upgrade` restarts the sandbox helper with the broker on all three systems (on Windows it stops the on-demand helper services), never goes through the broker's socket so it works on a broker whose version does not match the CLI, refuses to install a broker that is not there, and fails unless the program the service runs (read from its unit, property list or service entry) and the restarted broker both report the CLI's version. `keylatchd --version` now prints its version.
+- `keylatch broker uninstall --purge` removes the broker completely after a confirmation on a terminal (`--yes` answers for scripts and is refused in an AI session): services, sandbox helper, presence helper, polkit policy, property lists, service entries, the `keylatch` or `_keylatch` account, state, socket directories and the AppContainer profiles of contained runs. It leaves files a package owns and accounts the install did not make, reports each item removed, missing or kept, ends with a scan for leftovers and fails if one is found, and can be run again after a failure. Without `--purge` uninstall is unchanged.
+- A guide to recovering the system broker: a lost device root or a new machine, re-enrolling presence, re-adopting from an in-user install or a configuration backup, and what is lost (secrets held only by the broker, and the continuity of the audit chain, which starts anew with a recorded link): `docs/guides/recovery.md`.
+
+### Fixed
+
+- `keylatch setup agent <harness> --sandbox` records the socket allowance and the two network switches it adds, and an uninstall removes exactly those: a socket you allowed yourself, or `allowAllUnixSockets` set before the install, stays.
+
 ### Changed
 
 - The audit log is now fsynced in the background every 100 ms or 64 events instead of once per request, so requests no longer wait on the disk. Events from the last 100 ms can be lost if the power fails, but not if Keylatch crashes. If the audit log cannot be written, everything that must be audited stops until keylatch is restarted: the gateway answers 503 `audit_unavailable`, and vault and broker operations are refused. On restart, an incomplete last line left by a failed write is moved to `audit.log.torn` and the log carries on from its last complete event.
