@@ -8,4 +8,4 @@ runs:
       shell: bash
       run: |
         [[ -n "${KEYLATCH_KEYCHAIN:-}" ]] && security delete-keychain "$KEYLATCH_KEYCHAIN" || true
-        rm -rf "$RUNNER_TEMP/apple" "$RUNNER_TEMP/designated.req"
+        rm -rf "$RUNNER_TEMP/apple" "$RUNNER_TEMP/designated.req" "$RUNNER_TEMP/endpoint-security"
