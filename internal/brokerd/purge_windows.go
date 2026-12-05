@@ -5,6 +5,7 @@ package brokerd
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 	"unsafe"
@@ -27,6 +28,8 @@ func NewWindowsNative() WinNative { return windowsNative{} }
 
 type windowsNative struct{}
 
+var appContainerMoniker = regexp.MustCompile(`^keylatch\.contained\.[0-9a-f]{16}\.[0-9a-f]{12}$`)
+
 const profileListKey = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`
 
 // AppContainers reads the profiles of contained runs from the user hives that are
@@ -37,7 +40,7 @@ func (windowsNative) AppContainers() ([]AppContainerEntry, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defer users.Close()
+	defer func() { _ = users.Close() }()
 	hives, err := users.ReadSubKeyNames(-1)
 	if err != nil {
 		return nil, nil, err
@@ -45,7 +48,8 @@ func (windowsNative) AppContainers() ([]AppContainerEntry, []string, error) {
 	loaded := map[string]bool{}
 	var found []AppContainerEntry
 	for _, hive := range hives {
-		if !strings.HasPrefix(hive, "S-1-") || strings.HasSuffix(hive, "_Classes") {
+		// Only the hives named by an account's SID: not the .DEFAULT alias nor the _Classes of a hive.
+		if _, err := windows.StringToSid(hive); err != nil {
 			continue
 		}
 		loaded[hive] = true
@@ -208,7 +212,7 @@ func asSystem(fn func() error) error {
 	if err != nil {
 		return fmt.Errorf("become SYSTEM: %w", err)
 	}
-	defer tok.Close()
+	defer func() { _ = tok.Close() }()
 	if err := windows.SetThreadToken(nil, tok); err != nil {
 		return fmt.Errorf("become SYSTEM: %w", err)
 	}
@@ -221,7 +225,7 @@ func enablePrivilege(name string) error {
 	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &tok); err != nil {
 		return err
 	}
-	defer tok.Close()
+	defer func() { _ = tok.Close() }()
 	var luid windows.LUID
 	if err := windows.LookupPrivilegeValue(nil, windows.StringToUTF16Ptr(name), &luid); err != nil {
 		return err
@@ -253,7 +257,7 @@ func systemToken() (windows.Token, error) {
 		if err := windows.OpenProcessToken(h, windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &tok); err != nil {
 			return 0, err
 		}
-		defer tok.Close()
+		defer func() { _ = tok.Close() }()
 		if err := windows.DuplicateTokenEx(tok, windows.TOKEN_IMPERSONATE|windows.TOKEN_QUERY, nil, windows.SecurityImpersonation, windows.TokenImpersonation, &dup); err != nil {
 			return 0, err
 		}

@@ -320,8 +320,6 @@ const (
 	windowsRootKeyName = "KeylatchDeviceRoot"
 )
 
-var appContainerMoniker = regexp.MustCompile(`^keylatch\.contained\.[0-9a-f]{16}\.[0-9a-f]{12}$`)
-
 // AppContainerEntry is a profile a contained run made, in the registry hive of
 // the account that made it. Key is its name under the hive's Mappings key.
 type AppContainerEntry struct{ Hive, Key, Name string }
