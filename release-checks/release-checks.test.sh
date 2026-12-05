@@ -901,21 +901,6 @@ if [[ ! -e "$here/audit/0.1.0-audit.md" ]]; then
   expect fail "an explicit missing report is never skipped" env RELEASE_AUDIT_OPTIONAL=1 bash "$here/check-audit.sh" "$aud/absent.md"
 fi
 
-# desktop test features
-feat="$work/feat"
-mkdir -p "$feat"
-printf '%s\n' '[features]' 'default = ["custom-protocol", "e2e-devtools"]' 'custom-protocol = []' 'e2e-devtools = []' >"$feat/bad.toml"
-printf '%s\n' '[features]' 'default = [' '  "custom-protocol",' '  "test-hooks",' ']' >"$feat/bad-multiline.toml"
-printf '%s\n' '[features]' 'default = ["custom-protocol"]' 'custom-protocol = []' 'e2e-devtools = []' >"$feat/clean.toml"
-printf 'plain app\n' >"$feat/clean.bin"
-printf 'x\0--remote-debugging-port=9222\0y' >"$feat/port.bin"
-expect fail "e2e feature in default" bash "$here/desktop-features.sh" --manifest "$feat/bad.toml"
-expect fail "test feature in a multi-line default" bash "$here/desktop-features.sh" --manifest "$feat/bad-multiline.toml"
-expect pass "test feature defined but not default" bash "$here/desktop-features.sh" --manifest "$feat/clean.toml"
-expect pass "binary without the debugging port" bash "$here/desktop-features.sh" --manifest "$feat/clean.toml" --binary "$feat/clean.bin"
-expect fail "binary with the debugging port" bash "$here/desktop-features.sh" --manifest "$feat/clean.toml" --binary "$feat/port.bin"
-expect pass "the repository manifest is clean" bash "$here/desktop-features.sh"
-
 # workflow injection lint
 inj="$work/inj"
 mkdir -p "$inj"
@@ -955,6 +940,19 @@ expect fail "a release build with all features" devtools_check
 devtools_fixture
 printf '[features]\ndefault = ["custom-protocol", "e2e-devtools"]\ne2e-devtools = []\n' >"$devtools/src-tauri/Cargo.toml"
 expect fail "the feature on by default" devtools_check
+devtools_fixture
+printf '[features]\ndefault = [\n  "custom-protocol",\n  "test-hooks",\n]\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "a test feature in a multi-line default" devtools_check
+devtools_fixture
+printf '[features]\ndefault = ["custom-protocol", "e2e-other"]\n' >"$devtools/src-tauri/Cargo.toml"
+expect fail "another e2e feature in the default list" devtools_check
+devtools_fixture
+printf 'plain app\n' >"$devtools/clean.bin"
+printf 'x\0--remote-debugging-port=9222\0y' >"$devtools/port.bin"
+expect pass "binary without the debugging port" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/clean.bin"
+expect fail "binary with the debugging port" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/port.bin"
+expect fail "a missing binary" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/absent.bin"
+expect pass "the repository is clean" bash "$here/e2e-devtools-unshipped.sh"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

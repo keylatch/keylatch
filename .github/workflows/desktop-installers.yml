@@ -143,7 +143,7 @@ jobs:
           version: ${{ inputs.version }}
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: no test feature is enabled by default
-        run: bash release-checks/desktop-features.sh
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: apple signing setup
         id: apple
         uses: ./.github/actions/apple-signing
@@ -463,7 +463,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: bash scripts/build-desktop-sidecar.sh x86_64-pc-windows-msvc "$VERSION"
       - name: no test feature is enabled by default
-        run: bash release-checks/desktop-features.sh
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: windows signing setup
         id: win
         uses: ./.github/actions/windows-signing
@@ -499,7 +499,7 @@ jobs:
           cd src-tauri
           cargo tauri build "${args[@]}"
       - name: the app carries no debugging port
-        run: bash release-checks/desktop-features.sh --binary src-tauri/target/release/keylatch-app.exe
+        run: bash release-checks/e2e-devtools-unshipped.sh --binary src-tauri/target/release/keylatch-app.exe
       - name: check the bundled command line tool
         env:
           VERSION: ${{ inputs.version }}
@@ -567,7 +567,7 @@ jobs:
         with:
           version: ${{ inputs.version }}
       - name: no test feature is enabled by default
-        run: bash release-checks/desktop-features.sh
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: build the sidecar
         env:
           VERSION: ${{ inputs.version }}
