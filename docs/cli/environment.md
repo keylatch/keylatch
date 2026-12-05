@@ -210,12 +210,6 @@ The runtime mode identifier `KEYLATCH_RUNTIME` is **written to** the child env (
 #                   plus, when the template declares SDK routes, the SDK base URL
 #                   variable and the provider key variables (set to the session token)
 #   Stripped:       ALL other KEYLATCH_* vars
-
-# Minted mode (minted):
-#   Child receives: PATH, HOME, USER, LOGNAME, SHELL, TERM, LANG, LC_*, TMPDIR,
-#                   the variables --extra names, the minted credential variables
-#                   the template names, KEYLATCH_RUNTIME
-#   Stripped:       everything else, including ALL other KEYLATCH_* vars
 ```
 
-This is enforced by `runtime.FilterChildEnv` in the gateway and minted drivers; the placeholder, adapter and contained runtimes are served by keylatchd, which builds the child's environment from the session it returns.
+This is enforced by `runtime.FilterChildEnv` in the gateway driver; the placeholder, adapter and contained runtimes are served by keylatchd, which builds the child's environment from the session it returns.

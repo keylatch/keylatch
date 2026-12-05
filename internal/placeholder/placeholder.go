@@ -8,8 +8,11 @@ package placeholder
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,9 +28,15 @@ const (
 	// tokenLen is the length of 128 random bits in unpadded base32.
 	tokenLen = 26
 
+	// DefaultRunLease is how long a run's placeholder or adapter session lives
+	// without a renewal from the client that holds it.
+	DefaultRunLease = 5 * time.Minute
+
 	defaultTTL     = 15 * time.Minute
 	maxTTL         = 8 * time.Hour
 	defaultMaxUses = 500
+	// defaultMaxLifetime is the ceiling of a leased session when none is set.
+	defaultMaxLifetime = 7 * 24 * time.Hour
 )
 
 // Resolver reads a credential from the backing store. The proxy calls it at
@@ -44,8 +53,20 @@ type Config struct {
 	Audit audit.Emitter
 	// TTL bounds a session and its placeholders; zero selects fifteen minutes.
 	TTL time.Duration
+	// Lease, when set, replaces the fixed TTL: a session expires Lease after it
+	// opened or was last renewed with Session.Renew, so it lives as long as
+	// its run keeps renewing and ends soon after a run that vanished. TTL is
+	// ignored.
+	Lease time.Duration
+	// MaxLifetime is the absolute ceiling of a leased session, however often it
+	// is renewed, and the span its CA certificate is valid for; zero selects
+	// seven days.
+	MaxLifetime time.Duration
 	// MaxUses bounds the requests a placeholder may be substituted into; zero
-	// selects 500.
+	// selects 500. On a leased session the bound is a budget per renewal window:
+	// each successful Session.Renew starts the count again, so a long run is not
+	// cut off while its client keeps renewing and a run that stops renewing
+	// ends at the lease.
 	MaxUses int
 	// MaxSubstitutions bounds substituting requests across every session of the Manager; zero leaves the per-placeholder limit.
 	MaxSubstitutions int
@@ -78,4 +99,44 @@ func randomID() (string, error) {
 		return "", fmt.Errorf("placeholder: random source: %w", err)
 	}
 	return strings.ToLower(b32.EncodeToString(raw[:])), nil
+}
+
+// randomKey returns n random bytes.
+func randomKey(n int) ([]byte, error) {
+	raw := make([]byte, n)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, fmt.Errorf("placeholder: random source: %w", err)
+	}
+	return raw, nil
+}
+
+// NewLeaseKey returns a random 128-bit key, hex encoded, that a client must
+// present to renew a session. It is never given to the child.
+func NewLeaseKey() (string, error) {
+	raw, err := randomKey(16)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw), nil
+}
+
+// LeaseKeyMatches compares a presented lease key with the session's in
+// constant time. An empty key never matches.
+func LeaseKeyMatches(have, presented string) bool {
+	if have == "" || presented == "" {
+		return false
+	}
+	return hmac.Equal([]byte(have), []byte(presented))
+}
+
+// NewAuditKey returns a random key for AuditID.
+func NewAuditKey() ([]byte, error) { return randomKey(32) }
+
+// AuditID is the form of a session id that audit events carry: an HMAC of the
+// id under a key only the process knows, so the record correlates a session's
+// events without holding a handle that addresses the session.
+func AuditID(key []byte, id string) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(id))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
 }

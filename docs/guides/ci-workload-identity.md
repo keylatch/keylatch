@@ -57,7 +57,7 @@ steps:
     with:
       version: v0.1.0
       audience: keylatch-ci
-  - run: keylatch run github-app -- gh api /repos/acme/app
+  - run: keylatch run --repo acme/app github-app -- gh api /repos/acme/app
 ```
 
 `actions/setup` downloads the release you pin, verifies the cosign signature on its checksums and the archive's checksum, puts `keylatch` on `PATH`, and runs `keylatch setup ci`. There is no "latest": a job that does not name a version fails.
@@ -74,7 +74,7 @@ job:
   script:
     - keylatch setup ci --provider gitlab --env-file "$CI_PROJECT_DIR/keylatch.env"
     - export "$(cat "$CI_PROJECT_DIR/keylatch.env")"
-    - keylatch run github-app -- gh api /repos/acme/app
+    - keylatch run --repo acme/app github-app -- gh api /repos/acme/app
 ```
 
 ## What `setup ci` writes in a job
@@ -100,5 +100,7 @@ Add a `cloud` object to a trust entry to prepare the cloud SDK's workload identi
 The trust entry's audience must also be accepted by the cloud provider's federation configuration. Configure that provider to trust only the intended issuer, repository and job identity. Keylatch verifies its own trust rules first; the cloud SDK exchanges the token with the provider when it needs credentials. The provider still decides whether to grant access.
 
 Each exchange writes its OIDC token into a separate private directory under the session directory, with a private token file. The GCP credential file contains a path to that token, not the token itself. Keep these files out of artifacts and caches and remove the runner's temporary directory after the job. Tokens and cloud credentials are never printed to the job log. The `aws-sm`, `gcp-sm` and `azure-kv` backends use these default credential chains; existing static environment credentials can take precedence in an SDK, so remove those when using federation.
+
+These variables give the runner's own tools and the secret-manager backends access to the cloud. They are not minted credentials. A connection that mints its credential is served through a placeholder session; AWS and HashiCorp Vault connections are unavailable. See [Minted credentials through placeholders](../runtime-modes.md#minted-credentials-through-placeholders).
 
 Without `cloud`, configure the SDK's workload identity separately or use a machine account from the CI secret store.

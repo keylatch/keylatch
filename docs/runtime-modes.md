@@ -11,10 +11,10 @@ mode fails with `unknown runtime mode`.
 | `gateway` | Supported | The default for API-key HTTP services. The child gets a session token and `KEYLATCH_GATEWAY_URL`; for OpenAI, Anthropic, OpenRouter and custom connections it also gets the SDK base URL and the one key variable that holds the connection's auth secret (the key is the session token), so an unmodified SDK works. No other provider gets a key variable set to the token, because CLIs such as `gh` and `git` read `GITHUB_TOKEN` and would send it to the real host; those children use `KEYLATCH_GATEWAY_URL` and `KEYLATCH_GATEWAY_TOKEN`, and the placeholder runtime serves git and `gh`. Requires `keylatch gateway up`. |
 | `placeholder` | Supported | The child gets a worthless placeholder and `HTTPS_PROXY`; the daemon's session proxy swaps in the real value only toward the hosts the template binds; see [placeholder-substitution.md](placeholder-substitution.md). Chosen automatically when the template declares host-bound slots and a daemon or the broker serves it. The listener `keylatch gateway up --proxy-listen` is the network form of this mode; see [proxy.md](proxy.md). |
 | `adapter` | Supported | The child talks to a protocol adapter or credential helper (Postgres, MySQL, Redis, git credential, ssh-agent, docker credential) and the daemon authenticates upstream; see [protocol-adapters.md](protocol-adapters.md). |
-| `minted` | Supported | Runs the command with a credential Keylatch mints for it and revokes when it exits: a GitHub App installation token for one repository, or an endpoint for AWS STS credentials limited by a session policy. See [Minted credentials](#minted-credentials). |
+| `minted` | Supported | Not served on its own. Minted credentials (GitHub App, Google Cloud, Azure, OAuth refresh) are delivered through placeholder sessions: `keylatchd` mints and renews the token and the command holds a placeholder. `--runtime minted` serves no connection. See [Minted credentials through placeholders](#minted-credentials-through-placeholders). |
 | `contained` | Supported | The daemon runs the command in a Keylatch sandbox that holds placeholders, and its egress side substitutes the real value toward the bound hosts; see [contained-runtime.md](contained-runtime.md). A last resort, only with `--runtime contained`, under policy and approval; it is never selected automatically. |
 
-`gateway` and `minted` are portable and supported on Linux, macOS and Windows. `placeholder` and
+`gateway` is portable and supported on Linux, macOS and Windows. `placeholder` and
 `contained` are supported on all three, each proven by an escape suite on that host: Linux
 (namespaces, Landlock, seccomp), macOS (Seatbelt) and Windows (AppContainer and a job object). On
 macOS and Windows the `placeholder` runtime does not put the child in a sandbox: the child can reach
@@ -25,10 +25,12 @@ the network directly, but holds only placeholders. See the limits in
 
 One selector picks the mode when `--runtime` names none, for `keylatch run` and for keylatchd alike:
 `placeholder` when the template prefers it or declares host-bound slots and the process serves
-placeholders; `minted` when the template prefers it; `adapter` when the template binds a protocol
+placeholders; `adapter` when the template binds a protocol
 adapter and no slots and the process serves adapters; `gateway` otherwise. A template that lists no
-preference falls back to `gateway`. A template whose `unavailable` field is set (Dropbox and Google
-Workspace declare no actions or slots, so no runtime can serve them) is refused with its reason.
+preference falls back to `gateway`. A template whose credential is minted prefers `placeholder`, so
+it is served by the daemon. A template whose `unavailable` field is set (Dropbox and Google
+Workspace declare no actions or slots, so no runtime can serve them; AWS and HashiCorp Vault
+cannot be served on placeholders) is refused with its reason.
 
 ### Placeholder listener for GitHub
 
@@ -40,86 +42,95 @@ See [proxy.md](proxy.md).
 
 The support manifest is the single source for which modes are enabled. `keylatch doctor` prints it.
 
-## Minted credentials
+## Minted credentials through placeholders
 
-`--runtime minted` mints a credential for one command and revokes it when the command exits. The
-command's environment holds `PATH`, `HOME`, the locale variables, `KEYLATCH_RUNTIME` and the
-variables the template's injection rules name, and nothing else from the parent. The stored root
-credential is never read for the command, so a template with only static fields refuses `minted`.
-Agent sessions are refused: the command holds a usable credential.
+Some providers hand out short-lived tokens that Keylatch asks for on your behalf: GitHub App
+installation tokens, Google Cloud service-account tokens, Azure access tokens and OAuth access
+tokens. These are served through placeholder sessions. `keylatchd` mints the token, renews it and
+keeps it in its own memory. The command holds a placeholder, and the session proxy swaps in the
+real token only on requests to the hosts the connection is bound to. The command never holds the
+real token.
 
-- **GitHub App** (`github-app`): `keylatch run github-app --runtime minted -- gh api …` sets
-  `GH_TOKEN` and `GITHUB_TOKEN` to an installation token for the one repository and the
-  permissions the connection's `mint.github_app` policy allows. The policy's `callers` lists the
-  caller kinds that may do this (service and host by default). GitHub's reply must match the
-  request or the token is revoked and the run fails.
-- **AWS** (`aws`): the policy in `mint.aws` names the role (`role_arn`), an IAM session policy
-  (`session_policy`, required) and the session length (`max_ttl`, 900 to 3600 seconds, default
-  900). The command gets `AWS_CONTAINER_CREDENTIALS_FULL_URI` and
-  `AWS_CONTAINER_AUTHORIZATION_TOKEN`; the AWS CLI and SDKs fetch credentials from that loopback
-  endpoint, which assumes the role with the session policy, checks that STS returned that role
-  session and refreshes shortly before expiry. The endpoint and its token end with the command.
-  The connection needs `access_key_id` and `secret_access_key` of a key that may assume the role.
-- **HashiCorp Vault** (`hashicorp-vault`): `mint.vault` names one dynamic-secret `path` (for
-  example `database/creds/readonly`) and `max_ttl` (1 to 3600 seconds, default 3600). The command
-  gets the fields the lease carries: `VAULT_SECRET_USERNAME` and `VAULT_SECRET_PASSWORD` for a
-  database engine, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` for the AWS
-  engine. A reply with no lease, a lease longer than `max_ttl`, or none of those fields is revoked
-  and refused. The lease is revoked when the command exits. The connection needs `vault_addr`
-  (https, or loopback) and `vault_token`, a token that may read the path and revoke its leases.
-- **Google Cloud** (`gcp`): `mint.gcp` names the `service_account` to impersonate, the OAuth
-  `scopes` a token may carry and `max_ttl` (1 to 3600 seconds, default 3600). The command gets
-  `GCE_METADATA_HOST`, pointing to a loopback metadata endpoint with an unguessable session path.
-  Metadata clients retrieve the account's scoped token from that endpoint; no access token is
-  injected into the environment. The connection holds `service_account_key`, the key file of an identity
-  that has only the Service Account Token Creator role on the target. Keylatch introspects the
-  issued token with Google's tokeninfo API and refuses mismatched scopes or expiry; an unavailable
-  introspection endpoint also refuses the mint.
-- **Azure** (`azure`): `mint.azure` names the `resource` and `max_ttl` (1 to 5400 seconds, default
-  3600). The command gets `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`, selecting the Azure SDK's
-  managed-identity endpoint protocol. It serves a token only for the configured resource.
-  Entra ID picks the token lifetime (60 to 90 minutes by default); a token that lives
-  longer than `max_ttl` is refused, so an operator who accepts Entra's lifetime sets 5400. The
+Start `keylatchd serve`, then run the command. With a daemon running, the mode is picked for you;
+`--runtime placeholder` is the explicit form.
+
+```bash
+keylatch run --repo owner/name github-app -- gh api repos/owner/name
+```
+
+`--runtime minted` serves no connection. A connection that mints its credential is refused there
+with a message that points to the daemon. Agent sessions are refused for Google Cloud, Azure and
+OAuth refresh; the connection's `mint` policy lists the caller kinds that may run.
+
+A run's session lasts as long as the run. `keylatch run` renews it every few minutes while the
+command runs. If `keylatch run` dies, the daemon ends the session within five minutes of the last
+renewal. A session never lasts longer than seven days.
+
+Only `keylatch run` can renew its session. The renewal needs a secret that stays with `keylatch run`
+and is never put in the command's environment, so a command that outlives `keylatch run` cannot
+keep its own session alive. Renewing is refused while the connection's policy is broken or revoked,
+and the session then ends at the end of its lease. Each renewal also starts the session's request
+budget again, so a long run is not cut off after a fixed number of requests.
+
+### What the command gets
+
+| Provider | The command gets | Token goes to |
+|---|---|---|
+| GitHub App (`github-app`) | `GH_TOKEN` and `GITHUB_TOKEN` set to placeholders | `api.github.com`, `uploads.github.com` and, for git over HTTPS, `github.com` |
+| Google Cloud (`gcp`) | `GOOGLE_OAUTH_ACCESS_TOKEN`, `GCE_METADATA_HOST`, `GCE_METADATA_IP` and `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` | `*.googleapis.com` |
+| Azure (`azure`) | `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` | The hosts of the resource the policy names, or `api_hosts` |
+| OAuth refresh (`oauth-refresh`) | `OAUTH_ACCESS_TOKEN` | The hosts in `api_hosts` |
+
+For Google Cloud and Azure, `keylatch run` also starts a loopback endpoint for the length of the
+run. It answers the SDK's token request with the placeholder, never the real token. For Google
+Cloud it writes the placeholder to a private file that `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` names, and
+it sets `CLOUDSDK_CONFIG` to an empty directory of the run, so `gcloud` and Google application
+default credentials do not pick up your own `~/.config/gcloud` login. For Azure it sets
+`AZURE_CONFIG_DIR` to an empty directory of the run for the same reason. The directories are removed
+when the run ends. The environment variables that would point an SDK at other credentials, such as
+`GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` or
+`AZURE_FEDERATED_TOKEN_FILE`, are removed from the command's environment; on Windows the names are
+matched without regard to case.
+
+Which SDKs and tools pick these variables up is only partly proven. The tests prove that Keylatch
+sets them, that the loopback endpoint answers the metadata and managed-identity requests with the
+placeholder, and that the real token is never in the command. They do not prove how each SDK
+version discovers credentials. A live run against a real Google Cloud account and a real Azure
+account is outstanding, so treat both as unverified until you have tried your own tools.
+
+### Policy
+
+Each connection's `mint` policy in the operator's `config.json` sets the scope.
+
+- `github-app`: `mint.github_app` sets the repositories, the permissions and `placeholder_callers`;
+  see [placeholder-substitution.md](placeholder-substitution.md#github-app-tokens).
+- `gcp`: `mint.gcp` names the `service_account` to impersonate, the OAuth `scopes` a token may
+  carry and `max_ttl` (1 to 3600 seconds, default 3600). The connection holds
+  `service_account_key`, the key of an identity that has only the Service Account Token Creator
+  role on the target.
+- `azure`: `mint.azure` names the `resource` and `max_ttl` (1 to 5400 seconds, default 3600). The
   connection holds `tenant_id`, `client_id` and `client_secret`. For workload identity federation,
   set `mint.azure.authentication` to `federated` and supply `client_assertion`, a short-lived JWT
-  issued by the external identity provider registered in Entra ID. Keylatch sends that assertion
-  to Entra's token endpoint with the JWT-bearer assertion type, never a client secret. A missing
-  or refused assertion fails; it does not fall back to another authentication method.
-- **OAuth refresh token** (`oauth-refresh`): `mint.oauth` names the provider's `token_endpoint`
-  (https), the `scopes` a token may carry and `max_ttl` (1 to 5400 seconds, default 3600). The
-  command gets `OAUTH_ACCESS_TOKEN`. The provider's reply must report exactly the requested scopes
-  and an explicit positive expiry no longer than `max_ttl`. The connection holds `client_id`, `client_secret`
-  and `refresh_token`.
-
-The GCP and Azure endpoints end when the command exits, its context is canceled, or the minted
-token expires. Every token response requires a successful audit write. They refuse other hosts,
-session paths, identity selectors, scopes and resources; they do not refresh indefinitely.
-Fetched tokens remain valid until provider expiry, and the output guard masks them if the child
-prints them. SDK default credential chains
-may prefer credentials already present in the user's home directory; select metadata or managed
-identity credentials explicitly when that distinction matters. These endpoints provide SDK
-compatibility, not filesystem isolation.
-
-GCP, Azure and OAuth tokens cannot be revoked by Keylatch; they end at their expiry, so keep
-`max_ttl` short. Vault leases and GitHub tokens are revoked on exit. For every provider the policy
-lists `callers` (service and host by default; agent sessions never).
-
-`keylatch run <connection> --runtime minted -- <command>` mints the credentials and gives them to the
-command; `--dry-run` shows what would be injected without minting anything. The connection's `mint`
-policy sets the scope: for `github-app` the repositories and permissions, for `gcp` and `oauth-refresh`
-the scopes, for `azure` the resource, for `hashicorp-vault` the path, and for `aws` the role and the
-session policy. AWS always uses the operator's session policy and role; only its duration can be
-reduced, down to 900 seconds.
+  from the external identity provider registered in Entra ID. A missing or refused assertion
+  fails; it does not fall back to a client secret. `api_hosts` is optional: without it the hosts
+  follow from the resource when it is `https://management.azure.com/`,
+  `https://graph.microsoft.com`, `https://vault.azure.net` or `https://storage.azure.com/`. Any
+  other resource needs `api_hosts`. `https://database.windows.net/` is refused, because SQL does not
+  use HTTP.
+- `oauth-refresh`: `mint.oauth` names the provider's `token_endpoint` (https), the `scopes` a token
+  may carry, `max_ttl` (1 to 5400 seconds, default 3600) and `api_hosts`. `api_hosts` is required:
+  it lists the hosts the token may be sent to, and without it the run is refused. The connection
+  holds `client_id`, `client_secret` and `refresh_token`.
 
 ```json
 {
   "connections": {
-    "aws": {
+    "gcp": {
       "mint": {
-        "aws": {
-          "role_arn": "arn:aws:iam::123456789012:role/Reader",
-          "session_policy": {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}]},
-          "max_ttl": 900
+        "gcp": {
+          "service_account": "reader@my-project.iam.gserviceaccount.com",
+          "scopes": ["https://www.googleapis.com/auth/cloud-platform.read-only"],
+          "max_ttl": 3600
         }
       }
     }
@@ -127,16 +138,44 @@ reduced, down to 900 seconds.
 }
 ```
 
-Every mint writes one `mint` audit event with `runtime` `minted` and no credential. Without a
-writable audit log nothing is minted.
+The daemon mints the token the first time a request needs it and mints a fresh one shortly before
+it expires. It checks what each provider returns: Google's token is introspected for scopes and
+expiry, Azure and OAuth replies must match the requested audience, scopes and a lifetime within
+`max_ttl`. A reply that does not match fails closed. A provider failure shows up as a
+`credential_unavailable` answer to the request and as a `mint` audit event with an error outcome.
 
-The provider strategies behind `minted` check what they receive. AWS STS requires a session
-policy and verifies the assumed-role session and expiry; Vault dynamic secrets are limited to a
-one hour lease revoked on exit; OAuth refreshes request their scopes and verify the reply; GCP
-service account impersonation verifies the token's scopes and lifetime through introspection;
-Azure client credentials check the lifetime and audience. Credential requests never follow
-redirects. A reply that does not match fails closed. Real runs against Vault, Google Cloud,
-Azure and an OAuth provider need an account; the strategies are tested against stub servers.
+GitHub App tokens are revoked when the run ends. Google Cloud, Azure and OAuth tokens cannot be
+revoked by Keylatch. Keylatch wipes them when the run ends and they expire on their own, so keep
+`max_ttl` short.
+
+### Limits
+
+- Only the `Authorization: Bearer` header is substituted. A token in a URL, a query string or a
+  request body counts as misuse and suspends the session.
+- The token goes only to the bound hosts. A request to any other host is refused.
+- Signed URLs do not work. `gsutil signurl` and similar calls need a private key, which the command
+  does not hold.
+- Tools that decode the token themselves fail on a placeholder. The `az` command-line tool is not
+  supported. Azure Terraform providers that use managed identity are untested.
+- Credentials already in your home directory, such as `~/.config/gcloud`, may win over the
+  placeholder in an SDK's default credential chain. The command's home directory is not isolated.
+- On macOS and Windows the command can reach the network directly, but it holds only
+  placeholders.
+
+### AWS and HashiCorp Vault
+
+Both are listed and neither is available. A run is refused with the reason.
+
+- **AWS** (`aws`): AWS signs every request with the secret key inside the command. A placeholder
+  cannot be swapped into a signature, and Keylatch cannot keep the key out of the command.
+- **HashiCorp Vault** (`hashicorp-vault`): Vault dynamic secrets are database or AWS credentials
+  that the command uses itself, over protocols Keylatch cannot swap values in.
+
+### Audit
+
+Every mint writes one `mint` audit event with `runtime` `placeholder` and no token. The session
+writes `proxy_session` events when it opens and closes, and a `proxy_substituted` event the first
+time a token is swapped in for a host. Without a writable audit log nothing is minted.
 
 ## Remote MCP servers
 

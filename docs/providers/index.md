@@ -37,6 +37,10 @@ For the full provider catalog with template details, see [provider-template-cata
 
 | Name | `keylatch connection add` example | Preferred runtime mode | Trust level |
 |------|---------------------------|------------------------|:-----------:|
+| AWS | `keylatch connection add aws` | unavailable (AWS signs every request inside the command) | 2 |
+| Google Cloud | `keylatch connection add gcp` | `placeholder` (minted access token) | 2 |
+| HashiCorp Vault | `keylatch connection add hashicorp-vault` | unavailable (dynamic secrets are used by the command itself) | 2 |
+| Microsoft Azure | `keylatch connection add azure` | `placeholder` (minted access token) | 2 |
 | Vercel | `keylatch connection add vercel` | `gateway` | 2 |
 
 ---
@@ -46,6 +50,7 @@ For the full provider catalog with template details, see [provider-template-cata
 | Name | `keylatch connection add` example | Preferred runtime mode | Trust level |
 |------|---------------------------|------------------------|:-----------:|
 | GitHub | `keylatch connection add github` | `gateway` | 2 |
+| GitHub App | `keylatch connection add github-app` | `placeholder` (minted installation token) | 2 |
 | GitLab | `keylatch connection add gitlab` | `gateway` | 2 |
 
 ---
@@ -93,6 +98,7 @@ For the full provider catalog with template details, see [provider-template-cata
 |------|---------------------------|------------------------|:-----------:|
 | Auth0 | `keylatch connection add auth0` | `gateway` | 3 |
 | Okta | `keylatch connection add okta` | `gateway` | 3 |
+| OAuth 2.0 refresh token | `keylatch connection add oauth-refresh` | `placeholder` (minted access token) | 2 |
 
 ---
 

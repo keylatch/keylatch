@@ -217,6 +217,12 @@ type AzureMintPolicy struct {
 	// ID picks the lifetime itself, between 60 and 90 minutes by default, so
 	// a token that outlives the limit is refused. Zero means 3600.
 	MaxTTL int `json:"max_ttl,omitempty"`
+	// APIHosts are the hosts a placeholder session may send the token to
+	// (host[:443], a leading "*." allowed; no IP, local or single-label names,
+	// no wildcard over a public suffix). For a known public-cloud Resource it
+	// may only narrow that service's hosts, and without it they are all of
+	// them; any other resource needs it.
+	APIHosts []string `json:"api_hosts,omitempty"`
 }
 
 // OAuthMintPolicy limits the access tokens minted from a stored refresh token.
@@ -230,6 +236,11 @@ type OAuthMintPolicy struct {
 	// MaxTTL is the longest token lifetime accepted in seconds, 1–5400. The
 	// provider picks the lifetime, so a longer token is refused. Zero means 3600.
 	MaxTTL int `json:"max_ttl,omitempty"`
+	// APIHosts are the hosts a placeholder session may send the token to
+	// (host[:443], a leading "*." allowed; no IP, local or single-label names,
+	// no wildcard over a public suffix). A placeholder session needs at least
+	// one.
+	APIHosts []string `json:"api_hosts,omitempty"`
 }
 
 // AWSMintPolicy limits the STS sessions an AWS connection may mint for a

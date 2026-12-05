@@ -1,9 +1,24 @@
 package runner
 
 import (
+	goruntime "runtime"
+	"strings"
+
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runtime"
 )
+
+// foldEnvNames is true where environment variable names are case-insensitive.
+// It is a variable so a test can exercise the Windows matching on any platform.
+var foldEnvNames = goruntime.GOOS == "windows"
+
+// envNameKey is the form of a variable name that names are compared in.
+func envNameKey(name string) string {
+	if foldEnvNames {
+		return strings.ToUpper(name)
+	}
+	return name
+}
 
 // GatewayAddrPlaceholder stands in for the gateway host:port in a
 // SessionEnv until the process that starts the child knows where the gateway
@@ -92,7 +107,7 @@ func sdkKeyEnvVars(tmpl registry.ConnectionTemplate) []string {
 func (s SessionEnv) Apply(base []string, cleanEnv bool, extra []string) []string {
 	strip := make(map[string]struct{}, len(s.Strip))
 	for _, name := range s.Strip {
-		strip[name] = struct{}{}
+		strip[envNameKey(name)] = struct{}{}
 	}
 	scrubbed := ScrubChildEnv(base)
 	kept := make([]string, 0, len(scrubbed))
@@ -104,7 +119,7 @@ func (s SessionEnv) Apply(base []string, cleanEnv bool, extra []string) []string
 				break
 			}
 		}
-		if _, drop := strip[name]; !drop {
+		if _, drop := strip[envNameKey(name)]; !drop {
 			kept = append(kept, e)
 		}
 	}

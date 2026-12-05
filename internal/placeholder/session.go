@@ -85,6 +85,8 @@ type entry struct {
 // Session is one child's placeholders, CA and proxy.
 type Session struct {
 	id                 string
+	leaseKey           string
+	auditID            string
 	connection         string
 	template           registry.ConnectionTemplate
 	binding            registry.Binding
@@ -95,7 +97,8 @@ type Session struct {
 	finder             *finder
 	transport          *http.Transport
 	chain              *url.URL
-	expires            time.Time
+	expires            time.Time // guarded by mu
+	ceiling            time.Time // latest expiry a renewal may reach
 	timer              *time.Timer
 	onClose            func(*Session)
 	shared             *atomic.Int64
@@ -120,7 +123,8 @@ type Session struct {
 type Manager struct {
 	cfg Config
 	// subs counts substituting requests of every session, for MaxSubstitutions.
-	subs atomic.Int64
+	subs     atomic.Int64
+	auditKey []byte
 
 	mu       sync.Mutex
 	sessions map[string]*Session
@@ -139,10 +143,20 @@ func NewManager(cfg Config) (*Manager, error) {
 		cfg.TTL = defaultTTL
 	}
 	cfg.TTL = min(cfg.TTL, maxTTL)
+	if cfg.Lease > 0 {
+		if cfg.MaxLifetime <= 0 {
+			cfg.MaxLifetime = defaultMaxLifetime
+		}
+		cfg.Lease = min(cfg.Lease, cfg.MaxLifetime)
+	}
 	if cfg.MaxUses <= 0 {
 		cfg.MaxUses = defaultMaxUses
 	}
-	return &Manager{cfg: cfg, sessions: map[string]*Session{}}, nil
+	key, err := NewAuditKey()
+	if err != nil {
+		return nil, err
+	}
+	return &Manager{cfg: cfg, auditKey: key, sessions: map[string]*Session{}}, nil
 }
 
 // Open creates a session for the template's bindings.
@@ -156,6 +170,10 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		return nil, err
 	}
 	id, err := randomID()
+	if err != nil {
+		return nil, err
+	}
+	leaseKey, err := NewLeaseKey()
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +202,12 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	if len(entries) == 0 {
 		return nil, ErrNoBinding
 	}
-	ca, err := newSessionCA(id, hosts, m.cfg.TTL)
+	initial, lifetime := m.cfg.TTL, m.cfg.TTL
+	if m.cfg.Lease > 0 {
+		initial, lifetime = m.cfg.Lease, m.cfg.MaxLifetime
+	}
+	auditID := AuditID(m.auditKey, id)
+	ca, err := newSessionCA(auditID, hosts, lifetime)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +229,8 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		observe:            req.Observe,
 		decoyed:            redactor.NewMatcher(stringsToBytes(decoys.Values)...),
 		id:                 id,
+		leaseKey:           leaseKey,
+		auditID:            auditID,
 		connection:         req.Template.Provider,
 		template:           req.Template,
 		binding:            b,
@@ -216,7 +241,8 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		finder:             newFinder(values),
 		transport:          m.cfg.Upstream.transport(chain),
 		chain:              chain,
-		expires:            time.Now().Add(m.cfg.TTL),
+		expires:            time.Now().Add(initial),
+		ceiling:            time.Now().Add(lifetime),
 		conns:              map[net.Conn]struct{}{},
 		redirects:          map[string]time.Time{},
 		announced:          map[string]bool{},
@@ -225,7 +251,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 		requirePlaceholder: req.RequirePlaceholder,
 	}
 	if err := s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": id,
+		"provider": s.connection, "reason": "opened", "hosts": len(hosts), "session_id_hmac": s.auditID,
 	}}); err != nil {
 		return nil, fmt.Errorf("placeholder: audit log: %w", err)
 	}
@@ -234,7 +260,7 @@ func (m *Manager) Open(req OpenRequest) (*Session, error) {
 	m.sessions[id] = s
 	m.mu.Unlock()
 	s.mu.Lock()
-	s.timer = time.AfterFunc(m.cfg.TTL, func() { s.Close("expired") })
+	s.timer = time.AfterFunc(initial, s.expire)
 	s.mu.Unlock()
 	return s, nil
 }
@@ -279,7 +305,65 @@ func (s *Session) ID() string { return s.id }
 func (s *Session) CAPEM() []byte { return s.ca.pem }
 
 // TTL is the time the session has left.
-func (s *Session) TTL() time.Duration { return time.Until(s.expires) }
+func (s *Session) TTL() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return time.Until(s.expires)
+}
+
+// Lease is how long the session lives without a renewal; zero for a session
+// with a fixed lifetime.
+func (s *Session) Lease() time.Duration { return s.cfg.Lease }
+
+// LeaseKey is the secret a client presents to renew the session. The child
+// never holds it.
+func (s *Session) LeaseKey() string { return s.leaseKey }
+
+// Renew extends a leased session to a full lease from now, never past its
+// ceiling, and starts the per-placeholder use count again. It reports whether
+// the session is still live; a closed, suspended or expired session is not
+// revived. A session with a fixed lifetime is left as it is.
+func (s *Session) Renew() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.closed || s.suspended || now.After(s.expires) {
+		return false
+	}
+	if s.cfg.Lease <= 0 {
+		return true
+	}
+	for _, e := range s.entries {
+		e.uses = 0
+	}
+	if next := minTime(now.Add(s.cfg.Lease), s.ceiling); next.After(s.expires) {
+		s.expires = next
+		if s.timer != nil {
+			s.timer.Reset(time.Until(next))
+		}
+	}
+	return true
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// expire ends the session when its expiry has passed; a renewal that raced
+// the timer re-arms it instead.
+func (s *Session) expire() {
+	s.mu.Lock()
+	if left := time.Until(s.expires); left > 0 && !s.closed {
+		s.timer.Reset(left)
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.Close("expired")
+}
 
 // Placeholders maps each bound secret field to the placeholder the child holds.
 func (s *Session) Placeholders() map[string]string {
@@ -350,7 +434,7 @@ func (s *Session) Close(reason string) {
 		s.onClose(s)
 	}
 	_ = s.emit(audit.Event{Action: audit.ActionProxySession, Outcome: audit.OutcomeOK, Extra: map[string]any{
-		"provider": s.connection, "reason": reason, "substitutions": subs, "session_id_hmac": s.id,
+		"provider": s.connection, "reason": reason, "substitutions": subs, "session_id_hmac": s.auditID,
 	}})
 }
 
