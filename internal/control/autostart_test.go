@@ -302,14 +302,19 @@ func TestAutoStartWithASocketThatNeverAnswersFallsBack(t *testing.T) {
 }
 
 func TestPingNeedsARealReply(t *testing.T) {
-	_, vars := startDaemon(t, "")
-	c, err := NewClient(lookupOf(vars))
-	require.NoError(t, err)
-	assert.NoError(t, c.Ping())
-
-	// A daemon of another version still answered.
-	setVersions(t, "0.2.0", "0.1.2")
-	assert.NoError(t, c.Ping())
+	ping := func(t *testing.T) {
+		_, vars := startDaemon(t, "")
+		c, err := NewClient(lookupOf(vars))
+		require.NoError(t, err)
+		assert.NoError(t, c.Ping())
+	}
+	t.Run("same version", ping)
+	// The versions are set before the daemon starts, so its cleanup stops the
+	// server before they are restored.
+	t.Run("a daemon of another version still answers", func(t *testing.T) {
+		setVersions(t, "0.2.0", "0.1.2")
+		ping(t)
+	})
 }
 
 func TestPingFailsOnASocketWithNoDaemonBehindIt(t *testing.T) {
