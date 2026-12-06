@@ -83,16 +83,20 @@ func readAdminOwnedFile(path string) ([]byte, error) {
 // not a link, an administrator's, protected, and open to nobody but SYSTEM, the
 // Administrators and (to read) the service.
 func checkAdminDir(path, serviceSID string) error {
-	if err := adminOwned(path); err != nil {
-		return err
-	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	// One handle, opened without following a link, answers every question: what
+	// it is, who owns it and what its DACL says, so nothing is read by path after
+	// it was looked at.
+	h, fi, ownerSID, err := openNoFollow(path)
 	if err != nil {
 		return err
 	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil {
-		return errors.New("the owner of " + path + " cannot be read")
+	defer func() { _ = windows.CloseHandle(h) }()
+	if err := vetOwnedByAdmin(path, fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0, ownerSID); err != nil {
+		return err
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
 	}
 	ctl, _, err := sd.Control()
 	if err != nil {
@@ -117,7 +121,7 @@ func checkAdminDir(path, serviceSID string) error {
 			InheritOnly: ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0,
 		})
 	}
-	return vetAdminDirACL(path, owner.String(), ctl&windows.SE_DACL_PROTECTED != 0, aces, serviceSID)
+	return vetAdminDirACL(path, ownerSID, ctl&windows.SE_DACL_PROTECTED != 0, aces, serviceSID)
 }
 
 // openSecureDir makes the directory at path with an explicit owner and DACL, or
