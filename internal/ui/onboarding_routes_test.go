@@ -43,7 +43,7 @@ func (s *stubSystem) RunCheck(context.Context) (onboardsys.Check, error) {
 	return onboardsys.Check{Healthy: true}, nil
 }
 
-func onboardingServer(t *testing.T, scope ui.UISessionScope, demo bool) (*ui.Server, *http.Cookie, *stubSystem) {
+func onboardingServer(t *testing.T, scope ui.UISessionScope, demo bool) (*ui.Server, signedIn, *stubSystem) {
 	t.Helper()
 	sys := &stubSystem{}
 	opts := defaultOpts(t)
@@ -78,7 +78,7 @@ func TestOnboardingWritesNeedCSRF(t *testing.T) {
 	assert.NotEmpty(t, refused["next"])
 
 	req := httptest.NewRequest(http.MethodPost, "/api/onboarding/vault", strings.NewReader(`{"vault":"keychain"}`))
-	req.AddCookie(session)
+	session.attach(req)
 	req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 	req.Header.Set("X-CSRF-Token", "synthetic-csrf")
 	rec = httptest.NewRecorder()
@@ -111,7 +111,7 @@ func TestOnboardingRoutesFollowTheSessionScope(t *testing.T) {
 	}
 }
 
-func statusBody(t *testing.T, srv *ui.Server, session *http.Cookie) map[string]any {
+func statusBody(t *testing.T, srv *ui.Server, session signedIn) map[string]any {
 	t.Helper()
 	rec := call(srv, session, http.MethodGet, "/api/status", false)
 	require.Equal(t, http.StatusOK, rec.Code)
@@ -132,7 +132,7 @@ func TestStatusReportsBrokerGatewayAndTheLastErrorFromSetupScope(t *testing.T) {
 	rec := call(srv, session, http.MethodPost, "/api/onboarding/vault", true)
 	require.Equal(t, http.StatusBadRequest, rec.Code, "an empty body is not a vault choice")
 	req := httptest.NewRequest(http.MethodPost, "/api/onboarding/vault", strings.NewReader(`{"vault":"keychain"}`))
-	req.AddCookie(session)
+	session.attach(req)
 	req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 	req.Header.Set("X-CSRF-Token", "synthetic-csrf")
 	rec = httptest.NewRecorder()
@@ -165,7 +165,7 @@ func TestOnboardingInstallsNeedAnAdminSession(t *testing.T) {
 	}{{ui.ScopeSetup, http.StatusForbidden}, {ui.ScopeAdmin, http.StatusOK}} {
 		srv, session, _ := onboardingServer(t, c.scope, false)
 		req := httptest.NewRequest(http.MethodPost, "/api/onboarding/broker", strings.NewReader(`{"install":true}`))
-		req.AddCookie(session)
+		session.attach(req)
 		req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 		req.Header.Set("X-CSRF-Token", "synthetic-csrf")
 		rec := httptest.NewRecorder()

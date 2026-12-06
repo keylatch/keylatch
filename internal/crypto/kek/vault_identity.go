@@ -20,6 +20,10 @@ var (
 	// ErrNoOSKeyring means no usable OS keyring could hold the vault identity.
 	ErrNoOSKeyring = errors.New("kek: no usable OS keyring")
 
+	// ErrIdentityLeft means a new identity item could not be used and could not be removed either; the error says
+	// which item to delete by hand.
+	ErrIdentityLeft = errors.New("kek: an unused vault identity item is left in the OS keyring")
+
 	// ErrIdentityNotFound means the OS keyring has no item for the account.
 	ErrIdentityNotFound = errors.New("kek: vault identity not found in OS keyring")
 
@@ -326,13 +330,11 @@ func (v VaultIdentity) storeInKeyring(identity []byte) error {
 	}
 	held, err := v.Store.Load(account)
 	if err != nil {
-		_ = v.Store.Delete(account)
-		return fmt.Errorf("%w: %s read-back: %v", ErrNoOSKeyring, v.Store.Name(), err)
+		return v.removeUnused(account, fmt.Errorf("%w: %s read-back: %v", ErrNoOSKeyring, v.Store.Name(), err))
 	}
 	defer zero(held)
 	if subtle.ConstantTimeCompare(held, identity) != 1 {
-		_ = v.Store.Delete(account)
-		return fmt.Errorf("%w: %s returned different bytes on read-back", ErrNoOSKeyring, v.Store.Name())
+		return v.removeUnused(account, fmt.Errorf("%w: %s returned different bytes on read-back", ErrNoOSKeyring, v.Store.Name()))
 	}
 
 	b, err := json.Marshal(identityRef{Store: v.Store.Name(), Account: account})
@@ -340,10 +342,29 @@ func (v VaultIdentity) storeInKeyring(identity []byte) error {
 		return err
 	}
 	if err := writeFileAtomic(v.RefPath(), b); err != nil {
-		_ = v.Store.Delete(account)
-		return fmt.Errorf("write keyring reference %q: %w", v.RefPath(), err)
+		return v.removeUnused(account, fmt.Errorf("write keyring reference %q: %w", v.RefPath(), err))
 	}
 	return nil
+}
+
+// leftoverAdvisor is an IdentityStore that can say how to delete the item of an account by hand.
+type leftoverAdvisor interface {
+	LeftoverAdvice(account string) string
+}
+
+// removeUnused deletes the item just written for account, which nothing will use, and returns cause. When the
+// delete fails, for example because the keychain is still waiting on the dialog of the read-back, the item stays and
+// the error also wraps ErrIdentityLeft and says which item to delete.
+func (v VaultIdentity) removeUnused(account string, cause error) error {
+	err := v.Store.Delete(account)
+	if err == nil || errors.Is(err, ErrIdentityNotFound) {
+		return cause
+	}
+	advice := fmt.Sprintf("delete the %s item of account %s", v.Store.Name(), account)
+	if a, ok := v.Store.(leftoverAdvisor); ok {
+		advice = a.LeftoverAdvice(account)
+	}
+	return fmt.Errorf("%w; %w (%v): %s", cause, ErrIdentityLeft, err, advice)
 }
 
 func (v VaultIdentity) readRef() (identityRef, bool, error) {

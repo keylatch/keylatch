@@ -133,15 +133,11 @@ func (r *setupRun) connectArgs(id, ref string) (args []string, stdin io.Reader, 
 		}
 		args = append(args, "--from-env")
 	case len(r.o.stdinFields) == 1:
+		// Validation accepts only <name>=@-, so the key always arrives on standard input.
 		fields, _ := ResolveStdinFields(r.o.stdinFields)
-		for name, value := range fields {
-			args = append(args, "-f", name+"=@-")
-			if value == "@-" {
-				stdin = r.c.InOrStdin()
-				continue
-			}
-			r.say("%s", onboarding.StdinFieldWarning)
-			stdin = strings.NewReader(value)
+		for name := range fields {
+			args = append(args, "-f", name+"="+stdinValue)
+			stdin = r.c.InOrStdin()
 		}
 	case len(r.o.stdinFields) > 1:
 		return nil, nil, onboarding.ErrSetupFlag.With(errors.New("--connect takes one --stdin-field; give a provider with several secrets through the prompt"))

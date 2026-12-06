@@ -109,9 +109,9 @@ func HelperPipeSDDL(keylatchServiceSID string) string {
 
 // HelperServiceSDDL is the security descriptor of a helper's service: SYSTEM
 // and administrators manage it, and only the keylatch broker service may query, start
-// and stop it.
+// and stop it, and read its configuration (the program it runs).
 func HelperServiceSDDL(keylatchServiceSID string) string {
-	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCRPWP;;;" + keylatchServiceSID + ")"
+	return "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;CCLCRPWP;;;" + keylatchServiceSID + ")"
 }
 
 // ErrNotAdmin means the installer was not run from an elevated prompt.
@@ -135,6 +135,7 @@ type ServiceSpec struct {
 // calls the service control manager, the security APIs and CNG; tests replace
 // it.
 type WinHost interface {
+	ProgramHost
 	Elevated() bool
 	// Binary returns the path of an installed Keylatch binary.
 	Binary(name string) (string, error)
@@ -152,6 +153,32 @@ type WinHost interface {
 	ResolveSID(account string) (string, error)
 }
 
+// ProgramHost is what the installer needs to copy the programs into the system
+// location and to check what the services will run. Every host has it, so the
+// check cannot be skipped.
+type ProgramHost interface {
+	// Executable is the path of the running keylatch.
+	Executable() (string, error)
+	// ProgramDir is the directory the programs are copied into, as the shell
+	// reports the Program Files folder.
+	ProgramDir() (string, error)
+	// SecureProgramFile gives an open copied program to the administrators with an
+	// explicit protected DACL, on the handle.
+	SecureProgramFile(f *os.File) error
+	// SecureProgramDir gives the directory of the copies to the administrators with an
+	// explicit protected DACL.
+	SecureProgramDir(path string) error
+	// ServiceImage is the program an existing service runs, from its configuration.
+	ServiceImage(name string) (string, error)
+	// SetServiceImage points an existing service at a program and its arguments.
+	SetServiceImage(name, exe string, args []string) error
+	// CheckTrusted fails unless path is a program only the administrators can
+	// change: under Program Files, with no user able to write it or a folder above.
+	CheckTrusted(path string) error
+	// StopService stops a service that is running and waits for it to stop.
+	StopService(name string) error
+}
+
 // WindowsInstaller puts the broker on a Windows host: the state directory with
 // a service-only ACL, the device root sealed by a CNG key, and the service.
 // Presence needs nothing installed: the password prompt and Windows Hello run
@@ -167,6 +194,8 @@ type WindowsInstaller struct {
 	// Native is what a purge needs of Windows itself; NewWindowsNative on a real
 	// host. Without it a purge leaves the profiles and the CNG key alone.
 	Native WinNative
+
+	copyWrite func(f *os.File, data []byte) error
 }
 
 // Install runs the installation. It is safe to run again.
@@ -186,6 +215,15 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	daemon, err := in.Host.Binary("keylatchd.exe")
 	if err != nil {
 		return res, fmt.Errorf("find keylatchd: %w", err)
+	}
+	daemon, err = in.installPrograms(ctx, daemon)
+	if err != nil {
+		return res, err
+	}
+	// The services run as SYSTEM and as the broker's account: whatever they are
+	// pointed at has to be a program only administrators can change.
+	if err := in.Host.CheckTrusted(daemon); err != nil {
+		return res, fmt.Errorf("the services would run %s, which a user could change, so no service was created or changed: %w", daemon, err)
 	}
 	svcSID := ServiceSID(WindowsServiceName)
 	if err := in.Host.SecureDir(state, DirSDDL(svcSID)); err != nil {
@@ -213,15 +251,20 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 	if err != nil {
 		return res, err
 	}
+	var repointed []string
+	brokerArgs := []string{"broker", "--service", "--state", state}
 	if exists {
 		res.Kept = append(res.Kept, "service "+WindowsServiceName)
+		if err := in.pointService(&repointed, WindowsServiceName, daemon, brokerArgs); err != nil {
+			return res, err
+		}
 	} else {
 		if err := in.Host.CreateService(ServiceSpec{
 			Name:        WindowsServiceName,
 			Display:     "Keylatch broker",
 			Description: "Holds the Keylatch key hierarchy, secret store, policy and audit log for the users of this machine.",
 			Exe:         daemon,
-			Args:        []string{"broker", "--service", "--state", state},
+			Args:        brokerArgs,
 			Account:     `NT SERVICE\` + WindowsServiceName,
 		}); err != nil {
 			return res, fmt.Errorf("create the service: %w", err)
@@ -229,9 +272,14 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 		res.Written = append(res.Written, "service "+WindowsServiceName)
 	}
 	for _, h := range []helperService{promptHelper, sandboxHelper} {
-		if err := in.installHelper(&res, h, daemon, svcSID); err != nil {
+		if err := in.installHelper(&res, h, daemon, svcSID, &repointed); err != nil {
 			return res, err
 		}
+	}
+	// A service that was running the old program runs it until it stops; the broker
+	// is started again below, and a helper starts on its next request.
+	if err := in.stopRepointed(repointed); err != nil {
+		return res, err
 	}
 	if err := in.Host.StartService(WindowsServiceName); err != nil {
 		return res, fmt.Errorf("start the service: %w", err)
@@ -242,13 +290,16 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 // installHelper registers an on-demand LocalSystem service. The keylatch broker
 // service starts it for each request; nothing else may start or stop it but an
 // administrator. It is not started here.
-func (in *WindowsInstaller) installHelper(res *InstallResult, h helperService, daemon, svcSID string) error {
+func (in *WindowsInstaller) installHelper(res *InstallResult, h helperService, daemon, svcSID string, repointed *[]string) error {
 	exists, err := in.Host.ServiceExists(h.Name)
 	if err != nil {
 		return err
 	}
 	if exists {
 		res.Kept = append(res.Kept, "service "+h.Name)
+		if err := in.pointService(repointed, h.Name, daemon, []string{h.Arg}); err != nil {
+			return err
+		}
 	} else {
 		if err := in.Host.CreateService(ServiceSpec{
 			Name:        h.Name,
@@ -383,6 +434,7 @@ func (in *WindowsInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 			out = append(out, Leftover{"state", d})
 		}
 	}
+	out = append(out, in.programCopyLeftovers()...)
 	if in.Native == nil {
 		return out, nil
 	}
@@ -507,6 +559,7 @@ wait:
 		p.record("account", account, PurgeMissing, "", nil)
 	}
 	in.purgeNative(p)
+	in.purgePrograms(p)
 	state, admin := in.dirs()
 	for _, d := range []string{state, admin} {
 		if !present(d) {

@@ -971,6 +971,50 @@ expect pass "binary without the debugging port" bash "$here/e2e-devtools-unshipp
 expect fail "binary with the debugging port" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/port.bin"
 expect fail "a missing binary" bash "$here/e2e-devtools-unshipped.sh" "$devtools" --binary "$devtools/absent.bin"
 expect pass "the repository is clean" bash "$here/e2e-devtools-unshipped.sh"
+# e2e-build-tag-unshipped
+etag="$work/etag"
+etag_fixture() {
+  rm -rf "$etag"
+  mkdir -p "$etag/.github/workflows" "$etag/scripts"
+  printf 'run: go build -tags keylatch_e2e ./cmd/keylatch\n' >"$etag/.github/workflows/ci.yml"
+  printf 'run: go build -tags=keylatch_e2e ./cmd/keylatch\n' >"$etag/.github/workflows/onboarding-e2e.yml"
+  printf 'run: goreleaser release\nrun: bash release-checks/e2e-build-tag-unshipped.sh\n' >"$etag/.github/workflows/release.yml"
+  printf 'builds:\n  - tags: [osusergo]\n' >"$etag/.goreleaser.yml"
+  printf 'go build -o keylatchd ./cmd/keylatchd\n' >"$etag/scripts/build-desktop-sidecar.sh"
+}
+etag_check() { bash "$here/e2e-build-tag-unshipped.sh" "$etag" "$@"; }
+etag_fixture
+expect pass "the tag only in the test workflows" etag_check
+printf 'run: go build -tags keylatch_e2e ./cmd/keylatchd\n' >>"$etag/.github/workflows/release.yml"
+expect fail "a release build with the tag" etag_check
+etag_fixture
+printf 'run: go build -tags "osusergo,keylatch_e2e" ./cmd/keylatch\n' >"$etag/.github/workflows/desktop-installers.yml"
+expect fail "an installer build with the tag" etag_check
+etag_fixture
+printf 'builds:\n  - tags: [osusergo, keylatch_e2e]\n' >"$etag/.goreleaser.yml"
+expect fail "goreleaser with the tag" etag_check
+etag_fixture
+printf 'go build -tags keylatch_e2e -o keylatchd ./cmd/keylatchd\n' >"$etag/scripts/build-desktop-sidecar.sh"
+expect fail "the sidecar build with the tag" etag_check
+etag_fixture
+printf 'run: go build -tags keylatch_e2e_extra ./cmd/keylatch\n' >"$etag/.github/workflows/nightly.yml"
+expect pass "a longer tag name is another tag" etag_check
+# Real Go binaries, so go version -m has build information to read.
+mod="$work/etagmod"
+mkdir -p "$mod"
+printf 'module example.com/etag\n\ngo 1.21\n' >"$mod/go.mod"
+printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("plain") }\n' >"$mod/main.go"
+mkdir -p "$etag/clean/x_linux_amd64_v1" "$etag/tagged/x_linux_amd64_v1" "$etag/marked/x_linux_amd64_v1" "$etag/none" "$etag/notgo/x_linux_amd64_v1"
+(cd "$mod" && GOFLAGS= go build -o "$etag/clean/x_linux_amd64_v1/keylatch" . && GOFLAGS= go build -tags keylatch_e2e -o "$etag/tagged/x_linux_amd64_v1/keylatchd" .)
+printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("KEYLATCH_E2E_PLAIN_KEYCHAIN_IDENTITY") }\n' >"$mod/main.go"
+(cd "$mod" && GOFLAGS= go build -o "$etag/marked/x_linux_amd64_v1/keylatch" .)
+printf 'not a program\n' >"$etag/notgo/x_linux_amd64_v1/keylatch"
+expect pass "binaries built without the tag" etag_check --dist "$etag/clean"
+expect fail "a binary built with the tag" etag_check --dist "$etag/tagged"
+expect fail "a binary with a switch name in it" etag_check --dist "$etag/marked"
+expect fail "a directory with no binary" etag_check --dist "$etag/none"
+expect fail "a binary go cannot read" etag_check --dist "$etag/notgo"
+expect pass "the repository is clean of the tag" bash "$here/e2e-build-tag-unshipped.sh"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

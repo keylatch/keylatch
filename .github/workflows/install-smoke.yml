@@ -181,27 +181,30 @@ jobs:
           keylatch --version | grep -F "${TAG#v}"
       - name: setup, one gateway run and agent check with the installed package
         run: bash tests/install-smoke/run.sh "$(brew --prefix)/bin"
-      # The broker install refuses a keylatch that other users can change, and
-      # needs keylatchd under /usr/local/libexec/keylatch, so the Homebrew
-      # binaries are placed there root-owned, as tests/broker does.
+      # What a Homebrew user runs: setup copies keylatch and keylatchd from the
+      # user-owned prefix into /usr/local/libexec/keylatch, root-owned, and the
+      # broker runs those copies.
       - name: install the system broker
         run: |
           set -euo pipefail
-          prefix=$(brew --prefix)
-          sudo mkdir -p /usr/local/bin /usr/local/libexec/keylatch
-          sudo install -m 0755 "$prefix/bin/keylatch" /usr/local/bin/keylatch
-          sudo install -m 0755 "$prefix/bin/keylatch" /usr/local/libexec/keylatch/keylatch
-          sudo install -m 0755 "$prefix/bin/keylatchd" /usr/local/libexec/keylatch/keylatchd
-          sudo /usr/local/bin/keylatch setup broker
+          sudo "$(brew --prefix)/bin/keylatch" setup broker
           sudo launchctl print system/dev.keylatch.broker >/dev/null
+          for f in /usr/local/libexec/keylatch/keylatchd /usr/local/libexec/keylatch/keylatch; do
+            [ "$(stat -f '%Su %Lp' "$f")" = "root 755" ] || { echo "$f is not a root-owned 0755 copy"; exit 1; }
+          done
+          [ "$(stat -f '%Su %Lp' /usr/local/libexec/keylatch)" = "root 755" ] || { echo "/usr/local/libexec/keylatch is not a root-owned 0755 directory"; exit 1; }
+          # Setup copies keylatch into /usr/local/bin only when root owns that
+          # directory; then the copy must be root's too.
+          if [ "$(stat -f '%Su' /usr/local/bin)" = "root" ]; then
+            [ "$(stat -f '%Su %Lp' /usr/local/bin/keylatch)" = "root 755" ] || { echo "/usr/local/bin/keylatch is not a root-owned 0755 copy"; exit 1; }
+          fi
       - name: purge the system broker and uninstall the package
         if: always()
         run: |
           set -euo pipefail
-          if [ -x /usr/local/bin/keylatch ]; then
-            sudo /usr/local/bin/keylatch broker uninstall --purge --yes
-          fi
-          sudo rm -rf /usr/local/libexec/keylatch /usr/local/bin/keylatch
+          kl="$(brew --prefix)/bin/keylatch"
+          if [ -x "$kl" ]; then sudo "$kl" broker uninstall --purge --yes; fi
+          if [ -e /usr/local/libexec/keylatch ]; then echo "the purge left /usr/local/libexec/keylatch"; exit 1; fi
           if brew list --formula keylatch >/dev/null 2>&1; then brew uninstall keylatch/tap/keylatch; fi
           if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
 
@@ -247,30 +250,40 @@ jobs:
       - name: setup, one gateway run and agent check with the installed package
         shell: bash
         run: bash tests/install-smoke/run.sh "$(cygpath -u "$KEYLATCH_INSTALL_DIR")"
-      # The broker install wants the programs where only administrators can
-      # change them, so the Scoop binaries are placed in Program Files, as
-      # tests/broker does. The runner's shell is elevated.
+      # What a Scoop user runs from an elevated shell (the runner's is): setup
+      # copies the programs from the user-owned Scoop folder into Program
+      # Files\Keylatch, which only administrators can change, and the services
+      # run those copies.
       - name: install the system broker
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dest = Join-Path $env:ProgramFiles 'Keylatch'
-          New-Item -ItemType Directory -Force -Path $dest | Out-Null
-          Copy-Item "$env:KEYLATCH_INSTALL_DIR\keylatch.exe", "$env:KEYLATCH_INSTALL_DIR\keylatchd.exe" -Destination $dest
-          & "$dest\keylatch.exe" setup broker
+          & "$env:KEYLATCH_INSTALL_DIR\keylatch.exe" setup broker
           if ($LASTEXITCODE -ne 0) { throw "setup broker exited $LASTEXITCODE" }
           Get-Service keylatch | Out-Null
+          $dest = Join-Path $env:ProgramFiles 'Keylatch'
+          foreach ($name in 'keylatch', 'keylatch-prompt', 'keylatch-sandbox') {
+            $image = (Get-CimInstance Win32_Service -Filter "Name='$name'").PathName
+            if ($image -notlike "*$dest\keylatchd.exe*") { throw "the $name service runs $image, not the copy in $dest" }
+          }
+          # Users may read and run the copies but not change them.
+          $acl = Get-Acl "$dest\keylatchd.exe"
+          $userWrite = $acl.Access | Where-Object {
+            $_.IdentityReference -match 'Users$' -and $_.AccessControlType -eq 'Allow' -and
+            ($_.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, TakeOwnership, ChangePermissions')) -ne 0
+          }
+          if ($userWrite) { throw "users can change $dest\keylatchd.exe" }
       - name: purge the system broker and uninstall the package
         if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dest = Join-Path $env:ProgramFiles 'Keylatch'
-          if (Test-Path "$dest\keylatch.exe") {
-            & "$dest\keylatch.exe" broker uninstall --purge --yes
+          if (Test-Path "$env:KEYLATCH_INSTALL_DIR\keylatch.exe") {
+            & "$env:KEYLATCH_INSTALL_DIR\keylatch.exe" broker uninstall --purge --yes
             if ($LASTEXITCODE -ne 0) { throw "broker uninstall exited $LASTEXITCODE" }
-            Remove-Item -Recurse -Force $dest
           }
+          $dest = Join-Path $env:ProgramFiles 'Keylatch'
+          if (Test-Path "$dest\keylatchd.exe") { throw "the purge left $dest\keylatchd.exe" }
           if ((Get-Command scoop -ErrorAction SilentlyContinue) -and (scoop list | Out-String) -match 'keylatch') {
             scoop uninstall keylatch/keylatch
             if ($LASTEXITCODE -ne 0) { throw "scoop uninstall exited $LASTEXITCODE" }

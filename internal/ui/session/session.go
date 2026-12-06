@@ -5,6 +5,12 @@
 // - bootstrap token appears in URL only once (/__bootstrap?b=...),
 // then is exchanged for an HttpOnly cookie; the token never appears in any
 // subsequent URL.
+// - the cookie alone is not enough. Browsers send loopback cookies to every
+// port, so any local server on another port receives it. Each request must
+// also carry the session proof in the ProofHeader header. The proof is handed
+// over only in the bootstrap response and held by the page in sessionStorage,
+// which is scoped to the exact origin, port included; it is never put in a
+// cookie or a URL.
 // - bootstrap HMAC uses crypto/hmac; replayed tokens are rejected.
 // - Session state is not persisted to disk; it lives only in memory.
 package session
@@ -24,6 +30,9 @@ import (
 // cookieName is the HttpOnly session cookie name.
 const cookieName = "kl_session"
 
+// ProofHeader is the request header that carries the session proof.
+const ProofHeader = "X-Keylatch-Proof"
+
 // tokenLen is the length of a random bootstrap token in bytes.
 const tokenLen = 32
 
@@ -42,10 +51,21 @@ var ErrInvalidHMAC = errors.New("session: invalid HMAC on bootstrap token")
 // ErrUnknownSession is returned when ValidateRequest cannot find a matching session.
 var ErrUnknownSession = errors.New("session: unknown or expired session cookie")
 
+// ErrMissingProof is returned when a request has the session cookie but not the session proof.
+var ErrMissingProof = errors.New("session: the request does not carry the session proof")
+
+// Credentials are what a bootstrap exchange hands to the client: the cookie
+// value and the proof the client sends in ProofHeader with every request.
+type Credentials struct {
+	Cookie string
+	Proof  string
+}
+
 // Session holds the one-time bootstrap token and tracks its consumed state.
 type Session struct {
 	mu            sync.Mutex
 	id            string
+	proof         string
 	hmacKey       []byte
 	token         string // hex-encoded random bytes
 	consumed      bool
@@ -65,6 +85,7 @@ func (s *Session) MintBootstrapToken() (string, time.Time, error) {
 			return "", time.Time{}, err
 		}
 		s.id = fresh.id
+		s.proof = fresh.proof
 		s.token = fresh.token
 		s.consumed = true
 		s.expiresAt = fresh.expiresAt
@@ -95,21 +116,21 @@ func (s *Session) MintBootstrapToken() (string, time.Time, error) {
 	return token, expires, nil
 }
 
-// ConsumeDesktopBootstrap exchanges a fresh IPC-issued token for the UI session cookie.
-func (s *Session) ConsumeDesktopBootstrap(token string) (string, error) {
+// ConsumeDesktopBootstrap exchanges a fresh IPC-issued token for the UI session credentials.
+func (s *Session) ConsumeDesktopBootstrap(token string) (Credentials, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	digest := sha256.Sum256([]byte(token))
 	expires, ok := s.desktopTokens[digest]
 	if !ok {
-		return "", ErrUnknownSession
+		return Credentials{}, ErrUnknownSession
 	}
 	delete(s.desktopTokens, digest)
 	now := time.Now()
 	if !now.Before(expires) || !now.Before(s.expiresAt) {
-		return "", ErrTokenExpired
+		return Credentials{}, ErrTokenExpired
 	}
-	return s.id, nil
+	return Credentials{Cookie: s.id, Proof: s.proof}, nil
 }
 
 // New creates a new Session. signingKey must be 32 bytes; it is used both for
@@ -126,8 +147,13 @@ func New(signingKey []byte) (*Session, error) {
 	if _, err := rand.Read(rawID); err != nil {
 		return nil, fmt.Errorf("session: generate id: %w", err)
 	}
+	rawProof := make([]byte, tokenLen)
+	if _, err := rand.Read(rawProof); err != nil {
+		return nil, fmt.Errorf("session: generate proof: %w", err)
+	}
 	s := &Session{
 		id:        hex.EncodeToString(rawID),
+		proof:     hex.EncodeToString(rawProof),
 		hmacKey:   signingKey,
 		token:     hex.EncodeToString(rawToken),
 		consumed:  false,
@@ -147,30 +173,30 @@ func (s *Session) URL(base string) string {
 }
 
 // ConsumeBootstrap validates and consumes the bootstrap token. It returns the
-// session cookie value to set on the response. Errors if already consumed,
-// expired, or the HMAC is invalid.
-func (s *Session) ConsumeBootstrap(token, mac string) (string, error) {
+// session cookie value to set on the response and the proof to hand to the
+// page. Errors if already consumed, expired, or the HMAC is invalid.
+func (s *Session) ConsumeBootstrap(token, mac string) (Credentials, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.consumed {
-		return "", ErrTokenConsumed
+		return Credentials{}, ErrTokenConsumed
 	}
 	if time.Now().After(s.expiresAt) {
-		return "", ErrTokenExpired
+		return Credentials{}, ErrTokenExpired
 	}
 	if !hmac.Equal([]byte(mac), []byte(s.computeMAC(token))) {
-		return "", ErrInvalidHMAC
+		return Credentials{}, ErrInvalidHMAC
 	}
 	if token != s.token {
-		return "", ErrInvalidHMAC
+		return Credentials{}, ErrInvalidHMAC
 	}
 	s.consumed = true
-	return s.id, nil
+	return Credentials{Cookie: s.id, Proof: s.proof}, nil
 }
 
-// ValidateRequest checks the kl_session cookie on the incoming request against
-// this session. Returns nil on success.
+// ValidateRequest checks the kl_session cookie and the ProofHeader proof on the
+// incoming request against this session, both in constant time. Returns nil on success.
 func (s *Session) ValidateRequest(r *http.Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -184,6 +210,9 @@ func (s *Session) ValidateRequest(r *http.Request) error {
 	}
 	if !hmac.Equal([]byte(cookie.Value), []byte(s.id)) {
 		return ErrUnknownSession
+	}
+	if !hmac.Equal([]byte(r.Header.Get(ProofHeader)), []byte(s.proof)) {
+		return ErrMissingProof
 	}
 	return nil
 }

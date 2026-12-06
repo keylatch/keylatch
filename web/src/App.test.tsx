@@ -32,7 +32,6 @@ const pageLinks = () => screen.queryAllByRole('link').filter((l) => l.getAttribu
 
 beforeEach(() => {
   get.mockReset()
-  vi.stubGlobal('EventSource', class { close() {} addEventListener() {} onmessage = null; onerror = null })
   window.history.pushState({}, '', '/')
 })
 

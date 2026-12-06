@@ -96,7 +96,8 @@ export function useBackend(): UseBackendReturn {
       setError(null)
       setCheck(null)
       try {
-        await api.put('/api/backend', { backend: name })
+        // Replacing a configured backend must name it; the server then asks for approval at the system prompt.
+        await api.put('/api/backend', current && current !== name ? { backend: name, replace: current } : { backend: name })
         setCurrent(name)
       } catch (err) {
         setError(errorMessage(err, 'Could not set up that backend'))
@@ -106,7 +107,7 @@ export function useBackend(): UseBackendReturn {
       setBusy(false)
       return runCheck()
     },
-    [runCheck],
+    [current, runCheck],
   )
 
   return { options, current, check, loading, loaded, loadError, busy, error, load, choose, runCheck }

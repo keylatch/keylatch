@@ -473,8 +473,6 @@ const MintedHint = "This provider runs on placeholders: the command you run hold
 
 // Lines setup prints around the connect, agents and try steps and the broker.
 const (
-	// StdinFieldWarning follows a --stdin-field given with a literal value.
-	StdinFieldWarning = "Warning: a key given on the command line is visible to other processes on this machine. Pipe it in with --stdin-field <name>=@- or read it from the environment with --from-env."
 	// ReferenceFormat answers a reference that no vault reads.
 	ReferenceFormat = "That is not a reference Keylatch can read. It must start with op://, aws-sm://, hashivault:// or bw://."
 	// TryHostDenied explains the default policy before the try request.

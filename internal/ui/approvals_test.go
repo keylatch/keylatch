@@ -33,15 +33,13 @@ func TestApprovalRoutesRequireSessionCSRFAndAdmin(t *testing.T) {
 			require.NoError(t, err)
 			bootstrap := httptest.NewRecorder()
 			srv.TestServeHTTP(bootstrap, httptest.NewRequest(http.MethodGet, srv.BootstrapURL(), nil))
-			require.Equal(t, http.StatusSeeOther, bootstrap.Code)
-			cookie := findCookie(bootstrap, "kl_session")
-			require.NotNil(t, cookie)
+			signed := signInFrom(t, bootstrap)
 			for _, prefix := range []string{"/api", "/v1"} {
 				path := prefix + "/approvals/apv_" + strings.Repeat("a", 32) + "/approve"
 				request := func(auth, csrf bool) int {
 					req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"digest":"`+strings.Repeat("b", 64)+`"}`))
 					if auth {
-						req.AddCookie(cookie)
+						signed.attach(req)
 					}
 					if csrf {
 						req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "test-token"})

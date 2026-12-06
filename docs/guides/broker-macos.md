@@ -13,14 +13,14 @@ On macOS the system broker runs as the hidden account `_keylatch`. The keys, the
 |---|---|
 | Service | LaunchDaemon `dev.keylatch.broker` running as `_keylatch` |
 | Endpoint | The Unix socket `/var/run/dev.keylatch.broker.sock`, made by launchd and handed to the daemon. The `_keylatch` account cannot write `/var/run`, so it cannot replace the socket. |
-| State | `/var/db/keylatch`. The daemon's log is `/var/db/keylatch/broker.log`. |
+| State | `/var/db/keylatch`. The daemon's log is `/var/log/keylatch-broker.log`, a file of root's that the `_keylatch` account cannot replace. |
 | Device root | A file in the state directory that only `_keylatch` can read |
 | Presence | The system authorization dialog: your password or Touch ID |
 | Install rights | root |
 
 ## Install
 
-The guided `keylatch setup` offers this step ("Install the system broker? It moves keys out of your account"), and runs it through `sudo`. Where that is not possible it prints the command and continues. `keylatch setup --broker=yes` installs without asking and `--broker=no` skips the offer. From the release package, run once:
+The guided `keylatch setup` offers this step ("Install the system broker? It moves keys out of your account"), and runs it through `sudo`. Where that is not possible it prints the command and continues. `keylatch setup --broker=yes` installs without asking and `--broker=no` skips the offer. From the release package or a Homebrew install, run once:
 
 ```bash
 sudo keylatch setup broker
@@ -28,7 +28,18 @@ keylatch broker status --json
 keylatch doctor
 ```
 
-The install creates the `_keylatch` account in the service id range, the state directory, a fresh device root, and the `dev.keylatch.presence` right in `authorizationdb`. It writes three root-owned property lists in `/Library/LaunchDaemons` and loads them with `launchctl`: `dev.keylatch.broker.plist` for the daemon, `dev.keylatch.authz.plist` for a root helper that evaluates the presence right, and `dev.keylatch.sandbox.plist` for the sandbox helper. Nothing runs in your login session. The install refuses to continue when `/usr/local/libexec/keylatch/keylatchd` is missing, or when `keylatch` in that directory, or a directory above it, is not owned by root and closed to other writers, because the sandbox helper runs that program as root. It never replaces a device root, because every key is wrapped by it, and running it again keeps everything that exists.
+The install creates the `_keylatch` account in the service id range, the state directory, a fresh device root, and the `dev.keylatch.presence` right in `authorizationdb`. It writes three root-owned property lists in `/Library/LaunchDaemons` and loads them with `launchctl`: `dev.keylatch.broker.plist` for the daemon, `dev.keylatch.authz.plist` for a root helper that evaluates the presence right, and `dev.keylatch.sandbox.plist` for the sandbox helper. Nothing runs in your login session. The services run the programs in `/usr/local/libexec/keylatch`, and the install refuses to continue when `keylatch` or `keylatchd` in that directory, or a directory above it, is not owned by root and closed to other writers, because the sandbox helper runs that program as root. It never replaces a device root, because every key is wrapped by it, and running it again keeps everything that exists.
+
+### Installing from Homebrew
+
+A Homebrew install is owned by your account, so the install first copies the running `keylatch` and the `keylatchd` beside it into `/usr/local/libexec/keylatch`, and `keylatch` into `/usr/local/bin` (skipped when that directory is not root's, as with Homebrew on an Intel Mac). The install prints one line naming where they went.
+
+- Before it writes anything it checks that `/usr/local/libexec/keylatch` (or, when it has to be made, the directory above it) and every directory up to `/` belong to root and cannot be written by a group or by others, and stops if not. The `/usr/local/bin` copy is skipped on the same test.
+- It does not overwrite programs a package put in `/usr/local/libexec/keylatch`: it stops and says to run that install's own `/usr/local/bin/keylatch`.
+- The copies belong to `root:wheel` at mode `0755`, set on the open file before it is renamed into place. Each program is read once, hashed, written to a new file, synced, renamed over the target and read back; a copy that does not read back as the bytes that were hashed is removed and the install stops. A source that is not a regular file is refused.
+- The copy of `keylatchd` is run with `--version` from the root-owned file, and the install stops unless it reports the version of the running `keylatch` (a development build is not compared). Nothing is copied when the running `keylatch` is already one of the copies, as after a package install.
+
+`sudo` already runs the `keylatch` you started as root, and whoever can change the `keylatchd` beside it can change `keylatch` too, so copying adds nothing to what an install from your folder already grants for its length. What it ends is a service that keeps running a program from a folder your account can write.
 
 The device root is a file, so the install does not depend on the build being code-signed. If a broker kept its device root in the System keychain, `keylatch setup broker` moves it into the root file. When the keychain refuses to hand it over, the install stops, prints the command that moves it, and never creates a second root.
 
@@ -64,14 +75,20 @@ Install the new Keylatch package first, then bring the broker to the same versio
 sudo keylatch broker upgrade
 ```
 
-The command rewrites the property lists from this CLI, keeps the device root and the state, restarts the broker and the sandbox helper, runs `--version` of the program the property list executes, and fails if it is not this CLI's version. Last it asks the broker for its status as the account that ran `sudo`.
+After `brew upgrade` run it through Homebrew's own program, so that an older copy in `/usr/local/bin` that comes first on your `PATH` is not the one that runs:
+
+```bash
+sudo "$(brew --prefix)/bin/keylatch" broker upgrade
+```
+
+The upgrade copies the new programs over the copies in `/usr/local/libexec/keylatch`, as the install does. The command rewrites the property lists from this CLI, keeps the device root and the state, restarts the broker and the sandbox helper, runs `--version` of the program the property list executes, and fails if it is not this CLI's version. Last it asks the broker for its status as the account that ran `sudo`.
 `keylatch broker uninstall` unloads the jobs and removes their property lists, sockets and the presence right, and keeps the device root, the state and the `_keylatch` account. `keylatch broker uninstall --purge` removes everything, after a confirmation on a terminal; `--purge --yes` skips the question and is refused in an agent session, without root, and together with `--export`.
 
 ```bash
 sudo keylatch broker uninstall --purge --yes
 ```
 
-It removes the three jobs with their property lists and sockets, the `dev.keylatch.presence` right, the `_keylatch` user and group, the accounts of enrolled services, `/var/db/keylatch` (keys, secrets, audit log, device root), orphaned `dev.keylatch.svc.*` property lists and a device root an earlier build left in the System keychain. An account is deleted only when it is the one the install made: `_keylatch` must have an id in the service range 300 to 399 and the description the install gives it, and a `_kl_svc_` account must also be named as `UserName` by its `dev.keylatch.svc.*` property list. Anything else is reported as kept. The output lists each item as removed, missing or kept, ends with a scan, and fails if anything is left. The secrets in the broker are gone with it: see [recovering the broker](recovery.md).
+It removes the three jobs with their property lists and sockets, the program copies the install made (a `.copied-by-keylatch-setup` note in their directory lists them; only the names it lists are removed, and `/usr/local/bin/keylatch` only if it lists that one; programs a package put there are left to the package manager), the broker's log, the `dev.keylatch.presence` right, the `_keylatch` user and group, the accounts of enrolled services, `/var/db/keylatch` (keys, secrets, audit log, device root), orphaned `dev.keylatch.svc.*` property lists and a device root an earlier build left in the System keychain. An account is deleted only when it is the one the install made: `_keylatch` must have an id in the service range 300 to 399 and the description the install gives it, and a `_kl_svc_` account must also be named as `UserName` by its `dev.keylatch.svc.*` property list. Anything else is reported as kept. The output lists each item as removed, missing or kept, ends with a scan, and fails if anything is left. The secrets in the broker are gone with it: see [recovering the broker](recovery.md).
 
 ## How it protects
 

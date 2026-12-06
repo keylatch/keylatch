@@ -253,26 +253,53 @@ func TestAuditReadsAreThrottledPerUser(t *testing.T) {
 	assert.True(t, h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpAuditVerify}).OK, "verify shares the allowance")
 }
 
-func TestOnlyOneAuditScanRunsAtATime(t *testing.T) {
-	var entered, release = make(chan struct{}), make(chan struct{})
+func TestAnAuditScanIsSingleFlightPerUserWithAGlobalLimit(t *testing.T) {
+	entered, release := make(chan struct{}, 8), make(chan struct{})
 	h := newAuditHarness(t)
 	h.srv.cfg.AuditScan = func(time.Time) ([]audit.Event, error) {
-		close(entered)
+		entered <- struct{}{}
+		<-release
+		return nil, nil
+	}
+	results := make(chan brokerapi.Response, maxAuditScans)
+	for i := range maxAuditScans {
+		go func() { results <- h.send(t, uint32(1000+i), brokerapi.Request{Op: brokerapi.OpAuditEvents}) }()
+		<-entered
+	}
+
+	// A user whose scan is running cannot start a second one.
+	resp := h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpAuditVerify})
+	assert.False(t, resp.OK)
+	assert.Equal(t, brokerapi.AuditBusy, resp.Error)
+	// Nor can a fifth user, while the daemon is at its limit.
+	resp = h.send(t, 5000, brokerapi.Request{Op: brokerapi.OpAuditEvents})
+	assert.False(t, resp.OK)
+	assert.Equal(t, brokerapi.AuditBusy, resp.Error)
+
+	close(release)
+	for range maxAuditScans {
+		assert.True(t, (<-results).OK)
+	}
+	assert.True(t, h.send(t, 5000, brokerapi.Request{Op: brokerapi.OpAuditVerify}).OK, "the slots are free again")
+}
+
+func TestOneUsersScanDoesNotStarveAnother(t *testing.T) {
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	h := newAuditHarness(t)
+	h.srv.cfg.AuditScan = func(time.Time) ([]audit.Event, error) {
+		entered <- struct{}{}
 		<-release
 		return nil, nil
 	}
 	first := make(chan brokerapi.Response, 1)
 	go func() { first <- h.send(t, 1000, brokerapi.Request{Op: brokerapi.OpAuditEvents}) }()
 	<-entered
-
-	for _, op := range []brokerapi.Op{brokerapi.OpAuditEvents, brokerapi.OpAuditVerify} {
-		resp := h.send(t, 2000, brokerapi.Request{Op: op})
-		assert.False(t, resp.OK, op)
-		assert.Equal(t, brokerapi.AuditBusy, resp.Error)
-	}
+	second := make(chan brokerapi.Response, 1)
+	go func() { second <- h.send(t, 2000, brokerapi.Request{Op: brokerapi.OpAuditEvents}) }()
+	<-entered // another user's scan starts while the first is running
 	close(release)
 	assert.True(t, (<-first).OK)
-	assert.True(t, h.send(t, 2000, brokerapi.Request{Op: brokerapi.OpAuditVerify}).OK, "the slot is free again")
+	assert.True(t, (<-second).OK)
 }
 
 func TestADaemonEventCannotCarryAUID(t *testing.T) {

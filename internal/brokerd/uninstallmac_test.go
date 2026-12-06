@@ -73,7 +73,7 @@ func TestMacUninstallStepsUnloadThenWaitThenRemove(t *testing.T) {
 	}
 	rm := pos(func(s MacStep) bool { return len(s.Argv) > 1 && s.Argv[0] == macRm })
 	assert.Greater(t, rm, wait, "files and sockets are removed after the wait")
-	assert.Equal(t, []string{macRm, "-f", "/" + macDaemonPlist, "/" + macAuthzPlist, "/" + macSandboxPlist, macBrokerSocket, MacAuthzSocket, macSandboxSocket}, steps[rm].Argv)
+	assert.Equal(t, []string{macRm, "-f", "/" + macDaemonPlist, "/" + macAuthzPlist, "/" + macSandboxPlist, macBrokerSocket, MacAuthzSocket, macSandboxSocket, "/" + macBrokerLog}, steps[rm].Argv)
 	services := pos(func(s MacStep) bool { return s.Do != nil && strings.Contains(s.What, "services") })
 	assert.Greater(t, services, wait)
 }

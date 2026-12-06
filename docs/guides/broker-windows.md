@@ -20,7 +20,7 @@ On Windows the system broker is the service `keylatch`, running as the virtual a
 
 ## Install
 
-The guided `keylatch setup` offers this step ("Install the system broker? It moves keys out of your account") and asks for administrator rights through a UAC prompt. Where that is not possible it prints the command and continues. `keylatch setup --broker=yes` installs without asking and `--broker=no` skips the offer. From the release package, run once in an elevated terminal:
+The guided `keylatch setup` offers this step ("Install the system broker? It moves keys out of your account") and asks for administrator rights through a UAC prompt. Where that is not possible it prints the command and continues. `keylatch setup --broker=yes` installs without asking and `--broker=no` skips the offer. From the release package or a Scoop or winget install, run once in an elevated terminal:
 
 ```powershell
 keylatch setup broker
@@ -28,7 +28,11 @@ keylatch broker status --json
 keylatch doctor
 ```
 
-The install creates the state directory with a protected access list, seals the device root with a CNG key whose access list names only the service, registers and starts the service, and registers the on-demand `keylatch-prompt` and `keylatch-sandbox` helper services. It needs nothing in your login session and does not need Microsoft to have signed anything. It never replaces a device root, because every key is wrapped by it, and running it again keeps everything that exists.
+The install first copies `keylatch.exe` and `keylatchd.exe` from the running program's folder into `Keylatch` under the Program Files folder, owned by the Administrators with a protected access list: SYSTEM and the Administrators have full control and users may read and run. A Scoop install sits where your account can write, so this is what keeps a program you could replace from running as SYSTEM. Each program is read once, hashed, written to a new file, synced, renamed over the target and read back; a copy that does not match is removed and the install stops. The directory's access list is set again on every run, and `keylatchd.exe` is run with `--version` from the copy and must report the running version. The three services are registered with the copy as their image. Each one is read back, and any whose image is not the Program Files copy (a service from an earlier install, even when nothing needed copying) is pointed at it before the install reports success; one that was running is stopped, and the broker is started again from the copy. The broker also refuses to start the prompt or sandbox helper unless the image the service manager holds for it is that copy.
+
+The `keylatch-admin` and state directories are made with the Administrators as owner. An existing one that is a junction, or that anyone but the Administrators or SYSTEM owns, is refused without changing its owner or the permissions of what a link names. The broker checks that directory and each presence key's owner again when it starts and does not use a key it does not trust, so a directory or key a user made beforehand is never trusted.
+
+Then the install creates the state directory with a protected access list, seals the device root with a CNG key whose access list names only the service, registers and starts the service, and registers the on-demand `keylatch-prompt` and `keylatch-sandbox` helper services. It needs nothing in your login session and does not need Microsoft to have signed anything. It never replaces a device root, because every key is wrapped by it, and running it again keeps everything that exists.
 
 Unsigned builds do not run on a Windows 11 machine where Smart App Control is enforcing; `keylatch doctor` reports its state.
 
@@ -70,7 +74,7 @@ Install the new Keylatch package first, then bring the broker to the same versio
 keylatch broker upgrade
 ```
 
-The command rewrites the service entries from this CLI, keeps the device root and the state, restarts the broker, stops the on-demand helper services so that the next request starts them from the new binary, runs `--version` of the image path the service control manager holds, and fails if it is not this CLI's version. Last it asks the broker for its status.
+After `scoop update keylatch`, run it the same way. The upgrade copies the new programs over the copies under Program Files (a running program is renamed aside and the new one takes its place). The command rewrites the service entries from this CLI, keeps the device root and the state, restarts the broker, stops the on-demand helper services so that the next request starts them from the new binary, runs `--version` of the image path the service control manager holds, and fails if it is not this CLI's version. Last it asks the broker for its status.
 
 `keylatch broker uninstall` deletes the services and keeps the device root, the state and the account. `keylatch broker uninstall --purge` removes everything, after a confirmation on a terminal; `--purge --yes` skips the question and is refused in an agent session, without an administrator, and together with `--export`.
 
@@ -78,7 +82,7 @@ The command rewrites the service entries from this CLI, keeps the device root an
 keylatch broker uninstall --purge --yes
 ```
 
-It removes the services `keylatch`, `keylatch-prompt` and `keylatch-sandbox`, the virtual account, the state directory and the `keylatch-admin` directory (sealed device root, presence enrolments; links inside them are removed, never followed), the CNG key `KeylatchDeviceRoot` when its access list allows it, and the AppContainer profiles that contained runs left behind.
+It removes the services `keylatch`, `keylatch-prompt` and `keylatch-sandbox`, the program copies the install made under Program Files (only the names its `.copied-by-keylatch-setup` note lists), the virtual account, the state directory and the `keylatch-admin` directory (sealed device root, presence enrolments; links inside them are removed, never followed), the CNG key `KeylatchDeviceRoot` when its access list allows it, and the AppContainer profiles that contained runs left behind.
 
 - The profiles of the account running the purge are deleted with the system call. A profile in another signed-in account's registry is removed through that registry only. Profiles of accounts that are not signed in cannot be reached: the output names those accounts, and the leftover scan does not cover them. Sign them in and run the purge again, or accept the small leftover.
 - The CNG key is deleted by the account running the purge, never by anything stronger. A key made with the delete right lets Administrators delete it. A key without that right does not: the purge reports it as kept and prints the manual step (delete the machine key `KeylatchDeviceRoot` from a SYSTEM shell, for example `certutil -csp "Microsoft Software Key Storage Provider" -delkey KeylatchDeviceRoot`). Without the sealed root file it opens nothing, and a kept key does not make the purge fail.

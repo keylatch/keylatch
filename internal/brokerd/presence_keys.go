@@ -57,6 +57,15 @@ type DirKeys struct {
 	// Windows broker uses the account SID, which an administrator knows when
 	// enrolling and the service maps back from the number.
 	NameOf func(uid uint32) (string, bool)
+	// CheckOwner fails when path (the directory, or a key file) is not owned by
+	// an administrator or the system; nil does not check. The Windows broker sets
+	// it, because there a standard user can make a directory of its own under
+	// ProgramData.
+	CheckOwner func(path string) error
+	// ReadKey reads a key file; nil is os.ReadFile. The Windows broker sets one that
+	// opens the file without following a link, checks its owner and attributes on
+	// that open handle and reads from the same handle.
+	ReadKey func(path string) ([]byte, error)
 }
 
 var keyFileName = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
@@ -83,12 +92,31 @@ func (d DirKeys) PresenceKey(uid uint32) (crypto.PublicKey, error) {
 	if !ok || !keyFileName.MatchString(name) {
 		return nil, ErrNoPresenceKey
 	}
-	b, err := os.ReadFile(d.PathOf(name))
+	if d.CheckOwner != nil {
+		if _, err := os.Lstat(d.Dir); err == nil {
+			if err := d.CheckOwner(d.Dir); err != nil {
+				return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			// A directory that cannot be looked at is not trusted.
+			return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
+		}
+	}
+	read := d.ReadKey
+	if read == nil {
+		if d.CheckOwner != nil {
+			// A directory that is checked but read by path would check one thing and
+			// read another: it is not used.
+			return nil, errors.New("brokerd: a presence key is not used: the directory is checked but its keys are not read through a checked handle")
+		}
+		read = os.ReadFile
+	}
+	b, err := read(d.PathOf(name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNoPresenceKey
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
 	}
 	return ParsePresenceKey(b)
 }

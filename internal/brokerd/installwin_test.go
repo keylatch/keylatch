@@ -39,6 +39,22 @@ func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
 }
 
 func (h *fakeWinHost) Elevated() bool { return h.elevated }
+
+// By default the fake host runs from the system copy, so an install copies nothing.
+const fakeProgramDir = `C:\Program Files\Keylatch`
+
+func (h *fakeWinHost) Executable() (string, error) {
+	return filepath.Join(fakeProgramDir, "keylatch.exe"), nil
+}
+func (h *fakeWinHost) ProgramDir() (string, error)         { return fakeProgramDir, nil }
+func (h *fakeWinHost) SecureProgramFile(*os.File) error    { return nil }
+func (h *fakeWinHost) SecureProgramDir(string) error       { return nil }
+func (h *fakeWinHost) ServiceImage(string) (string, error) { return "", nil }
+func (h *fakeWinHost) SetServiceImage(string, string, []string) error {
+	return nil
+}
+func (h *fakeWinHost) CheckTrusted(string) error { return nil }
+func (h *fakeWinHost) StopService(string) error  { return nil }
 func (h *fakeWinHost) Binary(name string) (string, error) {
 	if h.missing[name] {
 		return "", errScript

@@ -25,6 +25,8 @@ brew install keylatch/tap/keylatch
 
 The formula installs `keylatch`, `keylatchd` and `docker-credential-keylatch`. Homebrew does not quarantine the download, so Gatekeeper does not block it.
 
+To add the system broker on macOS, run `sudo keylatch setup broker`. Homebrew installs as your account, so the install copies `keylatch` and `keylatchd` into `/usr/local/libexec/keylatch` (and `keylatch` into `/usr/local/bin`), owned by root, and the broker runs those copies. After `brew upgrade`, run `sudo "$(brew --prefix)/bin/keylatch" broker upgrade` to replace them. On Linux, Homebrew cannot install the broker; use the deb or rpm package.
+
 ### Windows: Scoop or winget
 
 ```powershell
@@ -39,6 +41,8 @@ winget install Keylatch.Keylatch
 ```
 
 Microsoft reviews every winget version, and winget can reject an unsigned portable package. If `winget` does not find the package, use Scoop, or the release zip below. Both install the portable zip (x64 or arm64) and put the three programs on your `PATH`.
+
+To add the system broker, run `keylatch setup broker` from an elevated prompt. Scoop installs where your account can write, so the install copies `keylatch.exe` and `keylatchd.exe` into `Keylatch` under Program Files, owned by the Administrators, and the services run those copies. After `scoop update`, run `keylatch broker upgrade` from an elevated prompt to replace them.
 
 ### Linux: packages and archives
 

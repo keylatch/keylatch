@@ -17,8 +17,9 @@ import (
 )
 
 type fakeStore struct {
-	items    map[string][]byte
-	storeErr error
+	items     map[string][]byte
+	storeErr  error
+	deleteErr error
 	// corrupt makes Load return different bytes than were stored.
 	corrupt bool
 }
@@ -48,6 +49,9 @@ func (f *fakeStore) Store(account string, identity []byte) error {
 }
 
 func (f *fakeStore) Delete(account string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	if _, ok := f.items[account]; !ok {
 		return ErrIdentityNotFound
 	}
@@ -328,4 +332,22 @@ func TestShredFileRemovesFileAndToleratesMissing(t *testing.T) {
 	if err := shredFile(p); err != nil {
 		t.Fatalf("shred missing: %v", err)
 	}
+}
+
+func TestProvision_UnremovableItemAfterAFailedReadBackIsNamed(t *testing.T) {
+	store := newFakeStore()
+	store.corrupt = true
+	store.deleteErr = errors.New("keyring locked")
+	v := VaultIdentity{Path: filepath.Join(t.TempDir(), "identity"), Store: store}
+
+	err := v.Provision(false)
+	require.ErrorIs(t, err, ErrNoOSKeyring)
+	require.ErrorIs(t, err, ErrIdentityLeft)
+	require.Len(t, store.items, 1)
+	for account := range store.items {
+		assert.ErrorContains(t, err, "keyring locked")
+		assert.ErrorContains(t, err, "delete the fake item of account "+account)
+	}
+	ok, _ := regularFileExists(v.RefPath())
+	assert.False(t, ok)
 }

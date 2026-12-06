@@ -50,9 +50,10 @@ func newUICmd() *cobra.Command {
 The server binds only to 127.0.0.1 by default. A one-time bootstrap URL is
 opened in the browser through a short-lived private page, so it never appears
 on a command line, and is shown when stdout is a terminal; opening
-it exchanges the token for a session cookie and redirects to the main UI.
-The default scope is read; any wider scope needs a human to approve at a
-terminal.
+it exchanges the token for a session cookie and a session proof that only that
+browser tab holds, then opens the main UI. A tab opened by hand has no proof:
+run keylatch ui again to sign in. The default scope is read; any wider scope
+needs a human to approve at a terminal.
 
 Container reachability: --listen (or KEYLATCH_UI_LISTEN) selects a
 non-loopback bind address, e.g. for Docker port-forwarding. The UI serves

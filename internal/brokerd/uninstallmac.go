@@ -80,7 +80,7 @@ func MacUninstallSteps() []MacStep {
 	steps = append(steps,
 		MacStep{What: "wait for the broker's jobs to be unloaded", Do: func(ctx context.Context, run Runner, _ io.Writer) error { return WaitUnloaded(ctx, run) }},
 		MacStep{Argv: []string{macSecurity, "authorizationdb", "remove", MacPresenceRight}, Tolerant: true},
-		MacStep{Argv: []string{macRm, "-f", "/" + macDaemonPlist, "/" + macAuthzPlist, "/" + macSandboxPlist, macBrokerSocket, MacAuthzSocket, macSandboxSocket}},
+		MacStep{Argv: []string{macRm, "-f", "/" + macDaemonPlist, "/" + macAuthzPlist, "/" + macSandboxPlist, macBrokerSocket, MacAuthzSocket, macSandboxSocket, "/" + macBrokerLog}},
 		MacStep{What: "remove the services' jobs, property lists and accounts", Do: func(ctx context.Context, run Runner, out io.Writer) error {
 			return RemoveMacServices(ctx, run, "/", out)
 		}},
@@ -321,6 +321,9 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 			out = append(out, Leftover{"socket", s})
 		}
 	}
+	if present(in.path(macBrokerLog)) {
+		out = append(out, Leftover{"log", "/" + macBrokerLog})
+	}
 	for _, a := range in.brokerAccounts(ctx) {
 		if a.present && a.ours {
 			out = append(out, Leftover{a.kind, MacAccount})
@@ -338,6 +341,7 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 	for _, f := range in.macServicePlists() {
 		out = append(out, Leftover{"property list", "/" + path.Join(macLaunchDaemonsDir, f)})
 	}
+	out = append(out, in.programCopyLeftovers()...)
 	if present(in.path(macStateDir)) {
 		out = append(out, Leftover{"state", "/" + macStateDir})
 	}
@@ -352,8 +356,8 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 
 // Purge removes everything Install put on the host and everything the broker
 // made: the jobs, the property lists and sockets, the services' accounts, the
-// presence right, the _keylatch account and its state. The packaged programs
-// stay. It ends with Leftovers and fails when anything is still there; run
+// presence right, the _keylatch account and its state. The programs that setup
+// copied are removed; the ones a package installed stay. It ends with Leftovers and fails when anything is still there; run
 // again after a failure it finishes the job.
 func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 	if in.Euid() != 0 {
@@ -386,6 +390,7 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 	for _, s := range macSockets {
 		p.remove("socket", in.path(s), s)
 	}
+	p.remove("log", in.path(macBrokerLog), "/"+macBrokerLog)
 	names, err := macServiceNames(ctx, in.Run)
 	if err != nil {
 		p.record("service account", "listing", "", "", err)
@@ -404,6 +409,14 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 			_, _ = in.Run.Run(ctx, nil, macLaunchctl, "bootout", "system/"+label)
 		}
 		p.remove("property list", filepath.Join(in.path(macLaunchDaemonsDir), f), "/"+path.Join(macLaunchDaemonsDir, f))
+	}
+	copies := in.programCopyLeftovers()
+	err = in.removeProgramCopies()
+	if len(copies) == 0 {
+		p.record("program copy", "/"+macLibexec, PurgeMissing, "", nil)
+	}
+	for _, l := range copies {
+		p.record(l.Kind, l.Name, PurgeRemoved, "", err)
 	}
 	p.remove("state", in.path(macStateDir), "/"+macStateDir)
 	if in.has(ctx, macSecurity, "find-generic-password", "-s", macKeychainRootService, "-a", keys.CredentialName, macSystemKeychain) {

@@ -72,7 +72,7 @@ Deciding an approval needs an admin session. With the system broker, confirm wit
 
 ## How the window signs in
 
-The shell loads a credential-free `/__bootstrap` page from the sidecar's loopback origin, asks for a single-use token over authenticated local IPC and posts it in a JSON body. The server sets an HttpOnly session cookie. The token never appears in a URL. The shell checks the bootstrap response's Content-Security-Policy and stops the sidecar if it is missing or unsafe. The UI session lasts eight hours; after it expires the shell opens a new one through the same exchange, and unsaved form edits can be lost. No approval or other change is replayed.
+The shell loads a credential-free `/__bootstrap` page from the sidecar's loopback origin, asks for a single-use token over authenticated local IPC and posts it in a JSON body. The server sets an HttpOnly session cookie and answers with a session proof, which the page keeps in `sessionStorage`, where only that origin can read it. The web client sends the proof in the `X-Keylatch-Proof` header with every request, and the native approval poller sends the proof from its own exchange; a request with the cookie but without the proof is refused. The token never appears in a URL. The shell checks the bootstrap response's Content-Security-Policy and stops the sidecar if it is missing or unsafe. The UI session lasts eight hours; after it expires the shell opens a new one through the same exchange, and unsaved form edits can be lost. No approval or other change is replayed.
 
 The shell checks its sidecar every five seconds. After three failed checks it shows a start page while it restarts the sidecar, up to five attempts with growing delays, then shows the reason and a **Try again** button.
 

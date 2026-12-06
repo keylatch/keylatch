@@ -35,11 +35,11 @@ func ownByBroker(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.Chown(path, uid, gid)
+	return chownNoFollow(path, uid, gid)
 }
 
 func installMac(ctx context.Context, out io.Writer) (brokerd.InstallResult, error) {
-	in := &brokerd.MacInstaller{Root: "/", Files: macospkg.Files, Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out, Own: ownByBroker}
+	in := &brokerd.MacInstaller{Root: "/", Files: macospkg.Files, Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out, Own: ownByBroker, Self: os.Executable}
 	return in.Install(ctx)
 }
 

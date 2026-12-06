@@ -63,8 +63,7 @@ func TestLLMSession_WriteEndpoints404(t *testing.T) {
 	bootReq := httptest.NewRequest(http.MethodGet, bootstrapPath, nil)
 	bootRec := httptest.NewRecorder()
 	srv.TestServeHTTP(bootRec, bootReq)
-	require.Equal(t, http.StatusSeeOther, bootRec.Code)
-	sessionCookie := findCookie(bootRec, "kl_session")
+	signed := signInFrom(t, bootRec)
 
 	writeEndpoints := []struct {
 		method string
@@ -79,9 +78,7 @@ func TestLLMSession_WriteEndpoints404(t *testing.T) {
 		t.Run(ep.method+" "+ep.path, func(t *testing.T) {
 			t.Parallel()
 			req := httptest.NewRequest(ep.method, ep.path, nil)
-			if sessionCookie != nil {
-				req.AddCookie(sessionCookie)
-			}
+			signed.attach(req)
 			rec := httptest.NewRecorder()
 			srv.TestServeHTTP(rec, req)
 			assert.Equal(t, http.StatusNotFound, rec.Code,

@@ -369,7 +369,12 @@ func newBrokerUpgradeCmd() *cobra.Command {
 state, restart the broker and the sandbox helper so they run the installed
 binaries, and check that the broker answers with this CLI's version. The
 programs themselves (keylatchd and keylatch) come from your package or archive:
-install the new ones first. Run it together with every CLI upgrade: a new CLI
+install the new ones first. On macOS and Windows the upgrade copies the running
+keylatch and the keylatchd beside it over the copies setup made in the system
+location, so run it from the new install (after brew upgrade, through
+"$(brew --prefix)/bin/keylatch"). Linux units enrolled for service credentials
+pin the programs they run: after a package upgrade changes one, enroll the unit
+again. Run it together with every CLI upgrade: a new CLI
 that talks to an older broker sends requests the broker does not know.
 
 The upgrade never goes through the broker's socket, so it works on a broker whose
@@ -415,9 +420,9 @@ administrator.`,
 func purgeSummary() string {
 	switch runtime.GOOS {
 	case "darwin":
-		return `the broker, presence helper and sandbox helper LaunchDaemons and their property lists and sockets, the dev.keylatch.presence right, the _keylatch account and group, the accounts of enrolled services, the state directory /var/db/keylatch (keys, secrets, audit log) and the device root`
+		return `the broker, presence helper and sandbox helper LaunchDaemons and their property lists and sockets, the programs setup copied into /usr/local/libexec/keylatch and /usr/local/bin, the dev.keylatch.presence right, the _keylatch account and group, the accounts of enrolled services, the state directory /var/db/keylatch (keys, secrets, audit log) and the device root`
 	case "windows":
-		return `the keylatch, keylatch-prompt and keylatch-sandbox services, the virtual account NT SERVICE\keylatch, the state directories (keys, secrets, audit log, sealed device root) and the AppContainer profiles of contained runs`
+		return `the keylatch, keylatch-prompt and keylatch-sandbox services, the virtual account NT SERVICE\keylatch, the programs setup copied into Program Files\Keylatch, the state directories (keys, secrets, audit log, sealed device root) and the AppContainer profiles of contained runs`
 	}
 	return `the keylatchd and keylatch-sandbox sockets and services, the polkit policy, the keylatch account and group, /var/lib/keylatch (keys, secrets, audit log), /etc/keylatch (the sealed device root) and the socket directories /run/keylatch and /run/keylatch-sandbox`
 }

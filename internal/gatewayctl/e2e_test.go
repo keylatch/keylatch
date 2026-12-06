@@ -24,6 +24,7 @@ import (
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/ui"
+	"github.com/keylatch/keylatch/internal/ui/session"
 )
 
 const (
@@ -118,12 +119,14 @@ func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error
 }
 
 // uiClient is the browser stand-in: it holds the session and CSRF cookies the
-// bootstrap exchange sets and echoes the CSRF token on writes, as web/src/lib/api.ts does.
+// bootstrap exchange sets, sends the session proof on every request and echoes
+// the CSRF token on writes, as web/src/lib/api.ts does.
 type uiClient struct {
-	t    *testing.T
-	base string
-	http *http.Client
-	rec  *recordingTransport
+	t     *testing.T
+	base  string
+	http  *http.Client
+	rec   *recordingTransport
+	proof string
 }
 
 func (c *uiClient) call(method, path string, body any) (int, []byte) {
@@ -138,6 +141,9 @@ func (c *uiClient) call(method, path string, body any) (int, []byte) {
 		c.t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.proof != "" {
+		req.Header.Set(session.ProofHeader, c.proof)
+	}
 	u, _ := url.Parse(c.base)
 	for _, ck := range c.http.Jar.Cookies(u) {
 		if ck.Name == "kl_csrf" {
@@ -229,7 +235,13 @@ func TestUIDrivesTheGatewayStoryEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.must(http.MethodPost, "/__bootstrap", map[string]string{"token": bootstrap}, http.StatusNoContent)
+	var signedIn struct {
+		Proof string `json:"proof"`
+	}
+	if err := json.Unmarshal(c.must(http.MethodPost, "/__bootstrap", map[string]string{"token": bootstrap}, http.StatusOK), &signedIn); err != nil || signedIn.Proof == "" {
+		t.Fatalf("the bootstrap exchange must hand over the session proof: %v", err)
+	}
+	c.proof = signedIn.Proof
 
 	// Choose and check a vault backend from the list the server offers.
 	var offered []struct {

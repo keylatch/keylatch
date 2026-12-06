@@ -13,6 +13,9 @@ type MemoryIdentityStore struct {
 	mu       sync.Mutex
 	items    map[string][]byte
 	StoreErr error
+	// LoadErr and DeleteErr, when set, are what Load and Delete return without touching the items.
+	LoadErr   error
+	DeleteErr error
 }
 
 var _ kek.IdentityStore = (*MemoryIdentityStore)(nil)
@@ -27,6 +30,9 @@ func (m *MemoryIdentityStore) Name() string { return "memory" }
 func (m *MemoryIdentityStore) Load(account string) ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.LoadErr != nil {
+		return nil, m.LoadErr
+	}
 	v, ok := m.items[account]
 	if !ok {
 		return nil, kek.ErrIdentityNotFound
@@ -47,6 +53,9 @@ func (m *MemoryIdentityStore) Store(account string, identity []byte) error {
 func (m *MemoryIdentityStore) Delete(account string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.DeleteErr != nil {
+		return m.DeleteErr
+	}
 	if _, ok := m.items[account]; !ok {
 		return kek.ErrIdentityNotFound
 	}

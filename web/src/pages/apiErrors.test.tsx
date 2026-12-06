@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ReactElement } from 'react'
 import App from '@/App'
 import { SessionContext, type Session } from '@/lib/session'
@@ -22,12 +22,8 @@ import { StepVault } from './wizard/StepVault'
 import { copy } from './wizard/onboarding'
 import type { OnboardingStepId } from '@/lib/types'
 
-class FakeEventSource {
-  onopen: (() => void) | null = null
-  onerror: (() => void) | null = null
-  addEventListener() {}
-  close() {}
-}
+// The approval inbox would open its event stream; these tests read the page, not the stream.
+vi.mock('@/lib/eventStream', () => ({ watchEvents: () => () => {} }))
 
 const session: Session = { scope: 'token-minting', demo: false }
 
@@ -83,9 +79,6 @@ function show(page: ReactElement) {
   )
 }
 
-beforeEach(() => {
-  vi.stubGlobal('EventSource', FakeEventSource)
-})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

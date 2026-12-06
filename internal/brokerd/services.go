@@ -36,6 +36,9 @@ type UnitInfo struct {
 	BinaryPath string
 	// BinarySHA256 is the digest of that executable's content.
 	BinarySHA256 string
+	// Programs are every program a systemd unit runs (ExecStart and the other
+	// Exec lines), by path and the digest of its content.
+	Programs []ProgramPin
 	// Account and AccountUID are the hidden account a macOS service runs as.
 	// ScriptPath and ScriptSHA256 name the script and its digest when the
 	// service is a script run by an interpreter (BinaryPath is then the
@@ -51,6 +54,13 @@ type UnitInfo struct {
 	// service name, SID, account and command line; on macOS, over the account,
 	// the LaunchDaemon property list and the programs it starts.
 	SHA256 string
+}
+
+// ProgramPin is a program a unit runs and the digest of its content when the
+// unit was inspected.
+type ProgramPin struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 // UnitInspector reads a unit's state from the service manager of its scope.
@@ -71,6 +81,8 @@ type unitRecord struct {
 	BinaryPath string `json:"binary_path,omitempty"`
 	// BinarySHA256 is the digest of the executable's content.
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	// Programs are every program a systemd unit runs, pinned by content.
+	Programs []ProgramPin `json:"programs,omitempty"`
 	// The hidden account of a macOS service, the script it runs when an
 	// interpreter starts one, and the code requirement of its executable.
 	Account         string `json:"account,omitempty"`
@@ -336,7 +348,7 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s is already enrolled for %q by another account; that enrollment has to be revoked first", u, sr.Connection))
 		}
 		records = append(records, unitRecord{
-			Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart, SID: info.SID, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256,
+			Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart, SID: info.SID, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256, Programs: info.Programs,
 			Account: info.Account, AccountUID: info.AccountUID, ScriptPath: info.ScriptPath, ScriptSHA256: info.ScriptSHA256, CodeRequirement: info.CodeRequirement,
 		})
 	}
@@ -462,6 +474,8 @@ func (a *admin) unitDrift(ctx context.Context, e Enrollment, u unitRecord) strin
 		return "the unit cannot be inspected: " + err.Error()
 	case info.Transient && !e.AllowTransient:
 		return "the unit is transient"
+	case info.BinarySHA256 != u.BinarySHA256 || info.BinaryPath != u.BinaryPath || !slices.Equal(info.Programs, u.Programs):
+		return "a program it runs (" + u.BinaryPath + ") changed, or the list of programs differs from when the unit was enrolled; enroll the unit again"
 	case info.SHA256 != u.SHA256:
 		return "the unit file or a drop-in changed"
 	case info.ExecStart != u.ExecStart:

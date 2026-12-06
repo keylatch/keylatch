@@ -31,7 +31,10 @@ run do not hold your keys.
   github-app` while `keylatchd serve` runs. AWS and HashiCorp Vault minting are refused.
 - **System broker.** On Linux with systemd, macOS and Windows. Contained runs go through
   the broker as the calling user on all three. `broker upgrade` keeps state, and
-  `broker uninstall --purge` removes the service, account and state.
+  `broker uninstall --purge` removes the service, account and state. `setup broker`
+  works from a Homebrew or Scoop install: the services run copies of the programs in
+  `/usr/local/libexec/keylatch` (owned by root) or under Program Files (owned by the
+  Administrators), never from a folder your account can write.
 - **Policy and approvals.** Deny by default, by caller kind (human, agent, host,
   service), connection and mode. Approvals are human-only. The approvals page in
   `keylatch ui` (Preview) lists and streams pending requests and, at admin scope,

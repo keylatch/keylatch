@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError } from './api'
+import { api, ApiError, PROOF_HEADER, PROOF_KEY, proofHeaders } from './api'
 
 beforeEach(() => {
   document.cookie = 'kl_csrf=test-csrf'
@@ -43,5 +43,46 @@ describe('api errors', () => {
     vi.stubGlobal('fetch', fetchStub)
     await expect(api.post('/api/x', {})).rejects.toMatchObject({ kind: 'request' })
     expect(fetchStub).not.toHaveBeenCalled()
+  })
+})
+
+describe('session proof', () => {
+  afterEach(() => sessionStorage.clear())
+
+  const sentHeaders = (stub: ReturnType<typeof vi.fn>, call = 0) =>
+    (stub.mock.calls[call][1] as RequestInit).headers as Record<string, string>
+
+  it('sends the proof the bootstrap page stored on reads and writes', async () => {
+    sessionStorage.setItem(PROOF_KEY, 'p'.repeat(64))
+    const stub = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', stub)
+
+    await api.get('/api/status')
+    await api.put('/api/settings', {})
+
+    expect(sentHeaders(stub, 0)[PROOF_HEADER]).toBe('p'.repeat(64))
+    expect(sentHeaders(stub, 1)[PROOF_HEADER]).toBe('p'.repeat(64))
+    expect(stub.mock.calls.every(([url]) => !String(url).includes('p'.repeat(64)))).toBe(true)
+  })
+
+  it('reads the proof on every request, so it still works after a reload', async () => {
+    const stub = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', stub)
+    // A reload runs this module again; sessionStorage is what survives it.
+    sessionStorage.setItem(PROOF_KEY, 'first')
+    await api.get('/api/status')
+    sessionStorage.setItem(PROOF_KEY, 'after-reload')
+    await api.get('/api/status')
+
+    expect(sentHeaders(stub, 0)[PROOF_HEADER]).toBe('first')
+    expect(sentHeaders(stub, 1)[PROOF_HEADER]).toBe('after-reload')
+  })
+
+  it('sends no proof header from a tab Keylatch did not open', async () => {
+    const stub = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', stub)
+    await api.get('/api/status')
+    expect(sentHeaders(stub)).not.toHaveProperty(PROOF_HEADER)
+    expect(proofHeaders()).toEqual({})
   })
 })

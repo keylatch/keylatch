@@ -79,6 +79,7 @@ func TestBoundedOwningLetsTheCallerZeroAfterATimeout(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the call never ran")
 	}
+	waitNoneStuck(t)
 }
 
 func TestBoundedOwningZeroesItsCopyWhenTheCallEnds(t *testing.T) {
@@ -97,5 +98,46 @@ func TestBoundedOwningRefusesACancelledContext(t *testing.T) {
 	cancel()
 	if _, err := boundedOwning(ctx, []byte("x"), func([]byte) (int, error) { t.Fatal("ran"); return 0, nil }, func(int) {}); err == nil {
 		t.Fatal("no error")
+	}
+}
+
+// waitNoneStuck waits until every call a test gave up on has returned, so the next test starts with none stuck.
+func waitNoneStuck(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for stuck.Load() > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("a call the test gave up on never returned")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestBoundedRefusesEveryCallWhileOneItGaveUpOnIsStillRunning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	release := make(chan struct{})
+	_, err := bounded(ctx, func() (int, error) { <-release; return 0, nil }, func(int) {})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+
+	ran := false
+	start := time.Now()
+	_, err = bounded(context.Background(), func() (int, error) { ran = true; return 0, nil }, func(int) {})
+	if !errors.Is(err, ErrBusy) || ran {
+		t.Fatalf("err = %v, ran = %v: a call made while another is stuck must fail without running", err, ran)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatal("the refusal waited instead of failing at once")
+	}
+	if _, err := boundedOwning(context.Background(), []byte("x"), func([]byte) (int, error) { ran = true; return 0, nil }, func(int) {}); !errors.Is(err, ErrBusy) || ran {
+		t.Fatalf("owning call: err = %v, ran = %v", err, ran)
+	}
+
+	close(release)
+	waitNoneStuck(t)
+	if v, err := bounded(context.Background(), func() (int, error) { return 7, nil }, func(int) {}); err != nil || v != 7 {
+		t.Fatalf("after the stuck call returned: %d, %v", v, err)
 	}
 }

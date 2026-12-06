@@ -247,6 +247,9 @@ func planKeyringFor(plan *Plan, env func(string) string, opts Options) error {
 			if errors.Is(err, kek.ErrNoOSKeyring) && opts.KEKMode == "" && opts.Passphrase != nil {
 				// No keystore here, but a human is at a terminal: ask for a passphrase.
 				plan.Warnings = append(plan.Warnings, "no OS keyring is usable; the vault key is wrapped under a passphrase you will be asked for on every use")
+				if errors.Is(err, kek.ErrIdentityLeft) {
+					plan.Warnings = append(plan.Warnings, err.Error())
+				}
 				usePassphrase, err = true, nil
 			}
 			if err != nil {

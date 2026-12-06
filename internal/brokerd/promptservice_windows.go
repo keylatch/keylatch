@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/keylatch/keylatch/internal/contained"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 	"github.com/keylatch/keylatch/internal/winpeer"
 	"github.com/keylatch/keylatch/internal/winpipe"
 	"github.com/keylatch/keylatch/internal/winprompt"
@@ -315,8 +317,19 @@ func openHelperService(service string) (windows.Handle, func(), error) {
 		_ = windows.CloseServiceHandle(scm)
 		return 0, nil, err
 	}
-	h, err := windows.OpenService(scm, name, windows.SERVICE_START|windows.SERVICE_STOP|windows.SERVICE_QUERY_STATUS)
+	h, err := windows.OpenService(scm, name, windows.SERVICE_START|windows.SERVICE_STOP|windows.SERVICE_QUERY_STATUS|windows.SERVICE_QUERY_CONFIG)
 	if err != nil {
+		_ = windows.CloseServiceHandle(scm)
+		return 0, nil, err
+	}
+	// The helper runs as SYSTEM: it is not started unless the program the service
+	// manager holds for it is one only the administrators can change.
+	cfg, err := (&mgr.Service{Name: service, Handle: h}).Config()
+	if err == nil {
+		err = checkHelperImage(service, expandEnv(cfg.BinaryPathName), onboardsys.TrustedExecutable)
+	}
+	if err != nil {
+		_ = windows.CloseServiceHandle(h)
 		_ = windows.CloseServiceHandle(scm)
 		return 0, nil, err
 	}
