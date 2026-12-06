@@ -1602,7 +1602,7 @@
     {
       "id": "approval_inbox",
       "category": "feature",
-      "status": "unavailable",
+      "status": "preview",
       "test": ""
     },
     {

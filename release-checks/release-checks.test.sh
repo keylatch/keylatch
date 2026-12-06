@@ -823,6 +823,20 @@ reset_identity() { printf '%s' "https://github.com/keylatch/keylatch/.github/wor
 expect pass "cosign identity accepts v0.1.0" reset_identity v0.1.0
 expect pass "cosign identity accepts v0.1.0-rc.1" reset_identity v0.1.0-rc.1
 expect fail "cosign identity rejects a branch ref" reset_identity ../heads/main
+any_identity() { printf '%s' "$1" | grep -qE "$(bash -c ". '$here/lib.sh'; printf %s \"\$COSIGN_IDENTITY_REGEXP\"")"; }
+expect fail "cosign identity rejects the main-branch attest workflow" any_identity "https://github.com/keylatch/keylatch/.github/workflows/attest-release.yml@refs/heads/main"
+expect fail "cosign identity rejects the attest workflow at a tag" any_identity "https://github.com/keylatch/keylatch/.github/workflows/attest-release.yml@refs/tags/v0.1.0"
+expect fail "cosign identity rejects release.yml on main" any_identity "https://github.com/keylatch/keylatch/.github/workflows/release.yml@refs/heads/main"
+# Every copy of the identity in the installer, the setup action and the docs equals lib.sh.
+identity_copies() {
+  local want f
+  want=$(bash -c ". '$here/lib.sh'; printf %s \"\$COSIGN_IDENTITY_REGEXP\"")
+  for f in installers/install.sh actions/setup/action.yml README.md SECURITY.md docs/verifying-releases.md; do
+    grep -qF -- "'$want'" "$here/../$f" || { echo "$f does not carry the identity from lib.sh"; return 1; }
+  done
+  ! grep -rq --exclude='*.test.sh' "attest-release" "$here/../installers" "$here/../actions" "$here/../README.md" "$here/../SECURITY.md" "$here/../docs" "$here/../.github/workflows"
+}
+expect pass "every copy of the cosign identity equals lib.sh" identity_copies
 
 reset_rel="$work/reset-release"
 make_reset_release() {
@@ -963,14 +977,14 @@ etag_fixture() {
   rm -rf "$etag"
   mkdir -p "$etag/.github/workflows" "$etag/scripts"
   printf 'run: go build -tags keylatch_e2e ./cmd/keylatch\n' >"$etag/.github/workflows/ci.yml"
-  printf 'run: go build -tags=keylatch_e2e ./cmd/keylatch\n' >"$etag/.github/workflows/onboarding-e2e.yml"
+  printf 'run: go build ./cmd/keylatch\n' >"$etag/.github/workflows/onboarding-e2e.yml"
   printf 'run: goreleaser release\nrun: bash release-checks/e2e-build-tag-unshipped.sh\n' >"$etag/.github/workflows/release.yml"
   printf 'builds:\n  - tags: [osusergo]\n' >"$etag/.goreleaser.yml"
   printf 'go build -o keylatchd ./cmd/keylatchd\n' >"$etag/scripts/build-desktop-sidecar.sh"
 }
 etag_check() { bash "$here/e2e-build-tag-unshipped.sh" "$etag" "$@"; }
 etag_fixture
-expect pass "the tag only in the test workflows" etag_check
+expect pass "the tag only in the test workflow" etag_check
 printf 'run: go build -tags keylatch_e2e ./cmd/keylatchd\n' >>"$etag/.github/workflows/release.yml"
 expect fail "a release build with the tag" etag_check
 etag_fixture
@@ -983,6 +997,9 @@ etag_fixture
 printf 'go build -tags keylatch_e2e -o keylatchd ./cmd/keylatchd\n' >"$etag/scripts/build-desktop-sidecar.sh"
 expect fail "the sidecar build with the tag" etag_check
 etag_fixture
+printf 'run: go build -tags=keylatch_e2e ./cmd/keylatch\n' >"$etag/.github/workflows/onboarding-e2e.yml"
+expect fail "another test workflow with the tag" etag_check
+etag_fixture
 printf 'run: go build -tags keylatch_e2e_extra ./cmd/keylatch\n' >"$etag/.github/workflows/nightly.yml"
 expect pass "a longer tag name is another tag" etag_check
 # Real Go binaries, so go version -m has build information to read.
@@ -992,12 +1009,12 @@ printf 'module example.com/etag\n\ngo 1.21\n' >"$mod/go.mod"
 printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("plain") }\n' >"$mod/main.go"
 mkdir -p "$etag/clean/x_linux_amd64_v1" "$etag/tagged/x_linux_amd64_v1" "$etag/marked/x_linux_amd64_v1" "$etag/none" "$etag/notgo/x_linux_amd64_v1"
 (cd "$mod" && GOFLAGS= go build -o "$etag/clean/x_linux_amd64_v1/keylatch" . && GOFLAGS= go build -tags keylatch_e2e -o "$etag/tagged/x_linux_amd64_v1/keylatchd" .)
-printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("KEYLATCH_E2E_PLAIN_KEYCHAIN_IDENTITY") }\n' >"$mod/main.go"
+printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("KEYLATCH_E2E_NO_OS_KEYRING") }\n' >"$mod/main.go"
 (cd "$mod" && GOFLAGS= go build -o "$etag/marked/x_linux_amd64_v1/keylatch" .)
 printf 'not a program\n' >"$etag/notgo/x_linux_amd64_v1/keylatch"
 expect pass "binaries built without the tag" etag_check --dist "$etag/clean"
 expect fail "a binary built with the tag" etag_check --dist "$etag/tagged"
-expect fail "a binary with a switch name in it" etag_check --dist "$etag/marked"
+expect fail "a binary with the switch name in it" etag_check --dist "$etag/marked"
 expect fail "a directory with no binary" etag_check --dist "$etag/none"
 expect fail "a binary go cannot read" etag_check --dist "$etag/notgo"
 expect pass "the repository is clean of the tag" bash "$here/e2e-build-tag-unshipped.sh"

@@ -281,7 +281,7 @@ func (v VaultIdentity) PromptsPerProcess() (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	return ref.Store == macKeychainStore && !plainMacIdentity(), nil
+	return ref.Store == macKeychainStore, nil
 }
 
 // ReferencedAccount returns the keyring account the reference names, and false when there is no reference.

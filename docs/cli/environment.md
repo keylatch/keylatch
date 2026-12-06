@@ -118,7 +118,6 @@ field and the `KEYLATCH_*` var are empty.
 | `KEYLATCH_BW_SESSION_DIR` | Directory for the sealed Bitwarden session and its expiry metadata (default: `<config dir>/sessions`) | Yes | Never | — |
 | `KEYLATCH_TEST_GITHUB_API_URL` | GitHub API root for GitHub App requests; read only by the conformance test build (`mint_test_endpoint`), ignored by every other build | No | Never | — |
 | `KEYLATCH_E2E_NO_OS_KEYRING` | Turns the OS keyring off; read only by the end-to-end test build (`keylatch_e2e`), ignored by every other build | No | Never | — |
-| `KEYLATCH_E2E_PLAIN_KEYCHAIN_IDENTITY` | Keeps the macOS vault identity in a plain keychain item that does not ask for the keychain password, for CI machines where nobody can answer the dialog; read only by the end-to-end test build (`keylatch_e2e`), ignored by every other build | No | Never | — |
 | `KEYLATCH_TEST_OS_KEYSTORE` | Set to `1` to let `go test` reach the real OS keychain; without it, tests are refused access. Read only by test binaries; the `keylatch` binary ignores it | No | Never | — |
 | `KEYLATCH_VAULT_ADDR` | HashiCorp Vault address | No | Never | `VAULT_ADDR` |
 | `KEYLATCH_VAULT_TOKEN` | HashiCorp Vault token | Yes | Never | `VAULT_TOKEN` |

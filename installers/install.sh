@@ -20,7 +20,7 @@
 # KEYLATCH_RELEASE_BASE_URL overrides the download location (used by the tests).
 set -euo pipefail
 
-COSIGN_IDENTITY_REGEXP='^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$'
+COSIGN_IDENTITY_REGEXP='^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$'
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
 die() {
