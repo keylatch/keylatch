@@ -13,7 +13,7 @@ On macOS the system broker runs as the hidden account `_keylatch`. The keys, the
 |---|---|
 | Service | LaunchDaemon `dev.keylatch.broker` running as `_keylatch` |
 | Endpoint | The Unix socket `/var/run/dev.keylatch.broker.sock`, made by launchd and handed to the daemon. The `_keylatch` account cannot write `/var/run`, so it cannot replace the socket. |
-| State | `/var/db/keylatch`. The daemon's log is `/var/log/keylatch-broker.log`, a file of root's that the `_keylatch` account cannot replace. |
+| State | `/var/db/keylatch`. The daemon's log is `/var/log/keylatch-broker.log`, which belongs to `_keylatch` (launchd opens it as that account) in `/var/log`, which is root's, so the account can write its log but cannot replace it. |
 | Device root | A file in the state directory that only `_keylatch` can read |
 | Presence | The system authorization dialog: your password or Touch ID |
 | Install rights | root |

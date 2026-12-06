@@ -16,9 +16,13 @@ func (in *WindowsInstaller) copier(ph ProgramHost) systemCopier {
 
 // installPrograms copies the running keylatch and the keylatchd beside it into
 // the Program Files folder, where only the administrators can change them, unless
-// the running keylatch already is the copy there. It returns the keylatchd the
-// services run. A user-owned package manager (Scoop) installs where any process
-// of the user could replace the service's program, which runs as SYSTEM.
+// the running keylatch already is the copy there and both programs pass the check
+// the services make. It returns the keylatchd the services run. A user-owned
+// package manager (Scoop) installs where any process of the user could replace
+// the service's program, which runs as SYSTEM. Programs an administrator unpacked
+// into that folder are owned by that administrator's own account, which a
+// process of that account could change, so they are copied over themselves with
+// the protected owner and DACL.
 func (in *WindowsInstaller) installPrograms(ctx context.Context, daemon string) (string, error) {
 	ph := in.Host
 	self, err := ph.Executable()
@@ -32,12 +36,16 @@ func (in *WindowsInstaller) installPrograms(ctx context.Context, daemon string) 
 	c := in.copier(ph)
 	system := filepath.Join(dir, "keylatch.exe")
 	resolved, rerr := filepath.EvalSymlinks(self)
-	if strings.EqualFold(filepath.Clean(self), filepath.Clean(system)) || (rerr == nil && sameProgram(resolved, system)) {
+	isCopy := strings.EqualFold(filepath.Clean(self), filepath.Clean(system)) || (rerr == nil && sameProgram(resolved, system))
+	daemonCopy := filepath.Join(dir, "keylatchd.exe")
+	if isCopy {
 		// Already the system copy: its directory is set again all the same.
 		if err := ph.SecureProgramDir(dir); err != nil {
 			return "", fmt.Errorf("secure %s: %w", dir, err)
 		}
-		return daemon, nil
+		if ph.CheckTrusted(system) == nil && ph.CheckTrusted(daemonCopy) == nil {
+			return daemon, nil
+		}
 	}
 	keylatch, err := readProgram(self)
 	if err != nil {
@@ -53,7 +61,6 @@ func (in *WindowsInstaller) installPrograms(ctx context.Context, daemon string) 
 	if err := c.writeCopyMarker(dir, windowsPrograms); err != nil {
 		return "", err
 	}
-	daemonCopy := filepath.Join(dir, "keylatchd.exe")
 	if err := c.put(daemonCopy, daemonImg, 0o755); err != nil {
 		return "", err
 	}

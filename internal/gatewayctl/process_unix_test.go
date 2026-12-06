@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/gatewayctl"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -35,7 +37,7 @@ func runHelperGateway() {
 		fmt.Fprintln(os.Stderr, "gateway up: the backend is locked")
 		os.Exit(1)
 	}
-	ln, err := net.Listen("tcp", os.Getenv("KEYLATCH_GATEWAY_LISTEN"))
+	ln, err := helperListener()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -61,11 +63,51 @@ func runHelperGateway() {
 	}
 }
 
+// gatewayFDEnv names the descriptor of the socket a test holds for the helper
+// gateway, which every helper it starts inherits.
+const gatewayFDEnv = "GATEWAYCTL_HELPER_FD"
+
+// helperListener is the socket the test holds for the helper gateway, or one it
+// binds itself at the configured address when the test holds none.
+func helperListener() (net.Listener, error) {
+	fd, err := strconv.Atoi(os.Getenv(gatewayFDEnv))
+	if err != nil {
+		return net.Listen("tcp", os.Getenv("KEYLATCH_GATEWAY_LISTEN"))
+	}
+	f := os.NewFile(uintptr(fd), "gateway socket")
+	defer func() { _ = f.Close() }()
+	return net.FileListener(f)
+}
+
+// heldGatewayAddr listens on a free loopback port for the length of the test and
+// returns its address. The socket stays open, so no other process can take the
+// port between choosing it and the helper gateway serving it: the descriptor is
+// left open across exec and named in gatewayFDEnv, and each helper the test
+// starts accepts on it.
+func heldGatewayAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := ln.(*net.TCPListener).File()
+	_ = ln.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if _, err := unix.FcntlInt(f.Fd(), unix.F_SETFD, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(gatewayFDEnv, strconv.Itoa(int(f.Fd())))
+	return ln.Addr().String()
+}
+
 func useHelperGateway(t *testing.T, mode string) *gatewayctl.Service {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("KEYLATCH_CONFIG_DIR", dir)
-	t.Setenv("KEYLATCH_GATEWAY_LISTEN", freeAddr(t))
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", heldGatewayAddr(t))
 	t.Setenv(helperEnv, mode)
 	exe, err := os.Executable()
 	if err != nil {
@@ -187,7 +229,7 @@ func TestStopRemovesThePidFileOnlyOnceTheGatewayIsGone(t *testing.T) {
 func TestStopKeepsThePidFileWhenTheGatewayIgnoresTheSignal(t *testing.T) {
 	t.Setenv(helperEnv, "stubborn")
 	t.Setenv("KEYLATCH_CONFIG_DIR", t.TempDir())
-	t.Setenv("KEYLATCH_GATEWAY_LISTEN", freeAddr(t))
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", heldGatewayAddr(t))
 	exe, _ := os.Executable()
 	svc := gatewayctl.New(gatewayctl.Options{
 		Env: os.Getenv, SigningKey: fixedKey(t), Exe: exe, StopTimeout: 400 * time.Millisecond,
@@ -218,7 +260,7 @@ func TestStopKeepsThePidFileWhenTheGatewayIgnoresTheSignal(t *testing.T) {
 func TestTheGatewayChildGetsTheServicesSettings(t *testing.T) {
 	// The process environment names no config dir; only the service's lookup does.
 	dir := t.TempDir()
-	addr := freeAddr(t)
+	addr := heldGatewayAddr(t)
 	t.Setenv(helperEnv, "serve")
 	t.Setenv("KEYLATCH_CONFIG_DIR", "")
 	t.Setenv("KEYLATCH_GATEWAY_LISTEN", "")
@@ -260,7 +302,7 @@ func TestTheProcessProbeFollowsPathsWithSpaces(t *testing.T) {
 	}
 	t.Setenv(helperEnv, "serve")
 	t.Setenv("KEYLATCH_CONFIG_DIR", t.TempDir())
-	t.Setenv("KEYLATCH_GATEWAY_LISTEN", freeAddr(t))
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", heldGatewayAddr(t))
 	if err := os.MkdirAll(paths.GatewayDir(os.Getenv), 0o700); err != nil {
 		t.Fatal(err)
 	}

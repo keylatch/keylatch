@@ -145,7 +145,7 @@ func (c systemCopier) put(dest string, img programImage, mode os.FileMode) error
 		return err
 	}
 	tmp := filepath.Join(dir, "."+base+".new-"+hex.EncodeToString(tag[:]))
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: a new name in the system directory
+	f, err := createProgramFile(tmp)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", tmp, err)
 	}

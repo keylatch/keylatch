@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -40,7 +41,9 @@ type inProcessGateway struct {
 	key    func(bool) ([]byte, error)
 	vault  *memory.Backend
 	client *http.Client
-	bind   string
+	// ln is the gateway's socket, held from the start of the test so that no
+	// other process can take its port before the gateway serves it.
+	ln net.Listener
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -51,7 +54,7 @@ type inProcessGateway struct {
 func (g *inProcessGateway) Launch(_ context.Context, _ string) (<-chan error, func(), error) {
 	key, _ := g.key(false)
 	srv, err := gateway.New(gateway.ServerOptions{
-		Bind:               g.bind,
+		Listener:           g.ln,
 		SigningKey:         key,
 		ApprovalsDir:       paths.ApprovalsDir(g.env),
 		TokenStorePath:     paths.GatewayTokens(g.env),
@@ -179,7 +182,12 @@ func (c *uiClient) must(method, path string, body any, want int) []byte {
 func TestUIDrivesTheGatewayStoryEndToEnd(t *testing.T) {
 	fakeDNS(t, [4]byte{93, 184, 216, 34})
 	vault := memory.New()
-	gwAddr := freeAddr(t)
+	gwListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = gwListener.Close() })
+	gwAddr := gwListener.Addr().String()
 	env := isolatedEnv(t, map[string]string{"KEYLATCH_GATEWAY_LISTEN": gwAddr})
 	key := fixedKey(t)
 
@@ -200,7 +208,7 @@ func TestUIDrivesTheGatewayStoryEndToEnd(t *testing.T) {
 
 	backends := &fakeBackends{vault: vault}
 	approve := &approver{}
-	proc := &inProcessGateway{env: env, key: key, vault: vault, client: toStub, bind: gwAddr}
+	proc := &inProcessGateway{env: env, key: key, vault: vault, client: toStub, ln: gwListener}
 
 	srv, err := ui.New(ui.ServerOptions{
 		Bind:       "127.0.0.1:0",
