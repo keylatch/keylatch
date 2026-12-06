@@ -42,7 +42,11 @@ run do not hold your keys.
   wrapper that starts the harness as an agent session, and launch support for Aider
   and Goose.
 - **Gateway.** Local gateway on `127.0.0.1:7878` with scoped, expiring session tokens,
-  persistent request budgets and per-job egress sessions (`gateway egress serve`).
+  persistent request budgets and per-job egress sessions (`gateway egress serve`). A
+  listener on a non-loopback address needs a source allowlist (`allow_source`, or
+  `allow_any_source` set explicitly), and agent tokens cannot mint GitHub App tokens.
+- **Contained runs.** After the run, files the command wrote are scanned for the real
+  values. If any of them cannot be read or scanned, the run exits 3.
 - **Docker.** An image for linux/amd64 and linux/arm64.
 - **Desktop app.** Ships with the CLI on Windows, Linux and macOS and installs the
   bundled CLI from its finish page. Only the Linux desktop packages are published; macOS
