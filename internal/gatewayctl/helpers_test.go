@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strconv"
 	"sync"
 	"testing"
 
@@ -85,16 +84,6 @@ func isolatedEnv(t *testing.T, extra map[string]string) llmcontext.Lookup {
 		vars[k] = v
 	}
 	return func(k string) string { return vars[k] }
-}
-
-func freeAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close() //nolint:errcheck
-	return "127.0.0.1:" + strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 }
 
 // fixedKey returns a signing key source that serves one random key.

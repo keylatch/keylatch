@@ -87,7 +87,11 @@ type VaultReader interface {
 
 // ServerOptions configures a Gateway Server.
 type ServerOptions struct {
-	Bind       string // default "127.0.0.1:7878"; NEVER "0.0.0.0" except --unsafe-bind-all + !LLM
+	Bind string // default "127.0.0.1:7878"; NEVER "0.0.0.0" except --unsafe-bind-all + !LLM
+	// Listener, when set, is the socket the server accepts on, instead of one it
+	// binds itself. Bind is then its address (an empty Bind takes it; another one
+	// is refused), so the checks on Bind apply to it.
+	Listener   net.Listener
 	PolicyPath string
 	// MaxBody is the largest request body inspected and forwarded; larger
 	// bodies are rejected. Zero means DefaultMaxBody.
@@ -226,6 +230,15 @@ func New(opts ServerOptions) (*Server, error) {
 	}
 
 	// Default bind address.
+	if opts.Listener != nil {
+		addr := opts.Listener.Addr().String()
+		if opts.Bind == "" {
+			opts.Bind = addr
+		}
+		if opts.Bind != addr {
+			return nil, fmt.Errorf("gateway: the listener is on %s, not on the bind address %s", addr, opts.Bind)
+		}
+	}
 	if opts.Bind == "" {
 		opts.Bind = "127.0.0.1:7878"
 	}
@@ -451,7 +464,13 @@ func (s *Server) Serve(ctx context.Context) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		if err := s.httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		var err error
+		if s.opts.Listener != nil {
+			err = s.httpSrv.Serve(s.opts.Listener)
+		} else {
+			err = s.httpSrv.ListenAndServe()
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 		close(errCh)
