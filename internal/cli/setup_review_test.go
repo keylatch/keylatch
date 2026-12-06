@@ -202,7 +202,7 @@ func TestSetupAgents_NamedAgentRunsWhenAnotherIsInstalled(t *testing.T) {
 }
 
 func TestSetupConnect_SecretFromStandardInput(t *testing.T) {
-	t.Run("name=@- reads the value from stdin without a warning", func(t *testing.T) {
+	t.Run("name=@- reads the value from stdin", func(t *testing.T) {
 		s := stubSetup(t, readyOP)
 		_, stderr, err := cbRunIn(t, "the-key-text", "setup", "--non-interactive", "--broker=no", "--vault", "1password", "--connect", "openrouter", "--stdin-field", "api_key=@-")
 		require.NoError(t, err, stderr)
@@ -211,14 +211,18 @@ func TestSetupConnect_SecretFromStandardInput(t *testing.T) {
 		assert.Equal(t, "the-key-text", s.calls[0].stdin)
 		assert.NotContains(t, stderr, "visible to other processes")
 	})
-	t.Run("a literal value works and warns", func(t *testing.T) {
+	t.Run("a value written on the command line is refused before anything runs", func(t *testing.T) {
 		s := stubSetup(t, readyOP)
 		_, stderr, err := cbRun(t, "setup", "--non-interactive", "--broker=no", "--vault", "1password", "--connect", "openrouter", "--stdin-field", "api_key=placeholder-value")
-		require.NoError(t, err, stderr)
-		require.Len(t, s.calls, 1)
-		assert.Equal(t, "placeholder-value", s.calls[0].stdin)
-		assert.Contains(t, stderr, "visible to other processes")
-		assert.NotContains(t, stderr, "placeholder-value")
+		var n *onboarding.NextStepError
+		require.ErrorAs(t, err, &n, stderr)
+		assert.Equal(t, "setup_flag", n.Code)
+		assert.Empty(t, s.calls, "no step runs, so the key is never stored or sent")
+		assert.Contains(t, err.Error(), "--stdin-field <name>=@-")
+		for _, out := range []string{err.Error(), stderr} {
+			assert.NotContains(t, out, "placeholder-value")
+			assert.NotContains(t, out, "api_key=")
+		}
 	})
 }
 

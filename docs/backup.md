@@ -137,3 +137,11 @@ is kept and reported as `kept vault identity item <account>` with the next step.
 - Without a copy, the secrets in the old `file` vault cannot be read. Run
   `keylatch setup vault` to choose a vault again, and re-add the secrets from
   their source.
+
+When setup creates the identity item, it reads it back at once, which shows the
+keychain password dialog. A dialog left unanswered for 60 seconds counts as
+failed. While it stays open, macOS holds the keychain for it, so every further
+keychain request of that command fails at once rather than waiting. Setup then
+cannot remove the item it just wrote: it names the item and prints the
+`security delete-generic-password` command that removes it once the dialog is
+closed.

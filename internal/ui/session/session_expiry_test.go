@@ -53,9 +53,9 @@ func TestConsumeBootstrap_ValidMACForOtherTokenRejected(t *testing.T) {
 	if s.consumed {
 		t.Fatal("foreign token consumed the bootstrap")
 	}
-	id, err := s.ConsumeBootstrap(s.token, scMAC(key, s.token))
-	if err != nil || id != s.id {
-		t.Fatalf("legit consume after rejected attempt: %q %v", id, err)
+	creds, err := s.ConsumeBootstrap(s.token, scMAC(key, s.token))
+	if err != nil || creds.Cookie != s.id || creds.Proof != s.proof {
+		t.Fatalf("legit consume after rejected attempt: %+v %v", creds, err)
 	}
 }
 
@@ -66,6 +66,7 @@ func TestValidateRequest_ExpiredSessionRejectsValidCookie(t *testing.T) {
 	}
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.AddCookie(&http.Cookie{Name: CookieName(), Value: s.id})
+	r.Header.Set(ProofHeader, s.proof)
 	if err := s.ValidateRequest(r); err != nil {
 		t.Fatalf("fresh session: %v", err)
 	}

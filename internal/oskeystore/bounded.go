@@ -3,7 +3,13 @@ package oskeystore
 import (
 	"context"
 	"slices"
+	"sync/atomic"
 )
+
+// stuck counts the calls bounded gave up on that are still inside the platform. On macOS such a call, waiting on a
+// keychain dialog, holds locks of the Security framework that every other keychain call of the process takes, so
+// a new call would wait behind it without end. While any call is stuck a new one fails at once with ErrBusy.
+var stuck atomic.Int32
 
 // bounded runs a platform call that cannot be cancelled (it may sit on a prompt) and
 // returns when it finishes or ctx ends. A result that arrives after ctx ended goes to discard.
@@ -16,6 +22,9 @@ func boundedStart[T any](ctx context.Context, call func() (T, error), discard fu
 	var none T
 	if err := ctx.Err(); err != nil {
 		return none, err
+	}
+	if stuck.Load() > 0 {
+		return none, ErrBusy
 	}
 	type result struct {
 		v   T
@@ -33,7 +42,12 @@ func boundedStart[T any](ctx context.Context, call func() (T, error), discard fu
 	case r := <-done:
 		return r.v, r.err
 	case <-ctx.Done():
-		go func() { discard((<-done).v) }()
+		stuck.Add(1)
+		go func() {
+			r := <-done
+			stuck.Add(-1)
+			discard(r.v)
+		}()
 		return none, ctx.Err()
 	}
 }

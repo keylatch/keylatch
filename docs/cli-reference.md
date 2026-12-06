@@ -1755,8 +1755,8 @@ why and finishes in in-user mode.
 
 A secret for --connect comes from --from-env (the provider's own environment
 variable, such as OPENAI_API_KEY) or --stdin-field <name>=@- with the key piped
-in on standard input. --stdin-field <name>=<value> also works, but the value is
-then visible to other processes on the machine, and setup warns about it.
+in on standard input. A value written on the command line is refused, since
+other processes on the machine can read it.
 
 Exit codes:
   0  success
@@ -1779,7 +1779,7 @@ Exit codes:
 | `--non-interactive` |  | fail instead of prompting when required fields are missing |
 | `--organization-id` |  | Bitwarden organization ID |
 | `--server` |  | Bitwarden server URL for a self-hosted or Vaultwarden server (https only) |
-| `--stdin-field` |  | supply a field as &lt;name&gt;=@- (the value is read from standard input) or &lt;name&gt;=&lt;value&gt; (visible to other processes) |
+| `--stdin-field` |  | supply a field as &lt;name&gt;=@-; the value is read from standard input |
 | `--vault` |  | vault to keep keys in: keychain, 1password or bitwarden |
 | `--yes` |  | accept the default of every prompt and never ask |
 
@@ -1992,9 +1992,10 @@ Start a local HTTP server that serves the keylatch browser UI.
 The server binds only to 127.0.0.1 by default. A one-time bootstrap URL is
 opened in the browser through a short-lived private page, so it never appears
 on a command line, and is shown when stdout is a terminal; opening
-it exchanges the token for a session cookie and redirects to the main UI.
-The default scope is read; any wider scope needs a human to approve at a
-terminal.
+it exchanges the token for a session cookie and a session proof that only that
+browser tab holds, then opens the main UI. A tab opened by hand has no proof:
+run keylatch ui again to sign in. The default scope is read; any wider scope
+needs a human to approve at a terminal.
 
 Container reachability: --listen (or KEYLATCH_UI_LISTEN) selects a
 non-loopback bind address, e.g. for Docker port-forwarding. The UI serves

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -234,9 +235,10 @@ func (s *Server) registerRoutes() {
 	// Metrics carry request and token counts; they need the session like every other data route.
 	s.mux.HandleFunc("/metrics", s.requireSession(s.Metrics.ServeHTTP))
 
-	// Bootstrap exchange: one-time token → HttpOnly cookie + 303 redirect.
+	// Bootstrap exchange: one-time token → HttpOnly cookie, and the session proof in the response body.
 	// rate-limited to 5 failed attempts per IP before 429.
 	s.mux.HandleFunc("/__bootstrap", withBootstrapRateLimit(defaultRateLimiter, s.handleBootstrap))
+	s.mux.HandleFunc("/__bootstrap.js", s.handleBootstrapScript)
 
 	// CSRF token endpoint (GET): issues a fresh CSRF token cookie.
 	// rate-limited alongside bootstrap to prevent token enumeration.
@@ -405,13 +407,12 @@ func requireMinting(scope UISessionScope, next http.Handler) http.Handler {
 	})
 }
 
-// handleBootstrap exchanges the one-time bootstrap token for a session cookie.
-// after the 303 redirect the token is consumed and never appears in
-// any subsequent URL.
+// handleBootstrap exchanges the one-time bootstrap token for a session cookie
+// and the session proof. The token is consumed and never appears in any later URL.
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	var cookieVal string
+	var creds session.Credentials
 	var err error
 	switch r.Method {
 	case http.MethodGet:
@@ -420,7 +421,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "<!doctype html><html><head><title>Keylatch</title></head><body><p>Connecting to Keylatch…</p></body></html>")
 			return
 		}
-		cookieVal, err = s.session.ConsumeBootstrap(r.URL.Query().Get("b"), r.URL.Query().Get("mac"))
+		creds, err = s.session.ConsumeBootstrap(r.URL.Query().Get("b"), r.URL.Query().Get("mac"))
 	case http.MethodPost:
 		var body struct {
 			Token string `json:"token"`
@@ -436,7 +437,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid bootstrap request", http.StatusBadRequest)
 			return
 		}
-		cookieVal, err = s.session.ConsumeDesktopBootstrap(body.Token)
+		creds, err = s.session.ConsumeDesktopBootstrap(body.Token)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -447,7 +448,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Issue session cookie.
-	s.session.SetCookie(w, r, cookieVal)
+	s.session.SetCookie(w, r, creds.Cookie)
 
 	// Issue CSRF token cookie.
 	csrfToken, err := csrf.IssueToken()
@@ -456,13 +457,49 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	csrf.SetCookie(w, r, csrfToken)
+
+	// The proof goes only into this response body. The page keeps it in
+	// sessionStorage, so it never rides in a cookie, a URL or a referrer.
 	if r.Method == http.MethodPost {
-		w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"proof": creds.Proof})
 		return
 	}
+	// The page stores the proof and replaces itself with /, so the consumed
+	// bootstrap URL leaves the history and the token appears in no later URL.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="keylatch-proof" content="`+
+		html.EscapeString(creds.Proof)+`"><title>Keylatch</title><script src="/__bootstrap.js"></script></head>`+
+		`<body><p>Connecting to Keylatch…</p></body></html>`)
+}
 
-	// 303 redirect to / — token no longer in any URL.
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+// bootstrapScript moves the proof from the bootstrap page into sessionStorage,
+// then opens the app. It is a file rather than inline script so the strict CSP holds.
+const bootstrapScript = `(function () {
+  var meta = document.querySelector('meta[name="keylatch-proof"]');
+  if (!meta || !meta.content) return;
+  try {
+    sessionStorage.setItem('keylatch.proof', meta.content);
+  } catch (e) {
+    document.addEventListener('DOMContentLoaded', function () {
+      document.body.textContent = 'This browser does not allow Keylatch to keep its session. Allow site storage for this address, then run keylatch ui again.';
+    });
+    return;
+  } finally {
+    meta.parentNode.removeChild(meta);
+  }
+  window.location.replace('/');
+})();
+`
+
+// handleBootstrapScript serves bootstrapScript. It carries no secret.
+func (s *Server) handleBootstrapScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	_, _ = io.WriteString(w, bootstrapScript)
 }
 
 // handleCSRF issues a new CSRF token.
@@ -481,13 +518,19 @@ func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"csrf": token})
 }
 
-// requireSession wraps a handler to enforce session cookie validation.
+// maxRequestBody bounds every request body a signed-in route reads. Handlers
+// that expect a small body set a tighter limit of their own.
+const maxRequestBody = 1 << 20
+
+// requireSession wraps a handler to enforce the session cookie and proof, and
+// bounds the request body it may read.
 func (s *Server) requireSession(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := s.session.ValidateRequest(r); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		h(w, r)
 	}
 }

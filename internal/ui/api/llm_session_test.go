@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/ui"
+	"github.com/keylatch/keylatch/internal/ui/session"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,10 +39,11 @@ func TestLLMSession_WriteEndpointsReturn404(t *testing.T) {
 	bootReq := httptest.NewRequest(http.MethodGet, bootstrapPath, nil)
 	bootRec := httptest.NewRecorder()
 	srv.TestServeHTTP(bootRec, bootReq)
-	require.Equal(t, http.StatusSeeOther, bootRec.Code)
+	require.Equal(t, http.StatusOK, bootRec.Code)
 
 	sessionCookie := findCookieByName(bootRec, "kl_session")
 	require.NotNil(t, sessionCookie)
+	proof := bootstrapProof(t, bootRec)
 
 	tests := []struct {
 		method string
@@ -57,6 +59,7 @@ func TestLLMSession_WriteEndpointsReturn404(t *testing.T) {
 			t.Parallel()
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 			req.AddCookie(sessionCookie)
+			req.Header.Set(session.ProofHeader, proof)
 			rec := httptest.NewRecorder()
 			srv.TestServeHTTP(rec, req)
 			assert.Equal(t, http.StatusNotFound, rec.Code,

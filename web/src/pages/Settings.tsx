@@ -184,7 +184,8 @@ export function Settings() {
     setBackendSwitching(true)
     setSaving()
     try {
-      await api.put('/api/backend', { backend: target })
+      // The server refuses to replace a configured backend unless the request names it, and asks for approval at the system prompt.
+      await api.put('/api/backend', activeBackend ? { backend: target, replace: activeBackend } : { backend: target })
       setActiveBackend(target)
       setBackendDone(backends.find((b) => b.name === target)?.display_name ?? target)
       setSaved()

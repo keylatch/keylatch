@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -138,6 +139,26 @@ func TestBootstrap_PassphraseWhenNoKeyringButATerminal(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, asked)
+}
+
+// A keychain item that could be written but neither read back nor removed is named in a warning when setup falls
+// back to a passphrase, so the user knows which item to delete.
+func TestBootstrap_PassphraseFallbackNamesAnItemLeftInTheKeyring(t *testing.T) {
+	env := makeEnv(t.TempDir(), nil)
+	store := testutil.NewMemoryIdentityStore()
+	store.LoadErr = context.DeadlineExceeded
+	store.DeleteErr = testutil.ErrKeyringLocked
+
+	plan, err := bootstrap.Run(context.Background(), bootstrap.Options{Backend: "file",
+		Env: env, IdentityStore: store,
+		Passphrase: func() ([]byte, error) { return []byte("a long enough passphrase"), nil },
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, store.Len())
+	assert.True(t, slices.ContainsFunc(plan.Warnings, func(w string) bool {
+		return strings.Contains(w, "an unused vault identity item is left") && strings.Contains(w, "delete the memory item of account vault-")
+	}), "warnings: %q", plan.Warnings)
+	openPassphraseKeyring(t, env, "a long enough passphrase")
 }
 
 func TestBootstrap_PassphraseModeIsExplicit(t *testing.T) {

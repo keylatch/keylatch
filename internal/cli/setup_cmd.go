@@ -278,8 +278,8 @@ why and finishes in in-user mode.
 
 A secret for --connect comes from --from-env (the provider's own environment
 variable, such as OPENAI_API_KEY) or --stdin-field <name>=@- with the key piped
-in on standard input. --stdin-field <name>=<value> also works, but the value is
-then visible to other processes on the machine, and setup warns about it.
+in on standard input. A value written on the command line is refused, since
+other processes on the machine can read it.
 
 Exit codes:
   0  success
@@ -297,7 +297,7 @@ Exit codes:
 	cmd.PreRunE = validateSetupBrokerFlag
 	cmd.Flags().Bool("non-interactive", false, "fail instead of prompting when required fields are missing")
 	cmd.Flags().Bool("from-env", false, "read the key from the provider's own environment variable (for example OPENAI_API_KEY)")
-	cmd.Flags().StringArray("stdin-field", nil, "supply a field as <name>=@- (the value is read from standard input) or <name>=<value> (visible to other processes)")
+	cmd.Flags().StringArray("stdin-field", nil, "supply a field as <name>=@-; the value is read from standard input")
 	cmd.Flags().Bool("advanced", false, "also name the vaults that setup vault can set up")
 	cmd.Flags().Bool("no-daemon-start", false, "skip gateway start (useful in CI or restricted environments)")
 	cmd.Flags().String("config", "", "path to keylatch.yaml config file")
@@ -375,8 +375,17 @@ func checkSetupFlags(c *cobra.Command, o setupOpts) error {
 	if len(mapping) > 0 && org == "" {
 		return bad("--namespace <namespace>=<collection> needs --organization-id")
 	}
-	if _, err := ResolveStdinFields(o.stdinFields); err != nil {
+	fields, err := ResolveStdinFields(o.stdinFields)
+	if err != nil {
 		return bad("%v", err)
+	}
+	// A value on the command line is already visible to other processes, so it is
+	// refused before anything runs rather than used. Neither the name nor the
+	// value is echoed: either may be a pasted key.
+	for i, kv := range o.stdinFields {
+		if fields[kv[:strings.IndexByte(kv, '=')]] != stdinValue {
+			return bad("--stdin-field #%d gives the key on the command line, where other processes on this machine can read it; pipe it in with --stdin-field <name>=@- or use --from-env", i+1)
+		}
 	}
 	return nil
 }
@@ -582,6 +591,9 @@ func applySetupOptions(c *cobra.Command, selectedBackend, server, orgID, namespa
 	}
 	return nil
 }
+
+// stdinValue is the only --stdin-field value setup accepts: read the field from standard input.
+const stdinValue = "@-"
 
 // ResolveStdinFields parses --stdin-field key=value flags into a map.
 // Fields must be in "key=value" form; malformed entries are returned as errors.

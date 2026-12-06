@@ -11,6 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// signedRequest is a request carrying creds the way the app sends them.
+func signedRequest(creds Credentials) *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/api/approvals", nil)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: creds.Cookie})
+	req.Header.Set(ProofHeader, creds.Proof)
+	return req
+}
+
 func TestDesktopBootstrapIsSingleUseAndSessionBound(t *testing.T) {
 	s, err := New(make([]byte, 32))
 	require.NoError(t, err)
@@ -26,21 +34,19 @@ func TestDesktopBootstrapIsSingleUseAndSessionBound(t *testing.T) {
 	require.Error(t, s.ValidateRequest(req))
 
 	var wg sync.WaitGroup
-	results := make(chan string, 8)
+	results := make(chan Credentials, 8)
 	for range 8 {
 		wg.Go(func() {
-			cookie, err := s.ConsumeDesktopBootstrap(token)
+			creds, err := s.ConsumeDesktopBootstrap(token)
 			if err == nil {
-				results <- cookie
+				results <- creds
 			}
 		})
 	}
 	wg.Wait()
 	close(results)
 	require.Len(t, results, 1)
-	req = httptest.NewRequest(http.MethodGet, "/api/approvals", nil)
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: <-results})
-	require.NoError(t, s.ValidateRequest(req))
+	require.NoError(t, s.ValidateRequest(signedRequest(<-results)))
 }
 
 func TestDesktopBootstrapExpiresAndLimitsOutstandingTokens(t *testing.T) {
@@ -69,9 +75,9 @@ func TestDesktopRenewalRevokesOldCredentialsWithoutRevivingHTTPBootstrap(t *test
 	oldDesktop, _, err := s.MintBootstrapToken()
 	require.NoError(t, err)
 	oldCookie := s.id
+	old := Credentials{Cookie: s.id, Proof: s.proof}
 	s.expiresAt = time.Now().Add(-time.Second)
-	req := httptest.NewRequest(http.MethodGet, "/api/approvals", nil)
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: oldCookie})
+	req := signedRequest(old)
 	require.ErrorIs(t, s.ValidateRequest(req), ErrTokenExpired)
 	_, err = s.ConsumeBootstrap(oldToken, oldMAC)
 	require.ErrorIs(t, err, ErrTokenExpired)
@@ -79,6 +85,7 @@ func TestDesktopRenewalRevokesOldCredentialsWithoutRevivingHTTPBootstrap(t *test
 	token, _, err := s.MintBootstrapToken()
 	require.NoError(t, err)
 	require.NotEqual(t, oldCookie, s.id)
+	require.NotEqual(t, old.Proof, s.proof)
 	require.ErrorIs(t, s.ValidateRequest(req), ErrUnknownSession)
 	_, err = s.ConsumeDesktopBootstrap(oldDesktop)
 	require.ErrorIs(t, err, ErrUnknownSession)
@@ -86,9 +93,9 @@ func TestDesktopRenewalRevokesOldCredentialsWithoutRevivingHTTPBootstrap(t *test
 	require.ErrorIs(t, err, ErrTokenConsumed)
 	cookie, err := s.ConsumeDesktopBootstrap(token)
 	require.NoError(t, err)
-	req = httptest.NewRequest(http.MethodGet, "/api/approvals", nil)
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
-	require.NoError(t, s.ValidateRequest(req))
+	require.NoError(t, s.ValidateRequest(signedRequest(cookie)))
+	stale := signedRequest(Credentials{Cookie: cookie.Cookie, Proof: old.Proof})
+	require.ErrorIs(t, s.ValidateRequest(stale), ErrMissingProof)
 	second, _, err := s.MintBootstrapToken()
 	require.NoError(t, err)
 	secondCookie, err := s.ConsumeDesktopBootstrap(second)
@@ -120,7 +127,7 @@ func TestConcurrentDesktopRenewalsKeepOneSession(t *testing.T) {
 	require.NoError(t, err)
 	s.expiresAt = time.Now().Add(-time.Second)
 	var wg sync.WaitGroup
-	cookies := make(chan string, 8)
+	cookies := make(chan Credentials, 8)
 	for range 8 {
 		wg.Go(func() {
 			token, _, mintErr := s.MintBootstrapToken()
@@ -139,7 +146,7 @@ func TestConcurrentDesktopRenewalsKeepOneSession(t *testing.T) {
 	wg.Wait()
 	close(cookies)
 	require.Len(t, cookies, 8)
-	for cookie := range cookies {
-		require.Equal(t, s.id, cookie)
+	for creds := range cookies {
+		require.Equal(t, Credentials{Cookie: s.id, Proof: s.proof}, creds)
 	}
 }

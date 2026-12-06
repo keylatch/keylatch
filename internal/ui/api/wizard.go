@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -443,6 +444,13 @@ func storeConnection(ctx context.Context, store connections.Store, provider stri
 	return connectionStored, nil
 }
 
+// maxAgentSetupBody bounds a POST /v1/agent/setup body, which names one agent.
+const maxAgentSetupBody = 4 << 10
+
+// agentName is what an agent name may hold. The name is written into a shell
+// snippet the person copies, so it cannot carry a newline or shell syntax.
+var agentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$`)
+
 // AgentSetupHandler handles POST /v1/agent/setup.
 func (h *WizardHandlers) AgentSetupHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -453,7 +461,7 @@ func (h *WizardHandlers) AgentSetupHandler(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Agent string `json:"agent"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAgentSetupBody)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -461,6 +469,13 @@ func (h *WizardHandlers) AgentSetupHandler(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, map[string]interface{}{
 			"ok":    false,
 			"error": "agent field is required",
+		})
+		return
+	}
+	if !agentName.MatchString(req.Agent) {
+		writeJSON(w, map[string]interface{}{
+			"ok":    false,
+			"error": "agent name must be up to 64 letters, digits, spaces or . _ ( ) -",
 		})
 		return
 	}

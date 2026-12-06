@@ -48,12 +48,11 @@ func TestBootstrapTokenNeverInURLAfterExchange(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()
 	srv.TestServeHTTP(rec, req)
-	require.Equal(t, http.StatusSeeOther, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
 
-	// the Location header must NOT contain the bootstrap token.
-	location := rec.Header().Get("Location")
-	assert.NotContains(t, location, token,
-		"bootstrap token must not appear in redirect Location URL")
+	// The exchange must not send the browser to another URL.
+	assert.Empty(t, rec.Header().Get("Location"),
+		"the bootstrap exchange must not redirect")
 
 	// The cookie values must not contain the bootstrap token.
 	for _, c := range rec.Result().Cookies() {
@@ -89,7 +88,7 @@ func TestSecondBootstrapAttemptRejected(t *testing.T) {
 	req1 := httptest.NewRequest(http.MethodGet, path, nil)
 	rec1 := httptest.NewRecorder()
 	srv.TestServeHTTP(rec1, req1)
-	assert.Equal(t, http.StatusSeeOther, rec1.Code)
+	assert.Equal(t, http.StatusOK, rec1.Code)
 
 	// Second exchange: must be rejected.
 	req2 := httptest.NewRequest(http.MethodGet, path, nil)

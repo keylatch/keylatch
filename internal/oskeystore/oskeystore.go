@@ -31,6 +31,8 @@ var (
 	ErrChanged = errors.New("oskeystore: item changed since it was read")
 	// ErrLegacyKept: the value moved and was verified, but the old item could not be deleted.
 	ErrLegacyKept = errors.New("oskeystore: moved, but the old item could not be removed")
+	// ErrBusy: an earlier keychain request of this process timed out and is still waiting, usually on a dialog.
+	ErrBusy = errors.New("oskeystore: an earlier keychain request of this process is still waiting on a dialog; answer or cancel that dialog")
 )
 
 const (

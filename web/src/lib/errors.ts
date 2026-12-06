@@ -96,7 +96,7 @@ const COPY: Record<ErrorKind, { title: string; message: string; retryable: boole
   unauthorized: {
     title: 'Session expired',
     message:
-      'Your session has expired, or you are not signed in. Open Keylatch again to start a new session.',
+      'Your session has expired, or you are not signed in. A tab you open by hand is not signed in. Open Keylatch again, or run keylatch ui, to start a new session.',
     retryable: false,
   },
   forbidden: {
