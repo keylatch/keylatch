@@ -336,7 +336,7 @@ func TestSystemctlInspector(t *testing.T) {
 	in := systemctlInspector{
 		run: func(_ context.Context, args ...string) ([]byte, error) {
 			seen = args
-			return []byte("Transient=no\nFragmentPath=/etc/app.service\nDropInPaths=/etc/app.service.d/o.conf\nExecStart={ path=/bin/app ; argv[]=/bin/app }\n"), nil
+			return []byte("Transient=no\nFragmentPath=/etc/app.service\nDropInPaths=/etc/app.service.d/o.conf\nExecStart={ path=/bin/app ; argv[]=/bin/app ; ignore_errors=no }\n"), nil
 		},
 		readFile: func(p string) ([]byte, error) {
 			if b, ok := files[p]; ok {
@@ -661,7 +661,7 @@ func TestSystemctlInspectorFailsClosedOnACommandItCannotRead(t *testing.T) {
 	}
 	_, err := in.Inspect(context.Background(), "system", 1000, "app.service")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no program path")
+	assert.Contains(t, err.Error(), "could not be read")
 
 	in.run = showReply("ExecStart=", "ExecStartPre=garbage")
 	_, err = in.Inspect(context.Background(), "system", 1000, "app.service")
@@ -672,7 +672,7 @@ func TestSystemctlInspectorRefusesAUnitWithAFileSystemOfItsOwn(t *testing.T) {
 	prog := fileOf(t, "x")
 	for _, set := range []string{"RootDirectory=/srv/jail", "RootImage=/var/img.raw", "MountImages=/a.img:/mnt", "PrivateMounts=yes"} {
 		in := systemctlInspector{
-			run:      showReply("ExecStart={ path="+prog+" ; argv[]="+prog+" }", set),
+			run:      showReply("ExecStart={ path="+prog+" ; argv[]="+prog+" ; ignore_errors=no }", set),
 			readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
 		}
 		_, err := in.Inspect(context.Background(), "system", 1000, "app.service")
@@ -703,5 +703,91 @@ func TestHashProgramStreamsAndRefusesWhatIsNotARegularFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, hex.EncodeToString(sha256Of("program v1")), sum)
 	_, err = hashProgram(filepath.Dir(p))
+	require.Error(t, err)
+}
+
+func withClosed(t *testing.T, closed func(string) bool) {
+	t.Helper()
+	old := programsClosed
+	programsClosed = closed
+	t.Cleanup(func() { programsClosed = old })
+}
+
+func execLine(path, argv string, ignore bool) string {
+	flag := "no"
+	if ignore {
+		flag = "yes"
+	}
+	return "{ path=" + path + " ; argv[]=" + argv + " ; ignore_errors=" + flag + " ; start_time=[n/a] ; pid=0 ; status=0/0 }"
+}
+
+func inspectWith(t *testing.T, lines ...string) (UnitInfo, error) {
+	t.Helper()
+	return systemctlInspector{run: showReply(lines...), readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil }}.Inspect(context.Background(), "system", 1000, "app.service")
+}
+
+func TestOnlyProgramsAUserCouldReplaceArePinnedAroundExecStart(t *testing.T) {
+	start, system, userScript, hook := fileOf(t, "start"), fileOf(t, "sh"), fileOf(t, "pre"), fileOf(t, "post")
+	withClosed(t, func(p string) bool { return p == system })
+	info, err := inspectWith(t,
+		"ExecStart="+execLine(start, start, false),
+		"ExecStartPre="+execLine(system, system+" -c true", false)+" "+execLine(userScript, userScript, false),
+		"ExecStop="+execLine(system, system+" -c true", false),
+		"ExecStartPost="+execLine(hook, hook, false),
+	)
+	require.NoError(t, err)
+	var got []string
+	for _, p := range info.Programs {
+		got = append(got, p.Path)
+	}
+	assert.ElementsMatch(t, []string{start, userScript, hook}, got, "the system shell is not pinned, so a package upgrade does not deny the secret")
+}
+
+func TestEveryExecStartProgramIsPinnedEvenInASystemDirectory(t *testing.T) {
+	a, b := fileOf(t, "a"), fileOf(t, "b")
+	withClosed(t, func(string) bool { return true })
+	info, err := inspectWith(t, "ExecStart="+execLine(a, a, false)+" "+execLine(b, b, false))
+	require.NoError(t, err)
+	assert.Len(t, info.Programs, 2)
+	assert.Equal(t, a, info.BinaryPath)
+}
+
+func TestACommandWithAMinusWhoseProgramIsMissingIsSkipped(t *testing.T) {
+	start, gone := fileOf(t, "start"), filepath.Join(t.TempDir(), "absent")
+	withClosed(t, func(string) bool { return false })
+	info, err := inspectWith(t, "ExecStart="+execLine(start, start, false), "ExecStartPre="+execLine(gone, gone, true))
+	require.NoError(t, err)
+	require.Len(t, info.Programs, 1)
+
+	_, err = inspectWith(t, "ExecStart="+execLine(start, start, false), "ExecStartPre="+execLine(gone, gone, false))
+	require.Error(t, err, "a program that must run and is missing is not enrolled")
+}
+
+func TestAnArgumentCannotAddAProgramToThePins(t *testing.T) {
+	start, bogus := fileOf(t, "start"), fileOf(t, "bogus")
+	withClosed(t, func(string) bool { return false })
+	argv := start + " --opt } { path=" + bogus + " ; argv[]=x ; ignore_errors=no } path=" + bogus
+	info, err := inspectWith(t, "ExecStart="+execLine(start, argv, false))
+	require.NoError(t, err)
+	require.Len(t, info.Programs, 1)
+	assert.Equal(t, start, info.Programs[0].Path)
+	assert.Contains(t, info.ExecStart, "--opt")
+
+	cmds, ok := parseExecCommands(execLine("/a", "/a } x", false) + " " + execLine("/b", "/b", true))
+	require.True(t, ok)
+	require.Len(t, cmds, 2)
+	assert.Equal(t, "/a } x", cmds[0].Argv)
+	assert.True(t, cmds[1].IgnoreErrors)
+	_, ok = parseExecCommands("{ path=/a }")
+	assert.False(t, ok)
+}
+
+func TestAUnitWithoutAnExecStartProgramIsNotEnrolled(t *testing.T) {
+	pre := fileOf(t, "pre")
+	withClosed(t, func(string) bool { return false })
+	_, err := inspectWith(t, "ExecStart=", "ExecStartPre="+execLine(pre, pre, false))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no ExecStart program")
+	_, err = inspectWith(t)
 	require.Error(t, err)
 }

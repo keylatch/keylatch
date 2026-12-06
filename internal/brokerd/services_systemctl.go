@@ -64,33 +64,63 @@ var execProperties = []string{"ExecStart", "ExecStartPre", "ExecStartPost", "Exe
 // broker cannot see, so what it pins is not what the unit runs.
 var namespaceProperties = []string{"RootDirectory", "RootImage", "MountImages"}
 
-// execCommands returns the commands of one Exec property, each as its path and
-// argument vector only. The rest of a command's description (start and exit time,
-// pid, status) changes whenever the unit restarts and is not part of what the unit
-// is.
-func execCommands(value string) (paths, normalized []string) {
-	for rest := value; ; {
-		_, after, ok := strings.Cut(rest, "path=")
-		if !ok {
-			return paths, normalized
-		}
-		path, tail, _ := strings.Cut(after, " ;")
-		path = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(path), "}"))
-		argv := ""
-		if _, a, ok := strings.Cut(tail, "argv[]="); ok {
-			argv, _, _ = strings.Cut(a, " ;")
-			argv = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(argv), "}"))
-		}
-		paths = append(paths, path)
-		normalized = append(normalized, "{ path="+path+" ; argv[]="+argv+" }")
-		// The next command, if the property holds more than one, starts after this one's end.
-		if end := strings.Index(after, "}"); end >= 0 {
-			rest = after[end:]
-		} else {
-			return paths, normalized
-		}
-	}
+// execCommand is one command of an Exec property as the manager describes it.
+type execCommand struct {
+	Path, Argv string
+	// IgnoreErrors is a command written with a leading "-": it may fail, and its
+	// program may be missing.
+	IgnoreErrors bool
 }
+
+// parseExecCommands reads the commands of one Exec property, "{ path=P ; argv[]=A
+// ; ignore_errors=no ; start_time=... ; status=0/0 }", several of which may follow
+// one another. A command starts only where one can: at the beginning or right
+// after the end of the one before, so a "}" or a "path=" inside an argument is
+// part of the argument and never starts a command. ok is false when the value is
+// not made of commands in that form.
+func parseExecCommands(value string) (cmds []execCommand, ok bool) {
+	const (
+		start    = "{ path="
+		argvTag  = " ; argv[]="
+		ignore   = " ; ignore_errors="
+		nextCmd  = " } { path="
+		endOfVal = " }"
+	)
+	value = strings.TrimSpace(value)
+	for value != "" {
+		rest, found := strings.CutPrefix(value, start)
+		if !found {
+			return nil, false
+		}
+		path, rest, found := strings.Cut(rest, argvTag)
+		if !found || path == "" || strings.Contains(path, " ; ") {
+			return nil, false
+		}
+		argv, rest, found := strings.Cut(rest, ignore)
+		if !found {
+			return nil, false
+		}
+		// What follows runs to the end of this command: the start of the next one,
+		// or the end of the value.
+		var tail string
+		if i := strings.Index(rest, nextCmd); i >= 0 {
+			tail, value = rest[:i], "{ path="+rest[i+len(nextCmd):]
+		} else if body, ok := strings.CutSuffix(strings.TrimRight(rest, " "), endOfVal); ok {
+			tail, value = body, ""
+		} else {
+			return nil, false
+		}
+		flag, _, _ := strings.Cut(tail, " ;")
+		cmds = append(cmds, execCommand{Path: path, Argv: argv, IgnoreErrors: strings.TrimSpace(flag) == "yes"})
+	}
+	return cmds, len(cmds) > 0
+}
+
+// programsClosed is the check that a program, and every directory above it, belongs
+// to root and cannot be written by a group or others: such a program is replaced by
+// a package and by nobody else, so it is not pinned for the commands around the main
+// one; a routine package upgrade would otherwise keep a service from its secret.
+var programsClosed = func(path string) bool { return verifyRootClosed(path, "/") == nil }
 
 func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uint32, unit string) (UnitInfo, error) {
 	run, read := s.run, s.readFile
@@ -117,8 +147,7 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 	var info UnitInfo
 	seen := false
 	var (
-		mainPaths, allPaths []string
-		mainCommands        []string
+		mainCmds, otherCmds []execCommand
 		isolated            []string
 	)
 	for _, line := range strings.Split(string(out), "\n") {
@@ -142,14 +171,15 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 				isolated = append(isolated, k+"="+v)
 			}
 		case slices.Contains(execProperties, k):
-			paths, normalized := execCommands(v)
-			if strings.TrimSpace(v) != "" && len(paths) == 0 {
+			cmds, ok := parseExecCommands(v)
+			if strings.TrimSpace(v) != "" && !ok {
 				// A command the inspector cannot read is not pinned: fail closed.
-				return UnitInfo{}, fmt.Errorf("%s: %s is set, but no program path could be read from it: %q", unit, k, v)
+				return UnitInfo{}, fmt.Errorf("%s: %s is set, but its commands could not be read: %q", unit, k, v)
 			}
-			allPaths = append(allPaths, paths...)
 			if k == "ExecStart" {
-				mainPaths, mainCommands = paths, normalized
+				mainCmds = append(mainCmds, cmds...)
+			} else {
+				otherCmds = append(otherCmds, cmds...)
 			}
 		}
 	}
@@ -161,7 +191,11 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 	}
 	// Only the program and its arguments are the unit's ExecStart; the rest of the
 	// manager's description of a running command changes with every restart.
-	info.ExecStart = strings.Join(mainCommands, " ")
+	var normalized []string
+	for _, c := range mainCmds {
+		normalized = append(normalized, "{ path="+c.Path+" ; argv[]="+c.Argv+" }")
+	}
+	info.ExecStart = strings.Join(normalized, " ")
 	h := sha256.New()
 	for _, p := range append([]string{info.FragmentPath}, info.DropIns...) {
 		if p == "" {
@@ -174,27 +208,58 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 		fmt.Fprintf(h, "%d:%s%d:", len(p), p, len(body))
 		h.Write(body)
 	}
-	// Every program the unit runs is pinned too: a unit file that is unchanged runs
-	// whatever is at those paths, and the files can be replaced.
-	slices.Sort(allPaths)
-	allPaths = slices.Compact(allPaths)
-	for _, prog := range allPaths {
-		if !filepath.IsAbs(prog) {
-			return UnitInfo{}, fmt.Errorf("%s runs %q, which is not an absolute path", unit, prog)
-		}
-		sum, err := hash(prog)
-		if err != nil {
-			return UnitInfo{}, fmt.Errorf("read the program %s runs (%s): %w", unit, prog, err)
-		}
-		info.Programs = append(info.Programs, ProgramPin{Path: prog, SHA256: sum})
-		fmt.Fprintf(h, "%d:%s%d:%s", len(prog), prog, len(sum), sum)
+	// Every program of ExecStart is pinned, all of its lines. The commands around
+	// it (ExecStartPre and the rest) are pinned only when a user could replace
+	// them: a program of root's in a directory only root writes changes with a
+	// package, and the unit file already says which it is.
+	type pending struct {
+		path string
+		must bool
 	}
-	if len(mainPaths) > 0 {
+	var want []pending
+	for _, c := range mainCmds {
+		want = append(want, pending{c.Path, !c.IgnoreErrors})
+	}
+	for _, c := range otherCmds {
+		if programsClosed(c.Path) {
+			continue
+		}
+		want = append(want, pending{c.Path, !c.IgnoreErrors})
+	}
+	seenPath := map[string]bool{}
+	for _, w := range want {
+		if seenPath[w.path] {
+			continue
+		}
+		seenPath[w.path] = true
+		if !filepath.IsAbs(w.path) {
+			return UnitInfo{}, fmt.Errorf("%s runs %q, which is not an absolute path", unit, w.path)
+		}
+		if !w.must {
+			if _, err := os.Lstat(w.path); errors.Is(err, os.ErrNotExist) {
+				continue // a command written with a leading "-" whose program is not there
+			}
+		}
+		sum, err := hash(w.path)
+		if err != nil {
+			return UnitInfo{}, fmt.Errorf("read the program %s runs (%s): %w", unit, w.path, err)
+		}
+		info.Programs = append(info.Programs, ProgramPin{Path: w.path, SHA256: sum})
+	}
+	slices.SortFunc(info.Programs, func(a, b ProgramPin) int { return strings.Compare(a.Path, b.Path) })
+	for _, pin := range info.Programs {
+		fmt.Fprintf(h, "%d:%s%d:%s", len(pin.Path), pin.Path, len(pin.SHA256), pin.SHA256)
+	}
+	// A unit must run a program that can be pinned: with none, nothing is pinned.
+	for _, c := range mainCmds {
 		for _, pin := range info.Programs {
-			if pin.Path == mainPaths[0] {
+			if pin.Path == c.Path && info.BinaryPath == "" {
 				info.BinaryPath, info.BinarySHA256 = pin.Path, pin.SHA256
 			}
 		}
+	}
+	if info.BinaryPath == "" {
+		return UnitInfo{}, fmt.Errorf("%s has no ExecStart program that could be pinned, so it cannot be enrolled", unit)
 	}
 	info.SHA256 = hex.EncodeToString(h.Sum(nil))
 	return info, nil
