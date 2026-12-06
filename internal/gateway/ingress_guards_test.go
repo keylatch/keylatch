@@ -223,10 +223,13 @@ func TestSSRFGate_RefusesTransitionAndReservedRanges(t *testing.T) {
 		// The same transition ranges carrying a public address.
 		{"64:ff9b::808:808", false}, {"64:ff9b:1:808::808:0", false}, {"2002:808:808::1", false},
 		{"2001:0:4136:e378:8000:63bf:f7f7:f7f7", false},
-		// IETF protocol assignments, benchmarking and reserved IPv4.
-		{"192.0.0.1", true}, {"192.0.0.255", true}, {"198.18.0.1", true}, {"198.19.255.254", true},
+		// IETF protocol assignments and reserved IPv4.
+		{"192.0.0.1", true}, {"192.0.0.255", true},
 		{"240.0.0.1", true}, {"255.255.255.255", true}, {"::ffff:169.254.169.254", true},
-		{"192.0.1.1", false}, {"198.17.255.255", false}, {"198.20.0.1", false}, {"223.255.255.255", false},
+		{"192.0.1.1", false}, {"223.255.255.255", false},
+		// The benchmarking range, where fake-IP DNS resolvers answer every
+		// name, stays reachable.
+		{"198.18.0.1", false}, {"198.18.0.10", false}, {"198.19.255.254", false},
 		{"2606:4700::1111", false},
 	} {
 		err := g.checkIP(net.ParseIP(tc.ip))

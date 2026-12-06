@@ -96,6 +96,9 @@ func TestTransitionAddressesAreCheckedAgainstTheirIPv4(t *testing.T) {
 		{"fec0::1", true}, {"::a00:1", true}, {"::808:808", true},
 		// Ordinary public IPv6 stays reachable.
 		{"2606:4700::1111", false},
+		// Reserved IPv4 is refused; the benchmarking range, where fake-IP DNS
+		// resolvers answer every name, stays reachable.
+		{"192.0.0.1", true}, {"240.0.0.1", true}, {"198.18.0.10", false}, {"198.19.255.254", false},
 	} {
 		if got := deniedIP(net.ParseIP(tc.addr)); got != tc.denied {
 			t.Errorf("%s: denied=%v, want %v", tc.addr, got, tc.denied)

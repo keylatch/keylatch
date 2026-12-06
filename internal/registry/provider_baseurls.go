@@ -89,9 +89,10 @@ func init() {
 		// IPv6 site-local (deprecated) and IPv4-compatible addresses.
 		"fec0::/10",
 		"::/96",
-		// IETF protocol assignments, benchmarking and reserved IPv4.
+		// IETF protocol assignments and reserved IPv4. The benchmarking range
+		// 198.18.0.0/15 stays reachable: fake-IP DNS resolvers in proxy tools
+		// answer every name from it, and no host serves internal services there.
 		"192.0.0.0/24",
-		"198.18.0.0/15",
 		"240.0.0.0/4",
 	}
 	for _, cidr := range denyRangeStrings {
