@@ -876,14 +876,14 @@ audit_report() {
     printf '%s\n' "$@"
   } >"$f"
 }
-audit_report ok '| A-1 | high | ci | Injection | fixed | Moved to env |' '| A-2 | medium | cli | Argv | accepted | see known-limitations.md |' '| A-3 | low | docs | Typo | routed | |' '| A-4 | info | ci | Note | open | |'
-audit_report open-high '| A-1 | high | ci | Injection | open | |'
-audit_report accepted-high '| A-1 | high | ci | Injection | accepted | known-limitations.md |'
-audit_report critical-routed '| A-1 | critical | ci | Injection | routed | later |'
-audit_report accepted-no-ref '| A-1 | medium | ci | Thing | accepted | we live with it |'
-audit_report fixed-empty '| A-1 | low | ci | Thing | fixed | |'
-audit_report bad-severity '| A-1 | severe | ci | Thing | fixed | done |'
-audit_report bad-status '| A-1 | low | ci | Thing | wontfix | done |'
+audit_report ok '| first | high | ci | Injection | fixed | Moved to env |' '| second | medium | cli | Argv | accepted | see known-limitations.md |' '| third | low | docs | Typo | routed | |' '| fourth | info | ci | Note | open | |'
+audit_report open-high '| first | high | ci | Injection | open | |'
+audit_report accepted-high '| first | high | ci | Injection | accepted | known-limitations.md |'
+audit_report critical-routed '| first | critical | ci | Injection | routed | later |'
+audit_report accepted-no-ref '| first | medium | ci | Thing | accepted | we live with it |'
+audit_report fixed-empty '| first | low | ci | Thing | fixed | |'
+audit_report bad-severity '| first | severe | ci | Thing | fixed | done |'
+audit_report bad-status '| first | low | ci | Thing | wontfix | done |'
 printf '# Audit\n\nNo table here.\n' >"$aud/no-table.md"
 expect pass "audit report that satisfies the gate" bash "$here/check-audit.sh" "$aud/ok.md"
 expect fail "open high finding" bash "$here/check-audit.sh" "$aud/open-high.md"
@@ -895,6 +895,10 @@ expect fail "unknown severity" bash "$here/check-audit.sh" "$aud/bad-severity.md
 expect fail "unknown status" bash "$here/check-audit.sh" "$aud/bad-status.md"
 expect fail "report without a findings table" bash "$here/check-audit.sh" "$aud/no-table.md"
 expect fail "missing report" bash "$here/check-audit.sh" "$aud/absent.md"
+expect pass "lint mode only warns about an open high finding" bash "$here/check-audit.sh" --lint "$aud/open-high.md"
+expect fail "lint mode still rejects an unknown status" bash "$here/check-audit.sh" --lint "$aud/bad-status.md"
+expect fail "lint mode still rejects an accepted finding without a reference" bash "$here/check-audit.sh" --lint "$aud/accepted-no-ref.md"
+expect pass "the repository report has a valid findings table" bash "$here/check-audit.sh" --lint
 if [[ ! -e "$here/audit/0.1.0-audit.md" ]]; then
   expect fail "absent default report is strict" bash "$here/check-audit.sh"
   expect pass "absent default report is skipped when optional" env RELEASE_AUDIT_OPTIONAL=1 bash "$here/check-audit.sh"

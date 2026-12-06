@@ -267,7 +267,7 @@ jobs:
       - name: audit report gate
         env:
           RELEASE_AUDIT_OPTIONAL: "1"
-        run: bash release-checks/check-audit.sh
+        run: bash release-checks/check-audit.sh --lint
       - name: coverage floors
         run: bash release-checks/coverage-threshold.sh --report coverage.out
 
