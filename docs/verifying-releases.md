@@ -35,6 +35,8 @@ winget uninstall Keylatch.Keylatch; winget install Keylatch.Keylatch
 
 A downloaded archive replaces the old binaries directly.
 
+The 0.9 releases are retracted from the Go module, so `go install github.com/keylatch/keylatch/cmd/keylatch@latest` installs 0.1.0 or later. `go list -m -versions github.com/keylatch/keylatch` no longer lists them.
+
 ## Installing cosign
 
 ```bash
@@ -71,7 +73,7 @@ curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/key
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-${VERSION}_checksums.txt.pem"
 
 cosign verify-blob \
-  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
+  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --certificate "keylatch-${VERSION}_checksums.txt.pem" \
   --signature "keylatch-${VERSION}_checksums.txt.sig" \
@@ -81,9 +83,8 @@ cosign verify-blob \
 Expected output: `Verified OK`. A valid signature on the checksums file plus a matching checksum
 from step 1 verifies the archive. Each archive also has its own `.sig` and `.pem`.
 
-The identity is `release.yml` at a version tag for releases built by the release workflow. It is
-`attest-release.yml` on `main` for a release that was published unsigned and later rebuilt
-reproducibly from its tag and signed.
+Every release asset is signed by the release workflow at its own version tag. No other workflow or
+branch is accepted: a signature from any other identity fails the check above.
 
 ### Step 3: Verify the SLSA provenance
 
@@ -104,7 +105,7 @@ curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/key
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-v${VERSION}.cdx.json.pem"
 
 cosign verify-blob \
-  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
+  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --certificate "keylatch-v${VERSION}.cdx.json.pem" \
   --signature "keylatch-v${VERSION}.cdx.json.sig" \

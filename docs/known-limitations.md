@@ -66,8 +66,8 @@ Every row of this build's support manifest that is not Supported, with its note.
 | `admin` | feature | unavailable | team/admin console excluded |
 | `team` | feature | unavailable | team policy and delegated identities are excluded |
 | `sso` | feature | unavailable | OIDC/SSO excluded |
-| `hardware_attestation` | feature | unavailable | hardware attestation/approval claims excluded |
-| `approval_inbox` | feature | unavailable | approval inbox/actions/streams excluded; approval-required operations deny honestly |
+| `hardware_attestation` | feature | unavailable | hardware attestation claims excluded |
+| `approval_inbox` | feature | preview | approvals page in keylatch ui lists and streams pending requests, and approves or denies them at admin scope; not verified against every platform prompt |
 | `hosted_telemetry` | feature | unavailable | hosted telemetry excluded |
 | `community_loading` | feature | unavailable | community template installation/loading excluded |
 | `manager_mutation` | feature | unavailable | reconnect changes a local reference only; create/update/delete/rotate on the manager itself is excluded |

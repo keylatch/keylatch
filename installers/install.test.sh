@@ -63,6 +63,16 @@ check test -x "${prefix}/docker-credential-keylatch"
 check grep -q 'verify-blob' "$COSIGN_LOG"
 check grep -q 'certificate-oidc-issuer=https://token.actions.githubusercontent.com' "$COSIGN_LOG"
 
+# The identity handed to cosign accepts only the release workflow at a release tag.
+identity_re="$(grep -o -m1 -- '--certificate-identity-regexp=[^ ]*' "$COSIGN_LOG" | head -n1 | cut -d= -f2-)"
+wf="https://github.com/keylatch/keylatch/.github/workflows"
+matches() { printf '%s' "$1" | grep -qE "$identity_re"; }
+check test -n "$identity_re"
+check matches "${wf}/release.yml@refs/tags/v0.1.0"
+check matches "${wf}/release.yml@refs/tags/v0.1.0-rc.1"
+check bash -c '! printf %s "$1" | grep -qE "$2"' _ "${wf}/attest-release.yml@refs/heads/main" "$identity_re"
+check bash -c '! printf %s "$1" | grep -qE "$2"' _ "${wf}/release.yml@refs/heads/main" "$identity_re"
+
 # A leading v is accepted.
 check run_installer --version "v${version}" --prefix "${work}/prefix2"
 check test -x "${work}/prefix2/keylatch"

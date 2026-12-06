@@ -105,13 +105,19 @@ func TestCurrent_RuntimeCohort(t *testing.T) {
 func TestCurrent_ExcludedFeatures(t *testing.T) {
 	m := manifest.Current()
 	excluded := []string{
-		"admin", "team", "sso", "hardware_attestation", "approval_inbox",
+		"admin", "team", "sso", "hardware_attestation",
 		"hosted_telemetry", "community_loading",
 		"manager_mutation",
 	}
 	for _, id := range excluded {
 		assert.False(t, m.Enabled(id), "feature %q must not be enabled", id)
 	}
+}
+
+// TestCurrent_ApprovalInboxPreview pins the approvals page and its API as
+// shipped Preview.
+func TestCurrent_ApprovalInboxPreview(t *testing.T) {
+	assert.Equal(t, manifest.Preview, manifest.Current().Status("approval_inbox"))
 }
 
 // TestCurrent_TauriDesktopPreview pins the packaged desktop as Preview: the

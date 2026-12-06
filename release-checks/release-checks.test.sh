@@ -823,6 +823,20 @@ reset_identity() { printf '%s' "https://github.com/keylatch/keylatch/.github/wor
 expect pass "cosign identity accepts v0.1.0" reset_identity v0.1.0
 expect pass "cosign identity accepts v0.1.0-rc.1" reset_identity v0.1.0-rc.1
 expect fail "cosign identity rejects a branch ref" reset_identity ../heads/main
+any_identity() { printf '%s' "$1" | grep -qE "$(bash -c ". '$here/lib.sh'; printf %s \"\$COSIGN_IDENTITY_REGEXP\"")"; }
+expect fail "cosign identity rejects the main-branch attest workflow" any_identity "https://github.com/keylatch/keylatch/.github/workflows/attest-release.yml@refs/heads/main"
+expect fail "cosign identity rejects the attest workflow at a tag" any_identity "https://github.com/keylatch/keylatch/.github/workflows/attest-release.yml@refs/tags/v0.1.0"
+expect fail "cosign identity rejects release.yml on main" any_identity "https://github.com/keylatch/keylatch/.github/workflows/release.yml@refs/heads/main"
+# Every copy of the identity in the installer, the setup action and the docs equals lib.sh.
+identity_copies() {
+  local want f
+  want=$(bash -c ". '$here/lib.sh'; printf %s \"\$COSIGN_IDENTITY_REGEXP\"")
+  for f in installers/install.sh actions/setup/action.yml README.md SECURITY.md docs/verifying-releases.md; do
+    grep -qF -- "'$want'" "$here/../$f" || { echo "$f does not carry the identity from lib.sh"; return 1; }
+  done
+  ! grep -rq --exclude='*.test.sh' "attest-release" "$here/../installers" "$here/../actions" "$here/../README.md" "$here/../SECURITY.md" "$here/../docs" "$here/../.github/workflows"
+}
+expect pass "every copy of the cosign identity equals lib.sh" identity_copies
 
 reset_rel="$work/reset-release"
 make_reset_release() {

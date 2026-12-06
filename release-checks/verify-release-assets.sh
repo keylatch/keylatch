@@ -20,8 +20,6 @@
 #                      are required only when it does
 # Env:   RELEASE_MACOS_SIGNED, RELEASE_WINDOWS_SIGNED  the switches; "true" is on.
 #                           Unset, they are read from published-assets.json
-#        PROVENANCE_SOURCE  "tag" (default) or "main" for provenance produced
-#                           by the attest workflow
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -171,13 +169,11 @@ for f in "${signed[@]}"; do
   cosign_verify_blob "$dir/$f" || die "cosign signature invalid for $f"
 done
 
-source_flag=(--source-tag "$tag")
-[[ "${PROVENANCE_SOURCE:-tag}" == "main" ]] && source_flag=(--source-branch main)
 for a in "${archives[@]}" "${installers[@]}"; do
   slsa-verifier verify-artifact "$dir/$a" \
     --provenance-path "$dir/$provenance" \
     --source-uri github.com/keylatch/keylatch \
-    "${source_flag[@]}" >/dev/null || die "SLSA provenance does not cover $a"
+    --source-tag "$tag" >/dev/null || die "SLSA provenance does not cover $a"
 done
 
 echo "release $tag: ${#signed[@]} signatures and provenance for ${#archives[@]} archives and ${#installers[@]} installers verified"
