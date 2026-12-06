@@ -351,12 +351,15 @@ jobs:
           grep -qE 'a scan finds nothing of the broker left|the scan found nothing else of the broker' "$RUNNER_TEMP/purge.log" || { echo "the purge did not report a clean scan"; exit 1; }
           if grep -qE '^failed ' "$RUNNER_TEMP/purge.log"; then echo "the purge reported a failed item"; exit 1; fi
       # Run again, the purge finds nothing of its own to remove: every item is
-      # missing or kept, and it exits 0.
+      # missing or kept, and it exits 0. On Windows the first purge renamed the
+      # running keylatch.exe aside for deletion at restart, so the built one runs.
       - name: Purge again
         if: '!matrix.signed'
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/lib.sh"
-          priv "$(cli)" broker uninstall --purge --yes 2>&1 | tee "$RUNNER_TEMP/purge-again.log"
+          again="$(cli)"
+          if [ "$RUNNER_OS" = "Windows" ]; then again="$RUNNER_TEMP/bin/keylatch.exe"; fi
+          priv "$again" broker uninstall --purge --yes 2>&1 | tee "$RUNNER_TEMP/purge-again.log"
           if grep -qE '^(removed|failed) ' "$RUNNER_TEMP/purge-again.log"; then echo "the second purge still found something to remove or fix"; exit 1; fi
           grep -qE 'a scan finds nothing of the broker left|the scan found nothing else of the broker' "$RUNNER_TEMP/purge-again.log" || { echo "the second purge did not report a clean scan"; exit 1; }
