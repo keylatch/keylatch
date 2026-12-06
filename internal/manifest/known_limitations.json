@@ -16,6 +16,7 @@
         "macOS contained runs: the Seatbelt profile allows reads under `/dev` and `/Library` and lets the command listen on localhost. The command still holds placeholders only.",
         "The secret masking in output, the placeholder proxy and the contained leak scan covers the raw value and common encodings (base64, hex, URL and JSON escapes). A value echoed in another encoding, compressed with an encoding the proxy does not decode, or split across separate stream events is not masked.",
         "Gateway audit events record the route, connection and caller kind, not the token or actor that made the call.",
+        "Under the system broker, `keylatch audit tail`, `audit verify` and `audit export` do not ask for presence: a process running as you outside an agent session can read your own audit events, never another account's. Agent sessions are refused, and reads are limited per account.",
         "Each gateway request uses one of the token's allowed uses before route, policy and budget checks, so denied requests count against the token.",
         "The approver key is derived from its passphrase; anyone who can read the approver file can test passphrase guesses offline. Use a long passphrase.",
         "The GitHub proxy and its caller token use plain HTTP. Bind it to loopback, or to a private network you trust, with a source allowlist.",
