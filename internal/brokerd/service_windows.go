@@ -25,6 +25,14 @@ func IsWindowsService() bool {
 // so its log goes to the Application event log under the service's name, where
 // an administrator reads it.
 func RunService(name string, fn func(ctx context.Context, args []string) error) error {
+	return RunServicePrepared(name, func() (func(ctx context.Context, args []string) error, error) { return fn, nil })
+}
+
+// RunServicePrepared is RunService for a service whose start-up can fail:
+// prepare runs while the service manager is told the service is starting, and a
+// failure there stops the service with an exit code of its own and an event in the
+// Application log, so a failed start shows as one and not as running and then gone.
+func RunServicePrepared(name string, prepare func() (func(ctx context.Context, args []string) error, error)) error {
 	l, logErr := eventlog.Open(name)
 	if logErr == nil {
 		defer func() { _ = l.Close() }()
@@ -43,7 +51,7 @@ func RunService(name string, fn func(ctx context.Context, args []string) error) 
 	if logErr == nil {
 		slog.SetDefault(slog.New(slog.NewTextHandler(eventWriter{l}, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	}
-	return svc.Run(name, &serviceHandler{run: fn})
+	return svc.Run(name, &serviceHandler{prepare: prepare, log: l, logErr: logErr})
 }
 
 // exitUntrustedImage is the service-specific exit code of a service that did not
@@ -60,18 +68,31 @@ func (h stopAtOnce) Execute(_ []string, _ <-chan svc.ChangeRequest, status chan<
 }
 
 type serviceHandler struct {
-	run func(ctx context.Context, args []string) error
+	prepare func() (func(ctx context.Context, args []string) error, error)
+	log     *eventlog.Log
+	logErr  error
 }
+
+// exitStartFailed is the service-specific exit code of a service whose start-up
+// failed after its program was found trusted.
+const exitStartFailed = 21
 
 // stopGrace bounds how long a stop request waits for the daemon to wind down.
 const stopGrace = 20 * time.Second
 
 func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	status <- svc.Status{State: svc.StartPending}
+	run, err := h.prepare()
+	if err != nil {
+		if h.logErr == nil {
+			_ = h.log.Error(1, err.Error())
+		}
+		return true, exitStartFailed
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- h.run(ctx, args) }()
+	go func() { done <- run(ctx, args) }()
 	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	for {
 		select {

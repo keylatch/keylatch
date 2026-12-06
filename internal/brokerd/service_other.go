@@ -18,6 +18,11 @@ func RunService(string, func(ctx context.Context, args []string) error) error {
 	return errors.New("brokerd: Windows services only exist on Windows")
 }
 
+// RunServicePrepared is unavailable off Windows.
+func RunServicePrepared(string, func() (func(ctx context.Context, args []string) error, error)) error {
+	return errors.New("brokerd: Windows services only exist on Windows")
+}
+
 // NewWindowsHost returns a host that cannot install anything.
 func NewWindowsHost() WinHost { return unsupportedHost{} }
 

@@ -50,15 +50,21 @@ type Options struct {
 	// Presence overrides the presence method (polkit when installed).
 	Presence PresenceMethod
 	Out      io.Writer
+
+	prepared bool
 }
 
-// Run starts the broker and serves until ctx is done. It refuses to start
-// without a device root, an audit log or a hardened process: a daemon that
-// cannot protect its keys must not hold them.
-func Run(ctx context.Context, o Options) (runErr error) {
+// PrepareOptions does the part of starting the broker that fails for want of a
+// setting, before anything is served: it hardens the process, fills in the
+// defaults and the platform's own settings (which on Windows check the presence
+// directory and the sealed root). A service reports itself running only after it.
+func PrepareOptions(o Options) (Options, error) {
+	if o.prepared {
+		return o, nil
+	}
 	if o.Harden != nil {
 		if err := o.Harden(); err != nil {
-			return fmt.Errorf("keylatchd: the process cannot be hardened: %w", err)
+			return o, fmt.Errorf("keylatchd: the process cannot be hardened: %w", err)
 		}
 	}
 	if o.StateRoot == "" {
@@ -68,10 +74,22 @@ func Run(ctx context.Context, o Options) (runErr error) {
 		o.Socket = DefaultSocket
 	}
 	if err := o.applyPlatform(); err != nil {
-		return fmt.Errorf("keylatchd: %w", err)
+		return o, fmt.Errorf("keylatchd: %w", err)
 	}
 	if o.Out == nil {
 		o.Out = io.Discard
+	}
+	o.prepared = true
+	return o, nil
+}
+
+// Run starts the broker and serves until ctx is done. It refuses to start
+// without a device root, an audit log or a hardened process: a daemon that
+// cannot protect its keys must not hold them.
+func Run(ctx context.Context, o Options) (runErr error) {
+	o, err := PrepareOptions(o)
+	if err != nil {
+		return err
 	}
 	loadRoot := o.Root
 	if loadRoot == nil {

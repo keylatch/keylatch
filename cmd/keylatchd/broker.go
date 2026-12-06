@@ -37,22 +37,23 @@ Windows), so run it through the service manager, not from a shell.
 			if !slices.Contains([]string{"linux", "darwin", "windows"}, runtime.GOOS) {
 				return fmt.Errorf("keylatchd: the system broker runs on Linux, macOS and Windows only")
 			}
-			// Under the service manager the service's own check of its program comes
-			// first, before anything else of the daemon starts.
-			start := func(ctx context.Context) error {
+			// prepare is everything that can fail for want of a setting. Under the
+			// service manager it runs while the service is still starting, after the
+			// service's check of its own program, so a failure is a failed start.
+			prepare := func() (func(ctx context.Context) error, error) {
 				if binary == "" {
 					resolved, err := siblingKeylatch()
 					if err != nil {
-						return err
+						return nil, err
 					}
 					binary = resolved
 				}
 				// The partitions serve placeholder and adapter sessions from the
 				// provider templates, so the broker loads the registry first.
 				if err := registry.InitFromConfig(cmd.Context(), os.Getenv); err != nil {
-					return fmt.Errorf("keylatchd: registry: %w", err)
+					return nil, fmt.Errorf("keylatchd: registry: %w", err)
 				}
-				opts := brokerd.Options{
+				opts, err := brokerd.PrepareOptions(brokerd.Options{
 					Version:     version.Version,
 					StateRoot:   stateRoot,
 					Socket:      socket,
@@ -63,15 +64,28 @@ Windows), so run it through the service manager, not from a shell.
 					Unsetenv:    os.Unsetenv,
 					RequireLock: true,
 					Out:         cmd.OutOrStdout(),
+				})
+				if err != nil {
+					return nil, err
 				}
-				return brokerd.Run(ctx, opts)
+				return func(ctx context.Context) error { return brokerd.Run(ctx, opts) }, nil
 			}
 			if service || brokerd.IsWindowsService() {
-				return brokerd.RunService(brokerd.WindowsServiceName, func(ctx context.Context, _ []string) error { return start(ctx) })
+				return brokerd.RunServicePrepared(brokerd.WindowsServiceName, func() (func(ctx context.Context, args []string) error, error) {
+					run, err := prepare()
+					if err != nil {
+						return nil, err
+					}
+					return func(ctx context.Context, _ []string) error { return run(ctx) }, nil
+				})
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
 			defer stop()
-			return start(ctx)
+			run, err := prepare()
+			if err != nil {
+				return err
+			}
+			return run(ctx)
 		},
 	}
 	cmd.Flags().BoolVar(&service, "service", false, "run under the Windows service control manager")
