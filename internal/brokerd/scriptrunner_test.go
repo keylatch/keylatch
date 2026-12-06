@@ -20,6 +20,7 @@ type scriptRunner struct {
 	stdin     map[string][]byte
 	out       map[string]string
 	fail      map[string]error
+	unloaded  map[string]bool
 }
 
 func (r *scriptRunner) Run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
@@ -37,6 +38,19 @@ func (r *scriptRunner) Run(_ context.Context, stdin []byte, name string, args ..
 			r.stdin = map[string][]byte{}
 		}
 		r.stdin[line] = append([]byte(nil), stdin...)
+	}
+	// launchd forgets a job once it is booted out.
+	if label, ok := strings.CutPrefix(line, "launchctl bootout system/"); ok {
+		if r.unloaded == nil {
+			r.unloaded = map[string]bool{}
+		}
+		r.unloaded[label] = true
+	}
+	if rest, ok := strings.CutPrefix(line, "launchctl bootstrap system "); ok {
+		delete(r.unloaded, strings.TrimSuffix(filepath.Base(rest), ".plist"))
+	}
+	if label, ok := strings.CutPrefix(line, "launchctl print system/"); ok && r.unloaded[label] {
+		return nil, errScript
 	}
 	for prefix, err := range r.fail {
 		if strings.HasPrefix(line, prefix) {

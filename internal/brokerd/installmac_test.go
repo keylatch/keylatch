@@ -72,6 +72,7 @@ func macInstaller(t *testing.T, run Runner, store *fakeStore) *MacInstaller {
 		t.Fatal(err)
 	}
 	return &MacInstaller{
+		SystemOwnFile: chmodOwn(nil), SystemOwnDir: chmodDir,
 		Root: root, Files: macospkg.Files, Run: run, Euid: func() int { return 0 },
 		RootStore: func(string, string, func(string) error) keys.RootStore { return store },
 	}
@@ -179,8 +180,11 @@ func TestMacInstallIsRepeatable(t *testing.T) {
 	if run.called("dscl . -create") {
 		t.Fatal("an existing account was recreated")
 	}
-	if !run.called("launchctl kickstart -k system/dev.keylatch.broker") || run.called("launchctl bootstrap") || run.called("launchctl bootout") {
-		t.Fatalf("a loaded daemon must be restarted, not bootstrapped again, and an unchanged sandbox helper left alone: %v", run.calls)
+	// The running broker is stopped before its state is touched, then loaded again;
+	// an unchanged sandbox helper is left alone.
+	if !run.called("launchctl bootout system/dev.keylatch.broker") || !run.called("launchctl bootstrap system "+filepath.Join(in.Root, macDaemonPlist)) ||
+		run.called("launchctl bootout system/dev.keylatch.sandbox") || run.called("launchctl bootstrap system "+filepath.Join(in.Root, macSandboxPlist)) {
+		t.Fatalf("a loaded daemon must be stopped and loaded again, and an unchanged sandbox helper left alone: %v", run.calls)
 	}
 }
 
@@ -284,9 +288,9 @@ func TestMacInstallRefusals(t *testing.T) {
 	if _, err := in.Install(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	run.fail["launchctl kickstart"] = errScript
+	run.fail["launchctl bootout system/dev.keylatch.broker"] = errScript
 	if _, err := in.Install(context.Background()); !errors.Is(err, errScript) {
-		t.Fatalf("a failed restart = %v", err)
+		t.Fatalf("a failed stop of the running broker = %v", err)
 	}
 }
 
@@ -532,8 +536,9 @@ func TestMacInstallReloadsABrokerWhoseListChanged(t *testing.T) {
 }
 
 // An earlier install kept the socket and the log in a directory its account
-// owned. The log moves beside the state, and the directory, with whatever socket
-// is in it, goes.
+// owned. The directory, with whatever socket and log is in it, goes; the log is
+// not moved, since the account that owned the directory could have planted what
+// it names.
 func TestMacInstallLeavesTheOldRunDirectory(t *testing.T) {
 	run := &scriptRunner{}
 	in := macInstaller(t, run, &fakeStore{exists: true})
@@ -545,7 +550,5 @@ func TestMacInstallLeavesTheOldRunDirectory(t *testing.T) {
 	require.NoError(t, err)
 	_, err = os.Stat(old)
 	assert.ErrorIs(t, err, fs.ErrNotExist, "the old run directory is gone")
-	log, err := os.ReadFile(filepath.Join(in.Root, macStateDir, "broker.log"))
-	require.NoError(t, err)
-	assert.Equal(t, "earlier log", string(log))
+	assert.NoFileExists(t, filepath.Join(in.Root, macStateDir, "broker.log"))
 }

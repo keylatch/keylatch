@@ -82,15 +82,79 @@ func verifyRootClosed(path, stop string) error {
 	}
 }
 
-// chmodNoFollow sets the mode of the file or directory at path through a
-// descriptor opened without following a link at its name.
-func chmodNoFollow(path string, mode os.FileMode) error {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // G304: a path of the installer's own
+// openEntry opens path without following a link at its name and without waiting
+// on a pipe, and checks what it opened through the descriptor: a directory when dir
+// is set, otherwise a regular file with no other hard link, owned by who uidOK
+// accepts. A link, a pipe, a device or a hard link to another name is refused.
+func openEntry(path string, dir bool, uidOK func(uint32) bool) (*os.File, error) {
+	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+	if dir {
+		flags |= syscall.O_DIRECTORY
+	}
+	f, err := os.OpenFile(path, flags, 0) //nolint:gosec // G304: a path of the installer's own
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !ok:
+		err = errors.New("no owner to check")
+	case dir && !info.IsDir():
+		err = errors.New("not a directory")
+	case !dir && !info.Mode().IsRegular():
+		err = errors.New("not a regular file")
+	case !dir && uint64(st.Nlink) != 1:
+		err = fmt.Errorf("it has %d names: a hard link to another file", st.Nlink)
+	case uidOK != nil && !uidOK(st.Uid):
+		err = fmt.Errorf("it belongs to user %d", st.Uid)
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return f, nil
+}
+
+// checkEntry is openEntry for a caller that only wants the answer.
+func checkEntry(path string, dir bool, uidOK func(uint32) bool) error {
+	f, err := openEntry(path, dir, uidOK)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// chmodChecked sets the mode of path through the descriptor openEntry checked.
+func chmodChecked(path string, mode os.FileMode, dir bool, uidOK func(uint32) bool) error {
+	f, err := openEntry(path, dir, uidOK)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
 	return f.Chmod(mode)
+}
+
+// ensureRootLog makes the broker's log at path, or sets right the one that is
+// there: a regular file with one name, owned by root at mode 0644. It never
+// follows a link and refuses whatever else the name holds.
+func ensureRootLog(path string, own func(f *os.File, mode os.FileMode) error) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: a path of the installer's own
+	switch {
+	case err == nil:
+	case errors.Is(err, os.ErrExist):
+		if f, err = openEntry(path, false, nil); err != nil {
+			return err
+		}
+	default:
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	return own(f, 0o644)
 }
 
 // createNoFollow creates path, which must not exist (nor be a link, dangling or

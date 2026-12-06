@@ -720,10 +720,6 @@ func TestMacInstallDoesNotFollowALinkInTheStateDirectory(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(state, "keys"), 0o700))
 			require.NoError(t, os.Symlink(filepath.Join(outside, "planted"), filepath.Join(state, "keys", "root.key")))
 		},
-		"log": func(t *testing.T, state, outside string) {
-			require.NoError(t, os.MkdirAll(state, 0o755))
-			require.NoError(t, os.Symlink(filepath.Join(outside, "log"), filepath.Join(state, "broker.log")))
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			run := &scriptRunner{
@@ -760,7 +756,7 @@ func TestNoFollowHelpersRefuseALink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	require.Error(t, chmodNoFollow(link, 0o400))
+	require.Error(t, chmodChecked(link, 0o400, false, nil))
 	info, _ := os.Stat(target)
 	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 	require.Error(t, createNoFollow(link, []byte("y"), 0o400))
@@ -848,4 +844,166 @@ func TestCheckHelperImageRefusesToStartAHelperWhoseProgramAUserCanChange(t *test
 
 func TestHelperServiceAccessLetsTheBrokerReadItsConfiguration(t *testing.T) {
 	assert.Contains(t, HelperServiceSDDL("S-1-5-80-1"), "(A;;CCLCRPWP;;;S-1-5-80-1)")
+}
+
+func TestMacInstallRefusesAHardLinkToTheRootFile(t *testing.T) {
+	run := &scriptRunner{
+		fail: map[string]error{"dscl . -read /Users/_keylatch": errScript, "launchctl print": errScript},
+		out:  map[string]string{"dscl . -list /Users UniqueID": "root 0\n", "dscl . -list /Groups PrimaryGroupID": "wheel 0\n"},
+	}
+	in := macInstaller(t, run, &fakeStore{})
+	var owned []string
+	in.Own = func(p string) error { owned = append(owned, p); return nil }
+	keysDir := filepath.Join(in.Root, macStateDir, "keys")
+	require.NoError(t, os.MkdirAll(keysDir, 0o700))
+	secret := writeSource(t, t.TempDir(), "root-owned-file", "secret")
+	require.NoError(t, os.Chmod(secret, 0o644))
+	if err := os.Link(secret, filepath.Join(keysDir, "root.key")); err != nil {
+		t.Skipf("no hard links here: %v", err)
+	}
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "hard link")
+	info, _ := os.Stat(secret)
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm(), "the file the name was linked to is unchanged")
+	assert.NotContains(t, owned, filepath.Join(keysDir, "root.key"))
+}
+
+// ---- the broker's log ----
+
+func macLogInstaller(t *testing.T) *MacInstaller {
+	t.Helper()
+	run := &scriptRunner{
+		fail: map[string]error{"dscl . -read /Users/_keylatch": errScript, "launchctl print": errScript},
+		out:  map[string]string{"dscl . -list /Users UniqueID": "root 0\n", "dscl . -list /Groups PrimaryGroupID": "wheel 0\n"},
+	}
+	in := macInstaller(t, run, &fakeStore{})
+	in.SystemOwnFile, in.SystemOwnDir = chmodOwn(nil), chmodDir
+	return in
+}
+
+func TestMacInstallMakesTheBrokerLogInVarLogAndNeverMovesTheOldOne(t *testing.T) {
+	in := macLogInstaller(t)
+	var owned []string
+	in.SystemOwnFile = chmodOwn(&owned)
+	state := filepath.Join(in.Root, macStateDir)
+	require.NoError(t, os.MkdirAll(filepath.Join(state, "run"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(state, "run", "broker.log"), []byte("old run log"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(state, "broker.log"), []byte("old state log"), 0o644))
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+
+	log := filepath.Join(in.Root, macBrokerLog)
+	info, err := os.Lstat(log)
+	require.NoError(t, err)
+	assert.True(t, info.Mode().IsRegular())
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	assert.Contains(t, owned, log, "given to the system through its descriptor")
+	assert.Empty(t, readFile(t, log), "nothing was moved into it")
+	assert.NoFileExists(t, filepath.Join(state, "broker.log"))
+	assert.NoDirExists(t, filepath.Join(state, "run"))
+}
+
+func TestMacInstallKeepsAnExistingBrokerLogAndRefusesALinkAtItsName(t *testing.T) {
+	in := macLogInstaller(t)
+	log := filepath.Join(in.Root, macBrokerLog)
+	require.NoError(t, os.MkdirAll(filepath.Dir(log), 0o755))
+	require.NoError(t, os.WriteFile(log, []byte("earlier output"), 0o600))
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "earlier output", readFile(t, log))
+	info, _ := os.Stat(log)
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+
+	in = macLogInstaller(t)
+	log = filepath.Join(in.Root, macBrokerLog)
+	require.NoError(t, os.MkdirAll(filepath.Dir(log), 0o755))
+	target := writeSource(t, t.TempDir(), "victim", "do not touch")
+	if err := os.Symlink(target, log); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	_, err = in.Install(context.Background())
+	require.Error(t, err)
+	assert.Equal(t, "do not touch", readFile(t, target))
+
+	in = macLogInstaller(t)
+	log = filepath.Join(in.Root, macBrokerLog)
+	require.NoError(t, os.MkdirAll(filepath.Dir(log), 0o755))
+	require.NoError(t, os.Link(writeSource(t, t.TempDir(), "other", "x"), log))
+	_, err = in.Install(context.Background())
+	require.Error(t, err, "a log with a second name is refused")
+}
+
+func TestMacPurgeAndTheScanKnowTheBrokerLog(t *testing.T) {
+	in, _, root := macHost(t)
+	mkfile(t, root, macBrokerLog)
+	left, err := in.Leftovers(context.Background())
+	require.NoError(t, err)
+	assert.Contains(t, left, Leftover{"log", "/" + macBrokerLog})
+	res, err := in.Purge(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, PurgeRemoved, statusOf(res, "log", "/"+macBrokerLog))
+	assert.NoFileExists(t, filepath.Join(root, macBrokerLog))
+	assert.Empty(t, res.Leftovers)
+	var removed []string
+	for _, s := range MacUninstallSteps() {
+		if len(s.Argv) > 1 && s.Argv[0] == macRm {
+			removed = s.Argv
+		}
+	}
+	assert.Contains(t, removed, "/"+macBrokerLog, "uninstall removes it too")
+}
+
+func TestMacInstallStopsTheRunningBrokerBeforeItTouchesTheState(t *testing.T) {
+	fastUnload(t)
+	run := &scriptRunner{
+		fail: map[string]error{"dscl . -read /Users/_keylatch": errScript},
+		out:  map[string]string{"dscl . -list /Users UniqueID": "root 0\n", "dscl . -list /Groups PrimaryGroupID": "wheel 0\n"},
+	}
+	in := macInstaller(t, run, &fakeStore{})
+	// launchd reports the job loaded until it is booted out.
+	loaded := true
+	in.Run = &hookRunner{inner: run, before: func(line string) error {
+		switch {
+		case strings.HasPrefix(line, "launchctl bootout system/dev.keylatch.broker"):
+			loaded = false
+		case line == "launchctl print system/dev.keylatch.broker" && !loaded:
+			return errScript
+		}
+		return nil
+	}}
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	boot, state := indexOf(run.calls, "launchctl bootout system/dev.keylatch.broker"), indexOf(run.calls, "dscl . -create /Users/_keylatch")
+	require.GreaterOrEqual(t, boot, 0, "the broker was stopped: %v", run.calls)
+	assert.Less(t, boot, state, "before the install changed anything")
+	assert.GreaterOrEqual(t, indexOf(run.calls, "launchctl bootstrap system "+filepath.Join(in.Root, macDaemonPlist)), 0, "and loaded again at the end")
+}
+
+// hookRunner lets a test decide what a command does.
+type hookRunner struct {
+	inner  Runner
+	before func(line string) error
+}
+
+func (h *hookRunner) Run(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+	if err := h.before(filepath.Base(name) + " " + strings.Join(args, " ")); err != nil {
+		return nil, err
+	}
+	return h.inner.Run(ctx, stdin, name, args...)
+}
+
+func TestMacInstallRemovesALinkAtTheOldLogWithoutFollowingIt(t *testing.T) {
+	in := macLogInstaller(t)
+	state := filepath.Join(in.Root, macStateDir)
+	require.NoError(t, os.MkdirAll(state, 0o755))
+	victim := writeSource(t, t.TempDir(), "victim", "do not touch")
+	if err := os.Symlink(victim, filepath.Join(state, "broker.log")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "do not touch", readFile(t, victim))
+	_, err = os.Lstat(filepath.Join(state, "broker.log"))
+	assert.True(t, os.IsNotExist(err))
 }

@@ -38,17 +38,6 @@ func ownByBroker(path string) error {
 	return chownNoFollow(path, uid, gid)
 }
 
-// chownNoFollow gives path to uid and gid unless it is a symbolic link, and never
-// follows one: the account the path belongs to could swap a link in.
-func chownNoFollow(path string, uid, gid int) error {
-	if info, err := os.Lstat(path); err != nil {
-		return err
-	} else if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symbolic link", path)
-	}
-	return os.Lchown(path, uid, gid)
-}
-
 func installMac(ctx context.Context, out io.Writer) (brokerd.InstallResult, error) {
 	in := &brokerd.MacInstaller{Root: "/", Files: macospkg.Files, Run: brokerd.ExecRunner{}, Euid: brokerEuid, Out: out, Own: ownByBroker, Self: os.Executable}
 	return in.Install(ctx)

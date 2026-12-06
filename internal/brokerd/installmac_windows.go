@@ -13,7 +13,11 @@ func verifyRootClosed(string, string) error { return nil }
 func ownSystemFile(*os.File, os.FileMode) error { return nil }
 func ownSystemDir(string) error                 { return nil }
 
-func chmodNoFollow(path string, mode os.FileMode) error { return os.Chmod(path, mode) }
+func chmodChecked(path string, mode os.FileMode, _ bool, _ func(uint32) bool) error {
+	return os.Chmod(path, mode)
+}
+func checkEntry(string, bool, func(uint32) bool) error              { return nil }
+func ensureRootLog(string, func(*os.File, os.FileMode) error) error { return nil }
 
 func createNoFollow(path string, data []byte, mode os.FileMode) error {
 	return os.WriteFile(path, data, mode)

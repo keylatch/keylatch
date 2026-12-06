@@ -12,8 +12,6 @@ import (
 
 	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // userHost is a Windows host whose process is not elevated.
@@ -93,19 +91,4 @@ func TestMacNeedsNoEnrollment(t *testing.T) {
 	if _, err := enrollMac(context.Background(), "alice", ""); err == nil || !strings.Contains(err.Error(), "nothing to enroll") {
 		t.Fatalf("macOS enrollment = %v", err)
 	}
-}
-
-func TestChownNoFollowRefusesALink(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "f")
-	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	link := filepath.Join(dir, "l")
-	if err := os.Symlink(file, link); err != nil {
-		t.Skipf("no symbolic links here: %v", err)
-	}
-	err := chownNoFollow(link, os.Getuid(), os.Getgid())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "symbolic link")
-	require.NoError(t, chownNoFollow(file, os.Getuid(), os.Getgid()))
-	require.Error(t, chownNoFollow(filepath.Join(dir, "missing"), 0, 0))
 }

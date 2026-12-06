@@ -80,7 +80,7 @@ func MacUninstallSteps() []MacStep {
 	steps = append(steps,
 		MacStep{What: "wait for the broker's jobs to be unloaded", Do: func(ctx context.Context, run Runner, _ io.Writer) error { return WaitUnloaded(ctx, run) }},
 		MacStep{Argv: []string{macSecurity, "authorizationdb", "remove", MacPresenceRight}, Tolerant: true},
-		MacStep{Argv: []string{macRm, "-f", "/" + macDaemonPlist, "/" + macAuthzPlist, "/" + macSandboxPlist, macBrokerSocket, MacAuthzSocket, macSandboxSocket}},
+		MacStep{Argv: []string{macRm, "-f", "/" + macDaemonPlist, "/" + macAuthzPlist, "/" + macSandboxPlist, macBrokerSocket, MacAuthzSocket, macSandboxSocket, "/" + macBrokerLog}},
 		MacStep{What: "remove the services' jobs, property lists and accounts", Do: func(ctx context.Context, run Runner, out io.Writer) error {
 			return RemoveMacServices(ctx, run, "/", out)
 		}},
@@ -321,6 +321,9 @@ func (in *MacInstaller) Leftovers(ctx context.Context) ([]Leftover, error) {
 			out = append(out, Leftover{"socket", s})
 		}
 	}
+	if present(in.path(macBrokerLog)) {
+		out = append(out, Leftover{"log", "/" + macBrokerLog})
+	}
 	for _, a := range in.brokerAccounts(ctx) {
 		if a.present && a.ours {
 			out = append(out, Leftover{a.kind, MacAccount})
@@ -387,6 +390,7 @@ func (in *MacInstaller) Purge(ctx context.Context) (PurgeResult, error) {
 	for _, s := range macSockets {
 		p.remove("socket", in.path(s), s)
 	}
+	p.remove("log", in.path(macBrokerLog), "/"+macBrokerLog)
 	names, err := macServiceNames(ctx, in.Run)
 	if err != nil {
 		p.record("service account", "listing", "", "", err)
