@@ -35,13 +35,18 @@ func (o *Options) applyWindows(root keys.RootStore, identify func(*AccountMap) f
 	// The directory of presence keys is checked again at every start: a standard
 	// user could have made it, or replaced it, since the install.
 	admin := AdminDir(o.StateRoot)
-	if err := adminOwned(admin); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := checkAdminDir(admin, ServiceSID(WindowsServiceName)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("the presence keys are not trusted: %w", err)
+	}
+	// The sealed device root sits in the same directory; whoever owns it could
+	// have replaced it.
+	if err := adminOwned(filepath.Join(admin, "root.sealed")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the sealed device root is not trusted: %w", err)
 	}
 	if o.Presence == nil {
 		o.Presence = &WindowsPresence{
 			Prompt: &PromptPresence{Check: &PasswordCheck{Accounts: accounts}, Client: newPromptClient()},
-			Hello:  &HelloPresence{Keys: DirKeys{Dir: filepath.Join(admin, "presence"), NameOf: accounts.SID, CheckOwner: adminOwned}},
+			Hello:  &HelloPresence{Keys: DirKeys{Dir: filepath.Join(admin, "presence"), NameOf: accounts.SID, CheckOwner: adminOwned, ReadKey: readAdminOwnedFile}},
 		}
 	}
 	return nil

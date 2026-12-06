@@ -1,6 +1,8 @@
 package brokerd
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"unsafe"
@@ -8,22 +10,114 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// adminOwned fails when path is a link or is not owned by the Administrators or
-// SYSTEM.
+// openNoFollow opens path, a file or a directory, without following a reparse
+// point, for reading its permissions and, for a file, its data. The attributes
+// and the owner are read from the handle that is returned.
+func openNoFollow(path string) (windows.Handle, windows.ByHandleFileInformation, string, error) {
+	var fi windows.ByHandleFileInformation
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, fi, "", err
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return 0, fi, "", fileError(err)
+	}
+	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
+		_ = windows.CloseHandle(h)
+		return 0, fi, "", err
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		_ = windows.CloseHandle(h)
+		return 0, fi, "", err
+	}
+	owner := "unknown"
+	if o, _, err := sd.Owner(); err == nil && o != nil {
+		owner = o.String()
+	}
+	return h, fi, owner, nil
+}
+
+// fileError maps the errors for a missing file to os.ErrNotExist and leaves the
+// rest as they are.
+func fileError(err error) error {
+	if err == windows.ERROR_FILE_NOT_FOUND || err == windows.ERROR_PATH_NOT_FOUND { //nolint:errorlint // syscall.Errno compared with its constants
+		return os.ErrNotExist
+	}
+	return err
+}
+
+// adminOwned fails when path is a reparse point or is not owned by the
+// Administrators or SYSTEM, judged on a handle opened without following a link.
 func adminOwned(path string) error {
-	info, err := os.Lstat(path)
+	h, fi, owner, err := openNoFollow(path)
 	if err != nil {
 		return err
 	}
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	_ = windows.CloseHandle(h)
+	return vetOwnedByAdmin(path, fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0, owner)
+}
+
+// readAdminOwnedFile reads a regular file that an administrator or SYSTEM owns,
+// from the handle that was checked: a link, a directory or another owner is
+// refused. A missing file is os.ErrNotExist.
+func readAdminOwnedFile(path string) ([]byte, error) {
+	h, fi, owner, err := openNoFollow(path)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(h), path)
+	defer func() { _ = f.Close() }()
+	if err := vetOwnedByAdmin(path, fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0, owner); err != nil {
+		return nil, err
+	}
+	if fi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		return nil, errors.New(path + " is a directory, not a key file")
+	}
+	return io.ReadAll(io.LimitReader(f, 1<<16))
+}
+
+// checkAdminDir checks the directory of presence keys as the install made it:
+// not a link, an administrator's, protected, and open to nobody but SYSTEM, the
+// Administrators and (to read) the service.
+func checkAdminDir(path, serviceSID string) error {
+	if err := adminOwned(path); err != nil {
+		return err
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
 	owner, _, err := sd.Owner()
 	if err != nil || owner == nil {
-		return vetOwnedByAdmin(path, isLink(info.Mode()), "unknown")
+		return errors.New("the owner of " + path + " cannot be read")
 	}
-	return vetOwnedByAdmin(path, isLink(info.Mode()), owner.String())
+	ctl, _, err := sd.Control()
+	if err != nil {
+		return err
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil {
+		return errors.New(path + " has no DACL, so anyone may use it")
+	}
+	var aces []aceFacts
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			return err
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			continue
+		}
+		aces = append(aces, aceFacts{
+			SID:         (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String(), //nolint:gosec // the SID is stored inline from SidStart, as the ACE layout defines
+			Mask:        uint32(ace.Mask),
+			InheritOnly: ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0,
+		})
+	}
+	return vetAdminDirACL(path, owner.String(), ctl&windows.SE_DACL_PROTECTED != 0, aces, serviceSID)
 }
 
 // openSecureDir makes the directory at path with an explicit owner and DACL, or

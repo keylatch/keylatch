@@ -62,6 +62,10 @@ type DirKeys struct {
 	// it, because there a standard user can make a directory of its own under
 	// ProgramData.
 	CheckOwner func(path string) error
+	// ReadKey reads a key file; nil is os.ReadFile. The Windows broker sets one that
+	// opens the file without following a link, checks its owner and attributes on
+	// that open handle and reads from the same handle.
+	ReadKey func(path string) ([]byte, error)
 }
 
 var keyFileName = regexp.MustCompile(`^[A-Za-z0-9-]{1,128}$`)
@@ -89,21 +93,25 @@ func (d DirKeys) PresenceKey(uid uint32) (crypto.PublicKey, error) {
 		return nil, ErrNoPresenceKey
 	}
 	if d.CheckOwner != nil {
-		for _, p := range []string{d.Dir, d.PathOf(name)} {
-			if _, err := os.Lstat(p); err != nil {
-				continue
-			}
-			if err := d.CheckOwner(p); err != nil {
+		if _, err := os.Lstat(d.Dir); err == nil {
+			if err := d.CheckOwner(d.Dir); err != nil {
 				return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
 			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			// A directory that cannot be looked at is not trusted.
+			return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
 		}
 	}
-	b, err := os.ReadFile(d.PathOf(name))
+	read := d.ReadKey
+	if read == nil {
+		read = os.ReadFile
+	}
+	b, err := read(d.PathOf(name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNoPresenceKey
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("brokerd: a presence key is not used: %w", err)
 	}
 	return ParsePresenceKey(b)
 }
