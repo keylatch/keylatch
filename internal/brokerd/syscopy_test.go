@@ -1007,3 +1007,43 @@ func TestMacInstallRemovesALinkAtTheOldLogWithoutFollowingIt(t *testing.T) {
 	_, err = os.Lstat(filepath.Join(state, "broker.log"))
 	assert.True(t, os.IsNotExist(err))
 }
+
+func TestMacInstallRefusesProgramsRootDoesNotOwnWhateverPutThemThere(t *testing.T) {
+	notRoots := func(name string) func(string) error {
+		return func(p string) error {
+			if filepath.Base(p) == name {
+				return errors.New("not owned by root")
+			}
+			return nil
+		}
+	}
+	for _, name := range []string{"keylatchd", "keylatch"} {
+		// Installed by a package: the files are there, nothing is copied.
+		in := macLogInstaller(t)
+		libexec := filepath.Join(in.Root, macLibexec)
+		writeSource(t, libexec, "keylatch", "packaged keylatch")
+		writeSource(t, libexec, "keylatchd", "packaged keylatchd")
+		in.Self = nil
+		in.Closed = notRoots(name)
+		_, err := in.Install(context.Background())
+		require.Error(t, err, "a package-owned "+name)
+		assert.Contains(t, err.Error(), "not owned by root")
+		assert.False(t, in.Run.(*scriptRunner).called("dscl . -create"), "nothing was changed")
+
+		// Already the system copy.
+		in = macLogInstaller(t)
+		libexec = filepath.Join(in.Root, macLibexec)
+		self := writeSource(t, libexec, "keylatch", "system keylatch")
+		writeSource(t, libexec, "keylatchd", "system keylatchd")
+		in.Self = func() (string, error) { return self, nil }
+		in.Closed = notRoots(name)
+		_, err = in.Install(context.Background())
+		require.Error(t, err, "the system copy of "+name)
+	}
+
+	// Copied now: the copies are checked after they are written.
+	in, _, _ := macCopyInstaller(t)
+	in.Closed = notRoots("keylatchd")
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+}

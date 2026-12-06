@@ -123,9 +123,13 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	// The root sandbox helper runs this program: it, and the directories on the
 	// way to it, must be root's and closed to writers. Tests run on a root of
 	// their own, unprivileged.
-	if in.Root == "/" {
-		if err := verifyRootOwned(in.path(macLibexec+"/keylatch"), in.Root, 0); err != nil {
-			return res, err
+	// This covers every way the programs got there: copied now, already the system
+	// copy, or installed by a package. keylatchd runs as the broker and keylatch as
+	// root, and neither may be a file, or sit below a directory, another account
+	// can change.
+	for _, name := range []string{"keylatchd", "keylatch"} {
+		if err := in.closed(in.path(macLibexec + "/" + name)); err != nil {
+			return res, fmt.Errorf("/%s/%s can be changed by an account other than root, so the broker is not installed: %w", macLibexec, name, err)
 		}
 	}
 	state := in.path(macStateDir)
