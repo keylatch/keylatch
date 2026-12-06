@@ -92,7 +92,7 @@ func TestUnsupportedError_NamesTheBackendAndItsDoc(t *testing.T) {
 		t.Fatalf("want UnsupportedError, got %v", err)
 	}
 	msg := err.Error()
-	if ue.OptIn || !strings.Contains(msg, `"made-up"`) || !strings.HasSuffix(msg, "docs/backends/moving-off-file.md#backends-that-cannot-be-enabled") {
+	if ue.OptIn || !strings.Contains(msg, `"made-up"`) || !strings.HasSuffix(msg, "docs/vaults/index.md#switching-vaults") {
 		t.Errorf("unexpected message %q", msg)
 	}
 	if strings.Contains(msg, AllowUnsupportedEnv+"=") {

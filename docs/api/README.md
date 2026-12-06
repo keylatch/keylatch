@@ -1,14 +1,16 @@
 # keylatchd HTTP API
 
-The `openapi.yaml` file in this directory documents every HTTP route exposed by
-the `keylatchd` sidecar process (bound to `127.0.0.1:7890` by default).
+The `openapi.yaml` file in this directory documents the HTTP routes served by
+`keylatch ui` and by the sidecar the desktop app starts. `keylatch ui` listens
+on `127.0.0.1:7890` by default. The desktop app starts its sidecar on an
+ephemeral loopback port.
 
 ## What this spec covers
 
 | Path | Methods | Purpose |
 |------|---------|---------|
 | `/health` | GET | Liveness probe (no auth required) |
-| `/v1/health` | GET | Liveness probe — versioned alias |
+| `/v1/health` | GET | Liveness probe, versioned alias |
 | `/v1/health/readiness` | GET | Readiness probe with per-check detail |
 | `/v1/status` | GET | Session status and backend info |
 | `/v1/connections` | GET | List stored credential connections (metadata only) |
@@ -21,41 +23,13 @@ the `keylatchd` sidecar process (bound to `127.0.0.1:7890` by default).
 | `/v1/approvals/{id}` | GET, POST | Get or decide a specific approval |
 | `/v1/approvals/{id}/approve` | POST | Approve shorthand (no body required) |
 | `/v1/approvals/{id}/deny` | POST | Deny shorthand (no body required) |
+| `/metrics` | GET | Metrics (needs the session) |
 
-## Stability warning
+## Stability
 
-**Unstable: subject to change pre-1.0.**
-
-All endpoints carry `x-stability: internal`. The API surface is internal to the
-keylatchd process and the Keylatch browser UI. No backwards-compatibility
-guarantees are made before the 1.0.0 release.
-
-## Render locally
-
-To render the spec as interactive HTML documentation using Redoc:
-
-```bash
-npx @redocly/cli preview-docs docs/api/openapi.yaml
-```
-
-This starts a local server (typically at `http://localhost:8080`) with full
-request/response examples.
-
-Alternatively, use the Swagger UI:
-
-```bash
-npx @stoplight/spectral-cli lint docs/api/openapi.yaml
-```
-
-## Linting
-
-The spec is linted in CI using Spectral. To lint locally:
-
-```bash
-npx --yes @stoplight/spectral-cli lint docs/api/openapi.yaml
-```
-
-A zero-exit means the spec is valid OpenAPI 3.1 and passes all built-in rules.
+Every endpoint carries `x-stability: internal`. The API belongs to the keylatch
+UI and the desktop app, and it can change in any release. Do not build
+integrations on it; use the [CLI](../cli-reference.md).
 
 ## Host and Origin policy
 

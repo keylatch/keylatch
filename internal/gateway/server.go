@@ -135,6 +135,11 @@ type ServerOptions struct {
 	// source the bind address already admits.
 	AllowSources []netip.Prefix
 
+	// AllowAnySource lets a non-loopback bind run without AllowSources. It is
+	// the operator's explicit choice (allow_any_source) to accept any caller
+	// that can reach the listener.
+	AllowAnySource bool
+
 	// GitHubMint, when set, serves POST /mint/github.
 	GitHubMint *GitHubMintOptions
 
@@ -229,6 +234,9 @@ func New(opts ServerOptions) (*Server, error) {
 	if !isLoopbackBind(opts.Bind) {
 		if !opts.AllowExternalBind {
 			return nil, fmt.Errorf("gateway: refusing non-loopback bind %q — use --unsafe-bind-all to override (non-LLM sessions only)", opts.Bind)
+		}
+		if len(opts.AllowSources) == 0 && !opts.AllowAnySource {
+			return nil, fmt.Errorf("gateway: refusing non-loopback bind %q without a source allowlist (set allow_source)", opts.Bind)
 		}
 		// Check LLM session.
 		env := opts.Env

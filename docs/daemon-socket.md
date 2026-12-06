@@ -39,9 +39,8 @@ Every decision on the socket writes one value-free event, whether it allows or r
   `reason` for a refusal.
 - `run.exited`: `run_id`, `exit`, `duration_ms` and `bytes_relayed`. For a session the client started, the exit
   status is what the client reports; a run whose client never reports is closed as `expired`.
-- `approval.requested`, `approval.granted` and `approval.denied` are reserved for decisions that wait on an
-  approval; the daemon serves none yet.
-- A contained run (the contained runtime, see [contained-runtime.md](contained-runtime.md)) is decided and recorded the same
+- `approval.requested`, `approval.granted` and `approval.denied` record decisions that wait on an approval.
+- A contained run (the contained mode, see [Runtime modes](runtime-modes.md)) is decided and recorded the same
   way, with `child_location` `daemon`, `sandbox_sha256` (a digest of the command, project, paths, hosts and
   limits, never of the environment) and `approval_id` when an approval was collected. Its `run.exited` adds the
   number of redactions, and `egress.denied`, `contained.leak_suspected` and `sandbox.degraded` events record what

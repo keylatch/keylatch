@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -29,7 +28,7 @@ func newValidateCmd() *cobra.Command {
 			}, store)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			errorCount := 0
@@ -46,7 +45,7 @@ func newValidateCmd() *cobra.Command {
 				len(issues), errorCount)
 
 			if errorCount > 0 {
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 			return nil
 		},

@@ -24,11 +24,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
 )
+
+// CheckActor refuses an actor name that is empty or contains white space or
+// control characters. Policy decisions for a token use this name and never
+// fall back to the actor inferred from the gateway's own process.
+func CheckActor(name string) error {
+	if name == "" {
+		return errors.New("actor name is empty")
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("actor name %q contains white space or control characters", name)
+	}
+	return nil
+}
 
 // Sentinel errors.
 var (
@@ -218,6 +232,9 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 	if len(spec.SigningKey) != 32 {
 		return "", nil, fmt.Errorf("token: signing key must be 32 bytes")
+	}
+	if err := CheckActor(spec.Actor); err != nil {
+		return "", nil, fmt.Errorf("token: %w", err)
 	}
 	spec.LLMSession = spec.LLMSession || spec.Caller == callerkind.Agent
 

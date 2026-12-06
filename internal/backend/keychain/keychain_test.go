@@ -109,7 +109,7 @@ func TestOpenRefusesTheLegacyDatabase(t *testing.T) {
 	require.ErrorAs(t, err, &legacy)
 	assert.Equal(t, db, legacy.Path)
 	assert.Contains(t, err.Error(), db)
-	assert.Contains(t, err.Error(), "docs/backends/moving-off-file.md#legacy-macos-keychain-database")
+	assert.Contains(t, err.Error(), "docs/vaults/os-keychain.md#legacy-macos-keychain-database")
 }
 
 func TestOpenWithoutAStoreUsesTheDefault(t *testing.T) {

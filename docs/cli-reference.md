@@ -46,7 +46,7 @@ The `gateway`, `placeholder` and `adapter` modes are permitted in LLM sessions. 
 
 ## Commands
 
-This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Eleven commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
+This section is generated from the command tree (`go test ./internal/cli -run TestCLIReferenceHasNoDrift` with `KEYLATCH_UPDATE_REFERENCE=1` rewrites it). Ten commands and `help` are visible; `guard`, `git-credential`, `docker-credential`, `health` and `mcp` are plumbing that harness configurations, git, Docker and container health checks call, and are not listed.
 
 {/* cli-reference:begin */}
 ### `keylatch audit`
@@ -1985,11 +1985,12 @@ keylatch ui [flags]
 Start a local HTTP server that serves the keylatch browser UI.
 
 The server binds only to 127.0.0.1 by default. A one-time bootstrap URL is
-handed to the OS browser opener and shown when stdout is a terminal; opening
+opened in the browser through a short-lived private page, so it never appears
+on a command line, and is shown when stdout is a terminal; opening
 it exchanges the token for a session cookie and a session proof that only that
 browser tab holds, then opens the main UI. A tab opened by hand has no proof:
-run keylatch ui again to sign in. The default scope is read; any wider
-scope needs a human to approve at a terminal.
+run keylatch ui again to sign in. The default scope is read; any wider scope
+needs a human to approve at a terminal.
 
 Container reachability: --listen (or KEYLATCH_UI_LISTEN) selects a
 non-loopback bind address, e.g. for Docker port-forwarding. The UI serves

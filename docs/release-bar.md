@@ -19,7 +19,7 @@ A mode that is listed as supported in the support manifest has an escape suite t
 
 ## Backends
 
-A backend is supported only when it meets every requirement in [backends](backends.md): hermetic compliance suites in `go test ./...`, a live suite against the real tool or a disposable copy of the service, credentials that never come from a vendor SDK on its own, `https` transport, errors that carry no value, and a setup section in [the backend guide](backends/index.md). A backend that has not met them is compiled only into an experimental build, and a release build that is asked for it stops with a message that names it and says it is not in this release.
+A backend is supported only when it meets every requirement: hermetic compliance suites in `go test ./...`, a live suite against the real tool or a disposable copy of the service, credentials that never come from a vendor SDK on its own, `https` transport, errors that carry no value, and a setup section in [the vault pages](vaults/index.md). A backend that has not met them is compiled only into an experimental build, and a release build that is asked for it stops with a message that names it and says it is not in this release.
 
 ## Installers
 

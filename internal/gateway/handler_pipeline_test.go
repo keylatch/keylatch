@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -252,6 +253,54 @@ func TestHandler_SuccessInjectsCredentialAndStripsInternalHeaders(t *testing.T) 
 	}
 	if !found {
 		t.Errorf("no ok gateway audit event in %d events", len(evs))
+	}
+}
+
+// The retry key a caller sends reaches the provider, so a retried request is
+// not run twice.
+func TestHandler_ForwardsTheIdempotencyKey(t *testing.T) {
+	h := scNewHarness(t, nil)
+	req := httptest.NewRequest(http.MethodPost, scRoutePath, strings.NewReader(`{"input":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+h.mint(t, nil))
+	req.Header.Set("Idempotency-Key", "retry-1234")
+	if rr := h.do(t, req); rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if len(h.upstream) != 1 {
+		t.Fatalf("upstream calls = %d, want 1", len(h.upstream))
+	}
+	if got := h.upstream[0].Header.Get("Idempotency-Key"); got != "retry-1234" {
+		t.Errorf("upstream Idempotency-Key = %q, want it forwarded", got)
+	}
+}
+
+// An upstream that echoes the injected credential back, in a header or a
+// body, does not hand it to the caller, on a built-in route as on a custom one.
+func TestHandler_BuiltInRouteScrubsAnEchoedCredential(t *testing.T) {
+	cred := "cred-" + strings.Repeat("z", 24)
+	h := scNewHarness(t, &scVault{values: map[string][]byte{"default/ai/openai/api_key": []byte(cred)}})
+	h.respond = func(r *http.Request) (*http.Response, error) {
+		auth := r.Header.Get("Authorization")
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": {"text/plain"}, "X-Debug-Echo": {auth}},
+			Body:       io.NopCloser(strings.NewReader("bad request, sent " + auth)),
+		}, nil
+	}
+	rr := h.post(t, h.mint(t, nil), `{"input":"x"}`)
+
+	if len(h.upstream) != 1 {
+		t.Fatalf("upstream calls = %d, want 1", len(h.upstream))
+	}
+	if strings.Contains(rr.Body.String(), cred) {
+		t.Errorf("credential echoed in the body: %q", rr.Body.String())
+	}
+	for k, vv := range rr.Header() {
+		for _, v := range vv {
+			if strings.Contains(v, cred) {
+				t.Errorf("credential echoed in header %s: %q", k, v)
+			}
+		}
 	}
 }
 
@@ -553,9 +602,16 @@ func TestNew_BindPolicy(t *testing.T) {
 	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", Env: noLLM}); err == nil {
 		t.Fatal("non-loopback bind accepted without opt-in")
 	}
-	s, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, Env: noLLM})
+	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, Env: noLLM}); err == nil {
+		t.Fatal("non-loopback bind accepted without a source allowlist")
+	}
+	allow := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	s, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, AllowSources: allow, Env: noLLM})
 	if err != nil {
 		t.Fatalf("opt-in external bind outside LLM session: %v", err)
+	}
+	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, AllowAnySource: true, Env: noLLM}); err != nil {
+		t.Fatalf("explicit allow-any-source: %v", err)
 	}
 	if s.httpSrv.Addr != "0.0.0.0:7878" {
 		t.Fatalf("addr = %q", s.httpSrv.Addr)

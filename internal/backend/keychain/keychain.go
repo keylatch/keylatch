@@ -18,7 +18,7 @@ import (
 )
 
 // legacyDBDoc is the page that explains how to move secrets out of the keychain database older releases created.
-const legacyDBDoc = "docs/backends/moving-off-file.md#legacy-macos-keychain-database"
+const legacyDBDoc = "docs/vaults/os-keychain.md#legacy-macos-keychain-database"
 
 // Options configures a KeychainBackend.
 type Options struct {

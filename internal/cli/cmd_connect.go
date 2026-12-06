@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"time"
 
@@ -154,8 +153,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				parts := strings.SplitN(kv, "=", 2)
 				if len(parts) != 2 {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: invalid --field #%d; expected name=value\n", i+1)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				key, val := parts[0], parts[1]
 
@@ -172,8 +170,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 							"        --provider-ref        (provider-managed reference)",
 						key, key, key)
 					fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-					os.Exit(cliErr.Code)
-					return nil
+					return reported(cliErr.Code, nil)
 				}
 
 				// Support @- to read from stdin, and @prompt for interactive TTY prompt.
@@ -182,21 +179,18 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 					data, err := readFieldFromStdin(c.InOrStdin())
 					if err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: reading stdin for field %q: %v\n", key, err)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					fields[key] = data
 				case "@prompt":
 					if !stdinIsTTY() {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: field %q requires --field %s=@prompt but stdin is not a TTY. Use --field %s=@- to read from stdin pipe.\n", key, key, key)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					data, err := promptHidden(fmt.Sprintf("Enter %s", key))
 					if err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: prompting for field %q: %v\n", key, err)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					fields[key] = data
 				default:
@@ -221,8 +215,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				data, err := readFieldFromStdin(c.InOrStdin())
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: reading stdin for field %q: %v\n", stdinField, err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				fields[stdinField] = data
 			}
@@ -233,8 +226,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 			if len(providerRefFlags) > 0 {
 				if err := resolveProviderRefs(ctx, providerRefFlags, fields); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: --provider-ref: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, nil)
 				}
 			}
 
@@ -243,8 +235,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 			class, modes, lerr := parseLocalOnlyFlags(c)
 			if lerr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", lerr)
-				os.Exit(exitcode.UserError)
-				return nil
+				return reported(exitcode.UserError, nil)
 			}
 			var confirm func(string) bool
 			if !nonInteractive && !useJSON && tty && !llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
@@ -265,13 +256,11 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 					value, err := promptHidden(fmt.Sprintf("Enter %s for %s", label, provider))
 					if err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					if len(value) == 0 && sf.Required {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: field %q is required\n", sf.Name)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					// Even in --interactive mode, warn when a non-sensitive field
 					// receives a value that looks like a high-entropy secret.
@@ -293,8 +282,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 					if sf.Required && modes[sf.Name] != localonly.Ephemeral {
 						if _, ok := fields[sf.Name]; !ok {
 							printConnectActionableError(c, provider, sf, tmpl)
-							os.Exit(exitcode.UserError)
-							return nil
+							return reported(exitcode.UserError, nil)
 						}
 					}
 				}
@@ -310,8 +298,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 			}, store)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			// A connection whose secret fields are all ephemeral has nothing stored to test.
@@ -353,8 +340,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 						"rollback_ok": rollbackOK,
 					})
 					fmt.Fprintln(c.OutOrStdout(), string(data))
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, nil)
 				}
 
 				reason := string(testResult.Status)
@@ -375,8 +361,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 					fmt.Fprintf(c.ErrOrStderr(), "  Check your API key at: %s\n", docsURL)
 				}
 				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connection add "+provider+"' once you have a valid key.")
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			// Success path — only reached when test passed.
@@ -430,8 +415,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 			name := strings.TrimSpace(readLine())
 			if name == "" {
 				fmt.Fprintln(c.ErrOrStderr(), "Error: provider name is required")
-				os.Exit(exitcode.UserError)
-				return nil
+				return reported(exitcode.UserError, nil)
 			}
 
 			// Prompt for field name (default: api_key).
@@ -447,16 +431,14 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				v, err := promptHidden(fmt.Sprintf("Enter value for %s", field))
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				value = v
 			} else {
 				data, err := readFieldFromStdin(c.InOrStdin())
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: reading %s from stdin: %v\n", field, err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				value = data
 			}
@@ -469,8 +451,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				Version: 1,
 			}); setErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", setErr)
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			// Write connection metadata so `keylatch doctor` and list commands
@@ -493,8 +474,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: encode connection metadata: %v (credential rolled back)\n", marshalErr)
 				}
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 			if metaErr := st.Set(ctx, metaPath, connBytes, backend.Meta{
 				Path:    metaPath,
@@ -507,8 +487,7 @@ only be sent to the app's own API host; see 'keylatch connection add --custom --
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: metadata write failed; credential rolled back: %v\n", metaErr)
 				}
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			if err := recordConnect(ctx, name, cfg.Backend, nil); err != nil {

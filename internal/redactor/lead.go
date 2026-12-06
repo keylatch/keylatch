@@ -74,12 +74,14 @@ type LeadHit struct {
 }
 
 // LeadReport is the outcome of a scan. A scan that did not look at everything
-// says so: Incomplete when it stopped at a bound, Unscanned for changed files
-// too large to read, Unavailable (with why) when it could not look at the
-// project at all.
+// says so: Incomplete when it stopped at a bound or could not read part of the
+// project, Unscanned for changed files too large to read, Unreadable for the
+// paths it could not read (the walk goes on past them), Unavailable (with why)
+// when the project was not recorded before the run, so nothing could be compared.
 type LeadReport struct {
 	Hits        []LeadHit `json:"hits,omitempty"`
 	Unscanned   []string  `json:"unscanned,omitempty"`
+	Unreadable  []string  `json:"unreadable,omitempty"`
 	Incomplete  bool      `json:"incomplete,omitempty"`
 	Unavailable string    `json:"unavailable,omitempty"`
 }
@@ -274,7 +276,7 @@ func LeadScan(plan LeadPlan, before *Snapshot) LeadReport {
 		return rep
 	}
 	total := 0
-	err := walkFiles(before.root, func(path string, info fs.FileInfo) error {
+	walkFilesLenient(before.root, func(path string, info fs.FileInfo) error {
 		if old, ok := before.files[path]; ok && old == stampOf(info) {
 			return nil
 		}
@@ -329,10 +331,17 @@ func LeadScan(plan LeadPlan, before *Snapshot) LeadReport {
 			}
 		}
 		return nil
+	}, func(path string, _ error) {
+		rep.Incomplete = true
+		rel, err := filepath.Rel(before.root, path)
+		if err != nil {
+			rel = path
+		}
+		if len(rep.Unreadable) < MaxUnscanned && total+len(rel) <= plan.MaxBytes {
+			total += len(rel)
+			rep.Unreadable = append(rep.Unreadable, filepath.ToSlash(rel))
+		}
 	})
-	if err != nil {
-		rep.Unavailable = err.Error()
-	}
 	return rep
 }
 

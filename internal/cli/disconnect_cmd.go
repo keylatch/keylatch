@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -42,12 +41,10 @@ connections.`,
 			if err := connections.Delete(ctx, provider, account, namespace, st); err != nil {
 				if err == connections.ErrProviderNotFound {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: provider %q not found in registry.\n", provider)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, err)
 				}
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			fmt.Fprintf(c.OutOrStdout(), "v %s — disconnected\n", provider)

@@ -97,7 +97,7 @@ func TestCheckKeychainLegacyDB(t *testing.T) {
 	assert.True(t, st.OK)
 	assert.True(t, st.Warn)
 	assert.Contains(t, st.Detail, db)
-	assert.Contains(t, st.Fix, "moving-off-file.md#legacy-macos-keychain-database")
+	assert.Contains(t, st.Fix, "os-keychain.md#legacy-macos-keychain-database")
 }
 
 func TestCheckKeychainItems(t *testing.T) {
@@ -299,7 +299,7 @@ func TestCheckBackendFile_WarnsWhenSelected(t *testing.T) {
 	assert.True(t, st.OK)
 	assert.True(t, st.Warn)
 	assert.Contains(t, st.Detail, "not recommended: keylatch holds the secrets")
-	assert.Contains(t, st.Fix, "docs/backends/moving-off-file.md")
+	assert.Contains(t, st.Fix, "docs/vaults/index.md#switching-vaults")
 }
 
 // hangingStore answers nothing until its context ends, like a keychain call waiting on a prompt nobody sees.

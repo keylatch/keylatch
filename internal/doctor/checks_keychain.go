@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	fileBackendDoc   = "docs/backends/moving-off-file.md"
-	legacyDBDoc      = "docs/backends/moving-off-file.md#legacy-macos-keychain-database"
+	fileBackendDoc   = "docs/vaults/index.md#switching-vaults"
+	legacyDBDoc      = "docs/vaults/os-keychain.md#legacy-macos-keychain-database"
 	keychainItemsFix = "Run `keylatch doctor --fix` from Terminal on this Mac."
 	// An old copy `doctor --fix` could not remove is still readable without the keychain password.
 	vaultIdentityLeftoverFix = keychainItemsFix + " If an old item stays, delete it in Keychain Access."

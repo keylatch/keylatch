@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"os"
-
 	"github.com/spf13/cobra"
 
 	"github.com/keylatch/keylatch/internal/control"
@@ -22,7 +20,7 @@ func newDockerCredentialCmd() *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			code := control.RunDockerCredential(llmcontext.DefaultLookup, args, control.IO{In: c.InOrStdin(), Out: c.OutOrStdout(), ErrOut: c.ErrOrStderr()})
 			if code != 0 {
-				os.Exit(code)
+				return reported(code, nil)
 			}
 			return nil
 		},

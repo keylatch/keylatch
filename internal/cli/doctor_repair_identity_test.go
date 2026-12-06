@@ -87,6 +87,6 @@ func TestRepairVaultIdentityReportsARemovedItemWithoutItsValue(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, repairVaultIdentity(context.Background(), &stdout, &stderr, func(string) string { return "" }))
 	assert.Contains(t, stdout.String(), "removed vault identity item "+checkedAccount+": its value does not open the vault keyring")
-	assert.Contains(t, stdout.String(), "docs/backends/file.md#restoring-the-vault-identity")
+	assert.Contains(t, stdout.String(), "docs/backup.md#restoring-the-vault-identity")
 	assert.Contains(t, stdout.String(), "kept vault identity item vault-ffffffffffffffff: it belongs to another vault or profile")
 }

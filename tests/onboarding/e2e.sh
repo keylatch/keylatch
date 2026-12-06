@@ -131,6 +131,42 @@ within() {
 }
 kl() { within "$KEYLATCH_BIN" "$@"; }
 
+# watched runs keylatch like kl, with its standard error in $1. If it is still running
+# after hang_after seconds, it prints what the process and its children wait on before
+# stopping them: whether a keychain dialog is up, native stacks from sample (which reach
+# into the Security framework), and the Go stacks the runtime writes on SIGQUIT.
+hang_after=60
+watched() {
+  local err="$1"
+  shift
+  GOTRACEBACK=all "$KEYLATCH_BIN" "$@" 2>"$err" &
+  local pid=$! waited=0
+  while kill -0 "$pid" 2>/dev/null && ((waited < hang_after)); do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if ! kill -0 "$pid" 2>/dev/null; then
+    wait "$pid"
+    return
+  fi
+  local tree=("$pid") child
+  while read -r child; do tree+=("$child"); done < <(pgrep -P "$pid" || true)
+  echo "== keylatch $1 is still running after ${hang_after}s; what it waits on" >&2
+  pgrep -lf SecurityAgent >&2 || echo "no SecurityAgent process (no keychain dialog is up)" >&2
+  ps -o pid,ppid,stat,etime,command -p "$(IFS=,; echo "${tree[*]}")" >&2 || true
+  for p in "${tree[@]}"; do
+    echo "-- native stacks of $p" >&2
+    sample "$p" 1 -mayDie 2>&1 | sed -n '/^Call graph:/,/^Total number in stack/p' | head -n 150 >&2 || true
+  done
+  kill -QUIT "${tree[@]}" 2>/dev/null || true
+  sleep 3
+  kill -KILL "${tree[@]}" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  echo "-- Go stacks of keylatch $1 (SIGQUIT)" >&2
+  cat "$err" >&2
+  return 124
+}
+
 # result prints the JSON object a run that never prompts leaves as the last line
 # of stderr.
 result() { tail -n 1 "$1"; }
@@ -145,7 +181,13 @@ if [[ $os == Darwin && $vault == keychain ]]; then
 fi
 
 echo "== set the vault up [$((SECONDS - start))s]"
-kl setup --vault "$vault" --broker=no --yes >"$work/first.out" 2>"$work/first.err" </dev/null || { tail -n 20 "$work/first.err" >&2; fail "setup --vault $vault failed"; }
+if [[ $os == Darwin ]]; then
+  # A keychain call that waits on a dialog hangs without a word; this setup prints why.
+  watched "$work/first.err" setup --vault "$vault" --broker=no --yes >"$work/first.out" </dev/null ||
+    { tail -n 20 "$work/first.err" >&2; fail "setup --vault $vault failed"; }
+else
+  kl setup --vault "$vault" --broker=no --yes >"$work/first.out" 2>"$work/first.err" </dev/null || { tail -n 20 "$work/first.err" >&2; fail "setup --vault $vault failed"; }
+fi
 result "$work/first.err" | jq -e --arg v "$vault" '.ok == true and .vault == $v and .steps[0].status == "done"' >/dev/null ||
   { tail -n 5 "$work/first.err" >&2; fail "the first setup did not report the vault as done"; }
 [[ ! -s $work/first.out ]] || fail "an unattended setup wrote to stdout"

@@ -19,7 +19,8 @@ import (
 const cdChildArgsEnv = "KEYLATCH_CD_CHILD_ARGS"
 
 // TestCdChildProcess is not a real test: it runs a command tree inside a child
-// test binary so commands that call os.Exit can be observed from outside.
+// test binary so the exit code and stderr a command ends with can be observed
+// from outside, as main reports them.
 func TestCdChildProcess(t *testing.T) {
 	raw := os.Getenv(cdChildArgsEnv)
 	if raw == "" {
@@ -27,12 +28,10 @@ func TestCdChildProcess(t *testing.T) {
 	}
 	root := &cobra.Command{Use: "keylatch", SilenceErrors: true, SilenceUsage: true}
 	root.AddCommand(newPolicyTreeCmd(), newConfigTreeCmd())
-	root.SetArgs(strings.Split(raw, "\x1f"))
-	if err := root.ExecuteContext(context.Background()); err != nil {
-		os.Stderr.WriteString("child error: " + err.Error() + "\n")
-		os.Exit(exitcode.UserError)
-	}
-	os.Exit(exitcode.OK)
+	args := strings.Split(raw, "\x1f")
+	root.SetArgs(args)
+	err := root.ExecuteContext(context.Background())
+	os.Exit(ReportError(root, args, err, os.Stderr))
 }
 
 // cdRunChild runs args in a child process. llm selects whether an agent

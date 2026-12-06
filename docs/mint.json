@@ -20,20 +20,20 @@
     {
       "name": "Get started",
       "icon": "rocket",
-      "url": "index"
+      "url": "get-started/onboarding"
     },
     {
-      "name": "Integrations",
+      "name": "Agents",
       "icon": "plug",
-      "url": "integrations/index"
+      "url": "harnesses/index"
     },
     {
       "name": "Security",
       "icon": "shield",
-      "url": "security/threat-model"
+      "url": "security"
     },
     {
-      "name": "Release Notes",
+      "name": "Release notes",
       "icon": "tag",
       "url": "release-notes/0.1.0"
     }
@@ -43,184 +43,204 @@
       "group": "Get started",
       "pages": [
         "index",
-        "which-setup",
         "installation",
-        "quickstart",
-        "onboarding-spec",
-        "guides/docker",
+        "get-started/onboarding",
+        "get-started/connections",
         "desktop-app",
-        "what-keylatch-keeps"
+        "concepts/how-it-works"
       ]
     },
     {
-      "group": "Integrations",
+      "group": "Modes",
       "pages": [
-        "integrations/index",
-        "integrations/shell",
-        "integrations/python",
-        "integrations/node",
-        "integrations/ci",
-        "integrations/host-guards",
-        {
-          "group": "Agents",
-          "pages": [
-            "integrations/agents/claude-code",
-            "integrations/agents/codex",
-            "integrations/agents/cursor",
-            "integrations/agents/gemini",
-            "integrations/agents/copilot",
-            "integrations/agents/opencode",
-            "integrations/agents/antigravity",
-            "integrations/agents/aider",
-            "integrations/agents/generic"
-          ]
-        }
+        "runtime-modes",
+        "modes/gateway",
+        "modes/placeholder",
+        "modes/adapter",
+        "modes/minted",
+        "modes/contained"
       ]
     },
     {
-      "group": "Advanced",
+      "group": "Vaults",
       "pages": [
-        "advanced",
-        "guides/secure-agent-setup",
-        "guides/broker-linux",
-        "guides/broker-macos-windows",
-        "guides/machine-credentials",
-        "guides/service-credentials-systemd",
-        "guides/ci-workload-identity",
+        "vaults/index",
+        "vaults/os-keychain",
+        "vaults/1password",
+        "vaults/bitwarden",
+        "vaults/secret-managers"
+      ]
+    },
+    {
+      "group": "Guides",
+      "pages": [
+        "guides/docker",
+        "guides/ci",
+        "guides/scripts",
         "guides/vm-github-access",
         "guides/egress-sessions",
-        "architecture/modes"
+        "guides/machine-credentials",
+        "guides/broker",
+        "guides/broker-linux",
+        "guides/broker-macos",
+        "guides/broker-windows",
+        "guides/service-credentials",
+        "guides/recovery",
+        "backup",
+        "gateway-service",
+        "gateway-apply"
       ]
     },
     {
-      "group": "Reference",
+      "group": "Agents",
       "pages": [
-        "configuration",
-        "backends",
-        "providers/index",
-        "faq",
-        "troubleshooting",
-        "known-limitations",
-        "gateway-service",
-        "gateway-apply",
-        "performance",
-        "default-state-recommendations",
-        "release-bar"
+        "harnesses/index",
+        "harnesses/claude-code",
+        "harnesses/codex",
+        "harnesses/cursor",
+        "harnesses/gemini-cli",
+        "harnesses/copilot-cli",
+        "harnesses/opencode",
+        "harnesses/antigravity",
+        "harnesses/aider",
+        "harnesses/goose",
+        "harnesses/windsurf",
+        "harnesses/other-tools",
+        "harnesses/host-guards"
       ]
     },
     {
       "group": "Security",
       "pages": [
+        "security",
         "security/threat-model",
-        "security/sandbox",
-        "privacy"
+        "security/residual-risk",
+        "security/classification",
+        "privacy",
+        "verifying-releases",
+        "release-signing"
       ]
     },
     {
-      "group": "Release Notes",
+      "group": "Reference",
       "pages": [
-        "release-notes/0.1.0",
-        "release-notes/0.9.2"
+        "cli-reference",
+        "configuration",
+        "policy",
+        "cli/environment",
+        "cli/doctor-json",
+        "reference/audit-log",
+        "reference/support",
+        "providers/index",
+        "provider-templates",
+        "daemon-socket",
+        "compatibility",
+        "performance",
+        "experimental"
+      ]
+    },
+    {
+      "group": "Help",
+      "pages": [
+        "faq",
+        "troubleshooting",
+        "known-limitations"
+      ]
+    },
+    {
+      "group": "Release notes",
+      "pages": [
+        "release-notes/0.1.0"
+      ]
+    },
+    {
+      "group": "Project",
+      "pages": [
+        "release-bar",
+        "onboarding-spec"
       ]
     }
   ],
   "redirects": [
-    {
-      "source": "/integration/README",
-      "destination": "/integrations/index"
-    },
-    {
-      "source": "/integration",
-      "destination": "/integrations/index"
-    },
-    {
-      "source": "/integration/shell",
-      "destination": "/integrations/shell"
-    },
-    {
-      "source": "/integration/python",
-      "destination": "/integrations/python"
-    },
-    {
-      "source": "/integration/node",
-      "destination": "/integrations/node"
-    },
-    {
-      "source": "/integration/ci",
-      "destination": "/integrations/ci"
-    },
-    {
-      "source": "/integration/host-guards",
-      "destination": "/integrations/host-guards"
-    },
-    {
-      "source": "/integration/agents/claude-code",
-      "destination": "/integrations/agents/claude-code"
-    },
-    {
-      "source": "/integration/agents/cursor",
-      "destination": "/integrations/agents/cursor"
-    },
-    {
-      "source": "/integration/agents/gemini",
-      "destination": "/integrations/agents/gemini"
-    },
-    {
-      "source": "/integration/agents/generic",
-      "destination": "/integrations/agents/generic"
-    },
-    {
-      "source": "/integrations/aider",
-      "destination": "/integrations/agents/aider"
-    },
-    {
-      "source": "/integrations/antigravity",
-      "destination": "/integrations/agents/antigravity"
-    },
-    {
-      "source": "/integrations/claude-code",
-      "destination": "/integrations/agents/claude-code"
-    },
-    {
-      "source": "/integrations/codex",
-      "destination": "/integrations/agents/codex"
-    },
-    {
-      "source": "/integrations/copilot",
-      "destination": "/integrations/agents/copilot"
-    },
-    {
-      "source": "/integrations/cursor",
-      "destination": "/integrations/agents/cursor"
-    },
-    {
-      "source": "/integrations/gemini",
-      "destination": "/integrations/agents/gemini"
-    },
-    {
-      "source": "/integrations/opencode",
-      "destination": "/integrations/agents/opencode"
-    },
-    {
-      "source": "/integration/agents/claude-code.md",
-      "destination": "/integrations/agents/claude-code"
-    },
-    {
-      "source": "/integration/agents/cursor.md",
-      "destination": "/integrations/agents/cursor"
-    },
-    {
-      "source": "/integration/agents/gemini.md",
-      "destination": "/integrations/agents/gemini"
-    },
-    {
-      "source": "/integration/agents/generic.md",
-      "destination": "/integrations/agents/generic"
-    },
-    {
-      "source": "/getting-started",
-      "destination": "/quickstart"
-    }
+    { "source": "/getting-started", "destination": "/get-started/onboarding" },
+    { "source": "/quickstart", "destination": "/get-started/onboarding" },
+    { "source": "/which-setup", "destination": "/get-started/onboarding" },
+    { "source": "/what-keylatch-keeps", "destination": "/privacy" },
+    { "source": "/telemetry", "destination": "/privacy" },
+    { "source": "/advanced", "destination": "/guides/broker" },
+    { "source": "/approval", "destination": "/policy" },
+    { "source": "/default-state-recommendations", "destination": "/configuration" },
+    { "source": "/desktop-parity", "destination": "/desktop-app" },
+    { "source": "/docker", "destination": "/guides/docker" },
+    { "source": "/custom-secrets", "destination": "/get-started/connections" },
+    { "source": "/provider-template-catalog", "destination": "/providers/index" },
+    { "source": "/operating-modes", "destination": "/runtime-modes" },
+    { "source": "/call", "destination": "/runtime-modes" },
+    { "source": "/proxy", "destination": "/modes/placeholder" },
+    { "source": "/placeholder-substitution", "destination": "/modes/placeholder" },
+    { "source": "/protocol-adapters", "destination": "/modes/adapter" },
+    { "source": "/contained-runtime", "destination": "/modes/contained" },
+    { "source": "/scripting", "destination": "/guides/scripts" },
+    { "source": "/cli/search", "destination": "/cli-reference" },
+    { "source": "/backends", "destination": "/vaults/index" },
+    { "source": "/backends/index", "destination": "/vaults/index" },
+    { "source": "/backends/keychain", "destination": "/vaults/os-keychain" },
+    { "source": "/backends/file", "destination": "/vaults/index" },
+    { "source": "/backends/moving-off-file", "destination": "/vaults/index" },
+    { "source": "/backends/external-references", "destination": "/vaults/secret-managers" },
+    { "source": "/vaults/community", "destination": "/vaults/secret-managers" },
+    { "source": "/architecture/modes", "destination": "/runtime-modes" },
+    { "source": "/architecture/audit-log", "destination": "/reference/audit-log" },
+    { "source": "/architecture/signing", "destination": "/release-signing" },
+    { "source": "/architecture/broker", "destination": "/guides/broker" },
+    { "source": "/security/sandbox", "destination": "/modes/contained" },
+    { "source": "/security/invariants", "destination": "/security" },
+    { "source": "/guides/secure-agent-setup", "destination": "/harnesses/index" },
+    { "source": "/guides/broker-macos-windows", "destination": "/guides/broker" },
+    { "source": "/guides/service-credentials-systemd", "destination": "/guides/service-credentials" },
+    { "source": "/guides/ci-workload-identity", "destination": "/guides/ci" },
+    { "source": "/release-notes/0.9.2", "destination": "/release-notes/0.1.0" },
+    { "source": "/badge", "destination": "/security" },
+    { "source": "/mint-conformance", "destination": "/release-bar" },
+    { "source": "/security/advisory-v0.9.7-unsigned-release", "destination": "/verifying-releases" },
+    { "source": "/integration/README", "destination": "/harnesses/index" },
+    { "source": "/integration", "destination": "/harnesses/index" },
+    { "source": "/integration/shell", "destination": "/guides/scripts" },
+    { "source": "/integration/python", "destination": "/guides/scripts" },
+    { "source": "/integration/node", "destination": "/guides/scripts" },
+    { "source": "/integration/ci", "destination": "/guides/ci" },
+    { "source": "/integration/host-guards", "destination": "/harnesses/host-guards" },
+    { "source": "/integration/agents/claude-code", "destination": "/harnesses/claude-code" },
+    { "source": "/integration/agents/cursor", "destination": "/harnesses/cursor" },
+    { "source": "/integration/agents/gemini", "destination": "/harnesses/gemini-cli" },
+    { "source": "/integration/agents/generic", "destination": "/harnesses/other-tools" },
+    { "source": "/integration/agents/claude-code.md", "destination": "/harnesses/claude-code" },
+    { "source": "/integration/agents/cursor.md", "destination": "/harnesses/cursor" },
+    { "source": "/integration/agents/gemini.md", "destination": "/harnesses/gemini-cli" },
+    { "source": "/integration/agents/generic.md", "destination": "/harnesses/other-tools" },
+    { "source": "/integrations/index", "destination": "/harnesses/index" },
+    { "source": "/integrations/shell", "destination": "/guides/scripts" },
+    { "source": "/integrations/python", "destination": "/guides/scripts" },
+    { "source": "/integrations/node", "destination": "/guides/scripts" },
+    { "source": "/integrations/ci", "destination": "/guides/ci" },
+    { "source": "/integrations/host-guards", "destination": "/harnesses/host-guards" },
+    { "source": "/integrations/agents/aider", "destination": "/harnesses/aider" },
+    { "source": "/integrations/agents/antigravity", "destination": "/harnesses/antigravity" },
+    { "source": "/integrations/agents/claude-code", "destination": "/harnesses/claude-code" },
+    { "source": "/integrations/agents/codex", "destination": "/harnesses/codex" },
+    { "source": "/integrations/agents/copilot", "destination": "/harnesses/copilot-cli" },
+    { "source": "/integrations/agents/cursor", "destination": "/harnesses/cursor" },
+    { "source": "/integrations/agents/gemini", "destination": "/harnesses/gemini-cli" },
+    { "source": "/integrations/agents/generic", "destination": "/harnesses/other-tools" },
+    { "source": "/integrations/agents/opencode", "destination": "/harnesses/opencode" },
+    { "source": "/integrations/aider", "destination": "/harnesses/aider" },
+    { "source": "/integrations/antigravity", "destination": "/harnesses/antigravity" },
+    { "source": "/integrations/claude-code", "destination": "/harnesses/claude-code" },
+    { "source": "/integrations/codex", "destination": "/harnesses/codex" },
+    { "source": "/integrations/copilot", "destination": "/harnesses/copilot-cli" },
+    { "source": "/integrations/cursor", "destination": "/harnesses/cursor" },
+    { "source": "/integrations/gemini", "destination": "/harnesses/gemini-cli" },
+    { "source": "/integrations/opencode", "destination": "/harnesses/opencode" }
   ],
   "footerSocials": {
     "github": "https://github.com/keylatch/keylatch"
