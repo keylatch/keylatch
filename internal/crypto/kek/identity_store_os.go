@@ -13,11 +13,6 @@ const identityStoreTimeout = 60 * time.Second
 // end-to-end test build sets it.
 var osKeyringDisabled = func() bool { return false }
 
-// plainMacIdentity keeps the macOS vault identity in a plain login keychain item, which macOS releases to the
-// program that created it without the keychain password. Only the end-to-end test build sets it, for CI machines
-// where nobody can answer the password dialog.
-var plainMacIdentity = func() bool { return false }
-
 // DefaultIdentityStore returns the OS keyring for this platform, or nil when
 // none is supported or reachable from this session.
 func DefaultIdentityStore() IdentityStore {

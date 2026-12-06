@@ -82,9 +82,6 @@ func newMacIdentityStore() IdentityStore {
 	if err != nil {
 		return nil
 	}
-	if plainMacIdentity() {
-		return &osIdentityStore{store: plain, name: "macos-keychain", service: oskeystore.ServiceVaultIdentity}
-	}
 	protected, err := openPasswordPromptStore()
 	if err != nil {
 		return nil

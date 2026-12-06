@@ -69,15 +69,11 @@ jobs:
           bin="$HOME/keylatch-e2e/bin"
           ext=""
           cgo=0
-          tags=""
           if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
-          # On macOS the end-to-end test build may keep the vault identity in a
-          # plain keychain item: nobody can answer the keychain password dialog
-          # here. Release builds never carry this tag (release-checks/e2e-build-tag-unshipped.sh).
-          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; tags="-tags=keylatch_e2e"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
           mkdir -p "$bin/harness"
           for cmd in keylatch keylatchd; do
-            CGO_ENABLED=$cgo go build -trimpath $tags -o "$bin/$cmd$ext" "./cmd/$cmd"
+            CGO_ENABLED=$cgo go build -trimpath -o "$bin/$cmd$ext" "./cmd/$cmd"
           done
           CGO_ENABLED=0 go build -trimpath -o "$bin/harness/claude$ext" ./tests/onboarding/fakeharness
           echo "KEYLATCH_E2E_BIN=$bin" >>"$GITHUB_ENV"
@@ -121,7 +117,6 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             bash tests/onboarding/macos-keychain.sh create
             bash tests/onboarding/macos-keychain.sh use
-            export KEYLATCH_E2E_PLAIN_KEYCHAIN_IDENTITY=1
           fi
           bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
       - name: Remove the test keychain

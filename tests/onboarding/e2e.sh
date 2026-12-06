@@ -90,7 +90,17 @@ if [[ -n $ext ]]; then cfg=$(cygpath -m "$cfg"); fi
 export KEYLATCH_CONFIG_DIR="$cfg"
 
 case "$vault" in
-keychain) ;;
+keychain)
+  if [[ $os == Darwin ]]; then
+    # The keychain vault keeps the secrets in the keychain. The identity that wraps keylatch's own files is
+    # handed over in a file, as an operator does: in the keychain, macOS would ask for the keychain password
+    # (the item setup writes) or ask whether keylatchd may use an item keylatch created, and nobody here
+    # can answer either.
+    head -c 32 /dev/urandom >"$work/age-identity"
+    chmod 600 "$work/age-identity"
+    export KEYLATCH_AGE_IDENTITY="$work/age-identity"
+  fi
+  ;;
 bitwarden)
   # The fake bw answers from a state file. keylatch signs in and unlocks it
   # itself from these three files, as it does for a headless Bitwarden vault.
@@ -131,10 +141,33 @@ within() {
 }
 kl() { within "$KEYLATCH_BIN" "$@"; }
 
+# dump_hung prints what a process that stopped answering, and its children, wait on, then stops them:
+# the process state, on macOS whether a keychain dialog is up and the native stacks from sample (which
+# reach into the Security framework), and last its output, with the Go stacks the runtime writes on
+# SIGQUIT when GOTRACEBACK=all is set.
+dump_hung() {
+  local label="$1" pid="$2" out="$3" tree=("$2") child
+  if command -v pgrep >/dev/null; then
+    while read -r child; do tree+=("$child"); done < <(pgrep -P "$pid" || true)
+  fi
+  ps -o pid,ppid,stat,etime,command -p "$(IFS=,; echo "${tree[*]}")" >&2 || ps >&2 || true
+  if [[ $os == Darwin ]]; then
+    pgrep -lf SecurityAgent >&2 || echo "no SecurityAgent process (no keychain dialog is up)" >&2
+    for p in "${tree[@]}"; do
+      echo "-- native stacks of $p" >&2
+      sample "$p" 1 -mayDie 2>&1 | sed -n '/^Call graph:/,/^Total number in stack/p' | head -n 150 >&2 || true
+    done
+  fi
+  kill -QUIT "${tree[@]}" 2>/dev/null || true
+  sleep 3
+  kill -KILL "${tree[@]}" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  echo "-- output of $label, with its Go stacks (SIGQUIT)" >&2
+  cat "$out" >&2
+}
+
 # watched runs keylatch like kl, with its standard error in $1. If it is still running
-# after hang_after seconds, it prints what the process and its children wait on before
-# stopping them: whether a keychain dialog is up, native stacks from sample (which reach
-# into the Security framework), and the Go stacks the runtime writes on SIGQUIT.
+# after hang_after seconds, dump_hung prints what it waits on and stops it.
 hang_after=60
 watched() {
   local err="$1"
@@ -149,21 +182,8 @@ watched() {
     wait "$pid"
     return
   fi
-  local tree=("$pid") child
-  while read -r child; do tree+=("$child"); done < <(pgrep -P "$pid" || true)
   echo "== keylatch $1 is still running after ${hang_after}s; what it waits on" >&2
-  pgrep -lf SecurityAgent >&2 || echo "no SecurityAgent process (no keychain dialog is up)" >&2
-  ps -o pid,ppid,stat,etime,command -p "$(IFS=,; echo "${tree[*]}")" >&2 || true
-  for p in "${tree[@]}"; do
-    echo "-- native stacks of $p" >&2
-    sample "$p" 1 -mayDie 2>&1 | sed -n '/^Call graph:/,/^Total number in stack/p' | head -n 150 >&2 || true
-  done
-  kill -QUIT "${tree[@]}" 2>/dev/null || true
-  sleep 3
-  kill -KILL "${tree[@]}" 2>/dev/null || true
-  wait "$pid" 2>/dev/null || true
-  echo "-- Go stacks of keylatch $1 (SIGQUIT)" >&2
-  cat "$err" >&2
+  dump_hung "keylatch $1" "$pid" "$err"
   return 124
 }
 
@@ -236,13 +256,26 @@ kl policy check openai --as "$kind" --runtime "$mode" >/dev/null || fail "the po
 # The CLI looks for it on this port only.
 echo "== start keylatchd [$((SECONDS - start))s]"
 if curl -sf http://127.0.0.1:7890/health >/dev/null; then fail "something already answers on 127.0.0.1:7890, where keylatchd must listen"; fi
-"$bin/keylatchd$ext" >"$work/keylatchd.log" 2>&1 &
+GOTRACEBACK=all "$bin/keylatchd$ext" >"$work/keylatchd.log" 2>&1 &
 daemon=$!
 for _ in $(seq 1 50); do
   curl -sf http://127.0.0.1:7890/health >/dev/null && break
+  kill -0 "$daemon" 2>/dev/null || break
   sleep 0.2
 done
-curl -sf http://127.0.0.1:7890/health >/dev/null || { tail -n 20 "$work/keylatchd.log" >&2; fail "keylatchd did not answer on 127.0.0.1:7890"; }
+if ! curl -sf http://127.0.0.1:7890/health >/dev/null; then
+  if kill -0 "$daemon" 2>/dev/null; then
+    echo "== keylatchd is running but does not answer after 10s; what it waits on" >&2
+    dump_hung keylatchd "$daemon" "$work/keylatchd.log"
+  else
+    rc=0
+    wait "$daemon" || rc=$?
+    echo "== keylatchd exited with status $rc; its output:" >&2
+    cat "$work/keylatchd.log" >&2
+  fi
+  daemon=""
+  fail "keylatchd did not answer on 127.0.0.1:7890"
+fi
 
 echo "== try request [$((SECONDS - start))s]"
 # The command setup printed, up to the provider's own command: the one part

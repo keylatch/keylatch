@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The keylatch_e2e build tag compiles in switches that weaken the build for the end-to-end tests: one turns the
-# OS keyring off, one keeps the macOS vault identity in a keychain item that does not ask for the keychain
-# password. Only the test workflows may build with it. This check fails when it could reach a shipped build:
-#   - a workflow other than ci.yml and onboarding-e2e.yml names the tag;
+# The keylatch_e2e build tag compiles in a switch that weakens the build for the end-to-end tests: it turns
+# the OS keyring off. Only the test workflow may build with it. This check fails when it could reach a
+# shipped build:
+#   - a workflow other than ci.yml names the tag;
 #   - .goreleaser.yml, the desktop sidecar build script or the Makefile names it;
 #   - with --dist, a keylatch or keylatchd binary under that directory was built with it, as `go version -m`
-#     reports, or contains the name of one of its switches.
+#     reports, or contains the name of its switch.
 #
 # Usage: bash release-checks/e2e-build-tag-unshipped.sh [repository root] [--dist dir]
 # Exit:  0 when the tag stays in the test builds, 1 otherwise.
@@ -23,9 +23,9 @@ done
 root="${root:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 workflows="$root/.github/workflows"
 tag=keylatch_e2e
-allowed=(ci.yml onboarding-e2e.yml)
+allowed=(ci.yml)
 # Strings only the tagged build compiles in.
-markers=(KEYLATCH_E2E_NO_OS_KEYRING KEYLATCH_E2E_PLAIN_KEYCHAIN_IDENTITY)
+markers=(KEYLATCH_E2E_NO_OS_KEYRING)
 problems=()
 
 [[ -d $workflows ]] || { echo "e2e-build-tag-unshipped: no workflows at $workflows" >&2; exit 1; }
@@ -85,5 +85,5 @@ fi
 if [[ -n $dist ]]; then
   echo "PASS: e2e-build-tag-unshipped: ${#bins[@]} binaries under $dist were built without $tag"
 else
-  echo "PASS: e2e-build-tag-unshipped: only ${allowed[*]} build with $tag"
+  echo "PASS: e2e-build-tag-unshipped: only ${allowed[*]} names $tag"
 fi
