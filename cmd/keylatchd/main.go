@@ -314,6 +314,11 @@ any agent sandbox.`,
 				cfg.Mint = mintCred
 			}
 			cfg.Custom = cli.CustomTemplates(env)
+			// The verbs this daemon runs read the vault through it, so the keychain
+			// password is asked here once and not in each of them.
+			store := newDaemonStore(env)
+			defer store.close()
+			cfg.ChildStore = store
 			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter, Lease: placeholder.DefaultRunLease}); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: protocol adapters unavailable: %v\n", err)
 			} else {

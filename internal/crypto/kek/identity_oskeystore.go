@@ -30,6 +30,9 @@ const (
 		"so it was not read; run `keylatch doctor --fix` from Terminal at the Mac"
 )
 
+// macKeychainStore names the macOS identity store in a keyring reference.
+const macKeychainStore = "macos-keychain"
+
 // heldIdentities keeps an identity read from the protected item for the rest of the process, so one
 // process asks for the keychain password once however many stores it opens. The lock is held across a
 // read so concurrent loads share one prompt.
@@ -83,7 +86,7 @@ func newMacIdentityStore() IdentityStore {
 		return nil
 	}
 	if plainMacIdentity() {
-		return &osIdentityStore{store: plain, name: "macos-keychain", service: oskeystore.ServiceVaultIdentity}
+		return &osIdentityStore{store: plain, name: macKeychainStore, service: oskeystore.ServiceVaultIdentity}
 	}
 	protected, err := openPasswordPromptStore()
 	if err != nil {
@@ -91,7 +94,7 @@ func newMacIdentityStore() IdentityStore {
 	}
 	return &osIdentityStore{
 		store:     protected,
-		name:      "macos-keychain",
+		name:      macKeychainStore,
 		service:   oskeystore.ServiceProtectedVaultIdentity,
 		legacy:    func(account string) []oskeystore.Legacy { return macOSLegacyIdentities(plain, account) },
 		prompting: true,

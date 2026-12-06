@@ -75,6 +75,16 @@ func TestChildListsExpiries(t *testing.T) {
 	}
 }
 
+// onlyFD answers the descriptor variable and nothing else.
+func onlyFD(fd uintptr) func(string) string {
+	return func(name string) string {
+		if name == EnvFD {
+			return fmt.Sprint(fd)
+		}
+		return ""
+	}
+}
+
 func connect(t *testing.T, src Source) *Store {
 	t.Helper()
 	conn, child, err := Pair()
@@ -84,7 +94,7 @@ func connect(t *testing.T, src Source) *Store {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go Serve(ctx, conn, src)
-	st, ok, err := FromEnv(func(string) string { return fmt.Sprint(child.Fd()) })
+	st, ok, err := FromEnv(onlyFD(child.Fd()))
 	if err != nil || !ok {
 		t.Fatalf("FromEnv: %v %v", ok, err)
 	}
@@ -141,7 +151,7 @@ func TestChildStoreServerGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, _, err := FromEnv(func(string) string { return fmt.Sprint(child.Fd()) })
+	st, _, err := FromEnv(onlyFD(child.Fd()))
 	if err != nil {
 		t.Fatal(err)
 	}

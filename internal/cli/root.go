@@ -24,7 +24,6 @@ import (
 	"github.com/keylatch/keylatch/internal/cmderr"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
-	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -293,16 +292,6 @@ func newRunCmd() *cobra.Command {
 			if len(rawAllows) > 0 && llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 				fmt.Fprintln(c.ErrOrStderr(), "Error: flag --allow is not permitted in LLM sessions.")
 				return reported(exitcode.SecurityBlock, nil)
-			}
-
-			// Auto-spawn keylatchd if it is not already running.
-			noDaemonStart, _ := c.Flags().GetBool("no-daemon-start")
-			if !noDaemonStart && !daemon.IsRunning() {
-				fmt.Fprintln(c.ErrOrStderr(), "Starting Keylatch daemon... (will run in background)")
-				if err := daemon.Spawn(); err != nil {
-					fmt.Fprintf(c.ErrOrStderr(), "keylatch: %v\n", err)
-					return reported(exitcode.OperationFailed, err)
-				}
 			}
 
 			// Parse connection name and command: args before "--" is connection,

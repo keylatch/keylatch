@@ -18,13 +18,16 @@ var osKeyringDisabled = func() bool { return false }
 // where nobody can answer the password dialog.
 var plainMacIdentity = func() bool { return false }
 
+// identityGOOS is the platform whose identity store DefaultIdentityStore returns. Tests replace it.
+var identityGOOS = runtime.GOOS
+
 // DefaultIdentityStore returns the OS keyring for this platform, or nil when
 // none is supported or reachable from this session.
 func DefaultIdentityStore() IdentityStore {
 	if osKeyringDisabled() {
 		return nil
 	}
-	switch runtime.GOOS {
+	switch identityGOOS {
 	case "darwin":
 		return newMacIdentityStore()
 	case "linux", "freebsd", "openbsd", "netbsd":

@@ -151,7 +151,11 @@ determined same-user process.
   itself, or injects code into it: the release builds are unsigned and not hardened, so
   library injection is possible (unverified), and the dialog names keylatch, not the process that
   started it. Protection ends at the prompt: the identity then stays in keylatch's memory for the
-  process lifetime, and the gateway holds it for as long as it runs. Each process asks once.
+  process lifetime, and the gateway holds it for as long as it runs. Each process asks once. When `keylatchd serve` runs,
+  it is the one that asks, once for its lifetime: the commands it serves (`keylatch run`, `run --action`,
+  `connection list` and `connection show`) read the vault through it and never hold the identity or a key derived from it,
+  and the dialog names keylatchd. The trade-off: a same-user process the daemon classifies as `human` can have those
+  reads served without a dialog of its own, the trust a placeholder run already gets from a running keylatchd.
   `keylatch doctor` reports an item whose password requirement was removed or that another
   program created, and `keylatch doctor --fix` re-protects, finishes or moves a vault identity only when
   its value opens the vault keyring, deletes a value that definitively fails it, and keeps and

@@ -1,6 +1,7 @@
 // Package daemon provides the daemon state file used to persist first-launch
 // and other daemon lifecycle flags across process restarts, as well as functions
-// for checking and spawning the keylatchd UI server as a background process.
+// for checking the keylatchd UI server and starting keylatchd's control socket
+// as a background process.
 package daemon
 
 import (
@@ -9,7 +10,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -111,37 +111,4 @@ func PingKeylatchd(addr string) bool {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode == http.StatusOK
-}
-
-// Spawn starts the keylatch UI server (keylatchd) as a detached background
-// process and waits up to 2s for it to be ready. Returns an error if the
-// process fails to start or does not respond within the timeout.
-//
-// The daemon is started via `keylatch ui --port 7890 --no-open` so that users
-// do not need a separate keylatchd binary on their PATH. cmd.Start is used so
-// the child process runs independently without blocking the caller.
-func Spawn() error {
-	self, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("cannot determine keylatch path: %w", err)
-	}
-	cmd := exec.Command(self, "ui", "--port", defaultPort, "--no-open")
-	// Detach: no stdin, stdout, or stderr inherited — silent background.
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	detachCommand(cmd)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start keylatchd: %w", err)
-	}
-	// Wait up to 2s for /health to respond.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if PingKeylatchd(defaultAddr) {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	_ = cmd.Process.Kill()
-	return fmt.Errorf("keylatchd did not start in time — run 'keylatch doctor' for details")
 }

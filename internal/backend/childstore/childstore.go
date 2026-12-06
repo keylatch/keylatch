@@ -25,6 +25,14 @@ import (
 // descriptor number on Unix, a handle value on Windows.
 const EnvFD = "KEYLATCH_BROKER_STORE_FD"
 
+// EnvName names the environment variable that carries the name of the backend
+// the parent reads for the child. Without it the child's store is named after
+// the broker.
+const EnvName = "KEYLATCH_BROKER_STORE_NAME"
+
+// brokerName is the name of the store when the parent names none.
+const brokerName = "broker"
+
 // ChildFD is the descriptor the child inherits (the first extra file).
 const ChildFD = 3
 
@@ -150,7 +158,7 @@ func answer(ctx context.Context, src Source, req request) reply {
 			if err != nil {
 				return failure(err)
 			}
-			metas = append(metas, meta.Meta{Path: e.Path, Backend: "broker", CurrentVersion: e.Version, ExpiresAt: at})
+			metas = append(metas, meta.Meta{Path: e.Path, Backend: brokerName, CurrentVersion: e.Version, ExpiresAt: at})
 		}
 		return reply{OK: true, Metas: metas}
 	}
@@ -170,11 +178,12 @@ type Store struct {
 	conn net.Conn
 	r    *bufio.Reader
 	enc  *json.Encoder
+	name string
 }
 
 // New wraps one end of the connection.
 func New(conn net.Conn) *Store {
-	return &Store{conn: conn, r: bufio.NewReaderSize(conn, 64<<10), enc: json.NewEncoder(conn)}
+	return &Store{conn: conn, r: bufio.NewReaderSize(conn, 64<<10), enc: json.NewEncoder(conn), name: brokerName}
 }
 
 // FromEnv opens the store a broker passed this process, or reports false when
@@ -192,7 +201,11 @@ func FromEnv(lookup func(string) string) (*Store, bool, error) {
 	if err != nil {
 		return nil, true, fmt.Errorf("childstore: %w", err)
 	}
-	return New(conn), true, nil
+	st := New(conn)
+	if name := lookup(EnvName); name != "" {
+		st.name = name
+	}
+	return st, true, nil
 }
 
 func (s *Store) roundTrip(req request) (reply, error) {
@@ -222,7 +235,7 @@ func (s *Store) roundTrip(req request) (reply, error) {
 	return rep, nil
 }
 
-func (*Store) Name() string                                            { return "broker" }
+func (s *Store) Name() string                                          { return s.name }
 func (*Store) ID() string                                              { return "broker-child" }
 func (*Store) Capabilities() []backend.Capability                      { return nil }
 func (s *Store) Close() error                                          { return s.conn.Close() }
@@ -256,6 +269,9 @@ func (s *Store) ListMeta(_ context.Context, prefix string) ([]meta.Meta, error) 
 	rep, err := s.roundTrip(request{Op: "list_meta", Prefix: prefix})
 	if err != nil {
 		return nil, err
+	}
+	for i := range rep.Metas {
+		rep.Metas[i].Backend = s.name
 	}
 	return rep.Metas, nil
 }

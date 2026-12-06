@@ -60,7 +60,14 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 			fmt.Fprintf(streams.ErrOut, "keylatch: %v\n", err)
 			return exitcode.OperationFailed, true
 		}
-		return 0, false
+		if !errors.Is(err, ErrNoDaemon) {
+			return 0, false
+		}
+		// Nothing answered, so nothing has run: the command either goes to a
+		// daemon started now or, if none answers, is left to the local path.
+		if client = startDaemonFor(lookup, route, verb, rest, streams); client == nil {
+			return 0, false
+		}
 	}
 
 	if route == RouteSession {
@@ -79,6 +86,63 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 		return 0, false
 	}
 	return report(resp, streams), true
+}
+
+// StartDaemon starts the daemon for a command that would otherwise open the
+// vault in this process, and returns once the daemon answers on the control
+// socket. It returns ErrStartDeclined when this caller or machine is not one
+// the daemon is started for; the command then runs locally. Nil means the
+// command line is never routed to a new daemon.
+var StartDaemon func(lookup llmcontext.Lookup, errOut io.Writer) error
+
+// ErrStartDeclined is returned by StartDaemon when it does not start a daemon.
+var ErrStartDeclined = errors.New("control: no daemon is started for this caller")
+
+// startDaemonFor starts the daemon for a command that reads the vault, when the
+// command line is one the daemon can run exactly as it would be run here, and
+// returns a client for it. It returns nil, leaving the command to the local
+// path, in every other case.
+func startDaemonFor(lookup llmcontext.Lookup, route Route, verb string, rest []string, streams IO) *Client {
+	if StartDaemon == nil || !readsVault(route, verb, rest) || hasFlag(rest, "--no-daemon-start") || BrokerInstalled(lookup) {
+		return nil
+	}
+	// A daemon is never started on an agent's behalf, whatever StartDaemon would say.
+	if llmcontext.Classify(lookup).Detected() {
+		return nil
+	}
+	if route == RouteSession {
+		// Flags the thin client cannot carry (--allow, --mode) keep the run local.
+		if _, err := parseRunArgs(rest); err != nil {
+			return nil
+		}
+	}
+	if err := StartDaemon(lookup, streams.ErrOut); err != nil {
+		if !errors.Is(err, ErrStartDeclined) {
+			fmt.Fprintf(streams.ErrOut, "keylatch: %v; continuing without it\n", err)
+		}
+		return nil
+	}
+	client, err := NewClient(lookup)
+	if err != nil {
+		return nil
+	}
+	return client
+}
+
+// readsVault reports that the command, run locally, opens the vault: a run that
+// starts a child, run --action, and the connection views. run --dry-run and the
+// other served verbs read no secret store.
+func readsVault(route Route, verb string, rest []string) bool {
+	switch route {
+	case RouteSession:
+		return true
+	case RouteExec:
+		if verb == "run" {
+			return hasFlag(rest, "--action") && !hasFlag(rest, "--dry-run")
+		}
+		return slices.Contains([]string{"connection list", "connection show"}, CommandPath(verb, rest))
+	}
+	return false
 }
 
 // remoteFlag reports that a run --action names a remote broker, which the CLI runs

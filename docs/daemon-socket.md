@@ -23,6 +23,29 @@ ancestors. An agent that also hides its ancestry (for example by double-forking 
 tree) is `host` at best, so policy should allow `host` only where that is acceptable. Constrained callers
 (`agent`, `host`, `service`) are refused `get`, `export`, `backup` and `mint`.
 
+## Reading the vault
+
+The verbs the daemon runs for a caller (`run --action`, `connection list`, `connection show` and the others it serves)
+are `keylatch` child processes. The daemon opens the vault itself, on the first read, and gives each child one end of a
+socket pair as its descriptor 3, named by `KEYLATCH_BROKER_STORE_FD`, with the backend's name in
+`KEYLATCH_BROKER_STORE_NAME`. The child can read secrets and their expiry through it and can neither write nor delete.
+It never holds the vault identity or a key derived from it, so the macOS keychain password is asked once, by the
+daemon, and the dialog names keylatchd. The descriptor is closed on exec: a program the child starts does not get it.
+If the daemon cannot open the vault, for example because the dialog was cancelled, it answers the reads of that command
+with the error and opens the vault again for the next command. It also opens it again when the vault configuration or
+the keyring file changes. The daemon records one `run.decided` and one `run.exited` event for each verb, and its reads
+for the child add none. A daemon from an older release passes no descriptor, so its verbs open the vault themselves.
+
+## Starting the daemon
+
+On macOS in in-user mode, when the vault would show the keychain password dialog in each process, `keylatch run`,
+`run --action`, `connection list` and `connection show` start `keylatchd serve` themselves if no daemon answers, and
+send the command to it. This happens only for a person at a terminal: not for an agent session, not without a terminal,
+not with `--no-daemon-start`, not with the system broker installed, and not when `keylatchd` is not next to `keylatch`.
+A run with flags the daemon cannot carry (`--allow`, `--mode`) stays local. If the daemon does not start or does not
+answer, the command runs in the `keylatch` process as before. Commands that write (`connection add`, `connection
+remove`, `secret add`) always run in the `keylatch` process.
+
 ## Streaming
 
 Served verbs stream. Output reaches the caller as the verb produces it, in frames of at most 32 KiB, and

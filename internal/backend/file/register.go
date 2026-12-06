@@ -99,16 +99,7 @@ func LoadKeyringKEK(krPath string) (kek.KEK, error) {
 		return nil, fmt.Errorf("read keyring header: %w", err)
 	}
 
-	// Roots-based keyrings (SchemaVersion=2) use trust adapters.
-	// Legacy keyrings use the KEKType field.
-	kekType := kf.KEKType
-	if kekType == "" && len(kf.Roots) > 0 {
-		// Roots-based keyring — KEKType is embedded per-term and per-root.
-		// For now, use the first root's type.
-		kekType = string(kf.Roots[0].Spec.Type)
-	}
-
-	switch kekType {
+	switch keyringKEKType(kf) {
 	case "keychain":
 		return kek.KeychainKEK()
 	case "passphrase":
@@ -135,8 +126,37 @@ func LoadKeyringKEK(krPath string) (kek.KEK, error) {
 		secureVaultIdentity(vi, os.Stderr)
 		return vi.KEK(kf.Salt)
 	default:
-		return nil, fmt.Errorf("unsupported KEK type %q: run 'keylatch setup' to re-initialize", kekType)
+		return nil, fmt.Errorf("unsupported KEK type %q: run 'keylatch setup' to re-initialize", keyringKEKType(kf))
 	}
+}
+
+// keyringKEKType is the KEK type a keyring was written with.
+func keyringKEKType(kf keyring.KeyringFile) string {
+	// Roots-based keyrings (SchemaVersion=2) use trust adapters.
+	// Legacy keyrings use the KEKType field.
+	kekType := kf.KEKType
+	if kekType == "" && len(kf.Roots) > 0 {
+		// Roots-based keyring — KEKType is embedded per-term and per-root.
+		// For now, use the first root's type.
+		kekType = string(kf.Roots[0].Spec.Type)
+	}
+	return kekType
+}
+
+// PromptsPerProcess reports that opening the vault would show the keychain
+// password dialog in every process that does it: the keyring is wrapped under
+// an identity held in a password-on-read macOS keychain item. It reads the
+// keyring header and the identity reference, never the identity.
+func PromptsPerProcess(env llmcontext.Lookup) bool {
+	if env("KEYLATCH_AGE_IDENTITY") != "" {
+		return false
+	}
+	kf, err := keyring.ReadHeader(paths.ResolveKeyringPath(env))
+	if err != nil || keyringKEKType(kf) != "age-env" {
+		return false
+	}
+	prompts, err := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env)}.PromptsPerProcess()
+	return err == nil && prompts
 }
 
 // ErrPassphraseNeedsTerminal is returned for a passphrase-wrapped keyring when

@@ -131,6 +131,9 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 		defer func() { _ = child.Close() }()
 		go childstore.Serve(ctx, conn, s.cfg.ChildStore)
 		cmd.Env = append(cmd.Env, childstore.EnvFD+"="+storeEnvValue(child))
+		if n, ok := s.cfg.ChildStore.(NamedSource); ok && n.BackendName() != "" {
+			cmd.Env = append(cmd.Env, childstore.EnvName+"="+n.BackendName())
+		}
 		start = func() error { return startWithStore(cmd, child) }
 	}
 	cmd.Stdout = &frameWriter{conn: conn, mu: &mu, n: &bytes, cancel: cancel}

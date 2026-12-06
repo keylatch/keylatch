@@ -109,6 +109,13 @@ type Config struct {
 	Extension Extension
 }
 
+// NamedSource is a ChildStore that says which backend it reads, so the verbs
+// the daemon runs report the real backend and not the broker. Reading the name
+// must not open the backend.
+type NamedSource interface {
+	BackendName() string
+}
+
 // Extension serves operations the control protocol does not define.
 type Extension interface {
 	// Handle answers the request in raw. It reports false for an operation it

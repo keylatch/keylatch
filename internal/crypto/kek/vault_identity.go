@@ -273,6 +273,17 @@ func (v VaultIdentity) RemoveKeyringItem() error {
 	return removeIfExists(v.RefPath())
 }
 
+// PromptsPerProcess reports that the identity sits in a macOS keychain item that asks for the keychain
+// password on every read, so each process that opens the vault asks once. It reads the reference only,
+// never the identity.
+func (v VaultIdentity) PromptsPerProcess() (bool, error) {
+	ref, ok, err := v.readRef()
+	if err != nil || !ok {
+		return false, err
+	}
+	return ref.Store == macKeychainStore && !plainMacIdentity(), nil
+}
+
 // ReferencedAccount returns the keyring account the reference names, and false when there is no reference.
 func (v VaultIdentity) ReferencedAccount() (string, bool, error) {
 	ref, ok, err := v.readRef()

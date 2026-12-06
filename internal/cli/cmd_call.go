@@ -11,7 +11,6 @@ import (
 
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/cmderr"
-	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/policy"
@@ -96,15 +95,6 @@ Examples:
 			connectionName := args[0]
 
 			actionName := args[1]
-
-			// Auto-spawn keylatchd if it is not already running.
-			if !noDaemonStart && !daemon.IsRunning() {
-				fmt.Fprintln(c.ErrOrStderr(), "Starting Keylatch daemon... (will run in background)")
-				if err := daemon.Spawn(); err != nil {
-					fmt.Fprintf(c.ErrOrStderr(), "keylatch: %v\n", err)
-					return reported(exitcode.OperationFailed, err)
-				}
-			}
 
 			// Look up the provider template from the registry.
 			tmpl, err := registry.Get(connectionName)
