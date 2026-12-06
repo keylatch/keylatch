@@ -72,19 +72,7 @@ type secretServiceStore struct {
 func (*secretServiceStore) Name() string { return "secret-service" }
 
 // purposeFor keeps the attribute layout earlier releases wrote for the vault identity (purpose=kek).
-func purposeFor(service string) string {
-	switch service {
-	case ServiceVaultIdentity:
-		return "kek"
-	case ServiceSecret:
-		return "secret"
-	case ServiceFileKEK:
-		return "file-kek"
-	case ServiceGatewayCredential:
-		return "gateway-credential"
-	}
-	return service
-}
+func purposeFor(service string) string { return SecretServicePurpose(service) }
 
 func attrsFor(service, account string) map[string]string {
 	return map[string]string{"application": "keylatch", "purpose": purposeFor(service), "account": account}

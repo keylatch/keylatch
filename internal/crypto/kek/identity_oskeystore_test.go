@@ -411,6 +411,8 @@ func TestMacIdentityStore_ReadBackTimeoutWithStuckKeychainNamesTheItemToDelete(t
 	held, lerr := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
 	require.NoError(t, lerr)
 	require.Len(t, held, 1, "the busy keychain kept the item")
+	assert.ErrorContains(t, err, "once the keychain dialog is closed, run `security delete-generic-password -s "+
+		oskeystore.ServiceProtectedVaultIdentity+" -a "+held[0]+"`")
 	assert.ErrorContains(t, err, "delete the item \""+oskeystore.ItemLabel(oskeystore.ServiceProtectedVaultIdentity, held[0])+"\" (service "+
 		oskeystore.ServiceProtectedVaultIdentity+", account "+held[0]+") from the login keychain in Keychain Access")
 	ok, _ := regularFileExists(v.RefPath())
@@ -435,7 +437,8 @@ func TestSecretServiceIdentityStore_LeftoverAdviceNamesTheKeyringItem(t *testing
 	s := secretServiceStore(t, oskeystoretest.NewFake())
 	a, ok := s.(leftoverAdvisor)
 	require.True(t, ok)
-	assert.Equal(t, "delete the item \"Keylatch: vault identity vault-01\" (service "+oskeystore.ServiceVaultIdentity+
+	assert.Equal(t, "run `secret-tool clear application keylatch purpose kek account vault-01`, or delete the item "+
+		"\"Keylatch: vault identity vault-01\" (service "+oskeystore.ServiceVaultIdentity+
 		", account vault-01) from your keyring, for example in Seahorse or KWalletManager", a.LeftoverAdvice("vault-01"))
 }
 

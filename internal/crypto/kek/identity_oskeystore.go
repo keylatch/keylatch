@@ -340,13 +340,16 @@ func (s *osIdentityStore) loadError(ctx context.Context, account string, err err
 	return fmt.Errorf("%s: %w: %s", s.name, err, msg)
 }
 
-// LeftoverAdvice says how to remove the item of account by hand, naming it as the keychain shows it.
+// LeftoverAdvice says how to remove the item of account by hand: the command that deletes it, and the item as
+// the keychain shows it.
 func (s *osIdentityStore) LeftoverAdvice(account string) string {
 	item := fmt.Sprintf("%q (service %s, account %s)", oskeystore.ItemLabel(s.service, account), s.service, account)
 	if s.prompting {
-		return "delete the item " + item + " from the login keychain in Keychain Access"
+		return fmt.Sprintf("once the keychain dialog is closed, run `security delete-generic-password -s %s -a %s`, "+
+			"or delete the item %s from the login keychain in Keychain Access", s.service, account, item)
 	}
-	return "delete the item " + item + " from your keyring, for example in Seahorse or KWalletManager"
+	return fmt.Sprintf("run `secret-tool clear application keylatch purpose %s account %s`, or delete the item %s "+
+		"from your keyring, for example in Seahorse or KWalletManager", oskeystore.SecretServicePurpose(s.service), account, item)
 }
 
 func (s *osIdentityStore) Store(account string, identity []byte) error {
