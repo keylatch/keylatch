@@ -68,9 +68,6 @@ type Config struct {
 	Now     func() time.Time
 	// Units inspects service units for enrollment and release; nil asks systemctl.
 	Units UnitInspector
-	// ProcExeSHA256 returns the SHA-256 of the program a process is running, read
-	// from the process's own executable; nil reads /proc/<pid>/exe (Linux).
-	ProcExeSHA256 func(pid int) (string, error)
 	// CallAction performs a provider action for a machine; nil uses
 	// runner.ExecuteAction.
 	CallAction func(ctx context.Context, baseURL, provider, action string, params map[string]string, creds string) (*runner.ActionResult, error)

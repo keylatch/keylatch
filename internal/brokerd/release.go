@@ -27,8 +27,6 @@ import (
 // Linux, the per-service SIDs and the image path on Windows.
 type serviceCaller struct {
 	UID uint32
-	// PID is the process that connected (Linux).
-	PID int
 	// Cgroup is the process's control group path (Linux).
 	Cgroup string
 	// ServiceSIDs are the per-service SIDs in the process token (Windows).
@@ -184,8 +182,8 @@ func (s *Server) denyService(ctx context.Context, res callerkind.Result, c servi
 // releaseService answers a release request that arrived through a user's
 // partition. The peer is one of the broker's users, never a service, so only
 // what a user process can show is passed on.
-func (s *Server) releaseService(ctx context.Context, uid uint32, pid int, cgroup string, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
-	return s.releaseTo(ctx, serviceCaller{UID: uid, PID: pid, Cgroup: cgroup}, res, req)
+func (s *Server) releaseService(ctx context.Context, uid uint32, cgroup string, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	return s.releaseTo(ctx, serviceCaller{UID: uid, Cgroup: cgroup}, res, req)
 }
 
 // releaseTo hands a connection to a service that proves it is the enrolled

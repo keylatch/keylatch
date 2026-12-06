@@ -16,7 +16,7 @@ A long-running service needs its secret at start-up, and nobody is at the keyboa
    - the capability matches;
    - the unit is not transient, unless it was enrolled with `--allow-transient`;
    - the unit file, the drop-ins, `ExecStart` (its program and arguments; the start time, pid and status the manager adds to a running unit do not count) and every pinned program still equal what was enrolled, checked again at every release;
-   - the process that connected is itself running one of the pinned programs: the broker hashes the executable of that process, so a program that was swapped in, run and swapped back is refused.
+   - the pin is of the programs on disk, at their paths, when the unit is checked. It is not tied to the process that connected: a program that is swapped out and put back between enrollment and a release is not detected. Keep the programs a unit runs in directories only root can write.
 
    The command then starts with the values in its environment, as the connection's runtime contract names them. Output is redacted for the values. Any mismatch is refused and audited as `security.block`; a release is audited as `release` with the connection, the unit and caller kind `service`, never the value.
 

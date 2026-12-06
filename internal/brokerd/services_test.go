@@ -705,38 +705,3 @@ func TestHashProgramStreamsAndRefusesWhatIsNotARegularFile(t *testing.T) {
 	_, err = hashProgram(filepath.Dir(p))
 	require.Error(t, err)
 }
-
-func TestServiceDeniedWhenTheProcessRunsAnotherProgramThanWasPinned(t *testing.T) {
-	r := newSvcRig(t)
-	good := strings.Repeat("c3", 32)
-	pinned := r.units.info["app.service"]
-	pinned.BinaryPath, pinned.BinarySHA256 = "/usr/bin/app", good
-	pinned.Programs = []ProgramPin{{Path: "/usr/bin/app", SHA256: good}}
-	r.units.info["app.service"] = pinned
-	cap := r.enroll(t, nil).Service.Capability
-
-	running := good
-	r.h.srv.cfg.ProcExeSHA256 = func(pid int) (string, error) {
-		assert.Equal(t, 4242, pid, "the process that connected")
-		return running, nil
-	}
-	if resp := r.release(t, 1000, "/system.slice/app.service", cap, host); !resp.OK {
-		t.Fatalf("the unit's own program was refused: %+v", resp)
-	}
-
-	// A copy of the program that was swapped in, run, and swapped back before the
-	// file was hashed: the file at the path is right and the process is not.
-	running = strings.Repeat("e5", 32)
-	resp := r.release(t, 1000, "/system.slice/app.service", cap, host)
-	if resp.OK {
-		t.Fatal("a process running another program received the secret")
-	}
-	ev, ok := r.h.rec.last(audit.ActionSecurityBlock)
-	require.True(t, ok)
-	assert.Contains(t, fmt.Sprint(ev.Extra), "is not one the unit was enrolled with")
-
-	r.h.srv.cfg.ProcExeSHA256 = func(int) (string, error) { return "", errors.New("gone") }
-	if resp := r.release(t, 1000, "/system.slice/app.service", cap, host); resp.OK {
-		t.Fatal("a process whose program cannot be read received the secret")
-	}
-}
