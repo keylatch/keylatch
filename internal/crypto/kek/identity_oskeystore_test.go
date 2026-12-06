@@ -442,6 +442,29 @@ func TestSecretServiceIdentityStore_LeftoverAdviceNamesTheKeyringItem(t *testing
 		", account vault-01) from your keyring, for example in Seahorse or KWalletManager", a.LeftoverAdvice("vault-01"))
 }
 
+func TestMacIdentityStore_PlainTestSwitchUsesThePlainItemAndNeverPrompts(t *testing.T) {
+	prev := plainMacIdentity
+	plainMacIdentity = func() bool { return true }
+	t.Cleanup(func() { plainMacIdentity = prev })
+	plain := oskeystoretest.NewFake()
+	s, protected := macStore(t, plain)
+
+	v := VaultIdentity{Path: t.TempDir() + "/identity", Store: s}
+	require.NoError(t, v.Provision(false))
+	accounts, err := plain.List(bg, oskeystore.ServiceVaultIdentity)
+	require.NoError(t, err)
+	require.Len(t, accounts, 1, "the identity is in the plain item")
+	held, err := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
+	require.NoError(t, err)
+	assert.Empty(t, held, "nothing is written to the password-on-read item")
+	assert.Zero(t, protected.Prompts())
+	assert.Zero(t, plain.Prompts())
+}
+
+func TestMacIdentityStore_PlainTestSwitchIsOffInThisBuild(t *testing.T) {
+	assert.False(t, plainMacIdentity(), "only the end-to-end test build may keep the identity in a plain item")
+}
+
 func TestMacIdentityStore_ProvisionThenLoadReadsThroughTheCache(t *testing.T) {
 	plain := oskeystoretest.NewFake()
 	s, protected := macStore(t, plain)

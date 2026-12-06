@@ -222,6 +222,9 @@ jobs:
       # The feature that opens the desktop window's DevTools port stays in its test build.
       - name: desktop test feature not shipped
         run: bash release-checks/e2e-devtools-unshipped.sh
+      # The end-to-end test build tag, which can turn off the keychain protections, stays in the test workflows.
+      - name: e2e build tag not shipped
+        run: bash release-checks/e2e-build-tag-unshipped.sh
       - name: go mod tidy drift
         if: needs.changes.outputs.go == 'true'
         run: |
