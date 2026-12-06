@@ -89,6 +89,10 @@ func init() {
 		// IPv6 site-local (deprecated) and IPv4-compatible addresses.
 		"fec0::/10",
 		"::/96",
+		// IETF protocol assignments, benchmarking and reserved IPv4.
+		"192.0.0.0/24",
+		"198.18.0.0/15",
+		"240.0.0.0/4",
 	}
 	for _, cidr := range denyRangeStrings {
 		_, ipNet, err := net.ParseCIDR(cidr)
@@ -176,10 +180,8 @@ func verifyHostIPs(host string) error {
 
 // checkIP returns ErrSSRFTargetForbidden if ip falls in a deny range.
 func checkIP(ip net.IP) error {
-	for _, network := range SSRFDenyRanges {
-		if network.Contains(ip) {
-			return fmt.Errorf("ssrf: resolved IP %s is in deny range %s: %w", ip, network, ErrSSRFTargetForbidden)
-		}
+	if network := DenyRangeContaining(SSRFDenyRanges, ip); network != nil {
+		return fmt.Errorf("ssrf: resolved IP %s is in deny range %s: %w", ip, network, ErrSSRFTargetForbidden)
 	}
 	return nil
 }

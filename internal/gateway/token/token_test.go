@@ -62,6 +62,19 @@ func TestMint_ProducesVerifiableJWT(t *testing.T) {
 	}
 }
 
+func TestMint_RejectsInvalidActor(t *testing.T) {
+	for _, actor := range []string{"", "Upper", "has space", "-lead"} {
+		_, _, err := token.Mint(token.TokenSpec{
+			Actor:      actor,
+			SigningKey: testSigningKey(t),
+			StorePath:  testStorePath(t),
+		})
+		if err == nil {
+			t.Errorf("Mint accepted actor %q", actor)
+		}
+	}
+}
+
 func TestVerify_RejectsRevoked(t *testing.T) {
 	key := testSigningKey(t)
 	storePath := testStorePath(t)

@@ -17,6 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	policyactor "github.com/keylatch/keylatch/internal/policy/actor"
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/spf13/cobra"
 )
@@ -90,6 +91,9 @@ With --out or --save the token is not printed. Any capability needs your approva
 		RunE: func(c *cobra.Command, args []string) error {
 			env := llmcontext.DefaultLookup
 			actor := args[0]
+			if err := policyactor.Validate(actor); err != nil {
+				return NewUsageError("gateway token create: %v", err)
+			}
 			quiet, _ := c.Flags().GetBool("quiet")
 
 			// Refuse MaxUses=0 inside LLM session (unlimited tokens not allowed from LLM).

@@ -208,6 +208,37 @@ func TestSSRFGate_ResolvedNamesChecked(t *testing.T) {
 	}
 }
 
+func TestSSRFGate_RefusesTransitionAndReservedRanges(t *testing.T) {
+	g := NewSSRFGate()
+	for _, tc := range []struct {
+		ip      string
+		refused bool
+	}{
+		// NAT64 well-known and local-use, 6to4 and Teredo carrying private,
+		// loopback and metadata addresses.
+		{"64:ff9b::a9fe:a9fe", true}, {"64:ff9b::7f00:1", true}, {"64:ff9b::a00:1", true},
+		{"64:ff9b:1:a00::1:0", true}, {"64:ff9b:1:7f00::1:0", true},
+		{"2002:a9fe:a9fe::1", true}, {"2002:c0a8:101::1", true},
+		{"2001:0:4136:e378:8000:63bf:f5ff:fffe", true}, {"2001:0:4136:e378:8000:63bf:5601:5601", true},
+		// The same transition ranges carrying a public address.
+		{"64:ff9b::808:808", false}, {"64:ff9b:1:808::808:0", false}, {"2002:808:808::1", false},
+		{"2001:0:4136:e378:8000:63bf:f7f7:f7f7", false},
+		// IETF protocol assignments, benchmarking and reserved IPv4.
+		{"192.0.0.1", true}, {"192.0.0.255", true}, {"198.18.0.1", true}, {"198.19.255.254", true},
+		{"240.0.0.1", true}, {"255.255.255.255", true}, {"::ffff:169.254.169.254", true},
+		{"192.0.1.1", false}, {"198.17.255.255", false}, {"198.20.0.1", false}, {"223.255.255.255", false},
+		{"2606:4700::1111", false},
+	} {
+		err := g.checkIP(net.ParseIP(tc.ip))
+		if tc.refused && !errors.Is(err, ErrSSRFTargetForbidden) {
+			t.Errorf("%s: want forbidden, got %v", tc.ip, err)
+		}
+		if !tc.refused && err != nil {
+			t.Errorf("%s: want allowed, got %v", tc.ip, err)
+		}
+	}
+}
+
 func TestSSRFGate_CompiledDenyRangesCoverMetadata(t *testing.T) {
 	g := NewSSRFGate()
 	for _, ip := range []string{"169.254.169.254", "127.0.0.1", "10.0.0.1", "192.168.1.1", "::1"} {

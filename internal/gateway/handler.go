@@ -210,6 +210,8 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			Action:     rt.Capability,
 			Runtime:    policyRuntime,
 			Caller:     tokenCaller(t),
+
+			ActorFromCredential: true,
 		})
 		policyResult := "allow"
 		if !decision.Allow {

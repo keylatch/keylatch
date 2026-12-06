@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
+	"github.com/keylatch/keylatch/internal/policy/actor"
 )
 
 // Sentinel errors.
@@ -218,6 +219,9 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 	if len(spec.SigningKey) != 32 {
 		return "", nil, fmt.Errorf("token: signing key must be 32 bytes")
+	}
+	if err := actor.Validate(spec.Actor); err != nil {
+		return "", nil, fmt.Errorf("token: %w", err)
 	}
 	spec.LLMSession = spec.LLMSession || spec.Caller == callerkind.Agent
 
