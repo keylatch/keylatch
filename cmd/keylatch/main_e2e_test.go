@@ -495,8 +495,8 @@ func retiredRuntimeNames() []string {
 }
 
 // TestE2E_Run_RetiredRuntimeNamesAreUnknown verifies that a retired runtime
-// name exits UserError with the ordinary unknown-value error and no hint
-// naming a replacement, in a human session and in an agent session.
+// name exits UserError with the ordinary unknown-value error and the generic
+// doctor hint, and no hint naming a replacement, in a human session and in an agent session.
 func TestE2E_Run_RetiredRuntimeNamesAreUnknown(t *testing.T) {
 	for _, env := range []map[string]string{{}, {"CLAUDE_CODE": "1"}} {
 		for _, name := range retiredRuntimeNames() {
@@ -504,7 +504,7 @@ func TestE2E_Run_RetiredRuntimeNamesAreUnknown(t *testing.T) {
 			stdout, stderr, code := runKeylatch(t, env, "run", "--runtime", name, "openrouter", "--", "node", "x.js")
 			assert.Equal(t, 1, code, "%s must exit UserError; stderr: %s", name, stderr)
 			assert.Empty(t, stdout)
-			want := "Error: unknown runtime mode \"" + name + "\".\n  Run 'keylatch help modes' to see all available modes.\n"
+			want := "Error: unknown runtime mode \"" + name + "\".\n  Run 'keylatch help modes' to see all available modes.\n" + cli.DoctorHint + "\n"
 			assert.Equal(t, want, string(stderr), "%s gets the ordinary unknown-value error and nothing else", name)
 		}
 	}
