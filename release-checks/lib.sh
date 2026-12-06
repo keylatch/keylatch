@@ -1,9 +1,8 @@
 # shellcheck shell=bash disable=SC2034
 # Shared constants for the release check scripts. Source, do not execute.
 
-# Signatures come from the tag-triggered release workflow, or from the
-# attest workflow dispatched on main for a release that was published unsigned.
-COSIGN_IDENTITY_REGEXP='^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$'
+# Signatures come only from the release workflow running at a release tag.
+COSIGN_IDENTITY_REGEXP='^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$'
 COSIGN_OIDC_ISSUER='https://token.actions.githubusercontent.com'
 
 # Must match the builds and archives in .goreleaser.yml.

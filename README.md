@@ -121,7 +121,7 @@ Releases are signed with keyless cosign signatures and carry SLSA provenance. To
 ```bash
 VERSION=<version>
 cosign verify-blob \
-  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
+  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --certificate "keylatch-${VERSION}_checksums.txt.pem" \
   --signature "keylatch-${VERSION}_checksums.txt.sig" \
