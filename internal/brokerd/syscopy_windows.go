@@ -9,6 +9,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// deleteAtRestart has the system delete path, a file or an empty directory, at
+// the next restart.
+var deleteAtRestart = func(path string) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(p, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
+}
+
 // openProgram opens the resolved path for reading. Windows has no open flag that
 // refuses a link in Go's os package, so the caller compares the open file with
 // the one it looked at before.

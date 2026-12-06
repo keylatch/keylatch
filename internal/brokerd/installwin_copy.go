@@ -149,5 +149,10 @@ func (in *WindowsInstaller) purgePrograms(p *purger) {
 		p.record("program copy", dir, PurgeMissing, "", nil)
 		return
 	}
-	p.record("program copy", dir, PurgeRemoved, "", removeCopies(dir, windowsPrograms))
+	atRestart, err := removeCopies(dir, windowsPrograms)
+	detail := ""
+	if len(atRestart) > 0 {
+		detail = "in use, so Windows deletes " + strings.Join(atRestart, ", ") + " and the folder at the next restart"
+	}
+	p.record("program copy", dir, PurgeRemoved, detail, err)
 }

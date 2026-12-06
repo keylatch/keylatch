@@ -158,7 +158,8 @@ func (in *MacInstaller) removeProgramCopies() error {
 			}
 		}
 	}
-	return removeCopies(libexec, macCopyNames)
+	_, err := removeCopies(libexec, macCopyNames)
+	return err
 }
 
 // programCopyLeftovers lists the copies a purge removes.

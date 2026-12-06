@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -88,12 +89,23 @@ func TestLeadPlanRefusesAKeyOutOfRange(t *testing.T) {
 	assert.ErrorContains(t, err, "too long")
 }
 
-// A directory the run made unreadable does not end the walk: the files after it
-// are still looked at, and the report says what could not be read.
-func TestLeadScanKeepsWalkingPastAnUnreadableDirectory(t *testing.T) {
+// skipWithoutUnreadableDirectories skips a test that needs a directory its own
+// process cannot read: root reads every directory, and on Windows a mode of 0
+// only marks a file read-only.
+func skipWithoutUnreadableDirectories(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a mode of 0 does not make a directory unreadable on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root reads every directory")
 	}
+}
+
+// A directory the run made unreadable does not end the walk: the files after it
+// are still looked at, and the report says what could not be read.
+func TestLeadScanKeepsWalkingPastAnUnreadableDirectory(t *testing.T) {
+	skipWithoutUnreadableDirectories(t)
 	root := t.TempDir()
 	snap, err := TakeSnapshot(root)
 	require.NoError(t, err)
@@ -112,9 +124,7 @@ func TestLeadScanKeepsWalkingPastAnUnreadableDirectory(t *testing.T) {
 }
 
 func TestScanChangedKeepsWalkingPastAnUnreadableDirectory(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads every directory")
-	}
+	skipWithoutUnreadableDirectories(t)
 	root := t.TempDir()
 	snap, err := TakeSnapshot(root)
 	require.NoError(t, err)

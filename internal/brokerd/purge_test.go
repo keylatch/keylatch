@@ -440,6 +440,12 @@ func TestWindowsPurgeRemovesEverythingAndRunsAgain(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(dir, "keylatch"))
 	assert.NoDirExists(t, filepath.Join(dir, WindowsAdminDirName))
 	assert.Contains(t, strings.Join(s.calls, "\n"), "takeown.exe /F")
+	for _, c := range s.calls {
+		if strings.Contains(c, "takeown.exe") {
+			assert.True(t, strings.HasSuffix(c, " /A"), "the Administrators take ownership: %s", c)
+			assert.NotContains(t, strings.Fields(c), "/D", "takeown takes /D only with /R")
+		}
+	}
 
 	again, err := in.Purge(context.Background())
 	require.NoError(t, err)
@@ -489,6 +495,8 @@ func TestWindowsPurgeRemovesALinkAndNeverEntersIt(t *testing.T) {
 	for _, c := range s.calls {
 		assert.NotContains(t, c, outside, "no ownership or access list is changed beyond a link")
 		assert.NotContains(t, strings.Fields(c), "/R", "no recursive takeown")
+		// takeown refuses /D without /R, so the purge never passes it.
+		assert.NotContains(t, strings.Fields(c), "/D", "takeown takes /D only with /R")
 		assert.NotContains(t, strings.Fields(c), "/T", "no recursive icacls")
 	}
 }

@@ -10,6 +10,10 @@ import (
 	"syscall"
 )
 
+// deleteAtRestart is nil: a running program can be deleted here, so nothing is
+// left for a restart.
+var deleteAtRestart func(path string) error
+
 // createProgramFile creates path, which must not exist, for writing a copy, and
 // does not follow a link at its name.
 func createProgramFile(path string) (*os.File, error) {

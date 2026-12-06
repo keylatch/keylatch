@@ -536,7 +536,7 @@ func (in *WindowsInstaller) removeTree(ctx context.Context, dir string) error {
 // unlockDir takes one directory and gives the administrators full control of it,
 // without following links and without touching what is below it.
 func (in *WindowsInstaller) unlockDir(ctx context.Context, dir string) error {
-	if _, err := in.Run.Run(ctx, nil, winSystem32("takeown.exe"), "/F", dir, "/D", "Y"); err != nil {
+	if _, err := in.Run.Run(ctx, nil, winSystem32("takeown.exe"), "/F", dir, "/A"); err != nil {
 		return fmt.Errorf("take ownership of %s: %w", dir, err)
 	}
 	if _, err := in.Run.Run(ctx, nil, winSystem32("icacls.exe"), dir, "/grant", "*S-1-5-32-544:(OI)(CI)F", "/L", "/Q"); err != nil {

@@ -270,36 +270,74 @@ func readCopyMarker(dir string, allowed []string) ([]string, bool) {
 // (the ones directly in dir), the files a replace left beside them, the marker, and
 // the directory when nothing else is left in it. A directory without the marker
 // holds a package's programs and is left alone.
-func removeCopies(dir string, allowed []string) error {
+//
+// Windows does not delete a program that is running, such as the keylatch.exe
+// that runs the purge. Such a program is renamed aside, so a new install can
+// write its name again, and the system deletes it, and then the directory, at the
+// next restart. atRestart names the programs left for the restart.
+func removeCopies(dir string, allowed []string) (atRestart []string, err error) {
 	names, ok := readCopyMarker(dir, allowed)
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	var errs []error
 	for _, n := range names {
 		if strings.Contains(n, "/") {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, n)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
-		}
-		for _, pattern := range []string{"." + n + ".new-*", "." + n + ".old-*"} {
+		for _, pattern := range []string{"." + n + ".new-*", "." + n + ".old-*", "." + n + ".gone-*"} {
 			stray, _ := filepath.Glob(filepath.Join(dir, pattern))
 			for _, p := range stray {
 				_ = os.Remove(p)
 			}
 		}
+		path := filepath.Join(dir, n)
+		rerr := removeProgram(path)
+		switch {
+		case rerr == nil || errors.Is(rerr, os.ErrNotExist):
+		case deleteAtRestart != nil && setAsideUntilRestart(path) == nil:
+			atRestart = append(atRestart, n)
+		default:
+			errs = append(errs, rerr)
+		}
 	}
 	if len(errs) > 0 {
-		return errors.Join(errs...)
+		return atRestart, errors.Join(errs...)
 	}
 	if err := os.Remove(filepath.Join(dir, copyMarker)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return atRestart, err
+	}
+	if len(atRestart) > 0 {
+		// The directory still holds the programs set aside; it is deleted after
+		// them, and only if it is empty by then.
+		return atRestart, deleteAtRestart(dir)
 	}
 	if err := os.Remove(dir); err != nil && present(dir) {
 		if rest, _ := os.ReadDir(dir); len(rest) == 0 {
-			return err
+			return nil, err
 		}
+	}
+	return nil, nil
+}
+
+// removeProgram deletes a copied program; a test stands in a host that refuses
+// to delete a running one.
+var removeProgram = os.Remove
+
+// setAsideUntilRestart renames path to a new name beside it and has the system
+// delete that file at the next restart.
+func setAsideUntilRestart(path string) error {
+	var tag [8]byte
+	if _, err := rand.Read(tag[:]); err != nil {
+		return err
+	}
+	aside := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".gone-"+hex.EncodeToString(tag[:]))
+	if err := os.Rename(path, aside); err != nil {
+		return err
+	}
+	if err := deleteAtRestart(aside); err != nil {
+		_ = os.Rename(aside, path)
+		return err
 	}
 	return nil
 }
