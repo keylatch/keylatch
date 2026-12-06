@@ -71,7 +71,7 @@ func TestSharedSecretCanary(t *testing.T) {
 		RootID:      "root-canary",
 	}
 
-	decrypted, err := sharedsecret.Read(ctx, s, aliceWithPriv, proof)
+	decrypted, err := sharedsecret.Read(ctx, s, aliceWithPriv, proof, okVerifier{})
 	if err != nil {
 		t.Fatalf("Read canary: %v", err)
 	}

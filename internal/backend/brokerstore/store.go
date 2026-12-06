@@ -62,6 +62,10 @@ type record struct {
 	Nonce      []byte    `json:"nonce"`
 	CT         []byte    `json:"ct"`
 	Retired    bool      `json:"retired,omitempty"`
+	// ExpiresAt is when the person said the credential expires. It is plain
+	// metadata, outside the ciphertext. A new value is a new credential and
+	// starts without one.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Store is one partition's secret store.
@@ -70,6 +74,10 @@ type Store struct {
 	partition string
 	keys      KEKSource
 	now       func() time.Time
+	// rename and remove are the file operations that make a write or a
+	// delete visible: os.Rename and os.Remove, replaced only by tests.
+	rename func(oldpath, newpath string) error
+	remove func(name string) error
 
 	mu sync.Mutex
 }
@@ -82,40 +90,95 @@ func Open(dir, partition string, keys KEKSource) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("brokerstore: %w", err)
 	}
-	return &Store{dir: dir, partition: partition, keys: keys, now: time.Now}, nil
+	return &Store{dir: dir, partition: partition, keys: keys, now: time.Now, rename: os.Rename, remove: os.Remove}, nil
 }
 
 // Put stores value at p as the next version.
-func (s *Store) Put(_ context.Context, p string, value []byte) (int, error) {
+func (s *Store) Put(ctx context.Context, p string, value []byte) (int, error) {
+	_, w, err := s.PutWithPrior(ctx, p, value, nil)
+	return w.version, err
+}
+
+// ValidPath reports whether p is a path the store accepts.
+func ValidPath(p string) error { return validPath(p) }
+
+// PutWithPrior stores value at p as the next version, with expires when given,
+// and returns what was there before and the stamp of what was written, both
+// taken under one hold of the store's lock. Restore undoes the write only while
+// the stamp still matches.
+func (s *Store) PutWithPrior(_ context.Context, p string, value []byte, expires *time.Time) (Prior, Written, error) {
 	if err := validPath(p); err != nil {
-		return 0, err
+		return Prior{}, Written{}, err
 	}
 	release := s.keys.HoldStoreKeys()
 	defer release()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prior := Prior{path: p}
 	version, created := 1, s.now().UTC()
+	var history string
 	if old, err := s.read(p); err == nil {
-		value, _, err := s.decrypt(old)
-		clear(value)
+		held, _, err := s.decrypt(old)
 		if err != nil {
-			return 0, err
+			return Prior{}, Written{}, err
 		}
+		prior = Prior{path: p, exists: true, value: held, version: old.Version, created: old.Created, updated: old.Updated, expires: old.ExpiresAt}
 		version, created = old.Version+1, old.Created
 		if version <= old.Version {
-			return 0, errors.New("brokerstore: version limit reached")
+			prior.Wipe()
+			return Prior{}, Written{}, errors.New("brokerstore: version limit reached")
 		}
-		if err := s.writeTo(s.versionFile(p, old.Version), old); err != nil {
-			return 0, err
+		history = s.versionFile(p, old.Version)
+		if err := s.writeTo(history, old); err != nil {
+			prior.Wipe()
+			return Prior{}, Written{}, err
 		}
 	} else if !errors.Is(err, backend.ErrNotFound) {
-		return 0, err
+		return Prior{}, Written{}, err
 	}
-	rec, err := s.encrypt(record{V: recordFormat, Path: p, Version: version, Created: created, Updated: s.now().UTC()}, value)
+	rec, err := s.encrypt(record{V: recordFormat, Path: p, Version: version, Created: created, Updated: s.now().UTC(), ExpiresAt: expires}, value)
+	if err == nil {
+		err = s.write(rec)
+	}
 	if err != nil {
-		return 0, err
+		prior.Wipe()
+		if history != "" {
+			_ = os.Remove(history)
+		}
+		return Prior{}, Written{}, err
 	}
-	return version, s.write(rec)
+	return prior, Written{path: p, version: rec.Version, created: rec.Created, updated: rec.Updated, expires: expires}, nil
+}
+
+// SetExpiry records when the credential at p expires. The value is not read.
+func (s *Store) SetExpiry(_ context.Context, p string, at time.Time) error {
+	if err := validPath(p); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.read(p)
+	if err != nil {
+		return err
+	}
+	at = at.UTC()
+	rec.ExpiresAt = &at
+	return s.write(rec)
+}
+
+// ExpiresAt returns when the credential at p expires, or nil when no expiry
+// was recorded. The value is not read.
+func (s *Store) ExpiresAt(_ context.Context, p string) (*time.Time, error) {
+	if err := validPath(p); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, err := s.read(p)
+	if err != nil {
+		return nil, err
+	}
+	return rec.ExpiresAt, nil
 }
 
 // Get returns the plaintext at p. The caller wipes it.
@@ -228,23 +291,31 @@ func (s *Store) Delete(_ context.Context, p string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	missing := false
-	if err := os.Remove(s.file(p)); err != nil {
+	if err := s.remove(s.file(p)); err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("brokerstore: %w", err)
 		}
 		missing = true
 	}
+	if err := s.removeHistory(p); err != nil {
+		return err
+	}
+	if missing {
+		return backend.ErrNotFound
+	}
+	return nil
+}
+
+// removeHistory deletes every earlier version of p; the caller holds mu.
+func (s *Store) removeHistory(p string) error {
 	files, err := filepath.Glob(strings.TrimSuffix(s.file(p), ".json") + ".v*.json")
 	if err != nil {
 		return err
 	}
 	for _, file := range files {
-		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("brokerstore: remove history: %w", err)
 		}
-	}
-	if missing {
-		return backend.ErrNotFound
 	}
 	return nil
 }
@@ -368,7 +439,7 @@ func (s *Store) writeTo(dst string, rec record) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("brokerstore: %w", err)
 	}
-	if err := os.Rename(tmp, dst); err != nil {
+	if err := s.rename(tmp, dst); err != nil {
 		return fmt.Errorf("brokerstore: %w", err)
 	}
 	return nil

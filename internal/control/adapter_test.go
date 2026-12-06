@@ -65,7 +65,7 @@ func adapterWorld(t *testing.T, users chan<- string) *containedWorld {
 }
 
 func adapterRequest() *RunRequest {
-	return &RunRequest{Connection: "supabase", Tier: TierAdapter, Target: "db.abc.supabase.co:5432", DBUser: "app_owner", Database: "prod", Command: []string{"psql"}}
+	return &RunRequest{Connection: "supabase", Runtime: "adapter", Target: "db.abc.supabase.co:5432", DBUser: "app_owner", Database: "prod", Command: []string{"psql"}}
 }
 
 func session(t *testing.T, w *containedWorld, rr *RunRequest) Response {
@@ -84,7 +84,7 @@ func TestPostgresAdapterSessionKeepsThePasswordOutOfTheChild(t *testing.T) {
 	resp := session(t, w, adapterRequest())
 	require.True(t, resp.OK, resp.Error)
 	require.NotNil(t, resp.Session)
-	assert.Equal(t, TierAdapter, resp.Session.Tier)
+	assert.Equal(t, "adapter", resp.Session.Runtime)
 	assert.Equal(t, "adapter", resp.Session.Runtime)
 	assert.NotEmpty(t, resp.Session.ProxyID)
 
@@ -100,13 +100,12 @@ func TestPostgresAdapterSessionKeepsThePasswordOutOfTheChild(t *testing.T) {
 	raw, _ := json.Marshal(resp)
 	assert.NotContains(t, string(raw), dbPassword)
 
-	// The policy engine was asked about the adapter runtime and tier.
+	// The policy engine was asked about the adapter runtime.
 	require.NotEmpty(t, w.decided)
 	assert.Equal(t, "adapter", w.decided[0].Runtime)
-	assert.Equal(t, "D4", w.decided[0].Tier)
 	decided := w.events(audit.ActionRunDecided)
 	require.Len(t, decided, 1)
-	assert.Equal(t, "D4", decided[0].Extra["tier"])
+	assert.Equal(t, "adapter", decided[0].Extra["runtime"])
 	assert.Equal(t, []string{"db.abc.supabase.co:5432"}, decided[0].Extra["hosts"])
 
 	// Connecting through the session with the token reaches the database as the role.
@@ -188,14 +187,14 @@ func TestAdapterSessionRefusals(t *testing.T) {
 		w.decide = func(enforce.Request) enforce.Decision { return enforce.Decision{Reason: "no databases"} }
 		resp := session(t, w, adapterRequest())
 		assert.False(t, resp.OK)
-		assert.Contains(t, resp.Error, "policy denies D4")
+		assert.Contains(t, resp.Error, "policy denies adapter")
 	})
 }
 
 func TestRunArgsCarryTheDatabaseSelection(t *testing.T) {
-	ra, err := parseRunArgs([]string{"--tier", "d4", "--target", "db.abc.supabase.co:5432", "--db-user=app_owner", "--database", "prod", "supabase", "--", "psql"})
+	ra, err := parseRunArgs([]string{"--runtime", "adapter", "--target", "db.abc.supabase.co:5432", "--db-user=app_owner", "--database", "prod", "supabase", "--", "psql"})
 	require.NoError(t, err)
-	assert.Equal(t, TierAdapter, ra.tier)
+	assert.Equal(t, "adapter", ra.runtime)
 	assert.Equal(t, "db.abc.supabase.co:5432", ra.target)
 	assert.Equal(t, "app_owner", ra.dbUser)
 	assert.Equal(t, "prod", ra.database)
@@ -203,7 +202,7 @@ func TestRunArgsCarryTheDatabaseSelection(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestAdapterTierIsUnavailableWithoutAManager(t *testing.T) {
+func TestAdapterRuntimeIsUnavailableWithoutAManager(t *testing.T) {
 	w := newContainedWorld(t)
 	resp := session(t, w, adapterRequest())
 	assert.False(t, resp.OK)
@@ -241,7 +240,7 @@ func TestDockerCredentialStoreSessionReturnsOnlyThePlaceholder(t *testing.T) {
 	t.Cleanup(mgr.Close)
 	w.srv.cfg.Placeholders = mgr
 
-	resp := session(t, w, &RunRequest{Connection: "regtest", Tier: TierPlaceholder, Command: []string{"docker"}})
+	resp := session(t, w, &RunRequest{Connection: "regtest", Runtime: "placeholder", Command: []string{"docker"}})
 	require.True(t, resp.OK, resp.Error)
 	env := map[string]string{}
 	for _, e := range resp.Session.Env.Set {

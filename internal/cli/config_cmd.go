@@ -30,21 +30,6 @@ func isPrivilegedConfigKey(key string) bool {
 	return false
 }
 
-// newConfigCmd returns the `config` subcommand with get/set/list subcommands.
-func newConfigCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "config",
-		Short: "Manage keylatch non-secret configuration",
-		Long: `Manage the keylatch configuration file (~/.keylatch/config.json).
-
-Only non-secret values are stored here. Use 'keylatch set' to store credentials.`,
-	}
-	cmd.AddCommand(newConfigGetCmd())
-	cmd.AddCommand(newConfigSetCmd())
-	cmd.AddCommand(newConfigListCmd())
-	return cmd
-}
-
 // newConfigGetCmd returns `config get <key>`.
 func newConfigGetCmd() *cobra.Command {
 	return &cobra.Command{
@@ -57,13 +42,13 @@ func newConfigGetCmd() *cobra.Command {
 			cfg, err := loadOrDefault(cfgPath)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config get: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			val, found := getField(cfg, key)
 			if !found {
 				fmt.Fprintf(c.ErrOrStderr(), "config get: unknown key %q\n", key)
-				os.Exit(1)
+				return reported(1, nil)
 			}
 			fmt.Fprintln(c.OutOrStdout(), val)
 			return nil
@@ -77,7 +62,7 @@ func newConfigSetCmd() *cobra.Command {
 		Use:   "set <key> <value>",
 		Short: "Set a configuration value",
 		Long: `Set a non-secret configuration value. Keys that look like credentials
-(password, secret, token, key, etc.) are rejected — use 'keylatch set' instead.`,
+(password, secret, token, key, etc.) are rejected — use 'keylatch connection add' instead.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			key, value := args[0], args[1]
@@ -90,7 +75,7 @@ func newConfigSetCmd() *cobra.Command {
 			// Blocklist check.
 			if err := config.ValidateSetKey(key); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if isPrivilegedConfigKey(key) {
@@ -103,37 +88,37 @@ func newConfigSetCmd() *cobra.Command {
 			cfg, err := loadOrDefault(cfgPath)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			// validate operating mode before persisting.
 			if strings.ToLower(key) == "mode" {
 				if _, parseErr := klruntime.ParseMode(value); parseErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", parseErr)
-					os.Exit(1)
+					return reported(1, parseErr)
 				}
 			}
 			if strings.ToLower(key) == "backend" {
 				canonical, ok := backend.CanonicalName(value)
 				if !ok {
 					fmt.Fprintf(c.ErrOrStderr(), "config set: unknown backend %q; valid values: %s\n", value, strings.Join(backend.KnownCanonicalNames(), ", "))
-					os.Exit(1)
+					return reported(1, nil)
 				}
 				if err := backend.CheckSupported(canonical); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-					os.Exit(1)
+					return reported(1, err)
 				}
 				value = canonical
 			}
 
 			if err := setField(&cfg, key, value); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if err := config.Save(cfgPath, cfg); err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config set: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			fmt.Fprintf(c.OutOrStdout(), "set %s=%s\n", key, value)
@@ -155,14 +140,14 @@ func newConfigListCmd() *cobra.Command {
 			cfg, err := loadOrDefault(cfgPath)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "config list: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if jsonOut {
 				b, marshalErr := json.MarshalIndent(cfg, "", "  ")
 				if marshalErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "config list: %v\n", marshalErr)
-					os.Exit(1)
+					return reported(1, marshalErr)
 				}
 				fmt.Fprintln(c.OutOrStdout(), string(b))
 			} else {

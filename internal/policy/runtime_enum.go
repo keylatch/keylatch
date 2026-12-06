@@ -1,6 +1,6 @@
 // Package policy implements the keylatch policy engine.
 // runtime_enum.go defines the closed set of valid runtime modes and
-// provides a parser that rejects removed or unknown names.
+// provides a parser that rejects unknown names.
 package policy
 
 import "fmt"
@@ -9,51 +9,31 @@ import "fmt"
 type RuntimeMode string
 
 const (
-	RuntimeGatewayTyped RuntimeMode = "gateway_typed"
-	RuntimeGatewaySDK   RuntimeMode = "gateway_sdk"
-	// RuntimeDirectClassic is the 0.1.0 non-sandboxed direct injection mode.
-	RuntimeDirectClassic RuntimeMode = "direct_classic"
-	RuntimeGatewayProxy  RuntimeMode = "gateway_proxy"
-	// RuntimeMinted is a scoped credential minted for the command and revoked
-	// when it exits; it was called direct_brokered.
-	RuntimeMinted RuntimeMode = "minted"
-	// RuntimePlaceholder is tier D3: the child holds placeholders the daemon's
-	// proxy replaces. RuntimeContained is tier D5: the child holds the real
-	// value inside the Keylatch sandbox.
+	// RuntimeGateway gives the child a gateway session token.
+	RuntimeGateway RuntimeMode = "gateway"
+	// RuntimePlaceholder gives the child placeholders the daemon's proxy
+	// replaces toward the connection's own hosts.
 	RuntimePlaceholder RuntimeMode = "placeholder"
-	RuntimeContained   RuntimeMode = "contained"
-	// RuntimeAdapter is tier D4: the child talks a database protocol to the
-	// daemon's adapter, which authenticates upstream.
+	// RuntimeAdapter gives the child a session token for a protocol adapter
+	// that authenticates upstream.
 	RuntimeAdapter RuntimeMode = "adapter"
+	// RuntimeMinted is a scoped credential minted for the command and revoked
+	// when it exits.
+	RuntimeMinted RuntimeMode = "minted"
+	// RuntimeContained gives the child the real value inside the Keylatch
+	// sandbox.
+	RuntimeContained RuntimeMode = "contained"
+	// RuntimeRaw hands an uncontained value to a human at a terminal. It is
+	// internal and only a human caller may be given it.
+	RuntimeRaw RuntimeMode = "raw"
 )
 
-// removedRuntimes is the set of names that have been removed.
-// ValidateRuntimeMode returns a descriptive error pointing to the migration table.
-var removedRuntimes = map[string]bool{
-	"direct_run":     true,
-	"local_gateway":  true,
-	"hosted_gateway": true,
-}
-
-// ValidateRuntimeMode returns nil for a valid runtime mode.
-// It returns a descriptive error for removed names and unknown strings.
-// See migration table in spec §.
+// ValidateRuntimeMode returns nil for a valid runtime mode and a descriptive
+// error for an unknown string.
 func ValidateRuntimeMode(s string) error {
 	switch RuntimeMode(s) {
-	case RuntimeGatewayTyped, RuntimeGatewaySDK, RuntimeMinted, RuntimeDirectClassic, RuntimeGatewayProxy, RuntimePlaceholder, RuntimeContained, RuntimeAdapter:
+	case RuntimeGateway, RuntimePlaceholder, RuntimeAdapter, RuntimeMinted, RuntimeContained, RuntimeRaw:
 		return nil
 	}
-	if s == "direct_brokered" {
-		return fmt.Errorf("runtime %q was renamed; use minted", s)
-	}
-	if removedRuntimes[s] {
-		return fmt.Errorf(
-			"runtime %q has been removed; see migration table at spec §4.2 for replacement: gateway_typed, gateway_sdk, minted, direct_classic, or gateway_proxy",
-			s,
-		)
-	}
-	return fmt.Errorf(
-		"runtime %q is not a valid runtime mode; valid values: gateway_typed, gateway_sdk, minted, direct_classic, gateway_proxy",
-		s,
-	)
+	return fmt.Errorf("runtime %q is not a valid runtime mode; valid values: gateway, placeholder, adapter, minted, contained", s)
 }

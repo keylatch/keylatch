@@ -83,6 +83,13 @@ type Options struct {
 	// KEKLoader opens the vault KEK that seals the cached session. Defaults to
 	// DefaultKEK(Env). It is called only when a cached session exists.
 	KEKLoader func() (kek.KEK, error)
+
+	// Headless names the API key and master password files for a login
+	// without a person (see headless.go). Unset fields are read from
+	// KEYLATCH_BW_CLIENTID_FILE, KEYLATCH_BW_CLIENTSECRET_FILE and
+	// KEYLATCH_BW_PASSWORD_FILE. When any is set the session lives in memory
+	// only: neither BW_SESSION nor the session cache is used.
+	Headless Headless
 }
 
 // ErrInvalidServer is returned when Server does not start with https://.
@@ -105,6 +112,10 @@ type BitwardenBackend struct {
 	opts    Options
 	bin     string
 	session string // BW_SESSION — never exposed, passed via subprocess env only
+
+	// sessMu guards session in headless mode, where it is replaced when it
+	// expires.
+	sessMu sync.Mutex
 
 	// sessionFromCache is true when session was sourced from the session
 	// cache (LoadSession) rather than the ambient BW_SESSION env var. Only
@@ -159,6 +170,17 @@ func Open(opts Options) (*BitwardenBackend, error) {
 		opts.Env = llmcontext.DefaultLookup
 	}
 
+	// Headless mode keeps its session in memory and never reads one from
+	// the environment or the cache. The files are checked now so a bad
+	// mount fails before the first request.
+	opts.Headless = headlessFromEnv(opts.Headless, opts.Env)
+	if opts.Headless.Enabled() {
+		if err := opts.Headless.validate(); err != nil {
+			return nil, err
+		}
+		return &BitwardenBackend{opts: opts, bin: bin, collections: map[string]string{}}, nil
+	}
+
 	// Read BW_SESSION from env into unexported field. Never assign to
 	// a logged or exported variable.
 	session := opts.Env("BW_SESSION")
@@ -195,6 +217,7 @@ func cachedSession(opts Options) (string, bool) {
 		return "", false
 	}
 	token, ok, _ := LoadSession(opts.Env, k)
+	kek.ZeroKEK(k)
 	return token, ok
 }
 
@@ -262,6 +285,12 @@ func (b *BitwardenBackend) collectionFor(namespace string) (string, error) {
 func (b *BitwardenBackend) checkServer(ctx context.Context) error {
 	if b.opts.Server == "" {
 		return nil
+	}
+	// A headless login points a fresh CLI at the server first.
+	if b.opts.Headless.Enabled() {
+		if _, err := b.headlessSession(ctx, ""); err != nil {
+			return err
+		}
 	}
 	b.serverMu.Lock()
 	defer b.serverMu.Unlock()
@@ -816,6 +845,9 @@ func (b *BitwardenBackend) sync(ctx context.Context) error {
 // sandboxed exec paths where the parent's env is not implicitly passed
 // through.
 func (b *BitwardenBackend) runWithSession(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, int, error) {
+	if b.opts.Headless.Enabled() {
+		return b.runHeadless(ctx, args, stdin)
+	}
 	var extraEnv []string
 	if b.session != "" {
 		extraEnv = []string{"BW_SESSION=" + b.session}
@@ -830,10 +862,13 @@ func (b *BitwardenBackend) runWithSession(ctx context.Context, args []string, st
 // BW_SESSION set by the user is left untouched — we never silently clear a
 // cache the user didn't ask us to manage.
 func (b *BitwardenBackend) lockedGuidance() error {
+	if b.opts.Headless.Enabled() {
+		return fmt.Errorf("%w: the vault is still locked after a headless unlock; check the Bitwarden secret files", backend.ErrLocked)
+	}
 	if b.sessionFromCache {
 		_ = ClearSession(b.opts.Env)
 	}
-	return fmt.Errorf("%w: run `keylatch bw unlock` (or set BW_SESSION — see README §Non-interactive use)", backend.ErrLocked)
+	return fmt.Errorf("%w: run `keylatch setup vault bitwarden` (or set BW_SESSION — see README §Non-interactive use)", backend.ErrLocked)
 }
 
 // resolveFolderID returns the ID for a folder name by listing folders.

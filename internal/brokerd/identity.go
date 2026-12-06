@@ -33,6 +33,9 @@ var (
 type Identity struct {
 	UID uint32
 	PID int
+	// PIDVersion is the PID version of the peer's audit token on macOS, which
+	// changes when the PID is reused; zero where the platform has none.
+	PIDVersion uint32
 	// Start is the process start time in clock ticks since boot (field 22 of
 	// /proc/<pid>/stat).
 	Start string
@@ -48,6 +51,9 @@ type Identity struct {
 	Code string
 	// ParentPID is the peer's parent process, 0 when unknown.
 	ParentPID int
+	// ServiceOnly marks a peer that is not one of the broker's users and is
+	// served the release of a credential and nothing else (a Windows service).
+	ServiceOnly bool
 
 	pin pin
 }
@@ -55,7 +61,7 @@ type Identity struct {
 // Peer is the identity as the control server sees it.
 func (i *Identity) Peer() control.Peer {
 	return control.Peer{
-		UID: i.UID, PID: i.PID, Cgroup: i.Cgroup, Start: i.Start, SID: i.SID,
+		UID: i.UID, PID: i.PID, PIDVersion: i.PIDVersion, Cgroup: i.Cgroup, Start: i.Start, SID: i.SID, Session: i.Session,
 		Exe: i.Exe, Code: i.Code, ParentPID: i.ParentPID, Verify: i.Verify,
 	}
 }

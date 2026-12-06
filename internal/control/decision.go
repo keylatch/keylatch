@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 // Where a decided child runs.
@@ -27,7 +28,7 @@ type decision struct {
 	op         string
 	verb       string
 	connection string
-	tier       Tier
+	runtime    runtime.RuntimeMode
 	child      string
 	res        callerkind.Result
 	argv       []string
@@ -35,6 +36,10 @@ type decision struct {
 	hosts      []string
 	runID      string
 	reason     string
+	// leakScan is set for a contained run whose files were not all scanned for
+	// the value: "unavailable" when the project could not be read, "incomplete"
+	// when the scan did not cover what the run wrote.
+	leakScan string
 	// sandbox is the digest of a contained run's plan; approvalID names the
 	// approval the decision waited on.
 	sandbox    string
@@ -67,7 +72,7 @@ func (s *Server) record(ctx context.Context, d decision, outcome audit.Outcome) 
 	}
 	set("verb", d.verb)
 	set("connection", d.connection)
-	set("tier", string(d.tier))
+	set("runtime", string(d.runtime))
 	set("child_location", d.child)
 	set("harness", d.res.Harness)
 	set("run_id", d.runID)
@@ -84,6 +89,24 @@ func (s *Server) record(ctx context.Context, d decision, outcome audit.Outcome) 
 		extra["hosts"] = d.hosts
 	}
 	return s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunDecided, Outcome: outcome, Extra: extra})
+}
+
+// auditReady refuses a decision before anything is opened, read or asked of the
+// person while the audit log cannot record it. Without an audit emitter nothing
+// is recorded and nothing is refused.
+func (s *Server) auditReady() error {
+	if s.cfg.Audit == nil {
+		return nil
+	}
+	return audit.Ready(s.cfg.Audit)
+}
+
+// logAuditLoss reports an event that could not be recorded for something that
+// already happened or was refused. The next decision is refused by auditReady.
+func logAuditLoss(what string, err error) {
+	if err != nil {
+		slog.Error("the control socket could not record an event in the audit log", "event", what, "error", err)
+	}
 }
 
 func (s *Server) recordExit(ctx context.Context, op, verb, runID string, exit int, started time.Time, bytes int64, reason string) {
@@ -107,13 +130,15 @@ func (s *Server) recordExit(ctx context.Context, op, verb, runID string, exit in
 	if exit != 0 {
 		outcome = audit.OutcomeError
 	}
-	_ = s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunExited, Outcome: outcome, Extra: extra})
+	logAuditLoss("run.exited", s.cfg.Audit.Emit(ctx, audit.Event{Action: audit.ActionRunExited, Outcome: outcome, Extra: extra}))
 }
 
 func auditRefusal(resp Response, err error) Response {
 	resp.OK, resp.Session, resp.Credential = false, nil, nil
 	resp.Code, resp.ExitCode = CodeRefused, exitcode.SecurityBlock
-	resp.Error = fmt.Sprintf("the audit log cannot record this decision (%v); Keylatch does not act without an audit trail", err)
+	// The cause can name a path or an operating system error; it stays in the log.
+	slog.Error("the control socket refused a decision: the audit log cannot record it", "error", err)
+	resp.Error = "the audit log cannot record this decision; Keylatch does not act without an audit trail"
 	return resp
 }
 
@@ -128,8 +153,22 @@ type runState struct {
 	id      string
 	started time.Time
 	bytes   atomic.Int64
+	// seen is when a renewal last showed the run alive, in Unix nanoseconds;
+	// zero until the first one.
+	seen atomic.Int64
 	// revoke ends the gateway token issued for the run; nil when none was.
 	revoke func()
+}
+
+// touch records that the run's client is alive.
+func (r *runState) touch() { r.seen.Store(time.Now().UnixNano()) }
+
+// lastSeen is the later of the run's start and its last renewal.
+func (r *runState) lastSeen() time.Time {
+	if n := r.seen.Load(); n > r.started.UnixNano() {
+		return time.Unix(0, n)
+	}
+	return r.started
 }
 
 func (r *runState) end() {
@@ -164,8 +203,8 @@ func (t *runTable) take(id string) *runState {
 	return r
 }
 
-// add registers a run and returns the runs whose client never reported an
-// exit within twice the session lifetime.
+// add registers a run and returns the runs whose client neither reported an
+// exit nor renewed the run within twice the session lifetime.
 func (t *runTable) add(r *runState) (expired []*runState) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -173,7 +212,7 @@ func (t *runTable) add(r *runState) (expired []*runState) {
 		t.runs = map[string]*runState{}
 	}
 	for id, old := range t.runs {
-		if time.Since(old.started) > 2*sessionTTL {
+		if time.Since(old.lastSeen()) > 2*sessionTTL {
 			expired = append(expired, old)
 			delete(t.runs, id)
 		}
@@ -185,25 +224,32 @@ func (t *runTable) add(r *runState) (expired []*runState) {
 // decideRun answers a session request and records the decision. A decision
 // that cannot be recorded is refused.
 func (s *Server) decideRun(ctx context.Context, res callerkind.Result, rr *RunRequest) Response {
+	// Before a session is opened or a credential minted for it.
+	if err := s.auditReady(); err != nil {
+		return auditRefusal(Response{Kind: res.Kind}, err)
+	}
 	var revoke func()
-	resp := s.runSession(ctx, res.Kind, rr, &revoke)
+	var bound []string
+	resp := s.runSession(ctx, res.Kind, rr, &revoke, &bound)
 	d := decision{op: string(OpRunSession), res: res, child: childInCaller}
 	if rr != nil {
-		d.connection, d.argv, d.cwd, d.tier = rr.Connection, rr.Command, rr.CWD, rr.Tier
+		d.connection, d.argv, d.cwd, d.runtime = rr.Connection, rr.Command, rr.CWD, runtime.RuntimeMode(rr.Runtime)
 		if tmpl, err := s.template(ctx, rr.Connection); err == nil {
 			if b, ok := tmpl.Binding(); ok {
 				d.hosts = b.Hosts
 			}
 		}
-		if d.tier == "" {
-			d.tier = s.preferredTier(rr)
+		if d.runtime == "" {
+			d.runtime = s.selectRuntime(ctx, rr)
 		}
 	}
 	outcome := audit.OutcomeOK
 	if resp.OK && resp.Session != nil {
-		d.tier = resp.Session.Tier
-		if d.tier == TierAdapter {
+		d.runtime = runtime.RuntimeMode(resp.Session.Runtime)
+		if d.runtime == runtime.RuntimeAdapter {
 			d.hosts = []string{rr.Target}
+		} else if len(bound) > 0 {
+			d.hosts = bound
 		}
 		d.runID = newRunID()
 		resp.Session.RunID = d.runID

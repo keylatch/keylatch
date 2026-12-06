@@ -13,6 +13,12 @@ secret_fields:
     sensitive: true
     env_var: ANTHROPIC_API_KEY
     secret_kind: api_key
+  - name: oauth_token
+    label: Claude setup token
+    required: false
+    sensitive: true
+    env_var: CLAUDE_CODE_OAUTH_TOKEN
+    secret_kind: api_key
 
 env_mappings:
   api_key: ANTHROPIC_API_KEY
@@ -26,10 +32,10 @@ storage_path_tpl: "{{.Namespace}}/ai/anthropic/{{.Account}}"
 trust_level: 0
 
 runtime_support:
-  preferred: gateway_typed
+  sdk_routes: true
+  preferred: gateway
   supported:
-    - gateway_typed
-    - gateway_sdk
+    - gateway
 
 capabilities:
   - name: chat.completion
@@ -37,10 +43,24 @@ capabilities:
   - name: models.list
     description: List available Claude models
 
+gateway_actions:
+  - name: messages
+    description: Claude Messages API
+    method: POST
+    sdk_path: /v1/messages
+    upstream_path: /v1/messages
+
 actions:
   list-models:
     method: GET
     path: /v1/models
+
+# Inference only: key, admin and OAuth routes never carry the credential.
+allow_routes:
+  - POST /v1/messages
+  - POST /v1/messages/count_tokens
+  - GET /v1/models
+  - GET /v1/models/*
 
 allowed_command_prefixes:
   - "node "
@@ -63,11 +83,24 @@ slots:
     name: x-api-key
     hosts:
       - "api.anthropic.com"
+  - field: oauth_token
+    in: header
+    name: Authorization
+    scheme: Bearer
+    hosts:
+      - "api.anthropic.com"
 
 placeholder_shape:
   # escaped so secret scanners do not flag the prefix literal
   prefix: "sk\x2dant-api03-"
   min_length: 56
+
+field_placeholders:
+  oauth_token:
+    # escaped so secret scanners do not flag the prefix literal
+    prefix: "sk\x2dant-oat01-"
+    min_length: 108
+    opt_in: true
 
 env_class:
   default: prod

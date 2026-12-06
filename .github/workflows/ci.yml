@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -51,7 +51,6 @@ jobs:
               - '!**/*.md'
               - '!web/**'
               - '!src-tauri/**'
-              - '!services/**'
               - '!Formula/**'
               - '!.husky/**'
               - '!LICENSE'
@@ -91,6 +90,11 @@ jobs:
     if: needs.changes.outputs.go == 'true'
     uses: ./.github/workflows/vaultwarden.yml
 
+  backends-live:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    uses: ./.github/workflows/backends-live.yml
+
   secret-service:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -104,8 +108,14 @@ jobs:
           cache: true
       - name: Install private keyring test dependencies
         run: sudo apt-get update && sudo apt-get install -y dbus gnome-keyring
-      - name: Verify Secret Service identity storage
-        run: go test -p 2 -race -count=1 -run '^TestSecretService' ./internal/crypto/kek
+      - name: Verify Secret Service storage
+        run: go test -p 2 -race -count=1 -run '^TestSecretService' ./internal/oskeystore/... ./internal/backend/keychain/...
+      - name: OS keychain backend live suite on Secret Service
+        run: |
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"' _ \
+            env KEYLATCH_TEST_OS_KEYSTORE=1 go test -count=1 -run '^TestLiveCompliance$' ./internal/backend/keychain/
+      - name: Build the macOS binary without cgo
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
 
   lint:
     needs: changes
@@ -176,13 +186,29 @@ jobs:
           cache: true
       - name: catalog validate
         if: needs.changes.outputs.go == 'true'
-        run: go run ./cmd/keylatch catalog validate
+        run: go test -count=1 -run "^TestEmbeddedCatalogIsValid$" ./internal/cli
       # Fails if the audit salt file exists with permissions other than
       # 0600 (file) and 0700 (directory).
       - name: lint-audit-perms
         run: bash scripts/lint-audit-perms.sh
-      - name: lint-no-production-todos
-        run: bash scripts/lint-no-production-todos.sh
+      # Unfinished-work markers and planning vocabulary stay out of the tree.
+      - name: product language self-test
+        run: scripts/ci/check-product-language.sh --self-test
+      - name: product language
+        run: scripts/ci/check-product-language.sh --all
+      # Retired runtime names stay out of the tree.
+      - name: retired names self-test
+        run: scripts/ci/check-retired-names.sh --self-test
+      - name: retired names
+        run: scripts/ci/check-retired-names.sh
+      - name: No home-directory dotfiles
+        run: |
+          scripts/ci/check-no-home-dotfiles.sh --self-test
+          scripts/ci/check-no-home-dotfiles.sh
+      - name: Tool versions match mise.toml
+        run: |
+          scripts/ci/check-tool-versions.sh --self-test
+          scripts/ci/check-tool-versions.sh --bun
       - name: install script shellcheck
         run: shellcheck installers/install.sh installers/install.test.sh
       - name: install script test
@@ -193,6 +219,15 @@ jobs:
         run: bash packaging/ci/lint-notification-fields.sh
       - name: desktop secret-in-storage
         run: bash packaging/ci/scan-no-secret-in-storage.sh
+      # The feature that opens the desktop window's DevTools port stays in its test build.
+      - name: desktop test feature not shipped
+        run: bash release-checks/e2e-devtools-unshipped.sh
+      # The end-to-end test build tag, which can turn off the keychain protections, stays in the test workflows.
+      - name: e2e build tag not shipped
+        run: bash release-checks/e2e-build-tag-unshipped.sh
+      # The unit-test hooks tag, which lets a test replace how the vault identity is read, stays in the test builds.
+      - name: testhooks build tag not shipped
+        run: bash release-checks/testhooks-build-tag-unshipped.sh
       - name: go mod tidy drift
         if: needs.changes.outputs.go == 'true'
         run: |
@@ -235,6 +270,10 @@ jobs:
           name: coverage-report-ubuntu-latest
       - name: coverage script tests
         run: bash release-checks/release-checks.test.sh
+      - name: audit report gate
+        env:
+          RELEASE_AUDIT_OPTIONAL: "1"
+        run: bash release-checks/check-audit.sh --lint
       - name: coverage floors
         run: bash release-checks/coverage-threshold.sh --report coverage.out
 
@@ -259,9 +298,9 @@ jobs:
           bash scripts/ci-operator-config.sh
           # XDG_CONFIG_HOME would point keylatch at the runner's own config
           # directory instead of the throwaway home.
-          kl() { env -u XDG_CONFIG_HOME KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
-          kl bootstrap --backend file --dry-run --json
-          kl bootstrap --backend file
+          kl() { env -u XDG_CONFIG_HOME KEYLATCH_E2E_NO_OS_KEYRING=1 KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
+          kl setup vault file --dry-run --json
+          kl setup vault file
           DOCTOR_DIR=$(mktemp -d)
           DOCTOR_JSON=$RUNNER_TEMP/doctor.json
           doctor_exit=0
@@ -277,8 +316,6 @@ jobs:
             fi
           fi
           "$RUNNER_TEMP/keylatch" --help
-      - name: validate provider templates
-        run: bash release-checks/provider-template-validate.sh "$RUNNER_TEMP/keylatch"
       # Clean-machine onboarding: exit 7 → bootstrap → exit 6 → setup → exit 5|0.
       - name: bootstrap smoke
         run: bash packaging/ci/test-clean-machine-bootstrap.sh
@@ -308,7 +345,7 @@ jobs:
 
   containment:
     # Escape suite: hostile commands run in the thin-client sandbox
-    # (bubblewrap) and in the daemon's own sandbox (tier D5). A host that lacks
+    # (bubblewrap) and in the daemon's own sandbox (contained runtime). A host that lacks
     # a capability skips with the reason, so the job installs what it needs.
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -411,9 +448,16 @@ jobs:
       - name: build with the experimental tag
         run: go build -tags experimental ./...
       - name: test the experimental code
-        run: go test -count=1 -tags experimental ./internal/team/... ./internal/trust/...
+        run: go test -count=1 -tags experimental ./internal/team/... ./internal/trust/... ./internal/backend/... ./internal/manifest/... ./internal/doctor/... ./internal/cli/...
       - name: release binary has no experimental symbols
         run: go test -count=1 ./internal/release/... -run '^TestReleaseBinaryHasNoExperimentalSymbols$'
+      # The broker CI's test presence build (keylatch_ci_presence) answers the
+      # presence prompt without a person; no macOS or Windows release daemon
+      # may contain it, and none may contain the test upstream build
+      # (keylatch_ci_upstream), which points a contained run's egress at a test's
+      # server. The go-test job runs -short, which skips these checks.
+      - name: release daemons have no test presence or test upstream
+        run: go test -count=1 ./internal/release/... -run '^(TestReleaseDaemonHasNoTestPresence|TestReleaseBinariesHaveNoTestUpstream)$'
 
   go-test-macos:
     name: go-test (macos-latest)
@@ -424,18 +468,42 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/go-test
+      # The tests make a keychain file of their own and never touch the runner's login keychain.
+      # Nothing here answers a dialog: they read access lists and let a foreign reader be refused.
+      - name: Password-on-read access list on a throwaway keychain
+        timeout-minutes: 7
+        env:
+          CGO_ENABLED: "1"
+          KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
+        run: go test -race -count=1 -timeout 5m -tags keylatch_mactest -v -run '^TestMacOSProtectionOfSeparatesProtectedFromPlainItems$' ./internal/oskeystore/
+      - name: OS keychain store on a throwaway keychain
+        timeout-minutes: 7
+        env:
+          CGO_ENABLED: "1"
+          KEYLATCH_TEST_MACOS_KEYCHAIN: "1"
+        run: go test -race -count=1 -timeout 5m -tags keylatch_mactest ./internal/oskeystore/...
+      # kek ignores KEYLATCH_TEST_MACOS_KEYCHAIN: its tests use fakes, and the guard in oskeystore keeps them off the keychain.
+      - name: Vault identity stores with the OS keychain guarded
+        timeout-minutes: 7
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -timeout 5m ./internal/crypto/kek/...
+      - name: OS keychain store without cgo
+        timeout-minutes: 7
+        run: CGO_ENABLED=0 go test -count=1 -timeout 5m ./internal/oskeystore/...
       # Run on the same runner: a macOS runner is the scarce resource.
+      # The e2e build and KEYLATCH_E2E_NO_OS_KEYRING keep the smoke from waiting on a prompt nobody can answer.
       - name: build
-        run: go build -buildvcs=false -o "$RUNNER_TEMP/keylatch" ./cmd/keylatch
+        run: go build -buildvcs=false -tags keylatch_e2e -o "$RUNNER_TEMP/keylatch" ./cmd/keylatch
       - name: smoke
         run: |
           SMOKE_HOME=$(mktemp -d)
           bash scripts/ci-operator-config.sh
           # XDG_CONFIG_HOME would point keylatch at the runner's own config
           # directory instead of the throwaway home.
-          kl() { env -u XDG_CONFIG_HOME KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
-          kl bootstrap --backend file --dry-run --json
-          kl bootstrap --backend file
+          kl() { env -u XDG_CONFIG_HOME KEYLATCH_E2E_NO_OS_KEYRING=1 KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file HOME="$SMOKE_HOME" "$RUNNER_TEMP/keylatch" "$@"; }
+          kl setup vault file --dry-run --json
+          kl setup vault file
           DOCTOR_DIR=$(mktemp -d)
           DOCTOR_JSON=$RUNNER_TEMP/doctor.json
           doctor_exit=0
@@ -470,6 +538,11 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/go-test
+      - name: OS keychain store on Credential Manager
+        shell: bash
+        env:
+          KEYLATCH_TEST_OS_KEYSTORE: "1"
+        run: go test -race -count=1 ./internal/oskeystore/... ./internal/backend/keychain/...
       - name: integration (mock backend)
         shell: bash
         run: go test -tags=integration -race -count=1 ./internal/integration/...
@@ -528,7 +601,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.3.14'
+          bun-version: '1.4.4'
           cache: true
           cache-dependency-path: web/bun.lock
       - name: bun install
@@ -541,23 +614,8 @@ jobs:
         run: cd web && bun run build
       - name: verify bundle
         run: bash web/scripts/verify-bundle.sh
-
-  docs-build:
-    needs: changes
-    if: needs.changes.outputs.docs == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.3.14'
-          cache: true
-          cache-dependency-path: web/bun.lock
-      - name: bun install
-        run: cd web && bun install --frozen-lockfile
-      - name: docs build
-        run: cd web && bun run docs:build
+      - name: no mock data in the production bundle
+        run: bash scripts/ci/check-web-dist-no-mocks.sh web/dist
 
   tauri-build:
     needs: changes
@@ -578,29 +636,23 @@ jobs:
           cache-directories: ~/.cargo/bin
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.3.14'
+          bun-version: '1.4.4'
           cache: true
           cache-dependency-path: web/bun.lock
-      - name: bun install
-        run: cd web && bun install --frozen-lockfile
-      - name: build web assets
-        run: cd web && bun run build
+      - name: sync embedded UI
+        run: bash scripts/sync-embedded-ui.sh
+      - name: no mock data in the embedded UI
+        run: bash scripts/ci/check-web-dist-no-mocks.sh internal/ui/web/dist
       - name: build keylatchd sidecar
-        run: go build -o src-tauri/binaries/keylatchd-aarch64-apple-darwin ./cmd/keylatchd
+        run: bash scripts/build-desktop-sidecar.sh aarch64-apple-darwin
       - name: install cargo-binstall (downloads prebuilt tauri-cli, no Rust compilation)
         uses: cargo-bins/cargo-binstall@44018a4d9c280bea4bd3f908fabe5a0909f89f92 # main (resolved 2026-07-05)
       - name: install tauri-cli binary
         run: cargo binstall tauri-cli --version "^2" --no-confirm --locked
-      - name: verify updater pubkey matches signing secret
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: verify the updater pubkey is configured
         run: go run scripts/check-tauri-pubkey.go
       - name: Build Tauri app
         run: cd src-tauri && cargo tauri build --no-bundle
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ""
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
       - name: Test desktop library
         run: cargo test --release --locked --lib
         working-directory: src-tauri
@@ -617,15 +669,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: '1.3.14'
+          bun-version: '1.4.4'
           cache: true
           cache-dependency-path: web/bun.lock
-      - name: install frontend deps
-        run: bun install
-        working-directory: web
-      - name: build web assets
-        run: bun run build
-        working-directory: web
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable (resolved 2026-07-05)
       - uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
         with:
@@ -636,23 +682,21 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: sync embedded UI
+        shell: bash
+        run: bash scripts/sync-embedded-ui.sh
       - name: build keylatchd sidecar
-        run: go build -o src-tauri/binaries/keylatchd-x86_64-pc-windows-msvc.exe ./cmd/keylatchd
+        shell: bash
+        run: bash scripts/build-desktop-sidecar.sh x86_64-pc-windows-msvc
       - name: install cargo-binstall (downloads prebuilt tauri-cli, no Rust compilation)
         uses: cargo-bins/cargo-binstall@44018a4d9c280bea4bd3f908fabe5a0909f89f92 # main (resolved 2026-07-05)
       - name: install tauri-cli binary
         run: cargo binstall tauri-cli --version "^2" --no-confirm --locked
-      - name: verify updater pubkey matches signing secret
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - name: verify the updater pubkey is configured
         run: go run scripts/check-tauri-pubkey.go
       - name: tauri build (no-bundle, windows)
         run: cargo tauri build --no-bundle
         working-directory: src-tauri
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: Test desktop library
         run: cargo test --release --locked --lib
         working-directory: src-tauri

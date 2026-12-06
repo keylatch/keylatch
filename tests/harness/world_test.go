@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,15 +95,41 @@ func newWorld(t *testing.T, profile string) *world {
 			t.Fatal(err)
 		}
 	}
-	w.must("bootstrap", "--backend", "file")
-	w.mustStdin(canarySecret+"\n", "connect", "openai", "--non-interactive", "--no-test", "--stdin-field", "api_key")
-	w.must("install-guard", profile)
+	w.must("setup", "vault", "file")
+	w.mustStdin(canarySecret+"\n", "connection", "add", "openai", "--non-interactive", "--no-test", "--stdin-field", "api_key")
+	w.must("setup", "agent", profile, "--guard")
 	identity, err := os.ReadFile(filepath.Join(w.config, "keyring", "identity"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.identity = identity
 	return w
+}
+
+// initGateway creates the gateway's signing key and settings. Starting the
+// gateway is the only way to do that, so it runs detached and is stopped again.
+// The binary is built under the host temp directory, which the gateway takes
+// for a `go run` artifact and refuses to detach from; the child sees another.
+func (w *world) initGateway() {
+	w.t.Helper()
+	tmp := filepath.Join(w.home, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	_ = ln.Close()
+	cmd, cancel := boundedCommand(binaries.keylatch, "gateway", "up", "--detach", "--port", port)
+	defer cancel()
+	cmd.Env = append(w.humanEnv(), "TMPDIR="+tmp)
+	cmd.Dir = w.home
+	if out, err := cmd.CombinedOutput(); err != nil {
+		w.t.Fatalf("keylatch gateway up --detach: %v\n%s", err, out)
+	}
+	w.must("gateway", "down")
 }
 
 // operatorHome is a directory of its own, so a config planted under the home

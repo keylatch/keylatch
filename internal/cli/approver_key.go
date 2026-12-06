@@ -47,11 +47,11 @@ func unlockApprover(command, missingCode, wrongCode string) (ed25519.PrivateKey,
 		return nil, &CLIError{
 			Class:   "UserError",
 			Code:    exitcode.UserError,
-			Message: fmt.Sprintf("%s: no approver passphrase is set. Run 'keylatch approve init' in a terminal to set one. (%s)", command, missingCode),
+			Message: fmt.Sprintf("%s: no approver passphrase is set. Run 'keylatch policy approvals' in a terminal to set one. (%s)", command, missingCode),
 		}
 	}
 	if err != nil {
-		return nil, NewSecurityBlock("%s: cannot read the approver key: %v. Run 'keylatch approve init' to replace it. (%s)", command, err, missingCode)
+		return nil, NewSecurityBlock("%s: cannot read the approver key: %v. Run 'keylatch policy approvals' to replace it. (%s)", command, err, missingCode)
 	}
 	pass, err := promptHidden("Approver passphrase")
 	if err != nil {

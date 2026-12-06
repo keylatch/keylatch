@@ -56,6 +56,10 @@ func (m *mockAzureClient) DeleteSecret(_ context.Context, name string, _ *azsecr
 	return azsecrets.DeleteSecretResponse{}, nil
 }
 
+func (m *mockAzureClient) RecoverDeletedSecret(_ context.Context, _ string, _ *azsecrets.RecoverDeletedSecretOptions) (azsecrets.RecoverDeletedSecretResponse, error) {
+	return azsecrets.RecoverDeletedSecretResponse{}, &azcore.ResponseError{StatusCode: 404, ErrorCode: "SecretNotFound"}
+}
+
 func (m *mockAzureClient) NewListSecretPropertiesPager(_ *azsecrets.ListSecretPropertiesOptions) azurekv.AzurePager {
 	return &mockPager{secrets: m.secrets, idx: 0}
 }

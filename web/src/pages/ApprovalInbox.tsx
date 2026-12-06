@@ -1,13 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApprovalCard } from '../components/ApprovalCard'
 import type { Approval } from '../lib/types'
-import { api, ApiError, DEV_MOCK } from '../lib/api'
+import { api, DEV_MOCK } from '../lib/api'
+import { watchEvents } from '../lib/eventStream'
+import { errorMessage } from '../lib/errors'
+import { Loading, ErrorState, EmptyState } from '../components/state'
+import { scopeAtLeast } from '../lib/scope'
+import { useSession } from '../lib/session'
+
+const DECISION_REASONS: Record<string, string> = {
+  presence_required: 'Confirm with your operating system first: answer its password, fingerprint or approval prompt, then decide again.',
+  not_found: 'This request is no longer open. It may have been decided or have expired.',
+  unavailable: 'The approval broker is unavailable. Check that the keylatch broker is running, then try again.',
+  forbidden: 'Deciding needs an admin session.',
+}
+
+/** The sentence for a failed decision: the broker's reason code in plain words, else the error's own text. */
+function decisionMessage(err: unknown, action: 'approve' | 'deny'): string {
+  const body = err && typeof err === 'object' && 'body' in err ? (err as { body: unknown }).body : undefined
+  if (typeof body === 'string') {
+    try {
+      const code = (JSON.parse(body) as { error?: unknown }).error
+      if (typeof code === 'string' && DECISION_REASONS[code]) return DECISION_REASONS[code]
+    } catch {
+      // Not JSON: fall back to the generic message.
+    }
+  }
+  return errorMessage(err, `Failed to ${action} request`)
+}
 
 export function ApprovalInbox() {
+  const canDecide = scopeAtLeast(useSession().scope, 'admin')
   const [approvals, setApprovals] = useState<Approval[]>([])
   const [loaded, setLoaded] = useState(false)
   const [connected, setConnected] = useState(false)
-  const [listError, setListError] = useState<string | null>(null)
+  const [listError, setListError] = useState<{ error: unknown } | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const mounted = useRef(false)
   const generation = useRef(0)
@@ -23,33 +50,33 @@ export function ApprovalInbox() {
       setListError(null)
     } catch (err) {
       if (!mounted.current || current !== generation.current) return
-      setListError(err instanceof ApiError ? err.message : 'Cannot load approval requests')
+      // A failed read leaves no list behind: old requests would pass for the current ones.
+      setApprovals([])
+      setLoaded(false)
+      setListError({ error: err })
     }
   }, [])
 
   useEffect(() => {
     mounted.current = true
-    let events: EventSource | undefined
+    let stopEvents: (() => void) | undefined
     let poll: ReturnType<typeof setInterval> | undefined
     const startPolling = () => {
       if (!poll) poll = setInterval(() => { void fetchApprovals() }, 5000)
     }
     if (!DEV_MOCK) {
-      try {
-        events = new EventSource('/api/approvals/stream')
-        events.addEventListener('approval', () => { void fetchApprovals() })
-        events.onopen = () => {
+      stopEvents = watchEvents('/api/approvals/stream', 'approval', {
+        onEvent: () => { void fetchApprovals() },
+        onOpen: () => {
           setConnected(true)
           clearInterval(poll)
           poll = undefined
-        }
-        events.onerror = () => {
+        },
+        onError: () => {
           setConnected(false)
           startPolling()
-        }
-      } catch {
-        startPolling()
-      }
+        },
+      })
     } else {
       startPolling()
     }
@@ -57,7 +84,7 @@ export function ApprovalInbox() {
     return () => {
       mounted.current = false
       generation.current++
-      events?.close()
+      stopEvents?.()
       clearInterval(poll)
       for (const controller of deciding.current.values()) controller.abort()
     }
@@ -73,7 +100,7 @@ export function ApprovalInbox() {
       await api.post(`/api/approvals/${approval.token}/${action}`, { digest: approval.digest }, { signal: controller.signal })
       if (mounted.current) setApprovals((prev) => prev.filter((entry) => entry.token !== approval.token))
     } catch (err) {
-      if (mounted.current) setActionError(err instanceof ApiError ? err.message : `Failed to ${action} request`)
+      if (mounted.current) setActionError(decisionMessage(err, action))
       throw err
     } finally {
       deciding.current.delete(approval.token)
@@ -86,18 +113,20 @@ export function ApprovalInbox() {
     <div className="space-y-4">
       <h1 className="text-2xl font-bold tracking-tight text-foreground">Pending Approvals</h1>
       {!connected && <p className="sr-only" aria-live="polite">Using polling mode (SSE unavailable)</p>}
-      {(listError || actionError) && (
-        <p className="text-sm text-destructive" role="alert" aria-live="assertive">{actionError ?? listError}</p>
+      {listError && (
+        <ErrorState error={listError.error} what="Cannot load approval requests" onRetry={() => void fetchApprovals()} />
       )}
-      {!loaded && !listError && <p className="text-sm text-muted-foreground">Loading approvals…</p>}
+      {actionError && <p className="text-sm text-destructive" role="alert">{actionError}</p>}
+      {!loaded && !listError && <Loading label="Loading approvals" inline />}
       {loaded && !listError && approvals.length === 0 && (
-        <p className="text-sm text-muted-foreground">No pending approvals.</p>
+        <EmptyState title="No pending approvals" description="Requests from agents appear here the moment they ask." />
       )}
       <div className="space-y-3">
         {approvals.map((approval) => (
           <ApprovalCard
             key={`${approval.token}:${approval.digest}`}
             approval={approval}
+            readOnly={!canDecide}
             onApprove={(entry) => decide(entry, 'approve')}
             onDeny={(entry) => decide(entry, 'deny')}
           />

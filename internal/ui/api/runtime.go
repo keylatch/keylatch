@@ -11,12 +11,13 @@ import (
 )
 
 // uiValidRuntimeModes lists the runtime modes surfaced in the UI.
-var uiValidRuntimeModes = map[runtime.RuntimeMode]bool{
-	runtime.RuntimeGatewayTyped: true,
-	runtime.RuntimeGatewaySDK:   true,
-	runtime.RuntimeMinted:       true,
-	runtime.RuntimeGatewayProxy: true,
-}
+var uiValidRuntimeModes = func() map[runtime.RuntimeMode]bool {
+	modes := make(map[runtime.RuntimeMode]bool, len(runtime.AllModes))
+	for _, m := range runtime.AllModes {
+		modes[m] = true
+	}
+	return modes
+}()
 
 // RuntimeTestHandler handles POST /api/connections/{name}/test.
 type RuntimeTestHandler struct {

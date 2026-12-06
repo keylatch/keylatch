@@ -6,6 +6,7 @@ package sharedsecret_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,9 +15,14 @@ import (
 	"github.com/keylatch/keylatch/internal/trust"
 )
 
-// KNOWN-FAILING: Read accepts any nonzero PresenceProof.ConfirmedAt
-// timestamp as proof of hardware presence, with no signature, freshness, or
-// replay check, so a year-old unsigned timestamp is accepted.
+type rejectVerifier struct{}
+
+func (rejectVerifier) VerifyPresenceProof(context.Context, trust.PresenceProof) error {
+	return errors.New("proof not issued by the root")
+}
+
+// Read must reject a stale proof and a proof the root does not verify, even
+// when ConfirmedAt is nonzero.
 func TestSecurityRegression_SharedSecretPresence(t *testing.T) {
 	priv, pub, e := sharedsecret.GenerateAGEKeyPair()
 	if e != nil {
@@ -28,8 +34,18 @@ func TestSecurityRegression_SharedSecretPresence(t *testing.T) {
 		t.Fatal(e)
 	}
 	member.AgePublicKey = priv
-	value, e := sharedsecret.Read(context.Background(), s, member, trust.PresenceProof{ConfirmedAt: time.Now().Add(-365 * 24 * time.Hour)})
-	if e == nil && string(value) == "synthetic-secret" {
-		t.Fatal("unsigned year-old timestamp accepted as hardware presence proof")
+
+	stale := trust.PresenceProof{ConfirmedAt: time.Now().Add(-365 * 24 * time.Hour)}
+	if value, e := sharedsecret.Read(context.Background(), s, member, stale, okVerifier{}); !errors.Is(e, sharedsecret.ErrHardwarePresenceRequired) || value != nil {
+		t.Fatalf("year-old proof: value=%q err=%v, want ErrHardwarePresenceRequired", value, e)
+	}
+
+	forged := trust.PresenceProof{ConfirmedAt: time.Now()}
+	if value, e := sharedsecret.Read(context.Background(), s, member, forged, rejectVerifier{}); !errors.Is(e, sharedsecret.ErrHardwarePresenceRequired) || value != nil {
+		t.Fatalf("unverified proof: value=%q err=%v, want ErrHardwarePresenceRequired", value, e)
+	}
+
+	if _, e := sharedsecret.Read(context.Background(), s, member, forged, nil); !errors.Is(e, sharedsecret.ErrHardwarePresenceRequired) {
+		t.Fatalf("no verifier: err=%v, want ErrHardwarePresenceRequired", e)
 	}
 }

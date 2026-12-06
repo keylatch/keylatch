@@ -114,10 +114,7 @@ func firstWord(b []byte) string {
 
 // argSignature builds the deterministic lookup key for a Run call.
 func argSignature(name string, args []string) string {
-	parts := make([]string, 0, 1+len(args))
-	parts = append(parts, name)
-	parts = append(parts, args...)
-	return strings.Join(parts, "|")
+	return strings.Join(append([]string{name}, args...), "|")
 }
 
 // Reset clears the recorded calls (not the responses). Thread-safe.

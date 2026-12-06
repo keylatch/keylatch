@@ -17,18 +17,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newGrantCmd returns the `keylatch grant` group command.
-func newGrantCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "grant",
-		Short: "Manage short-lived capability grants",
-	}
-	cmd.AddCommand(newGrantCreateCmd())
-	cmd.AddCommand(newGrantListCmd())
-	cmd.AddCommand(newGrantRevokeCmd())
-	return cmd
-}
-
 // newGrantCreateCmd creates a new grant.
 func newGrantCreateCmd() *cobra.Command {
 	var (
@@ -92,7 +80,9 @@ Grants written by an agent session are never honoured.`,
 			if err != nil {
 				return fmt.Errorf("grant create: %w", err)
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.create", connection, proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.create", connection, proof.Digest, ""); err != nil {
+				return unrecordedChange("the grant was created", err)
+			}
 
 			fmt.Fprintf(c.OutOrStdout(), "grant id:     %s\n", g.ID)
 			fmt.Fprintf(c.OutOrStdout(), "expires at:    %s\n", g.ExpiresAt.UTC().Format(time.RFC3339))
@@ -105,7 +95,7 @@ Grants written by an agent session are never honoured.`,
 	cmd.Flags().StringVar(&actorName, "actor", "", "actor name (required)")
 	cmd.Flags().StringVar(&capability, "capability", "inject", "capability to grant")
 	cmd.Flags().StringVar(&ttlStr, "ttl", "1h", "time-to-live (e.g. 30m, 2h)")
-	cmd.Flags().StringVar(&cmdGlob, "command", "", "restrict to this command (program name or absolute path, then arguments); end with a separate * to allow further arguments")
+	cmd.Flags().StringVar(&cmdGlob, "command", "", "restrict to this command (program name or absolute path, then arguments; Windows needs the absolute path); end with a separate * to allow further arguments")
 	cmd.Flags().StringVar(&cwdGlob, "cwd", "", "restrict to this working directory, or <dir>/* for it and its subdirectories")
 	cmd.Flags().IntVar(&maxUses, "max-uses", 0, "maximum number of uses (0 = unlimited)")
 	return cmd
@@ -199,7 +189,9 @@ func newGrantRevokeCmd() *cobra.Command {
 			if err := grant.Revoke(context.Background(), grantPath, grantID); err != nil {
 				return fmt.Errorf("grant revoke: %w", err)
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.revoke", "", proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "grant.revoke", "", proof.Digest, ""); err != nil {
+				return unrecordedChange("the grant was revoked", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "grant %s revoked\n", grantID)
 			return nil
 		},

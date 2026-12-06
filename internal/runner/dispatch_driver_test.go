@@ -1,7 +1,7 @@
 package runner_test
 
 // dispatch_driver_test.go holds the per-mode DispatchRunner driver-wiring tests
-// (TestDispatch_<Mode>) referenced by T01–T04.
+// (TestDispatch_<Mode>).
 // These use stub implementations and don't require external processes.
 
 import (
@@ -40,13 +40,13 @@ type mockTypedServer struct {
 func (m *mockTypedServer) Addr() string  { return m.addr }
 func (m *mockTypedServer) Running() bool { return m.running }
 
-// gatewayTypedTmpl builds a ConnectionTemplate with gateway_typed support.
+// gatewayTypedTmpl builds a ConnectionTemplate with gateway support.
 func gatewayTypedTmpl(provider string) registry.ConnectionTemplate {
 	return registry.ConnectionTemplate{
 		Provider: provider,
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewayTyped,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 		},
 		InjectionRules: []registry.InjectionRule{
 			{EnvVar: "TEST_API_KEY", Source: "api_key"},
@@ -54,9 +54,9 @@ func gatewayTypedTmpl(provider string) registry.ConnectionTemplate {
 	}
 }
 
-// ---- T01: TestDispatch_GatewayTyped ----------------------------------------
+// ---- TestDispatch_GatewayTyped ----------------------------------------
 
-// TestDispatch_GatewayTyped_DriverRegistered verifies that the gateway_typed
+// TestDispatch_GatewayTyped_DriverRegistered verifies that the gateway
 // driver is registered and reachable via DispatchRunner (no ErrUnknownRuntime).
 func TestDispatch_GatewayTyped_DriverRegistered(t *testing.T) {
 	// Spin up an httptest gateway that responds 200 /health so the driver
@@ -74,20 +74,20 @@ func TestDispatch_GatewayTyped_DriverRegistered(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	typedSrv := &mockTypedServer{addr: gwAddr, running: true}
-	d := runner.NewGatewayTypedDriver(typedSrv, key, storePath)
+	d := runner.NewGatewayDriver(typedSrv, key, storePath)
 
 	dr := runner.DispatchRunner{
 		Guard: nil,
 		Drivers: map[string]runner.Driver{
-			string(runtime.RuntimeGatewayTyped): d,
+			string(runtime.RuntimeGateway): d,
 		},
 	}
 
-	// anthropic uses gateway_typed as preferred mode.
+	// anthropic uses gateway as preferred mode.
 	req := runner.ExecRequest{
 		ConnectionSlug: "anthropic",
 		Command:        []string{"sh", "-c", "true"},
-		Runtime:        string(runtime.RuntimeGatewayTyped),
+		Runtime:        string(runtime.RuntimeGateway),
 		Stderr:         &strings.Builder{},
 	}
 	// anthropic is in the allowlist via ExtraAllowedPrefixes.
@@ -96,7 +96,7 @@ func TestDispatch_GatewayTyped_DriverRegistered(t *testing.T) {
 	_, err := dr.Run(context.Background(), req)
 	// Must NOT be ErrUnknownRuntime.
 	assert.False(t, errors.Is(err, runner.ErrUnknownRuntime),
-		"gateway_typed driver must be registered — ErrUnknownRuntime must not be returned")
+		"gateway driver must be registered — ErrUnknownRuntime must not be returned")
 }
 
 // TestDispatch_GatewayTyped_GatewayNotRunning verifies ErrGatewayNotRunning
@@ -107,7 +107,7 @@ func TestDispatch_GatewayTyped_GatewayNotRunning(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	typedSrv := &mockTypedServer{addr: "127.0.0.1:7878", running: false}
-	d := runner.NewGatewayTypedDriver(typedSrv, key, storePath)
+	d := runner.NewGatewayDriver(typedSrv, key, storePath)
 
 	req := runner.ExecRequest{
 		ConnectionSlug: "anthropic",
@@ -116,18 +116,18 @@ func TestDispatch_GatewayTyped_GatewayNotRunning(t *testing.T) {
 	_, err := d.Run(context.Background(), req, gatewayTypedTmpl("anthropic"))
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, runner.ErrGatewayNotRunning),
-		"gateway_typed must return ErrGatewayNotRunning when server reports not running")
+		"gateway must return ErrGatewayNotRunning when server reports not running")
 }
 
 // TestDispatch_GatewayTyped_ReceiptEmitted verifies a RuntimeReceipt is emitted
-// with runtime == "gateway_typed".
+// with runtime == "gateway".
 func TestDispatch_GatewayTyped(t *testing.T) {
 	key := newSigningKey(t)
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "tokens.json")
 
 	typedSrv := &mockTypedServer{addr: "127.0.0.1:7878", running: true}
-	d := runner.NewGatewayTypedDriver(typedSrv, key, storePath)
+	d := runner.NewGatewayDriver(typedSrv, key, storePath)
 
 	var outBuf strings.Builder
 	req := runner.ExecRequest{
@@ -139,13 +139,13 @@ func TestDispatch_GatewayTyped(t *testing.T) {
 
 	receipt, err := d.Run(context.Background(), req, gatewayTypedTmpl("anthropic"))
 	require.NoError(t, err)
-	assert.Equal(t, "gateway_typed", receipt.Runtime)
+	assert.Equal(t, "gateway", receipt.Runtime)
 	assert.Equal(t, "allowed", receipt.PolicyDecision)
 }
 
 // TestDispatch_GatewayTyped_APIKeyAbsent verifies the provider API key
 // (TEST_API_KEY in the gatewayTypedTmpl InjectionRules) is absent from the
-// child environment when using the gateway_typed driver.
+// child environment when using the gateway driver.
 func TestDispatch_GatewayTyped_APIKeyAbsent(t *testing.T) {
 	const canary = "sk-canary-must-not-appear"
 	t.Setenv("TEST_API_KEY", canary)
@@ -161,7 +161,7 @@ func TestDispatch_GatewayTyped_APIKeyAbsent(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	typedSrv := &mockTypedServer{addr: gwAddr, running: true}
-	d := runner.NewGatewayTypedDriver(typedSrv, key, storePath)
+	d := runner.NewGatewayDriver(typedSrv, key, storePath)
 
 	var outBuf strings.Builder
 	req := runner.ExecRequest{
@@ -176,7 +176,7 @@ func TestDispatch_GatewayTyped_APIKeyAbsent(t *testing.T) {
 
 	output := outBuf.String()
 	assert.NotContains(t, output, canary,
-		"provider API key must not be present in child environment (gateway_typed canary)")
+		"provider API key must not be present in child environment (gateway canary)")
 }
 
 // TestDispatch_GatewayTyped_StaleTokenReplaced verifies that when
@@ -198,7 +198,7 @@ func TestDispatch_GatewayTyped_StaleTokenReplaced(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	typedSrv := &mockTypedServer{addr: gwAddr, running: true}
-	d := runner.NewGatewayTypedDriver(typedSrv, key, storePath)
+	d := runner.NewGatewayDriver(typedSrv, key, storePath)
 
 	var outBuf strings.Builder
 	req := runner.ExecRequest{
@@ -221,9 +221,9 @@ func TestDispatch_GatewayTyped_StaleTokenReplaced(t *testing.T) {
 		"KEYLATCH_GATEWAY_TOKEN in child must be a newly minted JWT (header.payload.sig)")
 }
 
-// ---- T02: TestDispatch_GatewaySdk ------------------------------------------
+// ---- TestDispatch_GatewaySdk ------------------------------------------
 
-// TestDispatch_GatewaySdk_DriverRegistered verifies the gateway_sdk driver
+// TestDispatch_GatewaySdk_DriverRegistered verifies the gateway driver
 // is registered and does not return ErrUnknownRuntime.
 func TestDispatch_GatewaySdk_DriverRegistered(t *testing.T) {
 	key := newSigningKey(t)
@@ -231,26 +231,26 @@ func TestDispatch_GatewaySdk_DriverRegistered(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	srv := &mockGatewayServer{addr: "127.0.0.1:17880", running: true}
-	d := runner.NewGatewaySDKDriver(srv, key, storePath)
+	d := runner.NewGatewayDriver(srv, key, storePath)
 
 	dr := runner.DispatchRunner{
 		Guard: nil,
 		Drivers: map[string]runner.Driver{
-			string(runtime.RuntimeGatewaySDK): d,
+			string(runtime.RuntimeGateway): d,
 		},
 	}
 
 	req := runner.ExecRequest{
 		ConnectionSlug:       "openai",
 		Command:              []string{"sh", "-c", "true"},
-		Runtime:              string(runtime.RuntimeGatewaySDK),
+		Runtime:              string(runtime.RuntimeGateway),
 		ExtraAllowedPrefixes: []string{"sh"},
 		Stderr:               &strings.Builder{},
 	}
 
 	_, err := dr.Run(context.Background(), req)
 	assert.False(t, errors.Is(err, runner.ErrUnknownRuntime),
-		"gateway_sdk driver must be registered — ErrUnknownRuntime must not be returned")
+		"gateway driver must be registered — ErrUnknownRuntime must not be returned")
 }
 
 // TestDispatch_GatewaySdk_GatewayNotRunning verifies ErrGatewayNotRunning when
@@ -261,7 +261,7 @@ func TestDispatch_GatewaySdk_GatewayNotRunning(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	srv := &mockGatewayServer{addr: "127.0.0.1:7878", running: false}
-	d := runner.NewGatewaySDKDriver(srv, key, storePath)
+	d := runner.NewGatewayDriver(srv, key, storePath)
 
 	req := runner.ExecRequest{
 		ConnectionSlug: "openai",
@@ -270,7 +270,7 @@ func TestDispatch_GatewaySdk_GatewayNotRunning(t *testing.T) {
 	_, err := d.Run(context.Background(), req, sdkTmpl())
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, runner.ErrGatewayNotRunning),
-		"gateway_sdk must return ErrGatewayNotRunning when server reports not running")
+		"gateway must return ErrGatewayNotRunning when server reports not running")
 }
 
 // TestDispatch_GatewaySdk_ProviderKeyAbsent verifies the provider API key
@@ -284,7 +284,7 @@ func TestDispatch_GatewaySdk(t *testing.T) {
 	storePath := filepath.Join(dir, "tokens.json")
 
 	srv := &mockGatewayServer{addr: "127.0.0.1:17880", running: true}
-	d := runner.NewGatewaySDKDriver(srv, key, storePath)
+	d := runner.NewGatewayDriver(srv, key, storePath)
 
 	var outBuf strings.Builder
 	req := runner.ExecRequest{
@@ -299,144 +299,7 @@ func TestDispatch_GatewaySdk(t *testing.T) {
 
 	output := outBuf.String()
 	assert.NotContains(t, output, fakeKey,
-		"provider API key must not be present in child environment (gateway_sdk canary)")
+		"provider API key must not be present in child environment (gateway canary)")
 	assert.Contains(t, output, "OPENAI_BASE_URL",
 		"OPENAI_BASE_URL must be set in child env pointing to the gateway")
-}
-
-// ---- TestDispatch_Minted ----------------------------------------------------
-
-// TestDispatch_Minted_DriverRegistered verifies the minted driver is
-// registered and does not return ErrUnknownRuntime.
-func TestDispatch_Minted_DriverRegistered(t *testing.T) {
-	o := &stubOpener{cred: &stubMinted{value: "ephemeral-token-xyz"}}
-	dr := runner.DispatchRunner{
-		Guard: nil,
-		Drivers: map[string]runner.Driver{
-			string(runtime.RuntimeMinted): runner.NewMintedDriver(o.open),
-		},
-	}
-
-	req := runner.ExecRequest{
-		ConnectionSlug:       "myapi",
-		Command:              []string{"sh", "-c", "true"},
-		Runtime:              string(runtime.RuntimeMinted),
-		ExtraAllowedPrefixes: []string{"sh"},
-		Stderr:               &strings.Builder{},
-	}
-
-	_, err := dr.Run(context.Background(), req)
-	assert.False(t, errors.Is(err, runner.ErrUnknownRuntime),
-		"minted driver must be registered — ErrUnknownRuntime must not be returned")
-}
-
-// TestDispatch_Minted verifies the minted driver runs the command with the
-// minted credential in its environment.
-func TestDispatch_Minted(t *testing.T) {
-	const ephemeralToken = "ephemeral-scoped-token-minted"
-	var outBuf strings.Builder
-	req := runner.ExecRequest{
-		ConnectionSlug: "myapi",
-		Command:        []string{"sh", "-c", "printenv TEST_API_KEY | tr a-z A-Z"},
-		Stdout:         &outBuf,
-		Stderr:         &strings.Builder{},
-	}
-
-	receipt, err := runner.NewMintedDriver((&stubOpener{cred: &stubMinted{value: ephemeralToken}}).open).
-		Run(context.Background(), req, mintedTmpl("myapi"))
-	require.NoError(t, err)
-	assert.Equal(t, "minted", receipt.Runtime)
-	assert.NotContains(t, outBuf.String(), ephemeralToken, "the minted value is masked in the command's output")
-}
-
-// TestDispatch_Minted_UnsupportedRuntime verifies ErrUnsupportedRuntime is
-// returned (no nil panic) when the template has no mint strategy.
-func TestDispatch_Minted_UnsupportedRuntime(t *testing.T) {
-	d := runner.NewMintedDriver(nil)
-
-	req := runner.ExecRequest{
-		ConnectionSlug: "unsupported",
-		Command:        []string{"sh", "-c", "true"},
-	}
-
-	_, err := d.Run(context.Background(), req, staticTmpl())
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, runner.ErrUnsupportedRuntime),
-		"a template without a mint strategy must return ErrUnsupportedRuntime before the opener is used")
-}
-
-// ---- T04: TestDispatch_GatewayProxy ----------------------------------------
-
-// TestDispatch_GatewayProxy_DriverRegistered verifies the gateway_proxy driver
-// is registered and does not return ErrUnknownRuntime.
-func TestDispatch_GatewayProxy_DriverRegistered(t *testing.T) {
-	proxyDriver, _ := newProxyDriverForTest(t)
-
-	dr := runner.DispatchRunner{
-		Guard: nil,
-		Drivers: map[string]runner.Driver{
-			string(runtime.RuntimeGatewayProxy): proxyDriver,
-		},
-	}
-
-	req := runner.ExecRequest{
-		ConnectionSlug:       "testprovider",
-		Command:              []string{"sh", "-c", "true"},
-		Runtime:              string(runtime.RuntimeGatewayProxy),
-		ExtraAllowedPrefixes: []string{"sh"},
-		Stderr:               &strings.Builder{},
-	}
-
-	_, err := dr.Run(context.Background(), req)
-	assert.False(t, errors.Is(err, runner.ErrUnknownRuntime),
-		"gateway_proxy driver must be registered — ErrUnknownRuntime must not be returned")
-}
-
-// TestDispatch_GatewayProxy verifies the proxy driver injects HTTPS_PROXY-style
-// env vars and strips the provider API key from the child env.
-func TestDispatch_GatewayProxy(t *testing.T) {
-	const canaryKey = "sk-proxy-canary-must-not-appear"
-	t.Setenv("OPENROUTER_API_KEY", canaryKey)
-
-	d, _ := newProxyDriverForTest(t)
-
-	var outBuf strings.Builder
-	req := runner.ExecRequest{
-		ConnectionSlug: "testprovider",
-		Command:        []string{"sh", "-c", "printenv | grep -E 'KEYLATCH_GATEWAY_URL|OPENROUTER' || true"},
-		Stdout:         &outBuf,
-		Stderr:         &strings.Builder{},
-	}
-
-	_, err := d.Run(context.Background(), req, proxyTmpl())
-	require.NoError(t, err)
-
-	output := outBuf.String()
-	assert.NotContains(t, output, canaryKey,
-		"provider API key must not be present in child environment (gateway_proxy)")
-	assert.Contains(t, output, "KEYLATCH_GATEWAY_URL",
-		"KEYLATCH_GATEWAY_URL must be set in child env")
-}
-
-// TestDispatch_GatewayProxy_NotRunning verifies the liveness guard returns
-// ErrProxyNotRunning when the check function says the proxy is not running.
-func TestDispatch_GatewayProxy_NotRunning(t *testing.T) {
-	key := newSigningKey(t)
-	dir := t.TempDir()
-	storePath := filepath.Join(dir, "tokens.json")
-
-	inner, _ := newProxyDriverForTest(t)
-	_ = key
-	_ = storePath
-	guarded := runner.WithLivenessGuard(inner, func() bool { return false }, runner.ErrProxyNotRunning)
-
-	req := runner.ExecRequest{
-		ConnectionSlug: "testprovider",
-		Command:        []string{"sh", "-c", "true"},
-	}
-
-	_, err := guarded.Run(context.Background(), req, proxyTmpl())
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, runner.ErrProxyNotRunning),
-		"guarded proxy driver must return ErrProxyNotRunning when check returns false")
 }

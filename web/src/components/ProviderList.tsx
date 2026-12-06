@@ -1,4 +1,5 @@
 import { ProviderCard } from './ProviderCard'
+import { EmptyState } from './state'
 import type { ProviderConnection } from '../stores/connections'
 
 interface ProviderListProps {
@@ -26,13 +27,10 @@ export function ProviderList({
   return (
     <div className="flex flex-col gap-4">
       {connections.length === 0 ? (
-        <div
-          className="rounded-lg border border-border bg-card px-6 py-8 text-center text-sm text-muted-foreground"
-          role="status"
-        >
-          <p>No providers connected yet.</p>
-          <p>Click <strong>+ Add Provider</strong> to wire your first credential source.</p>
-        </div>
+        <EmptyState
+          title="No providers connected yet"
+          description={<>Click <strong>+ Add Provider</strong> to wire your first credential source.</>}
+        />
       ) : (
         <div className="flex flex-col gap-3" role="list" aria-label="Connected providers">
           {connections.map((conn) => (

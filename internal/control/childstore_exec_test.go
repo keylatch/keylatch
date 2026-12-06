@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/callerkind"
@@ -60,9 +61,11 @@ func socketPair(t *testing.T) (server, client *net.UnixConn) {
 	return conns[0], conns[1]
 }
 
+func (execSource) ExpiresAt(context.Context, string) (*time.Time, error) { return nil, nil }
+
 // runExec sends one exec request through a socket pair, so no listening socket
 // is needed, and returns the verb's stdout and the closing frame.
-func runExec(t *testing.T, cfg Config, kind Kind, verb string) (string, Response) {
+func runExec(t *testing.T, cfg Config, kind Kind, verb string, args ...string) (string, Response) {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "keylatch")
 	if err := os.WriteFile(bin, []byte(storeScript), 0o700); err != nil {
@@ -74,7 +77,7 @@ func runExec(t *testing.T, cfg Config, kind Kind, verb string) (string, Response
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		NewServer(cfg).exec(context.Background(), srv, bufio.NewReader(srv), callerkind.Result{Kind: kind}, Request{Op: OpExec, Verb: verb})
+		NewServer(cfg).exec(context.Background(), srv, bufio.NewReader(srv), callerkind.Result{Kind: kind}, Request{Op: OpExec, Verb: verb, Args: args})
 	}()
 	var out bytes.Buffer
 	r := bufio.NewReader(cli)
@@ -92,7 +95,7 @@ func runExec(t *testing.T, cfg Config, kind Kind, verb string) (string, Response
 }
 
 func TestDaemonVerbReadsTheStoreThroughItsDescriptor(t *testing.T) {
-	out, resp := runExec(t, Config{ChildStore: execSource{}}, KindHuman, "call")
+	out, resp := runExec(t, Config{ChildStore: execSource{}}, KindHuman, "run", "c", "--action", "a")
 	if !resp.OK {
 		t.Fatalf("resp = %+v", resp)
 	}
@@ -103,20 +106,15 @@ func TestDaemonVerbReadsTheStoreThroughItsDescriptor(t *testing.T) {
 	}
 }
 
-func TestMintIsServedWhenTheDaemonHoldsTheStore(t *testing.T) {
-	out, resp := runExec(t, Config{ChildStore: execSource{}}, KindHuman, "mint")
-	if !resp.OK || !strings.Contains(out, "fd:3") {
-		t.Fatalf("human mint: %+v %q", resp, out)
-	}
-	out, resp = runExec(t, Config{ChildStore: execSource{}}, KindAgent, "mint")
-	if resp.OK || resp.ExitCode != 2 || strings.Contains(out, execStoreCanary) {
-		t.Fatalf("agent mint: %+v %q", resp, out)
-	}
-}
-
-func TestMintRunsLocallyWithoutADaemonStore(t *testing.T) {
-	out, resp := runExec(t, Config{}, KindHuman, "mint")
+// A value-returning command is never executed in the daemon: a human is told to
+// run it locally, and an agent is refused.
+func TestBackupRunsLocallyForAHumanAndIsRefusedForAnAgent(t *testing.T) {
+	out, resp := runExec(t, Config{ChildStore: execSource{}}, KindHuman, "config", "backup")
 	if resp.Code != CodeRunLocally || out != "" {
-		t.Fatalf("mint without a store: %+v %q", resp, out)
+		t.Fatalf("human backup: %+v %q", resp, out)
+	}
+	out, resp = runExec(t, Config{ChildStore: execSource{}}, KindAgent, "config", "backup")
+	if resp.OK || resp.Code != CodeRefused || strings.Contains(out, execStoreCanary) {
+		t.Fatalf("agent backup: %+v %q", resp, out)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -20,7 +21,7 @@ import (
 func cbGatewayInit(t *testing.T) string {
 	t.Helper()
 	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	_, _, err = cbRun(t, "gateway", "init")
 	require.NoError(t, err)
@@ -29,7 +30,7 @@ func cbGatewayInit(t *testing.T) string {
 
 func TestGatewayInit_WritesKeyAndConfigWithPrivatePerms(t *testing.T) {
 	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 
 	out, _, err := cbRun(t, "gateway", "init")
@@ -73,7 +74,7 @@ func TestGatewayInit_WritesKeyAndConfigWithPrivatePerms(t *testing.T) {
 
 func TestGatewayInit_DockerWritesCompose(t *testing.T) {
 	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	out, _, err := cbRun(t, "gateway", "init", "--docker")
 	require.NoError(t, err)
@@ -96,7 +97,7 @@ func TestGatewayInit_GatewayDirIsFile(t *testing.T) {
 
 func TestGatewayInit_ConfigWriteFails(t *testing.T) {
 	cbIsolate(t)
-	_, _, err := cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err := cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
 	t.Setenv("KEYLATCH_GATEWAY_CONFIG", filepath.Join(t.TempDir(), "missing", "config.json"))
 	_, _, err = cbRun(t, "gateway", "init")
@@ -199,6 +200,18 @@ func TestGatewayTokenCreate_Errors(t *testing.T) {
 	assert.Contains(t, err.Error(), "gateway token create:")
 }
 
+func TestGatewayTokenCreate_RejectsInvalidActor(t *testing.T) {
+	cbGatewayInit(t)
+	for _, actor := range []string{"", "Bad Actor", "line\nbreak"} {
+		_, _, err := cbRun(t, "gateway", "token", "create", actor)
+		require.Error(t, err, "actor %q", actor)
+		var ce *CLIError
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, exitcode.UserError, ce.Code)
+		assert.Contains(t, err.Error(), "actor name")
+	}
+}
+
 func TestGatewayTokenRevoke_UnknownID(t *testing.T) {
 	cbGatewayInit(t)
 	_, _, err := cbRun(t, "gateway", "token", "revoke", "does-not-exist")
@@ -299,98 +312,6 @@ func TestGatewayLogs(t *testing.T) {
 	}
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gateway logs: open")
-}
-
-func TestGatewayUp_SigningKeyProblems(t *testing.T) {
-	cfgDir := cbIsolate(t)
-	_, _, err := cbRun(t, "gateway", "up")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read signing key")
-	_, _, err = cbRun(t, "setup", "--headless", "--backend", "file")
-	require.NoError(t, err)
-
-	gwDir := filepath.Join(cfgDir, "gateway")
-	require.NoError(t, os.MkdirAll(gwDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(gwDir, "signing.key"), []byte("too short"), 0o600))
-	_, _, err = cbRun(t, "gateway", "up")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "signing key must be 32 bytes")
-}
-
-func TestGatewayUp_ForegroundBindFailureCleansPID(t *testing.T) {
-	cfgDir := cbGatewayInit(t)
-	port := cbBusyPort(t)
-
-	out, stderr, err := cbRun(t, "gateway", "up", "--port", strconv.Itoa(port),
-		"--budget-per-hour", "5", "--budget-per-day", "50")
-	require.Error(t, err, "serving on an occupied port must fail")
-	assert.Contains(t, out, fmt.Sprintf("gateway: listening on 127.0.0.1:%d", port))
-	assert.NotContains(t, stderr, "audit log")
-	_, statErr := os.Stat(filepath.Join(cfgDir, "gateway", "gateway.pid"))
-	assert.True(t, os.IsNotExist(statErr), "PID file must be removed when the gateway exits")
-}
-
-func TestGatewayUp_RefusesWithoutAuditLog(t *testing.T) {
-	cbGatewayInit(t)
-	blocker := filepath.Join(t.TempDir(), "not-a-directory")
-	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
-	t.Setenv("KEYLATCH_AUDIT_PATH", filepath.Join(blocker, "audit.log"))
-	port := cbBusyPort(t)
-
-	_, _, err := cbRun(t, "gateway", "up", "--port", strconv.Itoa(port))
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "audit log cannot be opened")
-}
-
-func TestGatewayUp_LLMSessionForcesLoopback(t *testing.T) {
-	cbGatewayInit(t)
-	t.Setenv("CLAUDECODE", "1")
-	t.Setenv("KEYLATCH_GATEWAY_LISTEN", "0.0.0.0:9")
-	port := cbBusyPort(t)
-
-	out, stderr, err := cbRun(t, "gateway", "up", "--port", strconv.Itoa(port),
-		"--unsafe-bind-all", "--listen", "0.0.0.0:1")
-	require.Error(t, err)
-	assert.Contains(t, stderr, "--unsafe-bind-all ignored")
-	assert.Contains(t, stderr, "--listen/KEYLATCH_GATEWAY_LISTEN ignored")
-	assert.Contains(t, out, fmt.Sprintf("listening on 127.0.0.1:%d", port))
-	assert.NotContains(t, out, "0.0.0.0")
-}
-
-func TestGatewayUp_DetachRelaunchesSelf(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX detach path")
-	}
-	cfgDir := cbIsolate(t)
-	t.Setenv("TMPDIR", t.TempDir())
-	argvLog := cbFakeSelf(t, "ok")
-
-	out, _, err := cbRun(t, "gateway", "up", "--detach", "--port", "7979",
-		"--unsafe-bind-all", "--listen", "127.0.0.1:7979",
-		"--budget-per-hour", "2.5", "--budget-per-day", "10")
-	require.NoError(t, err)
-	assert.Contains(t, out, "gateway: started in background (pid: 4242)")
-
-	pidData, err := os.ReadFile(filepath.Join(cfgDir, "gateway", "gateway.pid"))
-	require.NoError(t, err)
-	assert.Equal(t, "4242", strings.TrimSpace(string(pidData)))
-
-	argv := cbReadLog(t, argvLog)
-	assert.Contains(t, argv, "gateway up --port=7979 --unsafe-bind-all --listen=127.0.0.1:7979 --budget-per-hour=2.5 --budget-per-day=10")
-	assert.NotContains(t, argv, "--detach")
-}
-
-func TestGatewayUp_DetachWithoutPIDReportsStarted(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX detach path")
-	}
-	cbIsolate(t)
-	t.Setenv("TMPDIR", t.TempDir())
-	cbFakeSelf(t, "no-pid")
-
-	out, _, err := cbRun(t, "gateway", "up", "--detach")
-	require.NoError(t, err)
-	assert.Equal(t, "gateway: started in background\n", out)
 }
 
 func TestIsGoRunArtifact(t *testing.T) {

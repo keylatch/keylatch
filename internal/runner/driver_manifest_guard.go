@@ -23,9 +23,8 @@ type manifestGuardDriver struct {
 
 // WithManifestGuard wraps inner so it only runs when m marks id Supported.
 // This is the sole containment point for runtime modes excluded from the
-// current release (e.g. gateway_proxy): inner is never
-// invoked, and no fallback
-// path exists once ErrModeUnavailable is returned.
+// current release: inner is never invoked, and no fallback path exists once
+// ErrModeUnavailable is returned.
 func WithManifestGuard(inner Driver, m manifest.Manifest, id string) Driver {
 	return &manifestGuardDriver{inner: inner, id: id, m: m}
 }
@@ -35,7 +34,16 @@ func (g *manifestGuardDriver) Run(ctx context.Context, req ExecRequest, tmpl reg
 		return RuntimeReceipt{
 			Runtime:        req.Runtime,
 			PolicyDecision: "manifest_unavailable",
-		}, fmt.Errorf("%s: %w", g.id, ErrModeUnavailable)
+		}, unavailableError(g.m, g.id)
 	}
 	return g.inner.Run(ctx, req, tmpl)
+}
+
+// unavailableError names the mode and, when the manifest says what to use
+// instead, that note.
+func unavailableError(m manifest.Manifest, id string) error {
+	if e, ok := m.Lookup(id); ok && e.Note != "" {
+		return fmt.Errorf("%s: %w (%s)", id, ErrModeUnavailable, e.Note)
+	}
+	return fmt.Errorf("%s: %w", id, ErrModeUnavailable)
 }

@@ -54,18 +54,8 @@ func mxKey(t *testing.T) []byte {
 type mxDriverCtor func(srv runner.GatewayServerStarter, key []byte, store string, s runtime.EffectiveSettings, e audit.Emitter) runner.Driver
 
 var mxGatewayDrivers = map[string]mxDriverCtor{
-	"typed": runner.NewGatewayTypedDriverWithSettings,
-	"sdk":   runner.NewGatewaySDKDriverWithSettings,
-}
-
-func mxEnvOf(out string) map[string]string {
-	env := map[string]string{}
-	for _, line := range strings.Split(out, "\n") {
-		if i := strings.IndexByte(line, '='); i > 0 {
-			env[line[:i]] = line[i+1:]
-		}
-	}
-	return env
+	"typed": runner.NewGatewayDriverWithSettings,
+	"sdk":   runner.NewGatewayDriverWithSettings,
 }
 
 func TestGatewayDrivers_RefuseWhenGatewayDown(t *testing.T) {
@@ -208,45 +198,28 @@ func TestGatewayDrivers_CleanEnvKeepsOnlyRequestedExtras(t *testing.T) {
 	}
 }
 
-func TestGatewaySDKDriver_BaseURLVarPerProvider(t *testing.T) {
+func TestGatewayDriver_BaseURLVarPerProvider(t *testing.T) {
 	cases := map[string]string{
 		"anthropic":  "ANTHROPIC_BASE_URL",
 		"openrouter": "OPENROUTER_BASE_URL",
-		"my-llm":     "MY_LLM_BASE_URL",
+		// A provider whose SDK is not known to honour a base URL variable gets none.
+		"my-llm": "",
 	}
+	suffix := map[string]string{"openrouter": "/api/v1"}
 	for provider, want := range cases {
-		d := runner.NewGatewaySDKDriver(&mockGatewayServer{addr: "127.0.0.1:18001", running: true}, mxKey(t), filepath.Join(t.TempDir(), "tok.json"))
+		d := runner.NewGatewayDriver(&mockGatewayServer{addr: "127.0.0.1:18001", running: true}, mxKey(t), filepath.Join(t.TempDir(), "tok.json"))
 		var out bytes.Buffer
 		_, err := d.Run(context.Background(), runner.ExecRequest{
 			Command: []string{"env"},
 			Stdout:  &out,
 			Stderr:  &bytes.Buffer{},
 			Stdin:   strings.NewReader(""),
-		}, registry.ConnectionTemplate{Provider: provider})
+		}, registry.ConnectionTemplate{Provider: provider, RuntimeSupport: registry.RuntimeSupport{SDKRoutes: true}})
 		require.NoError(t, err)
-		assert.Equal(t, "http://127.0.0.1:18001", mxEnvOf(out.String())[want], provider)
+		if want == "" {
+			assert.NotContains(t, out.String(), "/sdk/"+provider, provider)
+			continue
+		}
+		assert.Equal(t, "http://127.0.0.1:18001/sdk/"+provider+suffix[provider], mxEnvOf(out.String())[want], provider)
 	}
-}
-
-func TestLivenessGuard(t *testing.T) {
-	inner := &mxRecordingDriver{}
-	guarded := runner.WithLivenessGuard(inner, func() bool { return false }, runner.ErrProxyNotRunning)
-	rec, err := guarded.Run(context.Background(), runner.ExecRequest{Runtime: "gateway_proxy"}, registry.ConnectionTemplate{})
-	assert.ErrorIs(t, err, runner.ErrProxyNotRunning)
-	assert.Equal(t, "not_running", rec.PolicyDecision)
-	assert.Equal(t, "gateway_proxy", rec.Runtime)
-	assert.Zero(t, inner.calls)
-
-	guarded = runner.WithLivenessGuard(inner, func() bool { return true }, runner.ErrProxyNotRunning)
-	rec, err = guarded.Run(context.Background(), runner.ExecRequest{}, registry.ConnectionTemplate{})
-	require.NoError(t, err)
-	assert.Equal(t, "inner", rec.PolicyDecision)
-	assert.Equal(t, 1, inner.calls)
-}
-
-type mxRecordingDriver struct{ calls int }
-
-func (d *mxRecordingDriver) Run(context.Context, runner.ExecRequest, registry.ConnectionTemplate) (runner.RuntimeReceipt, error) {
-	d.calls++
-	return runner.RuntimeReceipt{PolicyDecision: "inner"}, nil
 }

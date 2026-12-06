@@ -99,9 +99,9 @@ auth_placement:
 storage_path_tpl: "{{.Namespace}}/ai/` + name + `/{{.Account}}"
 trust_level: 3
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
   supported:
-    - gateway_typed
+    - gateway
 capabilities:
   - name: models.list
     description: List models
@@ -157,7 +157,7 @@ func ccInitRegistry(ctx context.Context) error {
 // stdout, stderr and the command error.
 func ccRun(t *testing.T, stdin string, args ...string) (string, string, error) {
 	t.Helper()
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 		return ccInitRegistry(c.Context())

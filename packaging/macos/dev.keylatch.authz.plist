@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.keylatch.authz</string>
+  <key>Program</key>
+  <string>/usr/local/libexec/keylatch/keylatchd</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>keylatch-authz-helper</string>
+  </array>
+  <!-- No RunAtLoad and no KeepAlive: launchd starts the helper when the
+       broker connects to the socket. The helper exits when it has been idle
+       and after a dialog nobody answered. The socket is open to every
+       account; the helper itself serves only the broker's account. -->
+  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <key>SockPathName</key>
+      <string>/var/run/dev.keylatch.authz.sock</string>
+      <key>SockPathMode</key>
+      <integer>438</integer>
+    </dict>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>Umask</key>
+  <integer>63</integer>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>Core</key>
+    <integer>0</integer>
+  </dict>
+</dict>
+</plist>

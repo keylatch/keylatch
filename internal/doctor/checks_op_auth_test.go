@@ -170,6 +170,6 @@ func TestCheckBackendOPAuth_SealedServiceAccountPointsAtUnitCheck(t *testing.T) 
 	s := findCheck(t, report, "backend.op.auth")
 	assert.True(t, s.OK)
 	assert.Contains(t, s.Detail, "sealed for the gateway unit")
-	assert.Contains(t, s.Fix, "systemd status --check-backend")
+	assert.Contains(t, s.Fix, "gateway status --check-backend")
 	assert.Empty(t, runner.Calls)
 }

@@ -23,7 +23,7 @@ func TestSecurityRegression_MCPMustExecuteAllowedCommandViaRuntime(t *testing.T)
 	if strings.Contains(body, "audit-synthetic-session-9284") {
 		t.Error("synthetic password-manager session returned in MCP tool output")
 	}
-	if !strings.Contains(body, "gateway_typed") {
+	if !strings.Contains(body, "gateway") {
 		t.Errorf("command did not run through runtime dispatch: %s", body)
 	}
 }

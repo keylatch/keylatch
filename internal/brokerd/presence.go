@@ -16,6 +16,8 @@ import (
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/callerkind"
+	"github.com/keylatch/keylatch/internal/gateway/approval"
+	"github.com/keylatch/keylatch/internal/llmcontext"
 )
 
 // ProofTTL is how long a presence proof stays valid. A proof is single use.
@@ -34,14 +36,48 @@ var (
 	ErrProofExpired        = errors.New("brokerd: the presence proof has expired")
 	ErrPresenceUnavailable = errors.New("brokerd: the daemon has no way to verify presence on this host")
 	ErrAgentPresence       = errors.New("brokerd: an agent session cannot ask for presence")
+	ErrPresenceLocked      = errors.New("brokerd: too many declined presence prompts for this user; no prompt is shown until the lockout ends")
+)
+
+// A user who declines or leaves unanswered LockoutAfter prompts in a row gets
+// no further prompt for LockoutFor: a process that keeps asking cannot bury the
+// human in dialogs until one is clicked through.
+const (
+	LockoutAfter = 3
+	LockoutFor   = 5 * time.Minute
 )
 
 // Subject is the process presence is asked for: the peer, never the daemon.
 type Subject struct {
-	PID   int
-	Start string
-	UID   uint32
+	PID int
+	// PIDVersion is the requester's PID version where the platform has one
+	// (macOS), zero otherwise.
+	PIDVersion uint32
+	Start      string
+	UID        uint32
+	// Exe is the executable path the platform identification read for the peer,
+	// when it did; Linux reads it from the kernel when asking.
+	Exe string
+	// Cgroup is the control group of the peer; with the user it identifies the
+	// requester that declined prompts are counted against.
+	Cgroup string
+	// Answer is what the requester sent with presence.begin: its answer to the
+	// platform prompt. A method that needs one reads it and clears it; it is
+	// never logged or audited.
+	Answer []byte
+	// Digest is the digest of the request being approved, which an answer may
+	// be bound to.
+	Digest string
+	// Session is the Windows session of the peer, read from the verified pipe
+	// client and never from request content. 0 where there is none.
+	Session uint32
 }
+
+// lockKey names whose declined prompts count together: the user and the control
+// group of the process that asked, so a process that keeps asking in its own
+// group locks out itself and not the human in another one. Where no group is
+// known the whole user shares one count.
+func (s Subject) lockKey() string { return fmt.Sprintf("%d|%s", s.UID, s.Cgroup) }
 
 // PresenceMethod verifies that the human at the machine approved an action.
 type PresenceMethod interface {
@@ -166,6 +202,10 @@ func (p *Proofs) Consume(id string, uid uint32, digest string) error {
 	return nil
 }
 
+// ErrPresenceTimeout means nobody answered a presence prompt in time. The
+// platform methods wrap it; it never counts as a decline.
+var ErrPresenceTimeout = errors.New("brokerd: the presence prompt was not answered in time")
+
 // PromptTimeout bounds how long the daemon waits for the human to answer.
 const PromptTimeout = 2 * time.Minute
 
@@ -181,8 +221,102 @@ type Presence struct {
 	// Timeout overrides PromptTimeout.
 	Timeout time.Duration
 
-	mu   sync.Mutex
-	open map[uint32]bool
+	mu    sync.Mutex
+	open  map[uint32]bool
+	fails map[string]*declines
+}
+
+type declines struct {
+	n     int
+	last  time.Time
+	until time.Time
+}
+
+// declineDecay is how long a decline counts toward a lockout: declines spread
+// further apart than this never add up, so a prompt that goes unanswered now
+// and then cannot, over a day, lock the user out.
+const declineDecay = LockoutFor
+
+func (p *Presence) now() time.Time {
+	if p.Proofs != nil {
+		return p.Proofs.now()
+	}
+	return time.Now()
+}
+
+// locked reports that uid is in a lockout.
+func (p *Presence) locked(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	d := p.fails[key]
+	return d != nil && p.now().Before(d.until)
+}
+
+// outcome counts a prompt's answer: an approval clears the count, a refusal by
+// the person adds to it, and the one that reaches LockoutAfter within
+// declineDecay of the one before starts the lockout. A prompt nobody answered
+// in time is not a refusal, and neither is a method that is unavailable: on
+// Windows and macOS the count is the whole user's, so an unanswered prompt must
+// not add up to a lockout.
+func (p *Presence) outcome(key string, err error) (lockedNow bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	for k, e := range p.fails {
+		if k != key && now.After(e.until) && now.Sub(e.last) > declineDecay {
+			delete(p.fails, k)
+		}
+	}
+	switch {
+	case err == nil:
+		delete(p.fails, key)
+	case errors.Is(err, ErrPresenceUnavailable), errors.Is(err, ErrPresenceTimeout), errors.Is(err, context.DeadlineExceeded):
+	default:
+		if p.fails == nil {
+			p.fails = map[string]*declines{}
+		}
+		d := p.fails[key]
+		if d == nil {
+			d = &declines{}
+			p.fails[key] = d
+		}
+		if now.Sub(d.last) > declineDecay {
+			d.n = 0
+		}
+		d.n++
+		d.last = now
+		if d.n >= LockoutAfter {
+			d.n, d.until = 0, now.Add(LockoutFor)
+			return true
+		}
+	}
+	return false
+}
+
+// withPeer names the requesting process in what the human reads, so a prompt
+// raised by an unexpected program looks unexpected: the executable the kernel
+// resolved for the peer (never its self-chosen process name) and the name of
+// its parent. Nothing comes from the request.
+func withPeer(summary string, s Subject) string {
+	exe := s.Exe
+	if exe == "" && s.PID > 0 {
+		exe, _ = os.Readlink(fmt.Sprintf("/proc/%d/exe", s.PID))
+	}
+	var parent string
+	if chain := llmcontext.ChainOf(s.PID); len(chain) > 1 && len(chain[1].Names) > 0 {
+		parent = chain[1].Names[0]
+	}
+	if exe == "" && parent == "" {
+		return summary
+	}
+	who := "an unknown executable"
+	if exe != "" {
+		who = approval.DisplaySafe(exe)
+	}
+	if parent != "" {
+		who += ", started by " + approval.DisplaySafe(parent)
+	}
+	return fmt.Sprintf("Requested by %s (pid %d)\n%s", who, s.PID, summary)
 }
 
 func (p *Presence) claim(uid uint32) bool {
@@ -216,32 +350,67 @@ func (p *Presence) MethodName() string {
 // approval, issues a proof for exactly that request. The sentence the human
 // reads is built here from the request, not taken from the client.
 func (p *Presence) Begin(ctx context.Context, s Subject, res callerkind.Result, target brokerapi.Request) (brokerapi.Proof, error) {
+	return p.begin(ctx, s, res, target, nil)
+}
+
+// begin is Begin with the policy files now in force, so that the prompt for a
+// policy change can say what it changes. A nil map describes the request alone.
+func (p *Presence) begin(ctx context.Context, s Subject, res callerkind.Result, target brokerapi.Request, current map[string][]byte) (brokerapi.Proof, error) {
 	action, summary := target.Describe()
+	if current != nil {
+		action, summary = target.DescribeAgainst(current)
+	}
 	digest := target.Digest()
-	record := func(result, reason string) {
+	s.Digest = digest
+	defer func() { clear(s.Answer) }()
+	// The kind of proof is recorded, never its content.
+	answerKind := "none"
+	if p != nil && p.Method != nil {
+		if k, ok := p.Method.(interface{ AnswerKind(Subject) string }); ok {
+			answerKind = k.AnswerKind(s)
+		}
+	}
+	record := func(result, reason string) error {
 		if p == nil || p.Audit == nil {
-			return
+			return nil
 		}
 		outcome := audit.OutcomeOK
 		if result != "approved" {
 			outcome = audit.OutcomeDenied
 		}
-		extra := map[string]any{"operation": action, "method": p.MethodName(), "result": result, "digest": digest, "caller_kind": string(res.Kind)}
+		extra := map[string]any{"operation": action, "method": p.MethodName(), "result": result, "digest": digest, "caller_kind": string(res.Kind), "answer_kind": answerKind}
+		if s.Exe != "" {
+			extra["requester_exe"] = s.Exe
+		}
 		if reason != "" {
 			extra["reason"] = reason
 		}
-		_ = p.Audit.Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: outcome, Extra: extra})
+		return stampUID(p.Audit, s.UID).Emit(ctx, audit.Event{Action: audit.ActionPresenceDecision, Outcome: outcome, Extra: extra})
+	}
+	// A decision that cannot be recorded is not made: no prompt is shown and no
+	// proof is issued. A refusal stands whether or not it could be recorded.
+	refuse := func(result, reason string) {
+		logAuditLoss("presence.decision", record(result, reason))
+	}
+	if p != nil && p.Audit != nil {
+		if err := audit.Ready(p.Audit); err != nil {
+			return brokerapi.Proof{}, newAuditDown(err)
+		}
 	}
 	switch {
-	case res.Kind == callerkind.Agent:
-		record("refused", "agent session")
+	case !res.MayAskPresence():
+		refuse("refused", "agent session")
 		return brokerapi.Proof{}, ErrAgentPresence
 	case p == nil || p.Method == nil:
-		record("unavailable", "no presence method")
+		refuse("unavailable", "no presence method")
 		return brokerapi.Proof{}, ErrPresenceUnavailable
 	}
+	if p.locked(s.lockKey()) {
+		refuse("refused", "locked out after declined prompts")
+		return brokerapi.Proof{}, ErrPresenceLocked
+	}
 	if !p.claim(s.UID) {
-		record("refused", "a prompt is already open")
+		refuse("refused", "a prompt is already open")
 		return brokerapi.Proof{}, ErrPromptOpen
 	}
 	defer p.release(s.UID)
@@ -251,11 +420,18 @@ func (p *Presence) Begin(ctx context.Context, s Subject, res callerkind.Result, 
 	}
 	vctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := p.Method.Verify(vctx, s, action, summary); err != nil {
-		record("denied", err.Error())
+	if err := p.Method.Verify(vctx, s, action, withPeer(summary, s)); err != nil {
+		if p.outcome(s.lockKey(), err) {
+			refuse("denied", err.Error()+"; locked out for "+LockoutFor.String())
+			return brokerapi.Proof{}, err
+		}
+		refuse("denied", err.Error())
 		return brokerapi.Proof{}, err
 	}
-	record("approved", "")
+	p.outcome(s.lockKey(), nil)
+	if err := record("approved", ""); err != nil {
+		return brokerapi.Proof{}, newAuditDown(err)
+	}
 	return p.Proofs.Issue(s.UID, digest, p.Method.Name()), nil
 }
 

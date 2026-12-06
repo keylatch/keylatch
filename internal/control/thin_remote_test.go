@@ -32,7 +32,7 @@ func TestRemoteCallIsNotServedByTheLocalDaemon(t *testing.T) {
 		return ""
 	}
 	var out, errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookup, []string{"call", "--remote", "10.0.0.5:7443", "c", "a"}, IO{Out: &out, ErrOut: &errOut})
+	code, handled := Handle(context.Background(), lookup, []string{"run", "c", "--action", "a", "--remote", "10.0.0.5:7443"}, IO{Out: &out, ErrOut: &errOut})
 	if handled || code != 0 || out.Len() != 0 || errOut.Len() != 0 {
 		t.Fatalf("call --remote: handled=%v code=%d out=%q err=%q", handled, code, out.String(), errOut.String())
 	}

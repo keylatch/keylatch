@@ -8,8 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	azruntime "github.com/Azure/azure-sdk-for-go/sdk/azcore/runtime"
@@ -28,6 +31,7 @@ type AzureSecretsClient interface {
 	GetSecret(ctx context.Context, name string, version string, options *azsecrets.GetSecretOptions) (azsecrets.GetSecretResponse, error)
 	SetSecret(ctx context.Context, name string, parameters azsecrets.SetSecretParameters, options *azsecrets.SetSecretOptions) (azsecrets.SetSecretResponse, error)
 	DeleteSecret(ctx context.Context, name string, options *azsecrets.DeleteSecretOptions) (azsecrets.DeleteSecretResponse, error)
+	RecoverDeletedSecret(ctx context.Context, name string, options *azsecrets.RecoverDeletedSecretOptions) (azsecrets.RecoverDeletedSecretResponse, error)
 	NewListSecretPropertiesPager(options *azsecrets.ListSecretPropertiesOptions) AzurePager
 }
 
@@ -46,12 +50,19 @@ type Options struct {
 
 	// Client allows injecting a mock client for tests.
 	Client AzureSecretsClient
+	// Ambient lets DefaultAzureCredential (managed identity, workload
+	// identity, the Azure CLI) be used when no client secret is set.
+	// Without it and without a client secret Open refuses.
+	Ambient bool
 }
 
 // AzureKeyVaultBackend implements backend.Backend using Azure Key Vault.
 type AzureKeyVaultBackend struct {
 	vaultName string
 	client    AzureSecretsClient
+
+	// pollEvery and pollTimeout bound the wait for a recovered secret; tests shorten them.
+	pollEvery, pollTimeout time.Duration
 }
 
 // sdkClientWrapper wraps the Azure SDK client to satisfy AzureSecretsClient.
@@ -71,6 +82,10 @@ func (w *sdkClientWrapper) DeleteSecret(ctx context.Context, name string, option
 	return w.inner.DeleteSecret(ctx, name, options)
 }
 
+func (w *sdkClientWrapper) RecoverDeletedSecret(ctx context.Context, name string, options *azsecrets.RecoverDeletedSecretOptions) (azsecrets.RecoverDeletedSecretResponse, error) {
+	return w.inner.RecoverDeletedSecret(ctx, name, options)
+}
+
 func (w *sdkClientWrapper) NewListSecretPropertiesPager(options *azsecrets.ListSecretPropertiesOptions) AzurePager {
 	return &sdkPagerWrapper{inner: w.inner.NewListSecretPropertiesPager(options)}
 }
@@ -88,6 +103,28 @@ func (p *sdkPagerWrapper) NextPage(ctx context.Context) (azsecrets.ListSecretPro
 	return p.inner.NextPage(ctx)
 }
 
+// ErrNoCredentials means neither a client secret nor ambient credentials
+// were configured.
+var ErrNoCredentials = errors.New("azure-kv backend: no credentials: set tenant_id and client_id and store the client secret with 'keylatch setup vault azure-kv', or set backends.azurekv.ambient_credentials to true to use managed identity")
+
+const (
+	defaultPollEvery   = 500 * time.Millisecond
+	defaultPollTimeout = 90 * time.Second
+)
+
+// ErrInvalidName means the secret name is not one Key Vault accepts: 1 to 127
+// letters, digits or '-'.
+var ErrInvalidName = errors.New("azure-kv: invalid secret name (use 1-127 letters, digits or '-')")
+
+var validName = regexp.MustCompile(`^[0-9a-zA-Z-]{1,127}$`)
+
+func checkName(name string) error {
+	if !validName.MatchString(name) {
+		return fmt.Errorf("%w: %q", ErrInvalidName, name)
+	}
+	return nil
+}
+
 // Open creates and configures an AzureKeyVaultBackend.
 func Open(opts Options) (*AzureKeyVaultBackend, error) {
 	if opts.VaultURL == "" {
@@ -98,15 +135,25 @@ func Open(opts Options) (*AzureKeyVaultBackend, error) {
 
 	if opts.Client != nil {
 		return &AzureKeyVaultBackend{
-			vaultName: vaultName,
-			client:    opts.Client,
+			vaultName:   vaultName,
+			client:      opts.Client,
+			pollEvery:   defaultPollEvery,
+			pollTimeout: defaultPollTimeout,
 		}, nil
+	}
+
+	if err := backend.CheckEndpoint(opts.VaultURL); err != nil {
+		return nil, fmt.Errorf("azure-kv backend: vault_url: %w", err)
+	}
+	static := opts.TenantID != "" && opts.ClientID != "" && opts.ClientSecret != ""
+	if !static && !opts.Ambient {
+		return nil, ErrNoCredentials
 	}
 
 	var cred azcore.TokenCredential
 	var err error
 
-	if opts.TenantID != "" && opts.ClientID != "" && opts.ClientSecret != "" {
+	if static {
 		cred, err = azidentity.NewClientSecretCredential(opts.TenantID, opts.ClientID, opts.ClientSecret, nil)
 	} else {
 		cred, err = azidentity.NewDefaultAzureCredential(nil)
@@ -121,8 +168,10 @@ func Open(opts Options) (*AzureKeyVaultBackend, error) {
 	}
 
 	return &AzureKeyVaultBackend{
-		vaultName: vaultName,
-		client:    &sdkClientWrapper{inner: inner},
+		vaultName:   vaultName,
+		client:      &sdkClientWrapper{inner: inner},
+		pollEvery:   defaultPollEvery,
+		pollTimeout: defaultPollTimeout,
 	}, nil
 }
 
@@ -144,6 +193,9 @@ func (b *AzureKeyVaultBackend) ID() string {
 
 // Get retrieves the latest version of a secret from Azure Key Vault.
 func (b *AzureKeyVaultBackend) Get(ctx context.Context, name string) ([]byte, backend.Meta, error) {
+	if err := checkName(name); err != nil {
+		return nil, backend.Meta{}, err
+	}
 	resp, err := b.client.GetSecret(ctx, name, "", nil)
 	if err != nil {
 		if isAzureNotFound(err) {
@@ -164,20 +216,75 @@ func (b *AzureKeyVaultBackend) Get(ctx context.Context, name string) ([]byte, ba
 	return []byte(*resp.Value), m, nil
 }
 
-// Set creates or updates a secret in Azure Key Vault.
+// Set creates or updates a secret in Azure Key Vault, as a new version.
+// A secret that was deleted is still held by the vault's soft-delete and its
+// name cannot be reused until it is recovered or purged, so Set recovers it
+// first and writes the new value on top; the old versions come back with it.
 func (b *AzureKeyVaultBackend) Set(ctx context.Context, name string, value []byte, _ backend.Meta) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
 	strVal := string(value)
-	_, err := b.client.SetSecret(ctx, name, azsecrets.SetSecretParameters{
-		Value: &strVal,
-	}, nil)
-	if err != nil {
+	params := azsecrets.SetSecretParameters{Value: &strVal}
+	_, err := b.client.SetSecret(ctx, name, params, nil)
+	if !isStatus(err, http.StatusConflict) {
+		if err != nil {
+			return fmt.Errorf("azure-kv Set %q: %w", name, err)
+		}
+		return nil
+	}
+
+	recovered, rerr := b.recover(ctx, name)
+	if !recovered {
+		if rerr != nil {
+			return fmt.Errorf("azure-kv Set %q: recover deleted secret: %w", name, rerr)
+		}
 		return fmt.Errorf("azure-kv Set %q: %w", name, err)
+	}
+	if rerr == nil {
+		_, rerr = b.client.SetSecret(ctx, name, params, nil)
+	}
+	if rerr != nil {
+		return fmt.Errorf("azure-kv Set %q: the deleted secret was recovered with its old value restored, but the new value was not written: %w", name, rerr)
 	}
 	return nil
 }
 
-// Delete removes a secret from Azure Key Vault.
+// recover restores a soft-deleted secret and waits until it can be written.
+// recovered is false when no deleted secret by that name could be recovered;
+// when it is true and err is not nil, the old value is back but not yet usable.
+// The vault finishes recovery asynchronously, so it polls.
+func (b *AzureKeyVaultBackend) recover(ctx context.Context, name string) (recovered bool, err error) {
+	if _, err := b.client.RecoverDeletedSecret(ctx, name, nil); err != nil {
+		if isAzureNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, b.pollTimeout)
+	defer cancel()
+	for {
+		_, err := b.client.GetSecret(ctx, name, "", nil)
+		if err == nil {
+			return true, nil
+		}
+		if !isAzureNotFound(err) {
+			return true, err
+		}
+		select {
+		case <-ctx.Done():
+			return true, fmt.Errorf("recovery did not finish: %w", ctx.Err())
+		case <-time.After(b.pollEvery):
+		}
+	}
+}
+
+// Delete removes a secret from Azure Key Vault. The vault keeps it in
+// soft-delete until its retention ends; Set on the same name recovers it.
 func (b *AzureKeyVaultBackend) Delete(ctx context.Context, name string) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
 	_, err := b.client.DeleteSecret(ctx, name, nil)
 	if err != nil {
 		if isAzureNotFound(err) {
@@ -279,20 +386,11 @@ func extractSecretNameFromID(id string) string {
 	return id
 }
 
-// isAzureNotFound returns true when an Azure error indicates the resource does not exist.
-func isAzureNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	var respErr *azcore.ResponseError
-	if ok := isResponseError(err, &respErr); ok {
-		return respErr.StatusCode == 404
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "404") || strings.Contains(msg, "SecretNotFound")
-}
+// isAzureNotFound reports whether the vault answered 404. Only the typed
+// status counts: a message that merely mentions 404 does not, and 403 never does.
+func isAzureNotFound(err error) bool { return isStatus(err, http.StatusNotFound) }
 
-// isResponseError checks if err wraps an *azcore.ResponseError.
-func isResponseError(err error, target **azcore.ResponseError) bool {
-	return errors.As(err, target)
+func isStatus(err error, code int) bool {
+	var respErr *azcore.ResponseError
+	return errors.As(err, &respErr) && respErr.StatusCode == code
 }

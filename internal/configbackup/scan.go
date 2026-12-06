@@ -11,7 +11,7 @@ import (
 )
 
 // canaryMarker matches the canaries keylatch injects into runs
-// (klc-canary-<provider>-<16 hex>); the same pattern `keylatch scan` uses.
+// (klc-canary-<provider>-<16 hex>); the same pattern `keylatch guard scan` uses.
 var canaryMarker = regexp.MustCompile(`klc-canary-[a-z0-9_]+-[0-9a-f]{16}`)
 
 // minKnownValueLen is the shortest value read back from a backend that the

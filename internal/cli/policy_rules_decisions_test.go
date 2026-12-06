@@ -37,7 +37,7 @@ func TestPolicyAllow_PersistsAllRuleFields(t *testing.T) {
 	p := cdPolicy(t)
 	r := cdExec(t, newPolicyAllowCmd(), nil, "claude", "openai",
 		"--capability", "inject", "--command", "curl *", "--cwd", "/work/*", "--ttl", "90m",
-		"--approval", "--runtime", "gateway_typed", "--note", "ci")
+		"--approval", "--runtime", "gateway", "--note", "ci")
 	if r.e != nil {
 		t.Fatalf("allow: %v", r.e)
 	}
@@ -51,7 +51,7 @@ func TestPolicyAllow_PersistsAllRuleFields(t *testing.T) {
 	}
 	if rule.Actor != "claude" || rule.Connections[0] != "openai" || rule.Capabilities[0] != "inject" ||
 		rule.Commands[0] != "curl *" || rule.CWDs[0] != "/work/*" || rule.MaxTTLSeconds != 5400 ||
-		!rule.Approval || string(rule.Runtime) != "gateway_typed" || rule.Note != "ci" {
+		!rule.Approval || string(rule.Runtime) != "gateway" || rule.Note != "ci" {
 		t.Fatalf("unexpected rule %+v", rule)
 	}
 	if !got.DefaultDeny || got.Mode != policy.ModeEnforcing {
@@ -116,13 +116,13 @@ func TestPolicyCommands_FailClosedOnUnsafePolicyFile(t *testing.T) {
 
 func TestPolicyList_TableAndDeterministicJSON(t *testing.T) {
 	cdPolicy(t, policy.Rule{ID: "r-1", Actor: "claude", Connections: []string{"openai", "github"},
-		Capabilities: []string{"inject"}, Commands: []string{"curl *"}, Runtime: "gateway_typed", Approval: true, Note: "n1"})
+		Capabilities: []string{"inject"}, Commands: []string{"curl *"}, Runtime: "gateway", Approval: true, Note: "n1"})
 
 	r := cdExec(t, newPolicyListCmd(), nil)
 	if r.e != nil {
 		t.Fatal(r.e)
 	}
-	if !strings.Contains(r.out, "r-1") || !strings.Contains(r.out, "openai,github") || !strings.Contains(r.out, "gateway_typed") {
+	if !strings.Contains(r.out, "r-1") || !strings.Contains(r.out, "openai,github") || !strings.Contains(r.out, "gateway") {
 		t.Fatalf("table missing rule: %q", r.out)
 	}
 
@@ -252,34 +252,13 @@ func TestPolicyRemove_MissingPolicyErrors(t *testing.T) {
 	}
 }
 
-func TestPolicyInit_ThenAllowAndList(t *testing.T) {
+func TestPolicyAllow_ThenList(t *testing.T) {
 	cdIsolate(t)
-	group := newPolicyCmd()
-	if r := cdExec(t, group, nil, "init"); r.e != nil {
+	if r := cdExec(t, newPolicyAllowCmd(), nil, "claude", "openai"); r.e != nil {
 		t.Fatal(r.e)
 	}
-	if r := cdExec(t, newPolicyCmd(), nil, "allow", "claude", "openai"); r.e != nil {
-		t.Fatal(r.e)
-	}
-	r := cdExec(t, newPolicyCmd(), nil, "list", "--json")
+	r := cdExec(t, newPolicyListCmd(), nil, "--json")
 	if r.e != nil || !strings.Contains(r.out, `"actor": "claude"`) {
 		t.Fatalf("err=%v out=%q", r.e, r.out)
-	}
-}
-
-func TestPolicyInit_MkdirFailure(t *testing.T) {
-	dir := cdIsolate(t)
-	blocker := filepath.Join(dir, "file")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("KEYLATCH_POLICY_PATH", filepath.Join(blocker, "sub", "policy.json"))
-	r := cdExec(t, newPolicyInitCmd(), nil)
-	want := "mkdir"
-	if runtime.GOOS == "windows" {
-		want = "policy: write" // Windows reports the missing parent at open time
-	}
-	if r.e == nil || !strings.Contains(r.e.Error(), want) {
-		t.Fatalf("err = %v, want %q failure", r.e, want)
 	}
 }

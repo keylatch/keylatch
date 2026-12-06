@@ -53,9 +53,9 @@ func ValidateCloud(c config.CICloud) error {
 // WriteCloudEnv writes the job's already verified OIDC token to a private file
 // in dir and returns the environment variables that make the cloud SDKs
 // federate with it: AssumeRoleWithWebIdentity for AWS, an external-account
-// credential file for GCP and the federated token file for Azure. The aws-sm,
-// gcp-sm and azure-kv backends read their default credential chain, so they
-// authenticate as the workload without any stored secret.
+// credential file for GCP and the federated token file for Azure. The aws-sm
+// backend reads its default credential chain, so it authenticates as the
+// workload without any stored secret.
 func WriteCloudEnv(dir string, c config.CICloud, idToken string) (map[string]string, error) {
 	if err := ValidateCloud(c); err != nil {
 		return nil, err

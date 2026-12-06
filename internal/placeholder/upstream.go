@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,9 +27,21 @@ type Upstream struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Lookup replaces name resolution.
 	Lookup func(ctx context.Context, host string) ([]net.IP, error)
+	// DialVetted replaces the connection to an address the guard has vetted
+	// (it is called with that address, never a name); tests point it at a
+	// local server while the resolution and checks run as in production.
+	DialVetted func(ctx context.Context, network, addr string) (net.Conn, error)
+	// PrivateHosts names hosts, exactly (case and a trailing dot aside, no
+	// wildcards), that may resolve to a private (RFC 1918 or unique-local)
+	// address. Only the operator's own configuration may fill it. Loopback,
+	// link-local, metadata, shared, multicast and unspecified addresses stay
+	// refused for them too.
+	PrivateHosts []string
 }
 
-var errForbiddenTarget = errors.New("placeholder: destination is not reachable from a session")
+// ErrForbiddenTarget is what a dial through an Upstream returns, wrapped, for a
+// destination that is not reachable from a session.
+var ErrForbiddenTarget = errors.New("placeholder: destination is not reachable from a session")
 
 var forbiddenNames = []string{"localhost", "ip6-localhost", "ip6-loopback", "metadata.google.internal", "metadata"}
 
@@ -45,15 +58,39 @@ func forbiddenName(host string) bool {
 // deniedIP reports whether ip is in a range sessions never reach: loopback,
 // private, link-local, metadata, carrier-grade NAT, multicast and unspecified.
 func deniedIP(ip net.IP) bool {
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
+	return registry.DenyRangeContaining(registry.SSRFDenyRanges, ip) != nil
+}
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic("placeholder: invalid range " + s)
 	}
-	for _, n := range registry.SSRFDenyRanges {
-		if n.Contains(ip) {
-			return true
-		}
+	return n
+}
+
+// privateRanges are the ranges a named host may resolve into.
+var privateRanges = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"} {
+		_, n, _ := net.ParseCIDR(c)
+		out = append(out, n)
 	}
-	return false
+	return out
+}()
+
+// metadataRanges are cloud metadata services inside the unique-local range:
+// AWS (metadata, DNS and NTP) and GCE.
+var metadataRanges = []*net.IPNet{mustCIDR("fd00:ec2::/32"), mustCIDR("fd20:ce::/32")}
+
+// namedPrivate reports whether ip is a private address and host is one the
+// operator named, so the address is not refused.
+func (u Upstream) namedPrivate(host string, ip net.IP) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" || net.ParseIP(host) != nil || !slices.ContainsFunc(u.PrivateHosts, func(h string) bool { return strings.EqualFold(strings.TrimSuffix(h, "."), host) }) || slices.ContainsFunc(metadataRanges, func(n *net.IPNet) bool { return n.Contains(ip) }) {
+		return false
+	}
+	return slices.ContainsFunc(privateRanges, func(n *net.IPNet) bool { return n.Contains(ip) })
 }
 
 func (u Upstream) lookup(ctx context.Context, host string) ([]net.IP, error) {
@@ -76,11 +113,11 @@ func (u Upstream) lookup(ctx context.Context, host string) ([]net.IP, error) {
 // so a name cannot answer differently between the check and the connection.
 func (u Upstream) resolve(ctx context.Context, host string) ([]net.IP, error) {
 	if forbiddenName(host) {
-		return nil, fmt.Errorf("%w: %s", errForbiddenTarget, host)
+		return nil, fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if deniedIP(ip) {
-			return nil, fmt.Errorf("%w: %s", errForbiddenTarget, host)
+			return nil, fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 		}
 		return []net.IP{ip}, nil
 	}
@@ -92,8 +129,8 @@ func (u Upstream) resolve(ctx context.Context, host string) ([]net.IP, error) {
 		return nil, fmt.Errorf("placeholder: %s did not resolve", host)
 	}
 	for _, ip := range ips {
-		if deniedIP(ip) {
-			return nil, fmt.Errorf("%w: %s resolves to a restricted address", errForbiddenTarget, host)
+		if deniedIP(ip) && !u.namedPrivate(host, ip) {
+			return nil, fmt.Errorf("%w: %s resolves to a restricted address", ErrForbiddenTarget, host)
 		}
 	}
 	return ips, nil
@@ -120,9 +157,13 @@ func (u Upstream) guardedDial(ctx context.Context, network, addr string) (net.Co
 		return nil, err
 	}
 	d := net.Dialer{Timeout: 15 * time.Second}
+	dial := d.DialContext
+	if u.DialVetted != nil {
+		dial = u.DialVetted
+	}
 	var lastErr error
 	for _, ip := range ips {
-		c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		c, err := dial(ctx, network, net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return c, nil
 		}
@@ -137,11 +178,11 @@ func (u Upstream) guardedDial(ctx context.Context, network, addr string) (net.Co
 // only the upstream proxy can resolve is left to it.
 func (u Upstream) checkChained(ctx context.Context, host string) error {
 	if forbiddenName(host) {
-		return fmt.Errorf("%w: %s", errForbiddenTarget, host)
+		return fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		if deniedIP(ip) {
-			return fmt.Errorf("%w: %s", errForbiddenTarget, host)
+			return fmt.Errorf("%w: %s", ErrForbiddenTarget, host)
 		}
 		return nil
 	}
@@ -151,7 +192,7 @@ func (u Upstream) checkChained(ctx context.Context, host string) error {
 	}
 	for _, ip := range ips {
 		if deniedIP(ip) {
-			return fmt.Errorf("%w: %s resolves to a restricted address", errForbiddenTarget, host)
+			return fmt.Errorf("%w: %s resolves to a restricted address", ErrForbiddenTarget, host)
 		}
 	}
 	return nil
@@ -178,6 +219,11 @@ func parseChain(raw string) (*url.URL, error) {
 	}
 	return u, nil
 }
+
+// Transport is the HTTP transport for a listener that dials provider hosts
+// directly, through the same guarded dial as a session. It does not follow
+// redirects: a 3xx goes back to the caller.
+func (u Upstream) Transport() *http.Transport { return u.transport(nil) }
 
 func (u Upstream) transport(chain *url.URL) *http.Transport {
 	t := &http.Transport{

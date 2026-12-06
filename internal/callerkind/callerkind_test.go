@@ -227,3 +227,71 @@ func TestSharesNamespaces(t *testing.T) {
 		}
 	}
 }
+
+func TestMayAskPresence(t *testing.T) {
+	for k, want := range map[Kind]bool{Human: true, Host: true, Agent: false, Service: false, Machine: false, "": false, "other": false} {
+		if got := (Result{Kind: k}).MayAskPresence(); got != want {
+			t.Errorf("%q.MayAskPresence() = %v, want %v", k, got, want)
+		}
+	}
+	// Every kind that may not ask is constrained, and so is every unknown one.
+	for _, k := range []Kind{Agent, Service, Machine, "", "other"} {
+		if !k.Constrained() {
+			t.Errorf("%q is not constrained", k)
+		}
+	}
+}
+
+// A broker classifier never answers Human, whatever evidence the peer shows:
+// a human is whoever holds a presence proof, never a classification.
+func TestNoHumanNeverYieldsHuman(t *testing.T) {
+	inScope := func(cg string) bool { return cg == "/user.slice/keylatch-agent-1.scope" }
+	for _, chain := range [][]llmcontext.Process{nil, {{PID: 1, Names: []string{"zsh"}}}, {{PID: 1, Names: []string{"claude"}}}, {{PID: 1, Names: []string{RelayExecutable}}}} {
+		for _, shares := range []bool{true, false} {
+			for _, cg := range []string{"", "/user.slice/other.scope", "/user.slice/keylatch-agent-1.scope"} {
+				for _, signals := range [][]string{nil, {"x"}} {
+					for _, ticket := range []bool{false, true} {
+						c := &Classifier{Chain: func(int) []llmcontext.Process { return chain }, NoHuman: true, AgentScope: inScope}
+						got := c.Peer(Evidence{PID: 1, SharesNamespaces: shares, Cgroup: cg, Signals: signals, TicketValid: ticket})
+						if got.Kind == Human || !got.Kind.Constrained() {
+							t.Fatalf("chain %v shares %v cgroup %q signals %v ticket %v = %+v", chain, shares, cg, signals, ticket, got)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAgentPeerClassifiesWhereverTheCgroupIs(t *testing.T) {
+	var asked []int
+	c := &Classifier{Chain: chainOf("zsh"), NoHuman: true, AgentPeer: func(pid int, cgroup string) bool {
+		asked = append(asked, pid)
+		return pid == 7 && cgroup == "/user.slice/moved.scope"
+	}}
+	ev := Evidence{PID: 7, Cgroup: "/user.slice/moved.scope", SharesNamespaces: true}
+	if got := c.Peer(ev); got.Kind != Agent || !slices.Contains(got.Reasons, "agent-lineage") {
+		t.Fatalf("a peer of a session that left its scope = %+v, want agent", got)
+	}
+	// A peer whose cgroup could not be read is still asked.
+	ev.Cgroup = ""
+	if got := c.Peer(ev); got.Kind != Host {
+		t.Fatalf("a peer the hook does not claim = %+v, want host", got)
+	}
+	if len(asked) != 2 {
+		t.Fatalf("the hook was asked %d times, want 2", len(asked))
+	}
+	// A peer without a pid is not asked.
+	ev.PID = 0
+	c.Peer(ev)
+	if len(asked) != 2 {
+		t.Fatal("the hook was asked about a peer with no pid")
+	}
+	// The scope path still wins first.
+	both := &Classifier{NoHuman: true,
+		AgentScope: func(string) bool { return true },
+		AgentPeer:  func(int, string) bool { t.Fatal("asked after the scope matched"); return false }}
+	if got := both.Peer(Evidence{PID: 7, Cgroup: "/x"}); !slices.Contains(got.Reasons, "agent-scope") {
+		t.Fatalf("scope match = %+v", got)
+	}
+}

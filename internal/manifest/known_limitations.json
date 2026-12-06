@@ -1,0 +1,58 @@
+{
+  "intro": [
+    "0.1.0 is a public testing release. Expect rough edges, report them on GitHub Issues, and read this page before you rely on it. It is generated from the support manifest and a reviewed list of residual risks; it lists what is limited, not what works.",
+    "0.1.0 was reviewed by an automated security audit (an AI security-auditor agent), not by an independent security firm."
+  ],
+  "groups": [
+    {
+      "title": "Security",
+      "entries": [
+        "in-user mode: an unlocked OS keychain is readable by other processes running as you. The system broker moves the keys out of your account; install it where it can run (`keylatch setup broker`).",
+        "Linux without systemd as the running init, and WSL2 without systemd, cannot run the system broker: Keylatch runs in in-user mode there. `keylatch setup` says so and completes.",
+        "macOS in-user mode: a script without a terminal gets the keychain password dialog in each process it starts, unless `keylatchd serve` is already running. `keylatch` starts keylatchd itself only for a person at a terminal. `keylatch ui` asks once more for its own process, and `keylatch gateway up` opens the vault in its own process too. The first time keylatchd reads the vault identity, macOS also asks whether to allow keylatchd to use the keychain item: choose Always Allow once.",
+        "macOS agent classification uses public process ancestry, where lost lineage counts as agent. There is no Endpoint Security extension in this release.",
+        "The keychain backend's live suite is proven in CI on Linux (Secret Service) and Windows only. On macOS the keychain is covered by throwaway-keychain store tests and the setup end-to-end check, not by the live compliance suite.",
+        "Linux: a presence prompt is only as strong as the host's polkit rules. A local rule that answers yes for Keylatch's action, or a passwordless sudo-style rule, lets a request through without a human.",
+        "The audit log is written before each action and synced to disk in batches, so a crash or power loss can lose up to about 100 ms of the newest events. The hash chain stays valid.",
+        "macOS contained runs: the Seatbelt profile allows reads under `/dev` and `/Library` and lets the command listen on localhost. The command still holds placeholders only.",
+        "The secret masking in output, the placeholder proxy and the contained leak scan covers the raw value and common encodings (base64, hex, URL and JSON escapes). A value echoed in another encoding, compressed with an encoding the proxy does not decode, or split across separate stream events is not masked.",
+        "Gateway audit events record the route, connection and caller kind, not the token or actor that made the call.",
+        "Under the system broker, `keylatch audit tail`, `audit verify` and `audit export` do not ask for presence: a process running as you outside an agent session can read your own audit events, never another account's. Agent sessions are refused, and reads are limited per account.",
+        "Each gateway request uses one of the token's allowed uses before route, policy and budget checks, so denied requests count against the token.",
+        "The approver key is derived from its passphrase; anyone who can read the approver file can test passphrase guesses offline. Use a long passphrase.",
+        "The GitHub proxy and its caller token use plain HTTP. Bind it to loopback, or to a private network you trust, with a source allowlist.",
+        "The local UI's sign-in link locks out for 15 minutes after five failed attempts from loopback, so a web page or local program can delay sign-in. Restart `keylatch ui` to get a new link.",
+        "The Docker images use base images pinned by tag, not by digest, and the release scan reports fixable critical and high vulnerabilities only.",
+        "The desktop app enables Tauri's asset protocol and allows its start page to connect to any loopback port. Each app command still checks that the page comes from the app's own server.",
+        "Lower-severity findings from the 0.1.0 security audit that are accepted for this release are listed with their reasons in `release-checks/audit/0.1.0-audit.md` in the source repository."
+      ]
+    },
+    {
+      "title": "Installing",
+      "entries": [
+        "The macOS and Windows builds are not code-signed. On Windows, SmartScreen shows no publisher and Smart App Control can block an unsigned binary. On macOS, Gatekeeper can block a downloaded archive until its quarantine flag is cleared (`xattr -dr com.apple.quarantine ./keylatch`); Homebrew does not quarantine. Verify the download with cosign first (see Verifying releases).",
+        "The system broker on Linux runs the programs in `/usr/bin`, which the deb and rpm packages own, and setup copies nothing there. A Linuxbrew `keylatch` (or one from the release archive that is not in `/usr/bin`) cannot install the broker: use the deb or rpm package. On macOS and Windows setup copies the programs into the system location itself, so a Homebrew or Scoop install works.",
+        "macOS 13.0 or later (the CLI and the desktop app's bundled CLI).",
+        "macOS: after upgrading an unsigned build, the Keychain asks again for access to Keylatch's items; run `keylatch doctor --fix` (signed releases do not re-prompt).",
+        "winget: the `Keylatch.Keylatch` package is submitted at the release candidate. If winget validation rejects the unsigned portable package, Scoop plus the release zip is the Windows path.",
+        "The Docker image is Linux-only. On macOS and Windows it runs through Docker Desktop.",
+        "The Linux AppImage, deb and rpm desktop packages are published. The macOS and Windows desktop installers are published only when code-signed; the release's published-assets.json lists what is published.",
+        "The `keylatch-testendpoint` release archive is a conformance-test build that can send GitHub App requests to a test server. Do not install it; use the `keylatch_<version>_<os>_<arch>` archives."
+      ]
+    },
+    {
+      "title": "Testing coverage",
+      "entries": [
+        "There is no CI automation for the macOS desktop app; the desktop end-to-end check runs on Linux and Windows.",
+        "Provider templates outside the live-proven set are labelled community: they pass the schema and their own tests, but no real call backs them. `keylatch help providers` shows which is which.",
+        "`keylatch gateway egress serve` refuses to start on Windows; it needs Linux or macOS."
+      ]
+    },
+    {
+      "title": "Not part of this release",
+      "entries": [
+        "The secret backends gcp-sm, azure-kv, doppler, infisical, op-connect and bws are not in this release. They exist in source and are reachable only from an experimental build."
+      ]
+    }
+  ]
+}

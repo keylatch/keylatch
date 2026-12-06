@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// approveOutput is the JSON shape for `keylatch approve --json`.
+// approveOutput is the JSON shape for `keylatch policy approvals --approve --json`.
 // No credential values are present.
 type approveOutput struct {
 	Token   string `json:"token"`
@@ -26,7 +26,7 @@ type approveOutput struct {
 	Message string `json:"message"`
 }
 
-// approveListEntry is the JSON shape for a single entry in `keylatch approve list --json`.
+// approveListEntry is the JSON shape for a single entry in `keylatch policy approvals --json`.
 type approveListEntry struct {
 	Token        string `json:"token"`
 	Provider     string `json:"provider"`
@@ -48,14 +48,14 @@ func newApproveCmd() *cobra.Command {
 		Long: `Approve a pending secret-access request by token.
 
 The token is the approval ID returned by 'keylatch ui' or by the
-Approval Inbox SSE stream. Use 'keylatch approve <token> --reason "why"'
+Approval Inbox SSE stream. Use 'keylatch policy approvals --approve <token> --reason "why"'
 to record a reason for the approval.
 
 Approvals must be performed by a human operator: the command requires an
 interactive terminal on stdin, is refused inside a detected LLM session
-(see 'keylatch env' for the recognized signals). With a system broker, the
+(see 'keylatch doctor --env' for the recognized signals). With a system broker, the
 broker authenticates the displayed request through operating-system presence.
-Standalone approvals use the passphrase set with 'keylatch approve init'.
+Standalone approvals use the passphrase set with 'keylatch policy approvals'.
 Unsigned approvals are never accepted.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -78,7 +78,7 @@ Unsigned approvals are never accepted.`,
 			printApprovalSummary(c.ErrOrStderr(), ar)
 
 			// The human must be present and the approval covers exactly what was
-			// shown; a contained run holds the real value, so it has its own action.
+			// shown; a contained run opens an egress path to the bound hosts, so it has its own action.
 			action := presence.ActionApprove
 			if strings.HasPrefix(ar.Capability, "run:") {
 				action = presence.ActionRunApprove
@@ -236,7 +236,7 @@ func approveError(token string, err error) error {
 		return &CLIError{
 			Class:   "Missing",
 			Code:    exitcode.Missing,
-			Message: fmt.Sprintf("approval %q not found. Check the token with 'keylatch approve list'. (KL-4102)", token),
+			Message: fmt.Sprintf("approval %q not found. Check the token with 'keylatch policy approvals'. (KL-4102)", token),
 		}
 	}
 	// ErrExpiredTTL satisfies errors.Is(ErrAlreadyActed) — check it first.

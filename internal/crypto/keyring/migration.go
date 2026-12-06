@@ -22,7 +22,7 @@ import (
 //  4. Build a RootSpec with Status=RootActive.
 //  5. Copy each term's WrappedDEK (base64-encoded) into WrappedDEKs map.
 //  6. Set kf.SchemaVersion = 2.
-func migrateV1toV2(kf *KeyringFile) error { //nolint:unused // planned: called from keyring.Open when SchemaVersion < 2 detected
+func migrateV1toV2(kf *KeyringFile) error { //nolint:unused // exercised by tests; Open does not convert legacy files
 	// Idempotent: already migrated.
 	if len(kf.Roots) > 0 {
 		return nil
@@ -65,7 +65,7 @@ func migrateV1toV2(kf *KeyringFile) error { //nolint:unused // planned: called f
 
 // legacyKEKTypeToRootType maps legacy KEKType strings to RootType values.
 //
-//nolint:unused // called from migrateV1toV2 (which is itself planned)
+//nolint:unused // called from migrateV1toV2
 func legacyKEKTypeToRootType(kekType string) trust.RootType {
 	return LegacyKEKTypeToRootType(kekType)
 }

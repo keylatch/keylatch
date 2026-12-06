@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	ph "github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/stretchr/testify/require"
 )
 
@@ -85,17 +86,16 @@ func newFakeGitHub(t *testing.T, root string, tokens map[string]string) *fakeGit
 	return f
 }
 
-// transport dials the fake whatever host the proxy asks for, and trusts only
-// the test CA. It stands in for the proxy's upstream: DNS plus public roots.
+// transport is the proxy's upstream: it dials the fake whatever host the proxy
+// asks for, and trusts only the test CA. It stands in for DNS plus public roots.
 func (f *fakeGitHub) transport() *http.Transport {
 	addr := f.srv.Listener.Addr().String()
-	return &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return ph.Upstream{
+		Roots: f.caPool,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 		},
-		TLSClientConfig:   &tls.Config{RootCAs: f.caPool, MinVersion: tls.VersionTLS12},
-		ForceAttemptHTTP2: true,
-	}
+	}.Transport()
 }
 
 func (f *fakeGitHub) requests() []recordedRequest {

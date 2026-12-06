@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// denyOutput is the JSON shape for `keylatch deny --json`.
+// denyOutput is the JSON shape for `keylatch policy approvals --deny --json`.
 // No credential values are present.
 type denyOutput struct {
 	Token   string `json:"token"`
@@ -25,7 +25,7 @@ type denyOutput struct {
 	Message string `json:"message"`
 }
 
-// denyAllOutput is the JSON shape for `keylatch deny --all --json`.
+// denyAllOutput is the JSON shape for `keylatch policy approvals --deny --all --json`.
 type denyAllOutput struct {
 	DeniedCount int      `json:"deniedCount"`
 	RequestIDs  []string `json:"requestIds"`
@@ -45,7 +45,7 @@ func newDenyCmd() *cobra.Command {
 		Long: `Deny a pending secret-access request by token.
 
 The token is the approval ID returned by 'keylatch ui' or by the
-Approval Inbox SSE stream. Use 'keylatch deny <token> --reason "why"'
+Approval Inbox SSE stream. Use 'keylatch policy approvals --deny <token> --reason "why"'
 to record a reason for the denial (recommended for audit trail).
 
 Use --all to deny every pending approval in one operation. You will be
@@ -54,9 +54,9 @@ prompted to confirm unless --yes is also set. --json emits
 
 Denials must be performed by a human operator: the command requires an
 interactive terminal on stdin, is refused inside a detected LLM session
-(see 'keylatch env' for the recognized signals). A system broker authenticates
+(see 'keylatch doctor --env' for the recognized signals). A system broker authenticates
 each displayed request through operating-system presence, including with --yes.
-Standalone approvals use the passphrase set with 'keylatch approve init'.`,
+Standalone approvals use the passphrase set with 'keylatch policy approvals'.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			if err := requireHumanApprover("deny", "KL-4111", "KL-4115"); err != nil {
@@ -222,7 +222,7 @@ func denyError(token string, err error) error {
 		return &CLIError{
 			Class:   "Missing",
 			Code:    exitcode.Missing,
-			Message: fmt.Sprintf("approval %q not found. Check the token with 'keylatch approve list'. (KL-4112)", token),
+			Message: fmt.Sprintf("approval %q not found. Check the token with 'keylatch policy approvals'. (KL-4112)", token),
 		}
 	}
 	// ErrExpiredTTL satisfies errors.Is(ErrAlreadyActed) — check it first.

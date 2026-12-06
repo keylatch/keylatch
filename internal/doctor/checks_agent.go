@@ -116,7 +116,7 @@ func checkClaudeGuardInstalled(env llmcontext.Lookup) Check {
 			if err != nil {
 				st.OK = false
 				st.Detail = fmt.Sprintf("cannot read the Claude Code settings in %s: %v", dir, err)
-				st.Fix = "Repair the settings.json, then run `keylatch install-guard claude-code`."
+				st.Fix = "Repair the settings.json, then run `keylatch setup agent claude-code`."
 				return st
 			}
 			if len(hooks) == 0 {
@@ -126,7 +126,7 @@ func checkClaudeGuardInstalled(env llmcontext.Lookup) Check {
 		if len(missing) > 0 {
 			st.OK = false
 			st.Detail = fmt.Sprintf("the exfiltration guard is not installed for Claude Code (%s)", strings.Join(missing, ", "))
-			st.Fix = "Run `keylatch install-guard claude-code`."
+			st.Fix = "Run `keylatch setup agent claude-code`."
 			return st
 		}
 		st.Detail = fmt.Sprintf("guard hook installed in %d Claude Code configuration director%s", len(dirs), map[bool]string{true: "y", false: "ies"}[len(dirs) == 1])
@@ -145,13 +145,13 @@ func checkClaudeGuardCurrent(env llmcontext.Lookup) Check {
 				if h.script {
 					st.OK = false
 					st.Detail = fmt.Sprintf("the guard in %s is the shell script of an earlier version, which does not parse commands", dir)
-					st.Fix = "Run `keylatch install-guard claude-code --upgrade` to replace it."
+					st.Fix = "Run `keylatch setup agent claude-code --upgrade` to replace it."
 					return st
 				}
 				if _, err := os.Stat(guardBinary(h.command)); err != nil {
 					st.OK = false
 					st.Detail = fmt.Sprintf("the guard hook in %s runs %s, which cannot be found: %v", dir, guardBinary(h.command), err)
-					st.Fix = "Run `keylatch install-guard claude-code --upgrade` to point it at the installed binary."
+					st.Fix = "Run `keylatch setup agent claude-code --upgrade` to point it at the installed binary."
 					return st
 				}
 			}
@@ -172,7 +172,7 @@ func checkClaudeGuardMatcher(env llmcontext.Lookup) Check {
 				if h.matcher != "" && h.matcher != "*" {
 					st.OK = false
 					st.Detail = fmt.Sprintf("the guard hook in %s only covers tools matching %q; every tool must be covered", dir, h.matcher)
-					st.Fix = "Set the hook's matcher to \"*\" in Claude Code settings, or run `keylatch install-guard claude-code`."
+					st.Fix = "Set the hook's matcher to \"*\" in Claude Code settings, or run `keylatch setup agent claude-code`."
 					return st
 				}
 			}
@@ -192,15 +192,15 @@ func checkPolicyDefaultDeny(env llmcontext.Lookup) Check {
 		case errors.Is(err, fs.ErrNotExist):
 			st.OK = false
 			st.Detail = "no policy file; nothing restricts which callers may use which connections"
-			st.Fix = "Run `keylatch policy init`."
+			st.Fix = "Run `keylatch setup`."
 		case err != nil:
 			st.OK = false
 			st.Detail = fmt.Sprintf("the policy file cannot be read: %v", err)
-			st.Fix = "Run `keylatch policy init --force` to replace it with a default-deny policy."
+			st.Fix = "Run `keylatch setup --force` to replace it with a default-deny policy."
 		case !p.DefaultDeny:
 			st.OK = false
 			st.Detail = "the policy is not default-deny"
-			st.Fix = "Run `keylatch policy init --force` to replace it with a default-deny policy."
+			st.Fix = "Run `keylatch setup --force` to replace it with a default-deny policy."
 		default:
 			st.Detail = fmt.Sprintf("default-deny policy with %d rule(s)", len(p.Rules))
 		}
@@ -252,7 +252,7 @@ func checkLeftoverBWSession(env llmcontext.Lookup) Check {
 		}
 		st.OK = false
 		st.Detail = "a plaintext Bitwarden session file is on disk; any process running as you can unlock the vault with it"
-		st.Fix = "Run `keylatch bw lock` to remove it."
+		st.Fix = "Run `bw lock` to remove it."
 		return st
 	}
 }
@@ -273,11 +273,11 @@ func checkAuditChain(env llmcontext.Lookup) Check {
 		case err != nil:
 			st.OK = false
 			st.Detail = fmt.Sprintf("the audit log cannot be verified: %v", err)
-			st.Fix = "Run `keylatch audit --verify-chain` for the details."
+			st.Fix = "Run `keylatch audit verify` for the details."
 		case report.FirstBadLine != 0:
 			st.OK = false
 			st.Detail = fmt.Sprintf("the audit chain is broken at line %d: %s", report.FirstBadLine, report.FirstBadReason)
-			st.Fix = "Run `keylatch audit --verify-chain` and keep the log as evidence."
+			st.Fix = "Run `keylatch audit verify` and keep the log as evidence."
 		default:
 			st.Detail = fmt.Sprintf("audit chain intact (%d events)", report.TotalLines)
 		}
@@ -299,11 +299,20 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 		if canonical, ok := backend.CanonicalName(name); ok {
 			name = canonical
 		}
+		if detail, supported, ok := refusedBackend(name); ok {
+			st.OK = false
+			st.Detail = detail
+			st.Fix = "Move to " + strings.Join(supported, " or ") + " (" + backend.MigrationDoc(name, false) + ")."
+			if notInRelease(name) {
+				st.Fix = "Move to " + strings.Join(supported, " or ") + " (" + backend.MigrationDoc(name, true) + ")."
+			}
+			return st
+		}
 		entry, ok := manifest.Current().Lookup(name)
 		if !ok || entry.Category != manifest.CategoryManager {
 			st.OK = false
 			st.Detail = fmt.Sprintf("backend %q is not in the support manifest", cfg.Backend)
-			st.Fix = "Run `keylatch backend list` to see the supported backends."
+			st.Fix = "Run `keylatch setup vault` to see the supported backends."
 			return st
 		}
 		st.Detail = fmt.Sprintf("backend %s is %s", name, entry.Status)
@@ -324,4 +333,26 @@ func checkBackendTier(env llmcontext.Lookup) Check {
 		}
 		return st
 	}
+}
+
+// refusedBackend reports a configured backend Keylatch removed or this
+// release does not contain, with the sentence that says so and the supported
+// managers to move to.
+func refusedBackend(name string) (detail string, supported []string, ok bool) {
+	err := backend.CheckSupported(name)
+	var re *backend.RemovedError
+	var ne *backend.NotInReleaseError
+	switch {
+	case errors.As(err, &re):
+		return re.Error(), re.Supported, true
+	case errors.As(err, &ne):
+		return ne.Error(), ne.Supported, true
+	}
+	return "", nil, false
+}
+
+// notInRelease reports whether this build does not contain the backend.
+func notInRelease(name string) bool {
+	var ne *backend.NotInReleaseError
+	return errors.As(backend.CheckSupported(name), &ne)
 }

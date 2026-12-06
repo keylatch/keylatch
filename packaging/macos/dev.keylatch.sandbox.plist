@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.keylatch.sandbox</string>
+  <key>Program</key>
+  <string>/usr/local/libexec/keylatch/keylatch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>keylatch-sandbox-helper</string>
+  </array>
+  <!-- No RunAtLoad and no KeepAlive: launchd starts the helper when the broker
+       connects to the socket. The helper runs as root only to switch to the
+       account a contained run is for; it holds no key and no credential. The
+       socket belongs to root and the broker's group, and only that group can
+       connect: the installer writes that group's id in place of the token
+       below. The helper itself serves only the broker's account. -->
+  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <key>SockPathName</key>
+      <string>/var/run/dev.keylatch.sandbox.sock</string>
+      <key>SockPathOwner</key>
+      <integer>0</integer>
+      <key>SockPathGroup</key>
+      <integer>@BROKER_GID@</integer>
+      <key>SockPathMode</key>
+      <integer>432</integer>
+    </dict>
+  </dict>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>Core</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardErrorPath</key>
+  <string>/var/log/keylatch-sandbox.log</string>
+</dict>
+</plist>

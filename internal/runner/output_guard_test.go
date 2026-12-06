@@ -1,35 +1,31 @@
-package runner_test
+package runner
 
 import (
-	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/redactor"
-	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const guardToken = "tok-Zq8x+Yw3Rt5Uv7Bn9Cm1Dk2Fh4Gj6Lp0"
 
-func runGuarded(t *testing.T, script, dir string, scan redactor.ScanPolicy) (string, string, runner.RuntimeReceipt) {
+func runGuarded(t *testing.T, script, dir string, scan redactor.ScanPolicy) (string, string, int) {
 	t.Helper()
-	o := &stubOpener{cred: &stubMinted{value: guardToken}}
-
 	var out, errOut strings.Builder
-	receipt, err := runner.NewMintedDriver(o.open).Run(context.Background(), runner.ExecRequest{
-		ConnectionSlug: "myapi",
-		Command:        []string{"sh", "-c", script},
-		WorkingDir:     dir,
-		FileScan:       scan,
-		Stdout:         &out,
-		Stderr:         &errOut,
-	}, mintedTmpl("myapi"))
-	require.NoError(t, err)
-	return out.String(), errOut.String(), receipt
+	g := newOutputGuard(&out, &errOut, dir, scan, []byte(guardToken))
+	//nolint:gosec // G204: the script is a test fixture.
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = append(os.Environ(), "TEST_API_KEY="+guardToken)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = g.Stdout(), g.Stderr()
+	require.NoError(t, cmd.Run())
+	leaked := g.Finish()
+	return out.String(), errOut.String(), leaked
 }
 
 func TestOutputGuardCatchesEncodedLeaks(t *testing.T) {
@@ -55,15 +51,15 @@ func TestOutputGuardCatchesEncodedLeaks(t *testing.T) {
 }
 
 func TestOutputGuardLeavesOrdinaryOutput(t *testing.T) {
-	out, _, receipt := runGuarded(t, `echo hello world`, t.TempDir(), redactor.ScanReport)
+	out, _, leaked := runGuarded(t, `echo hello world`, t.TempDir(), redactor.ScanReport)
 	assert.Equal(t, "hello world\n", out)
-	assert.Zero(t, receipt.LeakedFiles)
+	assert.Zero(t, leaked)
 }
 
 func TestOutputGuardReportsFilesWrittenByChild(t *testing.T) {
 	dir := t.TempDir()
-	_, errOut, receipt := runGuarded(t, `printf '%s' "$TEST_API_KEY" | base64 > leak.b64; echo fine > ok.txt`, dir, redactor.ScanReport)
-	assert.Equal(t, 1, receipt.LeakedFiles)
+	_, errOut, leaked := runGuarded(t, `printf '%s' "$TEST_API_KEY" | base64 > leak.b64; echo fine > ok.txt`, dir, redactor.ScanReport)
+	assert.Equal(t, 1, leaked)
 	assert.Contains(t, errOut, "leak.b64")
 	assert.NotContains(t, errOut, guardToken)
 	b, err := os.ReadFile(filepath.Join(dir, "ok.txt"))
@@ -73,8 +69,8 @@ func TestOutputGuardReportsFilesWrittenByChild(t *testing.T) {
 
 func TestOutputGuardRedactsFilesWhenAsked(t *testing.T) {
 	dir := t.TempDir()
-	_, _, receipt := runGuarded(t, `printf 'key=%s\n' "$TEST_API_KEY" > .env.leak`, dir, redactor.ScanRedact)
-	assert.Equal(t, 1, receipt.LeakedFiles)
+	_, _, leaked := runGuarded(t, `printf 'key=%s\n' "$TEST_API_KEY" > .env.leak`, dir, redactor.ScanRedact)
+	assert.Equal(t, 1, leaked)
 	b, err := os.ReadFile(filepath.Join(dir, ".env.leak"))
 	require.NoError(t, err)
 	assert.Equal(t, "key="+redactor.Marker+"\n", string(b))

@@ -249,17 +249,40 @@ func Create(_ context.Context, teamID, name string, plaintext []byte, members []
 	}, nil
 }
 
+// PresenceVerifier cryptographically verifies a presence proof; any
+// trust.RootOfTrust satisfies it.
+type PresenceVerifier interface {
+	VerifyPresenceProof(ctx context.Context, p trust.PresenceProof) error
+}
+
+// maxPresenceAgeSec bounds how old a presence proof may be when Read runs.
+const maxPresenceAgeSec = 60
+
+// checkPresence accepts only a fresh proof that the verifier confirms.
+func checkPresence(ctx context.Context, proof trust.PresenceProof, verifier PresenceVerifier) error {
+	if proof.ConfirmedAt.IsZero() || verifier == nil {
+		return ErrHardwarePresenceRequired
+	}
+	if err := trust.VerifyPresenceProofAge(proof, maxPresenceAgeSec); err != nil {
+		return fmt.Errorf("%w: %v", ErrHardwarePresenceRequired, err)
+	}
+	if err := verifier.VerifyPresenceProof(ctx, proof); err != nil {
+		return fmt.Errorf("%w: %v", ErrHardwarePresenceRequired, err)
+	}
+	return nil
+}
+
 // Read decrypts the shared secret for the calling member.
-// Blocked during LLM sessions and requires hardware presence proof.
-func Read(ctx context.Context, s *SharedSecret, member team.Member, proof trust.PresenceProof) ([]byte, error) {
+// Blocked during LLM sessions; the presence proof must be fresh and verify
+// against the root that issued it.
+func Read(ctx context.Context, s *SharedSecret, member team.Member, proof trust.PresenceProof, verifier PresenceVerifier) ([]byte, error) {
 	// blocked during LLM sessions.
 	if isLLMSession(ctx) {
 		return nil, ErrLLMSessionBlocked
 	}
 
-	// requires hardware presence proof.
-	if proof.ConfirmedAt.IsZero() {
-		return nil, ErrHardwarePresenceRequired
+	if err := checkPresence(ctx, proof, verifier); err != nil {
+		return nil, err
 	}
 
 	// Find the recipient entry for this member.

@@ -46,16 +46,16 @@ type Request struct {
 	Caller callerkind.Kind
 	// Actor is the rule-file actor; empty infers it from the environment.
 	Actor string
+	// ActorFromCredential is set when Actor comes from a signed credential
+	// (a gateway token): an empty Actor is then denied, never inferred from
+	// this process's environment.
+	ActorFromCredential bool
 	// Command and CWD describe a run; empty for gateway requests.
 	Command []string
 	CWD     string
 	// Unit is the systemd unit of a service caller, when known.
-	Unit        string
-	ApprovalJWT string
-	Namespace   string
-	// Tier is the delivery tier asked for (D1 to D6); empty for requests that
-	// do not pick one.
-	Tier string
+	Unit      string
+	Namespace string
 }
 
 // Decision is the verdict and where it came from.
@@ -65,20 +65,26 @@ type Decision struct {
 	// approval; callers that cannot collect one must treat it as a deny.
 	ApprovalRequired bool
 	Reason           string
-	SafeFix          string
+	// Cause is set when a connection policy denied the caller kind or its runtime,
+	// the denials `keylatch policy allow` lifts.
+	Cause   connpolicy.DenyCause
+	SafeFix string
 	// Source is "connection-policy", "rules", "fallback-policy", "grant" or "none".
 	Source  string
 	RuleID  string
 	GrantID string
+	// Budget is the request budget of the rule that allowed the request, nil
+	// when that rule sets none.
+	Budget *policy.RequestBudget
 	// MaxTTL caps the lifetime of anything issued for the request; zero is no cap.
 	MaxTTL time.Duration
 	// Approval is what the request needs before it runs: "auto", "ask" or
-	// "presence"; empty when the request named no tier.
+	// "presence"; empty when the request named no runtime.
 	Approval string
-	// Tiers are the delivery tiers the caller kind may use here, and Pinned is
+	// Runtimes are the runtime modes the caller kind may use here, and Pinned is
 	// set when a verified pinned command matched.
-	Tiers  []string
-	Pinned bool
+	Runtimes []string
+	Pinned   bool
 	// MaxRequests caps the requests a placeholder session serves; zero is no cap.
 	MaxRequests int
 	// Hosts is the document's own host list, to intersect with the template's.
@@ -169,13 +175,16 @@ func Decide(ctx context.Context, req Request) Decision {
 
 // NoPolicyReason is the reason given when nothing governs a connection.
 func NoPolicyReason(connection string) string {
-	return fmt.Sprintf("no policy for %s: run `keylatch policy init`", connection)
+	return fmt.Sprintf("no policy for %s: run `keylatch setup`", connection)
 }
 
 // Decide decides req.
 func (e *Enforcer) Decide(ctx context.Context, req Request) Decision {
 	if e.allowAll {
 		return Decision{Allow: true, Source: "none"}
+	}
+	if req.ActorFromCredential && req.Actor == "" {
+		return Decision{Reason: "the credential names no actor", SafeFix: "mint a new token with an actor name", Source: "rules"}
 	}
 	if req.Action == "" {
 		req.Action = DefaultAction
@@ -231,13 +240,13 @@ func (e *Enforcer) decide(req Request) Decision {
 	if haveRules {
 		return ruleDeny
 	}
-	return Decision{Reason: NoPolicyReason(req.Connection), SafeFix: "run `keylatch policy init`", Source: "none"}
+	return Decision{Reason: NoPolicyReason(req.Connection), SafeFix: "run `keylatch setup`", Source: "none"}
 }
 
 func unreadable(connection string, err error) Decision {
 	return Decision{
 		Reason:  fmt.Sprintf("the policy for %s cannot be read, so it is denied: %v", connection, err),
-		SafeFix: "fix or re-import the policy with `keylatch policy import`",
+		SafeFix: "fix or re-import the policy with `keylatch config restore`",
 		Source:  "none",
 	}
 }
@@ -249,22 +258,34 @@ func fromDocument(doc connpolicy.Document, req Request, source string) Decision 
 		Caller:  req.Caller,
 		Command: req.Command,
 		Unit:    req.Unit,
-		Tier:    req.Tier,
 	}
 	if len(req.Command) > 0 && len(doc.Commands) > 0 {
 		creq.Exe, _ = connpolicy.ResolveExecutable(req.Command[0], req.CWD, sandboxPath)
 	}
 	cd := doc.Decide(creq)
 	d := Decision{
-		Allow: cd.Allow, Reason: cd.Reason, Source: source, MaxTTL: cd.MaxTTL,
-		Approval: cd.Approval, Tiers: cd.Tiers, Pinned: cd.Pinned, MaxRequests: cd.MaxRequests, Hosts: cd.Hosts,
+		Allow: cd.Allow, Reason: cd.Reason, Cause: cd.Cause, Source: source, MaxTTL: cd.MaxTTL,
+		Approval: cd.Approval, Runtimes: cd.Runtimes, Pinned: cd.Pinned, MaxRequests: cd.MaxRequests, Hosts: cd.Hosts,
 		EgressAllow: cd.Egress, FSRead: cd.FSRead, FSWrite: cd.FSWrite, FSDeny: cd.FSDeny,
 		HostWrite: cd.HostWrite, HostWriteRestricted: cd.HostWriteRestricted,
 	}
 	if !d.Allow {
-		d.SafeFix = "change the connection's policy with `keylatch policy import`"
+		d.SafeFix = "change the connection's policy with `keylatch config restore`"
+		if d.Cause == connpolicy.CauseCaller || d.Cause == connpolicy.CauseRuntime {
+			d.SafeFix = allowFix(req)
+		}
 	}
 	return d
+}
+
+// allowFix is the command that lifts a denial of the caller's own entry: the
+// request's connection, caller kind and runtime, as `policy allow` takes them.
+func allowFix(req Request) string {
+	fix := fmt.Sprintf("allow this caller with `keylatch policy allow %s --as %s", req.Connection, req.Caller)
+	if req.Runtime != "" {
+		fix += " --runtime " + req.Runtime
+	}
+	return fix + "`"
 }
 
 func loadRules(path string) (policy.Policy, bool, error) {
@@ -291,19 +312,19 @@ func checkRules(p policy.Policy, req Request) (d Decision) {
 		}
 	}()
 	pd := p.Check(policy.Request{
-		Actor:       name,
-		Connection:  req.Connection,
-		Capability:  req.Action,
-		Command:     req.Command,
-		CWD:         req.CWD,
-		LLMSession:  req.Caller == callerkind.Agent,
-		Runtime:     req.Runtime,
-		ApprovalJWT: req.ApprovalJWT,
-		Namespace:   req.Namespace,
+		Actor:      name,
+		Connection: req.Connection,
+		Capability: req.Action,
+		Command:    req.Command,
+		CWD:        req.CWD,
+		LLMSession: req.Caller == callerkind.Agent,
+		Runtime:    req.Runtime,
+		Namespace:  req.Namespace,
 	})
 	d = Decision{Allow: pd.Allow, ApprovalRequired: pd.ApprovalRequired, Reason: pd.Reason, SafeFix: pd.SafeFix, Source: "rules"}
 	if pd.MatchedRule != nil {
 		d.RuleID = pd.MatchedRule.ID
+		d.Budget = pd.MatchedRule.Budget
 	}
 	return d
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -29,6 +30,14 @@ type Options struct {
 	AccessKey   string
 	SecretKey   string
 	ForceDelete bool
+	// Endpoint overrides the Secrets Manager endpoint (LocalStack, a VPC
+	// endpoint). It must be https unless it is a loopback host. Without it
+	// the regional AWS endpoint is used, whatever AWS_ENDPOINT_URL says.
+	Endpoint string
+	// Ambient lets the SDK's default credential chain supply credentials
+	// (instance role, web identity, SSO, a profile) when no static key pair
+	// is set. Without it and without a key pair Open refuses.
+	Ambient bool
 
 	// SMClient allows injecting a mock client for tests.
 	SMClient SecretsManagerClient
@@ -43,6 +52,16 @@ type SecretsManagerClient interface {
 	DeleteSecret(ctx context.Context, params *secretsmanager.DeleteSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DeleteSecretOutput, error)
 	DescribeSecret(ctx context.Context, params *secretsmanager.DescribeSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.DescribeSecretOutput, error)
 }
+
+// restorer is implemented by the SDK client; Set uses it to bring back a
+// secret that Delete scheduled for deletion.
+type restorer interface {
+	RestoreSecret(ctx context.Context, params *secretsmanager.RestoreSecretInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.RestoreSecretOutput, error)
+}
+
+// ErrNoCredentials means neither a static key pair nor ambient credentials
+// were configured.
+var ErrNoCredentials = errors.New("aws-sm backend: no credentials: store an access key pair with 'keylatch setup vault aws-sm', or set backends.awssm.ambient_credentials to true to use the instance role, SSO or profile chain")
 
 // AWSSecretsManagerBackend implements backend.Backend using AWS Secrets Manager.
 type AWSSecretsManagerBackend struct {
@@ -65,23 +84,71 @@ func Open(ctx context.Context, opts Options) (*AWSSecretsManagerBackend, error) 
 		return b, nil
 	}
 
-	var cfgOpts []func(*awsconfig.LoadOptions) error
-	if opts.Region != "" {
-		cfgOpts = append(cfgOpts, awsconfig.WithRegion(opts.Region))
+	if opts.Endpoint != "" {
+		if err := backend.CheckEndpoint(opts.Endpoint); err != nil {
+			return nil, fmt.Errorf("aws-sm backend: endpoint: %w", err)
+		}
 	}
-	if opts.AccessKey != "" && opts.SecretKey != "" {
-		cfgOpts = append(cfgOpts, awsconfig.WithCredentialsProvider(
-			credentials.NewStaticCredentialsProvider(opts.AccessKey, opts.SecretKey, ""),
-		))
-	}
-
-	cfg, err := awsconfig.LoadDefaultConfig(ctx, cfgOpts...)
-	if err != nil {
-		return nil, fmt.Errorf("aws-sm backend: load config: %w", err)
+	static := opts.AccessKey != "" && opts.SecretKey != ""
+	if !static && !opts.Ambient {
+		return nil, ErrNoCredentials
 	}
 
-	b.client = secretsmanager.NewFromConfig(cfg)
+	var cfg aws.Config
+	if static {
+		// A configured key pair is the only credential. The config is built
+		// by hand so no profile, SSO cache, shared file or AWS_* variable
+		// is read.
+		if opts.Region == "" {
+			return nil, errors.New("aws-sm backend: no region: set KEYLATCH_AWS_SM_REGION or AWS_REGION")
+		}
+		cfg = aws.Config{
+			Region:      opts.Region,
+			Credentials: aws.NewCredentialsCache(credentials.NewStaticCredentialsProvider(opts.AccessKey, opts.SecretKey, "")),
+		}
+	} else {
+		var cfgOpts []func(*awsconfig.LoadOptions) error
+		if opts.Region != "" {
+			cfgOpts = append(cfgOpts, awsconfig.WithRegion(opts.Region))
+		}
+		loaded, err := awsconfig.LoadDefaultConfig(ctx, cfgOpts...)
+		if err != nil {
+			return nil, fmt.Errorf("aws-sm backend: load config: %w", err)
+		}
+		cfg = loaded
+	}
+	if cfg.Region == "" {
+		return nil, errors.New("aws-sm backend: no region: set KEYLATCH_AWS_SM_REGION or AWS_REGION")
+	}
+	b.region = cfg.Region
+
+	b.client = secretsmanager.NewFromConfig(cfg, func(o *secretsmanager.Options) {
+		// AWS_ENDPOINT_URL[_SECRETS_MANAGER] and endpoint_url in a profile
+		// would redirect signed requests and the values they carry; only
+		// the configured endpoint counts.
+		o.BaseEndpoint = nil
+		if opts.Endpoint != "" {
+			o.BaseEndpoint = aws.String(strings.TrimRight(opts.Endpoint, "/"))
+		}
+	})
 	return b, nil
+}
+
+// validName enforces the Secrets Manager name alphabet so a bad path fails
+// here with a clear message rather than as an API error.
+func validName(path string) error {
+	if path == "" || len(path) > 512 {
+		return fmt.Errorf("invalid aws-sm secret name %q: 1-512 characters", path)
+	}
+	for _, r := range path {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case strings.ContainsRune("/_+=.@-", r):
+		default:
+			return fmt.Errorf("invalid aws-sm secret name %q: use letters, digits and /_+=.@-", path)
+		}
+	}
+	return nil
 }
 
 // Name implements backend.Backend.
@@ -102,11 +169,14 @@ func (b *AWSSecretsManagerBackend) ID() string {
 
 // Get retrieves a secret value from AWS Secrets Manager.
 func (b *AWSSecretsManagerBackend) Get(ctx context.Context, path string) ([]byte, backend.Meta, error) {
+	if err := validName(path); err != nil {
+		return nil, backend.Meta{}, err
+	}
 	out, err := b.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: aws.String(path),
 	})
 	if err != nil {
-		if isAWSNotFound(err) {
+		if isAWSNotFound(err) || b.scheduledForDeletion(ctx, path, err) {
 			return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, path)
 		}
 		return nil, backend.Meta{}, fmt.Errorf("aws-sm Get %q: %w", path, err)
@@ -133,19 +203,29 @@ func (b *AWSSecretsManagerBackend) Get(ctx context.Context, path string) ([]byte
 	return val, m, nil
 }
 
-// Set creates or updates a secret in AWS Secrets Manager.
+// Set creates or updates a secret in AWS Secrets Manager. A value that is
+// not valid UTF-8 is stored as SecretBinary so it reads back unchanged. A
+// secret that Delete scheduled for deletion is restored first.
 func (b *AWSSecretsManagerBackend) Set(ctx context.Context, path string, value []byte, _ backend.Meta) error {
-	strVal := string(value)
-	// Check if secret exists.
-	_, err := b.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{
+	if err := validName(path); err != nil {
+		return err
+	}
+	var str *string
+	var bin []byte
+	if utf8.Valid(value) {
+		str = aws.String(string(value))
+	} else {
+		bin = value
+	}
+	desc, err := b.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{
 		SecretId: aws.String(path),
 	})
 	if err != nil {
 		if isAWSNotFound(err) {
-			// Create new secret.
 			_, createErr := b.client.CreateSecret(ctx, &secretsmanager.CreateSecretInput{
 				Name:         aws.String(path),
-				SecretString: aws.String(strVal),
+				SecretString: str,
+				SecretBinary: bin,
 			})
 			if createErr != nil {
 				return fmt.Errorf("aws-sm Set %q (create): %w", path, createErr)
@@ -154,11 +234,20 @@ func (b *AWSSecretsManagerBackend) Set(ctx context.Context, path string, value [
 		}
 		return fmt.Errorf("aws-sm Set %q (describe): %w", path, err)
 	}
+	if desc != nil && desc.DeletedDate != nil {
+		r, ok := b.client.(restorer)
+		if !ok {
+			return fmt.Errorf("aws-sm Set %q: secret is scheduled for deletion", path)
+		}
+		if _, err := r.RestoreSecret(ctx, &secretsmanager.RestoreSecretInput{SecretId: aws.String(path)}); err != nil {
+			return fmt.Errorf("aws-sm Set %q (restore): %w", path, err)
+		}
+	}
 
-	// Update existing secret.
 	_, err = b.client.PutSecretValue(ctx, &secretsmanager.PutSecretValueInput{
 		SecretId:     aws.String(path),
-		SecretString: aws.String(strVal),
+		SecretString: str,
+		SecretBinary: bin,
 	})
 	if err != nil {
 		return fmt.Errorf("aws-sm Set %q (put): %w", path, err)
@@ -166,8 +255,23 @@ func (b *AWSSecretsManagerBackend) Set(ctx context.Context, path string, value [
 	return nil
 }
 
+// scheduledForDeletion reports whether a GetSecretValue failure is the
+// InvalidRequestException AWS returns for a secret Delete scheduled for
+// deletion. It asks DescribeSecret rather than reading the message.
+func (b *AWSSecretsManagerBackend) scheduledForDeletion(ctx context.Context, path string, err error) bool {
+	var ire *types.InvalidRequestException
+	if !errors.As(err, &ire) {
+		return false
+	}
+	desc, derr := b.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: aws.String(path)})
+	return derr == nil && desc != nil && desc.DeletedDate != nil
+}
+
 // Delete removes a secret from AWS Secrets Manager.
 func (b *AWSSecretsManagerBackend) Delete(ctx context.Context, path string) error {
+	if err := validName(path); err != nil {
+		return err
+	}
 	_, err := b.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
 		SecretId:                   aws.String(path),
 		ForceDeleteWithoutRecovery: aws.Bool(b.force),
@@ -184,7 +288,11 @@ func (b *AWSSecretsManagerBackend) Delete(ctx context.Context, path string) erro
 // List returns metadata-only entries (names) from AWS Secrets Manager.
 func (b *AWSSecretsManagerBackend) List(ctx context.Context, prefix string) ([]backend.Entry, error) {
 	var entries []backend.Entry
-	paginator := secretsmanager.NewListSecretsPaginator(b.client, &secretsmanager.ListSecretsInput{})
+	in := &secretsmanager.ListSecretsInput{}
+	if prefix != "" {
+		in.Filters = []types.Filter{{Key: types.FilterNameStringTypeName, Values: []string{prefix}}}
+	}
+	paginator := secretsmanager.NewListSecretsPaginator(b.client, in)
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		if err != nil {

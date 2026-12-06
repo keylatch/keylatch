@@ -1,8 +1,10 @@
 package hook
 
 import (
+	"encoding/base64"
 	"regexp"
 	"strings"
+	"unicode/utf16"
 )
 
 type step struct {
@@ -54,10 +56,12 @@ func (a *analyzer) resolve(argv []string, depth, hops int, stdin string, whole b
 }
 
 var (
-	interpreterRe = regexp.MustCompile(`^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua|luajit|awk|gawk|mawk|nawk)$`)
-	jqRe          = regexp.MustCompile(`^(jq|gojq|yq)$`)
-	envDumpRe     = regexp.MustCompile(`environ\b|os\.getenv|process\.env|Deno\.env|Bun\.env|%ENV|\bENV\b|ENVIRON|getenv`)
-	jqEnvRe       = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(\$ENV|env)([^A-Za-z0-9_]|$)`)
+	interpreterRe  = regexp.MustCompile(`^(python[0-9.]*|pypy[0-9.]*|node|nodejs|deno|bun|perl|ruby|php|lua|luajit|awk|gawk|mawk|nawk)$`)
+	powerShellRe   = regexp.MustCompile(`^(pwsh|powershell)$`)
+	psCredentialRe = regexp.MustCompile(`(?i)get-storedcredential|get-secret\b|passwordvault|retrievepassword|credread`)
+	jqRe           = regexp.MustCompile(`^(jq|gojq|yq)$`)
+	envDumpRe      = regexp.MustCompile(`environ\b|os\.getenv|process\.env|Deno\.env|Bun\.env|%ENV|\bENV\b|ENVIRON|getenv`)
+	jqEnvRe        = regexp.MustCompile(`(^|[^A-Za-z0-9_.])(\$ENV|env)([^A-Za-z0-9_]|$)`)
 )
 
 var envReaders = map[string]bool{
@@ -188,6 +192,8 @@ func (a *analyzer) rules(name string, args []string, stdin string) string {
 		if has("decrypt", "cat") {
 			return "systemd-creds decrypt prints a credential"
 		}
+	case "get-storedcredential", "get-secret":
+		return name + " reads a stored credential"
 	case "security":
 		if has("find-generic-password", "find-internet-password", "find-key", "dump-keychain", "export") {
 			return "security reads the macOS keychain"
@@ -196,6 +202,8 @@ func (a *analyzer) rules(name string, args []string, stdin string) string {
 		switch {
 		case first == "get" && !hasFlag(args, "--masked"):
 			return "keylatch get prints a raw secret; use --masked or keylatch run"
+		case first == "config" && has("backup"):
+			return "keylatch config backup writes configuration out"
 		case first == "export" || first == "backup":
 			return "keylatch " + first + " writes secret values out"
 		}
@@ -212,6 +220,8 @@ func (a *analyzer) rules(name string, args []string, stdin string) string {
 		text += "\n" + stdin
 	}
 	switch {
+	case powerShellRe.MatchString(name) && psCredentialRe.MatchString(text+"\n"+decodedPowerShell(args)):
+		return name + " reads the Windows credential store"
 	case interpreterRe.MatchString(name) && envDumpRe.MatchString(text):
 		return name + " reads the process environment"
 	case jqRe.MatchString(name) && jqEnvRe.MatchString(text):
@@ -234,6 +244,26 @@ func (a *analyzer) rules(name string, args []string, stdin string) string {
 		}
 	}
 	return ""
+}
+
+// decodedPowerShell returns the text behind -EncodedCommand (base64 of UTF-16LE).
+func decodedPowerShell(args []string) string {
+	var out []string
+	for i, x := range args {
+		if i == 0 || !strings.HasPrefix(strings.ToLower(args[i-1]), "-e") {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(x)
+		if err != nil || len(raw)%2 != 0 {
+			continue
+		}
+		units := make([]uint16, len(raw)/2)
+		for j := range units {
+			units[j] = uint16(raw[2*j]) | uint16(raw[2*j+1])<<8
+		}
+		out = append(out, string(utf16.Decode(units)))
+	}
+	return strings.Join(out, "\n")
 }
 
 func anyContains(in []string, sub string) bool {

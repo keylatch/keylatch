@@ -17,6 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/contained"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 // offeredEnv is what the client lets a contained child see of its own
@@ -55,7 +56,7 @@ func terminalSize(f *os.File) (*contained.Winsize, bool) {
 func runContained(ctx context.Context, c *Client, lookup llmcontext.Lookup, ra runArgs, streams IO) int {
 	cwd, _ := os.Getwd()
 	rr := RunRequest{
-		Connection: ra.connection, Tier: TierContained, Runtime: containedRuntime, Command: ra.command, CWD: cwd,
+		Connection: ra.connection, Runtime: string(runtime.RuntimeContained), Command: ra.command, CWD: cwd,
 		Env: offeredEnv(lookup, os.Environ(), ra.extra),
 	}
 	stdin, _ := streams.In.(*os.File)
@@ -71,12 +72,13 @@ func runContained(ctx context.Context, c *Client, lookup llmcontext.Lookup, ra r
 		return exitcode.OperationFailed
 	}
 	defer func() { _ = conn.Close() }()
-	return relayContained(ctx, conn, c.stamp(Request{Op: OpContained, Run: &rr}), stdin, streams)
+	return relayContained(ctx, conn, c.stamp(Request{Op: OpContained, Run: &rr}), stdin, streams, c.checkReply)
 }
 
 // relayContained sends the contained-run request over conn and relays the run
-// until the daemon reports its end.
-func relayContained(ctx context.Context, conn io.ReadWriter, req Request, stdin *os.File, streams IO) int {
+// until the daemon reports its end. check vets the daemon's first reply, so a
+// daemon of another version is reported before anything else is relayed.
+func relayContained(ctx context.Context, conn io.ReadWriter, req Request, stdin *os.File, streams IO, check func(Response) error) int {
 	rr := req.Run
 	if err := writeFrame(conn, req); err != nil {
 		fmt.Fprintf(streams.ErrOut, "keylatch run: daemon: %v\n", err)
@@ -91,12 +93,19 @@ func relayContained(ctx context.Context, conn io.ReadWriter, req Request, stdin 
 		_ = writeFrame(conn, ch)
 	}
 
-	var started bool
+	var started, checked bool
 	for {
 		var resp Response
 		if err := readFrame(r, &resp, maxFrame); err != nil {
 			fmt.Fprintf(streams.ErrOut, "keylatch run: daemon: %v\n", err)
 			return exitcode.OperationFailed
+		}
+		if !checked {
+			checked = true
+			if err := check(resp); err != nil {
+				fmt.Fprintf(streams.ErrOut, "keylatch run: %v\n", err)
+				return exitcode.OperationFailed
+			}
 		}
 		if !started {
 			if !resp.More {

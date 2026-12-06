@@ -29,7 +29,7 @@ Reports differ on whether the IDE (as opposed to the CLI) runs `PreToolUse` hook
 ## Install
 
 ```bash
-keylatch install-guard antigravity
+keylatch setup agent antigravity
 ```
 
 The guard script is written to `~/.keylatch/hooks/block-keylatch-exfiltration.sh`; one script serves every harness and `--harness <id>` selects the payload and deny contract.

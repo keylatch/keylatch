@@ -153,7 +153,7 @@ func (b *Broker) evictExpired() {
 	}
 }
 
-func (b *Broker) set(key BrokerCacheKey, ct cachedToken) { //nolint:unused // planned: used by a future token refresh path in the broker cache
+func (b *Broker) set(key BrokerCacheKey, ct cachedToken) { //nolint:unused // used by tests to seed the cache
 	if len(b.cache) >= b.maxEntries {
 		var (
 			evictKey    BrokerCacheKey

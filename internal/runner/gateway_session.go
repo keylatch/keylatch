@@ -1,9 +1,24 @@
 package runner
 
 import (
+	goruntime "runtime"
+	"strings"
+
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runtime"
 )
+
+// foldEnvNames is true where environment variable names are case-insensitive.
+// It is a variable so a test can exercise the Windows matching on any platform.
+var foldEnvNames = goruntime.GOOS == "windows"
+
+// envNameKey is the form of a variable name that names are compared in.
+func envNameKey(name string) string {
+	if foldEnvNames {
+		return strings.ToUpper(name)
+	}
+	return name
+}
 
 // GatewayAddrPlaceholder stands in for the gateway host:port in a
 // SessionEnv until the process that starts the child knows where the gateway
@@ -23,27 +38,67 @@ type EnvAssign struct {
 	Value string `json:"value"`
 }
 
-// GatewaySessionEnv returns the child environment changes for a gateway_typed
-// or gateway_sdk run. The provider key variables declared by the template are
-// stripped; only the gateway URL or SDK base URL, the session token and the
-// runtime name are set.
-func GatewaySessionEnv(mode runtime.RuntimeMode, tmpl registry.ConnectionTemplate, gatewayURL, jwtStr string) SessionEnv {
+// GatewaySessionEnv returns the child environment changes for a gateway run.
+// The provider key variables declared by the template are stripped; the
+// gateway URL, the session token and the runtime name are set. addr is the
+// gateway's host:port, or GatewayAddrPlaceholder.
+//
+// When the template declares SDK routes and the SDK's base-URL variable is
+// known to redirect it (openai, anthropic, openrouter and custom connections),
+// the child also gets that base URL and the one key variable that holds the
+// template's auth secret carries the session token, because an SDK refuses to
+// start without a key and sends it as its credential header, which the gateway
+// swaps for the real one. The session token is then in OPENAI_API_KEY and the
+// like as well as KEYLATCH_GATEWAY_TOKEN, so a tool that echoes *_API_KEY
+// prints the short-lived session token; the child output guard redacts it from
+// stdout and stderr. The auth secret is found from the template's auth
+// placement (see ConnectionTemplate.AuthSecretField); when it cannot be
+// determined no key variable is set. Other declared variables (a webhook or
+// signing secret) are stripped and not set. For every other provider, such as
+// github, no key variable is set to the token, because gh, git and vendor CLIs
+// read those variables and would send the token to the real host; the child
+// uses KEYLATCH_GATEWAY_URL and KEYLATCH_GATEWAY_TOKEN.
+func GatewaySessionEnv(tmpl registry.ConnectionTemplate, addr, jwtStr string) SessionEnv {
 	env := SessionEnv{}
 	for _, rule := range tmpl.InjectionRules {
 		env.Strip = append(env.Strip, rule.EnvVar)
 	}
-	if mode == runtime.RuntimeGatewaySDK {
-		env.Set = append(env.Set, EnvAssign{sdkBaseURLVar(tmpl), gatewayURL})
-	} else {
-		env.Set = append(env.Set, EnvAssign{"KEYLATCH_GATEWAY_URL", gatewayURL})
+	env.Set = append(env.Set, EnvAssign{"KEYLATCH_GATEWAY_URL", "http://" + addr})
+	if tmpl.HasSDKRoutes() {
+		if baseVar, ok := sdkBaseURLVar(tmpl); ok {
+			env.Set = append(env.Set, EnvAssign{baseVar, SDKBaseURL(tmpl, addr)})
+			for _, name := range sdkKeyEnvVars(tmpl) {
+				env.Set = append(env.Set, EnvAssign{name, jwtStr})
+			}
+		}
 	}
 	return SessionEnv{
 		Strip: env.Strip,
 		Set: append(env.Set,
 			EnvAssign{"KEYLATCH_GATEWAY_TOKEN", jwtStr},
-			EnvAssign{"KEYLATCH_RUNTIME", string(mode)},
+			EnvAssign{"KEYLATCH_RUNTIME", gatewayMode},
 		),
 	}
+}
+
+// sdkKeyEnvVars returns the environment variables that carry the session token
+// for an SDK: only the variable of the secret field the template's auth
+// placement sends, which is the field the gateway swaps for the real value (the
+// template's first secret field). Any other injection variable, such as a
+// webhook signing secret, is stripped and never set to a token. A template that
+// declares no secret fields falls back to the source of its first injection rule.
+func sdkKeyEnvVars(tmpl registry.ConnectionTemplate) []string {
+	auth, ok := tmpl.AuthSecretField()
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, rule := range tmpl.InjectionRules {
+		if rule.Source == auth.Name {
+			out = append(out, rule.EnvVar)
+		}
+	}
+	return out
 }
 
 // Apply builds the child environment from base. KEYLATCH_* variables are
@@ -52,7 +107,7 @@ func GatewaySessionEnv(mode runtime.RuntimeMode, tmpl registry.ConnectionTemplat
 func (s SessionEnv) Apply(base []string, cleanEnv bool, extra []string) []string {
 	strip := make(map[string]struct{}, len(s.Strip))
 	for _, name := range s.Strip {
-		strip[name] = struct{}{}
+		strip[envNameKey(name)] = struct{}{}
 	}
 	scrubbed := ScrubChildEnv(base)
 	kept := make([]string, 0, len(scrubbed))
@@ -64,7 +119,7 @@ func (s SessionEnv) Apply(base []string, cleanEnv bool, extra []string) []string
 				break
 			}
 		}
-		if _, drop := strip[name]; !drop {
+		if _, drop := strip[envNameKey(name)]; !drop {
 			kept = append(kept, e)
 		}
 	}

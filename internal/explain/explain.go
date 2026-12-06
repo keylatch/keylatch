@@ -61,36 +61,35 @@ const (
 
 // Error codes carried in Report.Error.
 const (
-	ErrUnknownConnection = "unknown_connection"
-	ErrInvalidRequest    = "invalid_request"
-	ErrTierUnavailable   = "tier_unavailable"
+	ErrUnknownConnection  = "unknown_connection"
+	ErrInvalidRequest     = "invalid_request"
+	ErrRuntimeUnavailable = "runtime_unavailable"
 )
 
 const injectCapability = "inject"
 
-type tierInfo struct {
-	ID       string
-	Name     string
-	Runtimes []string
+// runtimes lists the runtimes explain evaluates, strongest containment first.
+// raw is internal: it is evaluated so a report shows that it is refused, but
+// a request cannot pin it.
+var runtimes = []string{
+	string(policy.RuntimeGateway),
+	string(policy.RuntimePlaceholder),
+	string(policy.RuntimeAdapter),
+	string(policy.RuntimeMinted),
+	string(policy.RuntimeContained),
+	string(policy.RuntimeRaw),
 }
 
-// tiers lists the delivery tiers strongest first. A tier with no runtimes has
-// no implementation in the runtime catalog yet.
-var tiers = []tierInfo{
-	{ID: "D1", Name: "typed_action"},
-	{ID: "D2", Name: "gateway_session", Runtimes: []string{string(policy.RuntimeGatewayTyped), string(policy.RuntimeGatewaySDK)}},
-	{ID: "D3", Name: "placeholder_substitution", Runtimes: []string{string(policy.RuntimePlaceholder)}},
-	{ID: "D4", Name: "protocol_adapter", Runtimes: []string{string(policy.RuntimeAdapter)}},
-	{ID: "D5", Name: "contained_raw", Runtimes: []string{string(policy.RuntimeContained)}},
-	{ID: "D6", Name: "uncontained_raw", Runtimes: []string{string(policy.RuntimeDirectClassic)}},
-}
+// requestable lists the runtimes a request may pin.
+var requestable = runtimes[:5]
 
 var residualRisk = map[string]string{
-	"D2": "The child holds a scoped, short-lived gateway session token, not the provider key. It can use every action the session allows until the token expires; a misused capability is bounded by scope and audit, not prevented.",
-	"D3": "The child holds a placeholder that Keylatch swaps for the real value only toward the connection's own hosts. A misused capability on those hosts is bounded by scope and audit, not prevented.",
-	"D4": "The child holds a session token that only the adapter accepts, not the database password. It can run every statement the database role allows until the session ends; the role's grants and audit bound that, they do not prevent it.",
-	"D5": "The real secret is in the environment of a process Keylatch contains. Code running there can encode the value in ways output masking does not detect, so agent-authored code needs approval.",
-	"D6": "The real secret is in an uncontained process running as the user. Anything the child executes can read, store or send it; only a person at a terminal should choose this tier.",
+	string(policy.RuntimeGateway):     "The child holds a scoped, short-lived gateway session token, not the provider key. It can use every action the session allows until the token expires; a misused capability is bounded by scope and audit, not prevented.",
+	string(policy.RuntimePlaceholder): "The child holds a placeholder that Keylatch swaps for the real value only toward the connection's own hosts. A misused capability on those hosts is bounded by scope and audit, not prevented.",
+	string(policy.RuntimeAdapter):     "The child holds a session token that only the adapter accepts, not the database password. It can run every statement the database role allows until the session ends; the role's grants and audit bound that, they do not prevent it.",
+	string(policy.RuntimeMinted):      "The child holds a scoped credential minted for this command, not the stored secret. It can use everything that credential allows until it is revoked or expires; the provider-side policy and audit bound that, they do not prevent it.",
+	string(policy.RuntimeContained):   "The real secret is in the environment of a process Keylatch contains. Code running there can encode the value in ways output masking does not detect, so agent-authored code needs approval.",
+	string(policy.RuntimeRaw):         "The real secret is in an uncontained process running as the user. Anything the child executes can read, store or send it; only a person at a terminal should choose this runtime.",
 }
 
 const noBindingWhy = registry.NoBindingReason + ": the connection declares no hosts and slots for a placeholder to be substituted into"
@@ -99,17 +98,17 @@ const residualDenied = "No secret is delivered and no child process is started."
 
 // Connection describes what is known about the connection being used.
 type Connection struct {
-	Known        bool     `json:"known"`
-	Provider     string   `json:"provider,omitempty"`
-	Hosts        []string `json:"hosts,omitempty"`
-	Runtimes     []string `json:"runtimes,omitempty"`
-	TypedActions bool     `json:"typed_actions,omitempty"`
+	Known    bool     `json:"known"`
+	Provider string   `json:"provider,omitempty"`
+	Hosts    []string `json:"hosts,omitempty"`
+	Runtimes []string `json:"runtimes,omitempty"`
+	Actions  bool     `json:"actions,omitempty"`
 	// Binding is the connection's substitution contract: the provider
 	// template's, or the one a custom connection declares. Nil means none, and
-	// the placeholder tier cannot serve the connection.
+	// the placeholder runtime cannot serve the connection.
 	Binding *BindingInfo `json:"binding,omitempty"`
-	// Adapter names the protocol adapter (for example "postgres") that tier D4
-	// serves the connection through; empty when there is none.
+	// Adapter names the protocol adapter (for example "postgres") that the
+	// adapter runtime serves the connection through; empty when there is none.
 	Adapter string `json:"adapter,omitempty"`
 }
 
@@ -157,8 +156,8 @@ type Request struct {
 	Connection string   `json:"connection"`
 	Argv       []string `json:"argv"`
 	CWD        string   `json:"cwd,omitempty"`
-	// Tier optionally pins the delivery tier ("D1".."D6"); it never relaxes policy.
-	Tier string `json:"tier,omitempty"`
+	// Runtime optionally pins the runtime mode; it never relaxes policy.
+	Runtime string `json:"runtime,omitempty"`
 }
 
 // Input is everything Run needs.
@@ -215,11 +214,10 @@ type Scope struct {
 	TTLSeconds   *int     `json:"ttl_seconds"`
 }
 
-// Rejected names a tier that was not chosen and why.
+// Rejected names a runtime that was not chosen and why.
 type Rejected struct {
-	Tier     string `json:"tier"`
-	TierName string `json:"tier_name"`
-	Why      string `json:"why"`
+	Runtime string `json:"runtime"`
+	Why     string `json:"why"`
 	// Code is a stable reason code when one applies, and Fix the command that
 	// removes the cause.
 	Code string `json:"code,omitempty"`
@@ -243,8 +241,6 @@ type Report struct {
 	SchemaVersion int          `json:"schema_version"`
 	Kind          string       `json:"kind"`
 	Decision      string       `json:"decision"`
-	Tier          *string      `json:"tier"`
-	TierName      *string      `json:"tier_name"`
 	Runtime       *string      `json:"runtime"`
 	ChildLocation string       `json:"child_location"`
 	Containment   Containment  `json:"containment"`
@@ -254,7 +250,7 @@ type Report struct {
 	Binding       *BindingInfo `json:"binding,omitempty"`
 	Scope         Scope        `json:"scope"`
 	Reasons       []string     `json:"reasons"`
-	Rejected      []Rejected   `json:"rejected_tiers"`
+	Rejected      []Rejected   `json:"rejected_runtimes"`
 	ResidualRisk  string       `json:"residual_risk"`
 	Policy        PolicyInfo   `json:"policy"`
 	Error         *ErrorInfo   `json:"error,omitempty"`
@@ -283,22 +279,19 @@ type failClass int
 
 const (
 	failNone failClass = iota
-	failRun
-	failCaller
 	failBuild
+	failCaller
 	failProvider
 	failPolicy
 )
 
-type tierEval struct {
-	info     tierInfo
+type runtimeEval struct {
+	runtime  string
 	eligible bool
 	class    failClass
 	why      string
 	fix      string
-	runtime  string
 	approval bool
-	rootReq  bool
 	rule     *policy.Rule
 }
 
@@ -326,44 +319,42 @@ func Run(in Input) Report {
 		return fail(rep, ErrInvalidRequest, "a connection and a command are required")
 	}
 	if !in.Connection.Known {
-		return fail(rep, ErrUnknownConnection, "no connection named "+req.Connection+"; run: keylatch connect "+providerOf(req.Connection))
+		return fail(rep, ErrUnknownConnection, "no connection named "+req.Connection+"; run: keylatch connection add "+providerOf(req.Connection))
 	}
-	if req.Tier != "" && lookupTier(req.Tier) == nil {
-		return fail(rep, ErrInvalidRequest, "tier must be one of D1..D6")
+	if req.Runtime != "" && !contains(requestable, req.Runtime) {
+		return fail(rep, ErrInvalidRequest, "runtime must be one of "+strings.Join(requestable, ", "))
 	}
 
 	evals := evaluate(in, kind)
-	chosen := choose(evals, req.Tier)
+	chosen := choose(evals, req.Runtime)
 	if chosen == nil {
-		rep.Rejected = rejectedExcept(evals, "", req.Tier != "")
-		rep.Reasons = denialReasons(evals, req.Tier)
-		if req.Tier != "" {
-			rep.Error = &ErrorInfo{Code: ErrTierUnavailable, Message: "requested tier " + req.Tier + " cannot be used for this run"}
+		rep.Rejected = rejectedExcept(evals, "", req.Runtime != "")
+		rep.Reasons = denialReasons(evals, req.Runtime)
+		if req.Runtime != "" {
+			rep.Error = &ErrorInfo{Code: ErrRuntimeUnavailable, Message: "requested runtime " + req.Runtime + " cannot be used for this run"}
 		}
 		return rep
 	}
 
-	rep.Rejected = rejectedExcept(evals, chosen.info.ID, req.Tier != "")
-	rep.Tier = ptr(chosen.info.ID)
-	rep.TierName = ptr(chosen.info.Name)
+	rep.Rejected = rejectedExcept(evals, chosen.runtime, req.Runtime != "")
 	rep.Runtime = ptr(chosen.runtime)
-	rep.ResidualRisk = residualRisk[chosen.info.ID]
+	rep.ResidualRisk = residualRisk[chosen.runtime]
 	rep.Hosts = sortedCopy(in.Connection.Hosts)
 	rep.Binding = in.Connection.Binding
-	rep.ChildLocation, rep.Containment = placement(chosen.info.ID)
+	rep.ChildLocation, rep.Containment = placement(chosen.runtime)
 	rep.Scope = scopeOf(chosen.rule)
 
-	needsApproval := chosen.approval || chosen.info.ID == "D6"
-	if needsApproval {
+	rawRuntime := chosen.runtime == string(policy.RuntimeRaw)
+	if chosen.approval || rawRuntime {
 		rep.Decision = DecisionApproval
 		rep.Approval = ApprovalInfo{Required: true, Mode: ApprovalAsk}
-		if chosen.rootReq || chosen.info.ID == "D6" {
+		if rawRuntime {
 			rep.Approval.Mode = ApprovalPresence
 		}
 	} else {
 		rep.Decision = DecisionAllow
 	}
-	rep.Reasons = allowReasons(chosen, rep.Approval, req.Tier)
+	rep.Reasons = allowReasons(chosen, rep.Approval, req.Runtime)
 	return rep
 }
 
@@ -390,13 +381,11 @@ func requestInfo(req Request, kind string) RequestInfo {
 	}
 }
 
-func placement(tier string) (string, Containment) {
-	switch tier {
-	case "D5":
+func placement(runtime string) (string, Containment) {
+	switch policy.RuntimeMode(runtime) {
+	case policy.RuntimeContained:
 		return LocationKeylatch, Containment{Verdict: VerdictContained, SecretInChild: true}
-	case "D4":
-		return LocationCaller, Containment{Verdict: VerdictNoSecret}
-	case "D6":
+	case policy.RuntimeRaw:
 		return LocationHost, Containment{Verdict: VerdictUncontained, SecretInChild: true}
 	default:
 		return LocationCaller, Containment{Verdict: VerdictNoSecret}
@@ -417,52 +406,32 @@ func scopeOf(rule *policy.Rule) Scope {
 	return s
 }
 
-func evaluate(in Input, kind string) []tierEval {
-	evals := make([]tierEval, 0, len(tiers))
-	for _, t := range tiers {
-		evals = append(evals, evalTier(in, kind, t))
+func evaluate(in Input, kind string) []runtimeEval {
+	evals := make([]runtimeEval, 0, len(runtimes))
+	for _, rt := range runtimes {
+		evals = append(evals, evalMode(in, kind, rt))
 	}
 	return evals
 }
 
-func evalTier(in Input, kind string, t tierInfo) tierEval {
-	ev := tierEval{info: t}
-	reject := func(c failClass, why, fix string) tierEval {
+func evalMode(in Input, kind, rt string) runtimeEval {
+	ev := runtimeEval{runtime: rt}
+	if rt == string(policy.RuntimeRaw) && kind != CallerHuman {
+		ev.class, ev.why = failCaller, "uncontained raw delivery is human-only"
+		return ev
+	}
+	c, why, fix, res := evalRuntime(in, kind, rt)
+	if c != failNone {
 		ev.class, ev.why, ev.fix = c, why, fix
 		return ev
 	}
-	switch {
-	case t.ID == "D1":
-		return reject(failRun, "typed actions run without a child process; use keylatch call", "")
-	case len(t.Runtimes) == 0:
-		return reject(failBuild, "no delivery implementation exists in this build", "")
-	case t.ID == "D6" && kind != CallerHuman:
-		return reject(failCaller, "uncontained raw delivery is human-only", "")
-	}
-
-	var whys, fixes []string
-	class := failNone
-	for _, rt := range t.Runtimes {
-		c, why, fix, res := evalRuntime(in, kind, rt)
-		if c == failNone {
-			ev.eligible, ev.runtime = true, rt
-			ev.approval, ev.rootReq, ev.rule = res.approval, res.rootReq, res.rule
-			return ev
-		}
-		if class == failNone || c > class {
-			class = c
-		}
-		whys = append(whys, why)
-		if fix != "" {
-			fixes = append(fixes, fix)
-		}
-	}
-	return reject(class, strings.Join(dedupe(whys), "; "), strings.Join(dedupe(fixes), "; "))
+	ev.eligible = true
+	ev.approval, ev.rule = res.approval, res.rule
+	return ev
 }
 
 type runtimeResult struct {
 	approval bool
-	rootReq  bool
 	rule     *policy.Rule
 }
 
@@ -484,7 +453,7 @@ func evalRuntime(in Input, kind, rt string) (failClass, string, string, runtimeR
 		if in.Connection.Adapter == "" {
 			return failProvider, "the connection declares no protocol adapter", "", res
 		}
-	case string(policy.RuntimeContained):
+	case string(policy.RuntimeContained), string(policy.RuntimeRaw):
 		// The sandbox needs no provider support: any stored secret can be handed to it.
 	default:
 		if !contains(in.Connection.Runtimes, rt) {
@@ -516,37 +485,36 @@ func evalRuntime(in Input, kind, rt string) (failClass, string, string, runtimeR
 		return failPolicy, nonEmpty(d.Reason, "denied by policy"), d.SafeFix, res
 	}
 	res.approval = d.ApprovalRequired
-	res.rootReq = d.ApprovalRootReq != nil
 	res.rule = d.MatchedRule
 	return failNone, "", "", res
 }
 
-func choose(evals []tierEval, requested string) *tierEval {
+func choose(evals []runtimeEval, requested string) *runtimeEval {
 	for i := range evals {
 		if !evals[i].eligible {
 			continue
 		}
-		if requested == "" || requested == evals[i].info.ID {
+		if requested == "" || requested == evals[i].runtime {
 			return &evals[i]
 		}
 	}
 	return nil
 }
 
-func rejectedExcept(evals []tierEval, chosen string, requested bool) []Rejected {
+func rejectedExcept(evals []runtimeEval, chosen string, requested bool) []Rejected {
 	out := []Rejected{}
 	for _, ev := range evals {
-		if ev.info.ID == chosen {
+		if ev.runtime == chosen {
 			continue
 		}
 		why := ev.why
 		if ev.eligible {
-			why = "eligible but a stronger tier was selected"
+			why = "eligible but a stronger runtime was selected"
 			if requested {
-				why = "eligible but a different tier was requested"
+				why = "eligible but a different runtime was requested"
 			}
 		}
-		r := Rejected{Tier: ev.info.ID, TierName: ev.info.Name, Why: why}
+		r := Rejected{Runtime: ev.runtime, Why: why}
 		if !ev.eligible && strings.HasPrefix(ev.why, registry.NoBindingReason) {
 			r.Code, r.Fix = registry.NoBindingReason, ev.fix
 		}
@@ -555,21 +523,21 @@ func rejectedExcept(evals []tierEval, chosen string, requested bool) []Rejected 
 	return out
 }
 
-func allowReasons(ch *tierEval, appr ApprovalInfo, requested string) []string {
+func allowReasons(ch *runtimeEval, appr ApprovalInfo, requested string) []string {
 	var out []string
 	if ch.rule != nil {
 		out = append(out, "allowed by policy rule "+ch.rule.ID)
 	} else {
 		out = append(out, "no rule matched; the policy allows by default")
 	}
-	how := "strongest eligible tier"
+	how := "strongest eligible runtime"
 	if requested != "" {
-		how = "requested tier"
+		how = "requested runtime"
 	}
-	out = append(out, how+" "+ch.info.ID+" ("+ch.info.Name+") via runtime "+ch.runtime)
+	out = append(out, how+" "+ch.runtime)
 	if appr.Required {
 		switch {
-		case ch.info.ID == "D6":
+		case ch.runtime == string(policy.RuntimeRaw):
 			out = append(out, "uncontained raw delivery needs approval with presence")
 		case appr.Mode == ApprovalPresence:
 			out = append(out, "the matching rule requires approval with presence")
@@ -580,11 +548,11 @@ func allowReasons(ch *tierEval, appr ApprovalInfo, requested string) []string {
 	return out
 }
 
-func denialReasons(evals []tierEval, requested string) []string {
+func denialReasons(evals []runtimeEval, requested string) []string {
 	var out []string
 	for _, ev := range evals {
 		if strings.HasPrefix(ev.why, registry.NoBindingReason) {
-			out = append(out, ev.info.ID+": "+ev.why, "fix: "+ev.fix)
+			out = append(out, ev.runtime+": "+ev.why, "fix: "+ev.fix)
 		}
 		if ev.class == failPolicy {
 			out = append(out, "policy: "+ev.why)
@@ -595,18 +563,9 @@ func denialReasons(evals []tierEval, requested string) []string {
 	}
 	out = dedupe(out)
 	if requested != "" {
-		out = append(out, "tier "+requested+" is not eligible for this run")
+		out = append(out, "runtime "+requested+" is not eligible for this run")
 	}
-	return append(out, "no delivery tier is eligible for this run")
-}
-
-func lookupTier(id string) *tierInfo {
-	for i := range tiers {
-		if tiers[i].ID == id {
-			return &tiers[i]
-		}
-	}
-	return nil
+	return append(out, "no runtime is eligible for this run")
 }
 
 func providerOf(connection string) string {

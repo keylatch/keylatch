@@ -89,7 +89,7 @@ func addBase64(s *variantSet, secret []byte) {
 }
 
 func addPercent(s *variantSet, secret []byte) {
-	all := make([]byte, 0, len(secret)*3)
+	var all []byte
 	for _, b := range secret {
 		all = append(all, '%', "0123456789ABCDEF"[b>>4], "0123456789ABCDEF"[b&15])
 	}

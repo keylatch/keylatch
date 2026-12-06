@@ -42,6 +42,8 @@ const _PATTERNS = [
   'inf_[A-Za-z0-9]{10,}',
   // 1Password service account tokens
   'op_[A-Za-z0-9]{10,}',
+  // Google Cloud OAuth access tokens
+  'ya29\\.[A-Za-z0-9\\-_]{10,}',
   // Generic 64-char base64 string
   '[A-Za-z0-9+/]{64}=*',
 ]
@@ -100,7 +102,7 @@ export function SafeCopyButton({ content, label = 'Copy', className }: SafeCopyB
         'inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-transparent transition-colors',
         'hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         state === 'refused' && 'border-destructive text-destructive',
-        state === 'copied' && 'border-emerald-500 text-emerald-600',
+        state === 'copied' && 'border-emerald-500 text-emerald-700 dark:text-emerald-400',
         state === 'idle' && 'text-muted-foreground',
         className
       )}

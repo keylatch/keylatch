@@ -83,28 +83,28 @@ var sealCredential = func(ctx context.Context, scope, connection, dest string, c
 	return cmd.Run()
 }
 
+// platformEnroll finishes an enrollment on a system whose services hold no
+// sealed credential file; nil where systemd units do.
+var platformEnroll func(c *cobra.Command, connection string, units []string) error
+
+// platformPrepare readies the system for an enrollment before the broker
+// records it, where the broker has to read what the enrollment creates (macOS:
+// the service's account and LaunchDaemon, named after the "--" on the command
+// line). The function it returns settles the work once the broker has
+// answered: enrolled reports whether it accepted. Nil where nothing is
+// created.
+var platformPrepare func(c *cobra.Command, connection string, units, program []string) (finish func(enrolled bool) error, err error)
+
+// platformRevoke prepares the removal of what platformPrepare created; the
+// function it returns runs once the broker has revoked. Nil where nothing is
+// created.
+var platformRevoke func(c *cobra.Command, connection, unit string) (finish func() error, err error)
+
 func requireHumanService(what string) error {
 	if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
-		return NewSecurityBlock("keylatch service %s changes which units receive a credential and needs a human. Ask the person at the machine to run it in a terminal.", what)
+		return NewSecurityBlock("keylatch broker service %s changes which units receive a credential and needs a human. Ask the person at the machine to run it in a terminal.", what)
 	}
 	return nil
-}
-
-func newServiceCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "service",
-		Short: "Give systemd units their credentials through the broker",
-		Long: `Enroll systemd service units so that each receives a connection from the system
-broker and nothing else does. Enrollment records, per unit, a digest of the unit
-file and its drop-ins, ExecStart, and whether a transient unit is allowed, and
-seals a random capability into the unit's credential file with systemd-creds.
-The sealed file holds only that capability, never the secret: it proves nothing
-outside the enrolled unit, which the broker identifies by its control group and
-re-inspects on every release. Inside the unit, run
-'keylatch run <connection> --runtime service -- <command>'.`,
-	}
-	cmd.AddCommand(newServiceEnrollCmd(), newServiceRevokeCmd(), newServiceListCmd(), newServiceRenderCmd())
-	return cmd
 }
 
 func serviceBroker(c *cobra.Command) (brokerCaller, error) {
@@ -113,7 +113,7 @@ func serviceBroker(c *cobra.Command) (brokerCaller, error) {
 
 func newServiceEnrollCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "enroll <connection> --unit <unit>...",
+		Use:   "enroll <connection> --unit <unit>... [-- <program> [args...]]",
 		Short: "Let units receive a connection (needs your presence)",
 		Long: `Enroll the named units for a connection. The broker reads each unit's state from
 the service manager, shows you what it is about to allow and asks for your
@@ -124,13 +124,38 @@ capability, so list every unit that should keep receiving it.
 /etc/credstore.encrypted and needs root for that one write (sudo is asked).
 --scope user seals it into ~/.config/credstore.encrypted; the unit files of a
 user manager are writable by that user, so they are pinned by digest and the
-capability is useless outside the unit.`,
-		Args: cobra.ExactArgs(1),
+capability is useless outside the unit.
+
+On macOS a service is <name>.service, and enrolling it also creates it: a hidden
+account _kl_svc_<name> and a root-owned LaunchDaemon that runs the program
+after "--" as that account (sudo is asked for the account and the property
+list). Only a process running as that account is released the connection, and
+only while that program is the one enrolled: pinned by its SHA-256 and, for a
+signed program, by its code requirement (an ad-hoc signed program, such as a
+Go build, is pinned to that build and has to be enrolled again after a
+rebuild); a script is pinned by its own digest and its interpreter's. The
+program and every directory above it must be owned and writable by root alone.
+The program is the process that asks the broker, normally keylatch itself:
+
+  keylatch broker service add github --unit worker.service -- \
+    /usr/local/bin/keylatch run github --runtime service -- /usr/local/libexec/worker --serve`,
+		Args: func(c *cobra.Command, args []string) error {
+			if n := c.ArgsLenAtDash(); n >= 0 {
+				args = args[:n]
+			}
+			return cobra.ExactArgs(1)(c, args)
+		},
 		RunE: func(c *cobra.Command, args []string) error {
 			if err := requireHumanService("enroll"); err != nil {
 				return err
 			}
-			conn := args[0]
+			// Args has checked that exactly one argument precedes the "--"; the
+			// handler is also run through delegate, which does not carry the
+			// position of the "--", so what follows the connection is the program.
+			conn, program := args[0], args[1:]
+			if len(program) > 0 && platformPrepare == nil {
+				return NewUsageError("service enroll: a program after -- names the program of a macOS service; systemd units are enrolled by --unit alone")
+			}
 			if !serviceConnName.MatchString(conn) {
 				return NewUsageError("service enroll: %q is not a connection name a unit credential can carry", conn)
 			}
@@ -151,14 +176,36 @@ capability is useless outside the unit.`,
 			if err != nil {
 				return err
 			}
+			var finish func(enrolled bool) error
+			if platformPrepare != nil {
+				if finish, err = platformPrepare(c, conn, units, program); err != nil {
+					return err
+				}
+			}
 			resp, err := brokerPrivileged(bc, "service enroll", brokerapi.Request{Op: brokerapi.OpServiceEnroll, Service: &brokerapi.ServiceRequest{
 				Connection: conn, Units: units, Scope: scope, AllowTransient: transient,
 			}})
 			if err != nil {
+				if finish != nil {
+					if ferr := finish(false); ferr != nil {
+						fmt.Fprintf(c.ErrOrStderr(), "service enroll: undo: %v\n", ferr)
+					}
+				}
 				return err
 			}
 			capability := resp.Service.Capability
 			defer clear(capability)
+			if platformEnroll != nil {
+				if err := platformEnroll(c, conn, units); err != nil {
+					return err
+				}
+				if finish != nil {
+					if err := finish(true); err != nil {
+						return withExitCode(exitcode.OperationFailed, fmt.Errorf("service enroll: %w", err))
+					}
+				}
+				return nil
+			}
 			if err := sealCredential(c.Context(), scope, conn, dest, capability); err != nil {
 				return withExitCode(exitcode.OperationFailed, fmt.Errorf("service enroll: seal the credential: %w", err))
 			}
@@ -188,8 +235,20 @@ func newServiceRevokeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var finish func() error
+			if platformRevoke != nil {
+				if finish, err = platformRevoke(c, args[0], unit); err != nil {
+					return err
+				}
+			}
 			if _, err := brokerPrivileged(bc, "service revoke", brokerapi.Request{Op: brokerapi.OpServiceRevoke, Service: &brokerapi.ServiceRequest{Connection: args[0], Unit: unit}}); err != nil {
 				return err
+			}
+			if finish != nil {
+				if err := finish(); err != nil {
+					return withExitCode(exitcode.OperationFailed, fmt.Errorf("service revoke: %w", err))
+				}
+				return nil
 			}
 			if unit == "" {
 				fmt.Fprintf(c.OutOrStdout(), "revoked every unit of %s; delete its credential file when no unit loads it\n", args[0])

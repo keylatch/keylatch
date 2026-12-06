@@ -3,7 +3,7 @@ name: Desktop Installers
 # Builds the desktop installers: a signed and notarized universal .dmg, a
 # signed NSIS .exe, and an AppImage, .deb and .rpm.
 #
-# release.yml calls this for every tag. It cosign-signs the installers itself,
+# release.yml calls this for every tag, once per platform. It cosign-signs the installers itself,
 # so the Sigstore certificate names release.yml like the CLI archives, and adds
 # them to the SLSA provenance. This workflow never publishes anything.
 #
@@ -15,13 +15,21 @@ name: Desktop Installers
 # run never touches a release.
 #
 # Signing inputs are environment secrets and variables of the GitHub
-# Environment named by `signing-environment` (default desktop-signing). Limit
-# that environment to v* tags and, for signed dry runs, one protected branch.
-#   macOS:   APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
+# Environment named by `signing-environment`. With no environment the signing
+# values are never read. Limit desktop-signing to v* tags and, for signed dry
+# runs, one protected branch.
+#   macOS:   secrets APPLE_CERTIFICATE (base64 .p12), APPLE_CERTIFICATE_PASSWORD,
 #            APPLE_SIGNING_IDENTITY, APPLE_API_KEY_P8 (base64 .p8),
-#            APPLE_API_KEY_ID, APPLE_API_ISSUER
+#            APPLE_API_KEY_ID, APPLE_API_ISSUER; variable APPLE_TEAM_ID
 #   Windows: secrets AZURE_CLIENT_ID, AZURE_TENANT_ID; variables
 #            AZURE_SIGNING_ENDPOINT, AZURE_SIGNING_ACCOUNT, AZURE_SIGNING_PROFILE
+#
+# The Endpoint Security extension is built and unit-tested unsigned on every run
+# (the endpoint-security job). It goes into the macOS app, signed, only when the
+# repository variable RELEASE_MACOS_SIGNED is true, the app is being signed and both
+# secrets APPLE_ES_PROVISIONING_PROFILE and APPLE_ES_APP_PROVISIONING_PROFILE are present
+# (base64 .provisionprofile files). Otherwise the app is built without it and
+# the build fails if the app still carries any part of it.
 on:
   workflow_call:
     inputs:
@@ -35,9 +43,25 @@ on:
         type: boolean
         default: false
       signing-environment:
+        description: GitHub Environment holding the signing values. Empty builds unsigned.
         required: false
         type: string
-        default: desktop-signing
+        default: ""
+      stamp-team-when-signed:
+        description: Stamp the Apple team into the sidecar whenever this run signs the app, even with RELEASE_MACOS_SIGNED off (the signing dry run).
+        required: false
+        type: boolean
+        default: false
+      platforms:
+        description: Comma-separated platforms to build (macos, windows, linux).
+        required: false
+        type: string
+        default: macos,windows,linux
+      ref:
+        description: Commit to build. Empty builds the calling ref.
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       version:
@@ -57,101 +81,287 @@ on:
         required: false
         type: string
         default: ""
+      stamp-team-when-signed:
+        description: Stamp the Apple team into the sidecar whenever this run signs the app, even with RELEASE_MACOS_SIGNED off (the signing dry run).
+        required: false
+        type: boolean
+        default: false
+      platforms:
+        description: Comma-separated platforms to build (macos, windows, linux).
+        required: false
+        type: string
+        default: macos,windows,linux
 
 permissions:
   contents: read
 
-env:
-  # Microsoft.ArtifactSigning.Client (signtool dlib), digest of the nupkg on nuget.org.
-  ARTIFACT_SIGNING_CLIENT_VERSION: 1.0.151
-  ARTIFACT_SIGNING_CLIENT_SHA256: 35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a
-
 jobs:
+  # Builds and unit-tests the Endpoint Security extension without signing, so a
+  # change that breaks it is seen on every run, whether or not it ships.
+  endpoint-security:
+    if: contains(inputs.platforms, 'macos')
+    # The same runner image as the app job, so a toolchain difference shows here.
+    runs-on: macos-14
+    timeout-minutes: 30
+    steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: unit-test the lineage logic and build the extension
+        working-directory: src-tauri/macos/KeylatchES
+        run: swift test
+      - name: assemble the extension bundle unsigned
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          bash src-tauri/macos/KeylatchES/build-extension.sh "$RUNNER_TEMP/endpoint-security"
+
   macos:
+    if: contains(inputs.platforms, 'macos')
     runs-on: macos-14
     timeout-minutes: 90
     environment: ${{ inputs.signing-environment }}
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: ./.github/actions/desktop-setup
         with:
           version: ${{ inputs.version }}
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: no test feature is enabled by default
+        run: bash release-checks/e2e-devtools-unshipped.sh
+      - name: apple signing setup
+        id: apple
+        uses: ./.github/actions/apple-signing
+        with:
+          require: ${{ inputs.require-signing }}
+          # Values are read only when an environment is named.
+          certificate: ${{ inputs.signing-environment != '' && secrets.APPLE_CERTIFICATE || '' }}
+          certificate-password: ${{ inputs.signing-environment != '' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          signing-identity: ${{ inputs.signing-environment != '' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          api-key-p8: ${{ inputs.signing-environment != '' && secrets.APPLE_API_KEY_P8 || '' }}
+          api-key-id: ${{ inputs.signing-environment != '' && secrets.APPLE_API_KEY_ID || '' }}
+          api-issuer: ${{ inputs.signing-environment != '' && secrets.APPLE_API_ISSUER || '' }}
+          team-id: ${{ inputs.signing-environment != '' && vars.APPLE_TEAM_ID || '' }}
+      # Built after the signing decision. The sidecar carries the Apple team only
+      # when the macOS switch is on and this app is actually signed: the app's
+      # broker install then requires that signature on the program it elevates,
+      # so a team stamped on an unsigned app would refuse every install.
       - name: build the universal sidecar
-        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "${{ inputs.version }}"
-      - name: check signing configuration
-        id: cfg
         env:
-          REQUIRE: ${{ inputs.require-signing }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          SIDECAR_SIGNED: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) }}
+          APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) && vars.APPLE_TEAM_ID || '' }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "$VERSION"
+      - name: sign the bundled binaries with their identifiers
+        if: steps.apple.outputs.sign == 'true'
+        env:
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          missing=()
-          for n in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
-            [[ -n "${!n}" ]] || missing+=("$n")
+          # Tauri signs what it bundles but names no identifier, so the CLI and the
+          # sidecar are signed first the way darwin-cli.yml signs them, with
+          # dev.keylatch.<name> and the shared designated requirement. The signature
+          # check below fails the build if the bundling step changes either.
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/" packaging/macos/designated.req >"$RUNNER_TEMP/designated.req"
+          for bin in keylatchd keylatch; do
+            codesign --force --timestamp --options runtime \
+              --identifier "dev.keylatch.$bin" \
+              --requirements "$RUNNER_TEMP/designated.req" \
+              --entitlements packaging/macos/Keylatch.entitlements \
+              --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" \
+              "src-tauri/binaries/$bin-universal-apple-darwin"
           done
-          if ((${#missing[@]} == 0)); then
-            echo "sign=true" >>"$GITHUB_OUTPUT"
-          elif [[ "$REQUIRE" == "true" ]]; then
-            echo "::error::macOS signing required but not configured: ${missing[*]}"
-            exit 1
-          else
-            echo "::warning::macOS installer will be UNSIGNED (missing: ${missing[*]}); it is a CI artifact only"
-            echo "sign=false" >>"$GITHUB_OUTPUT"
-          fi
-      - name: import the Developer ID certificate into a temporary keychain
-        if: steps.cfg.outputs.sign == 'true'
-        # Imported here rather than through Tauri's APPLE_CERTIFICATE so the
-        # same keychain also signs the .dmg after Tauri has finished.
+      - name: decide whether the Endpoint Security extension goes into the app
+        id: es
         env:
-          CERT_P12: ${{ secrets.APPLE_CERTIFICATE }}
-          CERT_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          SIGN: ${{ steps.apple.outputs.sign }}
+          SWITCH: ${{ vars.RELEASE_MACOS_SIGNED }}
+          # Values are read only when an environment is named.
+          ES_PROFILE: ${{ inputs.signing-environment != '' && secrets.APPLE_ES_PROVISIONING_PROFILE || '' }}
+          APP_PROFILE: ${{ inputs.signing-environment != '' && secrets.APPLE_ES_APP_PROVISIONING_PROFILE || '' }}
         run: |
           set -euo pipefail
-          keychain="$RUNNER_TEMP/keylatch-signing.keychain-db"
-          kc_pass="$(openssl rand -hex 32)"
+          if [[ "$SIGN" == "true" && "$SWITCH" == "true" && -n "$ES_PROFILE" && -n "$APP_PROFILE" ]]; then
+            echo "embed=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "embed=false" >>"$GITHUB_OUTPUT"
+            if [[ "$SWITCH" == "true" && "$SIGN" == "true" && ( -n "$ES_PROFILE" || -n "$APP_PROFILE" ) ]]; then
+              echo "::warning::only one of APPLE_ES_PROVISIONING_PROFILE and APPLE_ES_APP_PROVISIONING_PROFILE is set, so the Endpoint Security extension is left out of the app"
+            else
+              echo "::notice::the Endpoint Security extension is left out of the app (needs RELEASE_MACOS_SIGNED=true, a signed build and both provisioning profile secrets)"
+            fi
+          fi
+      - name: build and sign the Endpoint Security extension
+        if: steps.es.outputs.embed == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          ES_PROFILE: ${{ secrets.APPLE_ES_PROVISIONING_PROFILE }}
+          APP_PROFILE: ${{ secrets.APPLE_ES_APP_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
           umask 077
-          printf '%s' "$CERT_P12" | base64 --decode >"$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$kc_pass" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$kc_pass" "$keychain"
-          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -f pkcs12 -T /usr/bin/codesign
-          rm -f "$RUNNER_TEMP/cert.p12"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain" >/dev/null
-          # shellcheck disable=SC2046
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security find-identity -v -p codesigning "$keychain" | grep -qF "$APPLE_SIGNING_IDENTITY" \
-            || { echo "::error::APPLE_SIGNING_IDENTITY is not in the imported certificate"; exit 1; }
-          mkdir -p "$RUNNER_TEMP/apple"
-          printf '%s' "$API_KEY_P8" | base64 --decode >"$RUNNER_TEMP/apple/AuthKey_${APPLE_API_KEY_ID}.p8"
-          echo "KEYLATCH_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+          dir="$RUNNER_TEMP/endpoint-security"
+          mkdir -p "$dir"
+          printf '%s' "$ES_PROFILE" | base64 --decode >"$dir/extension.provisionprofile"
+          printf '%s' "$APP_PROFILE" | base64 --decode >"$dir/app.provisionprofile"
+          PROVISIONING_PROFILE="$dir/extension.provisionprofile" KEYCHAIN="$KEYLATCH_KEYCHAIN" \
+            bash src-tauri/macos/KeylatchES/build-extension.sh "$dir" --sign
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/g" packaging/macos/Keylatch-sysext.entitlements >"$dir/app.entitlements"
+          # Tauri places the signed extension and the app's profile in the
+          # bundle and signs nothing in this build: the next steps sign the
+          # sidecars, the extension and the app, in that order, so each keeps
+          # its own entitlements.
+          jq -n --arg ext "$dir/com.keylatch.app.endpointsecurity.systemextension" \
+                --arg profile "$dir/app.provisionprofile" \
+            '{bundle: {macOS: {files: {
+               "Library/SystemExtensions/com.keylatch.app.endpointsecurity.systemextension": $ext,
+               "embedded.provisionprofile": $profile}}}}' >"$dir/tauri.endpoint-security.json"
+          {
+            echo "KEYLATCH_TAURI_CONFIG=$dir/tauri.endpoint-security.json"
+            echo "KEYLATCH_TAURI_FEATURES=endpoint-security"
+          } >>"$GITHUB_ENV"
       - name: build the app and .dmg
         env:
-          SIGN: ${{ steps.cfg.outputs.sign }}
+          SIGN: ${{ steps.apple.outputs.sign }}
+          EMBED: ${{ steps.es.outputs.embed }}
           SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
-          if [[ "$SIGN" == "true" ]]; then
-            # Tauri signs the app and the bundled sidecar with the hardened
-            # runtime, then notarizes and staples the app.
+          bundles="app,dmg"
+          if [[ "$EMBED" == "true" ]]; then
+            # The app carries the extension: Tauri only assembles it, and the
+            # signing step below signs and notarizes it and makes the .dmg.
+            bundles="app"
+          elif [[ "$SIGN" == "true" ]]; then
+            # Tauri signs the app, the bundled sidecar and the bundled CLI with
+            # the hardened runtime, then notarizes and staples the app.
             export APPLE_SIGNING_IDENTITY="$SIGNING_IDENTITY"
             export APPLE_API_KEY="$API_KEY_ID" APPLE_API_ISSUER="$API_ISSUER"
             export APPLE_API_KEY_PATH="$RUNNER_TEMP/apple/AuthKey_${API_KEY_ID}.p8"
           fi
+          args=(--ci --target universal-apple-darwin --bundles "$bundles")
+          [[ -n "${KEYLATCH_TAURI_CONFIG:-}" ]] && args+=(--config "$KEYLATCH_TAURI_CONFIG")
+          [[ -n "${KEYLATCH_TAURI_FEATURES:-}" ]] && args+=(--features "$KEYLATCH_TAURI_FEATURES")
           cd src-tauri
-          cargo tauri build --ci --target universal-apple-darwin --bundles app,dmg
+          cargo tauri build "${args[@]}"
+      - name: sign the app that carries the Endpoint Security extension
+        if: steps.es.outputs.embed == 'true'
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          bundle=src-tauri/target/universal-apple-darwin/release/bundle
+          app=$(ls -d "$bundle"/macos/*.app)
+          dir="$RUNNER_TEMP/endpoint-security"
+          # Inside out. The sidecars keep Keylatch.entitlements and never hold the
+          # system extension entitlements; the extension was signed with its own
+          # when it was built; the app is signed last, with the entitlements that
+          # let it install the extension.
+          for bin in keylatchd keylatch; do
+            codesign --force --timestamp --options runtime \
+              --identifier "dev.keylatch.$bin" \
+              --requirements "$RUNNER_TEMP/designated.req" \
+              --entitlements packaging/macos/Keylatch.entitlements \
+              --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" \
+              "$app/Contents/MacOS/$bin"
+          done
+          codesign --force --timestamp --options runtime \
+            --entitlements "$dir/app.entitlements" \
+            --keychain "$KEYLATCH_KEYCHAIN" --sign "$SIGNING_IDENTITY" "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/keylatch-app.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/keylatch-app.zip" --wait --timeout 45m \
+            --key "$RUNNER_TEMP/apple/AuthKey_${API_KEY_ID}.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER"
+          rm -f "$RUNNER_TEMP/keylatch-app.zip"
+          xcrun stapler staple "$app"
+          stage="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$stage" "$bundle/dmg"
+          mkdir -p "$stage" "$bundle/dmg"
+          cp -R "$app" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname Keylatch -srcfolder "$stage" -ov -format UDZO \
+            "$bundle/dmg/Keylatch_${VERSION#v}_universal.dmg"
+          rm -rf "$stage"
+      - name: check the bundled command line tool
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
+          "$app/Contents/MacOS/keylatch" --version | grep -q "^keylatch ${VERSION#v} (" \
+            || { echo "::error::the bundled keylatch does not report ${VERSION#v}"; exit 1; }
+      - name: check what the app holds of the Endpoint Security extension
+        env:
+          EMBED: ${{ steps.es.outputs.embed }}
+          SIGN: ${{ steps.apple.outputs.sign }}
+        run: |
+          set -euo pipefail
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
+          if [[ "$SIGN" == "true" ]]; then
+            # Whoever signed them, the sidecars must hold neither the install
+            # right nor the team identifiers, which belong to the app and its
+            # profile alone. Output goes to a variable first so grep -q cannot
+            # fail the step by closing a pipe.
+            for bin in keylatchd keylatch; do
+              held=$(codesign --display --entitlements - "$app/Contents/MacOS/$bin" 2>&1)
+              if grep -Eq 'system-extension\.install|application-identifier|team-identifier' <<<"$held"; then
+                echo "::error::$bin carries entitlements that belong to the app alone"
+                exit 1
+              fi
+            done
+          fi
+          ext="$app/Contents/Library/SystemExtensions/com.keylatch.app.endpointsecurity.systemextension"
+          if [[ "$EMBED" == "true" ]]; then
+            [[ -d "$ext" ]] || { echo "::error::the app does not carry the Endpoint Security extension"; exit 1; }
+            [[ -f "$ext/Contents/embedded.provisionprofile" ]] || { echo "::error::the extension carries no provisioning profile"; exit 1; }
+            [[ -f "$app/Contents/embedded.provisionprofile" ]] || { echo "::error::the app carries no provisioning profile"; exit 1; }
+            lipo "$ext/Contents/MacOS/KeylatchES" -verify_arch arm64 x86_64
+            codesign --verify --strict --verbose=2 "$ext"
+            # Output goes to variables first: grep -q closing a pipe early would
+            # fail the step under pipefail.
+            entitlements=$(codesign --display --entitlements - "$ext" 2>&1)
+            grep -q 'com.apple.developer.endpoint-security.client' <<<"$entitlements" \
+              || { echo "::error::the extension is not signed with the Endpoint Security entitlement"; exit 1; }
+            linked=$(otool -L "$app/Contents/MacOS/keylatch-app")
+            grep -q 'SystemExtensions.framework' <<<"$linked" \
+              || { echo "::error::the app does not link the system extension activation"; exit 1; }
+          else
+            # Nothing of the extension may ship: no bundle, no activation code
+            # in the shell and no extension profile.
+            [[ ! -e "$app/Contents/Library/SystemExtensions" ]] \
+              || { echo "::error::the app carries a system extension although it is left out of this build"; exit 1; }
+            [[ ! -e "$app/Contents/embedded.provisionprofile" ]] \
+              || { echo "::error::the app carries a provisioning profile although the extension is left out of this build"; exit 1; }
+            linked=$(otool -L "$app/Contents/MacOS/keylatch-app")
+            if grep -q 'SystemExtensions.framework' <<<"$linked"; then
+              echo "::error::the app links the system extension activation although the extension is left out of this build"
+              exit 1
+            fi
+          fi
       - name: sign, notarize and staple the .dmg
-        if: steps.cfg.outputs.sign == 'true'
+        if: steps.apple.outputs.sign == 'true'
         env:
           SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -164,7 +374,9 @@ jobs:
             --key "$RUNNER_TEMP/apple/AuthKey_${API_KEY_ID}.p8" --key-id "$API_KEY_ID" --issuer "$API_ISSUER"
           xcrun stapler staple "$dmg"
       - name: verify the signatures and notarization
-        if: steps.cfg.outputs.sign == 'true'
+        if: steps.apple.outputs.sign == 'true'
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           bundle=src-tauri/target/universal-apple-darwin/release/bundle
@@ -175,15 +387,41 @@ jobs:
           codesign --display --verbose=2 "$app/Contents/MacOS/keylatchd" 2>&1 | grep -q 'flags=.*runtime' \
             || { echo "::error::keylatchd is not signed with the hardened runtime"; exit 1; }
           lipo "$app/Contents/MacOS/keylatchd" -verify_arch arm64 x86_64
+          # The bundled CLI is signed the same way as the sidecar.
+          codesign --display --verbose=2 "$app/Contents/MacOS/keylatch" 2>&1 | grep -q 'flags=.*runtime' \
+            || { echo "::error::keylatch is not signed with the hardened runtime"; exit 1; }
+          lipo "$app/Contents/MacOS/keylatch" -verify_arch arm64 x86_64
+          # The sidecar must carry the same designated requirement as the CLI,
+          # so an item either binary creates in the keychain opens for both.
+          sed "s/\$APPLE_TEAM_ID/${APPLE_TEAM_ID}/" packaging/macos/designated.req >"$RUNNER_TEMP/designated.req"
+          for bin in keylatchd keylatch; do
+            DESIGNATED_REQ="$RUNNER_TEMP/designated.req" bash release-checks/verify-darwin-signing.sh --sidecar "$app/Contents/MacOS/$bin"
+          done
           xcrun stapler validate "$app"
           xcrun stapler validate "$dmg"
           spctl --assess --type execute --verbose=2 "$app"
           spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+      # A stamped sidecar's broker install runs this exact check (the root script
+      # in internal/onboardsys/broker.go, with the requirement signingRequirement
+      # builds) on the keylatch program it elevates, the app's bundled CLI. The
+      # elevation itself asks for an administrator password, which a hosted
+      # runner cannot answer, so only the signature check runs here.
+      - name: the broker install accepts the bundled keylatch
+        if: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) }}
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          app=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)
+          req='anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+          req+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          req+=" and certificate leaf[subject.OU] = \"${APPLE_TEAM_ID}\""
+          req+=' and (identifier "dev.keylatch.keylatch" or identifier "dev.keylatch.keylatchd")'
+          /usr/bin/codesign --verify --strict -R="$req" "$app/Contents/MacOS/keylatch" \
+            || { echo "::error::the bundled keylatch does not meet the requirement the broker install checks; every install from this app would be refused"; exit 1; }
       - name: remove the temporary keychain and API key
         if: always()
-        run: |
-          [[ -n "${KEYLATCH_KEYCHAIN:-}" ]] && security delete-keychain "$KEYLATCH_KEYCHAIN" || true
-          rm -rf "$RUNNER_TEMP/apple"
+        uses: ./.github/actions/apple-signing/cleanup
       - name: collect the installer
         run: |
           set -euo pipefail
@@ -197,6 +435,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: contains(inputs.platforms, 'windows')
     runs-on: windows-latest
     timeout-minutes: 75
     environment: ${{ inputs.signing-environment }}
@@ -207,47 +446,39 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
       - uses: ./.github/actions/desktop-setup
         with:
           version: ${{ inputs.version }}
       - name: build the sidecar
-        run: bash scripts/build-desktop-sidecar.sh x86_64-pc-windows-msvc "${{ inputs.version }}"
-      - name: check signing configuration
-        id: cfg
         env:
-          REQUIRE: ${{ inputs.require-signing }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
-          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
-          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/build-desktop-sidecar.sh x86_64-pc-windows-msvc "$VERSION"
+      - name: no test feature is enabled by default
+        run: bash release-checks/e2e-devtools-unshipped.sh
+      - name: windows signing setup
+        id: win
+        uses: ./.github/actions/windows-signing
+        with:
+          require: ${{ inputs.require-signing }}
+          # Values are read only when an environment is named.
+          client-id: ${{ inputs.signing-environment != '' && secrets.AZURE_CLIENT_ID || '' }}
+          tenant-id: ${{ inputs.signing-environment != '' && secrets.AZURE_TENANT_ID || '' }}
+          endpoint: ${{ inputs.signing-environment != '' && vars.AZURE_SIGNING_ENDPOINT || '' }}
+          account: ${{ inputs.signing-environment != '' && vars.AZURE_SIGNING_ACCOUNT || '' }}
+          profile: ${{ inputs.signing-environment != '' && vars.AZURE_SIGNING_PROFILE || '' }}
+      - name: add the signing hook to the Tauri config
+        if: steps.win.outputs.sign == 'true'
         run: |
           set -euo pipefail
-          missing=()
-          for n in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SIGNING_ENDPOINT AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE; do
-            [[ -n "${!n}" ]] || missing+=("$n")
-          done
-          if ((${#missing[@]} == 0)); then
-            echo "sign=true" >>"$GITHUB_OUTPUT"
-          elif [[ "$REQUIRE" == "true" ]]; then
-            echo "::error::Windows signing required but not configured: ${missing[*]}"
-            exit 1
-          else
-            echo "::warning::Windows installer will be UNSIGNED (missing: ${missing[*]}); it is a CI artifact only"
-            echo "sign=false" >>"$GITHUB_OUTPUT"
-          fi
-      - name: fetch the Artifact Signing dlib
-        if: steps.cfg.outputs.sign == 'true'
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/artifact-signing"
-          mkdir -p "$dir"
-          curl -sSfL -o "$dir/client.nupkg" \
-            "https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/${ARTIFACT_SIGNING_CLIENT_VERSION}/microsoft.artifactsigning.client.${ARTIFACT_SIGNING_CLIENT_VERSION}.nupkg"
-          echo "${ARTIFACT_SIGNING_CLIENT_SHA256}  $dir/client.nupkg" | sha256sum --strict -c -
-          unzip -q "$dir/client.nupkg" 'bin/x64/*' -d "$dir"
-          echo "KEYLATCH_SIGNING_DLIB=$(cygpath -w "$dir/bin/x64/Azure.CodeSigning.Dlib.dll")" >>"$GITHUB_ENV"
           # The signing hook is added only here, so local builds stay unsigned.
           script=$(cygpath -m "$GITHUB_WORKSPACE/packaging/windows/sign.ps1")
           jq -n --arg s "$script" \
@@ -267,19 +498,38 @@ jobs:
           [[ -n "${KEYLATCH_TAURI_CONFIG:-}" ]] && args+=(--config "$KEYLATCH_TAURI_CONFIG")
           cd src-tauri
           cargo tauri build "${args[@]}"
+      - name: the app carries no debugging port
+        run: bash release-checks/e2e-devtools-unshipped.sh --binary src-tauri/target/release/keylatch-app.exe
+      - name: check the bundled command line tool
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          src-tauri/target/release/keylatch.exe --version | grep -q "^keylatch ${VERSION#v} (" \
+            || { echo "::error::the bundled keylatch does not report ${VERSION#v}"; exit 1; }
       - name: verify the Authenticode signatures
-        if: steps.cfg.outputs.sign == 'true'
+        if: steps.win.outputs.sign == 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $files = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe) +
-                   @(Get-Item src-tauri/target/release/keylatch-app.exe, src-tauri/target/release/keylatchd.exe -ErrorAction SilentlyContinue)
+                   @(Get-Item src-tauri/target/release/keylatch-app.exe, src-tauri/target/release/keylatchd.exe, src-tauri/target/release/keylatch.exe -ErrorAction SilentlyContinue)
+          foreach ($name in 'keylatchd.exe', 'keylatch.exe') {
+            if (-not ($files | Where-Object Name -eq $name)) { throw "$name was not found to verify" }
+          }
           foreach ($f in $files) {
             $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
             if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
               throw "$($f.Name): signature status $($sig.Status), timestamped: $([bool]$sig.TimeStamperCertificate)"
             }
             "{0}: {1}" -f $f.Name, $sig.SignerCertificate.Subject
+          }
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found in the Windows SDK' }
+          foreach ($f in $files) {
+            & $signtool.FullName verify /pa /all /tw /v $f.FullName
+            if ($LASTEXITCODE -ne 0) { throw "$($f.Name) does not verify with signtool" }
           }
       - name: collect the installer
         run: |
@@ -294,31 +544,71 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: contains(inputs.platforms, 'linux')
     # The oldest supported LTS keeps the AppImage's glibc baseline low.
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev libssl-dev patchelf file
+            librsvg2-dev libxdo-dev libssl-dev patchelf file rpm
       - uses: ./.github/actions/desktop-setup
         with:
           version: ${{ inputs.version }}
+      - name: no test feature is enabled by default
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: build the sidecar
-        run: bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu "${{ inputs.version }}"
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu "$VERSION"
       - name: build the AppImage, .deb and .rpm
         # No OS signature on Linux: the cosign signature and SLSA provenance
-        # that release.yml adds are the integrity check.
-        run: cd src-tauri && cargo tauri build --ci --bundles appimage,deb,rpm
+        # that release.yml adds are the integrity check. The packages are named
+        # keylatch-desktop so they never share a name with the keylatch CLI
+        # package (the .deb and .rpm of goreleaser), which owns /usr/bin/keylatch
+        # and the broker's units; the collect step restores the Keylatch_* file names.
+        run: cd src-tauri && cargo tauri build --ci --bundles appimage,deb,rpm --config '{"productName":"keylatch-desktop"}'
+      - name: check the bundled command line tool
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          b=src-tauri/target/release/bundle
+          # The .deb installs the tool as /usr/bin/keylatch, under a package name of its own.
+          dpkg-deb -c "$b"/deb/*.deb | grep -Eq ' \./usr/bin/keylatch$' \
+            || { echo "::error::the .deb does not install /usr/bin/keylatch"; exit 1; }
+          deb_name=$(dpkg-deb -f "$b"/deb/*.deb Package)
+          rpm_name=$(rpm -qp --qf '%{NAME}' "$b"/rpm/*.rpm)
+          for name in "$deb_name" "$rpm_name"; do
+            [[ "$name" != keylatch && "$name" == keylatch-desktop ]] \
+              || { echo "::error::a desktop package is named '$name', not keylatch-desktop"; exit 1; }
+          done
+          # The desktop packages carry the broker's units, sysusers entry and polkit
+          # policy at the paths and modes of the keylatch package (read from
+          # .goreleaser.yml), and provide, conflict with and replace it.
+          bash release-checks/desktop-linux-packages.sh "$b"/deb/*.deb "$b"/rpm/*.rpm
+          src-tauri/target/release/keylatch --version | grep -q "^keylatch ${VERSION#v} (" \
+            || { echo "::error::the bundled keylatch does not report ${VERSION#v}"; exit 1; }
       - name: collect the installers
         run: |
           set -euo pipefail
           mkdir -p out
           b=src-tauri/target/release/bundle
-          cp "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm out/
+          for f in "$b"/appimage/*.AppImage "$b"/deb/*.deb "$b"/rpm/*.rpm; do
+            name=$(basename "$f")
+            cp "$f" "out/${name/#keylatch-desktop/Keylatch}"
+          done
           ls -l out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -337,12 +627,20 @@ jobs:
       contents: read
       id-token: write # keyless OIDC signing via Fulcio
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: desktop-installers-*
           merge-multiple: true
           path: installers/
       - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
       - name: checksum, sign and verify every installer
         env:
           VERSION: ${{ inputs.version }}

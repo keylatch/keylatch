@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/bw"
-	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/kek"
 	kexec "github.com/keylatch/keylatch/internal/exec"
@@ -46,7 +44,7 @@ func checkBackendEnvCredentials(env llmcontext.Lookup) Check {
 		return Status{
 			Name: "backend.env_credentials", Section: "backends", OK: true, Warn: true,
 			Detail: "backends reading credentials from environment variables: " + strings.Join(ids, ", "),
-			Fix:    "Run 'keylatch backend login <id>', set backends.<id>.credential_ref, and remove allow_env_credentials",
+			Fix:    "Run 'keylatch setup vault <id>', set backends.<id>.credential_ref, and remove allow_env_credentials",
 			Tags:   []string{"backend", "credentials"},
 		}
 	}
@@ -69,7 +67,7 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  "no backend configured",
-				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(backend.SupportedManagers(), ", "),
+				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(backend.SelectableManagers(), ", "),
 				Tags:    []string{"backend"},
 			}
 		}
@@ -84,13 +82,13 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend"},
 			}
 		}
-		if canonical == "keychain" && runtime.GOOS != "darwin" {
+		if detail, supported, refused := refusedBackend(canonical); refused {
 			return Status{
 				Name:    "backend.selected",
 				Section: "backends",
 				OK:      false,
-				Detail:  fmt.Sprintf("backend=keychain is macOS-only; current platform=%s/%s", runtime.GOOS, runtime.GOARCH),
-				Fix:     "Use `keylatch config set backend op` (or bw) on this platform.",
+				Detail:  detail,
+				Fix:     "Run `keylatch setup` and pick one of: " + strings.Join(supported, ", "),
 				Tags:    []string{"backend"},
 			}
 		}
@@ -100,65 +98,6 @@ func checkBackendSelected(env llmcontext.Lookup) Check {
 			OK:      true,
 			Detail:  fmt.Sprintf("backend=%s platform_supported=true", canonical),
 			Tags:    []string{"backend"},
-		}
-	}
-}
-
-// checkBackendKeychain checks macOS keychain availability.
-// This check is informational — keychain being absent only fails when it is
-// the selected backend. Otherwise it is always OK (possibly Warn).
-func checkBackendKeychain(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		if runtime.GOOS != "darwin" {
-			return Status{
-				Name:    "backend.keychain",
-				Section: "backends",
-				OK:      true,
-				Detail:  "keychain backend is macOS-only; skipped on this platform",
-				Tags:    []string{"backend", "keychain"},
-			}
-		}
-		p, ok, _ := probe.Find(ctx, "/usr/bin/security")
-		if !ok {
-			// Try by name.
-			p, ok, _ = probe.Find(ctx, "security")
-		}
-		if !ok {
-			// Security binary not present — warn but do not fail overall
-			// unless keychain is the selected backend.
-			return Status{
-				Name:    "backend.keychain",
-				Section: "backends",
-				OK:      true,
-				Warn:    true,
-				Detail:  "security binary not found; macOS Keychain unavailable",
-				Fix:     "macOS Keychain is a system binary and should be present on macOS.",
-				Tags:    []string{"backend", "keychain"},
-			}
-		}
-		keychainDB, kerr := keychain.DefaultDBPath()
-		if kerr != nil {
-			keychainDB = ""
-		} else if _, err := os.Stat(keychainDB); err != nil {
-			keychainDB = ""
-		}
-		if keychainDB != "" {
-			return Status{
-				Name:    "backend.keychain",
-				Section: "backends",
-				OK:      true,
-				Detail:  fmt.Sprintf("security_bin=%s keychain_initialized=true path=%s", p, keychainDB),
-				Tags:    []string{"backend", "keychain"},
-			}
-		}
-		return Status{
-			Name:    "backend.keychain",
-			Section: "backends",
-			OK:      true,
-			Warn:    true,
-			Detail:  fmt.Sprintf("security_bin=%s keychain_initialized=false", p),
-			Fix:     "Run `keylatch keychain-init` to initialise the dedicated keychain.",
-			Tags:    []string{"backend", "keychain"},
 		}
 	}
 }
@@ -307,7 +246,7 @@ func checkBackendOPAuth(env llmcontext.Lookup, probe kexec.Probe, runner kexec.C
 					Section: "backends",
 					OK:      true,
 					Detail:  "no OP_SERVICE_ACCOUNT_TOKEN in this shell; a backend credential is sealed for the gateway unit",
-					Fix:     "Run `keylatch gateway systemd status --check-backend` to verify the sealed credential, with `op whoami` for 1Password (the value is not printed).",
+					Fix:     "Run `keylatch gateway status --check-backend` to verify the sealed credential, with `op whoami` for 1Password (the value is not printed).",
 					Tags:    []string{"backend", "op", "auth"},
 				}
 			}
@@ -389,7 +328,7 @@ func checkBackendBWSession(env llmcontext.Lookup, probe kexec.Probe) Check {
 		// check presence only — never expose BW_SESSION value.
 		sessionSet := env("BW_SESSION") != ""
 
-		// A cached session (from `keylatch bw unlock`) is an equally
+		// A cached session (from `keylatch setup vault bitwarden`) is an equally
 		// valid source of BW_SESSION — checkBackendBWSession must not warn
 		// just because the ambient env var itself is unset. StatSession
 		// reads only the sidecar metadata file, never the token.
@@ -408,7 +347,7 @@ func checkBackendBWSession(env llmcontext.Lookup, probe kexec.Probe) Check {
 				OK:      true,
 				Warn:    true,
 				Detail:  detail,
-				Fix:     "Run `keylatch bw unlock` (or export BW_SESSION yourself — see README §Non-interactive use).",
+				Fix:     "Run `keylatch setup vault bitwarden` (or export BW_SESSION yourself — see README §Non-interactive use).",
 				Tags:    []string{"backend", "bw", "session"},
 			}
 		}
@@ -444,122 +383,6 @@ func checkBackendBWSession(env llmcontext.Lookup, probe kexec.Probe) Check {
 	}
 }
 
-// checkBackendProtonPass checks whether the `pass-cli` (Proton Pass) binary is available.
-// A missing binary is informational only (OK=true) — the backend is optional.
-func checkBackendProtonPass(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		p, ok, err := probe.Find(ctx, "pass-cli")
-		if err != nil {
-			return Status{
-				Name:    "backend.proton-pass.install",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("error probing pass-cli: %v", err),
-				Tags:    []string{"backend", "proton-pass"},
-			}
-		}
-		if !ok {
-			return Status{
-				Name:    "backend.proton-pass.install",
-				Section: "backends",
-				OK:      true,
-				Detail:  "pass-cli not found in PATH; Proton Pass backend unavailable",
-				Fix:     "Install Proton Pass CLI: https://proton.me/pass/download",
-				Tags:    []string{"backend", "proton-pass"},
-			}
-		}
-		return Status{
-			Name:    "backend.proton-pass.install",
-			Section: "backends",
-			OK:      true,
-			Detail:  "pass-cli found: " + p,
-			Tags:    []string{"backend", "proton-pass"},
-		}
-	}
-}
-
-// checkBackendKeeper checks whether the `keeper` or `ksm` binary is available.
-// A missing binary is informational only (OK=true) — the backend is optional.
-func checkBackendKeeper(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		p, ok, err := probe.Find(ctx, "keeper")
-		if err != nil {
-			return Status{
-				Name:    "backend.keeper.install",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("error probing keeper: %v", err),
-				Tags:    []string{"backend", "keeper"},
-			}
-		}
-		if !ok {
-			// Try ksm as fallback.
-			p, ok, err = probe.Find(ctx, "ksm")
-			if err != nil {
-				return Status{
-					Name:    "backend.keeper.install",
-					Section: "backends",
-					OK:      false,
-					Detail:  fmt.Sprintf("error probing ksm: %v", err),
-					Tags:    []string{"backend", "keeper"},
-				}
-			}
-		}
-		if !ok {
-			return Status{
-				Name:    "backend.keeper.install",
-				Section: "backends",
-				OK:      true,
-				Detail:  "keeper/ksm not found in PATH; Keeper backend unavailable",
-				Fix:     "Install Keeper Commander: pip install keepercommander",
-				Tags:    []string{"backend", "keeper"},
-			}
-		}
-		return Status{
-			Name:    "backend.keeper.install",
-			Section: "backends",
-			OK:      true,
-			Detail:  "keeper found: " + p,
-			Tags:    []string{"backend", "keeper"},
-		}
-	}
-}
-
-// checkBackendLastPass checks whether the `lpass` (LastPass) binary is available.
-// A missing binary is informational only (OK=true) — the backend is optional.
-// Note: LastPass has had significant breach history — this is surfaced in the status detail.
-func checkBackendLastPass(probe kexec.Probe) Check {
-	return func(ctx context.Context) Status {
-		p, ok, err := probe.Find(ctx, "lpass")
-		if err != nil {
-			return Status{
-				Name:    "backend.lastpass.install",
-				Section: "backends",
-				OK:      false,
-				Detail:  fmt.Sprintf("error probing lpass: %v", err),
-				Tags:    []string{"backend", "lastpass"},
-			}
-		}
-		if !ok {
-			return Status{
-				Name:    "backend.lastpass.install",
-				Section: "backends",
-				OK:      true,
-				Detail:  "lpass not found in PATH; LastPass backend unavailable. WARNING: LastPass has had significant breach history — consider migrating.",
-				Fix:     "Install: brew install lastpass-cli",
-				Tags:    []string{"backend", "lastpass"},
-			}
-		}
-		return Status{
-			Name:    "backend.lastpass.install",
-			Section: "backends",
-			OK:      true,
-			Detail:  "lpass found: " + p + " — NOTE: LastPass has had significant breach history.",
-			Tags:    []string{"backend", "lastpass"},
-		}
-	}
-}
-
 // checkBackendFile checks that the vault directory is writable.
 func checkBackendFile(env llmcontext.Lookup) Check {
 	return func(_ context.Context) Status {
@@ -572,7 +395,7 @@ func checkBackendFile(env llmcontext.Lookup) Check {
 					Section: "backends",
 					OK:      false,
 					Detail:  fmt.Sprintf("vault_dir=%s not found", vaultDir),
-					Fix:     "Run `keylatch bootstrap` to create the vault directory.",
+					Fix:     "Run `keylatch setup` to create the vault directory.",
 					Tags:    []string{"backend", "file"},
 				}
 			}
@@ -593,13 +416,19 @@ func checkBackendFile(env llmcontext.Lookup) Check {
 				Tags:    []string{"backend", "file"},
 			}
 		}
-		return Status{
+		st := Status{
 			Name:    "backend.file",
 			Section: "backends",
 			OK:      true,
 			Detail:  fmt.Sprintf("vault_dir=%s exists mode=%04o", vaultDir, info.Mode().Perm()),
 			Tags:    []string{"backend", "file"},
 		}
+		if selectedBackend(env) == "file" {
+			st.Warn = true
+			st.Detail += "; not recommended: keylatch holds the secrets"
+			st.Fix = "Keylatch keeps the secrets in its own encrypted files, under a key held in the same OS keyring or a passphrase. See " + fileBackendDoc + " for what that does and does not protect, and how to move to a password manager or the OS keychain."
+		}
+		return st
 	}
 }
 
@@ -628,7 +457,7 @@ func checkPlaintextKEK(env llmcontext.Lookup) Check {
 			st.Detail = fmt.Sprintf("cannot inspect vault identity: %v", err)
 			return st
 		}
-		const migrateFix = "Run `keylatch bootstrap` in a session with an unlocked OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) to move the key there and delete the file."
+		const migrateFix = "Run `keylatch setup` in a session with an unlocked OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) to move the key there and delete the file."
 		switch {
 		case loc == kek.IdentityInKeyring && onDisk:
 			st.OK = false
@@ -643,7 +472,7 @@ func checkPlaintextKEK(env llmcontext.Lookup) Check {
 		case loc == kek.IdentityInFileUnacknowledged:
 			st.OK = false
 			st.Detail = fmt.Sprintf("plaintext KEK on disk: %s; any process running as this user can decrypt the vault offline", vi.Path)
-			st.Fix = migrateFix + " Without a keyring, run `keylatch bootstrap` in a terminal to protect the key with a passphrase."
+			st.Fix = migrateFix + " Without a keyring, run `keylatch setup` in a terminal to protect the key with a passphrase."
 		default:
 			st.Detail = "no vault identity found"
 		}

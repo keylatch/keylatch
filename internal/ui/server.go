@@ -4,16 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/onboardsys"
 	"github.com/keylatch/keylatch/internal/ui/api"
 	"github.com/keylatch/keylatch/internal/ui/csrf"
 	"github.com/keylatch/keylatch/internal/ui/session"
@@ -48,15 +52,8 @@ type ServerOptions struct {
 	// Store is the connection store (optional; nil → empty list in demo/test).
 	Store connections.Store
 
-	// WizardHandlers provides the /v1/ wizard endpoint handlers (optional; nil → stub responses).
+	// WizardHandlers provides the /v1/ wizard endpoint handlers (optional; nil → handlers backed by the provider registry and the server's store).
 	WizardHandlers *api.WizardHandlers
-
-	// ReceiptStore provides the in-memory receipt ring buffer for /v1/receipts (optional; nil → empty).
-	ReceiptStore *api.ReceiptStore
-
-	// IPCSecret is the hex-encoded 32-byte secret used to authenticate POST /v1/receipts
-	// If empty, the no-secret variant is used (test/demo mode only).
-	IPCSecret string
 
 	// SettingsStore holds server-validated settings (optional; nil → one store for the server's lifetime).
 	// approval TTL is server-validated and clamped server-side.
@@ -64,6 +61,28 @@ type ServerOptions struct {
 
 	// ApprovalBroker supplies authenticated per-user approvals; nil selects the local broker.
 	ApprovalBroker api.ApprovalBroker
+
+	// Onboarding does the machine-level work of the first-run wizard; nil selects
+	// one for this machine, built from CLIPath and BrokerPlatform.
+	Onboarding api.OnboardingSystem
+
+	// CLIPath returns the keylatch command line program the wizard installs the
+	// broker and the agent guards with; nil when the app has none.
+	CLIPath func() (string, error)
+
+	// BrokerPlatform is the broker's platform check (brokerd.CheckPlatform); nil
+	// counts as supported.
+	BrokerPlatform func() error
+
+	// Gateway builds the backend, gateway and session-token routes from the
+	// server's environment and connection store; nil leaves them unmounted.
+	Gateway func(env llmcontext.Lookup, store connections.Store) GatewayControl
+}
+
+// GatewayControl serves backend routes (setup scope up) and gateway and token routes (admin scope up), behind the server's session and CSRF checks.
+type GatewayControl interface {
+	BackendHandler() http.Handler
+	GatewayHandler() http.Handler
 }
 
 // Server is the local UI HTTP server.
@@ -73,6 +92,11 @@ type Server struct {
 	mux     *http.ServeMux
 	httpSrv *http.Server
 	Metrics *MetricsCollector
+	guard   *hostGuard
+	// errors holds the last failure a handler reported, for the status API.
+	errors *api.ErrorLog
+	// gatewayRunning reports whether the gateway runs; set once the gateway routes are mounted.
+	gatewayRunning func() bool
 }
 
 // New creates a new UI Server. Returns an error if the bind address is invalid
@@ -121,6 +145,8 @@ func New(opts ServerOptions) (*Server, error) {
 		session: sess,
 		mux:     http.NewServeMux(),
 		Metrics: NewMetricsCollector(),
+		guard:   newHostGuard(opts.Bind),
+		errors:  &api.ErrorLog{},
 	}
 	token.SetMintHook(func() { srv.Metrics.TokenMintsTotal.Add(1) })
 	token.SetRevokeHook(func() { srv.Metrics.TokenRevokesTotal.Add(1) })
@@ -128,7 +154,7 @@ func New(opts ServerOptions) (*Server, error) {
 
 	srv.httpSrv = &http.Server{
 		Addr:              opts.Bind,
-		Handler:           chain(srv.mux, SecurityHeaders, StrictCSP),
+		Handler:           chain(srv.mux, srv.guard.middleware, SecurityHeaders, StrictCSP),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -161,6 +187,15 @@ func (s *Server) ServeWithReady(ctx context.Context, ready func(address string) 
 	ln, err := net.Listen("tcp", s.opts.Bind)
 	if err != nil {
 		return fmt.Errorf("ui: listen on %s: %w", s.opts.Bind, err)
+	}
+	return s.ServeListener(ctx, ln, ready)
+}
+
+// ServeListener is ServeWithReady on a listener the caller already holds, whose
+// address is the server's Bind address. It closes the listener when it returns.
+func (s *Server) ServeListener(ctx context.Context, ln net.Listener, ready func(address string) error) error {
+	if tcp, ok := ln.Addr().(*net.TCPAddr); ok {
+		s.guard.setBoundPort(tcp.Port)
 	}
 	if ready != nil {
 		if err := ready(ln.Addr().String()); err != nil {
@@ -197,21 +232,36 @@ func (s *Server) registerRoutes() {
 	// running version and a fixed "ok" status. Matches the gateway's
 	// /health endpoint contract (no debug info leaked, no values).
 	s.mux.HandleFunc("/health", s.handleHealth)
-	s.mux.Handle("/metrics", s.Metrics)
+	// Metrics carry request and token counts; they need the session like every other data route.
+	s.mux.HandleFunc("/metrics", s.requireSession(s.Metrics.ServeHTTP))
 
-	// Bootstrap exchange: one-time token → HttpOnly cookie + 303 redirect.
+	// Bootstrap exchange: one-time token → HttpOnly cookie, and the session proof in the response body.
 	// rate-limited to 5 failed attempts per IP before 429.
 	s.mux.HandleFunc("/__bootstrap", withBootstrapRateLimit(defaultRateLimiter, s.handleBootstrap))
+	s.mux.HandleFunc("/__bootstrap.js", s.handleBootstrapScript)
 
 	// CSRF token endpoint (GET): issues a fresh CSRF token cookie.
 	// rate-limited alongside bootstrap to prevent token enumeration.
 	s.mux.HandleFunc("/api/csrf", withBootstrapRateLimit(defaultRateLimiter, s.handleCSRF))
 
-	// Status endpoint (always available, even in LLM scope).
+	// Status endpoint (always available, even in LLM scope). From setup scope up it
+	// also reports the broker, the gateway and the last error, which the tray shows.
 	statusHandler := &api.StatusHandler{
 		Scope: s.opts.Scope.String(),
 		Demo:  s.opts.Demo,
 		Env:   s.opts.Env,
+	}
+	var onboardingSystem api.OnboardingSystem
+	if s.opts.Scope > ScopeStatusOnly && !s.opts.Demo {
+		onboardingSystem = s.opts.Onboarding
+		if onboardingSystem == nil {
+			onboardingSystem = onboardsys.New(s.opts.Env, s.opts.CLIPath, s.opts.BrokerPlatform)
+		}
+		statusHandler.Errors = s.errors
+		statusHandler.Broker = func() api.BrokerStatus {
+			return api.BrokerStatus{Installed: onboardingSystem.BrokerInstalled(), Available: onboardingSystem.BrokerPlatformError() == nil}
+		}
+		statusHandler.Gateway = func() bool { return s.gatewayRunning != nil && s.gatewayRunning() }
 	}
 	s.mux.HandleFunc("/api/status", s.requireSession(statusHandler.ServeHTTP))
 
@@ -252,36 +302,18 @@ func (s *Server) registerRoutes() {
 		// Accessible as GET /api/doctor?connection=<provider>&json=true
 		s.mux.HandleFunc("/api/doctor", s.requireSession((&api.DoctorHandler{}).ServeHTTP))
 
-		// Runtime test and doctor (CSRF-protected for POST, session required).
-		runtimeTestHandler := &api.RuntimeTestHandler{Store: s.opts.Store}
+		// Runtime doctor (session required). POST /api/connections/{name}/test is
+		// served by connectionDetailHandler through its RuntimeTester.
 		s.mux.HandleFunc("/api/runtime/doctor/", s.requireSession((&api.DoctorHandler{}).ServeHTTP))
-
-		// Connections test endpoint lives under /api/connections/{name}/test — handled by the
-		// connectionDetail prefix, but we register an explicit sub-path for the runtime test handler.
-		// Note: the mux uses longest-match; "/api/connections/" catches all sub-paths, so we
-		// register the test handler as a suffix inside connectionDetail via its own path match.
-		// For direct test access, also register under /api/connections/ (handled by connectionDetailHandler).
-		_ = runtimeTestHandler // registered via connectionDetailHandler path prefix above
 
 		// Approvals (read + write).
 		approvalBroker := s.opts.ApprovalBroker
 		if approvalBroker == nil && !s.opts.Demo {
 			approvalBroker = &localApprovalBroker{env: s.opts.Env}
 		}
-		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+		approvalsHandler := &api.ApprovalsHandler{Broker: approvalBroker, CanDecide: ScopeFilter(s.opts.Scope, ScopeAdmin), Errors: s.errors}
 		s.mux.HandleFunc("/api/approvals", s.requireSession(approvalsHandler.ServeHTTP))
 		s.mux.HandleFunc("/api/approvals/", s.requireSession(csrf.Middleware(approvalsHandler).ServeHTTP))
-
-		// Audit summary (read-only).
-		auditHandler := &api.AuditHandler{Logger: s.opts.AuditLogger}
-		s.mux.HandleFunc("/api/audit/", s.requireSession(auditHandler.ServeHTTP))
-
-		// Agent snippet and setup.
-		agentHandler := &api.AgentHandler{
-			Store: s.opts.Store,
-			Env:   s.opts.Env,
-		}
-		s.mux.HandleFunc("/api/agent/", s.requireSession(csrf.Middleware(agentHandler).ServeHTTP))
 
 		// ── /v1/ versioned routes ────────────────────────────────────────────
 		// Aliases for existing endpoints.
@@ -292,7 +324,7 @@ func (s *Server) registerRoutes() {
 		// Experimental feature flag endpoint — value-free, reads env var only.
 		s.mux.HandleFunc("/v1/config/experimental", s.handleExperimental)
 
-		// New wizard and readiness endpoints (T02).
+		// New wizard and readiness endpoints.
 		wizardHandlers := s.opts.WizardHandlers
 		if wizardHandlers == nil {
 			wizardHandlers = &api.WizardHandlers{}
@@ -302,33 +334,21 @@ func (s *Server) registerRoutes() {
 		if wizardHandlers.Store == nil && s.opts.Store != nil {
 			wizardHandlers.Store = s.opts.Store
 		}
-		receiptStore := s.opts.ReceiptStore
-		if receiptStore == nil {
-			receiptStore = api.NewReceiptStore(100)
-		}
 		s.mux.HandleFunc("/v1/bootstrap", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.BootstrapHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/backends", s.requireSession(wizardHandlers.BackendsHandler))
 		s.mux.HandleFunc("/v1/providers", s.requireSession(wizardHandlers.ProvidersHandler))
 		s.mux.HandleFunc("/v1/providers/", s.requireSession(wizardHandlers.ProviderDetailHandler))
 		s.mux.HandleFunc("/v1/connect", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.ConnectHandler)).ServeHTTP))
+
+		// First-run onboarding: session required, CSRF on every write.
+		if !s.opts.Demo {
+			onboarding := &api.OnboardingHandlers{System: onboardingSystem, Wizard: wizardHandlers, GOOS: runtime.GOOS, Errors: s.errors, CanInstall: ScopeFilter(s.opts.Scope, ScopeAdmin)}
+			onboardingRoutes := s.requireSession(api.OnboardingCSRF(onboarding).ServeHTTP)
+			s.mux.HandleFunc("/api/onboarding", onboardingRoutes)
+			s.mux.HandleFunc("/api/onboarding/", onboardingRoutes)
+		}
 		s.mux.HandleFunc("/v1/agent/setup", s.requireSession(csrf.Middleware(http.HandlerFunc(wizardHandlers.AgentSetupHandler)).ServeHTTP))
 		s.mux.HandleFunc("/v1/health/readiness", s.requireSession(wizardHandlers.ReadinessHandler))
-		// /v1/receipts: GET → ring-buffer list; POST → CLI→keylatchd IPC bridge.
-		// POST is loopback-only by virtue of the server binding to 127.0.0.1:7890.
-		receiptsGetHandler := api.NewReceiptsHandler(receiptStore)
-		receiptsPushHandler := api.NewPushReceiptsHandlerWithSecret(receiptStore, s.opts.IPCSecret)
-		s.mux.HandleFunc("/v1/receipts", func(w http.ResponseWriter, r *http.Request) {
-			switch r.Method {
-			case http.MethodGet:
-				s.requireSession(receiptsGetHandler.ServeHTTP)(w, r)
-			case http.MethodPost:
-				receiptsPushHandler.ServeHTTP(w, r)
-			default:
-				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			}
-		})
-		s.mux.HandleFunc("/v1/receipts/stream", s.requireSession(api.NewReceiptsStreamHandler(receiptStore).ServeHTTP))
-
 		// /v1/approvals — reuse the existing approvalsHandler logic via a path-rewriting wrapper.
 		// ApprovalsHandler dispatches on the /api/approvals prefix; rewrite /v1/ → /api/ before delegating.
 		v1ApprovalsHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -342,24 +362,57 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("/v1/approvals", s.requireSession(v1ApprovalsHandler))
 		s.mux.HandleFunc("/v1/approvals/", s.requireSession(csrf.Middleware(v1ApprovalsHandler).ServeHTTP))
 
-		// SPA fallback: everything else serves the embedded SPA.
-		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
-	} else {
-		// In LLM/status-only scope: all /api/* paths return 404 explicitly
-		// (security invariant: no route information leaks to LLM sessions).
-		s.mux.HandleFunc("/api/", http.NotFound)
-		// SPA fallback for non-API routes.
-		s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
+		s.registerGatewayRoutes()
+	}
+
+	// An /api/ or /v1/ path that no route above serves is an unknown API route,
+	// not a page, at every scope (and no route information leaks to an LLM
+	// session). The SPA fallback must never answer for them.
+	s.mux.HandleFunc("/api/", http.NotFound)
+	s.mux.HandleFunc("/v1/", http.NotFound)
+
+	// SPA fallback: everything else serves the browser UI.
+	s.mux.HandleFunc("/", NewSPAFileServer().ServeHTTP)
+}
+
+// registerGatewayRoutes mounts the backend routes for setup sessions and the
+// gateway and token routes for sessions that may administer.
+func (s *Server) registerGatewayRoutes() {
+	if s.opts.Gateway == nil || s.opts.Demo {
+		return
+	}
+	svc := s.opts.Gateway(s.opts.Env, s.opts.Store)
+	if r, ok := svc.(interface{ Running() bool }); ok {
+		s.gatewayRunning = r.Running
+	}
+	guard := func(h http.Handler) http.HandlerFunc { return s.requireSession(csrf.Middleware(h).ServeHTTP) }
+	backendRoutes := guard(svc.BackendHandler())
+	s.mux.HandleFunc("/api/backend", backendRoutes)
+	s.mux.HandleFunc("/api/backend/", backendRoutes)
+	if ScopeFilter(s.opts.Scope, ScopeAdmin) {
+		gatewayRoutes := guard(requireMinting(s.opts.Scope, svc.GatewayHandler()))
+		s.mux.HandleFunc("/api/gateway", gatewayRoutes)
+		s.mux.HandleFunc("/api/gateway/", gatewayRoutes)
 	}
 }
 
-// handleBootstrap exchanges the one-time bootstrap token for a session cookie.
-// after the 303 redirect the token is consumed and never appears in
-// any subsequent URL.
+// requireMinting answers 404 to token issue unless the session was opened with token-minting scope.
+func requireMinting(scope UISessionScope, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/api/gateway/tokens" && !ScopeFilter(scope, ScopeTokenMinting) {
+			http.NotFound(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// handleBootstrap exchanges the one-time bootstrap token for a session cookie
+// and the session proof. The token is consumed and never appears in any later URL.
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
-	var cookieVal string
+	var creds session.Credentials
 	var err error
 	switch r.Method {
 	case http.MethodGet:
@@ -368,7 +421,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "<!doctype html><html><head><title>Keylatch</title></head><body><p>Connecting to Keylatch…</p></body></html>")
 			return
 		}
-		cookieVal, err = s.session.ConsumeBootstrap(r.URL.Query().Get("b"), r.URL.Query().Get("mac"))
+		creds, err = s.session.ConsumeBootstrap(r.URL.Query().Get("b"), r.URL.Query().Get("mac"))
 	case http.MethodPost:
 		var body struct {
 			Token string `json:"token"`
@@ -384,7 +437,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid bootstrap request", http.StatusBadRequest)
 			return
 		}
-		cookieVal, err = s.session.ConsumeDesktopBootstrap(body.Token)
+		creds, err = s.session.ConsumeDesktopBootstrap(body.Token)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -395,7 +448,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Issue session cookie.
-	s.session.SetCookie(w, r, cookieVal)
+	s.session.SetCookie(w, r, creds.Cookie)
 
 	// Issue CSRF token cookie.
 	csrfToken, err := csrf.IssueToken()
@@ -404,13 +457,49 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	csrf.SetCookie(w, r, csrfToken)
+
+	// The proof goes only into this response body. The page keeps it in
+	// sessionStorage, so it never rides in a cookie, a URL or a referrer.
 	if r.Method == http.MethodPost {
-		w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"proof": creds.Proof})
 		return
 	}
+	// The page stores the proof and replaces itself with /, so the consumed
+	// bootstrap URL leaves the history and the token appears in no later URL.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><meta name="keylatch-proof" content="`+
+		html.EscapeString(creds.Proof)+`"><title>Keylatch</title><script src="/__bootstrap.js"></script></head>`+
+		`<body><p>Connecting to Keylatch…</p></body></html>`)
+}
 
-	// 303 redirect to / — token no longer in any URL.
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+// bootstrapScript moves the proof from the bootstrap page into sessionStorage,
+// then opens the app. It is a file rather than inline script so the strict CSP holds.
+const bootstrapScript = `(function () {
+  var meta = document.querySelector('meta[name="keylatch-proof"]');
+  if (!meta || !meta.content) return;
+  try {
+    sessionStorage.setItem('keylatch.proof', meta.content);
+  } catch (e) {
+    document.addEventListener('DOMContentLoaded', function () {
+      document.body.textContent = 'This browser does not allow Keylatch to keep its session. Allow site storage for this address, then run keylatch ui again.';
+    });
+    return;
+  } finally {
+    meta.parentNode.removeChild(meta);
+  }
+  window.location.replace('/');
+})();
+`
+
+// handleBootstrapScript serves bootstrapScript. It carries no secret.
+func (s *Server) handleBootstrapScript(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	_, _ = io.WriteString(w, bootstrapScript)
 }
 
 // handleCSRF issues a new CSRF token.
@@ -429,13 +518,19 @@ func (s *Server) handleCSRF(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"csrf": token})
 }
 
-// requireSession wraps a handler to enforce session cookie validation.
+// maxRequestBody bounds every request body a signed-in route reads. Handlers
+// that expect a small body set a tighter limit of their own.
+const maxRequestBody = 1 << 20
+
+// requireSession wraps a handler to enforce the session cookie and proof, and
+// bounds the request body it may read.
 func (s *Server) requireSession(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := s.session.ValidateRequest(r); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		h(w, r)
 	}
 }

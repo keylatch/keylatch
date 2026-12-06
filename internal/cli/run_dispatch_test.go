@@ -17,7 +17,7 @@ func TestNewGatewayDriversReturnsOnlyGatewayDrivers(t *testing.T) {
 	}
 	env := func(k string) string { return vars[k] }
 
-	drivers, err := newGatewayDrivers(env, "")
+	drivers, err := newGatewayDrivers(env, "", nil)
 	require.NoError(t, err)
 
 	keys := make([]string, 0, len(drivers))
@@ -25,7 +25,7 @@ func TestNewGatewayDriversReturnsOnlyGatewayDrivers(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	assert.Equal(t, []string{"gateway_sdk", "gateway_typed"}, keys)
+	assert.Equal(t, []string{"gateway"}, keys)
 }
 
 func TestNewGatewayDriversRejectsInvalidGatewayAddr(t *testing.T) {
@@ -35,6 +35,6 @@ func TestNewGatewayDriversRejectsInvalidGatewayAddr(t *testing.T) {
 		}
 		return ""
 	}
-	_, err := newGatewayDrivers(env, "")
+	_, err := newGatewayDrivers(env, "", nil)
 	assert.Error(t, err)
 }

@@ -3,6 +3,10 @@ package control
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,12 +14,14 @@ import (
 	"os"
 	"os/user"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/version"
 )
 
 // LocalEnv set to 1 makes the CLI act on local state instead of asking the
@@ -80,7 +86,7 @@ func newClient(lookup llmcontext.Lookup, signals []string, ticket string) (*Clie
 	conn, err := c.dial()
 	if err != nil {
 		if c.broker && errors.Is(err, ErrNoDaemon) {
-			return nil, ErrBrokerUnreachable
+			return nil, fmt.Errorf("%w (%w)", ErrBrokerUnreachable, err)
 		}
 		return nil, err
 	}
@@ -163,6 +169,7 @@ func (c *Client) CallContext(ctx context.Context, req brokerapi.Request) (broker
 	if req.Ticket == "" {
 		req.Ticket = c.ticket
 	}
+	req.Proto, req.ClientVersion = brokerapi.ProtocolVersion, version.Version
 	conn, err := c.dial()
 	if err != nil {
 		return brokerapi.Response{}, err
@@ -183,10 +190,14 @@ func (c *Client) CallContext(ctx context.Context, req brokerapi.Request) (broker
 		}
 		return brokerapi.Response{}, err
 	}
+	if err := c.skewErr(resp.Code, resp.Error, resp.Skew); err != nil {
+		return resp, err
+	}
 	return resp, nil
 }
 
 func (c *Client) stamp(req Request) Request {
+	stampVersion(&req)
 	req.Signals, req.Ticket = c.signals, c.ticket
 	if req.RunID == "" {
 		req.RunID = c.runID
@@ -195,11 +206,22 @@ func (c *Client) stamp(req Request) Request {
 }
 
 func (c *Client) roundTrip(req Request) (Response, error) {
+	return c.roundTripContext(context.Background(), req)
+}
+
+// roundTripContext closes the connection when ctx ends, so a daemon that does
+// not answer cannot block the caller past it.
+func (c *Client) roundTripContext(ctx context.Context, req Request) (Response, error) {
+	if err := ctx.Err(); err != nil {
+		return Response{}, err
+	}
 	conn, err := c.dial()
 	if err != nil {
 		return Response{}, err
 	}
 	defer func() { _ = conn.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if err := writeFrame(conn, c.stamp(req)); err != nil {
 		return Response{}, err
 	}
@@ -207,8 +229,32 @@ func (c *Client) roundTrip(req Request) (Response, error) {
 	if err := readFrame(bufio.NewReader(conn), &resp, maxResponse); err != nil {
 		return Response{}, err
 	}
+	if err := c.checkReply(resp); err != nil {
+		return resp, err
+	}
 	return resp, nil
 }
+
+// Ping makes one round trip to the daemon. Any reply, a version refusal
+// included, shows that a daemon is serving; only a connection that fails or
+// gets no reply is an error. A socket that is bound but not yet served, or
+// whose daemon died after binding, does not answer.
+func (c *Client) Ping() error {
+	conn, err := c.dial()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(pingTimeout))
+	if err := writeFrame(conn, c.stamp(Request{Op: pingOp})); err != nil {
+		return err
+	}
+	var resp Response
+	return readFrame(bufio.NewReader(conn), &resp, maxResponse)
+}
+
+// pingTimeout bounds the wait for a daemon's reply to Ping.
+const pingTimeout = 3 * time.Second
 
 // RunSession asks the daemon for a scoped session.
 func (c *Client) RunSession(rr RunRequest) (Response, error) {
@@ -233,6 +279,88 @@ func (c *Client) EndSession(id string) error {
 	return err
 }
 
+// ErrSessionEnded is returned by RenewSession for a session the daemon no
+// longer has: it ended, was suspended or ran past its lease.
+var ErrSessionEnded = errors.New("control: the session has ended")
+
+// renewTimeout bounds one renewal round trip, so a daemon that stops answering
+// cannot hold up the renewals after it.
+func renewTimeout(every time.Duration) time.Duration {
+	return min(max(every/2, time.Second), 30*time.Second)
+}
+
+// RenewSession extends the lease of a placeholder or adapter session and tells
+// the daemon the run set with SetRun is alive. The lease key comes from the
+// session response; the session id alone cannot renew.
+func (c *Client) RenewSession(id, leaseKey string) error {
+	return c.renewSession(context.Background(), id, leaseKey)
+}
+
+func (c *Client) renewSession(ctx context.Context, id, leaseKey string) error {
+	resp, err := c.roundTripContext(ctx, Request{Op: OpRenewSession, Proxy: id, LeaseKey: leaseKey})
+	if err != nil {
+		return err
+	}
+	switch {
+	case resp.OK:
+		return nil
+	case resp.Code == CodeNotFound:
+		return ErrSessionEnded
+	}
+	return fmt.Errorf("control: renew session: %s", resp.Error)
+}
+
+// KeepLeased renews the session every third of its lease until stop is called,
+// so a child that outlives one lease keeps its session. A failed renewal does
+// not end the child: transient errors are retried at the next tick, and
+// lost is called once, when the daemon reports that the session is gone. A
+// zero lease renews nothing. Each renewal gives up after a fraction of the
+// interval, and stop abandons one in flight.
+func (c *Client) KeepLeased(id, leaseKey string, lease time.Duration, lost func()) (stop func()) {
+	return keepLeased(func(ctx context.Context) error { return c.renewSession(ctx, id, leaseKey) }, lease, lost)
+}
+
+func keepLeased(renew func(context.Context) error, lease time.Duration, lost func()) (stop func()) {
+	every := lease / 3
+	if every <= 0 {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			rctx, rcancel := context.WithTimeout(ctx, renewTimeout(every))
+			err := renew(rctx)
+			rcancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if errors.Is(err, ErrSessionEnded) {
+				if lost != nil {
+					lost()
+				}
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(cancel)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
 // Credential asks the daemon for the placeholder a git credential helper
 // returns for a host. A nil result means the daemon has none to offer.
 func (c *Client) Credential(session string, req CredentialRequest) (*Credential, error) {
@@ -246,30 +374,77 @@ func (c *Client) Credential(session string, req CredentialRequest) (*Credential,
 // Socket is the control socket path the client talks to.
 func (c *Client) Socket() string { return c.socket }
 
-// Key asks the daemon to perform a key operation.
-func (c *Client) Key(kr KeyRequest) (Response, error) {
-	return c.roundTrip(Request{Op: OpKey, Key: &kr})
-}
-
-// KeyPolicy lists or edits the key operation allowlist.
-func (c *Client) KeyPolicy(kp KeyPolicyRequest) (Response, error) {
-	return c.roundTrip(Request{Op: OpKeyPolicy, KeyPolicy: &kp})
-}
-
 // Forward listens on a loopback port in the caller's own network namespace and
 // relays each connection to the gateway through the daemon. The returned
 // address is where a sandboxed child reaches the gateway.
 func (c *Client) Forward() (addr string, stop func(), err error) {
-	return c.forward(Request{Op: OpGateway})
+	return c.forward(Request{Op: OpGateway}, "")
 }
 
 // ForwardProxy is Forward for a placeholder session: each connection becomes a
 // client connection of the session's proxy.
 func (c *Client) ForwardProxy(id string) (addr string, stop func(), err error) {
-	return c.forward(Request{Op: OpProxy, Proxy: id})
+	return c.forward(Request{Op: OpProxy, Proxy: id}, "")
 }
 
-func (c *Client) forward(req Request) (addr string, stop func(), err error) {
+// ProxyUser is the user name of the credentials a run's HTTP proxy asks for.
+const ProxyUser = "keylatch"
+
+// ForwardHTTPProxy is ForwardProxy for a session the child reaches through
+// HTTPS_PROXY. The listener serves a connection only when its first request
+// carries the returned credentials as Proxy-Authorization, so another process
+// that finds the loopback port cannot ride the session. The credentials are
+// random per call; put them in the proxy URL the child receives and nowhere
+// else.
+func (c *Client) ForwardHTTPProxy(id string) (addr, userinfo string, stop func(), err error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", "", nil, fmt.Errorf("control: forwarder: %w", err)
+	}
+	nonce := hex.EncodeToString(raw[:])
+	addr, stop, err = c.forward(Request{Op: OpProxy, Proxy: id}, nonce)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return addr, ProxyUser + ":" + nonce, stop, nil
+}
+
+const maxProxyHead = 16 << 10
+
+// authorizeProxy reads the first request head from a proxy client and checks
+// its Proxy-Authorization against nonce. It returns the head without that
+// header and whatever followed it, to forward to the daemon, or answers 407
+// and reports false.
+func authorizeProxy(local net.Conn, nonce string) ([]byte, bool) {
+	_ = local.SetReadDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = local.SetReadDeadline(time.Time{}) }()
+	r := bufio.NewReaderSize(local, maxProxyHead)
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(ProxyUser+":"+nonce))
+	var head []byte
+	authorized := false
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil || len(head)+len(line) > maxProxyHead {
+			break
+		}
+		if name, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "Proxy-Authorization") {
+			authorized = subtle.ConstantTimeCompare([]byte(strings.TrimSpace(value)), []byte(want)) == 1
+			continue
+		}
+		head = append(head, line...)
+		if line == "\r\n" || line == "\n" {
+			if authorized {
+				rest, _ := r.Peek(r.Buffered())
+				return append(head, rest...), true
+			}
+			break
+		}
+	}
+	_, _ = io.WriteString(local, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"keylatch\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	return nil, false
+}
+
+func (c *Client) forward(req Request, nonce string) (addr string, stop func(), err error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", nil, fmt.Errorf("control: forwarder: %w", err)
@@ -303,7 +478,14 @@ func (c *Client) forward(req Request) (addr string, stop func(), err error) {
 					mu.Unlock()
 					_ = conn.Close()
 				}()
-				c.relay(conn, req)
+				var first []byte
+				if nonce != "" {
+					var ok bool
+					if first, ok = authorizeProxy(conn, nonce); !ok {
+						return
+					}
+				}
+				c.relay(conn, req, first)
 			}()
 		}
 	}()
@@ -319,7 +501,7 @@ func (c *Client) forward(req Request) (addr string, stop func(), err error) {
 	}, nil
 }
 
-func (c *Client) relay(local net.Conn, req Request) {
+func (c *Client) relay(local net.Conn, req Request, first []byte) {
 	up, err := c.dial()
 	if err != nil {
 		return
@@ -330,8 +512,20 @@ func (c *Client) relay(local net.Conn, req Request) {
 	}
 	r := bufio.NewReader(up)
 	var ack Response
-	if err := readFrame(r, &ack, maxFrame); err != nil || !ack.OK {
+	if err := readFrame(r, &ack, maxFrame); err != nil {
 		return
+	}
+	if err := c.checkReply(ack); err != nil {
+		fmt.Fprintln(os.Stderr, "keylatch:", err)
+		return
+	}
+	if !ack.OK {
+		return
+	}
+	if len(first) > 0 {
+		if _, err := up.Write(first); err != nil {
+			return
+		}
 	}
 	done := make(chan struct{}, 2)
 	go func() {

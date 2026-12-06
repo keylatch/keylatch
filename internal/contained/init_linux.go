@@ -26,9 +26,8 @@ const (
 	// configFD is the inherited pipe that carries the initConfig.
 	configFD = 3
 
-	exitSetupFailed = 125
-	exitExecFailed  = 126
-	exitNotFound    = 127
+	exitExecFailed = 126
+	exitNotFound   = 127
 )
 
 // initConfig is what the launcher sends the helper over the pipe.
@@ -46,6 +45,10 @@ func MaybeRun() bool {
 	switch filepath.Base(os.Args[0]) {
 	case InitArg0:
 		os.Exit(runInit(hostInit(), os.Stderr))
+	case HelperArg0:
+		os.Exit(RunHelper(os.Stderr))
+	case LaunchArg0:
+		os.Exit(runLauncher(os.Stderr))
 	case StageArg0:
 		os.Exit(runStage(hostRestrictor{}, os.Stderr))
 	}
@@ -84,6 +87,9 @@ func runInit(d initDeps, stderr io.Writer) int {
 	}
 	defer clear(raw)
 	d.hide()
+	if cfg.Spec.EgressFD != 0 {
+		d.dial = factoryDialer(cfg.Spec.EgressFD)
+	}
 
 	if err := setupRoot(d.sys, cfg.Spec, cfg.Helper); err != nil {
 		return fail("set up the root", err)

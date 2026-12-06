@@ -13,15 +13,11 @@ import (
 // safeVerbs are top-level subcommands that start no child process chosen by
 // their arguments. `doctor` runs fixed probes such as `<bin> --version`, which
 // the caller cannot redirect. Every other verb is treated as able to run
-// arbitrary commands, since `run` and `launch` execute their argv outside the
+// arbitrary commands, since `run` executes its argv outside the
 // sandbox when excluded.
 var safeVerbs = map[string]bool{
-	"actors": true, "approve": true, "audit": true, "call": true, "check-expiry": true,
-	"completion": true, "config": true, "connections": true, "deny": true,
-	"describe": true, "doctor": true, "env": true, "grant": true, "health": true,
-	"help-topic": true, "list": true, "mint": true, "modes": true, "paths": true,
-	"policy": true, "recipes": true, "registry": true, "scope": true, "security": true,
-	"status": true, "validate": true, "version": true, "versions": true,
+	"audit": true, "config": true, "connection": true, "doctor": true, "health": true,
+	"help": true, "policy": true,
 }
 
 // SafeVerbs lists the subcommands the matcher treats as not spawning children.

@@ -8,11 +8,14 @@ import {
   Bot,
   Settings,
   Activity,
+  Server,
+  KeyRound,
   Menu,
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { DEV_MOCK } from '@/lib/api'
+import { scopeAtLeast } from '@/lib/scope'
 import { Badge } from '@/components/ui/badge'
 import { KeylatchLogo } from './KeylatchLogo'
 import { useSaveStatus } from '@/stores/saveStatus'
@@ -22,33 +25,40 @@ interface NavItemDef {
   label: string
   icon: React.ElementType
   end?: boolean
+  /** Lowest session scope whose server mounts the routes this page needs. */
+  need: string
+  /** The page needs the gateway routes, which a demo server does not mount. */
+  gateway?: boolean
 }
 
 const NAV_GROUPS: { label: string; items: NavItemDef[] }[] = [
   {
     label: 'Overview',
     items: [
-      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-      { to: '/connections', label: 'Connections', icon: Plug },
-      { to: '/approvals', label: 'Approvals', icon: InboxIcon },
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, need: 'setup' },
+      { to: '/connections', label: 'Connections', icon: Plug, need: 'setup' },
+      { to: '/approvals', label: 'Approvals', icon: InboxIcon, need: 'setup' },
     ],
   },
   {
     label: 'Configure',
     items: [
-      { to: '/agent', label: 'Agent Setup', icon: Bot },
-      { to: '/settings', label: 'Settings', icon: Settings },
-      { to: '/diagnostics', label: 'Diagnostics', icon: Activity },
+      { to: '/gateway', label: 'Gateway', icon: Server, need: 'admin', gateway: true },
+      { to: '/tokens', label: 'Tokens', icon: KeyRound, need: 'admin', gateway: true },
+      { to: '/agent', label: 'Agent Setup', icon: Bot, need: 'setup' },
+      { to: '/settings', label: 'Settings', icon: Settings, need: 'setup' },
+      { to: '/diagnostics', label: 'Diagnostics', icon: Activity, need: 'setup' },
     ],
   },
 ]
 
-function NavItem({ to, label, icon: Icon, end }: NavItemDef) {
+function NavItem({ to, label, icon: Icon, end, onNavigate }: NavItemDef & { onNavigate?: () => void }) {
   return (
     <li>
       <NavLink
         to={to}
         end={end}
+        onClick={onNavigate}
         className={({ isActive }) =>
           cn(
             'flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors',
@@ -65,18 +75,32 @@ function NavItem({ to, label, icon: Icon, end }: NavItemDef) {
   )
 }
 
-function SidebarNav() {
+function SidebarNav({
+  scope,
+  demo,
+  label = 'Main navigation',
+  onNavigate,
+}: {
+  scope: string
+  demo: boolean
+  label?: string
+  onNavigate?: () => void
+}) {
+  const groups = NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => scopeAtLeast(scope, i.need) && !(demo && i.gateway)),
+  })).filter((g) => g.items.length > 0)
   return (
-    <nav className="flex-1 overflow-y-auto py-4" aria-label="Main navigation">
+    <nav className="flex-1 overflow-y-auto py-4" aria-label={label}>
       <div className="space-y-6 px-3">
-        {NAV_GROUPS.map((group) => (
+        {groups.map((group) => (
           <div key={group.label}>
             <p className="mb-1 px-3 text-xs font-semibold text-muted-foreground">
               {group.label}
             </p>
             <ul className="space-y-1">
               {group.items.map((item) => (
-                <NavItem key={item.to} {...item} />
+                <NavItem key={item.to} {...item} onNavigate={onNavigate} />
               ))}
             </ul>
           </div>
@@ -106,7 +130,7 @@ function SaveIndicator() {
         </span>
       )}
       {phase === 'saved' && (
-        <span className="text-emerald-600 text-xs flex items-center gap-1.5">
+        <span className="text-emerald-700 dark:text-emerald-400 text-xs flex items-center gap-1.5">
           <svg
             aria-hidden="true"
             width="16"
@@ -147,12 +171,16 @@ function SaveIndicator() {
 
 interface AppShellProps {
   children: ReactNode
-  isDemo?: boolean
+  /** Session scope from /api/status; a status-only session gets a banner and no page links. */
+  scope?: string
+  /** True on a demo server: shows its banner and hides the pages that need gateway routes. */
+  demo?: boolean
 }
 
-export function AppShell({ children, isDemo = false }: AppShellProps) {
+export function AppShell({ children, scope = 'admin', demo = false }: AppShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const drawerRef = useRef<HTMLDivElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!drawerOpen) return
@@ -174,16 +202,26 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
       }
     }
     document.addEventListener('keydown', trap)
-    return () => document.removeEventListener('keydown', trap)
+    return () => {
+      document.removeEventListener('keydown', trap)
+      // The drawer is leaving the page: give focus back to the button that opened it.
+      menuButtonRef.current?.focus()
+    }
   }, [drawerOpen])
 
   return (
     <>
       <a href="#main-content" className="skip-link">Skip to main content</a>
 
-      {isDemo && (
+      {demo && (
         <div role="alert" aria-live="polite" className="demo-banner">
           Demo mode — no real credentials are stored
+        </div>
+      )}
+
+      {scope === 'status-only' && (
+        <div role="status" className="demo-banner">
+          Status-only session — this view is read-only, and settings and credentials are not available here.
         </div>
       )}
 
@@ -196,6 +234,7 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
         >
           {/* Hamburger — mobile only */}
           <button
+            ref={menuButtonRef}
             type="button"
             className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 md:hidden"
             aria-label="Open navigation menu"
@@ -216,7 +255,7 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
         <div className="flex flex-1 overflow-hidden">
           {/* Sidebar — desktop only */}
           <aside className="hidden md:flex w-60 shrink-0 flex-col border-r border-border bg-background overflow-y-auto">
-            <SidebarNav />
+            <SidebarNav scope={scope} demo={demo} />
           </aside>
 
           {/* Main content */}
@@ -238,13 +277,10 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
         />
       )}
 
-      {/* Mobile drawer */}
-      <div
+      {/* Mobile drawer: not in the page while closed, so its links cannot be tabbed to off screen */}
+      {drawerOpen && <div
         ref={drawerRef}
-        className={cn(
-          'fixed inset-y-0 left-0 z-50 w-60 transition-transform duration-200 md:hidden',
-          drawerOpen ? 'translate-x-0' : '-translate-x-full',
-        )}
+        className="fixed inset-y-0 left-0 z-50 w-60 md:hidden"
         role="dialog"
         aria-modal="true"
         aria-label="Navigation menu"
@@ -262,9 +298,9 @@ export function AppShell({ children, isDemo = false }: AppShellProps) {
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
-          <SidebarNav />
+          <SidebarNav scope={scope} demo={demo} label="Menu links" onNavigate={() => setDrawerOpen(false)} />
         </div>
-      </div>
+      </div>}
     </>
   )
 }

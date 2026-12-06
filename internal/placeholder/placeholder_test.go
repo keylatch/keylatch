@@ -46,6 +46,16 @@ func (m *memAudit) Emit(_ context.Context, e audit.Event) error {
 	return nil
 }
 
+// Ready is what a logger in its failed state answers.
+func (m *memAudit) Ready() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return audit.ErrUnavailable
+	}
+	return nil
+}
+
 func (m *memAudit) actions(a audit.Action) []audit.Event {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -102,7 +112,7 @@ func (u *upstreamFake) requests() []seen {
 	return append([]seen(nil), u.reqs...)
 }
 
-func selfSigned(t *testing.T, names ...string) tls.Certificate {
+func selfSigned(t testing.TB, names ...string) tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -126,7 +136,7 @@ func selfSigned(t *testing.T, names ...string) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
-func newUpstream(t *testing.T) *upstreamFake {
+func newUpstream(t testing.TB) *upstreamFake {
 	t.Helper()
 	u := &upstreamFake{}
 	cert := selfSigned(t, "api.stripe.com", "files.stripe.com", "other.stripe.com", "api.github.com", "github.com", "registry.npmjs.org", "upload.pypi.org", "crates.io", "index.crates.io")
@@ -167,7 +177,7 @@ func stripeTemplate() registry.ConnectionTemplate {
 }
 
 type harness struct {
-	t     *testing.T
+	t     testing.TB
 	mgr   *Manager
 	sess  *Session
 	up    *upstreamFake
@@ -178,7 +188,7 @@ type harness struct {
 
 type option func(*Config, *OpenRequest)
 
-func newHarness(t *testing.T, opts ...option) *harness {
+func newHarness(t testing.TB, opts ...option) *harness {
 	t.Helper()
 	h := &harness{t: t, up: newUpstream(t), audit: &memAudit{}, res: &staticResolver{vals: map[string]string{"secret_key": realSecret}}}
 	cfg := Config{Resolver: h.res, Audit: h.audit, Upstream: Upstream{
@@ -584,6 +594,46 @@ func TestAuditFailureFailsTheRequest(t *testing.T) {
 	}
 }
 
+func TestSubstitutionRefusedOnceTheAuditLogFailsAfterTheFirst(t *testing.T) {
+	h := newHarness(t)
+	c := h.client(false)
+	hdr := func() map[string]string { return map[string]string{"Authorization": "Bearer " + h.placeholder()} }
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr()); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first substitution = %d", resp.StatusCode)
+	}
+	served := len(h.up.requests())
+	// The first substitution toward the host is on record already; a log that
+	// fails afterwards still refuses the next one.
+	h.audit.mu.Lock()
+	h.audit.fail = true
+	h.audit.mu.Unlock()
+	resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr())
+	if resp.StatusCode != http.StatusServiceUnavailable || len(h.up.requests()) != served {
+		t.Fatalf("got %d, upstream saw %d requests after the failure", resp.StatusCode, len(h.up.requests())-served)
+	}
+}
+
+func TestAuditIsCheckedBeforeTheCredentialIsReadOrAUseIsSpent(t *testing.T) {
+	h := newHarness(t, func(c *Config, _ *OpenRequest) { c.MaxUses = 1 })
+	h.audit.mu.Lock()
+	h.audit.fail = true
+	h.audit.mu.Unlock()
+	c := h.client(false)
+	hdr := map[string]string{"Authorization": "Bearer " + h.placeholder()}
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("got %d", resp.StatusCode)
+	}
+	if h.res.calls != 0 {
+		t.Fatalf("the store was read %d times for a request the log could not record", h.res.calls)
+	}
+	h.audit.mu.Lock()
+	h.audit.fail = false
+	h.audit.mu.Unlock()
+	if resp, _ := h.do(c, "GET", "https://api.stripe.com/v1/x", nil, hdr); resp.StatusCode != http.StatusOK {
+		t.Fatalf("the refused request spent the only use: %d", resp.StatusCode)
+	}
+}
+
 func TestManagerRequiresResolverAndAudit(t *testing.T) {
 	if _, err := NewManager(Config{Audit: &memAudit{}}); !errors.Is(err, errNoResolver) {
 		t.Errorf("no resolver: %v", err)
@@ -724,7 +774,7 @@ func TestRestrictedDestinationsAreNeverDialed(t *testing.T) {
 			t.Errorf("dialed %s", addr)
 		}
 	}
-	if err := u.checkChained(context.Background(), "internal.example"); !errors.Is(err, errForbiddenTarget) {
+	if err := u.checkChained(context.Background(), "internal.example"); !errors.Is(err, ErrForbiddenTarget) {
 		t.Errorf("chained check missed a restricted resolution: %v", err)
 	}
 	if err := u.checkChained(context.Background(), "unresolvable.example"); err != nil {

@@ -1,7 +1,7 @@
 provider: oauth-refresh
 display_name: OAuth 2.0 refresh token
 category: identity
-description: "Any OAuth 2.0 provider with a refresh-token grant (Google, Microsoft, Slack and others). keylatch run --runtime minted refreshes an access token limited to the scopes in the connection's mint.oauth policy; the refresh token and client secret stay in Keylatch."
+description: "Any OAuth 2.0 provider with a refresh-token grant (Google, Microsoft, Slack and others). The command gets a placeholder and Keylatch swaps in an access token, limited to the scopes in the connection's mint.oauth policy, for requests to the hosts in its api_hosts; the refresh token and client secret stay in Keylatch."
 docs_url: https://datatracker.ietf.org/doc/html/rfc6749#section-6
 
 secret_fields:
@@ -29,10 +29,10 @@ storage_path_tpl: "{{.Namespace}}/identity/oauth-refresh/{{.Account}}"
 trust_level: 2
 
 runtime_support:
-  preferred: minted
+  preferred: placeholder
   supported:
-    - minted
-  runtime_reason: "The command receives an access token limited to the scopes in the connection's mint.oauth policy. The provider decides the token lifetime; a token longer than the policy's max_ttl is refused. The refresh token and client secret never reach the command."
+    - placeholder
+  runtime_reason: "The command receives a placeholder, not a token. Keylatch refreshes an access token limited to the scopes in the connection's mint.oauth policy and swaps it in on requests to the hosts in the policy's api_hosts. The provider decides the token lifetime; a token longer than the policy's max_ttl is refused. The refresh token, client secret and token never reach the command."
   gateway_supported: false
 
 minted_fields:
@@ -41,6 +41,14 @@ minted_fields:
 injection_rules:
   - env_var: OAUTH_ACCESS_TOKEN
     source: access_token
+
+# The API hosts come from the connection's mint.oauth.api_hosts policy, so the
+# template declares none; the Authorization Bearer slot is added with them.
+placeholder_shape:
+  min_length: 40
+
+env_class:
+  default: prod
 
 allowed_command_prefixes:
   - "curl"

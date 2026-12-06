@@ -10,9 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -56,10 +56,13 @@ func Open(opts Options) (*DopplerBackend, error) {
 	if opts.BaseURL == "" {
 		opts.BaseURL = defaultBaseURL
 	}
+	if err := backend.CheckEndpoint(opts.BaseURL); err != nil {
+		return nil, fmt.Errorf("doppler backend: base_url: %w", err)
+	}
 
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		httpClient = backend.NewHTTPClient(30 * time.Second)
 	}
 
 	return &DopplerBackend{opts: opts, httpClient: httpClient}, nil
@@ -111,7 +114,7 @@ func (b *DopplerBackend) Get(ctx context.Context, name string) ([]byte, backend.
 		return nil, backend.Meta{}, fmt.Errorf("doppler Get %q: HTTP %d", name, resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, backend.Meta{}, fmt.Errorf("doppler Get %q: read response: %w", name, err)
 	}
@@ -167,25 +170,20 @@ func (b *DopplerBackend) Set(ctx context.Context, name string, value []byte, _ b
 }
 
 // Delete removes a secret from Doppler.
-// DELETE /v3/configs/config/secrets with {"secrets": ["<name>"]}
+// DELETE /v3/configs/config/secret?project=<p>&config=<c>&name=<n>
 func (b *DopplerBackend) Delete(ctx context.Context, name string) error {
-	payload := map[string]interface{}{
-		"project": b.opts.Project,
-		"config":  b.opts.Config,
-		"secrets": []string{name},
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("doppler Delete %q: marshal: %w", name, err)
-	}
-
-	endpoint := fmt.Sprintf("%s/v3/configs/config/secrets", b.opts.BaseURL)
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, bytes.NewReader(body))
+	endpoint := fmt.Sprintf("%s/v3/configs/config/secret?project=%s&config=%s&name=%s",
+		b.opts.BaseURL,
+		url.QueryEscape(b.opts.Project),
+		url.QueryEscape(b.opts.Config),
+		url.QueryEscape(name),
+	)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("doppler Delete %q: create request: %w", name, err)
 	}
 	req.Header.Set("Authorization", "Bearer "+b.opts.Token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
 
 	resp, err := b.httpClient.Do(req)
 	if err != nil {
@@ -202,10 +200,11 @@ func (b *DopplerBackend) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// List returns secret names (no values) from Doppler.
-// GET /v3/configs/config/secrets?project=<p>&config=<c>
+// List returns the sorted secret names of the config. It reads the names
+// endpoint, so no value is fetched.
+// GET /v3/configs/config/secrets/names?project=<p>&config=<c>
 func (b *DopplerBackend) List(ctx context.Context, prefix string) ([]backend.Entry, error) {
-	endpoint := fmt.Sprintf("%s/v3/configs/config/secrets?project=%s&config=%s",
+	endpoint := fmt.Sprintf("%s/v3/configs/config/secrets/names?project=%s&config=%s",
 		b.opts.BaseURL,
 		url.QueryEscape(b.opts.Project),
 		url.QueryEscape(b.opts.Config),
@@ -228,22 +227,21 @@ func (b *DopplerBackend) List(ctx context.Context, prefix string) ([]backend.Ent
 		return nil, fmt.Errorf("doppler List: HTTP %d", resp.StatusCode)
 	}
 
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("doppler List: read response: %w", err)
 	}
 
 	var result struct {
-		Secrets map[string]struct {
-			Raw string `json:"raw"`
-		} `json:"secrets"`
+		Names []string `json:"names"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return nil, fmt.Errorf("doppler List: decode response: %w", err)
 	}
 
+	sort.Strings(result.Names)
 	var entries []backend.Entry
-	for name := range result.Secrets {
+	for _, name := range result.Names {
 		if prefix != "" && !strings.HasPrefix(name, prefix) {
 			continue
 		}

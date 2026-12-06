@@ -271,6 +271,7 @@ func TestGatewayTokenHelp_HasNoRedirectPlaceholders(t *testing.T) {
 		{"gateway", "token", "--help"},
 		{"gateway", "token", "create", "--help"},
 		{"gateway", "token", "revoke", "--help"},
+		{"gateway", "token", "renew", "--help"},
 	} {
 		out, _, err := cbRun(t, args...)
 		require.NoError(t, err)

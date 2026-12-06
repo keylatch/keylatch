@@ -2,8 +2,8 @@
 // falling back to the Go build info for binaries built without them (for
 // example `go install ...@<commit>`). The remaining defaults ("0.0.0-devbuild",
 // "unknown") are safe for local builds and tests. They are deliberately below
-// the v0.9.x release train (never "1.0.0-dev") so an un-ldflagged local build
-// can never be mistaken for a version ahead of an actual release.
+// every release (never "1.0.0-dev") so an un-ldflagged local build can never
+// be mistaken for a version ahead of an actual release.
 package version
 
 import (

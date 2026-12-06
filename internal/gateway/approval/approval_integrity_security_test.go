@@ -16,7 +16,7 @@ import (
 // newApprovalToken generates before joining it into the approvals directory
 // path — a "../"-prefixed token can no longer write outside the approvals
 // directory. This is a real fix, not just HTTP-entry-point gating: the
-// `keylatch approve`/`deny` CLI commands pass a caller-supplied token
+// `keylatch policy approvals`/`deny` CLI commands pass a caller-supplied token
 // straight into this package too.
 func TestSecurityRegression_ApprovalTraversal(t *testing.T) {
 	root := t.TempDir()

@@ -4,9 +4,13 @@
 // desktop-shell integration: HMAC-authenticated IPC over a Unix socket,
 // FD-based key ingestion, and LLM-session gating.
 //
-// Normal invocation (backwards-compatible):
+// Standalone invocation:
 //
 //	keylatchd [--port <n>] [--demo] ...
+//
+// A standalone daemon prints the one-time UI URL on a terminal and serves
+// token-minting scope only after a person approves at the terminal; without
+// that approval it serves the read scope.
 //
 // Desktop-shell invocation (from Tauri shell only):
 //
@@ -17,12 +21,10 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -33,19 +35,22 @@ import (
 
 	"github.com/keylatch/keylatch/internal/adapter"
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/brokerd"
 	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/config"
+	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/daemon"
-	"github.com/keylatch/keylatch/internal/keyops"
+	"github.com/keylatch/keylatch/internal/gatewayctl"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
+	"github.com/keylatch/keylatch/internal/placeholder"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
-	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/sidecar/events"
 	"github.com/keylatch/keylatch/internal/sidecar/ipc"
 	"github.com/keylatch/keylatch/internal/ui"
+	"github.com/keylatch/keylatch/internal/version"
 	"github.com/spf13/cobra"
 )
 
@@ -53,6 +58,7 @@ import (
 var buildVersion = "dev"
 
 func main() {
+	runPromptParts()
 	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -70,6 +76,8 @@ func newRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "keylatchd",
 		Short: "Keylatch UI server (desktop sidecar or standalone)",
+		// --version lets 'keylatch broker upgrade' ask the installed program what it is.
+		Version: version.Version,
 		Long: `keylatchd is the keylatch UI server.
 
 When launched by the Tauri desktop shell, pass --from-desktop-shell and
@@ -77,8 +85,13 @@ When launched by the Tauri desktop shell, pass --from-desktop-shell and
 descriptor numbered in the KEYLATCH_IPC_KEY_FD environment variable —
 never via a file path or command-line flag.
 
-When run without --from-desktop-shell, behaviour is identical to
-		"keylatch ui" (backwards-compatible).`,
+The key must arrive on a pipe or socket; a device or regular file is refused.
+A sidecar whose parent runs a file named keylatch-app in keylatchd's own
+directory skips the startup prompt for token-minting scope. That check raises
+the bar; it is not a boundary, because same-user code can copy both binaries.
+Issuing each token still needs the platform prompt, and approving requests
+needs presence at the broker. Any other launch asks a person to approve at
+the terminal first, and serves the read scope when that does not happen.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var level slog.Level
 			switch strings.ToLower(logLevel) {
@@ -128,7 +141,10 @@ When run without --from-desktop-shell, behaviour is identical to
 
 			// Read HMAC key from inherited FD.
 			var hmacKey []byte
+			var parentBefore parentSnapshot
 			if fromDesktopShell {
+				// Read the parent before the key, which blocks, and again after.
+				parentBefore = snapshotParent()
 				if ipcSocket == "" {
 					return fmt.Errorf("keylatchd: --ipc-socket is required with --from-desktop-shell")
 				}
@@ -145,28 +161,28 @@ When run without --from-desktop-shell, behaviour is identical to
 				return fmt.Errorf("keylatchd: generate signing key: %w", err)
 			}
 
-			// Generate IPC secret for POST /v1/receipts.
-			ipcSecretRaw := make([]byte, 32)
-			if _, err := rand.Read(ipcSecretRaw); err != nil {
-				return fmt.Errorf("keylatchd: generate IPC secret: %w", err)
-			}
-			ipcSecret := hex.EncodeToString(ipcSecretRaw)
+			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+			defer cancel()
 
 			opts := ui.ServerOptions{
-				Bind:       fmt.Sprintf("127.0.0.1:%d", port),
-				SigningKey: signingKey,
-				Scope:      ui.ScopeAdmin,
-				Demo:       demo,
-				Env:        env,
-				IPCSecret:  ipcSecret,
+				Bind:           fmt.Sprintf("127.0.0.1:%d", port),
+				SigningKey:     signingKey,
+				Scope:          uiScope(ctx, fromDesktopShell, llmcontext.IsLLMSession(env), parentBefore, cmd.ErrOrStderr()),
+				Demo:           demo,
+				Env:            env,
+				CLIPath:        siblingKeylatch,
+				BrokerPlatform: brokerd.CheckPlatform,
+				Gateway: func(env llmcontext.Lookup, store connections.Store) ui.GatewayControl {
+					return gatewayctl.New(gatewayctl.Options{Env: env, Store: store,
+						SigningKey:   func(create bool) ([]byte, error) { return cli.LoadGatewaySigningKey(env, create) },
+						EnsurePolicy: func() error { return cli.EnsureDefaultPolicy(env) },
+						Record:       cli.RecordAuditEvent})
+				},
 			}
 			srv, err := ui.New(opts)
 			if err != nil {
 				return fmt.Errorf("keylatchd: ui server: %w", err)
 			}
-
-			ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
 
 			// Start audit retention sweep goroutine.
 			// Load config for audit retention settings; fall back to defaults on error.
@@ -225,6 +241,8 @@ When run without --from-desktop-shell, behaviour is identical to
 				})
 			}
 
+			announceBootstrapURL(cmd.OutOrStdout(), cmd.ErrOrStderr(), srv.BootstrapURL(), stdoutIsTTY())
+			fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: UI scope %s, listening on %s\n", opts.Scope, opts.Bind)
 			return srv.Serve(ctx)
 		},
 	}
@@ -237,13 +255,14 @@ When run without --from-desktop-shell, behaviour is identical to
 	cmd.Flags().BoolVar(&demo, "demo", false, "Run in demo mode with stub data")
 	cmd.AddCommand(newServeCmd())
 	cmd.AddCommand(newBrokerCmd())
+	cmd.AddCommand(newGatewayCmd())
 	cmd.PersistentFlags().StringVar(&logLevel, "log-level", "warn", "log verbosity: debug|info|warn|error")
 
 	return cmd
 }
 
 func newServeCmd() *cobra.Command {
-	var socket, binary, sshAgentSocket, gpgAgentSocket string
+	var socket, binary string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Serve the control socket used by the keylatch thin client",
@@ -272,7 +291,7 @@ any agent sandbox.`,
 			if socket == "" {
 				socket = paths.ControlSocket(env)
 			}
-			ln, err := control.Listen(socket)
+			ln, err := listenControl(socket)
 			if err != nil {
 				return fmt.Errorf("keylatchd: %w", err)
 			}
@@ -288,14 +307,17 @@ any agent sandbox.`,
 				return cli.LoadGatewaySigningKey(env, false)
 			}}
 			if mgr, mintCred, release, err := newPlaceholders(env); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: placeholder tier unavailable: %v\n", err)
+				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: placeholder runtime unavailable: %v\n", err)
 			} else {
 				defer release()
 				cfg.Placeholders = mgr
 				cfg.Mint = mintCred
 			}
 			cfg.Custom = cli.CustomTemplates(env)
-			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter}); err != nil {
+			// The verbs this daemon runs for a human read the vault through it, so
+			// the keychain password is asked here once and not in each of them.
+			defer enableChildStore(&cfg, env)()
+			if mgr, err := adapter.NewManager(adapter.Config{Resolver: vaultResolver{cfg: loadConfig(env), env: env, log: emitter}, Audit: emitter, Lease: placeholder.DefaultRunLease}); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: protocol adapters unavailable: %v\n", err)
 			} else {
 				defer mgr.Close()
@@ -304,48 +326,12 @@ any agent sandbox.`,
 			cfg.Decide = enforce.Decide
 			cfg.Approve = newApprover(env, emitter)
 			cfg.Contained = newContained(socket, binary, vaultResolver{cfg: loadConfig(env), env: env, log: emitter})
-			var agentLn, gpgLn *net.UnixListener
-			if keys, admin, closeAudit, err := newKeyService(env); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "keylatchd: key operations are disabled: %v\n", err)
-			} else {
-				defer closeAudit()
-				cfg.Keys, cfg.KeyAdmin = keys, admin
-				cfg.KeyPresence = presence.New().Platform
-				if gpgAgentSocket != "off" {
-					if gpgAgentSocket == "" {
-						gpgAgentSocket = filepath.Join(filepath.Dir(socket), "gpg-agent.sock")
-					}
-					if gpgLn, err = control.Listen(gpgAgentSocket); err != nil {
-						return fmt.Errorf("keylatchd: gpg-agent: %w", err)
-					}
-					defer func() { _ = gpgLn.Close(); _ = os.Remove(gpgAgentSocket) }()
-					fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: gpg-agent on %s\n", gpgAgentSocket)
-				}
-				if sshAgentSocket != "off" {
-					if sshAgentSocket == "" {
-						sshAgentSocket = paths.SSHAgentSocket(env)
-					}
-					if agentLn, err = control.Listen(sshAgentSocket); err != nil {
-						return fmt.Errorf("keylatchd: ssh-agent: %w", err)
-					}
-					defer func() { _ = os.Remove(sshAgentSocket) }()
-					fmt.Fprintf(cmd.OutOrStdout(), "keylatchd: ssh-agent on %s\n", sshAgentSocket)
-				}
-			}
 			srv := control.NewServer(cfg)
-			if gpgLn != nil {
-				go func() { _ = srv.ServeGPGAgent(ctx, gpgLn) }()
-			}
-			if agentLn != nil {
-				go func() { _ = srv.ServeSSHAgent(ctx, agentLn) }()
-			}
-			return srv.Serve(ctx, ln)
+			return serveControl(ctx, srv, ln)
 		},
 	}
 	cmd.Flags().StringVar(&socket, "socket", "", "control socket path (default: $KEYLATCH_SOCKET or $XDG_RUNTIME_DIR/keylatch/keylatchd.sock)")
 	cmd.Flags().StringVar(&binary, "keylatch-bin", "", "keylatch executable the daemon runs for served verbs (default: next to keylatchd)")
-	cmd.Flags().StringVar(&sshAgentSocket, "ssh-agent-socket", "", "ssh-agent endpoint path (default: $KEYLATCH_SSH_AGENT_SOCKET or ssh-agent.sock next to the control socket; \"off\" disables it)")
-	cmd.Flags().StringVar(&gpgAgentSocket, "gpg-agent-socket", "", "GnuPG signing endpoint path (default: gpg-agent.sock next to the control socket; off disables it)")
 	return cmd
 }
 
@@ -356,38 +342,22 @@ func loadConfig(env llmcontext.Lookup) config.Config {
 	return config.Default()
 }
 
-// newKeyService wires key operations to the configured backend, the sealed
-// key operation allowlist and the audit log. Without an audit log they stay off.
-func newKeyService(env llmcontext.Lookup) (*keyops.Service, *keyops.Admin, func(), error) {
-	cfg, err := config.Load(paths.Config(env))
-	if err != nil {
-		cfg = config.Default()
-	}
-	store, err := keyops.OpenStore(env)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("allowlist: %w", err)
-	}
-	emitter, closeAudit, err := cli.OpenAuditEmitter()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("audit log: %w", err)
-	}
-	svc, err := keyops.New(store, keyops.NewBackendKeys(cfg, env), emitter)
-	if err == nil {
-		var admin *keyops.Admin
-		if admin, err = keyops.NewAdmin(store, emitter); err == nil {
-			return svc, admin, closeAudit, nil
-		}
-	}
-	closeAudit()
-	return nil, nil, nil, err
-}
-
 func siblingKeylatch() (string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("keylatchd: locate keylatch executable: %w; pass --keylatch-bin", err)
 	}
-	sibling := filepath.Join(filepath.Dir(self), "keylatch")
+	return keylatchNextTo(self, runtime.GOOS)
+}
+
+// keylatchNextTo returns the keylatch executable in the directory of self, the
+// running keylatchd. On Windows it carries the .exe suffix.
+func keylatchNextTo(self, goos string) (string, error) {
+	name := "keylatch"
+	if goos == "windows" {
+		name += ".exe"
+	}
+	sibling := filepath.Join(filepath.Dir(self), name)
 	if info, err := os.Stat(sibling); err != nil || info.IsDir() {
 		return "", fmt.Errorf("keylatchd: no keylatch executable next to %s; pass --keylatch-bin", self)
 	}
@@ -425,9 +395,9 @@ func readHMACKeyFromFD() ([]byte, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("stat KEYLATCH_IPC_KEY_FD %d: %w", fdNum, statErr)
 	}
-	if info.Mode()&os.ModeNamedPipe == 0 && info.Mode()&os.ModeCharDevice == 0 {
+	if !keyFDModeAllowed(info.Mode()) {
 		_ = f.Close()
-		return nil, fmt.Errorf("KEYLATCH_IPC_KEY_FD %d is not a pipe (mode: %v)", fdNum, info.Mode())
+		return nil, fmt.Errorf("KEYLATCH_IPC_KEY_FD %d is not a pipe or socket (mode: %v)", fdNum, info.Mode())
 	}
 
 	key := make([]byte, 32)

@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
@@ -20,12 +20,12 @@ use tauri_plugin_notification::NotificationExt;
 /// Notification severity levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Urgency {
-    Normal,    // security-reviewed: 2026-05-14
-    Warning,   // security-reviewed: 2026-05-14
-    Urgent,    // security-reviewed: 2026-05-14
+    Normal,  // security-reviewed: 2026-05-14
+    Warning, // security-reviewed: 2026-05-14
+    Urgent,  // security-reviewed: 2026-05-14
 }
 
-/// Notification is the value-free notification payload (spec §3.3).
+/// Notification is the value-free notification payload.
 /// NEVER add fields that carry credential values, tokens, or request bodies.
 /// The CI lint rejects any new field without a "// security-reviewed: <date>" comment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,8 +36,6 @@ pub struct Notification {
     pub title: String,
     /// Notification body. Must not contain credential material. // security-reviewed: 2026-05-14
     pub body: String,
-    /// Deep-link URL to open when the user clicks the notification. // security-reviewed: 2026-05-14
-    pub action_url: Option<String>,
     /// Severity level. // security-reviewed: 2026-05-14
     pub urgency: Urgency,
     /// When this notification was created (for display). // security-reviewed: 2026-05-14
@@ -52,26 +50,10 @@ impl Notification {
             id: id.into(),
             title: title.into(),
             body: body.into(),
-            action_url: None,
             urgency: Urgency::Normal,
             created_at: SystemTime::now(),
             expires_at: None,
         }
-    }
-
-    pub fn with_urgency(mut self, urgency: Urgency) -> Self {
-        self.urgency = urgency;
-        self
-    }
-
-    pub fn with_action_url(mut self, url: impl Into<String>) -> Self {
-        self.action_url = Some(url.into());
-        self
-    }
-
-    pub fn with_ttl(mut self, ttl: Duration) -> Self {
-        self.expires_at = Some(SystemTime::now() + ttl);
-        self
     }
 }
 
@@ -103,29 +85,18 @@ impl<R: Runtime> NotifierImpl<R> {
         }
 
         // Coalesce: remove existing with same ID.
-        self.active.lock().unwrap().insert(notification.id.clone(), notification.clone());
+        self.active
+            .lock()
+            .unwrap()
+            .insert(notification.id.clone(), notification.clone());
 
-        let _ = self.app.notification()
+        let _ = self
+            .app
+            .notification()
             .builder()
             .title(&notification.title)
             .body(&notification.body)
             .show();
-    }
-
-    /// Show an urgent notification (plays system alert sound if available).
-    pub fn show_urgent(&self, notification: Notification) {
-        self.show(notification.with_urgency(Urgency::Urgent));
-        // Platform alert sound: best-effort.
-        #[cfg(target_os = "macos")]
-        {
-            use std::process::Command;
-            let _ = Command::new("afplay").arg("/System/Library/Sounds/Ping.aiff").spawn();
-        }
-    }
-
-    /// Dismiss a notification by ID.
-    pub fn dismiss(&self, id: &str) {
-        self.active.lock().unwrap().remove(id);
     }
 
     /// runtime check: reject notifications containing credential patterns.
@@ -147,13 +118,12 @@ mod tests {
 
     #[test]
     fn test_notification_struct_fields() {
-        // Verify the Notification struct has only the 7 allowed fields (spec §3.3).
+        // Verify the Notification struct has only the 6 allowed fields.
         // This is enforced by the CI lint; this test documents the expectation.
         let n = Notification::new("test-id", "Approval pending", "Agent requests access");
         assert!(!n.id.is_empty());
         assert!(!n.title.is_empty());
         assert!(!n.body.is_empty());
-        assert!(n.action_url.is_none());
         assert_eq!(n.urgency as u8, Urgency::Normal as u8);
     }
 
@@ -168,10 +138,13 @@ mod tests {
 
     #[test]
     fn test_expired_notification_would_be_skipped() {
-        let n = Notification::new("id", "title", "body")
-            .with_ttl(Duration::from_secs(0)); // already expired
+        let mut n = Notification::new("id", "title", "body");
+        n.expires_at = Some(SystemTime::now()); // already expired
         assert!(n.expires_at.is_some());
-        let expired = n.expires_at.map(|e| e <= SystemTime::now()).unwrap_or(false);
+        let expired = n
+            .expires_at
+            .map(|e| e <= SystemTime::now())
+            .unwrap_or(false);
         assert!(expired);
     }
 }

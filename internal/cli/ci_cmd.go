@@ -33,15 +33,6 @@ type ciExchangeOptions struct {
 	provider, audience, tokenEnv, envFile string
 }
 
-func newCICmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "ci",
-		Short: "Use Keylatch from a CI job without stored credentials",
-	}
-	cmd.AddCommand(newCIExchangeCmd())
-	return cmd
-}
-
 func newCIExchangeCmd() *cobra.Command {
 	var opts ciExchangeOptions
 	cmd := &cobra.Command{
@@ -70,9 +61,9 @@ service_account; azure: tenant_id and client_id), exchange writes the verified
 token to a private file next to the session record and exports the variables
 the cloud SDKs read to federate with it: AWS_WEB_IDENTITY_TOKEN_FILE and
 AWS_ROLE_ARN, GOOGLE_APPLICATION_CREDENTIALS (an external-account file), or
-AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID and AZURE_CLIENT_ID. The aws-sm,
-gcp-sm and azure-kv backends use those default credential chains, so they
-authenticate as the job with no stored secret. The cloud provider, not
+AZURE_FEDERATED_TOKEN_FILE, AZURE_TENANT_ID and AZURE_CLIENT_ID. The aws-sm
+backend uses that default credential chain, so it authenticates as the job
+with no stored secret. The cloud provider, not
 Keylatch, accepts or refuses the token. An invalid cloud identity denies the
 exchange.
 
@@ -80,7 +71,7 @@ Exit codes: 0 accepted; 1 usage error; 3 no trust entry accepts the token;
 4 the issuer's keys could not be fetched (fails closed).
 
 Example:
-  keylatch ci exchange --provider github-actions --audience keylatch-ci`,
+  keylatch setup ci --provider github-actions --audience keylatch-ci`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error { return runCIExchange(c, opts) },
 	}
@@ -250,10 +241,10 @@ func ciScopedEnforce(next func(context.Context, enforce.Request) enforce.Decisio
 		}
 		session, err := ci.ReadSession(path)
 		if err != nil {
-			return enforce.Decision{Reason: "the CI session record cannot be used: " + err.Error(), Source: "ci-session", SafeFix: "run keylatch ci exchange again"}
+			return enforce.Decision{Reason: "the CI session record cannot be used: " + err.Error(), Source: "ci-session", SafeFix: "run keylatch setup ci again"}
 		}
 		if !session.Allows(req.Connection, ciNow()) {
-			return enforce.Decision{Reason: "the CI session does not cover connection " + req.Connection + " (or has expired)", Source: "ci-session", SafeFix: "list the connection in the ci.trust entry, or run keylatch ci exchange again"}
+			return enforce.Decision{Reason: "the CI session does not cover connection " + req.Connection + " (or has expired)", Source: "ci-session", SafeFix: "list the connection in the ci.trust entry, or run keylatch setup ci again"}
 		}
 		return next(ctx, req)
 	}

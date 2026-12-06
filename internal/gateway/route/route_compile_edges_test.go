@@ -12,7 +12,8 @@ func TestCompile_SupportedListEnablesGatewayAndSDK(t *testing.T) {
 		Provider: "mixed",
 		RuntimeSupport: registry.RuntimeSupport{
 			Preferred: registry.RuntimeMinted,
-			Supported: []registry.RuntimeMode{registry.RuntimeMinted, registry.RuntimeGatewaySDK},
+			Supported: []registry.RuntimeMode{registry.RuntimeMinted, registry.RuntimeGateway},
+			SDKRoutes: true,
 		},
 		InjectionRules: []registry.InjectionRule{{EnvVar: "MIXED_KEY", Source: "api_key"}},
 		GatewayActions: []registry.GatewayAction{
@@ -52,7 +53,7 @@ func TestCompile_EndpointParsingFailuresYieldEmptyHost(t *testing.T) {
 			tmpl := registry.ConnectionTemplate{
 				Provider:       "p",
 				Category:       "observability",
-				RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGatewayTyped},
+				RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGateway},
 				InjectionRules: []registry.InjectionRule{{Source: "token"}},
 				Capabilities:   []registry.Capability{{Name: "logs send"}},
 				TestStrategy:   registry.TestStrategy{Endpoint: endpoint},
@@ -78,7 +79,7 @@ func TestCompile_EndpointParsingFailuresYieldEmptyHost(t *testing.T) {
 func TestCompile_NoInjectionRulesMeansNoSecretRef(t *testing.T) {
 	tmpl := registry.ConnectionTemplate{
 		Provider:       "bare",
-		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGatewayProxy},
+		RuntimeSupport: registry.RuntimeSupport{Preferred: registry.RuntimeGateway},
 		GatewayActions: []registry.GatewayAction{{Name: "wire", RiskLabel: "financial"}},
 	}
 	r, err := route.Compile([]registry.ConnectionTemplate{tmpl})

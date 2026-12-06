@@ -1,9 +1,10 @@
-//go:build unix
+//go:build linux
 
 package brokerd
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -12,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,30 +21,11 @@ import (
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/control"
 	"github.com/keylatch/keylatch/internal/registry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var svcCanary = "canary" + "-service-" + "c4d1"
-
-type fakeUnits struct {
-	mu    sync.Mutex
-	info  map[string]UnitInfo
-	err   error
-	calls []string
-}
-
-func (f *fakeUnits) Inspect(_ context.Context, scope string, owner uint32, unit string) (UnitInfo, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, scope+":"+unit)
-	if f.err != nil {
-		return UnitInfo{}, f.err
-	}
-	i, ok := f.info[unit]
-	if !ok {
-		return UnitInfo{}, errors.New("no such unit")
-	}
-	return i, nil
-}
 
 type svcRig struct {
 	h     *harness
@@ -124,7 +105,7 @@ func TestServiceEnrollRecordsHashes(t *testing.T) {
 	if e.CapHash == "" {
 		t.Fatal("no capability hash")
 	}
-	if n := r.h.rec.count(audit.ActionServiceEnroll); n != 1 {
+	if n := r.h.rec.count(audit.ActionServiceEnroll); n != 2 { // the intent, then the outcome
 		t.Fatalf("%d enroll events", n)
 	}
 	b, _ := json.Marshal(r.h.rec.events)
@@ -355,7 +336,7 @@ func TestSystemctlInspector(t *testing.T) {
 	in := systemctlInspector{
 		run: func(_ context.Context, args ...string) ([]byte, error) {
 			seen = args
-			return []byte("Transient=no\nFragmentPath=/etc/app.service\nDropInPaths=/etc/app.service.d/o.conf\nExecStart={ path=/bin/app ; argv[]=/bin/app }\n"), nil
+			return []byte("Transient=no\nFragmentPath=/etc/app.service\nDropInPaths=/etc/app.service.d/o.conf\nExecStart={ path=/bin/app ; argv[]=/bin/app ; ignore_errors=no }\n"), nil
 		},
 		readFile: func(p string) ([]byte, error) {
 			if b, ok := files[p]; ok {
@@ -363,6 +344,7 @@ func TestSystemctlInspector(t *testing.T) {
 			}
 			return nil, os.ErrNotExist
 		},
+		hashProgram: func(string) (string, error) { return "00ff", nil },
 	}
 	info, err := in.Inspect(context.Background(), "system", 1000, "app.service")
 	if err != nil || info.Transient || info.FragmentPath != "/etc/app.service" || len(info.DropIns) != 1 || info.SHA256 == "" || !strings.Contains(info.ExecStart, "/bin/app") {
@@ -541,4 +523,271 @@ func TestDenyLimiterBoundsItsMemory(t *testing.T) {
 	if len(l.last) > 1025 {
 		t.Fatalf("the limiter holds %d keys", len(l.last))
 	}
+}
+
+// Where a release proves its enrollment with a capability, enrolling again
+// replaces the connection's units; where it names the service by account and
+// program, enrolling a unit replaces only that unit and keeps the others.
+func TestServiceStoreKeepsTheOtherUnitsWhenAsked(t *testing.T) {
+	s := newServiceStore(t.TempDir(), nil)
+	one := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "a.service", SHA256: "1"}}}
+	two := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "b.service", SHA256: "2"}}}
+	again := Enrollment{Connection: "app-db", Owner: 7, Units: []unitRecord{{Unit: "a.service", SHA256: "3"}}}
+	units := func() map[string]string {
+		got := map[string]string{}
+		e, _ := s.get(7, "app-db")
+		for _, u := range e.Units {
+			got[u.Unit] = u.SHA256
+		}
+		return got
+	}
+	for _, e := range []Enrollment{one, two, again} {
+		if err := s.put(e, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := units(); len(got) != 2 || got["a.service"] != "3" || got["b.service"] != "2" {
+		t.Fatalf("units kept = %v, want a.service replaced and b.service kept", got)
+	}
+	if err := s.put(two, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := units(); len(got) != 1 || got["b.service"] != "2" {
+		t.Fatalf("units replaced = %v, want b.service alone", got)
+	}
+}
+
+func TestSystemctlInspectorPinsTheProgramTheUnitRuns(t *testing.T) {
+	prog := filepath.Join(t.TempDir(), "app")
+	require.NoError(t, os.WriteFile(prog, []byte("program v1"), 0o755))
+	in := systemctlInspector{
+		run: func(context.Context, ...string) ([]byte, error) {
+			return []byte("Transient=no\nFragmentPath=/etc/app.service\nExecStart={ path=" + prog + " ; argv[]=" + prog + " --serve ; ignore_errors=no }\n"), nil
+		},
+		readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+	}
+	first, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	assert.Equal(t, prog, first.BinaryPath)
+	assert.Equal(t, hex.EncodeToString(sha256Of("program v1")), first.BinarySHA256)
+
+	require.NoError(t, os.WriteFile(prog, []byte("program v2"), 0o755))
+	second, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	assert.NotEqual(t, first.BinarySHA256, second.BinarySHA256)
+	assert.NotEqual(t, first.SHA256, second.SHA256, "the unit digest covers the program")
+
+	require.NoError(t, os.Remove(prog))
+	_, err = in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.Error(t, err, "a program that cannot be read is not enrolled")
+
+	// A link at the program's own name is followed to the file it names, once.
+	real := filepath.Join(t.TempDir(), "real")
+	require.NoError(t, os.WriteFile(real, []byte("program v1"), 0o755))
+	if err := os.Symlink(real, prog); err == nil {
+		linked, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+		require.NoError(t, err)
+		assert.Equal(t, first.BinarySHA256, linked.BinarySHA256)
+	}
+}
+
+func TestServiceDeniedWhenTheProgramItRunsChanged(t *testing.T) {
+	r := newSvcRig(t)
+	pinned := r.units.info["app.service"]
+	pinned.BinaryPath, pinned.BinarySHA256 = "/usr/bin/app", strings.Repeat("c3", 32)
+	r.units.info["app.service"] = pinned
+	cap := r.enroll(t, nil).Service.Capability
+	if resp := r.release(t, 1000, "/system.slice/app.service", cap, host); !resp.OK {
+		t.Fatalf("the unit as enrolled was refused: %+v", resp)
+	}
+	swapped := pinned
+	swapped.BinarySHA256 = strings.Repeat("d4", 32)
+	r.units.info["app.service"] = swapped
+	resp := r.release(t, 1000, "/system.slice/app.service", cap, host)
+	if resp.OK {
+		t.Fatal("a unit whose program was replaced received the secret")
+	}
+	ev, ok := r.h.rec.last(audit.ActionSecurityBlock)
+	require.True(t, ok, "the refusal is audited")
+	assert.Contains(t, fmt.Sprint(ev.Extra), "a program it runs")
+	list := r.h.send(t, r.uid, brokerapi.Request{Op: brokerapi.OpServiceList, Service: &brokerapi.ServiceRequest{}})
+	require.True(t, list.OK)
+	assert.True(t, list.Service.Services[0].Changed)
+}
+
+func sha256Of(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
+
+// show is a systemctl reply for a unit with the properties the inspector asks for.
+func showReply(lines ...string) func(context.Context, ...string) ([]byte, error) {
+	return func(context.Context, ...string) ([]byte, error) {
+		return []byte("Transient=no\nFragmentPath=/etc/app.service\nPrivateMounts=no\n" + strings.Join(lines, "\n") + "\n"), nil
+	}
+}
+
+func fileOf(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "prog")
+	require.NoError(t, os.WriteFile(p, []byte(body), 0o755))
+	return p
+}
+
+func TestSystemctlInspectorPinsEveryProgramTheUnitRuns(t *testing.T) {
+	start, pre, post, reload, stop := fileOf(t, "start"), fileOf(t, "pre"), fileOf(t, "post"), fileOf(t, "reload"), fileOf(t, "stop")
+	cmd := func(p string) string { return "{ path=" + p + " ; argv[]=" + p + " ; ignore_errors=no }" }
+	in := systemctlInspector{
+		run: showReply(
+			"ExecStart="+cmd(start),
+			"ExecStartPre="+cmd(pre)+" "+cmd(post), // two commands in one value
+			"ExecStartPost="+cmd(post),
+			"ExecReload="+cmd(reload),
+			"ExecStop="+cmd(stop),
+		),
+		readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+	}
+	info, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	var got []string
+	for _, p := range info.Programs {
+		got = append(got, p.Path)
+	}
+	assert.ElementsMatch(t, []string{start, pre, post, reload, stop}, got)
+	assert.Equal(t, start, info.BinaryPath, "the main program is ExecStart's")
+}
+
+func TestSystemctlInspectorFailsClosedOnACommandItCannotRead(t *testing.T) {
+	in := systemctlInspector{
+		run:      showReply("ExecStart={ argv[]=/bin/x ; ignore_errors=no }"),
+		readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+	}
+	_, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "could not be read")
+
+	in.run = showReply("ExecStart=", "ExecStartPre=garbage")
+	_, err = in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.Error(t, err, "an Exec line that is not empty and has no path")
+}
+
+func TestSystemctlInspectorRefusesAUnitWithAFileSystemOfItsOwn(t *testing.T) {
+	prog := fileOf(t, "x")
+	for _, set := range []string{"RootDirectory=/srv/jail", "RootImage=/var/img.raw", "MountImages=/a.img:/mnt", "PrivateMounts=yes"} {
+		in := systemctlInspector{
+			run:      showReply("ExecStart={ path="+prog+" ; argv[]="+prog+" ; ignore_errors=no }", set),
+			readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+		}
+		_, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+		require.Error(t, err, set)
+		assert.Contains(t, err.Error(), "cannot be enrolled", set)
+		assert.Contains(t, err.Error(), strings.SplitN(set, "=", 2)[0], set)
+	}
+}
+
+func TestSystemctlInspectorIgnoresWhatChangesWhenTheUnitRestarts(t *testing.T) {
+	prog := fileOf(t, "x")
+	first := "{ path=" + prog + " ; argv[]=" + prog + " --serve ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+	restarted := "{ path=" + prog + " ; argv[]=" + prog + " --serve ; ignore_errors=no ; start_time=[Sat 2026-12-05 10:00:01 UTC] ; stop_time=[n/a] ; pid=4711 ; code=(null) ; status=0/0 }"
+	read := func(string) ([]byte, error) { return []byte("[Service]\n"), nil }
+	a, err := systemctlInspector{run: showReply("ExecStart=" + first), readFile: read}.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	b, err := systemctlInspector{run: showReply("ExecStart=" + restarted), readFile: read}.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	assert.Equal(t, a.ExecStart, b.ExecStart)
+	assert.Equal(t, a.SHA256, b.SHA256)
+	assert.NotContains(t, b.ExecStart, "pid=")
+	assert.Contains(t, b.ExecStart, "--serve", "the arguments are still part of it")
+}
+
+func TestHashProgramStreamsAndRefusesWhatIsNotARegularFile(t *testing.T) {
+	p := fileOf(t, "program v1")
+	sum, err := hashProgram(p)
+	require.NoError(t, err)
+	assert.Equal(t, hex.EncodeToString(sha256Of("program v1")), sum)
+	_, err = hashProgram(filepath.Dir(p))
+	require.Error(t, err)
+}
+
+func withClosed(t *testing.T, closed func(string) bool) {
+	t.Helper()
+	old := programsClosed
+	programsClosed = closed
+	t.Cleanup(func() { programsClosed = old })
+}
+
+func execLine(path, argv string, ignore bool) string {
+	flag := "no"
+	if ignore {
+		flag = "yes"
+	}
+	return "{ path=" + path + " ; argv[]=" + argv + " ; ignore_errors=" + flag + " ; start_time=[n/a] ; pid=0 ; status=0/0 }"
+}
+
+func inspectWith(t *testing.T, lines ...string) (UnitInfo, error) {
+	t.Helper()
+	return systemctlInspector{run: showReply(lines...), readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil }}.Inspect(context.Background(), "system", 1000, "app.service")
+}
+
+func TestOnlyProgramsAUserCouldReplaceArePinnedAroundExecStart(t *testing.T) {
+	start, system, userScript, hook := fileOf(t, "start"), fileOf(t, "sh"), fileOf(t, "pre"), fileOf(t, "post")
+	withClosed(t, func(p string) bool { return p == system })
+	info, err := inspectWith(t,
+		"ExecStart="+execLine(start, start, false),
+		"ExecStartPre="+execLine(system, system+" -c true", false)+" "+execLine(userScript, userScript, false),
+		"ExecStop="+execLine(system, system+" -c true", false),
+		"ExecStartPost="+execLine(hook, hook, false),
+	)
+	require.NoError(t, err)
+	var got []string
+	for _, p := range info.Programs {
+		got = append(got, p.Path)
+	}
+	assert.ElementsMatch(t, []string{start, userScript, hook}, got, "the system shell is not pinned, so a package upgrade does not deny the secret")
+}
+
+func TestEveryExecStartProgramIsPinnedEvenInASystemDirectory(t *testing.T) {
+	a, b := fileOf(t, "a"), fileOf(t, "b")
+	withClosed(t, func(string) bool { return true })
+	info, err := inspectWith(t, "ExecStart="+execLine(a, a, false)+" "+execLine(b, b, false))
+	require.NoError(t, err)
+	assert.Len(t, info.Programs, 2)
+	assert.Equal(t, a, info.BinaryPath)
+}
+
+func TestACommandWithAMinusWhoseProgramIsMissingIsSkipped(t *testing.T) {
+	start, gone := fileOf(t, "start"), filepath.Join(t.TempDir(), "absent")
+	withClosed(t, func(string) bool { return false })
+	info, err := inspectWith(t, "ExecStart="+execLine(start, start, false), "ExecStartPre="+execLine(gone, gone, true))
+	require.NoError(t, err)
+	require.Len(t, info.Programs, 1)
+
+	_, err = inspectWith(t, "ExecStart="+execLine(start, start, false), "ExecStartPre="+execLine(gone, gone, false))
+	require.Error(t, err, "a program that must run and is missing is not enrolled")
+}
+
+func TestAnArgumentCannotAddAProgramToThePins(t *testing.T) {
+	start, bogus := fileOf(t, "start"), fileOf(t, "bogus")
+	withClosed(t, func(string) bool { return false })
+	argv := start + " --opt } { path=" + bogus + " ; argv[]=x ; ignore_errors=no } path=" + bogus
+	info, err := inspectWith(t, "ExecStart="+execLine(start, argv, false))
+	require.NoError(t, err)
+	require.Len(t, info.Programs, 1)
+	assert.Equal(t, start, info.Programs[0].Path)
+	assert.Contains(t, info.ExecStart, "--opt")
+
+	cmds, ok := parseExecCommands(execLine("/a", "/a } x", false) + " " + execLine("/b", "/b", true))
+	require.True(t, ok)
+	require.Len(t, cmds, 2)
+	assert.Equal(t, "/a } x", cmds[0].Argv)
+	assert.True(t, cmds[1].IgnoreErrors)
+	_, ok = parseExecCommands("{ path=/a }")
+	assert.False(t, ok)
+}
+
+func TestAUnitWithoutAnExecStartProgramIsNotEnrolled(t *testing.T) {
+	pre := fileOf(t, "pre")
+	withClosed(t, func(string) bool { return false })
+	_, err := inspectWith(t, "ExecStart=", "ExecStartPre="+execLine(pre, pre, false))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no ExecStart program")
+	_, err = inspectWith(t)
+	require.Error(t, err)
 }

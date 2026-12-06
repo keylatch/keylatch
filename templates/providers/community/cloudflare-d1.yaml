@@ -25,13 +25,14 @@ storage_path_tpl: "{{.Namespace}}/storage/cloudflare-d1/{{.Account}}"
 trust_level: 1
 
 runtime_support:
-  preferred: gateway_sdk
+  sdk_routes: true
+  preferred: gateway
   supported:
-    - gateway_sdk
+    - gateway
 
 capabilities:
   - name: db.query
-    description: Execute SQL queries against a D1 database
+    description: Execute SQL queries against a Cloudflare D1 database
 
 gateway_actions:
   - name: query

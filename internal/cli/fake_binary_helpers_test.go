@@ -47,10 +47,6 @@ func cbFakeMain(mode string, args []string) int {
 		return 0
 	case "fail":
 		return 1
-	case "fail-gateway-init":
-		if strings.HasPrefix(joined, "gateway init") {
-			return 1
-		}
 	case "fail-gateway-up":
 		if strings.HasPrefix(joined, "gateway up") {
 			return 1
@@ -85,7 +81,7 @@ func cbIsolate(t *testing.T) string {
 		"KEYLATCH_GATEWAY_TOKENS", "KEYLATCH_GRANT_ACCESSOR_KEY_PATH", "KEYLATCH_GRANTS_DIR",
 		"KEYLATCH_GRANTS_PATH", "KEYLATCH_KEYRING_DIR", "KEYLATCH_KEYRING_IDENTITY_PATH",
 		"KEYLATCH_KEYRING_PATH", "KEYLATCH_POLICY_PATH", "KEYLATCH_PROJECTS_PATH",
-		"KEYLATCH_RECEIPTS_PATH", "KEYLATCH_SESSIONS_PATH", "KEYLATCH_VAULT_PATH",
+		"KEYLATCH_SESSIONS_PATH", "KEYLATCH_VAULT_PATH",
 		"KEYLATCH_AGE_IDENTITY", "KEYLATCH_MODE", "KEYLATCH_EXPERIMENTAL",
 		"KEYLATCH_GATEWAY_LISTEN", "KEYLATCH_UI_LISTEN", "KEYLATCH_GATEWAY_ADDR",
 		"KEYLATCH_PROXY_ADDR", cbFakeModeEnv, cbFakeLogEnv,
@@ -104,7 +100,7 @@ func cbRun(t *testing.T, args ...string) (stdout, stderr string, err error) {
 func cbRunIn(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, errBuf bytes.Buffer
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	root.SetOut(&out)
 	root.SetErr(&errBuf)
 	root.SetIn(strings.NewReader(stdin))
@@ -128,7 +124,7 @@ func cbRunToFiles(t *testing.T, args ...string) (stdout, stderr string, err erro
 		t.Fatal(ferr)
 	}
 	t.Cleanup(func() { _ = outF.Close(); _ = errF.Close() })
-	root := NewRootCommand()
+	root := rootWithGatewayInit()
 	root.SetOut(outF)
 	root.SetErr(errF)
 	root.SetArgs(args)

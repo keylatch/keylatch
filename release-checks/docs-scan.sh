@@ -53,20 +53,25 @@ done
 MIN_BYTES=200
 
 REQUIRED_DOCS=(
-  "docs/proxy.md|${MIN_BYTES}|Proxy"
-  "docs/call.md|${MIN_BYTES}|Call"
-  "docs/operating-modes.md|${MIN_BYTES}|Operating Modes"
-  "docs/scripting.md|${MIN_BYTES}|Scripting"
-  "docs/architecture/audit-log.md|${MIN_BYTES}|Architecture: Audit Log"
+  "docs/runtime-modes.md|${MIN_BYTES}|Runtime Modes"
+  "docs/modes/gateway.md|${MIN_BYTES}|Mode: Gateway"
+  "docs/modes/placeholder.md|${MIN_BYTES}|Mode: Placeholder"
+  "docs/modes/adapter.md|${MIN_BYTES}|Mode: Adapter"
+  "docs/modes/minted.md|${MIN_BYTES}|Mode: Minted"
+  "docs/modes/contained.md|${MIN_BYTES}|Mode: Contained"
+  "docs/guides/scripts.md|${MIN_BYTES}|Scripts"
+  "docs/reference/audit-log.md|${MIN_BYTES}|Reference: Audit Log"
   "docs/cli/environment.md|${MIN_BYTES}|CLI: Environment Variables"
-  "docs/telemetry.md|${MIN_BYTES}|Telemetry"
+  "docs/privacy.md|${MIN_BYTES}|Privacy"
   "docs/experimental.md|${MIN_BYTES}|Experimental"
   "docs/architecture/registry-signing.md|${MIN_BYTES}|Architecture: Registry Signing"
   "docs/verifying-releases.md|${MIN_BYTES}|Verifying Releases"
   "docs/configuration.md|${MIN_BYTES}|Configuration"
-  "docs/approval.md|${MIN_BYTES}|Approval"
+  "docs/policy.md|${MIN_BYTES}|Policy"
   "docs/desktop-app.md|${MIN_BYTES}|Desktop App"
-  "docs/desktop-parity.md|${MIN_BYTES}|Desktop Parity"
+  "docs/vaults/index.md|${MIN_BYTES}|Vaults"
+  "docs/get-started/onboarding.md|${MIN_BYTES}|Onboarding"
+  "docs/known-limitations.md|${MIN_BYTES}|Known Limitations"
 )
 
 check_doc() {

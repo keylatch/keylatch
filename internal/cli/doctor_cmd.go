@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/config"
@@ -115,19 +114,28 @@ Exit codes:
 			redactPaths, _ := c.Flags().GetBool("redact-paths")
 			quiet, _ := c.Flags().GetBool("quiet")
 			categoryStr, _ := c.Flags().GetString("category")
-			repair, _ := c.Flags().GetBool("repair")
+			repair, _ := c.Flags().GetBool("fix")
 			yes, _ := c.Flags().GetBool("yes")
+			if showEnv, _ := c.Flags().GetBool("env"); showEnv {
+				return delegate(c, newEnvCmd(), nil)
+			}
+			if showPaths, _ := c.Flags().GetBool("paths"); showPaths {
+				return delegate(c, newPathsCmd(), nil)
+			}
 			if socketProbe, _ := c.Flags().GetBool("agent-socket-probe"); socketProbe {
 				return runAgentSocketProbe(c.OutOrStdout(), jsonOut)
 			}
 
 			if agentsOnly, _ := c.Flags().GetBool("agents"); agentsOnly {
-				driftDir, _ := c.Flags().GetString("drift-results")
+				driftDir := ""
 				code, err := runDoctorAgents(c.OutOrStdout(), jsonOut, driftDir)
 				if err != nil {
 					return err
 				}
-				os.Exit(code)
+				if code != 0 {
+					return reported(code, nil)
+				}
+				return nil
 			}
 
 			if sandboxOnly, _ := c.Flags().GetBool("sandbox"); sandboxOnly {
@@ -135,16 +143,19 @@ Exit codes:
 				if err := writeSandboxReport(c.OutOrStdout(), report, jsonOut); err != nil {
 					return err
 				}
-				os.Exit(sandboxExitCode(report))
+				if code := sandboxExitCode(report); code != 0 {
+					return reported(code, nil)
+				}
+				return nil
 			}
 
-			// --repair's per-check confirmation prompt
+			// --fix's per-check confirmation prompt
 			// is written to stdout, which --quiet discards — without --yes
 			// the prompt would be invisible while the process still blocks
 			// on real stdin, looking like a hang. Fail fast with a usage
 			// error instead of running anything.
 			if repair && quiet && !yes {
-				return NewUsageError("--repair --quiet requires --yes (no prompt can be shown in quiet mode)")
+				return NewUsageError("--fix --quiet requires --yes (no prompt can be shown in quiet mode)")
 			}
 
 			var categories []string
@@ -167,10 +178,10 @@ Exit codes:
 			})
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "doctor: %v\n", err)
-				os.Exit(doctorExitFailure)
+				return reported(doctorExitFailure, err)
 			}
 
-			// --repair attempts the (currently narrow) set of safe,
+			// --fix attempts the (currently narrow) set of safe,
 			// idempotent automated repairs, then re-runs doctor so the
 			// report/exit code reflect the post-repair state. The
 			// --quiet-without---yes combination was already rejected above,
@@ -200,14 +211,16 @@ Exit codes:
 				b, marshalErr := json.MarshalIndent(v1, "", "  ")
 				if marshalErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "doctor: marshal: %v\n", marshalErr)
-					os.Exit(doctorExitFailure)
+					return reported(doctorExitFailure, marshalErr)
 				}
 				fmt.Fprintln(c.OutOrStdout(), string(b))
 			} else if !quiet {
 				printDoctorReport(c, report)
 			}
 
-			os.Exit(exitCode)
+			if exitCode != 0 {
+				return reported(exitCode, nil)
+			}
 			return nil
 		},
 	}
@@ -215,14 +228,15 @@ Exit codes:
 	cmd.Flags().Bool("json", false, "output as JSON (v1 schema: _schema, exit, checks, summary)")
 	cmd.Flags().Bool("verbose", false, "show all checks, including passing ones")
 	cmd.Flags().Bool("redact-paths", false, "hash path values in output (for support bundles)")
-	cmd.Flags().Bool("repair", false, "attempt automated repair for checks with a safe, idempotent fix (currently: keychain ACL only); prints 'no automated repair' for everything else")
-	cmd.Flags().Bool("yes", false, "skip the interactive confirmation prompt for --repair (required when combined with --quiet --repair)")
+	cmd.Flags().Bool("fix", false, "attempt automated repair for checks with a safe, idempotent fix (currently: moving and re-owning macOS keychain items); prints 'no automated repair' for everything else")
+	cmd.Flags().Bool("yes", false, "skip the interactive confirmation prompt for --fix (required when combined with --quiet --fix)")
 	cmd.Flags().Bool("quiet", false, "suppress table output; only exits with the appropriate code")
 	cmd.Flags().String("category", "", "comma-separated list of categories to run (e.g. environment,backends)")
 	cmd.Flags().Bool("agents", false, "report, for every supported agent harness, whether it is installed here and whether its Keylatch hook, MCP server and rules are in place")
-	cmd.Flags().String("drift-results", "", "directory of historical harness-drift JSON artifacts to display with --agents")
 	cmd.Flags().Bool("agent-socket-probe", false, "probe daemon socket reachability from this process; invoke through the harness shell tool")
-	cmd.Flags().Bool("sandbox", false, "report what this host lets the contained tier (D5) do: namespaces, Landlock, seccomp and cgroups")
+	cmd.Flags().Bool("env", false, "list the environment variables Keylatch reads and the agent session signals it recognises")
+	cmd.Flags().Bool("paths", false, "show the well-known Keylatch paths")
+	cmd.Flags().Bool("sandbox", false, "report what this host lets the contained runtime do: namespaces, Landlock, seccomp and cgroups")
 	cmd.MarkFlagsMutuallyExclusive("agents", "agent-socket-probe", "sandbox")
 	// NOTE: --connection flag for gateway scoping is deferred.
 

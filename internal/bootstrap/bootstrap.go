@@ -15,16 +15,17 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strings"
 
 	backendpkg "github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/backend/keychain"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/crypto/argon2"
 	"github.com/keylatch/keylatch/internal/crypto/envelope"
 	"github.com/keylatch/keylatch/internal/crypto/kek"
 	"github.com/keylatch/keylatch/internal/crypto/keyring"
 	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/oskeystore"
 	"github.com/keylatch/keylatch/internal/paths"
 )
 
@@ -32,10 +33,10 @@ import (
 type Options struct {
 	DryRun  bool
 	JSON    bool
-	Backend string // required: "op" | "bw"; others only with the unsupported-backend opt-in
+	Backend string // required: a backend id; one that needs an opt-in only with KEYLATCH_ALLOW_UNSUPPORTED_BACKEND
 	Env     llmcontext.Lookup
 	// Force re-initializes the keyring even if one already exists.
-	// Used by `keylatch bootstrap --force`. Prompts for confirmation unless
+	// Used by `keylatch setup --force`. Prompts for confirmation unless
 	// Confirm is set to true (for tests).
 	Force   bool
 	Confirm bool // skip the [y/N] prompt when Force=true
@@ -53,6 +54,17 @@ type Options struct {
 	Passphrase func() ([]byte, error)
 	// IdentityStore overrides the OS keyring; nil selects the platform default.
 	IdentityStore kek.IdentityStore
+}
+
+// ProbeOSKeychain reports why this session cannot use the OS keychain, or nil.
+// The error is the user-facing reason and is meant to be printed as is.
+// It is a variable so tests can replace it.
+var ProbeOSKeychain = func(ctx context.Context) error {
+	s, err := oskeystore.Default()
+	if err != nil {
+		return err
+	}
+	return oskeystore.Probe(ctx, s)
 }
 
 const (
@@ -88,7 +100,7 @@ func (e *UnknownBackend) Error() string {
 
 // Run executes or plans the bootstrap steps. It is idempotent — running on a
 // directory that already exists produces only noop steps.
-func Run(_ context.Context, opts Options) (Plan, error) {
+func Run(ctx context.Context, opts Options) (Plan, error) {
 	// Enforce caller confirmation contract: library callers must not set Force=true
 	// without also setting Confirm=true, which documents that they have obtained user
 	// consent before calling. The CLI sets Confirm=true only after the prompt passes.
@@ -104,7 +116,7 @@ func Run(_ context.Context, opts Options) (Plan, error) {
 
 	backendName := opts.Backend
 	if backendName == "" {
-		return Plan{}, fmt.Errorf("bootstrap: no backend chosen: pass --backend (supported: %s)", strings.Join(backendpkg.SupportedManagers(), ", "))
+		return Plan{}, fmt.Errorf("bootstrap: no backend chosen: pass --backend (one of: %s)", strings.Join(backendpkg.SelectableManagers(), ", "))
 	}
 
 	// Validate backend.
@@ -114,13 +126,16 @@ func Run(_ context.Context, opts Options) (Plan, error) {
 	}
 	backendName = canonicalBackend
 
-	// keychain is macOS-only.
-	if backendName == "keychain" && runtime.GOOS != "darwin" {
-		return Plan{}, fmt.Errorf("keychain backend is macOS-only; use op or bw on %s", runtime.GOOS)
-	}
-
 	if err := backendpkg.CheckSupported(backendName); err != nil {
 		return Plan{}, err
+	}
+	if backendName == "keychain" {
+		if err := keychain.CheckLegacyDB(""); err != nil {
+			return Plan{}, err
+		}
+		if err := ProbeOSKeychain(ctx); err != nil {
+			return Plan{}, fmt.Errorf("the OS keychain is not available here: %w", err)
+		}
 	}
 
 	var plan Plan
@@ -187,60 +202,76 @@ func Run(_ context.Context, opts Options) (Plan, error) {
 		})
 	}
 
-	// Steps 5–7: initialize the cryptographic keyring.
-	// Only performed for the "file" backend — other backends manage their own key storage.
-	if backendName == "file" {
-		krDir := paths.KeyringDir(env)
-		krPath := paths.KeyringPath(env)
-		store := opts.IdentityStore
-		if store == nil {
-			store = kek.DefaultIdentityStore()
+	// Steps 5–7: initialize the cryptographic keyring. The file backend keeps
+	// its secrets in it; every backend needs it for the gateway signing key and
+	// the audit keys. With another backend a keyring that cannot be protected
+	// here (no keystore, no terminal) is reported instead of failing setup.
+	if err := planKeyringFor(&plan, env, opts); err != nil {
+		if backendName == "file" {
+			return plan, err
 		}
-		vi := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env), Store: store}
-		insecure := opts.InsecureFileKEK
-		if opts.KEKMode != "" && opts.KEKMode != KEKModeKeystore && opts.KEKMode != KEKModePassphrase {
-			return plan, fmt.Errorf("unknown KEK mode %q: use %s or %s", opts.KEKMode, KEKModeKeystore, KEKModePassphrase)
-		}
-
-		if err := planMkdir(&plan, krDir, opts.DryRun); err != nil {
-			return plan, fmt.Errorf("keyring dir: %w", err)
-		}
-		usePassphrase := opts.KEKMode == KEKModePassphrase
-		deriveKEK := vi.KEK
-		if !usePassphrase {
-			if suppliedPath := env("KEYLATCH_AGE_IDENTITY"); suppliedPath != "" {
-				// The operator delivers the identity (for example as a systemd
-				// credential), so nothing is stored in a keyring or plaintext file.
-				deriveKEK = func(salt []byte) (kek.KEK, error) { return kek.AgeIdentityKEKFromPath(suppliedPath, salt) }
-				plan.Steps = append(plan.Steps, PlanStep{Action: "noop", Path: suppliedPath, Reason: "vault identity supplied through KEYLATCH_AGE_IDENTITY", Done: true})
-			} else {
-				err := planIdentity(&plan, vi, insecure, opts.DryRun, opts.Force)
-				if errors.Is(err, kek.ErrNoOSKeyring) && opts.KEKMode == "" && opts.Passphrase != nil {
-					// No keystore here, but a human is at a terminal: ask for a passphrase.
-					plan.Warnings = append(plan.Warnings, "no OS keyring is usable; the vault key is wrapped under a passphrase you will be asked for on every use")
-					usePassphrase, err = true, nil
-				}
-				if err != nil {
-					return plan, fmt.Errorf("vault identity: %w", err)
-				}
-			}
-		}
-		if usePassphrase {
-			if opts.Passphrase == nil {
-				return plan, errors.New("keyring: a passphrase needs an interactive terminal; run bootstrap yourself in a terminal")
-			}
-			if err := planPassphraseKeyring(&plan, krPath, opts); err != nil {
-				return plan, fmt.Errorf("keyring: %w", err)
-			}
-		} else if err := planWriteKeyring(&plan, krPath, deriveKEK, opts.DryRun, opts.Force); err != nil {
-			return plan, fmt.Errorf("keyring: %w", err)
-		}
+		plan.Warnings = append(plan.Warnings, fmt.Sprintf("keyring not created (%v); the gateway and the audit log need it: run `keylatch setup` again from a terminal, or supply KEYLATCH_AGE_IDENTITY", err))
 	}
 
 	return plan, nil
 }
 
-const insecureFileKEKWarning = "INSECURE: the vault key is stored in plaintext at %s. Any process running as your user can copy it and decrypt the vault offline. Use an OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) and rerun `keylatch bootstrap` with allow_insecure_file_kek removed from the config file to move it there."
+// planKeyringFor creates keyring.json under the vault identity the options and
+// environment select.
+func planKeyringFor(plan *Plan, env func(string) string, opts Options) error {
+	krDir := paths.KeyringDir(env)
+	krPath := paths.KeyringPath(env)
+	store := opts.IdentityStore
+	if store == nil {
+		store = kek.DefaultIdentityStore()
+	}
+	vi := kek.VaultIdentity{Path: paths.KeyringIdentityPath(env), Store: store}
+	insecure := opts.InsecureFileKEK
+	if opts.KEKMode != "" && opts.KEKMode != KEKModeKeystore && opts.KEKMode != KEKModePassphrase {
+		return fmt.Errorf("unknown KEK mode %q: use %s or %s", opts.KEKMode, KEKModeKeystore, KEKModePassphrase)
+	}
+
+	if err := planMkdir(plan, krDir, opts.DryRun); err != nil {
+		return fmt.Errorf("keyring dir: %w", err)
+	}
+	usePassphrase := opts.KEKMode == KEKModePassphrase
+	deriveKEK := vi.KEK
+	if !usePassphrase {
+		if suppliedPath := env("KEYLATCH_AGE_IDENTITY"); suppliedPath != "" {
+			// The operator delivers the identity (for example as a systemd
+			// credential), so nothing is stored in a keyring or plaintext file.
+			deriveKEK = func(salt []byte) (kek.KEK, error) { return kek.AgeIdentityKEKFromPath(suppliedPath, salt) }
+			plan.Steps = append(plan.Steps, PlanStep{Action: "noop", Path: suppliedPath, Reason: "vault identity supplied through KEYLATCH_AGE_IDENTITY", Done: true})
+		} else {
+			err := planIdentity(plan, vi, insecure, opts.DryRun, opts.Force)
+			if errors.Is(err, kek.ErrNoOSKeyring) && opts.KEKMode == "" && opts.Passphrase != nil {
+				// No keystore here, but a human is at a terminal: ask for a passphrase.
+				plan.Warnings = append(plan.Warnings, "no OS keyring is usable; the vault key is wrapped under a passphrase you will be asked for on every use")
+				if errors.Is(err, kek.ErrIdentityLeft) {
+					plan.Warnings = append(plan.Warnings, err.Error())
+				}
+				usePassphrase, err = true, nil
+			}
+			if err != nil {
+				return fmt.Errorf("vault identity: %w", err)
+			}
+		}
+	}
+	if usePassphrase {
+		if opts.Passphrase == nil {
+			return errors.New("keyring: a passphrase needs an interactive terminal; run bootstrap yourself in a terminal")
+		}
+		if err := planPassphraseKeyring(plan, krPath, opts); err != nil {
+			return fmt.Errorf("keyring: %w", err)
+		}
+	} else if err := planWriteKeyring(plan, krPath, deriveKEK, opts.DryRun, opts.Force); err != nil {
+		return fmt.Errorf("keyring: %w", err)
+	}
+
+	return nil
+}
+
+const insecureFileKEKWarning = "INSECURE: the vault key is stored in plaintext at %s. Any process running as your user can copy it and decrypt the vault offline. Use an OS keyring (macOS Keychain or a Secret Service such as GNOME Keyring/KWallet) and rerun `keylatch setup` with allow_insecure_file_kek removed from the config file to move it there."
 
 const noKeyringHint = "install a Secret Service provider (GNOME Keyring or KWallet) or run bootstrap from a terminal to protect the vault key with a passphrase; an operator who accepts that any process running as the user can then decrypt the vault can set allow_insecure_file_kek in the config file"
 

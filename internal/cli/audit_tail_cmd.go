@@ -1,16 +1,19 @@
 package cli
 
-// audit_tail_cmd.go implements `keylatch audit tail` and `keylatch audit since`.
+// audit_tail_cmd.go implements `keylatch audit tail` and `keylatch audit tail --since`.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -91,13 +94,15 @@ func newAuditTailCmd() *cobra.Command {
 Without -f: print the last N lines (default 20) and exit, like tail(1).
 With -f: live-follow and print new events as they arrive. Press Ctrl-C to stop.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			w := cmd.OutOrStdout()
+			if brokerStoreActive(llmcontext.DefaultLookup) {
+				return tailBroker(cmd, w, lines, asJSON, follow)
+			}
 			l, cleanup, err := OpenAuditLogger()
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-
-			w := cmd.OutOrStdout()
 
 			// No -f: scan all events and print the last `lines` of them.
 			if !follow {
@@ -163,7 +168,37 @@ With -f: live-follow and print new events as they arrive. Press Ctrl-C to stop.`
 	return cmd
 }
 
-// newAuditSinceCmd returns the `keylatch audit since <duration>` subcommand.
+// tailBroker is audit tail for a user of the system broker: the events are the
+// user's own, read through the broker.
+func tailBroker(cmd *cobra.Command, w io.Writer, lines int, asJSON, follow bool) error {
+	header := func() {
+		if !asJSON {
+			fmt.Fprintf(w, "%-19s  %-20s  %-20s  %-8s  %s\n", "TIMESTAMP", "AGENT", "PROVIDER", "OUTCOME", "ACTION")
+		}
+	}
+	if !follow {
+		events, truncated, err := brokerAuditEvents(lines, time.Time{})
+		if err != nil {
+			return err
+		}
+		warnTruncated(cmd.ErrOrStderr(), truncated)
+		header()
+		for _, e := range events {
+			printAuditEvent(w, e, asJSON)
+		}
+		return nil
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	if !asJSON {
+		fmt.Fprintln(w, "Watching audit log. Press Ctrl-C to stop.")
+		fmt.Fprintln(w)
+		header()
+	}
+	return followBrokerAudit(ctx, w, asJSON)
+}
+
+// newAuditSinceCmd returns the `keylatch audit tail --since <duration>` subcommand.
 // §4.3: show events from the past duration with optional filters.
 func newAuditSinceCmd() *cobra.Command {
 	var (
@@ -201,20 +236,24 @@ Filter flags:
 				}
 			}
 
-			l, cleanup, err := OpenAuditLogger()
-			if err != nil {
-				return err
-			}
-			defer cleanup()
-
-			events, err := l.Scan(audit.SinceOpts{
-				Since:    since,
-				Agent:    agent,
-				Provider: provider,
-				Outcome:  audit.Outcome(outcome),
-			})
-			if err != nil {
-				return fmt.Errorf("audit since: %w", err)
+			opts := audit.SinceOpts{Since: since, Agent: agent, Provider: provider, Outcome: audit.Outcome(outcome)}
+			var events []audit.Event
+			if brokerStoreActive(llmcontext.DefaultLookup) {
+				all, truncated, err := brokerAuditEvents(brokerapi.MaxAuditEvents, since)
+				if err != nil {
+					return err
+				}
+				warnTruncated(cmd.ErrOrStderr(), truncated)
+				events = slices.DeleteFunc(all, func(e audit.Event) bool { return !opts.Match(e) })
+			} else {
+				l, cleanup, err := OpenAuditLogger()
+				if err != nil {
+					return err
+				}
+				defer cleanup()
+				if events, err = l.Scan(opts); err != nil {
+					return fmt.Errorf("audit since: %w", err)
+				}
 			}
 
 			w := cmd.OutOrStdout()
@@ -270,7 +309,7 @@ func runAuditRetentionSweep(retentionDays int) (int, error) {
 	return n, nil
 }
 
-// newAuditRetentionCmd returns the `keylatch audit prune` subcommand.
+// newAuditRetentionCmd returns the `keylatch audit export --prune` subcommand.
 // Exposed as a manual command; the daemon also calls runAuditRetentionSweep.
 func newAuditRetentionCmd() *cobra.Command {
 	var days int

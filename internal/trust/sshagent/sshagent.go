@@ -102,15 +102,6 @@ func New(opts Options) (*Adapter, error) {
 	}
 
 	keyType := keyTypeName(selected.Type())
-	label := opts.Label
-	if label == "" {
-		label = selected.Comment
-	}
-	if label == "" {
-		label = selected.Type()
-	}
-	_ = label // planned: stored in adapter display name
-
 	id := gossh.FingerprintSHA256(selected)
 
 	return &Adapter{

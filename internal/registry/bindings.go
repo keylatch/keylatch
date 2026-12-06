@@ -51,6 +51,12 @@ type PlaceholderShape struct {
 	MinLength int    `json:"min_length"       yaml:"min_length"`
 }
 
+// FieldPlaceholder overrides the placeholder shape of one secret field; an opt-in field is issued only on request.
+type FieldPlaceholder struct {
+	PlaceholderShape `yaml:",inline"`
+	OptIn            bool `json:"opt_in,omitempty" yaml:"opt_in,omitempty"`
+}
+
 // AdapterKind names a protocol adapter that authenticates upstream on behalf of the child.
 type AdapterKind string
 
@@ -89,8 +95,10 @@ type Binding struct {
 	Hosts    []string
 	Slots    []Slot
 	Shape    PlaceholderShape
-	Adapter  Adapter
-	EnvClass EnvClassSpec
+	// FieldPlaceholders holds per-field shape overrides and opt-in fields.
+	FieldPlaceholders map[string]FieldPlaceholder
+	Adapter           Adapter
+	EnvClass          EnvClassSpec
 	// Env maps a secret field to the environment variable the child reads it from.
 	Env map[string]string
 }
@@ -103,7 +111,7 @@ const NoBindingReason = "no_binding"
 
 // NoBindingFix returns the command that adds a binding to the named custom connection.
 func NoBindingFix(name string) string {
-	return fmt.Sprintf(`keylatch connect %s --provider custom --host <api-host:443> --slot "header:Authorization:Bearer" --env <ENV_NAME>`, name)
+	return fmt.Sprintf(`keylatch connection add %s --provider custom --host <api-host:443> --slot "header:Authorization:Bearer" --env <ENV_NAME>`, name)
 }
 
 // Binding returns the template's binding contract; ok is false when it declares none.
@@ -118,6 +126,8 @@ func (t ConnectionTemplate) Binding() (Binding, bool) {
 		Shape:    t.PlaceholderShape,
 		Adapter:  t.Adapter,
 		EnvClass: t.EnvClass,
+
+		FieldPlaceholders: t.FieldPlaceholders,
 	}, true
 }
 
@@ -155,6 +165,17 @@ func (b Binding) SlotsFor(field, authority string) []Slot {
 	}
 	return out
 }
+
+// ShapeFor returns a field's own placeholder shape, else the template's.
+func (b Binding) ShapeFor(field string) PlaceholderShape {
+	if fp, ok := b.FieldPlaceholders[field]; ok {
+		return fp.PlaceholderShape
+	}
+	return b.Shape
+}
+
+// OptIn reports whether a field gets a placeholder only on request.
+func (b Binding) OptIn(field string) bool { return b.FieldPlaceholders[field].OptIn }
 
 // Wrap builds a placeholder from a random token that satisfies the shape.
 func (p PlaceholderShape) Wrap(token string) string {
@@ -240,7 +261,7 @@ func RequiresBindings(provider string) bool {
 // must declare hosts, slots, a placeholder shape and an environment class.
 func ValidateBindings(t ConnectionTemplate) error {
 	declared := len(t.Hosts) > 0 || len(t.Slots) > 0 || t.Adapter.Kind != "" ||
-		t.PlaceholderShape != (PlaceholderShape{}) || t.EnvClass.Default != ""
+		t.PlaceholderShape != (PlaceholderShape{}) || t.EnvClass.Default != "" || len(t.FieldPlaceholders) > 0
 	required := RequiresBindings(t.Provider)
 	if !declared && !required {
 		return nil
@@ -248,7 +269,9 @@ func ValidateBindings(t ConnectionTemplate) error {
 	fail := func(format string, a ...any) error {
 		return fmt.Errorf("provider %q bindings: %s", t.Provider, fmt.Sprintf(format, a...))
 	}
-	if len(t.Hosts) == 0 {
+	// A minting template may leave its hosts to the connection's mint policy.
+	policyHosts := len(t.MintedFields) > 0 && len(t.Slots) == 0 && t.Adapter.Kind == "" && !required
+	if len(t.Hosts) == 0 && !policyHosts {
 		return fail("hosts required")
 	}
 	for _, h := range t.Hosts {
@@ -310,6 +333,14 @@ func ValidateBindings(t ConnectionTemplate) error {
 		}
 		if err := subsetOf(t.Adapter.Hosts, t.Hosts); err != nil {
 			return fail("adapter: %v", err)
+		}
+	}
+	for name, fp := range t.FieldPlaceholders {
+		if _, ok := fields[name]; !ok {
+			return fail("field_placeholders: unknown secret field %q", name)
+		}
+		if fp.MinLength < len(fp.Prefix) {
+			return fail("field_placeholders.%s.min_length shorter than prefix", name)
 		}
 	}
 	if t.PlaceholderShape.MinLength < 0 || t.PlaceholderShape.MinLength < len(t.PlaceholderShape.Prefix) {

@@ -94,7 +94,7 @@ func unknownProviderError(id string) error {
 			}
 		}
 	}
-	msg += "\n\n  Search everything with: keylatch search <query>"
+	msg += "\n\n  Search the catalog by running 'keylatch connection add' on a terminal and typing a query"
 	return NewUsageError("%s", msg)
 }
 
@@ -107,7 +107,7 @@ var errPickCancelled = withExitCode(exitcode.UserError, fmt.Errorf("[keylatch] c
 func chooseProvider(c *cobra.Command) (string, error) {
 	useJSON, _ := c.Flags().GetBool("json")
 	if !interactiveStdin() || useJSON || llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
-		return "", NewUsageError("connect needs a provider or app id when it cannot ask: find one with 'keylatch search <query>', then run 'keylatch connect <id>'")
+		return "", NewUsageError("connect needs a provider or app id when it cannot ask: run 'keylatch connection add' on a terminal and type a query to find one, then run 'keylatch connection add <id>'")
 	}
 	ix, err := catalogIndex()
 	if err != nil {
@@ -117,23 +117,38 @@ func chooseProvider(c *cobra.Command) (string, error) {
 }
 
 // pickProvider is a line-based search picker: type a query to list the best
-// matches, type a number to choose one.
+// matches, type a number to choose one. A reference to an existing vault item
+// is set as --ref.
 func pickProvider(c *cobra.Command, ix *appcatalog.Index, line func() string) (string, error) {
-	out := c.ErrOrStderr()
+	id, ref, err := pickProviderRef(c.ErrOrStderr(), ix, line)
+	if err != nil {
+		return "", err
+	}
+	if ref != "" {
+		if err := c.Flags().Set("ref", ref); err != nil {
+			return "", NewUsageError("%v", err)
+		}
+	}
+	return id, nil
+}
+
+// pickProviderRef is the search picker: it returns the id chosen and, for a
+// catalog app whose key already lives in a vault, the reference to it.
+func pickProviderRef(out io.Writer, ix *appcatalog.Index, line func() string) (id, ref string, err error) {
 	fmt.Fprintln(out, "Search providers and apps by name or id; category:<name> lists a category.")
 	var hits []appcatalog.Hit
 	for {
 		fmt.Fprint(out, "Search, or a number to choose (empty to cancel): ")
 		in := strings.TrimSpace(line())
 		if in == "" {
-			return "", errPickCancelled
+			return "", "", errPickCancelled
 		}
 		if n, err := strconv.Atoi(in); err == nil {
 			if n < 1 || n > len(hits) {
 				fmt.Fprintf(out, "There is no result %d.\n", n)
 				continue
 			}
-			return chooseHit(c, hits[n-1], line)
+			return chooseHit(out, hits[n-1], line)
 		}
 		var total int
 		hits, total = ix.Search(appcatalog.Query{Text: in, Limit: pickerLimit})
@@ -159,23 +174,19 @@ func printPicks(out io.Writer, query string, hits []appcatalog.Hit, total int) {
 }
 
 // chooseHit finishes the pick. For a catalog app the key can come from an
-// existing vault item: its reference is passed on as --ref.
-func chooseHit(c *cobra.Command, h appcatalog.Hit, line func() string) (string, error) {
+// existing vault item: its reference is returned.
+func chooseHit(out io.Writer, h appcatalog.Hit, line func() string) (id, ref string, err error) {
 	if h.Kind != appcatalog.KindCatalog {
-		return h.ID, nil
+		return h.ID, "", nil
 	}
-	out := c.ErrOrStderr()
 	fmt.Fprint(out, "Use an existing vault item instead of typing the key? [y/N]: ")
 	if answer := strings.ToLower(strings.TrimSpace(line())); answer != "y" && answer != "yes" {
-		return h.ID, nil
+		return h.ID, "", nil
 	}
 	fmt.Fprint(out, "Reference (op://, aws-sm:// or hashivault://): ")
-	ref := strings.TrimSpace(line())
+	ref = strings.TrimSpace(line())
 	if ref == "" {
-		return "", errPickCancelled
+		return "", "", errPickCancelled
 	}
-	if err := c.Flags().Set("ref", ref); err != nil {
-		return "", NewUsageError("%v", err)
-	}
-	return h.ID, nil
+	return h.ID, ref, nil
 }

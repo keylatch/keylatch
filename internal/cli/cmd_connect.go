@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"time"
 
@@ -96,9 +95,9 @@ func newConnectCmd() *cobra.Command {
 		Short: "Connect a credential provider or catalog app",
 		Long: `Connect a provider template or an app from the catalog by id.
 
-Without an id on a terminal, an interactive search picks one. Find ids with
-'keylatch search <query>'. A catalog app is stored as a custom secret that may
-only be sent to the app's own API host; see 'keylatch secret add --help'.`,
+Without an id on a terminal, an interactive search picks one. Without a terminal,
+name the id. A catalog app is stored as a custom secret that may
+only be sent to the app's own API host; see 'keylatch connection add --custom --help'.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			ctx := c.Context()
@@ -154,8 +153,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				parts := strings.SplitN(kv, "=", 2)
 				if len(parts) != 2 {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: invalid --field #%d; expected name=value\n", i+1)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				key, val := parts[0], parts[1]
 
@@ -172,8 +170,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 							"        --provider-ref        (provider-managed reference)",
 						key, key, key)
 					fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-					os.Exit(cliErr.Code)
-					return nil
+					return reported(cliErr.Code, nil)
 				}
 
 				// Support @- to read from stdin, and @prompt for interactive TTY prompt.
@@ -182,21 +179,18 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 					data, err := readFieldFromStdin(c.InOrStdin())
 					if err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: reading stdin for field %q: %v\n", key, err)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					fields[key] = data
 				case "@prompt":
 					if !stdinIsTTY() {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: field %q requires --field %s=@prompt but stdin is not a TTY. Use --field %s=@- to read from stdin pipe.\n", key, key, key)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					data, err := promptHidden(fmt.Sprintf("Enter %s", key))
 					if err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: prompting for field %q: %v\n", key, err)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					fields[key] = data
 				default:
@@ -221,8 +215,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				data, err := readFieldFromStdin(c.InOrStdin())
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: reading stdin for field %q: %v\n", stdinField, err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				fields[stdinField] = data
 			}
@@ -233,8 +226,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 			if len(providerRefFlags) > 0 {
 				if err := resolveProviderRefs(ctx, providerRefFlags, fields); err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: --provider-ref: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, nil)
 				}
 			}
 
@@ -243,8 +235,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 			class, modes, lerr := parseLocalOnlyFlags(c)
 			if lerr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", lerr)
-				os.Exit(exitcode.UserError)
-				return nil
+				return reported(exitcode.UserError, nil)
 			}
 			var confirm func(string) bool
 			if !nonInteractive && !useJSON && tty && !llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
@@ -265,13 +256,11 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 					value, err := promptHidden(fmt.Sprintf("Enter %s for %s", label, provider))
 					if err != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					if len(value) == 0 && sf.Required {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: field %q is required\n", sf.Name)
-						os.Exit(exitcode.UserError)
-						return nil
+						return reported(exitcode.UserError, nil)
 					}
 					// Even in --interactive mode, warn when a non-sensitive field
 					// receives a value that looks like a high-entropy secret.
@@ -293,8 +282,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 					if sf.Required && modes[sf.Name] != localonly.Ephemeral {
 						if _, ok := fields[sf.Name]; !ok {
 							printConnectActionableError(c, provider, sf, tmpl)
-							os.Exit(exitcode.UserError)
-							return nil
+							return reported(exitcode.UserError, nil)
 						}
 					}
 				}
@@ -310,8 +298,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 			}, store)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			// A connection whose secret fields are all ephemeral has nothing stored to test.
@@ -353,8 +340,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 						"rollback_ok": rollbackOK,
 					})
 					fmt.Fprintln(c.OutOrStdout(), string(data))
-					os.Exit(exitcode.OperationFailed)
-					return nil
+					return reported(exitcode.OperationFailed, nil)
 				}
 
 				reason := string(testResult.Status)
@@ -374,9 +360,8 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				if docsURL != "" {
 					fmt.Fprintf(c.ErrOrStderr(), "  Check your API key at: %s\n", docsURL)
 				}
-				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connect "+provider+"' once you have a valid key.")
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				fmt.Fprintln(c.ErrOrStderr(), "  Re-run 'keylatch connection add "+provider+"' once you have a valid key.")
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			// Success path — only reached when test passed.
@@ -430,8 +415,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 			name := strings.TrimSpace(readLine())
 			if name == "" {
 				fmt.Fprintln(c.ErrOrStderr(), "Error: provider name is required")
-				os.Exit(exitcode.UserError)
-				return nil
+				return reported(exitcode.UserError, nil)
 			}
 
 			// Prompt for field name (default: api_key).
@@ -447,16 +431,14 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				v, err := promptHidden(fmt.Sprintf("Enter value for %s", field))
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				value = v
 			} else {
 				data, err := readFieldFromStdin(c.InOrStdin())
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: reading %s from stdin: %v\n", field, err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, nil)
 				}
 				value = data
 			}
@@ -469,8 +451,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				Version: 1,
 			}); setErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", setErr)
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			// Write connection metadata so `keylatch doctor` and list commands
@@ -493,8 +474,7 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: encode connection metadata: %v (credential rolled back)\n", marshalErr)
 				}
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 			if metaErr := st.Set(ctx, metaPath, connBytes, backend.Meta{
 				Path:    metaPath,
@@ -507,11 +487,12 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: metadata write failed; credential rolled back: %v\n", metaErr)
 				}
-				os.Exit(exitcode.OperationFailed)
-				return nil
+				return reported(exitcode.OperationFailed, nil)
 			}
 
-			recordConnect(ctx, name, cfg.Backend, nil)
+			if err := recordConnect(ctx, name, cfg.Backend, nil); err != nil {
+				return unrecordedChange("the connection was saved", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "  Connected: custom/%s (%s saved)\n", name, field)
 			return nil
 		},
@@ -528,9 +509,17 @@ only be sent to the app's own API host; see 'keylatch secret add --help'.`,
 				}
 				args = []string{id}
 			}
+			if err := requireAuditReady("connection add"); err != nil {
+				return err
+			}
 			err := run(c, args)
 			if len(args) > 0 {
-				recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err)
+				if rerr := recordConnect(c.Context(), args[0], loadCLIConfig(c).Backend, err); rerr != nil {
+					if err == nil {
+						return unrecordedChange("the connection was saved", rerr)
+					}
+					logRecordLoss("connect", rerr)
+				}
 			}
 			return err
 		}
@@ -549,60 +538,19 @@ func printConnectActionableError(c *cobra.Command, provider string, sf registry.
 	}
 	fmt.Fprintf(c.ErrOrStderr(), "Error: %s requires a %q field.\n\n", provider, label)
 	fmt.Fprintln(c.ErrOrStderr(), "  Interactive:")
-	fmt.Fprintf(c.ErrOrStderr(), "    keylatch connect %s\n", provider)
+	fmt.Fprintf(c.ErrOrStderr(), "    keylatch connection add %s\n", provider)
 	fmt.Fprintln(c.ErrOrStderr(), "    (you'll be prompted for the value)")
 	fmt.Fprintln(c.ErrOrStderr())
 	if sf.EnvVar != "" {
 		fmt.Fprintln(c.ErrOrStderr(), "  From an env var:")
-		fmt.Fprintf(c.ErrOrStderr(), "    %s=<value> keylatch connect %s --from-env\n", sf.EnvVar, provider)
+		fmt.Fprintf(c.ErrOrStderr(), "    %s=<value> keylatch connection add %s --from-env\n", sf.EnvVar, provider)
 		fmt.Fprintln(c.ErrOrStderr())
 	}
 	fmt.Fprintln(c.ErrOrStderr(), "  From stdin (CI):")
-	fmt.Fprintf(c.ErrOrStderr(), "    printf '%%s' \"$KEY\" | keylatch connect %s -f %s=@-\n", provider, sf.Name)
+	fmt.Fprintf(c.ErrOrStderr(), "    printf '%%s' \"$KEY\" | keylatch connection add %s -f %s=@-\n", provider, sf.Name)
 	if tmpl.DocsURL != "" {
 		fmt.Fprintln(c.ErrOrStderr())
 		fmt.Fprintf(c.ErrOrStderr(), "  Get an API key at: %s\n", tmpl.DocsURL)
-	}
-}
-
-// newListCmd returns the `list` command (provider/account/namespace columns).
-//
-//nolint:unused // planned: wired into connect command during a future promotion
-func newListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "list",
-		Short: "List connections (provider/account/namespace, no values)",
-		RunE: func(c *cobra.Command, args []string) error {
-			ctx := c.Context()
-			cfg := loadCLIConfig(c)
-			store := newDispatchedStore(cfg, llmcontext.DefaultLookup)
-			namespace, _ := c.Flags().GetString("namespace")
-
-			statuses, err := connections.Status(ctx, connections.StatusOptions{Namespace: namespace}, store)
-			if err != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
-			}
-
-			useJSON, _ := c.Flags().GetBool("json")
-			if useJSON {
-				data, _ := json.Marshal(statuses)
-				fmt.Fprintln(c.OutOrStdout(), string(data))
-				return nil
-			}
-
-			fmt.Fprintf(c.OutOrStdout(), "%-20s %-15s %-12s %-20s\n",
-				"PROVIDER", "ACCOUNT", "NAMESPACE", "RUNTIME")
-			for _, s := range statuses {
-				fmt.Fprintf(c.OutOrStdout(), "%-20s %-15s %-12s %-20s\n",
-					s.Connection.Provider,
-					s.Connection.Account,
-					s.Connection.Namespace,
-					string(s.Connection.Runtime),
-				)
-			}
-			return nil
-		},
 	}
 }
 

@@ -1,12 +1,30 @@
 ---
-title: Agent harnesses
+title: Agents
+description: Set up Claude Code, Codex, Cursor and other agent harnesses so they get credentials only through Keylatch.
 ---
 
-# Agent harnesses
+# Agents
 
-`keylatch agent install <harness>` writes the Keylatch guard hook, the MCP server and a rules block into a harness's own configuration by structured merge: every other key, hook and comment stays, and each file is saved as `<name>.keylatch.bak` first. `--dry-run` prints the diff, `--upgrade` refreshes installed entries, `--all` installs every harness found on this machine, `--project` writes the current project's files, and `--guard`, `--mcp` and `--rules` pick parts. `keylatch doctor --agents` reports what is in place. `keylatch install-guard` is the older spelling and prints a deprecation notice.
+`keylatch setup agent <harness>` wires a harness to Keylatch. It writes three things into the harness's own configuration by structured merge: the guard hook, the MCP server and a rules block that tells the agent to use `keylatch run` and never to ask for keys. Every other key, hook and comment stays, and each file is saved as `<name>.keylatch.bak` first.
 
-The nightly drift workflow preserves `harness-drift-<id>` artifacts from real published CLI configuration-reader runs, including the harness version, timestamp, result, commit and run URL. Download and extract the artifacts into one directory, then pass that directory with `keylatch doctor --agents --drift-results /path/to/results`. Each file is named `<harness-id>.json`. These are historical results for the recorded version and commit, not certification of the local installation or IDE sandbox. Missing evidence is `unknown`; invalid evidence is rejected. Local socket probes do not create drift results.
+```bash
+keylatch setup agent claude-code --dry-run
+keylatch setup agent claude-code
+keylatch setup agent --all
+keylatch doctor --agents
+```
+
+`--dry-run` prints the diff and writes nothing, `--upgrade` refreshes installed entries (new binary path, matcher and timeout), `--all` installs every harness found on this machine, `--project` writes the current project's files instead of the user's, `--guard`, `--mcp` and `--rules` pick parts, and `--remove` undoes the install. `keylatch doctor --agents` reports what is in place.
+
+## Start the harness through Keylatch
+
+After the install, `setup agent` offers to start the harness through `keylatch run --agent`, so typing its name (for example `claude`) always starts a registered agent session in which every process the harness starts is classified as an agent. It offers a shell alias for bash, zsh, fish or the PowerShell profile, or a wrapper script on `PATH`. You see the diff first and can decline. The harness's absolute path is recorded, so the wrapper never finds itself. `--remove` takes the alias or wrapper out again.
+
+```bash
+keylatch run --agent claude-code -- --resume
+```
+
+## Supported harnesses
 
 | Harness | Support level | Hook | Page |
 |---------|---------------|------|------|
@@ -21,8 +39,10 @@ The nightly drift workflow preserves `harness-drift-<id>` artifacts from real pu
 | Aider | launch only | none | [aider](aider.md) |
 | Goose | launch only | none | [goose](goose.md) |
 
-Support levels: **guard plus detection** installs a hook that runs the Keylatch guard and recognizes the harness's sessions; **detection only** recognizes sessions and serves the MCP tools but has no hook to install; **launch only** starts the harness through `keylatch launch`.
+**Guard plus detection** installs a hook that runs the Keylatch guard and recognizes the harness's sessions. **Launch only** starts the harness through `keylatch run --agent` and edits none of its files. Any other tool: see [other tools](other-tools.md). To let a hook of your own judge `keylatch run` commands, see [host guards](host-guards.md).
 
-Every hook runs `keylatch guard hook --harness <id>`, which reads the harness's own payload and answers in its deny contract. Hooks are one layer: a harness can bypass or lack them, so the broker daemon, the placeholder proxy and the contained tier hold the line for a process that ignores its hook.
+Every hook runs `keylatch guard hook --harness <id>`, which reads the harness's own payload and answers in its deny contract. A hook is one layer: a harness can bypass or lack hooks, and detection is a label, not a boundary. The [system broker](../guides/broker.md) and the [modes](../runtime-modes.md) hold the line for a process that ignores its hook.
 
-The file formats are taken from vendor documentation. The `harness-drift` workflow installs the latest published Claude Code, Codex, Gemini CLI and OpenCode every night, runs `keylatch agent install --dry-run` against them and opens an issue when a harness stops accepting the generated configuration.
+## Format drift
+
+The file formats come from vendor documentation. A nightly workflow installs the latest published Claude Code, Codex, Gemini CLI and OpenCode, runs `keylatch setup agent --dry-run` against them and opens an issue when a harness stops accepting the generated configuration. `keylatch doctor --agents` reports the drift state as `unknown` when there is no evidence for a harness. The results are historical for the recorded version and commit, not certification of your local installation or IDE sandbox.

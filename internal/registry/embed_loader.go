@@ -104,6 +104,11 @@ func validateTemplateBytes(yamlBytes []byte) error {
 	if err != nil {
 		return err
 	}
+	switch tmpl.AuthPlacement.In {
+	case "", "header", "query", "basic":
+	default:
+		return fmt.Errorf("auth_placement.in %q is not supported (header, query or basic)", tmpl.AuthPlacement.In)
+	}
 	if err := ValidateBindings(tmpl); err != nil {
 		return err
 	}

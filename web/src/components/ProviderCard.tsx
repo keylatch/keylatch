@@ -10,17 +10,19 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { api } from '../lib/api'
+import { ErrorState } from './state'
 import type { ProviderConnection } from '../stores/connections'
 
 // ── Doctor health indicator types ────────────────────────────────────────────
 
-type HealthStatus = 'pending' | 'green' | 'yellow' | 'red'
+type HealthStatus = 'pending' | 'unavailable' | 'green' | 'yellow' | 'red'
 
 const POLL_INTERVAL_MS = 60_000
 const INITIAL_DELAY_MS = 0
 
 const STATUS_DOT_LABEL: Record<HealthStatus, string> = {
   pending: 'Health check pending',
+  unavailable: 'Health check unavailable',
   green: 'Healthy',
   yellow: 'Warnings detected',
   red: 'Errors detected',
@@ -55,6 +57,8 @@ function exitToHealth(exit: number): HealthStatus {
 function useDoctorHealth(provider: string) {
   const [health, setHealth] = useState<HealthStatus>('pending')
   const [checks, setChecks] = useState<DoctorCheck[]>([])
+  const [error, setError] = useState<unknown>(null)
+  const [attempt, setAttempt] = useState(0)
   const inFlight = useRef(false)
 
   useEffect(() => {
@@ -73,8 +77,13 @@ function useDoctorHealth(provider: string) {
         if (!mounted.current) return
         setHealth(exitToHealth(resp.exit))
         setChecks(resp.checks ?? [])
-      } catch {
-        // Leave status as-is on network error.
+        setError(null)
+      } catch (err) {
+        // The last result is no longer current; say the check could not run instead of keeping it.
+        if (!mounted.current) return
+        setHealth('unavailable')
+        setChecks([])
+        setError(err)
       } finally {
         inFlight.current = false
       }
@@ -94,9 +103,10 @@ function useDoctorHealth(provider: string) {
       clearInterval(intervalId)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- provider is stable per card
-  }, [provider])
+  }, [provider, attempt])
 
-  return { health, checks }
+  const retry = () => setAttempt((n) => n + 1)
+  return { health, checks, error, retry }
 }
 
 
@@ -127,13 +137,14 @@ interface ProviderCardProps {
  * - Edit and Delete action buttons
  */
 export function ProviderCard({ connection, onEdit, onDelete }: ProviderCardProps) {
-  const { health, checks } = useDoctorHealth(connection.provider)
+  const { health, checks, error, retry } = useDoctorHealth(connection.provider)
   const [panelOpen, setPanelOpen] = useState(false)
 
   const dotLabel = STATUS_DOT_LABEL[health]
 
   const dotColor = {
     pending: 'bg-neutral-300',
+    unavailable: 'bg-neutral-300',
     green: 'bg-emerald-500',
     yellow: 'bg-amber-400',
     red: 'bg-red-500',
@@ -231,7 +242,9 @@ export function ProviderCard({ connection, onEdit, onDelete }: ProviderCardProps
           aria-label="Doctor check results"
         >
           <h4 className="text-base font-semibold text-foreground mb-2">Health Checks</h4>
-          {checks.length === 0 ? (
+          {error !== null ? (
+            <ErrorState error={error} what="Could not run the health checks" compact onRetry={retry} />
+          ) : checks.length === 0 ? (
             <p className="text-xs text-muted-foreground">No check data yet.</p>
           ) : (
             <table className="w-full text-xs" aria-label="Doctor checks">

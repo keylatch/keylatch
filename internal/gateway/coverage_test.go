@@ -3,7 +3,6 @@ package gateway_test
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -987,31 +986,6 @@ func TestServer_New_ValidLoopbackAddresses(t *testing.T) {
 				t.Errorf("unexpected error for loopback bind %q: %v", addr, err)
 			}
 		})
-	}
-}
-
-// TestGateway_LLMSession_RequiresTwoPersonApproval verifies that a spec
-// simulating an LLM session with a hardware approval claim (ApprovalRootID
-// set, TwoPerson=false) can never reach the gateway's two-person gate: Mint
-// rejects it outright (see also token.TestMint_RejectsHardwareApprovalClaims).
-func TestGateway_LLMSession_RequiresTwoPersonApproval(t *testing.T) {
-	key := make([]byte, 32)
-	rand.Read(key)
-	dir := t.TempDir()
-	storePath := filepath.Join(dir, "tokens.json")
-
-	_, _, err := token.Mint(token.TokenSpec{
-		Actor:          "llm-actor",
-		Capabilities:   []string{"sentry.error_reporting"},
-		TTL:            1 * time.Hour,
-		LLMSession:     true,
-		ApprovalRootID: "some-root-id",
-		TwoPerson:      false,
-		SigningKey:     key,
-		StorePath:      storePath,
-	})
-	if !errors.Is(err, token.ErrHardwareApprovalUnsupported) {
-		t.Fatalf("expected ErrHardwareApprovalUnsupported, got %v", err)
 	}
 }
 

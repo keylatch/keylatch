@@ -7,17 +7,17 @@ package cli_test
 // behaviour without requiring a real backend or vault.
 //
 // Classification:
-//   - keylatch get          → SecurityBlock (exit 2) in LLM session
-//   - keylatch describe     → allowed (no raw value exposed)
-//   - keylatch list         → allowed (no raw value exposed)
+//   - value-bearing handler → SecurityBlock (exit 2) in LLM session
+//   - keylatch connection show     → allowed (no raw value exposed)
+//   - keylatch connection list         → allowed (no raw value exposed)
 //   - keylatch run          → allowed in gateway path (no raw value returned to agent)
 //   - keylatch inject       → command not found (removed in v1.0.0)
-//   - keylatch direct_classic → RuntimeNotAvailable (exit 5) for removed mode
+//   - keylatch run --runtime <retired name> → unknown runtime mode (exit 1), no hint
 //
-// Note: commands that call os.Exit inside their RunE (like `get` without --masked)
-// cannot be exercised via root.Execute() in unit tests without intercepting the
-// exit. The get-block invariant is tested via GuardLLMSession directly (which is
-// the actual enforcement mechanism), mirroring the pattern in guard_test.go.
+// Commands that call os.Exit inside their RunE cannot be exercised via
+// root.Execute() in unit tests without intercepting the exit. The block
+// invariant is tested via GuardLLMSession directly (which is the actual
+// enforcement mechanism), mirroring the pattern in guard_test.go.
 
 import (
 	"bytes"
@@ -33,143 +33,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSINV2_AllSixCommands covers the LLM-session guard call-site table in guard.go.
-func TestSINV2_AllSixCommands(t *testing.T) {
-	// keylatch get — blocked in LLM session via GuardLLMSession.
-	// The production code path (root.Execute → get RunE → vbh.Invoke) calls
-	// os.Exit(2) after GuardLLMSession returns, which cannot be intercepted in
-	// unit tests. We test the guard itself — this is the enforcement boundary.
-	t.Run("get_SecurityBlock_in_llm_session", func(t *testing.T) {
-		t.Parallel()
-		// Simulate the value-bearing handler that get wraps.
-		notImpl := cli.Handler(func(_ context.Context, _ cli.HandlerArgs) (cli.Result, error) {
-			return cli.Result{ExitCode: exitcode.OK, Message: "raw-credential"}, nil
-		})
-		vbh := cli.AsValueBearing(notImpl)
-
-		stdout := &bytes.Buffer{}
-		stderr := &bytes.Buffer{}
-		args := cli.HandlerArgs{
-			Positional: []string{"get", "svc", "key"},
-			Flags:      map[string]string{},
-			Env:        lookupWith(map[string]string{"CLAUDE_CODE": "1"}),
-			Stdin:      bytes.NewReader(nil),
-			Stdout:     stdout,
-			Stderr:     stderr,
-		}
-
-		res, err := vbh.Invoke(context.Background(), args)
-		require.NoError(t, err)
-		assert.Equal(t, exitcode.SecurityBlock, res.ExitCode,
-			"get must return SecurityBlock (exit 2) in LLM session")
-		assert.Empty(t, stdout.String(),
-			"get must not write to stdout when blocked in LLM session")
-		assert.Contains(t, stderr.String(), "Blocked in LLM session",
-			"get must write block message to stderr in LLM session")
-	})
-
-	// keylatch describe — allowed (metadata only, no raw credential value).
-	// The command is registered and not wrapped by GuardLLMSession.
-	t.Run("describe_allowed_in_llm_session", func(t *testing.T) {
-		t.Parallel()
-		root := cli.NewRootCommand()
-
-		// Verify command is registered.
-		describeCmd, _, err := root.Find([]string{"describe"})
-		require.NoError(t, err)
-		require.NotNil(t, describeCmd, "describe command must be registered")
-
-		// describe must not be wrapped by GuardLLMSession — verify by checking
-		// that it is NOT a ValueBearingHandler invocation. The presence in the
-		// command tree without LLM blocking is sufficient structural evidence.
-		assert.Equal(t, "describe", describeCmd.Name())
-	})
-
-	// keylatch list — allowed (enumerates keys, never reads values).
-	t.Run("list_allowed_in_llm_session", func(t *testing.T) {
-		t.Setenv("CLAUDE_CODE", "1")
-		t.Setenv("KEYLATCH_BACKEND", "file")
-		tmp := t.TempDir()
-		t.Setenv("KEYLATCH_DATA_DIR", tmp)
-
-		root := cli.NewRootCommand()
-		var stdout, stderr bytes.Buffer
-		root.SetOut(&stdout)
-		root.SetErr(&stderr)
-		root.SetArgs([]string{"list"})
-
-		// list may produce "No connections yet" or a table — either is fine.
-		// It must not produce a security block message.
-		_ = root.Execute()
-
-		assert.NotContains(t, stderr.String(), "Blocked in LLM session",
-			"list must not be blocked by GuardLLMSession")
-	})
-
-	// keylatch run via gateway_typed — allowed in LLM session.
-	// GuardRuntime permits all four v1.0.0 modes. We verify structural properties
-	// and the mode being present in AllModes.
-	t.Run("run_gateway_typed_allowed_in_llm_session", func(t *testing.T) {
-		t.Parallel()
-		root := cli.NewRootCommand()
-		runCmd, _, err := root.Find([]string{"run"})
-		require.NoError(t, err)
-		require.NotNil(t, runCmd, "run command must be registered")
-
-		// gateway_typed must be in AllModes (permitted by GuardRuntime).
-		found := false
-		for _, m := range runtime.AllModes {
-			if m == runtime.RuntimeGatewayTyped {
-				found = true
-				break
-			}
-		}
-		assert.True(t, found, "gateway_typed must be in runtime.AllModes (allowed in LLM sessions)")
-
-		// GuardRuntime must return false (not blocked) for gateway_typed in LLM session.
-		block, code := cli.GuardRuntime(
-			runtime.RuntimeGatewayTyped,
-			"", // no approval JWT
-			lookupWith(map[string]string{"CLAUDE_CODE": "1"}),
-			nil, // no signing key
-		)
-		assert.False(t, block, "GuardRuntime must not block gateway_typed in LLM session")
-		assert.Equal(t, exitcode.OK, code)
-	})
-
-	// keylatch inject — command not registered (removed in v1.0.0).
-	t.Run("inject_not_registered", func(t *testing.T) {
-		t.Parallel()
-		root := cli.NewRootCommand()
-		cmd := findCmd(root, "inject ")
-		assert.Nil(t, cmd, "inject must not be registered in v1.0.0")
-	})
-
-	// keylatch run --runtime direct_classic — mode removed in v1.0.0.
-	// The production path calls os.Exit(5) after IsRemovedMode returns true.
-	// We verify the IsRemovedMode contract here; exec-based coverage is in
-	// removed_commands_test.go.
-	t.Run("direct_classic_runtime_removed", func(t *testing.T) {
-		t.Parallel()
-		hint, removed := runtime.IsRemovedMode("direct_classic")
-		assert.True(t, removed, "direct_classic must be reported as removed")
-		assert.NotEmpty(t, hint, "removed mode hint must be non-empty and point to gateway_typed")
-
-		// Mode must also be absent from AllModes.
-		for _, m := range runtime.AllModes {
-			assert.NotEqual(t, runtime.RuntimeMode("direct_classic"), m,
-				"direct_classic must be removed from runtime.AllModes")
-		}
-
-		// The exit code for removed modes is RuntimeNotAvailable (5).
-		assert.Equal(t, 5, exitcode.RuntimeNotAvailable,
-			"RuntimeNotAvailable must be exit code 5")
-	})
-}
-
-// TestSINV2_Get_StdoutEmpty verifies that no bytes reach stdout when get is
-// blocked in an LLM session.
-func TestSINV2_Get_StdoutEmpty(t *testing.T) {
+// TestSINV2_ValueBearing_StdoutEmpty verifies that no bytes reach stdout when a
+// value-bearing handler is blocked in an LLM session.
+func TestSINV2_ValueBearing_StdoutEmpty(t *testing.T) {
 	t.Parallel()
 	inner := cli.Handler(func(_ context.Context, _ cli.HandlerArgs) (cli.Result, error) {
 		return cli.Result{ExitCode: exitcode.OK, Message: "secret"}, nil
@@ -191,25 +57,25 @@ func TestSINV2_Get_StdoutEmpty(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, exitcode.SecurityBlock, res.ExitCode)
 	assert.Empty(t, stdout.String(),
-		"security invariant violated: stdout must be empty when get is blocked in LLM session")
+		"security invariant violated: stdout must be empty when a value-bearing handler is blocked in LLM session")
 }
 
-// TestSINV2_AllFourGatewayModesAllowed verifies that all four v1.0.0 runtime
-// modes are permitted by GuardRuntime in LLM sessions.
-func TestSINV2_AllFourGatewayModesAllowed(t *testing.T) {
+// TestSINV2_TheTokenModesAreAllowed verifies that the runtime modes that hand
+// the child a token or a placeholder are permitted by GuardRuntime in LLM sessions.
+func TestSINV2_TheTokenModesAreAllowed(t *testing.T) {
 	t.Parallel()
 	llmEnv := lookupWith(map[string]string{"CLAUDE_CODE": "1"})
 	allowedModes := []runtime.RuntimeMode{
-		runtime.RuntimeGatewayTyped,
-		runtime.RuntimeGatewaySDK,
+		runtime.RuntimeGateway,
+		runtime.RuntimePlaceholder,
+		runtime.RuntimeAdapter,
 		runtime.RuntimeMinted,
-		runtime.RuntimeGatewayProxy,
 	}
 	for _, mode := range allowedModes {
 		mode := mode
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			block, code := cli.GuardRuntime(mode, "", llmEnv, nil)
+			block, code := cli.GuardRuntime(mode, llmEnv)
 			assert.False(t, block,
 				"GuardRuntime must not block mode %q in LLM session", mode)
 			assert.Equal(t, exitcode.OK, code)

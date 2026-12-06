@@ -5,35 +5,27 @@ import "sort"
 // Canonical backend identifiers. Aliases are accepted at CLI/config boundaries
 // for user ergonomics, but config.json should persist these canonical names.
 var canonicalBackends = map[string]string{
-	"file":           "file",
-	"keychain":       "keychain",
-	"op":             "op",
-	"bw":             "bw",
-	"bws":            "bws",
-	"sops":           "sops",
-	"proton-pass":    "proton-pass",
-	"protonpass":     "proton-pass",
-	"keeper":         "keeper",
-	"lastpass":       "lastpass",
-	"vault":          "vault",
-	"hashivault":     "vault",
-	"aws-sm":         "aws-sm",
-	"awssm":          "aws-sm",
-	"aws-secrets":    "aws-sm",
-	"gcp-sm":         "gcp-sm",
-	"gcpsm":          "gcp-sm",
-	"azure-kv":       "azure-kv",
-	"azurekv":        "azure-kv",
-	"azure-keyvault": "azure-kv",
-	"doppler":        "doppler",
-	"infisical":      "infisical",
-	"op-connect":     "op-connect",
-	"opconnect":      "op-connect",
+	"file":        "file",
+	"keychain":    "keychain",
+	"op":          "op",
+	"bw":          "bw",
+	"sops":        "sops",
+	"vault":       "vault",
+	"hashivault":  "vault",
+	"aws-sm":      "aws-sm",
+	"awssm":       "aws-sm",
+	"aws-secrets": "aws-sm",
 }
 
 // CanonicalName normalizes a backend name and reports whether it is known.
 func CanonicalName(name string) (string, bool) {
-	canonical, ok := canonicalBackends[name]
+	if canonical, ok := canonicalBackends[name]; ok {
+		return canonical, true
+	}
+	if canonical, ok := removedBackends[name]; ok {
+		return canonical, true
+	}
+	canonical, ok := notInRelease[name]
 	return canonical, ok
 }
 

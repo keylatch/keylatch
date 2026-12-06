@@ -45,6 +45,10 @@ type Connection struct {
 	Class localonly.Class `json:"class,omitempty"`
 	// LocalOnly maps secret field names to their delivery mode.
 	LocalOnly map[string]localonly.Mode `json:"local_only,omitempty"`
+	// ExpiresAt is the earliest expiry of the connection's fields as the
+	// system broker reports it. The in-user store keeps expiry beside each
+	// field instead, and never sets it here.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // TestResult carries the outcome of a connection health test.

@@ -50,6 +50,9 @@ type FSLoader struct {
 	Dir        string
 	Tier       Tier
 	RequireSig bool
+	// TrustedKey is the PEM public key community signatures must verify against;
+	// empty means the embedded bundle signing key.
+	TrustedKey []byte
 }
 
 // CompositeLoader chains multiple loaders; first slug wins on collision.

@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	audithmac "github.com/keylatch/keylatch/internal/audit/hmac"
 )
 
 // TailOpts controls the behaviour of Tail.
@@ -117,58 +121,58 @@ type SinceOpts struct {
 	Outcome Outcome
 }
 
-// Scan reads all events from the audit log that match opts. The log file is
-// read from the beginning. DEK must be present in the Logger for decryption.
-// Returns the matching events in chronological order.
-func (l *Logger) Scan(opts SinceOpts) ([]Event, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	if _, err := l.file.Seek(0, 0 /* io.SeekStart */); err != nil {
-		return nil, err
+// Match reports whether e passes the time, agent, provider and outcome filters.
+func (o SinceOpts) Match(e Event) bool {
+	if !o.Since.IsZero() && e.Timestamp.Before(o.Since) {
+		return false
 	}
-	defer func() {
-		_, _ = l.file.Seek(0, 2 /* io.SeekEnd */)
-	}()
+	// Agent filter: e.Actor is HMAC'd, so matching raw plaintext is best-effort
+	// (substring match against RuntimeMode provides a usable fallback).
+	if o.Agent != "" && !strings.Contains(e.Actor, o.Agent) && !strings.Contains(e.RuntimeMode, o.Agent) {
+		return false
+	}
+	if o.Provider != "" && !strings.EqualFold(e.Backend, o.Provider) {
+		return false
+	}
+	return o.Outcome == "" || e.Outcome == o.Outcome
+}
 
+// Scan reads all events from the audit log that match opts, oldest first. It
+// reads without holding the logger's lock (see readLog), so a long scan never
+// delays a write; events appended after it started are not included.
+func (l *Logger) Scan(opts SinceOpts) ([]Event, error) {
 	var results []Event
-	scanner := newLineScanner(l.file)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
+	err := l.readLog(func(r io.Reader, snap readSnapshot) error {
+		scanner := newLineScanner(r)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" {
+				continue
+			}
+			if e, ok := decodeAuditLine(line, snap.keys); ok && opts.Match(e) {
+				results = append(results, e)
+			}
 		}
-		e, ok := decodeAuditLine(line, l.keys())
-		if !ok {
-			continue
-		}
-
-		// Apply time filter.
-		if !opts.Since.IsZero() && e.Timestamp.Before(opts.Since) {
-			continue
-		}
-		// Agent filter: e.Actor is HMAC'd, so matching raw plaintext is best-effort
-		// (substring match against RuntimeMode provides a usable fallback).
-		if opts.Agent != "" && !strings.Contains(e.Actor, opts.Agent) &&
-			!strings.Contains(e.RuntimeMode, opts.Agent) {
-			continue
-		}
-		// Apply provider/backend filter.
-		if opts.Provider != "" && !strings.EqualFold(e.Backend, opts.Provider) {
-			continue
-		}
-		// Apply outcome filter.
-		if opts.Outcome != "" && e.Outcome != opts.Outcome {
-			continue
-		}
-		results = append(results, e)
+		return scanner.Err()
+	})
+	if err != nil {
+		return nil, err
 	}
 	return results, nil
 }
 
-// Prune removes audit log entries older than cutoff by rewriting the log file.
-// It is safe to call concurrently with Log; it takes the logger mutex.
+// Prune removes the audit log entries older than cutoff by rewriting the log
+// file. It is safe to call concurrently with Log; it takes the logger mutex.
 // Returns the number of pruned lines.
+//
+// Only a prefix of the log is removed, so the lines that stay keep their
+// numbering and chain links: the first kept line's prev_hmac equals the chain
+// hash of the last removed line. The prefix ends at the first line that is
+// newer than cutoff or that cannot be decoded (it may be from a different key
+// term and is kept, with everything after it). Before the shorter log is
+// swapped in, a prune checkpoint is written beside it (see Checkpoint) so the
+// shorter log still verifies. The checkpoint is written first: a crash between
+// the two steps leaves the old log, which the checkpoint still accepts.
 func (l *Logger) Prune(cutoff time.Time) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -179,6 +183,8 @@ func (l *Logger) Prune(cutoff time.Time) (int, error) {
 
 	var kept []string
 	pruned := 0
+	var first, lastPruned string
+	inPrefix := true
 
 	scanner := newLineScanner(l.file)
 	for scanner.Scan() {
@@ -186,15 +192,18 @@ func (l *Logger) Prune(cutoff time.Time) (int, error) {
 		if line == "" {
 			continue
 		}
-		e, ok := decodeAuditLine(line, l.keys())
-		if !ok {
-			// Keep lines we cannot decode (may be from a different key term).
-			kept = append(kept, line)
-			continue
+		if first == "" {
+			first = line
 		}
-		if e.Timestamp.Before(cutoff) {
-			pruned++
-			continue
+		if inPrefix {
+			if e, ok := decodeAuditLine(line, l.keys()); ok && e.Timestamp.Before(cutoff) {
+				if _, err := parseHeader(line); err == nil {
+					pruned++
+					lastPruned = line
+					continue
+				}
+			}
+			inPrefix = false
 		}
 		kept = append(kept, line)
 	}
@@ -203,6 +212,14 @@ func (l *Logger) Prune(cutoff time.Time) (int, error) {
 		// Seek back to end; nothing to do.
 		_, _ = l.file.Seek(0, 2)
 		return 0, nil
+	}
+
+	lastHdr, _ := parseHeader(lastPruned)
+	firstHdr, _ := parseHeader(first)
+	cp := newCheckpoint(l.chainMACKey, lastHdr.Seq, audithmac.Of(l.chainMACKey, []byte(lastPruned)), baseFor(l.path, l.chainMACKey, firstHdr))
+	if err := writeCheckpoint(l.path, cp); err != nil {
+		_, _ = l.file.Seek(0, 2)
+		return 0, fmt.Errorf("audit: write prune checkpoint: %w", err)
 	}
 
 	// Rewrite kept lines to a temp file and atomically swap it in, then
@@ -256,6 +273,7 @@ func (l *Logger) Prune(cutoff time.Time) (int, error) {
 		return 0, err
 	}
 	l.file = f
+	l.pending = 0 // the rewritten file was synced before the rename
 
 	// Reset chain state to match the last kept line.
 	l.seq = 0

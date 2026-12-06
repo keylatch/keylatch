@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newPathsCmd returns the `keylatch paths` command.
+// newPathsCmd returns the `keylatch doctor --paths` command.
 // Shows all well-known keylatch filesystem paths.
 func newPathsCmd() *cobra.Command {
 	return &cobra.Command{
@@ -38,7 +38,7 @@ type envEntry struct {
 // knownEnvVars is the ordered list of keylatch-relevant environment
 // variables; the agent session signals come from internal/harness.
 var knownEnvVars = append([]envEntry{
-	{"KEYLATCH_BACKEND", "storage backend when config.json sets none (see keylatch backend list)"},
+	{"KEYLATCH_BACKEND", "storage backend when config.json sets none (see keylatch setup vault)"},
 	{"KEYLATCH_ALLOW_UNSUPPORTED_BACKEND", "comma-separated backends to open although the support manifest does not enable them"},
 	{"KEYLATCH_CONFIG_DIR", "override default config directory (~/.keylatch)"},
 	{"KEYLATCH_VAULT_PATH", "overrides vault directory"},
@@ -62,7 +62,7 @@ func agentSignalEnvVars() []envEntry {
 	return out
 }
 
-// newEnvCmd returns the `keylatch env` command.
+// newEnvCmd returns the `keylatch doctor --env` command.
 // Documents recognized environment variables with current values if set.
 func newEnvCmd() *cobra.Command {
 	return &cobra.Command{

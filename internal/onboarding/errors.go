@@ -1,0 +1,152 @@
+package onboarding
+
+import (
+	"encoding/json"
+	"errors"
+	"sort"
+)
+
+// NextStepError is an onboarding failure that tells the person what to run
+// next. Every error the flow reports is one of the catalogue values below,
+// optionally given a cause with With.
+type NextStepError struct {
+	// Code is the stable name of the failure.
+	Code string
+	// Message says what went wrong in one sentence.
+	Message string
+	// Next is the command to run next, starting with "keylatch".
+	Next string
+	// Cause is the underlying error, if any.
+	Cause error
+}
+
+// Error returns the message, the cause and the next command, so the next
+// command is shown wherever the error is printed.
+func (e *NextStepError) Error() string {
+	msg := e.Message
+	if e.Cause != nil {
+		msg += " (" + e.Cause.Error() + ")"
+	}
+	return msg + "\nNext: " + e.Next
+}
+
+// Public returns the error without its cause: the text that is safe to send
+// to the app or to write in a JSON result.
+func (e *NextStepError) Public() ErrorCopy {
+	return ErrorCopy{Code: e.Code, Message: e.Message, Next: e.Next}
+}
+
+// MarshalJSON encodes the public form, never the cause.
+func (e *NextStepError) MarshalJSON() ([]byte, error) { return json.Marshal(e.Public()) }
+
+// Unwrap returns the cause, so errors.Is and errors.As see through it.
+func (e *NextStepError) Unwrap() error { return e.Cause }
+
+// Is reports whether target is a NextStepError with the same Code, so a
+// catalogue value matches every error built from it.
+func (e *NextStepError) Is(target error) bool {
+	t, ok := target.(*NextStepError)
+	return ok && t.Code == e.Code
+}
+
+// With returns a copy of the error that wraps cause.
+func (e *NextStepError) With(cause error) *NextStepError {
+	c := *e
+	c.Cause = cause
+	return &c
+}
+
+// NextOf returns the next command of the first NextStepError in err's chain.
+func NextOf(err error) (string, bool) {
+	var n *NextStepError
+	if errors.As(err, &n) {
+		return n.Next, true
+	}
+	return "", false
+}
+
+func newError(code, message, next string) *NextStepError {
+	return &NextStepError{Code: code, Message: message, Next: next}
+}
+
+// The onboarding errors. Treat them as constants: match them with errors.Is
+// and add a cause with With. Catalogue returns copies.
+var (
+	ErrVaultNotFound       = newError("vault_not_found", "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.", "keylatch setup vault")
+	ErrVaultLocked         = newError("vault_locked", "The vault is locked or you are not signed in.", "keylatch setup vault")
+	ErrVaultUnknown        = newError("vault_unknown", "That vault is not one of keychain, 1password or bitwarden.", "keylatch setup vault")
+	ErrKeychainUnavailable = newError("keychain_unavailable", "The OS keychain is locked or not available. On macOS, unlock the login keychain in Keychain Access; on Linux, start a keyring such as GNOME Keyring or KWallet. Otherwise choose 1Password or Bitwarden.", "keylatch setup vault")
+	ErrProviderUnknown     = newError("provider_unknown", "That provider is not in the catalog.", "keylatch connection add")
+	ErrConnectVerifyFailed = newError("connect_verify_failed", "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.", "keylatch connection add")
+	ErrBrokerUnavailable   = newError("broker_unavailable", BrokerUnavailable, "keylatch doctor")
+	ErrBrokerInstallFailed = newError("broker_install_failed", "The system broker could not be installed.", "keylatch setup broker")
+	ErrBrokerAdoptFailed   = newError("broker_adopt_failed", "Your secrets could not be moved into the broker store.", "keylatch broker adopt")
+	ErrNoAgents            = newError("no_agents", "No agent was found on this machine.", "keylatch setup agent <name>")
+	ErrAgentSetupFailed    = newError("agent_setup_failed", "The agent's settings could not be changed.", "keylatch setup agent <name>")
+	ErrGatewayNotRunning   = newError("gateway_not_running", "The gateway is not running.", "keylatch gateway up")
+	ErrCheckFailed         = newError("check_failed", "The check found problems.", "keylatch doctor --fix")
+	ErrTryFailed           = newError("try_failed", "The test request failed.", "keylatch doctor")
+	ErrDockerTokenMissing  = newError("docker_token_missing", "No gateway token was issued for the agents in other containers.", "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>")
+	ErrDockerUnhealthy     = newError("docker_unhealthy", "The gateway in the container is not healthy.", "docker compose logs keylatch")
+	ErrKeyRequired         = newError("key_required", "Paste the provider's key to connect it.", "keylatch connection add <provider>")
+	ErrRequestInvalid      = newError("request_invalid", "The app sent a request that could not be read. Restart the app and try again.", "keylatch doctor")
+	ErrAgentSession        = newError("agent_session", "Setup must be run by you in a terminal, not inside an AI session.", "keylatch setup")
+	ErrSetupFlag           = newError("setup_flag", "A setup option is not valid here.", "keylatch setup")
+	ErrConfigUnreadable    = newError("config_unreadable", "Keylatch could not read its configuration file.", "keylatch doctor --fix")
+	ErrVaultSetupFailed    = newError("vault_setup_failed", "The vault could not be set up.", "keylatch setup vault")
+	ErrConnectKeyMissing   = newError("connect_key_missing", "The key for this provider was not found where you said it is.", "keylatch connection add")
+	ErrVaultChangeBlocked  = newError("vault_change_blocked", "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.", "keylatch setup")
+	ErrVaultChangeForce    = newError("vault_change_needs_force", "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.", "keylatch setup vault")
+	ErrTryPolicy           = newError("try_policy", "The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal.", "keylatch policy allow <connection> --as host --runtime <mode>")
+	ErrTryNotRunnable      = newError("try_not_runnable", "This provider has no generic test request. Run the provider's own tool with the run command instead.", "keylatch run <connection> -- <provider command>")
+	ErrBrokerBusy          = newError("broker_busy", "The broker install is already waiting for your answer.", "keylatch doctor")
+	ErrTryBusy             = newError("try_busy", "A test request is already running. Wait for it to finish.", "keylatch doctor")
+	ErrBrokerCooldown      = newError("broker_cooldown", "The broker install was declined a moment ago. Wait a minute before asking again.", "keylatch setup broker")
+	ErrVaultAlreadySet     = newError("vault_already_set", "A different vault is already set up. Changing it needs you in a terminal, so your connections are not left behind.", "keylatch setup vault")
+	ErrConnectReplace      = newError("connect_replace", "This provider is already connected. Replacing its key needs you in a terminal.", "keylatch connection add <provider>")
+	ErrConnectRetry        = newError("connect_retry", "The key was saved, but the provider could not be reached to check it. Check it again in a moment.", "keylatch doctor")
+	ErrAdminRequired       = newError("admin_required", "This change needs an admin session. Run setup yourself in a terminal instead.", "keylatch setup")
+	ErrInputRequired       = newError("input_required", "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.", "keylatch setup --vault keychain --yes")
+)
+
+// Catalogue returns every onboarding error, sorted by Code.
+func Catalogue() []*NextStepError {
+	all := []*NextStepError{
+		ErrVaultNotFound, ErrVaultLocked, ErrVaultUnknown, ErrKeychainUnavailable,
+		ErrProviderUnknown, ErrConnectVerifyFailed,
+		ErrBrokerUnavailable, ErrBrokerInstallFailed, ErrBrokerAdoptFailed,
+		ErrNoAgents, ErrAgentSetupFailed,
+		ErrGatewayNotRunning, ErrCheckFailed, ErrTryFailed,
+		ErrDockerTokenMissing, ErrDockerUnhealthy, ErrInputRequired,
+		ErrKeyRequired, ErrRequestInvalid,
+		ErrAdminRequired, ErrTryPolicy, ErrTryNotRunnable, ErrBrokerBusy, ErrBrokerCooldown, ErrTryBusy,
+		ErrVaultAlreadySet, ErrConnectReplace, ErrConnectRetry,
+		ErrAgentSession, ErrSetupFlag, ErrConfigUnreadable, ErrVaultSetupFailed,
+		ErrConnectKeyMissing, ErrVaultChangeBlocked, ErrVaultChangeForce,
+	}
+	out := make([]*NextStepError, len(all))
+	for i, e := range all {
+		c := *e
+		out[i] = &c
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Code < out[j].Code })
+	return out
+}
+
+// stepFailure is the catalogue error for a step that failed with an error
+// from outside the catalogue.
+func stepFailure(id StepID) *NextStepError {
+	switch id {
+	case StepVault:
+		return ErrVaultLocked
+	case StepConnect:
+		return ErrConnectVerifyFailed
+	case StepBroker:
+		return ErrBrokerInstallFailed
+	case StepAgents:
+		return ErrAgentSetupFailed
+	case StepCheck:
+		return ErrCheckFailed
+	}
+	return ErrTryFailed
+}

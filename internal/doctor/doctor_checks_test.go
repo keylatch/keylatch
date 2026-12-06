@@ -68,7 +68,7 @@ func TestDoctor_FullyWiredInstall_OK(t *testing.T) {
 	_, env := bootstrappedHome(t)
 	probe := newMockProbe()
 	// Stub all known binaries as found.
-	for _, bin := range []string{"op", "bw", "aws", "vault", "cosign", "docker", "sops", "security", "pass-cli", "keeper", "lpass"} {
+	for _, bin := range []string{"op", "bw", "aws", "vault", "cosign", "docker", "sops", "security"} {
 		probe.found[bin] = "/usr/local/bin/" + bin
 		probe.version["/usr/local/bin/"+bin] = "1.0.0"
 	}

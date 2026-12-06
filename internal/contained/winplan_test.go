@@ -10,7 +10,7 @@ import (
 
 func TestPlanJob(t *testing.T) {
 	assert.Equal(t, jobPlan{}, planJob(Limits{}, 8))
-	assert.Equal(t, jobPlan{ProcessMemory: 1 << 30, ActiveProcesses: 64, CPURate: 2500}, planJob(Limits{MemoryBytes: 1 << 30, PIDs: 64, CPUPercent: 200}, 8))
+	assert.Equal(t, jobPlan{ProcessMemory: 1 << 30, JobMemory: 1 << 30, ActiveProcesses: 64, CPURate: 2500}, planJob(Limits{MemoryBytes: 1 << 30, PIDs: 64, CPUPercent: 200}, 8))
 	assert.Equal(t, uint32(1), planJob(Limits{CPUPercent: 1}, 64).CPURate, "a tiny share still caps")
 	assert.Equal(t, uint32(10000), planJob(Limits{CPUPercent: 100000}, 1).CPURate, "the cap is the whole machine")
 	assert.Equal(t, uint32(0), planJob(Limits{CPUPercent: 50}, 0).CPURate, "an unknown CPU count sets no cap")
@@ -25,7 +25,8 @@ func TestAppContainerNameIsStablePerRoot(t *testing.T) {
 
 func TestPlanGrants(t *testing.T) {
 	spec := Spec{Project: "/p", ReadOnly: []string{"/ro"}, ReadWrite: []string{"/rw"}}
-	assert.Equal(t, []aclGrant{{"/p", true}, {"/h", true}, {"/t", true}, {"/rw", true}, {"/ro", false}}, planGrants(spec, "/h", "/t"))
+	assert.Equal(t, []aclGrant{{Path: "/p", Write: true}, {Path: "/h", Write: true}, {Path: "/t", Write: true}, {Path: "/rw", Write: true}, {Path: "/ro"}}, planGrants(spec, "/h", "/t"))
+	assert.Equal(t, []aclGrant{{Path: "/p", Write: true}, {Path: "/rw", Write: true}, {Path: "/ro"}}, planGrants(spec, "", ""))
 }
 
 func TestComposeCommandLine(t *testing.T) {
@@ -55,4 +56,12 @@ func TestAppContainerReport(t *testing.T) {
 	assert.False(t, r.Supported)
 	assert.Equal(t, []string{"appcontainer: userenv missing"}, r.Missing())
 	assert.Equal(t, []string{"job_object: no job"}, appContainerReport(nil, errors.New("no job")).Missing())
+}
+
+func TestWindowsEnvFillsWhatTheSystemReadsAndKeepsTheUsersProfileOut(t *testing.T) {
+	got := windowsEnv([]string{"Temp=C:\\Users\\u\\AppData", "USERPROFILE=C:\\Users\\u", "A=b", "systemroot=D:\\W"}, `C:\run\home`, `C:\run\tmp`, `C:\Windows`)
+	assert.ElementsMatch(t, []string{
+		"A=b", "systemroot=D:\\W", `windir=C:\Windows`, `ComSpec=C:\Windows\System32\cmd.exe`, "PATHEXT=.COM;.EXE;.BAT;.CMD",
+		`USERPROFILE=C:\run\home`, `LOCALAPPDATA=C:\run\home`, `APPDATA=C:\run\home`, `TEMP=C:\run\tmp`, `TMP=C:\run\tmp`,
+	}, got)
 }

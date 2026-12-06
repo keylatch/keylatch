@@ -10,13 +10,16 @@
 // ── Runtime modes ────────────────────────────────────────────────────────────
 
 /**
- * Valid runtime modes for keylatch.
- * "direct_run" and "unrestricted" are intentionally absent from this union.
+ * Valid runtime modes for keylatch: the five user-facing modes.
+ * "raw" is internal and, like "direct_run" and "unrestricted", is intentionally
+ * absent from this union.
  */
 export type RuntimeMode =
-  | 'gateway_typed'
-  | 'gateway_classic'
-  | 'absent'
+  | 'gateway'
+  | 'placeholder'
+  | 'adapter'
+  | 'minted'
+  | 'contained'
 
 // @ts-expect-error -- compile-time guard: 'direct_run' must NOT be assignable to RuntimeMode
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -97,24 +100,6 @@ export interface ServerStatus {
   demoBanner?: string
 }
 
-// ── Audit ────────────────────────────────────────────────────────────────────
-
-export interface AuditSummary {
-  totalEvents: number
-  lastEventAt?: string
-  errorCount: number
-  deniedCount: number
-}
-
-// ── Agent snippet ─────────────────────────────────────────────────────────────
-
-export interface AgentSnippet {
-  language: 'bash' | 'python' | 'node'
-  /** Snippet text — must never contain a credential value. */
-  snippet: string
-  capabilities: string[]
-}
-
 // ── Doctor / runtime ─────────────────────────────────────────────────────────
 
 export interface DoctorResult {
@@ -141,4 +126,76 @@ export interface ReadinessPill {
   missingItem?: string
   /** Backend name that is failing (only present when state === 'degraded'). */
   failingBackend?: string
+}
+
+// ── Onboarding copy ──────────────────────────────────────────────────────────
+
+/**
+ * Shape of onboardingCopy.json, generated from internal/onboarding. Do not edit
+ * the JSON by hand: run `go generate ./internal/onboarding`.
+ */
+export type OnboardingStepId =
+  | 'vault'
+  | 'connect'
+  | 'broker'
+  | 'agents'
+  | 'check'
+  | 'try'
+
+export type OnboardingPath = 'cli' | 'docker' | 'desktop'
+
+export type OnboardingStatus =
+  | 'pending'
+  | 'done'
+  | 'skipped'
+  | 'failed'
+  | 'not-applicable'
+
+export interface OnboardingChoice {
+  /** The value of the matching `setup` flag, e.g. `keychain`. */
+  id: string
+  label: string
+  hint: string
+  default?: boolean
+}
+
+export interface OnboardingStepCopy {
+  title: string
+  prompt: string
+  hint: string
+  choices?: OnboardingChoice[]
+  command?: string
+  flag?: string
+  done: string
+  skipped?: string
+  not_applicable?: string
+}
+
+export interface OnboardingErrorCopy {
+  code: string
+  message: string
+  /** The command to run next. */
+  next: string
+}
+
+export interface OnboardingCopy {
+  /** Labels and short messages around the step text, keyed by name. */
+  ui: Record<string, string>
+  steps: OnboardingStepId[]
+  statuses: OnboardingStatus[]
+  paths: Record<OnboardingPath, Record<OnboardingStepId, OnboardingStepCopy>>
+  errors: OnboardingErrorCopy[]
+  extras: {
+    id: string
+    path: OnboardingPath
+    goos: string
+    title: string
+    prompt: string
+    hint: string
+    visible_by_default: boolean
+  }[]
+  hints: { desktop_app: string; quarantine: string; smartscreen: string }
+  setup_flags: { flag: string; values?: string[] }[]
+  docker_command_prefixes: string[]
+  broker_unavailable: string
 }

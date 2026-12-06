@@ -32,12 +32,12 @@ func TestNewRuntimeError_ExitCodeMatrix(t *testing.T) {
 
 func TestRuntimeError_FormatAndUnwrap(t *testing.T) {
 	cause := errors.New("root cause")
-	e := runner.NewRuntimeError("PolicyDeny", "openai", "gateway_typed", "denied by rule", "", cause)
-	assert.Equal(t, "PolicyDeny: openai + gateway_typed: denied by rule", e.Error())
+	e := runner.NewRuntimeError("PolicyDeny", "openai", "gateway", "denied by rule", "", cause)
+	assert.Equal(t, "PolicyDeny: openai + gateway: denied by rule", e.Error())
 	assert.ErrorIs(t, e, cause)
 
 	e.Fix = "Try: keylatch policy allow"
-	assert.Equal(t, "PolicyDeny: openai + gateway_typed: denied by rule. Try: keylatch policy allow", e.Error())
+	assert.Equal(t, "PolicyDeny: openai + gateway: denied by rule. Try: keylatch policy allow", e.Error())
 }
 
 func TestRuntimeError_Constructors(t *testing.T) {
@@ -49,8 +49,8 @@ func TestRuntimeError_Constructors(t *testing.T) {
 		reason    string
 		fixSubstr string
 	}{
-		{runner.ErrSecretNotFound("anthropic", "direct_brokered", cause), "SecretNotFound", 6, "no credential found", "keylatch connect anthropic"},
-		{runner.ErrTokenMintFailed("openai", "gateway_typed", cause), "RuntimeNotAvailable", 5, "failed to mint session token", "keylatch doctor"},
+		{runner.ErrSecretNotFound("anthropic", "direct_brokered", cause), "SecretNotFound", 6, "no credential found", "keylatch connection add anthropic"},
+		{runner.ErrTokenMintFailed("openai", "gateway", cause), "RuntimeNotAvailable", 5, "failed to mint session token", "keylatch doctor"},
 		{runner.ErrBrokerExchange("github", "direct_brokered", cause), "RuntimeNotAvailable", 5, "broker exchange failed", "keylatch doctor"},
 	}
 	for _, tc := range cases {

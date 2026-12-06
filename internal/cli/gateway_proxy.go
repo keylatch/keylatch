@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/keylatch/keylatch/internal/broker/strategies"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/gateway"
+	"github.com/keylatch/keylatch/internal/gateway/token"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/policy/mint"
@@ -149,6 +151,7 @@ type installationResolved struct {
 
 type proxyGitHubResolved struct {
 	Host          string
+	AllowPrivate  bool
 	Installations []installationResolved
 }
 
@@ -176,7 +179,10 @@ func proxyGitHubSettings(cfg config.Config, connection, listen string) (proxyGit
 	if host == "" {
 		host = proxy.DefaultGitHubHost
 	}
-	out := proxyGitHubResolved{Host: host}
+	if entry.AllowPrivateHost && !enterpriseServerHost(host) {
+		return proxyGitHubResolved{}, NewPolicyDeny("gateway up: proxy.github %s: allow_private_host is for a GitHub Enterprise Server hostname, not %s", listen, host)
+	}
+	out := proxyGitHubResolved{Host: host, AllowPrivate: entry.AllowPrivateHost}
 	seen := map[string]bool{}
 	for _, inst := range entry.Installations {
 		r, err := resolveInstallation(inst, mintPolicy)
@@ -242,6 +248,10 @@ type gitHubProxyParams struct {
 	Config       config.Config
 	Vault        gateway.VaultReader
 	Audit        audit.Emitter
+	// SigningKey and TokenStorePath verify gateway session tokens presented
+	// as the proxy credential (capability github.proxy).
+	SigningKey     []byte
+	TokenStorePath string
 	// APIBase, HTTPClient and Upstream redirect GitHub; tests only.
 	APIBase    string
 	HTTPClient *http.Client
@@ -262,7 +272,7 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		return nil, NewUsageError("gateway up: --proxy-listen connection %q is not a connection type that can mint (use a github-app connection)", p.Connection)
 	}
 	if !isLoopbackListen(p.Listen) && len(p.AllowSources) == 0 {
-		return nil, NewUsageError("gateway up: --proxy-listen %s is not loopback: --allow-source is required so the proxy is not reachable from other networks", p.Listen)
+		return nil, NewUsageError("gateway up: --proxy-listen %s is not loopback: allow_source is required (set it in the file for `keylatch gateway apply -f FILE`) so the proxy is not reachable from other networks", p.Listen)
 	}
 	res, err := proxyGitHubSettings(p.Config, p.Connection, p.Listen)
 	if err != nil {
@@ -279,9 +289,16 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	callerToken, err := ensureProxyCallerToken(proxyCallerTokenPath(p.Lookup))
-	if err != nil {
-		return nil, err
+	static, _ := proxyStaticTokenEnabled(settingsFromConfig(p.Config), p.Lookup)
+	var callerToken string
+	if static {
+		callerToken, err = ensureProxyCallerToken(proxyCallerTokenPath(p.Lookup))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !static && (len(p.SigningKey) != 32 || p.TokenStorePath == "") {
+		return nil, NewPolicyDeny("gateway up: the proxy static token is off and no gateway token store is available to verify session tokens")
 	}
 
 	var injectors []*proxy.GitHubInjector
@@ -297,16 +314,70 @@ func newGitHubProxy(p gitHubProxyParams) (*proxy.Server, error) {
 		return nil, err
 	}
 	return &proxy.Server{
-		Addr:              p.Listen,
-		Profile:           proxy.ProxyProfile{Mode: "gateway_proxy", Hosts: set.Hosts()},
-		CA:                ca,
-		GitHub:            set,
-		Token:             callerToken,
-		AuditEmitter:      p.Audit,
-		AllowNonLoopback:  len(p.AllowSources) > 0,
-		SourceAllowed:     sourceAllowedFunc(p.AllowSources),
-		UpstreamTransport: p.Upstream,
+		Addr:               p.Listen,
+		CA:                 ca,
+		GitHub:             set,
+		Token:              callerToken,
+		DisableStaticToken: !static,
+		SessionAuth:        proxySessionAuth(p.SigningKey, p.TokenStorePath),
+		AuditEmitter:       p.Audit,
+		PrivateHosts:       privateHosts(res),
+		AllowNonLoopback:   len(p.AllowSources) > 0,
+		SourceAllowed:      sourceAllowedFunc(p.AllowSources),
+		UpstreamTransport:  p.Upstream,
 	}, nil
+}
+
+// enterpriseServerHost reports whether host is a name that can be a GitHub
+// Enterprise Server: not an address literal and not a GitHub-operated name.
+func enterpriseServerHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	for _, operated := range []string{"github.com", "ghe.com", "githubusercontent.com", "github.io", "githubassets.com"} {
+		if host == operated || strings.HasSuffix(host, "."+operated) {
+			return false
+		}
+	}
+	return true
+}
+
+// privateHosts is the host the operator allowed to resolve privately, if any.
+func privateHosts(res proxyGitHubResolved) []string {
+	if res.AllowPrivate {
+		return []string{res.Host}
+	}
+	return nil
+}
+
+// proxyStaticTokenEnabled resolves gateway.service.proxy_static_token: set,
+// it decides; unset, the static token is accepted only while its file exists,
+// so a proxy configured before session tokens keeps its guests working, and a
+// new one never creates the file. auto reports that the default decided.
+func proxyStaticTokenEnabled(s gatewaySettings, lookup llmcontext.Lookup) (enabled, auto bool) {
+	if s.ProxyStaticToken != nil {
+		return *s.ProxyStaticToken, false
+	}
+	_, err := os.Lstat(proxyCallerTokenPath(lookup))
+	return err == nil, true
+}
+
+// proxySessionAuth accepts a gateway session token with the github.proxy
+// capability. Verify checks signature, expiry, revocation, the record's MAC,
+// a nonce binding against the request and consumes a use of a use-limited
+// token. The installation is still picked by the proxy user name.
+func proxySessionAuth(signingKey []byte, storePath string) func(*http.Request, string) bool {
+	if len(signingKey) != 32 || storePath == "" {
+		return nil
+	}
+	return func(r *http.Request, presented string) bool {
+		// A gateway token is a JWT; anything else is not worth a store read.
+		if strings.Count(presented, ".") != 2 {
+			return false
+		}
+		t, err := token.Verify(presented, r, signingKey, storePath)
+		return err == nil && token.HasCapability(t, gateway.ProxyGitHubCapability)
+	}
 }
 
 func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string, inst installationResolved) (*proxy.GitHubInjector, error) {
@@ -333,7 +404,20 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 	for _, k := range slices.Sorted(maps.Keys(inst.Perms)) {
 		permList = append(permList, k+"="+inst.Perms[k])
 	}
-	inj.OnMint = func(exp time.Time, err error) {
+	// A token whose mint cannot be recorded is discarded, never injected.
+	inj.Revoke = func(ctx context.Context, tok string) error {
+		strategy, err := gateway.NewGitHubAppStrategy(ctx, p.Vault, opts, inst.Repos[0])
+		if err != nil {
+			return err
+		}
+		return strategy.Revoke(ctx, []byte(tok))
+	}
+	inj.OnMint = func(exp time.Time, err error) error {
+		// Without an audit log (gateway up --no-audit) nothing is recorded and
+		// nothing is refused for want of a record.
+		if p.Audit == nil {
+			return nil
+		}
 		extra := map[string]any{
 			"connection":   p.Connection,
 			"host":         host,
@@ -349,7 +433,7 @@ func newInstallationInjector(p gitHubProxyParams, host, apiBase, category string
 		} else {
 			extra["expires_at"] = exp.UTC().Format(time.RFC3339)
 		}
-		_ = p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "gateway_proxy", Extra: extra})
+		return p.Audit.Emit(context.Background(), audit.Event{Timestamp: time.Now().UTC(), Action: audit.ActionMint, Outcome: outcome, RuntimeMode: "placeholder", Extra: extra})
 	}
 	return inj, nil
 }
@@ -397,7 +481,7 @@ host (mode 0600) and is never printed. The certificate is name-constrained to th
 hosts of the configured proxy.github entries (and their subdomains), so trusting it does not
 let the proxy vouch for any other site.
 
-In the guest, for example: keylatch proxy ca print > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
+In the guest, for example: keylatch gateway status > /usr/local/share/ca-certificates/keylatch-proxy.crt && update-ca-certificates`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			cfg, err := mintPolicyConfig()
@@ -419,12 +503,21 @@ func newProxyTokenCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "token", Short: "The token guests present to the GitHub proxy"}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "print",
-		Short: "Print the proxy caller token (created on first use); not available in an LLM session",
+		Short: "Print the static proxy caller token (deprecated; guests can present a gateway token with github.proxy); not available in an LLM session",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			lookup := llmcontext.DefaultLookup
 			if llmcontext.IsLLMSession(lookup) {
 				return NewSecurityBlock("proxy token print: refused in an LLM session; run it from your own shell")
+			}
+			cfg, err := mintPolicyConfig()
+			if err != nil {
+				return NewPolicyDeny("proxy token print: the operator config cannot be read: %v", err)
+			}
+			// Creating the file would turn the static token on again (it is
+			// accepted while the file exists unless the config says otherwise).
+			if static, _ := proxyStaticTokenEnabled(settingsFromConfig(cfg), lookup); !static {
+				return NewPolicyDeny("proxy token print: the static proxy token is not in use; give each guest a gateway token instead (keylatch gateway token create GUEST --allow github.proxy), or set proxy_static_token true to keep the old token")
 			}
 			tok, err := ensureProxyCallerToken(proxyCallerTokenPath(lookup))
 			if err != nil {

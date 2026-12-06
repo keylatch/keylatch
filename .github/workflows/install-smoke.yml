@@ -1,0 +1,291 @@
+name: Install smoke
+
+# Two kinds of install check:
+#   - release jobs install a published release the way users do and run it:
+#     installers/install.sh with the archive and with the native package on
+#     Ubuntu (deb) and Fedora (rpm), each verifying the cosign signature of the
+#     checksums file, Homebrew from the tap on macOS and Scoop from the bucket
+#     on Windows. Each then checks the version, runs guided setup and one
+#     gateway run against a stand-in command (tests/install-smoke/run.sh, which
+#     uses tests/onboarding/e2e.sh), installs and purges the system broker where
+#     it can run, and uninstalls the package. They run when a tag is given:
+#     release.yml calls this once a release is published, and a dispatch names
+#     any published tag.
+#   - distro-fallback builds from source and runs setup, setup broker and the
+#     package's postinstall script on Linux without systemd (Alpine with
+#     OpenRC, Void with runit), where there is no system broker: setup explains
+#     in-user mode and completes, and broker install refuses with the same text.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to install (for example v0.1.0); empty runs only the distro fallback
+        required: false
+        type: string
+        default: ""
+  pull_request:
+    paths:
+      - 'internal/brokerd/**'
+      - 'internal/cli/setup*.go'
+      - 'internal/cli/broker*.go'
+      - 'packaging/linux/**'
+      - 'installers/**'
+      - 'tests/distro/**'
+      - '.github/workflows/install-smoke.yml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * *'
+
+concurrency:
+  group: install-smoke-${{ github.ref }}-${{ inputs.tag || 'source' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  distro-fallback:
+    name: in-user fallback (Alpine, Void)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: In-user fallback on Alpine and Void
+        run: tests/distro/fallback.sh
+
+  ubuntu:
+    if: ${{ inputs.tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
+      - name: install the archive into a user prefix
+        run: |
+          set -euo pipefail
+          bash installers/install.sh --version "$TAG" --prefix "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/keylatch" --version | grep -F "${TAG#v}"
+          "$RUNNER_TEMP/bin/keylatchd" --help >/dev/null
+      - name: install the deb package
+        run: |
+          set -euo pipefail
+          bash installers/install.sh --version "$TAG" --system
+          /usr/bin/keylatch --version | grep -F "${TAG#v}"
+          dpkg -s keylatch >/dev/null
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Secret Service keyring for the OS keychain
+        run: sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      - name: setup, one gateway run and agent check with the installed package
+        run: bash tests/install-smoke/run.sh /usr/bin
+      # The system broker, installed and purged as the package's own binaries:
+      # sudo supplies the privilege, so no terminal is needed.
+      - name: install the system broker
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/keylatch setup broker
+          systemctl is-active keylatchd.socket || systemctl is-active keylatchd.service
+      - name: purge the system broker and uninstall the package
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -x /usr/bin/keylatch ]; then
+            sudo /usr/bin/keylatch broker uninstall --purge --yes
+          fi
+          if dpkg -s keylatch >/dev/null 2>&1; then sudo apt-get remove -y keylatch; fi
+          if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
+
+  fedora:
+    if: ${{ inputs.tag != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: fedora:42
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: tools the installer needs
+        run: dnf install -y --allowerasing --setopt=install_weak_deps=False git-core findutils curl
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: 'v2.6.1'
+      - name: install the rpm package
+        run: |
+          set -euo pipefail
+          bash installers/install.sh --version "$TAG" --system
+          /usr/bin/keylatch --version | grep -F "${TAG#v}"
+          rpm -q keylatch
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Secret Service keyring and tools for the OS keychain
+        run: dnf install -y --setopt=install_weak_deps=False dbus-daemon gnome-keyring jq python3
+      - name: setup, one gateway run and agent check with the installed package
+        run: bash tests/install-smoke/run.sh /usr/bin
+      # A container has no systemd as init, so the system broker cannot run
+      # here; the Ubuntu job covers its install and purge.
+      - name: uninstall the package
+        run: |
+          set -euo pipefail
+          dnf remove -y keylatch
+          if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
+
+  macos:
+    if: ${{ inputs.tag != '' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # The tap is updated after the release is published, so wait for it.
+      - name: install from the tap
+        run: |
+          set -euo pipefail
+          brew tap keylatch/tap
+          for _ in $(seq 1 20); do
+            brew update >/dev/null
+            if brew info keylatch/tap/keylatch | grep -qF "${TAG#v}"; then break; fi
+            sleep 30
+          done
+          brew install keylatch/tap/keylatch
+          keylatch --version | grep -F "${TAG#v}"
+      - name: setup, one gateway run and agent check with the installed package
+        run: bash tests/install-smoke/run.sh "$(brew --prefix)/bin"
+      # What a Homebrew user runs: setup copies keylatch and keylatchd from the
+      # user-owned prefix into /usr/local/libexec/keylatch, root-owned, and the
+      # broker runs those copies.
+      - name: install the system broker
+        run: |
+          set -euo pipefail
+          sudo "$(brew --prefix)/bin/keylatch" setup broker
+          sudo launchctl print system/dev.keylatch.broker >/dev/null
+          for f in /usr/local/libexec/keylatch/keylatchd /usr/local/libexec/keylatch/keylatch; do
+            [ "$(stat -f '%Su %Lp' "$f")" = "root 755" ] || { echo "$f is not a root-owned 0755 copy"; exit 1; }
+          done
+          [ "$(stat -f '%Su %Lp' /usr/local/libexec/keylatch)" = "root 755" ] || { echo "/usr/local/libexec/keylatch is not a root-owned 0755 directory"; exit 1; }
+          # Setup copies keylatch into /usr/local/bin only when root owns that
+          # directory; then the copy must be root's too.
+          if [ "$(stat -f '%Su' /usr/local/bin)" = "root" ]; then
+            [ "$(stat -f '%Su %Lp' /usr/local/bin/keylatch)" = "root 755" ] || { echo "/usr/local/bin/keylatch is not a root-owned 0755 copy"; exit 1; }
+          fi
+      - name: purge the system broker and uninstall the package
+        if: always()
+        run: |
+          set -euo pipefail
+          kl="$(brew --prefix)/bin/keylatch"
+          if [ -x "$kl" ]; then sudo "$kl" broker uninstall --purge --yes; fi
+          if [ -e /usr/local/libexec/keylatch ]; then echo "the purge left /usr/local/libexec/keylatch"; exit 1; fi
+          if brew list --formula keylatch >/dev/null 2>&1; then brew uninstall keylatch/tap/keylatch; fi
+          if command -v keylatch; then echo "keylatch is still installed"; exit 1; fi
+
+  windows:
+    if: ${{ inputs.tag != '' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: install from the bucket
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+            Invoke-RestMethod -Uri https://get.scoop.sh -OutFile "$env:RUNNER_TEMP\install-scoop.ps1"
+            & "$env:RUNNER_TEMP\install-scoop.ps1" -RunAsAdmin
+            Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\scoop\shims"
+            $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+          }
+          scoop bucket add keylatch https://github.com/keylatch/scoop
+          if ($LASTEXITCODE -ne 0) { throw "scoop bucket add exited $LASTEXITCODE" }
+          $want = $env:TAG.TrimStart('v')
+          for ($i = 0; $i -lt 20; $i++) {
+            scoop update
+            if ($LASTEXITCODE -ne 0) { throw "scoop update exited $LASTEXITCODE" }
+            if ((scoop info keylatch/keylatch | Out-String) -match [regex]::Escape($want)) { break }
+            Start-Sleep -Seconds 30
+          }
+          scoop install keylatch/keylatch
+          if ($LASTEXITCODE -ne 0) { throw "scoop install exited $LASTEXITCODE" }
+          $out = keylatch --version | Out-String
+          if ($out -notmatch [regex]::Escape($want)) { throw "keylatch --version printed: $out" }
+          $dir = (scoop prefix keylatch/keylatch)
+          "KEYLATCH_INSTALL_DIR=$dir" | Add-Content -Path $env:GITHUB_ENV
+      - name: setup, one gateway run and agent check with the installed package
+        shell: bash
+        run: bash tests/install-smoke/run.sh "$(cygpath -u "$KEYLATCH_INSTALL_DIR")"
+      # What a Scoop user runs from an elevated shell (the runner's is): setup
+      # copies the programs from the user-owned Scoop folder into Program
+      # Files\Keylatch, which only administrators can change, and the services
+      # run those copies.
+      - name: install the system broker
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:KEYLATCH_INSTALL_DIR\keylatch.exe" setup broker
+          if ($LASTEXITCODE -ne 0) { throw "setup broker exited $LASTEXITCODE" }
+          Get-Service keylatch | Out-Null
+          $dest = Join-Path $env:ProgramFiles 'Keylatch'
+          foreach ($name in 'keylatch', 'keylatch-prompt', 'keylatch-sandbox') {
+            $image = (Get-CimInstance Win32_Service -Filter "Name='$name'").PathName
+            if ($image -notlike "*$dest\keylatchd.exe*") { throw "the $name service runs $image, not the copy in $dest" }
+          }
+          # Users may read and run the copies but not change them.
+          $acl = Get-Acl "$dest\keylatchd.exe"
+          $userWrite = $acl.Access | Where-Object {
+            $_.IdentityReference -match 'Users$' -and $_.AccessControlType -eq 'Allow' -and
+            ($_.FileSystemRights -band ([System.Security.AccessControl.FileSystemRights]'Write, Modify, FullControl, TakeOwnership, ChangePermissions')) -ne 0
+          }
+          if ($userWrite) { throw "users can change $dest\keylatchd.exe" }
+      - name: purge the system broker and uninstall the package
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path "$env:KEYLATCH_INSTALL_DIR\keylatch.exe") {
+            & "$env:KEYLATCH_INSTALL_DIR\keylatch.exe" broker uninstall --purge --yes
+            if ($LASTEXITCODE -ne 0) { throw "broker uninstall exited $LASTEXITCODE" }
+          }
+          $dest = Join-Path $env:ProgramFiles 'Keylatch'
+          if (Test-Path "$dest\keylatchd.exe") { throw "the purge left $dest\keylatchd.exe" }
+          if ((Get-Command scoop -ErrorAction SilentlyContinue) -and (scoop list | Out-String) -match 'keylatch') {
+            scoop uninstall keylatch/keylatch
+            if ($LASTEXITCODE -ne 0) { throw "scoop uninstall exited $LASTEXITCODE" }
+          }
+          if (Get-Command keylatch -ErrorAction SilentlyContinue) { throw "keylatch is still on PATH" }

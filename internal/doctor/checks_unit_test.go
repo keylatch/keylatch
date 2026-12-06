@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/config"
 	kexec "github.com/keylatch/keylatch/internal/exec"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -81,19 +80,7 @@ func TestCheckBackendSelected(t *testing.T) {
 
 	mxWriteConfig(t, env, func(c *config.Config) { c.Backend = "keychain" })
 	st = checkBackendSelected(env)(context.Background())
-	assert.Equal(t, runtime.GOOS == "darwin", st.OK)
-}
-
-func TestCheckBackendKeychain_NonDarwinSkips(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("covers the non-macOS branch")
-	}
-	st := checkBackendKeychain(&mxProbe{})(context.Background())
 	assert.True(t, st.OK)
-	assert.Contains(t, st.Detail, "skipped")
-	st = checkACLKeychainUnlock()(context.Background())
-	assert.True(t, st.OK)
-	assert.Contains(t, st.Detail, "skipped (not macOS)")
 }
 
 func TestCheckBackendOP(t *testing.T) {
@@ -194,16 +181,6 @@ func TestCheckBackendBWSession_NeverEchoesSession(t *testing.T) {
 
 func TestCheckOptionalBackends(t *testing.T) {
 	boom := errors.New("boom")
-	assert.False(t, checkBackendProtonPass(&mxProbe{findErr: map[string]error{"pass-cli": boom}})(context.Background()).OK)
-	assert.Contains(t, checkBackendProtonPass(&mxProbe{found: map[string]string{"pass-cli": "/bin/pass-cli"}})(context.Background()).Detail, "pass-cli found")
-
-	assert.False(t, checkBackendKeeper(&mxProbe{findErr: map[string]error{"keeper": boom}})(context.Background()).OK)
-	assert.False(t, checkBackendKeeper(&mxProbe{findErr: map[string]error{"ksm": boom}})(context.Background()).OK)
-	assert.Contains(t, checkBackendKeeper(&mxProbe{found: map[string]string{"ksm": "/bin/ksm"}})(context.Background()).Detail, "keeper found: /bin/ksm")
-	assert.Contains(t, checkBackendKeeper(&mxProbe{})(context.Background()).Detail, "not found")
-
-	assert.False(t, checkBackendLastPass(&mxProbe{findErr: map[string]error{"lpass": boom}})(context.Background()).OK)
-	assert.Contains(t, checkBackendLastPass(&mxProbe{found: map[string]string{"lpass": "/bin/lpass"}})(context.Background()).Detail, "breach history")
 
 	st := checkExternalSOPS(&mxProbe{findErr: map[string]error{"sops": boom}})(context.Background())
 	assert.True(t, st.OK && st.Warn, "sops is optional")
@@ -211,7 +188,7 @@ func TestCheckOptionalBackends(t *testing.T) {
 
 	st = checkCosignInstalled(&mxProbe{findErr: map[string]error{"cosign": boom}})(context.Background())
 	assert.True(t, st.Warn)
-	assert.Contains(t, checkCosignInstalled(&mxProbe{found: map[string]string{"cosign": "/bin/cosign"}})(context.Background()).Detail, "verify --self")
+	assert.Contains(t, checkCosignInstalled(&mxProbe{found: map[string]string{"cosign": "/bin/cosign"}})(context.Background()).Detail, "cosign verify-blob")
 }
 
 func TestCheckExternalDocker(t *testing.T) {
@@ -399,20 +376,4 @@ func TestSmallHelpers(t *testing.T) {
 	assert.NotContains(t, red, "home")
 	assert.Equal(t, red, redactPathsInString("/home/user/.keylatch"), "redaction is stable")
 	assert.NotEmpty(t, version())
-}
-
-func TestCheckBackendTier_UnsupportedNeedsOptIn(t *testing.T) {
-	_, lookup := mxDoctorEnv(t, nil)
-	mxWriteConfig(t, lookup, func(c *config.Config) { c.Backend = "file" })
-
-	t.Setenv(backend.AllowUnsupportedEnv, "")
-	st := checkBackendTier(lookup)(context.Background())
-	assert.False(t, st.OK)
-	assert.Contains(t, st.Fix, backend.AllowUnsupportedEnv+"=file")
-	assert.Contains(t, st.Fix, "bw or op")
-
-	t.Setenv(backend.AllowUnsupportedEnv, "file")
-	st = checkBackendTier(lookup)(context.Background())
-	assert.True(t, st.OK)
-	assert.True(t, st.Warn)
 }

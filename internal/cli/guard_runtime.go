@@ -12,19 +12,18 @@ import (
 
 // allowedInLLMSession lists runtime modes that are permitted in LLM sessions.
 var allowedInLLMSession = map[runtime.RuntimeMode]bool{
-	runtime.RuntimeGatewayTyped: true,
-	runtime.RuntimeGatewaySDK:   true,
-	runtime.RuntimeMinted:       true,
-	runtime.RuntimeGatewayProxy: true,
+	runtime.RuntimeGateway:     true,
+	runtime.RuntimePlaceholder: true,
+	runtime.RuntimeAdapter:     true,
+	runtime.RuntimeMinted:      true,
 }
 
 // GuardRuntime enforces runtime mode restrictions for LLM sessions.
 // Returns (block=true, SecurityBlock) for disallowed modes in LLM sessions.
-// Covers all cells of the 30-cell matrix (IsLLMSession × RuntimeMode × ApprovalJWT).
+// Covers all cells of the 30-cell matrix (IsLLMSession × RuntimeMode).
 //
-// signingKey is the 32-byte HMAC key used to verify the approvalJWT signature.
-// When signingKey is nil or empty, the approval JWT is rejected (cannot verify).
-func GuardRuntime(mode runtime.RuntimeMode, approvalJWT string, env llmcontext.Lookup, signingKey []byte) (block bool, code int) {
+// No approval token lifts the restriction, so the mode alone decides.
+func GuardRuntime(mode runtime.RuntimeMode, env llmcontext.Lookup) (block bool, code int) {
 	if !llmcontext.IsLLMSession(env) {
 		return false, exitcode.OK
 	}
@@ -40,11 +39,11 @@ func GuardRuntime(mode runtime.RuntimeMode, approvalJWT string, env llmcontext.L
 // WriteGuardRuntimeError writes the appropriate blocked message for the given mode to w.
 func WriteGuardRuntimeError(w io.Writer, mode runtime.RuntimeMode) {
 	if strings.Contains(string(mode), "unrestricted") || !isKnownMode(mode) {
-		fmt.Fprintf(w, "[keylatch] %q is not a supported runtime mode. Use --runtime gateway_typed, gateway_sdk, minted, or gateway_proxy.", mode)
+		fmt.Fprintf(w, "[keylatch] %q is not a supported runtime mode. Use --runtime gateway, placeholder, adapter or minted.", mode)
 		return
 	}
 	// Fallback for modes that are defined but not allowed in the current session.
-	fmt.Fprintf(w, "[keylatch] runtime mode %q is not permitted in this session. Use --runtime gateway_typed, gateway_sdk, minted, or gateway_proxy.", mode)
+	fmt.Fprintf(w, "[keylatch] runtime mode %q is not permitted in this session. Use --runtime gateway, placeholder, adapter or minted.", mode)
 }
 
 func isKnownMode(mode runtime.RuntimeMode) bool {

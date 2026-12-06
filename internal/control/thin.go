@@ -12,10 +12,12 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/runner"
+	"github.com/keylatch/keylatch/internal/runtime"
 )
 
 // IO carries the streams of a thin-client invocation.
@@ -32,14 +34,14 @@ var globalValueFlags = []string{"--log-level"}
 // and the verb is one it serves. It reports false when the caller should act
 // on local state instead.
 func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, streams IO) (exitCode int, handled bool) {
-	if lookup(LocalEnv) == "1" || slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "--help" }) {
+	if lookup(LocalEnv) == "1" || slices.ContainsFunc(beforeDash(args), func(a string) bool { return a == "-h" || a == "--help" }) {
 		return 0, false
 	}
 	global, verb, rest, ok := splitVerb(args)
 	if !ok {
 		return 0, false
 	}
-	if verb == "call" && remoteFlag(rest) {
+	if verb == "run" && hasFlag(rest, "--action") && remoteFlag(rest) {
 		return 0, false
 	}
 	if verb == gitCredentialVerb {
@@ -48,7 +50,8 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 	if verb == dockerCredentialVerb {
 		return RunDockerCredential(lookup, rest, streams), true
 	}
-	if !IsServedVerb(verb) && verb != KeyVerb && !isPolicyCheck(verb, rest) {
+	route := RouteOf(verb, rest)
+	if route == RouteLocal {
 		return 0, false
 	}
 	client, err := NewClient(lookup)
@@ -57,16 +60,17 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 			fmt.Fprintf(streams.ErrOut, "keylatch: %v\n", err)
 			return exitcode.OperationFailed, true
 		}
-		return 0, false
+		if !errors.Is(err, ErrNoDaemon) {
+			return 0, false
+		}
+		// Nothing answered, so nothing has run: the command either goes to a
+		// daemon started now or, if none answers, is left to the local path.
+		if client = startDaemonFor(lookup, route, verb, rest, streams); client == nil {
+			return 0, false
+		}
 	}
 
-	if verb == KeyVerb {
-		if len(rest) > 0 && rest[0] == "agent" {
-			return runKeyAgent(ctx, client, rest[1:], streams), true
-		}
-		return runKey(client, rest, streams), true
-	}
-	if verb == "run" && !slices.Contains(rest, "--dry-run") {
+	if route == RouteSession {
 		return runThroughDaemon(ctx, client, lookup, rest, streams), true
 	}
 
@@ -84,8 +88,67 @@ func Handle(ctx context.Context, lookup llmcontext.Lookup, args []string, stream
 	return report(resp, streams), true
 }
 
-// remoteFlag reports that a call names a remote broker, which the CLI runs
-// itself over the network. Only a flag before "--" counts, and only for call:
+// StartDaemon starts the daemon for a command that would otherwise open the
+// vault in this process, and returns once the daemon answers on the control
+// socket. It returns ErrStartDeclined when this caller or machine is not one
+// the daemon is started for; the command then runs locally. Nil means the
+// command line is never routed to a new daemon.
+var StartDaemon func(lookup llmcontext.Lookup, errOut io.Writer) error
+
+// ErrStartDeclined is returned by StartDaemon when it does not start a daemon.
+var ErrStartDeclined = errors.New("control: no daemon is started for this caller")
+
+// startDaemonFor starts the daemon for a command that reads the vault, when the
+// command line is one the daemon can run exactly as it would be run here, and
+// returns a client for it. It returns nil, leaving the command to the local
+// path, in every other case.
+func startDaemonFor(lookup llmcontext.Lookup, route Route, verb string, rest []string, streams IO) *Client {
+	if StartDaemon == nil || !readsVault(route, verb, rest) || hasFlag(rest, "--no-daemon-start") || BrokerInstalled(lookup) {
+		return nil
+	}
+	// A daemon is never started on an agent's behalf, whatever StartDaemon would say.
+	if llmcontext.Classify(lookup).Detected() {
+		return nil
+	}
+	if route == RouteSession {
+		// Flags the thin client cannot carry (--allow, --mode) keep the run local.
+		if _, err := parseRunArgs(rest); err != nil {
+			return nil
+		}
+	}
+	if err := StartDaemon(lookup, streams.ErrOut); err != nil {
+		if !errors.Is(err, ErrStartDeclined) {
+			fmt.Fprintf(streams.ErrOut, "keylatch: %v; continuing without it\n", err)
+		}
+		return nil
+	}
+	// A bound socket is not a daemon: it must answer. When it does not, nothing has run
+	// and the command is left to the local path.
+	client, err := NewClient(lookup)
+	if err != nil || client.Ping() != nil {
+		return nil
+	}
+	return client
+}
+
+// readsVault reports that the command, run locally, opens the vault: a run that
+// starts a child, run --action, and the connection views. run --dry-run and the
+// other served verbs read no secret store.
+func readsVault(route Route, verb string, rest []string) bool {
+	switch route {
+	case RouteSession:
+		return true
+	case RouteExec:
+		if verb == "run" {
+			return hasFlag(rest, "--action") && !hasFlag(rest, "--dry-run")
+		}
+		return slices.Contains([]string{"connection list", "connection show"}, CommandPath(verb, rest))
+	}
+	return false
+}
+
+// remoteFlag reports that a run --action names a remote broker, which the CLI runs
+// itself over the network. Only a flag before "--" counts, and only for run --action:
 // a command line that carries --remote elsewhere is still served as usual.
 func remoteFlag(args []string) bool {
 	for _, a := range args {
@@ -97,12 +160,6 @@ func remoteFlag(args []string) bool {
 		}
 	}
 	return false
-}
-
-// isPolicyCheck reports whether the invocation asks what policy would decide,
-// which only reads policy and so goes through the daemon.
-func isPolicyCheck(verb string, rest []string) bool {
-	return verb == "policy" && len(rest) > 0 && rest[0] == "check"
 }
 
 // report writes a daemon reply to the caller's streams and returns the exit code.
@@ -143,7 +200,6 @@ type runArgs struct {
 	connection string
 	command    []string
 	runtime    string
-	tier       Tier
 	clean      bool
 	extra      []string
 	repository string
@@ -153,7 +209,7 @@ type runArgs struct {
 	database   string
 }
 
-var errRunUsage = errors.New("usage: keylatch run [--runtime <mode>] [--tier <tier>] [--repo <owner/name>] [--permission <name>=<level>]... <connection> -- <command> [args...]")
+var errRunUsage = errors.New("usage: keylatch run [--runtime <mode>] [--repo <owner/name>] [--permission <name>=<level>]... <connection> -- <command> [args...]")
 
 func parseRunArgs(args []string) (runArgs, error) {
 	var ra runArgs
@@ -183,12 +239,6 @@ func parseRunArgs(args []string) (runArgs, error) {
 				return ra, err
 			}
 			ra.runtime = v
-		case name == "--tier":
-			v, err := valueOf(&i, name, a)
-			if err != nil {
-				return ra, err
-			}
-			ra.tier = Tier(strings.ToUpper(v))
 		case name == "--repo":
 			v, err := valueOf(&i, name, a)
 			if err != nil {
@@ -261,14 +311,13 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 	if ra.runtime == runner.ServiceRuntime {
 		return runService(ctx, c, lookup, ra, streams)
 	}
-	if ra.tier == TierContained {
+	if ra.runtime == string(runtime.RuntimeContained) {
 		return runContained(ctx, c, lookup, ra, streams)
 	}
 	cwd, _ := os.Getwd()
 	resp, err := c.RunSession(RunRequest{
 		Connection:    ra.connection,
 		Runtime:       ra.runtime,
-		Tier:          ra.tier,
 		Command:       ra.command,
 		CWD:           cwd,
 		UpstreamProxy: callerProxy(lookup),
@@ -293,13 +342,17 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 	sess := resp.Session
 	c.SetRun(sess.RunID)
 	defer func() { _ = c.ReportExit(code) }()
-	placeholder := sess.Tier == TierPlaceholder
-	var addr string
+	placeholder := sess.Runtime == string(runtime.RuntimePlaceholder)
+	var addr, userinfo string
 	var stop func()
-	if placeholder || sess.Tier == TierAdapter {
+	switch {
+	case placeholder:
+		defer func() { _ = c.EndSession(sess.ProxyID) }()
+		addr, userinfo, stop, err = c.ForwardHTTPProxy(sess.ProxyID)
+	case sess.Runtime == string(runtime.RuntimeAdapter):
 		defer func() { _ = c.EndSession(sess.ProxyID) }()
 		addr, stop, err = c.ForwardProxy(sess.ProxyID)
-	} else {
+	default:
 		addr, stop, err = c.Forward()
 	}
 	if err != nil {
@@ -307,6 +360,12 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 		return exitcode.OperationFailed
 	}
 	defer stop()
+	if sess.ProxyID != "" && sess.LeaseSeconds > 0 {
+		stopRenewing := c.KeepLeased(sess.ProxyID, sess.LeaseKey, time.Duration(sess.LeaseSeconds)*time.Second, func() {
+			fmt.Fprintln(streams.ErrOut, "keylatch run: the daemon ended this session; the command can no longer use its credentials")
+		})
+		defer stopRenewing()
+	}
 
 	session := sess.Env
 	if helper := self(); helper != "" {
@@ -331,8 +390,12 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 		session.Set = append(session.Set, runner.EnvAssign{Name: "KEYLATCH_SOCKET", Value: c.Socket()})
 	}
 	_, port, _ := net.SplitHostPort(addr)
+	envAddr := addr
+	if userinfo != "" {
+		envAddr = userinfo + "@" + addr
+	}
 	for i := range session.Set {
-		session.Set[i].Value = strings.ReplaceAll(session.Set[i].Value, runner.GatewayAddrPlaceholder, addr)
+		session.Set[i].Value = strings.ReplaceAll(session.Set[i].Value, runner.GatewayAddrPlaceholder, envAddr)
 		session.Set[i].Value = strings.ReplaceAll(session.Set[i].Value, runner.AdapterPortPlaceholder, port)
 	}
 	if placeholder {
@@ -352,6 +415,15 @@ func runThroughDaemon(ctx context.Context, c *Client, lookup llmcontext.Lookup, 
 
 	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if sess.CredentialEndpoint != nil {
+		env, cleanup, err := startCredentialEndpoint(ctx, sess.CredentialEndpoint)
+		if err != nil {
+			fmt.Fprintf(streams.ErrOut, "keylatch run: %v\n", err)
+			return exitcode.OperationFailed
+		}
+		defer cleanup()
+		session.Set = append(session.Set, env...)
+	}
 	cmd := exec.CommandContext(ctx, ra.command[0], ra.command[1:]...) //nolint:gosec // G204: the child is the command the caller asked for, started inside the caller's own sandbox
 	cmd.Env = session.Apply(os.Environ(), ra.clean, ra.extra)
 	if dockerBin != "" {

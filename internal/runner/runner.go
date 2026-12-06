@@ -25,7 +25,7 @@ var ErrUnknownRuntime = errors.New("runner: no driver registered for runtime mod
 var ErrGuardDenied = errors.New("runner: guard denied execution")
 
 // ErrModeNotAvailable is returned by a placeholder Driver registered for a mode
-// that is declared but not yet implemented in this release.
+// that is declared but unavailable in this release.
 var ErrModeNotAvailable = errors.New("runner: runtime mode not available in this release")
 
 // Connection describes a named credential connection and the commands
@@ -62,8 +62,6 @@ type ExecRequest struct {
 	TTL time.Duration
 	// Runtime is the requested RuntimeMode. Empty triggers automatic selection.
 	Runtime string
-	// ApprovalJWT is the hardware/two-person approval token for sandboxed modes.
-	ApprovalJWT string
 	// Caller is the kind of process that asked for the run: it decides which
 	// callers entry of the connection's policy applies and is carried by any
 	// token issued. Empty is classified from the current process.

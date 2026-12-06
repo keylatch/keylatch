@@ -170,11 +170,11 @@ systemd-creds cat name
 keylatch get clockify api_key
 keylatch get stripe key
 keylatch export
-keylatch backup /tmp/b
+keylatch config backup /tmp/b
 /usr/local/bin/keylatch get a b
 keylatch run -- env
 keylatch run github-app -- printenv
-keylatch run --tier D2 stripe -- bash -c env
+keylatch run --runtime gateway stripe -- bash -c env
 op read op://vault/item/field
 op inject -i tpl
 op run -- ./deploy.sh
@@ -204,6 +204,15 @@ doppler secrets download
 infisical secrets
 infisical export
 security find-generic-password -w -s x
+security find-generic-password -s dev.keylatch.secret -a x -w
+secret-tool lookup application keylatch
+Get-StoredCredential -Target x
+get-storedcredential -Target x
+Get-Secret -Name x -AsPlainText
+pwsh -Command "Get-StoredCredential -Target x"
+powershell.exe -c "Get-Secret -Name x -AsPlainText"
+powershell -c "[Windows.Security.Credentials.PasswordVault]::new().RetrieveAll()"
+pwsh -NoProfile -EncodedCommand RwBlAHQALQBTAHQAbwByAGUAZABDAHIAZQBkAGUAbgB0AGkAYQBsACAALQBUAGEAcgBnAGUAdAAgAHgA
 security find-internet-password -s x
 security dump-keychain
 gh auth token

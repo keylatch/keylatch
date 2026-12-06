@@ -167,7 +167,7 @@ func TestSlotExtractRejectsOtherPositions(t *testing.T) {
 }
 
 func TestNoBindingFix(t *testing.T) {
-	if NoBindingReason != "no_binding" || !strings.Contains(NoBindingFix("svc"), "keylatch connect svc --provider custom --host") {
+	if NoBindingReason != "no_binding" || !strings.Contains(NoBindingFix("svc"), "keylatch connection add svc --provider custom --host") {
 		t.Fatal(NoBindingFix("svc"))
 	}
 }

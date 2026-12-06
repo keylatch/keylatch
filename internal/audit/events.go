@@ -8,7 +8,7 @@ const (
 	// runtime, capability, caller kind, the policy decision, exit status and
 	// duration.
 	ActionRun Action = "run"
-	// ActionCall records one `keylatch call` action against a connection.
+	// ActionCall records one `keylatch run --action` action against a connection.
 	ActionCall Action = "call"
 
 	// ActionMint records one scoped credential mint. Extra holds the

@@ -22,5 +22,7 @@ func TestSandboxReadDeniesIncludesRelocatedSecrets(t *testing.T) {
 	}
 	assert.Contains(t, got, filepath.Join(values["XDG_RUNTIME_DIR"], "bus"))
 	assert.Contains(t, got, "~/.keylatch")
+	assert.Contains(t, got, GatewayTokens(func(k string) string { return values[k] }))
+	assert.Contains(t, got, ApprovalsDir(func(k string) string { return values[k] }))
 	assert.Contains(t, got, "~/.local/share/keyrings")
 }

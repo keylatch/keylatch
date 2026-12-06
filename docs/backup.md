@@ -1,32 +1,31 @@
 ---
 title: Back up and restore keylatch's configuration
-description: What a keylatch backup holds, what it never holds, and how to put it back on the same or a new machine.
+description: What a keylatch config backup holds, what it never holds, and how to put it back on the same or a new machine.
 ---
 
 # Back up and restore keylatch's configuration
 
-`keylatch backup` saves keylatch's own configuration: what is proxied and
-routed, and the rules around it. `keylatch restore` puts it back. Neither
+`keylatch config backup` saves keylatch's own configuration: what is proxied and
+routed, and the rules around it. `keylatch config restore` puts it back. Neither
 touches a secret value. Your secrets stay in your vault (1Password, Bitwarden,
-HashiCorp Vault, a cloud secret manager or the OS keychain), and you recover
-them from the vault itself.
+a secret manager or the OS keychain), and you recover them from the vault
+itself.
 
 ```bash
-keylatch backup --output keylatch-config.tar
-keylatch restore --dry-run keylatch-config.tar
-keylatch restore keylatch-config.tar
+keylatch config backup --output keylatch-config.tar
+keylatch config restore --dry-run keylatch-config.tar
+keylatch config restore keylatch-config.tar
 ```
 
 ## What a backup holds
 
 Only the files on this list are read. Anything else in the configuration
-directory stays out, including kinds of state added in later versions until
-they are added to the list on purpose.
+directory stays out.
 
 | Entry | What it is |
 |---|---|
 | `config.json` | Settings: the backend and its non-secret options, connection proxy and mint policies, gateway, audit, UI and CI trust settings. Credential references are removed (see below). |
-| `policy.json` | Policy rules written by `keylatch policy allow` and `keylatch policy remove`. |
+| `policy.json` | Policy rules written by `keylatch policy allow` and `keylatch policy deny`. |
 | `policy.d/*.json` | Connection policy documents: what each caller may do with each connection. |
 | `grants.json` | Capability grants issued to callers. |
 | `custom-secrets.json` | Custom secret registrations: name, hosts, paths, methods, injection and the reference scheme. Never the value. Agent proposals the owner has not approved are removed. |
@@ -34,7 +33,7 @@ they are added to the list on purpose.
 | `templates/providers/*` | Provider templates you added. |
 | `gateway/config.json` | Gateway service settings (bind address and mode). |
 
-`keylatch backup --json` prints the file list and counts.
+`keylatch config backup --json` prints the file list and counts.
 
 ## What a backup never holds
 
@@ -43,15 +42,15 @@ Each of these has a test that proves it stays out:
 - **keylatch's own key material:** the keyring and vault identity, the launch
   ticket key, the gateway signing key, the audit key and salt, the grant
   accessor key, the approver key file and the proxy CA key.
-- **Credentials that open your vault:** what `keylatch backend login` stores
-  in `backend-credentials/`, sealed Bitwarden sessions from `keylatch bw unlock`,
+- **Credentials that open your vault:** what `keylatch setup vault` stores
+  in `backend-credentials/`, sealed Bitwarden sessions from `keylatch setup vault bitwarden`,
   the proxy caller token and gateway token records.
 - **The audit log.**
 - **Anything the vault returns as a value,** including the `file` backend's own
   store.
 - **Runtime state:** pending approvals, grant use counters, PID and log files,
   the key-operation allowlist (it is sealed with this machine's audit salt and
-  would not verify elsewhere; re-add entries with `keylatch key allow`).
+  would not verify elsewhere; re-add entries with `keylatch policy allow`).
 
 In `config.json`, `backends.<id>.credential_ref`, the `op` and `bw`
 `service_account_token_ref` settings and `allow_insecure_file_kek` are removed.
@@ -62,7 +61,7 @@ the values the target machine already has.
 
 The archive is a plain tar file:
 
-- `manifest.json` first: the format version, the keylatch version that wrote
+- `manifest.json` first: the format version, the keylatch --version that wrote
   it, the time, and the size and SHA-256 of every file.
 - The allowlisted files, under the entry names above.
 
@@ -93,34 +92,56 @@ at an interactive terminal, and it is refused in agent sessions (exit 2).
 3. Without `--dry-run`, the presence prompt shows the same list. After
    approval each file is staged beside its target and then moved into place.
 
-Policy documents are replaced as a set, the same way `keylatch policy import`
+Policy documents are replaced as a set, the same way `keylatch config restore`
 replaces them, so a document that is not in the backup is removed. Provider
 templates are replaced as a set too. A single file the backup does not hold
 (for example `grants.json` on a machine that had none) is left as it is.
 
-`restore` is refused when the keylatch broker is installed, because the
-broker's policy lives in the daemon. Use `keylatch policy import` there.
+With the system broker installed, the policy lives in the broker. `restore`
+sends the rules and documents of the backup to the broker, which signs them
+after you approve with your system password or Touch ID on macOS, or the
+presence check of your OS. The rest is restored as usual. `config backup` reads
+the broker's signed policy.
 
 ### On a new machine
 
-A backup carries no credentials, so after `keylatch restore`:
+A backup carries no credentials, so after `keylatch config restore`:
 
-1. Run `keylatch backend login` again for each backend that needs a credential.
-2. Run `keylatch gateway init` again: the gateway signing key is not in the
+1. Run `keylatch setup vault` again for each backend that needs a credential.
+2. Run `keylatch gateway up` again: the gateway signing key is not in the
    backup, and tokens signed by the old key do not verify.
 3. Check the result with `keylatch doctor`.
 
-## Old value backups
+## Secret values
 
-Earlier versions of `keylatch backup` exported secret values into a
-passphrase-protected archive (`keylatch-backup/header.json` and sealed entries).
-That export is gone, and `restore` refuses such an archive with:
+A backup never holds a secret value, and `restore` refuses an archive that
+does. Recover secret values from your vault: its own export, item history or
+recovery kit.
 
-```text
-restore: <file> is an old backup of secret values, which keylatch no longer reads. Secret values come back from your vault itself, through its own export or history; docs/guides/restore-drill.md shows how to rehearse that recovery. Nothing was written.
-```
+## Restoring the vault identity
 
-Recover secret values from your vault: its own export, item history or
-recovery kit. [Import secrets and rehearse recovery](./guides/restore-drill.md)
-shows how to prove, with `keylatch migrate verify` and `keylatch drill restore`,
-that every item comes back from the vault on a fresh host.
+On macOS, `keylatch doctor --fix` deletes a vault identity item in the keychain
+whose value definitively does not open the vault keyring, and prints
+`removed vault identity item <account>: <reason>`. The vault then reports the
+identity as missing until it is restored. Keylatch cannot recreate it: the
+identity is the key that opens the vault keyring. An item doctor could not check
+is kept and reported as `kept vault identity item <account>` with the next step.
+
+- If you kept a copy of the identity, put it back in the item for that account,
+  then run `keylatch doctor`.
+- Over SSH the keychain prompts cannot appear and reading the identity fails at
+  once: run this at the Mac, or there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase`.
+- If the vault keyring is also wrapped under a passphrase,
+  `keylatch config keys rotate` needs a working key to start from and cannot
+  help without one.
+- Without a copy, the secrets in the old `file` vault cannot be read. Run
+  `keylatch setup vault` to choose a vault again, and re-add the secrets from
+  their source.
+
+When setup creates the identity item, it reads it back at once, which shows the
+keychain password dialog. A dialog left unanswered for 60 seconds counts as
+failed. While it stays open, macOS holds the keychain for it, so every further
+keychain request of that command fails at once rather than waiting. Setup then
+cannot remove the item it just wrote: it names the item and prints the
+`security delete-generic-password` command that removes it once the dialog is
+closed.

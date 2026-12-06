@@ -49,8 +49,21 @@ var ErrVerify = errors.New("brokerd: a migrated secret failed its keyed-hash che
 // Prove asks the daemon for a presence proof covering req and returns req with
 // the proof attached. The daemon shows the human a description it builds
 // itself, so a modified client cannot misrepresent what is approved.
+//
+// Where the platform asks the person in the client's own session (the macOS
+// authorization dialog, the Windows password prompt or Windows Hello), the
+// answer travels with the request and is cleared once it has been sent.
 func Prove(d Daemon, req brokerapi.Request) (brokerapi.Request, error) {
-	resp, err := d.Call(brokerapi.Request{Op: brokerapi.OpPresenceBegin, Target: &req})
+	ctx, cancel := context.WithTimeout(context.Background(), PromptTimeout)
+	defer cancel()
+	resp, err := proveOnce(ctx, d, req, false)
+	if err == nil && !resp.OK && resp.Code == brokerapi.CodeUnavailable {
+		// An optional method (Windows Hello with no key enrolled) falls back to
+		// the one every account has.
+		if retry, rerr := proveOnce(ctx, d, req, true); rerr == nil {
+			resp = retry
+		}
+	}
 	if err != nil {
 		return req, err
 	}
@@ -59,6 +72,16 @@ func Prove(d Daemon, req brokerapi.Request) (brokerapi.Request, error) {
 	}
 	req.Proof = resp.Proof.ID
 	return req, nil
+}
+
+func proveOnce(ctx context.Context, d Daemon, req brokerapi.Request, fallback bool) (brokerapi.Response, error) {
+	answer, release, err := presenceAnswer(ctx, req, fallback)
+	if err != nil {
+		return brokerapi.Response{}, fmt.Errorf("presence: %w", err)
+	}
+	defer release()
+	defer clear(answer)
+	return d.Call(brokerapi.Request{Op: brokerapi.OpPresenceBegin, Target: &req, Answer: answer})
 }
 
 // Adopt moves an in-user install into the daemon: the store, then the policy,
@@ -135,7 +158,8 @@ func Adopt(ctx context.Context, src Source, d Daemon, rd io.Reader) (AdoptResult
 type Sink interface {
 	// Prepare makes the in-user install able to hold keys again.
 	Prepare(ctx context.Context) error
-	Put(ctx context.Context, path string, value []byte) error
+	// Put stores one exported secret, with its expiry when it has one.
+	Put(ctx context.Context, it brokerapi.Item) error
 }
 
 // ExportToUser copies every secret back into an in-user install after a
@@ -156,7 +180,7 @@ func ExportToUser(ctx context.Context, d Daemon, sink Sink) (int, error) {
 		return 0, fmt.Errorf("prepare the in-user install: %w", err)
 	}
 	for i, it := range resp.Items {
-		if err := sink.Put(ctx, it.Path, it.Value); err != nil {
+		if err := sink.Put(ctx, it); err != nil {
 			return i, fmt.Errorf("restore %s: %w", it.Path, err)
 		}
 		clear(it.Value)

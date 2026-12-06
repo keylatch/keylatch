@@ -36,7 +36,7 @@ CANARY_TIMEOUT="${CANARY_TIMEOUT:-10}"
 # Canary value: high-entropy string that is unlikely to appear in normal heap data.
 # Split into parts to avoid credential-guard scanner false positives on CI.
 CANARY_PFX="sk-ant-"
-CANARY_BODY="HEAP-CANARY-VERIFY-T1203-"
+CANARY_BODY="HEAP-CANARY-VERIFY-"
 CANARY_SFX="xDEADBEEFx0"
 CANARY="${CANARY_PFX}${CANARY_BODY}${CANARY_SFX}"
 
@@ -75,7 +75,7 @@ export KEYLATCH_UI_ADDR="$KEYLATCHD_ADDR"
 # Bootstrap a minimal keylatch environment.
 bash "$(dirname "${BASH_SOURCE[0]}")/../../scripts/ci-operator-config.sh"
 export KEYLATCH_ALLOW_UNSUPPORTED_BACKEND=file
-"$KEYLATCH_BIN" bootstrap --backend file 2>/dev/null || true
+"$KEYLATCH_BIN" setup vault file 2>/dev/null || true
 
 # Write the canary credential directly into the vault.
 CANARY_PATH="$VAULT_DIR/default/ai/canary-provider/api_key"

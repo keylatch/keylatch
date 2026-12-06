@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ auth_flow: api_key
 storage_path_tpl: "{{.Namespace}}/ai/leaky/{{.Account}}"
 trust_level: 0
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
 actions:
   %s:
     method: GET
@@ -145,4 +146,42 @@ func TestRouteDeniedMatching(t *testing.T) {
 		assert.Equal(t, tc.want, RouteDenied(entries, tc.method, tc.path), "%s %s", tc.method, tc.path)
 	}
 	assert.False(t, RouteDenied(nil, "GET", "/anything"))
+}
+
+func TestAnthropicAllowsOnlyInferenceRoutes(t *testing.T) {
+	tmpl, err := Get("anthropic")
+	require.NoError(t, err)
+	require.NoError(t, ValidateDenyRoutes(tmpl))
+	permit := func(method, target string) bool {
+		u, err := url.Parse(target)
+		require.NoError(t, err)
+		return tmpl.PermitsRoute(method, u)
+	}
+	for _, r := range []string{"POST /v1/messages", "POST /v1/messages/count_tokens", "GET /v1/models", "GET /v1/models/claude-x", "POST /v1/messages/?beta=true"} {
+		method, target, _ := strings.Cut(r, " ")
+		assert.True(t, permit(method, target), r)
+	}
+	for _, r := range []string{
+		"GET /v1/organizations/o/api_keys", "POST /v1/oauth/token", "GET /v1/messages", "DELETE /v1/models/x",
+		"POST /v1/messages/../organizations", "POST /v1/messages//count_tokens", "post /v1/messages", "get /v1/models", "POST /v1/messages/%2e%2e/x", "GET /v1/models/a/b",
+	} {
+		method, target, _ := strings.Cut(r, " ")
+		assert.False(t, permit(method, target), r)
+	}
+}
+
+func TestAllowRoutesValidation(t *testing.T) {
+	build := func(extra string) []byte {
+		return []byte(fmt.Sprintf(exposingTemplate, "list-models", "/v1/models", extra))
+	}
+	require.NoError(t, ValidateTemplateBytes(build("allow_routes:\n  - GET /v1/models")))
+	require.Error(t, ValidateTemplateBytes(build("allow_routes:\n  - /v1/models")), "an entry needs a method")
+	require.Error(t, ValidateTemplateBytes(build("allow_routes:\n  - POST /v1/other")), "an exposed action must be allowed")
+}
+
+func TestPermitsRouteWithoutListsAllowsEverything(t *testing.T) {
+	u, err := url.Parse("https://h/a/../b")
+	require.NoError(t, err)
+	assert.True(t, ConnectionTemplate{}.PermitsRoute("GET", u))
+	assert.False(t, ConnectionTemplate{DenyRoutes: []string{"/x"}}.PermitsRoute("GET", u))
 }

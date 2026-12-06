@@ -247,7 +247,7 @@ func TestDelete_PartialFailure(t *testing.T) {
 // TestStoragePath_AICanonical verifies that Connect writes credentials under
 // the canonical four-segment path format "namespace/category/provider/field"
 // Specifically:
-// - `keylatch set openai.api_key=...` writes under `default/ai/openai/api_key`
+// - `keylatch connection add openai.api_key=...` writes under `default/ai/openai/api_key`
 // - No `default/connections/...` path is written
 func TestStoragePath_AICanonical(t *testing.T) {
 	ctx := context.Background()

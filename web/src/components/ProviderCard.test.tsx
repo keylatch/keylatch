@@ -46,7 +46,7 @@ const errorDoctor = {
   healthy: false,
   warnings: false,
   checks: [
-    { name: 'provider_connected', section: 'providers', ok: false, detail: 'No connection found', fix: 'Run: keylatch connect openrouter' },
+    { name: 'provider_connected', section: 'providers', ok: false, detail: 'No connection found', fix: 'Run: keylatch connection add openrouter' },
   ],
 }
 

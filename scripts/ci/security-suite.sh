@@ -30,9 +30,10 @@ RESULTS="$(mktemp)"
 ROWS="$(mktemp)"
 trap 'rm -f "$RESULTS" "$ROWS"' EXIT
 
-# Two packages at a time keeps peak memory bounded.
+# Two packages at a time keeps peak memory bounded. The team packages are
+# behind the experimental tag, so their tagged tests need it to build at all.
 STATUS=0
-go test -tags securitysuite -count=1 -p 2 -timeout 600s -json \
+go test -tags securitysuite,experimental -count=1 -p 2 -timeout 600s -json \
   -run "^(${RUN})\$" "${PKGS[@]}" >"$RESULTS" || STATUS=$?
 
 MODULE="$(go list -m)"

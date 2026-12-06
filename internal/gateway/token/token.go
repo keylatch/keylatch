@@ -24,11 +24,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/keylatch/keylatch/internal/callerkind"
 )
+
+// CheckActor refuses an actor name that is empty or contains white space or
+// control characters. Policy decisions for a token use this name and never
+// fall back to the actor inferred from the gateway's own process.
+func CheckActor(name string) error {
+	if name == "" {
+		return errors.New("actor name is empty")
+	}
+	if strings.IndexFunc(name, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("actor name %q contains white space or control characters", name)
+	}
+	return nil
+}
 
 // Sentinel errors.
 var (
@@ -43,10 +57,12 @@ var (
 	// was edited, or written without the signing key.
 	ErrStoreTampered   = errors.New("token: store record failed its integrity check")
 	ErrMaxUsesRequired = errors.New("token: MaxUses required for runner-minted tokens")
-	// ErrHardwareApprovalUnsupported is returned when a TokenSpec carries
-	// hardware approval claim fields: this build has no hardware attestation
-	// or approval workflow, so no gateway token may be minted from one.
+	// ErrHardwareApprovalUnsupported means the token carries a hardware
+	// approval claim written by an older release. This release has no hardware
+	// approval, so such a token is refused rather than honored without it.
 	ErrHardwareApprovalUnsupported = errors.New("token: hardware approval claims are not supported")
+	// ErrNotRenewable means the token was not created renewable, or limits uses.
+	ErrNotRenewable = errors.New("token: not renewable")
 )
 
 const (
@@ -54,6 +70,9 @@ const (
 	DefaultTTL = 10 * time.Minute
 	// MaxTTL bounds every token's lifetime.
 	MaxTTL = time.Hour
+	// MaxRenewWindow bounds how long a renewable token may keep sliding, from
+	// its issue.
+	MaxRenewWindow = 365 * 24 * time.Hour
 )
 
 var (
@@ -104,23 +123,15 @@ type Token struct {
 	// --save), so revoke can remove that entry without reading the backend.
 	// Metadata only: it is not a claim and grants nothing.
 	SavedTo string `json:"saved_to,omitempty"`
-
-	// Approval root claims.
-	// All root IDs are HMAC'd; never raw.
-	// ApprovalRootHMAC is the HMAC of the primary approval root spec ID.
-	ApprovalRootHMAC string `json:"approval_root_hmac,omitempty"`
-	// ApprovalCapability is the capability that was approved (e.g. "inject").
-	ApprovalCapability string `json:"approval_capability,omitempty"`
-	// ApprovalMaxAgeSec is the maximum age (seconds) of a presence proof accepted for this token.
-	ApprovalMaxAgeSec int `json:"approval_max_age_sec,omitempty"`
-	// ApprovalExpiry is when the hardware approval expires (may be before TokenExpiry).
-	ApprovalExpiry *time.Time `json:"approval_expiry,omitempty"`
-	// ApprovalBinding is the binding mode for the approval challenge ("none", "command", "cwd", "full").
-	ApprovalBinding string `json:"approval_binding,omitempty"`
-	// TwoPerson indicates this token required two distinct hardware approvals.
-	TwoPerson bool `json:"two_person,omitempty"`
-	// ApprovalRootHMACs holds all HMAC'd root IDs that contributed approvals (two-person use).
-	ApprovalRootHMACs []string `json:"approval_root_hmacs,omitempty"`
+	// RenewUntil, from the signed claims, is the latest time a renewed
+	// successor may live to; nil means the token is not renewable.
+	RenewUntil *time.Time `json:"renew_until,omitempty"`
+	// RenewedFrom and RenewedTo link a token to its predecessor and successor.
+	RenewedFrom string `json:"renewed_from,omitempty"`
+	RenewedTo   string `json:"renewed_to,omitempty"`
+	// RevokeAt is when a renewed token stops working (the overlap with its
+	// successor ends). Verify refuses it from then on.
+	RevokeAt *time.Time `json:"revoke_at,omitempty"`
 }
 
 // TokenSpec carries parameters for Mint.
@@ -140,25 +151,14 @@ type TokenSpec struct {
 	StorePath  string // defaults to paths.GatewayTokens(env)
 	SigningKey []byte // 32-byte; unwrapped from the KEK-wrapped gateway signing key
 
-	// Approval root parameters.
-	// ApprovalRootID is the raw root spec ID; it will be HMAC'd before embedding in JWT/Token.
-	ApprovalRootID string
-	// ApprovalCapability is the capability being approved.
-	ApprovalCapability string
-	// ApprovalMaxAgeSec is the maximum accepted presence proof age for this token.
-	ApprovalMaxAgeSec int
-	// ApprovalExpiry is the hardware approval expiry (independent of JWT exp).
-	ApprovalExpiry *time.Time
-	// ApprovalBinding is the challenge binding mode.
-	ApprovalBinding string
-	// TwoPerson requires two distinct root approvals.
-	TwoPerson bool
-	// ApprovalRootIDs are raw root spec IDs for two-person approvals; each HMAC'd.
-	ApprovalRootIDs []string
-
 	// SavedTo records the backend path the caller stores the token at; see
 	// Token.SavedTo.
 	SavedTo string
+
+	// RenewUntil makes the token renewable by its holder until this time;
+	// zero means not renewable. It is a signed claim, carried unchanged to
+	// every successor.
+	RenewUntil time.Time
 }
 
 // ListOpts controls which tokens are returned by List.
@@ -178,15 +178,26 @@ type gatewayClaims struct {
 	CallerKind  string   `json:"caller_kind,omitempty"`
 	MaxUses     int      `json:"max_uses,omitempty"`
 	Parent      string   `json:"parent,omitempty"`
+	// RenewUntil (unix seconds) is the end of the renewal window.
+	RenewUntil int64 `json:"renew_until,omitempty"`
 
-	// Approval root claims (root IDs are HMAC'd, never raw).
-	ApprovalRootHMAC  string   `json:"apv_root_hmac,omitempty"`
-	ApprovalCap       string   `json:"apv_cap,omitempty"`
-	ApprovalMaxAgeSec int      `json:"apv_max_age_sec,omitempty"`
-	ApprovalExpiry    string   `json:"apv_exp,omitempty"` // RFC3339; separate from JWT exp
-	ApprovalBinding   string   `json:"apv_binding,omitempty"`
-	TwoPerson         bool     `json:"apv_two_person,omitempty"`
-	ApprovalRootHMACs []string `json:"apv_root_hmacs,omitempty"`
+	legacyApprovalClaims
+}
+
+// legacyApprovalClaims are the hardware approval claims older releases could
+// sign into a token. They are read only to refuse such a token.
+type legacyApprovalClaims struct {
+	Root      string   `json:"apv_root_hmac,omitempty"`
+	Cap       string   `json:"apv_cap,omitempty"`
+	MaxAge    int      `json:"apv_max_age_sec,omitempty"`
+	Expiry    string   `json:"apv_exp,omitempty"`
+	Binding   string   `json:"apv_binding,omitempty"`
+	TwoPerson bool     `json:"apv_two_person,omitempty"`
+	Roots     []string `json:"apv_root_hmacs,omitempty"`
+}
+
+func (c legacyApprovalClaims) present() bool {
+	return c.Root != "" || c.Cap != "" || c.MaxAge != 0 || c.Expiry != "" || c.Binding != "" || c.TwoPerson || len(c.Roots) > 0
 }
 
 // Mint produces a HS256 JWT AND persists the Token record.
@@ -196,18 +207,39 @@ type gatewayClaims struct {
 // If spec.MaxUses > 0, Token.ConsumptionLogPath is set.
 // Callers MUST set spec.LLMSession from llmcontext.IsLLMSession() in their own process.
 func Mint(spec TokenSpec) (string, *Token, error) {
+	signed, t, err := issue(spec, time.Now().UTC())
+	if err != nil {
+		return "", nil, err
+	}
+	// Persist token record.
+	if spec.StorePath != "" {
+		if err := persistToken(spec.StorePath, *t, spec.SigningKey); err != nil {
+			return "", nil, ErrTokenPersistFailed
+		}
+	}
+	hookMu.Lock()
+	h := MintHook
+	hookMu.Unlock()
+	if h != nil {
+		h()
+	}
+
+	return signed, t, nil
+}
+
+// issue signs a token for spec at now and returns its record, unsealed and
+// not yet stored.
+func issue(spec TokenSpec, now time.Time) (string, *Token, error) {
 	if len(spec.SigningKey) != 32 {
 		return "", nil, fmt.Errorf("token: signing key must be 32 bytes")
+	}
+	if err := CheckActor(spec.Actor); err != nil {
+		return "", nil, fmt.Errorf("token: %w", err)
 	}
 	spec.LLMSession = spec.LLMSession || spec.Caller == callerkind.Agent
 
 	if spec.MaxUses > 0 && spec.StorePath == "" {
 		return "", nil, fmt.Errorf("token: MaxUses > 0 requires StorePath to be set for cross-process safety")
-	}
-
-	if spec.ApprovalRootID != "" || len(spec.ApprovalRootIDs) > 0 || spec.ApprovalExpiry != nil ||
-		spec.ApprovalCapability != "" || spec.ApprovalMaxAgeSec != 0 || spec.ApprovalBinding != "" || spec.TwoPerson {
-		return "", nil, ErrHardwareApprovalUnsupported
 	}
 
 	// Generate token ID (UUID v4).
@@ -219,13 +251,27 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 	// Compute accessor = HMAC-SHA256(signingKey, id).
 	accessor := hmacHex(spec.SigningKey, []byte(id))
 
-	now := time.Now().UTC()
 	ttl := spec.TTL
 	if ttl <= 0 {
 		ttl = DefaultTTL
 	}
 	ttl = min(ttl, MaxTTL)
 	expiresAt := now.Add(ttl)
+	var renewUntil int64
+	var renewUntilPtr *time.Time
+	if !spec.RenewUntil.IsZero() {
+		if spec.MaxUses > 0 {
+			return "", nil, fmt.Errorf("%w: a token with a use limit cannot be renewable", ErrNotRenewable)
+		}
+		ru := spec.RenewUntil.UTC().Truncate(time.Second)
+		if !ru.After(now) || ru.Sub(now) > MaxRenewWindow {
+			return "", nil, fmt.Errorf("token: renew_until must be in the future and at most %s away", MaxRenewWindow)
+		}
+		renewUntil, renewUntilPtr = ru.Unix(), &ru
+		if expiresAt.After(ru) {
+			expiresAt = ru
+		}
+	}
 
 	// Compute command and CWD hashes.
 	var cmdHash, cwdHash string
@@ -236,20 +282,6 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 		cwdHash = hmacHex(spec.SigningKey, []byte(spec.CWD))
 	}
 
-	// Compute HMAC'd approval root IDs (never embed raw root IDs).
-	var approvalRootHMAC string
-	var approvalRootHMACs []string
-	var approvalExpiryStr string
-	if spec.ApprovalRootID != "" {
-		approvalRootHMAC = hmacHex(spec.SigningKey, []byte(spec.ApprovalRootID))
-	}
-	for _, rid := range spec.ApprovalRootIDs {
-		approvalRootHMACs = append(approvalRootHMACs, hmacHex(spec.SigningKey, []byte(rid)))
-	}
-	if spec.ApprovalExpiry != nil {
-		approvalExpiryStr = spec.ApprovalExpiry.UTC().Format(time.RFC3339)
-	}
-
 	// Build JWT claims.
 	claims := gatewayClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -257,21 +289,15 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(expiresAt),
 		},
-		Actor:             spec.Actor,
-		Caps:              spec.Capabilities,
-		CommandHash:       cmdHash,
-		CWDHash:           cwdHash,
-		LLMSession:        spec.LLMSession,
-		CallerKind:        string(spec.Caller),
-		MaxUses:           spec.MaxUses,
-		Parent:            spec.Parent,
-		ApprovalRootHMAC:  approvalRootHMAC,
-		ApprovalCap:       spec.ApprovalCapability,
-		ApprovalMaxAgeSec: spec.ApprovalMaxAgeSec,
-		ApprovalExpiry:    approvalExpiryStr,
-		ApprovalBinding:   spec.ApprovalBinding,
-		TwoPerson:         spec.TwoPerson,
-		ApprovalRootHMACs: approvalRootHMACs,
+		Actor:       spec.Actor,
+		Caps:        spec.Capabilities,
+		CommandHash: cmdHash,
+		CWDHash:     cwdHash,
+		LLMSession:  spec.LLMSession,
+		CallerKind:  string(spec.Caller),
+		MaxUses:     spec.MaxUses,
+		Parent:      spec.Parent,
+		RenewUntil:  renewUntil,
 	}
 
 	jwtToken := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -295,15 +321,7 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 		LLMSession:    spec.LLMSession,
 		CallerKind:    spec.Caller,
 		SavedTo:       spec.SavedTo,
-
-		// Approval root fields (HMAC'd).
-		ApprovalRootHMAC:   approvalRootHMAC,
-		ApprovalCapability: spec.ApprovalCapability,
-		ApprovalMaxAgeSec:  spec.ApprovalMaxAgeSec,
-		ApprovalExpiry:     spec.ApprovalExpiry,
-		ApprovalBinding:    spec.ApprovalBinding,
-		TwoPerson:          spec.TwoPerson,
-		ApprovalRootHMACs:  approvalRootHMACs,
+		RenewUntil:    renewUntilPtr,
 	}
 
 	// FD nonce hash.
@@ -314,19 +332,6 @@ func Mint(spec TokenSpec) (string, *Token, error) {
 	// Consumption log path for MaxUses tokens.
 	if spec.MaxUses > 0 && spec.StorePath != "" {
 		t.ConsumptionLogPath = consumptionLogPath(spec.StorePath, id)
-	}
-
-	// Persist token record.
-	if spec.StorePath != "" {
-		if err := persistToken(spec.StorePath, *t, spec.SigningKey); err != nil {
-			return "", nil, ErrTokenPersistFailed
-		}
-	}
-	hookMu.Lock()
-	h := MintHook
-	hookMu.Unlock()
-	if h != nil {
-		h()
 	}
 
 	return signed, t, nil
@@ -350,18 +355,26 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 		return signingKey, nil
 	}, jwt.WithValidMethods([]string{"HS256"}))
 	if err != nil {
-		if errors.Is(err, jwt.ErrTokenExpired) {
-			return nil, ErrTokenExpired
+		if !errors.Is(err, jwt.ErrTokenExpired) {
+			return nil, fmt.Errorf("token: invalid: %w", err)
 		}
-		return nil, fmt.Errorf("token: invalid: %w", err)
-	}
-	if !parsed.Valid {
+		// The signed expiry has passed. A renewable token may have been slid
+		// past it by use; the record says so, and the limit is signed.
+		if claims, err = parseAllowingSlide(jwtStr, signingKey, claims); err != nil {
+			return nil, err
+		}
+	} else if !parsed.Valid {
 		return nil, fmt.Errorf("token: not valid")
+	}
+
+	if claims.present() {
+		return nil, ErrHardwareApprovalUnsupported
 	}
 
 	// The signed claims are the authority. The store record can only narrow
 	// what they grant (revoked, uses consumed) and must carry a valid MAC, so
-	// editing the store can never widen a token.
+	// editing the store can never widen a token. The one thing it moves is the
+	// expiry of a renewable token, within the signed renewal limit.
 	rec, err := loadToken(storePath, claims.ID)
 	if err != nil {
 		return nil, ErrTokenNotFound
@@ -369,25 +382,17 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 	if !recordMACValid(signingKey, rec) {
 		return nil, ErrStoreTampered
 	}
-	if rec.Revoked {
+	if rec.Revoked || (rec.RevokeAt != nil && !time.Now().Before(*rec.RevokeAt)) {
 		return nil, ErrTokenRevoked
 	}
 
 	t := tokenFromClaims(claims, rec, storePath)
+	if slid := slidExpiry(claims, rec); slid.After(t.ExpiresAt) {
+		t.ExpiresAt = slid
+	}
 	now := time.Now().UTC()
 	if now.After(t.ExpiresAt) {
 		return nil, ErrTokenExpired
-	}
-
-	// Checked before the use count so an expired approval burns no use.
-	if rec.ApprovalExpiry != nil && !now.Before(*rec.ApprovalExpiry) {
-		return nil, ErrTokenExpired
-	}
-	if claims.ApprovalExpiry != "" {
-		exp, perr := time.Parse(time.RFC3339, claims.ApprovalExpiry)
-		if perr != nil || !now.Before(exp) {
-			return nil, ErrTokenExpired
-		}
 	}
 
 	// FD nonce verification.
@@ -404,6 +409,11 @@ func Verify(jwtStr string, r *http.Request, signingKey []byte, storePath string)
 		if !hmac.Equal([]byte(expected), []byte(t.FDNonceHash)) {
 			return nil, ErrFDNonceMismatch
 		}
+	}
+
+	// A renewable token that was just used lives on, up to its renewal limit.
+	if err := slide(t, claims, signingKey, storePath, now); err != nil {
+		return nil, err
 	}
 
 	// MaxUses enforcement.
@@ -439,6 +449,11 @@ func tokenFromClaims(c *gatewayClaims, rec *Token, storePath string) *Token {
 	if c.ExpiresAt != nil {
 		t.ExpiresAt = c.ExpiresAt.UTC()
 	}
+	if c.RenewUntil > 0 {
+		ru := time.Unix(c.RenewUntil, 0).UTC()
+		t.RenewUntil = &ru
+	}
+	t.RenewedFrom, t.RenewedTo, t.RevokeAt = rec.RenewedFrom, rec.RenewedTo, rec.RevokeAt
 	t.UsesRemaining = t.MaxUses
 	if t.MaxUses > 0 {
 		t.ConsumptionLogPath = consumptionLogPath(storePath, t.ID)
@@ -450,7 +465,8 @@ func consumptionLogPath(storePath, id string) string {
 	return filepath.Join(filepath.Dir(storePath), "gateway-consumption", id+".consumption.log")
 }
 
-// Revoke marks the token and every descendant as revoked. signingKey re-seals
+// Revoke marks the token, every descendant and every token renewed from them
+// as revoked. signingKey re-seals
 // the changed records.
 func Revoke(id string, storePath string, signingKey []byte) error {
 	if len(signingKey) != 32 {
@@ -480,7 +496,11 @@ func Revoke(id string, storePath string, signingKey []byte) error {
 		for changed := true; changed; {
 			changed = false
 			for i := range tokens {
-				if !revoked[tokens[i].ID] && revoked[tokens[i].Parent] {
+				// A renewal chain is revoked as a whole: revoking a leaked token
+				// ends whatever was renewed from it, and revoking the current
+				// token ends a predecessor still in its overlap.
+				t := tokens[i]
+				if !revoked[t.ID] && (revoked[t.Parent] || revoked[t.RenewedFrom] || (t.RenewedTo != "" && revoked[t.RenewedTo])) {
 					revoked[tokens[i].ID] = true
 					changed = true
 				}
@@ -515,7 +535,7 @@ func List(opts ListOpts, storePath string) ([]Token, error) {
 	now := time.Now().UTC()
 	var result []Token
 	for _, t := range tokens {
-		if !opts.IncludeRevoked && t.Revoked {
+		if !opts.IncludeRevoked && (t.Revoked || (t.RevokeAt != nil && !now.Before(*t.RevokeAt))) {
 			continue
 		}
 		if !opts.IncludeExpired && t.ExpiresAt.Before(now) {

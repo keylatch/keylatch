@@ -203,8 +203,8 @@ func runGitHubChild(t *testing.T, g *githubFixture, extra ...string) (string, st
 func TestMintedRunHoldsOnlyPlaceholders(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		// Only Linux Go reads SSL_CERT_FILE, which is how the child trusts the
-		// session CA; the placeholder tier is supported on Linux only.
-		t.Skip("placeholder tier is Linux-only")
+		// session CA; the placeholder runtime is supported on Linux only.
+		t.Skip("placeholder runtime is Linux-only")
 	}
 	g := startGitHubDaemon(t, agentPolicy())
 	g.env["CLAUDECODE"] = "1"
@@ -296,20 +296,6 @@ func TestMintedRunIsRefusedByPolicy(t *testing.T) {
 				t.Errorf("a refused session minted %d tokens and read the store %d times", len(g.api.Mints()), g.store.Reads())
 			}
 		})
-	}
-}
-
-func TestMintToStdoutStaysRefusedForAgents(t *testing.T) {
-	g := startGitHubDaemon(t, agentPolicy())
-	g.env["CLAUDECODE"] = "1"
-	var out, errOut bytes.Buffer
-	code, handled := Handle(context.Background(), lookupOf(g.env),
-		[]string{"mint", "github-app", "--repo", "example-org/app", "--permission", "contents=write", "--format", "json"}, IO{Out: &out, ErrOut: &errOut})
-	if !handled || code != 2 || out.Len() != 0 || !strings.Contains(errOut.String(), "not available to agent callers") {
-		t.Fatalf("handled=%v code=%d stdout=%q stderr=%q", handled, code, out.String(), errOut.String())
-	}
-	if len(g.api.Mints()) != 0 {
-		t.Error("a refused mint reached GitHub")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
 // ScanPolicy selects what happens to files that contain a secret.
@@ -75,6 +76,35 @@ func walkFiles(root string, visit func(path string, info fs.FileInfo) error) err
 	})
 }
 
+// walkFilesLenient visits the regular files under root like walkFiles, but an
+// entry it cannot read does not end the walk: skipped is told which one and
+// why, and the walk goes on. A file that vanished is not an error, and an error
+// of visit is told to skipped with the file's path.
+func walkFilesLenient(root string, visit func(path string, info fs.FileInfo) error, skipped func(path string, err error)) {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				skipped(path, err)
+			}
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				skipped(path, err)
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		if err := visit(path, info); err != nil {
+			skipped(path, err)
+		}
+		return nil
+	})
+}
+
 // TakeSnapshot records the current state of every regular file under root.
 func TakeSnapshot(root string) (*Snapshot, error) {
 	s := &Snapshot{root: root, files: map[string]stamp{}}
@@ -100,7 +130,8 @@ func (m *Matcher) ScanChanged(before *Snapshot, policy ScanPolicy) ([]Finding, e
 		return nil, nil
 	}
 	var findings []Finding
-	err := walkFiles(before.root, func(path string, info fs.FileInfo) error {
+	var errs []error
+	walkFilesLenient(before.root, func(path string, info fs.FileInfo) error {
 		if old, ok := before.files[path]; ok && old == stampOf(info) {
 			return nil
 		}
@@ -111,9 +142,9 @@ func (m *Matcher) ScanChanged(before *Snapshot, policy ScanPolicy) ([]Finding, e
 		if info.Size() > maxScanSize {
 			f.Unscanned = true
 		} else {
-			hit, err := m.scanFile(path, policy)
+			hit, err := m.scanFile(before.root, path, policy)
 			if err != nil {
-				return fmt.Errorf("scan %s: %w", path, err)
+				return err
 			}
 			f.Redacted = hit && policy == ScanRedact
 			if !hit && !f.Name {
@@ -122,17 +153,22 @@ func (m *Matcher) ScanChanged(before *Snapshot, policy ScanPolicy) ([]Finding, e
 		}
 		findings = append(findings, f)
 		return nil
+	}, func(path string, err error) {
+		errs = append(errs, fmt.Errorf("scan %s: %w", path, err))
 	})
-	return findings, err
+	return findings, errors.Join(errs...)
 }
 
-func (m *Matcher) scanFile(path string, policy ScanPolicy) (bool, error) {
-	in, err := os.Open(path)
+func (m *Matcher) scanFile(root, path string, policy ScanPolicy) (bool, error) {
+	in, err := openRegular(root, path)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR) {
 			return false, nil
 		}
 		return false, err
+	}
+	if in == nil {
+		return false, nil
 	}
 	defer func() { _ = in.Close() }()
 	probe := m.NewWriter(io.Discard)

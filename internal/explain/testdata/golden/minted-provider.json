@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "kind": "run",
+  "decision": "allow",
+  "runtime": "minted",
+  "child_location": "caller",
+  "containment": {
+    "verdict": "no_secret_in_child",
+    "secret_in_child": false
+  },
+  "approval": {
+    "required": false,
+    "mode": "none"
+  },
+  "request": {
+    "caller_kind": "agent",
+    "actor": "claude-code",
+    "connection": "aws",
+    "executable": "aws",
+    "argc": 3,
+    "argv_sha256": "519b5d4e9288a8fd5eab6be963f985f8545335811b1b0c827bcc2044e1c4fe9c",
+    "cwd": "/work/app"
+  },
+  "hosts": [
+    "sts.amazonaws.com"
+  ],
+  "scope": {
+    "rule_id": null,
+    "capabilities": [],
+    "connections": [],
+    "ttl_seconds": null
+  },
+  "reasons": [
+    "no rule matched; the policy allows by default",
+    "strongest eligible runtime minted"
+  ],
+  "rejected_runtimes": [
+    {
+      "runtime": "gateway",
+      "why": "provider does not support runtime gateway"
+    },
+    {
+      "runtime": "placeholder",
+      "why": "runtime placeholder is not supported in this build"
+    },
+    {
+      "runtime": "adapter",
+      "why": "runtime adapter is not supported in this build"
+    },
+    {
+      "runtime": "contained",
+      "why": "runtime contained is not supported in this build"
+    },
+    {
+      "runtime": "raw",
+      "why": "uncontained raw delivery is human-only"
+    }
+  ],
+  "residual_risk": "The child holds a scoped credential minted for this command, not the stored secret. It can use everything that credential allows until it is revoked or expires; the provider-side policy and audit bound that, they do not prevent it.",
+  "policy": {
+    "mode": "enforcing",
+    "default_deny": false
+  }
+}

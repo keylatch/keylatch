@@ -5,13 +5,14 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
-	"github.com/keylatch/keylatch/internal/control"
 )
 
 type fakeWinHost struct {
@@ -26,9 +27,50 @@ type fakeWinHost struct {
 	failDir  error
 	failSvc  error
 	failRun  error
+	access   map[string]string
+	// givenToAdmins and eventSources record what the install gave to the
+	// Administrators and which event sources it registered.
+	givenToAdmins []string
+	eventSources  []string
+}
+
+func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
+	if h.access == nil {
+		h.access = map[string]string{}
+	}
+	h.access[name] = sddl
+	return nil
 }
 
 func (h *fakeWinHost) Elevated() bool { return h.elevated }
+
+func (h *fakeWinHost) GiveToAdministrators(p string) error {
+	h.givenToAdmins = append(h.givenToAdmins, p)
+	return nil
+}
+
+func (h *fakeWinHost) RegisterEventSource(name string) error {
+	h.eventSources = append(h.eventSources, name)
+	return nil
+}
+
+func (h *fakeWinHost) RemoveEventSource(string) (bool, error) { return false, nil }
+
+// By default the fake host runs from the system copy, so an install copies nothing.
+const fakeProgramDir = `C:\Program Files\Keylatch`
+
+func (h *fakeWinHost) Executable() (string, error) {
+	return filepath.Join(fakeProgramDir, "keylatch.exe"), nil
+}
+func (h *fakeWinHost) ProgramDir() (string, error)         { return fakeProgramDir, nil }
+func (h *fakeWinHost) SecureProgramFile(*os.File) error    { return nil }
+func (h *fakeWinHost) SecureProgramDir(string) error       { return nil }
+func (h *fakeWinHost) ServiceImage(string) (string, error) { return "", nil }
+func (h *fakeWinHost) SetServiceImage(string, string, []string) error {
+	return nil
+}
+func (h *fakeWinHost) CheckTrusted(string) error { return nil }
+func (h *fakeWinHost) StopService(string) error  { return nil }
 func (h *fakeWinHost) Binary(name string) (string, error) {
 	if h.missing[name] {
 		return "", errScript
@@ -81,22 +123,42 @@ func TestWindowsInstallFreshHost(t *testing.T) {
 	if presence == "" || !strings.HasSuffix(presence, WindowsAdminDirName) {
 		t.Fatalf("presence directory = %q in %v", presence, host.dirs)
 	}
-	if len(host.created) != 1 || host.created[0].Account != `NT SERVICE\keylatch` || host.created[0].Exe != `C:\Program Files\Keylatch\keylatchd.exe` {
-		t.Fatalf("service = %+v", host.created)
+	if len(host.created) != 3 || host.created[0].Account != `NT SERVICE\keylatch` || host.created[0].Exe != `C:\Program Files\Keylatch\keylatchd.exe` {
+		t.Fatalf("services = %+v", host.created)
 	}
 	if got := strings.Join(host.created[0].Args, " "); !strings.Contains(got, "broker --service --state") {
 		t.Fatalf("service arguments = %s", got)
 	}
+	// The helpers are on-demand LocalSystem services that only the keylatch
+	// broker service may start: the secure prompt and the sandbox.
+	for i, want := range []struct{ name, arg string }{{WindowsPromptServiceName, PromptServiceArg}, {WindowsSandboxServiceName, SandboxServiceArg}} {
+		helper := host.created[1+i]
+		if helper.Name != want.name || helper.Account != "LocalSystem" || !helper.OnDemand || strings.Join(helper.Args, " ") != want.arg {
+			t.Fatalf("helper service = %+v, want %s", helper, want.name)
+		}
+		if got := host.access[want.name]; got != HelperServiceSDDL(svcSID) || !strings.Contains(got, svcSID) {
+			t.Fatalf("%s service access = %q", want.name, got)
+		}
+	}
+	if host.created[0].OnDemand {
+		t.Fatal("the broker service is on demand")
+	}
 	if host.started != 1 || !res.RootCreated {
 		t.Fatalf("started %d, result %+v", host.started, res)
 	}
-	if !run.called(`reg add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v KeylatchPresence /t REG_SZ /d "C:\Program Files\Keylatch\keylatch-presence.exe" serve /f`) {
-		t.Fatalf("calls = %v", run.calls)
+	if len(run.calls) != 0 {
+		t.Fatalf("the installer ran commands (no presence helper is registered at logon): %v", run.calls)
+	}
+	if want := filepath.Join(presence, WindowsRootFile); len(host.givenToAdmins) != 1 || host.givenToAdmins[0] != want {
+		t.Fatalf("given to the Administrators = %v, want %s", host.givenToAdmins, want)
+	}
+	if got := strings.Join(host.eventSources, " "); got != "keylatch "+WindowsPromptServiceName+" "+WindowsSandboxServiceName {
+		t.Fatalf("event sources = %s", got)
 	}
 }
 
 func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
-	host := &fakeWinHost{elevated: true, exists: true, store: &fakeStore{exists: true}, missing: map[string]bool{"keylatch-presence.exe": true}}
+	host := &fakeWinHost{elevated: true, exists: true, store: &fakeStore{exists: true}}
 	run := &scriptRunner{}
 	res, err := (&WindowsInstaller{Host: host, Run: run}).Install(context.Background())
 	if err != nil {
@@ -107,6 +169,11 @@ func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
 	}
 	if host.started != 1 {
 		t.Fatal("the service was not started")
+	}
+	// A repeat run gives a root an earlier install left to an administrator's own
+	// account to the Administrators, so the service starts with it.
+	if len(host.givenToAdmins) != 1 || filepath.Base(host.givenToAdmins[0]) != WindowsRootFile {
+		t.Fatalf("given to the Administrators on a repeat = %v", host.givenToAdmins)
 	}
 
 	host = &fakeWinHost{elevated: false, store: &fakeStore{}}
@@ -129,23 +196,31 @@ func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
 	if _, err := (&WindowsInstaller{Host: host, Run: run}).Install(context.Background()); !errors.Is(err, errScript) {
 		t.Fatalf("a service failure = %v", err)
 	}
-	host = &fakeWinHost{elevated: true, store: &fakeStore{}}
-	if _, err := (&WindowsInstaller{Host: host, Run: &scriptRunner{fail: map[string]error{"reg": errScript}}}).Install(context.Background()); !errors.Is(err, errScript) {
-		t.Fatalf("a registry failure = %v", err)
-	}
 }
 
 func TestEnrollWindows(t *testing.T) {
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pem := pemOf(t, &k.PublicKey)
 	dir := t.TempDir()
 	host := &fakeWinHost{elevated: true, sids: map[string]string{`PC\alice`: sidAlice, `NT AUTHORITY\SYSTEM`: sidSystem}}
+	// Hello signs with RSA and the broker verifies RSA only, so another kind of
+	// key is refused at enrolment instead of enrolling and never matching.
+	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if _, err := EnrollWindows(host, dir, `PC\alice`, pemOf(t, &ec.PublicKey)); err == nil || !strings.Contains(err.Error(), "RSA") {
+		t.Fatalf("an ECDSA key enrolled: %v", err)
+	}
+	if _, serr := os.Stat(filepath.Join(dir, "presence", sidAlice+".pem")); serr == nil {
+		t.Fatal("a refused key was written")
+	}
 	path, err := EnrollWindows(host, dir, `PC\alice`, pem)
 	if err != nil || path != filepath.Join(dir, "presence", sidAlice+".pem") {
 		t.Fatalf("enroll = %q, %v", path, err)
+	}
+	if got := strings.Join(host.givenToAdmins, "|"); got != filepath.Join(dir, "presence")+"|"+path {
+		t.Fatalf("given to the Administrators = %s", got)
 	}
 	// The service finds the key through the account map.
 	m, _ := OpenAccounts(filepath.Join(t.TempDir(), "a.json"))
@@ -175,41 +250,47 @@ func TestEnrollWindows(t *testing.T) {
 	}
 }
 
-func TestWinHelperAdmit(t *testing.T) {
-	admit := winHelperAdmit(`C:\Program Files\Keylatch`)
-	ctx := context.Background()
-	if err := admit(ctx, control.Peer{Exe: `c:\program files\keylatch\Keylatch-Presence.exe`}); err != nil {
-		t.Fatalf("the installed helper = %v", err)
+// The helper's pipe name ends in a random part the service picks for each
+// start of the helper; the helper takes nothing else as its pipe.
+func TestHelperPipeNamesAreRandomAndChecked(t *testing.T) {
+	a, err := newHelperPipeToken()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, exe := range []string{`C:\Users\alice\keylatch-presence.exe`, `C:\Program Files\Keylatch\keylatch.exe`, `C:\Program Files\Keylatch\..\Evil\keylatch-presence.exe`, ""} {
-		if admit(ctx, control.Peer{Exe: exe}) == nil {
-			t.Errorf("%q was admitted", exe)
+	b, err := newHelperPipeToken()
+	if err != nil || a == b {
+		t.Fatalf("two pipe names %q and %q, %v", a, b, err)
+	}
+	for _, h := range []helperService{promptHelper, sandboxHelper} {
+		name, err := h.pipeFrom(a)
+		if err != nil || name != h.PipePrefix+a {
+			t.Fatalf("pipe name %q, %v", name, err)
 		}
+		for _, bad := range []string{"", "short", strings.Repeat("g", 32), strings.Repeat("A", 32), `..\\x`} {
+			if _, err := h.pipeFrom(bad); err == nil {
+				t.Errorf("%q was taken as a pipe name", bad)
+			}
+		}
+	}
+	if promptHelper.PipePrefix == sandboxHelper.PipePrefix {
+		t.Fatal("the helpers share a pipe name")
 	}
 }
 
-func TestApplyWindowsFillsInWhatIsUnset(t *testing.T) {
-	o := Options{StateRoot: filepath.Join(t.TempDir(), "keylatch")}
-	called := false
-	err := o.applyWindows(&fakeStore{}, `C:\Program Files\Keylatch`, func(a *AccountMap) func(control.Conn) (*Identity, error) {
-		called = a != nil
-		return func(control.Conn) (*Identity, error) { return nil, ErrUnsupported }
-	})
-	if err != nil || !called {
-		t.Fatalf("apply = %v (identify built: %v)", err, called)
+// A helper's pipe and service name the system and the keylatch broker service
+// and nobody else: no user, no network logon, no administrator on the pipe.
+func TestHelperAccessNamesOnlyTheSystemAndTheService(t *testing.T) {
+	svc := ServiceSID(WindowsServiceName)
+	pipe := HelperPipeSDDL(svc)
+	if !strings.HasPrefix(pipe, "O:SYD:P") || strings.Count(pipe, "(A;") != 2 || !strings.Contains(pipe, "(A;;GA;;;SY)") || !strings.Contains(pipe, ";;;"+svc+")") {
+		t.Fatalf("pipe access = %q", pipe)
 	}
-	sp, ok := o.Presence.(*SignedPresence)
-	if o.Root == nil || o.Identify == nil || o.Helpers == nil || o.HelperAdmit == nil || !ok || sp.Name() != "windows-hello" {
-		t.Fatalf("options = %+v", o)
+	for _, other := range []string{"WD", "IU", "SU", "BA", "AU", "BU"} {
+		if strings.Contains(pipe, ";;;"+other+")") {
+			t.Errorf("the pipe names %s: %q", other, pipe)
+		}
 	}
-	if dk := sp.Keys.(DirKeys); !strings.HasSuffix(filepath.ToSlash(dk.Dir), WindowsAdminDirName+"/presence") {
-		t.Fatalf("presence keys in %s", dk.Dir)
-	}
-	corrupt := Options{StateRoot: t.TempDir()}
-	if err := writeFileForTest(filepath.Join(corrupt.StateRoot, "accounts.json"), "{"); err != nil {
-		t.Fatal(err)
-	}
-	if err := corrupt.applyWindows(&fakeStore{}, "", nil); err == nil {
-		t.Fatal("a corrupt account map was accepted")
+	if strings.Contains(pipe, "GA;;;"+svc) {
+		t.Errorf("the service has more than read and write on the pipe: %q", pipe)
 	}
 }

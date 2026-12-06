@@ -1,5 +1,5 @@
 // Package cli implements the keylatch command-line interface.
-// migrate_cmd.go implements `keylatch migrate cipher --to <alg>`.
+// migrate_cmd.go implements `keylatch setup vault --to cipher --to <alg>`.
 // Re-encrypts all vault values under a new algorithm atomically.
 package cli
 
@@ -22,39 +22,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newMigrateCmd returns the `keylatch migrate` command group.
-func newMigrateCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "migrate",
-		Short: "Data migration utilities",
-	}
-	cmd.AddCommand(newMigrateCipherCmd(), newMigrateInventoryCmd(), newMigrateImportCmd(), newMigrateVerifyCmd())
-	return cmd
-}
-
-// newMigrateCipherCmd implements `keylatch migrate cipher --to <alg>`.
-// Re-encrypts all vault values under the target algorithm atomically.
-func newMigrateCipherCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "cipher",
-		Short: "Re-encrypt vault values under a new algorithm",
-		Long: `Re-encrypts every value in the vault under the target algorithm.
-
-The migration is atomic: on failure, the vault is left in its original
-state (all old-algorithm ciphertexts remain readable).
-
-On success, a new DEK term is created for the target algorithm, all
-values are re-encrypted, and the old terms are retired.`,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			toAlg, _ := cmd.Flags().GetString("to")
-			return runMigrateCipher(cmd, toAlg)
-		},
-	}
-	cmd.Flags().String("to", "", "target algorithm: xchacha20-poly1305 or aes-256-gcm (required)")
-	_ = cmd.MarkFlagRequired("to")
-	return cmd
-}
-
 // runMigrateCipher re-encrypts every stored version under a new DEK term and
 // the target algorithm.
 //
@@ -67,7 +34,7 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 	switch toAlg {
 	case envelope.XChaCha20Poly1305, envelope.AES256GCM:
 	default:
-		return fmt.Errorf("migrate cipher: unknown algorithm %q (want xchacha20-poly1305 or aes-256-gcm)", toAlgStr)
+		return fmt.Errorf("config keys rotate: unknown algorithm %q (want xchacha20-poly1305 or aes-256-gcm)", toAlgStr)
 	}
 
 	vaultDir := paths.Vault(os.Getenv)
@@ -75,7 +42,7 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 
 	kr, k, _, err := openKeyringFromEnv()
 	if err != nil {
-		return fmt.Errorf("migrate cipher: %w", err)
+		return fmt.Errorf("config keys rotate: %w", err)
 	}
 	defer kr.Zero()
 
@@ -89,19 +56,19 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 
 	fb, err := file.Open(file.Options{Dir: vaultDir})
 	if err != nil {
-		return fmt.Errorf("migrate cipher: open backend: %w", err)
+		return fmt.Errorf("config keys rotate: open backend: %w", err)
 	}
 
 	ctx := context.Background()
 
 	metas, err := fb.ListMeta(ctx, "")
 	if err != nil {
-		return fmt.Errorf("migrate cipher: list metadata: %w", err)
+		return fmt.Errorf("config keys rotate: list metadata: %w", err)
 	}
 
 	if len(metas) == 0 {
 		if err := updateKeyringAlgorithm(krPath, toAlg); err != nil {
-			return fmt.Errorf("migrate cipher: update keyring algorithm: %w", err)
+			return fmt.Errorf("config keys rotate: update keyring algorithm: %w", err)
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), "no values to migrate; keyring algorithm updated")
 		return nil
@@ -114,31 +81,31 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 		}
 	}()
 	if err != nil {
-		return fmt.Errorf("migrate cipher: %w (nothing was changed)", err)
+		return fmt.Errorf("config keys rotate: %w (nothing was changed)", err)
 	}
 
 	newTerm, err := kr.RotateTerm(k)
 	if err != nil {
-		return fmt.Errorf("migrate cipher: rotate term: %w", err)
+		return fmt.Errorf("config keys rotate: rotate term: %w", err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "created new DEK term %d for target algorithm %q\n", newTerm, toAlg)
 
 	if toAlg == envelope.AES256GCM {
 		if err := ensureGCMCounter(krPath, newTerm); err != nil {
-			return fmt.Errorf("migrate cipher: initialise nonce counter: %w", err)
+			return fmt.Errorf("config keys rotate: initialise nonce counter: %w", err)
 		}
 	}
 
 	kr.Zero()
 	kr, _, _, err = openKeyringFromEnv()
 	if err != nil {
-		return fmt.Errorf("migrate cipher: reopen keyring after rotate: %w", err)
+		return fmt.Errorf("config keys rotate: reopen keyring after rotate: %w", err)
 	}
 	defer kr.Zero()
 
 	newDEK, err := kr.DEKForTerm(newTerm)
 	if err != nil {
-		return fmt.Errorf("migrate cipher: get new DEK: %w", err)
+		return fmt.Errorf("config keys rotate: get new DEK: %w", err)
 	}
 
 	var backups []migrateBackup
@@ -150,7 +117,7 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 	for _, it := range items {
 		backup, err := snapshotVersion(it)
 		if err != nil {
-			return fail(fmt.Errorf("migrate cipher: back up %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: back up %s v%d: %w", it.path, it.version, err))
 		}
 		backups = append(backups, backup)
 
@@ -159,7 +126,7 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 		newBinding.Algorithm = string(toAlg)
 		newAAD, err := aad.Marshal(newBinding)
 		if err != nil {
-			return fail(fmt.Errorf("migrate cipher: marshal new AAD for %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: marshal new AAD for %s v%d: %w", it.path, it.version, err))
 		}
 
 		var newCT, newNonce []byte
@@ -170,21 +137,21 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 			newCT, newNonce, err = envelope.SealAESGCM(newDEK, it.plaintext, newAAD, kr, newTerm)
 		}
 		if err != nil {
-			return fail(fmt.Errorf("migrate cipher: re-encrypt %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: re-encrypt %s v%d: %w", it.path, it.version, err))
 		}
 		bindingJSON, err := json.Marshal(newBinding)
 		if err != nil {
-			return fail(fmt.Errorf("migrate cipher: marshal binding for %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: marshal binding for %s v%d: %w", it.path, it.version, err))
 		}
 
 		if err := atomicWriteCLI(it.ctPath, newCT); err != nil {
-			return fail(fmt.Errorf("migrate cipher: write new ciphertext %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: write new ciphertext %s v%d: %w", it.path, it.version, err))
 		}
 		if err := atomicWriteCLI(it.ctPath+".nonce", newNonce); err != nil {
-			return fail(fmt.Errorf("migrate cipher: write new nonce %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: write new nonce %s v%d: %w", it.path, it.version, err))
 		}
 		if err := atomicWriteCLI(it.ctPath+versionBindingSuffix, bindingJSON); err != nil {
-			return fail(fmt.Errorf("migrate cipher: write binding %s v%d: %w", it.path, it.version, err))
+			return fail(fmt.Errorf("config keys rotate: write binding %s v%d: %w", it.path, it.version, err))
 		}
 		it.meta.Versions[it.index].AAD = newBinding
 	}
@@ -193,17 +160,17 @@ func runMigrateCipher(cmd *cobra.Command, toAlgStr string) error {
 	for i := range metas {
 		original, err := fb.GetMeta(ctx, metas[i].Path)
 		if err != nil {
-			return fail(fmt.Errorf("migrate cipher: read metadata for %s: %w", metas[i].Path, err))
+			return fail(fmt.Errorf("config keys rotate: read metadata for %s: %w", metas[i].Path, err))
 		}
 		metas[i].UpdatedAt = now
 		if err := fb.SetMeta(ctx, metas[i].Path, metas[i]); err != nil {
-			return fail(fmt.Errorf("migrate cipher: update metadata for %s: %w", metas[i].Path, err))
+			return fail(fmt.Errorf("config keys rotate: update metadata for %s: %w", metas[i].Path, err))
 		}
 		metaBackups = append(metaBackups, original)
 	}
 
 	if err := updateKeyringAlgorithm(krPath, toAlg); err != nil {
-		return fail(fmt.Errorf("migrate cipher: update keyring algorithm: %w", err))
+		return fail(fmt.Errorf("config keys rotate: update keyring algorithm: %w", err))
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "migration complete: %d value(s) re-encrypted under %q\n", len(items), toAlg)

@@ -16,13 +16,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/bootstrap"
 	"github.com/keylatch/keylatch/internal/connections"
 	"github.com/keylatch/keylatch/internal/harness"
-	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/registry"
 )
 
@@ -119,15 +120,14 @@ var backendMeta = map[string]struct{ display, hint string }{
 	"keychain":   {"macOS Keychain", ""},
 	"op":         {"1Password CLI", "Install: brew install 1password-cli"},
 	"bw":         {"Bitwarden CLI", "Install: brew install bitwarden-cli"},
-	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch backend vault` (root-of-trust key-wrapping)"},
+	"vault":      {"HashiCorp Vault", "Credential storage backend — not the same as `keylatch setup vault` (root-of-trust key-wrapping)"},
 	"aws-sm":     {"AWS Secrets Manager", ""},
+	"sops":       {"SOPS (age)", "Decrypted in memory; no sops binary needed"},
 	"op-connect": {"1Password Connect", ""},
 	"gcp-sm":     {"GCP Secret Manager", ""},
 	"azure-kv":   {"Azure Key Vault", ""},
 	"doppler":    {"Doppler", ""},
 	"infisical":  {"Infisical", ""},
-	"lastpass":   {"LastPass (legacy)", ""},
-	"keeper":     {"Keeper Commander", "Install: pip install keepercommander"},
 }
 
 // BackendListItem is the JSON shape returned by GET /v1/backends.
@@ -146,9 +146,10 @@ func (h *WizardHandlers) BackendsHandler(w http.ResponseWriter, r *http.Request)
 	}
 
 	names := backend.Default.List()
+	supported := backend.SupportedManagers()
 	items := make([]BackendListItem, 0, len(names))
 	for _, name := range names {
-		if !manifest.Current().Enabled(name) {
+		if !slices.Contains(supported, name) {
 			continue // only supported managers are offered
 		}
 		meta, ok := backendMeta[name]
@@ -202,11 +203,10 @@ func isBackendAvailable(name, hint string) bool {
 	switch name {
 	case "vault", "aws-sm", "op-connect", "gcp-sm", "azure-kv", "doppler", "infisical":
 		return true
+	case "sops": // decrypted in process; no binary
+		return true
 	case "file", "keychain", "memory":
 		return true
-	// lastpass has no detectable CLI; always report unavailable.
-	case "lastpass":
-		return false
 	}
 	// For CLI-backed backends check the binary is in PATH.
 	// Derive the CLI name from the backend name or hint.
@@ -219,16 +219,13 @@ func isBackendAvailable(name, hint string) bool {
 }
 
 // cliForBackend returns the CLI binary name for a given backend, or "" if not
-// applicable. lastpass is handled before this call in isBackendAvailable and
-// will never reach this function.
+// applicable.
 func cliForBackend(name, _ string) string {
 	switch name {
 	case "op":
 		return "op"
 	case "bw":
 		return "bw"
-	case "keeper":
-		return "keeper"
 	}
 	return ""
 }
@@ -244,9 +241,9 @@ type ProviderListItem struct {
 
 // defaultProviders is returned when no registry templates are available.
 var defaultProviders = []ProviderListItem{
-	{Slug: "openai", DisplayName: "OpenAI", Category: "ai", DocsURL: "https://platform.openai.com/api-keys", RuntimeModes: []string{"gateway_sdk"}},
-	{Slug: "anthropic", DisplayName: "Anthropic", Category: "ai", DocsURL: "https://console.anthropic.com/settings/keys", RuntimeModes: []string{"gateway_typed"}},
-	{Slug: "sentry", DisplayName: "Sentry", Category: "observability", DocsURL: "https://sentry.io/settings/account/api/auth-tokens/", RuntimeModes: []string{"gateway_typed"}},
+	{Slug: "openai", DisplayName: "OpenAI", Category: "ai", DocsURL: "https://platform.openai.com/api-keys", RuntimeModes: []string{"gateway"}},
+	{Slug: "anthropic", DisplayName: "Anthropic", Category: "ai", DocsURL: "https://console.anthropic.com/settings/keys", RuntimeModes: []string{"gateway"}},
+	{Slug: "sentry", DisplayName: "Sentry", Category: "observability", DocsURL: "https://sentry.io/settings/account/api/auth-tokens/", RuntimeModes: []string{"gateway"}},
 }
 
 // ProvidersHandler handles GET /v1/providers.
@@ -400,19 +397,8 @@ func (h *WizardHandlers) ConnectHandler(w http.ResponseWriter, r *http.Request) 
 
 	// Store the credential via the connections package. req.APIKey is already a
 	// []byte (sensitiveBytes) and will be zeroed by the deferred call above.
-	_, err := connections.Connect(r.Context(), req.Provider, connections.ConnectOptions{
-		Namespace:      "default",
-		Account:        "default",
-		NonInteractive: true,
-		Fields:         map[string][]byte{"api_key": req.APIKey},
-	}, h.Store)
-
+	status, err := storeConnection(r.Context(), h.Store, req.Provider, map[string][]byte{"api_key": req.APIKey})
 	if err != nil {
-		// Re-running the wizard must not block users who already configured a key.
-		if errors.Is(err, connections.ErrConnectionExists) {
-			writeJSON(w, map[string]interface{}{"ok": true, "status": "already_connected"})
-			return
-		}
 		// ErrProviderNotFound means the slug is not in the registry — client error.
 		if errors.Is(err, connections.ErrProviderNotFound) {
 			writeJSON(w, map[string]interface{}{
@@ -429,8 +415,41 @@ func (h *WizardHandlers) ConnectHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	writeJSON(w, map[string]interface{}{"ok": true, "status": "stored"})
+	writeJSON(w, map[string]interface{}{"ok": true, "status": status})
 }
+
+// Statuses storeConnection reports.
+const (
+	connectionStored           = "stored"
+	connectionAlreadyConnected = "already_connected"
+)
+
+// storeConnection saves the fields of a provider connection in the default
+// namespace and account. Re-running the wizard must not block people who already
+// configured a key, so an existing connection counts as success. The caller owns
+// the field bytes and zeroes them.
+func storeConnection(ctx context.Context, store connections.Store, provider string, fields map[string][]byte) (string, error) {
+	_, err := connections.Connect(ctx, provider, connections.ConnectOptions{
+		Namespace:      "default",
+		Account:        "default",
+		NonInteractive: true,
+		Fields:         fields,
+	}, store)
+	if errors.Is(err, connections.ErrConnectionExists) {
+		return connectionAlreadyConnected, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return connectionStored, nil
+}
+
+// maxAgentSetupBody bounds a POST /v1/agent/setup body, which names one agent.
+const maxAgentSetupBody = 4 << 10
+
+// agentName is what an agent name may hold. The name is written into a shell
+// snippet the person copies, so it cannot carry a newline or shell syntax.
+var agentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$`)
 
 // AgentSetupHandler handles POST /v1/agent/setup.
 func (h *WizardHandlers) AgentSetupHandler(w http.ResponseWriter, r *http.Request) {
@@ -442,7 +461,7 @@ func (h *WizardHandlers) AgentSetupHandler(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Agent string `json:"agent"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAgentSetupBody)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -450,6 +469,13 @@ func (h *WizardHandlers) AgentSetupHandler(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, map[string]interface{}{
 			"ok":    false,
 			"error": "agent field is required",
+		})
+		return
+	}
+	if !agentName.MatchString(req.Agent) {
+		writeJSON(w, map[string]interface{}{
+			"ok":    false,
+			"error": "agent name must be up to 64 letters, digits, spaces or . _ ( ) -",
 		})
 		return
 	}
@@ -562,7 +588,7 @@ func checkAgentConfigured() (ok bool, message string) {
 			}
 		}
 	}
-	return false, "no agent config file found; run 'keylatch install-guard' or configure an agent"
+	return false, "no agent config file found; run 'keylatch setup agent' or configure an agent"
 }
 
 // checkCanaryPass probes the gateway canary endpoint. Returns (true, "") when the

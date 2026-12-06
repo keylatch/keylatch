@@ -1,0 +1,20 @@
+# Keylatch GitLab CI integration example
+#
+# CI/CD variables required (Settings -> CI/CD -> Variables):
+#   OP_SERVICE_ACCOUNT_TOKEN — 1Password service account token (Masked, Protected)
+
+variables:
+  KEYLATCH_BACKEND: op
+
+run-with-credentials:
+  script:
+    # Install the checksum-verified release tarball first; see docs/verifying-releases.md.
+    - keylatch setup --non-interactive --vault 1password
+    - keylatch connection add openrouter --non-interactive --provider-ref api_key=op://CI/OpenRouter/api_key
+    - keylatch doctor --quiet
+    - |
+      keylatch run \
+        --clean-env \
+        --runtime gateway \
+        openrouter \
+        -- python3 docs/integrations/examples/python/fetch_data.py

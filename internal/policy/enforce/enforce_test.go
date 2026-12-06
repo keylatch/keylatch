@@ -52,7 +52,7 @@ func (f *fixture) writeDocs(t *testing.T, docs ...string) {
 }
 
 const gatewayOnlyAgent = `{"schema_version": 2, "connection": "openrouter", "max_ttl": "10m",
-  "callers": {"agent": {"allow": true, "runtimes": ["gateway_typed", "gateway_sdk"]}, "human": {"allow": true}}}`
+  "callers": {"agent": {"allow": true, "runtimes": ["gateway"]}, "human": {"allow": true}}}`
 
 func TestMissingPolicyDenies(t *testing.T) {
 	f := newFixture(t)
@@ -60,7 +60,7 @@ func TestMissingPolicyDenies(t *testing.T) {
 	if d.Allow {
 		t.Fatal("allowed with no policy at all")
 	}
-	if want := "no policy for openrouter: run `keylatch policy init`"; d.Reason != want {
+	if want := "no policy for openrouter: run `keylatch setup`"; d.Reason != want {
 		t.Fatalf("reason = %q, want %q", d.Reason, want)
 	}
 }
@@ -90,23 +90,23 @@ func TestAgentAllowedOnlyUnderListedRuntimes(t *testing.T) {
 	f.writeDocs(t, gatewayOnlyAgent)
 	ctx := context.Background()
 
-	for _, rt := range []string{"gateway_typed", "gateway_sdk"} {
+	for _, rt := range []string{"gateway", "gateway"} {
 		if d := f.e.Decide(ctx, Request{Connection: "openrouter", Runtime: rt, Caller: callerkind.Agent}); !d.Allow {
 			t.Errorf("agent under %s denied: %s", rt, d.Reason)
 		}
 	}
-	for _, rt := range []string{"minted", "direct_classic", "gateway_proxy", ""} {
+	for _, rt := range []string{"minted", "raw", "placeholder", ""} {
 		if d := f.e.Decide(ctx, Request{Connection: "openrouter", Runtime: rt, Caller: callerkind.Agent}); d.Allow {
 			t.Errorf("agent under %q allowed", rt)
 		}
 	}
-	if d := f.e.Decide(ctx, Request{Connection: "openrouter", Runtime: "gateway_typed", Caller: callerkind.Host}); d.Allow {
+	if d := f.e.Decide(ctx, Request{Connection: "openrouter", Runtime: "gateway", Caller: callerkind.Host}); d.Allow {
 		t.Error("host allowed by a document that lists only agent and human")
 	}
 
 	// A connection without an agent entry denies the agent.
 	f.writeDocs(t, `{"schema_version": 2, "connection": "openrouter", "callers": {"human": {"allow": true}}}`)
-	if d := f.e.Decide(ctx, Request{Connection: "openrouter", Runtime: "gateway_typed", Caller: callerkind.Agent}); d.Allow {
+	if d := f.e.Decide(ctx, Request{Connection: "openrouter", Runtime: "gateway", Caller: callerkind.Agent}); d.Allow {
 		t.Error("agent allowed without a callers.agent entry")
 	}
 }
@@ -144,7 +144,7 @@ func TestUnreadablePolicyDenies(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.e.PolicyDir, "openrouter.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := f.e.Decide(context.Background(), Request{Connection: "openrouter", Runtime: "gateway_typed", Caller: callerkind.Agent})
+	d := f.e.Decide(context.Background(), Request{Connection: "openrouter", Runtime: "gateway", Caller: callerkind.Agent})
 	if d.Allow || !strings.Contains(d.Reason, "cannot be read") {
 		t.Fatalf("broken document: %+v", d)
 	}
@@ -159,7 +159,7 @@ func TestUnreadablePolicyDenies(t *testing.T) {
 func TestMaxTTLComesFromTheDocument(t *testing.T) {
 	f := newFixture(t)
 	f.writeDocs(t, gatewayOnlyAgent)
-	d := f.e.Decide(context.Background(), Request{Connection: "openrouter", Runtime: "gateway_typed", Caller: callerkind.Agent})
+	d := f.e.Decide(context.Background(), Request{Connection: "openrouter", Runtime: "gateway", Caller: callerkind.Agent})
 	if d.MaxTTL != 10*time.Minute {
 		t.Fatalf("MaxTTL = %v, want 10m", d.MaxTTL)
 	}
@@ -170,6 +170,25 @@ func TestEmptyCallerCountsAsHost(t *testing.T) {
 	f.writeDocs(t, `{"schema_version": 2, "connection": "a", "callers": {"host": "deny", "human": {"allow": true}}}`)
 	if d := f.e.Decide(context.Background(), Request{Connection: "a"}); d.Allow {
 		t.Fatalf("a request with no caller kind was treated as human: %+v", d)
+	}
+}
+
+func TestCredentialActorIsNeverInferred(t *testing.T) {
+	f := newFixture(t)
+	f.writeRules(t, `{"schema_version": 1, "mode": "enforcing", "default_deny": false, "rules": []}`)
+	t.Setenv("KEYLATCH_ACTOR", "inferred")
+	req := Request{Connection: "openrouter", Caller: callerkind.Human}
+	if !f.e.Decide(context.Background(), req).Allow {
+		t.Fatal("setup: an empty actor should be inferred for a local request")
+	}
+	req.ActorFromCredential = true
+	d := f.e.Decide(context.Background(), req)
+	if d.Allow || !strings.Contains(d.Reason, "no actor") {
+		t.Fatalf("an empty credential actor was not denied: %+v", d)
+	}
+	req.Actor = "named"
+	if !f.e.Decide(context.Background(), req).Allow {
+		t.Fatal("a named credential actor was denied")
 	}
 }
 
@@ -188,7 +207,7 @@ func TestGrantNeedsPresenceToOverride(t *testing.T) {
 		return ""
 	}
 	ctx := context.Background()
-	req := Request{Connection: "stripe", Runtime: "gateway_typed", Caller: callerkind.Agent, Actor: "claude-code"}
+	req := Request{Connection: "stripe", Runtime: "gateway", Caller: callerkind.Agent, Actor: "claude-code"}
 
 	if _, err := grant.Create(ctx, grant.GrantSpec{Actor: "claude-code", Connection: "stripe", Capability: "inject", TTL: time.Hour}, env); err != nil {
 		t.Fatal(err)
@@ -239,5 +258,21 @@ func TestPermissivePolicyForAgentDenies(t *testing.T) {
 	d := f.e.Decide(context.Background(), Request{Connection: "a", Caller: callerkind.Agent, Actor: "claude-code"})
 	if d.Allow || !strings.Contains(d.Reason, "invariant") {
 		t.Fatalf("decision = %+v", d)
+	}
+}
+
+func TestCallerDenialPointsAtPolicyAllow(t *testing.T) {
+	f := newFixture(t)
+	f.writeDocs(t, `{"schema_version": 2, "connection": "openai", "callers": {"human": {"allow": true}}}`)
+	d := f.e.Decide(context.Background(), Request{Connection: "openai", Runtime: "gateway", Caller: callerkind.Service})
+	if d.Allow {
+		t.Fatal("a service caller was allowed without a callers.service entry")
+	}
+	want := "allow this caller with `keylatch policy allow openai --as service --runtime gateway`"
+	if d.SafeFix != want {
+		t.Errorf("SafeFix = %q, want %q", d.SafeFix, want)
+	}
+	if strings.Contains(d.SafeFix, "config restore") {
+		t.Error("a caller denial must not send the person to config restore")
 	}
 }

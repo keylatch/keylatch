@@ -36,7 +36,11 @@ func TestReleaseBinaryHasNoExperimentalSymbols(t *testing.T) {
 		t.Skip("builds two binaries")
 	}
 
-	experimental := []string{"keylatch/internal/team", "keylatch/internal/trust/"}
+	experimental := []string{
+		"keylatch/internal/team", "keylatch/internal/trust/",
+		"keylatch/internal/backend/gcpsm", "keylatch/internal/backend/azurekv", "keylatch/internal/backend/doppler",
+		"keylatch/internal/backend/infisical", "keylatch/internal/backend/opconnect", "keylatch/internal/backend/bws",
+	}
 
 	// The control build proves the search can see these packages when present.
 	withTag := symbolsOf(t, "experimental")

@@ -1,0 +1,2 @@
+# Docker secrets for the compose recipes. Never commit them.
+secrets/

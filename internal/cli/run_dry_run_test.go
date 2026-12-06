@@ -124,7 +124,7 @@ func TestRun_DryRun_JSON(t *testing.T) {
 		Schema: "v1",
 		Plan: plan{
 			Schema:      "v1",
-			Runtime:     "gateway_typed",
+			Runtime:     "gateway",
 			Provider:    "openrouter",
 			Connection:  "openrouter",
 			EnvAdded:    []string{"KEYLATCH_GATEWAY_URL=<resolved>", "KEYLATCH_GATEWAY_TOKEN=<would-be-issued>"},
@@ -143,7 +143,7 @@ func TestRun_DryRun_JSON(t *testing.T) {
 
 	assert.Equal(t, "v1", decoded.Schema, "outer _schema must be v1")
 	assert.Equal(t, "v1", decoded.Plan.Schema, "plan._schema must be v1")
-	assert.Equal(t, "gateway_typed", decoded.Plan.Runtime)
+	assert.Equal(t, "gateway", decoded.Plan.Runtime)
 	assert.Equal(t, "openrouter", decoded.Plan.Provider)
 	assert.Contains(t, decoded.Plan.EnvAdded[0], "KEYLATCH_GATEWAY_URL")
 	assert.NotEmpty(t, decoded.Plan.Argv)
@@ -207,7 +207,7 @@ func TestRuntimeError_CanonicalFormat(t *testing.T) {
 			err: runner.NewRuntimeError(
 				"RuntimeNotAvailable",
 				"anthropic",
-				"gateway_typed",
+				"gateway",
 				"gateway is not running",
 				"Try: keylatch gateway up",
 				nil,
@@ -215,7 +215,7 @@ func TestRuntimeError_CanonicalFormat(t *testing.T) {
 			contains: []string{
 				"RuntimeNotAvailable",
 				"anthropic",
-				"gateway_typed",
+				"gateway",
 				"gateway is not running",
 				"Try: keylatch gateway up",
 			},
@@ -307,8 +307,8 @@ func TestCmdRun_RuntimeError_TranslatesToExitCode(t *testing.T) {
 				"run must have --runtime flag to reach driver dispatch")
 			assert.NotNil(t, cmd.Flags().Lookup("dry-run"),
 				"run must have --dry-run flag")
-			assert.NotNil(t, cmd.Flags().Lookup("approval-jwt"),
-				"run must have --approval-jwt flag")
+			assert.Nil(t, cmd.Flags().Lookup("approval-jwt"),
+				"run must not have the retired approval token flag")
 			return
 		}
 	}
@@ -316,91 +316,5 @@ func TestCmdRun_RuntimeError_TranslatesToExitCode(t *testing.T) {
 }
 
 // ---
-// Task 3: keylatch modes polish
+// Task 3: keylatch help modes polish
 // ---
-
-// TestModes_JSONSchemaV1 verifies that `keylatch modes --json` includes
-// the "_schema":"v1" field in the JSON output.
-func TestModes_JSONSchemaV1(t *testing.T) {
-	t.Parallel()
-
-	out := runModesCmd(t, "--json")
-
-	var result map[string]json.RawMessage
-	err := json.Unmarshal([]byte(strings.TrimSpace(out)), &result)
-	require.NoError(t, err, "modes --json must emit valid JSON, got: %s", out)
-
-	schemaRaw, ok := result["_schema"]
-	require.True(t, ok, "modes --json must include _schema field")
-
-	var schema string
-	require.NoError(t, json.Unmarshal(schemaRaw, &schema))
-	assert.Equal(t, "v1", schema, "_schema must be \"v1\"")
-}
-
-// TestModes_OpenAIGatewayUnwired_FailRowAndExitNonZero verifies that when the
-// gateway is unavailable (which is always the case in CI — gateway_typed and
-// gateway_sdk require a running process), the JSON output has the correct
-// failure objects and the command exits non-zero.
-//
-// "gateway_sdk" maps to openai-style SDK injection. Without the gateway running,
-// the mode entry must have available=false, reason non-empty, and fix non-empty.
-func TestModes_OpenAIGatewayUnwired_FailRowAndExitNonZero(t *testing.T) {
-	t.Parallel()
-
-	out := runModesCmd(t, "--json")
-
-	var result struct {
-		Schema string          `json:"_schema"`
-		Modes  []cli.ModeEntry `json:"modes"`
-	}
-	err := json.Unmarshal([]byte(strings.TrimSpace(out)), &result)
-	require.NoError(t, err, "modes --json must emit valid JSON, got: %s", out)
-
-	// Schema must be v1.
-	assert.Equal(t, "v1", result.Schema, "modes JSON must have _schema=v1")
-
-	// Find gateway_sdk entry — this is the mode used for OpenAI SDK injection.
-	var sdkMode *cli.ModeEntry
-	for i := range result.Modes {
-		if result.Modes[i].Name == "gateway_sdk" {
-			m := result.Modes[i]
-			sdkMode = &m
-			break
-		}
-	}
-	require.NotNil(t, sdkMode, "gateway_sdk must be present in modes output")
-
-	// In CI the gateway is not running, so gateway_sdk must be unavailable.
-	// When unavailable, reason and fix must both be non-empty.
-	if !sdkMode.Available {
-		assert.NotEmpty(t, sdkMode.Reason,
-			"unavailable gateway_sdk mode must have a non-empty reason")
-		assert.NotEmpty(t, sdkMode.Fix,
-			"unavailable gateway_sdk mode must have a non-empty fix hint")
-	}
-
-	// The command must exit non-zero because at least one mode (gateway_typed,
-	// gateway_sdk, or gateway_proxy) is unavailable in CI.
-	// runModesCmd captures the error returned by ExecuteContext; modes returns
-	// an error when anyUnavailable is true.
-	// We cannot assert the exact exit code here (os.Exit is not called for modes),
-	// but we can assert that an error was returned.
-	//
-	// Re-run to capture the error.
-	root := cli.NewRootCommand()
-	var buf bytes.Buffer
-	root.SetOut(&buf)
-	root.SetErr(&buf)
-	root.SetArgs([]string{"modes", "--json"})
-	cmdErr := root.ExecuteContext(context.Background())
-
-	// In CI at least one gateway-dependent mode will be unavailable.
-	// The modes command returns an error (not os.Exit) when unavailable.
-	// If somehow all modes are available (local dev with gateway running),
-	// the test is vacuously satisfied.
-	if cmdErr != nil {
-		assert.Contains(t, cmdErr.Error(), "unavailable",
-			"modes error must mention unavailable modes")
-	}
-}

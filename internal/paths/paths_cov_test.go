@@ -49,9 +49,9 @@ func TestPathGetters_UnderConfigDir(t *testing.T) {
 		{"GatewayLog", paths.GatewayLog(lk), ""},
 		{"GatewayTokens", paths.GatewayTokens(lk), ""},
 		{"GatewayRules", paths.GatewayRules(lk), ""},
+		{"GatewayBudgets", paths.GatewayBudgets(lk), ""},
 		{"ApprovalsDir", paths.ApprovalsDir(lk), ""},
 		{"Sessions", paths.Sessions(lk), ""},
-		{"Receipts", paths.Receipts(lk), ""},
 		{"DaemonState", paths.DaemonState(lk), ""},
 	}
 	for _, tc := range cases {
@@ -143,7 +143,6 @@ func TestPathGetters_PerPathOverrides(t *testing.T) {
 		{"KEYLATCH_GATEWAY_RULES", paths.GatewayRules},
 		{"KEYLATCH_APPROVALS_DIR", paths.ApprovalsDir},
 		{"KEYLATCH_SESSIONS_PATH", paths.Sessions},
-		{"KEYLATCH_RECEIPTS_PATH", paths.Receipts},
 		{"KEYLATCH_DAEMON_STATE_PATH", paths.DaemonState},
 	}
 	for _, tc := range cases {

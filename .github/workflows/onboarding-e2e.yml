@@ -1,0 +1,164 @@
+name: Onboarding end to end
+
+# Runs guided setup the way a script does, without a terminal, on each platform
+# a person can install keylatch on, and fails when the script takes longer than
+# 90 seconds (the script times itself, as macOS has no timeout command). One job per path, so another path (a container image, say) is one
+# more job and nothing else changes.
+#
+#   cli            --vault keychain on Linux, macOS, Windows and Windows on Arm:
+#                  setup, a stored throwaway key for a registry provider, the try
+#                  request, and a check that the harness is classified as an agent.
+#   cli-bitwarden  the same with --vault bitwarden against the fake bw in
+#                  tests/fakes/bw.
+#   distro-fallback  Alpine (OpenRC) and Void (runit) have no systemd, so setup
+#                  runs in the in-user fallback and has to explain it.
+#
+# tests/onboarding/e2e.sh holds the steps; every value it uses is a canary made
+# for the run, and nothing leaves the runner.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/onboarding-e2e.yml'
+      - 'internal/cli/setup*.go'
+      - 'internal/cli/connect_catalog.go'
+      - 'internal/cli/agent_wrapper.go'
+      - 'internal/onboarding/**'
+      - 'internal/bootstrap/**'
+      - 'internal/oskeystore/**'
+      - 'internal/policy/**'
+      - 'internal/control/**'
+      - 'internal/harness/**'
+      - 'cmd/keylatchd/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'tests/onboarding/**'
+      - 'tests/distro/**'
+      - 'tests/fakes/bw/**'
+  push:
+    tags:
+      - 'v*-rc*'
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: cli (${{ matrix.os }}, OS keychain)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      # Keylatch refuses to start its background gateway from the system
+      # temporary directory, so the binaries go under the home directory.
+      - name: Build
+        run: |
+          bin="$HOME/keylatch-e2e/bin"
+          ext=""
+          cgo=0
+          if [ "$RUNNER_OS" = "Windows" ]; then ext=".exe"; fi
+          if [ "$RUNNER_OS" = "macOS" ]; then cgo=1; fi
+          mkdir -p "$bin/harness"
+          for cmd in keylatch keylatchd; do
+            CGO_ENABLED=$cgo go build -trimpath -o "$bin/$cmd$ext" "./cmd/$cmd"
+          done
+          CGO_ENABLED=0 go build -trimpath -o "$bin/harness/claude$ext" ./tests/onboarding/fakeharness
+          echo "KEYLATCH_E2E_BIN=$bin" >>"$GITHUB_ENV"
+      - name: Install the Secret Service keyring
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring
+      # The hosted runner's login keychain may be locked or not the default,
+      # so each step that needs a keychain creates one of its own: unlocked,
+      # with a long lock timeout, first in the search list and the default.
+      # The default does not carry over from one step to the next on a hosted
+      # runner, and a keychain item trusts only the program that created it,
+      # so the unit test's items would make the end-to-end run wait on a
+      # dialog. The last keychain is removed at the end of the job.
+      - name: OS keychain setup test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"' _ \
+            env KEYLATCH_TEST_OS_KEYSTORE=1 go test -v -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
+      - name: OS keychain setup test
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash tests/onboarding/macos-keychain.sh create
+            bash tests/onboarding/macos-keychain.sh use
+          fi
+          KEYLATCH_TEST_OS_KEYSTORE=1 go test -v -count=1 -run TestSetupVault_OSKeychainCompletesNonInteractively ./internal/cli
+      - name: Setup, try request and agent check (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # A private session bus with a keyring that is unlocked, as it is
+          # after a desktop login.
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"' _ \
+            bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
+      - name: Setup, try request and agent check
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            bash tests/onboarding/macos-keychain.sh create
+            bash tests/onboarding/macos-keychain.sh use
+          fi
+          bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" keychain
+      - name: Remove the test keychain
+        if: always() && runner.os == 'macOS'
+        run: bash tests/onboarding/macos-keychain.sh remove
+
+  cli-bitwarden:
+    name: cli (ubuntu-latest, Bitwarden)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        run: |
+          bin="$HOME/keylatch-e2e/bin"
+          mkdir -p "$bin/harness"
+          for cmd in keylatch keylatchd; do
+            CGO_ENABLED=0 go build -trimpath -o "$bin/$cmd" "./cmd/$cmd"
+          done
+          CGO_ENABLED=0 go build -trimpath -o "$bin/harness/claude" ./tests/onboarding/fakeharness
+          CGO_ENABLED=0 go build -trimpath -o "$bin/bw" ./tests/fakes/bw
+          echo "KEYLATCH_E2E_BIN=$bin" >>"$GITHUB_ENV"
+      - name: Setup, try request and agent check
+        run: bash tests/onboarding/e2e.sh "$KEYLATCH_E2E_BIN" bitwarden
+
+  distro-fallback:
+    name: in-user fallback (Alpine, Void)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Setup in the in-user fallback on Alpine and Void
+        run: tests/distro/fallback.sh

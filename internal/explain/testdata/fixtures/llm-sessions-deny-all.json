@@ -16,8 +16,7 @@
           "inject"
         ],
         "llm_sessions": {
-          "gateway_typed": "deny",
-          "gateway_sdk": "deny"
+          "gateway": "deny"
         }
       }
     ]
@@ -29,14 +28,12 @@
       "api.openai.com"
     ],
     "runtimes": [
-      "gateway_typed",
-      "gateway_sdk"
+      "gateway"
     ],
-    "typed_actions": true
+    "actions": true
   },
   "enabled_runtimes": [
-    "gateway_typed",
-    "gateway_sdk"
+    "gateway"
   ],
   "request": {
     "actor": "claude-code",
@@ -47,6 +44,6 @@
       "test"
     ],
     "cwd": "/work/app",
-    "tier": ""
+    "runtime": ""
   }
 }

@@ -2,11 +2,8 @@ package cli_test
 
 import (
 	"bytes"
-	"crypto/rand"
 	"testing"
-	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -14,92 +11,40 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// makeTestSigningKey returns a fresh 32-byte random key.
-func makeTestSigningKey(t *testing.T) []byte {
-	t.Helper()
-	key := make([]byte, 32)
-	_, _ = rand.Read(key)
-	return key
-}
-
-// makeValidApprovalJWT mints a real HS256 JWT with hardware root claims.
-func makeValidApprovalJWT(t *testing.T, key []byte) string {
-	t.Helper()
-	claims := jwt.MapClaims{
-		"exp":           time.Now().Add(5 * time.Minute).Unix(),
-		"iat":           time.Now().Unix(),
-		"apv_root_hmac": "deadbeefdeadbeef",
-	}
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
-	if err != nil {
-		t.Fatalf("mint valid JWT: %v", err)
-	}
-	return tok
-}
-
-// makeInvalidApprovalJWT returns a JWT signed with a different key (signature fails).
-func makeInvalidApprovalJWT(t *testing.T, key []byte) string {
-	t.Helper()
-	wrongKey := make([]byte, 32)
-	_, _ = rand.Read(wrongKey)
-	// ensure wrongKey != key
-	wrongKey[0] ^= key[0] ^ 0xff
-	claims := jwt.MapClaims{
-		"exp":           time.Now().Add(5 * time.Minute).Unix(),
-		"iat":           time.Now().Unix(),
-		"apv_root_hmac": "deadbeef",
-	}
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(wrongKey)
-	if err != nil {
-		t.Fatalf("mint invalid JWT: %v", err)
-	}
-	return tok
-}
-
-// 24-cell matrix test: IsLLMSession(2) × RuntimeMode(4) × ApprovalJWT(3) = 24 cells.
-// RuntimeMode(4) = gateway_typed, gateway_sdk, minted, gateway_proxy.
-const expectedCells = 2 * 4 * 3 // 24
+// 10-cell matrix test: IsLLMSession(2) × RuntimeMode(5) = 10 cells.
+// RuntimeMode(5) = gateway, placeholder, adapter, minted, contained.
+const expectedCells = 2 * 5 // 10
 
 func TestGuardRuntimeMatrix(t *testing.T) {
 	t.Parallel()
 
-	key := makeTestSigningKey(t)
-	validJWT := makeValidApprovalJWT(t, key)
-	invalidJWT := makeInvalidApprovalJWT(t, key)
-
 	type cell struct {
-		isLLM       bool
-		mode        runtime.RuntimeMode
-		approvalJWT string
-		wantBlock   bool
-		wantCode    int
+		isLLM     bool
+		mode      runtime.RuntimeMode
+		wantBlock bool
+		wantCode  int
 	}
-
-	// jwt values used for the matrix: valid, invalid, empty
-	jwtCases := []string{validJWT, invalidJWT, ""}
 
 	var cells []cell
 	for _, isLLM := range []bool{true, false} {
 		for _, mode := range runtime.AllModes {
-			for _, jwtVal := range jwtCases {
-				wantBlock := false
-				wantCode := exitcode.OK
+			wantBlock := false
+			wantCode := exitcode.OK
 
-				if isLLM {
-					switch mode {
-					case runtime.RuntimeGatewayTyped,
-						runtime.RuntimeGatewaySDK,
-						runtime.RuntimeMinted,
-						runtime.RuntimeGatewayProxy:
-						wantBlock = false
-					default:
-						wantBlock = true
-						wantCode = exitcode.SecurityBlock
-					}
+			if isLLM {
+				switch mode {
+				case runtime.RuntimeGateway,
+					runtime.RuntimePlaceholder,
+					runtime.RuntimeAdapter,
+					runtime.RuntimeMinted:
+					wantBlock = false
+				default:
+					wantBlock = true
+					wantCode = exitcode.SecurityBlock
 				}
-
-				cells = append(cells, cell{isLLM, mode, jwtVal, wantBlock, wantCode})
 			}
+
+			cells = append(cells, cell{isLLM, mode, wantBlock, wantCode})
 		}
 	}
 
@@ -117,10 +62,10 @@ func TestGuardRuntimeMatrix(t *testing.T) {
 			t.Parallel()
 
 			stderr := &bytes.Buffer{}
-			block, code := cli.GuardRuntime(c.mode, c.approvalJWT, llmcontext.Lookup(env), key)
+			block, code := cli.GuardRuntime(c.mode, llmcontext.Lookup(env))
 
-			assert.Equal(t, c.wantBlock, block, "mode=%s isLLM=%v jwt=%q", c.mode, c.isLLM, c.approvalJWT)
-			assert.Equal(t, c.wantCode, code, "mode=%s isLLM=%v jwt=%q", c.mode, c.isLLM, c.approvalJWT)
+			assert.Equal(t, c.wantBlock, block, "mode=%s isLLM=%v", c.mode, c.isLLM)
+			assert.Equal(t, c.wantCode, code, "mode=%s isLLM=%v", c.mode, c.isLLM)
 
 			if block {
 				cli.WriteGuardRuntimeError(stderr, c.mode)
@@ -132,7 +77,6 @@ func TestGuardRuntimeMatrix(t *testing.T) {
 
 func TestGuardRuntimeMatrix_NoOutputWhenAllowed(t *testing.T) {
 	t.Parallel()
-	key := makeTestSigningKey(t)
 	env := func(k string) string {
 		if k == "CLAUDE_CODE" {
 			return "1"
@@ -141,12 +85,12 @@ func TestGuardRuntimeMatrix_NoOutputWhenAllowed(t *testing.T) {
 	}
 
 	for _, mode := range []runtime.RuntimeMode{
-		runtime.RuntimeGatewayTyped,
-		runtime.RuntimeGatewaySDK,
+		runtime.RuntimeGateway,
+		runtime.RuntimePlaceholder,
+		runtime.RuntimeAdapter,
 		runtime.RuntimeMinted,
-		runtime.RuntimeGatewayProxy,
 	} {
-		block, code := cli.GuardRuntime(mode, "", llmcontext.Lookup(env), key)
+		block, code := cli.GuardRuntime(mode, llmcontext.Lookup(env))
 		assert.False(t, block, "mode %s must be allowed in LLM session", mode)
 		assert.Equal(t, exitcode.OK, code)
 	}
@@ -157,7 +101,6 @@ func TestGuardRuntimeMatrix_NoOutputWhenAllowed(t *testing.T) {
 func TestGuardRuntime_UnknownMode_SecurityBlock(t *testing.T) {
 	t.Parallel()
 
-	key := makeTestSigningKey(t)
 	llmEnv := llmcontext.Lookup(func(k string) string {
 		if k == "CLAUDE_CODE" {
 			return "1"
@@ -165,8 +108,7 @@ func TestGuardRuntime_UnknownMode_SecurityBlock(t *testing.T) {
 		return ""
 	})
 
-	// An unknown mode string should be denied in LLM sessions.
-	block, code := cli.GuardRuntime("unknown_mode_xyz", "", llmEnv, key)
+	block, code := cli.GuardRuntime("unknown_mode_xyz", llmEnv)
 	assert.True(t, block, "unknown mode must be denied in LLM session")
 	assert.Equal(t, exitcode.SecurityBlock, code)
 }

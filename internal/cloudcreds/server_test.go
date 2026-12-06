@@ -3,13 +3,12 @@ package cloudcreds
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,35 +18,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2/google"
-
-	"github.com/keylatch/keylatch/internal/audit"
-	"github.com/keylatch/keylatch/internal/providermint"
 )
 
-type events struct {
-	mu   sync.Mutex
-	fail bool
-	list []audit.Event
-}
-
-func (e *events) Emit(_ context.Context, event audit.Event) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.fail {
-		return errors.New("audit unavailable")
-	}
-	e.list = append(e.list, event)
-	return nil
-}
+const servedToken = "klph_served-placeholder-0123456789"
 
 func testConfig(provider string) Config {
-	c := Config{Provider: provider, Connection: provider, Account: "app@project.iam.gserviceaccount.com", Scopes: []string{"https://www.googleapis.com/auth/devstorage.read_only"}, Resource: "https://management.azure.com/", Audit: &events{}}
-	scope := map[string][]string{"scope": c.Scopes}
-	if provider == "azure" {
-		scope = map[string][]string{"resource": {c.Resource}}
+	return Config{
+		Provider: provider, Token: servedToken, Account: "app@project.iam.gserviceaccount.com",
+		Scopes:   []string{"https://www.googleapis.com/auth/devstorage.read_only"},
+		Resource: "https://management.azure.com/",
 	}
-	c.Initial = &providermint.Secret{Fields: map[string][]byte{"access_token": []byte("minted-cloud-access-token")}, ExpiresAt: time.Now().Add(5 * time.Minute), Scope: scope}
-	return c
 }
 
 func start(t *testing.T, provider string) *Server {
@@ -58,9 +38,22 @@ func start(t *testing.T, provider string) *Server {
 	return s
 }
 
+func gcpToken(s *Server) *http.Request {
+	r := httptest.NewRequest("GET", s.base+"/computeMetadata/v1/instance/service-accounts/default/token", nil)
+	r.Header.Set("Metadata-Flavor", "Google")
+	return r
+}
+
+func azureToken(s *Server) *http.Request {
+	r := httptest.NewRequest("GET", s.IdentityEndpoint()+"?api-version=2018-02-01&resource="+url.QueryEscape(s.cfg.Resource), nil)
+	r.Header.Set("X-IDENTITY-HEADER", s.IdentityHeader())
+	return r
+}
+
 func TestOfficialGoogleSDK(t *testing.T) {
 	s := start(t, "gcp")
 	t.Setenv("GCE_METADATA_HOST", s.MetadataHost())
+	t.Setenv("GCE_METADATA_IP", s.Addr())
 	client := metadata.NewClient(&http.Client{Timeout: 5 * time.Second})
 	email, err := client.EmailWithContext(context.Background(), "default")
 	require.NoError(t, err)
@@ -70,8 +63,8 @@ func TestOfficialGoogleSDK(t *testing.T) {
 	assert.Equal(t, "project", project)
 	token, err := google.ComputeTokenSource("default", s.cfg.Scopes...).Token()
 	require.NoError(t, err)
-	assert.Equal(t, "minted-cloud-access-token", token.AccessToken)
-	assert.WithinDuration(t, s.cfg.Initial.ExpiresAt, token.Expiry, 2*time.Second)
+	assert.Equal(t, servedToken, token.AccessToken)
+	assert.WithinDuration(t, time.Now().Add(tokenSpan), token.Expiry, time.Minute)
 	assert.NotContains(t, s.MetadataHost(), token.AccessToken)
 }
 
@@ -86,8 +79,8 @@ func TestOfficialAzureSDK(t *testing.T) {
 	require.NoError(t, err)
 	token, err := credential.GetToken(context.Background(), policy.TokenRequestOptions{Scopes: []string{strings.TrimRight(s.cfg.Resource, "/") + "/.default"}})
 	require.NoError(t, err)
-	assert.Equal(t, "minted-cloud-access-token", token.Token)
-	assert.WithinDuration(t, s.cfg.Initial.ExpiresAt, token.ExpiresOn, time.Second)
+	assert.Equal(t, servedToken, token.Token)
+	assert.WithinDuration(t, time.Now().Add(tokenSpan), token.ExpiresOn, time.Minute)
 	assert.NotContains(t, s.IdentityEndpoint()+s.IdentityHeader(), token.Token)
 }
 
@@ -107,6 +100,7 @@ func TestGCPMetadataAndRefusals(t *testing.T) {
 		{"instance/service-accounts/default/token?scopes=%zz", 400},
 		{"instance/service-accounts/default/email?unknown=x", 400},
 		{"instance/service-accounts/other/token", 404},
+		{"universe/universe-domain", 404},
 	} {
 		r := httptest.NewRequest("GET", s.base+"/computeMetadata/v1/"+tc.path, nil)
 		r.Header.Set("Metadata-Flavor", "Google")
@@ -114,9 +108,59 @@ func TestGCPMetadataAndRefusals(t *testing.T) {
 		s.serve(w, r)
 		assert.Equal(t, tc.code, w.Code, tc.path)
 		if tc.code != 200 {
-			assert.NotContains(t, w.Body.String(), "minted-cloud-access-token")
+			assert.NotContains(t, w.Body.String(), servedToken)
 		}
 	}
+}
+
+func TestGCPScopesMayBeListedInAnyOrder(t *testing.T) {
+	cfg := testConfig("gcp")
+	cfg.Scopes = []string{"scope-b", "scope-a"}
+	s, err := Start(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	r := httptest.NewRequest("GET", s.base+"/computeMetadata/v1/instance/service-accounts/default/token?scopes=scope-a,scope-b", nil)
+	r.Header.Set("Metadata-Flavor", "Google")
+	w := httptest.NewRecorder()
+	s.serve(w, r)
+	assert.Equal(t, 200, w.Code)
+}
+
+func TestGCPPing(t *testing.T) {
+	s := start(t, "gcp")
+	for _, target := range []string{"http://" + s.Addr() + "/", s.base + "/"} {
+		r := httptest.NewRequest("GET", target, nil)
+		r.Header.Set("Metadata-Flavor", "Google")
+		w := httptest.NewRecorder()
+		s.serve(w, r)
+		assert.Equal(t, 200, w.Code, target)
+		assert.Equal(t, "Google", w.Header().Get("Metadata-Flavor"))
+		assert.Empty(t, w.Body.String())
+
+		r = httptest.NewRequest("GET", target, nil)
+		w = httptest.NewRecorder()
+		s.serve(w, r)
+		assert.Equal(t, 403, w.Code, "no flavor header: "+target)
+
+		r = httptest.NewRequest("POST", target, nil)
+		r.Header.Set("Metadata-Flavor", "Google")
+		w = httptest.NewRecorder()
+		s.serve(w, r)
+		assert.Equal(t, 403, w.Code, "method: "+target)
+
+		r = httptest.NewRequest("GET", target, nil)
+		r.Header.Set("Metadata-Flavor", "Google")
+		r.Host = "evil.example"
+		w = httptest.NewRecorder()
+		s.serve(w, r)
+		assert.Equal(t, 403, w.Code, "host: "+target)
+	}
+	azure := start(t, "azure")
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "http://"+azure.Addr()+"/", nil)
+	r.Header.Set("Metadata-Flavor", "Google")
+	azure.serve(w, r)
+	assert.Equal(t, 403, w.Code, "azure has no ping")
 }
 
 func TestAzureIMDSAndRefusals(t *testing.T) {
@@ -142,7 +186,7 @@ func TestAzureIMDSAndRefusals(t *testing.T) {
 		s.serve(w, r)
 		assert.Equal(t, tc.code, w.Code)
 		if tc.code != 200 {
-			assert.NotContains(t, w.Body.String(), "minted-cloud-access-token")
+			assert.NotContains(t, w.Body.String(), servedToken)
 		}
 	}
 	for _, query := range []string{"api-version=2018-02-01&resource=other", "api-version=other&resource=" + url.QueryEscape(s.cfg.Resource)} {
@@ -154,14 +198,33 @@ func TestAzureIMDSAndRefusals(t *testing.T) {
 	}
 }
 
+func TestAzureAPIVersionsAndResourceSlash(t *testing.T) {
+	s := start(t, "azure")
+	for _, tc := range []struct {
+		version, resource string
+		code              int
+	}{
+		{"2018-02-01", "https://management.azure.com", 200},
+		{"2019-08-01", "https://management.azure.com/", 200},
+		{"2020-01-01", "https://management.azure.com/", 400},
+		{"", "https://management.azure.com/", 400},
+	} {
+		r := httptest.NewRequest("GET", s.IdentityEndpoint()+"?api-version="+tc.version+"&resource="+url.QueryEscape(tc.resource), nil)
+		r.Header.Set("X-IDENTITY-HEADER", s.IdentityHeader())
+		w := httptest.NewRecorder()
+		s.serve(w, r)
+		assert.Equal(t, tc.code, w.Code, tc.version+" "+tc.resource)
+	}
+}
+
 func TestWrongHostPathMethodAndForwardingDenied(t *testing.T) {
 	for _, provider := range []string{"gcp", "azure"} {
 		s := start(t, provider)
 		for _, kind := range []string{"host", "path", "method", "forwarded", "xff", "google_header"} {
-			r := httptest.NewRequest("GET", s.base+"/computeMetadata/v1/instance/service-accounts/default/token", nil)
-			r.Header.Set("Metadata-Flavor", "Google")
+			r := gcpToken(s)
 			if provider == "azure" {
-				r = httptest.NewRequest("GET", s.IdentityEndpoint()+"?api-version=2018-02-01&resource="+url.QueryEscape(s.cfg.Resource), nil)
+				r = azureToken(s)
+				r.Header.Del("X-IDENTITY-HEADER")
 				r.Header.Set("Metadata", "true")
 			}
 			switch kind {
@@ -182,58 +245,126 @@ func TestWrongHostPathMethodAndForwardingDenied(t *testing.T) {
 			w := httptest.NewRecorder()
 			s.serve(w, r)
 			assert.Equal(t, 403, w.Code, provider+"/"+kind)
+			assert.NotContains(t, w.Body.String(), servedToken)
 		}
 	}
 }
 
-func TestAuditFailureDoesNotReleaseToken(t *testing.T) {
+func TestPathTokenIsRequired(t *testing.T) {
 	s := start(t, "gcp")
-	e := s.cfg.Audit.(*events)
-	e.mu.Lock()
-	e.fail = true
-	e.mu.Unlock()
-	r := httptest.NewRequest("GET", s.base+"/computeMetadata/v1/instance/service-accounts/default/token", nil)
-	r.Header.Set("Metadata-Flavor", "Google")
-	w := httptest.NewRecorder()
-	s.serve(w, r)
-	assert.Equal(t, 503, w.Code)
-	assert.NotContains(t, w.Body.String(), "minted-cloud-access-token")
+	for _, path := range []string{
+		"/computeMetadata/v1/instance/service-accounts/default/token",
+		"/klph_wrong/computeMetadata/v1/instance/service-accounts/default/token",
+		"/" + s.token + "x/computeMetadata/v1/instance/service-accounts/default/token",
+	} {
+		r := httptest.NewRequest("GET", "http://"+s.Addr()+path, nil)
+		r.Header.Set("Metadata-Flavor", "Google")
+		w := httptest.NewRecorder()
+		s.serve(w, r)
+		assert.Equal(t, 403, w.Code, path)
+		assert.NotContains(t, w.Body.String(), servedToken)
+	}
 }
 
-func TestExpiryAndCancellationCloseAndWipe(t *testing.T) {
-	for _, expiry := range []bool{false, true} {
-		cfg := testConfig("gcp")
-		if expiry {
-			cfg.Initial.ExpiresAt = time.Now().Add(30 * time.Millisecond)
+// TestNoRouteServesAnythingButTheToken walks every route with every header an
+// SDK sends and checks that the served token is the only secret that can come
+// back, and only from the token routes.
+func TestNoRouteServesAnythingButTheToken(t *testing.T) {
+	for _, provider := range []string{"gcp", "azure"} {
+		s := start(t, provider)
+		other := strings.Replace(servedToken, "served", "other", 1)
+		routes := []string{"", "/", "/" + s.token, "/" + s.token + "/", "/computeMetadata/v1/", "/" + s.token + "/metadata/identity/oauth2/token", "/" + s.token + "/computeMetadata/v1/instance/service-accounts/default/token", "/" + s.token + "/computeMetadata/v1/instance/attributes/", "/" + s.token + "/computeMetadata/v1/instance/service-accounts/default/identity"}
+		for _, route := range routes {
+			r := httptest.NewRequest("GET", "http://"+s.Addr()+"/", nil)
+			r.URL.Path = route
+			r.Header.Set("Metadata-Flavor", "Google")
+			r.Header.Set("Metadata", "true")
+			r.Header.Set("X-IDENTITY-HEADER", s.IdentityHeader())
+			w := httptest.NewRecorder()
+			s.serve(w, r)
+			body := w.Body.String()
+			assert.NotContains(t, body, other, route)
+			if strings.Contains(body, servedToken) {
+				assert.Contains(t, route, "token", route)
+				assert.Equal(t, 200, w.Code, route)
+			}
 		}
-		value := cfg.Initial.Fields["access_token"]
+	}
+}
+
+func TestTokenResponse(t *testing.T) {
+	s := start(t, "gcp")
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(mustRequest(t, s))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
+	var token map[string]any
+	require.NoError(t, json.Unmarshal(body, &token))
+	assert.Equal(t, servedToken, token["access_token"])
+	assert.Equal(t, "Bearer", token["token_type"])
+	assert.EqualValues(t, tokenSpan.Seconds(), token["expires_in"])
+
+	again, err := (&http.Client{Timeout: 5 * time.Second}).Do(mustRequest(t, s))
+	require.NoError(t, err)
+	defer func() { _ = again.Body.Close() }()
+	var second map[string]any
+	require.NoError(t, json.NewDecoder(again.Body).Decode(&second))
+	assert.Equal(t, token, second, "a refetch returns the same value")
+}
+
+func mustRequest(t *testing.T, s *Server) *http.Request {
+	t.Helper()
+	r, err := http.NewRequest("GET", s.base+"/computeMetadata/v1/instance/service-accounts/default/token", nil)
+	require.NoError(t, err)
+	r.Header.Set("Metadata-Flavor", "Google")
+	return r
+}
+
+func TestAzureTokenResponse(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	cfg := testConfig("azure")
+	cfg.Now = func() time.Time { return now }
+	s, err := Start(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(s.Close)
+	w := httptest.NewRecorder()
+	s.serve(w, azureToken(s))
+	require.Equal(t, 200, w.Code)
+	var token map[string]string
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &token))
+	assert.Equal(t, servedToken, token["access_token"])
+	assert.Equal(t, "3600", token["expires_in"])
+	assert.Equal(t, strconv.FormatInt(now.Add(time.Hour).Unix(), 10), token["expires_on"])
+	assert.Equal(t, s.cfg.Resource, token["resource"])
+}
+
+func TestCancellationAndCloseStopTheEndpoint(t *testing.T) {
+	for _, byCancel := range []bool{true, false} {
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		s, err := Start(ctx, cfg)
+		s, err := Start(ctx, testConfig("gcp"))
 		require.NoError(t, err)
-		t.Cleanup(s.Close)
-		if !expiry {
+		if byCancel {
 			cancel()
+		} else {
+			s.Close()
 		}
-		require.Eventually(t, func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.closed }, 2*time.Second, 5*time.Millisecond)
-		s.Close()
-		assert.Equal(t, make([]byte, len(value)), value)
-		_, _, err = s.credential(context.Background())
-		assert.Error(t, err)
-		response, err := http.Get(s.base)
-		if response != nil {
-			_ = response.Body.Close()
-		}
-		assert.Error(t, err)
+		require.Eventually(t, func() bool {
+			resp, err := http.Get(s.base)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			return err != nil
+		}, 2*time.Second, 5*time.Millisecond)
+		cancel()
 	}
 }
 
 func TestInvalidConfiguration(t *testing.T) {
 	for _, mutate := range []func(*Config){
-		func(c *Config) { c.Provider = "other" }, func(c *Config) { c.Initial = nil }, func(c *Config) { c.Audit = nil },
+		func(c *Config) { c.Provider = "other" }, func(c *Config) { c.Token = "" }, func(c *Config) { c.Token = "a\nb" },
 		func(c *Config) { c.Account = "" }, func(c *Config) { c.Scopes = nil }, func(c *Config) { c.Provider = "azure"; c.Resource = "" },
-		func(c *Config) { c.Initial.ExpiresAt = time.Now().Add(-time.Second) }, func(c *Config) { c.Initial.ExpiresAt = time.Now().Add(2 * time.Hour) },
-		func(c *Config) { c.Initial.Fields = nil }, func(c *Config) { c.Initial.Scope = map[string][]string{"scope": {"other"}} },
 	} {
 		cfg := testConfig("gcp")
 		mutate(&cfg)
@@ -245,28 +376,4 @@ func TestInvalidConfiguration(t *testing.T) {
 	cancel()
 	_, err := Start(ctx, testConfig("gcp"))
 	assert.Error(t, err)
-}
-
-func TestTokenResponseIsAuditedAndNotCached(t *testing.T) {
-	s := start(t, "gcp")
-	r, err := http.NewRequest("GET", s.base+"/computeMetadata/v1/instance/service-accounts/default/token", nil)
-	require.NoError(t, err)
-	r.Header.Set("Metadata-Flavor", "Google")
-	resp, err := http.DefaultClient.Do(r)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Equal(t, "no-store", resp.Header.Get("Cache-Control"))
-	var token map[string]any
-	require.NoError(t, json.Unmarshal(body, &token))
-	assert.Equal(t, "Bearer", token["token_type"])
-	e := s.cfg.Audit.(*events)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	require.Len(t, e.list, 1)
-	encoded, err := json.Marshal(e.list)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "minted-cloud-access-token")
-	assert.NotContains(t, string(encoded), s.token)
 }

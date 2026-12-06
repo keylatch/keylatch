@@ -8,6 +8,7 @@
 package bws
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,10 +56,52 @@ func (ExecRunner) Run(ctx context.Context, env []string, name string, args ...st
 		return nil, err
 	}
 	if code != 0 {
-		// The CLI's own message is useful; it does not echo the token.
-		return nil, fmt.Errorf("exit status %d: %s", code, strings.TrimSpace(string(stderr)))
+		// The CLI's own message is useful. The token is removed before the
+		// cut, so a CLI that echoes it cannot leak it or leave half of it at the
+		// cut, and the cut stops a verbose CLI flooding an error or a log.
+		return nil, &cliError{code: code, msg: boundedStderr(redactToken(stderr, env))}
 	}
 	return out, nil
+}
+
+// cliError is a non-zero exit of the bws CLI.
+type cliError struct {
+	code int
+	msg  string
+}
+
+func (e *cliError) Error() string { return fmt.Sprintf("exit status %d: %s", e.code, e.msg) }
+
+const maxStderr = 512
+
+// redactToken replaces the access token held in env by a marker.
+func redactToken(b []byte, env []string) []byte {
+	for _, e := range env {
+		if tok, ok := strings.CutPrefix(e, "BWS_ACCESS_TOKEN="); ok && tok != "" {
+			b = bytes.ReplaceAll(b, []byte(tok), []byte("[redacted]"))
+		}
+	}
+	return b
+}
+
+func boundedStderr(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	if len(s) > maxStderr {
+		s = s[:maxStderr] + "…"
+	}
+	return s
+}
+
+// isNotFound reports whether a CLI failure says the secret does not exist,
+// as opposed to an authentication, network or timeout failure. The bws CLI
+// relays the server's 404 as "[404 Not Found]"; a bare "404" elsewhere in the
+// text (a port, an ID) is not one.
+func isNotFound(err error) bool {
+	var ce *cliError
+	if !errors.As(err, &ce) {
+		return false
+	}
+	return strings.Contains(strings.ToLower(ce.msg), "[404 not found]")
 }
 
 // Options configures a Backend.
@@ -97,7 +140,7 @@ type secret struct {
 func Open(opts Options) (*Backend, error) {
 	switch {
 	case opts.AccessToken == "":
-		return nil, errors.New("bws backend: an access token is required (store it with 'keylatch backend login bws')")
+		return nil, errors.New("bws backend: an access token is required (store it with 'keylatch setup vault bws')")
 	case !uuid.MatchString(opts.ProjectID):
 		return nil, errors.New("bws backend: project_id must be the project's UUID")
 	case opts.ServerURL != "" && !strings.HasPrefix(opts.ServerURL, "https://"):
@@ -197,12 +240,16 @@ func (b *Backend) Get(ctx context.Context, path string) ([]byte, backend.Meta, e
 	if uuid.MatchString(path) {
 		out, err := b.call(ctx, "secret", "get", path)
 		if err != nil {
-			return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, path)
+			if isNotFound(err) {
+				return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, path)
+			}
+			return nil, backend.Meta{}, fmt.Errorf("bws get %s: %w", path, err)
 		}
 		if err := json.Unmarshal(out, &s); err != nil {
 			return nil, backend.Meta{}, fmt.Errorf("bws get: decode: %w", err)
 		}
-		if s.ProjectID != "" && !strings.EqualFold(s.ProjectID, b.opts.ProjectID) {
+		// A secret whose project cannot be confirmed is treated as outside it.
+		if !strings.EqualFold(s.ProjectID, b.opts.ProjectID) {
 			return nil, backend.Meta{}, fmt.Errorf("%w: %s is outside the configured project", backend.ErrNotFound, path)
 		}
 	} else {

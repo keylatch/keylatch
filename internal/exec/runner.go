@@ -10,7 +10,7 @@ import (
 )
 
 // CommandRunner is the interface for invoking external binaries. All calls to
-// /usr/bin/security, op, bw, sops, etc. must go through this interface.
+// op, bw, sops, etc. must go through this interface.
 // implementations must reject relative paths.
 type CommandRunner interface {
 	// Run executes name with args. stdin is piped to the process if non-nil.

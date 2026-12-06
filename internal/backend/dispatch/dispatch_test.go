@@ -3,7 +3,6 @@ package dispatch_test
 import (
 	"context"
 	"errors"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -36,26 +35,9 @@ func TestSelect_NoImplicitDefault(t *testing.T) {
 	if !errors.Is(err, dispatch.ErrNoBackend) {
 		t.Fatalf("no backend configured: got %v, want ErrNoBackend", err)
 	}
-	for _, id := range backend.SupportedManagers() {
+	for _, id := range backend.SelectableManagers() {
 		if !strings.Contains(err.Error(), id) {
-			t.Errorf("error %q does not name supported manager %q", err, id)
-		}
-	}
-}
-
-func TestSelect_UnsupportedBackendNeedsOptIn(t *testing.T) {
-	dispatch.ClearCached()
-	defer dispatch.ClearCached()
-	t.Setenv(backend.AllowUnsupportedEnv, "")
-
-	cfg := tempDirConfig(t)
-	_, err := dispatch.Select(context.Background(), cfg, fakeEnv(nil))
-	if !errors.Is(err, backend.ErrUnsupportedBackend) {
-		t.Fatalf("file without opt-in: got %v, want ErrUnsupportedBackend", err)
-	}
-	for _, want := range []string{`"file"`, "not supported", "bw, op", backend.AllowUnsupportedEnv} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not contain %q", err, want)
+			t.Errorf("error %q does not name selectable manager %q", err, id)
 		}
 	}
 }
@@ -63,12 +45,13 @@ func TestSelect_UnsupportedBackendNeedsOptIn(t *testing.T) {
 func TestSelect_OptInNamesOnlyThatBackend(t *testing.T) {
 	dispatch.ClearCached()
 	defer dispatch.ClearCached()
-	t.Setenv(backend.AllowUnsupportedEnv, "keychain")
+	t.Setenv(backend.AllowUnsupportedEnv, "gcp-sm")
 
 	cfg := tempDirConfig(t)
+	cfg.Backend = "doppler"
 	_, err := dispatch.Select(context.Background(), cfg, fakeEnv(nil))
 	if !errors.Is(err, backend.ErrUnsupportedBackend) {
-		t.Fatalf("opt-in for keychain must not open file: got %v", err)
+		t.Fatalf("opt-in for gcp-sm must not open doppler: got %v", err)
 	}
 }
 
@@ -201,38 +184,22 @@ func TestSelect_BWUnavailable(t *testing.T) {
 	}
 }
 
-func TestSelect_KeychainIsNeverOpened(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("this test is for non-darwin platforms only")
-	}
-
-	dispatch.ClearCached()
-	defer dispatch.ClearCached()
-
-	cfg := tempDirConfig(t)
-	cfg.Backend = "keychain"
-
-	_, err := dispatch.Select(context.Background(), cfg, nil)
-	if !errors.Is(err, backend.ErrUnsupportedBackend) {
-		t.Errorf("keychain: got %v, want ErrUnsupportedBackend", err)
-	}
-}
-
-func TestSelect_OptInCannotEnableUnmarkedBackends(t *testing.T) {
-	for _, id := range []string{"keeper", "proton-pass", "op-connect", "keychain"} {
+func TestSelect_RemovedBackendFailsWithAClearError(t *testing.T) {
+	for _, id := range []string{"keeper", "lastpass", "proton-pass", "protonpass"} {
 		t.Run(id, func(t *testing.T) {
 			dispatch.ClearCached()
 			defer dispatch.ClearCached()
-			t.Setenv(backend.AllowUnsupportedEnv, "keeper,proton-pass,op-connect,keychain,"+id)
+			t.Setenv(backend.AllowUnsupportedEnv, id)
 
 			cfg := tempDirConfig(t)
 			cfg.Backend = id
 			_, err := dispatch.Open(context.Background(), cfg, fakeEnv(nil))
-			if !errors.Is(err, backend.ErrUnsupportedBackend) {
-				t.Fatalf("%s with the opt-in set: got %v, want ErrUnsupportedBackend", id, err)
+			var re *backend.RemovedError
+			if !errors.As(err, &re) {
+				t.Fatalf("%s: got %v, want RemovedError", id, err)
 			}
-			if strings.Contains(err.Error(), backend.AllowUnsupportedEnv) {
-				t.Errorf("error %q must not suggest the opt-in", err)
+			if !strings.Contains(err.Error(), "was removed") || !strings.Contains(err.Error(), "bw, op") {
+				t.Errorf("error %q must say the backend was removed and name supported managers", err)
 			}
 		})
 	}

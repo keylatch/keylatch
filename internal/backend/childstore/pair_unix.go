@@ -35,5 +35,12 @@ func Pair() (net.Conn, *os.File, error) {
 	return conn, child, nil
 }
 
-// markCloseOnExec keeps a descriptor out of any program this process starts.
-func markCloseOnExec(fd int) { syscall.CloseOnExec(fd) }
+// markPrivate keeps a descriptor out of any program this process starts.
+func markPrivate(fd int) { syscall.CloseOnExec(fd) }
+
+// connFromDescriptor wraps the socket the broker passed as descriptor fd.
+func connFromDescriptor(fd int) (net.Conn, error) {
+	f := os.NewFile(uintptr(fd), "keylatch-broker-store")
+	defer func() { _ = f.Close() }()
+	return net.FileConn(f)
+}

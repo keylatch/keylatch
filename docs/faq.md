@@ -1,33 +1,33 @@
 ---
 title: FAQ
-since: 0.1.0
+description: Short answers to the questions that come up in the first hour of using Keylatch.
 ---
 
 # FAQ
 
-Answers to common questions in the first hour of using Keylatch.
+Short answers to the questions that come up in the first hour of using Keylatch.
 
 ---
 
 **1. How is this different from just using a `.env` file?**
 
-A `.env` file stores credentials in plaintext on disk, and any process — including LLM agents — can read them directly. Keylatch encrypts credentials at rest, enforces per-operation access control, detects active LLM sessions and blocks direct value extraction, and maintains a tamper-evident audit log of every read and injection. You get a verifiable chain of custody without ever exposing a raw key to the session.
+A `.env` file stores credentials in plaintext on disk, and any process, including an LLM agent, can read them. Keylatch keeps the secret in your vault, gives the process you run a short-lived token or a placeholder instead, enforces a default-deny policy, detects agent sessions and refuses value-bearing commands for them, and records every use in a hash-chained audit log without the value.
 
 ---
 
 **2. Does Keylatch send my credentials anywhere?**
 
-No. Keylatch is a local process. In gateway modes, the gateway runs on `127.0.0.1:7878` and forwards requests to the provider on your behalf — but your raw API key never leaves your machine through Keylatch itself. The gateway receives only a short-lived session token from the agent, not the credential. See [Security](security.md) for the full model.
+No. Keylatch is a local process and sends no telemetry ([Privacy](privacy.md)). In gateway mode the gateway runs on `127.0.0.1:7878` and forwards requests to the provider you called, with the credential put in place on the way. The agent holds only a short-lived session token. See [Security](security.md) for the full model.
 
 ---
 
-**3. What's the difference between the runtime modes?**
+**3. What is the difference between the modes?**
 
-`gateway_typed` (default) routes execution through the local Keylatch gateway. The agent process receives a short-lived token and a gateway URL — never the raw provider key. `gateway_sdk` does the same using an OpenAI-compatible SDK proxy. `minted` mints a scoped credential for the command and revokes it when the command exits, without requiring the gateway; a connection's mint policy refuses agent sessions. `gateway_proxy` (experimental, unavailable as a run mode) would intercept HTTPS traffic through a local proxy. The gateway modes are permitted in LLM sessions. See [Runtime Modes](architecture/modes.md) for the full comparison.
+`gateway` (the default for API-key HTTP services) gives the process a gateway URL and a short-lived token. `placeholder` serves tools that only honour `HTTPS_PROXY` (git, `gh`, npm, pip, cargo, docker): the process holds placeholders and `keylatchd` swaps in the real value toward the connection's own hosts. `adapter` serves databases and credential helpers. `minted` serves short-lived cloud and GitHub App credentials, delivered as placeholders; AWS and HashiCorp Vault are refused. `contained` runs the command in a sandbox that holds placeholders, and is used only when you ask for it. See [Modes](runtime-modes.md).
 
 ---
 
-**4. I ran `keylatch run` and got "gateway is not running" — what do I do?**
+**4. I ran `keylatch run` and got "gateway is not running". What do I do?**
 
 Start the gateway first:
 
@@ -35,75 +35,57 @@ Start the gateway first:
 keylatch gateway up --detach
 ```
 
-Then retry your `keylatch run` command. If you do not want to run the gateway, use a connection whose template mints credentials, for example:
+Then retry. `keylatch gateway status` shows the current state. A GitHub App connection does not use the gateway: start the daemon with `keylatchd serve` and run it with `--repo`:
 
 ```bash
-keylatch run aws --runtime minted -- aws s3 ls
+keylatch run --repo owner/name github-app -- gh api repos/owner/name
 ```
-
-Check the current gateway state with `keylatch gateway status`.
 
 ---
 
 **5. How do I use Keylatch with Claude Code?**
 
-Run `keylatch setup agent` (or `keylatch agent setup` via the daemon API) to write a Claude Code settings snippet that registers the Keylatch MCP server and sets the required environment variables. After setup, Claude Code passes requests through Keylatch's gateway rather than reading credentials from the environment directly. The `contrib/agent-guards/claude-code/` directory also contains a hook script that blocks direct vault access attempts.
+Run `keylatch setup agent claude-code`. It installs the pre-tool guard hook, registers the Keylatch MCP server, adds the rules block that tells the agent to use `keylatch run`, and offers to start the harness through `keylatch run --agent`. See [Agents](harnesses/index.md) for the other harnesses.
 
 ---
 
-**6. Does this work in CI / headless environments?**
+**6. Does this work in CI and headless environments?**
 
-Yes, with the right backend. For 1Password in CI, set `OP_SERVICE_ACCOUNT_TOKEN` and `KEYLATCH_BACKEND=op` — no interactive unlock required. For Bitwarden, set `BW_SESSION` from `bw unlock --raw`. See [Backends](backends/index.md) for CI-specific notes per backend.
+Yes. Unattended `keylatch setup` takes its answers from flags ([Onboarding](get-started/onboarding.md#without-a-terminal)), and [CI](guides/ci.md) covers GitHub Actions and GitLab, including how a job reaches a 1Password service account or Bitwarden. In Docker, the vault login comes from a secret file ([Docker](guides/docker.md)).
 
 ---
 
-**7. Can I use Keylatch with multiple provider keys at once?**
+**7. Can I use more than one provider at once?**
 
-Yes. Each `keylatch connect` call stores a separate credential under a unique path. You can have multiple providers connected simultaneously:
+Yes. Each `keylatch connection add` stores a separate connection, and `keylatch run` takes the connection name as its first argument, so each run uses exactly the credential you name.
 
 ```bash
-# Interactive (recommended):
-keylatch connect openrouter
-keylatch connect anthropic
-keylatch connect stripe
-
-# Or via stdin (CI-safe):
-printf '%s' "$OPENROUTER_API_KEY" | keylatch connect openrouter -f api_key=@-
-printf '%s' "$ANTHROPIC_API_KEY"  | keylatch connect anthropic -f api_key=@-
-printf '%s' "$STRIPE_SECRET_KEY"  | keylatch connect stripe -f secret_key=@-
+keylatch connection add openrouter
+keylatch connection add anthropic
+printf '%s' "$STRIPE_SECRET_KEY" | keylatch connection add stripe -f secret_key=@-
+keylatch connection list
 ```
 
-`keylatch run` takes the connection name as its first argument, so each invocation uses exactly the credential you specify. Use `keylatch list` to see all stored connections.
+---
+
+**8. What happens if the gateway stops while a command is running?**
+
+The command keeps running, but its requests fail while the gateway is down, because in gateway mode every request goes through it. Start it again with `keylatch gateway up --detach`. The audit log keeps what was recorded before.
 
 ---
 
-**8. What happens if the gateway crashes mid-run?**
+**9. Where are my credentials stored?**
 
-The subprocess that `keylatch run` already started continues to run — it received its environment variables at launch and does not hold a live connection to the gateway. The gateway is only needed at the moment `keylatch run` starts, to mint the session token and inject credentials. A crash after launch does not affect the running subprocess. The audit log records the injection event regardless of gateway liveness after the fact.
-
----
-
-**9. Where are my credentials actually stored?**
-
-That depends on your configured backend:
-
-- **op** — your 1Password vault (Keylatch writes items tagged `Keylatch`)
-- **bw** — your Bitwarden / Vaultwarden vault
-
-Installs that still use a backend that is no longer supported are covered in [moving off the file backend](backends/moving-off-file.md). Run `keylatch doctor --json` to see the active backend and vault path. See [Backends](backends/index.md) for full detail.
+In the vault you chose: the OS keychain, 1Password or Bitwarden, or one of the [secret managers](vaults/secret-managers.md). Keylatch stores references and its own keys, never a provider key of its own ([How Keylatch works](concepts/how-it-works.md#what-keylatch-stores-itself)). With the [system broker](guides/broker.md) adopted, the broker's own store holds the secrets. `keylatch doctor --json` shows the active vault, and `keylatch doctor --paths` shows the locations.
 
 ---
 
 **10. How do I rotate a credential?**
 
-Run `keylatch connect` again with the new value — it overwrites the existing entry and increments the version counter:
+Run `keylatch connection add` again with the new value, in a terminal; replacing a stored key needs you at one.
 
 ```bash
-# Interactive (recommended):
-keylatch connect openrouter
-
-# Or via stdin:
-printf '%s' "$NEW_OPENROUTER_KEY" | keylatch connect openrouter -f api_key=@-
+keylatch connection add openrouter
 ```
 
-To inspect version history: `keylatch versions openrouter api_key`. To roll back: `keylatch rollback openrouter api_key <version>`. The audit log records all write and rotation events without storing the credential values.
+`keylatch connection rollback openrouter` restores the previous version. The audit log records writes without the values. Rotating a key here does not revoke the old one at its provider.

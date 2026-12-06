@@ -10,11 +10,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
+	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -24,78 +26,6 @@ import (
 	"github.com/keylatch/keylatch/internal/presence"
 	"github.com/spf13/cobra"
 )
-
-// newPolicyCmd returns the `keylatch policy` group command.
-func newPolicyCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "policy",
-		Short: "Manage and evaluate the keylatch policy",
-	}
-	cmd.AddCommand(newPolicyInitCmd())
-	cmd.AddCommand(newPolicyAllowCmd())
-	cmd.AddCommand(newPolicyListCmd())
-	cmd.AddCommand(newPolicyCheckCmd())
-	cmd.AddCommand(newPolicyRemoveCmd())
-	cmd.AddCommand(newPolicyDenyCmd())
-	cmd.AddCommand(newPolicyImportCmd())
-	cmd.AddCommand(newPolicyExportCmd())
-	return cmd
-}
-
-// newPolicyInitCmd creates the default-deny policy: an empty rules file, the
-// fallback connection policy that lets only a human use a connection, and
-// examples to copy from.
-func newPolicyInitCmd() *cobra.Command {
-	var force bool
-	cmd := &cobra.Command{
-		Use:   "init",
-		Short: "Create a default-deny policy and examples",
-		Long: `Create the default-deny policy:
-
-  policy.json                 no rules; whatever no rule allows is denied
-  policy.d/_default.json      fallback: a human at a terminal may use any
-                              connection, every other caller kind is denied
-  policy.examples/*.json      examples to edit and import with
-                              keylatch policy import <dir>
-
-Replacing an existing policy with --force needs a human at a terminal.`,
-		RunE: func(c *cobra.Command, _ []string) error {
-			env := llmcontext.DefaultLookup
-			policyPath := paths.Policy(env)
-			policyDir := paths.PolicyDir(env)
-
-			_, rulesErr := os.Stat(policyPath)
-			_, docsErr := os.Stat(policyDir)
-			exists := rulesErr == nil || docsErr == nil
-			if exists && !force {
-				return fmt.Errorf("a policy already exists at %q; use --force to replace it", policyPath)
-			}
-			var digest string
-			if exists {
-				proof, err := requirePolicyChange(c.Context(), presence.ActionPolicyChange, "init", "", "Replace the existing policy with the default-deny policy")
-				if err != nil {
-					return err
-				}
-				digest = proof.Digest
-			}
-
-			if err := saveDefaultDenyPolicy(policyPath); err != nil {
-				return err
-			}
-
-			examplesDir, err := installPolicyDocuments(policyPath, policyDir)
-			if err != nil {
-				return err
-			}
-
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "init", "", digest, "")
-			fmt.Fprintf(c.OutOrStdout(), "policy initialized at %s\nexamples written to %s\n", policyPath, examplesDir)
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&force, "force", false, "replace an existing policy (needs a human at a terminal)")
-	return cmd
-}
 
 // installPolicyDocuments writes the fallback connection policy document and
 // the examples beside the rules file, and returns the examples directory.
@@ -127,25 +57,65 @@ func saveDefaultDenyPolicy(policyPath string) error {
 	})
 }
 
-// newPolicyAllowCmd appends an allow rule to the policy.
+// newPolicyAllowCmd allows a caller kind the use of a connection, or appends
+// an allow rule for an actor to the rules file.
 func newPolicyAllowCmd() *cobra.Command {
 	var (
+		as         string
 		capability string
 		command    string
 		cwd        string
 		ttlStr     string
 		approval   bool
-		runtime    string
+		runtimes   []string
 		note       string
 	)
 	cmd := &cobra.Command{
-		Use:   "allow <actor> <connection>",
-		Short: "Append an allow rule to the policy",
-		Args:  cobra.ExactArgs(2),
+		Use:   "allow <connection> --as <kind> | <actor> <connection>",
+		Short: "Allow a caller kind the use of a connection, or append a rule for an actor",
+		Long: `With --as, set callers.<kind> of the connection's policy document to allow,
+creating the document if the connection has none. --runtime names runtimes
+(gateway, placeholder, adapter, minted, contained) to add to the ones the kind
+already has, which are its defaults when the entry names none; --ttl sets the session cap.
+Whatever the flags do not set stays as it is, and the command prints what it
+kept. A host caller, a process outside any agent scope, is denied by the default
+policy; this is the command that lets it use a connection.
+
+Needs a human at a terminal. With the system broker installed the change goes to
+the broker's signed policy and asks for your presence, which shows what the
+change widens.
+
+Without --as, append an allow rule for an actor to the rules file.`,
+		Example: `  keylatch policy allow npm --as host --runtime placeholder
+  keylatch policy allow stripe --as agent --runtime gateway,placeholder
+  keylatch policy allow claude-code openrouter`,
+		Args: func(c *cobra.Command, args []string) error {
+			if c.Flags().Changed("as") {
+				return cobra.ExactArgs(1)(c, args)
+			}
+			if len(args) == 1 {
+				return NewUsageError("policy allow: name a caller kind with --as to allow it the use of %s, as in `keylatch policy allow %s --as host --runtime placeholder`; the rules form takes an actor and a connection", args[0], args[0])
+			}
+			if err := cobra.ExactArgs(2)(c, args); err != nil {
+				return err
+			}
+			if slices.Contains(connpolicy.Kinds, callerkind.Kind(args[0])) {
+				return NewUsageError("policy allow: %q is a caller kind; to allow it use `keylatch policy allow %s --as %s`", args[0], args[1], args[0])
+			}
+			return nil
+		},
 		RunE: func(c *cobra.Command, args []string) error {
+			if c.Flags().Changed("as") {
+				return runPolicyAllowKind(c, args[0], as, runtimes, ttlStr)
+			}
+			if len(runtimes) > 1 {
+				return NewUsageError("policy allow: the rules form takes one --runtime")
+			}
 			actor := args[0]
 			connection := args[1]
-			if runtime != "" {
+			runtime := ""
+			if len(runtimes) == 1 {
+				runtime = runtimes[0]
 				if err := policy.ValidateRuntimeMode(runtime); err != nil {
 					return NewUsageError("--runtime: %v", err)
 				}
@@ -204,19 +174,50 @@ func newPolicyAllowCmd() *cobra.Command {
 			if err := policy.Save(policyPath, p); err != nil {
 				return err
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "allow", connection, proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "allow", connection, proof.Digest, ""); err != nil {
+				return unrecordedChange("the policy was changed", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "rule %s added\n", id)
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&as, "as", "", "caller kind to allow: agent, host, service or human")
 	cmd.Flags().StringVar(&capability, "capability", "inject", "capability to allow")
 	cmd.Flags().StringVar(&command, "command", "", "command glob pattern")
 	cmd.Flags().StringVar(&cwd, "cwd", "", "CWD glob pattern")
 	cmd.Flags().StringVar(&ttlStr, "ttl", "", "maximum TTL (e.g. 1h)")
 	cmd.Flags().BoolVar(&approval, "approval", false, "require approval token")
-	cmd.Flags().StringVar(&runtime, "runtime", "", "runtime mode filter")
+	cmd.Flags().StringSliceVar(&runtimes, "runtime", nil, "runtime modes: with --as, the runtimes the kind may use (gateway, placeholder, adapter, minted, contained); in the rules form, a runtime filter")
 	cmd.Flags().StringVar(&note, "note", "", "free-text note")
 	return cmd
+}
+
+// runPolicyAllowKind lets a caller kind use a connection.
+func runPolicyAllowKind(c *cobra.Command, connection, as string, runtimes []string, ttl string) error {
+	kind, err := parseCallerKind(as)
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"capability", "command", "cwd", "approval", "note"} {
+		if c.Flags().Changed(name) {
+			return NewUsageError("policy allow: --%s belongs to the rules form and does not go with --as", name)
+		}
+	}
+	var normalised []string
+	for _, r := range runtimes {
+		r = strings.TrimSpace(r)
+		if !slices.Contains(connpolicy.AllRuntimes[:5], r) {
+			return NewUsageError("policy allow: --runtime %q is not a runtime mode; use gateway, placeholder, adapter, minted or contained", r)
+		}
+		normalised = append(normalised, r)
+	}
+	where := ""
+	if len(normalised) > 0 {
+		where = " under " + strings.Join(normalised, ", ")
+	}
+	return setCallerRule(c, "allow", connection, kind, allowedRule(kind, normalised, ttl),
+		fmt.Sprintf("Allow %s callers the use of %q%s", kind, connection, where),
+		fmt.Sprintf("%s callers may use %s%s", kind, connection, where))
 }
 
 // newPolicyListCmd lists rules value-free.
@@ -390,7 +391,7 @@ connection. The second form evaluates the rules file for an actor.`,
 					fmt.Fprintf(c.OutOrStdout(), "\n  fix: %s", d.SafeFix)
 				}
 				fmt.Fprintln(c.OutOrStdout())
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 			return nil
 		},
@@ -439,7 +440,9 @@ func newPolicyRemoveCmd() *cobra.Command {
 			if err := policy.Save(policyPath, p); err != nil {
 				return err
 			}
-			recordPolicyChange(c.Context(), audit.OutcomeOK, "remove", "", proof.Digest, "")
+			if err := recordPolicyChange(c.Context(), audit.OutcomeOK, "remove", "", proof.Digest, ""); err != nil {
+				return unrecordedChange("the policy was changed", err)
+			}
 			fmt.Fprintf(c.OutOrStdout(), "rule %s removed\n", ruleID)
 			return nil
 		},

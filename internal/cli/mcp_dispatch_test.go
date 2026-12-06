@@ -41,14 +41,14 @@ func TestMCPDispatchDeniesAgentWithoutPolicy(t *testing.T) {
 	drv := &countingDriver{}
 	em := &captureEmitter{}
 	dr := mcpDispatchRunner(llmcontext.DefaultLookup, em, map[string]runner.Driver{
-		string(runtime.RuntimeGatewayTyped): drv,
+		string(runtime.RuntimeGateway): drv,
 	})
 
 	_, err := dr.Run(context.Background(), runner.ExecRequest{
 		ConnectionSlug:       "anthropic",
 		Command:              []string{"sh", "-c", "true"},
 		ExtraAllowedPrefixes: []string{"sh"},
-		Runtime:              string(runtime.RuntimeGatewayTyped),
+		Runtime:              string(runtime.RuntimeGateway),
 		Caller:               callerkind.Agent,
 	})
 

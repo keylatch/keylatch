@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	runnerpkg "github.com/keylatch/keylatch/internal/runner"
 	"github.com/keylatch/keylatch/internal/ui/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,81 +44,6 @@ func TestStatusHandler_DemoBanner(t *testing.T) {
 
 	code, _ = mxGetJSON(t, &api.StatusHandler{}, http.MethodPost, "/api/status")
 	assert.Equal(t, http.StatusMethodNotAllowed, code)
-}
-
-func TestAuditSummaryHandler(t *testing.T) {
-	t.Parallel()
-	code, body := mxGetJSON(t, &api.AuditHandler{}, http.MethodGet, "/api/audit/summary")
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, float64(0), body["totalEvents"])
-	assert.Nil(t, body["lastEventAt"])
-
-	code, _ = mxGetJSON(t, &api.AuditHandler{}, http.MethodDelete, "/api/audit/summary")
-	assert.Equal(t, http.StatusMethodNotAllowed, code)
-}
-
-func TestAgentHandler_Routes(t *testing.T) {
-	t.Parallel()
-	h := &api.AgentHandler{}
-
-	code, body := mxGetJSON(t, h, http.MethodGet, "/api/agent/snippet")
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, true, body["noSecretsBadge"])
-	assert.Contains(t, body["snippet"], "KEYLATCH_GATEWAY_URL")
-
-	code, body = mxGetJSON(t, h, http.MethodPost, "/api/agent/setup")
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "configured", body["status"])
-	assert.NotEmpty(t, body["timestamp"])
-
-	code, _ = mxGetJSON(t, h, http.MethodPost, "/api/agent/snippet")
-	assert.Equal(t, http.StatusMethodNotAllowed, code)
-	code, _ = mxGetJSON(t, h, http.MethodGet, "/api/agent/setup")
-	assert.Equal(t, http.StatusMethodNotAllowed, code)
-	code, _ = mxGetJSON(t, h, http.MethodGet, "/api/agent/other")
-	assert.Equal(t, http.StatusNotFound, code)
-}
-
-func TestReceiptsHandler_LimitValidation(t *testing.T) {
-	t.Parallel()
-	// Capacity <= 0 falls back to the default ring size of 100.
-	store := api.NewReceiptStore(0)
-	for i := 0; i < 120; i++ {
-		store.Push(runnerpkg.RuntimeReceipt{Provider: "p", ExitCode: i})
-	}
-	require.Len(t, store.Last(0), 100)
-	assert.Equal(t, 20, store.Last(0)[0].ExitCode, "oldest entries must be evicted first")
-
-	h := api.NewReceiptsHandler(store)
-	for _, bad := range []string{"0", "-3", "abc"} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/receipts?limit="+bad, nil))
-		assert.Equal(t, http.StatusBadRequest, rec.Code, bad)
-	}
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/receipts?limit=500", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var body struct {
-		Receipts []map[string]interface{} `json:"receipts"`
-	}
-	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
-	assert.Len(t, body.Receipts, 100, "limit is capped at 100")
-}
-
-func TestPushReceiptsHandler_NilStoreAndOversizedBody(t *testing.T) {
-	t.Parallel()
-	h := api.NewPushReceiptsHandler(nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/receipts", strings.NewReader(`{"provider":"x"}`)))
-	assert.Equal(t, http.StatusNoContent, rec.Code)
-
-	store := api.NewReceiptStore(2)
-	big := `{"provider":"` + strings.Repeat("a", 20*1024) + `"}`
-	rec = httptest.NewRecorder()
-	api.NewPushReceiptsHandler(store).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/receipts", strings.NewReader(big)))
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Empty(t, store.Last(0), "oversized receipt must not be stored")
 }
 
 func TestPMBrowse_AWSAndVaultParsing(t *testing.T) {

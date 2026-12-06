@@ -4,7 +4,6 @@ package kek
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -18,8 +17,9 @@ import (
 )
 
 type fakeStore struct {
-	items    map[string][]byte
-	storeErr error
+	items     map[string][]byte
+	storeErr  error
+	deleteErr error
 	// corrupt makes Load return different bytes than were stored.
 	corrupt bool
 }
@@ -49,6 +49,9 @@ func (f *fakeStore) Store(account string, identity []byte) error {
 }
 
 func (f *fakeStore) Delete(account string) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
 	if _, ok := f.items[account]; !ok {
 		return ErrIdentityNotFound
 	}
@@ -315,57 +318,6 @@ func TestVaultIdentity_RemovePlaintextKeepsTheKeyringItem(t *testing.T) {
 	assert.False(t, onDisk)
 }
 
-type runnerCall struct {
-	stdin []byte
-	name  string
-	args  []string
-}
-
-type exitErr int
-
-func (e exitErr) Error() string { return "exit status" }
-func (e exitErr) ExitCode() int { return int(e) }
-
-func recordingRunner(calls *[]runnerCall, out []byte, stderr []byte, err error) identityRunner {
-	return func(_ context.Context, stdin []byte, name string, args ...string) ([]byte, []byte, error) {
-		*calls = append(*calls, runnerCall{stdin: append([]byte(nil), stdin...), name: name, args: args})
-		return out, stderr, err
-	}
-}
-
-func TestKeychainStore_SecretNotOnArgv(t *testing.T) {
-	var calls []runnerCall
-	s := &keychainIdentityStore{bin: "/usr/bin/security", run: recordingRunner(&calls, nil, nil, nil)}
-	id := bytes.Repeat([]byte{0xcd}, identitySize)
-
-	require.NoError(t, s.Store("vault-aa", id))
-	require.Len(t, calls, 1)
-	assert.Equal(t, []string{"-i"}, calls[0].args)
-	assert.Equal(t, "add-generic-password -U -s keylatch-vault-kek -a vault-aa -w "+hex.EncodeToString(id)+"\n", string(calls[0].stdin))
-}
-
-func TestKeychainStore_LoadNotFound(t *testing.T) {
-	var calls []runnerCall
-	s := &keychainIdentityStore{bin: "/usr/bin/security", run: recordingRunner(&calls, nil, nil, exitErr(keychainItemNotFoundExit))}
-	_, err := s.Load("vault-aa")
-	require.ErrorIs(t, err, ErrIdentityNotFound)
-	assert.Equal(t, []string{"find-generic-password", "-s", "keylatch-vault-kek", "-a", "vault-aa", "-w"}, calls[0].args)
-}
-
-func TestIdentityStores_RejectUnsafeAccounts(t *testing.T) {
-	var calls []runnerCall
-	run := recordingRunner(&calls, nil, nil, nil)
-	for _, s := range []IdentityStore{
-		&keychainIdentityStore{bin: "security", run: run},
-	} {
-		require.Error(t, s.Store("a -w leak\nadd", make([]byte, identitySize)), s.Name())
-		_, err := s.Load("A B")
-		require.Error(t, err, s.Name())
-		require.Error(t, s.Delete(""), s.Name())
-	}
-	assert.Empty(t, calls)
-}
-
 func TestShredFileRemovesFileAndToleratesMissing(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "identity")
 	if err := os.WriteFile(p, bytes.Repeat([]byte{1}, identitySize), 0o600); err != nil {
@@ -380,4 +332,22 @@ func TestShredFileRemovesFileAndToleratesMissing(t *testing.T) {
 	if err := shredFile(p); err != nil {
 		t.Fatalf("shred missing: %v", err)
 	}
+}
+
+func TestProvision_UnremovableItemAfterAFailedReadBackIsNamed(t *testing.T) {
+	store := newFakeStore()
+	store.corrupt = true
+	store.deleteErr = errors.New("keyring locked")
+	v := VaultIdentity{Path: filepath.Join(t.TempDir(), "identity"), Store: store}
+
+	err := v.Provision(false)
+	require.ErrorIs(t, err, ErrNoOSKeyring)
+	require.ErrorIs(t, err, ErrIdentityLeft)
+	require.Len(t, store.items, 1)
+	for account := range store.items {
+		assert.ErrorContains(t, err, "keyring locked")
+		assert.ErrorContains(t, err, "delete the fake item of account "+account)
+	}
+	ok, _ := regularFileExists(v.RefPath())
+	assert.False(t, ok)
 }

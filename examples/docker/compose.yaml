@@ -1,0 +1,99 @@
+# keylatch gateway in a container, against an existing Bitwarden vault. The
+# container logs in to `bw` from the secret files below; nothing is typed.
+#
+# The full walkthrough is docs/guides/docker.md. In short:
+#   1. Put the four secret files in ./secrets (see the guide).
+#   2. export KEYLATCH_VERSION=<a release, e.g. 0.1.0>   (pin it)
+#   3. docker compose run --rm keylatch setup --vault bitwarden --broker=no --yes
+#   4. docker compose run --rm keylatch connection add <provider>
+#   5. docker compose up -d --wait
+#   6. docker compose exec -it keylatch /keylatch gateway token create <agent> --allow <capability>
+#
+# The gateway listens on 172.30.0.2:7878 inside the `agents` network and
+# refuses callers outside 172.30.0.0/24. Put your agent containers on that
+# network. No port is published to the host.
+name: keylatch
+
+services:
+  keylatch:
+    image: ghcr.io/keylatch/keylatch:${KEYLATCH_VERSION:?set KEYLATCH_VERSION to a release tag}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # bw keeps its login state here; a tmpfs keeps it off the state volume
+    # and out of image layers, and a restart starts it clean.
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      # Where the gateway listens and who may call it; the image's default
+      # command is `gateway up`.
+      KEYLATCH_GATEWAY_LISTEN: 172.30.0.2:7878
+      KEYLATCH_GATEWAY_ALLOW_SOURCE: 172.30.0.0/24
+      KEYLATCH_AGE_IDENTITY: /run/secrets/keylatch_age_identity
+      KEYLATCH_BW_CLIENTID_FILE: /run/secrets/bw_clientid
+      KEYLATCH_BW_CLIENTSECRET_FILE: /run/secrets/bw_clientsecret
+      KEYLATCH_BW_PASSWORD_FILE: /run/secrets/bw_password
+      # Self-hosted Vaultwarden or Bitwarden EU: uncomment and set.
+      # KEYLATCH_BW_SERVER: https://vault.example.com
+    # `keylatch health` runs in exec form because the image has no shell.
+    # `docker compose ps` and `docker inspect --format '{{.State.Health.Status}}'`
+    # report the result.
+    healthcheck:
+      test: ["CMD", "/keylatch", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    secrets:
+      - keylatch_age_identity
+      - bw_clientid
+      - bw_clientsecret
+      - bw_password
+    volumes:
+      - keylatch-state:/home/nonroot/.keylatch
+    networks:
+      agents:
+        ipv4_address: 172.30.0.2
+
+  # An example agent in its own container. Issue it a token first (guide,
+  # "Give an agent a token"), save the token in ./secrets/agent_token with
+  # mode 0400 and uncomment this service and the `agent_token` secret below.
+  # The token reaches the agent as the file /run/secrets/agent_token; keep it
+  # out of the compose file and the command line. If the agent can only read
+  # an environment variable, use `env_file: ./agent.env` (mode 0600, holding
+  # KEYLATCH_GATEWAY_TOKEN=...) instead; an environment variable is visible
+  # to `docker inspect`. The agent sets the Host header to the provider's
+  # host (guide, "Try it").
+  # agent:
+  #   image: your-agent-image
+  #   environment:
+  #     KEYLATCH_GATEWAY_URL: http://172.30.0.2:7878
+  #   secrets:
+  #     - agent_token
+  #   depends_on:
+  #     keylatch:
+  #       condition: service_healthy
+  #   networks: [agents]
+
+networks:
+  agents:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  keylatch-state:
+
+secrets:
+  keylatch_age_identity:
+    file: ./secrets/keylatch_age_identity
+  bw_clientid:
+    file: ./secrets/bw_clientid
+  bw_clientsecret:
+    file: ./secrets/bw_clientsecret
+  bw_password:
+    file: ./secrets/bw_password
+  # agent_token:
+  #   file: ./secrets/agent_token

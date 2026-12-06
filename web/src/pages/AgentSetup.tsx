@@ -1,9 +1,11 @@
-import { useEffect, useState, useRef } from 'react'
+import { useState, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ProviderBadge } from '../components/ProviderBadge'
 import { Button } from '@/components/ui/button'
 import type { Connection } from '../lib/types'
 import { api } from '../lib/api'
+import { useRequest } from '../lib/useRequest'
+import { Loading, ErrorState, EmptyState } from '../components/state'
 
 function CopyIconButton({ content, label }: { content: string; label: string }) {
   const [copied, setCopied] = useState(false)
@@ -53,15 +55,10 @@ function connectionSnippet(connection: Connection): string {
 
 export function AgentSetup() {
   const navigate = useNavigate()
-  const [connections, setConnections] = useState<Connection[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    api.get<{ connections: Connection[] }>('/api/connections')
-      .then((d) => setConnections(d.connections ?? []))
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [])
+  const request = useRequest(async (signal) => {
+    const data = await api.get<{ connections: Connection[] }>('/api/connections', { signal })
+    return data.connections ?? []
+  })
 
   return (
     <div className="space-y-6">
@@ -72,25 +69,27 @@ export function AgentSetup() {
         </p>
       </div>
 
-      {loading && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-border border-t-primary" />
-          Loading connections…
-        </div>
+      {request.status === 'loading' && <Loading label="Loading connections" inline />}
+
+      {request.status === 'error' && (
+        <ErrorState error={request.error} what="Could not load the connections" onRetry={request.reload} />
       )}
 
-      {!loading && connections.length === 0 && (
-        <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center space-y-3">
-          <p className="text-sm text-muted-foreground">No connections yet — add one first.</p>
-          <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
-            Go to Connections
-          </Button>
-        </div>
+      {request.status === 'ready' && request.data.length === 0 && (
+        <EmptyState
+          title="No connections yet"
+          description="Add one first, then its command appears here."
+          action={
+            <Button variant="outline" size="sm" onClick={() => navigate('/connections')}>
+              Go to Connections
+            </Button>
+          }
+        />
       )}
 
-      {!loading && connections.length > 0 && (
+      {request.status === 'ready' && request.data.length > 0 && (
         <div className="flex flex-col gap-3">
-          {connections.map((conn) => {
+          {request.data.map((conn) => {
             const snippet = connectionSnippet(conn)
             return (
               <div key={conn.name} className="rounded-lg border border-border overflow-hidden">

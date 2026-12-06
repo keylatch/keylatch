@@ -3,7 +3,10 @@
 // this manifest rather than hardcoding their own copy of the scope table.
 package manifest
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // Status is the support level for one manifest entry.
 type Status string
@@ -65,56 +68,44 @@ type Manifest struct {
 
 // Current returns the support manifest of this build.
 func Current() Manifest {
-	return Manifest{
-		Entries: []Entry{
-			// Managers — backend registry IDs; tiers follow the backend support policy.
-			{ID: "bw", Category: CategoryManager, Status: Supported, Note: "Bitwarden CLI, including Vaultwarden servers"},
-			{ID: "op", Category: CategoryManager, Status: Supported, Note: "1Password CLI"},
-			{ID: "file", Category: CategoryManager, Status: Unavailable, Note: "Keylatch own encrypted store, not a password manager: a test fixture and an opt-in for existing installs; recovery, integrity and migration are unproven", OptIn: true},
-			{ID: "vault", Category: CategoryManager, Status: Community, Note: "HashiCorp Vault KV; no live suite yet", OptIn: true},
-			{ID: "aws-sm", Category: CategoryManager, Status: Community, Note: "AWS Secrets Manager; no live suite yet", OptIn: true},
-			{ID: "gcp-sm", Category: CategoryManager, Status: Community, Note: "Google Cloud Secret Manager; no live suite", OptIn: true},
-			{ID: "azure-kv", Category: CategoryManager, Status: Community, Note: "Azure Key Vault; no live suite", OptIn: true},
-			{ID: "doppler", Category: CategoryManager, Status: Community, Note: "Doppler; no live suite", OptIn: true},
-			{ID: "infisical", Category: CategoryManager, Status: Community, Note: "Infisical; no live suite", OptIn: true},
-			{ID: "op-connect", Category: CategoryManager, Status: Community, Note: "1Password Connect server; no live suite"},
-			{ID: "bws", Category: CategoryManager, Status: Community, Note: "Bitwarden Secrets Manager, read-only, machine-account token held by Keylatch; no live suite", OptIn: true},
-			{ID: "sops", Category: CategoryManager, Status: Community, Note: "SOPS files encrypted to age, read-only, decrypted in memory by the daemon", OptIn: true},
-			{ID: "keychain", Category: CategoryManager, Status: Deprecated, Note: "macOS Keychain secrets; the Keychain stays as a key store, not as a backend"},
-			{ID: "keeper", Category: CategoryManager, Status: Deprecated, Note: "vendor CLI sessions are directly callable by an agent, so it cannot be brokered"},
-			{ID: "lastpass", Category: CategoryManager, Status: Deprecated, Note: "vendor CLI sessions are directly callable by an agent, so it cannot be brokered", OptIn: true},
-			{ID: "proton-pass", Category: CategoryManager, Status: Deprecated, Note: "vendor CLI sessions are directly callable by an agent, so it cannot be brokered"},
+	entries := []Entry{
+		// Managers — backend registry IDs; support follows the backend support policy.
+		{ID: "bw", Category: CategoryManager, Status: Supported, Note: "Bitwarden CLI, including Vaultwarden servers"},
+		{ID: "op", Category: CategoryManager, Status: Supported, Note: "1Password CLI"},
+		{ID: "vault", Category: CategoryManager, Status: Supported, Note: "HashiCorp Vault KV v1 and v2, token or AppRole; live suite against a Vault dev server in CI; Vault SDK environment variables are ignored"},
+		{ID: "aws-sm", Category: CategoryManager, Status: Supported, Note: "AWS Secrets Manager; static key pair, or the SDK chain only with ambient_credentials; live suite against moto in CI"},
+		{ID: "sops", Category: CategoryManager, Status: Supported, Note: "SOPS files encrypted to age, read-only, decrypted in memory by the daemon; live suite against files written by the sops tool in CI"},
+		{ID: "keychain", Category: CategoryManager, Status: Supported, Note: "this computer's OS keychain (macOS Keychain, Secret Service, Windows Credential Manager); no sync or recovery; Windows values up to 2560 bytes; macOS needs a cgo build"},
+		{ID: "file", Category: CategoryManager, Status: Preview, Note: "not recommended: keylatch holds the secrets"},
 
-			// Runtimes — internal/runtime, internal/runner driver mode names.
-			{ID: "gateway_typed", Category: CategoryRuntime, Status: Supported, Note: "typed gateway actions; certified provider contract"},
-			{ID: "gateway_sdk", Category: CategoryRuntime, Status: Supported, Note: "certified provider SDK routes only"},
-			{ID: "placeholder", Category: CategoryRuntime, Status: Supported, Note: "tier D3 placeholder substitution; Linux only, proven by the containment tests"},
-			{ID: "contained", Category: CategoryRuntime, Status: Supported, Note: "tier D5 raw value in the Keylatch sandbox: user, mount, PID and network namespaces, Landlock, seccomp, cgroup v2 and proxy-only egress; Linux only, proven by the containment tests"},
-			{ID: "adapter", Category: CategoryRuntime, Status: Supported, Note: "tier D4 Postgres, MySQL (caching_sha2_password), and Redis/Valkey authenticate upstream over TLS; npm, PyPI and Cargo use host-bound D3 registry slots"},
-			{ID: "gateway_proxy", Category: CategoryRuntime, Status: Unavailable, Note: "excluded pending redirect, authority and credential-boundary fixes"},
-			{ID: "minted", Category: CategoryRuntime, Status: Supported, Note: "scoped credentials for one command: GitHub App tokens and Vault leases are revoked on exit; AWS STS, GCP, Azure and OAuth tokens expire at their policy-bounded lifetime; GCP/Azure SDK metadata endpoints are session-bound and audited; provider issuance verified with stub servers, live-cloud proof outstanding"},
+		// Runtimes — internal/runtime, internal/runner driver mode names.
+		{ID: "gateway", Category: CategoryRuntime, Status: Supported, Note: "the child holds a gateway session token; typed gateway actions and, where a provider template declares them, SDK routes reached through the SDK base URL; certified provider contract"},
+		{ID: "placeholder", Category: CategoryRuntime, Status: Supported, Note: "placeholder substitution toward the connection's own hosts, including HTTPS_PROXY for git and gh with minted installation tokens under gateway up --proxy-listen, and minted credentials for GitHub App, GCP, Azure and OAuth refresh connections (the command holds a placeholder; run sessions last as long as the run on a renewed lease) (redirects returned to the caller, authority and port pinned to the tunnel, resolved-address egress guard, echoed tokens masked); Supported on every platform: the escape suites prove on each that the child holds only placeholders and that nothing it sends directly carries the credential; only Linux also puts the child in a sandbox, so on macOS and Windows it can reach the network directly, holding no credential"},
+		{ID: "contained", Category: CategoryRuntime, Status: Supported, Note: "the real value in the Keylatch sandbox: user, mount, PID and network namespaces, Landlock, seccomp, cgroup v2 and proxy-only egress on Linux, a Seatbelt profile on macOS, an AppContainer in a job object on Windows; Supported on all three, proven by the escape suites on each: closed exfiltration routes, egress only to bound hosts, filesystem and process isolation, runs ended with their processes; no terminal runs on macOS and Windows; under the system broker the sandbox is started as the calling user on all three, by a sandbox helper (root on Linux and macOS, a SYSTEM service on Windows), proven by the broker suite on each"},
+		{ID: "adapter", Category: CategoryRuntime, Status: Supported, Note: "Postgres, MySQL (caching_sha2_password), and Redis/Valkey authenticate upstream over TLS; git and Docker credential helpers"},
+		{ID: "minted", Category: CategoryRuntime, Status: Unavailable, Note: "not served on its own, and --runtime minted is refused: minted credentials are delivered through placeholder sessions, where keylatchd mints and renews the token and the command holds a placeholder (GitHub App, GCP, Azure and OAuth refresh); AWS and HashiCorp Vault are unavailable, because their requests are signed or used over non-HTTP protocols inside the command; issuance verified with stand-in servers, not verified against live cloud services"},
 
-			// Platforms.
-			{ID: "linux", Category: CategoryPlatform, Status: Supported, Note: "Linux broker plus isolated agent environment"},
-			{ID: "macos", Category: CategoryPlatform, Status: Preview, Note: "in-user mode only; no broker daemon yet"},
-			{ID: "windows", Category: CategoryPlatform, Status: Preview, Note: "in-user mode only; no broker daemon yet"},
-			{ID: "tauri_desktop", Category: CategoryPlatform, Status: Unavailable, Note: "packaged desktop excluded"},
+		// Platforms.
+		{ID: "linux", Category: CategoryPlatform, Status: Supported, Note: "Linux broker plus isolated agent environment; contained runs through the broker as the calling user, by a sandbox helper that holds no key"},
+		{ID: "macos", Category: CategoryPlatform, Status: Supported, Note: "LaunchDaemon broker, proven by the broker suite: install, adopt, presence-gated operations, launched-agent and service identification, service credentials; contained (Seatbelt, started as the calling user by a root sandbox helper) and placeholder runtimes proven by the escape suite and the broker suite; CI grants presence with a test-only build, so the authorization dialog itself is answered by a person, not by the suite"},
+		{ID: "windows", Category: CategoryPlatform, Status: Supported, Note: "service broker, proven by the broker suite: install, adopt, launched-agent and service identification, service credentials; the credential path behind presence, from the SYSTEM prompt helper to the service's password check against the requester's account (another account's password is refused), proven with a CI-only presence answer, so the secure-desktop prompt itself is answered by a person, not by the suite; contained (AppContainer and job object, started with the calling user's token by a SYSTEM sandbox helper) and placeholder runtimes proven by the escape suite and the broker suite"},
+		{ID: "tauri_desktop", Category: CategoryPlatform, Status: Preview, Note: "Linux AppImage, deb and rpm are published; macOS and Windows installers are published only when code-signed"},
 
-			// Cross-cutting features — explicit exclusions list.
-			{ID: "mcp_proxy", Category: CategoryFeature, Status: Preview, Note: "bound bearer and OAuth injection for remote MCP servers; local protocol tests, live harness verification pending"},
-			{ID: "mcp_explain", Category: CategoryFeature, Status: Supported, Note: "policy-only run explanation for MCP callers, always evaluated as an agent"},
-			{ID: "agent_sandbox_install", Category: CategoryFeature, Status: Preview, Note: "explicit Claude Code sandbox settings merge; runtime isolation and socket reachability need host verification"},
-			{ID: "admin", Category: CategoryFeature, Status: Unavailable, Note: "team/admin console excluded"},
-			{ID: "team", Category: CategoryFeature, Status: Unavailable, Note: "team policy and delegated identities are not shipped yet"},
-			{ID: "sso", Category: CategoryFeature, Status: Unavailable, Note: "OIDC/SSO excluded"},
-			{ID: "hardware_attestation", Category: CategoryFeature, Status: Unavailable, Note: "hardware attestation/approval claims excluded"},
-			{ID: "approval_inbox", Category: CategoryFeature, Status: Unavailable, Note: "approval inbox/actions/streams excluded; approval-required operations deny honestly"},
-			{ID: "hosted_telemetry", Category: CategoryFeature, Status: Unavailable, Note: "hosted telemetry excluded"},
-			{ID: "receipt_sharing", Category: CategoryFeature, Status: Unavailable, Note: "hosted receipt sharing excluded"},
-			{ID: "community_loading", Category: CategoryFeature, Status: Unavailable, Note: "community template installation/loading excluded"},
-			{ID: "manager_mutation", Category: CategoryFeature, Status: Unavailable, Note: "reconnect changes a local reference only; create/update/delete/rotate on the manager itself is excluded"},
-		},
+		// Cross-cutting features — explicit exclusions list.
+		{ID: "mcp_proxy", Category: CategoryFeature, Status: Preview, Note: "bound bearer and OAuth injection for remote MCP servers; local protocol tests, not verified against live services"},
+		{ID: "mcp_explain", Category: CategoryFeature, Status: Supported, Note: "policy-only run explanation for MCP callers, always evaluated as an agent"},
+		{ID: "agent_sandbox_install", Category: CategoryFeature, Status: Preview, Note: "explicit Claude Code sandbox settings merge; runtime isolation and socket reachability need host verification"},
+		{ID: "admin", Category: CategoryFeature, Status: Unavailable, Note: "team/admin console excluded"},
+		{ID: "team", Category: CategoryFeature, Status: Unavailable, Note: "team policy and delegated identities are excluded"},
+		{ID: "sso", Category: CategoryFeature, Status: Unavailable, Note: "OIDC/SSO excluded"},
+		{ID: "hardware_attestation", Category: CategoryFeature, Status: Unavailable, Note: "hardware attestation claims excluded"},
+		{ID: "approval_inbox", Category: CategoryFeature, Status: Preview, Note: "approvals page in keylatch ui lists and streams pending requests, and approves or denies them at admin scope; not verified against every platform prompt"},
+		{ID: "hosted_telemetry", Category: CategoryFeature, Status: Unavailable, Note: "hosted telemetry excluded"},
+		{ID: "community_loading", Category: CategoryFeature, Status: Unavailable, Note: "community template installation/loading excluded"},
+		{ID: "manager_mutation", Category: CategoryFeature, Status: Unavailable, Note: "reconnect changes a local reference only; create/update/delete/rotate on the manager itself is excluded"},
 	}
+	at := slices.IndexFunc(entries, func(e Entry) bool { return e.ID == "keychain" })
+	return Manifest{Entries: slices.Insert(entries, at, experimentalManagers()...)}
 }
 
 // Lookup returns the entry with the given ID, if present.

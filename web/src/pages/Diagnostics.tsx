@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { fetchDoctorReport } from '../api/doctor'
 import type { DoctorCheck, DoctorResponse } from '../api/doctor'
-import { ApiError } from '../lib/api'
+import { Loading, ErrorState, EmptyState } from '../components/state'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
@@ -12,7 +12,7 @@ function CheckIcon({ ok, warn }: { ok: boolean; warn?: boolean }) {
   if (!ok) {
     return (
       <span
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white text-xs font-bold"
+        className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-red-700 text-white text-xs font-bold"
         aria-label="Failed"
         title="Failed"
       >
@@ -23,7 +23,7 @@ function CheckIcon({ ok, warn }: { ok: boolean; warn?: boolean }) {
   if (warn) {
     return (
       <span
-        className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-white text-xs font-bold"
+        className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-700 text-white text-xs font-bold"
         aria-label="Warning"
         title="Warning"
       >
@@ -33,7 +33,7 @@ function CheckIcon({ ok, warn }: { ok: boolean; warn?: boolean }) {
   }
   return (
     <span
-      className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-500 text-white text-xs font-bold"
+      className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-emerald-700 text-white text-xs font-bold"
       aria-label="OK"
       title="OK"
     >
@@ -102,7 +102,7 @@ function SectionTable({
 export function Diagnostics() {
   const [report, setReport] = useState<DoctorResponse | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ error: unknown } | null>(null)
   const [quietMode, setQuietMode] = useState(false)
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null)
 
@@ -112,7 +112,7 @@ export function Diagnostics() {
 
   const runDiagnostics = useCallback((signal?: AbortSignal) => {
     setLoading(true)
-    setError(null)
+    setFailure(null)
     fetchDoctorReport(signal)
       .then((data) => {
         setReport(data)
@@ -121,11 +121,19 @@ export function Diagnostics() {
       })
       .catch((err: unknown) => {
         if (err instanceof Error && err.name === 'AbortError') return
-        const msg = err instanceof ApiError ? err.message : 'Failed to load diagnostics'
-        setError(msg)
+        // A failed run leaves no report behind: the last report would pass for the current state.
+        setReport(null)
+        setFailure({ error: err })
         setLoading(false)
       })
   }, [])
+
+  const runAgain = () => {
+    controllerRef.current?.abort()
+    const controller = new AbortController()
+    controllerRef.current = controller
+    runDiagnostics(controller.signal)
+  }
 
   // Load on mount.
   useEffect(() => {
@@ -177,12 +185,7 @@ export function Diagnostics() {
             type="button"
             variant="outline"
             disabled={loading}
-            onClick={() => {
-              controllerRef.current?.abort()
-              const controller = new AbortController()
-              controllerRef.current = controller
-              runDiagnostics(controller.signal)
-            }}
+            onClick={runAgain}
             aria-label="Refresh diagnostics"
           >
             {loading ? 'Running…' : 'Refresh'}
@@ -210,20 +213,14 @@ export function Diagnostics() {
         </div>
       )}
 
-      {error && (
-        <p className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800 dark:bg-red-950/30 dark:border-red-800/50 dark:text-red-300" role="alert">
-          {error}
-        </p>
+      {failure && (
+        <ErrorState error={failure.error} what="Could not run the diagnostics" onRetry={runAgain} />
       )}
 
-      {loading && !report && (
-        <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-          Running diagnostics…
-        </p>
-      )}
+      {loading && !report && <Loading label="Running diagnostics" inline />}
 
       {!loading && report && report.checks.length === 0 && (
-        <p className="text-sm text-muted-foreground">No checks returned.</p>
+        <EmptyState title="No checks returned" description="The server ran the report but listed no checks." />
       )}
 
       <div className="space-y-4">

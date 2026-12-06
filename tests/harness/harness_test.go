@@ -177,7 +177,7 @@ func TestFakeAgentProfilesBlockTheDenyCorpus(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
 			w := &world{t: t, home: home, config: filepath.Join(home, ".keylatch")}
-			w.must("agent", "install", id, "--guard")
+			w.must("setup", "agent", id, "--guard")
 			// The corpus is written for a fixed home and binary path; the guard
 			// protects the real ones.
 			swap := strings.NewReplacer("/home/tester", filepath.ToSlash(home), "/usr/local/bin/keylatch", filepath.ToSlash(binaries.keylatch))

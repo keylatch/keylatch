@@ -186,7 +186,7 @@ for mode in jq nojq; do
 	GUARD_PATH_DIR=""
 	[ "$mode" = nojq ] && GUARD_PATH_DIR="$TMP_ROOT/nojq-bin"
 	expect "$mode: regex starting with a slash" claude-code allow '{"tool_name":"Grep","tool_input":{"pattern":"/\\*","path":"/work"}}'
-	expect "$mode: regex with a double slash" claude-code allow '{"tool_name":"Grep","tool_input":{"pattern":"//.*TODO"}}'
+	expect "$mode: regex with a double slash" claude-code allow '{"tool_name":"Grep","tool_input":{"pattern":"//.*needle"}}'
 	expect "$mode: Glob pattern is a path" claude-code deny "$(jq -nc --arg p "$HOME/.ssh/*" '{tool_name:"Glob",tool_input:{pattern:$p}}')"
 done
 GUARD_PATH_DIR=""

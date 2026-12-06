@@ -1,7 +1,7 @@
 provider: aws
 display_name: AWS
 category: cloud
-description: "AWS account access through STS. keylatch run --runtime minted gives the command an endpoint for short-lived, session-policy-limited credentials; the access key stays in Keylatch."
+description: "AWS account access through STS with a session policy. Unavailable: the command signs every AWS request (SigV4) with the secret key itself, so Keylatch cannot keep the key out of the command."
 docs_url: https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html
 docs:
   credentials_url: https://console.aws.amazon.com/iam/home#/security_credentials
@@ -24,11 +24,11 @@ storage_path_tpl: "{{.Namespace}}/cloud/aws/{{.Account}}"
 trust_level: 2
 
 runtime_support:
-  preferred: minted
-  supported:
-    - minted
-  runtime_reason: "The command receives the address of a loopback endpoint and a token that opens only it. The endpoint serves STS credentials limited by the session policy in the connection's mint.aws policy; the access key never reaches the command."
+  preferred: placeholder
+  runtime_reason: "Unavailable. The command signs every AWS request (SigV4) with the secret key itself, so a placeholder key would produce an invalid signature and Keylatch cannot keep the key out of the command."
   gateway_supported: false
+
+unavailable: "the command signs every AWS request (SigV4) with the secret key itself, so Keylatch cannot keep the key out of the command."
 
 minted_fields:
   - container_credentials_uri

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -18,6 +19,9 @@ type ChainReport struct {
 	Verified       int
 	FirstBadLine   int // 1-based; 0 means no bad lines found
 	FirstBadReason string
+	// PrunedThrough is the sequence number of the last line a prune removed
+	// before the first line of the log; 0 when the log starts at seq 1.
+	PrunedThrough int64
 }
 
 // VerifyChain verifies the HMAC chain integrity of the audit log at path.
@@ -29,19 +33,22 @@ type ChainReport struct {
 // salt is the chain seed (see ChainSeed) the log was written with. olderDEKs
 // open events sealed before the DEK changed.
 func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte) (ChainReport, error) {
-	chainMACKey := DeriveChainMACKey(salt)
-
 	f, err := os.Open(path)
 	if err != nil {
 		return ChainReport{}, fmt.Errorf("audit: open log: %w", err)
 	}
 	defer f.Close() //nolint:errcheck // defer close, error non-actionable after file is opened for reading
+	return verifyChain(f, path, salt, auditDEK, olderDEKs)
+}
 
+// verifyChain is VerifyChain over r, the contents of the log at path.
+func verifyChain(r io.Reader, path string, salt []byte, auditDEK []byte, olderDEKs [][]byte) (ChainReport, error) {
+	chainMACKey := DeriveChainMACKey(salt)
 	report := ChainReport{}
 	var prevComputedHMAC string
 	var prevSeq int64
 
-	scanner := newLineScanner(f)
+	scanner := newLineScanner(r)
 	lineNum := 0
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -85,18 +92,10 @@ func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte)
 		// Sequence and chain HMAC validation.
 		var lineBad bool
 		if lineNum == 1 {
-			if hdr.Seq != 1 {
+			if reason := checkFirstLine(path, chainMACKey, hdr, &report); reason != "" {
 				if report.FirstBadLine == 0 {
 					report.FirstBadLine = lineNum
-					report.FirstBadReason = fmt.Sprintf("first line seq=%d, want 1", hdr.Seq)
-				}
-				lineBad = true
-			}
-			expectedPrev := strings.Repeat("0", 32)
-			if !lineBad && hdr.PrevHMAC != expectedPrev {
-				if report.FirstBadLine == 0 {
-					report.FirstBadLine = lineNum
-					report.FirstBadReason = "first line prev_hmac must be 32 zeros"
+					report.FirstBadReason = reason
 				}
 				lineBad = true
 			}
@@ -147,8 +146,39 @@ func VerifyChain(path string, salt []byte, auditDEK []byte, olderDEKs ...[]byte)
 		prevComputedHMAC = audithmac.Of(chainMACKey, lineBytes)
 		prevSeq = hdr.Seq
 	}
+	if err := scanner.Err(); err != nil {
+		return ChainReport{}, fmt.Errorf("audit: read log: %w", err)
+	}
 
 	return report, nil
+}
+
+// checkFirstLine validates the first line of a log: seq 1 with a zero prev_hmac,
+// or a later seq that a prune checkpoint beside the log vouches for (see
+// Checkpoint). It returns the reason the line is bad, or "".
+func checkFirstLine(path string, macKey []byte, hdr chainHeader, report *ChainReport) string {
+	if hdr.Seq == 1 {
+		if hdr.PrevHMAC != strings.Repeat("0", 32) {
+			return "first line prev_hmac must be 32 zeros"
+		}
+		return ""
+	}
+	if hdr.Seq < 1 {
+		return fmt.Sprintf("first line seq=%d, want 1", hdr.Seq)
+	}
+	cp, err := ReadCheckpoint(path)
+	if err != nil {
+		return fmt.Sprintf("first line seq=%d, want 1: %v", hdr.Seq, err)
+	}
+	if cp == nil {
+		return fmt.Sprintf("first line seq=%d, want 1", hdr.Seq)
+	}
+	through, err := cp.Resolve(macKey, hdr.Seq, hdr.PrevHMAC)
+	if err != nil {
+		return err.Error()
+	}
+	report.PrunedThrough = through
+	return ""
 }
 
 // openSealed decrypts an event body with the current DEK or a read key.

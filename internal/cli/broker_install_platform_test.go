@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,9 +24,21 @@ func (userHost) ServiceExists(string) (bool, error) { return false, nil }
 func (userHost) CreateService(brokerd.ServiceSpec) error {
 	return nil
 }
-func (userHost) StartService(string) error         { return nil }
-func (userHost) RootStore(string) keys.RootStore   { return keys.SealedFile{} }
-func (userHost) ResolveSID(string) (string, error) { return "", errors.New("none") }
+func (userHost) StartService(string) error                      { return nil }
+func (userHost) SetServiceAccess(string, string) error          { return nil }
+func (userHost) RootStore(string) keys.RootStore                { return keys.SealedFile{} }
+func (userHost) ResolveSID(string) (string, error)              { return "", errors.New("none") }
+func (userHost) Executable() (string, error)                    { return "", errors.New("none") }
+func (userHost) ProgramDir() (string, error)                    { return "", errors.New("none") }
+func (userHost) SecureProgramFile(*os.File) error               { return nil }
+func (userHost) SecureProgramDir(string) error                  { return nil }
+func (userHost) ServiceImage(string) (string, error)            { return "", nil }
+func (userHost) SetServiceImage(string, string, []string) error { return nil }
+func (userHost) CheckTrusted(string) error                      { return nil }
+func (userHost) StopService(string) error                       { return nil }
+func (userHost) GiveToAdministrators(string) error              { return nil }
+func (userHost) RegisterEventSource(string) error               { return nil }
+func (userHost) RemoveEventSource(string) (bool, error)         { return false, nil }
 
 func withUserHost(t *testing.T) {
 	t.Helper()
@@ -79,29 +90,8 @@ func TestEnrollPresenceCommandRefusals(t *testing.T) {
 	}
 }
 
-func TestMacEnrollmentRefusals(t *testing.T) {
-	if _, err := enrollMac(context.Background(), "no-such-user-keylatch", ""); err == nil {
-		t.Fatal("an unknown user enrolled")
-	}
-	if err := ownByBroker(filepath.Join(t.TempDir(), "x")); err == nil {
-		t.Skip("this host has a broker account")
-	}
-	prev := brokerEuid
-	brokerEuid = func() int { return 1000 }
-	defer func() { brokerEuid = prev }()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows user ids are SIDs; the macOS enrollment path does not run there")
-	}
-	u, err := user.Current()
-	if err != nil {
-		t.Skip(err)
-	}
-	self := u.Username
-	key := filepath.Join(t.TempDir(), "k.pem")
-	if err := os.WriteFile(key, []byte("pem"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := enrollMac(context.Background(), self, key); !errors.Is(err, brokerd.ErrNotRoot) {
-		t.Fatalf("not root = %v", err)
+func TestMacNeedsNoEnrollment(t *testing.T) {
+	if _, err := enrollMac(context.Background(), "alice", ""); err == nil || !strings.Contains(err.Error(), "nothing to enroll") {
+		t.Fatalf("macOS enrollment = %v", err)
 	}
 }

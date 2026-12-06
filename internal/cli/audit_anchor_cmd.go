@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/audit/salt"
+	"github.com/keylatch/keylatch/internal/brokerapi"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/paths"
@@ -29,60 +31,36 @@ func auditKeysForRead(command string) (*auditKeys, error) {
 	return keys, nil
 }
 
-func newAuditHeadCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "head",
-		Short: "Print the sequence number, hash and key id of the audit log's last entry",
-		Long: `Print the head of the audit log: the sequence number and chain hash of its
-last entry, when it was written and which chain key produced the hash. Keep the
-output (for example in a ticket or another machine) and pass it to
-'keylatch audit verify --anchor' later to detect entries removed from the end.`,
-		Args: cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			if brokerInstalled(llmcontext.DefaultLookup) {
-				return brokerAuditHead(c, llmcontext.DefaultLookup)
-			}
-			keys, err := auditKeysForRead("audit head")
-			if err != nil {
-				return err
-			}
-			defer keys.zero()
-			head, err := audit.ReadHead(paths.Audit(os.Getenv), keys.seed)
-			if err != nil {
-				return fmt.Errorf("audit head: %w", err)
-			}
-			if asJSON, _ := c.Flags().GetBool("json"); asJSON {
-				return json.NewEncoder(c.OutOrStdout()).Encode(head)
-			}
-			fmt.Fprintf(c.OutOrStdout(), "seq: %d\nhash: %s\ntime: %s\nkey_id: %s\n", head.Seq, head.Hash, head.Time.Format(time.RFC3339), head.KeyID)
-			return nil
-		},
-	}
-	cmd.Flags().Bool("json", false, "output {seq, hash, time, key_id} as JSON")
-	return cmd
-}
-
 func newAuditVerifyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Verify the audit chain, and optionally that an anchor appears in it",
 		Long: `Verify the HMAC chain of the audit log. With --anchor <file>, also check that the
-sequence number and hash recorded by 'keylatch audit head --json' appear in the
-log: a log truncated after the anchor was taken fails.`,
+sequence number and hash recorded by 'keylatch audit tail --json' appear in the
+log: a log truncated after the anchor was taken fails.
+
+A log shortened by 'audit export --prune' starts after a prune checkpoint kept
+beside it (audit.log.pruned); verify reports the sequence number the prune
+reached. A log that starts after seq 1 without a matching checkpoint fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if brokerStoreActive(llmcontext.DefaultLookup) {
+				return runBrokerVerify(c)
+			}
 			keys, err := auditKeysForRead("audit verify")
 			if err != nil {
 				return err
 			}
 			defer keys.zero()
 			auditPath := paths.Audit(os.Getenv)
-
 			report, err := audit.VerifyChain(auditPath, keys.seed, nil)
 			if err != nil {
 				return fmt.Errorf("audit verify: %w", err)
 			}
 			result := map[string]any{"total_lines": report.TotalLines, "verified": report.Verified, "chain_ok": report.FirstBadLine == 0}
+			if report.PrunedThrough > 0 {
+				result["starts_after_prune_seq"] = report.PrunedThrough
+			}
 			var failure error
 			if report.FirstBadLine > 0 {
 				result["first_bad_line"], result["reason"] = report.FirstBadLine, report.FirstBadReason
@@ -106,6 +84,9 @@ log: a log truncated after the anchor was taken fails.`,
 			} else {
 				w := c.OutOrStdout()
 				fmt.Fprintf(w, "total_lines: %d\nverified: %d\n", report.TotalLines, report.Verified)
+				if report.PrunedThrough > 0 {
+					fmt.Fprintf(w, "starts_after_prune: seq %d\n", report.PrunedThrough)
+				}
 				if failure == nil {
 					fmt.Fprintln(w, "chain_ok: true")
 				}
@@ -116,7 +97,7 @@ log: a log truncated after the anchor was taken fails.`,
 			return failure
 		},
 	}
-	cmd.Flags().String("anchor", "", "file holding the output of 'audit head --json' to check against the log")
+	cmd.Flags().String("anchor", "", "file holding the output of 'audit tail --json' to check against the log")
 	cmd.Flags().Bool("json", false, "output the result as JSON")
 	return cmd
 }
@@ -134,6 +115,26 @@ func readAnchorFile(path string) (audit.Head, error) {
 		return audit.Head{}, errors.New("anchor names no entry")
 	}
 	return h, nil
+}
+
+// exportFromBroker collects the caller's own events in the range from the
+// broker. The broker answers with the newest events, up to its limit for one
+// request; a range that holds more is cut and the caller is told.
+func exportFromBroker(stderr io.Writer, opts audit.ExportOpts) ([]audit.ExportedEvent, error) {
+	events, truncated, err := brokerAuditEvents(brokerapi.MaxAuditEvents, opts.Since)
+	if err != nil {
+		return nil, err
+	}
+	if truncated || len(events) == brokerapi.MaxAuditEvents {
+		fmt.Fprintf(stderr, "audit export: the broker returns at most the newest %d events of a range; narrow --since to see earlier ones\n", brokerapi.MaxAuditEvents)
+	}
+	var out []audit.ExportedEvent
+	for _, e := range events {
+		if opts.Until.IsZero() || !e.Timestamp.After(opts.Until) {
+			out = append(out, audit.ExportedEvent{Event: e})
+		}
+	}
+	return out, nil
 }
 
 func newAuditExportCmd() *cobra.Command {
@@ -166,14 +167,21 @@ first and nothing is written when it fails. Blocked in LLM sessions.`,
 				*dst = t
 			}
 
-			keys, err := auditKeysForRead("audit export")
-			if err != nil {
-				return err
-			}
-			defer keys.zero()
-			events, err := audit.Export(paths.Audit(os.Getenv), keys.seed, keys.dek, keys.older, opts)
-			if err != nil {
-				return fmt.Errorf("audit export: %w", err)
+			var events []audit.ExportedEvent
+			var err error
+			if brokerStoreActive(llmcontext.DefaultLookup) {
+				if events, err = exportFromBroker(c.ErrOrStderr(), opts); err != nil {
+					return err
+				}
+			} else {
+				keys, err := auditKeysForRead("audit export")
+				if err != nil {
+					return err
+				}
+				defer keys.zero()
+				if events, err = audit.Export(paths.Audit(os.Getenv), keys.seed, keys.dek, keys.older, opts); err != nil {
+					return fmt.Errorf("audit export: %w", err)
+				}
 			}
 
 			out := c.OutOrStdout()

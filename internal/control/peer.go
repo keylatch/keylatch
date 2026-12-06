@@ -9,11 +9,16 @@ type Peer struct {
 	// Cgroup is the peer's control group path. Only a broker that pinned the
 	// process sets it.
 	Cgroup string
+	// PIDVersion is the audit token's PID version, which changes when the PID is
+	// reused; zero where the platform has none.
+	PIDVersion uint32
 	// Start is the process start time in clock ticks since boot, set with
 	// Cgroup.
 	Start string
 	// SID is the account SID of the peer's token, set by the Windows broker.
 	SID string
+	// Session is the peer's logon session id, set by the Windows control server.
+	Session uint32
 	// Exe is the peer's executable path when the broker could read it.
 	Exe string
 	// Code is the peer's code identity: the signing identifier and team the

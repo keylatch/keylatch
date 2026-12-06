@@ -22,19 +22,19 @@ describe('RuntimeChooser', () => {
   })
 
   it('renders only supported modes when provided', () => {
-    const modes: RuntimeMode[] = ['gateway_typed']
+    const modes: RuntimeMode[] = ['gateway']
     render(<RuntimeChooser supportedModes={modes} />)
     const buttons = screen.getAllByRole('radio')
     expect(buttons).toHaveLength(1)
-    expect(buttons[0].textContent).toContain('typed')
+    expect(buttons[0].textContent).toContain('Gateway')
   })
 
   it('absent modes are not rendered (not just hidden)', () => {
-    const modes: RuntimeMode[] = ['gateway_typed']
+    const modes: RuntimeMode[] = ['gateway']
     render(<RuntimeChooser supportedModes={modes} />)
-    // "absent" mode should not be in DOM
+    // unsupported modes should not be in the DOM
     const allText = document.body.innerHTML
-    expect(allText).not.toContain('Absent')
+    expect(allText).not.toContain('Contained')
   })
 
   it('calls onChange when option clicked', async () => {
@@ -47,16 +47,16 @@ describe('RuntimeChooser', () => {
   })
 
   it('marks selected option as checked', () => {
-    render(<RuntimeChooser value="gateway_typed" />)
-    const selected = screen.getByRole('radio', { name: /gateway.*typed/i })
+    render(<RuntimeChooser value="gateway" />)
+    const selected = screen.getByRole('radio', { name: /^gateway/i })
     expect(selected).toHaveAttribute('aria-checked', 'true')
   })
 
   it('other options are not checked', () => {
-    render(<RuntimeChooser value="gateway_typed" />)
+    render(<RuntimeChooser value="gateway" />)
     const radios = screen.getAllByRole('radio')
     for (const radio of radios) {
-      if (radio.textContent?.includes('typed')) {
+      if (radio.textContent?.startsWith('Gateway')) {
         expect(radio).toHaveAttribute('aria-checked', 'true')
       } else {
         expect(radio).toHaveAttribute('aria-checked', 'false')

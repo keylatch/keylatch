@@ -90,12 +90,21 @@ func bkAWSEnv(t *testing.T, endpoint string) {
 		t.Setenv(k, "")
 		require.NoError(t, os.Unsetenv(k))
 	}
-	t.Setenv("AWS_ENDPOINT_URL_SECRETS_MANAGER", endpoint)
+	// A planted endpoint variable must be ignored; tests pass Options.Endpoint.
+	t.Setenv("AWS_ENDPOINT_URL_SECRETS_MANAGER", "http://127.0.0.1:1")
+	t.Setenv("AWS_ENDPOINT_URL", "http://127.0.0.1:1")
 	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	bkAWSEndpoint = endpoint
 }
+
+// bkAWSEndpoint is the fake server the current test talks to.
+var bkAWSEndpoint string
 
 func bkAWSFactoryOpen(t *testing.T, settings map[string]any) (backend.Backend, error) {
 	t.Helper()
+	if _, ok := settings["endpoint"]; !ok {
+		settings["endpoint"] = bkAWSEndpoint
+	}
 	f, ok := backend.Default.Get("aws-sm")
 	require.True(t, ok)
 	return f(context.Background(), backend.BackendConfig{Name: "aws-sm", Settings: settings})
@@ -112,7 +121,7 @@ func TestAWSRealClient_GetAndNotFoundMapping(t *testing.T) {
 	bkAWSEnv(t, ts.URL)
 
 	ak, sk := bkAWSCreds()
-	b, err := awssm.Open(context.Background(), awssm.Options{Region: "eu-west-1", AccessKey: ak, SecretKey: sk})
+	b, err := awssm.Open(context.Background(), awssm.Options{Region: "eu-west-1", AccessKey: ak, SecretKey: sk, Endpoint: ts.URL})
 	require.NoError(t, err)
 	assert.Equal(t, "aws-sm:eu-west-1", b.ID())
 
@@ -136,7 +145,7 @@ func TestAWSRealClient_ServiceErrorsAreWrapped(t *testing.T) {
 	bkAWSEnv(t, ts.URL)
 
 	ak, sk := bkAWSCreds()
-	b, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1", AccessKey: ak, SecretKey: sk})
+	b, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1", AccessKey: ak, SecretKey: sk, Endpoint: ts.URL})
 	require.NoError(t, err)
 
 	_, _, err = b.Get(context.Background(), "x")
@@ -197,7 +206,32 @@ func TestAWSOpen_LoadConfigFailure(t *testing.T) {
 	bkAWSEnv(t, "http://127.0.0.1:1")
 	t.Setenv("AWS_PROFILE", "profile-that-does-not-exist")
 
-	_, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1"})
+	_, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1", Ambient: true})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "aws-sm backend: load config")
+}
+
+func TestAWSOpen_RefusesWithoutConfiguredCredentials(t *testing.T) {
+	bkAWSEnv(t, "http://127.0.0.1:1")
+	_, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1"})
+	require.ErrorIs(t, err, awssm.ErrNoCredentials)
+}
+
+func TestAWSOpen_StaticKeysIgnoreProfiles(t *testing.T) {
+	bkAWSEnv(t, "")
+	// A profile that would fail to load proves shared config is not read
+	// when a key pair is configured.
+	t.Setenv("AWS_PROFILE", "profile-that-does-not-exist")
+	ak, sk := bkAWSCreds()
+	_, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1", AccessKey: ak, SecretKey: sk})
+	require.NoError(t, err)
+}
+
+func TestAWSOpen_EndpointMustBeSecure(t *testing.T) {
+	bkAWSEnv(t, "")
+	ak, sk := bkAWSCreds()
+	_, err := awssm.Open(context.Background(), awssm.Options{Region: "us-east-1", AccessKey: ak, SecretKey: sk, Endpoint: "http://sm.example.com"})
+	require.ErrorIs(t, err, backend.ErrInsecureEndpoint)
+	_, err = awssm.Open(context.Background(), awssm.Options{Region: "us-east-1", AccessKey: ak, SecretKey: sk, Endpoint: "http://localhost:4566"})
+	require.NoError(t, err)
 }

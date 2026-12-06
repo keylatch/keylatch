@@ -1,15 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "keylatch-default",
-  "description": "Keylatch default capabilities — minimal allow-list per S14-8",
+  "description": "Keylatch default capabilities - minimal allow-list for the local app window",
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "shell:allow-open",
     "notification:default",
-    "deep-link:default",
     "log:default",
-    "process:allow-restart",
-    "process:allow-exit"
+    "process:allow-exit",
+    "allow-sidecar-status",
+    "allow-sidecar-retry"
   ]
 }

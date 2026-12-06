@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -64,10 +63,9 @@ func TestRunDryRunPerRuntime(t *testing.T) {
 		runtime string
 		want    []string
 	}{
-		{"gateway_typed", []string{"KEYLATCH_GATEWAY_URL=<resolved: http://127.0.0.1:9911>", "KEYLATCH_GATEWAY_TOKEN=<would-be-issued scope:openrouter.*, ttl:1h>", "KEYLATCH_RUNTIME=gateway_typed"}},
-		{"gateway_sdk", []string{"KEYLATCH_RUNTIME=gateway_sdk"}},
+		{"gateway", []string{"KEYLATCH_GATEWAY_URL=<resolved: http://127.0.0.1:9911>", "KEYLATCH_GATEWAY_TOKEN=<would-be-issued scope:openrouter.*, ttl:1h>", "KEYLATCH_RUNTIME=gateway"}},
 		{"minted", []string{"=<would-be-minted scoped token>", "KEYLATCH_RUNTIME=minted"}},
-		{"gateway_proxy", []string{"KEYLATCH_GATEWAY_TOKEN=<would-be-issued scope:openrouter.*, ttl:1h>", "KEYLATCH_RUNTIME=gateway_proxy"}},
+		{"placeholder", []string{"KEYLATCH_RUNTIME=placeholder"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.runtime, func(t *testing.T) {
@@ -88,10 +86,6 @@ func TestRunDryRunPerRuntime(t *testing.T) {
 			assert.NotContains(t, joined, secret)
 		})
 	}
-
-	w := caDryRunJSON(t, "openrouter", "--runtime", "minted", "--approval-jwt", "x.y.z", "--", "env")
-	assert.NotContains(t, strings.Join(w.Plan.EnvAdded, "\n"), secret)
-	assert.True(t, w.Plan.Policy.ApprovalRequired)
 }
 
 func TestRunDryRunHumanReadable(t *testing.T) {
@@ -101,7 +95,7 @@ func TestRunDryRunHumanReadable(t *testing.T) {
 	out, _, err := caRun(t, nil, "run", "openrouter", "--dry-run", "--", "echo", "hi")
 	require.NoError(t, err)
 	for _, want := range []string{
-		"[dry-run] runtime:    gateway_sdk",
+		"[dry-run] runtime:    gateway",
 		"[dry-run] provider:   openrouter",
 		"[dry-run] connection: openrouter",
 		"[dry-run] env_added:",
@@ -141,7 +135,7 @@ func TestRunDryRunMintedShowsPlaceholder(t *testing.T) {
 	c := &cobra.Command{}
 	var out bytes.Buffer
 	c.SetOut(&out)
-	runDryRun(c, "openrouter", []string{"ls"}, runtime.RuntimeMinted, "", "", false)
+	runDryRun(c, "openrouter", []string{"ls"}, runtime.RuntimeMinted, "", false)
 	assert.Contains(t, out.String(), "OPENROUTER_API_KEY=<would-be-minted scoped token>")
 	assert.Contains(t, out.String(), "[dry-run] argv:       ls")
 }
@@ -202,7 +196,7 @@ func TestLoadConnectionBackend(t *testing.T) {
 	assert.ErrorIs(t, err, backend.ErrBootstrapRequired)
 
 	caNewVault(t, envelope.XChaCha20Poly1305)
-	caRegister(t, "ca-nocat", "", registry.RuntimeGatewayTyped, registry.RuntimeGatewayTyped)
+	caRegister(t, "ca-nocat", "", registry.RuntimeGateway, registry.RuntimeGateway)
 	b, tmpl, storagePath, err := loadConnectionBackend(ctx, "ca-nocat")
 	require.NoError(t, err)
 	assert.Equal(t, "ca-nocat", tmpl.Provider)
@@ -218,9 +212,9 @@ func TestLoadConnectionBackend(t *testing.T) {
 func TestUsableReasonPerSession(t *testing.T) {
 	caNewEnv(t)
 	caInitRegistry(t)
-	caRegister(t, "ca-sandboxed", "ai", "", "direct_classic_sandboxed")
+	caRegister(t, "ca-sandboxed", "ai", "", "unlisted_mode")
 	caRegister(t, "ca-unsupported", "ai", "")
-	caRegister(t, "ca-proxy", "ai", registry.RuntimeGatewayProxy, "direct_classic_sandboxed", registry.RuntimeGatewayProxy)
+	caRegister(t, "ca-proxy", "ai", registry.RuntimePlaceholder, "unlisted_mode", registry.RuntimePlaceholder)
 
 	tests := []struct {
 		provider   string
@@ -240,134 +234,6 @@ func TestUsableReasonPerSession(t *testing.T) {
 		assert.Equal(t, tc.usable, u, tc.provider)
 		assert.Equal(t, tc.wantReason, r, tc.provider)
 	}
-}
-
-func TestRuntimeDoctorReport(t *testing.T) {
-	f := caNewEnv(t)
-	caInitRegistry(t)
-	caRegister(t, "ca-all", "ai", registry.RuntimeGatewayTyped,
-		registry.RuntimeGatewayTyped, registry.RuntimeGatewaySDK, registry.RuntimeMinted, registry.RuntimeGatewayProxy)
-	caRegister(t, "ca-minted", "ai", registry.RuntimeMinted, registry.RuntimeMinted)
-
-	byMode := func(r runtimeDoctorReport) map[string]runtimeModeStatus {
-		m := map[string]runtimeModeStatus{}
-		for _, status := range r.Modes {
-			m[status.Mode] = status
-		}
-		return m
-	}
-	r := byMode(buildRuntimeDoctorReport(os.Getenv, "ca-all"))
-	assert.False(t, r["gateway_typed"].Available)
-	assert.Equal(t, "gateway not running: run 'keylatch gateway up'", r["gateway_typed"].Reason)
-	assert.True(t, r["minted"].Available)
-	assert.Equal(t, "supported", r["minted"].Reason)
-
-	gwDir := filepath.Join(f.root, "gateway")
-	require.NoError(t, os.MkdirAll(gwDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(gwDir, "gateway.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600))
-	r = byMode(buildRuntimeDoctorReport(os.Getenv, "ca-all"))
-	assert.True(t, r["gateway_typed"].Available)
-	assert.Equal(t, "gateway running (preferred mode)", r["gateway_typed"].Reason)
-	assert.Equal(t, "gateway running", r["gateway_sdk"].Reason)
-
-	r = byMode(buildRuntimeDoctorReport(os.Getenv, "ca-minted"))
-	assert.Equal(t, "preferred mode — mint strategy available", r["minted"].Reason)
-	assert.Equal(t, "not in ca-minted runtime_support", r["gateway_typed"].Reason)
-	assert.Empty(t, buildRuntimeDoctorReport(os.Getenv, "").Modes)
-	missing := buildRuntimeDoctorReport(os.Getenv, "ca-nope")
-	require.Len(t, missing.Modes, 1)
-	assert.Contains(t, missing.Modes[0].Reason, "provider not found")
-}
-
-func TestRuntimeDoctorCmdOutput(t *testing.T) {
-	caNewEnv(t)
-	caInitRegistry(t)
-	caRegister(t, "ca-gw", "ai", registry.RuntimeGatewayTyped, registry.RuntimeGatewayTyped)
-
-	run := func(args ...string) string {
-		c := newRuntimeDoctorCmd()
-		var out bytes.Buffer
-		c.SetOut(&out)
-		c.SetArgs(args)
-		require.NoError(t, c.Execute())
-		return out.String()
-	}
-	out := run("ca-gw")
-	assert.Contains(t, out, "runtime doctor — provider: ca-gw")
-	assert.Contains(t, out, "  [FAIL] gateway_typed: gateway not running")
-	assert.Contains(t, out, "  [FAIL] gateway_sdk: not in ca-gw runtime_support")
-
-	var rep runtimeDoctorReport
-	require.NoError(t, json.Unmarshal([]byte(run("ca-gw", "--json")), &rep))
-	assert.Equal(t, "ca-gw", rep.Provider)
-	assert.Len(t, rep.Modes, 4)
-
-	caRegister(t, "ca-ok", "ai", registry.RuntimeMinted, registry.RuntimeMinted)
-	assert.Contains(t, run("ca-ok"), "  [ok  ] minted: preferred mode")
-}
-
-func TestIsDoctorHintSuppressed(t *testing.T) {
-	root := NewRootCommand()
-	find := func(name string) *cobra.Command {
-		c, _, err := root.Find([]string{name})
-		require.NoError(t, err)
-		return c
-	}
-	assert.True(t, IsDoctorHintSuppressed(find("doctor")))
-	assert.True(t, IsDoctorHintSuppressed(find("completion")))
-
-	set := find("set")
-	assert.False(t, IsDoctorHintSuppressed(set))
-	set.InitDefaultHelpFlag()
-	require.NoError(t, set.Flags().Set("help", "true"))
-	assert.True(t, IsDoctorHintSuppressed(set))
-
-	list := find("list")
-	require.NoError(t, root.Flags().Set("version", "true"))
-	assert.True(t, IsDoctorHintSuppressed(list))
-}
-
-func TestRootLogLevelFlag(t *testing.T) {
-	caNewEnv(t)
-	orig := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(orig) })
-	ctx := context.Background()
-
-	for _, tc := range []struct {
-		level   string
-		enabled slog.Level
-		below   slog.Level
-	}{
-		{"debug", slog.LevelDebug, slog.LevelDebug - 1},
-		{"WARN", slog.LevelWarn, slog.LevelInfo},
-		{"error", slog.LevelError, slog.LevelWarn},
-		{"bogus", slog.LevelInfo, slog.LevelDebug},
-	} {
-		out, _, err := caRun(t, nil, "--log-level", tc.level, "backend", "list")
-		require.NoError(t, err)
-		assert.Contains(t, out, "file")
-		assert.True(t, slog.Default().Enabled(ctx, tc.enabled), tc.level)
-		assert.False(t, slog.Default().Enabled(ctx, tc.below), tc.level)
-	}
-}
-
-func TestConnectionsCmdDelegatesToList(t *testing.T) {
-	caNewVault(t, envelope.XChaCha20Poly1305)
-	for _, args := range [][]string{{"connections"}, {"connections", "list"}} {
-		out, _, err := caRun(t, nil, args...)
-		require.NoError(t, err, args)
-		assert.Contains(t, out, "No connections yet — run `keylatch connect <provider>`", args)
-	}
-}
-
-func TestUnwiredStubCommandsShape(t *testing.T) {
-	call := newCallCmdStub()
-	assert.Equal(t, "call <connection> <endpoint>", call.Use)
-	assert.Equal(t, string(runtime.RuntimeGatewayTyped), call.Flag("runtime").DefValue)
-	assert.NotNil(t, call.Flag("approval-jwt"))
-	assert.Equal(t, "describe <service>", newDescribeCmdStub().Use)
-	assert.Equal(t, "validate <service>", newValidateCmdStub().Use)
-	assert.NotNil(t, notImplementedRunE(1))
 }
 
 func TestRunHelpersAndAdapters(t *testing.T) {
@@ -393,12 +259,7 @@ func TestRunHelpersAndAdapters(t *testing.T) {
 	assert.True(t, a.Running())
 
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	addr, err := proxyRunAddr(env(map[string]string{"KEYLATCH_PROXY_ADDR": "127.0.0.1:9000"}))
-	require.NoError(t, err)
-	assert.Equal(t, "127.0.0.1:9000", addr)
-	_, err = proxyRunAddr(env(map[string]string{"KEYLATCH_PROXY_ADDR": "nonsense"}))
-	assert.ErrorContains(t, err, "KEYLATCH_PROXY_ADDR")
-	_, err = gatewayRunAddr(env(map[string]string{"KEYLATCH_GATEWAY_ADDR": "nonsense"}))
+	_, err := gatewayRunAddr(env(map[string]string{"KEYLATCH_GATEWAY_ADDR": "nonsense"}))
 	assert.ErrorContains(t, err, "KEYLATCH_GATEWAY_ADDR")
 
 	assert.Nil(t, mapCustomConfig(nil))

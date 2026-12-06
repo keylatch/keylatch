@@ -31,7 +31,7 @@ func TestList_JSON_Parseable(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs([]string{"list", "--json"})
+	root.SetArgs([]string{"connection", "list", "--json"})
 
 	// Execute — may succeed (empty list) or warn about audit logger.
 	_ = root.Execute()
@@ -78,7 +78,7 @@ func TestList_USABLEColumn_LLMSession(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	root.SetOut(&stdout)
 	root.SetErr(&stderr)
-	root.SetArgs([]string{"list"})
+	root.SetArgs([]string{"connection", "list"})
 
 	_ = root.Execute()
 
@@ -93,8 +93,7 @@ func TestList_USABLEColumn_LLMSession(t *testing.T) {
 		// Empty backend — USABLE column is only shown when connections exist.
 		assert.NotContains(t, errout, "panic",
 			"list must not panic in LLM session")
-		// TODO: seed a fake connection entry so the USABLE column assertion below
-		// is reachable. This requires a seeded backend connection — see W3 review note.
+		// The USABLE column assertion below needs a seeded backend connection.
 		t.Skip("requires seeded backend connection to assert USABLE column")
 		return
 	}

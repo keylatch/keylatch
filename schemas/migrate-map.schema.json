@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://keylatch.dev/schemas/migrate-map.schema.json",
   "title": "Keylatch migrate map",
-  "description": "Where 'keylatch migrate inventory' looks for secrets and which namespace each source lands in.",
+  "description": "Where 'keylatch setup vault --to' looks for secrets and which namespace each source lands in.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "sources"],

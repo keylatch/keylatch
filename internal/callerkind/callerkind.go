@@ -36,7 +36,9 @@ const (
 	Machine Kind = "machine"
 )
 
-// Constrained reports whether the kind may not receive secret values.
+// Constrained reports whether the kind gets agent rules: it may not receive
+// secret values or widen policy. Only Human is unconstrained, so a kind that is
+// new, empty or unknown is constrained too (not proven human = agent).
 func (k Kind) Constrained() bool { return k != Human }
 
 // Result is a classification and the evidence behind it. Reasons, Harness and
@@ -48,6 +50,15 @@ type Result struct {
 	Unit    string
 	Reasons []string
 }
+
+// MayAskPresence is the one rule for a human-only action (approval, policy
+// change, admin or setup scope, key operation, service enrolment, presence
+// helper). A caller with evidence against it (agent, service, machine, or an
+// empty or unknown kind) is refused without a prompt. Host and Human may ask
+// the person for presence, and the action then needs a valid proof either way:
+// no classification, Human included, replaces it. A broker classifier never
+// returns Human (NoHuman), so there the proof is what makes a human.
+func (r Result) MayAskPresence() bool { return r.Kind == Host || r.Kind == Human }
 
 // Evidence is what the daemon knows about a socket peer.
 type Evidence struct {
@@ -76,6 +87,10 @@ type Classifier struct {
 	// AgentScope reports that a control group belongs to a launcher-registered
 	// agent scope.
 	AgentScope func(cgroup string) bool
+	// AgentPeer reports that a process belongs to a launcher-registered
+	// session whatever its control group is now: it descends from the pinned
+	// launcher, was seen as an agent before, or its lineage cannot be proven.
+	AgentPeer func(pid int, cgroup string) bool
 	// NoHuman makes a peer without agent evidence a host. A broker daemon sets
 	// it: a human is whoever holds a presence proof for the request, and that
 	// is decided per request, never from the peer.
@@ -108,8 +123,11 @@ func (c *Classifier) Peer(ev Evidence) Result {
 		r.Harness = d.ID
 		r.Reasons = append(r.Reasons, "ancestry:"+d.ID)
 	}
-	if ev.Cgroup != "" && c != nil && c.AgentScope != nil && c.AgentScope(ev.Cgroup) {
+	switch {
+	case ev.Cgroup != "" && c != nil && c.AgentScope != nil && c.AgentScope(ev.Cgroup):
 		r.Reasons = append(r.Reasons, "agent-scope")
+	case ev.PID > 0 && c != nil && c.AgentPeer != nil && c.AgentPeer(ev.PID, ev.Cgroup):
+		r.Reasons = append(r.Reasons, "agent-lineage")
 	}
 	switch {
 	case len(r.Reasons) > 0:

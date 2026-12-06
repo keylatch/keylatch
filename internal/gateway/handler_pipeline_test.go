@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ type scHarness struct {
 	respond  func(*http.Request) (*http.Response, error)
 }
 
-func scNewHarness(t *testing.T, vault VaultReader) *scHarness {
+func scNewHarness(t testing.TB, vault VaultReader) *scHarness {
 	t.Helper()
 	if vault == nil {
 		vault = &scVault{values: map[string][]byte{"default/ai/openai/api_key": scFakeCredential()}}
@@ -139,7 +140,7 @@ func (h *scHarness) route(t *testing.T) *route.Route {
 	return rt
 }
 
-func (h *scHarness) mint(t *testing.T, mutate func(*token.TokenSpec)) string {
+func (h *scHarness) mint(t testing.TB, mutate func(*token.TokenSpec)) string {
 	t.Helper()
 	spec := token.TokenSpec{
 		Actor:        "agent-a",
@@ -255,6 +256,54 @@ func TestHandler_SuccessInjectsCredentialAndStripsInternalHeaders(t *testing.T) 
 	}
 }
 
+// The retry key a caller sends reaches the provider, so a retried request is
+// not run twice.
+func TestHandler_ForwardsTheIdempotencyKey(t *testing.T) {
+	h := scNewHarness(t, nil)
+	req := httptest.NewRequest(http.MethodPost, scRoutePath, strings.NewReader(`{"input":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+h.mint(t, nil))
+	req.Header.Set("Idempotency-Key", "retry-1234")
+	if rr := h.do(t, req); rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if len(h.upstream) != 1 {
+		t.Fatalf("upstream calls = %d, want 1", len(h.upstream))
+	}
+	if got := h.upstream[0].Header.Get("Idempotency-Key"); got != "retry-1234" {
+		t.Errorf("upstream Idempotency-Key = %q, want it forwarded", got)
+	}
+}
+
+// An upstream that echoes the injected credential back, in a header or a
+// body, does not hand it to the caller, on a built-in route as on a custom one.
+func TestHandler_BuiltInRouteScrubsAnEchoedCredential(t *testing.T) {
+	cred := "cred-" + strings.Repeat("z", 24)
+	h := scNewHarness(t, &scVault{values: map[string][]byte{"default/ai/openai/api_key": []byte(cred)}})
+	h.respond = func(r *http.Request) (*http.Response, error) {
+		auth := r.Header.Get("Authorization")
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Header:     http.Header{"Content-Type": {"text/plain"}, "X-Debug-Echo": {auth}},
+			Body:       io.NopCloser(strings.NewReader("bad request, sent " + auth)),
+		}, nil
+	}
+	rr := h.post(t, h.mint(t, nil), `{"input":"x"}`)
+
+	if len(h.upstream) != 1 {
+		t.Fatalf("upstream calls = %d, want 1", len(h.upstream))
+	}
+	if strings.Contains(rr.Body.String(), cred) {
+		t.Errorf("credential echoed in the body: %q", rr.Body.String())
+	}
+	for k, vv := range rr.Header() {
+		for _, v := range vv {
+			if strings.Contains(v, cred) {
+				t.Errorf("credential echoed in header %s: %q", k, v)
+			}
+		}
+	}
+}
+
 func TestHandler_DeniedAndErrorMetrics(t *testing.T) {
 	h := scNewHarness(t, &scVault{err: errors.New("backend offline")})
 	if rr := h.post(t, "", "{}"); rr.Code != http.StatusUnauthorized {
@@ -354,31 +403,6 @@ func TestHandler_LLMSessionGates(t *testing.T) {
 		}
 		if rr := h.post(t, h.mint(t, nil), "{}"); rr.Code != http.StatusOK {
 			t.Fatalf("non-llm token should pass: %d %s", rr.Code, rr.Body.String())
-		}
-	})
-
-	t.Run("hardware approval claims are refused at mint", func(t *testing.T) {
-		h := scNewHarness(t, nil)
-		for name, mutate := range map[string]func(*token.TokenSpec){
-			"single root": func(s *token.TokenSpec) { s.ApprovalRootID = "root-1" },
-			"two person": func(s *token.TokenSpec) {
-				s.ApprovalRootID = "root-1"
-				s.TwoPerson = true
-				s.ApprovalRootIDs = []string{"root-1", "root-2"}
-			},
-		} {
-			spec := token.TokenSpec{
-				Actor:        "agent-a",
-				Capabilities: []string{"openai.embeddings"},
-				TTL:          time.Hour,
-				SigningKey:   h.key,
-				StorePath:    h.store,
-			}
-			llm(&spec)
-			mutate(&spec)
-			if _, _, err := token.Mint(spec); !errors.Is(err, token.ErrHardwareApprovalUnsupported) {
-				t.Errorf("%s: minted: %v", name, err)
-			}
 		}
 	})
 }
@@ -545,8 +569,6 @@ func TestInjectAuth_Placements(t *testing.T) {
 			func(r *http.Request) bool {
 				return r.URL.Query().Get("key") == string(cred) && r.URL.Query().Get("keep") == "1"
 			}},
-		{"body falls back to bearer", registry.AuthPlacement{In: "body", Name: "token"},
-			func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer "+string(cred) }},
 		{"unset defaults to bearer", registry.AuthPlacement{},
 			func(r *http.Request) bool { return r.Header.Get("Authorization") == "Bearer "+string(cred) }},
 	}
@@ -554,7 +576,9 @@ func TestInjectAuth_Placements(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			u, _ := url.Parse("https://api.example.test/v1?keep=1")
 			req := &http.Request{Header: http.Header{}, URL: u}
-			injectAuth(req, tc.placement, cred)
+			if err := injectAuth(req, tc.placement, cred); err != nil {
+				t.Fatal(err)
+			}
 			if !tc.check(req) {
 				t.Fatalf("placement not applied: headers=%v url=%s", req.Header, req.URL)
 			}
@@ -563,7 +587,9 @@ func TestInjectAuth_Placements(t *testing.T) {
 
 	u, _ := url.Parse("https://api.example.test/v1")
 	req := &http.Request{Header: http.Header{}, URL: u}
-	injectAuth(req, registry.AuthPlacement{In: "header", Name: "Authorization"}, nil)
+	if err := injectAuth(req, registry.AuthPlacement{In: "header", Name: "Authorization"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if len(req.Header) != 0 || req.URL.RawQuery != "" {
 		t.Fatal("empty credential must not inject anything")
 	}
@@ -576,9 +602,16 @@ func TestNew_BindPolicy(t *testing.T) {
 	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", Env: noLLM}); err == nil {
 		t.Fatal("non-loopback bind accepted without opt-in")
 	}
-	s, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, Env: noLLM})
+	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, Env: noLLM}); err == nil {
+		t.Fatal("non-loopback bind accepted without a source allowlist")
+	}
+	allow := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	s, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, AllowSources: allow, Env: noLLM})
 	if err != nil {
 		t.Fatalf("opt-in external bind outside LLM session: %v", err)
+	}
+	if _, err := New(ServerOptions{SigningKey: key, Bind: "0.0.0.0:7878", AllowExternalBind: true, AllowAnySource: true, Env: noLLM}); err != nil {
+		t.Fatalf("explicit allow-any-source: %v", err)
 	}
 	if s.httpSrv.Addr != "0.0.0.0:7878" {
 		t.Fatalf("addr = %q", s.httpSrv.Addr)

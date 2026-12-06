@@ -21,23 +21,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// RegisterOPCommands attaches op-related commands to root.
-func RegisterOPCommands(root *cobra.Command) {
-	root.AddCommand(newOPInitCmd())
-	root.AddCommand(newOPListCmd())
-	root.AddCommand(newOPParentCmd())
-}
-
-// newOPParentCmd returns the `op` command group (session orchestration).
-func newOPParentCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "op",
-		Short: "1Password session management (signin)",
-	}
-	cmd.AddCommand(newOPSigninCmd())
-	return cmd
-}
-
 // opAccountListRunner is the subset of kexec.CommandRunner newOPSigninCmd
 // needs, injectable for tests.
 type opAccountListRunner interface {
@@ -223,72 +206,6 @@ The value is NEVER read from a positional argument.`,
 	}
 
 	return cmd
-}
-
-// newOPListCmd returns the `op-list` command.
-func newOPListCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "op-list",
-		Short: "List Keylatch-managed items in the 1Password vault",
-		Long:  `op-list lists all items managed by Keylatch in the configured 1Password vault. No field values or accessor UUIDs are printed.`,
-		RunE: func(c *cobra.Command, args []string) error {
-			ctx := c.Context()
-
-			cfg := loadCLIConfig(c)
-			cfg.Backend = "op"
-			dispatch.ClearCached()
-			env := llmcontext.DefaultLookup
-
-			b, err := dispatch.Select(ctx, cfg, env)
-			if err != nil {
-				if errors.Is(err, backend.ErrUnavailable) {
-					fmt.Fprintf(c.ErrOrStderr(),
-						"Error: 1Password CLI not available. Run: brew install 1password-cli\n")
-					return reported(exitcode.BackendUnavailable, nil)
-				}
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				return reported(exitcode.UserError, err)
-			}
-
-			entries, err := b.List(ctx, "")
-			if err != nil {
-				if errors.Is(err, backend.ErrUnavailable) {
-					fmt.Fprintf(c.ErrOrStderr(), "Error: 1Password CLI not available. Run: brew install 1password-cli\n")
-					return reported(exitcode.BackendUnavailable, nil)
-				}
-				if errors.Is(err, backend.ErrLocked) {
-					fmt.Fprintf(c.ErrOrStderr(), "Error: 1Password vault locked. Run: eval $(op signin)\n")
-					return reported(exitcode.BackendUnavailable, nil)
-				}
-				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				return reported(exitcode.UserError, err)
-			}
-
-			vaultName := "Keylatch"
-			if cfg.OP != nil && cfg.OP.Vault != "" {
-				vaultName = cfg.OP.Vault
-			}
-
-			if len(entries) == 0 {
-				fmt.Fprintf(c.OutOrStdout(),
-					"No Keylatch-managed items found in vault %s\n", vaultName)
-				return nil
-			}
-
-			// Table header: connection | last_updated (no values, no UUIDs).
-			fmt.Fprintf(c.OutOrStdout(), "%-30s  %-30s\n", "CONNECTION/FIELD", "LAST_UPDATED")
-			fmt.Fprintf(c.OutOrStdout(), "%s  %s\n",
-				strings.Repeat("-", 30), strings.Repeat("-", 30))
-			for _, e := range entries {
-				updated := ""
-				if !e.UpdatedAt.IsZero() {
-					updated = e.UpdatedAt.Format("2006-01-02T15:04:05Z")
-				}
-				fmt.Fprintf(c.OutOrStdout(), "%-30s  %-30s\n", e.Path, updated)
-			}
-			return nil
-		},
-	}
 }
 
 // readPasswordFromTerminal reads a masked password from the terminal.

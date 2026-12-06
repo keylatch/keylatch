@@ -113,7 +113,7 @@ func TestVault_DispatchErrorPropagates(t *testing.T) {
 	}
 }
 
-// --- T01: Get audit event tests ---
+// --- Get audit event tests ---
 
 func TestGet_AuditEvent_Success(t *testing.T) {
 	dispatch.ClearCached()
@@ -210,7 +210,7 @@ func TestGetWithoutEmitterIsRefused(t *testing.T) {
 	}
 }
 
-// --- T02: Set audit event tests ---
+// --- Set audit event tests ---
 
 func TestSet_AuditEvent_Success(t *testing.T) {
 	dispatch.ClearCached()
@@ -279,7 +279,7 @@ func TestSet_NoAuditEvent_WhenDispatchFails(t *testing.T) {
 	}
 }
 
-// --- T03: Delete audit event tests ---
+// --- Delete audit event tests ---
 
 func TestDelete_AuditEvent(t *testing.T) {
 	dispatch.ClearCached()
@@ -355,7 +355,7 @@ func TestDelete_AuditEvent_NotFound(t *testing.T) {
 	}
 }
 
-// --- T04: List audit event tests ---
+// --- List audit event tests ---
 
 func TestList_AuditEvent(t *testing.T) {
 	dispatch.ClearCached()

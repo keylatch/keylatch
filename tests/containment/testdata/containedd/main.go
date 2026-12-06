@@ -1,10 +1,11 @@
 // Command containedd is a control-socket daemon for the containment tests of
-// tier D5. It runs the real sandbox launcher with a fixed credential and sends
+// the contained runtime. It runs the real sandbox launcher with a fixed credential and sends
 // every egress connection to one local server, so no provider is contacted.
 package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -48,22 +49,27 @@ func (publicNames) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr,
 }
 
 func main() {
-	var upstream, auditFile, secret, bin, runs, approve string
+	var upstream, upstreamCA, auditFile, secret, bin, runs, approve string
 	flag.StringVar(&upstream, "upstream", "", "address every allowed egress connection is sent to")
+	flag.StringVar(&upstreamCA, "upstream-ca", "", "PEM file of the certificate authority the provider hosts present")
 	flag.StringVar(&auditFile, "audit", "", "file the audit events are appended to")
 	flag.StringVar(&secret, "secret", "", "credential every field resolves to")
 	flag.StringVar(&bin, "keylatch-bin", "", "keylatch executable used as the sandbox helper")
 	flag.StringVar(&runs, "runs", "", "directory for the runs' private directories")
 	flag.StringVar(&approve, "approve", "deny", "answer to approval requests: allow or deny")
 	flag.Parse()
-	if err := run(upstream, auditFile, secret, bin, runs, approve); err != nil {
+	if err := run(upstream, upstreamCA, auditFile, secret, bin, runs, approve); err != nil {
 		fmt.Fprintln(os.Stderr, "containedd:", err)
 		os.Exit(1)
 	}
 }
 
-func run(upstream, auditFile, secret, bin, runs, approve string) error {
+func run(upstream, upstreamCA, auditFile, secret, bin, runs, approve string) error {
 	env := llmcontext.DefaultLookup
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	if err := registry.InitFromConfig(ctx, env); err != nil {
@@ -72,6 +78,14 @@ func run(upstream, auditFile, secret, bin, runs, approve string) error {
 	f, err := os.OpenFile(auditFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
+	}
+	roots := x509.NewCertPool()
+	if upstreamCA != "" {
+		pem, err := os.ReadFile(upstreamCA)
+		if err != nil {
+			return err
+		}
+		roots.AppendCertsFromPEM(pem)
 	}
 	socket := paths.ControlSocket(env)
 	ln, err := control.Listen(socket)
@@ -95,7 +109,8 @@ func run(upstream, auditFile, secret, bin, runs, approve string) error {
 			Launcher: &contained.Native{Binary: bin, Cgroups: true},
 			Values:   func(context.Context, string, string) ([]byte, error) { return []byte(secret), nil },
 			StateDir: runs,
-			Resolver: publicNames{},
+			Home:     home,
+			Resolver: publicNames{}, UpstreamRoots: roots,
 			Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				var d net.Dialer
 				return d.DialContext(ctx, network, upstream)

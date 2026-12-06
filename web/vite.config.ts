@@ -13,6 +13,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    // One bundle by design (see rollupOptions below), so the size hint for splitting does not apply.
+    chunkSizeWarningLimit: 650,
     minify: 'esbuild',
     rollupOptions: {
       output: {

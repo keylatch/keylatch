@@ -27,10 +27,10 @@ storage_path_tpl: "{{.Namespace}}/ai/openai/{{.Account}}"
 trust_level: 0
 
 runtime_support:
-  preferred: gateway_sdk
+  sdk_routes: true
+  preferred: gateway
   supported:
-    - gateway_sdk
-    - gateway_typed
+    - gateway
 
 sdk_compat:
   language: javascript

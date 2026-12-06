@@ -9,7 +9,7 @@ inputs:
     description: Release tag to install, for example v0.13.0. Required; there is no "latest".
     required: true
   exchange:
-    description: Set to "false" to install the binary without running `keylatch ci exchange`.
+    description: Set to "false" to install the binary without running `keylatch setup ci`.
     required: false
     default: "true"
   audience:
@@ -59,7 +59,7 @@ runs:
           --pattern "$sums" --pattern "$sums.sig" --pattern "$sums.pem" --pattern "$archive"
         # The signature must come from the release workflow of the Keylatch repository.
         cosign verify-blob \
-          --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
+          --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' \
           --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
           --certificate "$dir/$sums.pem" --signature "$dir/$sums.sig" "$dir/$sums" >/dev/null
         expected="$(awk -v f="$archive" '$2 == f { print $1 }' "$dir/$sums")"
@@ -76,6 +76,6 @@ runs:
         AUDIENCE: ${{ inputs.audience }}
       run: |
         set -euo pipefail
-        args=(ci exchange --provider github-actions)
+        args=(setup ci --provider github-actions)
         [[ -z "$AUDIENCE" ]] || args+=(--audience "$AUDIENCE")
         "$RUNNER_TEMP/keylatch-release/bin/keylatch" "${args[@]}"

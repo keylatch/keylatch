@@ -7,25 +7,6 @@ import (
 	"testing"
 )
 
-// TestBrokerCmd_Registered verifies the broker command is registered unconditionally.
-func TestBrokerCmd_Registered(t *testing.T) {
-	t.Parallel()
-	cmd := newBrokerCmd()
-	if cmd.Use != "broker" {
-		t.Errorf("broker cmd Use = %q, want broker", cmd.Use)
-	}
-	// Verify all three subcommands are present.
-	subNames := make(map[string]bool)
-	for _, sub := range cmd.Commands() {
-		subNames[sub.Name()] = true
-	}
-	for _, name := range []string{"status", "dry-run", "revoke"} {
-		if !subNames[name] {
-			t.Errorf("broker subcommand %q not registered", name)
-		}
-	}
-}
-
 // TestBrokerStatusCmd_JSON verifies broker status --json returns valid JSON with no secrets.
 func TestBrokerStatusCmd_JSON(t *testing.T) {
 	t.Parallel()
@@ -67,74 +48,6 @@ func TestBrokerStatusCmd_Table(t *testing.T) {
 	for _, forbidden := range []string{"sk-", "Bearer ", "password", "api_key"} {
 		if strings.Contains(raw, forbidden) {
 			t.Errorf("broker status table must not contain %q", forbidden)
-		}
-	}
-}
-
-// TestBrokerDryRunCmd_MissingArgs verifies dry-run fails without positional args.
-func TestBrokerDryRunCmd_MissingArgs(t *testing.T) {
-	t.Parallel()
-	cmd := newBrokerDryRunCmd()
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{})
-	err := cmd.Execute()
-	if err == nil {
-		t.Error("expected error when positional args are missing")
-	}
-}
-
-// TestBrokerDryRunCmd_MissingCommand verifies dry-run fails without <command> arg.
-func TestBrokerDryRunCmd_MissingCommand(t *testing.T) {
-	t.Parallel()
-	cmd := newBrokerDryRunCmd()
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetArgs([]string{"openrouter"}) // only one arg, need two
-	err := cmd.Execute()
-	if err == nil {
-		t.Error("expected error when <command> arg is missing")
-	}
-}
-
-// TestBrokerDryRunCmd_BasicExecution verifies dry-run runs without panicking
-// and produces no credential leakage.
-func TestBrokerDryRunCmd_BasicExecution(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	var errBuf bytes.Buffer
-	cmd := newBrokerDryRunCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(&errBuf)
-	cmd.SilenceUsage = true
-	cmd.SetArgs([]string{"openrouter", "node script.js"})
-	_ = cmd.Execute()
-	// No credential values must appear regardless of in/out-of-process state.
-	for _, s := range []string{out.String(), errBuf.String()} {
-		for _, forbidden := range []string{"sk-", "Bearer ", "not-a-real-token"} {
-			if strings.Contains(s, forbidden) {
-				t.Errorf("dry-run output must not contain %q", forbidden)
-			}
-		}
-	}
-}
-
-// TestBrokerDryRunCmd_JSON verifies dry-run --json returns valid JSON (in-process path).
-// In unit tests the broker is out-of-process, so we verify the error path returns
-// no credential values.
-func TestBrokerDryRunCmd_JSON(t *testing.T) {
-	t.Parallel()
-	var out bytes.Buffer
-	cmd := newBrokerDryRunCmd()
-	cmd.SetOut(&out)
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"--json", "openrouter", "node"})
-	_ = cmd.Execute()
-	// No credential values must appear regardless of the path taken.
-	raw := out.String()
-	for _, forbidden := range []string{"sk-", "Bearer ", "password", "api_key"} {
-		if strings.Contains(raw, forbidden) {
-			t.Errorf("broker dry-run JSON must not contain %q", forbidden)
 		}
 	}
 }

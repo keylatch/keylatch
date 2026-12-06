@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/keylatch/keylatch/internal/oskeystore"
 )
 
 // Runner runs an external tool and returns its standard output. It never
@@ -20,9 +22,11 @@ type Runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 
 // Env is everything the scanners and readers touch outside this package.
 type Env struct {
-	Home     string
-	GOOS     string
-	Run      Runner
+	Home string
+	GOOS string
+	Run  Runner
+	// Keychain reads one generic password from the macOS keychain; nil reads it natively.
+	Keychain func(ctx context.Context, service, account string) ([]byte, error)
 	ReadFile func(string) ([]byte, error)
 	Glob     func(string) ([]string, error)
 }
@@ -34,7 +38,19 @@ func (e Env) withDefaults() Env {
 	if e.Glob == nil {
 		e.Glob = filepath.Glob
 	}
+	if e.Keychain == nil {
+		e.Keychain = readKeychain
+	}
 	return e
+}
+
+// readKeychain reads the item in-process, so the prompt macOS shows names keylatch and no value passes through another tool.
+func readKeychain(ctx context.Context, service, account string) ([]byte, error) {
+	store, err := oskeystore.Default()
+	if err != nil {
+		return nil, err
+	}
+	return store.Get(ctx, service, account)
 }
 
 func (e Env) expand(p string) string {
@@ -231,7 +247,11 @@ func ReadValue(ctx context.Context, it PlanItem, env Env) ([]byte, error) {
 		return run("secret-tool", "lookup", "service", svc, "account", acct)
 	case "kc":
 		svc, acct, _ := strings.Cut(rest, ":")
-		return run("security", "find-generic-password", "-s", svc, "-a", acct, "-w")
+		out, err := env.Keychain(ctx, svc, acct)
+		if err != nil {
+			return nil, fmt.Errorf("read keychain item %s: %w", svc, err)
+		}
+		return bytes.TrimRight(out, "\r\n"), nil
 	case "gh":
 		return run("gh", "auth", "token", "--hostname", rest)
 	case "pm":

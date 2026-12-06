@@ -1,0 +1,5 @@
+# Licences of Rust crates and npm packages that declare none in their
+# manifest, each read by hand from the package's licence file.
+# Format: purl-prefix | spdx-expression | reason
+# Read by scripts/notices; a package that declares no licence and has no line
+# here fails the notices build.

@@ -86,15 +86,15 @@ Status is tracked in CHANGELOG.md (Unreleased) and docs/experimental.md.`,
 	return cmd
 }
 
-// trustNotImplemented prints a message pointing at the tracking state and
-// exits the process with exitcode.NotImplemented (10) — a code distinct
+// trustNotImplemented reports that a hardware-root ceremony is unavailable
+// and exits the process with exitcode.NotImplemented (10) — a code distinct
 // from both UserError (1) and SecurityBlock (2), so callers/scripts can
-// tell "this feature is not built yet" apart from "you used the CLI
+// tell "this feature is unavailable" apart from "you used the CLI
 // wrong" or "the LLM-session guard blocked you". It never returns.
 func trustNotImplemented(c *cobra.Command, what string) {
 	fmt.Fprintf(c.ErrOrStderr(),
-		"[keylatch] trust: %s is not yet implemented (hardware-root ceremonies are stubs).\n"+
-			"Tracking: CHANGELOG.md (Unreleased), docs/experimental.md.\n"+
+		"[keylatch] trust: %s is not available in this release (hardware-root ceremonies are not supported).\n"+
+			"See docs/experimental.md.\n"+
 			"Working today: keylatch trust list, keylatch trust doctor.\n",
 		what)
 	os.Exit(exitcode.NotImplemented)
@@ -510,7 +510,7 @@ func newSharedSecretRewrapCmd() *cobra.Command {
 
 			fmt.Fprintln(c.OutOrStdout(), "Rewrap requires hardware presence proof.")
 			fmt.Fprintln(c.OutOrStdout(), "Stub: in production, a hardware challenge is issued before rewrap proceeds.")
-			return fmt.Errorf("shared-secret rewrap: not yet wired to hardware challenge in this phase")
+			return fmt.Errorf("shared-secret rewrap: hardware challenges are not supported in this release")
 		},
 	}
 	cmd.Flags().String("id", "", "shared secret ID")

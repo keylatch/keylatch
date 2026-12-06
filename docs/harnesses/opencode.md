@@ -8,7 +8,7 @@ harness: opencode
 Support level: guard plus detection
 
 ```sh
-keylatch agent install opencode
+keylatch setup agent opencode
 ```
 
 | What | Where |
@@ -19,7 +19,7 @@ keylatch agent install opencode
 
 `$XDG_CONFIG_HOME/opencode` replaces `~/.config/opencode` when that variable is set.
 
-The plugin passes every tool call to `keylatch guard hook --harness opencode` and throws, which blocks the call, when the guard denies, fails or is missing. It holds no patterns of its own; the Go guard decides. `keylatch agent install opencode --upgrade` rewrites it for a new binary path.
+The plugin passes every tool call to `keylatch guard hook --harness opencode` and throws, which blocks the call, when the guard denies, fails or is missing. It holds no patterns of its own; the Go guard decides. `keylatch setup agent opencode --upgrade` rewrites it for a new binary path.
 
 Detection: `OPENCODE` and the `opencode` process in a command's ancestry.
 

@@ -8,7 +8,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/spf13/cobra"
 	"maps"
 	"net"
 	"os"
@@ -23,13 +22,15 @@ import (
 	"github.com/keylatch/keylatch/internal/version"
 )
 
-// gatewaySettings is what `gateway up` serves: the operator config, overridden
-// by command-line flags for ad-hoc runs.
+// gatewaySettings is what `gateway up` serves, read from the operator config
+// that `gateway apply` writes.
 type gatewaySettings struct {
 	Listen         string
 	AllowSource    []string
 	AllowAnySource bool
 	GitHubMint     string
+	// ProxyStaticToken is gateway.service.proxy_static_token (nil: unset).
+	ProxyStaticToken *bool
 }
 
 func settingsFromConfig(cfg config.Config) gatewaySettings {
@@ -37,7 +38,15 @@ func settingsFromConfig(cfg config.Config) gatewaySettings {
 		return gatewaySettings{}
 	}
 	s := cfg.Gateway.Service
-	return gatewaySettings{Listen: s.Listen, AllowSource: slices.Clone(s.AllowSource), AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint}
+	return gatewaySettings{Listen: s.Listen, AllowSource: slices.Clone(s.AllowSource), AllowAnySource: s.AllowAnySource, GitHubMint: s.GitHubMint, ProxyStaticToken: clonePtr(s.ProxyStaticToken)}
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // validate refuses settings that would expose the gateway or that no service
@@ -61,7 +70,7 @@ func (s gatewaySettings) validate() error {
 	}
 	host, _, _ := net.SplitHostPort(s.Listen)
 	if !net.ParseIP(host).IsLoopback() && len(s.AllowSource) == 0 && !s.AllowAnySource {
-		return fmt.Errorf("listen address %q is not loopback: pass --allow-source <CIDR> (config allow_source, for example the VM network) or, to accept any caller that can reach it, --allow-any-source (allow_any_source)", s.Listen)
+		return fmt.Errorf("listen address %q is not loopback: set allow_source (CIDRs, for example the VM network) or, to accept any caller that can reach it, allow_any_source", s.Listen)
 	}
 	return nil
 }
@@ -127,7 +136,16 @@ type gatewayInfo struct {
 	// to schema 1.
 	GitHubMintPolicy *mintPolicyInfo `json:"github_mint_policy"`
 	Proxies          []proxyInfo     `json:"proxies"`
-	CA               *caInfo         `json:"ca,omitempty"`
+	// ProxyCallerAuth lists the credentials the GitHub proxy accepts:
+	// "session" (a gateway token with github.proxy) and, while enabled,
+	// "static" (the proxy-token file). Empty without proxies. Additive to
+	// schema 1.
+	ProxyCallerAuth []string `json:"proxy_caller_auth"`
+	CA              *caInfo  `json:"ca,omitempty"`
+	// Audit is "off" while the running gateway was started with --no-audit,
+	// which turns off the fail-closed audit protection on purpose, and "on"
+	// otherwise. Additive to schema 1.
+	Audit string `json:"audit"`
 }
 
 // mintPolicyInfo lists the effective limits of POST /mint/github: the default
@@ -172,14 +190,13 @@ type caInfo struct {
 	PEM    string `json:"pem"`
 }
 
-// buildGatewayInfo describes cfg with the flag overrides already applied in
-// settings. The CA is read from its public certificate file when present.
+// buildGatewayInfo describes cfg with the effective settings in settings. The CA is read from its public certificate file when present.
 func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcontext.Lookup) gatewayInfo {
 	info := gatewayInfo{
 		Schema: 1, Version: version.Version,
 		Listen: settings.Listen, AllowSource: append([]string{}, settings.AllowSource...),
 		AllowAnySource: settings.AllowAnySource, GitHubMint: settings.GitHubMint,
-		Proxies: []proxyInfo{},
+		Proxies: []proxyInfo{}, ProxyCallerAuth: []string{}, Audit: gatewayAuditState(lookup),
 	}
 	info.GitHubMintPolicy = mintPolicyInfoFor(cfg, settings.GitHubMint)
 	for _, pl := range proxyListenersFromConfig(cfg) {
@@ -192,6 +209,12 @@ func buildGatewayInfo(cfg config.Config, settings gatewaySettings, lookup llmcon
 			pi.Installations = append(pi.Installations, installationInfo{Owner: in.Owner, Repositories: in.Repos, Permissions: maps.Clone(in.Perms), AllowAdminPermissions: in.Admin})
 		}
 		info.Proxies = append(info.Proxies, pi)
+	}
+	if len(info.Proxies) > 0 {
+		info.ProxyCallerAuth = append(info.ProxyCallerAuth, "session")
+		if static, _ := proxyStaticTokenEnabled(settingsFromConfig(cfg), lookup); static {
+			info.ProxyCallerAuth = append(info.ProxyCallerAuth, "static")
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(paths.GatewayDir(lookup), filepath.Base(proxyCACertPath(lookup)))); err == nil {
 		if block, _ := pem.Decode(data); block != nil && block.Type == "CERTIFICATE" {
@@ -209,70 +232,22 @@ func (i gatewayInfo) json() []byte {
 	return append(b, '\n')
 }
 
-// gatewaySettingsFlags are the setting flags shared by the installers. They
-// overlay the operator config; `install` writes the overlay back to it.
-type gatewaySettingsFlags struct {
-	listen, githubMint string
-	sources            []string
-	anySource          bool
+// gatewayNoAuditMarker is written beside the PID file by a gateway started with
+// --no-audit and removed when it stops, so `gateway status` can say that the
+// running gateway does not record credential reads.
+func gatewayNoAuditMarker(lookup llmcontext.Lookup) string {
+	return paths.GatewayPID(lookup) + ".no-audit"
 }
 
-func (f *gatewaySettingsFlags) bind(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.listen, "listen", "", "gateway address:port, an IP literal on the network the callers are on; written to the operator config (gateway.service.listen)")
-	cmd.Flags().StringArrayVar(&f.sources, "allow-source", nil, "CIDR callers must come from, repeatable; written to the operator config (required for a non-loopback listen)")
-	cmd.Flags().BoolVar(&f.anySource, "allow-any-source", false, "accept a non-loopback listen without allow-source")
-	cmd.Flags().StringVar(&f.githubMint, "github-mint", "", "github-app connection to serve POST /mint/github from; written to the operator config")
-}
-
-func (f *gatewaySettingsFlags) changed(c *cobra.Command) bool {
-	for _, n := range []string{"listen", "allow-source", "allow-any-source", "github-mint"} {
-		if c.Flags().Changed(n) {
-			return true
-		}
+// gatewayAuditState is "off" while a gateway started with --no-audit is
+// running, and "on" otherwise; a marker left by a gateway that is gone counts
+// for nothing.
+func gatewayAuditState(lookup llmcontext.Lookup) string {
+	if _, err := os.Stat(gatewayNoAuditMarker(lookup)); err != nil {
+		return "on"
 	}
-	return false
-}
-
-// effective is the operator config with the changed flags laid over it,
-// validated when any flag was given.
-func (f *gatewaySettingsFlags) effective(c *cobra.Command) (gatewaySettings, config.Config, string, error) {
-	cfg, path, err := operatorConfigForEdit()
-	if err != nil {
-		return gatewaySettings{}, cfg, "", NewPolicyDeny("the operator config cannot be read: %v", err)
+	if _, running := gateway.IsRunning(paths.GatewayPID(lookup)); !running {
+		return "on"
 	}
-	s := settingsFromConfig(cfg)
-	if c.Flags().Changed("listen") {
-		s.Listen = f.listen
-	}
-	if c.Flags().Changed("allow-source") {
-		s.AllowSource = slices.Clone(f.sources)
-	}
-	if c.Flags().Changed("allow-any-source") {
-		s.AllowAnySource = f.anySource
-	}
-	if c.Flags().Changed("github-mint") {
-		s.GitHubMint = f.githubMint
-	}
-	if f.changed(c) {
-		if err := storeGatewaySettings(&cfg, s); err != nil {
-			return gatewaySettings{}, cfg, "", NewUsageError("%v", err)
-		}
-	}
-	return s, cfg, path, nil
-}
-
-// persist writes the flags into the operator config when any was given.
-func (f *gatewaySettingsFlags) persist(c *cobra.Command) error {
-	if !f.changed(c) {
-		return nil
-	}
-	_, cfg, path, err := f.effective(c)
-	if err != nil {
-		return err
-	}
-	if err := config.Save(path, cfg); err != nil {
-		return fmt.Errorf("write the gateway settings: %w", err)
-	}
-	fmt.Fprintf(c.OutOrStdout(), "wrote gateway settings to %s\n", path)
-	return nil
+	return "off"
 }

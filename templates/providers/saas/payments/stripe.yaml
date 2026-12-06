@@ -34,9 +34,9 @@ storage_path_tpl: "{{.Namespace}}/payments/stripe/{{.Account}}"
 trust_level: 3
 
 runtime_support:
-  preferred: gateway_typed
+  preferred: gateway
   supported:
-    - gateway_typed
+    - gateway
 
 capabilities:
   - name: payments.read
@@ -47,6 +47,12 @@ capabilities:
     description: Manage customer records
   - name: webhooks.receive
     description: Verify and process webhook events
+
+gateway_actions:
+  - name: balance
+    description: Read the account balance
+    method: GET
+    upstream_path: /v1/balance
 
 allowed_command_prefixes:
   - "node "

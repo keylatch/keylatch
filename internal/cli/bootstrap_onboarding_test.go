@@ -124,8 +124,8 @@ func TestSetup_NonTTY_NoStdin_Fails(t *testing.T) {
 		"setup must have --non-interactive flag for non-TTY enforcement")
 	assert.NotNil(t, setupCmd.Flags().Lookup("stdin-field"),
 		"setup must have --stdin-field for piped input support")
-	assert.NotNil(t, setupCmd.Flags().Lookup("backend"),
-		"setup must have --backend for non-interactive mode")
+	assert.NotNil(t, setupCmd.Flags().Lookup("vault"),
+		"setup must have --vault for non-interactive mode")
 }
 
 // ─── Task 2: first-run guard for keylatch run ─────────────────────────────────
@@ -135,7 +135,7 @@ func TestSetup_NonTTY_NoStdin_Fails(t *testing.T) {
 func TestRun_FirstRunGuard_NoBootstrap(t *testing.T) {
 	t.Parallel()
 
-	err := cli.NewBootstrapMissing("keylatch not bootstrapped — run: keylatch bootstrap")
+	err := cli.NewBootstrapMissing("keylatch not bootstrapped — run: keylatch setup")
 	require.NotNil(t, err)
 	assert.Equal(t, 7, err.Code, "BootstrapMissing must exit 7")
 	assert.Equal(t, "BootstrapMissing", err.Class)
@@ -163,11 +163,11 @@ func TestRun_FirstRunGuard_NoConnection(t *testing.T) {
 func TestRun_FirstRunGuard_RuntimeUnavailable(t *testing.T) {
 	t.Parallel()
 
-	err := cli.NewRuntimeNotAvailable("runtime mode %q has been removed", "direct_classic")
+	err := cli.NewRuntimeNotAvailable("runtime mode %q is not available", "contained")
 	require.NotNil(t, err)
 	assert.Equal(t, exitcode.RuntimeNotAvailable, err.Code, "RuntimeNotAvailable must exit 5")
 	assert.Equal(t, "RuntimeNotAvailable", err.Class)
-	assert.Contains(t, err.Message, "direct_classic")
+	assert.Contains(t, err.Message, "contained")
 }
 
 // TestRun_Cmd_Registered verifies that the run command is in the command tree.

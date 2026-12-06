@@ -1,0 +1,36 @@
+{
+  "description": "a provider that prefers a minted credential is evaluated as minted",
+  "mode": "run",
+  "policy": {
+    "schema_version": 1,
+    "mode": "enforcing",
+    "default_deny": false,
+    "rules": []
+  },
+  "connection": {
+    "known": true,
+    "provider": "aws",
+    "hosts": [
+      "sts.amazonaws.com"
+    ],
+    "runtimes": [
+      "minted"
+    ]
+  },
+  "enabled_runtimes": [
+    "gateway",
+    "minted"
+  ],
+  "request": {
+    "actor": "claude-code",
+    "llm_session": true,
+    "connection": "aws",
+    "argv": [
+      "aws",
+      "s3",
+      "ls"
+    ],
+    "cwd": "/work/app",
+    "runtime": ""
+  }
+}

@@ -26,7 +26,7 @@ Non-managed hooks must be reviewed and trusted with `/hooks` in Codex before the
 ## Install
 
 ```bash
-keylatch install-guard codex
+keylatch setup agent codex
 ```
 
 Or manually:

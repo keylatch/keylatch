@@ -12,8 +12,9 @@ func testTemplates() []registry.ConnectionTemplate {
 		{
 			Provider: "openrouter",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewaySDK,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK, registry.RuntimeGatewayTyped},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
+				SDKRoutes: true,
 			},
 			AuthPlacement: registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
 			Capabilities: []registry.Capability{
@@ -30,8 +31,8 @@ func testTemplates() []registry.ConnectionTemplate {
 		{
 			Provider: "sentry",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewayTyped,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 			},
 			AuthPlacement: registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
 			Capabilities: []registry.Capability{
@@ -42,10 +43,10 @@ func testTemplates() []registry.ConnectionTemplate {
 			},
 		},
 		{
-			Provider: "dropbox",
+			Provider: "registry-only",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewayProxy,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewayProxy},
+				Preferred: registry.RuntimePlaceholder,
+				Supported: []registry.RuntimeMode{registry.RuntimePlaceholder},
 			},
 			// Should NOT produce gateway routes.
 		},
@@ -85,7 +86,7 @@ func TestCompile_SDKRoutes(t *testing.T) {
 		t.Fatalf("Compile: %v", err)
 	}
 
-	// openrouter supports gateway_sdk, so SDK routes should be compiled.
+	// openrouter supports gateway, so SDK routes should be compiled.
 	_, ok := router.Match("POST", "/sdk/openrouter/v1/chat_completion")
 	if !ok {
 		t.Error("expected SDK route /sdk/openrouter/v1/chat_completion")
@@ -110,9 +111,9 @@ func TestMatch_DropboxExcluded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, ok := router.Match("POST", "/api/dropbox/file_read")
+	_, ok := router.Match("POST", "/api/registry-only/file_read")
 	if ok {
-		t.Error("dropbox (gateway_proxy) should not produce gateway routes")
+		t.Error("a placeholder-only template should not produce gateway routes")
 	}
 }
 
@@ -121,8 +122,8 @@ func TestCompile_WithGatewayActions(t *testing.T) {
 		{
 			Provider: "custom",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewayTyped,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 			},
 			AuthPlacement: registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
 			GatewayActions: []registry.GatewayAction{
@@ -170,8 +171,8 @@ func TestCompile_UpstreamHostFromTestStrategy(t *testing.T) {
 		{
 			Provider: "testprovider",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewayTyped,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewayTyped},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 			},
 			Capabilities: []registry.Capability{
 				{Name: "action"},
@@ -201,8 +202,8 @@ func TestCompile_UsesSDKPath(t *testing.T) {
 		{
 			Provider: "openai",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewaySDK,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 			},
 			GatewayActions: []registry.GatewayAction{
 				{
@@ -224,12 +225,12 @@ func TestCompile_UsesSDKPath(t *testing.T) {
 	}
 
 	// SDK route must use the declared sdk_path, not the synthesised fallback.
-	rt, ok := router.Match("POST", "/v1/chat/completions")
+	rt, ok := router.Match("POST", "/sdk/openai/v1/chat/completions")
 	if !ok {
-		t.Error("expected SDK route at /v1/chat/completions (from sdk_path)")
+		t.Error("expected SDK route at /sdk/openai/v1/chat/completions (from sdk_path)")
 	}
-	if ok && rt.SDKPath != "/v1/chat/completions" {
-		t.Errorf("expected SDKPath=/v1/chat/completions, got %q", rt.SDKPath)
+	if ok && rt.SDKPath != "/sdk/openai/v1/chat/completions" {
+		t.Errorf("expected SDKPath=/sdk/openai/v1/chat/completions, got %q", rt.SDKPath)
 	}
 
 	// Synthesised path must NOT be registered when sdk_path is explicitly set.
@@ -244,8 +245,8 @@ func TestCompile_UsesActionMethod(t *testing.T) {
 		{
 			Provider: "openai",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewaySDK,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
 			},
 			GatewayActions: []registry.GatewayAction{
 				{
@@ -286,8 +287,9 @@ func TestCompile_FallbackSDKPath(t *testing.T) {
 		{
 			Provider: "openrouter",
 			RuntimeSupport: registry.RuntimeSupport{
-				Preferred: registry.RuntimeGatewaySDK,
-				Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK},
+				Preferred: registry.RuntimeGateway,
+				Supported: []registry.RuntimeMode{registry.RuntimeGateway},
+				SDKRoutes: true,
 			},
 			GatewayActions: []registry.GatewayAction{
 				{
@@ -321,8 +323,9 @@ func openaiLikeTemplate() registry.ConnectionTemplate {
 		Provider: "openai",
 		Category: "ai",
 		RuntimeSupport: registry.RuntimeSupport{
-			Preferred: registry.RuntimeGatewaySDK,
-			Supported: []registry.RuntimeMode{registry.RuntimeGatewaySDK, registry.RuntimeGatewayTyped},
+			Preferred: registry.RuntimeGateway,
+			Supported: []registry.RuntimeMode{registry.RuntimeGateway},
+			SDKRoutes: true,
 		},
 		AuthPlacement: registry.AuthPlacement{In: "header", Name: "Authorization", Scheme: "Bearer"},
 		GatewayActions: []registry.GatewayAction{
@@ -367,13 +370,14 @@ func TestSDKDriver_OpenAIChatCompletions_Routes(t *testing.T) {
 		{"GET", "/v1/models", "model_listing"},
 	}
 	for _, tc := range cases {
-		rt, ok := router.Match(tc.method, tc.sdkPath)
+		mounted := "/sdk/openai" + tc.sdkPath
+		rt, ok := router.Match(tc.method, mounted)
 		if !ok {
 			t.Errorf("expected SDK route %s %s (GatewayAction %q)", tc.method, tc.sdkPath, tc.action)
 			continue
 		}
-		if rt.SDKPath != tc.sdkPath {
-			t.Errorf("route %s %s: SDKPath=%q, want %q", tc.method, tc.sdkPath, rt.SDKPath, tc.sdkPath)
+		if rt.SDKPath != mounted {
+			t.Errorf("route %s %s: SDKPath=%q, want %q", tc.method, mounted, rt.SDKPath, mounted)
 		}
 		if rt.Provider != "openai" {
 			t.Errorf("route %s %s: Provider=%q, want openai", tc.method, tc.sdkPath, rt.Provider)

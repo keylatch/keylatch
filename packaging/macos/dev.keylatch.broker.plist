@@ -14,11 +14,22 @@
     <string>broker</string>
     <string>--state</string>
     <string>/var/db/keylatch</string>
-    <string>--socket</string>
-    <string>/var/db/keylatch/run/broker.sock</string>
     <string>--keylatch-bin</string>
     <string>/usr/local/libexec/keylatch/keylatch</string>
   </array>
+  <!-- launchd makes the socket, in /var/run where only root can write, and hands
+       it to the daemon: the _keylatch account cannot remove it and bind another
+       in its place. Every account may connect; the daemon admits each peer. -->
+  <key>Sockets</key>
+  <dict>
+    <key>Listeners</key>
+    <dict>
+      <key>SockPathName</key>
+      <string>/var/run/dev.keylatch.broker.sock</string>
+      <key>SockPathMode</key>
+      <integer>438</integer>
+    </dict>
+  </dict>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -35,6 +46,6 @@
     <integer>0</integer>
   </dict>
   <key>StandardErrorPath</key>
-  <string>/var/db/keylatch/run/broker.log</string>
+  <string>/var/log/keylatch-broker.log</string>
 </dict>
 </plist>

@@ -32,7 +32,7 @@ func TestSessionTokenRevokedWhenChildExits(t *testing.T) {
 	store := paths.GatewayTokens(env)
 
 	resp := s.decideRun(context.Background(), callerkind.Result{Kind: callerkind.Human},
-		&RunRequest{Connection: "openrouter", Command: []string{"true"}, Tier: TierGateway})
+		&RunRequest{Connection: "openrouter", Command: []string{"true"}, Runtime: "gateway"})
 	if !resp.OK || resp.Session == nil || resp.Session.RunID == "" {
 		t.Fatalf("session not issued: %+v", resp)
 	}

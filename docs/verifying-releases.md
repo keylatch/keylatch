@@ -17,23 +17,25 @@ published.
 
 If any of them is missing, the release stays a draft, and Homebrew and Scoop are not updated.
 
-## What each release carries
-
-Older releases were not all built this way. Check the table before relying on a signature.
-
-| Release | Archive and checksums signatures | SBOM | SLSA provenance | Notes |
-|---|---|---|---|---|
-| v0.9.7 | **none at publication** | **none at publication** | **none** | Signatures made in the release run were not attached. Check the release page and the [v0.9.7 advisory](security/advisory-v0.9.7-unsigned-release.md) |
-| v0.9.5 | yes | CycloneDX signed, SPDX unsigned | yes | Linux desktop bundles signed; manifest signature has no certificate |
-| v0.9.4 | yes (no `.pem` files) | CycloneDX signed, SPDX unsigned | yes | Verify with the certificate from the Rekor entry |
-| v0.9.3 | yes (no `.pem` files) | CycloneDX signed, SPDX unsigned | yes | |
-| v0.9.3-alpha.2 | yes (no `.pem` files) | CycloneDX signed, SPDX unsigned | yes | Pre-release |
-| v0.9.2 | **none** | **none** | yes | Checksums and provenance only |
-| v0.9.1 | **none** | **none** | **none** | Checksums only |
-| v0.9.0 | yes | CycloneDX signed, SPDX unsigned | **none** | Desktop installers unsigned |
-
 A release without signatures gives you integrity (the checksum matches) but not origin (that the
-Keylatch pipeline built it). Prefer the newest release that has all three columns.
+Keylatch pipeline built it). Every release from v0.1.0 on carries all three. If a release you
+download lacks one, do not use it.
+
+## Installing over an earlier 0.9 install
+
+Homebrew, Scoop and winget compare version numbers, and 0.1.0 is lower than 0.9.x, so
+`brew upgrade`, `scoop update` and `winget upgrade` report that nothing is newer. Remove the old
+install first, then install again:
+
+```bash
+brew uninstall keylatch && brew install keylatch
+scoop uninstall keylatch; scoop install keylatch
+winget uninstall Keylatch.Keylatch; winget install Keylatch.Keylatch
+```
+
+A downloaded archive replaces the old binaries directly.
+
+The 0.9 releases are retracted from the Go module, so `go install github.com/keylatch/keylatch/cmd/keylatch@latest` installs 0.1.0 or later. `go list -m -versions github.com/keylatch/keylatch` no longer lists them.
 
 ## Installing cosign
 
@@ -55,7 +57,7 @@ go install github.com/sigstore/cosign/v2/cmd/cosign@latest
 Download an archive and the checksums file from the [releases page](https://github.com/keylatch/keylatch/releases):
 
 ```bash
-VERSION=0.9.8   # without the leading v
+VERSION=0.1.0   # without the leading v
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch_${VERSION}_darwin_arm64.tar.gz"
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-${VERSION}_checksums.txt"
 
@@ -71,7 +73,7 @@ curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/key
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-${VERSION}_checksums.txt.pem"
 
 cosign verify-blob \
-  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
+  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --certificate "keylatch-${VERSION}_checksums.txt.pem" \
   --signature "keylatch-${VERSION}_checksums.txt.sig" \
@@ -81,9 +83,8 @@ cosign verify-blob \
 Expected output: `Verified OK`. A valid signature on the checksums file plus a matching checksum
 from step 1 verifies the archive. Each archive also has its own `.sig` and `.pem`.
 
-The identity is `release.yml` at a version tag for releases built by the release workflow. It is
-`attest-release.yml` on `main` for an older release that was published unsigned and later
-rebuilt reproducibly from its tag and signed.
+Every release asset is signed by the release workflow at its own version tag. No other workflow or
+branch is accepted: a signature from any other identity fails the check above.
 
 ### Step 3: Verify the SLSA provenance
 
@@ -104,7 +105,7 @@ curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/key
 curl -LO "https://github.com/keylatch/keylatch/releases/download/v${VERSION}/keylatch-v${VERSION}.cdx.json.pem"
 
 cosign verify-blob \
-  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/(release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?|attest-release\.yml@refs/heads/main)$' \
+  --certificate-identity-regexp '^https://github\.com/keylatch/keylatch/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   --certificate "keylatch-v${VERSION}.cdx.json.pem" \
   --signature "keylatch-v${VERSION}.cdx.json.sig" \
@@ -143,13 +144,51 @@ accepts it. The operating system checks the native signature:
 | Windows `-setup.exe` | `Get-AuthenticodeSignature .\Keylatch_*-setup.exe` shows `Valid` |
 | Linux `.AppImage`, `.deb`, `.rpm` | No OS signature; rely on cosign and provenance |
 
-Desktop installers ship only for final releases, not for `-alpha`, `-beta` or `-rc` tags.
+Desktop installers ship only for final releases, not for `-alpha`, `-beta` or `-rc` tags. The
+Linux installers ship with every final release. The macOS and Windows installers ship only when
+the release's `published-assets.json` lists them as published and signed.
+
+### Which assets are OS-signed
+
+`published-assets.json` (signed like the other assets) lists, for each platform and artefact,
+whether it is published and whether it carries the operating system's code signature:
+
+```bash
+curl -L "$base/published-assets.json" | jq -c '.[]'
+```
+
+A macOS or Windows CLI entry with `"signed": false` is verified by cosign and provenance only.
+
+### On macOS
+
+For a release whose macOS CLI entry is signed, check the binary you installed:
+
+```bash
+codesign -dv --verbose=2 "$(command -v keylatch)"   # Authority, TeamIdentifier, flags=...runtime
+codesign -d -r- "$(command -v keylatch)"            # the designated requirement
+spctl --assess --type install -vv "$(command -v keylatch)"   # source=Notarized Developer ID
+```
+
+`keylatch` and `keylatchd` share one designated requirement that names the team, so the two
+programs are the same signer. A release that is not signed prints `code object is not signed at all`;
+use the cosign steps above instead.
+
+### On Windows
+
+For a release whose Windows CLI entry is signed:
+
+```powershell
+Get-AuthenticodeSignature .\keylatch.exe     # Status Valid, with a timestamp
+signtool verify /pa /all .\keylatch.exe
+```
 
 ## One-command checks from a source checkout
 
 ```bash
-release-checks/cosign-verify.sh v<VERSION>
-release-checks/verify-release-assets.sh <directory with every release asset> v<VERSION>
+VERSION=0.1.0
+ASSETS=./release-assets   # a directory with every release asset
+release-checks/cosign-verify.sh "v${VERSION}"
+release-checks/verify-release-assets.sh "$ASSETS" "v${VERSION}"
 ```
 
 `verify-release-assets.sh` needs cosign and slsa-verifier and fails on any missing or invalid file.
@@ -160,17 +199,22 @@ release-checks/verify-release-assets.sh <directory with every release asset> v<V
 
 1. **Tag check**: the tag's commit must be on `main`, and its required checks must have passed.
 2. **Tests**: the full test suite with `-race`.
-3. **GoReleaser**: cross-platform archives and container images, and a **draft** GitHub release.
-4. **SBOM**: syft writes CycloneDX and SPDX JSON.
-5. **Release checks**: docs scan, provider template validation, artifact scan, binary smoke test.
-6. **cosign**: every archive, the checksums file and both SBOMs are signed (keyless, GitHub OIDC).
-7. **Desktop installers**: `.github/workflows/desktop-installers.yml` builds the signed and
-   notarized macOS `.dmg`, the signed Windows installer and the Linux AppImage, `.deb` and `.rpm`.
-8. **Provenance**: the SLSA generator writes provenance for every archive and published installer.
-9. **Container**: images are scanned, signed and given an SBOM attestation.
-10. **Publish**: installers are cosign-signed, every signature and the provenance are verified,
+3. **macOS and Windows CLI**: `darwin-cli.yml` builds the macOS binaries with cgo, and signs and
+   notarizes them when `RELEASE_MACOS_SIGNED` is `true`; `windows-cli.yml` signs the Windows
+   binaries when `RELEASE_WINDOWS_SIGNED` is `true`. GoReleaser archives these bytes.
+4. **GoReleaser**: cross-platform archives and container images, and a **draft** GitHub release.
+5. **SBOM**: syft writes CycloneDX and SPDX JSON.
+6. **Release checks**: docs scan, provider template validation, artifact scan, binary smoke test.
+7. **cosign**: every archive, the checksums file and both SBOMs are signed (keyless, GitHub OIDC).
+8. **Desktop installers**: `.github/workflows/desktop-installers.yml` builds the macOS `.dmg`,
+   the Windows installer and the Linux AppImage, `.deb` and `.rpm` on every tag. The macOS and
+   Windows installers are signed (and the `.dmg` notarized) and published only when their switch
+   is on; otherwise they are built unsigned and not published. Installers publish on final tags only.
+9. **Provenance**: the SLSA generator writes provenance for every archive and published installer.
+10. **Container**: images are scanned, signed and given an SBOM attestation.
+11. **Publish**: installers are cosign-signed, every signature and the provenance are verified,
     assets are attached, and only then is the draft published.
-11. **Package managers**: the Homebrew tap and Scoop bucket are updated from the signed checksums
+12. **Package managers**: the Homebrew tap and Scoop bucket are updated from the signed checksums
     (stable releases only).
 
 ## Transparency log

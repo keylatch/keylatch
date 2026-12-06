@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -104,37 +103,12 @@ func TestConfigSetPolicyKeyNeedsPresence(t *testing.T) {
 	}
 }
 
-func TestGuardUninstallNeedsPresence(t *testing.T) {
-	presenceTestEnv(t)
-	presencetest.NoTerminal(t)
-
-	_, err := runCLI(t, "install-guard", "claude-code", "--uninstall")
-	requireExitCode(t, err, exitcode.SecurityBlock)
-}
-
 func TestGrantRevokeNeedsPresence(t *testing.T) {
 	presenceTestEnv(t)
 	presencetest.NoTerminal(t)
 
-	_, err := runCLI(t, "grant", "revoke", "g-1")
+	_, err := runCLI(t, "policy", "deny", "g-1")
 	requireExitCode(t, err, exitcode.SecurityBlock)
-}
-
-func TestGrantCreateRecordsPresenceDigest(t *testing.T) {
-	grants := grantTestEnv(t)
-	withInteractiveStdin(t, true)
-	presencetest.Approve(t)
-
-	if err := runGrantCreate(t, "prod", "--actor", "dev", "--ttl", "30m"); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(grants)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), `"presence_digest"`) {
-		t.Fatalf("grant carries no presence digest: %s", data)
-	}
 }
 
 // The refusal for raw-credential exposure must not tell the reader how to

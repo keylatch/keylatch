@@ -1,0 +1,62 @@
+name: live-providers
+
+# Runs the real keylatch binary against the live services of the providers in
+# release-checks/live-proven.json: one call per supported runtime mode, with
+# the credentials of the live-providers environment. Usage is kept to model
+# list endpoints, one tiny completion, GitHub /user and Stripe test mode.
+#
+# A scheduled run sets REQUIRED=1, so a missing secret fails the job instead of
+# skipping its tests. A manual run can choose either.
+on:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+    inputs:
+      required:
+        description: "Fail a test whose secret is missing instead of skipping it"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-providers
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: live-providers
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: live provider calls
+        env:
+          REQUIRED: ${{ (github.event_name == 'schedule' || inputs.required) && '1' || '0' }}
+          LIVE_OPENAI_API_KEY: ${{ secrets.LIVE_OPENAI_API_KEY }}
+          LIVE_ANTHROPIC_API_KEY: ${{ secrets.LIVE_ANTHROPIC_API_KEY }}
+          LIVE_ANTHROPIC_MODEL: ${{ vars.LIVE_ANTHROPIC_MODEL }}
+          LIVE_OPENROUTER_API_KEY: ${{ secrets.LIVE_OPENROUTER_API_KEY }}
+          LIVE_GITHUB_TOKEN: ${{ secrets.LIVE_GITHUB_TOKEN }}
+          LIVE_GITHUB_REPO: ${{ vars.LIVE_GITHUB_REPO || github.repository }}
+          LIVE_STRIPE_TEST_KEY: ${{ secrets.LIVE_STRIPE_TEST_KEY }}
+          LIVE_GITHUB_APP_ID: ${{ secrets.LIVE_GITHUB_APP_ID }}
+          LIVE_GITHUB_APP_PRIVATE_KEY: ${{ secrets.LIVE_GITHUB_APP_PRIVATE_KEY }}
+          LIVE_GITHUB_APP_INSTALLATION_ID: ${{ secrets.LIVE_GITHUB_APP_INSTALLATION_ID }}
+          LIVE_GITHUB_APP_REPO: ${{ vars.LIVE_GITHUB_APP_REPO }}
+          # GCP and Azure are not live-proven yet: their tests skip without these,
+          # even when REQUIRED=1.
+          LIVE_GCP_SERVICE_ACCOUNT_KEY: ${{ secrets.LIVE_GCP_SERVICE_ACCOUNT_KEY }}
+          LIVE_GCP_TARGET_SERVICE_ACCOUNT: ${{ vars.LIVE_GCP_TARGET_SERVICE_ACCOUNT }}
+          LIVE_GCP_PROJECT: ${{ vars.LIVE_GCP_PROJECT }}
+          LIVE_AZURE_TENANT_ID: ${{ vars.LIVE_AZURE_TENANT_ID }}
+          LIVE_AZURE_CLIENT_ID: ${{ vars.LIVE_AZURE_CLIENT_ID }}
+          LIVE_AZURE_CLIENT_SECRET: ${{ secrets.LIVE_AZURE_CLIENT_SECRET }}
+        run: go test -tags live -count=1 -timeout 25m -v ./tests/live/...

@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keylatch.dev/schemas/gateway-apply.schema.json",
+  "title": "Keylatch gateway desired state",
+  "description": "Everything the gateway serves, read by 'keylatch gateway apply -f FILE': listen address and allowed sources, the github-app connection behind POST /mint/github, and per connection its mint policy and placeholder listeners for GitHub (the network form of the placeholder runtime). apply makes the operator config match this file exactly; a second run with the same file changes nothing. Unknown keys are rejected so that nothing written here is silently ignored.",
+  "type": "object",
+  "required": ["schema_version"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "description": "The version of this schema. A change that existing files cannot satisfy gets a new version.",
+      "const": 1
+    },
+    "listen": {
+      "description": "address:port the gateway binds, an IP literal (no wildcard, no hostname). Omitted binds loopback.",
+      "type": "string",
+      "minLength": 1
+    },
+    "allow_source": {
+      "description": "CIDRs callers must come from. Required for a non-loopback listen unless allow_any_source is true.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "allow_any_source": {
+      "description": "Accept any caller that can reach a non-loopback listen. Cannot be combined with allow_source.",
+      "type": "boolean"
+    },
+    "github_mint": {
+      "description": "The connection POST /mint/github is served from. It must be one of the connections below.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "proxy_static_token": {
+      "description": "Whether the GitHub proxy still accepts the static proxy-token file as a caller credential, next to a gateway session token with the github.proxy capability. Omitted: accepted only while the file exists (installs from before session tokens). Set false once every guest presents a session token.",
+      "type": "boolean"
+    },
+    "connections": {
+      "description": "github-app connections, by name. Each listed connection's mint.github_app policy and placeholder listeners become exactly what is given here; placeholder listeners of connections not listed are removed.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+      "additionalProperties": { "$ref": "#/$defs/connection" }
+    }
+  },
+  "$defs": {
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mint_policy": { "$ref": "#/$defs/mintPolicy" },
+        "proxies": {
+          "description": "One entry per placeholder listener.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/proxy" }
+        }
+      }
+    },
+    "mintPolicy": {
+      "description": "The connection's mint.github_app policy: what POST /mint/github and 'keylatch run' may issue, and the deny list, callers and lifetime proxy tokens are minted under. Omitted (or {}) means the defaults.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow_repos": { "$ref": "#/$defs/repoList" },
+        "allow_owners": { "$ref": "#/$defs/ownerList" },
+        "deny_owners": { "$ref": "#/$defs/ownerList" },
+        "permission_ceiling": { "$ref": "#/$defs/permissions" },
+        "callers": {
+          "description": "Caller kinds allowed to mint. Omitted means service and host.",
+          "type": "array",
+          "items": { "enum": ["service", "host", "human"] },
+          "uniqueItems": true
+        },
+        "placeholder_callers": {
+          "type": "array",
+          "items": { "enum": ["agent", "host", "human", "service"] },
+          "uniqueItems": true
+        },
+        "max_ttl": {
+          "description": "Longest token lifetime as a Go duration, whole seconds from 1s to 1h, for example \"30m\". Omitted means 1h.",
+          "type": "string",
+          "pattern": "^[0-9hms]+$"
+        }
+      }
+    },
+    "proxy": {
+      "type": "object",
+      "required": ["listen", "installations"],
+      "additionalProperties": false,
+      "properties": {
+        "listen": {
+          "description": "address:port of this listener, an IP literal, distinct from the gateway's and from every other listener.",
+          "type": "string",
+          "minLength": 1
+        },
+        "host": {
+          "description": "github.com (default), SUBDOMAIN.ghe.com, or a GitHub Enterprise Server hostname.",
+          "type": "string",
+          "minLength": 1
+        },
+        "allow_private_host": {
+          "description": "GitHub Enterprise Server only: lets this exact host resolve to a private (RFC 1918 or unique-local) address. Loopback, link-local and cloud metadata addresses stay refused. Refused for github.com and ghe.com hosts.",
+          "type": "boolean"
+        },
+        "installations": {
+          "description": "The accounts this listener serves; the caller picks one with the Proxy-Authorization user name.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/installation" }
+        }
+      }
+    },
+    "installation": {
+      "type": "object",
+      "required": ["owner", "repositories"],
+      "additionalProperties": false,
+      "properties": {
+        "owner": { "description": "The account login.", "type": "string", "minLength": 1 },
+        "repositories": { "$ref": "#/$defs/repoList", "minItems": 1 },
+        "permissions": {
+          "$ref": "#/$defs/permissions",
+          "description": "The installation token's permissions. Omitted means contents:write, pull_requests:write, metadata:read."
+        },
+        "allow_admin_permissions": {
+          "description": "Needed for administration, other organization-level administrative permissions and any admin level.",
+          "type": "boolean"
+        }
+      }
+    },
+    "repoList": {
+      "description": "owner/name repositories.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[^/\\s]+/[^/\\s]+$" },
+      "uniqueItems": true
+    },
+    "ownerList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    },
+    "permissions": {
+      "description": "GitHub App permission names mapped to read, write or admin.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z_]+$" },
+      "additionalProperties": { "enum": ["read", "write", "admin"] }
+    }
+  }
+}

@@ -31,11 +31,11 @@ func TestExplainToolPassesTheRunToTheExplainer(t *testing.T) {
 		return map[string]string{"decision": "allow"}, nil
 	}, map[string]any{
 		"provider": "openrouter", "account": "dev",
-		"command": []any{"curl", "https://example.com"}, "cwd": "/work", "tier": "D2",
+		"command": []any{"curl", "https://example.com"}, "cwd": "/work", "runtime": "gateway",
 	})
 	require.False(t, isErr, text)
 	assert.JSONEq(t, `{"decision":"allow"}`, text)
-	assert.Equal(t, ExplainRequest{Connection: "openrouter:dev", Command: []string{"curl", "https://example.com"}, CWD: "/work", Tier: "D2"}, got)
+	assert.Equal(t, ExplainRequest{Connection: "openrouter:dev", Command: []string{"curl", "https://example.com"}, CWD: "/work", Runtime: "gateway"}, got)
 }
 
 func TestExplainToolAcceptsACommandString(t *testing.T) {

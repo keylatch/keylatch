@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -108,8 +107,7 @@ func newLocalOnlyCmd() *cobra.Command {
 				m, err := localonly.ParseMode(args[2])
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-					os.Exit(exitcode.UserError)
-					return nil
+					return reported(exitcode.UserError, err)
 				}
 				mode = m
 			}
@@ -139,8 +137,7 @@ func newLocalOnlyCmd() *cobra.Command {
 				case errors.Is(err, localonly.ErrEphemeralClass), errors.Is(err, localonly.ErrInvalidMode):
 					code = exitcode.UserError
 				}
-				os.Exit(code)
-				return nil
+				return reported(code, nil)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "%s.%s local-only: %s\n", args[0], args[1], args[2])
 			return nil

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/backendtest"
 	vmeta "github.com/keylatch/keylatch/internal/vault/meta"
 )
 
@@ -364,10 +365,11 @@ func TestBackendIdentityFileAndErrors(t *testing.T) {
 	}
 	ctx := context.Background()
 	missing, _ := Open(Options{File: filepath.Join(dir, "none.json"), AgeKey: key.identity})
-	if _, _, err := missing.Get(ctx, "a"); !errors.Is(err, backend.ErrNotFound) {
+	// A missing file is a configuration error, not a missing secret.
+	if _, _, err := missing.Get(ctx, "a"); !errors.Is(err, ErrFileMissing) || errors.Is(err, backend.ErrNotFound) {
 		t.Fatalf("missing file = %v", err)
 	}
-	if _, err := missing.List(ctx, ""); !errors.Is(err, backend.ErrNotFound) {
+	if _, err := missing.List(ctx, ""); !errors.Is(err, ErrFileMissing) || errors.Is(err, backend.ErrNotFound) {
 		t.Fatalf("missing file list = %v", err)
 	}
 	noKey, _ := Open(Options{File: secrets, AgeKeyFile: filepath.Join(dir, "absent.txt")})
@@ -425,13 +427,17 @@ func TestFactory(t *testing.T) {
 func TestAgainstRealSops(t *testing.T) {
 	sopsBin, err1 := exec.LookPath("sops")
 	keygen, err2 := exec.LookPath("age-keygen")
+	skip := t.Skipf
+	if os.Getenv(backendtest.RequiredEnvName("sops")) == "1" {
+		skip = t.Fatalf
+	}
 	if err1 != nil || err2 != nil {
-		t.Skip("sops and age-keygen are not installed")
+		skip("sops and age-keygen are not installed")
 	}
 	dir := t.TempDir()
 	keyFile := filepath.Join(dir, "key.txt")
 	if out, err := exec.Command(keygen, "-o", keyFile).CombinedOutput(); err != nil { //nolint:gosec // G204: a tool found on PATH, a path under TempDir
-		t.Skipf("age-keygen: %v %s", err, out)
+		skip("age-keygen: %v %s", err, out)
 	}
 	recipient := regexp.MustCompile(`age1[a-z0-9]+`).FindString(readFile(t, keyFile))
 	ids, err := ParseIdentities(strings.NewReader(readFile(t, keyFile)))
@@ -446,7 +452,7 @@ func TestAgainstRealSops(t *testing.T) {
 		cmd := exec.Command(sopsBin, append([]string{"--encrypt", "--age", recipient}, append(args, src)...)...) //nolint:gosec // G204: see above
 		out, err := cmd.Output()
 		if err != nil {
-			t.Skipf("sops --encrypt: %v", err)
+			skip("sops --encrypt: %v", err)
 		}
 		return out
 	}
@@ -494,6 +500,33 @@ func TestAgainstRealSops(t *testing.T) {
 	if _, err := Decrypt(FormatYAML, dropped, ids, DecryptOptions{}); !errors.Is(err, ErrMAC) {
 		t.Fatalf("dropped value = %v", err)
 	}
+
+	// The registered backend, opened the way dispatch opens it, passes the
+	// live suite against the file sops wrote.
+	file := filepath.Join(dir, "live.enc.yaml")
+	if err := os.WriteFile(file, yml, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, ok := backend.Default.Get("sops")
+	if !ok {
+		t.Fatal("sops backend not registered")
+	}
+	t.Setenv("KEYLATCH_E2E_SOPS_FILE", file)
+	backendtest.RunLiveCompliance(t, backendtest.LiveConfig{
+		ID:       "sops",
+		Env:      []string{"KEYLATCH_E2E_SOPS_FILE"},
+		ReadOnly: true,
+		Seeded:   map[string]string{"db/password": "hunter2", "list/0": "a", "stripe_key": "sk"},
+		Open: func(t *testing.T) backend.Backend {
+			b, err := f(context.Background(), backend.BackendConfig{Name: "sops", Settings: map[string]interface{}{
+				"file": file, "age_key": readFile(t, keyFile),
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		},
+	})
 }
 
 func readFile(t *testing.T, p string) string {

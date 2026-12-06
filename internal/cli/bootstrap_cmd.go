@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/bootstrap"
@@ -69,13 +68,13 @@ older install into the keyring.`,
 			})
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "bootstrap: %v\n", err)
-				os.Exit(1)
+				return reported(1, err)
 			}
 
 			if !dryRun {
 				if _, polErr := ensureDefaultPolicy(); polErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "bootstrap: default-deny policy: %v\n", polErr)
-					os.Exit(1)
+					return reported(1, polErr)
 				}
 			}
 
@@ -83,7 +82,7 @@ older install into the keyring.`,
 				b, marshalErr := bootstrap.RenderJSON(plan)
 				if marshalErr != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "bootstrap: marshal: %v\n", marshalErr)
-					os.Exit(1)
+					return reported(1, marshalErr)
 				}
 				fmt.Fprintln(c.OutOrStdout(), string(b))
 			} else {
@@ -95,7 +94,7 @@ older install into the keyring.`,
 
 	cmd.Flags().Bool("dry-run", false, "plan steps without writing any files")
 	cmd.Flags().Bool("json", false, "output plan as JSON")
-	cmd.Flags().String("backend", "", "manager to connect: op or bw (required)")
+	cmd.Flags().String("backend", "", "backend to set up (required): op, bw, keychain, file or another backend id")
 	cmd.Flags().Bool("force", false, "destroy existing keyring and re-initialize (prompts for confirmation)")
 	cmd.Flags().String("kek", "", "how the vault key is held: keystore or passphrase (default: keystore, then passphrase when no keyring is usable)")
 

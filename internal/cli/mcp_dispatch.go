@@ -45,8 +45,7 @@ func newMCPDispatcher() (runner.Dispatcher, func(), error) {
 	emitter := audit.AsEmitter(auditLog)
 
 	return mcpDispatchRunner(env, emitter, map[string]runner.Driver{
-		string(runtime.RuntimeGatewayTyped): runner.NewGatewayTypedDriverWithSettings(gatewaySrv, signingKey, tokenStore, settings, nil),
-		string(runtime.RuntimeGatewaySDK):   runner.NewGatewaySDKDriverWithSettings(gatewaySrv, signingKey, tokenStore, settings, nil),
+		string(runtime.RuntimeGateway): runner.NewGatewayDriverWithSettings(gatewaySrv, signingKey, tokenStore, settings, emitter),
 	}), cleanup, nil
 }
 
@@ -54,8 +53,8 @@ func newMCPDispatcher() (runner.Dispatcher, func(), error) {
 // driver starts: the session guard, then connection policy via enforce.Decide.
 func mcpDispatchRunner(env llmcontext.Lookup, emitter audit.Emitter, drivers map[string]runner.Driver) runner.DispatchRunner {
 	return runner.DispatchRunner{
-		Guard: runner.GuardFunc(func(m runtime.RuntimeMode, jwt string) bool {
-			blocked, _ := GuardRuntime(m, jwt, env, nil)
+		Guard: runner.GuardFunc(func(m runtime.RuntimeMode) bool {
+			blocked, _ := GuardRuntime(m, env)
 			return blocked
 		}),
 		Audit:   emitter,

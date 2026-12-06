@@ -40,7 +40,8 @@ func TestSplitTarget(t *testing.T) {
 		{"API.Stripe.com.:8443", "api.stripe.com", "8443", true},
 		{"api.stripe.com", "api.stripe.com", "443", true},
 		{"a:b:c", "", "", false},
-		{":443", "", "443", false},
+		{":443", "", "", false},
+		{"bücher.example:0443", "xn--bcher-kva.example", "443", true},
 	}
 	for _, c := range cases {
 		host, port, ok := splitTarget(c.in)

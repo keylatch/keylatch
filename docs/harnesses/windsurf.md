@@ -8,7 +8,7 @@ harness: windsurf
 Support level: guard plus detection
 
 ```sh
-keylatch agent install windsurf
+keylatch setup agent windsurf
 ```
 
 | What | Where |
@@ -19,6 +19,6 @@ keylatch agent install windsurf
 
 Each hook runs `keylatch guard hook --harness windsurf`; a hook that exits with status 2 blocks the action, and the reason goes to standard error.
 
-Status: the file locations and payload shape come from the vendor documentation and are not yet confirmed against a release. Windsurf has no sandbox of its own that Keylatch knows of.
+Status: the file locations and payload shape come from the vendor documentation and are not confirmed against a release of Windsurf. Windsurf has no sandbox of its own that Keylatch knows of.
 
 Detection: the `windsurf` process in a command's ancestry.

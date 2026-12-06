@@ -7,11 +7,14 @@ package vault
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
+	"sort"
 	"strings"
+	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
 
@@ -44,6 +47,12 @@ type VaultBackend struct {
 }
 
 // Open creates and configures a VaultBackend, performing AppRole login if credentials are set.
+//
+// The client is built from Options alone. The Vault SDK reads VAULT_TOKEN,
+// VAULT_ADDR, VAULT_NAMESPACE, VAULT_HEADERS, VAULT_SKIP_VERIFY and similar
+// variables by itself; none of them reaches this backend, so a credential or
+// TLS setting in the environment cannot bypass credential_ref and
+// allow_env_credentials (resolved by the dispatcher).
 func Open(opts Options) (*VaultBackend, error) {
 	if opts.Mount == "" {
 		opts.Mount = "secret"
@@ -51,20 +60,50 @@ func Open(opts Options) (*VaultBackend, error) {
 	if opts.KVVersion == 0 {
 		opts.KVVersion = 2
 	}
+	if opts.KVVersion != 1 && opts.KVVersion != 2 {
+		return nil, fmt.Errorf("vault backend: kv_version must be 1 or 2, got %d", opts.KVVersion)
+	}
 	if opts.Address == "" {
 		opts.Address = "http://127.0.0.1:8200"
 	}
-
-	cfg := vaultapi.DefaultConfig()
-	cfg.Address = opts.Address
-	if opts.HTTPClient != nil {
-		cfg.HttpClient = opts.HTTPClient
+	opts.Address = strings.TrimRight(opts.Address, "/")
+	if err := backend.CheckEndpoint(opts.Address); err != nil {
+		return nil, fmt.Errorf("vault backend: address: %w", err)
 	}
+	if strings.Contains(opts.Mount, "..") || strings.Trim(opts.Mount, "/") == "" {
+		return nil, fmt.Errorf("vault backend: invalid mount %q", opts.Mount)
+	}
+	opts.Mount = strings.Trim(opts.Mount, "/")
 
+	httpClient := opts.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{
+			Transport: &http.Transport{
+				Proxy:               http.ProxyFromEnvironment,
+				TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+				TLSHandshakeTimeout: 10 * time.Second,
+				ForceAttemptHTTP2:   true,
+			},
+		}
+	}
+	// The SDK has its own redirect handling; never let net/http follow one
+	// and resend the token elsewhere.
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	cfg := &vaultapi.Config{
+		Address:    opts.Address,
+		HttpClient: httpClient,
+		Timeout:    30 * time.Second,
+		MaxRetries: 2,
+	}
 	client, err := vaultapi.NewClient(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("vault backend: create client: %w", err)
 	}
+	// NewClient picks these up from the environment; drop them.
+	client.ClearToken()
+	client.ClearNamespace()
+	client.SetHeaders(http.Header{vaultapi.RequestHeaderName: []string{"true"}})
 
 	if opts.Namespace != "" {
 		client.SetNamespace(opts.Namespace)
@@ -109,8 +148,7 @@ func (b *VaultBackend) appRoleLogin(ctx context.Context) (string, error) {
 		req.Header.Set("X-Vault-Namespace", b.opts.Namespace)
 	}
 
-	httpClient := b.client.CloneConfig().HttpClient
-	resp, err := httpClient.Do(req)
+	resp, err := b.client.CloneConfig().HttpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("AppRole login request: %w", err)
 	}
@@ -125,7 +163,7 @@ func (b *VaultBackend) appRoleLogin(ctx context.Context) (string, error) {
 			ClientToken string `json:"client_token"`
 		} `json:"auth"`
 	}
-	raw, err := io.ReadAll(resp.Body)
+	raw, err := backend.ReadLimited(resp.Body)
 	if err != nil {
 		return "", fmt.Errorf("AppRole login: read response: %w", err)
 	}
@@ -166,8 +204,11 @@ func (b *VaultBackend) secretPath(path string) string {
 	return fmt.Sprintf("%s/%s", b.opts.Mount, path)
 }
 
-// Get retrieves a secret from Vault.
+// Get retrieves a secret from Vault. Every call reads Vault; nothing is cached.
 func (b *VaultBackend) Get(ctx context.Context, path string) ([]byte, backend.Meta, error) {
+	if err := checkPath(path); err != nil {
+		return nil, backend.Meta{}, err
+	}
 	if b.opts.KVVersion == 1 {
 		return b.getV1(ctx, path)
 	}
@@ -185,7 +226,6 @@ func (b *VaultBackend) Get(ctx context.Context, path string) ([]byte, backend.Me
 		return nil, backend.Meta{}, fmt.Errorf("%w: %s", backend.ErrNotFound, path)
 	}
 
-	// Extract "value" field, or first string field.
 	val, err := extractValue(secret.Data)
 	if err != nil {
 		return nil, backend.Meta{}, fmt.Errorf("vault Get %q: %w", path, err)
@@ -195,6 +235,9 @@ func (b *VaultBackend) Get(ctx context.Context, path string) ([]byte, backend.Me
 		Path:    path,
 		Backend: "vault",
 		Version: 1,
+	}
+	if secret.VersionMetadata != nil && secret.VersionMetadata.Version > 0 {
+		m.Version = secret.VersionMetadata.Version
 	}
 	return val, m, nil
 }
@@ -222,8 +265,12 @@ func (b *VaultBackend) getV1(ctx context.Context, path string) ([]byte, backend.
 	return val, m, nil
 }
 
-// Set writes a secret to Vault.
+// Set writes a secret to Vault under the field "value". On KV v2 it adds a
+// version; earlier versions stay recoverable in Vault.
 func (b *VaultBackend) Set(ctx context.Context, path string, value []byte, _ backend.Meta) error {
+	if err := checkPath(path); err != nil {
+		return err
+	}
 	data := map[string]interface{}{"value": string(value)}
 	if b.opts.KVVersion == 2 {
 		_, err := b.client.KVv2(b.opts.Mount).Put(ctx, path, data)
@@ -240,8 +287,12 @@ func (b *VaultBackend) Set(ctx context.Context, path string, value []byte, _ bac
 	return nil
 }
 
-// Delete removes a secret from Vault.
+// Delete removes a secret from Vault. On KV v2 it soft-deletes the latest
+// version, which Vault can undelete; the path stops resolving at once.
 func (b *VaultBackend) Delete(ctx context.Context, path string) error {
+	if err := checkPath(path); err != nil {
+		return err
+	}
 	if b.opts.KVVersion == 2 {
 		if err := b.client.KVv2(b.opts.Mount).Delete(ctx, path); err != nil {
 			if isVaultNotFound(err) {
@@ -262,48 +313,83 @@ func (b *VaultBackend) Delete(ctx context.Context, path string) error {
 	return nil
 }
 
-// List returns metadata-only entries under the given prefix.
+// maxListEntries bounds a recursive List so a huge mount cannot exhaust memory.
+const maxListEntries = 10000
+
+// List returns metadata-only entries under the given prefix, walking
+// sub-folders. Paths are full secret paths relative to the mount; folders
+// are not entries. No value is read.
 func (b *VaultBackend) List(ctx context.Context, prefix string) ([]backend.Entry, error) {
+	prefix = strings.Trim(prefix, "/")
+	if strings.Contains("/"+prefix+"/", "/../") || strings.Contains("/"+prefix+"/", "/./") {
+		return nil, fmt.Errorf("invalid vault list prefix %q", prefix)
+	}
+	var entries []backend.Entry
+	queue := []string{prefix}
+	for len(queue) > 0 {
+		dir := queue[0]
+		queue = queue[1:]
+		keys, err := b.listDir(ctx, dir)
+		if err != nil {
+			if dir == prefix {
+				return nil, fmt.Errorf("vault List %q: %w", prefix, err)
+			}
+			return nil, fmt.Errorf("vault List %q: %w", dir, err)
+		}
+		for _, ks := range keys {
+			p := ks
+			if dir != "" {
+				p = dir + "/" + ks
+			}
+			if strings.HasSuffix(ks, "/") {
+				queue = append(queue, strings.TrimSuffix(p, "/"))
+				continue
+			}
+			entries = append(entries, backend.Entry{
+				Meta:   backend.Meta{Path: p, Backend: "vault"},
+				Exists: true,
+			})
+			if len(entries) > maxListEntries {
+				return nil, fmt.Errorf("vault List %q: more than %d secrets; narrow the prefix", prefix, maxListEntries)
+			}
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries, nil
+}
+
+// listDir lists one folder level. A missing folder is empty.
+func (b *VaultBackend) listDir(ctx context.Context, dir string) ([]string, error) {
 	listPath := b.opts.Mount
 	if b.opts.KVVersion == 2 {
 		listPath = fmt.Sprintf("%s/metadata", b.opts.Mount)
 	}
-	if prefix != "" {
-		listPath = fmt.Sprintf("%s/%s", listPath, prefix)
+	if dir != "" {
+		listPath = fmt.Sprintf("%s/%s", listPath, dir)
 	}
-
 	secret, err := b.client.Logical().ListWithContext(ctx, listPath)
 	if err != nil {
 		if isVaultNotFound(err) {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("vault List %q: %w", prefix, err)
+		return nil, err
 	}
 	if secret == nil || secret.Data == nil {
 		return nil, nil
 	}
-
-	keys, ok := secret.Data["keys"].([]interface{})
+	raw, ok := secret.Data["keys"].([]interface{})
 	if !ok {
 		return nil, nil
 	}
-
-	var entries []backend.Entry
-	for _, k := range keys {
+	keys := make([]string, 0, len(raw))
+	for _, k := range raw {
 		ks, ok := k.(string)
-		if !ok {
+		if !ok || ks == "" || ks == "/" || strings.Contains(ks, "..") {
 			continue
 		}
-		p := ks
-		if prefix != "" {
-			p = prefix + "/" + ks
-		}
-		entries = append(entries, backend.Entry{
-			Meta:   backend.Meta{Path: p, Backend: "vault"},
-			Exists: true,
-		})
+		keys = append(keys, ks)
 	}
-	return entries, nil
+	return keys, nil
 }
 
 // GetMeta is not supported by this backend.
@@ -346,8 +432,10 @@ func (b *VaultBackend) Close() error {
 	return nil
 }
 
-// extractValue returns the "value" field from Vault secret data, or the first
-// string field if "value" is absent.
+// extractValue returns the "value" field from Vault secret data. A secret
+// without one is read only when it holds exactly one field and that field is
+// a string; with several fields the choice would depend on map order, so it
+// is refused and the caller is told to add a "value" field.
 func extractValue(data map[string]interface{}) ([]byte, error) {
 	if v, ok := data["value"]; ok {
 		s, ok := v.(string)
@@ -356,22 +444,48 @@ func extractValue(data map[string]interface{}) ([]byte, error) {
 		}
 		return []byte(s), nil
 	}
-	for _, v := range data {
-		if s, ok := v.(string); ok {
-			return []byte(s), nil
+	if len(data) == 1 {
+		for _, v := range data {
+			if s, ok := v.(string); ok {
+				return []byte(s), nil
+			}
 		}
+		return nil, fmt.Errorf("the only field is not a string")
 	}
-	return nil, fmt.Errorf("no string value found in secret data")
+	if len(data) == 0 {
+		return nil, fmt.Errorf("no string value found in secret data")
+	}
+	fields := make([]string, 0, len(data))
+	for k := range data {
+		fields = append(fields, k)
+	}
+	sort.Strings(fields)
+	return nil, fmt.Errorf("secret has fields %s and no \"value\" field: store the credential under \"value\"", strings.Join(fields, ", "))
 }
 
-// isVaultNotFound returns true when a Vault API error indicates the secret does not exist.
+// isVaultNotFound reports whether a Vault API error means the secret does not
+// exist: the SDK's ErrSecretNotFound or an HTTP 404. A 403 is never not-found.
 func isVaultNotFound(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := err.Error()
-	return strings.Contains(msg, "404") ||
-		strings.Contains(msg, "secret not found") ||
-		strings.Contains(msg, "no secret") ||
-		strings.Contains(msg, "nil response")
+	if errors.Is(err, vaultapi.ErrSecretNotFound) {
+		return true
+	}
+	var re *vaultapi.ResponseError
+	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound
+}
+
+// checkPath refuses a path that Vault would resolve outside the mount or
+// that names a folder rather than a secret.
+func checkPath(path string) error {
+	if path == "" || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") {
+		return fmt.Errorf("invalid vault path %q", path)
+	}
+	for _, seg := range strings.Split(path, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("invalid vault path %q", path)
+		}
+	}
+	return nil
 }

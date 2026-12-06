@@ -7,7 +7,11 @@
 // verification.
 package registry
 
-import "github.com/keylatch/keylatch/internal/template"
+import (
+	"strings"
+
+	"github.com/keylatch/keylatch/internal/template"
+)
 
 // TrustLevel classifies the provenance of a provider template.
 type TrustLevel int
@@ -21,29 +25,36 @@ const (
 )
 
 // RuntimeMode identifies how the CLI interacts with credentials for a provider.
-// Exactly four valid values; deprecated values (direct_run, local_gateway,
-// hosted_gateway) MUST NOT appear in this enum.
+// Exactly five valid values: the user-facing runtime modes.
 type RuntimeMode string
 
 const (
-	RuntimeGatewayTyped RuntimeMode = "gateway_typed"
-	RuntimeGatewaySDK   RuntimeMode = "gateway_sdk"
-	RuntimeGatewayProxy RuntimeMode = "gateway_proxy"
+	// RuntimeGateway gives the child a gateway session token.
+	RuntimeGateway RuntimeMode = "gateway"
+	// RuntimePlaceholder gives the child placeholders that the daemon's proxy
+	// replaces toward the connection's own hosts.
+	RuntimePlaceholder RuntimeMode = "placeholder"
+	// RuntimeAdapter gives the child a session token for a protocol adapter.
+	RuntimeAdapter RuntimeMode = "adapter"
 	// RuntimeMinted hands the child a short-lived, scoped credential that
 	// Keylatch mints with the template's mint strategy and revokes on exit.
 	RuntimeMinted RuntimeMode = "minted"
+	// RuntimeContained runs the child in a Keylatch sandbox that holds placeholders;
+	// the egress side substitutes the real value toward the bound hosts.
+	RuntimeContained RuntimeMode = "contained"
 )
 
 // validRuntimeModes is the closed set of valid RuntimeMode values.
 // Any RuntimeSupport.Supported entry must be in this set.
 var validRuntimeModes = map[RuntimeMode]struct{}{
-	RuntimeGatewayTyped: {},
-	RuntimeGatewaySDK:   {},
-	RuntimeMinted:       {},
-	RuntimeGatewayProxy: {},
+	RuntimeGateway:     {},
+	RuntimePlaceholder: {},
+	RuntimeAdapter:     {},
+	RuntimeMinted:      {},
+	RuntimeContained:   {},
 }
 
-// IsValidRuntimeMode returns true if m is one of the four valid RuntimeMode values.
+// IsValidRuntimeMode returns true if m is one of the five valid RuntimeMode values.
 func IsValidRuntimeMode(m RuntimeMode) bool {
 	_, ok := validRuntimeModes[m]
 	return ok
@@ -78,6 +89,10 @@ const (
 type RuntimeSupport struct {
 	Preferred RuntimeMode   `json:"preferred"          yaml:"preferred"`
 	Supported []RuntimeMode `json:"supported"          yaml:"supported"`
+	// SDKRoutes mounts routes an unmodified provider SDK can use: the gateway
+	// serves them under /sdk/<provider> and the child gets the SDK base URL and
+	// key variables as well as KEYLATCH_GATEWAY_URL.
+	SDKRoutes bool `json:"sdk_routes,omitempty" yaml:"sdk_routes,omitempty"`
 	// backward-compat derived views (computed, not stored)
 	DefaultRuntime   RuntimeMode `json:"default_runtime,omitempty"   yaml:"default_runtime,omitempty"`
 	RuntimeReason    string      `json:"runtime_reason,omitempty"    yaml:"runtime_reason,omitempty"`
@@ -217,7 +232,7 @@ type GatewayAction struct {
 	Name        string `json:"name"                  yaml:"name"`
 	Description string `json:"description,omitempty" yaml:"description,omitempty"`
 	// SDKPath is the exact path the SDK client sends (e.g. "/v1/chat/completions").
-	// When non-empty, gateway_sdk mode registers this as the inbound route path
+	// When non-empty, the gateway registers this as the inbound route path
 	// instead of the synthesised "/sdk/<provider>/v1/<action.Name>" fallback.
 	SDKPath string `json:"sdk_path,omitempty" yaml:"sdk_path,omitempty"`
 	// Method is the HTTP method for this action (default "POST").
@@ -247,7 +262,7 @@ type ConnectionTemplate struct {
 	DocsURL     string       `json:"docs_url,omitempty"    yaml:"docs_url,omitempty"`
 	Docs        TemplateDocs `json:"docs,omitempty"        yaml:"docs,omitempty"`
 	// Actions is the action catalog: named HTTP operations available via
-	// `keylatch call <connection> <action>`. Optional — omit for providers that
+	// `keylatch run <connection> --action <action>`. Optional — omit for providers that
 	// do not expose scoped HTTP actions.
 	Actions map[string]template.Action `json:"actions,omitempty" yaml:"actions,omitempty"`
 
@@ -268,6 +283,11 @@ type ConnectionTemplate struct {
 
 	// Multi-account support
 	MultiAccount bool `json:"multi_account,omitempty" yaml:"multi_account,omitempty"`
+
+	// Unavailable, when set, says why no runtime serves the provider. The
+	// template is listed and can hold a credential, but run, the gateway and
+	// the daemon refuse it with this reason.
+	Unavailable string `json:"unavailable,omitempty" yaml:"unavailable,omitempty"`
 
 	// Runtime
 	RuntimeSupport RuntimeSupport `json:"runtime_support"       yaml:"runtime_support"`
@@ -290,12 +310,17 @@ type ConnectionTemplate struct {
 	Hosts            []string         `json:"hosts,omitempty"             yaml:"hosts,omitempty"`
 	Slots            []Slot           `json:"slots,omitempty"             yaml:"slots,omitempty"`
 	PlaceholderShape PlaceholderShape `json:"placeholder_shape,omitempty" yaml:"placeholder_shape,omitempty"`
-	Adapter          Adapter          `json:"adapter,omitempty"           yaml:"adapter,omitempty"`
-	EnvClass         EnvClassSpec     `json:"env_class,omitempty"         yaml:"env_class,omitempty"`
-	MintedFields     []string         `json:"minted_fields,omitempty"     yaml:"minted_fields,omitempty"`
+	// FieldPlaceholders overrides the placeholder shape per secret field and marks opt-in fields.
+	FieldPlaceholders map[string]FieldPlaceholder `json:"field_placeholders,omitempty" yaml:"field_placeholders,omitempty"`
+	Adapter           Adapter                     `json:"adapter,omitempty"           yaml:"adapter,omitempty"`
+	EnvClass          EnvClassSpec                `json:"env_class,omitempty"         yaml:"env_class,omitempty"`
+	MintedFields      []string                    `json:"minted_fields,omitempty"     yaml:"minted_fields,omitempty"`
 	// DenyRoutes lists provider routes that create, read or list credentials
 	// or keys; the gateway refuses them (see ValidateDenyRoutes).
 	DenyRoutes []string `json:"deny_routes,omitempty" yaml:"deny_routes,omitempty"`
+	// AllowRoutes, when set, lists the only routes a request may use while it
+	// carries the credential; every other route is refused (see PermitsRoute).
+	AllowRoutes []string `json:"allow_routes,omitempty" yaml:"allow_routes,omitempty"`
 	// ForwardHeaders names extra inbound headers the gateway forwards to the
 	// provider, beyond its built-in allowlist.
 	ForwardHeaders []string `json:"forward_headers,omitempty" yaml:"forward_headers,omitempty"`
@@ -352,4 +377,68 @@ func GetTrustLevel(provider string) (TrustLevel, error) {
 		return 0, err
 	}
 	return t.TrustLevel, nil
+}
+
+// AuthSecretField names the secret field that the template's auth placement
+// sends: the field of the slot that sits where auth_placement says (the same
+// header or query name, or a basic credential). With no such slot the field is
+// known only when the template has exactly one secret field. It reports false
+// when it cannot be determined, and callers must then treat the template as
+// having no auth secret rather than guess.
+func (t ConnectionTemplate) AuthSecretField() (SecretField, bool) {
+	find := func(name string) (SecretField, bool) {
+		for _, f := range t.SecretFields {
+			if f.Name == name {
+				return f, true
+			}
+		}
+		return SecretField{}, false
+	}
+	for _, s := range t.Slots {
+		if string(s.In) != t.AuthPlacement.In {
+			continue
+		}
+		if s.In != SlotBasic && !strings.EqualFold(s.Name, t.AuthPlacement.Name) {
+			continue
+		}
+		if f, ok := find(s.Field); ok {
+			return f, true
+		}
+	}
+	if len(t.SecretFields) == 1 {
+		return t.SecretFields[0], true
+	}
+	return SecretField{}, false
+}
+
+// CredentialField is the secret field that `keylatch run --action` and the machine
+// gateway read to authenticate a request: the auth secret when it can be
+// determined, else the first secret field. Unlike AuthSecretField it does not
+// fail closed, because reading the stored credential for an action does not
+// hand it to a child process.
+func (t ConnectionTemplate) CredentialField() (SecretField, bool) {
+	if f, ok := t.AuthSecretField(); ok {
+		return f, true
+	}
+	if len(t.SecretFields) > 0 {
+		return t.SecretFields[0], true
+	}
+	return SecretField{}, false
+}
+
+// HasSDKRoutes reports whether the gateway mounts SDK routes for the
+// template: a custom endpoint, a template that sets runtime_support.sdk_routes,
+// or a gateway action that names the path an SDK sends. The runner then points
+// the SDK's base URL and key variables at the gateway as well as setting
+// KEYLATCH_GATEWAY_URL.
+func (t ConnectionTemplate) HasSDKRoutes() bool {
+	if t.Custom != nil || t.RuntimeSupport.SDKRoutes {
+		return true
+	}
+	for _, a := range t.GatewayActions {
+		if a.SDKPath != "" {
+			return true
+		}
+	}
+	return false
 }

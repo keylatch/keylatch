@@ -1,22 +1,24 @@
+//go:build windows
+
 package brokerd
 
 import (
-	"context"
+	"errors"
 	"fmt"
-	"path"
+	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
 	"github.com/keylatch/keylatch/internal/control"
 )
 
 // applyWindows fills in what the Windows service needs and the caller left
-// unset: the device root from the CNG-sealed file, the account map, signed
-// presence through the Windows Hello helper, and the rule that only the helper
-// installed beside the daemon may register as a helper. identify is the
-// platform's peer lookup; installDir is where the Keylatch binaries live.
-func (o *Options) applyWindows(root keys.RootStore, installDir string, identify func(*AccountMap) func(control.Conn) (*Identity, error)) error {
+// unset: the device root from the CNG-sealed file, the account map, and
+// presence. Presence is the account password typed into a prompt the system
+// helper shows on the secure desktop and the service checks with LogonUserW; an
+// account with a Windows Hello key enrolled by an administrator must answer with
+// Hello instead. identify is the platform's peer lookup.
+func (o *Options) applyWindows(root keys.RootStore, identify func(*AccountMap) func(control.Conn) (*Identity, error)) error {
 	accounts, err := OpenAccounts(filepath.Join(o.StateRoot, "accounts.json"))
 	if err != nil {
 		return err
@@ -24,35 +26,37 @@ func (o *Options) applyWindows(root keys.RootStore, installDir string, identify 
 	if o.Root == nil {
 		o.Root = root.Load
 	}
+	if o.Home == nil {
+		o.Home = accounts.homeOf
+	}
 	if o.Identify == nil && identify != nil {
 		o.Identify = identify(accounts)
 	}
-	if o.Helpers == nil {
-		o.Helpers = NewHelperHub()
+	// The directory of presence keys is checked again at every start: a standard
+	// user could have made it, or replaced it, since the install.
+	admin := AdminDir(o.StateRoot)
+	if err := checkAdminDir(admin, ServiceSID(WindowsServiceName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the presence keys are not trusted: %w", err)
+	}
+	// The sealed device root sits in the same directory; whoever owns it could
+	// have replaced it.
+	if err := adminOwned(filepath.Join(admin, WindowsRootFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the sealed device root is not trusted: %w", err)
 	}
 	if o.Presence == nil {
-		o.Presence = &SignedPresence{
-			Platform: "windows-hello",
-			Keys:     DirKeys{Dir: filepath.Join(AdminDir(o.StateRoot), "presence"), NameOf: accounts.SID},
-			Link:     o.Helpers,
+		o.Presence = &WindowsPresence{
+			Prompt: &PromptPresence{Check: &PasswordCheck{Accounts: accounts}, Client: newPromptClient()},
+			Hello:  &HelloPresence{Keys: newAdminDirKeys(admin, accounts.SID)},
 		}
-	}
-	if o.HelperAdmit == nil {
-		o.HelperAdmit = winHelperAdmit(installDir)
 	}
 	return nil
 }
 
-// winHelperAdmit admits a presence helper only when it is the helper binary
-// from the administrator-owned install directory.
-func winHelperAdmit(installDir string) func(context.Context, control.Peer) error {
-	norm := func(s string) string { return strings.ToLower(path.Clean(strings.ReplaceAll(s, `\`, "/"))) }
-	dir := norm(installDir) + "/"
-	return func(_ context.Context, p control.Peer) error {
-		exe := norm(p.Exe)
-		if !strings.HasPrefix(exe, dir) || path.Base(exe) != "keylatch-presence.exe" {
-			return fmt.Errorf("brokerd: %q is not the presence helper", p.Exe)
-		}
-		return nil
-	}
+// newAdminDirKeys is the one place the broker builds the reader of Windows Hello
+// keys under the presence directory: the directory's owner is checked, and each key
+// is opened without following a reparse point, has its owner and attributes read
+// from that handle, and is read from the same handle. A key a standard user owns or
+// a link to one is not used.
+func newAdminDirKeys(admin string, nameOf func(uint32) (string, bool)) DirKeys {
+	return DirKeys{Dir: filepath.Join(admin, "presence"), NameOf: nameOf, CheckOwner: adminOwned, ReadKey: readAdminOwnedFile}
 }

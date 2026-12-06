@@ -20,8 +20,8 @@ var ErrProviderNoBrokerConfig = errors.New("broker: provider has no broker confi
 // It:
 //  1. Looks up the registered strategy for provider.
 //  2. Derives scopes from the command string using simple prefix heuristics.
-//  3. Runs a policy check (always "allow" in the current implementation;
-//     future phases will consult the policy engine).
+//  3. Reports the policy decision as PolicyNotEvaluated: dry-run does not
+//     consult the policy engine, so it never claims "allow".
 //  4. Emits a BrokerDryRunRequested audit event.
 //  5. Returns a DryRunResult.
 //
@@ -33,10 +33,9 @@ func dryRunExchange(b *BrokerImpl, provider, command string) (*DryRunResult, err
 
 	scopes := deriveScopesFromCommand(provider, command)
 
-	// Policy check — current implementation always allows.
-	// Future phases will consult the policy engine.
-	decision := "allow"
-	reason := "no policy restrictions configured"
+	// The policy engine is not consulted, so the decision is not evaluated.
+	decision := PolicyNotEvaluated
+	reason := "policy not evaluated"
 
 	// Emit audit event.
 	if b.auditEmitter != nil {
@@ -50,13 +49,15 @@ func dryRunExchange(b *BrokerImpl, provider, command string) (*DryRunResult, err
 				"policy_decision": decision,
 			},
 		}
+		// A dry run reads no credential and decides nothing, so an event that
+		// cannot be written does not refuse it.
 		_ = b.auditEmitter.Emit(context.Background(), ev)
 	}
 
 	return &DryRunResult{
 		Provider:        provider,
 		ScopesRequested: scopes,
-		ScopedTokenTTL:  time.Hour, // default TTL; provider templates will refine in future phases
+		ScopedTokenTTL:  time.Hour, // fixed report value, not read from the provider template
 		PolicyDecision:  decision,
 		Reason:          reason,
 	}, nil
@@ -86,6 +87,10 @@ func deriveScopesFromCommand(provider, command string) []string {
 
 	return []string{fmt.Sprintf("%s.%s", provider, action)}
 }
+
+// PolicyNotEvaluated is the PolicyDecision a dry run reports: the policy
+// engine was not consulted, so the result is neither "allow" nor "deny".
+const PolicyNotEvaluated = "not_evaluated"
 
 // Audit event action names for dry-run operations.
 const (

@@ -9,8 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,9 +30,37 @@ type UnitInfo struct {
 	FragmentPath string
 	DropIns      []string
 	ExecStart    string
+	// SID is the per-service SID of a Windows service (S-1-5-80-...), and
+	// BinaryPath the executable the service control manager starts for it.
+	SID        string
+	BinaryPath string
+	// BinarySHA256 is the digest of that executable's content.
+	BinarySHA256 string
+	// Programs are every program a systemd unit runs (ExecStart and the other
+	// Exec lines), by path and the digest of its content.
+	Programs []ProgramPin
+	// Account and AccountUID are the hidden account a macOS service runs as.
+	// ScriptPath and ScriptSHA256 name the script and its digest when the
+	// service is a script run by an interpreter (BinaryPath is then the
+	// interpreter), and CodeRequirement is the code-signing requirement the
+	// running executable has to satisfy.
+	Account         string
+	AccountUID      uint32
+	ScriptPath      string
+	ScriptSHA256    string
+	CodeRequirement string
 	// SHA256 is the digest over the unit file and its drop-ins, path and
-	// content of each, in the order systemd applies them.
+	// content of each, in the order systemd applies them; on Windows, over the
+	// service name, SID, account and command line; on macOS, over the account,
+	// the LaunchDaemon property list and the programs it starts.
 	SHA256 string
+}
+
+// ProgramPin is a program a unit runs and the digest of its content when the
+// unit was inspected.
+type ProgramPin struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 // UnitInspector reads a unit's state from the service manager of its scope.
@@ -41,84 +69,27 @@ type UnitInspector interface {
 	Inspect(ctx context.Context, scope string, owner uint32, unit string) (UnitInfo, error)
 }
 
-// systemctlInspector asks systemctl, which talks to the service manager over
-// D-Bus, for the properties of a unit and reads its files.
-type systemctlInspector struct {
-	run      func(ctx context.Context, args ...string) ([]byte, error)
-	readFile func(string) ([]byte, error)
-}
-
-var systemctlPaths = []string{"/usr/bin/systemctl", "/bin/systemctl"}
-
-func execSystemctl(ctx context.Context, args ...string) ([]byte, error) {
-	for _, p := range systemctlPaths {
-		if _, err := os.Stat(p); err == nil {
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			return exec.CommandContext(ctx, p, args...).Output() //nolint:gosec // fixed binary; the unit name was validated by brokerapi
-		}
-	}
-	return nil, errors.New("systemctl was not found")
-}
-
-func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uint32, unit string) (UnitInfo, error) {
-	run, read := s.run, s.readFile
-	if run == nil {
-		run = execSystemctl
-	}
-	if read == nil {
-		read = os.ReadFile
-	}
-	args := []string{"show", "--no-pager", "-p", "Transient,FragmentPath,DropInPaths,ExecStart", "--", unit}
-	if scope == "user" {
-		args = append([]string{"--user", fmt.Sprintf("--machine=%d@.host", owner)}, args...)
-	}
-	out, err := run(ctx, args...)
-	if err != nil {
-		return UnitInfo{}, fmt.Errorf("the service manager did not describe %s: %w", unit, err)
-	}
-	var info UnitInfo
-	seen := false
-	for _, line := range strings.Split(string(out), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
-		}
-		switch k {
-		case "Transient":
-			info.Transient, seen = v == "yes", true
-		case "FragmentPath":
-			info.FragmentPath = v
-		case "DropInPaths":
-			info.DropIns = strings.Fields(v)
-		case "ExecStart":
-			info.ExecStart = v
-		}
-	}
-	if !seen {
-		return UnitInfo{}, fmt.Errorf("the service manager reported no Transient property for %s", unit)
-	}
-	h := sha256.New()
-	for _, p := range append([]string{info.FragmentPath}, info.DropIns...) {
-		if p == "" {
-			continue
-		}
-		body, err := read(p)
-		if err != nil {
-			return UnitInfo{}, fmt.Errorf("read %s: %w", p, err)
-		}
-		fmt.Fprintf(h, "%d:%s%d:", len(p), p, len(body))
-		h.Write(body)
-	}
-	info.SHA256 = hex.EncodeToString(h.Sum(nil))
-	return info, nil
-}
-
-// unitRecord is what was true of one unit when it was enrolled.
+// unitRecord is what was true of one unit when it was enrolled. On Windows the
+// unit is the service name with a .service suffix, and the record binds the
+// release to the service's SID and to the executable the service control
+// manager starts.
 type unitRecord struct {
-	Unit      string `json:"unit"`
-	SHA256    string `json:"sha256"`
-	ExecStart string `json:"exec_start"`
+	Unit       string `json:"unit"`
+	SHA256     string `json:"sha256"`
+	ExecStart  string `json:"exec_start"`
+	SID        string `json:"sid,omitempty"`
+	BinaryPath string `json:"binary_path,omitempty"`
+	// BinarySHA256 is the digest of the executable's content.
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	// Programs are every program a systemd unit runs, pinned by content.
+	Programs []ProgramPin `json:"programs,omitempty"`
+	// The hidden account of a macOS service, the script it runs when an
+	// interpreter starts one, and the code requirement of its executable.
+	Account         string `json:"account,omitempty"`
+	AccountUID      uint32 `json:"account_uid,omitempty"`
+	ScriptPath      string `json:"script_path,omitempty"`
+	ScriptSHA256    string `json:"script_sha256,omitempty"`
+	CodeRequirement string `json:"code_requirement,omitempty"`
 }
 
 // Enrollment lets a set of units receive one connection. CapHash is the keyed
@@ -216,13 +187,39 @@ func (s *serviceStore) get(owner uint32, connection string) (Enrollment, bool) {
 	return e, ok
 }
 
-func (s *serviceStore) put(e Enrollment) error {
+// put records e. With keep, the units of the earlier enrollment that e does
+// not name stay enrolled, so enrolling a unit replaces only that unit's
+// record; without it e replaces the earlier enrollment whole.
+func (s *serviceStore) put(e Enrollment, keep bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.load(); err != nil {
 		return err
 	}
-	s.m[enrollmentKey(e.Owner, e.Connection)] = e
+	key := enrollmentKey(e.Owner, e.Connection)
+	if prev, ok := s.m[key]; ok && keep {
+		for _, r := range prev.Units {
+			if !slices.ContainsFunc(e.Units, func(n unitRecord) bool { return n.Unit == r.Unit }) {
+				e.Units = append(e.Units, r)
+			}
+		}
+	}
+	s.m[key] = e
+	return s.save()
+}
+
+// restore puts an enrollment back as it was; had is false when there was none.
+func (s *serviceStore) restore(owner uint32, connection string, prev Enrollment, had bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return err
+	}
+	if had {
+		s.m[enrollmentKey(owner, connection)] = prev
+	} else {
+		delete(s.m, enrollmentKey(owner, connection))
+	}
 	return s.save()
 }
 
@@ -270,6 +267,27 @@ func (s *serviceStore) named(connection string) []Enrollment {
 	return out
 }
 
+// heldByOther reports whether an account other than owner has enrolled the
+// service with this SID for the connection. A service has one SID whoever
+// enrols it, so two accounts enrolling it would leave the release without an
+// owner to name; the second is refused instead.
+func (s *serviceStore) heldByOther(owner uint32, connection, sid string) bool {
+	if sid == "" {
+		return false
+	}
+	for _, e := range s.named(connection) {
+		if e.Owner == owner {
+			continue
+		}
+		for _, r := range e.Units {
+			if strings.EqualFold(r.SID, sid) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *serviceStore) ownedBy(uid uint32) []Enrollment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -290,7 +308,7 @@ func (s *Server) units() UnitInspector {
 	if s.cfg.Units != nil {
 		return s.cfg.Units
 	}
-	return systemctlInspector{}
+	return platformUnits()
 }
 
 func (s *Server) services() *serviceStore {
@@ -304,6 +322,9 @@ func (s *Server) services() *serviceStore {
 // the capability to seal into their credential file. The capability is not a
 // secret value: it proves nothing outside the enrolled units.
 func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	sr := req.Service
 	if sr.Scope == "user" && a.p.uid == 0 {
 		return fail(brokerapi.CodeBadRequest, exitcode.UserError, errors.New("a user scope needs a user account"))
@@ -320,10 +341,16 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 		if info.Transient && !sr.AllowTransient {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s is a transient unit; enroll it with --allow-transient or use a unit file", u))
 		}
-		if !info.Transient && info.FragmentPath == "" {
+		if !info.Transient && info.FragmentPath == "" && info.BinaryPath == "" {
 			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s has no unit file", u))
 		}
-		records = append(records, unitRecord{Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart})
+		if a.s.services().heldByOther(a.p.uid, sr.Connection, info.SID) {
+			return fail(brokerapi.CodeBadRequest, exitcode.UserError, fmt.Errorf("%s is already enrolled for %q by another account; that enrollment has to be revoked first", u, sr.Connection))
+		}
+		records = append(records, unitRecord{
+			Unit: u, SHA256: info.SHA256, ExecStart: info.ExecStart, SID: info.SID, BinaryPath: info.BinaryPath, BinarySHA256: info.BinarySHA256, Programs: info.Programs,
+			Account: info.Account, AccountUID: info.AccountUID, ScriptPath: info.ScriptPath, ScriptSHA256: info.ScriptSHA256, CodeRequirement: info.CodeRequirement,
+		})
 	}
 	capability := make([]byte, 32)
 	if _, err := rand.Read(capability); err != nil {
@@ -335,16 +362,32 @@ func (a *admin) enrollService(ctx context.Context, res callerkind.Result, req br
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
 	now := a.s.cfg.Now().UTC()
-	if err := svc.put(Enrollment{Connection: sr.Connection, Scope: sr.Scope, Owner: a.p.uid, AllowTransient: sr.AllowTransient, CapHash: hash, Units: records, Enrolled: now}); err != nil {
+	enrolled := func(stage string) error {
+		for _, r := range records {
+			if err := a.emit(ctx, audit.ActionServiceEnroll, audit.OutcomeOK, res, map[string]any{
+				"connection": sr.Connection, "unit": r.Unit, "scope": sr.Scope, "allow_transient": sr.AllowTransient,
+				"presence": req.Digest()[:16], "outcome": stage,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// The intent is recorded before the enrollment is stored, so a log that
+	// cannot record refuses it with nothing written. A log that fails after the
+	// write has the earlier enrollment put back; the capability has not left.
+	if err := enrolled("requested"); err != nil {
+		return auditFailure(err)
+	}
+	prev, had := svc.get(a.p.uid, sr.Connection)
+	if err := svc.put(Enrollment{Connection: sr.Connection, Scope: sr.Scope, Owner: a.p.uid, AllowTransient: sr.AllowTransient, CapHash: hash, Units: records, Enrolled: now}, !capabilityBound); err != nil {
 		return fail(brokerapi.CodeUnavailable, exitcode.OperationFailed, err)
 	}
-	for _, r := range records {
-		if err := a.emit(ctx, audit.ActionServiceEnroll, audit.OutcomeOK, res, map[string]any{
-			"connection": sr.Connection, "unit": r.Unit, "scope": sr.Scope, "allow_transient": sr.AllowTransient,
-			"presence": req.Digest()[:16], "outcome": "ok",
-		}); err != nil {
-			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+	if err := enrolled("ok"); err != nil {
+		if rerr := svc.restore(a.p.uid, sr.Connection, prev, had); rerr != nil {
+			slog.Error("brokerd could not undo an enrollment after its record failed", "connection", sr.Connection, "error", rerr)
 		}
+		return auditFailure(err)
 	}
 	return brokerapi.Response{OK: true, Service: &brokerapi.ServiceResult{Capability: capability, Services: infosOf(svc.mustGet(a.p.uid, sr.Connection), nil)}}
 }
@@ -360,8 +403,8 @@ func (a *admin) connectionExists(ctx context.Context, connection string) bool {
 }
 
 func (a *admin) secretSource() secretStore {
-	if a.p.syncStore != nil {
-		return a.p.syncStore
+	if a.p.sourceStore != nil {
+		return a.p.sourceStore
 	}
 	return a.p.store
 }
@@ -382,6 +425,9 @@ func infosOf(e Enrollment, changed map[string]string) []brokerapi.ServiceInfo {
 }
 
 func (a *admin) revokeService(ctx context.Context, res callerkind.Result, req brokerapi.Request) brokerapi.Response {
+	if r, bad := notProven(ctx, req.Op); bad {
+		return r
+	}
 	sr := req.Service
 	_, ok := a.s.services().get(a.p.uid, sr.Connection)
 	if !ok {
@@ -398,7 +444,7 @@ func (a *admin) revokeService(ctx context.Context, res callerkind.Result, req br
 		if err := a.emit(ctx, audit.ActionServiceRevoke, audit.OutcomeOK, res, map[string]any{
 			"connection": sr.Connection, "unit": u, "presence": req.Digest()[:16], "outcome": "ok",
 		}); err != nil {
-			return fail(brokerapi.CodeRefused, exitcode.SecurityBlock, err)
+			return auditFailure(err)
 		}
 	}
 	return brokerapi.Response{OK: true}
@@ -428,6 +474,8 @@ func (a *admin) unitDrift(ctx context.Context, e Enrollment, u unitRecord) strin
 		return "the unit cannot be inspected: " + err.Error()
 	case info.Transient && !e.AllowTransient:
 		return "the unit is transient"
+	case info.BinarySHA256 != u.BinarySHA256 || info.BinaryPath != u.BinaryPath || !slices.Equal(info.Programs, u.Programs):
+		return "a program it runs (" + u.BinaryPath + ") changed, or the list of programs differs from when the unit was enrolled; enroll the unit again"
 	case info.SHA256 != u.SHA256:
 		return "the unit file or a drop-in changed"
 	case info.ExecStart != u.ExecStart:

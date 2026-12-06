@@ -1,0 +1,565 @@
+{
+  "steps": [
+    "vault",
+    "connect",
+    "broker",
+    "agents",
+    "check",
+    "try"
+  ],
+  "statuses": [
+    "pending",
+    "done",
+    "skipped",
+    "failed",
+    "not-applicable"
+  ],
+  "paths": {
+    "cli": {
+      "agents": {
+        "title": "Set up your agents",
+        "prompt": "Which agents do you want protected?",
+        "hint": "Keylatch looks for agents on this machine. For each one it installs the guard and the rules that stop it reading keylatch's state, and shows you the change before it writes it.",
+        "command": "keylatch setup agent <name>",
+        "flag": "--agents",
+        "done": "Agents set up.",
+        "skipped": "Agents skipped. Run keylatch setup agent <name> to set one up."
+      },
+      "broker": {
+        "title": "Install the system broker",
+        "prompt": "Install the system broker?",
+        "hint": "The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store.",
+        "choices": [
+          {
+            "id": "yes",
+            "label": "Yes",
+            "hint": "",
+            "default": true
+          },
+          {
+            "id": "no",
+            "label": "No",
+            "hint": ""
+          }
+        ],
+        "command": "keylatch setup broker",
+        "flag": "--broker",
+        "done": "System broker installed.",
+        "skipped": "System broker skipped. Run keylatch setup broker to install it."
+      },
+      "check": {
+        "title": "Check your setup",
+        "prompt": "Check that everything works?",
+        "hint": "Keylatch runs doctor and shows only what failed, with the command that fixes each problem.",
+        "command": "keylatch doctor",
+        "done": "Everything checks out.",
+        "skipped": "Check skipped. Run keylatch doctor to check later."
+      },
+      "connect": {
+        "title": "Connect a provider",
+        "prompt": "Which provider do you want to connect?",
+        "hint": "Search the catalog and pick a provider. Then point to an item that is already in your vault, or paste the key (nothing is shown as you type). Keylatch checks it with one test call.",
+        "command": "keylatch connection add",
+        "flag": "--connect",
+        "done": "Provider connected.",
+        "skipped": "Provider skipped. Run keylatch connection add <provider> to connect one."
+      },
+      "try": {
+        "title": "Try it",
+        "prompt": "Send a test request now?",
+        "hint": "This command makes one request through keylatch: keylatch run <conn> -- <provider command or curl>. Keylatch can run it for you.",
+        "choices": [
+          {
+            "id": "yes",
+            "label": "Yes",
+            "hint": "",
+            "default": true
+          },
+          {
+            "id": "no",
+            "label": "No",
+            "hint": ""
+          }
+        ],
+        "command": "keylatch run <conn> -- <command>",
+        "done": "Test request succeeded.",
+        "skipped": "Test request skipped."
+      },
+      "vault": {
+        "title": "Choose a vault",
+        "prompt": "Where do you want your keys kept?",
+        "hint": "Pick the OS keychain unless you already use 1Password or Bitwarden.",
+        "choices": [
+          {
+            "id": "keychain",
+            "label": "OS keychain",
+            "hint": "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet.",
+            "default": true
+          },
+          {
+            "id": "1password",
+            "label": "1Password",
+            "hint": "Uses the op command. Keylatch offers to sign in when you are not signed in."
+          },
+          {
+            "id": "bitwarden",
+            "label": "Bitwarden",
+            "hint": "Uses the bw command. Keylatch offers to log in when you are not logged in."
+          }
+        ],
+        "command": "keylatch setup vault",
+        "flag": "--vault",
+        "done": "Vault ready.",
+        "skipped": "Vault skipped. Run keylatch setup vault to choose one."
+      }
+    },
+    "desktop": {
+      "agents": {
+        "title": "Set up your agents",
+        "prompt": "Which agents do you want protected?",
+        "hint": "Keylatch looks for agents on this machine and lists them. For each one you choose, it installs the guard and the rules that stop it reading keylatch's state, and shows you the change first.",
+        "command": "keylatch setup agent <name>",
+        "flag": "--agents",
+        "done": "Agents set up.",
+        "skipped": "Agents skipped. Come back to this step to set one up."
+      },
+      "broker": {
+        "title": "Install the system broker",
+        "prompt": "Install the system broker?",
+        "hint": "The broker runs as a separate operating system account and holds your keys there, so a process running as you cannot read them. Your operating system asks for permission to install it. Keys already in your vault stay where they are; keylatch broker adopt moves them into the broker's store.",
+        "choices": [
+          {
+            "id": "yes",
+            "label": "Yes",
+            "hint": "",
+            "default": true
+          },
+          {
+            "id": "no",
+            "label": "No",
+            "hint": ""
+          }
+        ],
+        "command": "keylatch setup broker",
+        "flag": "--broker",
+        "done": "System broker installed.",
+        "skipped": "System broker skipped. Come back to this step to install it."
+      },
+      "check": {
+        "title": "Check your setup",
+        "prompt": "Check that everything works?",
+        "hint": "Keylatch runs doctor and shows a summary, with the command that fixes each problem.",
+        "command": "keylatch doctor",
+        "done": "Everything checks out.",
+        "skipped": "Check skipped. Come back to this step to check later."
+      },
+      "connect": {
+        "title": "Connect a provider",
+        "prompt": "Which provider do you want to connect?",
+        "hint": "Search the catalog and pick a provider. Then point to an item that is already in your vault, or paste the key (it is hidden). Keylatch checks it with one test call.",
+        "command": "keylatch connection add",
+        "flag": "--connect",
+        "done": "Provider connected.",
+        "skipped": "Provider skipped. Come back to this step to connect one."
+      },
+      "try": {
+        "title": "Try it",
+        "prompt": "Send a test request?",
+        "hint": "The Send test request button sends one request through the gateway and shows the response with secrets hidden.",
+        "command": "Send test request",
+        "done": "Test request succeeded.",
+        "skipped": "Test request skipped."
+      },
+      "vault": {
+        "title": "Choose a vault",
+        "prompt": "Where do you want your keys kept?",
+        "hint": "Pick the OS keychain unless you already use 1Password or Bitwarden.",
+        "choices": [
+          {
+            "id": "keychain",
+            "label": "OS keychain",
+            "hint": "macOS Keychain, Windows Credential Manager or Linux Secret Service. Nothing to install, and the default if you don't choose. On Linux it needs a running keyring, such as GNOME Keyring or KWallet.",
+            "default": true
+          },
+          {
+            "id": "1password",
+            "label": "1Password",
+            "hint": "Uses the op command. Keylatch offers to sign in when you are not signed in."
+          },
+          {
+            "id": "bitwarden",
+            "label": "Bitwarden",
+            "hint": "Uses the bw command. Keylatch offers to log in when you are not logged in."
+          }
+        ],
+        "command": "keylatch setup vault",
+        "flag": "--vault",
+        "done": "Vault ready.",
+        "skipped": "Vault skipped. Come back to this step to choose one."
+      }
+    },
+    "docker": {
+      "agents": {
+        "title": "Give agents a token",
+        "prompt": "Which agents run in other containers?",
+        "hint": "Issue each one a token with docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>, then set the token it prints as KEYLATCH_GATEWAY_TOKEN in that container.",
+        "command": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>",
+        "flag": "--agents",
+        "done": "Tokens issued.",
+        "skipped": "Tokens skipped. Run docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability> to issue one."
+      },
+      "broker": {
+        "title": "System broker",
+        "prompt": "",
+        "hint": "",
+        "done": "",
+        "not_applicable": "Not needed in Docker: the container is the boundary."
+      },
+      "check": {
+        "title": "Check the container",
+        "prompt": "Check that the gateway is healthy?",
+        "hint": "The container health check runs keylatch health. docker inspect shows healthy when the gateway is up.",
+        "command": "docker compose ps keylatch",
+        "done": "The container is healthy.",
+        "skipped": "Check skipped. Run docker inspect to see the container health."
+      },
+      "connect": {
+        "title": "Connect a provider",
+        "prompt": "Which provider do you want to connect?",
+        "hint": "Run the connect command in the container. Keylatch checks the key with one test call.",
+        "command": "docker compose run --rm keylatch connection add",
+        "flag": "--connect",
+        "done": "Provider connected.",
+        "skipped": "Provider skipped. Run keylatch connection add <provider> in the container to connect one."
+      },
+      "try": {
+        "title": "Try it",
+        "prompt": "Send a test request now?",
+        "hint": "Keylatch prints a curl command that sends one request to the gateway with your token.",
+        "choices": [
+          {
+            "id": "yes",
+            "label": "Yes",
+            "hint": "",
+            "default": true
+          },
+          {
+            "id": "no",
+            "label": "No",
+            "hint": ""
+          }
+        ],
+        "command": "curl",
+        "done": "Test request succeeded.",
+        "skipped": "Test request skipped."
+      },
+      "vault": {
+        "title": "Choose a vault",
+        "prompt": "Which vault does the container use?",
+        "hint": "The container logs in to the vault from a secret file you mount into it, so nothing is asked. The OS keychain does not exist inside a container.",
+        "choices": [
+          {
+            "id": "1password",
+            "label": "1Password",
+            "hint": "Uses the op command with a service account token from a secret file."
+          },
+          {
+            "id": "bitwarden",
+            "label": "Bitwarden",
+            "hint": "Uses the bw command with an API key from a secret file."
+          }
+        ],
+        "command": "docker compose run --rm keylatch setup vault",
+        "flag": "--vault",
+        "done": "Vault ready.",
+        "skipped": "Vault skipped. Run keylatch setup vault in the container to choose one."
+      }
+    }
+  },
+  "errors": [
+    {
+      "code": "admin_required",
+      "message": "This change needs an admin session. Run setup yourself in a terminal instead.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "agent_session",
+      "message": "Setup must be run by you in a terminal, not inside an AI session.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "agent_setup_failed",
+      "message": "The agent's settings could not be changed.",
+      "next": "keylatch setup agent <name>"
+    },
+    {
+      "code": "broker_adopt_failed",
+      "message": "Your secrets could not be moved into the broker store.",
+      "next": "keylatch broker adopt"
+    },
+    {
+      "code": "broker_busy",
+      "message": "The broker install is already waiting for your answer.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "broker_cooldown",
+      "message": "The broker install was declined a moment ago. Wait a minute before asking again.",
+      "next": "keylatch setup broker"
+    },
+    {
+      "code": "broker_install_failed",
+      "message": "The system broker could not be installed.",
+      "next": "keylatch setup broker"
+    },
+    {
+      "code": "broker_unavailable",
+      "message": "The system broker is not available on this machine. Keylatch runs in in-user mode instead.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "check_failed",
+      "message": "The check found problems.",
+      "next": "keylatch doctor --fix"
+    },
+    {
+      "code": "config_unreadable",
+      "message": "Keylatch could not read its configuration file.",
+      "next": "keylatch doctor --fix"
+    },
+    {
+      "code": "connect_key_missing",
+      "message": "The key for this provider was not found where you said it is.",
+      "next": "keylatch connection add"
+    },
+    {
+      "code": "connect_replace",
+      "message": "This provider is already connected. Replacing its key needs you in a terminal.",
+      "next": "keylatch connection add <provider>"
+    },
+    {
+      "code": "connect_retry",
+      "message": "The key was saved, but the provider could not be reached to check it. Check it again in a moment.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "connect_verify_failed",
+      "message": "Keylatch could not add this connection or could not verify it with the provider, so nothing was saved.",
+      "next": "keylatch connection add"
+    },
+    {
+      "code": "docker_token_missing",
+      "message": "No gateway token was issued for the agents in other containers.",
+      "next": "docker compose exec -it keylatch /keylatch gateway token create <actor> --allow <capability>"
+    },
+    {
+      "code": "docker_unhealthy",
+      "message": "The gateway in the container is not healthy.",
+      "next": "docker compose logs keylatch"
+    },
+    {
+      "code": "gateway_not_running",
+      "message": "The gateway is not running.",
+      "next": "keylatch gateway up"
+    },
+    {
+      "code": "input_required",
+      "message": "Setup needs an answer and there is no terminal to ask. Pass the choice as a flag.",
+      "next": "keylatch setup --vault keychain --yes"
+    },
+    {
+      "code": "key_required",
+      "message": "Paste the provider's key to connect it.",
+      "next": "keylatch connection add <provider>"
+    },
+    {
+      "code": "keychain_unavailable",
+      "message": "The OS keychain is locked or not available. On macOS, unlock the login keychain in Keychain Access; on Linux, start a keyring such as GNOME Keyring or KWallet. Otherwise choose 1Password or Bitwarden.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "no_agents",
+      "message": "No agent was found on this machine.",
+      "next": "keylatch setup agent <name>"
+    },
+    {
+      "code": "provider_unknown",
+      "message": "That provider is not in the catalog.",
+      "next": "keylatch connection add"
+    },
+    {
+      "code": "request_invalid",
+      "message": "The app sent a request that could not be read. Restart the app and try again.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "setup_flag",
+      "message": "A setup option is not valid here.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "try_busy",
+      "message": "A test request is already running. Wait for it to finish.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "try_failed",
+      "message": "The test request failed.",
+      "next": "keylatch doctor"
+    },
+    {
+      "code": "try_not_runnable",
+      "message": "This provider has no generic test request. Run the provider's own tool with the run command instead.",
+      "next": "keylatch run <connection> -- <provider command>"
+    },
+    {
+      "code": "try_policy",
+      "message": "The default policy refuses commands you run yourself, so the test request would be turned away until you allow it. Allowing it needs you in a terminal.",
+      "next": "keylatch policy allow <connection> --as host --runtime <mode>"
+    },
+    {
+      "code": "vault_already_set",
+      "message": "A different vault is already set up. Changing it needs you in a terminal, so your connections are not left behind.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_change_blocked",
+      "message": "An AI session cannot change the vault that is already set up. Run setup yourself in a terminal.",
+      "next": "keylatch setup"
+    },
+    {
+      "code": "vault_change_needs_force",
+      "message": "Another vault is already set up. Change it with setup vault, or pass --force to setup to change it without a prompt.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_locked",
+      "message": "The vault is locked or you are not signed in.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_not_found",
+      "message": "Keylatch could not find the vault you chose. Install its command line tool, or pick another vault.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_setup_failed",
+      "message": "The vault could not be set up.",
+      "next": "keylatch setup vault"
+    },
+    {
+      "code": "vault_unknown",
+      "message": "That vault is not one of keychain, 1password or bitwarden.",
+      "next": "keylatch setup vault"
+    }
+  ],
+  "extras": [
+    {
+      "id": "endpoint-security",
+      "path": "desktop",
+      "goos": "darwin",
+      "title": "Approve the Endpoint Security extension",
+      "prompt": "Install the extension, approve it in System Settings and give it Full Disk Access.",
+      "hint": "The extension lets the broker tell which processes an agent started. This step shows live status until the extension is active.",
+      "visible_by_default": false
+    }
+  ],
+  "hints": {
+    "desktop_app": "The desktop app is also available for this system: https://github.com/keylatch/keylatch/releases",
+    "quarantine": "If macOS says it cannot verify keylatch, run: xattr -dr com.apple.quarantine <path to keylatch>",
+    "smartscreen": "If Windows SmartScreen stops keylatch, choose More info → Run anyway."
+  },
+  "setup_flags": [
+    {
+      "flag": "--vault",
+      "values": [
+        "keychain",
+        "1password",
+        "bitwarden"
+      ]
+    },
+    {
+      "flag": "--connect"
+    },
+    {
+      "flag": "--broker",
+      "values": [
+        "auto",
+        "yes",
+        "no"
+      ]
+    },
+    {
+      "flag": "--agents"
+    },
+    {
+      "flag": "--yes"
+    }
+  ],
+  "docker_command_prefixes": [
+    "docker compose run --rm keylatch ",
+    "docker compose exec -it keylatch /keylatch ",
+    "docker compose logs keylatch",
+    "docker compose ps keylatch"
+  ],
+  "broker_unavailable": "The system broker is not available on this machine. Keylatch runs in in-user mode instead.",
+  "ui": {
+    "agents_apply": "Apply these changes",
+    "agents_check": "Checking…",
+    "agents_diffs": "Changes to review",
+    "agents_done": "Set up",
+    "agents_error": "Could not look for agents",
+    "agents_found": "Found",
+    "agents_load": "Looking for agents",
+    "agents_none": "Not found",
+    "agents_review": "Review changes",
+    "agents_same": "Already set up. Nothing to change.",
+    "broker_error": "Could not check the broker",
+    "broker_go": "Install the broker",
+    "broker_load": "Checking the broker",
+    "broker_no": "Not now",
+    "broker_wait": "Waiting for your system to ask for permission…",
+    "check_again": "Check again",
+    "check_count": "{passed} of {total} checks passed.",
+    "check_list": "Problems",
+    "check_run": "Checking your setup",
+    "connect_busy": "Verifying…",
+    "connect_err": "Could not search the providers",
+    "connect_find": "Search providers",
+    "connect_go": "Connect",
+    "connect_hint": "Search providers…",
+    "connect_list": "Providers",
+    "connect_load": "Loading providers",
+    "connect_none": "No providers found",
+    "connect_pick": "Choose another provider",
+    "continue": "Continue",
+    "do_again": "Do this step again",
+    "done_body": "Your credentials are locked in the vault. Agents call the gateway with a short-lived token — raw API keys never leave your machine.",
+    "done_home": "Go to Dashboard",
+    "done_title": "You're all set!",
+    "done_token": "Give an agent a token",
+    "error_next": "Next:",
+    "extras_label": "More for this system",
+    "first_error": "Could not load setup",
+    "first_load": "Loading setup",
+    "fix": "Fix:",
+    "go_back": "Go back",
+    "not_needed": "not needed",
+    "progress": "Wizard progress",
+    "skip": "Skip for now",
+    "step_of": "Step {n} of {total}: {title}, {status}",
+    "try_again": "Send again",
+    "try_busy": "Sending…",
+    "try_finish": "Finish",
+    "try_response": "Response",
+    "try_send": "Send test request",
+    "vault_absent": "Not installed",
+    "vault_error": "Could not list the vaults",
+    "vault_in_use": "In use",
+    "vault_legend": "Vault",
+    "vault_load": "Looking for your vaults",
+    "vault_locked": "Not signed in",
+    "vault_use": "Use this vault",
+    "working": "Setting up…"
+  }
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -27,6 +28,10 @@ const MintGitHubPath = "/mint/github"
 
 // MintGitHubCapability is the session-token capability the endpoint requires.
 const MintGitHubCapability = "github.mint"
+
+// ProxyGitHubCapability lets a gateway session token stand in for the static
+// proxy token as the GitHub proxy's caller credential.
+const ProxyGitHubCapability = "github.proxy"
 
 // maxMintBodyBytes bounds the request body; a mint request is a few hundred bytes.
 const maxMintBodyBytes = 4096
@@ -99,13 +104,19 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mreq := mint.Request{Repository: req.Repository, Permissions: req.Permissions}
-	if err := mint.CheckGitHubApp(opts.Policy, mint.CallerService, mreq); err != nil {
+	caller := tokenCaller(t)
+	if caller == mint.CallerAgent || t.LLMSession {
+		writeError(w, http.StatusForbidden, "mint_denied", "mint denied: an agent session does not mint")
+		s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeDenied, "agent_caller")
+		return
+	}
+	if err := mint.CheckGitHubApp(opts.Policy, caller, mreq); err != nil {
 		writeError(w, http.StatusForbidden, "mint_denied", "mint denied by policy")
-		s.logMint(ctx, opts, mreq, time.Time{}, audit.OutcomeDenied, "policy_denied")
+		s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeDenied, "policy_denied")
 		return
 	}
 
-	emitter := audit.AsEmitter(s.opts.AuditLogger)
+	emitter := emitterOf(s.opts.AuditLogger)
 	if err := audit.Ready(emitter); err != nil {
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit log is not available")
 		return
@@ -131,13 +142,13 @@ func (s *Server) mintGitHubHandler(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, strategies.ErrScopeMismatch) {
 			reason = "scope_mismatch"
 		}
-		s.logMint(ctx, opts, mreq, time.Time{}, audit.OutcomeError, reason)
+		s.logMint(ctx, opts, caller, mreq, time.Time{}, audit.OutcomeError, reason)
 		writeError(w, http.StatusBadGateway, "mint_failed", "GitHub did not issue a matching token")
 		return
 	}
 	defer tok.Zero()
 
-	if err := emitter.Emit(ctx, mintEvent(opts, mreq, tok.ExpiresAt, audit.OutcomeOK, "")); err != nil {
+	if err := emitter.Emit(ctx, mintEvent(opts, caller, mreq, tok.ExpiresAt, audit.OutcomeOK, "")); err != nil {
 		_ = strategy.Revoke(ctx, tok.Token)
 		writeError(w, http.StatusInternalServerError, "audit_failed", "the mint could not be audited; the token was revoked")
 		return
@@ -233,7 +244,7 @@ func NewGitHubAppStrategy(ctx context.Context, vault VaultReader, opts *GitHubMi
 	return strategies.NewGitHubAppInstallationStrategy(strings.TrimSpace(string(appID)), strings.TrimSpace(string(inst)), key, sopts...), nil
 }
 
-func mintEvent(opts *GitHubMintOptions, req mint.Request, expiresAt time.Time, outcome audit.Outcome, reason string) audit.Event {
+func mintEvent(opts *GitHubMintOptions, caller mint.CallerKind, req mint.Request, expiresAt time.Time, outcome audit.Outcome, reason string) audit.Event {
 	perms := make([]string, 0, len(req.Permissions))
 	for _, k := range slices.Sorted(maps.Keys(req.Permissions)) {
 		perms = append(perms, k+"="+req.Permissions[k])
@@ -243,7 +254,7 @@ func mintEvent(opts *GitHubMintOptions, req mint.Request, expiresAt time.Time, o
 		"namespace":   opts.Namespace,
 		"repository":  req.Repository,
 		"permissions": strings.Join(perms, ","),
-		"caller_kind": string(mint.CallerService),
+		"caller_kind": string(caller),
 	}
 	if !expiresAt.IsZero() {
 		extra["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
@@ -260,9 +271,11 @@ func mintEvent(opts *GitHubMintOptions, req mint.Request, expiresAt time.Time, o
 	}
 }
 
-func (s *Server) logMint(ctx context.Context, opts *GitHubMintOptions, req mint.Request, expiresAt time.Time, outcome audit.Outcome, reason string) {
+func (s *Server) logMint(ctx context.Context, opts *GitHubMintOptions, caller mint.CallerKind, req mint.Request, expiresAt time.Time, outcome audit.Outcome, reason string) {
 	if s.opts.AuditLogger == nil {
 		return
 	}
-	_ = s.opts.AuditLogger.Log(ctx, mintEvent(opts, req, expiresAt, outcome, reason))
+	if err := s.opts.AuditLogger.Log(ctx, mintEvent(opts, caller, req, expiresAt, outcome, reason)); err != nil {
+		slog.Error("gateway mint audit event was not recorded", "error", err)
+	}
 }

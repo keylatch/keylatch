@@ -1,622 +1,158 @@
-//go:build darwin
-
-// Package keychain implements the macOS Keychain backend using a dedicated
-// locked keychain file (~/.keylatch/keylatch.keychain-db).
-//
-// Security design:
-//   - Custom locked keychain (not login keychain): Layer 3 of the defense model
-//   - flock serializes all operations across processes
-//   - lock-keychain deferred immediately after unlock, runs on all paths
-//   - Per-item ACL via RepairItemACLs
-//   - Get reads exactly one value via getOneValue
-//   - List/GetMeta read zero values
+// Package keychain keeps each secret as one item in the operating system's
+// credential store: the macOS login keychain, the Secret Service on Linux and
+// BSD, or Windows Credential Manager.
 package keychain
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"runtime"
 	"strings"
-	"sync"
 
 	"github.com/keylatch/keylatch/internal/backend"
-	kexec "github.com/keylatch/keylatch/internal/exec"
-	"github.com/keylatch/keylatch/internal/llmcontext"
+	"github.com/keylatch/keylatch/internal/oskeystore"
+	"github.com/keylatch/keylatch/internal/vault/meta"
 )
+
+// legacyDBDoc is the page that explains how to move secrets out of the keychain database older releases created.
+const legacyDBDoc = "docs/vaults/os-keychain.md#legacy-macos-keychain-database"
 
 // Options configures a KeychainBackend.
 type Options struct {
-	// KeychainPath is the path to the dedicated custom keychain file.
-	// Defaults to ~/.keylatch/keylatch.keychain-db.
-	KeychainPath string
-
-	// LockPath is the path to the flock file for cross-process serialization.
-	// Defaults to ~/.keylatch/keylatch.keychain.lock.
-	LockPath string
-
-	// SecurityBin is the absolute path to /usr/bin/security.
-	// Defaults to /usr/bin/security; set to "" for auto-resolve.
-	SecurityBin string
-
-	// Runner is injectable for tests. Defaults to exec.DefaultRunner.
-	Runner kexec.CommandRunner
-
-	// Env is the environment lookup function. Defaults to llmcontext.DefaultLookup.
-	Env llmcontext.Lookup
+	// Store is the OS credential store; nil opens the platform default.
+	Store oskeystore.Store
+	// LegacyDBPath is where older releases kept their keychain database; empty means DefaultDBPath.
+	LegacyDBPath string
 }
 
-// KeychainBackend implements backend.Backend using a dedicated macOS keychain.
+// LegacyDBError reports that the keychain database older releases created still exists.
+type LegacyDBError struct{ Path string }
+
+func (e *LegacyDBError) Error() string {
+	return fmt.Sprintf("the keychain vault now keeps each secret as its own OS keychain item and does not read the keychain database older releases created at %s; see %s", e.Path, legacyDBDoc)
+}
+
+func (e *LegacyDBError) Is(target error) bool { return target == backend.ErrUnavailable }
+
+// KeychainBackend implements backend.Backend over an oskeystore.Store.
 type KeychainBackend struct {
-	opts        Options
-	mu          sync.Mutex // protects unlocked; flock handles cross-process serialization
-	unlocked    bool
-	initACLOnce sync.Once //nolint:unused // planned: deferred ACL initialization gate
+	store oskeystore.Store
 }
 
-// Open validates options and returns an initialized KeychainBackend.
-// Does NOT unlock the keychain. Unlock is lazy, per-operation.
+// Open refuses while the legacy database exists, then binds the store.
 func Open(opts Options) (*KeychainBackend, error) {
-	// Resolve defaults.
-	if opts.KeychainPath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("keychain: resolve home: %w", err)
-		}
-		opts.KeychainPath = home + "/.keylatch/keylatch.keychain-db"
-	}
-	if opts.LockPath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, fmt.Errorf("keychain: resolve home: %w", err)
-		}
-		opts.LockPath = home + "/.keylatch/keylatch.keychain.lock"
-	}
-	if opts.SecurityBin == "" {
-		opts.SecurityBin = kexec.Resolve("/usr/bin/security")
-		if opts.SecurityBin == "" {
-			return nil, backend.ErrUnavailable
-		}
-	}
-	if opts.Runner == nil {
-		opts.Runner = kexec.DefaultRunner
-	}
-	if opts.Env == nil {
-		opts.Env = llmcontext.DefaultLookup
-	}
-
-	// Open does NOT unlock the keychain.
-	return &KeychainBackend{opts: opts}, nil
-}
-
-// Name implements backend.Backend.
-func (k *KeychainBackend) Name() string { return "keychain" }
-
-// Capabilities implements backend.Backend.
-func (k *KeychainBackend) Capabilities() []backend.Capability {
-	return []backend.Capability{
-		backend.CapList,
-		backend.CapMetadata,
-		backend.CapACL,
-		backend.CapImport,
-		backend.CapExport,
-	}
-}
-
-// Get implements the full unlock→manifest→getOneValue→lock sequence.
-//
-// Sequence per architecture spec:
-//  1. acquireFlock → defer release
-//  2. Read unlock password from LOGIN keychain (no -k flag)
-//  3. unlock-keychain -p $pw $KeychainPath
-//  4. defer lock-keychain — registered immediately after step 3
-//  5. loadManifest → resolve ManifestRow
-//  6. getOneValue(row, field) — exactly one value read
-//  7. Return value
-func (k *KeychainBackend) Get(ctx context.Context, path string) ([]byte, backend.Meta, error) {
-	// Acquire flock for cross-process serialization.
-	release, err := acquireFlock(k.opts.LockPath)
-	if err != nil {
-		return nil, backend.Meta{}, fmt.Errorf("keychain Get: flock: %w", err)
-	}
-	defer release()
-
-	// Step 3: read unlock password from login keychain (no -k flag).
-	pw, err := k.readUnlockPassword(ctx)
-	if err != nil {
-		return nil, backend.Meta{}, err
-	}
-
-	// Step 4: unlock the custom keychain.
-	if err := k.unlockKeychain(ctx, pw); err != nil {
-		return nil, backend.Meta{}, err
-	}
-	k.mu.Lock()
-	k.unlocked = true
-	k.mu.Unlock()
-
-	// Step 5: defer lock-keychain IMMEDIATELY after unlock; runs on all paths.
-	defer func() {
-		_ = k.lockKeychain(context.Background())
-		k.mu.Lock()
-		k.unlocked = false
-		k.mu.Unlock()
-	}()
-
-	// Step 6: load manifest.
-	manifest, err := k.loadManifest(ctx)
-	if err != nil {
-		return nil, backend.Meta{}, err
-	}
-
-	// Resolve the ManifestRow for path.
-	row, field, err := k.resolvePathToRow(manifest, path)
-	if err != nil {
-		return nil, backend.Meta{}, err
-	}
-
-	// Step 7: getOneValue — exactly one value read.
-	value, err := k.getOneValue(ctx, row, field)
-	if err != nil {
-		return nil, backend.Meta{}, err
-	}
-
-	meta := backend.Meta{
-		Path:    path,
-		Backend: "keychain",
-		Version: 1,
-	}
-
-	return value, meta, nil
-}
-
-// Set stores a value in the keychain and updates the manifest.
-// Per-item ACL is applied by RepairItemACLs (acl.go), called during Init and keylatch keychain repair.
-func (k *KeychainBackend) Set(ctx context.Context, path string, value []byte, meta backend.Meta) error {
-	release, err := acquireFlock(k.opts.LockPath)
-	if err != nil {
-		return fmt.Errorf("keychain Set: flock: %w", err)
-	}
-	defer release()
-
-	pw, err := k.readUnlockPassword(ctx)
-	if err != nil {
-		return err
-	}
-
-	if err := k.unlockKeychain(ctx, pw); err != nil {
-		return err
-	}
-	k.mu.Lock()
-	k.unlocked = true
-	k.mu.Unlock()
-	defer func() {
-		_ = k.lockKeychain(context.Background())
-		k.mu.Lock()
-		k.unlocked = false
-		k.mu.Unlock()
-	}()
-
-	// Parse path into connection and field.
-	conn, field := k.parsePathToConnField(path)
-
-	// Add or update the generic password item. The value goes to security
-	// on stdin, never in its argument list.
-	err = k.script(ctx, "add-generic-password",
-		sflag("-U"),
-		sflag("-s"), sval("keylatch-"+conn),
-		sflag("-a"), sval(field),
-		sflag("-X"), shex(value),
-		sflag("-k"), sval(k.opts.KeychainPath),
-	)
-	if err != nil {
-		return fmt.Errorf("keychain Set: add-generic-password: %w", err)
-	}
-
-	// Update manifest.
-	manifest, err := k.loadManifest(ctx)
-	if err != nil {
-		return err
-	}
-
-	// Upsert the ManifestRow.
-	found := false
-	for i, row := range manifest.Items {
-		if row.Connection == conn {
-			// Add field if not present.
-			hasField := false
-			for _, f := range row.Fields {
-				if f == field {
-					hasField = true
-					break
-				}
-			}
-			if !hasField {
-				manifest.Items[i].Fields = append(manifest.Items[i].Fields, field)
-			}
-			found = true
-			break
-		}
-	}
-	if !found {
-		manifest.Items = append(manifest.Items, ManifestRow{
-			Connection: conn,
-			Fields:     []string{field},
-		})
-	}
-
-	return k.saveManifest(ctx, manifest)
-}
-
-// Delete removes a keychain item and updates the manifest.
-func (k *KeychainBackend) Delete(ctx context.Context, path string) error {
-	release, err := acquireFlock(k.opts.LockPath)
-	if err != nil {
-		return fmt.Errorf("keychain Delete: flock: %w", err)
-	}
-	defer release()
-
-	pw, err := k.readUnlockPassword(ctx)
-	if err != nil {
-		return err
-	}
-
-	if err := k.unlockKeychain(ctx, pw); err != nil {
-		return err
-	}
-	k.mu.Lock()
-	k.unlocked = true
-	k.mu.Unlock()
-	defer func() {
-		_ = k.lockKeychain(context.Background())
-		k.mu.Lock()
-		k.unlocked = false
-		k.mu.Unlock()
-	}()
-
-	manifest, err := k.loadManifest(ctx)
-	if err != nil {
-		return err
-	}
-
-	conn, field := k.parsePathToConnField(path)
-
-	// Verify item exists.
-	_, _, err = k.resolvePathToRowInManifest(manifest, conn, field)
-	if err != nil {
-		return backend.ErrNotFound
-	}
-
-	_, _, _, err = k.opts.Runner.Run(ctx, k.opts.SecurityBin,
-		[]string{"delete-generic-password",
-			"-s", "keylatch-" + conn,
-			"-a", field,
-			"-k", k.opts.KeychainPath,
-		},
-		nil)
-	if err != nil {
-		return fmt.Errorf("keychain Delete: delete-generic-password: %w", err)
-	}
-
-	// Update manifest: remove field from row; remove row if empty.
-	for i, row := range manifest.Items {
-		if row.Connection == conn {
-			newFields := make([]string, 0, len(row.Fields))
-			for _, f := range row.Fields {
-				if f != field {
-					newFields = append(newFields, f)
-				}
-			}
-			if len(newFields) == 0 {
-				manifest.Items = append(manifest.Items[:i], manifest.Items[i+1:]...)
-			} else {
-				manifest.Items[i].Fields = newFields
-			}
-			break
-		}
-	}
-
-	return k.saveManifest(ctx, manifest)
-}
-
-// List returns metadata-only entries — zero value reads.
-func (k *KeychainBackend) List(ctx context.Context, prefix string) ([]backend.Entry, error) {
-	return k.listMetadata(ctx, prefix)
-}
-
-// Close locks the keychain if it was left unlocked, and releases any held flock.
-func (k *KeychainBackend) Close() error {
-	k.mu.Lock()
-	unlocked := k.unlocked
-	k.mu.Unlock()
-
-	if unlocked {
-		_ = k.lockKeychain(context.Background())
-		k.mu.Lock()
-		k.unlocked = false
-		k.mu.Unlock()
-	}
-	return nil
-}
-
-// Manifest is the value-free index stored in the keychain as the item
-// "keylatch-_manifest / manifest". JSON-encoded.
-type Manifest struct {
-	Version int           `json:"version"` // 1
-	Items   []ManifestRow `json:"items"`
-}
-
-// ManifestRow describes one connection and its stored fields.
-type ManifestRow struct {
-	Connection string   `json:"connection"`        // e.g. "openrouter"
-	Account    string   `json:"account,omitempty"` // optional multi-account disambiguator
-	Fields     []string `json:"fields"`            // e.g. ["api_key", "base_url"]
-}
-
-// loadManifest reads ONLY the manifest item from the custom keychain.
-// Does NOT read any value-bearing item. Returns empty Manifest
-// (Version:1) if the manifest item does not exist yet (first run).
-func (k *KeychainBackend) loadManifest(ctx context.Context) (Manifest, error) {
-	stdout, stderr, exitCode, err := k.opts.Runner.Run(ctx, k.opts.SecurityBin,
-		[]string{"find-generic-password",
-			"-s", "keylatch-_manifest",
-			"-a", "manifest",
-			"-w",
-			"-k", k.opts.KeychainPath,
-		},
-		nil)
-	if err != nil {
-		return Manifest{}, fmt.Errorf("keychain loadManifest: %w", err)
-	}
-
-	// Exit code 44 = errSecItemNotFound → first run, return empty manifest.
-	if exitCode == 44 || (exitCode != 0 && strings.Contains(string(stderr), "could not be found")) {
-		return Manifest{Version: 1, Items: []ManifestRow{}}, nil
-	}
-	if exitCode != 0 {
-		return Manifest{}, fmt.Errorf("keychain loadManifest: security exited %d: %s", exitCode, stderr)
-	}
-
-	data := strings.TrimSpace(string(stdout))
-	var m Manifest
-	if err := json.Unmarshal([]byte(data), &m); err != nil {
-		return Manifest{}, backend.ErrManifestCorrupt
-	}
-	return m, nil
-}
-
-// saveManifest writes the manifest to the keychain.
-func (k *KeychainBackend) saveManifest(ctx context.Context, m Manifest) error {
-	data, err := json.Marshal(m)
-	if err != nil {
-		return fmt.Errorf("keychain saveManifest: marshal: %w", err)
-	}
-
-	_, _, _, err = k.opts.Runner.Run(ctx, k.opts.SecurityBin,
-		[]string{"add-generic-password",
-			"-U",
-			"-s", "keylatch-_manifest",
-			"-a", "manifest",
-			"-w", string(data),
-			"-k", k.opts.KeychainPath,
-		},
-		nil)
-	return err
-}
-
-// listMetadata returns Entry records from the manifest — ZERO value reads.
-// List and GetMeta MUST NOT read any value-bearing item.
-func (k *KeychainBackend) listMetadata(ctx context.Context, prefix string) ([]backend.Entry, error) {
-	manifest, err := k.loadManifest(ctx)
-	if err != nil {
+	if err := CheckLegacyDB(opts.LegacyDBPath); err != nil {
 		return nil, err
 	}
+	store := opts.Store
+	if store == nil {
+		var err error
+		if store, err = openOSKeystore(); err != nil {
+			return nil, fmt.Errorf("%w: %w", backend.ErrUnavailable, err)
+		}
+	}
+	return &KeychainBackend{store: store}, nil
+}
 
+// CheckLegacyDB returns a *LegacyDBError when the database older releases created exists at path (empty: the default).
+func CheckLegacyDB(path string) error {
+	if path == "" {
+		var err error
+		if path, err = DefaultDBPath(); err != nil {
+			return err
+		}
+	}
+	_, err := os.Stat(path)
+	switch {
+	case err == nil:
+		return &LegacyDBError{Path: path}
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	}
+	return fmt.Errorf("cannot tell whether the old keychain database exists at %s: %w", path, err)
+}
+
+func (k *KeychainBackend) Name() string { return "keychain" }
+
+func (k *KeychainBackend) Capabilities() []backend.Capability {
+	return []backend.Capability{backend.CapList}
+}
+
+func (k *KeychainBackend) Get(ctx context.Context, path string) ([]byte, backend.Meta, error) {
+	v, err := k.store.Get(ctx, oskeystore.ServiceSecret, path)
+	if err != nil {
+		return nil, backend.Meta{}, k.wrap("get", path, err)
+	}
+	return v, backend.Meta{Path: path, Backend: "keychain", Version: 1}, nil
+}
+
+func (k *KeychainBackend) Set(ctx context.Context, path string, value []byte, _ backend.Meta) error {
+	return k.wrap("set", path, k.store.Set(ctx, oskeystore.ServiceSecret, path, value))
+}
+
+func (k *KeychainBackend) Delete(ctx context.Context, path string) error {
+	return k.wrap("delete", path, k.store.Delete(ctx, oskeystore.ServiceSecret, path))
+}
+
+// List reads item names only, never a value.
+func (k *KeychainBackend) List(ctx context.Context, prefix string) ([]backend.Entry, error) {
+	accounts, err := k.store.List(ctx, oskeystore.ServiceSecret)
+	if err != nil {
+		return nil, k.wrap("list", "", err)
+	}
 	var entries []backend.Entry
-	for _, row := range manifest.Items {
-		for _, field := range row.Fields {
-			path := k.rowFieldToPath(row, field)
-			if prefix == "" || strings.HasPrefix(path, prefix) {
-				entries = append(entries, backend.Entry{
-					Meta: backend.Meta{
-						Path:    path,
-						Backend: "keychain",
-						Version: 1,
-					},
-					Exists: true,
-				})
-			}
+	for _, a := range accounts {
+		if strings.HasPrefix(a, prefix) {
+			entries = append(entries, backend.Entry{Meta: backend.Meta{Path: a, Backend: "keychain", Version: 1}, Exists: true})
 		}
 	}
 	return entries, nil
 }
 
-// getOneValue retrieves exactly one value from the keychain.
-// Exactly ONE find-generic-password call with the matching service+account.
-// Get reads exactly one value; List/GetMeta read zero.
-func (k *KeychainBackend) getOneValue(ctx context.Context, row ManifestRow, field string) ([]byte, error) {
-	stdout, stderr, exitCode, err := k.opts.Runner.Run(ctx, k.opts.SecurityBin,
-		[]string{"find-generic-password",
-			"-s", "keylatch-" + row.Connection,
-			"-a", field,
-			"-w",
-			"-k", k.opts.KeychainPath,
-		},
-		nil)
-	if err != nil {
-		return nil, fmt.Errorf("keychain getOneValue: %w", err)
+// wrap maps store errors to the backend's sentinels; the message names the path, never a value.
+func (k *KeychainBackend) wrap(op, path string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, oskeystore.ErrNotFound):
+		return backend.ErrNotFound
+	case errors.Is(err, oskeystore.ErrDenied):
+		return fmt.Errorf("%w: the OS keychain needs approval for %s: %s", backend.ErrACLMismatch, path, oskeystore.ApprovalAdvice(runtime.GOOS))
+	case errors.Is(err, oskeystore.ErrTooLarge):
+		return fmt.Errorf("keychain %s %s: the value is larger than this OS keychain holds (Windows Credential Manager stores up to 2560 bytes)", op, path)
+	case errors.Is(err, oskeystore.ErrUnavailable):
+		return fmt.Errorf("%w: %w", backend.ErrUnavailable, err)
 	}
-
-	// Exit code 44 = errSecItemNotFound.
-	if exitCode == 44 {
-		return nil, backend.ErrNotFound
-	}
-
-	stderrStr := string(stderr)
-	// errSecAuthFailed or errSecInteractionNotAllowed → ACL mismatch.
-	if exitCode != 0 && (strings.Contains(stderrStr, "errSecAuthFailed") ||
-		strings.Contains(stderrStr, "errSecInteractionNotAllowed") ||
-		strings.Contains(stderrStr, "authorization was denied")) {
-		return nil, fmt.Errorf("%w: keylatch binary path differs from stored ACL entry. Run: keylatch keychain-repair-acl", backend.ErrACLMismatch)
-	}
-
-	if exitCode != 0 {
-		return nil, fmt.Errorf("keychain getOneValue: security exited %d: %s", exitCode, stderrStr)
-	}
-
-	// Trim trailing newline from security output.
-	value := []byte(strings.TrimRight(string(stdout), "\n"))
-	return value, nil
+	return fmt.Errorf("keychain %s %s: %w", op, path, err)
 }
 
-// readUnlockPassword reads the unlock password from the LOGIN keychain (no -k flag).
-func (k *KeychainBackend) readUnlockPassword(ctx context.Context) (string, error) {
-	stdout, stderr, exitCode, err := k.opts.Runner.Run(ctx, k.opts.SecurityBin,
-		[]string{"find-generic-password",
-			"-s", "keylatch-keychain",
-			"-a", "unlock",
-			"-w",
-		},
-		nil)
-	if err != nil {
-		return "", fmt.Errorf("keychain: read unlock password: %w", err)
-	}
-
-	stderrStr := string(stderr)
-	if exitCode != 0 {
-		if strings.Contains(stderrStr, "errSecAuthFailed") ||
-			strings.Contains(stderrStr, "errSecInteractionNotAllowed") {
-			return "", fmt.Errorf("%w: keylatch binary path differs from stored ACL entry. Run: keylatch keychain-repair-acl", backend.ErrACLMismatch)
-		}
-		return "", fmt.Errorf("keychain: read unlock password: security exited %d: %s", exitCode, stderrStr)
-	}
-
-	return strings.TrimRight(string(stdout), "\n"), nil
+func (k *KeychainBackend) GetMeta(_ context.Context, _ string) (meta.Meta, error) {
+	return meta.Meta{}, backend.ErrNotSupported
 }
 
-// unlockKeychain runs security unlock-keychain.
-// The password goes to security on stdin, never in its argument list.
-func (k *KeychainBackend) unlockKeychain(ctx context.Context, pw string) error {
-	if err := k.script(ctx, "unlock-keychain", sflag("-p"), sval(pw), sval(k.opts.KeychainPath)); err != nil {
-		return fmt.Errorf("keychain: unlock-keychain: %w", err)
-	}
-	return nil
+func (k *KeychainBackend) SetMeta(_ context.Context, _ string, _ meta.Meta) error {
+	return backend.ErrNotSupported
 }
 
-// lockKeychain runs security lock-keychain.
-// ALWAYS called after unlock, even on error paths (via defer).
-func (k *KeychainBackend) lockKeychain(ctx context.Context) error {
-	_, _, _, err := k.opts.Runner.Run(ctx, k.opts.SecurityBin,
-		[]string{"lock-keychain", k.opts.KeychainPath},
-		nil)
-	return err
+func (k *KeychainBackend) ListMeta(_ context.Context, _ string) ([]meta.Meta, error) {
+	return nil, backend.ErrNotSupported
 }
 
-// resolvePathToRow finds the ManifestRow and field name for a canonical path.
-// Path format: "default/{connection}/{field}" or "{connection}/{field}".
-func (k *KeychainBackend) resolvePathToRow(manifest Manifest, path string) (ManifestRow, string, error) {
-	conn, field := k.parsePathToConnField(path)
-	row, _, err := k.resolvePathToRowInManifest(manifest, conn, field)
-	if err != nil {
-		return ManifestRow{}, "", err
-	}
-	return row, field, nil
+func (k *KeychainBackend) GetVersioned(_ context.Context, _ string, _ int) ([]byte, error) {
+	return nil, backend.ErrNotSupported
 }
 
-// resolvePathToRowInManifest locates a ManifestRow by connection+field.
-func (k *KeychainBackend) resolvePathToRowInManifest(manifest Manifest, conn, field string) (ManifestRow, int, error) {
-	for i, row := range manifest.Items {
-		if row.Connection == conn {
-			for _, f := range row.Fields {
-				if f == field {
-					return row, i, nil
-				}
-			}
-		}
-	}
-	return ManifestRow{}, -1, backend.ErrNotFound
+func (k *KeychainBackend) SetVersioned(_ context.Context, _ string, _ int, _ []byte) error {
+	return backend.ErrNotSupported
 }
 
-// parsePathToConnField parses a canonical path into (connection, field).
-// Canonical path: "default/{connection}/{field}" → ("connection", "field")
-// Or: "{connection}/{field}" → ("connection", "field")
-func (k *KeychainBackend) parsePathToConnField(path string) (conn, field string) {
-	parts := strings.Split(path, "/")
-	// Strip leading "default/" namespace if present.
-	if len(parts) >= 3 && parts[0] == "default" {
-		parts = parts[1:]
-	}
-	if len(parts) >= 2 {
-		conn = parts[0]
-		field = strings.Join(parts[1:], "/")
-		return
-	}
-	if len(parts) == 1 {
-		conn = parts[0]
-		field = parts[0]
-		return
-	}
-	return path, path
+func (k *KeychainBackend) DeleteVersioned(_ context.Context, _ string, _ int) error {
+	return backend.ErrNotSupported
 }
 
-// rowFieldToPath converts a ManifestRow and field into a canonical path.
-func (k *KeychainBackend) rowFieldToPath(row ManifestRow, field string) string {
-	return "default/" + row.Connection + "/" + field
-}
+func (k *KeychainBackend) ID() string { return "keychain:" + k.store.Name() }
 
-// loadStore is DEPRECATED for single-key path.
-// RETAINED ONLY for Import/Export bulk operations that explicitly need every value.
-// Use getOneValue for Get; loadManifest for List/GetMeta.
-//
-// Steps: flock → unlock-password → unlock-keychain → manifest → per-item reads
-//
-//	→ lock-keychain → flock release.
-func (k *KeychainBackend) loadStore(ctx context.Context) (*backend.Store, error) { //nolint:unused // planned: batch-load path for manifest reads
-	release, err := acquireFlock(k.opts.LockPath)
-	if err != nil {
-		return nil, fmt.Errorf("keychain loadStore: flock: %w", err)
-	}
-	defer release()
-
-	pw, err := k.readUnlockPassword(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := k.unlockKeychain(ctx, pw); err != nil {
-		return nil, err
-	}
-	k.mu.Lock()
-	k.unlocked = true
-	k.mu.Unlock()
-	// Lock-keychain deferred immediately; runs on all paths.
-	defer func() {
-		_ = k.lockKeychain(context.Background())
-		k.mu.Lock()
-		k.unlocked = false
-		k.mu.Unlock()
-	}()
-
-	manifest, err := k.loadManifest(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	store := &backend.Store{
-		Backend: "keychain",
-		Entries: make(map[string][]byte),
-	}
-
-	for _, row := range manifest.Items {
-		for _, field := range row.Fields {
-			value, err := k.getOneValue(ctx, row, field)
-			if err != nil {
-				return nil, err
-			}
-			path := k.rowFieldToPath(row, field)
-			store.Entries[path] = value
-		}
-	}
-
-	return store, nil
-}
+func (k *KeychainBackend) Close() error { return nil }

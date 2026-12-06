@@ -9,7 +9,7 @@ import (
 // Exit code comments indicate the expected CLI exit code for each error.
 var (
 	// ErrUnavailable indicates the backend is not available on this platform
-	// or is not yet implemented. → exit 4 (BackendUnavailable)
+	// or does not support the operation. → exit 4 (BackendUnavailable)
 	ErrUnavailable = errors.New("backend unavailable")
 
 	// ErrNotFound indicates the requested secret path does not exist.
@@ -22,7 +22,7 @@ var (
 	ErrLocked = errors.New("backend locked")
 
 	// ErrACLMismatch indicates a keychain ACL mismatch: the stored binary path
-	// or code-signing identity differs from the current binary.
+	// or code-signing identity differs from the current binary, or any denied prompt.
 	// → exit 4 (BackendUnavailable) with a fix hint
 	ErrACLMismatch = errors.New("ACL mismatch")
 
@@ -38,13 +38,13 @@ var (
 	// ErrUnsupportedFormat is returned when an on-disk record has an
 	// incompatible schema_version (e.g. a pre-v1.0.0 record with fingerprint_sha256).
 	// → exit 1 (UserError) with a re-enrollment hint
-	ErrUnsupportedFormat = errors.New("format not supported: run 'keylatch bootstrap' to re-enroll")
+	ErrUnsupportedFormat = errors.New("format not supported: run 'keylatch setup' to re-enroll")
 
 	// ErrBootstrapRequired is returned by the file backend when no keyring is
 	// available (the system has not been bootstrapped). Callers should exit
 	// with exitcode.BootstrapMissing (7).
 	// → exit 7 (BootstrapMissing)
-	ErrBootstrapRequired = errors.New("keylatch bootstrap required: run 'keylatch bootstrap' first")
+	ErrBootstrapRequired = errors.New("keylatch setup required: run 'keylatch setup' first")
 )
 
 var (

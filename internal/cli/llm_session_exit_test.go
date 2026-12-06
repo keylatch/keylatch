@@ -19,20 +19,19 @@ import (
 const cdChildArgsEnv = "KEYLATCH_CD_CHILD_ARGS"
 
 // TestCdChildProcess is not a real test: it runs a command tree inside a child
-// test binary so commands that call os.Exit can be observed from outside.
+// test binary so the exit code and stderr a command ends with can be observed
+// from outside, as main reports them.
 func TestCdChildProcess(t *testing.T) {
 	raw := os.Getenv(cdChildArgsEnv)
 	if raw == "" {
 		t.Skip("only runs as a child process")
 	}
 	root := &cobra.Command{Use: "keylatch", SilenceErrors: true, SilenceUsage: true}
-	root.AddCommand(newBackendCmd(), newPolicyCmd())
-	root.SetArgs(strings.Split(raw, "\x1f"))
-	if err := root.ExecuteContext(context.Background()); err != nil {
-		os.Stderr.WriteString("child error: " + err.Error() + "\n")
-		os.Exit(exitcode.UserError)
-	}
-	os.Exit(exitcode.OK)
+	root.AddCommand(newPolicyTreeCmd(), newConfigTreeCmd())
+	args := strings.Split(raw, "\x1f")
+	root.SetArgs(args)
+	err := root.ExecuteContext(context.Background())
+	os.Exit(ReportError(root, args, err, os.Stderr))
 }
 
 // cdRunChild runs args in a child process. llm selects whether an agent
@@ -73,18 +72,12 @@ func cdRunChild(t *testing.T, llm bool, extraEnv []string, args ...string) (int,
 }
 
 func TestAgentSessionBlocksTrustAdminCommands(t *testing.T) {
-	dir := t.TempDir()
-	krPath := filepath.Join(dir, "keyring.json")
-	legacy := []byte(`{"schema_version":1,"kek_type":"passphrase"}`)
-	if err := os.WriteFile(krPath, legacy, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	cases := []struct {
 		name string
 		args []string
 		msg  string
 	}{
-		{"upgrade-trust", []string{"backend", "upgrade-trust", "--keyring", krPath}, "backend upgrade-trust is not permitted"},
+		{"rotate-keys", []string{"config", "keys", "rotate"}, "is not permitted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,10 +93,6 @@ func TestAgentSessionBlocksTrustAdminCommands(t *testing.T) {
 			}
 		})
 	}
-	after, err := os.ReadFile(krPath)
-	if err != nil || !bytes.Equal(after, legacy) {
-		t.Fatalf("keyring must be untouched by a blocked upgrade: %s (%v)", after, err)
-	}
 }
 
 func TestPolicyAllowRejectsUnknownRuntime(t *testing.T) {
@@ -114,9 +103,9 @@ func TestPolicyAllowRejectsUnknownRuntime(t *testing.T) {
 	}
 	before, _ := os.ReadFile(policyPath)
 	code, _, errOut := cdRunChild(t, true, []string{"KEYLATCH_POLICY_PATH=" + policyPath},
-		"policy", "allow", "claude", "openai", "--runtime", "direct_classic_sandboxed")
+		"policy", "allow", "claude", "openai", "--runtime", "no-such-runtime")
 	if code == exitcode.OK {
-		t.Fatalf("policy allow with a removed runtime must fail (stderr %q)", errOut)
+		t.Fatalf("policy allow with an unknown runtime must fail (stderr %q)", errOut)
 	}
 	if !strings.Contains(errOut, "not a valid runtime mode") {
 		t.Fatalf("stderr %q missing runtime rejection", errOut)

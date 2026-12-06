@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "kind": "run",
+  "decision": "approval",
+  "runtime": "raw",
+  "child_location": "unsandboxed",
+  "containment": {
+    "verdict": "uncontained",
+    "secret_in_child": true
+  },
+  "approval": {
+    "required": true,
+    "mode": "presence"
+  },
+  "request": {
+    "caller_kind": "human",
+    "actor": "human-shell",
+    "connection": "openai",
+    "executable": "pnpm",
+    "argc": 2,
+    "argv_sha256": "14be65cb19b07e66fb156242a8d423368865d03c65598f8a9a6fd5ae8839f731",
+    "cwd": "/work/app"
+  },
+  "hosts": [
+    "api.openai.com"
+  ],
+  "scope": {
+    "rule_id": "r1",
+    "capabilities": [
+      "inject"
+    ],
+    "connections": [
+      "openai"
+    ],
+    "ttl_seconds": null
+  },
+  "reasons": [
+    "allowed by policy rule r1",
+    "strongest eligible runtime raw",
+    "uncontained raw delivery needs approval with presence"
+  ],
+  "rejected_runtimes": [
+    {
+      "runtime": "gateway",
+      "why": "no rule matches request"
+    },
+    {
+      "runtime": "placeholder",
+      "why": "runtime placeholder is not supported in this build"
+    },
+    {
+      "runtime": "adapter",
+      "why": "runtime adapter is not supported in this build"
+    },
+    {
+      "runtime": "minted",
+      "why": "runtime minted is not supported in this build"
+    },
+    {
+      "runtime": "contained",
+      "why": "runtime contained is not supported in this build"
+    }
+  ],
+  "residual_risk": "The real secret is in an uncontained process running as the user. Anything the child executes can read, store or send it; only a person at a terminal should choose this runtime.",
+  "policy": {
+    "mode": "enforcing",
+    "default_deny": true
+  }
+}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/keylatch/keylatch/internal/budget"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/gateway/redact"
+	"github.com/keylatch/keylatch/internal/gateway/route"
 	"github.com/keylatch/keylatch/internal/gateway/staticbroker"
 	"github.com/keylatch/keylatch/internal/gateway/substitution"
 	"github.com/keylatch/keylatch/internal/gateway/token"
@@ -33,6 +36,7 @@ type errorResponse struct {
 // writeError writes a JSON error response with code and message.
 func writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	b, _ := json.Marshal(errorResponse{Error: code, Message: message})
 	_, _ = w.Write(b)
@@ -85,14 +89,27 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Step 1: Parse Authorization: Bearer <jwt>.
-	authHeader := r.Header.Get("Authorization")
-	jwtStr := ""
-	if strings.HasPrefix(authHeader, "Bearer ") {
-		jwtStr = strings.TrimPrefix(authHeader, "Bearer ")
+	// SDKs send their key as Authorization: Bearer (openai) or x-api-key
+	// (anthropic); the session token is accepted from either.
+	jwtStr, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || jwtStr == "" {
+		jwtStr = r.Header.Get("X-Api-Key")
 	}
 	if jwtStr == "" {
 		writeError(w, http.StatusUnauthorized, "missing_token", "authorization token required")
 		outcome = audit.OutcomeDenied
+		return
+	}
+
+	// Step 2b: a route whose auth placement the gateway cannot honour fails
+	// before the token is verified, so a bad template never spends a token use
+	// and no credential is read or exchanged.
+	if pre, matched := s.matchRoute(r); matched && !authPlacementSupported(pre.AuthPlacement.In) {
+		writeError(w, http.StatusInternalServerError, "auth_placement_unsupported", "provider auth placement is not supported")
+		s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeError, map[string]any{
+			"error":    "auth_placement_unsupported",
+			"provider": pre.Provider,
+		})
 		return
 	}
 
@@ -109,6 +126,8 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			code = "token_exhausted"
 		case isErr(err, token.ErrFDNonceMismatch):
 			code = "fd_nonce_mismatch"
+		case isErr(err, token.ErrHardwareApprovalUnsupported):
+			code = "token_approval_claim_unsupported"
 		}
 		writeError(w, http.StatusUnauthorized, code, "token verification failed")
 		s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
@@ -169,19 +188,6 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			outcome = audit.OutcomeDenied
 			return
 		}
-		// A token carrying an approval root in an LLM session requires
-		// two-person approval. token.Mint now rejects any hardware approval
-		// claim outright, so ApprovalRootHMAC is never set on a minted token;
-		// this check is retained as defense in depth.
-		if t.ApprovalRootHMAC != "" && !t.TwoPerson {
-			writeError(w, http.StatusForbidden, "llm_session_requires_two_person_approval",
-				"an approval root in an LLM session requires two-person approval")
-			s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
-				"error": "llm_session_requires_two_person_approval",
-			})
-			outcome = audit.OutcomeDenied
-			return
-		}
 	}
 
 	// Step 6: Policy check.
@@ -190,23 +196,23 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// the JWT-verified token and the route — never from client-supplied
 	// headers. With no policy at all the request is denied.
 	//
-	// ApprovalRequired decisions (rule.Approval or rule.ApprovalRootReq) are
+	// ApprovalRequired decisions (rule.Approval) are
 	// treated as denied here: the gateway request path is a single
 	// synchronous HTTP round-trip with no mechanism to solicit or await an
 	// out-of-band approval mid-request. Denying with a distinct error code
 	// is the honest behavior for this call site — silently allowing would
 	// defeat the rule, and blocking the request would just be a hang.
+	var decision enforce.Decision
 	{
-		policyRuntime := string(policy.RuntimeGatewayTyped)
-		if strings.HasPrefix(r.URL.Path, "/sdk/") {
-			policyRuntime = string(policy.RuntimeGatewaySDK)
-		}
-		decision := s.decider().Decide(ctx, enforce.Request{
+		policyRuntime := string(policy.RuntimeGateway)
+		decision = s.decider().Decide(ctx, enforce.Request{
 			Actor:      t.Actor,
 			Connection: rt.Provider,
 			Action:     rt.Capability,
 			Runtime:    policyRuntime,
 			Caller:     tokenCaller(t),
+
+			ActorFromCredential: true,
 		})
 		policyResult := "allow"
 		if !decision.Allow {
@@ -241,27 +247,51 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Step 6-budget: per-actor budget enforcement. CheckAndRecord is atomic
-	// (no TOCTOU between check and record); the actor identity comes from
-	// the verified JWT claim, never from a client-controlled header. Denials
-	// return a value-free receipt with an HMAC'd actor ID.
+	// Step 6-budget: request budgets. CheckAndRecord is atomic (no TOCTOU
+	// between check and record) and counts one request against every limit
+	// that applies, or none; the actor comes from the verified JWT claim,
+	// never from a client-controlled header. A denial returns a value-free
+	// receipt with an HMAC'd actor ID and says when to retry.
 	if s.budget != nil {
-		if budgetErr := s.budget.CheckAndRecord(ctx, t.Actor, rt.Capability, 1); budgetErr != nil {
-			receipt := budget.BudgetDenialReceipt{
-				ActorHMAC:  budget.HashActor(s.actorHashKey, t.Actor),
-				Capability: rt.Capability,
-				LimitType:  "request_budget",
+		if limits := s.budgetLimits(t.Actor, rt.Provider, decision); len(limits) > 0 {
+			if budgetErr := s.budget.CheckAndRecord(ctx, limits...); budgetErr != nil {
+				var exceeded *budget.ExceededError
+				if !errors.As(budgetErr, &exceeded) {
+					writeError(w, http.StatusServiceUnavailable, "budget_unavailable", "request budgets cannot be checked, so the request is refused")
+					s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
+						"error":      "budget_unavailable",
+						"capability": rt.Capability,
+					})
+					outcome = audit.OutcomeDenied
+					return
+				}
+				actorHMAC := budget.HashActor(s.actorHashKey, t.Actor)
+				window := windowString(exceeded.Limit.Window)
+				receipt := budget.BudgetDenialReceipt{
+					ActorHMAC:         actorHMAC,
+					Capability:        rt.Capability,
+					LimitType:         "request_budget",
+					Limit:             exceeded.Limit.Max,
+					Window:            window,
+					RetryAfterSeconds: int(exceeded.RetryAfter / time.Second),
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Retry-After", retryAfterHeader(exceeded.RetryAfter))
+				w.WriteHeader(http.StatusTooManyRequests)
+				rb, _ := json.Marshal(receipt)
+				_, _ = w.Write(rb)
+				s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
+					"error":      "budget_exceeded",
+					"capability": rt.Capability,
+					"actor_hmac": actorHMAC,
+					"connection": rt.Provider,
+					"limit":      exceeded.Limit.Max,
+					"window":     window,
+				})
+				outcome = audit.OutcomeDenied
+				return
 			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusTooManyRequests)
-			rb, _ := json.Marshal(receipt)
-			_, _ = w.Write(rb)
-			s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeDenied, map[string]any{
-				"error":      "budget_exceeded",
-				"capability": rt.Capability,
-			})
-			outcome = audit.OutcomeDenied
-			return
 		}
 	}
 
@@ -285,11 +315,12 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		ctx = withPinnedIPs(ctx, rt.UpstreamHost, ips)
 	}
 
-	// T02: Remove the Keylatch Authorization header before substitution checks run
+	// Remove the Keylatch Authorization header before substitution checks run
 	// so that substitution.CheckRequest does not see the session JWT as a
 	// provider API key substitution attempt. The JWT has already been verified
 	// and consumed above; it must not be forwarded to the upstream.
 	r.Header.Del("Authorization")
+	r.Header.Del("X-Api-Key")
 
 	// Step 6a: Substitution prevention.
 	if kind, subErr := substitution.CheckRequest(r, rt.UpstreamHost, rt.AllowedParams, false); subErr != nil {
@@ -316,12 +347,12 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Step 7: vault.Get — read root credential from vault (T01).
+	// Step 7: vault.Get — read root credential from vault.
 	//
 	// Audit: vault.Get is value-bearing. Guard coverage:
 	//   (a) The caller must hold a valid gateway JWT (verified in step 3). The JWT
 	//       is only minted by DispatchRunner.Run after it has passed the CLI-level
-	//       LLM session guard (GuardRuntime). LLM sessions receive gateway_typed
+	//       LLM session guard (GuardRuntime). LLM sessions receive gateway
 	//       tokens; the JWT's LLMSession=true flag further restricts which routes
 	//       the token can reach (step 5b). In an LLM session, read-class and
 	//       LLMSessionDeny routes are blocked before vault.Get is called (steps 5b).
@@ -335,7 +366,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	// Inject audit emitter so vault.Get can emit ActionRead events.
 	switch {
 	case s.opts.AuditLogger != nil:
-		ctx = audit.WithEmitter(ctx, audit.AsEmitter(s.opts.AuditLogger))
+		ctx = audit.WithEmitter(ctx, emitterOf(s.opts.AuditLogger))
 	case s.opts.NoAudit:
 		ctx = audit.WithEmitter(ctx, audit.Discard{})
 	}
@@ -413,7 +444,9 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	if upstreamMethod == "" {
 		upstreamMethod = "POST"
 	}
-	upstreamReq, err := http.NewRequestWithContext(ctx, upstreamMethod, target, strings.NewReader(string(body))) //nolint:gosec // G704: the host is the SSRF-gate-validated UpstreamHost
+	upstreamCtx, cancelUpstream := context.WithCancel(ctx)
+	defer cancelUpstream()
+	upstreamReq, err := http.NewRequestWithContext(upstreamCtx, upstreamMethod, target, strings.NewReader(string(body))) //nolint:gosec // G704: the host is the SSRF-gate-validated UpstreamHost
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "upstream_build_error", "failed to build upstream request")
 		return
@@ -422,7 +455,10 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	copyForwardedHeaders(upstreamReq.Header, r.Header, rt.ForwardHeaders)
 
 	// Inject auth per AuthPlacement.
-	injectAuth(upstreamReq, rt.AuthPlacement, accessToken.Value)
+	if err := injectAuth(upstreamReq, rt.AuthPlacement, accessToken.Value); err != nil {
+		writeError(w, http.StatusInternalServerError, "auth_placement_unsupported", "provider auth placement is not supported")
+		return
+	}
 
 	// Step 10: Execute upstream request using the pre-built per-provider client.
 	// Lookup by provider to reuse TLS sessions and connection pool (gap P1).
@@ -447,10 +483,31 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	var scrub *credentialScrubber
-	if rt.Custom != nil {
-		scrub = newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
+	// The injected credential is masked wherever an upstream echoes it, on
+	// every route: in response headers, in a buffered body and in a stream.
+	scrub := newCredentialScrubber(rt.AuthPlacement, accessToken.Value)
+
+	// Step 11: Redact response headers.
+	// Leakage reduction only, not a primary security control.
+	redactedHeaders := redact.Headers(resp.Header)
+	for _, h := range responseHeadersDroppedAfterDecode {
+		redactedHeaders.Del(h)
 	}
+	scrub.headers(redactedHeaders)
+
+	// Event streams and newline-delimited JSON are relayed frame by frame;
+	// every other response is read whole.
+	if kind := streamKindOf(resp, rt); kind != streamNone {
+		var abort bool
+		outcome, abort = s.streamResponse(w, ctx, cancelUpstream, resp, rt, scrub, redactedHeaders, kind, start)
+		if abort {
+			// Headers are out: end the connection so the caller sees a
+			// truncated stream as an error, not as a complete one.
+			panic(http.ErrAbortHandler)
+		}
+		return
+	}
+
 	respBody, err := readUpstreamBody(resp, rt.MaxBodyBytes, rt.Custom != nil)
 	if errors.Is(err, errUnsupportedEncoding) {
 		writeError(w, http.StatusBadGateway, "upstream_encoding_unsupported", "upstream response uses a content encoding the gateway cannot redact")
@@ -465,19 +522,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if scrub != nil {
-		respBody = scrub.bytes(respBody)
-	}
-
-	// Step 11: Redact response.
-	// Leakage reduction only, not a primary security control.
-	redactedHeaders := redact.Headers(resp.Header)
-	for _, h := range responseHeadersDroppedAfterDecode {
-		redactedHeaders.Del(h)
-	}
-	if scrub != nil {
-		scrub.headers(redactedHeaders)
-	}
+	respBody = scrub.bytes(respBody)
 
 	// Collect redaction patterns from route.
 	var patterns []string
@@ -493,18 +538,7 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Step 12: Audit log.
-	durationMS := time.Since(start).Milliseconds()
-	okExtra := map[string]any{
-		"provider":    rt.Provider,
-		"capability":  rt.Capability,
-		"status_code": resp.StatusCode,
-		"duration_ms": durationMS,
-	}
-	if rt.Custom != nil {
-		okExtra["host"] = rt.UpstreamHost
-		okExtra["path"] = rt.UpstreamPath
-		okExtra["method"] = rt.Method
-	}
+	okExtra := s.callExtra(rt, resp.StatusCode, start, false)
 	s.logAudit(ctx, audit.ActionGatewayCall, audit.OutcomeOK, okExtra)
 	outcome = audit.OutcomeOK
 
@@ -514,14 +548,50 @@ func (s *Server) gatewayHandler(w http.ResponseWriter, r *http.Request) {
 			w.Header().Add(k, v)
 		}
 	}
+	// The body is the upstream's, with the upstream's type; a browser that
+	// reaches the gateway is told not to read it as another type.
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = w.Write(redactedBody) //nolint:gosec // G705: body is run through redact.Body which strips secrets; this is an API gateway, not an HTML context
 }
 
+// callExtra is the audit detail of a forwarded call.
+func (s *Server) callExtra(rt *route.Route, status int, start time.Time, streamed bool) map[string]any {
+	extra := map[string]any{
+		"provider":    rt.Provider,
+		"capability":  rt.Capability,
+		"status_code": status,
+		"duration_ms": time.Since(start).Milliseconds(),
+	}
+	if rt.Custom != nil {
+		extra["host"] = rt.UpstreamHost
+		extra["path"] = rt.UpstreamPath
+		extra["method"] = rt.Method
+	}
+	if streamed {
+		extra["streamed"] = true
+	}
+	return extra
+}
+
+// authPlacementSupported reports whether injectAuth can place a credential
+// for in. Empty means the default Bearer header.
+func authPlacementSupported(in string) bool {
+	switch in {
+	case "header", "query", "basic", "":
+		return true
+	}
+	return false
+}
+
 // injectAuth injects the access token into the upstream request per AuthPlacement.
-func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes []byte) {
+// Placements the gateway cannot honour are an error, never a silent fallback.
+func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes []byte) error {
+	if !authPlacementSupported(placement.In) {
+		return fmt.Errorf("gateway: unsupported auth placement %q", placement.In)
+	}
 	if len(tokenBytes) == 0 {
-		return
+		return nil
 	}
 	tokenStr := string(tokenBytes)
 
@@ -540,13 +610,11 @@ func injectAuth(req *http.Request, placement registry.AuthPlacement, tokenBytes 
 		req.URL.RawQuery = q.Encode()
 	case "basic":
 		req.SetBasicAuth(placement.Name, tokenStr)
-	case "body":
-		// Body injection not yet implemented; use header fallback.
-		req.Header.Set("Authorization", "Bearer "+tokenStr)
 	default:
-		// Default: Bearer header.
+		// No placement given: Bearer header.
 		req.Header.Set("Authorization", "Bearer "+tokenStr)
 	}
+	return nil
 }
 
 // isErr checks errors with errors.Is semantics.
@@ -578,5 +646,33 @@ func (s *Server) logAudit(ctx context.Context, action audit.Action, outcome audi
 		Outcome:   outcome,
 		Extra:     extra,
 	}
-	_ = s.opts.AuditLogger.Log(ctx, ev)
+	if err := s.opts.AuditLogger.Log(ctx, ev); err != nil {
+		slog.Error("gateway audit event was not recorded", "action", string(action), "error", err)
+	}
+}
+
+// auditReadyMiddleware refuses a request with 503 while the audit log cannot
+// record events, before the request is read or any upstream is contacted. A
+// failure after the upstream answered cannot change that response, so it is
+// logged and the next request is refused here.
+func (s *Server) auditReadyMiddleware(next http.Handler) http.Handler {
+	if s.opts.AuditLogger == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.opts.AuditLogger.Ready(); err != nil {
+			slog.Error("gateway refused a request: the audit log is not available", "error", err)
+			writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "the audit log is not available")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// matchRoute is the router lookup for r, false when no router is configured.
+func (s *Server) matchRoute(r *http.Request) (*route.Route, bool) {
+	if s.router == nil {
+		return nil, false
+	}
+	return s.router.Match(r.Method, r.URL.Path)
 }

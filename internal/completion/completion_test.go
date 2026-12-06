@@ -25,10 +25,31 @@ func TestGenerate_Zsh(t *testing.T) {
 	assert.Equal(t, "#compdef keylatch", lines[0])
 	// Must mention known subcommands.
 	assert.Contains(t, out, "doctor")
-	assert.Contains(t, out, "bootstrap")
+	assert.Contains(t, out, "connection")
 	// Must not contain secret-like tokens.
-	assert.NotContains(t, out, "password")
-	assert.NotContains(t, out, "sk-")
+	assert.Empty(t, secretLookingText(out))
+}
+
+// secretLookingText returns what in a script looks like a secret: the word
+// "password" or an "sk-" key prefix. The vault name 1Password, which setup
+// offers, is the one allowed use of the word.
+func secretLookingText(script string) []string {
+	var found []string
+	lower := strings.ToLower(script)
+	if strings.Contains(strings.ReplaceAll(lower, "1password", ""), "password") {
+		found = append(found, "password")
+	}
+	if strings.Contains(script, "sk-") {
+		found = append(found, "sk-")
+	}
+	return found
+}
+
+func TestSecretLookingText(t *testing.T) {
+	assert.Empty(t, secretLookingText("keychain, 1password or 1Password"))
+	assert.Equal(t, []string{"password"}, secretLookingText("1password and a password"))
+	assert.Equal(t, []string{"password"}, secretLookingText("PASSWORD"))
+	assert.Equal(t, []string{"sk-"}, secretLookingText("key sk-abc"))
 }
 
 func TestGenerate_Bash(t *testing.T) {
@@ -94,8 +115,8 @@ func TestGenerate_Zsh_RuntimeSubcommands(t *testing.T) {
 	out, err := completion.Generate(completion.Zsh, root)
 	require.NoError(t, err)
 
-	assert.Contains(t, out, "runtime", "zsh completion should mention 'runtime' subcommand")
-	assert.Contains(t, out, "proxy", "zsh completion should mention 'proxy' subcommand")
+	assert.Contains(t, out, "policy", "zsh completion should mention the policy command")
+	assert.Contains(t, out, "gateway", "zsh completion should mention the gateway command")
 	for _, c := range root.Commands() {
 		assert.NotEqual(t, "sandbox", c.Name(), "the removed sandbox command must not exist")
 	}

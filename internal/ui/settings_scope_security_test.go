@@ -27,16 +27,9 @@ func TestSecurityRegression_StatusOnlyScopeCannotMutateSettings(t *testing.T) {
 
 	boot := httptest.NewRecorder()
 	s.TestServeHTTP(boot, httptest.NewRequest("GET", s.BootstrapURL(), nil))
-	if boot.Code != 303 {
-		t.Fatalf("bootstrap: %d", boot.Code)
-	}
 
 	req := httptest.NewRequest("PUT", "/api/settings", strings.NewReader(`{"approval_ttl_seconds":120}`))
-	for _, c := range boot.Result().Cookies() {
-		if c.Name == "kl_session" {
-			req.AddCookie(c)
-		}
-	}
+	signInFrom(t, boot).attach(req)
 	req.AddCookie(&http.Cookie{Name: "kl_csrf", Value: "synthetic-csrf"})
 	req.Header.Set("X-CSRF-Token", "synthetic-csrf")
 

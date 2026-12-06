@@ -6,11 +6,8 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"testing"
-	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/keylatch/keylatch/internal/cli"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/stretchr/testify/assert"
@@ -20,37 +17,6 @@ import (
 // ---------------------------------------------------------------------------
 // parseRunArgs (exported for test via a wrapper — test through GetCmd behaviour)
 // ---------------------------------------------------------------------------
-
-// TestProxyCmd_Error verifies the proxy subcommand prints a helpful error.
-func TestProxyCmd_Error(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	var errOut bytes.Buffer
-	root.SetErr(&errOut)
-	root.SetArgs([]string{"proxy"})
-	// proxy calls os.Exit(5) — we can't test that from unit tests, but we can
-	// verify the command is registered by looking it up.
-	_, _, err := root.Find([]string{"proxy"})
-	require.NoError(t, err)
-}
-
-// TestConnectionsCmd_Registered verifies the connections subcommand is registered.
-func TestConnectionsCmd_Registered(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	cmd, _, err := root.Find([]string{"connections"})
-	require.NoError(t, err)
-	assert.Equal(t, "connections", cmd.Name())
-}
-
-// TestCallCmd_Registered verifies the call subcommand is registered (hidden).
-func TestCallCmd_Registered(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	cmd, _, err := root.Find([]string{"call"})
-	require.NoError(t, err)
-	assert.Equal(t, "call", cmd.Name())
-}
 
 // TestHealthCmd_Registered verifies the `health` subcommand is registered
 // with exactly that name — a parallel packaging lane's Dockerfile HEALTHCHECK
@@ -110,15 +76,6 @@ func TestRunCmd_AllowFlag(t *testing.T) {
 	assert.Equal(t, "[]", f.DefValue, "--allow defaults to empty slice")
 }
 
-// TestRuntimeDoctorCmd_Registered verifies `runtime doctor` is registered.
-func TestRuntimeDoctorCmd_Registered(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	runtimeCmd, _, err := root.Find([]string{"runtime"})
-	require.NoError(t, err)
-	assert.Equal(t, "runtime", runtimeCmd.Name())
-}
-
 // TestRuntimeDoctorCmd_JSONFlag verifies --json is registered on runtime doctor.
 func TestRuntimeDoctorCmd_JSONFlag(t *testing.T) {
 	t.Parallel()
@@ -129,188 +86,6 @@ func TestRuntimeDoctorCmd_JSONFlag(t *testing.T) {
 	require.NotNil(t, doctorCmd, "runtime doctor subcommand must be registered")
 	f := doctorCmd.Flags().Lookup("json")
 	require.NotNil(t, f, "--json flag must be registered on runtime doctor")
-}
-
-// ---------------------------------------------------------------------------
-// ValidateApprovalRootJWT
-// ---------------------------------------------------------------------------
-
-func makeApprovalKey(t *testing.T) []byte {
-	t.Helper()
-	key := make([]byte, 32)
-	_, _ = rand.Read(key)
-	return key
-}
-
-func mintApprovalJWT(t *testing.T, key []byte, extra map[string]interface{}) string {
-	t.Helper()
-	claims := jwt.MapClaims{
-		"exp":           time.Now().Add(5 * time.Minute).Unix(),
-		"iat":           time.Now().Unix(),
-		"apv_root_hmac": "deadbeefdeadbeef",
-	}
-	for k, v := range extra {
-		claims[k] = v
-	}
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
-	require.NoError(t, err)
-	return tok
-}
-
-func TestValidateApprovalRootJWT_Valid(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, nil)
-
-	result, err := cli.ValidateApprovalRootJWT(tok, key, false)
-	require.NoError(t, err)
-	assert.Equal(t, "deadbeefdeadbeef", result.ApprovalRootHMAC)
-}
-
-func TestValidateApprovalRootJWT_WrongKey(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	wrongKey := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, nil)
-
-	_, err := cli.ValidateApprovalRootJWT(tok, wrongKey, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTInvalid)
-}
-
-func TestValidateApprovalRootJWT_ShortKey(t *testing.T) {
-	t.Parallel()
-	_, err := cli.ValidateApprovalRootJWT("any-jwt", []byte("tooshort"), false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTInvalid)
-}
-
-func TestValidateApprovalRootJWT_NilKey(t *testing.T) {
-	t.Parallel()
-	_, err := cli.ValidateApprovalRootJWT("any-jwt", nil, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTInvalid)
-}
-
-func TestValidateApprovalRootJWT_MissingRootHMAC(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	claims := jwt.MapClaims{
-		"exp": time.Now().Add(5 * time.Minute).Unix(),
-		"iat": time.Now().Unix(),
-		// no apv_root_hmac
-	}
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
-	require.NoError(t, err)
-
-	_, err = cli.ValidateApprovalRootJWT(tok, key, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTMissingRootClaims)
-}
-
-func TestValidateApprovalRootJWT_Expired(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	claims := jwt.MapClaims{
-		"exp":           time.Now().Add(-1 * time.Minute).Unix(), // expired
-		"iat":           time.Now().Add(-5 * time.Minute).Unix(),
-		"apv_root_hmac": "deadbeef",
-	}
-	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
-	require.NoError(t, err)
-
-	_, err = cli.ValidateApprovalRootJWT(tok, key, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTInvalid)
-}
-
-func TestValidateApprovalRootJWT_ApprovalExpiry_Past(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, map[string]interface{}{
-		"apv_exp": time.Now().Add(-1 * time.Minute).UTC().Format(time.RFC3339),
-	})
-
-	_, err := cli.ValidateApprovalRootJWT(tok, key, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalExpired)
-}
-
-func TestValidateApprovalRootJWT_ApprovalExpiry_Future(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, map[string]interface{}{
-		"apv_exp": time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339),
-	})
-
-	result, err := cli.ValidateApprovalRootJWT(tok, key, false)
-	require.NoError(t, err)
-	assert.False(t, result.ApprovalExpiry.IsZero())
-}
-
-func TestValidateApprovalRootJWT_ApprovalExpiry_BadFormat(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, map[string]interface{}{
-		"apv_exp": "not-a-date",
-	})
-
-	_, err := cli.ValidateApprovalRootJWT(tok, key, false)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTInvalid)
-}
-
-func TestValidateApprovalRootJWT_TwoPersonRequired_Missing(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, nil) // no two-person claims
-
-	_, err := cli.ValidateApprovalRootJWT(tok, key, true)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTMissingRootClaims)
-}
-
-func TestValidateApprovalRootJWT_TwoPersonRequired_OnlyOne(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, map[string]interface{}{
-		"apv_two_person": true,
-		"apv_root_hmacs": []string{"hmac1"}, // only 1, need >= 2
-	})
-
-	_, err := cli.ValidateApprovalRootJWT(tok, key, true)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, cli.ErrApprovalJWTMissingRootClaims)
-}
-
-func TestValidateApprovalRootJWT_TwoPerson_Valid(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, map[string]interface{}{
-		"apv_two_person": true,
-		"apv_root_hmacs": []string{"hmac1", "hmac2"},
-	})
-
-	result, err := cli.ValidateApprovalRootJWT(tok, key, true)
-	require.NoError(t, err)
-	assert.True(t, result.TwoPerson)
-	assert.Len(t, result.ApprovalRootHMACs, 2)
-}
-
-func TestValidateApprovalRootJWT_WithClaims(t *testing.T) {
-	t.Parallel()
-	key := makeApprovalKey(t)
-	tok := mintApprovalJWT(t, key, map[string]interface{}{
-		"apv_cap":         "inject",
-		"apv_max_age_sec": 300,
-		"apv_binding":     "challenge",
-	})
-
-	result, err := cli.ValidateApprovalRootJWT(tok, key, false)
-	require.NoError(t, err)
-	assert.Equal(t, "inject", result.ApprovalCapability)
-	assert.Equal(t, 300, result.ApprovalMaxAgeSec)
-	assert.Equal(t, "challenge", result.ApprovalBinding)
 }
 
 // ---------------------------------------------------------------------------
@@ -351,17 +126,17 @@ func TestSecurityBlockHook_Default(t *testing.T) {
 // WriteGuardRuntimeError
 // ---------------------------------------------------------------------------
 
-func TestWriteGuardRuntimeError_DirectClassic(t *testing.T) {
+func TestWriteGuardRuntimeError_UnknownMode(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	cli.WriteGuardRuntimeError(&buf, "direct_classic")
-	assert.Contains(t, buf.String(), "direct_classic")
+	cli.WriteGuardRuntimeError(&buf, "no-such-mode")
+	assert.Contains(t, buf.String(), "no-such-mode")
 }
 
-func TestWriteGuardRuntimeError_RemovedRuntimeIsUnsupported(t *testing.T) {
+func TestWriteGuardRuntimeError_UnlistedRuntimeIsUnsupported(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
-	cli.WriteGuardRuntimeError(&buf, "direct_classic_sandboxed")
+	cli.WriteGuardRuntimeError(&buf, "unlisted_mode")
 	assert.Contains(t, buf.String(), "not a supported runtime mode")
 }
 
@@ -383,38 +158,6 @@ func TestWriteGuardRuntimeError_Unknown(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Command group registration
 // ---------------------------------------------------------------------------
-
-func TestRegister_AllGroups(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	groups := root.Groups()
-	groupIDs := make(map[string]bool)
-	for _, g := range groups {
-		groupIDs[g.ID] = true
-	}
-	assert.True(t, groupIDs["start"], "start group must be registered")
-	assert.True(t, groupIDs["daily"], "daily group must be registered")
-	assert.True(t, groupIDs["gateway"], "gateway group must be registered")
-	assert.True(t, groupIDs["advanced"], "advanced group must be registered")
-}
-
-func TestRegister_KeyCommands(t *testing.T) {
-	t.Parallel()
-	root := cli.NewRootCommand()
-	expectedCmds := []string{
-		// v1.0.0: "inject" removed; direct_classic removed.
-		"setup", "connect", "agent", "doctor", "ui", "bootstrap",
-		"get", "list", "status", "run",
-		"gateway", "policy", "grant", "actors", "audit",
-		"registry", "rollback", "set",
-		"versions", "mcp", "token",
-	}
-	for _, name := range expectedCmds {
-		cmd, _, err := root.Find([]string{name})
-		require.NoError(t, err)
-		assert.Equal(t, name, cmd.Name(), "command %q must be registered", name)
-	}
-}
 
 // ---------------------------------------------------------------------------
 // exitcodes (verify no-regression)

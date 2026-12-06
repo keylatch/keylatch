@@ -37,7 +37,7 @@ func TestLevenshtein_Basics(t *testing.T) {
 		{"abc", "abc", 0},
 		{"abc", "abd", 1},
 		{"kitten", "sitting", 3},
-		{"gateway_typed", "gateway_tyqed", 1},
+		{"gateway", "gatewey", 1},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -53,18 +53,18 @@ func TestLevenshtein_Basics(t *testing.T) {
 
 func TestSuggestMode_CloseMatch(t *testing.T) {
 	t.Parallel()
-	// "gateway_type" is 1 char away from "gateway_typed" — should match.
-	got := suggestMode("gateway_type")
+	// "gatewey" is 1 char away from "gateway" — should match.
+	got := suggestMode("gatewey")
 	if got == "" {
-		t.Error("expected a suggestion for 'gateway_type', got empty string")
+		t.Error("expected a suggestion for gatewey, got empty string")
 	}
 }
 
 func TestSuggestMode_ExactMatch(t *testing.T) {
 	t.Parallel()
-	got := suggestMode("gateway_typed")
-	if got != "gateway_typed" {
-		t.Errorf("suggestMode(exact) = %q, want 'gateway_typed'", got)
+	got := suggestMode("gateway")
+	if got != "gateway" {
+		t.Errorf("suggestMode(exact) = %q, want 'gateway'", got)
 	}
 }
 
@@ -514,31 +514,6 @@ func TestPrintJSON_Nil(t *testing.T) {
 // check_expiry_cmd.go — truncateAccessor
 // ---------------------------------------------------------------------------
 
-func TestTruncateAccessor(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		s    string
-		n    int
-		want string
-	}{
-		{"abcdefgh", 5, "abcde"},
-		{"abc", 5, "abc"},
-		{"abc", 3, "abc"},
-		{"", 5, ""},
-		{"hello", 0, ""},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(fmt.Sprintf("%q/%d", tc.s, tc.n), func(t *testing.T) {
-			t.Parallel()
-			got := truncateAccessor(tc.s, tc.n)
-			if got != tc.want {
-				t.Errorf("truncateAccessor(%q, %d) = %q, want %q", tc.s, tc.n, got, tc.want)
-			}
-		})
-	}
-}
-
 // ---------------------------------------------------------------------------
 // config_cmd.go — getField, setField, printConfig, loadOrDefault, unwrapErr
 // ---------------------------------------------------------------------------
@@ -698,65 +673,3 @@ func TestParseBootstrapPlan_EmptyInput(t *testing.T) {
 // ---------------------------------------------------------------------------
 // check_expiry_cmd.go — outputCheckExpiryTable (via cobra command buffer)
 // ---------------------------------------------------------------------------
-
-func TestOutputCheckExpiryTable_Empty(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	outputCheckExpiryTable(cmd, nil)
-	out := buf.String()
-	if !strings.Contains(out, "No expiring") {
-		t.Errorf("expected 'No expiring' message, got: %q", out)
-	}
-}
-
-func TestOutputCheckExpiryTable_WithEntries(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	entries := []checkExpiryEntry{
-		{Path: "default/ai/openrouter/api_key", Accessor: "abc123", DaysRemaining: -1, Status: "expired"},
-	}
-	outputCheckExpiryTable(cmd, entries)
-	out := buf.String()
-	if !strings.Contains(out, "openrouter") {
-		t.Errorf("expected 'openrouter' in output, got: %q", out)
-	}
-	if !strings.Contains(out, "expired") {
-		t.Errorf("expected 'expired' status in output, got: %q", out)
-	}
-}
-
-func TestOutputCheckExpiryJSON(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	entries := []checkExpiryEntry{
-		{Path: "default/test/key", DaysRemaining: 5, Status: "expiring-soon"},
-	}
-	if err := outputCheckExpiryJSON(cmd, entries); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "default/test/key") {
-		t.Errorf("expected path in JSON output, got: %q", out)
-	}
-}
-
-func TestOutputCheckExpiryJSON_NilEntries(t *testing.T) {
-	t.Parallel()
-	cmd := newCheckExpiryCmd()
-	var buf bytes.Buffer
-	cmd.SetOut(&buf)
-	if err := outputCheckExpiryJSON(cmd, nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	out := buf.String()
-	// nil entries should produce "[]".
-	if !strings.Contains(out, "[]") {
-		t.Errorf("expected '[]' for nil entries, got: %q", out)
-	}
-}

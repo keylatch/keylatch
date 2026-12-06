@@ -78,9 +78,11 @@ type bkinRoundTrip func(*http.Request) (*http.Response, error)
 func (f bkinRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestInfisicalOpen_InvalidBaseURL(t *testing.T) {
-	_, err := infisical.Open(infisical.Options{BaseURL: "http://bad\x7fhost"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "parse base_url")
+	for _, u := range []string{"http://bad\x7fhost", "http://infisical.example"} {
+		_, err := infisical.Open(infisical.Options{BaseURL: u})
+		require.Error(t, err, u)
+		assert.Contains(t, err.Error(), "base_url")
+	}
 }
 
 func TestInfisicalOpen_Defaults(t *testing.T) {

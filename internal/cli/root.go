@@ -21,24 +21,21 @@ import (
 	"github.com/keylatch/keylatch/internal/backend/dispatch"
 	"github.com/keylatch/keylatch/internal/callerkind"
 	"github.com/keylatch/keylatch/internal/canary"
-	cmdregistry "github.com/keylatch/keylatch/internal/cmd/regvalidate"
 	"github.com/keylatch/keylatch/internal/cmderr"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/connections"
-	"github.com/keylatch/keylatch/internal/daemon"
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/gateway"
 	"github.com/keylatch/keylatch/internal/llmcontext"
 	"github.com/keylatch/keylatch/internal/localonly"
-	"github.com/keylatch/keylatch/internal/manifest"
 	"github.com/keylatch/keylatch/internal/paths"
 	"github.com/keylatch/keylatch/internal/policy/enforce"
-	"github.com/keylatch/keylatch/internal/proxy"
 	"github.com/keylatch/keylatch/internal/registry"
 	"github.com/keylatch/keylatch/internal/runner"
 	"github.com/keylatch/keylatch/internal/runtime"
 	"github.com/keylatch/keylatch/internal/version"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 // DoctorHint is the hint printed when any non-trivial command exits non-zero.
@@ -46,12 +43,12 @@ import (
 const DoctorHint = "Run `keylatch doctor` for a health check, or visit keylatch.dev/troubleshoot"
 
 // IsDoctorHintSuppressed returns true for commands where a doctor hint is
-// unhelpful — --help, --version, completion, and the doctor command itself.
+// unhelpful — --help, --version, and the doctor command itself.
 // Exported so cmd/keylatch/main.go can use it.
 func IsDoctorHintSuppressed(c *cobra.Command) bool {
 	name := c.Name()
 	switch name {
-	case "doctor", "help", "completion", "__complete", "__completeNoDesc", "version":
+	case "doctor", "help", "__complete", "__completeNoDesc":
 		return true
 	}
 	// Suppress if --help or --version was requested.
@@ -116,7 +113,7 @@ func NewRootCommand() *cobra.Command {
 			// YAML templates. This must run before any subcommand that reads the registry.
 			if err := registry.InitFromConfig(c.Context(), llmcontext.DefaultLookup); err != nil {
 				slog.Error("registry init failed", "error", err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, err)
 			}
 			registerCustomSecrets(llmcontext.DefaultLookup)
 			return nil
@@ -136,39 +133,8 @@ func NewRootCommand() *cobra.Command {
 	root.PersistentFlags().Bool("quiet", false, "suppress non-essential output")
 	root.PersistentFlags().String("log-level", "info", "log level: debug, info, warn, error")
 
-	// Add help groups for user-journey-oriented help output.
-	root.AddGroup(&cobra.Group{ID: "start", Title: "Getting Started"})
-	root.AddGroup(&cobra.Group{ID: "daily", Title: "Daily Use"})
-	root.AddGroup(&cobra.Group{ID: "gateway", Title: "Gateway"})
-	root.AddGroup(&cobra.Group{ID: "advanced", Title: "Advanced"})
-
 	Register(root)
 	return root
-}
-
-// newVersionCmd returns the `version` subcommand. It produces the same
-// output as the `--version` flag handled in PersistentPreRunE above —
-// docs/installation.md documents `keylatch version` as the post-install
-// verification step, but only the flag existed until this command was added.
-// NOT guarded — version metadata is not a credential.
-func newVersionCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "version",
-		Short: "Print version information and exit",
-		RunE: func(c *cobra.Command, _ []string) error {
-			jsonOut, _ := c.Flags().GetBool("json")
-			if jsonOut {
-				b, err := json.Marshal(version.JSON())
-				if err != nil {
-					return fmt.Errorf("keylatch version: marshal: %w", err)
-				}
-				fmt.Fprintln(c.OutOrStdout(), string(b))
-				return nil
-			}
-			fmt.Fprintln(c.OutOrStdout(), version.String())
-			return nil
-		},
-	}
 }
 
 // addCmd is a helper that adds a command to root with a groupID set.
@@ -177,327 +143,7 @@ func addCmd(root *cobra.Command, cmd *cobra.Command, groupID string) {
 	root.AddCommand(cmd)
 }
 
-// Register attaches all subcommands to root with group assignments.
-// Stub commands are Hidden=true so they don't clutter --help.
-// Commands are grouped by user journey.
-func Register(root *cobra.Command) {
-	// --- Getting Started ---
-	addCmd(root, newSetupCmd(), "start")
-	addCmd(root, newInitCmd(), "start")
-	addCmd(root, newConnectCmd(), "start")
-	addCmd(root, newSearchCmd(), "start")
-	addCmd(root, newSecretCmd(), "start")
-	addCmd(root, newAgentCmd(), "start")
-	addCmd(root, newDoctorCmdImpl(), "start")
-	addCmd(root, newVersionCmd(), "start")
-	addCmd(root, newUICmd(), "start")
-	addCmd(root, newBootstrapCmd(), "start")
-	addCmd(root, newInstallGuardCmd(), "start")
-	addCmd(root, newGuardCmd(), "start")
-	addHelpTopics(root)
-
-	// --- Daily Use ---
-	addCmd(root, newGetCmd(), "daily")
-	addCmd(root, newListCmdImpl(), "daily")
-	addCmd(root, newStatusCmd(), "daily")
-	addCmd(root, newRunCmd(), "daily")
-	addCmd(root, newAllowCmd(), "daily")
-	addCmd(root, newDisconnectCmd(), "daily")
-	// keylatch inject was removed in v1.0.0. Running it returns cobra's "unknown command" error.
-	addCmd(root, newTestCmd(), "daily")
-	addCmd(root, newDescribeCmd(), "daily")
-	addCmd(root, newLocalOnlyCmd(), "daily")
-	addCmd(root, newModesCmd(), "daily")
-
-	// --- Gateway ---
-	addCmd(root, newGatewayCmd(), "gateway")
-
-	// --- Team and trust (experimental builds only) ---
-	registerExperimentalFeatures(root)
-
-	// --- Advanced (everything else) ---
-	addCmd(root, newPolicyCmd(), "advanced")
-	addCmd(root, newGrantCmd(), "advanced")
-	addCmd(root, newActorsCmd(), "advanced")
-	addCmd(root, newAuditCmd(), "advanced")
-	addCmd(root, newSecurityCmd(), "advanced")
-	addCmd(root, newScanCmd(), "advanced")
-	addCmd(root, newVerifyCmd(), "advanced")
-	addCmd(root, newValidateCmd(), "advanced")
-	addCmd(root, newBackendCmd(), "advanced")
-	addCmd(root, newCompletionCmd(root), "advanced")
-	addCmd(root, newConfigCmd(), "advanced")
-	addCmd(root, newCryptoCmd(), "advanced")
-	addCmd(root, newHealthCmd(), "advanced")
-	addCmd(root, newMigrateCmd(), "advanced")
-	addCmd(root, newDrillCmd(), "advanced")
-	addCmd(root, newSyncCmd(), "advanced")
-	addCmd(root, newServiceCmd(), "advanced")
-	addCmd(root, newMachineCmd(), "advanced")
-	addCmd(root, newRegistryCmd(), "advanced")
-	addCmd(root, newCatalogCmd(), "advanced")
-	addCmd(root, newRollbackCmd(), "advanced")
-	addCmd(root, newSetCmd(), "advanced")
-	addCmd(root, newVersionsCmd(), "advanced")
-	addCmd(root, newDestroyVersionCmd(), "advanced")
-	addCmd(root, newCheckExpiryCmd(), "advanced")
-	addCmd(root, newKeyringCmd(), "advanced")
-	addCmd(root, newKeysCmd(), "advanced")
-	addCmd(root, newMCPCmd(), "advanced")
-	addCmd(root, newTokenCmd(), "advanced")
-
-	// Keychain lifecycle commands (advanced).
-	RegisterKeychainCommands(root)
-	// 1Password and Bitwarden commands (advanced).
-	RegisterOPCommands(root)
-	RegisterBWCommands(root)
-
-	// `connections` redirects to `list` — hide from help.
-	connectionsCmd := newConnectionsCmd()
-	connectionsCmd.Hidden = true
-	root.AddCommand(connectionsCmd)
-
-	// recipes stub — hide from help.
-	recipesCmd := newUIRecipesCmd()
-	recipesCmd.Hidden = true
-	root.AddCommand(recipesCmd)
-
-	// Experimental command group — always visible; lists gated commands and
-	// prints enable instructions. When KEYLATCH_EXPERIMENTAL=1, the gated
-	// commands are also added to this group as aliases.
-	experimentalGroup := newExperimentalCmd()
-	addCmd(root, experimentalGroup, "advanced")
-
-	// proxy, sandbox, call, broker graduated from experimental.
-	// Registered unconditionally so shell completion and invocation work without
-	// KEYLATCH_EXPERIMENTAL=1.
-	root.AddCommand(newProxyCmdFull())
-	root.AddCommand(newCallCmd())
-	root.AddCommand(newBrokerCmd())
-
-	// approve and deny graduated to production — registered unconditionally.
-	// LLM session guard is enforced at runtime by the commands themselves.
-	root.AddCommand(newApproveCmd())
-	root.AddCommand(newDenyCmd())
-	root.AddCommand(newLaunchCmd())
-	root.AddCommand(newMintCmd())
-	root.AddCommand(newCICmd())
-	root.AddCommand(newGitCredentialCmd())
-	root.AddCommand(newDockerCredentialCmd())
-	addCmd(root, newKeyCmd(), "advanced")
-	if isExperimentalEnabled() {
-		registerExperimentalAliases(experimentalGroup, root)
-	}
-
-	// `paths` and `env` informational commands (advanced).
-	addCmd(root, newPathsCmd(), "advanced")
-	addCmd(root, newEnvCmd(), "advanced")
-
-	// Configuration backup and restore.
-	addCmd(root, newBackupCmd(), "advanced")
-	addCmd(root, newRestoreCmd(), "advanced")
-
-	// runtime group is now implemented.
-	addCmd(root, newRuntimeCmd(), "advanced")
-
-	// `scope` — prints the support manifest (internal/manifest).
-	addCmd(root, newScopeCmd(), "advanced")
-
-	// `explain` reports whether a run is allowed and how, for humans and host guards.
-	addCmd(root, newExplainCmd(), "advanced")
-}
-
-// newRegistryCmd returns the `registry` subcommand group.
-func newRegistryCmd() *cobra.Command {
-	reg := &cobra.Command{
-		Use:   "registry",
-		Short: "Manage and inspect the provider registry",
-	}
-	reg.AddCommand(cmdregistry.NewValidateCmd())
-	reg.AddCommand(newRegistryListCmd())
-	reg.AddCommand(newRegistryDescribeCmd())
-	reg.AddCommand(newRegistryReloadCmd())
-	reg.AddCommand(newRegistryScaffoldCmd())
-	return reg
-}
-
-// newRuntimeCmd returns the `runtime` subcommand group.
-func newRuntimeCmd() *cobra.Command {
-	runtime := &cobra.Command{
-		Use:   "runtime",
-		Short: "Manage and inspect runtime mode configuration",
-	}
-	runtime.AddCommand(newRuntimeDoctorCmd())
-	return runtime
-}
-
-// runtimeModeStatus describes a single mode's availability for a provider.
-type runtimeModeStatus struct {
-	Mode      string `json:"mode"`
-	Available bool   `json:"available"`
-	Reason    string `json:"reason"`
-}
-
-// runtimeDoctorReport is the output of `runtime doctor`.
-type runtimeDoctorReport struct {
-	Provider string              `json:"provider"`
-	Modes    []runtimeModeStatus `json:"modes"`
-}
-
-// newRuntimeDoctorCmd returns the `runtime doctor` subcommand.
-func newRuntimeDoctorCmd() *cobra.Command {
-	var useJSON bool
-	cmd := &cobra.Command{
-		Use:   "doctor <provider>",
-		Short: "Diagnose runtime mode availability for a provider",
-		Long: `Diagnose which runtime modes are available for a provider.
-
-Reports which modes are declared in the provider template (runtime_support),
-which are available given current system state (bwrap? gateway running?),
-and why unavailable modes cannot be used.`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(c *cobra.Command, args []string) error {
-			env := llmcontext.DefaultLookup
-
-			provider := args[0]
-			report := buildRuntimeDoctorReport(env, provider)
-
-			if useJSON {
-				b, _ := json.MarshalIndent(report, "", "  ")
-				fmt.Fprintln(c.OutOrStdout(), string(b))
-				return nil
-			}
-
-			fmt.Fprintf(c.OutOrStdout(), "runtime doctor — provider: %s\n\n", report.Provider)
-			for _, m := range report.Modes {
-				status := "ok  "
-				if !m.Available {
-					status = "FAIL"
-				}
-				fmt.Fprintf(c.OutOrStdout(), "  [%s] %s: %s\n", status, m.Mode, m.Reason)
-			}
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&useJSON, "json", false, "output as JSON")
-	return cmd
-}
-
-// buildRuntimeDoctorReport checks each runtime mode for a provider.
-func buildRuntimeDoctorReport(env llmcontext.Lookup, provider string) runtimeDoctorReport {
-	report := runtimeDoctorReport{Provider: provider}
-
-	if provider == "" {
-		return report
-	}
-
-	// Look up provider template.
-	tmpl, err := registry.Get(provider)
-	if err != nil {
-		report.Modes = []runtimeModeStatus{
-			{Mode: "all", Available: false, Reason: "provider not found: run 'keylatch list' to see available providers"},
-		}
-		return report
-	}
-
-	// Build supported set.
-	supportedModes := make(map[string]bool)
-	for _, m := range tmpl.RuntimeSupport.Supported {
-		supportedModes[string(m)] = true
-	}
-	preferredMode := string(tmpl.RuntimeSupport.Preferred)
-
-	// Check gateway liveness.
-	gatewayRunning := false
-	pidPath := paths.GatewayPID(env)
-	if _, running := gateway.IsRunning(pidPath); running {
-		gatewayRunning = true
-	}
-
-	allModes := []string{"gateway_typed", "gateway_sdk", "minted", "gateway_proxy"}
-	for _, m := range allModes {
-		status := runtimeModeStatus{Mode: m}
-
-		inSupported := supportedModes[m]
-		preferred := m == preferredMode
-
-		var reason string
-		switch {
-		case !inSupported:
-			reason = fmt.Sprintf("not in %s runtime_support", provider)
-			status.Available = false
-		case m == "gateway_typed" || m == "gateway_sdk" || m == "gateway_proxy":
-			if gatewayRunning {
-				reason = "gateway running"
-				if preferred {
-					reason += " (preferred mode)"
-				}
-				status.Available = true
-			} else {
-				reason = "gateway not running: run 'keylatch gateway up'"
-				status.Available = false
-			}
-		case m == "minted":
-			if preferred {
-				reason = "preferred mode — mint strategy available"
-			} else {
-				reason = "supported"
-			}
-			status.Available = true
-		default:
-			reason = "unknown mode"
-			status.Available = false
-		}
-
-		status.Reason = reason
-		report.Modes = append(report.Modes, status)
-	}
-
-	return report
-}
-
-// newGetCmd returns the `get` subcommand wrapped with GuardLLMSession.
-// `get` is value-bearing — it IS guarded.
-// blocked in LLM session with exit code SecurityBlock.
-func newGetCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "get <service> <key>",
-		Short: "Retrieve a credential value",
-	}
-
-	// notImplementedGetHandler is value-bearing but not yet implemented.
-	// GuardLLMSession (applied by AsValueBearing, below) wraps this handler
-	// and runs FIRST: a detected LLM session (positive signals) is hard-
-	// blocked there with the "Blocked in LLM session" message (exit 2) and
-	// never reaches this inner handler at all — no escape hatch applies.
-	//
-	// Once GuardLLMSession has passed, the raw-credential gate still applies:
-	// `get` always returns a raw value. See RequireRawCredentialOptIn.
-	notImpl := Handler(func(_ context.Context, hArgs HandlerArgs) (Result, error) {
-		if verErr := RequireRawCredentialOptIn(true, configAllowsUnverifiedSession()); verErr != nil {
-			fmt.Fprintf(hArgs.Stderr, "%v\n", verErr)
-			return Result{ExitCode: exitcode.SecurityBlock}, nil
-		}
-		os.Exit(exitcode.OperationFailed)
-		return Result{}, nil // unreachable
-	})
-	vbh := AsValueBearing(notImpl)
-
-	cmd.RunE = func(c *cobra.Command, args []string) error {
-		hArgs := handlerArgsFromCmd(c, args)
-		res, err := vbh.Invoke(c.Context(), hArgs)
-		if err != nil {
-			return err
-		}
-		if res.ExitCode != 0 {
-			os.Exit(res.ExitCode)
-		}
-		return nil
-	}
-	return cmd
-}
-
-// newRunCmd returns the `run` subcommand with --runtime and --approval-jwt flags.
+// newRunCmd returns the `run` subcommand with the --runtime flag.
 // `run` is NOT value-bearing — not wrapped by GuardLLMSession.
 // GuardRuntime enforces mode restrictions for LLM sessions.
 // Actionable allowlist error with --allow flag.
@@ -509,10 +155,9 @@ func newRunCmd() *cobra.Command {
 		RunE: func(c *cobra.Command, args []string) error {
 			mode := runtime.RuntimeMode(c.Flag("runtime").Value.String())
 			if mode == "" {
-				mode = templateRuntime(c.Context(), args)
+				mode = templateRuntime(args)
 			}
 			modeFlag, _ := c.Flags().GetString("mode")
-			approvalJWT := c.Flag("approval-jwt").Value.String()
 			rawAllows, _ := c.Flags().GetStringArray("allow")
 			var stderrBuf bytes.Buffer
 
@@ -526,21 +171,12 @@ func newRunCmd() *cobra.Command {
 			// The service runtime is served through the system broker, which
 			// answers before this code runs; reaching it means no broker did.
 			if string(mode) == runner.ServiceRuntime {
-				cliErr := NewRuntimeNotAvailable("--runtime service releases a credential to an enrolled systemd unit through the system broker, and no broker answered; see 'keylatch service enroll --help'")
+				cliErr := NewRuntimeNotAvailable("--runtime service releases a credential to an enrolled systemd unit through the system broker, and no broker answered; see 'keylatch broker service add --help'")
 				fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-				os.Exit(exitcode.RuntimeNotAvailable)
+				return reported(exitcode.RuntimeNotAvailable, nil)
 			}
 
-			// Guard 1 (mode): validate that the requested runtime mode is available.
-			// This runs first so removed-mode errors take priority over bootstrap
-			// errors — the mode check is stateless and has no filesystem dependency.
-			if hint, removed := runtime.IsRemovedMode(string(mode)); removed {
-				cliErr := NewRuntimeNotAvailable("runtime mode %q has been removed: %s", mode, hint)
-				fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-				os.Exit(exitcode.RuntimeNotAvailable)
-			}
-
-			// A mode that does not exist (including every removed runtime) is a
+			// A mode that does not exist is a
 			// usage error; suggest the closest match on a typo.
 			if !isKnownMode(mode) {
 				suggestion := suggestMode(string(mode))
@@ -549,19 +185,29 @@ func newRunCmd() *cobra.Command {
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: unknown runtime mode %q.\n", mode)
 				}
-				fmt.Fprintln(c.ErrOrStderr(), "  Run 'keylatch modes' to see all available modes.")
-				os.Exit(exitcode.UserError)
+				fmt.Fprintln(c.ErrOrStderr(), "  Run 'keylatch help modes' to see all available modes.")
+				return reported(exitcode.UserError, nil)
 			}
 
-			// A tier is chosen and served by the daemon; with no daemon reachable
-			// the thin client never gets here, so a local run cannot honour one
-			// and must not quietly pick another.
-			if tier, _ := c.Flags().GetString("tier"); tier != "" {
+			// placeholder, adapter and contained are served by keylatchd; with no
+			// daemon reachable the thin client never gets here, so a local run
+			// cannot honour one and must not quietly pick another.
+			switch mode {
+			case runtime.RuntimePlaceholder, runtime.RuntimeAdapter, runtime.RuntimeContained:
 				if dry, _ := c.Flags().GetBool("dry-run"); !dry {
-					cliErr := NewRuntimeNotAvailable("--tier %s is served by keylatchd and no daemon answers; start it with `keylatchd serve`", tier)
+					cliErr := NewRuntimeNotAvailable("--runtime %s is served by keylatchd and no daemon answers; start it with `keylatchd serve`", mode)
 					fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-					os.Exit(exitcode.RuntimeNotAvailable)
+					return reported(exitcode.RuntimeNotAvailable, nil)
 				}
+			}
+
+			// --repo and --permission scope a credential keylatchd mints; with no
+			// daemon reachable the thin client never gets here, so a local run
+			// cannot honour them.
+			if msg := daemonOnlyFlags(c.Flags()); msg != "" {
+				cliErr := NewRuntimeNotAvailable("%s", msg)
+				fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
+				return reported(exitcode.RuntimeNotAvailable, nil)
 			}
 
 			// --dry-run mode must bypass all infrastructure guards because it
@@ -574,18 +220,17 @@ func newRunCmd() *cobra.Command {
 					connName, cmd, pErr := parseRunArgs(args)
 					if pErr != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", pErr)
-						os.Exit(exitcode.UserError)
+						return reported(exitcode.UserError, nil)
 					}
 					if connName == "" {
 						fmt.Fprintln(c.ErrOrStderr(), "keylatch run: missing <connection> argument")
-						os.Exit(exitcode.UserError)
+						return reported(exitcode.UserError, nil)
 					}
 					if len(cmd) == 0 {
 						fmt.Fprintln(c.ErrOrStderr(), "keylatch run: missing <command> after --")
-						os.Exit(exitcode.UserError)
+						return reported(exitcode.UserError, nil)
 					}
-					runDryRun(c, connName, cmd, mode, modeFlag, approvalJWT, jsonOutEarly)
-					return nil
+					return runDryRun(c, connName, cmd, mode, modeFlag, jsonOutEarly)
 				}
 			}
 
@@ -593,9 +238,9 @@ func newRunCmd() *cobra.Command {
 			_, statErr := os.Stat(paths.ResolveKeyringPath(llmcontext.DefaultLookup))
 			if statErr != nil {
 				if os.IsNotExist(statErr) {
-					cliErr := NewBootstrapMissing("keylatch not bootstrapped — run: keylatch bootstrap")
+					cliErr := NewBootstrapMissing("keylatch not bootstrapped — run: keylatch setup")
 					fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-					os.Exit(exitcode.BootstrapMissing)
+					return reported(exitcode.BootstrapMissing, nil)
 				}
 				fmt.Fprintf(c.ErrOrStderr(), "warning: could not stat keyring: %v\n", statErr)
 			}
@@ -609,13 +254,14 @@ func newRunCmd() *cobra.Command {
 					connCtx := c.Context()
 					connBackend, connTmpl, connPath, connErr := loadConnectionBackend(connCtx, connName)
 					if connErr == nil {
-						// Backend loaded: check whether the credential actually exists.
-						_, _, getErr := connBackend.Get(connCtx, connPath)
-						_ = connBackend.Close()
-						if errors.Is(getErr, backend.ErrNotFound) {
+						// Backend loaded: check existence without decrypting (see
+						// connectionAbsent). The backend is not closed here: dispatch
+						// caches it for the run path, which still reads this
+						// connection record once (connections.Load); that is accepted.
+						if connectionAbsent(connCtx, connBackend, connName, connPath) {
 							cliErr := NewSecretNotFound("no connection for provider %q — run: keylatch setup %s", connName, connName)
 							fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-							os.Exit(exitCodeSecretNotFound)
+							return reported(exitCodeSecretNotFound, nil)
 						}
 						_ = connTmpl
 					}
@@ -630,36 +276,22 @@ func newRunCmd() *cobra.Command {
 			// through. Skipped for --dry-run (handled earlier, never decrypts).
 			if verErr := RequireRawCredentialOptIn(runtime.IsRawCredentialMode(mode), configAllowsUnverifiedSession()); verErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "%v\n", verErr)
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 
-			// signingKey is nil here: the gateway signing key is not loaded at
-			// CLI startup. GuardRuntime will block any approval JWT because it
-			// cannot verify the signature — callers must obtain approval via a
-			// running gateway instance that holds the key.
-			if block, code := GuardRuntime(mode, approvalJWT, llmcontext.DefaultLookup, nil); block {
+			if block, code := GuardRuntime(mode, llmcontext.DefaultLookup); block {
 				recordGuardBlock(c.Context(), "run", "runtime_mode:"+string(mode), "runtime mode not permitted in an agent session")
 				WriteGuardRuntimeError(&stderrBuf, mode)
 				fmt.Fprint(c.ErrOrStderr(), stderrBuf.String())
-				os.Exit(code)
+				return reported(code, nil)
 			}
 
-			// No per-mode warning needed in v1.0.0 (direct_classic removed).
+			// No per-mode warning is needed here.
 
 			// Gate --allow in LLM sessions.
 			if len(rawAllows) > 0 && llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 				fmt.Fprintln(c.ErrOrStderr(), "Error: flag --allow is not permitted in LLM sessions.")
-				os.Exit(exitcode.SecurityBlock)
-			}
-
-			// Auto-spawn keylatchd if it is not already running.
-			noDaemonStart, _ := c.Flags().GetBool("no-daemon-start")
-			if !noDaemonStart && !daemon.IsRunning() {
-				fmt.Fprintln(c.ErrOrStderr(), "Starting Keylatch daemon... (will run in background)")
-				if err := daemon.Spawn(); err != nil {
-					fmt.Fprintf(c.ErrOrStderr(), "keylatch: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
-				}
+				return reported(exitcode.SecurityBlock, nil)
 			}
 
 			// Parse connection name and command: args before "--" is connection,
@@ -667,15 +299,15 @@ func newRunCmd() *cobra.Command {
 			connectionName, command, parseErr := parseRunArgs(args)
 			if parseErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", parseErr)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 			if connectionName == "" {
 				fmt.Fprintln(c.ErrOrStderr(), "keylatch run: missing <connection> argument")
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 			if len(command) == 0 {
 				fmt.Fprintln(c.ErrOrStderr(), "keylatch run: missing <command> after --")
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 
 			ctx := c.Context()
@@ -686,8 +318,7 @@ func newRunCmd() *cobra.Command {
 			dryRun, _ := c.Flags().GetBool("dry-run")
 			jsonOut, _ := c.Flags().GetBool("json")
 			if dryRun {
-				runDryRun(c, connectionName, command, mode, modeFlag, approvalJWT, jsonOut)
-				return nil
+				return runDryRun(c, connectionName, command, mode, modeFlag, jsonOut)
 			}
 
 			// Load config and backend.
@@ -695,15 +326,15 @@ func newRunCmd() *cobra.Command {
 			if err != nil {
 				if errors.Is(err, registry.ErrProviderNotFound) {
 					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: unknown connection %q\n", connectionName)
-					os.Exit(exitcode.UserError)
+					return reported(exitcode.UserError, nil)
 				}
 				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, nil)
 			}
 
 			if len(tmpl.MintedFields) > 0 {
 				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: connection %q mints its credential; run it through the daemon with 'keylatchd serve' so the child receives a placeholder\n", connectionName)
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, nil)
 			}
 
 			var localCfg runner.LocalOnly
@@ -719,47 +350,19 @@ func newRunCmd() *cobra.Command {
 			// exited or allowed the request — the guard here provides defence-in-depth
 			// for the per-request path inside the runner pipeline.
 			env := llmcontext.DefaultLookup
-			drivers, addrErr := newGatewayDrivers(env, modeFlag)
-			if addrErr != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", addrErr)
-				os.Exit(exitcode.UserError)
-			}
-
-			// Gateway/SDK drivers fail at Run() when the signing key is absent.
-			signingKey, _ := LoadGatewaySigningKey(env, false)
-			tokenStorePath := paths.GatewayTokens(env)
-			pidPath := paths.GatewayPID(env)
-
-			// Proxy server address for gateway_proxy mode.
-			proxyAddr, proxyAddrErr := proxyRunAddr(env)
-			if proxyAddrErr != nil {
-				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", proxyAddrErr)
-				os.Exit(exitcode.UserError)
-			}
-			proxySrv := &proxy.Server{Addr: proxyAddr}
-			// proxyLiveness reports whether the proxy daemon is running, based on ~/.keylatch/proxy.pid.
-			proxyLiveness := func() bool {
-				running, _, _ := proxyLiveness(env)
-				return running
-			}
-
-			// The support manifest excludes gateway_proxy from the supported
-			// runtime set
-			// — WithManifestGuard makes each unreachable regardless
-			// of runtime.Resolve's fallback hierarchy, so a denied or
-			// unavailable gateway can never fall back into a direct
-			// secret-injection mode.
-			supported := manifest.Current()
 			auditLog, auditCleanup, auditErr := requireAuditLogger("run")
 			if auditErr != nil {
 				return auditErr
 			}
 			defer auditCleanup()
-			drivers[string(runtime.RuntimeMinted)] = runner.WithManifestGuard(
-				runner.NewMintedDriver(mintedOpener(loadCLIConfig(c), audit.AsEmitter(auditLog))), supported, "minted")
-			drivers[string(runtime.RuntimeGatewayProxy)] = runner.WithManifestGuard(
-				runner.WithLivenessGuard(runner.NewProxyDriver(proxySrv, signingKey, tokenStorePath, ""), proxyLiveness, runner.ErrProxyNotRunning),
-				supported, "gateway_proxy")
+			drivers, addrErr := newGatewayDrivers(env, modeFlag, audit.AsEmitter(auditLog))
+			if addrErr != nil {
+				fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", addrErr)
+				return reported(exitcode.UserError, nil)
+			}
+
+			pidPath := paths.GatewayPID(env)
+
 			dr := runner.DispatchRunner{
 				Guard:   runtimeGuard(),
 				Enforce: ciScopedEnforce(enforce.Decide),
@@ -810,7 +413,6 @@ func newRunCmd() *cobra.Command {
 				Capability:           "inject",
 				TTL:                  0,
 				Runtime:              string(mode),
-				ApprovalJWT:          approvalJWT,
 				Caller:               callerInfo.Kind,
 				CallerUnit:           callerInfo.Unit,
 				Stdin:                c.InOrStdin(),
@@ -840,17 +442,17 @@ func newRunCmd() *cobra.Command {
 					if exitCode == 0 {
 						exitCode = exitcode.OperationFailed
 					}
-					os.Exit(exitCode)
+					return reported(exitCode, nil)
 				}
 				if errors.Is(runErr, localonly.ErrNotAvailable) {
 					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.RuntimeNotAvailable)
+					return reported(exitcode.RuntimeNotAvailable, nil)
 				}
 				if errors.Is(runErr, localonly.ErrEphemeralClass) {
 					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.PolicyDeny)
+					return reported(exitcode.PolicyDeny, nil)
 				}
 				var denied *runner.PolicyDeniedError
 				if errors.As(runErr, &denied) {
@@ -860,31 +462,30 @@ func newRunCmd() *cobra.Command {
 					}
 					_ = closeAndZeroBackend(b)
 					if denied.Decision.ApprovalRequired {
-						os.Exit(exitcode.ApprovalRequired)
+						return reported(exitcode.ApprovalRequired, nil)
 					}
-					os.Exit(exitcode.PolicyDeny)
+					return reported(exitcode.PolicyDeny, nil)
 				}
 				if errors.Is(runErr, runner.ErrCommandNotAllowed) {
 					// Actionable allowlist error.
 					printAllowlistError(c, connectionName, command, tmpl.AllowedCommandPrefixes)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.SecurityBlock)
+					return reported(exitcode.SecurityBlock, nil)
 				}
 				if errors.Is(runErr, runner.ErrGuardDenied) {
 					WriteGuardRuntimeError(c.ErrOrStderr(), mode)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.SecurityBlock)
+					return reported(exitcode.SecurityBlock, nil)
 				}
-				if errors.Is(runErr, runtime.ErrModeRemoved) {
-					// removed mode returns exit 5 with hint.
-					fmt.Fprintf(c.ErrOrStderr(), "error: %v\n", runErr)
+				if errors.Is(runErr, runtime.ErrProviderUnavailable) {
+					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.RuntimeNotAvailable)
+					return reported(exitcode.RuntimeNotAvailable, nil)
 				}
 				if errors.Is(runErr, backend.ErrNotFound) {
-					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: credential not found — run 'keylatch connect %s' first\n", connectionName)
+					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: credential not found — run 'keylatch connection add %s' first\n", connectionName)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.Missing)
+					return reported(exitcode.Missing, nil)
 				}
 				if errors.Is(runErr, runner.ErrGatewayNotRunning) {
 					fmt.Fprintln(c.ErrOrStderr(), "keylatch: gateway is not running — starting it now (this happens once per session)...")
@@ -894,14 +495,14 @@ func newRunCmd() *cobra.Command {
 					if pathErr != nil {
 						fmt.Fprintln(c.ErrOrStderr(), "Error: gateway is not running — run 'keylatch gateway up' first")
 						_ = closeAndZeroBackend(b)
-						os.Exit(exitcode.OperationFailed)
+						return reported(exitcode.OperationFailed, pathErr)
 					}
 					spawnCmd := exec.CommandContext(context.Background(), selfPath, "gateway", "up", "--detach")
 					spawnCmd.Stderr = c.ErrOrStderr()
 					if spawnErr := spawnCmd.Run(); spawnErr != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "Error: could not start gateway: %v\n", spawnErr)
 						_ = closeAndZeroBackend(b)
-						os.Exit(exitcode.OperationFailed)
+						return reported(exitcode.OperationFailed, spawnErr)
 					}
 
 					// Poll until the gateway PID file appears (up to 10 seconds).
@@ -915,7 +516,7 @@ func newRunCmd() *cobra.Command {
 					if _, alive := gateway.IsRunning(pidPath); !alive {
 						fmt.Fprintln(c.ErrOrStderr(), "Error: gateway did not start in time — run 'keylatch gateway up' manually")
 						_ = closeAndZeroBackend(b)
-						os.Exit(exitcode.OperationFailed)
+						return reported(exitcode.OperationFailed, nil)
 					}
 
 					// Retry the run now that the gateway is up.
@@ -925,16 +526,12 @@ func newRunCmd() *cobra.Command {
 					if runErr != nil {
 						fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 						_ = closeAndZeroBackend(b)
-						os.Exit(exitcode.OperationFailed)
+						return reported(exitcode.OperationFailed, nil)
 					}
-				} else if errors.Is(runErr, runner.ErrProxyNotRunning) {
-					fmt.Fprintln(c.ErrOrStderr(), runErr.Error())
-					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.OperationFailed)
 				} else {
 					fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", runErr)
 					_ = closeAndZeroBackend(b)
-					os.Exit(exitcode.OperationFailed)
+					return reported(exitcode.OperationFailed, nil)
 				}
 			}
 
@@ -946,20 +543,23 @@ func newRunCmd() *cobra.Command {
 			}
 
 			_ = closeAndZeroBackend(b)
-			os.Exit(receipt.ExitCode)
+			if receipt.ExitCode != 0 {
+				// The command's own status is the result; nothing more to print.
+				return &CLIError{Class: "CommandFailed", Code: receipt.ExitCode, Quiet: true}
+			}
 			return nil
 		},
 	}
 	cmd.Flags().String("runtime", "",
-		"runtime mode (default: the connection template's preferred mode — run 'keylatch modes' to see all options)")
+		"runtime mode (default: the connection template's preferred mode — run 'keylatch help modes' to see all options)")
 	cmd.Flags().String("mode", "", "operating mode (standard, canary, custom); overrides config file and KEYLATCH_MODE env var")
-	cmd.Flags().String("approval-jwt", "", "approval JWT for runtime modes that require approval")
 	cmd.Flags().StringArray("allow", nil, "allow this command prefix for this run only; repeat or comma-separate (blocked in LLM sessions)")
 	cmd.Flags().Bool("no-daemon-start", false, "do not auto-start keylatchd if it is not running")
-	cmd.Flags().String("tier", "", "delivery tier D2 to D5; served through a running keylatchd (D5 runs the command in the Keylatch sandbox with the real value)")
-	cmd.Flags().String("target", "", "D4: database host:port the connection's adapter hosts cover")
-	cmd.Flags().String("db-user", "", "D4: database role the adapter authenticates as (default postgres)")
-	cmd.Flags().String("database", "", "D4: database used when the client names none (default postgres)")
+	cmd.Flags().String("repo", "", "minted GitHub App token: the one repository (owner/name) it may reach; needs keylatchd")
+	cmd.Flags().StringArray("permission", nil, "minted GitHub App token: a permission as name=level, repeatable; needs keylatchd")
+	cmd.Flags().String("target", "", "adapter runtime: database host:port the connection's adapter hosts cover")
+	cmd.Flags().String("db-user", "", "adapter runtime: database role the adapter authenticates as (default postgres)")
+	cmd.Flags().String("database", "", "adapter runtime: database used when the client names none (default postgres)")
 	cmd.Flags().Bool("dry-run", false, "show what would be injected and executed without running the command")
 	cmd.Flags().Bool("json", false, "output dry-run plan as JSON (requires --dry-run)")
 	cmd.Flags().Bool("clean-env", false, "exec the child with a minimal env (PATH, HOME, USER, SHELL, TERM, LANG + injected vars)")
@@ -1012,7 +612,7 @@ type dryRunWrapper struct {
 //   - Exits 0 if the plan is executable, non-zero if not.
 //   - Respects --json flag; JSON is: {"_schema":"v1","plan":{...}}.
 //   - When canary mode is active, KEYLATCH_CANARY_<PROVIDER> appears in env_added.
-func runDryRun(c *cobra.Command, connectionName string, command []string, mode runtime.RuntimeMode, modeFlag string, approvalJWT string, jsonOut bool) {
+func runDryRun(c *cobra.Command, connectionName string, command []string, mode runtime.RuntimeMode, modeFlag string, jsonOut bool) error {
 	env := llmcontext.DefaultLookup
 	isLLM := llmcontext.IsLLMSession(env)
 
@@ -1025,8 +625,7 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 		EnvStripped: []string{},
 		Argv:        command,
 		Policy: dryRunPolicy{
-			LLMSession:       isLLM,
-			ApprovalRequired: approvalJWT != "",
+			LLMSession: isLLM,
 		},
 	}
 
@@ -1043,7 +642,7 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 	if registryErr != nil {
 		// No connection — SecretNotFound (exit 6).
 		if jsonOut {
-			detail := fmt.Sprintf("no connection for provider %q — run: keylatch connect %s", connectionName, connectionName)
+			detail := fmt.Sprintf("no connection for provider %q — run: keylatch connection add %s", connectionName, connectionName)
 			wrapper := dryRunWrapper{
 				Schema: "v1",
 				OK:     false,
@@ -1053,27 +652,26 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 			b, marshalErr := json.MarshalIndent(wrapper, "", "  ")
 			if marshalErr != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "keylatch: internal error marshalling dry-run plan: %v\n", marshalErr)
-				os.Exit(exitCodeInternalError)
+				return reported(exitCodeInternalError, marshalErr)
 			}
 			fmt.Fprintln(c.OutOrStdout(), string(b))
 		} else {
 			fmt.Fprintf(c.OutOrStdout(), "[dry-run] runtime:    %s\n", plan.Runtime)
-			fmt.Fprintf(c.OutOrStdout(), "[dry-run] connection: %s — UNKNOWN (run: keylatch connect %s)\n", connectionName, connectionName)
+			fmt.Fprintf(c.OutOrStdout(), "[dry-run] connection: %s — UNKNOWN (run: keylatch connection add %s)\n", connectionName, connectionName)
 			fmt.Fprintf(c.OutOrStdout(), "[dry-run] argv:       %s\n", strings.Join(command, " "))
 		}
-		cliErr := NewSecretNotFound("no connection for provider %q — run: keylatch connect %s", connectionName, connectionName)
+		cliErr := NewSecretNotFound("no connection for provider %q — run: keylatch connection add %s", connectionName, connectionName)
 		fmt.Fprint(c.ErrOrStderr(), cliErr.Stderr())
-		os.Exit(exitCodeSecretNotFound)
-		return
+		return reported(exitCodeSecretNotFound, nil)
 	}
 
 	// Build the env_added list (names only — no real values for sensitive vars).
 	switch mode {
-	case runtime.RuntimeGatewayTyped, runtime.RuntimeGatewaySDK:
+	case runtime.RuntimeGateway:
 		gatewayAddr, addrErr := gatewayRunAddr(env)
 		if addrErr != nil {
 			fmt.Fprintf(c.ErrOrStderr(), "keylatch run: %v\n", addrErr)
-			os.Exit(exitcode.UserError)
+			return reported(exitcode.UserError, nil)
 		}
 		plan.EnvAdded = append(plan.EnvAdded,
 			"KEYLATCH_GATEWAY_URL=<resolved: http://"+gatewayAddr+">",
@@ -1085,11 +683,8 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 			plan.EnvAdded = append(plan.EnvAdded, rule.EnvVar+"=<would-be-minted scoped token>")
 		}
 		plan.EnvAdded = append(plan.EnvAdded, "KEYLATCH_RUNTIME="+string(mode))
-	case runtime.RuntimeGatewayProxy:
-		plan.EnvAdded = append(plan.EnvAdded,
-			"KEYLATCH_GATEWAY_TOKEN=<would-be-issued scope:"+tmpl.Provider+".*, ttl:1h>",
-			"KEYLATCH_RUNTIME="+string(mode),
-		)
+	case runtime.RuntimePlaceholder, runtime.RuntimeAdapter, runtime.RuntimeContained:
+		plan.EnvAdded = append(plan.EnvAdded, "KEYLATCH_RUNTIME="+string(mode))
 	}
 
 	// if operating mode enables canary injection, include canary var in env_added.
@@ -1112,10 +707,10 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 		b, marshalErr := json.MarshalIndent(wrapper, "", "  ")
 		if marshalErr != nil {
 			fmt.Fprintf(c.ErrOrStderr(), "keylatch: internal error marshalling dry-run plan: %v\n", marshalErr)
-			os.Exit(exitCodeInternalError)
+			return reported(exitCodeInternalError, marshalErr)
 		}
 		fmt.Fprintln(c.OutOrStdout(), string(b))
-		return
+		return nil
 	}
 
 	// Human-readable output.
@@ -1135,7 +730,7 @@ func runDryRun(c *cobra.Command, connectionName string, command []string, mode r
 	fmt.Fprintf(c.OutOrStdout(), "[dry-run] policy:     llm_session=%v approval_required=%v\n",
 		plan.Policy.LLMSession, plan.Policy.ApprovalRequired)
 	fmt.Fprintf(c.OutOrStdout(), "[dry-run] no command executed\n")
-	_ = approvalJWT // already captured in plan.Policy.ApprovalRequired
+	return nil
 }
 
 // printAllowlistError prints the actionable allowlist error message.
@@ -1222,7 +817,7 @@ func loadConnectionBackend(ctx context.Context, connectionName string) (backend.
 		return nil, registry.ConnectionTemplate{}, "", fmt.Errorf("registry lookup %q: %w", connectionName, err)
 	}
 
-	// Build the connection meta path — the path keylatch connect stores metadata at.
+	// Build the connection meta path — the path keylatch connection add stores metadata at.
 	// Using StoragePathTpl would render the account-namespaced prefix (e.g.
 	// "default/ai/anthropic/default") which never matches any stored entry;
 	// the meta path ("default/ai/anthropic/meta") is what connect actually writes.
@@ -1239,88 +834,6 @@ func loadConnectionBackend(ctx context.Context, connectionName string) (backend.
 	}
 
 	return b, tmpl, storagePath, nil
-}
-
-// newCallCmdStub returns the `call` subcommand with runtime guards.
-// NOT value-bearing.
-//
-//nolint:unused // planned: wired to root command when call/describe/validate are promoted
-func newCallCmdStub() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "call <connection> <endpoint>",
-		Short: "Call an endpoint via a credential connection",
-		RunE: func(c *cobra.Command, args []string) error {
-			mode := runtime.RuntimeMode(c.Flag("runtime").Value.String())
-			approvalJWT := c.Flag("approval-jwt").Value.String()
-			if block, code := GuardRuntime(mode, approvalJWT, llmcontext.DefaultLookup, nil); block {
-				WriteGuardRuntimeError(c.ErrOrStderr(), mode)
-				os.Exit(code)
-			}
-			os.Exit(exitcode.OperationFailed)
-			return nil
-		},
-	}
-	cmd.Flags().String("runtime", string(runtime.RuntimeGatewayTyped), "runtime mode")
-	cmd.Flags().String("approval-jwt", "", "approval JWT for runtime modes that require approval")
-	return cmd
-}
-
-// newDescribeCmdStub returns the `describe` subcommand — NOT guarded.
-// describe is a safe path.
-//
-//nolint:unused // planned: wired to root command when call/describe/validate are promoted
-func newDescribeCmdStub() *cobra.Command {
-	return &cobra.Command{
-		Use:   "describe <service>",
-		Short: "Describe a credential (no values)",
-		RunE:  notImplementedRunE(exitcode.OperationFailed),
-	}
-}
-
-// newValidateCmdStub returns the `validate` subcommand — NOT guarded.
-// validate is a safe path.
-//
-//nolint:unused // planned: wired to root command when call/describe/validate are promoted
-func newValidateCmdStub() *cobra.Command {
-	return &cobra.Command{
-		Use:   "validate <service>",
-		Short: "Validate a credential without returning its value",
-		RunE:  notImplementedRunE(exitcode.OperationFailed),
-	}
-}
-
-// newListCmd is replaced by newListCmdImpl in list_cmd.go.
-// Kept as a reference for original behavior: the original stub exited with
-// exitcode.OperationFailed.
-
-// newConnectionsCmd returns the `connections` subcommand — NOT guarded.
-// connections is a safe path.
-// Delegates to the same list implementation used by `keylatch list` so that
-// `keylatch connections` and `keylatch connections list` both work.
-func newConnectionsCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "connections",
-		Short: "List credential connections",
-		// Default: delegate to the list implementation so `keylatch connections`
-		// produces the same output as `keylatch list` (exit 0).
-		RunE: func(c *cobra.Command, args []string) error {
-			return newListCmdImpl().RunE(c, args)
-		},
-	}
-	// Add `list` as a subcommand so `keylatch connections list` also works.
-	listSub := newListCmdImpl()
-	listSub.Use = "list"
-	listSub.Short = "List credential connections"
-	cmd.AddCommand(listSub)
-	return cmd
-}
-
-//nolint:unused // used by newDescribeCmd and newValidateCmd (stubs)
-func notImplementedRunE(code int) func(*cobra.Command, []string) error {
-	return func(_ *cobra.Command, _ []string) error {
-		os.Exit(code)
-		return nil // unreachable
-	}
 }
 
 func handlerArgsFromCmd(c *cobra.Command, positional []string) HandlerArgs {
@@ -1361,36 +874,20 @@ func gatewayRunAddr(env llmcontext.Lookup) (string, error) {
 	return "127.0.0.1:7878", nil
 }
 
-// proxyRunAddr resolves the proxy listen address.
-// Priority: KEYLATCH_PROXY_ADDR env var → 127.0.0.1:7879 default.
-// Returns a clear error if KEYLATCH_PROXY_ADDR is set but not valid host:port.
-func proxyRunAddr(env llmcontext.Lookup) (string, error) {
-	if v := env("KEYLATCH_PROXY_ADDR"); v != "" {
-		if err := validateHostPort(v); err != nil {
-			return "", fmt.Errorf("KEYLATCH_PROXY_ADDR: %w", err)
-		}
-		return v, nil
-	}
-	return "127.0.0.1:7879", nil
-}
-
-// templateRuntime is the mode the connection's template prefers. An unknown
-// connection or an unresolvable template keeps the gateway default so the
-// usual not-found errors come from the later checks.
-func templateRuntime(ctx context.Context, args []string) runtime.RuntimeMode {
+// templateRuntime is the mode runtime.Select picks for the connection when
+// the process serves neither placeholders nor adapters. An unknown connection
+// or an unresolvable template keeps the gateway default so the usual
+// not-found errors come from the later checks.
+func templateRuntime(args []string) runtime.RuntimeMode {
 	conn, _, err := parseRunArgs(args)
 	if err != nil || conn == "" {
-		return runtime.RuntimeGatewayTyped
+		return runtime.RuntimeGateway
 	}
 	tmpl, err := registry.Get(conn)
 	if err != nil {
-		return runtime.RuntimeGatewayTyped
+		return runtime.RuntimeGateway
 	}
-	d, err := runtime.Resolve(ctx, runtime.ResolveRequest{ConnectionSlug: conn}, tmpl)
-	if err != nil {
-		return runtime.RuntimeGatewayTyped
-	}
-	return d.Mode
+	return runtime.Select(tmpl, runtime.Served{})
 }
 
 // mapCustomConfig converts a config.CustomModeConfig pointer to a
@@ -1404,4 +901,24 @@ func mapCustomConfig(cfg *config.CustomModeConfig) *runtime.CustomModeConfig {
 		CanaryInjectionEnabled: cfg.CanaryInjectionEnabled,
 		ExperimentalGated:      cfg.ExperimentalGated,
 	}
+}
+
+// daemonOnlyFlags names the flags of a run that only keylatchd can honour,
+// for a run that reached the command line because no daemon answered. It
+// returns "" when none is set.
+func daemonOnlyFlags(flags *pflag.FlagSet) string {
+	var set []string
+	for _, name := range []string{"repo", "permission"} {
+		if flags.Changed(name) {
+			set = append(set, "--"+name)
+		}
+	}
+	if len(set) == 0 {
+		return ""
+	}
+	verb := "scopes"
+	if len(set) > 1 {
+		verb = "scope"
+	}
+	return fmt.Sprintf("%s %s a token keylatchd mints, and no daemon answers; start it with `keylatchd serve` and run the command again", strings.Join(set, " and "), verb)
 }

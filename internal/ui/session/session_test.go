@@ -62,9 +62,11 @@ func TestConsumeBootstrap_Success(t *testing.T) {
 		}
 	}
 
-	cookieVal, err := s.ConsumeBootstrap(tok, mac)
+	creds, err := s.ConsumeBootstrap(tok, mac)
 	require.NoError(t, err)
-	assert.NotEmpty(t, cookieVal)
+	assert.NotEmpty(t, creds.Cookie)
+	assert.Len(t, creds.Proof, 64)
+	assert.NotEqual(t, creds.Cookie, creds.Proof)
 }
 
 func TestConsumeBootstrap_OnlyOnce(t *testing.T) {
@@ -119,19 +121,44 @@ func TestValidateRequest_Valid(t *testing.T) {
 	u := s.URL("http://127.0.0.1:7890")
 	tok, mac := parseBootstrapURL(t, u)
 
-	cookieVal, err := s.ConsumeBootstrap(tok, mac)
+	creds, err := s.ConsumeBootstrap(tok, mac)
 	require.NoError(t, err)
 
 	// Build a fake response to set cookie, then read it on a request
 	rec := httptest.NewRecorder()
-	s.SetCookie(rec, httptest.NewRequest(http.MethodGet, "/", nil), cookieVal)
+	s.SetCookie(rec, httptest.NewRequest(http.MethodGet, "/", nil), creds.Cookie)
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	for _, c := range rec.Result().Cookies() {
 		req.AddCookie(c)
 	}
+	req.Header.Set(session.ProofHeader, creds.Proof)
 
 	require.NoError(t, s.ValidateRequest(req))
+}
+
+// A local server on another port receives the loopback cookie, since browsers
+// do not scope cookies by port. Replaying it without the proof must fail.
+func TestValidateRequest_CookieWithoutProofIsRefused(t *testing.T) {
+	t.Parallel()
+	s, err := session.New(signingKey(t))
+	require.NoError(t, err)
+	creds, err := s.ConsumeBootstrap(parseBootstrapURL(t, s.URL("http://127.0.0.1:7890")))
+	require.NoError(t, err)
+
+	for name, proof := range map[string]string{
+		"no proof":        "",
+		"wrong proof":     strings.Repeat("0", 64),
+		"cookie as proof": creds.Cookie,
+		"truncated proof": creds.Proof[:63],
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
+		req.AddCookie(&http.Cookie{Name: session.CookieName(), Value: creds.Cookie})
+		if proof != "" {
+			req.Header.Set(session.ProofHeader, proof)
+		}
+		require.ErrorIs(t, s.ValidateRequest(req), session.ErrMissingProof, name)
+	}
 }
 
 func TestValidateRequest_MissingCookie(t *testing.T) {

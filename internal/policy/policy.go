@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/keylatch/keylatch/internal/policy/match"
-	"github.com/keylatch/keylatch/internal/trust"
 )
 
 // SchemaVersion is the current supported schema version.
@@ -74,23 +73,6 @@ type Policy struct {
 	TeamModeBaseline bool      `json:"team_mode_baseline,omitempty"`
 }
 
-// RootRequirement describes the trust root constraint attached to a policy rule.
-// It is used by the approval-root wiring.
-type RootRequirement struct {
-	// Type is "any" (first matching from AnyOf) or "all" (all from AllOf required).
-	Type string `json:"type,omitempty"`
-	// AnyOf is a list of root spec IDs or RootType strings; first available wins.
-	AnyOf []string `json:"any_of,omitempty"`
-	// AllOf is a list of root spec IDs that ALL must be present (two-person).
-	AllOf []string `json:"all_of,omitempty"`
-	// MaxAgeSec is the maximum age (seconds) of a PresenceProof for this rule.
-	MaxAgeSec int `json:"max_age_sec,omitempty"`
-	// Bind controls challenge binding: "none", "command", "cwd", "full".
-	Bind string `json:"bind,omitempty"`
-	// TwoPerson requires two distinct presence proofs.
-	TwoPerson bool `json:"two_person,omitempty"`
-}
-
 // Rule is a single policy rule entry.
 type Rule struct {
 	ID            string    `json:"id"`
@@ -101,23 +83,27 @@ type Rule struct {
 	CWDs          []string  `json:"cwds,omitempty"`
 	MaxTTLSeconds int       `json:"max_ttl_seconds,omitempty"`
 	Approval      bool      `json:"approval,omitempty"`
-	RateLimit     *RateSpec `json:"rate_limit,omitempty"`
 	Note          string    `json:"note,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
 	CreatedBy     string    `json:"created_by,omitempty"`
 	Project       string    `json:"project,omitempty"`
 
-	// structured approval root requirement.
-	// When non-nil, the matched decision requires a hardware-signed approval.
-	ApprovalRootReq *RootRequirement `json:"approval_root_req,omitempty"`
+	// ApprovalRootReq is a hardware approval requirement written by an older
+	// release. This release has no hardware approval, so a rule that carries
+	// one denies what it matches instead of allowing it without the approval.
+	ApprovalRootReq json.RawMessage `json:"approval_root_req,omitempty"`
+	// ApprovalRoot is the older name of the same requirement and is refused the same way.
+	ApprovalRoot json.RawMessage `json:"approval_root,omitempty"`
+
+	// Budget caps the requests one actor may make through one connection
+	// while this rule is the one that allows them.
+	Budget *RequestBudget `json:"budget,omitempty"`
 
 	// forward-compat — round-trip unchanged.
-	ApprovalRoot json.RawMessage `json:"approval_root,omitempty"`
-	MemberID     string          `json:"member_id,omitempty"`
-	Team         string          `json:"team,omitempty"`
-	Masking      string          `json:"masking,omitempty"`
-	Budget       json.RawMessage `json:"budget,omitempty"`
-	TokenBroker  string          `json:"token_broker,omitempty"`
+	MemberID    string `json:"member_id,omitempty"`
+	Team        string `json:"team,omitempty"`
+	Masking     string `json:"masking,omitempty"`
+	TokenBroker string `json:"token_broker,omitempty"`
 
 	// Runtime mode fields (launch-runtime-modes-architecture).
 	Runtime        string            `json:"runtime,omitempty"`
@@ -129,26 +115,48 @@ type Rule struct {
 	AllowedRuntimes []string `json:"allowed_runtimes,omitempty"`
 }
 
-// RateSpec describes a rate-limiting window for a rule.
-type RateSpec struct {
-	MaxCalls int           `json:"max_calls"`
-	Window   time.Duration `json:"window"`
+// MinBudgetWindow is the shortest window a request budget may use.
+const MinBudgetWindow = time.Second
+
+// RequestBudget limits how many requests a rule lets through in any sliding
+// window of Window, counted separately for each actor and connection.
+type RequestBudget struct {
+	MaxRequests int `json:"max_requests"`
+	// Window is a Go duration such as "1h" or "24h", at least one second.
+	Window string `json:"window"`
+}
+
+// WindowDuration parses Window.
+func (b RequestBudget) WindowDuration() (time.Duration, error) {
+	d, err := time.ParseDuration(b.Window)
+	if err != nil {
+		return 0, fmt.Errorf("window %q is not a duration such as \"1h\" or \"24h\"", b.Window)
+	}
+	if d < MinBudgetWindow {
+		return 0, fmt.Errorf("window %q is shorter than %s", b.Window, MinBudgetWindow)
+	}
+	return d, nil
+}
+
+// Validate reports why b cannot be enforced.
+func (b RequestBudget) Validate() error {
+	if b.MaxRequests <= 0 {
+		return fmt.Errorf("max_requests must be greater than 0, got %d", b.MaxRequests)
+	}
+	_, err := b.WindowDuration()
+	return err
 }
 
 // Request is the input to a policy check.
 type Request struct {
-	Actor       string
-	Connection  string
-	Capability  string
-	Command     []string
-	CWD         string
-	LLMSession  bool
-	Runtime     string
-	ApprovalJWT string
-	Namespace   string
-	// PresenceProof is an optional presence proof for rules with ApprovalRootReq.
-	// When set and the matched rule has a MaxAgeSec constraint, the age is enforced.
-	PresenceProof *trust.PresenceProof
+	Actor      string
+	Connection string
+	Capability string
+	Command    []string
+	CWD        string
+	LLMSession bool
+	Runtime    string
+	Namespace  string
 }
 
 // Decision is the output of a policy check.
@@ -160,9 +168,6 @@ type Decision struct {
 	SafeFix          string
 	ApprovalRequired bool
 	ApprovalToken    string
-	// when ApprovalRequired=true and the rule has an ApprovalRootReq,
-	// ApprovalRootReq holds the resolved requirement for the caller to satisfy.
-	ApprovalRootReq *RootRequirement
 }
 
 // Load reads the policy file at path, verifies it has mode 0o600, and
@@ -185,6 +190,9 @@ func Load(path string) (Policy, error) {
 	if err := json.Unmarshal(data, &p); err != nil {
 		return Policy{}, fmt.Errorf("policy: parse %q: %w", path, err)
 	}
+	if p.SchemaVersion > SchemaVersion {
+		return Policy{}, fmt.Errorf("policy: %q has schema_version %d, but this keylatch reads schema_version %d: the file was written by a newer keylatch, so upgrade keylatch", path, p.SchemaVersion, SchemaVersion)
+	}
 	// A file that does not say what happens to an unmatched request denies it:
 	// the zero value of a Go bool must not turn omission into allow.
 	var probe struct {
@@ -193,18 +201,40 @@ func Load(path string) (Policy, error) {
 	if err := json.Unmarshal(data, &probe); err == nil && probe.DefaultDeny == nil {
 		p.DefaultDeny = true
 	}
-	// Validate runtime mode on every rule that specifies one.
-	// Also reject rate_limit fields: the RateSpec is parsed but never enforced.
-	// Accepting silently would create false security expectations.
+	// rate_limit was never enforced and is gone; a file that still carries it
+	// would silently run without the limit its author expects.
+	var removed struct {
+		Rules []struct {
+			RateLimit json.RawMessage `json:"rate_limit"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(data, &removed); err == nil {
+		for i, r := range removed.Rules {
+			if len(r.RateLimit) > 0 {
+				return Policy{}, fmt.Errorf("policy: rule %d has rate_limit, which is no longer supported; use budget.max_requests and budget.window instead", i)
+			}
+		}
+	}
+	budgeted := map[string]bool{}
 	for i, rule := range p.Rules {
 		if rule.Runtime != "" {
 			if err := ValidateRuntimeMode(string(rule.Runtime)); err != nil {
 				return Policy{}, fmt.Errorf("policy: rule %d has invalid runtime %q: %w", i, rule.Runtime, err)
 			}
 		}
-		if rule.RateLimit != nil {
-			return Policy{}, fmt.Errorf("policy: rule %d has rate_limit configured, but rate limiting is not yet enforced; remove rate_limit until a future release adds enforcement", i)
+		if rule.Budget == nil {
+			continue
 		}
+		if err := rule.Budget.Validate(); err != nil {
+			return Policy{}, fmt.Errorf("policy: rule %d budget: %w", i, err)
+		}
+		if rule.ID == "" {
+			return Policy{}, fmt.Errorf("policy: rule %d has a budget but no id; a budget is counted under its rule's id", i)
+		}
+		if budgeted[rule.ID] {
+			return Policy{}, fmt.Errorf("policy: rule id %q is used by more than one rule with a budget; budgets are counted per rule id", rule.ID)
+		}
+		budgeted[rule.ID] = true
 	}
 	return p, nil
 }
@@ -272,6 +302,14 @@ func (p Policy) Check(req Request) Decision {
 			continue
 		}
 
+		if len(rule.ApprovalRootReq) > 0 || len(rule.ApprovalRoot) > 0 {
+			return Decision{
+				Allow:   false,
+				Reason:  fmt.Sprintf("rule %s requires a hardware approval root, which this release does not support", rule.ID),
+				SafeFix: "remove approval_root_req and approval_root from the rule and set approval: true",
+			}
+		}
+
 		// Step 5: LLM session runtime policy.
 		if req.LLMSession {
 			if d, done := checkLLMSessionRuntime(rule, req); done {
@@ -281,37 +319,13 @@ func (p Policy) Check(req Request) Decision {
 
 		// Step 6: approval flag.
 		if rule.Approval {
-			// if a presence proof was supplied, validate its age against MaxAgeSec.
-			if d, done := validatePresenceProof(req, rule); done {
-				return d
-			}
-			d := Decision{
-				Allow:            true,
-				MatchedRule:      &p.Rules[i],
-				ApprovalRequired: true,
-				ApprovalToken:    randomToken(),
-			}
-			// propagate ApprovalRootReq if the rule has one.
-			if rule.ApprovalRootReq != nil {
-				d.ApprovalRootReq = rule.ApprovalRootReq
-			}
-			return d
-		}
-		// rule has ApprovalRootReq even without Approval=true.
-		if rule.ApprovalRootReq != nil {
-			// Validate presence proof age if supplied.
-			if d, done := validatePresenceProof(req, rule); done {
-				return d
-			}
 			return Decision{
 				Allow:            true,
 				MatchedRule:      &p.Rules[i],
 				ApprovalRequired: true,
 				ApprovalToken:    randomToken(),
-				ApprovalRootReq:  rule.ApprovalRootReq,
 			}
 		}
-
 		// Step 7: plain allow.
 		return Decision{Allow: true, MatchedRule: &p.Rules[i]}
 	}
@@ -402,7 +416,7 @@ func checkLLMSessionRuntime(rule Rule, req Request) (Decision, bool) {
 		return Decision{
 			Allow:   false,
 			Reason:  fmt.Sprintf("runtime %s denied by rule.LLMSessions", req.Runtime),
-			SafeFix: "use --runtime gateway_typed",
+			SafeFix: "use --runtime gateway",
 		}, true
 	case "approval_required":
 		return Decision{Allow: true, ApprovalRequired: true}, true
@@ -412,38 +426,6 @@ func checkLLMSessionRuntime(rule Rule, req Request) (Decision, bool) {
 		// Key absent.
 		return Decision{}, false
 	}
-}
-
-// validatePresenceProof checks a PresenceProof against the rule's ApprovalRootReq.
-// Returns a denial Decision when the proof is stale or the RootID binding mismatches.
-// Returns (zero, false) when the proof is acceptable or no validation is required.
-func validatePresenceProof(req Request, rule Rule) (Decision, bool) {
-	if rule.ApprovalRootReq == nil {
-		return Decision{}, false
-	}
-	if req.PresenceProof == nil {
-		// No proof supplied — caller must supply one; approval remains required.
-		return Decision{}, false
-	}
-	maxAge := rule.ApprovalRootReq.MaxAgeSec
-	if maxAge > 0 {
-		if err := trust.VerifyPresenceProofAge(*req.PresenceProof, maxAge); err != nil {
-			return Decision{
-				Allow:   false,
-				Reason:  fmt.Sprintf("presence proof stale: %v", err),
-				SafeFix: "re-approve with a fresh presence proof",
-			}, true
-		}
-	}
-	// Binding mismatch: if the rule requires TwoPerson and the proof's RootID is empty.
-	if rule.ApprovalRootReq.TwoPerson && req.PresenceProof.RootID == "" {
-		return Decision{
-			Allow:   false,
-			Reason:  "presence proof missing RootID for two-person binding",
-			SafeFix: "re-approve using hardware root",
-		}, true
-	}
-	return Decision{}, false
 }
 
 // randomToken returns 16 random bytes encoded as base32 (no padding).

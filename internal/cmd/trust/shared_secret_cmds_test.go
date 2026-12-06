@@ -113,7 +113,7 @@ func TestSharedSecretCreateRejectsBadMemberKey(t *testing.T) {
 func TestSharedSecretRewrapRequiresHardware(t *testing.T) {
 	trHome(t)
 	out, _, err := trRunShared(t, "rewrap", "--id", "s1", "--member-id", "m1")
-	if err == nil || !strings.Contains(err.Error(), "not yet wired to hardware challenge") {
+	if err == nil || !strings.Contains(err.Error(), "hardware challenges are not supported") {
 		t.Fatalf("err = %v", err)
 	}
 	if !strings.Contains(out, "Rewrap requires hardware presence proof.") {

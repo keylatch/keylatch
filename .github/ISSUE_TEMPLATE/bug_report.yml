@@ -1,0 +1,88 @@
+name: Bug report
+description: Something does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not paste secrets, tokens or vault references that reveal real item names. Replace them with placeholders.
+        For a security vulnerability, do not use this form; use [private vulnerability reporting](https://github.com/keylatch/keylatch/security/advisories/new).
+        0.1.0 is a public testing release; see the [known limitations](https://github.com/keylatch/keylatch/blob/main/docs/known-limitations.md) before filing.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The shortest commands or clicks that show the problem.
+      placeholder: |
+        1. keylatch ...
+        2. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: install-path
+    attributes:
+      label: Install path
+      options:
+        - CLI
+        - CLI and Docker
+        - Desktop app
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `keylatch --version`.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: macOS 15 arm64, Ubuntu 24.04 amd64, Windows 11 amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime-mode
+    attributes:
+      label: Runtime mode
+      description: The mode the failing command ran in (`--runtime`, or the template's own).
+      options:
+        - gateway
+        - placeholder
+        - contained
+        - adapter
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: broker
+    attributes:
+      label: System broker
+      options:
+        - Installed (system mode)
+        - Not installed (in-user mode)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: backend
+    attributes:
+      label: Vault or backend, if relevant
+      placeholder: 1Password, Bitwarden, OS keychain
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Output of `keylatch doctor --json`. Read it first and remove host names, paths and item names you do not want public.
+      render: json
+    validations:
+      required: true

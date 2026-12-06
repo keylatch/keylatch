@@ -14,5 +14,6 @@ import (
 func registerExperimentalFeatures(root *cobra.Command) {
 	root.AddGroup(&cobra.Group{ID: "team", Title: "Team"})
 	addCmd(root, newTeamCmd(), "team")
+	root.AddGroup(&cobra.Group{ID: "advanced", Title: "Advanced"})
 	cmdtrust.RegisterCommands(root, "advanced")
 }

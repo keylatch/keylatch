@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,19 +88,6 @@ func (f *keysFixture) readSecret(t *testing.T, k kek.KEK) string {
 	return got
 }
 
-func TestKeysStatusJSON(t *testing.T) {
-	plaintextInstall(t)
-
-	out, err := runCLI(t, "keys", "status", "--json")
-	require.NoError(t, err)
-	var st keysStatus
-	require.NoError(t, json.Unmarshal([]byte(out), &st), out)
-	assert.Equal(t, "age-env", st.KEKType)
-	assert.Equal(t, "plaintext-file", st.Held)
-	assert.True(t, st.PlaintextKEK)
-	assert.NotContains(t, out, "sk-test", "status must not show secrets")
-}
-
 // A passphrase keyring opens only with a passphrase typed on a terminal.
 func TestPassphraseKEKRequiresTTY(t *testing.T) {
 	presenceTestEnv(t)
@@ -134,44 +120,6 @@ func TestPassphraseKEKRequiresTTY(t *testing.T) {
 	assert.ErrorIs(t, err, keyring.ErrKEKMismatch)
 }
 
-func TestKeysStatusWithoutAKeyring(t *testing.T) {
-	presenceTestEnv(t)
-	_, err := runCLI(t, "keys", "status", "--json")
-	requireExitCode(t, err, exitcode.UserError)
-}
-
-func TestRewrapRemovesIdentityFile(t *testing.T) {
-	f := plaintextInstall(t)
-	_, err := os.Stat(f.vi.Path)
-	require.NoError(t, err, "setup: the plaintext identity should exist")
-
-	out, err := runCLI(t, "keys", "rewrap", "--to", "keystore")
-	require.NoError(t, err)
-	assert.Contains(t, out, "1 secret(s) verified")
-
-	_, err = os.Stat(f.vi.Path)
-	assert.True(t, os.IsNotExist(err), "the plaintext identity must be gone")
-	_, err = os.Stat(f.vi.InsecureMarkerPath())
-	assert.True(t, os.IsNotExist(err), "the opt-in marker must be gone")
-	assert.Equal(t, 1, f.store.Len(), "the new key must be in the keyring")
-
-	loc, onDisk, err := f.vi.Location()
-	require.NoError(t, err)
-	assert.Equal(t, kek.IdentityInKeyring, loc)
-	assert.False(t, onDisk)
-
-	k, err := f.vi.KEK(f.header(t).Salt)
-	require.NoError(t, err)
-	assert.Equal(t, "sk-test-secret-value", f.readSecret(t, k), "every secret still reads")
-
-	statusOut, err := runCLI(t, "keys", "status", "--json")
-	require.NoError(t, err)
-	var st keysStatus
-	require.NoError(t, json.Unmarshal([]byte(statusOut), &st))
-	assert.Equal(t, "os-keyring", st.Held)
-	assert.False(t, st.PlaintextKEK)
-}
-
 func TestRewrapUsesAFreshKey(t *testing.T) {
 	f := plaintextInstall(t)
 	old, err := os.ReadFile(f.vi.Path)
@@ -179,7 +127,7 @@ func TestRewrapUsesAFreshKey(t *testing.T) {
 	oldKEK, err := kek.IdentityKEK(old, f.header(t).Salt)
 	require.NoError(t, err)
 
-	_, err = runCLI(t, "keys", "rewrap", "--to", "keystore")
+	_, err = runCLI(t, "config", "keys", "rotate", "--to", "keystore")
 	require.NoError(t, err)
 
 	_, err = keyring.Open(paths.ResolveKeyringPath(llmcontext.DefaultLookup), oldKEK)
@@ -193,7 +141,7 @@ func TestRewrapToPassphrase(t *testing.T) {
 	promptHiddenFn = func() ([]byte, error) { return []byte("a sufficiently long passphrase"), nil }
 	t.Cleanup(func() { promptHiddenFn = prev })
 
-	out, err := runCLI(t, "keys", "rewrap", "--to", "passphrase")
+	out, err := runCLI(t, "config", "keys", "rotate", "--to", "passphrase")
 	require.NoError(t, err)
 	assert.Contains(t, out, "passphrase")
 
@@ -216,7 +164,7 @@ func TestRewrapVerifiesBeforeDelete(t *testing.T) {
 	data[0] ^= 0xff
 	require.NoError(t, os.WriteFile(value, data, 0o600))
 
-	_, err = runCLI(t, "keys", "rewrap", "--to", "keystore")
+	_, err = runCLI(t, "config", "keys", "rotate", "--to", "keystore")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be read")
 
@@ -228,7 +176,7 @@ func TestRewrapNeedsPresence(t *testing.T) {
 	f := plaintextInstall(t)
 	presencetest.NoTerminal(t)
 
-	_, err := runCLI(t, "keys", "rewrap", "--to", "keystore")
+	_, err := runCLI(t, "config", "keys", "rotate", "--to", "keystore")
 	requireExitCode(t, err, exitcode.SecurityBlock)
 	_, statErr := os.Stat(f.vi.Path)
 	assert.NoError(t, statErr)
@@ -239,18 +187,10 @@ func TestRewrapToKeystoreNeedsAKeystore(t *testing.T) {
 	f := plaintextInstall(t)
 	keysIdentityStore = func() kek.IdentityStore { return nil }
 
-	_, err := runCLI(t, "keys", "rewrap", "--to", "keystore")
+	_, err := runCLI(t, "config", "keys", "rotate", "--to", "keystore")
 	requireExitCode(t, err, exitcode.UserError)
 	_, statErr := os.Stat(f.vi.Path)
 	assert.NoError(t, statErr)
-}
-
-func TestRewrapRejectsUnknownTarget(t *testing.T) {
-	plaintextInstall(t)
-	_, err := runCLI(t, "keys", "rewrap", "--to", "carrier-pigeon")
-	requireExitCode(t, err, exitcode.UserError)
-	_, err = runCLI(t, "keys", "rewrap")
-	require.Error(t, err)
 }
 
 func TestRewrapOfAKeyAlreadyInTheKeyringClearsAPlaintextCopy(t *testing.T) {
@@ -258,14 +198,14 @@ func TestRewrapOfAKeyAlreadyInTheKeyringClearsAPlaintextCopy(t *testing.T) {
 	// An older install left a copy next to the keyring item: same key in both.
 	identity, err := os.ReadFile(f.vi.Path)
 	require.NoError(t, err)
-	_, err = runCLI(t, "keys", "rewrap", "--to", "keystore")
+	_, err = runCLI(t, "config", "keys", "rotate", "--to", "keystore")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.vi.Path, identity, 0o600)) // a stale, different copy
 	_, onDisk, err := f.vi.Location()
 	require.NoError(t, err)
 	require.True(t, onDisk)
 
-	_, err = runCLI(t, "keys", "rewrap", "--to", "keystore")
+	_, err = runCLI(t, "config", "keys", "rotate", "--to", "keystore")
 	// The stale copy differs from the keyring item, so it is not silently
 	// trusted and not silently deleted either.
 	require.Error(t, err)

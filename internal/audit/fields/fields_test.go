@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/keylatch/keylatch/internal/audit"
 	"github.com/keylatch/keylatch/internal/audit/fields"
 )
 
@@ -105,6 +106,50 @@ func TestRedactAllowsListedKeys(t *testing.T) {
 	if v, ok := out["secret"].(string); ok {
 		if v == "my-secret-value" {
 			t.Error("unlisted 'secret' key passed through plaintext")
+		}
+	}
+}
+
+func TestEgressSessionActionsKeepCountersAndHashEverythingElse(t *testing.T) {
+	salt := []byte("salt")
+	session := fields.Redact(salt, string(audit.ActionEgressSession), map[string]any{
+		"reason": "closed", "session_id_hmac": "abc", "hosts": 3, "connections": 4, "denied": 1,
+		"intercepted": 2, "substitutions": 5, "bytes_in": int64(10), "bytes_out": int64(20), "token": "secret-value",
+	})
+	for _, k := range []string{"reason", "session_id_hmac", "hosts", "connections", "denied", "intercepted", "substitutions", "bytes_in", "bytes_out"} {
+		if session[k] == nil || session[k] == "" {
+			t.Errorf("egress.session dropped %q: %v", k, session)
+		}
+	}
+	if session["connections"] != 4 || session["bytes_out"] != int64(20) {
+		t.Errorf("egress.session counters changed: %v", session)
+	}
+	if session["token"] == "secret-value" {
+		t.Errorf("egress.session passed an unlisted key through: %v", session)
+	}
+
+	policy := fields.Redact(salt, string(audit.ActionEgressPolicy), map[string]any{
+		"session_id_hmac": "abc", "version": 2, "allow": "a.example,b.example", "added": "b.example", "removed": "c.example", "closed": 1, "token": "secret-value",
+	})
+	for _, k := range []string{"session_id_hmac", "version", "allow", "added", "removed", "closed"} {
+		if policy[k] == nil || policy[k] == "" {
+			t.Errorf("egress.policy dropped %q: %v", k, policy)
+		}
+	}
+	if policy["allow"] != "a.example,b.example" || policy["token"] == "secret-value" {
+		t.Errorf("egress.policy redaction: %v", policy)
+	}
+}
+
+func TestRedactKeepsTheUIDOfEveryAction(t *testing.T) {
+	salt := []byte("0123456789abcdef0123456789abcdef")
+	for _, action := range fields.AllActions() {
+		out := fields.Redact(salt, action, map[string]any{fields.UIDKey: uint32(1000), "not_listed": "x"})
+		if out[fields.UIDKey] != uint32(1000) {
+			t.Errorf("%s: uid = %v", action, out[fields.UIDKey])
+		}
+		if out["not_listed"] == "x" {
+			t.Errorf("%s: an unlisted key passed through", action)
 		}
 	}
 }

@@ -1,66 +1,48 @@
 package cli
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestHealthCmd_HealthyStates(t *testing.T) {
+func TestHealthCmd_ReflectsTheGateway(t *testing.T) {
 	cfgDir := cbIsolate(t)
 
-	out, _, err := cbRun(t, "health")
-	require.NoError(t, err)
-	assert.Equal(t, "config: not present (not bootstrapped)\nkeyring: not present (not bootstrapped)\nhealthy\n", out)
+	out, errOut, err := cbRun(t, "health")
+	require.Error(t, err)
+	assert.Contains(t, out, "config: not present (not set up)\nkeyring: not present (not set up)\n")
+	assert.True(t, strings.HasSuffix(out, "\nunhealthy\n"))
+	assert.Equal(t, 1, caExitCode(err), "a container that is not set up is unhealthy")
+	assert.Empty(t, errOut)
 
-	_, _, err = cbRun(t, "setup", "--headless", "--backend", "file")
+	_, _, err = cbRun(t, "setup", "vault", "file")
 	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(srv.Close)
+	t.Setenv("KEYLATCH_GATEWAY_LISTEN", strings.TrimPrefix(srv.URL, "http://"))
+
 	out, _, err = cbRun(t, "health", "--probe-server")
 	require.NoError(t, err)
-	assert.Contains(t, out, "config: ok\nkeyring: ok\n")
+	assert.Contains(t, out, "config: ok\nkeyring: ok\ngateway: serving\n")
 	assert.Contains(t, out, "server: ")
-	assert.True(t, strings.HasSuffix(out, "healthy\n"))
+	assert.True(t, strings.HasSuffix(out, "\nhealthy\n"))
 
 	krBytes, err := os.ReadFile(filepath.Join(cfgDir, "keyring", "keyring.json"))
 	require.NoError(t, err)
 	assert.NotContains(t, out, string(krBytes))
-}
 
-func TestCompletionCmd_Bash(t *testing.T) {
-	cbIsolate(t)
-	out, _, err := cbRun(t, "completion", "bash")
-	require.NoError(t, err)
-	assert.Contains(t, out, "keylatch")
-	assert.Contains(t, out, "complete")
-}
-
-func TestRegisterExperimentalAliases_EnvToggle(t *testing.T) {
-	root := &cobra.Command{Use: "root"}
-	group := &cobra.Command{Use: "experimental"}
-
-	t.Setenv("KEYLATCH_EXPERIMENTAL", "")
-	registerExperimentalAliases(group, root)
-	assert.Empty(t, group.Commands())
-
-	t.Setenv("KEYLATCH_EXPERIMENTAL", "1")
-	registerExperimentalAliases(group, root)
-	assert.Len(t, group.Commands(), len(experimentalCmds), "only listed experimental commands are aliased")
-}
-
-func TestHelpTopicParent(t *testing.T) {
-	cbIsolate(t)
-	out, _, err := cbRun(t, "help-topic")
-	require.NoError(t, err)
-	assert.Contains(t, out, "Available topics:")
-
-	_, _, err = cbRun(t, "help-topic", "astrology")
+	srv.Close()
+	out, _, err = cbRun(t, "health")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `unknown topic "astrology"`)
+	assert.Contains(t, out, "gateway: not answering at ")
+	assert.Equal(t, 1, caExitCode(err))
 }
 
 func TestResolveOperatingModeForDoctor(t *testing.T) {

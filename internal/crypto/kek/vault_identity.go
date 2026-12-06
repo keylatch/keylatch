@@ -1,6 +1,7 @@
 package kek
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -10,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
+	"sync"
 )
 
 const identitySize = 32
@@ -18,6 +19,10 @@ const identitySize = 32
 var (
 	// ErrNoOSKeyring means no usable OS keyring could hold the vault identity.
 	ErrNoOSKeyring = errors.New("kek: no usable OS keyring")
+
+	// ErrIdentityLeft means a new identity item could not be used and could not be removed either; the error says
+	// which item to delete by hand.
+	ErrIdentityLeft = errors.New("kek: an unused vault identity item is left in the OS keyring")
 
 	// ErrIdentityNotFound means the OS keyring has no item for the account.
 	ErrIdentityNotFound = errors.New("kek: vault identity not found in OS keyring")
@@ -115,31 +120,99 @@ func (v VaultIdentity) Provision(insecure bool) error {
 // plaintext file is never consulted, so a stale or planted file cannot
 // override the keyring item.
 func (v VaultIdentity) Load() ([]byte, error) {
-	ref, ok, err := v.readRef()
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return readIdentityFile(v.Path)
-	}
-	if v.Store == nil || v.Store.Name() != ref.Store {
-		return nil, fmt.Errorf("%w: vault identity is held in %s, which is not reachable from this session", ErrKEKUnavailable, ref.Store)
-	}
-	identity, err := v.Store.Load(ref.Account)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrKEKUnavailable, ref.Store, err)
-	}
-	return identity, nil
+	identity, pending, err := v.load()
+	pending.discard()
+	return identity, err
 }
 
-// KEK derives the wrapping key for a keyring with the given salt.
+// load is Load that also returns the pending move of an old-format keyring copy, nil otherwise.
+func (v VaultIdentity) load() ([]byte, *pendingMove, error) {
+	ref, ok, err := v.readRef()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		identity, err := readIdentityFile(v.Path)
+		return identity, nil, err
+	}
+	if v.Store == nil || v.Store.Name() != ref.Store {
+		return nil, nil, fmt.Errorf("%w: vault identity is held in %s, which is not reachable from this session", ErrKEKUnavailable, ref.Store)
+	}
+	var identity []byte
+	var pending *pendingMove
+	if s, ok := v.Store.(*osIdentityStore); ok {
+		identity, pending, err = s.loadForOpen(ref.Account)
+	} else {
+		identity, err = v.Store.Load(ref.Account)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %s: %v", ErrKEKUnavailable, ref.Store, err)
+	}
+	return identity, pending, nil
+}
+
+// KEK derives the wrapping key for a keyring with the given salt. It is the one place every opener of the
+// vault goes through: an identity found only in an old-format keychain item is moved into the protected item
+// when the returned KEK first unwraps a key, which proves the vault opens with exactly those bytes.
 func (v VaultIdentity) KEK(salt []byte) (KEK, error) {
-	identity, err := v.Load()
+	identity, pending, err := v.load()
 	if err != nil {
 		return nil, err
 	}
 	defer zero(identity)
-	return IdentityKEK(identity, salt)
+	k, err := IdentityKEK(identity, salt)
+	if err != nil || pending == nil {
+		if err != nil {
+			pending.discard()
+		}
+		return k, err
+	}
+	return &confirmingKEK{inner: k, pending: pending}, nil
+}
+
+// confirmingKEK moves a pending old-format identity into the protected item after its first successful unwrap.
+// The lock keeps Zero from wiping the key while an unwrap or wrap reads it.
+type confirmingKEK struct {
+	mu      sync.RWMutex
+	inner   KEK
+	zeroed  bool
+	pending *pendingMove
+	once    sync.Once
+}
+
+func (c *confirmingKEK) Wrap(dek []byte) ([]byte, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.zeroed {
+		return nil, ErrKEKUnavailable
+	}
+	return c.inner.Wrap(dek)
+}
+
+func (c *confirmingKEK) Unwrap(wrapped []byte) ([]byte, error) {
+	c.mu.RLock()
+	if c.zeroed {
+		c.mu.RUnlock()
+		return nil, ErrKEKUnavailable
+	}
+	dek, err := c.inner.Unwrap(wrapped)
+	c.mu.RUnlock()
+	if err == nil {
+		c.once.Do(c.pending.confirm)
+	}
+	return dek, err
+}
+
+func (c *confirmingKEK) ID() string   { return c.inner.ID() }
+func (c *confirmingKEK) Type() string { return c.inner.Type() }
+
+// Zero wipes the derived key and drops a move that never happened.
+func (c *confirmingKEK) Zero() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.zeroed = true
+	ZeroKEK(c.inner)
+	c.pending.discard()
 }
 
 // MigrateToKeyring moves a plaintext identity into the OS keyring, verifies
@@ -200,6 +273,23 @@ func (v VaultIdentity) RemoveKeyringItem() error {
 	return removeIfExists(v.RefPath())
 }
 
+// PromptsPerProcess reports that the identity sits in a macOS keychain item that asks for the keychain
+// password on every read, so each process that opens the vault asks once. It reads the reference only,
+// never the identity.
+func (v VaultIdentity) PromptsPerProcess() (bool, error) {
+	ref, ok, err := v.readRef()
+	if err != nil || !ok {
+		return false, err
+	}
+	return ref.Store == macKeychainStore, nil
+}
+
+// ReferencedAccount returns the keyring account the reference names, and false when there is no reference.
+func (v VaultIdentity) ReferencedAccount() (string, bool, error) {
+	ref, ok, err := v.readRef()
+	return ref.Account, ok, err
+}
+
 // RemovePlaintext overwrites and unlinks the plaintext identity file and its
 // opt-in marker, leaving a keyring item and its reference alone.
 func (v VaultIdentity) RemovePlaintext() error {
@@ -251,13 +341,11 @@ func (v VaultIdentity) storeInKeyring(identity []byte) error {
 	}
 	held, err := v.Store.Load(account)
 	if err != nil {
-		_ = v.Store.Delete(account)
-		return fmt.Errorf("%w: %s read-back: %v", ErrNoOSKeyring, v.Store.Name(), err)
+		return v.removeUnused(account, fmt.Errorf("%w: %s read-back: %v", ErrNoOSKeyring, v.Store.Name(), err))
 	}
 	defer zero(held)
 	if subtle.ConstantTimeCompare(held, identity) != 1 {
-		_ = v.Store.Delete(account)
-		return fmt.Errorf("%w: %s returned different bytes on read-back", ErrNoOSKeyring, v.Store.Name())
+		return v.removeUnused(account, fmt.Errorf("%w: %s returned different bytes on read-back", ErrNoOSKeyring, v.Store.Name()))
 	}
 
 	b, err := json.Marshal(identityRef{Store: v.Store.Name(), Account: account})
@@ -265,10 +353,29 @@ func (v VaultIdentity) storeInKeyring(identity []byte) error {
 		return err
 	}
 	if err := writeFileAtomic(v.RefPath(), b); err != nil {
-		_ = v.Store.Delete(account)
-		return fmt.Errorf("write keyring reference %q: %w", v.RefPath(), err)
+		return v.removeUnused(account, fmt.Errorf("write keyring reference %q: %w", v.RefPath(), err))
 	}
 	return nil
+}
+
+// leftoverAdvisor is an IdentityStore that can say how to delete the item of an account by hand.
+type leftoverAdvisor interface {
+	LeftoverAdvice(account string) string
+}
+
+// removeUnused deletes the item just written for account, which nothing will use, and returns cause. When the
+// delete fails, for example because the keychain is still waiting on the dialog of the read-back, the item stays and
+// the error also wraps ErrIdentityLeft and says which item to delete.
+func (v VaultIdentity) removeUnused(account string, cause error) error {
+	err := v.Store.Delete(account)
+	if err == nil || errors.Is(err, ErrIdentityNotFound) {
+		return cause
+	}
+	advice := fmt.Sprintf("delete the %s item of account %s", v.Store.Name(), account)
+	if a, ok := v.Store.(leftoverAdvisor); ok {
+		advice = a.LeftoverAdvice(account)
+	}
+	return fmt.Errorf("%w; %w (%v): %s", cause, ErrIdentityLeft, err, advice)
 }
 
 func (v VaultIdentity) readRef() (identityRef, bool, error) {
@@ -287,15 +394,17 @@ func (v VaultIdentity) readRef() (identityRef, bool, error) {
 }
 
 func decodeIdentity(out []byte) ([]byte, error) {
-	s := strings.TrimSpace(string(out))
-	if s == "" {
+	text := bytes.TrimSpace(out)
+	if len(text) == 0 {
 		return nil, ErrIdentityNotFound
 	}
-	identity, err := hex.DecodeString(s)
-	if err != nil || len(identity) != identitySize {
+	identity := make([]byte, hex.DecodedLen(len(text)))
+	n, err := hex.Decode(identity, text)
+	if err != nil || n != identitySize {
+		zero(identity)
 		return nil, errors.New("keyring item is not a hex-encoded 32-byte identity")
 	}
-	return identity, nil
+	return identity[:n], nil
 }
 
 func validAccount(account string) error {

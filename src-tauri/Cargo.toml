@@ -16,11 +16,8 @@ serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
-tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"
-tauri-plugin-shell = "2"
 tauri-plugin-log = "2"
 tauri-plugin-process = "2"
 
@@ -42,9 +39,6 @@ rand = "0.8"
 # CBOR framing for IPC
 ciborium = "0.2"
 
-# Async utilities
-async-trait = "0.1"
-
 # URL parsing (for WebView navigation policy)
 url = "2"
 
@@ -57,31 +51,36 @@ thiserror = "1"
 # Temporary files (for tests)
 tempfile = "3"
 
-# Semver comparison for update manager
-semver = "1"
-
 # Logging
 log = "0.4"
-
-# Home/config directory resolution (used in launch.rs)
-dirs = "5"
 
 # HTTP client for approval watcher (sync, no tokio dependency)
 ureq = { version = "2", features = ["json"] }
 
-# OS-level utilities (Unix-specific: process signals, fs, Unix sockets)
+# Unix-specific: process signals
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.27", features = ["process", "signal", "fs", "socket"] }
 libc = "0.2"
 
-# Windows registry access (launch-at-login)
+# Windows: IPC over Unix sockets and named pipes
 [target.'cfg(windows)'.dependencies]
-winreg = "0.52"
 uds_windows = "1.2.1"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The mock runtime, for tests that build plugins without a display or the platform web view.
+tauri = { version = "2", features = ["test"] }
 
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-# staging: allows updater endpoint override for QA builds
-staging = []
+# Links the system extension activation. Set only for a build that embeds the Endpoint
+# Security extension in the macOS bundle; every other build leaves it out.
+endpoint-security = []
+# Opens the WebView2 DevTools port on Windows for the desktop end-to-end test, which
+# attaches its WebDriver there. Set only for that test's build; never for a release.
+e2e-devtools = []

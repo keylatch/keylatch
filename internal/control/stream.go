@@ -63,7 +63,7 @@ func (w *frameWriter) Write(p []byte) (int, error) {
 func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res callerkind.Result, req Request) {
 	kind := res.Kind
 	d := decision{
-		op: string(OpExec), verb: req.Verb, res: res, child: childInDaemon,
+		op: string(OpExec), verb: CommandPath(req.Verb, req.Args), res: res, child: childInDaemon,
 		argv: slices.Concat(req.Global, []string{req.Verb}, req.Args),
 	}
 	finish := func(resp Response, outcome audit.Outcome) {
@@ -78,25 +78,24 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 		finish(resp, audit.OutcomeDenied)
 	}
 
-	switch {
-	case req.Verb == "mint" && s.cfg.ChildStore != nil && !kind.Constrained():
-		// Served: the daemon's child reads the partition through its store.
-	case slices.Contains(valueVerbs, req.Verb):
+	path := CommandPath(req.Verb, req.Args)
+	switch RouteOf(req.Verb, req.Args) {
+	case RouteValue:
 		if kind.Constrained() {
 			refuse(Response{
 				Code: CodeRefused, ExitCode: exitcode.SecurityBlock,
-				Error: fmt.Sprintf("%q returns secret values and is not available to %s callers", req.Verb, kind),
+				Error: fmt.Sprintf("%q returns secret values and is not available to %s callers", path, kind),
 			})
 			return
 		}
 		d.child = childInCaller
 		finish(Response{Code: CodeRunLocally}, audit.OutcomeOK)
 		return
-	case !slices.Contains(servedVerbs, req.Verb) && !isPolicyCheck(req.Verb, req.Args):
-		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: fmt.Sprintf("%q is not served by the daemon", req.Verb)})
+	case RouteSession:
+		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: "run is served as a session request; the daemon executes only run --dry-run and run --action"})
 		return
-	case req.Verb == "run" && !slices.Contains(req.Args, "--dry-run"):
-		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: "run is served as a session request; only --dry-run is executed by the daemon"})
+	case RouteLocal:
+		refuse(Response{Code: CodeBadRequest, ExitCode: exitcode.UserError, Error: fmt.Sprintf("%q is not served by the daemon", path)})
 		return
 	}
 	for _, a := range d.argv {
@@ -121,7 +120,13 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 	)
 	cmd := exec.CommandContext(ctx, s.cfg.Binary, slices.Concat(req.Global, []string{req.Verb}, req.Args)...) //nolint:gosec // G204: the binary is fixed by the daemon and the verb is allowlisted
 	cmd.Env = s.childEnv(kind)
-	if s.cfg.ChildStore != nil {
+	start := cmd.Start
+	store := s.cfg.ChildStore
+	if s.cfg.ChildStoreHumansOnly && kind != KindHuman {
+		// Another caller's verbs open the vault themselves, as they do without a daemon.
+		store = nil
+	}
+	if store != nil {
 		conn, child, perr := childstore.Pair()
 		if perr != nil {
 			finish(Response{Kind: kind, Code: CodeUnavailable, ExitCode: exitcode.OperationFailed, Error: fmt.Sprintf("run %s: %v", req.Verb, perr)}, audit.OutcomeError)
@@ -129,15 +134,18 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 		}
 		defer func() { _ = conn.Close() }()
 		defer func() { _ = child.Close() }()
-		go childstore.Serve(ctx, conn, s.cfg.ChildStore)
-		cmd.ExtraFiles = []*os.File{child}
-		cmd.Env = append(cmd.Env, fmt.Sprintf("%s=%d", childstore.EnvFD, childstore.ChildFD))
+		go childstore.Serve(ctx, conn, store)
+		cmd.Env = append(cmd.Env, childstore.EnvFD+"="+storeEnvValue(child))
+		if n, ok := store.(NamedSource); ok && n.BackendName() != "" {
+			cmd.Env = append(cmd.Env, childstore.EnvName+"="+n.BackendName())
+		}
+		start = func() error { return startWithStore(cmd, child) }
 	}
 	cmd.Stdout = &frameWriter{conn: conn, mu: &mu, n: &bytes, cancel: cancel}
 	cmd.Stderr = &frameWriter{conn: conn, mu: &mu, stderr: true, n: &bytes, cancel: cancel}
 	stdin, err := cmd.StdinPipe()
 	if err == nil {
-		err = cmd.Start()
+		err = start()
 	}
 
 	resp := Response{Kind: kind}
@@ -212,7 +220,7 @@ func (c *Client) ExecStream(global []string, verb string, args []string, streams
 			return Response{}, err
 		}
 		if !resp.More {
-			return resp, nil
+			return resp, c.checkReply(resp)
 		}
 		if streams.Out != nil {
 			_, _ = streams.Out.Write(resp.Stdout)

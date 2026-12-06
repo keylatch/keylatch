@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/keylatch/keylatch/internal/backend"
 	"github.com/keylatch/keylatch/internal/backend/credref"
 	"github.com/keylatch/keylatch/internal/config"
 	"github.com/keylatch/keylatch/internal/exitcode"
@@ -17,12 +18,12 @@ import (
 	"github.com/keylatch/keylatch/internal/presence"
 )
 
-// newBackendLoginCmd returns `keylatch backend login <id>`.
+// newBackendLoginCmd returns `keylatch setup vault <id>`.
 func newBackendLoginCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "login <backend>",
 		Short: "Store a remote backend's credential under the KEK instead of an environment variable",
-		Long: `Reads the credential a remote backend authenticates with (` + strings.Join(config.RemoteBackendIDs, ", ") + `)
+		Long: `Reads the credential a remote backend authenticates with (` + strings.Join(offeredRemoteBackendIDs(), ", ") + `)
 from the terminal, stores it wrapped by the KEK, and points backends.<id>.credential_ref at it.
 The credential is never accepted as a flag or from a pipe, and an agent cannot run this command.
 
@@ -30,6 +31,9 @@ After login the backend no longer needs credentials in the environment; remove
 them, and any allow_env_credentials setting.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
+			if err := refuseBackendNotInRelease(args[0]); err != nil {
+				return err
+			}
 			env := llmcontext.DefaultLookup
 			if llmcontext.IsLLMSession(env) {
 				return NewSecurityBlock("backend login is blocked in LLM sessions (it stores a credential); detected via: %s",
@@ -41,7 +45,7 @@ them, and any allow_env_credentials setting.`,
 
 			id := config.BackendID(args[0])
 			if !slices.Contains(config.RemoteBackendIDs, id) {
-				return withExitCode(exitcode.UserError, fmt.Errorf("backend login: %q is not a backend that takes credentials (one of %s)", args[0], strings.Join(config.RemoteBackendIDs, ", ")))
+				return withExitCode(exitcode.UserError, fmt.Errorf("backend login: %q is not a backend that takes credentials (one of %s)", args[0], strings.Join(offeredRemoteBackendIDs(), ", ")))
 			}
 			ref, _ := c.Flags().GetString("ref")
 			if ref == "" {
@@ -94,4 +98,32 @@ them, and any allow_env_credentials setting.`,
 	}
 	cmd.Flags().String("ref", "", "name to store the credential under (default: the backend id)")
 	return cmd
+}
+
+// refuseBackendNotInRelease returns the error for a backend this build removed
+// or does not contain, so a credential is never prompted for or stored for one.
+func refuseBackendNotInRelease(name string) error {
+	canonical, ok := backend.CanonicalName(name)
+	if !ok {
+		return nil
+	}
+	err := backend.CheckSupported(canonical)
+	var removed *backend.RemovedError
+	var absent *backend.NotInReleaseError
+	if errors.As(err, &removed) || errors.As(err, &absent) {
+		return withExitCode(exitcode.UserError, err)
+	}
+	return nil
+}
+
+// offeredRemoteBackendIDs are the remote backends this build can store a
+// credential for. config.RemoteBackendIDs stays complete so saved configs load.
+func offeredRemoteBackendIDs() []string {
+	var ids []string
+	for _, id := range config.RemoteBackendIDs {
+		if refuseBackendNotInRelease(string(id)) == nil {
+			ids = append(ids, string(id))
+		}
+	}
+	return ids
 }

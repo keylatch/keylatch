@@ -13,8 +13,28 @@ type Conn struct{ net.Conn }
 // CloseWrite is part of the connection contract.
 func (*Conn) CloseWrite() error { return ErrUnsupported }
 
+// CloseWhenRead is part of the connection contract.
+func (*Conn) CloseWhenRead() error { return ErrUnsupported }
+
 // ClientProcess is part of the connection contract.
 func (*Conn) ClientProcess() (pid, session uint32, err error) { return 0, 0, ErrUnsupported }
+
+// ClientSID is part of the connection contract.
+func (*Conn) ClientSID() (string, error) { return "", ErrUnsupported }
+
+// ClientToken is part of the connection contract.
+func (*Conn) ClientToken() (string, []string, error) { return "", nil, ErrUnsupported }
+
+// Accepted is part of the connection contract.
+func (*Conn) Accepted() uint64 { return 0 }
+
+// ClientTokenSession is part of the connection contract.
+func (*Conn) ClientTokenSession() (string, []string, uint32, error) {
+	return "", nil, 0, ErrUnsupported
+}
+
+// OwnerSID is part of the connection contract.
+func (*Conn) OwnerSID() (string, error) { return "", ErrUnsupported }
 
 // ServerProcess is part of the connection contract.
 func (*Conn) ServerProcess() (uint32, error) { return 0, ErrUnsupported }
@@ -24,6 +44,9 @@ type Listener struct{}
 
 // Listen reports ErrUnsupported.
 func Listen(string, string) (*Listener, error) { return nil, ErrUnsupported }
+
+// ListenMax reports ErrUnsupported.
+func ListenMax(string, string, uint32) (*Listener, error) { return nil, ErrUnsupported }
 
 // Accept reports ErrUnsupported.
 func (*Listener) Accept() (*Conn, error) { return nil, ErrUnsupported }

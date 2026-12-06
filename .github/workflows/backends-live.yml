@@ -1,0 +1,110 @@
+name: Backend live suites
+
+# Live compliance suites for the Supported backends that have a disposable
+# local service: HashiCorp Vault (dev server), AWS Secrets Manager (moto) and
+# SOPS (the real sops and age tools). Each job sets
+# KEYLATCH_E2E_<ID>_REQUIRED=1, so a service that did not start fails the job
+# instead of letting the suite skip. A backend is listed as Supported in
+# internal/manifest only while its job here passes.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vault:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      vault:
+        image: hashicorp/vault:1.20.0
+        env:
+          VAULT_DEV_ROOT_TOKEN_ID: root
+          VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+          SKIP_SETCAP: 'true'
+        ports:
+          - 8200/tcp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Wait for the disposable Vault dev server
+        env:
+          VAULT_PORT: ${{ job.services.vault.ports['8200'] }}
+        run: |
+          echo "VAULT_URL=http://127.0.0.1:${VAULT_PORT}" >> "$GITHUB_ENV"
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 "http://127.0.0.1:${VAULT_PORT}/v1/sys/health"
+      - name: Add a KV v1 mount and an AppRole
+        run: |
+          set -euo pipefail
+          api() { curl --fail --silent --show-error -H 'X-Vault-Token: root' -H 'X-Vault-Request: true' "$@"; }
+          api -X POST -d '{"type":"kv","options":{"version":"1"}}' "$VAULT_URL/v1/sys/mounts/kv1"
+          api -X POST -d '{"type":"approle"}' "$VAULT_URL/v1/sys/auth/approle"
+          api -X PUT -d '{"policy":"path \"secret/*\" { capabilities = [\"create\",\"read\",\"update\",\"delete\",\"list\"] }\npath \"kv1/*\" { capabilities = [\"create\",\"read\",\"update\",\"delete\",\"list\"] }"}' "$VAULT_URL/v1/sys/policies/acl/keylatch-live"
+          api -X POST -d '{"token_policies":["keylatch-live"],"token_ttl":"10m"}' "$VAULT_URL/v1/auth/approle/role/keylatch-live"
+          role_id=$(api "$VAULT_URL/v1/auth/approle/role/keylatch-live/role-id" | jq -r .data.role_id)
+          secret_id=$(api -X POST "$VAULT_URL/v1/auth/approle/role/keylatch-live/secret-id" | jq -r .data.secret_id)
+          echo "::add-mask::$secret_id"
+          echo "KEYLATCH_E2E_VAULT_ROLE_ID=$role_id" >> "$GITHUB_ENV"
+          echo "KEYLATCH_E2E_VAULT_SECRET_ID=$secret_id" >> "$GITHUB_ENV"
+      - name: Vault live compliance suite
+        env:
+          KEYLATCH_E2E_VAULT_REQUIRED: '1'
+          KEYLATCH_E2E_VAULT_ADDR: ${{ env.VAULT_URL }}
+          KEYLATCH_E2E_VAULT_TOKEN: root
+          KEYLATCH_E2E_VAULT_KV1: '1'
+        run: go test -race -count=1 -timeout 10m ./internal/backend/vault/ -run '^TestLive' -v
+
+  aws-sm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      moto:
+        image: motoserver/moto:5.1.0
+        ports:
+          - 5000/tcp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Wait for the disposable Secrets Manager emulator
+        env:
+          MOTO_PORT: ${{ job.services.moto.ports['5000'] }}
+        run: |
+          echo "MOTO_URL=http://127.0.0.1:${MOTO_PORT}" >> "$GITHUB_ENV"
+          curl --fail --silent --show-error --retry 30 --retry-connrefused --retry-delay 1 --max-time 2 "http://127.0.0.1:${MOTO_PORT}/moto-api/"
+      - name: AWS Secrets Manager live compliance suite
+        env:
+          KEYLATCH_E2E_AWS_SM_REQUIRED: '1'
+          KEYLATCH_E2E_AWS_SM_ENDPOINT: ${{ env.MOTO_URL }}
+          KEYLATCH_E2E_AWS_SM_REGION: us-east-1
+          KEYLATCH_E2E_AWS_SM_ACCESS_KEY_ID: testing
+          KEYLATCH_E2E_AWS_SM_SECRET_ACCESS_KEY: testing
+        run: go test -race -count=1 -timeout 10m ./internal/backend/awssm/ -run '^TestLive' -v
+
+  sops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install the reference sops and age tools
+        # Built from pinned module versions, checked against sum.golang.org.
+        run: |
+          go install github.com/getsops/sops/v3/cmd/sops@v3.13.3
+          go install filippo.io/age/cmd/age-keygen@v1.2.1
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: SOPS live compliance suite
+        env:
+          KEYLATCH_E2E_SOPS_REQUIRED: '1'
+        run: go test -race -count=1 -timeout 10m ./internal/backend/sops/ -run '^TestAgainstRealSops$' -v
