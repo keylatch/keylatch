@@ -23,7 +23,7 @@ go build -tags experimental ./cmd/keylatch
 | Root-of-trust adapters | FIDO2, GnuPG smartcard, PKCS#11, Secure Enclave, SSH agent and Vault Transit adapters, registered at start-up. |
 | Team services | SCIM provisioning, break-glass access, CI identity, access reviews, org policy bundles and audit export. |
 | Backends | `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and `bws`, with their support-manifest entries. Never part of a release; see [Choosing a vault](vaults/index.md#not-in-this-release). |
-| Team admin UI routes | The admin route group and approval inbox stream. |
+| Team admin UI routes | The admin route group. |
 
 Code that Keylatch's own commands share, such as the root-of-trust types used by the key ring and
 by policy, is part of every build.

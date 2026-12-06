@@ -33,7 +33,9 @@ run do not hold your keys.
   the broker as the calling user on all three. `broker upgrade` keeps state, and
   `broker uninstall --purge` removes the service, account and state.
 - **Policy and approvals.** Deny by default, by caller kind (human, agent, host,
-  service), connection and mode. Approvals are human-only.
+  service), connection and mode. Approvals are human-only. The approvals page in
+  `keylatch ui` (Preview) lists and streams pending requests and, at admin scope,
+  approves or denies them.
 - **Audit.** A tamper-evident log that records every use without the value. It fails
   closed: if the audit log cannot record, credential requests are refused. Writes are
   batched with a periodic fsync.
@@ -64,4 +66,4 @@ run do not hold your keys.
 - The secret backends `gcp-sm`, `azure-kv`, `doppler`, `infisical`, `op-connect` and
   `bws`.
 - Signed macOS and Windows desktop installers.
-- Hardware attestation, SSO, a team console and an approval inbox.
+- Hardware attestation, SSO and a team console.
