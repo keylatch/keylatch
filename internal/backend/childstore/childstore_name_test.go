@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -151,8 +152,13 @@ const (
 	helperRole = "KEYLATCH_CHILDSTORE_TEST_ROLE"
 	roleChild  = "child"
 	roleGrand  = "grandchild"
-	grandOpen  = "sockets-open:"
+	grandOpen  = "store-sockets-open:"
+	childHolds = "child-holds-store:"
 	childReads = "child-read:"
+	// storeIdentity carries the device and inode of the child's end of the pair, so the processes
+	// look for that socket and no other: a process may inherit sockets from whatever started the
+	// test (the macOS runners pass some on), and those are not the store.
+	storeIdentity = "KEYLATCH_CHILDSTORE_TEST_SOCKET"
 )
 
 // The test binary stands in for both processes: the child the daemon starts and
@@ -163,17 +169,27 @@ func TestMain(m *testing.M) {
 	case roleChild:
 		os.Exit(runHelperChild())
 	case roleGrand:
-		fmt.Println(grandOpen, openSockets())
+		fmt.Println(grandOpen, storeSockets())
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }
 
-func openSockets() int {
+// socketIdentity is the device and inode of the socket at fd, as storeIdentity carries it.
+func socketIdentity(fd int) (string, bool) {
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFSOCK {
+		return "", false
+	}
+	return fmt.Sprintf("%d:%d", st.Dev, st.Ino), true
+}
+
+// storeSockets counts the descriptors of this process that are the child's end of the pair.
+func storeSockets() int {
+	want := os.Getenv(storeIdentity)
 	n := 0
-	for fd := 3; fd < 256; fd++ {
-		var st unix.Stat_t
-		if unix.Fstat(fd, &st) == nil && st.Mode&unix.S_IFMT == unix.S_IFSOCK {
+	for fd := 0; fd < 1024; fd++ {
+		if id, ok := socketIdentity(fd); ok && id == want {
 			n++
 		}
 	}
@@ -181,6 +197,9 @@ func openSockets() int {
 }
 
 func runHelperChild() int {
+	// The control: this process finds the store socket by its identity, so a zero from the
+	// program it starts means that program has no descriptor to it.
+	fmt.Println(childHolds, storeSockets())
 	// The program this child starts comes first, before the child touches the store at all.
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), helperRole+"="+roleGrand)
@@ -210,9 +229,26 @@ func TestGrandchildDoesNotInheritTheDescriptor(t *testing.T) {
 	t.Cleanup(cancel)
 	go Serve(ctx, conn, fakeSource{})
 
+	childID, ok := socketIdentity(int(child.Fd()))
+	if !ok {
+		t.Fatal("the child's end of the pair is not a socket")
+	}
+	// The other end must differ, or the identity would not tell one socket from another.
+	raw, err := conn.(syscall.Conn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokerID := ""
+	if err := raw.Control(func(fd uintptr) { brokerID, _ = socketIdentity(int(fd)) }); err != nil {
+		t.Fatal(err)
+	}
+	if brokerID == "" || brokerID == childID {
+		t.Fatalf("the ends of the pair have the identities %q and %q, which do not tell the child's end apart", brokerID, childID)
+	}
+
 	// The daemon passes the socket as the child's first extra file.
 	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), helperRole+"="+roleChild, EnvFD+"=3")
+	cmd.Env = append(os.Environ(), helperRole+"="+roleChild, EnvFD+"=3", storeIdentity+"="+childID)
 	cmd.ExtraFiles = []*os.File{child}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -221,7 +257,10 @@ func TestGrandchildDoesNotInheritTheDescriptor(t *testing.T) {
 	if !strings.Contains(string(out), childReads+" true <nil>") {
 		t.Fatalf("the child could not read through the descriptor:\n%s", out)
 	}
-	if !strings.Contains(string(out), grandOpen+" 0") {
-		t.Fatalf("the program the child started still holds a socket:\n%s", out)
+	if !strings.Contains(string(out), childHolds+" 1\n") {
+		t.Fatalf("the child does not find the store socket by its identity %s, so the program it started proves nothing:\n%s", childID, out)
+	}
+	if !strings.Contains(string(out), grandOpen+" 0\n") {
+		t.Fatalf("the program the child started holds the store socket %s:\n%s", childID, out)
 	}
 }
