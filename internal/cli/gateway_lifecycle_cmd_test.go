@@ -202,7 +202,7 @@ func TestGatewayTokenCreate_Errors(t *testing.T) {
 
 func TestGatewayTokenCreate_RejectsInvalidActor(t *testing.T) {
 	cbGatewayInit(t)
-	for _, actor := range []string{"", "Bad Actor", "Upper"} {
+	for _, actor := range []string{"", "Bad Actor", "line\nbreak"} {
 		_, _, err := cbRun(t, "gateway", "token", "create", actor)
 		require.Error(t, err, "actor %q", actor)
 		var ce *CLIError

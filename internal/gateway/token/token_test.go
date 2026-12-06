@@ -63,7 +63,7 @@ func TestMint_ProducesVerifiableJWT(t *testing.T) {
 }
 
 func TestMint_RejectsInvalidActor(t *testing.T) {
-	for _, actor := range []string{"", "Upper", "has space", "-lead"} {
+	for _, actor := range []string{"", "has space", "tab\there", "nul\x00x"} {
 		_, _, err := token.Mint(token.TokenSpec{
 			Actor:      actor,
 			SigningKey: testSigningKey(t),
