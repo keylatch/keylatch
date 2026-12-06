@@ -1750,8 +1750,8 @@ why and finishes in in-user mode.
 
 A secret for --connect comes from --from-env (the provider's own environment
 variable, such as OPENAI_API_KEY) or --stdin-field <name>=@- with the key piped
-in on standard input. --stdin-field <name>=<value> also works, but the value is
-then visible to other processes on the machine, and setup warns about it.
+in on standard input. A value written on the command line is refused, since
+other processes on the machine can read it.
 
 Exit codes:
   0  success
@@ -1774,7 +1774,7 @@ Exit codes:
 | `--non-interactive` |  | fail instead of prompting when required fields are missing |
 | `--organization-id` |  | Bitwarden organization ID |
 | `--server` |  | Bitwarden server URL for a self-hosted or Vaultwarden server (https only) |
-| `--stdin-field` |  | supply a field as &lt;name&gt;=@- (the value is read from standard input) or &lt;name&gt;=&lt;value&gt; (visible to other processes) |
+| `--stdin-field` |  | supply a field as &lt;name&gt;=@-; the value is read from standard input |
 | `--vault` |  | vault to keep keys in: keychain, 1password or bitwarden |
 | `--yes` |  | accept the default of every prompt and never ask |
 

@@ -22,8 +22,7 @@ func TestSetupConnect_NonInteractive(t *testing.T) {
 		noEnv     bool
 		code      string
 	}{
-		{name: "key from one --stdin-field", args: []string{"--connect", "openrouter", "--stdin-field", "api_key=placeholder-value"},
-			wantArgs: []string{"connection", "add", "openrouter", "--non-interactive", "-f", "api_key=@-"}, wantStdin: "placeholder-value"},
+		{name: "key written on the command line", args: []string{"--connect", "openrouter", "--stdin-field", "api_key=placeholder-value"}, code: "setup_flag"},
 		{name: "key from the environment", args: []string{"--connect", "openrouter", "--from-env"},
 			wantArgs: []string{"connection", "add", "openrouter", "--non-interactive", "--from-env"}},
 		{name: "the environment lacks the key", args: []string{"--connect", "openrouter", "--from-env"}, noEnv: true, code: "connect_key_missing"},
