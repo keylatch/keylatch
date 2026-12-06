@@ -9,13 +9,14 @@ A long-running service needs its secret at start-up, and nobody is at the keyboa
 
 ## How it works
 
-1. **Enroll** (you, once). `keylatch broker service add` asks the broker to look the unit up through the service manager and record: the unit name, the scope, a SHA-256 over the unit file and its drop-ins, `ExecStart`, and whether a transient unit is allowed. The broker draws a random 256-bit capability, stores only a keyed hash of it, and hands the capability to the command, which seals it with `systemd-creds encrypt` into `/etc/credstore.encrypted/keylatch-<connection>.cred`.
+1. **Enroll** (you, once). `keylatch broker service add` asks the broker to look the unit up through the service manager and record: the unit name, the scope, a SHA-256 over the unit file and its drop-ins, `ExecStart`, the SHA-256 of every program the unit runs (`ExecStart`, `ExecStartPre`, `ExecStartPost`, `ExecReload`, `ExecStop`, `ExecStopPost` and `ExecCondition`), and whether a transient unit is allowed. The broker reads each program once, as its own `keylatch` account, so it has to be readable by that account (programs under `/usr/bin` are; a mode 0700 program of root is not and cannot be enrolled). The broker draws a random 256-bit capability, stores only a keyed hash of it, and hands the capability to the command, which seals it with `systemd-creds encrypt` into `/etc/credstore.encrypted/keylatch-<connection>.cred`.
 2. **The unit loads the credential.** `keylatch broker service add` prints the two lines to add: `LoadCredentialEncrypted=keylatch-<connection>:<path>` and `Environment=KEYLATCH_SERVICE_CONNECTION=<connection>`. systemd decrypts the file into `$CREDENTIALS_DIRECTORY` for that unit.
 3. **The unit runs its command.** Inside the unit, `keylatch run <connection> --runtime service -- <command>` reads the credential file and presents its content to the broker. The broker releases the connection only when all of these hold:
    - the peer's control group is the enrolled unit (read from the kernel, not from the environment);
    - the capability matches;
    - the unit is not transient, unless it was enrolled with `--allow-transient`;
-   - the unit file, the drop-ins and `ExecStart` still equal what was enrolled, checked again at every release.
+   - the unit file, the drop-ins, `ExecStart` (its program and arguments; the start time, pid and status the manager adds to a running unit do not count) and every pinned program still equal what was enrolled, checked again at every release;
+   - the process that connected is itself running one of the pinned programs: the broker hashes the executable of that process, so a program that was swapped in, run and swapped back is refused.
 
    The command then starts with the values in its environment, as the connection's runtime contract names them. Output is redacted for the values. Any mismatch is refused and audited as `security.block`; a release is audited as `release` with the connection, the unit and caller kind `service`, never the value.
 
@@ -46,6 +47,10 @@ keylatch broker service list --json
 For both scopes the broker reads the unit's state from the service manager (`systemctl show`, which uses D-Bus). For a user unit that needs the broker to reach your user manager; when it cannot, the release is refused rather than guessed.
 
 ## What is not covered
+
+- The pin is of the programs the unit starts. When `ExecStart` is an interpreter (`/usr/bin/python3 app.py`, `/bin/sh -c ...`) the pin covers the interpreter, not the script. When it is `keylatch run ... -- /usr/local/bin/app` the pin covers `keylatch`, not `app`. Whoever can change the script or `app` can run it with the credential the unit holds, so keep what the unit runs where only root can write it.
+- A unit that runs in a file system of its own (`RootDirectory=`, `RootImage=`, `MountImages=` or `PrivateMounts=yes`) cannot be enrolled: the broker cannot see the files the unit runs, so what it would pin is not what runs.
+- A package upgrade of a pinned program changes its digest, and the release is refused until you enroll the unit again (`keylatch doctor` says so). Do that after the upgrade, with your presence.
 
 - A process that can run as the unit's own user inside the unit's control group is the unit. Harden the unit itself (`NoNewPrivileges=`, `ProtectSystem=` and the rest of `systemd-analyze security`).
 - A transient unit is a unit nobody wrote down: enrolling one (`--allow-transient`) pins `ExecStart` and nothing else. Prefer a unit file.

@@ -237,7 +237,7 @@ func (a *admin) dispatch(ctx context.Context, peer control.Peer, res callerkind.
 	case brokerapi.OpServiceList:
 		return a.listServices(ctx)
 	case brokerapi.OpServiceRelease:
-		return a.s.releaseService(ctx, peer.UID, peer.Cgroup, res, req)
+		return a.s.releaseService(ctx, peer.UID, peer.PID, peer.Cgroup, res, req)
 	case brokerapi.OpMachineIssue:
 		return a.issueMachine(ctx, res, req)
 	case brokerapi.OpMachineRevoke:

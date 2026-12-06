@@ -11,41 +11,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
 // systemctlInspector asks systemctl, which talks to the service manager over
-// D-Bus, for the properties of a unit and reads its files.
+// D-Bus, for the properties of a unit and reads its files. It runs as the
+// broker's own account, so a program the unit runs has to be readable by that
+// account to be pinned.
 type systemctlInspector struct {
 	run      func(ctx context.Context, args ...string) ([]byte, error)
 	readFile func(string) ([]byte, error)
-	// hashProgram returns the SHA-256 of the program a unit's ExecStart runs; nil
-	// reads it once from a descriptor opened without following a link.
+	// hashProgram returns the SHA-256 of a program a unit runs; nil streams it once
+	// from a descriptor opened without following a link at its name.
 	hashProgram func(path string) (string, error)
-}
-
-// hashProgramFile reads the program once, through a descriptor that follows no
-// link at the file itself, and hashes exactly those bytes.
-func hashProgramFile(path string) (string, error) {
-	img, err := readProgram(path)
-	if err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(img.sum[:]), nil
-}
-
-// execProgram is the program of a systemd ExecStart property, "{ path=/bin/x ;
-// argv[]=... }"; "" when the unit has none.
-func execProgram(execStart string) string {
-	_, rest, ok := strings.Cut(execStart, "path=")
-	if !ok {
-		return ""
-	}
-	if end := strings.Index(rest, " ;"); end >= 0 {
-		rest = rest[:end]
-	}
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), "}"))
 }
 
 var systemctlPaths = []string{"/usr/bin/systemctl", "/bin/systemctl"}
@@ -61,6 +41,41 @@ func execSystemctl(ctx context.Context, args ...string) ([]byte, error) {
 	return nil, errors.New("systemctl was not found")
 }
 
+// execProperties are the properties that name a program the unit runs.
+var execProperties = []string{"ExecStart", "ExecStartPre", "ExecStartPost", "ExecReload", "ExecStop", "ExecStopPost", "ExecCondition"}
+
+// namespaceProperties say that a unit runs in a file system of its own, which the
+// broker cannot see, so what it pins is not what the unit runs.
+var namespaceProperties = []string{"RootDirectory", "RootImage", "MountImages"}
+
+// execCommands returns the commands of one Exec property, each as its path and
+// argument vector only. The rest of a command's description (start and exit time,
+// pid, status) changes whenever the unit restarts and is not part of what the unit
+// is.
+func execCommands(value string) (paths, normalized []string) {
+	for rest := value; ; {
+		_, after, ok := strings.Cut(rest, "path=")
+		if !ok {
+			return paths, normalized
+		}
+		path, tail, _ := strings.Cut(after, " ;")
+		path = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(path), "}"))
+		argv := ""
+		if _, a, ok := strings.Cut(tail, "argv[]="); ok {
+			argv, _, _ = strings.Cut(a, " ;")
+			argv = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(argv), "}"))
+		}
+		paths = append(paths, path)
+		normalized = append(normalized, "{ path="+path+" ; argv[]="+argv+" }")
+		// The next command, if the property holds more than one, starts after this one's end.
+		if end := strings.Index(after, "}"); end >= 0 {
+			rest = after[end:]
+		} else {
+			return paths, normalized
+		}
+	}
+}
+
 func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uint32, unit string) (UnitInfo, error) {
 	run, read := s.run, s.readFile
 	if run == nil {
@@ -71,9 +86,11 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 	}
 	hash := s.hashProgram
 	if hash == nil {
-		hash = hashProgramFile
+		hash = hashProgram
 	}
-	args := []string{"show", "--no-pager", "-p", "Transient,FragmentPath,DropInPaths,ExecStart", "--", unit}
+	props := append([]string{"Transient", "FragmentPath", "DropInPaths", "PrivateMounts"}, execProperties...)
+	props = append(props, namespaceProperties...)
+	args := []string{"show", "--no-pager", "-p", strings.Join(props, ","), "--", unit}
 	if scope == "user" {
 		args = append([]string{"--user", fmt.Sprintf("--machine=%d@.host", owner)}, args...)
 	}
@@ -83,25 +100,52 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 	}
 	var info UnitInfo
 	seen := false
+	var (
+		mainPaths, allPaths []string
+		mainCommands        []string
+		isolated            []string
+	)
 	for _, line := range strings.Split(string(out), "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
 			continue
 		}
-		switch k {
-		case "Transient":
+		switch {
+		case k == "Transient":
 			info.Transient, seen = v == "yes", true
-		case "FragmentPath":
+		case k == "FragmentPath":
 			info.FragmentPath = v
-		case "DropInPaths":
+		case k == "DropInPaths":
 			info.DropIns = strings.Fields(v)
-		case "ExecStart":
-			info.ExecStart = v
+		case k == "PrivateMounts":
+			if v == "yes" {
+				isolated = append(isolated, k+"=yes")
+			}
+		case slices.Contains(namespaceProperties, k):
+			if v != "" {
+				isolated = append(isolated, k+"="+v)
+			}
+		case slices.Contains(execProperties, k):
+			paths, normalized := execCommands(v)
+			if strings.TrimSpace(v) != "" && len(paths) == 0 {
+				// A command the inspector cannot read is not pinned: fail closed.
+				return UnitInfo{}, fmt.Errorf("%s: %s is set, but no program path could be read from it: %q", unit, k, v)
+			}
+			allPaths = append(allPaths, paths...)
+			if k == "ExecStart" {
+				mainPaths, mainCommands = paths, normalized
+			}
 		}
 	}
 	if !seen {
 		return UnitInfo{}, fmt.Errorf("the service manager reported no Transient property for %s", unit)
 	}
+	if len(isolated) > 0 {
+		return UnitInfo{}, fmt.Errorf("%s runs in a file system of its own (%s), which the broker cannot see, so what it would pin is not what the unit runs: it cannot be enrolled", unit, strings.Join(isolated, ", "))
+	}
+	// Only the program and its arguments are the unit's ExecStart; the rest of the
+	// manager's description of a running command changes with every restart.
+	info.ExecStart = strings.Join(mainCommands, " ")
 	h := sha256.New()
 	for _, p := range append([]string{info.FragmentPath}, info.DropIns...) {
 		if p == "" {
@@ -114,9 +158,11 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 		fmt.Fprintf(h, "%d:%s%d:", len(p), p, len(body))
 		h.Write(body)
 	}
-	// The program the unit runs is pinned too: a unit file that is unchanged runs
-	// whatever is at its ExecStart path, and that file can be replaced.
-	if prog := execProgram(info.ExecStart); prog != "" {
+	// Every program the unit runs is pinned too: a unit file that is unchanged runs
+	// whatever is at those paths, and the files can be replaced.
+	slices.Sort(allPaths)
+	allPaths = slices.Compact(allPaths)
+	for _, prog := range allPaths {
 		if !filepath.IsAbs(prog) {
 			return UnitInfo{}, fmt.Errorf("%s runs %q, which is not an absolute path", unit, prog)
 		}
@@ -124,8 +170,15 @@ func (s systemctlInspector) Inspect(ctx context.Context, scope string, owner uin
 		if err != nil {
 			return UnitInfo{}, fmt.Errorf("read the program %s runs (%s): %w", unit, prog, err)
 		}
-		info.BinaryPath, info.BinarySHA256 = prog, sum
+		info.Programs = append(info.Programs, ProgramPin{Path: prog, SHA256: sum})
 		fmt.Fprintf(h, "%d:%s%d:%s", len(prog), prog, len(sum), sum)
+	}
+	if len(mainPaths) > 0 {
+		for _, pin := range info.Programs {
+			if pin.Path == mainPaths[0] {
+				info.BinaryPath, info.BinarySHA256 = pin.Path, pin.SHA256
+			}
+		}
 	}
 	info.SHA256 = hex.EncodeToString(h.Sum(nil))
 	return info, nil

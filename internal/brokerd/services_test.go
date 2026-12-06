@@ -609,10 +609,134 @@ func TestServiceDeniedWhenTheProgramItRunsChanged(t *testing.T) {
 	}
 	ev, ok := r.h.rec.last(audit.ActionSecurityBlock)
 	require.True(t, ok, "the refusal is audited")
-	assert.Contains(t, fmt.Sprint(ev.Extra), "the program it runs")
+	assert.Contains(t, fmt.Sprint(ev.Extra), "a program it runs")
 	list := r.h.send(t, r.uid, brokerapi.Request{Op: brokerapi.OpServiceList, Service: &brokerapi.ServiceRequest{}})
 	require.True(t, list.OK)
 	assert.True(t, list.Service.Services[0].Changed)
 }
 
 func sha256Of(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
+
+// show is a systemctl reply for a unit with the properties the inspector asks for.
+func showReply(lines ...string) func(context.Context, ...string) ([]byte, error) {
+	return func(context.Context, ...string) ([]byte, error) {
+		return []byte("Transient=no\nFragmentPath=/etc/app.service\nPrivateMounts=no\n" + strings.Join(lines, "\n") + "\n"), nil
+	}
+}
+
+func fileOf(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "prog")
+	require.NoError(t, os.WriteFile(p, []byte(body), 0o755))
+	return p
+}
+
+func TestSystemctlInspectorPinsEveryProgramTheUnitRuns(t *testing.T) {
+	start, pre, post, reload, stop := fileOf(t, "start"), fileOf(t, "pre"), fileOf(t, "post"), fileOf(t, "reload"), fileOf(t, "stop")
+	cmd := func(p string) string { return "{ path=" + p + " ; argv[]=" + p + " ; ignore_errors=no }" }
+	in := systemctlInspector{
+		run: showReply(
+			"ExecStart="+cmd(start),
+			"ExecStartPre="+cmd(pre)+" "+cmd(post), // two commands in one value
+			"ExecStartPost="+cmd(post),
+			"ExecReload="+cmd(reload),
+			"ExecStop="+cmd(stop),
+		),
+		readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+	}
+	info, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	var got []string
+	for _, p := range info.Programs {
+		got = append(got, p.Path)
+	}
+	assert.ElementsMatch(t, []string{start, pre, post, reload, stop}, got)
+	assert.Equal(t, start, info.BinaryPath, "the main program is ExecStart's")
+}
+
+func TestSystemctlInspectorFailsClosedOnACommandItCannotRead(t *testing.T) {
+	in := systemctlInspector{
+		run:      showReply("ExecStart={ argv[]=/bin/x ; ignore_errors=no }"),
+		readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+	}
+	_, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no program path")
+
+	in.run = showReply("ExecStart=", "ExecStartPre=garbage")
+	_, err = in.Inspect(context.Background(), "system", 1000, "app.service")
+	require.Error(t, err, "an Exec line that is not empty and has no path")
+}
+
+func TestSystemctlInspectorRefusesAUnitWithAFileSystemOfItsOwn(t *testing.T) {
+	prog := fileOf(t, "x")
+	for _, set := range []string{"RootDirectory=/srv/jail", "RootImage=/var/img.raw", "MountImages=/a.img:/mnt", "PrivateMounts=yes"} {
+		in := systemctlInspector{
+			run:      showReply("ExecStart={ path="+prog+" ; argv[]="+prog+" }", set),
+			readFile: func(string) ([]byte, error) { return []byte("[Service]\n"), nil },
+		}
+		_, err := in.Inspect(context.Background(), "system", 1000, "app.service")
+		require.Error(t, err, set)
+		assert.Contains(t, err.Error(), "cannot be enrolled", set)
+		assert.Contains(t, err.Error(), strings.SplitN(set, "=", 2)[0], set)
+	}
+}
+
+func TestSystemctlInspectorIgnoresWhatChangesWhenTheUnitRestarts(t *testing.T) {
+	prog := fileOf(t, "x")
+	first := "{ path=" + prog + " ; argv[]=" + prog + " --serve ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }"
+	restarted := "{ path=" + prog + " ; argv[]=" + prog + " --serve ; ignore_errors=no ; start_time=[Sat 2026-12-05 10:00:01 UTC] ; stop_time=[n/a] ; pid=4711 ; code=(null) ; status=0/0 }"
+	read := func(string) ([]byte, error) { return []byte("[Service]\n"), nil }
+	a, err := systemctlInspector{run: showReply("ExecStart=" + first), readFile: read}.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	b, err := systemctlInspector{run: showReply("ExecStart=" + restarted), readFile: read}.Inspect(context.Background(), "system", 1000, "app.service")
+	require.NoError(t, err)
+	assert.Equal(t, a.ExecStart, b.ExecStart)
+	assert.Equal(t, a.SHA256, b.SHA256)
+	assert.NotContains(t, b.ExecStart, "pid=")
+	assert.Contains(t, b.ExecStart, "--serve", "the arguments are still part of it")
+}
+
+func TestHashProgramStreamsAndRefusesWhatIsNotARegularFile(t *testing.T) {
+	p := fileOf(t, "program v1")
+	sum, err := hashProgram(p)
+	require.NoError(t, err)
+	assert.Equal(t, hex.EncodeToString(sha256Of("program v1")), sum)
+	_, err = hashProgram(filepath.Dir(p))
+	require.Error(t, err)
+}
+
+func TestServiceDeniedWhenTheProcessRunsAnotherProgramThanWasPinned(t *testing.T) {
+	r := newSvcRig(t)
+	good := strings.Repeat("c3", 32)
+	pinned := r.units.info["app.service"]
+	pinned.BinaryPath, pinned.BinarySHA256 = "/usr/bin/app", good
+	pinned.Programs = []ProgramPin{{Path: "/usr/bin/app", SHA256: good}}
+	r.units.info["app.service"] = pinned
+	cap := r.enroll(t, nil).Service.Capability
+
+	running := good
+	r.h.srv.cfg.ProcExeSHA256 = func(pid int) (string, error) {
+		assert.Equal(t, 4242, pid, "the process that connected")
+		return running, nil
+	}
+	if resp := r.release(t, 1000, "/system.slice/app.service", cap, host); !resp.OK {
+		t.Fatalf("the unit's own program was refused: %+v", resp)
+	}
+
+	// A copy of the program that was swapped in, run, and swapped back before the
+	// file was hashed: the file at the path is right and the process is not.
+	running = strings.Repeat("e5", 32)
+	resp := r.release(t, 1000, "/system.slice/app.service", cap, host)
+	if resp.OK {
+		t.Fatal("a process running another program received the secret")
+	}
+	ev, ok := r.h.rec.last(audit.ActionSecurityBlock)
+	require.True(t, ok)
+	assert.Contains(t, fmt.Sprint(ev.Extra), "is not one the unit was enrolled with")
+
+	r.h.srv.cfg.ProcExeSHA256 = func(int) (string, error) { return "", errors.New("gone") }
+	if resp := r.release(t, 1000, "/system.slice/app.service", cap, host); resp.OK {
+		t.Fatal("a process whose program cannot be read received the secret")
+	}
+}

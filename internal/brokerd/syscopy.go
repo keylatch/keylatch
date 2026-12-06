@@ -65,25 +65,11 @@ type programImage struct {
 // refused, and so is a file that is not the one that was checked: the open does
 // not follow a link, and the open file must be the one lstat reported.
 func readProgram(path string) (programImage, error) {
-	resolved, err := filepath.EvalSymlinks(path)
+	f, resolved, err := openRegular(path)
 	if err != nil {
-		return programImage{}, fmt.Errorf("resolve %s: %w", path, err)
-	}
-	// The file is looked at before it is opened, so a pipe is never opened.
-	before, err := os.Lstat(resolved)
-	if err != nil || !before.Mode().IsRegular() {
-		return programImage{}, fmt.Errorf("%s is not a regular file", resolved)
-	}
-	afterProgramCheck(resolved)
-	f, err := openProgram(resolved)
-	if err != nil {
-		return programImage{}, fmt.Errorf("open %s: %w", resolved, err)
+		return programImage{}, err
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) {
-		return programImage{}, fmt.Errorf("%s is not the regular file that was checked", resolved)
-	}
 	data, err := io.ReadAll(io.LimitReader(f, maxProgramSize+1))
 	if err != nil {
 		return programImage{}, fmt.Errorf("read %s: %w", resolved, err)
@@ -92,6 +78,46 @@ func readProgram(path string) (programImage, error) {
 		return programImage{}, fmt.Errorf("%s is larger than %d bytes", resolved, maxProgramSize)
 	}
 	return programImage{from: resolved, data: data, sum: sha256.Sum256(data)}, nil
+}
+
+// hashProgram streams the program through SHA-256 without holding it in memory;
+// it opens it as readProgram does and reads it once.
+func hashProgram(path string) (string, error) {
+	f, resolved, err := openRegular(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("read %s: %w", resolved, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// openRegular resolves path, looks at it before it is opened (so a pipe is never
+// opened), opens it without following a link at its name, and checks that the
+// open file is the one that was looked at.
+func openRegular(path string) (*os.File, string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve %s: %w", path, err)
+	}
+	before, err := os.Lstat(resolved)
+	if err != nil || !before.Mode().IsRegular() {
+		return nil, "", fmt.Errorf("%s is not a regular file", resolved)
+	}
+	afterProgramCheck(resolved)
+	f, err := openProgram(resolved)
+	if err != nil {
+		return nil, "", fmt.Errorf("open %s: %w", resolved, err)
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) {
+		_ = f.Close()
+		return nil, "", fmt.Errorf("%s is not the regular file that was checked", resolved)
+	}
+	return f, resolved, nil
 }
 
 // systemCopier writes programs into a directory only the administrator can change.
