@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"maps"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
@@ -94,13 +93,17 @@ func eventUID(e audit.Event) (uint32, bool) {
 var errAuditUnreadable = errors.New("the audit log cannot be read")
 
 // auditThrottle bounds audit reads, which scan the log: each user may make
-// about two a second in bursts of five, and only one scan runs at a time across
-// the daemon. A read over either limit is refused, never queued.
+// about two a second in bursts of five, one scan of a user runs at a time, and
+// at most maxAuditScans run across the daemon, so one user cannot hold the log
+// against the others. A read over any limit is refused, never queued.
 type auditThrottle struct {
 	mu       sync.Mutex
 	buckets  map[uint32]bucket
-	inflight atomic.Bool
+	scanning map[uint32]bool
 }
+
+// maxAuditScans is how many audit scans may run at once across all users.
+const maxAuditScans = 4
 
 type bucket struct {
 	tokens float64
@@ -112,12 +115,14 @@ const (
 	auditReadBurst      = 5.0
 )
 
-// admit takes a token for uid and the single scan slot. The release func frees
-// the slot.
+// admit takes a token for uid and a scan slot: the user's own, and one of the
+// maxAuditScans of the daemon. The release func frees the slot.
 func (t *auditThrottle) admit(uid uint32, now time.Time) (release func(), ok bool) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.buckets == nil {
 		t.buckets = map[uint32]bucket{}
+		t.scanning = map[uint32]bool{}
 	}
 	b, seen := t.buckets[uid]
 	if !seen {
@@ -129,11 +134,15 @@ func (t *auditThrottle) admit(uid uint32, now time.Time) (release func(), ok boo
 		b.tokens--
 	}
 	t.buckets[uid] = b
-	t.mu.Unlock()
-	if !ok || !t.inflight.CompareAndSwap(false, true) {
+	if !ok || t.scanning[uid] || len(t.scanning) >= maxAuditScans {
 		return nil, false
 	}
-	return func() { t.inflight.Store(false) }, true
+	t.scanning[uid] = true
+	return func() {
+		t.mu.Lock()
+		delete(t.scanning, uid)
+		t.mu.Unlock()
+	}, true
 }
 
 // auditRead serves audit.events and audit.verify. The log belongs to the
