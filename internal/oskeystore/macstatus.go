@@ -47,6 +47,9 @@ func ApprovalAdvice(goos string) string {
 	return "the Secret Service prompt was dismissed or the collection is locked; unlock it in the desktop session and retry"
 }
 
+// ItemLabel is the label an item of service and account has in prompts and Keychain Access.
+func ItemLabel(service, account string) string { return keychainLabel(service, account) }
+
 // keychainLabel names an item in the label the user sees in prompts and Keychain Access.
 func keychainLabel(service, account string) string {
 	use := "item"

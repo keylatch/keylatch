@@ -70,6 +70,9 @@ only: over SSH the vault cannot be opened and the command fails at once, saying:
 there switch the vault to a passphrase with `keylatch config keys rotate --to passphrase` (the
 rotate needs the current key, so it is run at the Mac too). A failed or cancelled prompt at setup, or no login session, means the new item cannot be read back; setup removes the item
 and, from a terminal, asks for a passphrase instead.
+A dialog left unanswered for 60 seconds counts as failed. While it stays open, macOS holds the keychain for
+it, so every further keychain request of that command fails at once rather than waiting; setup then cannot
+remove the item and names it (for example `"Keylatch: vault identity vault-…"`), for you to delete in Keychain Access.
 Keylatch reads the identity only from an item that still asks for the password. If the item was
 created by something else, or its requirement was removed (for example in Keychain Access), Keylatch
 refuses to read it and `keylatch doctor` reports it. `keylatch doctor --fix` writes a vault identity into

@@ -396,6 +396,49 @@ func TestMacIdentityStore_StoreInKeyringWithDeniedReadBackIsNoKeyring(t *testing
 	assert.False(t, ok, "no reference is written")
 }
 
+func TestMacIdentityStore_ReadBackTimeoutWithStuckKeychainNamesTheItemToDelete(t *testing.T) {
+	plain := oskeystoretest.NewFake()
+	s, protected := macStore(t, plain)
+	protected.FailNext("get", context.DeadlineExceeded)
+	protected.FailNext("delete", oskeystore.ErrBusy)
+	v := VaultIdentity{Path: t.TempDir() + "/identity", Store: s}
+
+	err := v.Provision(false)
+	require.ErrorIs(t, err, ErrNoOSKeyring)
+	require.ErrorIs(t, err, ErrIdentityLeft)
+	assert.ErrorContains(t, err, "no answer to the keychain within 1m0s")
+	assert.ErrorContains(t, err, "still waiting on a dialog")
+	held, lerr := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
+	require.NoError(t, lerr)
+	require.Len(t, held, 1, "the busy keychain kept the item")
+	assert.ErrorContains(t, err, "delete the item \""+oskeystore.ItemLabel(oskeystore.ServiceProtectedVaultIdentity, held[0])+"\" (service "+
+		oskeystore.ServiceProtectedVaultIdentity+", account "+held[0]+") from the login keychain in Keychain Access")
+	ok, _ := regularFileExists(v.RefPath())
+	assert.False(t, ok, "no reference is written")
+}
+
+func TestMacIdentityStore_ReadBackTimeoutRemovesTheItemWhenTheKeychainAllows(t *testing.T) {
+	plain := oskeystoretest.NewFake()
+	s, protected := macStore(t, plain)
+	protected.FailNext("get", context.DeadlineExceeded)
+	v := VaultIdentity{Path: t.TempDir() + "/identity", Store: s}
+
+	err := v.Provision(false)
+	require.ErrorIs(t, err, ErrNoOSKeyring)
+	assert.NotErrorIs(t, err, ErrIdentityLeft)
+	held, lerr := protected.List(bg, oskeystore.ServiceProtectedVaultIdentity)
+	require.NoError(t, lerr)
+	assert.Empty(t, held)
+}
+
+func TestSecretServiceIdentityStore_LeftoverAdviceNamesTheKeyringItem(t *testing.T) {
+	s := secretServiceStore(t, oskeystoretest.NewFake())
+	a, ok := s.(leftoverAdvisor)
+	require.True(t, ok)
+	assert.Equal(t, "delete the item \"Keylatch: vault identity vault-01\" (service "+oskeystore.ServiceVaultIdentity+
+		", account vault-01) from your keyring, for example in Seahorse or KWalletManager", a.LeftoverAdvice("vault-01"))
+}
+
 func TestMacIdentityStore_ProvisionThenLoadReadsThroughTheCache(t *testing.T) {
 	plain := oskeystoretest.NewFake()
 	s, protected := macStore(t, plain)

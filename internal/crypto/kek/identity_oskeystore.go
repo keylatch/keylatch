@@ -327,6 +327,9 @@ func (s *osIdentityStore) requireProtected(ctx context.Context, account string) 
 // loadError explains a denied read. The item existing means the password was refused or cannot be
 // asked; the item missing means the older copy could not be read, and it is still in place.
 func (s *osIdentityStore) loadError(ctx context.Context, account string, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s: %w: no answer to the keychain within %s", s.name, err, identityStoreTimeout)
+	}
 	if !s.prompting || !errors.Is(err, oskeystore.ErrDenied) {
 		return fmt.Errorf("%s: %w", s.name, err)
 	}
@@ -335,6 +338,15 @@ func (s *osIdentityStore) loadError(ctx context.Context, account string, err err
 		msg = msgNotYetProtected
 	}
 	return fmt.Errorf("%s: %w: %s", s.name, err, msg)
+}
+
+// LeftoverAdvice says how to remove the item of account by hand, naming it as the keychain shows it.
+func (s *osIdentityStore) LeftoverAdvice(account string) string {
+	item := fmt.Sprintf("%q (service %s, account %s)", oskeystore.ItemLabel(s.service, account), s.service, account)
+	if s.prompting {
+		return "delete the item " + item + " from the login keychain in Keychain Access"
+	}
+	return "delete the item " + item + " from your keyring, for example in Seahorse or KWalletManager"
 }
 
 func (s *osIdentityStore) Store(account string, identity []byte) error {
