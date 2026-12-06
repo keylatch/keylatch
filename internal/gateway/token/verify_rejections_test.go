@@ -76,7 +76,7 @@ func TestMint_RejectsBadKeyLength(t *testing.T) {
 }
 
 func TestMint_MaxUsesRequiresStorePath(t *testing.T) {
-	_, _, err := token.Mint(token.TokenSpec{SigningKey: testSigningKey(t), MaxUses: 1})
+	_, _, err := token.Mint(token.TokenSpec{Actor: "a", SigningKey: testSigningKey(t), MaxUses: 1})
 	if err == nil || !strings.Contains(err.Error(), "StorePath") {
 		t.Fatalf("want StorePath error, got %v", err)
 	}
@@ -115,6 +115,7 @@ func TestMint_PersistFailureReturnsSentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, err := token.Mint(token.TokenSpec{
+		Actor:      "a",
 		SigningKey: testSigningKey(t),
 		StorePath:  filepath.Join(blocker, "tokens.json"),
 	})
@@ -432,7 +433,7 @@ func TestStoreLock_DirectoryLockPathFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := testSigningKey(t)
-	_, _, err := token.Mint(token.TokenSpec{SigningKey: key, StorePath: storePath})
+	_, _, err := token.Mint(token.TokenSpec{Actor: "a", SigningKey: key, StorePath: storePath})
 	if !errors.Is(err, token.ErrTokenPersistFailed) {
 		t.Fatalf("want ErrTokenPersistFailed, got %v", err)
 	}

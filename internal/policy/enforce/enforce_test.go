@@ -173,6 +173,25 @@ func TestEmptyCallerCountsAsHost(t *testing.T) {
 	}
 }
 
+func TestCredentialActorIsNeverInferred(t *testing.T) {
+	f := newFixture(t)
+	f.writeRules(t, `{"schema_version": 1, "mode": "enforcing", "default_deny": false, "rules": []}`)
+	t.Setenv("KEYLATCH_ACTOR", "inferred")
+	req := Request{Connection: "openrouter", Caller: callerkind.Human}
+	if !f.e.Decide(context.Background(), req).Allow {
+		t.Fatal("setup: an empty actor should be inferred for a local request")
+	}
+	req.ActorFromCredential = true
+	d := f.e.Decide(context.Background(), req)
+	if d.Allow || !strings.Contains(d.Reason, "no actor") {
+		t.Fatalf("an empty credential actor was not denied: %+v", d)
+	}
+	req.Actor = "named"
+	if !f.e.Decide(context.Background(), req).Allow {
+		t.Fatal("a named credential actor was denied")
+	}
+}
+
 func TestGrantNeedsPresenceToOverride(t *testing.T) {
 	f := newFixture(t)
 	f.writeDocs(t, `{"schema_version": 2, "connection": "stripe", "callers": {"agent": "deny"}}`)

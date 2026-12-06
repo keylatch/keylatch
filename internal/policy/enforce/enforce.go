@@ -46,6 +46,10 @@ type Request struct {
 	Caller callerkind.Kind
 	// Actor is the rule-file actor; empty infers it from the environment.
 	Actor string
+	// ActorFromCredential is set when Actor comes from a signed credential
+	// (a gateway token): an empty Actor is then denied, never inferred from
+	// this process's environment.
+	ActorFromCredential bool
 	// Command and CWD describe a run; empty for gateway requests.
 	Command []string
 	CWD     string
@@ -178,6 +182,9 @@ func NoPolicyReason(connection string) string {
 func (e *Enforcer) Decide(ctx context.Context, req Request) Decision {
 	if e.allowAll {
 		return Decision{Allow: true, Source: "none"}
+	}
+	if req.ActorFromCredential && req.Actor == "" {
+		return Decision{Reason: "the credential names no actor", SafeFix: "mint a new token with an actor name", Source: "rules"}
 	}
 	if req.Action == "" {
 		req.Action = DefaultAction
