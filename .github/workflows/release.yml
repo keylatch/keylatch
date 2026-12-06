@@ -62,6 +62,7 @@ jobs:
           bash release-checks/reproduce-and-compare.sh --self-test
           bash release-checks/e2e-devtools-unshipped.sh
           bash release-checks/e2e-build-tag-unshipped.sh
+          bash release-checks/testhooks-build-tag-unshipped.sh
       - name: audit report gate
         run: bash release-checks/check-audit.sh
 
@@ -235,6 +236,9 @@ jobs:
       # Nor if one was built with the end-to-end test tag.
       - name: refuse end-to-end test builds
         run: bash release-checks/e2e-build-tag-unshipped.sh --dist dist
+      # Nor if one was built with the unit-test hooks tag.
+      - name: refuse unit-test hook builds
+        run: bash release-checks/testhooks-build-tag-unshipped.sh --dist dist
       - name: compute artifact hashes for SLSA provenance
         id: compute-hashes
         run: |

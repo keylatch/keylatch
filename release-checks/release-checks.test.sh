@@ -1018,6 +1018,52 @@ expect fail "a binary with the switch name in it" etag_check --dist "$etag/marke
 expect fail "a directory with no binary" etag_check --dist "$etag/none"
 expect fail "a binary go cannot read" etag_check --dist "$etag/notgo"
 expect pass "the repository is clean of the tag" bash "$here/e2e-build-tag-unshipped.sh"
+# testhooks-build-tag-unshipped
+thook="$work/thook"
+thook_fixture() {
+  rm -rf "$thook"
+  mkdir -p "$thook/.github/workflows" "$thook/.github/actions/go-test" "$thook/scripts"
+  printf 'run: go test -short -tags keylatch_testhooks ./...\n' >"$thook/.github/actions/go-test/action.yml"
+  printf 'run: go test -tags keylatch_testhooks ./...\n' >"$thook/.github/workflows/ci.yml"
+  printf 'run: goreleaser release\n' >"$thook/.github/workflows/release.yml"
+  printf 'run: go build ./cmd/keylatch\n' >"$thook/.github/workflows/desktop-installers.yml"
+  printf 'builds:\n  - tags: [osusergo]\n' >"$thook/.goreleaser.yml"
+  printf 'go build -o keylatchd ./cmd/keylatchd\n' >"$thook/scripts/build-desktop-sidecar.sh"
+  printf '.PHONY: build test coverage\n\nbuild:\n\tgo build ./...\n\ntest:\n\tgo test -tags keylatch_testhooks ./...\n\ncoverage:\n\tgo test -tags keylatch_testhooks -coverprofile=c.out ./...\n\ntest-core:\n\tgo test -tags keylatch_testhooks ./internal/...\n' >"$thook/Makefile"
+}
+thook_check() { bash "$here/testhooks-build-tag-unshipped.sh" "$thook" "$@"; }
+thook_fixture
+expect pass "the testhooks tag only in test builds" thook_check
+printf 'run: go build -tags keylatch_testhooks ./cmd/keylatchd\n' >>"$thook/.github/workflows/release.yml"
+expect fail "a release build with the testhooks tag" thook_check
+thook_fixture
+printf 'run: go build -tags "osusergo,keylatch_testhooks" ./cmd/keylatch\n' >"$thook/.github/workflows/desktop-installers.yml"
+expect fail "an installer build with the testhooks tag" thook_check
+thook_fixture
+printf 'builds:\n  - tags: [osusergo, keylatch_testhooks]\n' >"$thook/.goreleaser.yml"
+expect fail "goreleaser with the testhooks tag" thook_check
+thook_fixture
+printf 'go build -tags keylatch_testhooks -o keylatchd ./cmd/keylatchd\n' >"$thook/scripts/build-desktop-sidecar.sh"
+expect fail "the sidecar build with the testhooks tag" thook_check
+thook_fixture
+printf '\nrelease:\n\tgo build -tags keylatch_testhooks ./cmd/keylatch\n' >>"$thook/Makefile"
+expect fail "a Makefile release target with the testhooks tag" thook_check
+thook_fixture
+sed -i 's|^\tgo build ./...$|\tgo build -tags keylatch_testhooks ./...|' "$thook/Makefile"
+expect fail "the Makefile build target with the testhooks tag" thook_check
+thook_fixture
+printf 'GOFLAGS := -tags=keylatch_testhooks\n' | cat - "$thook/Makefile" >"$thook/Makefile.new" && mv "$thook/Makefile.new" "$thook/Makefile"
+expect fail "a Makefile variable with the testhooks tag" thook_check
+thook_fixture
+printf 'run: go build -tags keylatch_testhooks_extra ./cmd/keylatch\n' >>"$thook/.github/workflows/release.yml"
+expect pass "a longer name is another tag" thook_check
+mkdir -p "$thook/dist/clean/x_linux_amd64_v1" "$thook/dist/tagged/x_linux_amd64_v1" "$thook/dist/none"
+printf 'package main\n\nimport "fmt"\n\nfunc main() { fmt.Println("plain") }\n' >"$mod/main.go"
+(cd "$mod" && GOFLAGS= go build -o "$thook/dist/clean/x_linux_amd64_v1/keylatchd" . && GOFLAGS= go build -tags keylatch_testhooks -o "$thook/dist/tagged/x_linux_amd64_v1/keylatch" .)
+expect pass "binaries built without the testhooks tag" thook_check --dist "$thook/dist/clean"
+expect fail "a binary built with the testhooks tag" thook_check --dist "$thook/dist/tagged"
+expect fail "a directory with no binary for the testhooks check" thook_check --dist "$thook/dist/none"
+expect pass "the repository is clean of the testhooks tag" bash "$here/testhooks-build-tag-unshipped.sh"
 
 echo "release checks: $passed passed, $failed failed"
 ((failed == 0))

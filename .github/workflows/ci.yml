@@ -225,6 +225,9 @@ jobs:
       # The end-to-end test build tag, which can turn off the keychain protections, stays in the test workflows.
       - name: e2e build tag not shipped
         run: bash release-checks/e2e-build-tag-unshipped.sh
+      # The unit-test hooks tag, which lets a test replace how the vault identity is read, stays in the test builds.
+      - name: testhooks build tag not shipped
+        run: bash release-checks/testhooks-build-tag-unshipped.sh
       - name: go mod tidy drift
         if: needs.changes.outputs.go == 'true'
         run: |
