@@ -42,12 +42,12 @@ func (e *UnsupportedError) Error() string {
 // MigrationDoc is the page that explains how to move off a backend; optIn says
 // whether the manifest lets the operator keep it through AllowUnsupportedEnv.
 func MigrationDoc(_ string, optIn bool) string {
-	const doc = "docs/backends/moving-off-file.md"
+	const doc = "docs/vaults/index.md"
 	switch {
 	case !optIn:
-		return doc + "#backends-that-cannot-be-enabled"
+		return doc + "#switching-vaults"
 	}
-	return doc + "#backends-that-are-not-in-this-release"
+	return doc + "#not-in-this-release"
 }
 
 // OptInEnvValue is the opt-in list of this process reduced to the backends the

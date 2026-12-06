@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/keylatch/keylatch/internal/llmcontext"
@@ -79,8 +78,7 @@ Needs a human at a terminal.`,
 	cmd.RunE = func(c *cobra.Command, _ []string) error {
 		if llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 			fmt.Fprintln(c.ErrOrStderr(), "[keylatch] Blocked: config keys rotate is not permitted in LLM sessions: it replaces the keys that protect the vault")
-			os.Exit(exitcode.SecurityBlock)
-			return nil
+			return reported(exitcode.SecurityBlock, nil)
 		}
 		to, _ := c.Flags().GetString("to")
 		switch {

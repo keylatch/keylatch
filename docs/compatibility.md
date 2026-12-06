@@ -54,7 +54,7 @@ keylatchd is 0.1.2 and this CLI is 0.2.0: restart keylatchd so it runs the same 
 
 When keylatchd runs as a service, restart the service instead. If keylatchd is newer than the CLI, upgrade the CLI.
 
-A CLI from before versions were sent, such as 0.9.x, sends no version at all. A released broker or keylatchd refuses it and says to upgrade keylatch:
+A CLI that predates the version exchange sends no version at all. A released broker or keylatchd refuses it and says to upgrade keylatch:
 
 ```text
 the system broker is 0.1.2 and this CLI is older and does not report its version: upgrade keylatch so the CLI matches it

@@ -59,7 +59,8 @@ func (s *preflightSpy) List(ctx context.Context, prefix string) ([]backend.Entry
 }
 
 // TestRunPreflightChild is not a real test: it runs `keylatch run` in a child
-// test binary with the file backend wrapped by a spy, because run calls os.Exit.
+// test binary with the file backend wrapped by a spy, so its exit code and
+// stderr can be observed as main reports them.
 func TestRunPreflightChild(t *testing.T) {
 	raw := os.Getenv(preflightChildEnv)
 	if raw == "" {
@@ -87,10 +88,11 @@ func TestRunPreflightChild(t *testing.T) {
 	backend.Default = spied
 
 	root := NewRootCommand()
-	root.SetArgs(strings.Split(raw, "\x1f"))
-	_ = root.ExecuteContext(context.Background())
+	args := strings.Split(raw, "\x1f")
+	root.SetArgs(args)
+	err = root.ExecuteContext(context.Background())
 	_ = log.Close()
-	os.Exit(0)
+	os.Exit(ReportError(root, args, err, os.Stderr))
 }
 
 func preflightRun(t *testing.T, args ...string) (int, string, []string) {

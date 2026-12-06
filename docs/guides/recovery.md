@@ -5,7 +5,7 @@ description: What to do when the broker's device root is lost or you move to a n
 
 # Recover the system broker
 
-The system broker wraps every key under a **device root**: a sealed credential that only the broker can open (`/etc/keylatch/root.cred` on Linux, a file in `/var/db/keylatch` on macOS, a file sealed by a CNG key on Windows). Without the device root the broker's keys, and every secret stored under them, cannot be opened. This guide covers what to do when the root is gone, and what is lost with it. For the install itself see [the Linux broker](broker-linux.md) and [the macOS and Windows broker](broker-macos-windows.md).
+The system broker wraps every key under a **device root**: a sealed credential that only the broker can open (`/etc/keylatch/root.cred` on Linux, a file in `/var/db/keylatch` on macOS, a file sealed by a CNG key on Windows). Without the device root the broker's keys, and every secret stored under them, cannot be opened. This guide covers what to do when the root is gone, and what is lost with it. For the install itself see [the system broker](broker.md).
 
 ## Which case you are in
 

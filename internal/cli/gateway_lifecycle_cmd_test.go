@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/keylatch/keylatch/internal/exitcode"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -197,6 +198,18 @@ func TestGatewayTokenCreate_Errors(t *testing.T) {
 	_, _, err = cbRun(t, "gateway", "token", "create", "x", "--ttl", "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "gateway token create:")
+}
+
+func TestGatewayTokenCreate_RejectsInvalidActor(t *testing.T) {
+	cbGatewayInit(t)
+	for _, actor := range []string{"", "Bad Actor", "line\nbreak"} {
+		_, _, err := cbRun(t, "gateway", "token", "create", actor)
+		require.Error(t, err, "actor %q", actor)
+		var ce *CLIError
+		require.ErrorAs(t, err, &ce)
+		assert.Equal(t, exitcode.UserError, ce.Code)
+		assert.Contains(t, err.Error(), "actor name")
+	}
 }
 
 func TestGatewayTokenRevoke_UnknownID(t *testing.T) {

@@ -100,10 +100,8 @@ func (g *SSRFGate) verifyHost(host string) ([]net.IP, error) {
 
 // checkIP returns ErrSSRFTargetForbidden if ip falls in any deny range.
 func (g *SSRFGate) checkIP(ip net.IP) error {
-	for _, network := range g.denyRanges {
-		if network.Contains(ip) {
-			return fmt.Errorf("ssrf_gate: IP %s is in deny range %s: %w", ip, network, ErrSSRFTargetForbidden)
-		}
+	if network := registry.DenyRangeContaining(g.denyRanges, ip); network != nil {
+		return fmt.Errorf("ssrf_gate: IP %s is in deny range %s: %w", ip, network, ErrSSRFTargetForbidden)
 	}
 	return nil
 }

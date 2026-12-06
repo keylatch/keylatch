@@ -7,7 +7,7 @@ description: Start the keylatch gateway in a container against your Bitwarden or
 
 Your secrets stay in the vault you already use, such as 1Password or Bitwarden. In Docker the gateway runs in a container, and agents in other containers call it with a short-lived session token instead of a provider key.
 
-There is no system broker in this setup: the container is the boundary. The image runs the gateway and nothing else, the vault login comes from a secret file you mount, and the keylatch command line inside the container sets it up and issues tokens. What the gateway can do is described once, in the [docs home](../index.md).
+The system broker does not apply inside the container. The image runs the gateway and nothing else, the vault login comes from a secret file you mount, and the keylatch command line inside the container sets it up and issues tokens. What the gateway can do is described once, in the [docs home](../index.md).
 
 The steps are the same on both paths:
 
@@ -150,7 +150,7 @@ The check is `keylatch health`, written in exec form (`["/keylatch", "health"]`)
 - the config file and the keyring exist, are readable and the config loads, so a container that was not set up is unhealthy;
 - the gateway answers `GET /health` with a 2xx status at its listen address, within 3 seconds. The address is the one in the operator config, else `KEYLATCH_GATEWAY_LISTEN` (as in the recipe), else `127.0.0.1:7878`. It must be an IP address and port. Flags passed to `gateway up` are not seen by the check.
 
-The call comes from the container's own address. The gateway lets that exact request through even when `KEYLATCH_GATEWAY_ALLOW_SOURCE` leaves the address out, so a narrowed allowlist does not have to include it: only a `GET` or `HEAD` for `/health` whose caller address is the gateway's own address is let through. Every other request from that address is still checked against the allowlist and audited. This needs a release that has the exception; an older image refuses the check and shows as unhealthy. The image sets the timings: a check every 2 seconds while the container starts, every 10 seconds after that, and unhealthy after three failures in a row. To see what the check prints and what the gateway is doing:
+The call comes from the container's own address. The gateway lets that exact request through even when `KEYLATCH_GATEWAY_ALLOW_SOURCE` leaves the address out, so a narrowed allowlist does not have to include it: only a `GET` or `HEAD` for `/health` whose caller address is the gateway's own address is let through. Every other request from that address is still checked against the allowlist and audited. The image sets the timings: a check every 2 seconds while the container starts, every 10 seconds after that, and unhealthy after three failures in a row. To see what the check prints and what the gateway is doing:
 
 ```bash
 docker compose exec keylatch /keylatch health
@@ -240,7 +240,7 @@ Every problem below names the next command to run.
 | `health` prints `config: unreadable or invalid` | The config file exists but does not load | `docker compose logs keylatch`, then restore the state volume or run the setup command again |
 | `health` prints `the listen address is not valid` | `KEYLATCH_GATEWAY_LISTEN` is a wildcard, a host name or has no port | Set it to the container's own `ip:port`, then `docker compose up -d --wait` |
 | `health` prints `config: not present (not set up)` | The one-off setup did not run against this state volume | `docker compose run --rm keylatch setup --vault bitwarden --broker=no --yes` |
-| `health` prints `gateway: answered 403` (or another status) | The image is older than the release that lets the gateway's own `/health` check through a narrowed allowlist, or something else answers at the listen address | `docker compose pull && docker compose up -d --wait`, then `docker compose logs keylatch` |
+| `health` prints `gateway: answered 403` (or another status) | Something other than the gateway answers at the listen address, or the gateway refuses the request | `docker compose logs keylatch` |
 | `docker inspect` prints an error about `Health` | The image has no health check (a locally built image) | `docker image inspect --format '{{json .Config.Healthcheck}}' ghcr.io/keylatch/keylatch:$KEYLATCH_VERSION` |
 | `Address already in use` from `docker compose run` | The gateway already holds the fixed address | `docker compose exec -it keylatch /keylatch connection add openrouter`, then `docker compose restart keylatch` |
 | A connection you added is not served | The gateway reads its connections at start | `docker compose restart keylatch` |

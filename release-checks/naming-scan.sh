@@ -28,6 +28,7 @@ LABEL_PATTERNS=(
 EXCLUDED_PATHS=(
   ':!CHANGELOG.md'
   ':!docs/release-notes/'
+  ':!release-checks/audit/'
   ':!release-checks/naming-scan.sh'
   ':!scripts/ci/check-product-language.sh'
   ':!scripts/ci/product-language-allow.txt'

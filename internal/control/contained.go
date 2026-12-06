@@ -762,7 +762,12 @@ func (s *Server) containedRun(ctx context.Context, conn Conn, r *bufio.Reader, r
 			incomplete = true
 		}
 	case snapErr == nil:
-		findings, _ = matcher.ScanChanged(snapshot, redactor.ScanReport)
+		var scanErr error
+		findings, scanErr = matcher.ScanChanged(snapshot, redactor.ScanReport)
+		if scanErr != nil {
+			d.leakScan = "incomplete"
+			incomplete, snapErr = true, scanErr
+		}
 	}
 	if incomplete && len(findings) == 0 && waitErr == nil {
 		// What a run writes can make the scan fail to cover it, so a scan that did
@@ -836,12 +841,12 @@ func leadFindings(child contained.Child, plan redactor.LeadPlan, matcher *redact
 		return nil, scanIncomplete, errors.New("the sandbox reported no scan")
 	}
 	total := 0
-	broken := len(rep.Hits) > plan.MaxCandidates || len(rep.Unscanned) > redactor.MaxUnscanned
+	broken := len(rep.Hits) > plan.MaxCandidates || len(rep.Unscanned) > redactor.MaxUnscanned || len(rep.Unreadable) > redactor.MaxUnscanned
 	for _, h := range rep.Hits {
 		total += len(h.Data) + len(h.Path)
 		broken = broken || len(h.Data) > plan.Take
 	}
-	for _, p := range rep.Unscanned {
+	for _, p := range append(slices.Clone(rep.Unscanned), rep.Unreadable...) {
 		total += len(p)
 	}
 	if broken || total > plan.MaxBytes {
@@ -866,6 +871,8 @@ func leadFindings(child contained.Child, plan redactor.LeadPlan, matcher *redact
 	switch {
 	case rep.Unavailable != "":
 		return out, scanUnavailable, errors.New(rep.Unavailable)
+	case len(rep.Unreadable) > 0:
+		return out, scanIncomplete, fmt.Errorf("the scan could not read %s", strings.Join(rep.Unreadable, ", "))
 	case rep.Incomplete:
 		return out, scanIncomplete, errors.New("the scan stopped at its limits before looking at every file")
 	}

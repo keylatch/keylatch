@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/keylatch/keylatch/internal/agent"
@@ -37,7 +36,7 @@ func newAgentSetupCmd() *cobra.Command {
 			// Gate --force on !IsLLMSession().
 			if force && llmcontext.IsLLMSession(llmcontext.DefaultLookup) {
 				fmt.Fprintln(c.ErrOrStderr(), "[keylatch] Error: --force is not permitted inside an LLM session")
-				os.Exit(exitcode.SecurityBlock)
+				return reported(exitcode.SecurityBlock, nil)
 			}
 
 			preset, err := agent.Get(args[0])
@@ -46,7 +45,7 @@ func newAgentSetupCmd() *cobra.Command {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: agent %q not found.\n\n  %v\n\n", args[0], err)
 				fmt.Fprintf(c.ErrOrStderr(), "  Coding agents (keylatch setup agent): %s\n", strings.Join(installableIDs(), ", "))
 				fmt.Fprintln(c.ErrOrStderr(), "  Other agents (keylatch setup agent): openhands, openclaw, nanoclaw, hermes, n8n, dify, custom")
-				os.Exit(exitcode.UserError)
+				return reported(exitcode.UserError, err)
 			}
 
 			opts := agent.SetupOptions{
@@ -60,7 +59,7 @@ func newAgentSetupCmd() *cobra.Command {
 				d, err := preset.Diff(ctx, opts, store)
 				if err != nil {
 					fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-					os.Exit(exitcode.OperationFailed)
+					return reported(exitcode.OperationFailed, err)
 				}
 				if d.Content != "" {
 					fmt.Fprintln(c.OutOrStdout(), d.Content)
@@ -73,7 +72,7 @@ func newAgentSetupCmd() *cobra.Command {
 			receipt, err := preset.Setup(ctx, opts, store)
 			if err != nil {
 				fmt.Fprintf(c.ErrOrStderr(), "Error: %v\n", err)
-				os.Exit(exitcode.OperationFailed)
+				return reported(exitcode.OperationFailed, err)
 			}
 
 			for _, f := range receipt.FilesWritten {

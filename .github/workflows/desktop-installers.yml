@@ -104,6 +104,12 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 30
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
@@ -123,6 +129,12 @@ jobs:
     timeout-minutes: 90
     environment: ${{ inputs.signing-environment }}
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
@@ -130,6 +142,8 @@ jobs:
         with:
           version: ${{ inputs.version }}
           rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: no test feature is enabled by default
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: apple signing setup
         id: apple
         uses: ./.github/actions/apple-signing
@@ -151,7 +165,8 @@ jobs:
         env:
           SIDECAR_SIGNED: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) }}
           APPLE_TEAM_ID: ${{ steps.apple.outputs.sign == 'true' && (vars.RELEASE_MACOS_SIGNED == 'true' || inputs.stamp-team-when-signed) && vars.APPLE_TEAM_ID || '' }}
-        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "${{ inputs.version }}"
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/build-desktop-sidecar.sh universal-apple-darwin "$VERSION"
       - name: sign the bundled binaries with their identifiers
         if: steps.apple.outputs.sign == 'true'
         env:
@@ -431,6 +446,12 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
@@ -438,7 +459,11 @@ jobs:
         with:
           version: ${{ inputs.version }}
       - name: build the sidecar
-        run: bash scripts/build-desktop-sidecar.sh x86_64-pc-windows-msvc "${{ inputs.version }}"
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/build-desktop-sidecar.sh x86_64-pc-windows-msvc "$VERSION"
+      - name: no test feature is enabled by default
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: windows signing setup
         id: win
         uses: ./.github/actions/windows-signing
@@ -473,6 +498,8 @@ jobs:
           [[ -n "${KEYLATCH_TAURI_CONFIG:-}" ]] && args+=(--config "$KEYLATCH_TAURI_CONFIG")
           cd src-tauri
           cargo tauri build "${args[@]}"
+      - name: the app carries no debugging port
+        run: bash release-checks/e2e-devtools-unshipped.sh --binary src-tauri/target/release/keylatch-app.exe
       - name: check the bundled command line tool
         env:
           VERSION: ${{ inputs.version }}
@@ -522,6 +549,12 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
@@ -533,8 +566,12 @@ jobs:
       - uses: ./.github/actions/desktop-setup
         with:
           version: ${{ inputs.version }}
+      - name: no test feature is enabled by default
+        run: bash release-checks/e2e-devtools-unshipped.sh
       - name: build the sidecar
-        run: bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu "${{ inputs.version }}"
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/build-desktop-sidecar.sh x86_64-unknown-linux-gnu "$VERSION"
       - name: build the AppImage, .deb and .rpm
         # No OS signature on Linux: the cosign signature and SLSA provenance
         # that release.yml adds are the integrity check. The packages are named
@@ -590,6 +627,12 @@ jobs:
       contents: read
       id-token: write # keyless OIDC signing via Fulcio
     steps:
+      - name: reject a malformed version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] \
+            || { echo "::error::the version is not vX.Y.Z or vX.Y.Z-(alpha|beta|rc).N"; exit 1; }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: desktop-installers-*

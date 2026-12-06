@@ -47,9 +47,6 @@ import (
 // unhealthy instead of as a timed-out check.
 const healthProbeTimeout = 3 * time.Second
 
-// healthExit ends the process with the check's status; tests replace it.
-var healthExit = os.Exit
-
 // defaultGatewayPort is the port `gateway up` listens on without a configured
 // listen address.
 const defaultGatewayPort = 7878
@@ -208,7 +205,7 @@ must invoke the binary directly:
 				fmt.Fprintln(out, l)
 			}
 			if !res.Healthy {
-				healthExit(1)
+				return &CLIError{Class: "Unhealthy", Code: 1, Quiet: true}
 			}
 			return nil
 		},

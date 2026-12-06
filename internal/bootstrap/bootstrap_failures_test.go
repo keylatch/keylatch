@@ -94,7 +94,7 @@ func TestRun_KeychainRefusesTheLegacyDatabase(t *testing.T) {
 
 	_, err := bootstrap.Run(context.Background(), bootstrap.Options{IdentityStore: testutil.NewMemoryIdentityStore(), Backend: "keychain", Env: mxEnv(dir, nil)})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "moving-off-file.md#legacy-macos-keychain-database")
+	assert.Contains(t, err.Error(), "vaults/os-keychain.md#legacy-macos-keychain-database")
 }
 
 func TestRun_DryRunTouchesNothing(t *testing.T) {

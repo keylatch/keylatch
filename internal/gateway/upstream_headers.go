@@ -41,13 +41,15 @@ var credentialHeaderWords = []string{"key", "token", "auth", "secret", "cookie",
 // forward_headers. A name that looks like a credential is never passed.
 func forwardHeader(name string, declared []string) bool {
 	lower := strings.ToLower(name)
+	// The built-in names are vetted one by one; Idempotency-Key holds a retry
+	// key, not a credential, although its name contains "key".
+	if forwardedHeaders[lower] {
+		return true
+	}
 	for _, w := range credentialHeaderWords {
 		if strings.Contains(lower, w) {
 			return false
 		}
-	}
-	if forwardedHeaders[lower] {
-		return true
 	}
 	for _, d := range declared {
 		if strings.EqualFold(d, lower) {

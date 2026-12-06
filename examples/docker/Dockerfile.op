@@ -1,6 +1,6 @@
 # Adds the 1Password CLI to the keylatch image: two lines, FROM and COPY.
 # `op` is a static binary, copied from 1Password's official image.
-# Pin both tags in your own copy (see docs/docker.md, "Tags and upgrades").
+# Pin both tags in your own copy (see docs/guides/docker.md, "Tags and upgrades").
 ARG KEYLATCH_IMAGE=ghcr.io/keylatch/keylatch:latest
 FROM ${KEYLATCH_IMAGE}
 COPY --from=docker.io/1password/op:2 /usr/local/bin/op /usr/local/bin/op

@@ -1676,3 +1676,45 @@ func TestContainedRunConfirmsOnlyWhereTheValueStartsAndTheTagFits(t *testing.T) 
 		})
 	}
 }
+
+// A run that makes part of the project unreadable cannot hide what it wrote
+// there: the scan that could not look is a refused run, under the broker and
+// without it.
+func TestContainedRunRefusesWhenTheRunMadeTheProjectUnreadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	lock := func(_ contained.Spec, project string) {
+		locked := filepath.Join(project, "a-locked")
+		_ = os.Mkdir(locked, 0o700)
+		_ = os.Chmod(locked, 0)
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	}
+	for name, callerPaths := range map[string]bool{"under the broker": true, "in the user's own daemon": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newContainedWorld(t)
+			w.srv.cfg.Contained.CallerPaths = callerPaths
+			project := t.TempDir()
+			w.launcher.script = func(spec contained.Spec, c *fakeChild) {
+				var before *redactor.Snapshot
+				if spec.Scan != nil {
+					before, _ = redactor.TakeSnapshot(spec.Project)
+				}
+				lock(spec, spec.Project)
+				if spec.Scan != nil {
+					rep := redactor.LeadScan(*spec.Scan, before)
+					c.scan = &rep
+				}
+				c.finish(0)
+			}
+			res := w.runRaw(w.scanRequest(project), nil)
+			assert.False(t, res.final.OK)
+			assert.Equal(t, exitcode.PolicyDeny, res.final.ExitCode)
+			assert.Contains(t, res.final.Error, "could not all be scanned for the credential")
+			exited := w.events(audit.ActionRunExited)
+			require.Len(t, exited, 1)
+			assert.Equal(t, "incomplete", exited[0].Extra["leak_scan"])
+			assert.Equal(t, "scan_incomplete", exited[0].Extra["reason"])
+		})
+	}
+}

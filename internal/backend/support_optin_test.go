@@ -15,13 +15,13 @@ func TestUnsupportedError_MessageDependsOnOptIn(t *testing.T) {
 	if !strings.Contains(msg, "cannot be enabled") || strings.Contains(msg, AllowUnsupportedEnv) {
 		t.Errorf("a backend that cannot be enabled must not suggest the opt-in: %s", msg)
 	}
-	if !strings.Contains(msg, "#backends-that-cannot-be-enabled") || !strings.Contains(msg, "bw, op") {
+	if !strings.Contains(msg, "#switching-vaults") || !strings.Contains(msg, "bw, op") {
 		t.Errorf("message must link the migration section and list the managers: %s", msg)
 	}
 
 	optable := &UnsupportedError{Name: "x", Status: manifest.Unavailable, Supported: []string{"bw", "op"}, OptIn: true}
 	msg = optable.Error()
-	if !strings.Contains(msg, AllowUnsupportedEnv+"=x") || !strings.Contains(msg, "#backends-that-are-not-in-this-release") {
+	if !strings.Contains(msg, AllowUnsupportedEnv+"=x") || !strings.Contains(msg, "#not-in-this-release") {
 		t.Errorf("an opt-in backend must say how to opt in and link its section: %s", msg)
 	}
 }
@@ -44,10 +44,10 @@ func TestUnsupportedError_IsMatchesSentinelsByOptIn(t *testing.T) {
 }
 
 func TestMigrationDoc_PicksTheSectionByOptIn(t *testing.T) {
-	if got := MigrationDoc("x", false); got != "docs/backends/moving-off-file.md#backends-that-cannot-be-enabled" {
+	if got := MigrationDoc("x", false); got != "docs/vaults/index.md#switching-vaults" {
 		t.Errorf("MigrationDoc(false) = %s", got)
 	}
-	if got := MigrationDoc("x", true); got != "docs/backends/moving-off-file.md#backends-that-are-not-in-this-release" {
+	if got := MigrationDoc("x", true); got != "docs/vaults/index.md#not-in-this-release" {
 		t.Errorf("MigrationDoc(true) = %s", got)
 	}
 }

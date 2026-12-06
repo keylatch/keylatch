@@ -2,8 +2,10 @@
 
 > Architecture decision: [ADR-001-cosign-keyless-templates](decisions/ADR-001-cosign-keyless-templates.md)
 
-Provider template bundles (community JSON archives) are cosign-signed before publication
-and verified at runtime by the registry loader. They use **keyless OIDC signing**
+Provider template bundles are cosign-signed before publication, and the registry
+package contains a verifier for them. This release loads only the templates embedded
+in the binary: no command installs or loads a bundle at runtime, so the verifier
+describes the bundle format and is not reached by any command. Bundles use **keyless OIDC signing**
 by default, with keyed ECDSA-P256 signing available as an opt-in for environments
 that cannot use OIDC.
 

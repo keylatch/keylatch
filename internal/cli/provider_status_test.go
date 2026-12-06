@@ -39,12 +39,12 @@ func TestHelpTopicProvidersStatus(t *testing.T) {
 
 var catalogRow = regexp.MustCompile("^\\| .+ \\| `([^`]+)` \\| .+ \\| .+ \\| (live-proven|community) \\|$")
 
-// TestProviderCatalogStatus keeps docs/provider-template-catalog.md in step
+// TestProviderCatalogStatus keeps docs/providers/index.md in step
 // with the registry and with release-checks/live-proven.json: every registered
 // template has one row, and only the live-proven ones are not marked community.
 func TestProviderCatalogStatus(t *testing.T) {
 	registryTestSetup(t)
-	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "provider-template-catalog.md"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "docs", "providers", "index.md"))
 	require.NoError(t, err)
 
 	seen := map[string]string{}
