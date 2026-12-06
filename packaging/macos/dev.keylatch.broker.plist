@@ -46,6 +46,6 @@
     <integer>0</integer>
   </dict>
   <key>StandardErrorPath</key>
-  <string>/var/db/keylatch/broker.log</string>
+  <string>/var/log/keylatch-broker.log</string>
 </dict>
 </plist>

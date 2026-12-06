@@ -6,18 +6,14 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	macospkg "github.com/keylatch/keylatch/packaging/macos"
 )
 
 // chmodOwn stands for the system's ownership, which an unprivileged test cannot
@@ -887,7 +883,7 @@ func macLogInstaller(t *testing.T) *MacInstaller {
 	return in
 }
 
-func TestMacInstallMakesTheBrokerLogInVarLogAndNeverMovesTheOldOne(t *testing.T) {
+func TestMacInstallMakesTheBrokerLogInVarLogAndRemovesTheOldOne(t *testing.T) {
 	in := macLogInstaller(t)
 	var owned []string
 	in.SystemOwnFile = chmodOwn(&owned)
@@ -905,36 +901,8 @@ func TestMacInstallMakesTheBrokerLogInVarLogAndNeverMovesTheOldOne(t *testing.T)
 	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 	assert.Contains(t, owned, log, "given to the system through its descriptor")
 	assert.Empty(t, readFile(t, log), "nothing was moved into it")
-	assert.Equal(t, "old state log", readFile(t, filepath.Join(state, "broker.log")), "the property list still writes there, so the file is kept")
+	assert.NoFileExists(t, filepath.Join(state, "broker.log"), "the property list names the log in /var/log, so the old one goes")
 	assert.NoDirExists(t, filepath.Join(state, "run"))
-}
-
-// plistsWithNewLog is the packaged property lists with the broker's log moved to /var/log.
-func plistsWithNewLog(t *testing.T) fs.FS {
-	t.Helper()
-	out := fstest.MapFS{}
-	entries, err := fs.ReadDir(macospkg.Files, ".")
-	require.NoError(t, err)
-	for _, e := range entries {
-		body, err := fs.ReadFile(macospkg.Files, e.Name())
-		require.NoError(t, err)
-		if e.Name() == MacBrokerLabel+".plist" {
-			body = bytes.ReplaceAll(body, []byte("/var/db/keylatch/broker.log"), []byte("/"+macBrokerLog))
-		}
-		out[e.Name()] = &fstest.MapFile{Data: body}
-	}
-	return out
-}
-
-func TestMacInstallRemovesTheOldLogOnceThePropertyListNamesTheNewOne(t *testing.T) {
-	in := macLogInstaller(t)
-	in.Files = plistsWithNewLog(t)
-	state := filepath.Join(in.Root, macStateDir)
-	require.NoError(t, os.MkdirAll(state, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(state, "broker.log"), []byte("old state log"), 0o644))
-	_, err := in.Install(context.Background())
-	require.NoError(t, err)
-	assert.NoFileExists(t, filepath.Join(state, "broker.log"))
 }
 
 func TestMacInstallRefusesADirectoryAtTheOldLog(t *testing.T) {

@@ -263,24 +263,10 @@ func (in *MacInstaller) leaveOldRunDir(state string) error {
 	if info.IsDir() {
 		return fmt.Errorf("%s is a directory: remove it, then run the install again", oldLog)
 	}
-	// The property list may still write its log there: a plain file with one name
-	// is then the log in use, and stays. Anything else at that name (a link, a
-	// pipe, a second name for a file of root's) is removed, and so is the file
-	// once the list names the log in /var/log.
-	if checkEntry(oldLog, false, nil) == nil && !in.plistUsesNewLog() {
-		return nil
-	}
 	if err := os.Remove(oldLog); err != nil {
 		return fmt.Errorf("remove %s: %w", oldLog, err)
 	}
 	return nil
-}
-
-// plistUsesNewLog reports that the broker's property list names the log in
-// /var/log, so nothing writes the old one in the state directory any more.
-func (in *MacInstaller) plistUsesNewLog() bool {
-	body, err := fs.ReadFile(in.Files, MacBrokerLabel+".plist")
-	return err == nil && bytes.Contains(body, []byte("/"+macBrokerLog))
 }
 
 // accountOwners is the owners the installer accepts for what it finds in the

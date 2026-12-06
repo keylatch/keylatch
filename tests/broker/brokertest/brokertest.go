@@ -419,7 +419,7 @@ func LogServiceState(t *testing.T) {
 			{"launchctl", "print", "system/dev.keylatch.sandbox"},
 			{"tail", "-n", "100", "/var/log/keylatch-sandbox.log"},
 			{"ls", "-la", "/var/db/keylatch", "/var/run/dev.keylatch.broker.sock"},
-			{"tail", "-n", "100", "/var/db/keylatch/broker.log"},
+			{"tail", "-n", "100", "/var/log/keylatch-broker.log"},
 		}
 	case "windows":
 		cmds = [][]string{

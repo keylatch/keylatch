@@ -501,12 +501,12 @@ func TestMacBrokerPlistHasLaunchdMakeTheSocket(t *testing.T) {
 	for _, want := range []string{
 		"<key>Sockets</key>", "<key>Listeners</key>",
 		"<string>" + macBrokerSocket + "</string>", "<key>SockPathMode</key>\n      <integer>438</integer>",
-		"<string>/var/db/keylatch/broker.log</string>",
+		"<key>StandardErrorPath</key>\n  <string>/" + macBrokerLog + "</string>",
 	} {
 		assert.Contains(t, strings.ReplaceAll(list, "\r\n", "\n"), want)
 	}
 	assert.NotContains(t, list, "--socket", "the daemon takes the socket launchd made")
-	assert.NotContains(t, list, "/var/db/keylatch/run", "no directory of the broker's account holds the socket or the log")
+	assert.NotContains(t, list, "/var/db/keylatch/", "no directory of the broker's account holds the socket or the log")
 }
 
 // A broker loaded from a property list that has changed is loaded again: launchd
