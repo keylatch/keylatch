@@ -3,6 +3,7 @@ package brokerd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -50,10 +51,14 @@ func (r *scriptRunner) Run(_ context.Context, stdin []byte, name string, args ..
 		delete(r.unloaded, strings.TrimSuffix(filepath.Base(rest), ".plist"))
 	}
 	if label, ok := strings.CutPrefix(line, "launchctl print system/"); ok && r.unloaded[label] {
-		return nil, errScript
+		return nil, fmt.Errorf("%w: %w", errScript, errLaunchdNotLoaded)
 	}
 	for prefix, err := range r.fail {
 		if strings.HasPrefix(line, prefix) {
+			if strings.HasPrefix(line, "launchctl print") && !errors.Is(err, errLaunchdNotLoaded) {
+				// launchctl print fails this way for a job it does not have.
+				err = fmt.Errorf("%w: %w", err, errLaunchdNotLoaded)
+			}
 			return []byte(r.out[prefix]), err
 		}
 	}

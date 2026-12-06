@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -968,7 +969,7 @@ func TestMacInstallStopsTheRunningBrokerBeforeItTouchesTheState(t *testing.T) {
 		case strings.HasPrefix(line, "launchctl bootout system/dev.keylatch.broker"):
 			loaded = false
 		case line == "launchctl print system/dev.keylatch.broker" && !loaded:
-			return errScript
+			return fmt.Errorf("%w: %w", errScript, errLaunchdNotLoaded)
 		}
 		return nil
 	}}
@@ -1046,4 +1047,64 @@ func TestMacInstallRefusesProgramsRootDoesNotOwnWhateverPutThemThere(t *testing.
 	in.Closed = notRoots("keylatchd")
 	_, err := in.Install(context.Background())
 	require.Error(t, err)
+}
+
+// failedInstall runs an install of an installed broker whose presence right cannot be
+// defined, which is after the broker was stopped.
+func failedInstall(t *testing.T, bootstrapFails bool) (*scriptRunner, error) {
+	t.Helper()
+	fastUnload(t)
+	run := &scriptRunner{
+		fail: map[string]error{"dscl . -read /Users/_keylatch": errScript},
+		out:  map[string]string{"dscl . -list /Users UniqueID": "root 0\n", "dscl . -list /Groups PrimaryGroupID": "wheel 0\n"},
+	}
+	in := macInstaller(t, run, &fakeStore{})
+	_, err := in.Install(context.Background())
+	require.NoError(t, err)
+	run.calls = nil
+	run.fail["security authorizationdb write"] = errors.New("authorization database is locked")
+	if bootstrapFails {
+		run.fail["launchctl bootstrap system "+filepath.Join(in.Root, macDaemonPlist)] = errors.New("bootstrap failed")
+	}
+	_, err = in.Install(context.Background())
+	return run, err
+}
+
+func TestAFailedInstallStartsTheBrokerItStoppedAgain(t *testing.T) {
+	run, err := failedInstall(t, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "running again")
+	assert.Contains(t, err.Error(), "authorization database is locked", "the cause is kept")
+	assert.Contains(t, err.Error(), "defining the presence right", "and the step")
+	assert.True(t, indexOf(run.calls, "launchctl bootout system/dev.keylatch.broker") >= 0)
+	assert.True(t, run.count("launchctl bootstrap system ") >= 1, "the job was loaded again: %v", run.calls)
+}
+
+func TestAFailedInstallSaysPlainlyThatTheBrokerIsStoppedWhenItCannotBeLoadedAgain(t *testing.T) {
+	_, err := failedInstall(t, true)
+	require.Error(t, err)
+	for _, want := range []string{"the broker is stopped", "defining the presence right", "authorization database is locked", "bootstrap failed", "keylatch setup broker"} {
+		assert.Contains(t, err.Error(), want)
+	}
+}
+
+func TestInstallFailsOnALaunchctlErrorThatIsNotJobNotLoaded(t *testing.T) {
+	run := &scriptRunner{
+		fail: map[string]error{"dscl . -read /Users/_keylatch": errScript, "launchctl print": errors.New("launchctl: Operation not permitted")},
+		out:  map[string]string{"dscl . -list /Users UniqueID": "root 0\n", "dscl . -list /Groups PrimaryGroupID": "wheel 0\n"},
+	}
+	in := macInstaller(t, run, &fakeStore{})
+	run.fail["launchctl print"] = errors.New("Operation not permitted")
+	// The scripted print error is turned into "not loaded" by the fake; use a runner
+	// that reports a real failure instead.
+	in.Run = &hookRunner{inner: run, before: func(line string) error {
+		if strings.HasPrefix(line, "launchctl print") {
+			return errors.New("Operation not permitted")
+		}
+		return nil
+	}}
+	_, err := in.Install(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Operation not permitted")
+	assert.False(t, run.called("dscl . -create"), "nothing was changed")
 }

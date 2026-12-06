@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -104,8 +105,7 @@ func (in *MacInstaller) path(rel string) string { return filepath.Join(in.Root, 
 // Install runs the installation. It is safe to run again. Presence needs no
 // helper in the user's session: it defines the dev.keylatch.presence right and
 // loads the root helper that evaluates it.
-func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
-	var res InstallResult
+func (in *MacInstaller) Install(ctx context.Context) (res InstallResult, err error) {
 	if in.Euid() != 0 {
 		return res, ErrNotRoot
 	}
@@ -113,6 +113,15 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 		res.Commands = append(res.Commands, strings.Join(append([]string{name}, args...), " "))
 		return in.Run.Run(ctx, nil, name, args...)
 	}
+	// A broker that was stopped for the install is started again if the install
+	// fails, or the failure says plainly that it is stopped.
+	var stopped bool
+	step := "checking the programs"
+	defer func() {
+		if stopped && err != nil {
+			err = in.startAgain(ctx, step, err)
+		}
+	}()
 	if err := in.installPrograms(ctx); err != nil {
 		return res, err
 	}
@@ -137,14 +146,22 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	// installer while the broker runs. The running broker is stopped first, and
 	// nothing below follows a link or takes a file with another name: one found now
 	// stops the install.
-	if in.has(ctx, macLaunchctl, "print", "system/"+MacBrokerLabel) {
+	_, printErr := in.Run.Run(ctx, nil, macLaunchctl, "print", "system/"+MacBrokerLabel)
+	running, ferr := jobLoaded(printErr)
+	if ferr != nil {
+		return res, fmt.Errorf("ask launchd whether the broker is running: %w", ferr)
+	}
+	if running {
+		step = "stopping the running broker"
 		if _, err := run(macLaunchctl, "bootout", "system/"+MacBrokerLabel); err != nil {
 			return res, fmt.Errorf("stop the running broker before its state is changed: %w", err)
 		}
+		stopped = true
 		if err := waitUnloaded(ctx, in.Run, []string{MacBrokerLabel}); err != nil {
 			return res, fmt.Errorf("stop the running broker before its state is changed: %w", err)
 		}
 	}
+	step = "making the broker's account and state"
 	if err := in.refuseLinks(state); err != nil {
 		return res, err
 	}
@@ -185,6 +202,7 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 	if err := in.reassertRootFile(state); err != nil {
 		return res, err
 	}
+	step = "writing the property lists"
 	gid, err := in.brokerGID(run)
 	if err != nil {
 		return res, err
@@ -202,18 +220,22 @@ func (in *MacInstaller) Install(ctx context.Context) (InstallResult, error) {
 			return res, err
 		}
 	}
+	step = "defining the presence right"
 	if err := in.defineRight(ctx, &res); err != nil {
 		return res, err
 	}
+	step = "loading the helpers"
 	if err := in.loadAuthzHelper(run); err != nil {
 		return res, err
 	}
 	if err := in.loadSandboxHelper(run, slices.Contains(res.Written, macSandboxPlist)); err != nil {
 		return res, err
 	}
+	step = "loading the broker"
 	if err := in.loadBroker(run, slices.Contains(res.Written, macDaemonPlist)); err != nil {
 		return res, err
 	}
+	stopped = false
 	if _, err := run(macLaunchctl, "enable", "system/"+MacBrokerLabel); err != nil {
 		return res, fmt.Errorf("enable the LaunchDaemon: %w", err)
 	}
@@ -271,9 +293,13 @@ func (in *MacInstaller) ensureBrokerLog() error {
 // a property list that has since changed is loaded again, because launchd keeps
 // the sockets it read.
 func (in *MacInstaller) loadBroker(run func(string, ...string) ([]byte, error), rewritten bool) error {
-	_, err := run(macLaunchctl, "print", "system/"+MacBrokerLabel)
+	_, perr := run(macLaunchctl, "print", "system/"+MacBrokerLabel)
+	loaded, err := jobLoaded(perr)
+	if err != nil {
+		return fmt.Errorf("ask launchd about the LaunchDaemon: %w", err)
+	}
 	switch {
-	case err != nil:
+	case !loaded:
 	case rewritten:
 		if _, err := run(macLaunchctl, "bootout", "system/"+MacBrokerLabel); err != nil {
 			return fmt.Errorf("unload the LaunchDaemon: %w", err)
@@ -489,7 +515,12 @@ func (in *MacInstaller) defineRight(ctx context.Context, res *InstallResult) err
 // loadAuthzHelper registers the helper's launchd job, which owns the socket
 // and starts the helper when the daemon connects. It is never kept running.
 func (in *MacInstaller) loadAuthzHelper(run func(string, ...string) ([]byte, error)) error {
-	if _, err := run(macLaunchctl, "print", "system/"+MacAuthzLabel); err == nil {
+	_, perr := run(macLaunchctl, "print", "system/"+MacAuthzLabel)
+	loaded, err := jobLoaded(perr)
+	if err != nil {
+		return fmt.Errorf("ask launchd about the presence helper: %w", err)
+	}
+	if loaded {
 		return nil
 	}
 	if _, err := run(macLaunchctl, "bootstrap", "system", in.path(macAuthzPlist)); err != nil {
@@ -503,8 +534,11 @@ func (in *MacInstaller) loadAuthzHelper(run func(string, ...string) ([]byte, err
 // from a property list that has since changed is loaded again, because launchd
 // keeps the socket's owner and mode it read.
 func (in *MacInstaller) loadSandboxHelper(run func(string, ...string) ([]byte, error), rewritten bool) error {
-	_, err := run(macLaunchctl, "print", "system/"+MacSandboxLabel)
-	loaded := err == nil
+	_, perr := run(macLaunchctl, "print", "system/"+MacSandboxLabel)
+	loaded, err := jobLoaded(perr)
+	if err != nil {
+		return fmt.Errorf("ask launchd about the sandbox helper: %w", err)
+	}
 	if loaded && !rewritten {
 		return nil
 	}
@@ -551,4 +585,42 @@ func (in *MacInstaller) ownPath(path string, dir bool) error {
 		return fmt.Errorf("give %s to %s: %w", path, MacAccount, err)
 	}
 	return nil
+}
+
+// errLaunchdNotLoaded is what a runner reports for a job launchd does not have;
+// the real launchctl exits with 113 for it.
+var errLaunchdNotLoaded = errors.New("could not find service")
+
+// launchdNotLoadedExit is launchctl print's exit status for a job that is not loaded.
+const launchdNotLoadedExit = 113
+
+// jobLoaded reads the result of `launchctl print` for a job: loaded when it
+// succeeded, not loaded when launchd says it does not have the job, and an error
+// for any other failure, which says nothing about the job.
+func jobLoaded(err error) (bool, error) {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, errLaunchdNotLoaded), errors.As(err, &exit) && exit.ExitCode() == launchdNotLoadedExit:
+		return false, nil
+	}
+	return false, err
+}
+
+// startAgain is what a failed install does when it had stopped the broker: it
+// loads the broker's job again if its property list is intact, and returns the
+// failure with what became of the broker.
+func (in *MacInstaller) startAgain(ctx context.Context, step string, cause error) error {
+	plist := in.path(macDaemonPlist)
+	if body, err := os.ReadFile(plist); err == nil { //nolint:gosec // G304: a path under the installer's root
+		if args, perr := macPlistProgram(body); perr == nil && len(args) > 0 {
+			_, berr := in.Run.Run(ctx, nil, macLaunchctl, "bootstrap", "system", plist)
+			if berr == nil {
+				return fmt.Errorf("the install failed while %s, and the broker, which it had stopped, is running again: %w", step, cause)
+			}
+			return fmt.Errorf("the broker is stopped: the install failed while %s (%w), and loading the broker again failed too (%w); fix the problem and run 'keylatch setup broker' again", step, cause, berr)
+		}
+	}
+	return fmt.Errorf("the broker is stopped: the install failed while %s (%w), and its property list is missing or unreadable, so it was not loaded again; fix the problem and run 'keylatch setup broker' again", step, cause)
 }
