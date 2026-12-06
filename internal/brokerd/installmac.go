@@ -98,6 +98,9 @@ type MacInstaller struct {
 	// uidOK says whether a file under the state directory has the owner the
 	// installer expects (root, or the broker's account); nil accepts any.
 	uidOK func(uid uint32) bool
+	// rootOwns says whether root owns a uid; nil is uid 0 on a real root and any
+	// owner on a test root.
+	rootOwns func(uid uint32) bool
 }
 
 func (in *MacInstaller) path(rel string) string { return filepath.Join(in.Root, rel) }
@@ -249,20 +252,35 @@ func (in *MacInstaller) Install(ctx context.Context) (res InstallResult, err err
 // not its own; a link is removed itself and never followed, and nothing is moved
 // out of the old directory.
 func (in *MacInstaller) leaveOldRunDir(state string) error {
-	for _, name := range []string{"run", "broker.log"} {
-		old := filepath.Join(state, name)
-		info, err := os.Lstat(old)
-		if err != nil {
-			continue
-		}
-		if name == "broker.log" && info.IsDir() {
-			continue
-		}
-		if err := os.RemoveAll(old); err != nil {
-			return fmt.Errorf("remove %s: %w", old, err)
-		}
+	if err := os.RemoveAll(filepath.Join(state, "run")); err != nil {
+		return fmt.Errorf("remove %s: %w", filepath.Join(state, "run"), err)
+	}
+	oldLog := filepath.Join(state, "broker.log")
+	info, err := os.Lstat(oldLog)
+	if err != nil {
+		return nil
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory: remove it, then run the install again", oldLog)
+	}
+	// The property list may still write its log there: a plain file with one name
+	// is then the log in use, and stays. Anything else at that name (a link, a
+	// pipe, a second name for a file of root's) is removed, and so is the file
+	// once the list names the log in /var/log.
+	if checkEntry(oldLog, false, nil) == nil && !in.plistUsesNewLog() {
+		return nil
+	}
+	if err := os.Remove(oldLog); err != nil {
+		return fmt.Errorf("remove %s: %w", oldLog, err)
 	}
 	return nil
+}
+
+// plistUsesNewLog reports that the broker's property list names the log in
+// /var/log, so nothing writes the old one in the state directory any more.
+func (in *MacInstaller) plistUsesNewLog() bool {
+	body, err := fs.ReadFile(in.Files, MacBrokerLabel+".plist")
+	return err == nil && bytes.Contains(body, []byte("/"+macBrokerLog))
 }
 
 // accountOwners is the owners the installer accepts for what it finds in the
@@ -280,10 +298,14 @@ func (in *MacInstaller) accountOwners(ctx context.Context) func(uint32) bool {
 // replace because /var/log is root's. A name that holds anything else is refused.
 func (in *MacInstaller) ensureBrokerLog() error {
 	own := in.copier().ownFile
+	rootOwns := in.rootOwns
+	if rootOwns == nil && in.Root == "/" {
+		rootOwns = func(uid uint32) bool { return uid == 0 }
+	}
 	if err := os.MkdirAll(filepath.Dir(in.path(macBrokerLog)), 0o755); err != nil { //nolint:gosec // G301: /var/log
 		return err
 	}
-	if err := ensureRootLog(in.path(macBrokerLog), own); err != nil {
+	if err := ensureRootLog(in.path(macBrokerLog), own, rootOwns); err != nil {
 		return fmt.Errorf("the broker's log /%s: %w", macBrokerLog, err)
 	}
 	return nil

@@ -111,7 +111,7 @@ func openEntry(path string, dir bool, uidOK func(uint32) bool) (*os.File, error)
 	case !dir && uint64(st.Nlink) != 1:
 		err = fmt.Errorf("it has %d names: a hard link to another file", st.Nlink)
 	case uidOK != nil && !uidOK(st.Uid):
-		err = fmt.Errorf("it belongs to user %d", st.Uid)
+		err = fmt.Errorf("it belongs to user %d: %w", st.Uid, errForeignOwner)
 	}
 	if err != nil {
 		_ = f.Close()
@@ -139,19 +139,34 @@ func chmodChecked(path string, mode os.FileMode, dir bool, uidOK func(uint32) bo
 	return f.Chmod(mode)
 }
 
-// ensureRootLog makes the broker's log at path, or sets right the one that is
-// there: a regular file with one name, owned by root at mode 0644. It never
-// follows a link and refuses whatever else the name holds.
-func ensureRootLog(path string, own func(f *os.File, mode os.FileMode) error) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: a path of the installer's own
-	switch {
-	case err == nil:
-	case errors.Is(err, os.ErrExist):
-		if f, err = openEntry(path, false, nil); err != nil {
+// errForeignOwner marks an entry that another account owns.
+var errForeignOwner = errors.New("it is owned by an account the installer does not expect")
+
+// ensureRootLog makes the broker's log at path, or keeps the one that is there: a
+// regular file with one name, owned by root, at mode 0644. A file that another
+// account owns is removed and made again (never handed to root with chown: it is
+// a name in root's directory that was not root's to make). It never follows a
+// link and refuses whatever else the name holds.
+func ensureRootLog(path string, own func(f *os.File, mode os.FileMode) error, rootOwns func(uint32) bool) error {
+	var f *os.File
+	for attempt := 0; f == nil; attempt++ {
+		var err error
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: a path of the installer's own
+		switch {
+		case err == nil:
+		case errors.Is(err, os.ErrExist) && attempt == 0:
+			f, err = openEntry(path, false, rootOwns)
+			if errors.Is(err, errForeignOwner) {
+				if rerr := os.Remove(path); rerr != nil {
+					return rerr
+				}
+				f = nil
+			} else if err != nil {
+				return err
+			}
+		default:
 			return err
 		}
-	default:
-		return err
 	}
 	defer func() { _ = f.Close() }()
 	return own(f, 0o644)
