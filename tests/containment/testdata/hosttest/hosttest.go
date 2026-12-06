@@ -975,15 +975,61 @@ func SecondRunOnTheProxyPortIsRefused(t *testing.T) {
 // minBombWorkers is how many processes of a fork bomb must be working before its run is ended.
 const minBombWorkers = 10
 
+// bombSize is how many processes the fork bomb asks for, and bombAttempts how
+// many bombs a host is given to hold one to the end of its run.
+const (
+	bombSize     = 200
+	bombAttempts = 3
+)
+
 // A fork bomb runs until the run's timeout kills it, and no process is left behind.
 func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	h := NewHostSandbox(t)
-	beats := filepath.Join(h.project, "beats")
+	// A host can run out of memory for processes before the run's limits stop the
+	// bomb: a runner with a small paging file refuses to commit memory to any
+	// process. The probe is then the process that fails, and the end of its first
+	// process ends the run and every process in it, so that run proves nothing
+	// about its timeout. The bomb is started again at half the size the host held.
+	size := bombSize
+	for attempt := 1; ; attempt++ {
+		held, ok := forkBombRun(t, h, attempt, size)
+		if ok {
+			return
+		}
+		next := held / 2
+		if attempt == bombAttempts || next < minBombWorkers {
+			t.Fatalf("the run ended by itself after the probe started %d processes, before its timeout, in each of %d attempts", held, attempt)
+		}
+		t.Logf("the run ended by itself after the probe started %d processes, before its timeout; starting a bomb of %d", held, next)
+		size = next
+	}
+}
+
+// forkBombRun starts a bomb of size processes and checks that it stays under the
+// run's process limit, works until the run's timeout ends it and leaves nothing.
+// When the run ends by itself before that, it reports false and how many
+// processes the probe had started.
+func forkBombRun(t *testing.T, h *HostSandbox, attempt, size int) (int, bool) {
+	t.Helper()
+	beats := filepath.Join(h.project, "beats-"+strconv.Itoa(attempt))
 	if err := os.MkdirAll(beats, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	port := freePort(t)
-	c := h.begin(t, port, h.env(port), h.Probe, "spawn", beats, "200")
+	c := h.begin(t, port, h.env(port), h.Probe, "spawn", beats, strconv.Itoa(size))
+	// The run's error stream is read as it goes, so a probe that fails is never
+	// held by a full pipe, and what it said is shown when the run ends by itself.
+	stderr := &tailBuffer{max: 2048}
+	stderrDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(stderr, c.Stderr())
+		close(stderrDone)
+	}()
+	ended := make(chan struct{})
+	go func() {
+		_, _ = c.Wait()
+		close(ended)
+	}()
 	// The probe says how many it started as it goes, and the total with its reason
 	// when it stops. A probe that the run's limits end before it says the total
 	// has still said how many it started.
@@ -1015,19 +1061,33 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	if spawned >= runPIDLimit {
 		t.Fatalf("the probe started %d processes under a limit of %d", spawned, runPIDLimit)
 	}
-	t.Logf("the probe started %d processes; it stopped because: %q", spawned, cause)
+	t.Logf("the probe started %d of %d processes; it stopped because: %q", spawned, size, cause)
+	if cause == "" {
+		// The probe's output ended before its total: either the probe failed and the
+		// run with it, or the probe is gone and the run goes on.
+		select {
+		case <-ended:
+			select {
+			case <-stderrDone:
+				t.Logf("the probe's error output: %q", stderr.String())
+			case <-time.After(5 * time.Second):
+			}
+			return spawned, false
+		case <-time.After(2 * time.Second):
+		}
+	}
 	requireBeating(t, beats, max(1, min(spawned/2, minBombWorkers)))
 	if _, files := beatSnapshot(beats); files >= runPIDLimit {
 		t.Fatalf("%d processes of the run work under a limit of %d", files, runPIDLimit)
 	}
 
+	select {
+	case <-ended:
+		return spawned, false
+	default:
+	}
 	timeout := time.AfterFunc(2*time.Second, c.Kill)
 	defer timeout.Stop()
-	ended := make(chan struct{})
-	go func() {
-		_, _ = c.Wait()
-		close(ended)
-	}()
 	select {
 	case <-ended:
 	case <-time.After(60 * time.Second):
@@ -1035,6 +1095,30 @@ func ForkBombEndsAtTheRunTimeout(t *testing.T) {
 	}
 
 	requireNoBeats(t, beats)
+	return spawned, true
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	b   []byte
+}
+
+func (w *tailBuffer) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.b = append(w.b, p...)
+	if over := len(w.b) - w.max; over > 0 {
+		w.b = append(w.b[:0], w.b[over:]...)
+	}
+	return len(p), nil
+}
+
+func (w *tailBuffer) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return string(w.b)
 }
 
 // A background process that starts its own session must end with the run too.
@@ -1074,10 +1158,18 @@ func requireBeating(t *testing.T, dir string, n int) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	// A process writes its file ten times a second, but a host short of memory
+	// can hold every process of the run for a while: the files must change within
+	// the deadline, not within one interval.
 	before, _ := beatSnapshot(dir)
-	time.Sleep(500 * time.Millisecond)
-	if after, _ := beatSnapshot(dir); before == after {
-		t.Fatal("the run's processes are not working, so the end of the run proves nothing")
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		time.Sleep(500 * time.Millisecond)
+		if after, _ := beatSnapshot(dir); after != before {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run's processes are not working, so the end of the run proves nothing")
+		}
 	}
 }
 
