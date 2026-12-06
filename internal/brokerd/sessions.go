@@ -26,6 +26,11 @@ const (
 	MaxSessionsPerUser = 64
 	scopePrefix        = "keylatch-agent-"
 	scopeSuffix        = ".scope"
+	// unusedSessionWindow is how long a registration may go without an agent
+	// showing up in it, or its ticket being used, before it counts for nothing:
+	// a process of the user that registers sessions and never starts an agent
+	// cannot hold the user's slots.
+	unusedSessionWindow = 10 * time.Minute
 	// maxKnownPerSession bounds the processes remembered per session.
 	maxKnownPerSession = 4096
 	// maxAncestry bounds the parent walk at the kernel's largest pid_max.
@@ -55,6 +60,10 @@ type registeredScope struct {
 	uid     uint32
 	cgroup  string
 	expires time.Time
+	// created is when the scope was registered, and used says an agent has been
+	// seen in it or its ticket has been presented.
+	created time.Time
+	used    bool
 	// pid and start identify the launcher that registered the scope. A client
 	// that holds the ticket checks that process is among its ancestors.
 	pid   int
@@ -88,6 +97,9 @@ type Sessions struct {
 	// (set by bindSessions); it returns when ctx is done.
 	background func(ctx context.Context)
 
+	// members counts the processes in a control group (Linux); tests replace it.
+	members func(cgroup string) (int, error)
+
 	mu     sync.Mutex
 	scopes map[string]registeredScope
 }
@@ -97,7 +109,7 @@ func NewSessions(key []byte, now func() time.Time) *Sessions {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Sessions{key: key, now: now, stat: readProcStat, scopes: map[string]registeredScope{}}
+	s := &Sessions{key: key, now: now, stat: readProcStat, members: cgroupMembers, scopes: map[string]registeredScope{}}
 	if runtime.GOOS == "linux" {
 		if _, _, err := s.stat(1); err != nil {
 			s.blind = true
@@ -144,11 +156,74 @@ func (s *Sessions) register(uid uint32, id, cgroup string, l Launcher) (string, 
 		return "", ErrSessionExists
 	}
 	if n >= MaxSessionsPerUser {
+		// Only live sessions count: those whose agent is gone, and registrations that
+		// never came to anything, are let go before the new one is refused.
+		n -= s.reap(uid)
+	}
+	if n >= MaxSessionsPerUser {
 		return "", fmt.Errorf("brokerd: %d agent sessions are already registered; end one first", MaxSessionsPerUser)
 	}
 	exp := s.now().Add(SessionTTL)
-	s.scopes[id] = registeredScope{id: id, uid: uid, cgroup: cgroup, expires: exp, pid: l.PID, start: l.Start, known: map[procKey]struct{}{}}
+	s.scopes[id] = registeredScope{id: id, uid: uid, cgroup: cgroup, expires: exp, created: s.now(), pid: l.PID, start: l.Start, known: map[procKey]struct{}{}}
 	return s.ticket(id, uid, exp), nil
+}
+
+// reap forgets uid's sessions that no longer hold anything and returns how many.
+// A session that was never used is let go once it is older than
+// unusedSessionWindow, whatever process registered it; one that was used is let go
+// when its agent is gone: its control group is empty or no longer exists (Linux),
+// or the launcher that registered it is no longer running. A session that is in
+// use is never let go. The caller holds s.mu.
+func (s *Sessions) reap(uid uint32) int {
+	n := 0
+	for k, sc := range s.scopes {
+		if sc.uid != uid {
+			continue
+		}
+		if (!sc.used && s.now().Sub(sc.created) > unusedSessionWindow) || (sc.used && s.gone(sc)) {
+			delete(s.scopes, k)
+			n++
+		}
+	}
+	return n
+}
+
+// gone reports that the agent of a used session has ended.
+func (s *Sessions) gone(sc registeredScope) bool {
+	if runtime.GOOS == "linux" && s.members != nil {
+		if n, err := s.members(sc.cgroup); err == nil {
+			return n == 0
+		}
+	}
+	_, start, err := s.stat(sc.pid)
+	switch {
+	case err == nil:
+		return start != sc.start
+	case s.blind:
+		return false
+	}
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// use records that an agent was seen in the session. The caller holds s.mu.
+func (s *Sessions) use(id string) {
+	if sc, ok := s.scopes[id]; ok && !sc.used {
+		sc.used = true
+		s.scopes[id] = sc
+	}
+}
+
+// cgroupMembers counts the processes in a control group; a group that does not
+// exist has none.
+func cgroupMembers(cgroup string) (int, error) {
+	b, err := os.ReadFile("/sys/fs/cgroup" + cgroup + "/cgroup.procs") //nolint:gosec // G304: the scope path was checked at registration
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return len(strings.Fields(string(b))), nil
 }
 
 // EndBy forgets scope id when p is the launcher that registered it, matched by
@@ -177,6 +252,7 @@ func (s *Sessions) InAgentScope(cgroup string) bool {
 	defer s.mu.Unlock()
 	for _, sc := range s.scopes {
 		if s.live(sc) && inScope(cgroup, sc.cgroup) {
+			s.use(sc.id)
 			return true
 		}
 	}
@@ -250,6 +326,7 @@ func (s *Sessions) AgentPeer(pid int, cgroup string) bool {
 	for _, sc := range live {
 		if inScope(cgroup, sc.cgroup) {
 			s.remember(sc, self, haveSelf)
+			s.use(sc.id)
 			return true
 		}
 	}
@@ -278,6 +355,7 @@ func (s *Sessions) AgentPeer(pid int, cgroup string) bool {
 	}
 	for _, sc := range live {
 		if _, ok := sc.known[self]; ok {
+			s.use(sc.id)
 			return true
 		}
 	}
@@ -292,6 +370,7 @@ func (s *Sessions) AgentPeer(pid int, cgroup string) bool {
 		}
 		if sc, hit := match(parent); hit {
 			s.remember(sc, self, true)
+			s.use(sc.id)
 			return true
 		}
 		seen[parent.pid] = true
@@ -404,5 +483,6 @@ func (s *Sessions) Lookup(raw string, uid uint32) (Launcher, bool) {
 	if !ok || sc.uid != uid {
 		return Launcher{}, false
 	}
+	s.use(sc.id)
 	return Launcher{PID: sc.pid, Start: sc.start}, true
 }

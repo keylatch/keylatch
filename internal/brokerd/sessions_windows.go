@@ -144,7 +144,11 @@ func (s *Sessions) registered(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sc, ok := s.scopes[id]
-	return ok && s.live(sc)
+	if ok && s.live(sc) {
+		s.use(sc.id)
+		return true
+	}
+	return false
 }
 
 // winSessionExt serves session.register and session.end with a job object and
