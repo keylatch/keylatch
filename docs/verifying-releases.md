@@ -35,6 +35,8 @@ winget uninstall Keylatch.Keylatch; winget install Keylatch.Keylatch
 
 A downloaded archive replaces the old binaries directly.
 
+The 0.9 releases are retracted from the Go module, so `go install github.com/keylatch/keylatch/cmd/keylatch@latest` installs 0.1.0 or later. `go list -m -versions github.com/keylatch/keylatch` no longer lists them.
+
 ## Installing cosign
 
 ```bash
