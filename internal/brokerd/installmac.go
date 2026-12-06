@@ -305,7 +305,8 @@ func (in *MacInstaller) ensureBrokerLog(ctx context.Context) error {
 			if uid > math.MaxInt32 || gid > math.MaxInt32 {
 				return fmt.Errorf("the broker's log /%s: the ids %d:%d of %s are out of range", macBrokerLog, uid, gid, MacAccount)
 			}
-			own = func(f *os.File) error { return f.Chown(int(uid), int(gid)) }
+			u, g := int(uid), int(gid)
+			own = func(f *os.File) error { return f.Chown(u, g) }
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(in.path(macBrokerLog)), 0o755); err != nil { //nolint:gosec // G301: /var/log
