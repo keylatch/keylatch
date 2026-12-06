@@ -28,6 +28,10 @@ type fakeWinHost struct {
 	failSvc  error
 	failRun  error
 	access   map[string]string
+	// givenToAdmins and eventSources record what the install gave to the
+	// Administrators and which event sources it registered.
+	givenToAdmins []string
+	eventSources  []string
 }
 
 func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
@@ -39,6 +43,18 @@ func (h *fakeWinHost) SetServiceAccess(name, sddl string) error {
 }
 
 func (h *fakeWinHost) Elevated() bool { return h.elevated }
+
+func (h *fakeWinHost) GiveToAdministrators(p string) error {
+	h.givenToAdmins = append(h.givenToAdmins, p)
+	return nil
+}
+
+func (h *fakeWinHost) RegisterEventSource(name string) error {
+	h.eventSources = append(h.eventSources, name)
+	return nil
+}
+
+func (h *fakeWinHost) RemoveEventSource(string) (bool, error) { return false, nil }
 
 // By default the fake host runs from the system copy, so an install copies nothing.
 const fakeProgramDir = `C:\Program Files\Keylatch`
@@ -133,6 +149,12 @@ func TestWindowsInstallFreshHost(t *testing.T) {
 	if len(run.calls) != 0 {
 		t.Fatalf("the installer ran commands (no presence helper is registered at logon): %v", run.calls)
 	}
+	if want := filepath.Join(presence, WindowsRootFile); len(host.givenToAdmins) != 1 || host.givenToAdmins[0] != want {
+		t.Fatalf("given to the Administrators = %v, want %s", host.givenToAdmins, want)
+	}
+	if got := strings.Join(host.eventSources, " "); got != "keylatch "+WindowsPromptServiceName+" "+WindowsSandboxServiceName {
+		t.Fatalf("event sources = %s", got)
+	}
 }
 
 func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
@@ -147,6 +169,11 @@ func TestWindowsInstallRepeatsAndRefuses(t *testing.T) {
 	}
 	if host.started != 1 {
 		t.Fatal("the service was not started")
+	}
+	// A repeat run gives a root an earlier install left to an administrator's own
+	// account to the Administrators, so the service starts with it.
+	if len(host.givenToAdmins) != 1 || filepath.Base(host.givenToAdmins[0]) != WindowsRootFile {
+		t.Fatalf("given to the Administrators on a repeat = %v", host.givenToAdmins)
 	}
 
 	host = &fakeWinHost{elevated: false, store: &fakeStore{}}
@@ -191,6 +218,9 @@ func TestEnrollWindows(t *testing.T) {
 	path, err := EnrollWindows(host, dir, `PC\alice`, pem)
 	if err != nil || path != filepath.Join(dir, "presence", sidAlice+".pem") {
 		t.Fatalf("enroll = %q, %v", path, err)
+	}
+	if got := strings.Join(host.givenToAdmins, "|"); got != filepath.Join(dir, "presence")+"|"+path {
+		t.Fatalf("given to the Administrators = %s", got)
 	}
 	// The service finds the key through the account map.
 	m, _ := OpenAccounts(filepath.Join(t.TempDir(), "a.json"))

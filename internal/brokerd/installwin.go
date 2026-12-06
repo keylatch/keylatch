@@ -147,8 +147,22 @@ type WinHost interface {
 	// SetServiceAccess replaces the security descriptor of a service, which
 	// says who may start, stop and manage it.
 	SetServiceAccess(name, sddl string) error
-	// RootStore returns the CNG-sealed device root stored in adminDir.
+	// RootStore returns the CNG-sealed device root stored in adminDir, in the
+	// file WindowsRootFile.
 	RootStore(adminDir string) keys.RootStore
+	// GiveToAdministrators makes the Administrators the owner of path, a file or
+	// directory the installer made, through a handle that does not follow a link.
+	// An elevated administrator's new files belong to that administrator's own
+	// account unless they are given away, and the service trusts only the
+	// Administrators and SYSTEM as owners.
+	GiveToAdministrators(path string) error
+	// RegisterEventSource registers name as a source of the Application event log,
+	// so the events a service writes under it show their text. It is not an error
+	// when the source is registered already.
+	RegisterEventSource(name string) error
+	// RemoveEventSource removes the registration and reports whether there was
+	// one; a missing one is not an error.
+	RemoveEventSource(name string) (bool, error)
 	// ResolveSID returns the SID of an account name.
 	ResolveSID(account string) (string, error)
 }
@@ -245,6 +259,20 @@ func (in *WindowsInstaller) Install(ctx context.Context) (InstallResult, error) 
 		res.Written = append(res.Written, "device root ("+store.Name()+")")
 	} else {
 		res.Kept = append(res.Kept, "device root")
+	}
+	// The service checks the owner of the sealed root at every start. Only the
+	// Administrators and SYSTEM may write in its directory, so a file there that an
+	// administrator's own account owns was made by an administrator, and is given
+	// to the group.
+	if err := in.Host.GiveToAdministrators(filepath.Join(admin, WindowsRootFile)); err != nil {
+		return res, fmt.Errorf("give the sealed device root to the Administrators: %w", err)
+	}
+	// The services write why they did not start to the Application log under their
+	// own names; registered, those events show their text.
+	for _, s := range windowsServices {
+		if err := in.Host.RegisterEventSource(s.name); err != nil {
+			return res, fmt.Errorf("register the event source of the %s service: %w", s.name, err)
+		}
 	}
 
 	exists, err := in.Host.ServiceExists(WindowsServiceName)
@@ -353,6 +381,13 @@ func EnrollWindows(host WinHost, adminRoot, account string, pemBytes []byte) (st
 	if err := dk.EnrollNamed(sid, pemBytes); err != nil {
 		return "", err
 	}
+	// The broker uses a key, and reads the directory, only when the Administrators
+	// or SYSTEM own them.
+	for _, p := range []string{dk.Dir, dk.PathOf(sid)} {
+		if err := host.GiveToAdministrators(p); err != nil {
+			return "", fmt.Errorf("give %s to the Administrators: %w", p, err)
+		}
+	}
 	return dk.PathOf(sid), nil
 }
 
@@ -363,6 +398,9 @@ var windowsServices = []struct{ name, kind string }{
 	{WindowsPromptServiceName, "presence helper"},
 	{WindowsSandboxServiceName, "sandbox helper"},
 }
+
+// WindowsRootFile is the file of the sealed device root in the presence directory.
+const WindowsRootFile = "root.sealed"
 
 const (
 	appContainerMappings = `Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings`
@@ -550,6 +588,14 @@ wait:
 		case <-ctx.Done():
 			break wait
 		case <-time.After(unloadPoll):
+		}
+	}
+	for _, s := range windowsServices {
+		switch had, err := in.Host.RemoveEventSource(s.name); {
+		case err == nil && !had:
+			p.record("event source", s.name, PurgeMissing, "", nil)
+		default:
+			p.record("event source", s.name, PurgeRemoved, "", err)
 		}
 	}
 	account := `NT SERVICE\` + WindowsServiceName

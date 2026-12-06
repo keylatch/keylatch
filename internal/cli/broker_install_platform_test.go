@@ -36,6 +36,9 @@ func (userHost) ServiceImage(string) (string, error)            { return "", nil
 func (userHost) SetServiceImage(string, string, []string) error { return nil }
 func (userHost) CheckTrusted(string) error                      { return nil }
 func (userHost) StopService(string) error                       { return nil }
+func (userHost) GiveToAdministrators(string) error              { return nil }
+func (userHost) RegisterEventSource(string) error               { return nil }
+func (userHost) RemoveEventSource(string) (bool, error)         { return false, nil }
 
 func withUserHost(t *testing.T) {
 	t.Helper()

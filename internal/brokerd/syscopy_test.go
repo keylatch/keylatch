@@ -774,8 +774,12 @@ func TestMacInstallDoesNotFollowALinkInTheStateDirectory(t *testing.T) {
 			assert.Empty(t, owned, "nothing was given away")
 			entries, _ := os.ReadDir(outside)
 			assert.Empty(t, entries, "nothing was created where the link points")
-			info, _ := os.Stat(outside)
-			assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+			// Windows has no unix modes to compare: a directory there always reads
+			// as 0777.
+			if runtime.GOOS != "windows" {
+				info, _ := os.Stat(outside)
+				assert.Equal(t, os.FileMode(0o755), info.Mode().Perm())
+			}
 			assert.False(t, run.called("dscl . -create /Users/_keylatch"), "the install stopped before it changed the system")
 		})
 	}

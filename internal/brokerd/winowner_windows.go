@@ -49,6 +49,33 @@ func fileError(err error) error {
 	return err
 }
 
+// giveToAdministrators makes the Administrators the owner of path, through a
+// handle opened without following a reparse point; a reparse point is refused.
+func giveToAdministrators(path string) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.WRITE_OWNER, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return fileError(err)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var fi windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
+		return err
+	}
+	if fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return errors.New(path + " is a junction or another link, so what it names is not touched")
+	}
+	admins, err := windows.StringToSid(sidAdminsGroup)
+	if err != nil {
+		return err
+	}
+	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil)
+}
+
 // adminOwned fails when path is a reparse point or is not owned by the
 // Administrators or SYSTEM, judged on a handle opened without following a link.
 func adminOwned(path string) error {

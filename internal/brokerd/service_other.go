@@ -47,3 +47,6 @@ func (unsupportedHost) ServiceImage(string) (string, error)            { return 
 func (unsupportedHost) SetServiceImage(string, string, []string) error { return errNotWindows }
 func (unsupportedHost) CheckTrusted(string) error                      { return errNotWindows }
 func (unsupportedHost) StopService(string) error                       { return errNotWindows }
+func (unsupportedHost) GiveToAdministrators(string) error              { return errNotWindows }
+func (unsupportedHost) RegisterEventSource(string) error               { return errNotWindows }
+func (unsupportedHost) RemoveEventSource(string) (bool, error)         { return false, errNotWindows }

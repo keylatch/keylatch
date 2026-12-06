@@ -41,7 +41,7 @@ func RunServicePrepared(name string, prepare func() (func(ctx context.Context, a
 	// from a program a user could replace.
 	if err := checkServiceImage(name, os.Executable, onboardsys.TrustedExecutable); err != nil {
 		if logErr == nil {
-			_ = l.Error(1, err.Error())
+			_ = l.Error(1, notStarted(name, err))
 		}
 		// Tell the service manager the service stopped, with a code of its own,
 		// instead of leaving it to time out (error 1053) and be restarted.
@@ -51,7 +51,13 @@ func RunServicePrepared(name string, prepare func() (func(ctx context.Context, a
 	if logErr == nil {
 		slog.SetDefault(slog.New(slog.NewTextHandler(eventWriter{l}, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	}
-	return svc.Run(name, &serviceHandler{prepare: prepare, log: l, logErr: logErr})
+	return svc.Run(name, &serviceHandler{name: name, prepare: prepare, log: l, logErr: logErr})
+}
+
+// notStarted is the text of the event a service writes when it refuses to start:
+// the check that failed and why.
+func notStarted(name string, err error) string {
+	return "the " + name + " service did not start: " + err.Error()
 }
 
 // exitUntrustedImage is the service-specific exit code of a service that did not
@@ -68,6 +74,7 @@ func (h stopAtOnce) Execute(_ []string, _ <-chan svc.ChangeRequest, status chan<
 }
 
 type serviceHandler struct {
+	name    string
 	prepare func() (func(ctx context.Context, args []string) error, error)
 	log     *eventlog.Log
 	logErr  error
@@ -85,7 +92,7 @@ func (h *serviceHandler) Execute(args []string, requests <-chan svc.ChangeReques
 	run, err := h.prepare()
 	if err != nil {
 		if h.logErr == nil {
-			_ = h.log.Error(1, err.Error())
+			_ = h.log.Error(1, notStarted(h.name, err))
 		}
 		return true, exitStartFailed
 	}

@@ -351,6 +351,15 @@ type winSim struct {
 
 func (w *winSim) Elevated() bool { return w.elevated }
 
+// RemoveEventSource removes an event source the sim registered.
+func (w *winSim) RemoveEventSource(name string) (bool, error) {
+	if !w.has("eventsource:" + name) {
+		return false, nil
+	}
+	w.drop("eventsource:" + name)
+	return true, nil
+}
+
 // A purge asks only for the folder of the copies; this host has none.
 func (w *winSim) ProgramDir() (string, error) { return "", errScript }
 func (w *winSim) ServiceExists(name string) (bool, error) {
@@ -396,7 +405,7 @@ func winHost(t *testing.T) (*WindowsInstaller, *sim, *fakeNative, string) {
 	state := filepath.Join(dir, "keylatch")
 	mkfile(t, state, "audit/log")
 	mkfile(t, dir, WindowsAdminDirName+"/root.sealed")
-	s := newSim("svc:keylatch", "svc:keylatch-prompt", "svc:keylatch-sandbox")
+	s := newSim("svc:keylatch", "svc:keylatch-prompt", "svc:keylatch-sandbox", "eventsource:keylatch", "eventsource:keylatch-prompt", "eventsource:keylatch-sandbox")
 	native := &fakeNative{key: true, profiles: []AppContainerEntry{{Hive: "S-1-5-18", Key: "S-1-15-2-1", Name: "keylatch.contained.0123456789abcdef.0123456789ab"}}}
 	var out bytes.Buffer
 	host := &winSim{sim: s, elevated: true}
@@ -424,6 +433,9 @@ func TestWindowsPurgeRemovesEverythingAndRunsAgain(t *testing.T) {
 	assert.Equal(t, PurgeRemoved, statusOf(res, "account", `NT SERVICE\keylatch`))
 	assert.Equal(t, PurgeRemoved, statusOf(res, "AppContainer profile", "keylatch.contained.0123456789abcdef.0123456789ab"))
 	assert.Equal(t, PurgeRemoved, statusOf(res, "device root key", "KeylatchDeviceRoot"))
+	for _, name := range []string{"keylatch", "keylatch-prompt", "keylatch-sandbox"} {
+		assert.Equal(t, PurgeRemoved, statusOf(res, "event source", name))
+	}
 	assert.False(t, native.key)
 	assert.NoDirExists(t, filepath.Join(dir, "keylatch"))
 	assert.NoDirExists(t, filepath.Join(dir, WindowsAdminDirName))
@@ -434,6 +446,7 @@ func TestWindowsPurgeRemovesEverythingAndRunsAgain(t *testing.T) {
 	assert.Equal(t, PurgeMissing, statusOf(again, "service", "keylatch"))
 	assert.Equal(t, PurgeMissing, statusOf(again, "state", in.StateRoot))
 	assert.Equal(t, PurgeMissing, statusOf(again, "device root key", "KeylatchDeviceRoot"))
+	assert.Equal(t, PurgeMissing, statusOf(again, "event source", "keylatch"))
 }
 
 func TestWindowsPurgeSaysWhichProfilesItCouldNotReach(t *testing.T) {

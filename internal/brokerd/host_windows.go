@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/keylatch/keylatch/internal/brokerd/keys"
@@ -234,9 +236,33 @@ func (windowsHost) StartService(name string) error {
 
 func (windowsHost) RootStore(adminDir string) keys.RootStore {
 	return keys.SealedFile{
-		Path:   filepath.Join(adminDir, "root.sealed"),
+		Path:   filepath.Join(adminDir, WindowsRootFile),
 		Sealer: keys.CNGSealer{KeyName: cngKeyName, ServiceSID: ServiceSID(WindowsServiceName)},
 	}
+}
+
+func (windowsHost) GiveToAdministrators(path string) error { return giveToAdministrators(path) }
+
+// eventSourceKey is where the Application log keeps its registered sources.
+const eventSourceKey = `SYSTEM\CurrentControlSet\Services\EventLog\Application\`
+
+func (windowsHost) RegisterEventSource(name string) error {
+	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, eventSourceKey+name, registry.QUERY_VALUE); err == nil {
+		_ = k.Close()
+		return nil
+	}
+	return eventlog.InstallAsEventCreate(name, eventlog.Error|eventlog.Warning|eventlog.Info)
+}
+
+func (windowsHost) RemoveEventSource(name string) (bool, error) {
+	err := eventlog.Remove(name)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, windows.ERROR_FILE_NOT_FOUND):
+		return false, nil
+	}
+	return false, err
 }
 
 func (windowsHost) ResolveSID(account string) (string, error) {

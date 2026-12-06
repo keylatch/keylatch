@@ -40,7 +40,7 @@ func (o *Options) applyWindows(root keys.RootStore, identify func(*AccountMap) f
 	}
 	// The sealed device root sits in the same directory; whoever owns it could
 	// have replaced it.
-	if err := adminOwned(filepath.Join(admin, "root.sealed")); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := adminOwned(filepath.Join(admin, WindowsRootFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("the sealed device root is not trusted: %w", err)
 	}
 	if o.Presence == nil {
