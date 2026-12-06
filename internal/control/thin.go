@@ -122,8 +122,10 @@ func startDaemonFor(lookup llmcontext.Lookup, route Route, verb string, rest []s
 		}
 		return nil
 	}
+	// A bound socket is not a daemon: it must answer. When it does not, nothing has run
+	// and the command is left to the local path.
 	client, err := NewClient(lookup)
-	if err != nil {
+	if err != nil || client.Ping() != nil {
 		return nil
 	}
 	return client

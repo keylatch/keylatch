@@ -8,7 +8,7 @@ build:
 
 ## test: run all unit tests (excludes e2e build tags)
 test:
-	go test ./...
+	go test -tags keylatch_testhooks ./...
 
 # mise.toml is the one source of the golangci-lint version; `make tool-versions` checks CI against it.
 GOLANGCI_LINT_VERSION ?= v$(shell sed -n 's/^golangci-lint[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml)
@@ -25,7 +25,7 @@ lint:
 
 ## coverage: run the tests with the CI profile and check the coverage floors
 coverage:
-	go test -race -count=1 -coverprofile=coverage.out ./...
+	go test -tags keylatch_testhooks -race -count=1 -coverprofile=coverage.out ./...
 	bash release-checks/coverage-threshold.sh --report coverage.out
 
 ## security-grep: no session token format-string interpolation

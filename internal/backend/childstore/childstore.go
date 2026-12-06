@@ -26,8 +26,8 @@ import (
 const EnvFD = "KEYLATCH_BROKER_STORE_FD"
 
 // EnvName names the environment variable that carries the name of the backend
-// the parent reads for the child. Without it the child's store is named after
-// the broker.
+// the parent reads for the child. It counts only when it is a known backend's
+// canonical name; without it the child's store is named after the broker.
 const EnvName = "KEYLATCH_BROKER_STORE_NAME"
 
 // brokerName is the name of the store when the parent names none.
@@ -202,8 +202,11 @@ func FromEnv(lookup func(string) string) (*Store, bool, error) {
 		return nil, true, fmt.Errorf("childstore: %w", err)
 	}
 	st := New(conn)
+	// Only the canonical name of a backend Keylatch knows is shown; anything else keeps the default.
 	if name := lookup(EnvName); name != "" {
-		st.name = name
+		if canonical, ok := backend.CanonicalName(name); ok && canonical == name {
+			st.name = name
+		}
 	}
 	return st, true, nil
 }

@@ -130,7 +130,7 @@ func TestAutoStartRoutesARunSession(t *testing.T) {
 func TestAutoStartIsNotAskedForOtherCommands(t *testing.T) {
 	for name, args := range map[string][]string{
 		"a write":                   {"connection", "add", "demo"},
-		"secret add":                {"secret", "add", "demo"},
+		"connection remove":         {"connection", "remove", "demo"},
 		"a value verb":              {"config", "backup"},
 		"doctor reads no vault":     {"doctor"},
 		"policy check":              {"policy", "check"},
@@ -274,4 +274,96 @@ func TestAutoStartedDaemonWithoutAChildStoreStillServes(t *testing.T) {
 	assert.True(t, handled)
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "fd:\n", out)
+}
+
+// A bound socket whose daemon never answers is not a started daemon: nothing ran, so the local path may.
+func TestAutoStartWithASocketThatNeverAnswersFallsBack(t *testing.T) {
+	for _, args := range [][]string{{"connection", "list"}, {"run", "demo", "--", "true"}} {
+		w := newWorld(t)
+		w.start = func(w *world) error {
+			ln, err := net.Listen("unix", w.lookup("KEYLATCH_SOCKET"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					_ = c.Close() // bound, then dead before it serves
+				}
+			}()
+			return nil
+		}
+		_, _, _, handled := w.handle(args...)
+		assert.False(t, handled, "%v", args)
+		assert.Equal(t, 1, w.starts)
+	}
+}
+
+func TestPingNeedsARealReply(t *testing.T) {
+	_, vars := startDaemon(t, "")
+	c, err := NewClient(lookupOf(vars))
+	require.NoError(t, err)
+	assert.NoError(t, c.Ping())
+
+	// A daemon of another version still answered.
+	setVersions(t, "0.2.0", "0.1.2")
+	assert.NoError(t, c.Ping())
+}
+
+func TestPingFailsOnASocketWithNoDaemonBehindIt(t *testing.T) {
+	dir, err := shortDir(t)
+	require.NoError(t, err)
+	sock := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	c, err := NewClient(lookupOf(map[string]string{"KEYLATCH_SOCKET": sock}))
+	require.NoError(t, err, "the socket accepts connections")
+	assert.Error(t, c.Ping())
+}
+
+// Two daemons starting together over a stale socket: exactly one binds.
+func TestConcurrentListenLeavesOneDaemon(t *testing.T) {
+	dir, err := shortDir(t)
+	require.NoError(t, err)
+	sock := filepath.Join(dir, "s", "k.sock")
+	stale, err := Listen(sock)
+	require.NoError(t, err)
+	stale.SetUnlinkOnClose(false)
+	_ = stale.Close() // the file stays, nobody listens
+
+	const racers = 12
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var winners []*net.UnixListener
+	start := make(chan struct{})
+	for range racers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if ln, err := Listen(sock); err == nil {
+				mu.Lock()
+				winners = append(winners, ln)
+				mu.Unlock()
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	for _, ln := range winners {
+		t.Cleanup(func() { _ = ln.Close() })
+	}
+	assert.Len(t, winners, 1, "only one daemon may own the socket")
 }

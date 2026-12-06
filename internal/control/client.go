@@ -235,6 +235,27 @@ func (c *Client) roundTripContext(ctx context.Context, req Request) (Response, e
 	return resp, nil
 }
 
+// Ping makes one round trip to the daemon. Any reply, a version refusal
+// included, shows that a daemon is serving; only a connection that fails or
+// gets no reply is an error. A socket that is bound but not yet served, or
+// whose daemon died after binding, does not answer.
+func (c *Client) Ping() error {
+	conn, err := c.dial()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(pingTimeout))
+	if err := writeFrame(conn, c.stamp(Request{Op: pingOp})); err != nil {
+		return err
+	}
+	var resp Response
+	return readFrame(bufio.NewReader(conn), &resp, maxResponse)
+}
+
+// pingTimeout bounds the wait for a daemon's reply to Ping.
+const pingTimeout = 3 * time.Second
+
 // RunSession asks the daemon for a scoped session.
 func (c *Client) RunSession(rr RunRequest) (Response, error) {
 	return c.roundTrip(Request{Op: OpRunSession, Run: &rr})

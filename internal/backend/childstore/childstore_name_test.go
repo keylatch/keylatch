@@ -4,6 +4,7 @@ package childstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -12,6 +13,9 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/keylatch/keylatch/internal/backend"
+	"github.com/keylatch/keylatch/internal/vault/meta"
 )
 
 func TestStoreNameComesFromTheParentAndDefaultsToBroker(t *testing.T) {
@@ -50,27 +54,96 @@ func TestStoreNameComesFromTheParentAndDefaultsToBroker(t *testing.T) {
 	}
 }
 
-// The child's descriptor reads and lists; every write, in any form, is refused.
+// The child's store refuses every write method, and the server behind the descriptor answers only the
+// read operations: a child that speaks the protocol by hand gets nothing more.
 func TestDescriptorIsReadOnly(t *testing.T) {
+	st := connect(t, fakeSource{})
+	ctx := context.Background()
+	writes := map[string]error{
+		"Set":             st.Set(ctx, "default/ai/demo/api_key", []byte("x"), backend.Meta{}),
+		"Delete":          st.Delete(ctx, "default/ai/demo/api_key"),
+		"SetMeta":         st.SetMeta(ctx, "default/ai/demo/api_key", meta.Meta{}),
+		"SetVersioned":    st.SetVersioned(ctx, "default/ai/demo/api_key", 1, []byte("x")),
+		"DeleteVersioned": st.DeleteVersioned(ctx, "default/ai/demo/api_key", 1),
+	}
+	for name, err := range writes {
+		if err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if !errors.Is(writes["Set"], ErrReadOnly) || !errors.Is(writes["Delete"], ErrReadOnly) {
+		t.Errorf("Set and Delete must say the store is read-only: %v, %v", writes["Set"], writes["Delete"])
+	}
+	if v, _, err := st.Get(ctx, "default/ai/demo/api_key"); err != nil || string(v) != childCanary {
+		t.Fatalf("the value changed or the read broke: %q %v", v, err)
+	}
+
 	conn, child, err := Pair()
 	if err != nil {
 		t.Fatal(err)
 	}
-	go Serve(context.Background(), conn, fakeSource{})
+	go Serve(ctx, conn, fakeSource{})
 	peer, err := net.FileConn(child)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer peer.Close()
-	for _, op := range []string{"set", "delete", "set_meta", "put"} {
-		if _, err := peer.Write([]byte(`{"op":"` + op + `","path":"default/ai/demo/api_key","value":"eA=="}` + "\n")); err != nil {
+	ask := func(op string) string {
+		t.Helper()
+		if _, err := peer.Write([]byte(`{"op":"` + op + `","path":"default/ai/demo/api_key","prefix":"default/","value":"eA=="}` + "\n")); err != nil {
 			t.Fatal(err)
 		}
-		buf := make([]byte, 512)
+		buf := make([]byte, 4096)
 		n, err := peer.Read(buf)
-		if err != nil || !strings.Contains(string(buf[:n]), `"ok":false`) || !strings.Contains(string(buf[:n]), "unknown operation") {
-			t.Fatalf("%s: reply = %q %v", op, buf[:n], err)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return string(buf[:n])
+	}
+	for _, op := range []string{"get", "list", "list_meta"} {
+		if reply := ask(op); !strings.Contains(reply, `"ok":true`) {
+			t.Errorf("the read operation %q was refused: %s", op, reply)
+		}
+	}
+	for _, op := range []string{"set", "delete", "set_meta", "put", "set_versioned", "delete_versioned", "rotate", "write", ""} {
+		if reply := ask(op); !strings.Contains(reply, `"ok":false`) || !strings.Contains(reply, "unknown operation") {
+			t.Errorf("operation %q: reply = %s", op, reply)
+		}
+	}
+}
+
+// A name the parent sends counts only when it is a known backend's canonical name.
+func TestStoreNameIsValidated(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"file", "file"},
+		{"keychain", "keychain"},
+		{"op", "op"},
+		{"", "broker"},
+		{"FILE", "broker"},
+		{"not-a-backend", "broker"},
+		{"file\nadmin", "broker"},
+		{"../../etc", "broker"},
+	} {
+		_, child, err := Pair()
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, ok, err := FromEnv(func(k string) string {
+			switch k {
+			case EnvFD:
+				return fmt.Sprint(child.Fd())
+			case EnvName:
+				return tc.name
+			}
+			return ""
+		})
+		if err != nil || !ok {
+			t.Fatalf("FromEnv: %v %v", ok, err)
+		}
+		if st.Name() != tc.want {
+			t.Errorf("name %q gave %q, want %q", tc.name, st.Name(), tc.want)
+		}
+		_ = st.Close()
 	}
 }
 
@@ -108,13 +181,7 @@ func openSockets() int {
 }
 
 func runHelperChild() int {
-	st, ok, err := FromEnv(os.Getenv)
-	if err != nil || !ok {
-		fmt.Println("no store", err)
-		return 1
-	}
-	v, _, err := st.Get(context.Background(), "default/ai/demo/api_key")
-	fmt.Println(childReads, len(v) > 0, err)
+	// The program this child starts comes first, before the child touches the store at all.
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), helperRole+"="+roleGrand)
 	out, err := cmd.Output()
@@ -123,6 +190,14 @@ func runHelperChild() int {
 		return 1
 	}
 	fmt.Print(string(out))
+
+	st, ok, err := FromEnv(os.Getenv)
+	if err != nil || !ok {
+		fmt.Println("no store", err)
+		return 1
+	}
+	v, _, err := st.Get(context.Background(), "default/ai/demo/api_key")
+	fmt.Println(childReads, len(v) > 0, err)
 	return 0
 }
 

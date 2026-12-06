@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build unix && keylatch_testhooks
 
 package main
 
@@ -31,9 +31,6 @@ var (
 // test turn the OS keyring off for the process.
 func realKeylatch(t *testing.T) string {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("builds the keylatch binary")
-	}
 	buildOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "keylatch-childstore-e2e-*")
 		if err != nil {

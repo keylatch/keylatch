@@ -28,8 +28,9 @@ run do not hold your keys.
 - **One keychain dialog on macOS.** In in-user mode, `keylatch run` started from a terminal
   starts `keylatchd serve` when none is running, and `run`, `run --action`, `connection list`
   and `connection show` read the vault through it, so the keychain password is asked once while
-  keylatchd runs. The dialog names keylatchd. A script without a terminal needs `keylatchd serve`
-  running first.
+  keylatchd runs. The dialog names keylatchd, and the first time macOS also asks to allow keylatchd
+  to use the item (choose Always Allow). Commands run for an agent still open the vault
+  themselves. A script without a terminal needs `keylatchd serve` running first.
 - **Modes.** `gateway`, `placeholder`, `adapter`, `minted` and `contained`. Minted
   credentials for Google Cloud, Azure and OAuth refresh reach the command as
   placeholders, and GitHub App tokens are minted with `keylatch run --repo owner/name

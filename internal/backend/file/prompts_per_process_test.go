@@ -1,4 +1,4 @@
-//go:build !fips
+//go:build !fips && keylatch_testhooks
 
 package file_test
 

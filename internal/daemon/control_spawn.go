@@ -15,10 +15,13 @@ const pollEvery = 50 * time.Millisecond
 // returns once ready reports that it answers. It stops the process and returns
 // an error when it exits first or does not answer within wait.
 //
+// environ is the whole environment of the daemon; the caller decides what it holds.
+//
 // The daemon asks for what it needs itself, for example the keychain password,
 // so it is started with nothing attached to this process.
-func StartServe(binary string, ready func() bool, wait time.Duration) error {
+func StartServe(binary string, environ []string, ready func() bool, wait time.Duration) error {
 	cmd := exec.Command(binary, "serve") //nolint:gosec // G204: the binary is keylatchd next to the running keylatch
+	cmd.Env = environ
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 	detachCommand(cmd)
 	if err := cmd.Start(); err != nil {

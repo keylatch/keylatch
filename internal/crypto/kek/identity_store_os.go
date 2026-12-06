@@ -1,9 +1,6 @@
 package kek
 
-import (
-	"runtime"
-	"time"
-)
+import "time"
 
 // A locked keychain or Secret Service collection may show an unlock prompt,
 // so allow time for a human to answer it.
@@ -18,16 +15,13 @@ var osKeyringDisabled = func() bool { return false }
 // where nobody can answer the password dialog.
 var plainMacIdentity = func() bool { return false }
 
-// identityGOOS is the platform whose identity store DefaultIdentityStore returns. Tests replace it.
-var identityGOOS = runtime.GOOS
-
 // DefaultIdentityStore returns the OS keyring for this platform, or nil when
 // none is supported or reachable from this session.
 func DefaultIdentityStore() IdentityStore {
 	if osKeyringDisabled() {
 		return nil
 	}
-	switch identityGOOS {
+	switch identityGOOS() {
 	case "darwin":
 		return newMacIdentityStore()
 	case "linux", "freebsd", "openbsd", "netbsd":

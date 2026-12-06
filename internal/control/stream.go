@@ -121,7 +121,12 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 	cmd := exec.CommandContext(ctx, s.cfg.Binary, slices.Concat(req.Global, []string{req.Verb}, req.Args)...) //nolint:gosec // G204: the binary is fixed by the daemon and the verb is allowlisted
 	cmd.Env = s.childEnv(kind)
 	start := cmd.Start
-	if s.cfg.ChildStore != nil {
+	store := s.cfg.ChildStore
+	if s.cfg.ChildStoreHumansOnly && kind != KindHuman {
+		// Another caller's verbs open the vault themselves, as they do without a daemon.
+		store = nil
+	}
+	if store != nil {
 		conn, child, perr := childstore.Pair()
 		if perr != nil {
 			finish(Response{Kind: kind, Code: CodeUnavailable, ExitCode: exitcode.OperationFailed, Error: fmt.Sprintf("run %s: %v", req.Verb, perr)}, audit.OutcomeError)
@@ -129,9 +134,9 @@ func (s *Server) exec(ctx context.Context, conn Conn, r *bufio.Reader, res calle
 		}
 		defer func() { _ = conn.Close() }()
 		defer func() { _ = child.Close() }()
-		go childstore.Serve(ctx, conn, s.cfg.ChildStore)
+		go childstore.Serve(ctx, conn, store)
 		cmd.Env = append(cmd.Env, childstore.EnvFD+"="+storeEnvValue(child))
-		if n, ok := s.cfg.ChildStore.(NamedSource); ok && n.BackendName() != "" {
+		if n, ok := store.(NamedSource); ok && n.BackendName() != "" {
 			cmd.Env = append(cmd.Env, childstore.EnvName+"="+n.BackendName())
 		}
 		start = func() error { return startWithStore(cmd, child) }

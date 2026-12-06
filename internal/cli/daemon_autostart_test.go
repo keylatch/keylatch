@@ -26,21 +26,26 @@ type starter struct {
 	daemonStart
 	binDir string
 	spawns []string
+	envs   [][]string
 	err    error
 }
 
 func newStarter(t *testing.T) *starter {
 	t.Helper()
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "keylatchd"), []byte("#!/bin/sh\n"), 0o700))
 	s := &starter{binDir: dir}
 	s.daemonStart = daemonStart{
 		goos:              "darwin",
 		promptsPerProcess: func(llmcontext.Lookup) bool { return true },
 		interactive:       func() bool { return true },
 		executable:        func() (string, error) { return filepath.Join(dir, "keylatch"), nil },
-		start: func(binary string, _ func() bool, _ time.Duration) error {
+		trusted:           func(self string) (string, error) { return filepath.Join(filepath.Dir(self), "keylatchd"), nil },
+		environ: func() []string {
+			return []string{"HOME=/h", "KEYLATCH_LOCAL=1", "KEYLATCH_BROKER_STORE_FD=3", "PATH=/bin"}
+		},
+		start: func(binary string, environ []string, _ func() bool, _ time.Duration) error {
 			s.spawns = append(s.spawns, binary)
+			s.envs = append(s.envs, environ)
 			return s.err
 		},
 	}
@@ -53,6 +58,8 @@ func TestDaemonStartRunsOnlyWhenEveryConditionHolds(t *testing.T) {
 	require.NoError(t, s.run(noEnv, &out))
 	assert.Equal(t, []string{filepath.Join(s.binDir, "keylatchd")}, s.spawns)
 	assert.Contains(t, out.String(), "names keylatchd")
+	// The daemon is started with this process's environment minus what belongs to one session.
+	assert.Equal(t, []string{"HOME=/h", "PATH=/bin"}, s.envs[0])
 
 	for name, tc := range map[string]struct {
 		tune   func(*starter)
@@ -64,13 +71,8 @@ func TestDaemonStartRunsOnlyWhenEveryConditionHolds(t *testing.T) {
 		"no terminal":               {tune: func(s *starter) { s.interactive = func() bool { return false } }},
 		"an agent session":          {lookup: func(k string) string { return map[string]string{"KEYLATCH_AGENT_SESSION": "1"}[k] }},
 		"a known agent harness":     {lookup: func(k string) string { return map[string]string{"CLAUDECODE": "1"}[k] }},
-		"no keylatchd next to keylatch": {tune: func(s *starter) {
-			s.executable = func() (string, error) { return filepath.Join(t.TempDir(), "keylatch"), nil }
-		}},
-		"keylatchd is a directory": {tune: func(s *starter) {
-			dir := t.TempDir()
-			require.NoError(t, os.Mkdir(filepath.Join(dir, "keylatchd"), 0o700))
-			s.executable = func() (string, error) { return filepath.Join(dir, "keylatch"), nil }
+		"keylatchd is not trusted": {tune: func(s *starter) {
+			s.trusted = func(string) (string, error) { return "", errors.New("writable by others") }
 		}},
 		"the executable is unknown": {tune: func(s *starter) { s.executable = func() (string, error) { return "", errors.New("x") } }},
 	} {
@@ -186,4 +188,13 @@ func TestThinClientStartsADaemonOnlyForAHumanAtATerminal(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDaemonEnvironmentDropsWhatBelongsToOneSession(t *testing.T) {
+	in := []string{
+		"HOME=/h", "PATH=/bin", "KEYLATCH_SOCKET=/s", "KEYLATCH_CONFIG_DIR=/c",
+		"KEYLATCH_LOCAL=1", "KEYLATCH_BROKER_STORE_FD=3", "KEYLATCH_BROKER_STORE_NAME=file",
+		"KEYLATCH_AGENT_SESSION=1", "CLAUDECODE=1", llmcontext.TicketEnv + "=t",
+	}
+	assert.Equal(t, []string{"HOME=/h", "PATH=/bin", "KEYLATCH_SOCKET=/s", "KEYLATCH_CONFIG_DIR=/c"}, daemonEnvironment(in))
 }

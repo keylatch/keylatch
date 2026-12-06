@@ -29,25 +29,25 @@ func TestStartServeReturnsOnceTheDaemonAnswers(t *testing.T) {
 exec sleep 30
 `)
 	ready := func() bool { _, err := os.Stat(marker); return err == nil }
-	require.NoError(t, daemon.StartServe(bin, ready, 5*time.Second))
+	require.NoError(t, daemon.StartServe(bin, os.Environ(), ready, 5*time.Second))
 }
 
 func TestStartServeReportsADaemonThatExits(t *testing.T) {
-	err := daemon.StartServe(fakeDaemon(t, "exit 1\n"), func() bool { return false }, 5*time.Second)
+	err := daemon.StartServe(fakeDaemon(t, "exit 1\n"), os.Environ(), func() bool { return false }, 5*time.Second)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "did not start")
 }
 
 func TestStartServeStopsADaemonThatNeverAnswers(t *testing.T) {
 	start := time.Now()
-	err := daemon.StartServe(fakeDaemon(t, "exec sleep 30\n"), func() bool { return false }, 300*time.Millisecond)
+	err := daemon.StartServe(fakeDaemon(t, "exec sleep 30\n"), os.Environ(), func() bool { return false }, 300*time.Millisecond)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "did not answer in time")
 	assert.Less(t, time.Since(start), 5*time.Second)
 }
 
 func TestStartServeReportsAMissingBinary(t *testing.T) {
-	err := daemon.StartServe(filepath.Join(t.TempDir(), "absent"), func() bool { return true }, time.Second)
+	err := daemon.StartServe(filepath.Join(t.TempDir(), "absent"), os.Environ(), func() bool { return true }, time.Second)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "could not start keylatchd")
 }
@@ -56,5 +56,19 @@ func TestStartServeReportsAMissingBinary(t *testing.T) {
 func TestStartServeAcceptsADaemonThatLostTheSocketToAnother(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "other-daemon-up")
 	ready := func() bool { _, err := os.Stat(marker); return err == nil }
-	require.NoError(t, daemon.StartServe(fakeDaemon(t, ": > \""+marker+"\"\nexit 1\n"), ready, 5*time.Second))
+	require.NoError(t, daemon.StartServe(fakeDaemon(t, ": > \""+marker+"\"\nexit 1\n"), os.Environ(), ready, 5*time.Second))
+}
+
+func TestStartServeGivesTheDaemonOnlyTheEnvironmentItIsPassed(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "seen")
+	bin := fakeDaemon(t, `echo "[$ONLY_THIS][$LEAK]" > "`+out+`"
+exec sleep 30
+`)
+	t.Setenv("LEAK", "from-the-parent")
+	ready := func() bool { _, err := os.Stat(out); return err == nil }
+	require.NoError(t, daemon.StartServe(bin, []string{"ONLY_THIS=yes", "PATH=" + os.Getenv("PATH")}, ready, 5*time.Second))
+	time.Sleep(100 * time.Millisecond)
+	got, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "[yes][]\n", string(got))
 }

@@ -151,11 +151,16 @@ determined same-user process.
   itself, or injects code into it: the release builds are unsigned and not hardened, so
   library injection is possible (unverified), and the dialog names keylatch, not the process that
   started it. Protection ends at the prompt: the identity then stays in keylatch's memory for the
-  process lifetime, and the gateway holds it for as long as it runs. Each process asks once. When `keylatchd serve` runs,
-  it is the one that asks, once for its lifetime: the commands it serves (`keylatch run`, `run --action`,
-  `connection list` and `connection show`) read the vault through it and never hold the identity or a key derived from it,
-  and the dialog names keylatchd. The trade-off: a same-user process the daemon classifies as `human` can have those
-  reads served without a dialog of its own, the trust a placeholder run already gets from a running keylatchd.
+  process lifetime, and the gateway holds it for as long as it runs. Each process asks once. When `keylatchd serve` runs
+  on macOS or another Unix system, it is the one that asks, once for its lifetime, and the dialog names keylatchd. The
+  first time it reads the identity, macOS also asks whether to allow keylatchd to use that keychain item, because an
+  item trusts only the program that created it; choose Always Allow once. The commands it serves for a caller it
+  classifies as human (`keylatch run`, `run --action`, `connection list` and `connection show`) read the vault through
+  it and never hold the identity or a key derived from it. The commands it serves for an agent, host or service caller
+  get no such store: they open the vault themselves, so the per-process dialog stays that caller's consent gate. The
+  trade-off: a same-user process the daemon classifies as `human` has those reads served without a dialog of its own,
+  the trust a placeholder run already gets from a running keylatchd. Windows is unchanged: there the served commands open
+  the vault themselves.
   `keylatch doctor` reports an item whose password requirement was removed or that another
   program created, and `keylatch doctor --fix` re-protects, finishes or moves a vault identity only when
   its value opens the vault keyring, deletes a value that definitively fails it, and keeps and

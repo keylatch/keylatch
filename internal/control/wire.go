@@ -120,6 +120,11 @@ const (
 	OpContained Op = "contained"
 )
 
+// pingOp asks whether the daemon is serving; its reply is the proof. It is not
+// one of the Op constants because the broker's table of operations is not
+// extended by it: it decides, reads and records nothing.
+const pingOp = "ping"
+
 // Request is one client message.
 type Request struct {
 	Op Op `json:"op"`

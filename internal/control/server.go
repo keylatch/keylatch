@@ -99,6 +99,10 @@ type Config struct {
 	// runs, over a descriptor the verb inherits. Without it they use their own
 	// configured backend.
 	ChildStore childstore.Source
+	// ChildStoreHumansOnly gives the store only to the verbs run for a caller
+	// classified as human. The verbs of every other caller open the vault
+	// themselves, so whatever that asks of a person stays their consent gate.
+	ChildStoreHumansOnly bool
 	// Gate is asked before the daemon acts on policy, credentials or keys for a
 	// caller. An error refuses the request.
 	Gate func(ctx context.Context, res callerkind.Result) error
@@ -154,6 +158,13 @@ func Listen(path string) (*net.UnixListener, error) {
 	if err := paths.AssertSafeModes(dir); err != nil {
 		return nil, fmt.Errorf("control: socket directory: %w", err)
 	}
+	// Two daemons starting together must not both pass the stale-socket check and
+	// each remove the other's socket: one holds the lock for check, remove and bind.
+	unlock, err := lockSocketPath(path)
+	if err != nil {
+		return nil, fmt.Errorf("control: lock socket: %w", err)
+	}
+	defer unlock()
 	if _, err := os.Lstat(path); err == nil {
 		if conn, derr := net.DialTimeout("unix", path, time.Second); derr == nil {
 			_ = conn.Close()
@@ -230,6 +241,11 @@ func (s *Server) ServeConn(ctx context.Context, conn Conn, peer Peer) {
 	}
 	if resp, skew := versionCheck(req, s.cfg.Extension != nil); skew {
 		_ = writeFrame(conn, resp)
+		return
+	}
+	if req.Op == pingOp {
+		// Answers once the server is serving; it decides, reads and records nothing.
+		_ = writeFrame(conn, Response{OK: true})
 		return
 	}
 	res := s.classify(peer, req)

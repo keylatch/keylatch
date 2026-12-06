@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/keylatch/keylatch/internal/backend"
@@ -29,6 +29,8 @@ var daemonStarter = daemonStart{
 	promptsPerProcess: vaultPromptsPerProcess,
 	interactive:       stdinIsTTY,
 	executable:        os.Executable,
+	trusted:           trustedKeylatchd,
+	environ:           os.Environ,
 	start:             daemon.StartServe,
 }
 
@@ -38,7 +40,10 @@ type daemonStart struct {
 	promptsPerProcess func(llmcontext.Lookup) bool
 	interactive       func() bool
 	executable        func() (string, error)
-	start             func(binary string, ready func() bool, wait time.Duration) error
+	// trusted returns the keylatchd to start for the running keylatch, or why none may be.
+	trusted func(self string) (string, error)
+	environ func() []string
+	start   func(binary string, environ []string, ready func() bool, wait time.Duration) error
 }
 
 // StartInUserDaemon starts keylatchd for a command that would otherwise open
@@ -66,15 +71,35 @@ func (d daemonStart) run(lookup llmcontext.Lookup, errOut io.Writer) error {
 	if err != nil {
 		return control.ErrStartDeclined
 	}
-	binary := filepath.Join(filepath.Dir(self), "keylatchd")
-	if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() {
+	binary, err := d.trusted(self)
+	if err != nil {
 		return control.ErrStartDeclined
 	}
 	fmt.Fprintln(errOut, "keylatch: starting keylatchd so the keychain password is asked once; the dialog names keylatchd")
-	return d.start(binary, func() bool {
-		_, err := control.NewClient(lookup)
-		return err == nil
+	return d.start(binary, daemonEnvironment(d.environ()), func() bool {
+		c, err := control.NewClient(lookup)
+		return err == nil && c.Ping() == nil
 	}, daemonStartWait)
+}
+
+// daemonEnvironment is the environment the started daemon gets: this
+// process's, without what belongs to one caller's session. The daemon decides
+// for each caller itself, and a variable that names a store descriptor, local
+// mode or an agent session must not shape what it does for all of them.
+func daemonEnvironment(environ []string) []string {
+	drop := map[string]bool{control.LocalEnv: true, llmcontext.TicketEnv: true}
+	for _, sig := range llmcontext.Signals {
+		drop[sig.EnvKey] = true
+	}
+	var out []string
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if drop[name] || strings.HasPrefix(name, "KEYLATCH_BROKER_STORE_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // vaultPromptsPerProcess reports that the configured vault is the file vault

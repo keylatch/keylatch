@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/keylatch/keylatch/internal/audit"
 )
@@ -104,7 +105,7 @@ func TestAgentRefusalsAreTheSameWithAndWithoutTheChildStore(t *testing.T) {
 		{"config", "backup"},                          // returns values: refused to an agent
 		{"connection", "add", "demo"},                 // a write: stays local
 		{"run", "demo", "--agent", "x", "--", "true"}, // starts a harness: stays local
-		{"secret", "add", "demo"},                     // a write: stays local
+		{"connection", "rollback", "demo"},            // a write: stays local
 	} {
 		without, codeW, handledW := serveWith(t, agent, nil, args...)
 		with, codeS, handledS := serveWith(t, agent, func(c *Config) { c.ChildStore = namedExecSource{} }, args...)
@@ -128,11 +129,24 @@ func TestServedVerbAuditCountIsTheSameWithTheChildStore(t *testing.T) {
 			t.Fatal("verb failed with the child store")
 		}
 	}
+	for range 100 {
+		if len(plain.actions()) >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	want := []string{string(audit.ActionRunDecided), string(audit.ActionRunExited)}
 	if got := plain.actions(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("events without the store = %v, want %v", got, want)
 	}
 	// Three daemons, one verb each, all into one recorder: exactly three decisions and three exits.
+	// An exit is recorded just after the closing frame is sent, so wait for the last one.
+	for range 100 {
+		if len(shared.actions()) >= 6 && len(plain.actions()) >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	got := shared.actions()
 	if len(got) != 6 {
 		t.Fatalf("events with the store = %v; want a decision and an exit per verb and nothing for the reads", got)
@@ -141,5 +155,46 @@ func TestServedVerbAuditCountIsTheSameWithTheChildStore(t *testing.T) {
 		if a != want[0] && a != want[1] {
 			t.Fatalf("unexpected event %q among %v", a, got)
 		}
+	}
+}
+
+func humansOnly(c *Config) { c.ChildStore = namedExecSource{}; c.ChildStoreHumansOnly = true }
+
+// With the store limited to humans, the verbs of an agent, a host or a service get no descriptor and no
+// store variable: they open the vault themselves, as without a daemon. A human's still get both.
+func TestChildStoreIsOnlyForHumanCallers(t *testing.T) {
+	out, code, handled := serveWith(t, nil, humansOnly, "connection", "list")
+	if !handled || code != 0 || !strings.Contains(out, "fd:3 name:file") || !strings.Contains(out, "read:ok") {
+		t.Fatalf("human: handled=%v code=%d out=%q", handled, code, out)
+	}
+	for name, signal := range map[string]string{"a marked session": "KEYLATCH_AGENT_SESSION", "a known harness": "CLAUDECODE"} {
+		for _, args := range [][]string{{"connection", "list"}, {"connection", "show", "demo"}, {"run", "demo", "--action", "list"}} {
+			out, code, handled := serveWith(t, map[string]string{signal: "1"}, humansOnly, args...)
+			if !handled || code != 0 {
+				t.Fatalf("%s %v: handled=%v code=%d out=%q", name, args, handled, code, out)
+			}
+			if !strings.Contains(out, "fd: name: ") || strings.Contains(out, "read:ok") || !strings.Contains(out, "agent:1") {
+				t.Errorf("%s %v: the verb got a store or lost its marker: %q", name, args, out)
+			}
+		}
+	}
+}
+
+// A caller that is not human gets no store even when the daemon classifies it from the peer alone.
+func TestChildStoreIsNotGivenToHostOrServiceCallers(t *testing.T) {
+	for _, kind := range []Kind{KindHost, KindAgent} {
+		out, resp := runExec(t, Config{ChildStore: execSource{}, ChildStoreHumansOnly: true}, kind, "connection", "list")
+		if strings.Contains(out, "fd:3") || strings.Contains(out, "reply:{") {
+			t.Errorf("%s got the store: %q %+v", kind, out, resp)
+		}
+	}
+	out, _ := runExec(t, Config{ChildStore: execSource{}, ChildStoreHumansOnly: true}, KindHuman, "connection", "list")
+	if !strings.Contains(out, "fd:3") {
+		t.Errorf("human got no store: %q", out)
+	}
+	// The broker sets no such limit: every kind keeps the store it has today.
+	out, _ = runExec(t, Config{ChildStore: execSource{}}, KindAgent, "connection", "list")
+	if !strings.Contains(out, "fd:3") {
+		t.Errorf("without the limit an agent's verb lost its store: %q", out)
 	}
 }
